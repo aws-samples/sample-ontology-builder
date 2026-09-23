@@ -1,0 +1,602 @@
+"""Discover join relationships from the values themselves, then measure them.
+
+Names follow conventions only some warehouses keep (`col_04` joins
+`col_08`), so relationships come from value containment:
+
+1. candidate columns hold key-like values: text or integers, short, not prose,
+   not dates, more than one value;
+2. values held by many columns (`0`, `1`, `Y`, `_`) are dropped from comparison;
+3. every relationship needs a parent: a side whose values are unique in its
+   table. The child's values must be contained in the parent's;
+4. small domains are compared exactly. Large domains are compared through a
+   hash sketch read over the whole partition: the values whose hash falls below
+   a threshold. The threshold is the same in every table, so one domain yields
+   the same subset wherever it appears (row samples of different tables would
+   not overlap);
+5. a composite key is formed only when the single best column is not unique on
+   the parent side, and only from columns of the same parent table;
+6. every relationship is measured: matched rows and fan-out in both directions.
+   N:M results are shared value domains, not joins.
+"""
+
+import hashlib
+import math
+import re
+from collections import defaultdict
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from typing import Literal
+
+from pydantic import BaseModel
+
+from knoria_core.analysis.athena import QueryFailed, QueryResult
+from knoria_core.analysis.profile import ColumnProfile, TableProfile, ident, literal
+
+MIN_CONTAINMENT = 0.5
+MIN_SHARED = 3
+UNIQUE_SHARE = 0.98
+SPREAD_SHARE = 0.03
+SPREAD_MIN, SPREAD_MAX = 4, 25
+MAX_MEAN_LENGTH = 40
+MAX_SPACE_SHARE = 0.5
+DATE_SHARE = 0.9
+SKETCH_TARGET = 256
+MAX_COMPOSITE = 3
+INNER_SAFE = 0.95
+CHILD_MEASURE_ROWS = 1_000_000
+
+# Placeholders warehouses write instead of NULL. They are not values of any domain.
+SENTINELS = frozenset(
+    {"_", "-", "--", "?", "null", "NULL", "(null)", "N/A", "n/a", "NA", "none", "None"}
+)
+
+_KEY_TYPES = ("string", "varchar", "char", "int", "bigint", "smallint", "tinyint")
+_DATE = re.compile(r"^\d{4}-?\d{2}-?\d{2}([ T]\d{2}:\d{2}(:\d{2})?(\.\d+)?)?$")
+_MIN64 = -(2**63)
+
+
+def hash64(value: str) -> int:
+    """Signed 64-bit prefix of md5, matching Athena's from_big_endian_64(substr(md5(..),1,8))."""
+    return int.from_bytes(hashlib.md5(value.encode()).digest()[:8], "big", signed=True)
+
+
+def sketch_limit(shift: int) -> int:
+    """Values with hash64 <= limit are kept at `shift`; limits nest as shift grows."""
+    return _MIN64 + (2 ** (64 - shift)) - 1
+
+
+@dataclass
+class Column:
+    database: str
+    table: str
+    name: str
+    profile: ColumnProfile
+    sample_rows: int
+    table_rows: int | None
+    complete: bool
+    values: set[str]
+    shift: int = 0  # sketch level for large domains; 0 = exact values
+
+    @property
+    def table_id(self) -> str:
+        return f"{self.database}.{self.table}"
+
+    @property
+    def unique(self) -> bool:
+        """Every value appears once in the sample: a key of its table (as far as we saw)."""
+        return self.profile.non_null > 0 and (
+            self.profile.distinct >= UNIQUE_SHARE * self.profile.non_null
+        )
+
+    def __str__(self) -> str:
+        return f"{self.table_id}.{self.name}"
+
+
+def _key_like(profile: ColumnProfile) -> bool:
+    values = [v.value for v in profile.values]
+    if not values or not profile.type.lower().startswith(_KEY_TYPES):
+        return False
+    mean = sum(len(v) for v in values) / len(values)
+    spaced = sum(" " in v for v in values) / len(values)
+    dated = sum(bool(_DATE.match(v)) for v in values) / len(values)
+    return mean <= MAX_MEAN_LENGTH and spaced <= MAX_SPACE_SHARE and dated < DATE_SHARE
+
+
+def estimated_distinct(profile: ColumnProfile, table: TableProfile) -> int:
+    if profile.values_complete or not table.partition_rows or table.sample_percent >= 100:
+        return profile.distinct
+    # A value seen once in a small sample stands for many unseen ones.
+    return int(profile.distinct * 100 / max(table.sample_percent, 1e-6))
+
+
+def sketch_shift(estimated: int) -> int:
+    return max(0, math.ceil(math.log2(max(estimated, 1) / SKETCH_TARGET)))
+
+
+def candidate_columns(profiles: Iterable[TableProfile]) -> list[Column]:
+    columns = []
+    for table in profiles:
+        if table.status in {"failed", "skipped_budget"}:
+            continue
+        for profile in table.columns:
+            if profile.distinct < 2 or not _key_like(profile):
+                continue
+            complete = profile.values_complete
+            columns.append(
+                Column(
+                    database=table.database,
+                    table=table.table,
+                    name=profile.name,
+                    profile=profile,
+                    sample_rows=table.sample_rows,
+                    table_rows=table.partition_rows,
+                    complete=complete,
+                    values={v.value for v in profile.values} - SENTINELS if complete else set(),
+                    shift=0 if complete else sketch_shift(estimated_distinct(profile, table)),
+                )
+            )
+    return columns
+
+
+def sketch_sql(database: str, table: str, where: str, columns: list[Column]) -> str:
+    """Per column, the values whose hash falls under its level, over the whole partition."""
+    keys = ", ".join(literal(c.name) for c in columns)
+    casts = ", ".join(f"CAST({ident(c.name)} AS VARCHAR)" for c in columns)
+    selected = ", ".join(ident(c.name) for c in columns)
+    limits = " ".join(f"WHEN {literal(c.name)} THEN {sketch_limit(c.shift)}" for c in columns)
+    return (
+        f"WITH s AS (SELECT {selected} FROM {ident(database)}.{ident(table)}{where}), "
+        "u AS (SELECT k, v FROM s "
+        f"CROSS JOIN UNNEST(MAP(ARRAY[{keys}], ARRAY[{casts}])) AS m(k, v) "
+        "WHERE v IS NOT NULL AND length(v) BETWEEN 1 AND 100) "
+        "SELECT DISTINCT k, v FROM u "
+        f"WHERE from_big_endian_64(substr(md5(to_utf8(v)), 1, 8)) <= CASE k {limits} END"
+    )
+
+
+def fill_sketches(
+    columns: list[Column], filters: dict[str, str], query: Callable[[str], QueryResult]
+) -> list[str]:
+    """Read the hash sketch of every large column, one query per table, in parallel."""
+    by_table: dict[str, list[Column]] = defaultdict(list)
+    for column in columns:
+        if not column.complete:
+            by_table[column.table_id].append(column)
+    errors: list[str] = []
+
+    def read(table_id: str) -> None:
+        group = by_table[table_id]
+        database, table = table_id.split(".", 1)
+        try:
+            result = query(sketch_sql(database, table, filters.get(table_id, ""), group))
+        except QueryFailed as error:
+            errors.append(f"{table_id}: {error}")
+            return
+        found: dict[str, set[str]] = defaultdict(set)
+        for name, value in result.rows:
+            if value not in SENTINELS:
+                found[name].add(value)
+        for column in group:
+            column.values = found[column.name]
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(read, by_table))
+    return errors
+
+
+def drop_widespread(columns: list[Column]) -> list[str]:
+    holders: dict[str, int] = defaultdict(int)
+    for column in columns:
+        if column.complete:
+            for value in column.values:
+                holders[value] += 1
+    limit = max(SPREAD_MIN, min(int(len(columns) * SPREAD_SHARE), SPREAD_MAX))
+    widespread = {v for v, n in holders.items() if n > limit}
+    for column in columns:
+        column.values -= widespread
+    return sorted(widespread)
+
+
+def compare(child: Column, parent: Column) -> tuple[int, float]:
+    """(shared values, share of the child's values found in the parent), at a common level."""
+    shift = max(child.shift, parent.shift)
+    limit = sketch_limit(shift)
+    a = child.values if shift == 0 else {v for v in child.values if hash64(v) <= limit}
+    b = parent.values if shift == 0 else {v for v in parent.values if hash64(v) <= limit}
+    if not a:
+        return 0, 0.0
+    shared = len(a & b)
+    return shared, shared / len(a)
+
+
+class Pair(BaseModel):
+    child: str
+    parent: str
+
+
+class Evidence(BaseModel):
+    child: str
+    parent: str
+    shared: int
+    containment: float
+    sketch_level: int
+
+
+class Measurement(BaseModel):
+    child_rows: int
+    parent_rows: int
+    child_matched_rows: int
+    parent_matched_rows: int
+    joined_rows: int
+    max_parent_rows_per_child_key: int
+    max_child_rows_per_parent_key: int
+    child_null_key_rows: int
+
+    @property
+    def child_containment(self) -> float:
+        return self.child_matched_rows / self.child_rows if self.child_rows else 0.0
+
+
+class Condition(BaseModel):
+    column: str
+    value: str
+
+
+class Relationship(BaseModel):
+    child_table: str
+    parent_table: str
+    pairs: list[Pair]
+    evidence: list[Evidence]
+    # A dictionary table holding many code groups joins within one group only.
+    parent_conditions: list[Condition] = []
+    status: Literal["join", "shared_domain", "unmeasured", "failed"] = "unmeasured"
+    cardinality: Literal["N:1", "1:1", "N:M", "unknown"] = "unknown"
+    inner_safe: bool | None = None
+    measurement: Measurement | None = None
+    error: str = ""
+
+
+Candidate = tuple[Column, Column, Evidence]
+
+
+def find_candidates(columns: list[Column]) -> tuple[list[Candidate], list[Candidate]]:
+    """Child -> parent pairs across tables whose child values are contained in the parent.
+
+    Returns (keyed, partial): keyed pairs have a unique parent column; partial ones do
+    not, and can only join as part of a composite key.
+    """
+    by_value: dict[str, list[int]] = defaultdict(list)
+    for index, column in enumerate(columns):
+        for value in column.values:
+            by_value[value].append(index)
+    pairs: set[tuple[int, int]] = set()
+    for holders in by_value.values():
+        for i in holders:
+            for j in holders:
+                if i != j and columns[i].table_id != columns[j].table_id:
+                    pairs.add((i, j))
+    keyed: list[Candidate] = []
+    partial: list[Candidate] = []
+    for i, j in sorted(pairs):
+        child, parent = columns[i], columns[j]
+        shared, share = compare(child, parent)
+        if share < MIN_CONTAINMENT or shared < MIN_SHARED:
+            continue
+        evidence = Evidence(
+            child=str(child),
+            parent=str(parent),
+            shared=shared,
+            containment=round(share, 4),
+            sketch_level=max(child.shift, parent.shift),
+        )
+        (keyed if parent.unique else partial).append((child, parent, evidence))
+    return keyed, partial
+
+
+def composites(
+    partial: list[Candidate], keyed: list[Candidate], reference: set[str]
+) -> list[Relationship]:
+    """Two or more non-unique columns of one reference table matched by distinct child
+    columns of one child table, when no single-column key already joins those tables.
+
+    Only reference tables qualify: between two large tables, shared code columns
+    (status, OS, country) overlap without identifying a row.
+    """
+    joined = {(c.table_id, p.table_id) for c, p, _ in keyed}
+    groups: dict[tuple[str, str], list[Candidate]] = defaultdict(list)
+    for child, parent, evidence in partial:
+        if parent.table_id in reference and (child.table_id, parent.table_id) not in joined:
+            groups[(child.table_id, parent.table_id)].append((child, parent, evidence))
+    relationships = []
+    for (child_table, parent_table), items in groups.items():
+        items.sort(key=lambda x: (-x[2].containment, -x[2].shared))
+        chosen: list[Candidate] = []
+        for item in items:
+            if all(item[0].name != c.name and item[1].name != p.name for c, p, _ in chosen):
+                chosen.append(item)
+            if len(chosen) == MAX_COMPOSITE:
+                break
+        if len(chosen) >= 2:
+            relationships.append(
+                Relationship(
+                    child_table=child_table,
+                    parent_table=parent_table,
+                    pairs=[Pair(child=c.name, parent=p.name) for c, p, _ in chosen],
+                    evidence=[e for _, _, e in chosen],
+                )
+            )
+    return relationships
+
+
+def best_per_child(candidates: list[Candidate]) -> list[Relationship]:
+    """One relationship per (child column, parent table): the best-contained parent column."""
+    best: dict[tuple[str, str], Candidate] = {}
+    for child, parent, evidence in candidates:
+        key = (str(child), parent.table_id)
+        current = best.get(key)
+        rank = (evidence.containment, evidence.shared)
+        if current is None or rank > (current[2].containment, current[2].shared):
+            best[key] = (child, parent, evidence)
+    return [
+        Relationship(
+            child_table=child.table_id,
+            parent_table=parent.table_id,
+            pairs=[Pair(child=child.name, parent=parent.name)],
+            evidence=[evidence],
+        )
+        for child, parent, evidence in best.values()
+    ]
+
+
+def _key(columns: list[str]) -> str:
+    if len(columns) == 1:
+        return f"CAST({ident(columns[0])} AS VARCHAR)"
+    parts = ", ".join(f"COALESCE(CAST({ident(c)} AS VARCHAR), '')" for c in columns)
+    return f"concat_ws(chr(31), {parts})"
+
+
+def _and(where: str, conditions: list[Condition]) -> str:
+    clauses = [f"{ident(c.column)} = {literal(c.value)}" for c in conditions]
+    if not clauses:
+        return where
+    joined = " AND ".join(clauses)
+    return f"{where} AND {joined}" if where else f" WHERE {joined}"
+
+
+def fanout_sql(rel: Relationship, where_child: str, where_parent: str) -> str:
+    where_parent = _and(where_parent, rel.parent_conditions)
+    child_db, child_table = rel.child_table.split(".", 1)
+    parent_db, parent_table = rel.parent_table.split(".", 1)
+    child_cols = [p.child for p in rel.pairs]
+    parent_cols = [p.parent for p in rel.pairs]
+    nulls = " OR ".join(f"{ident(c)} IS NULL" for c in child_cols)
+    selected = ", ".join(ident(c) for c in child_cols)
+    # The child side only estimates how much of it matches, so a bounded read will do;
+    # the parent side is read whole, because a key must be unique across all of it.
+    return (
+        f"WITH cs AS (SELECT {selected} FROM {ident(child_db)}.{ident(child_table)}"
+        f"{where_child} LIMIT {CHILD_MEASURE_ROWS}), "
+        f"c AS (SELECT {_key(child_cols)} AS k, count(*) AS f, count_if({nulls}) AS nulls "
+        "FROM cs GROUP BY 1), "
+        f"p AS (SELECT {_key(parent_cols)} AS k, count(*) AS f "
+        f"FROM {ident(parent_db)}.{ident(parent_table)}{where_parent} GROUP BY 1) "
+        "SELECT coalesce(sum(c.f), 0), coalesce(sum(p.f), 0), "
+        "coalesce(sum(CASE WHEN p.k IS NOT NULL THEN c.f END), 0), "
+        "coalesce(sum(CASE WHEN c.k IS NOT NULL THEN p.f END), 0), "
+        "coalesce(sum(c.f * p.f), 0), "
+        "coalesce(max(CASE WHEN c.k IS NOT NULL THEN p.f END), 0), "
+        "coalesce(max(CASE WHEN p.k IS NOT NULL THEN c.f END), 0), "
+        "coalesce(sum(c.nulls), 0) "
+        "FROM c FULL OUTER JOIN p ON c.k = p.k"
+    )
+
+
+def judge(rel: Relationship, m: Measurement) -> None:
+    rel.measurement = m
+    if m.child_matched_rows == 0:
+        rel.status, rel.cardinality = "shared_domain", "unknown"
+        return
+    one_parent = m.max_parent_rows_per_child_key <= 1
+    one_child = m.max_child_rows_per_parent_key <= 1
+    rel.cardinality = "1:1" if one_parent and one_child else "N:1" if one_parent else "N:M"
+    # A join must find a parent for most child rows; a few coincidental hits are not one.
+    rel.status = (
+        "join" if one_parent and m.child_containment >= MIN_CONTAINMENT else "shared_domain"
+    )
+    rel.inner_safe = m.child_containment >= INNER_SAFE
+
+
+DICTIONARY_MAX_ROWS = 20_000
+DICTIONARY_MAX_SCOPE = 500
+
+
+def is_reference(table: TableProfile) -> bool:
+    """Small tables read whole (no date pinned): code dictionaries and reference masters."""
+    return (
+        table.status in {"profiled", "partial"}
+        and (table.partition is None or not table.partition.temporal_keys)
+        and table.partition_rows is not None
+        and 0 < table.partition_rows <= DICTIONARY_MAX_ROWS
+    )
+
+
+def dictionary_tables(profiles: Iterable[TableProfile]) -> list[TableProfile]:
+    return [p for p in profiles if is_reference(p)]
+
+
+def _numeric(values: Iterable[str]) -> bool:
+    return all(v.lstrip("-").isdigit() for v in values)
+
+
+def dictionary_sql(table: TableProfile) -> str:
+    columns = ", ".join(f"CAST({ident(c.name)} AS VARCHAR)" for c in table.columns)
+    return (
+        f"SELECT {columns} FROM {ident(table.database)}.{ident(table.table)} "
+        f"LIMIT {DICTIONARY_MAX_ROWS}"
+    )
+
+
+def _ascii_identifier(profile: ColumnProfile) -> bool:
+    return all(v.value.isascii() and " " not in v.value for v in profile.values)
+
+
+def scoped_candidates(
+    columns: list[Column],
+    dictionary: TableProfile,
+    rows: list[list[str | None]],
+    joined: set[tuple[str, str]],
+) -> list[Relationship]:
+    """Child domains that are the codes of one group of a dictionary table.
+
+    A group is a scope: one column (or the table's categorical partition keys
+    together) fixed to one value. Within the group the codes must be unique. A small
+    complete child domain contained in one group joins with that group as a condition.
+    `joined` holds (child column, parent table) pairs already related by a plain key.
+    """
+    names = [c.name for c in dictionary.columns]
+    table_id = f"{dictionary.database}.{dictionary.table}"
+    position = {name: i for i, name in enumerate(names)}
+    single = [
+        (i,)
+        for i, c in enumerate(dictionary.columns)
+        if 2 <= c.distinct <= DICTIONARY_MAX_SCOPE and _key_like(c)
+    ]
+    partition_keys = tuple(
+        position[k]
+        for k in (dictionary.partition.last if dictionary.partition else {})
+        if k in position
+    )
+    scopes = single + ([partition_keys] if len(partition_keys) > 1 else [])
+    codes = [i for i, c in enumerate(dictionary.columns) if _key_like(c) and c.distinct > 1]
+
+    def preference(scope: tuple[int, ...]) -> tuple[int, int]:
+        """Partition keys first, then identifier-like columns (ids over display names)."""
+        in_partition = all(i in partition_keys for i in scope)
+        identifier = all(_ascii_identifier(dictionary.columns[i]) for i in scope)
+        return (int(in_partition), int(identifier))
+
+    groups: dict[tuple[tuple[int, ...], tuple[str, ...], int], set[str]] = defaultdict(set)
+    duplicated: set[tuple[tuple[int, ...], tuple[str, ...], int]] = set()
+    for row in rows:
+        for scope in scopes:
+            scope_values = tuple(row[i] for i in scope)
+            if any(v is None or v in SENTINELS for v in scope_values):
+                continue
+            for c_index in codes:
+                if c_index in scope or row[c_index] is None:
+                    continue
+                key = (scope, scope_values, c_index)
+                if row[c_index] in groups[key]:
+                    duplicated.add(key)
+                groups[key].add(row[c_index])
+    found = []
+    for child in columns:
+        if child.table_id == table_id or not child.complete or len(child.values) < 2:
+            continue
+        if (str(child), table_id) in joined:
+            continue
+        best = None
+        for key, group in groups.items():
+            if key in duplicated:
+                continue
+            # Small integers fit inside any sequence of numeric codes; that is not a binding.
+            if _numeric(child.values) and _numeric(group):
+                continue
+            shared = len(child.values & group)
+            share = shared / len(child.values)
+            if shared >= 2 and share >= 0.9:
+                rank = (share, preference(key[0]), -len(group))
+                if best is None or rank > best[0]:
+                    best = (rank, key, shared, share)
+        if best:
+            _, (scope, scope_values, c_index), shared, share = best
+            found.append(
+                Relationship(
+                    child_table=child.table_id,
+                    parent_table=table_id,
+                    pairs=[Pair(child=child.name, parent=names[c_index])],
+                    evidence=[
+                        Evidence(
+                            child=str(child),
+                            parent=f"{table_id}.{names[c_index]}",
+                            shared=shared,
+                            containment=round(share, 4),
+                            sketch_level=0,
+                        )
+                    ],
+                    parent_conditions=[
+                        Condition(column=names[i], value=v)
+                        for i, v in zip(scope, scope_values, strict=True)
+                    ],
+                )
+            )
+    return found
+
+
+@dataclass
+class LinkResult:
+    relationships: list[Relationship]
+    widespread_values: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+
+
+def discover(
+    profiles: list[TableProfile],
+    filters: dict[str, str],
+    query: Callable[[str], QueryResult],
+    *,
+    measure: bool = True,
+    remaining: Callable[[], int] = lambda: 1,
+) -> LinkResult:
+    columns = candidate_columns(profiles)
+    errors = fill_sketches(columns, filters, query) if measure else []
+    widespread = drop_widespread(columns)
+    keyed, partial = find_candidates(columns)
+    reference = {f"{p.database}.{p.table}" for p in profiles if is_reference(p)}
+    relationships = best_per_child(keyed) + composites(partial, keyed, reference)
+    if measure:
+        joined = {
+            (f"{r.child_table}.{p.child}", r.parent_table) for r in relationships for p in r.pairs
+        }
+        for dictionary in dictionary_tables(profiles):
+            try:
+                rows = query(dictionary_sql(dictionary)).rows
+            except QueryFailed as error:
+                errors.append(f"{dictionary.database}.{dictionary.table}: {error}")
+                continue
+            relationships += scoped_candidates(columns, dictionary, rows, joined)
+    if measure:
+
+        def run(rel: Relationship) -> None:
+            if remaining() <= 0:
+                rel.status, rel.error = "failed", "scan budget exhausted"
+                return
+            sql = fanout_sql(
+                rel, filters.get(rel.child_table, ""), filters.get(rel.parent_table, "")
+            )
+            try:
+                values = [int(v or 0) for v in query(sql).rows[0]]
+            except QueryFailed as error:
+                rel.status, rel.error = "failed", str(error)[:500]
+                return
+            judge(
+                rel,
+                Measurement(
+                    child_rows=values[0],
+                    parent_rows=values[1],
+                    child_matched_rows=values[2],
+                    parent_matched_rows=values[3],
+                    joined_rows=values[4],
+                    max_parent_rows_per_child_key=values[5],
+                    max_child_rows_per_parent_key=values[6],
+                    child_null_key_rows=values[7],
+                ),
+            )
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            list(pool.map(run, relationships))
+    relationships.sort(key=lambda r: (r.status != "join", r.child_table, r.parent_table))
+    return LinkResult(
+        relationships=relationships, widespread_values=widespread[:200], errors=errors
+    )

@@ -129,7 +129,7 @@ describe('app', () => {
   test('analysis runs as a state machine over the worker, profiling tables in parallel', () => {
     const [machine] = Object.values(app.findResources('AWS::StepFunctions::StateMachine'));
     const definition = JSON.stringify(machine.Properties.DefinitionString);
-    for (const action of ['prepare', 'profile', 'finalize', 'fail']) {
+    for (const action of ['prepare', 'profile', 'link', 'finalize', 'fail']) {
       expect(definition).toContain(`\\"action\\":\\"${action}\\"`);
     }
     expect(definition).toContain('\\"MaxConcurrency\\":4');

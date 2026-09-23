@@ -134,12 +134,18 @@ export class AppStack extends Stack {
       ephemeralStorageSize: Size.gibibytes(4),
       memorySize: 2048,
     });
-    const stage = (id: string, action: string, fields: Record<string, string>) =>
+    const stage = (
+      id: string,
+      action: string,
+      fields: Record<string, string>,
+      resultPath?: string,
+    ) =>
       new LambdaInvoke(this, id, {
         lambdaFunction: worker,
         payload: TaskInput.fromObject({ action, ...fields }),
         payloadResponseOnly: true,
         retryOnServiceExceptions: true,
+        resultPath,
       });
     const ids = {
       'project_id.$': '$$.Execution.Input.project_id',
@@ -148,6 +154,7 @@ export class AppStack extends Stack {
     const profileTables = new MapState(this, 'ProfileTables', {
       itemsPath: JsonPath.stringAt('$.tables'),
       maxConcurrency: 4,
+      resultPath: '$.results',
     }).itemProcessor(
       stage('Profile', 'profile', {
         'project_id.$': '$.project_id',
@@ -160,7 +167,14 @@ export class AppStack extends Stack {
       .branch(
         stage('Prepare', 'prepare', ids)
           .next(profileTables)
-          .next(stage('Finalize', 'finalize', { ...ids, 'results.$': '$' })),
+          .next(stage('Link', 'link', ids, '$.link'))
+          .next(
+            stage('Finalize', 'finalize', {
+              ...ids,
+              'results.$': '$.results',
+              'link.$': '$.link',
+            }),
+          ),
       )
       .addCatch(
         stage('RecordFailure', 'fail', { ...ids, 'error.$': '$' }).next(

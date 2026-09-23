@@ -1,0 +1,177 @@
+import sqlglot
+
+from knoria_core.analysis.athena import QueryResult
+from knoria_core.analysis.link import (
+    Measurement,
+    Pair,
+    Relationship,
+    candidate_columns,
+    discover,
+    fanout_sql,
+    hash64,
+    judge,
+    sketch_limit,
+    sketch_sql,
+)
+from knoria_core.analysis.profile import ColumnProfile, PartitionPin, TableProfile, ValueCount
+
+
+def column(name, values, *, counts=None, type_="string", complete=True, non_null=None):
+    counts = counts or [1] * len(values)
+    return ColumnProfile(
+        name=name,
+        type=type_,
+        non_null=non_null if non_null is not None else sum(counts),
+        distinct=len(values),
+        values_complete=complete,
+        values=[ValueCount(value=v, count=c) for v, c in zip(values, counts, strict=True)],
+    )
+
+
+def table(name, columns, *, rows=None, partitioned=False, database="db"):
+    return TableProfile(
+        database=database,
+        table=name,
+        status="profiled",
+        partition_rows=rows,
+        sample_rows=rows or 100,
+        partition=PartitionPin(values={"dt": "2026-09-01"}, partition_count=1, first={}, last={})
+        if partitioned
+        else None,
+        columns=columns,
+    )
+
+
+COUNTRIES = ["KR", "JP", "US", "PH", "AU", "HK", "ID", "TW"]
+COUNTRY = table(
+    "country", [column("code", COUNTRIES), column("name", [f"n{c}" for c in COUNTRIES])], rows=8
+)
+SALES = table(
+    "sales",
+    [
+        column("country_cd", ["KR", "JP", "US", "PH", "_"], counts=[40, 30, 20, 9, 1]),
+        column("paid_dt", ["2026-09-01", "2026-09-02", "2026-09-03"], counts=[30, 30, 40]),
+        column("flag", ["0", "1"], counts=[50, 50]),
+    ],
+    rows=100,
+    partitioned=True,
+)
+
+
+def no_query(sql):
+    raise AssertionError("no query expected offline")
+
+
+def offline(profiles):
+    return discover(profiles, {}, no_query, measure=False).relationships
+
+
+def test_codes_join_their_unique_master_column():
+    [rel] = [r for r in offline([COUNTRY, SALES]) if r.parent_table == "db.country"]
+
+    assert (rel.child_table, rel.pairs) == ("db.sales", [Pair(child="country_cd", parent="code")])
+    assert rel.evidence[0].containment == 1.0  # "_" means no value; it is not compared
+
+
+def test_dates_and_non_key_values_are_not_join_candidates():
+    names = {c.name for c in candidate_columns([SALES])}
+    assert "paid_dt" not in names
+    assert {"country_cd", "flag"} <= names
+
+
+def test_widespread_values_are_ignored():
+    many = [table(f"t{i}", [column("flag", ["0", "1", f"v{i}"])], rows=3) for i in range(8)]
+    assert offline(many) == []
+
+
+def test_a_parent_must_be_unique():
+    # Both sides repeat their values: neither is a key of its table.
+    left = table("a", [column("code", ["x1", "x2", "x3"], counts=[5, 5, 5])], rows=15)
+    right = table("b", [column("code", ["x1", "x2", "x3"], counts=[2, 2, 2])], rows=6)
+    assert offline([left, right]) == []
+
+
+def test_codes_of_one_group_in_a_dictionary_table():
+    dictionary = table(
+        "codes",
+        [
+            column("group_id", ["G1", "G2"], counts=[3, 3]),
+            column("code", ["A", "B", "C"], counts=[2, 2, 2]),
+            column("label", ["a1", "b1", "c1", "a2", "b2", "c2"]),
+        ],
+        rows=6,
+    )
+    fact = table(
+        "user",
+        [column("user_type_cd", ["A", "B"], counts=[5, 5])],
+        rows=10,
+        partitioned=True,
+    )
+    rows = [
+        ["G1", "A", "a1"],
+        ["G1", "B", "b1"],
+        ["G2", "A", "a2"],
+        ["G2", "B", "b2"],
+        ["G2", "C", "c2"],
+        ["G1", "C", "c1"],
+    ]
+
+    def query(sql):
+        if sql.startswith("SELECT CAST"):
+            return QueryResult(["group_id", "code", "label"], rows, 0)
+        return QueryResult([], [["0"] * 8], 0)
+
+    rels = discover([dictionary, fact], {}, query).relationships
+    [scoped] = [r for r in rels if r.parent_conditions]
+    assert scoped.pairs == [Pair(child="user_type_cd", parent="code")]
+    assert scoped.parent_conditions[0].column == "group_id"
+    sql = fanout_sql(scoped, "", "")
+    assert '"group_id" = \'G' in sql
+    sqlglot.parse_one(sql, dialect="trino")
+
+
+def test_sketch_levels_nest_so_domains_compare_across_tables():
+    values = [f"guid-{i}" for i in range(5000)]
+    coarse = {v for v in values if hash64(v) <= sketch_limit(4)}
+    fine = {v for v in values if hash64(v) <= sketch_limit(6)}
+    assert fine <= coarse
+    assert 150 < len(coarse) < 450  # about 5000 / 16
+    sql = sketch_sql(
+        "db",
+        "users",
+        " WHERE \"dt\" = '2026-09-01'",
+        [
+            c
+            for c in candidate_columns(
+                [table("users", [column("guid", values[:300], complete=False)], rows=10_000)]
+            )
+        ],
+    )
+    sqlglot.parse_one(sql, dialect="trino")
+    assert "from_big_endian_64(substr(md5(to_utf8(v)), 1, 8))" in sql
+
+
+def test_measurements_decide_between_joins_and_shared_domains():
+    rel = Relationship(
+        child_table="db.sales",
+        parent_table="db.country",
+        pairs=[Pair(child="c", parent="p")],
+        evidence=[],
+    )
+    judge(
+        rel,
+        Measurement(
+            child_rows=100,
+            parent_rows=8,
+            child_matched_rows=99,
+            parent_matched_rows=4,
+            joined_rows=99,
+            max_parent_rows_per_child_key=1,
+            max_child_rows_per_parent_key=40,
+            child_null_key_rows=0,
+        ),
+    )
+    assert (rel.status, rel.cardinality, rel.inner_safe) == ("join", "N:1", True)
+
+    judge(rel, rel.measurement.model_copy(update={"max_parent_rows_per_child_key": 3}))
+    assert (rel.status, rel.cardinality) == ("shared_domain", "N:M")

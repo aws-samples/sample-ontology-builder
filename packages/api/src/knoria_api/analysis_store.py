@@ -33,6 +33,8 @@ class AnalysisRun(BaseModel):
     scanned_bytes: int = 0
     table_count: int
     tables: list[TableResult] = []
+    # Relationships found by the link stage, by status (join / shared_domain / failed).
+    relationships: dict[str, int] = {}
     started_at: datetime
     finished_at: datetime | None = None
     error: str = ""
@@ -51,6 +53,14 @@ def profile_key(run: AnalysisRun, database: str, table: str) -> str:
         f"projects/{run.project_id}/sources/{run.source_id}/analyses/{run.id}"
         f"/profiles/{database}.{table}.json"
     )
+
+
+def run_prefix(run: AnalysisRun) -> str:
+    return f"projects/{run.project_id}/sources/{run.source_id}/analyses/{run.id}"
+
+
+def relationships_key(run: AnalysisRun) -> str:
+    return f"{run_prefix(run)}/relationships.json"
 
 
 def save_profile(store: ArtifactStore, run: AnalysisRun, profile: TableProfile) -> None:

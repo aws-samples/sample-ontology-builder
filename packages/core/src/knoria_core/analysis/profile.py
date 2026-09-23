@@ -11,6 +11,7 @@ ORC columns). One such column fails the whole query, so on failure the column
 set is bisected until the unreadable columns are isolated.
 """
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -33,12 +34,17 @@ _COMPLEX = ("array<", "map<", "struct<", "row(")
 
 
 class PartitionPin(BaseModel):
-    """The partition the sample was read from, plus the table's partition range."""
+    """The partition the sample was read from, plus the table's partition range.
+
+    Only temporal keys are pinned (to their newest value). Other keys (a code group,
+    a service) split the table into parts that are all needed, so they are read whole.
+    """
 
     values: dict[str, str]
     partition_count: int
     first: dict[str, str]
     last: dict[str, str]
+    temporal_keys: list[str] = []
 
 
 class ValueCount(BaseModel):
@@ -84,8 +90,11 @@ def _profiled(column: Column) -> bool:
     return not column.type.lower().startswith(_COMPLEX)
 
 
+_TEMPORAL = re.compile(r"^\d{4}-?\d{2}(-?\d{2})?([ T]?\d{2}(:?\d{2})?)?$")
+
+
 def pin_partition(session: boto3.Session, table: Table) -> PartitionPin | None:
-    """The newest partition by key values, read from Glue without scanning data."""
+    """The newest temporal partition, read from Glue without scanning data."""
     if not table.partition_keys:
         return None
     keys = [k.name for k in table.partition_keys]
@@ -98,17 +107,24 @@ def pin_partition(session: boto3.Session, table: Table) -> PartitionPin | None:
     if not partitions:
         return None
     partitions.sort()
+    temporal = [
+        index for index, _ in enumerate(keys) if all(_TEMPORAL.match(p[index]) for p in partitions)
+    ]
     as_map = lambda values: dict(zip(keys, values, strict=True))  # noqa: E731
+    newest = max(partitions, key=lambda p: tuple(p[i] for i in temporal)) if temporal else ()
     return PartitionPin(
-        values=as_map(partitions[-1]),
+        values={keys[i]: newest[i] for i in temporal},
         partition_count=len(partitions),
-        first=as_map(partitions[0]),
-        last=as_map(partitions[-1]),
+        first=as_map(min(partitions, key=lambda p: tuple(p[i] for i in temporal)))
+        if temporal
+        else as_map(partitions[0]),
+        last=as_map(newest) if temporal else as_map(partitions[-1]),
+        temporal_keys=[keys[i] for i in temporal],
     )
 
 
 def partition_filter(table: Table, pin: PartitionPin | None) -> str:
-    if pin is None:
+    if pin is None or not pin.values:
         return ""
     types = {k.name: k.type.lower() for k in table.partition_keys}
     clauses = []

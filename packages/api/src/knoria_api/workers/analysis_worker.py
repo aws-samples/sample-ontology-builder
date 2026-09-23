@@ -44,6 +44,7 @@ def _csv_import() -> CsvImportPipeline:
 ACTIONS = {
     "prepare": lambda: _analysis().prepare,
     "profile": lambda: _analysis().profile,
+    "link": lambda: _analysis().link,
     "finalize": lambda: _analysis().finalize,
     "fail": lambda: _analysis().fail,
     "csv_prepare": lambda: _csv_import().prepare,

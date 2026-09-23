@@ -19,20 +19,38 @@ from knoria_api.analysis_store import (
     AnalysisRepository,
     AnalysisRun,
     TableResult,
+    profile_key,
+    relationships_key,
     save_profile,
 )
 from knoria_api.artifacts import ArtifactStore
 from knoria_api.settings import get_settings
 from knoria_api.source_access import session_for, target_for
 from knoria_api.source_store import Source, SourceRepository, load_catalog
-from knoria_core.analysis.profile import ScanBudget, TableProfile, profile_table
+from knoria_core.analysis.athena import QueryResult, run_query
+from knoria_core.analysis.link import discover
+from knoria_core.analysis.profile import ScanBudget, TableProfile, partition_filter, profile_table
 from knoria_core.sources.catalog import Table
 
 ProfileFn = Callable[[Source, Table, ScanBudget], TableProfile]
+# Runs SQL where the source lives; returns the result and bills the scan to the run.
+QueryFactory = Callable[[Source, Callable[[int], None]], Callable[[str], QueryResult]]
 
 
 def profile_source_table(source: Source, table: Table, budget: ScanBudget) -> TableProfile:
     return profile_table(session_for(source), target_for(source, get_settings()), table, budget)
+
+
+def source_query(source: Source, consume: Callable[[int], None]) -> Callable[[str], QueryResult]:
+    session = session_for(source)
+    target = target_for(source, get_settings())
+
+    def query(sql: str) -> QueryResult:
+        result = run_query(session, target, sql, max_rows=50_000)
+        consume(result.scanned_bytes)
+        return result
+
+    return query
 
 
 @dataclass
@@ -41,6 +59,7 @@ class Pipeline:
     sources: SourceRepository
     artifacts: ArtifactStore
     profile_fn: ProfileFn = profile_source_table
+    query_factory: QueryFactory = source_query
 
     def _run(self, event: dict[str, Any]) -> AnalysisRun:
         run = self.runs.get(event["project_id"], event["run_id"])
@@ -79,6 +98,46 @@ class Pipeline:
             error=profile.error,
         ).model_dump()
 
+    def link(self, event: dict[str, Any]) -> dict[str, Any]:
+        """Discover and measure relationships across every profiled table of the run."""
+        run = self._run(event)
+        source = self.sources.get(run.project_id, run.source_id)
+        catalog = load_catalog(self.artifacts, run.catalog_key)
+        self.runs.put(run.model_copy(update={"stage": "link"}))
+        profiles = [
+            TableProfile.model_validate_json(
+                self.artifacts.get_json(profile_key(run, t.database, t.name))
+            )
+            for t in catalog.tables
+        ]
+        tables = {(t.database, t.name): t for t in catalog.tables}
+        filters = {
+            f"{p.database}.{p.table}": partition_filter(tables[(p.database, p.table)], p.partition)
+            for p in profiles
+        }
+        consume = lambda n: self.runs.add_scanned(run.project_id, run.id, n)  # noqa: E731
+        result = discover(
+            profiles,
+            filters,
+            self.query_factory(source, consume),
+            remaining=lambda: run.budget_bytes - self._scanned(run),
+        )
+        self.artifacts.put_json(
+            relationships_key(run),
+            json.dumps(
+                {
+                    "relationships": [r.model_dump() for r in result.relationships],
+                    "widespread_values": result.widespread_values,
+                    "errors": result.errors,
+                },
+                ensure_ascii=False,
+            ),
+        )
+        counts: dict[str, int] = {}
+        for rel in result.relationships:
+            counts[rel.status] = counts.get(rel.status, 0) + 1
+        return {"relationships": counts}
+
     def _scanned(self, run: AnalysisRun) -> int:
         current = self.runs.get(run.project_id, run.id)
         return current.scanned_bytes if current else 0
@@ -91,6 +150,7 @@ class Pipeline:
                 "status": "succeeded",
                 "stage": "done",
                 "tables": tables,
+                "relationships": (event.get("link") or {}).get("relationships", {}),
                 "finished_at": datetime.now(UTC),
             }
         )
@@ -147,7 +207,8 @@ class InlineStarter:
         try:
             items = self._pipeline.prepare(ids)["tables"]
             results = [self._pipeline.profile(item) for item in items]
-            self._pipeline.finalize({**ids, "results": results})
+            linked = self._pipeline.link(ids)
+            self._pipeline.finalize({**ids, "results": results, "link": linked})
         except Exception as error:
             self._pipeline.fail(
                 {**ids, "error": {"Error": type(error).__name__, "Cause": str(error)}}

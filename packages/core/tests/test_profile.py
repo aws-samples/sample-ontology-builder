@@ -202,3 +202,34 @@ def test_large_partitions_are_sampled_across_all_rows(session):
 def test_small_partitions_are_read_whole():
     assert sample_percent(4_000, 5_000) == 100.0
     assert sample_percent(None, 5_000) == 100.0
+
+
+def test_only_temporal_partition_keys_are_pinned(session):
+    glue = boto3.client("glue")
+    glue.create_table(
+        DatabaseName="dw",
+        TableInput={
+            "Name": "codes",
+            "StorageDescriptor": {"Columns": [{"Name": "code", "Type": "string"}]},
+            "PartitionKeys": [{"Name": "group_id", "Type": "string"}],
+        },
+    )
+    for group in ("G10001", "G60006"):
+        glue.create_partition(
+            DatabaseName="dw",
+            TableName="codes",
+            PartitionInput={"Values": [group], "StorageDescriptor": {}},
+        )
+    codes = Table(
+        database="dw",
+        name="codes",
+        columns=[Column(name="code", type="string")],
+        partition_keys=[Column(name="group_id", type="string")],
+    )
+
+    pin = pin_partition(session, codes)
+
+    # A code group is not "the newest"; every group is needed.
+    assert pin.values == {} and pin.temporal_keys == []
+    assert partition_filter(codes, pin) == ""
+    assert pin_partition(session, SALES).temporal_keys == ["base_dt"]

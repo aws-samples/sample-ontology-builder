@@ -144,6 +144,25 @@ class FakeWarehouse:
         )
 
 
+class FakeSourceQueries:
+    """Athena where the source lives: every query succeeds and returns no rows."""
+
+    def __init__(self):
+        self.sql: list[str] = []
+
+    def __call__(self, source, consume):
+        def query(sql):
+            self.sql.append(sql)
+            return QueryResult([], [], 0)
+
+        return query
+
+
+@pytest.fixture
+def source_queries() -> FakeSourceQueries:
+    return FakeSourceQueries()
+
+
 @pytest.fixture
 def warehouse() -> FakeWarehouse:
     return FakeWarehouse()
@@ -155,12 +174,13 @@ def settings() -> Settings:
 
 
 @pytest.fixture
-def app(settings, connector, profiler, warehouse):
+def app(settings, connector, profiler, warehouse, source_queries):
     return create_app(
         settings=settings,
         authenticator=HeaderAuthenticator(),
         athena_glue=connector,
         profile_fn=profiler,
+        query_factory=source_queries,
         csv_warehouse=warehouse,
     )
 
