@@ -26,6 +26,8 @@ class ProjectRepository(Protocol):
 
     def get(self, project_id: str) -> Project | None: ...
 
+    def add_member(self, project_id: str, sub: str, role: Role) -> None: ...
+
     def role_of(self, project_id: str, sub: str) -> Role | None: ...
 
     def list_for(self, sub: str) -> list[tuple[Project, Role]]:
@@ -46,6 +48,9 @@ class InMemoryProjectRepository:
     def get(self, project_id: str) -> Project | None:
         return self._projects.get(project_id)
 
+    def add_member(self, project_id: str, sub: str, role: Role) -> None:
+        self._roles[(project_id, sub)] = role
+
     def role_of(self, project_id: str, sub: str) -> Role | None:
         return self._roles.get((project_id, sub))
 
@@ -63,6 +68,15 @@ def _project_key(project_id: str) -> dict[str, str]:
 
 def _member_key(project_id: str, sub: str) -> dict[str, str]:
     return {"PK": f"PROJECT#{project_id}", "SK": f"MEMBER#{sub}"}
+
+
+def _member_item(project_id: str, sub: str, role: Role) -> dict[str, str]:
+    return {
+        **_member_key(project_id, sub),
+        "role": role.value,
+        "GSI1PK": f"USER#{sub}",
+        "GSI1SK": f"PROJECT#{project_id}",
+    }
 
 
 def _to_project(item: dict[str, Any]) -> Project:
@@ -104,12 +118,7 @@ class DynamoProjectRepository:
                 {
                     "Put": {
                         "TableName": name,
-                        "Item": {
-                            **_member_key(project.id, owner_sub),
-                            "role": Role.OWNER.value,
-                            "GSI1PK": f"USER#{owner_sub}",
-                            "GSI1SK": f"PROJECT#{project.id}",
-                        },
+                        "Item": _member_item(project.id, owner_sub, Role.OWNER),
                         "ConditionExpression": "attribute_not_exists(PK)",
                     }
                 },
@@ -119,6 +128,9 @@ class DynamoProjectRepository:
     def get(self, project_id: str) -> Project | None:
         item = self._table.get_item(Key=_project_key(project_id)).get("Item")
         return _to_project(item) if item else None
+
+    def add_member(self, project_id: str, sub: str, role: Role) -> None:
+        self._table.put_item(Item=_member_item(project_id, sub, role))
 
     def role_of(self, project_id: str, sub: str) -> Role | None:
         item = self._table.get_item(Key=_member_key(project_id, sub)).get("Item")

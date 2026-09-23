@@ -1,0 +1,121 @@
+import pytest
+
+from knoria_api.access import Role
+
+CONFIG = {
+    "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
+    "region": "ap-northeast-2",
+    "databases": ["game_dw"],
+    "workgroup": "primary",
+    "output_location": "s3://results/athena/",
+}
+
+
+@pytest.fixture
+def project_id(client, as_user):
+    return client.post("/projects", json={"name": "p"}, headers=as_user("alice")).json()["id"]
+
+
+def create_source(client, project_id, as_user, user="alice"):
+    return client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "게임 DW", "config": CONFIG},
+        headers=as_user(user),
+    )
+
+
+def test_connection_test_lists_databases(client, project_id, as_user, connector):
+    response = client.post(
+        f"/projects/{project_id}/sources/athena-glue/databases",
+        json={"role_arn": CONFIG["role_arn"], "region": "ap-northeast-2"},
+        headers=as_user("alice"),
+    )
+
+    assert response.json() == {"databases": ["game_dw", "game_meta"]}
+    assert connector.sessions == [project_id]
+
+
+def test_unreachable_source_is_a_readable_422(client, project_id, as_user, connector):
+    connector.fail = True
+    response = client.post(
+        f"/projects/{project_id}/sources/athena-glue/databases",
+        json={"role_arn": CONFIG["role_arn"], "region": "ap-northeast-2"},
+        headers=as_user("alice"),
+    )
+
+    assert response.status_code == 422
+    assert "AccessDenied" in response.json()["detail"]
+
+
+def test_create_captures_and_stores_the_catalog(client, project_id, as_user):
+    source = create_source(client, project_id, as_user).json()
+
+    assert source["capture"]["table_count"] == 2
+    assert client.get(f"/projects/{project_id}/sources", headers=as_user("alice")).json() == {
+        "sources": [source]
+    }
+    catalog = client.get(
+        f"/projects/{project_id}/sources/{source['id']}/catalog", headers=as_user("alice")
+    ).json()
+    assert [t["name"] for t in catalog["tables"]] == ["sales_txn", "user_mst"]
+
+
+def test_a_source_that_cannot_be_captured_is_not_saved(client, project_id, as_user, connector):
+    connector.fail = True
+
+    assert create_source(client, project_id, as_user).status_code == 422
+    assert client.get(f"/projects/{project_id}/sources", headers=as_user("alice")).json() == {
+        "sources": []
+    }
+
+
+def test_recapture_picks_up_added_and_removed_tables(client, project_id, as_user, connector):
+    source = create_source(client, project_id, as_user).json()
+    connector.tables = ["sales_txn", "refund_txn", "country_bas"]
+
+    updated = client.post(
+        f"/projects/{project_id}/sources/{source['id']}/capture", headers=as_user("alice")
+    ).json()
+
+    assert updated["capture"]["table_count"] == 3
+    assert updated["capture"]["catalog_key"] != source["capture"]["catalog_key"]
+
+
+def test_failed_recapture_keeps_the_previous_catalog(client, project_id, as_user, connector):
+    source = create_source(client, project_id, as_user).json()
+    connector.fail = True
+
+    response = client.post(
+        f"/projects/{project_id}/sources/{source['id']}/capture", headers=as_user("alice")
+    )
+
+    assert response.status_code == 422
+    kept = client.get(
+        f"/projects/{project_id}/sources/{source['id']}", headers=as_user("alice")
+    ).json()
+    assert kept["capture"] == source["capture"]
+    assert "AccessDenied" in kept["last_error"]
+
+
+def test_viewers_read_but_cannot_connect(app, client, project_id, as_user):
+    source = create_source(client, project_id, as_user).json()
+    app.state.projects.add_member(project_id, "vera", Role.VIEWER)
+
+    assert client.get(f"/projects/{project_id}/sources", headers=as_user("vera")).status_code == 200
+    assert create_source(client, project_id, as_user, user="vera").status_code == 403
+    recapture = client.post(
+        f"/projects/{project_id}/sources/{source['id']}/capture", headers=as_user("vera")
+    )
+    assert recapture.status_code == 403
+
+
+def test_non_members_cannot_see_sources(client, project_id, as_user):
+    create_source(client, project_id, as_user)
+
+    assert client.get(f"/projects/{project_id}/sources", headers=as_user("bob")).status_code == 404
+    assert create_source(client, project_id, as_user, user="bob").status_code == 404
+
+
+def test_unknown_source_is_404(client, project_id, as_user):
+    response = client.get(f"/projects/{project_id}/sources/source-x", headers=as_user("alice"))
+    assert response.status_code == 404

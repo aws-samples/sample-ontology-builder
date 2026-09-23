@@ -1,0 +1,136 @@
+import boto3
+import pytest
+from moto import mock_aws
+from pydantic import ValidationError
+
+from knoria_core.sources.athena_glue import (
+    AthenaGlueAccess,
+    AthenaGlueConfig,
+    SourceUnreachable,
+    assume,
+    capture_catalog,
+    list_databases,
+)
+
+ROLE = "arn:aws:iam::123456789012:role/CustomerDataAccess"
+ACCESS = AthenaGlueAccess(role_arn=ROLE, region="ap-northeast-2")
+
+
+@pytest.fixture
+def aws(monkeypatch):
+    for name in ("AWS_PROFILE", "AWS_REGION"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")
+    with mock_aws():
+        glue = boto3.client("glue", region_name="ap-northeast-2")
+        for database in ("game_dw", "game_meta", "unrelated"):
+            glue.create_database(DatabaseInput={"Name": database})
+        glue.create_table(
+            DatabaseName="game_dw",
+            TableInput={
+                "Name": "sales_txn",
+                "Description": "결제 건별 적재",
+                "TableType": "EXTERNAL_TABLE",
+                "StorageDescriptor": {
+                    "Location": "s3://lake/sales/",
+                    "Columns": [
+                        {"Name": "guid", "Type": "string", "Comment": "플랫폼 유저 ID"},
+                        {"Name": "payment_amount", "Type": "decimal(18,2)"},
+                    ],
+                },
+                "PartitionKeys": [{"Name": "base_dt", "Type": "string", "Comment": "기준일"}],
+            },
+        )
+        glue.create_table(
+            DatabaseName="game_meta",
+            TableInput={
+                "Name": "country_bas",
+                "Parameters": {"comment": "국가 코드"},
+                "StorageDescriptor": {"Columns": [{"Name": "country_cd", "Type": "string"}]},
+            },
+        )
+        yield
+
+
+def test_lists_databases_through_the_customer_role(aws):
+    assert list_databases(assume(ACCESS, "project-1")) == ["game_dw", "game_meta", "unrelated"]
+
+
+def test_captures_only_selected_databases_with_descriptions(aws):
+    catalog = capture_catalog(assume(ACCESS, "project-1"), ["game_meta", "game_dw"])
+
+    assert catalog.databases == ["game_dw", "game_meta"]
+    assert [t.qualified_name for t in catalog.tables] == [
+        "game_dw.sales_txn",
+        "game_meta.country_bas",
+    ]
+    sales = catalog.tables[0]
+    assert sales.description == "결제 건별 적재"
+    assert [(c.name, c.type, c.description) for c in sales.columns] == [
+        ("guid", "string", "플랫폼 유저 ID"),
+        ("payment_amount", "decimal(18,2)", ""),
+    ]
+    assert [c.name for c in sales.partition_keys] == ["base_dt"]
+    # Athena/Hive tables often keep the description in Parameters.comment.
+    assert catalog.tables[1].description == "국가 코드"
+
+
+def test_a_missing_database_is_reported_not_skipped(aws):
+    with pytest.raises(SourceUnreachable, match="테이블 목록을 읽지 못했습니다"):
+        capture_catalog(assume(ACCESS, "project-1"), ["does_not_exist"])
+
+
+def test_session_name_satisfies_the_customer_trust(aws, monkeypatch):
+    seen = {}
+    real = boto3.client
+
+    def spy(service, **kwargs):
+        client = real(service, **kwargs)
+        if service == "sts":
+            original = client.assume_role
+
+            def assume_role(**request):
+                seen.update(request)
+                return original(**request)
+
+            client.assume_role = assume_role
+        return client
+
+    monkeypatch.setattr(boto3, "client", spy)
+    assume(ACCESS.model_copy(update={"external_id": "ext-1"}), "project-" + "x" * 80)
+
+    assert seen["RoleSessionName"].startswith("text2sql-")
+    assert len(seen["RoleSessionName"]) <= 64
+    assert seen["ExternalId"] == "ext-1"
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("role_arn", "arn:aws:iam::123:role/x"),
+        ("role_arn", "arn:aws:iam::123456789012:user/x"),
+        ("region", "seoul"),
+        ("output_location", "https://bucket/results"),
+        ("databases", []),
+    ],
+)
+def test_config_rejects_malformed_input(field, value):
+    valid = {
+        "role_arn": ROLE,
+        "region": "ap-northeast-2",
+        "databases": ["game_dw"],
+        "output_location": "s3://results/athena",
+    }
+    with pytest.raises(ValidationError):
+        AthenaGlueConfig(**(valid | {field: value}))
+
+
+def test_output_location_is_normalized_to_a_prefix():
+    config = AthenaGlueConfig(
+        role_arn=f"  {ROLE} ",
+        region="ap-northeast-2",
+        databases=["game_dw"],
+        output_location="s3://results/athena",
+    )
+    assert config.role_arn == ROLE
+    assert config.output_location == "s3://results/athena/"

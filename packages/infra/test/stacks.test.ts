@@ -24,6 +24,8 @@ beforeAll(() => {
     env,
     repoRoot,
     table: dataStack.table,
+    artifacts: dataStack.artifacts,
+    dbAccessRoleName: 'text2sql-api-role',
     webAssetPath: web,
     localOrigins: ['http://localhost:4400'],
   });
@@ -32,6 +34,13 @@ beforeAll(() => {
 });
 
 describe('data', () => {
+  test('captured catalogs go to a versioned, retained bucket', () => {
+    data.hasResource('AWS::S3::Bucket', {
+      DeletionPolicy: 'Retain',
+      Properties: Match.objectLike({ VersioningConfiguration: { Status: 'Enabled' } }),
+    });
+  });
+
   test('the table is protected and has the user index', () => {
     data.hasResource('AWS::DynamoDB::GlobalTable', {
       DeletionPolicy: 'Retain',
@@ -85,6 +94,31 @@ describe('app', () => {
         CachePolicyId: '4135ea2d-6df8-44a3-9df3-4b5a84be39ad', // Managed-CachingDisabled
       }),
     ]);
+  });
+
+  test('the API runs as the existing DB access role and CDK never creates an IAM role for it', () => {
+    const [fn] = Object.values(
+      app.findResources('AWS::Lambda::Function', {
+        Properties: { Handler: 'knoria_api.lambda_handler.handler' },
+      }),
+    );
+    expect(JSON.stringify(fn.Properties.Role)).toContain('role/text2sql-api-role');
+    const roles = Object.values(app.findResources('AWS::IAM::Role'));
+    expect(roles.some((r) => r.Properties.RoleName === 'text2sql-api-role')).toBe(false);
+  });
+
+  test('the DB access role may assume customer roles only as text2sql-* sessions', () => {
+    app.hasResourceProperties('AWS::IAM::Policy', {
+      Roles: ['text2sql-api-role'],
+      PolicyDocument: {
+        Statement: Match.arrayWith([
+          Match.objectLike({
+            Action: 'sts:AssumeRole',
+            Condition: { StringLike: { 'sts:RoleSessionName': 'text2sql-*' } },
+          }),
+        ]),
+      },
+    });
   });
 
   test('the local dev server is an allowed OAuth callback', () => {

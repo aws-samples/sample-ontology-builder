@@ -4,10 +4,10 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, StringConstraints
 
-from knoria_api.access import Role
+from knoria_api.access import Role, require
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.repository import Project, ProjectRepository
 
@@ -66,9 +66,4 @@ def create_project(body: ProjectInput, principal: CurrentPrincipal, repo: Reposi
 
 @router.get("/{project_id}")
 def get_project(project_id: str, principal: CurrentPrincipal, repo: Repository) -> ProjectOut:
-    # Non-members get the same 404 as a missing project, so existence is not revealed.
-    role = repo.role_of(project_id, principal.sub)
-    project = repo.get(project_id) if role else None
-    if project is None or role is None:
-        raise HTTPException(404, "프로젝트를 찾을 수 없습니다.")
-    return ProjectOut.of(project, role)
+    return ProjectOut.of(*require(repo, project_id, principal.sub, Role.VIEWER))

@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     cognito_client_id: str = ""
     # Empty means in-memory storage, for local development and tests.
     table_name: str = ""
+    artifact_bucket: str = ""
 
     @model_validator(mode="after")
     def _cognito_is_configured(self) -> Settings:

@@ -9,5 +9,6 @@ cdk.out/
 .env.local
 .DS_Store
 cdk-outputs.json
+# Never uploaded: local credentials and customer-specific notes (e.g. docs/local/CUSTOMER.md).
 local.env
 docs/local/

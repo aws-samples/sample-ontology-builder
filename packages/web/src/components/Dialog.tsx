@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import './ui.css';
 
 /** Native modal dialog: focus trapping, Escape and backdrop come from the platform. */
@@ -8,11 +8,17 @@ export function Dialog({
   title,
   onClose,
   children,
+  wide = false,
+  className,
+  style,
 }: {
   open: boolean;
   title: string;
   onClose: () => void;
   children: ReactNode;
+  wide?: boolean;
+  className?: string;
+  style?: CSSProperties;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
 
@@ -24,7 +30,13 @@ export function Dialog({
   }, [open]);
 
   return (
-    <dialog ref={ref} className="dialog" aria-label={title} onClose={onClose}>
+    <dialog
+      ref={ref}
+      className={['dialog', wide && 'dialog-wide', className].filter(Boolean).join(' ')}
+      style={style}
+      aria-label={title}
+      onClose={onClose}
+    >
       <header className="dialog-header">
         <h2>{title}</h2>
         <button type="button" className="dialog-close" aria-label="닫기" onClick={onClose}>

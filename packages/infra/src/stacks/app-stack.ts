@@ -15,8 +15,9 @@ import {
 import { HttpOrigin, S3BucketOrigin } from 'aws-cdk-lib/aws-cloudfront-origins';
 import { AccountRecovery, OAuthScope, UserPool } from 'aws-cdk-lib/aws-cognito';
 import type { ITableV2 } from 'aws-cdk-lib/aws-dynamodb';
+import { Effect, PolicyStatement, Role } from 'aws-cdk-lib/aws-iam';
 import { LogGroup, RetentionDays } from 'aws-cdk-lib/aws-logs';
-import { BlockPublicAccess, Bucket, BucketEncryption } from 'aws-cdk-lib/aws-s3';
+import { BlockPublicAccess, Bucket, BucketEncryption, type IBucket } from 'aws-cdk-lib/aws-s3';
 import { BucketDeployment, Source } from 'aws-cdk-lib/aws-s3-deployment';
 import type { Construct } from 'constructs';
 import { PythonFunction } from '../constructs/python-function.js';
@@ -24,6 +25,12 @@ import { PythonFunction } from '../constructs/python-function.js';
 export interface AppStackProps extends StackProps {
   repoRoot: string;
   table: ITableV2;
+  artifacts: IBucket;
+  /**
+   * Existing IAM role the API runs as. Customer roles trust it by name, so it lives
+   * outside every stack; CDK only attaches policies to it.
+   */
+  dbAccessRoleName: string;
   /** Built web app (packages/web/dist). */
   webAssetPath: string;
   /** Extra OAuth callback origins, e.g. the local dev server. */
@@ -67,16 +74,33 @@ export class AppStack extends Stack {
     });
 
     // API: FastAPI on Lambda behind an HTTP API, reached through CloudFront at /api/*.
+    const apiRole = Role.fromRoleName(this, 'DbAccessRole', props.dbAccessRoleName, {
+      mutable: true,
+    });
+    const apiLogs = new LogGroup(this, 'ApiLogs', {
+      retention: RetentionDays.ONE_MONTH,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
     const apiFunction = new PythonFunction(this, 'ApiFunction', {
       repoRoot: props.repoRoot,
       uvPackage: 'knoria-api',
       handler: 'knoria_api.lambda_handler.handler',
-      logGroup: new LogGroup(this, 'ApiLogs', {
-        retention: RetentionDays.ONE_MONTH,
-        removalPolicy: RemovalPolicy.DESTROY,
-      }),
+      role: apiRole,
+      logGroup: apiLogs,
     });
-    props.table.grantReadWriteData(apiFunction);
+    // An imported role cannot take AWS managed policies, so grant logging directly.
+    apiLogs.grantWrite(apiRole);
+    props.table.grantReadWriteData(apiRole);
+    props.artifacts.grantReadWrite(apiRole);
+    apiRole.addToPrincipalPolicy(
+      new PolicyStatement({
+        effect: Effect.ALLOW,
+        actions: ['sts:AssumeRole'],
+        resources: ['*'],
+        // Customer roles admit only sessions named text2sql-*.
+        conditions: { StringLike: { 'sts:RoleSessionName': 'text2sql-*' } },
+      }),
+    );
     const httpApi = new HttpApi(this, 'HttpApi', {
       defaultIntegration: new HttpLambdaIntegration('Api', apiFunction),
     });
@@ -124,6 +148,7 @@ export class AppStack extends Stack {
     apiFunction.addEnvironment('KNORIA_COGNITO_USER_POOL_ID', userPool.userPoolId);
     apiFunction.addEnvironment('KNORIA_COGNITO_CLIENT_ID', client.userPoolClientId);
     apiFunction.addEnvironment('KNORIA_TABLE_NAME', props.table.tableName);
+    apiFunction.addEnvironment('KNORIA_ARTIFACT_BUCKET', props.artifacts.bucketName);
 
     const runtimeConfig = {
       auth: 'cognito',

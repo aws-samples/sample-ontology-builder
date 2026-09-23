@@ -1,0 +1,158 @@
+import { ArrowLeft, ArrowRight, ArrowUpRight, Database, Plus } from 'lucide-react';
+import type { CSSProperties } from 'react';
+import { Link } from 'react-router';
+import { Button } from '../../components/Button';
+import { Dialog } from '../../components/Dialog';
+import type { Source } from '../../lib/sources';
+import { displayValue, type SourceKind, type SourceSummary } from './SourcesPanel';
+
+const COMING: Partial<Record<SourceKind, string>> = {
+  knowledge: 'DB 분석이 끝나면 테이블·컬럼에서 찾은 업무 개념과 계산 정의가 여기에 모입니다.',
+  documents: '문서를 올리면 원문을 분석해 개념과 연결합니다. 다음 단계에서 제공합니다.',
+  apis: 'API를 등록하면 데이터의 식별자로 최신 값을 조회합니다. 다음 단계에서 제공합니다.',
+};
+
+function DatabaseView({
+  projectId,
+  sources,
+  canEdit,
+  onConnect,
+  onNavigate,
+}: {
+  projectId: string;
+  sources: Source[] | undefined;
+  canEdit: boolean;
+  onConnect: () => void;
+  onNavigate: () => void;
+}) {
+  if (!sources) return <p className="page-status">불러오는 중</p>;
+  return (
+    <>
+      {sources.length === 0 ? (
+        <p className="sources-empty-copy">
+          아직 연결된 데이터가 없습니다. 데이터베이스를 연결해 시작하세요.
+        </p>
+      ) : (
+        <ul className="database-rows">
+          {sources.map((source) => (
+            <li key={source.id} className="database-row">
+              <Database size={20} aria-hidden="true" />
+              <span>
+                <strong>{source.name}</strong>
+                <small>
+                  {source.config.databases.join(' · ')} · 테이블 {source.capture.table_count}개
+                </small>
+              </span>
+              <Link
+                className="button button-secondary"
+                to={`/projects/${encodeURIComponent(projectId)}/sources/${source.id}`}
+                onClick={onNavigate}
+              >
+                테이블 보기
+                <ArrowUpRight size={15} aria-hidden="true" />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+      {canEdit && (
+        <div className="sources-modal-actions">
+          <Button variant={sources.length === 0 ? 'primary' : 'secondary'} onClick={onConnect}>
+            <Plus size={16} aria-hidden="true" />
+            연결하기
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function SourcesModal({
+  projectId,
+  open,
+  selected,
+  origin,
+  items,
+  sources,
+  canEdit,
+  onSelect,
+  onClose,
+  onConnect,
+}: {
+  projectId: string;
+  open: boolean;
+  selected: SourceKind | undefined;
+  origin: CSSProperties;
+  items: SourceSummary[];
+  sources: Source[] | undefined;
+  canEdit: boolean;
+  onSelect: (kind: SourceKind | undefined) => void;
+  onClose: () => void;
+  onConnect: () => void;
+}) {
+  const chosen = items.find((item) => item.kind === selected);
+  return (
+    <Dialog
+      open={open}
+      title={chosen?.title ?? '소스'}
+      onClose={onClose}
+      className="sources-modal"
+      style={origin}
+    >
+      {chosen ? (
+        <div className="sources-modal-view" key={chosen.kind}>
+          <button type="button" className="sources-modal-back" onClick={() => onSelect(undefined)}>
+            <ArrowLeft size={15} aria-hidden="true" />
+            소스 목록
+          </button>
+          <p className="sources-modal-intro">{chosen.caption}</p>
+          {chosen.kind === 'databases' ? (
+            <DatabaseView
+              projectId={projectId}
+              sources={sources}
+              canEdit={canEdit}
+              onConnect={onConnect}
+              onNavigate={onClose}
+            />
+          ) : (
+            <p className="sources-empty-copy">{COMING[chosen.kind]}</p>
+          )}
+        </div>
+      ) : (
+        <div className="sources-modal-view" key="directory">
+          <p className="sources-modal-intro">소스를 선택해 자세히 살펴보세요.</p>
+          <div className="sources-directory">
+            {items.map((item) => (
+              <button
+                key={item.kind}
+                type="button"
+                className={`sources-category sources-category-${item.kind}`}
+                aria-label={`${item.title} 보기`}
+                onClick={() => onSelect(item.kind)}
+              >
+                <span className="sources-category-top">
+                  <span className="sources-symbol" aria-hidden="true">
+                    <item.icon size={22} />
+                  </span>
+                  <ArrowRight size={17} aria-hidden="true" />
+                </span>
+                <span className="sources-category-heading">
+                  <strong>{item.title}</strong>
+                  <span>{displayValue(item.value)}</span>
+                </span>
+                <span className="sources-category-caption">{item.caption}</span>
+                <span className="sources-category-status">
+                  {item.value === null
+                    ? '준비 중'
+                    : item.kind === 'databases' && item.value === 0
+                      ? '데이터베이스를 연결해 시작하세요'
+                      : '요약 보기'}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </Dialog>
+  );
+}

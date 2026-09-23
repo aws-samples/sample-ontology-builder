@@ -22,6 +22,8 @@ new AppStack(app, 'Knoria-App', {
   env,
   repoRoot,
   table: data.table,
+  artifacts: data.artifacts,
+  dbAccessRoleName: 'text2sql-api-role',
   webAssetPath,
   localOrigins: ['http://localhost:4400'],
 });

@@ -75,3 +75,11 @@ def test_list_for_returns_only_the_users_projects_beyond_one_batch(repo):
     assert {p.id for p, _ in listed} == {f"project-{i:03}" for i in range(130)}
     assert all(role is Role.OWNER for _, role in listed)
     assert [p.id for p, _ in repo.list_for("bob")] == ["project-999"]
+
+
+def test_added_members_see_the_project_with_their_role(repo):
+    repo.create(project(1), owner_sub="alice")
+    repo.add_member("project-001", "bob", Role.VIEWER)
+
+    assert repo.role_of("project-001", "bob") is Role.VIEWER
+    assert repo.list_for("bob") == [(project(1), Role.VIEWER)]
