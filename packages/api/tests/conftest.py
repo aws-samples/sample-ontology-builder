@@ -184,6 +184,26 @@ def fake_interpret(table, profile, relationships, neighbours):
     )
 
 
+class FakeModel:
+    """Bedrock converse that always answers with `spec` through the tool."""
+
+    def __init__(self):
+        self.spec: dict = {"answerable": False, "reason": "모름"}
+        self.questions: list[str] = []
+
+    def converse(self, **request):
+        self.questions.append(request["messages"][-1]["content"][0]["text"])
+        return {
+            "output": {"message": {"content": [{"toolUse": {"input": self.spec}}]}},
+            "usage": {"inputTokens": 1, "outputTokens": 1},
+        }
+
+
+@pytest.fixture
+def model() -> FakeModel:
+    return FakeModel()
+
+
 @pytest.fixture
 def source_queries() -> FakeSourceQueries:
     return FakeSourceQueries()
@@ -200,7 +220,7 @@ def settings() -> Settings:
 
 
 @pytest.fixture
-def app(settings, connector, profiler, warehouse, source_queries):
+def app(settings, connector, profiler, warehouse, source_queries, model):
     return create_app(
         settings=settings,
         authenticator=HeaderAuthenticator(),
@@ -209,6 +229,7 @@ def app(settings, connector, profiler, warehouse, source_queries):
         query_factory=source_queries,
         interpret_fn=fake_interpret,
         csv_warehouse=warehouse,
+        model_client=lambda: model,
     )
 
 

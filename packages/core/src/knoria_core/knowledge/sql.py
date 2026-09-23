@@ -48,14 +48,18 @@ _AGGREGATES = {
 }
 
 
-def condition_sql(table: TableKnowledge, column: str, op: str, value: str | list[str]) -> str:
+def condition_sql(
+    table: TableKnowledge, column: str, op: str, value: str | list[str], ref: str | None = None
+) -> str:
+    """`ref` is how the query names the column (e.g. `t0."guid"`); default its bare name."""
     kind = column_type(table, column)
+    target = ref or ident(column)
     if op in {"in", "not in"}:
         values = value if isinstance(value, list) else [value]
         rendered = ", ".join(typed_literal(kind, v) for v in values)
-        return f"{ident(column)} {op.upper()} ({rendered})"
+        return f"{target} {op.upper()} ({rendered})"
     single = value[0] if isinstance(value, list) else value
-    return f"{ident(column)} {op} {typed_literal(kind, single)}"
+    return f"{target} {op} {typed_literal(kind, single)}"
 
 
 def partition_sql(table: TableKnowledge) -> list[str]:

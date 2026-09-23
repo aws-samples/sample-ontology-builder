@@ -4,6 +4,7 @@
     uv run python scripts/knoria_ops.py analyze <project_id> <source_id> [--wait]
     uv run python scripts/knoria_ops.py run <project_id> <run_id>
     uv run python scripts/knoria_ops.py republish <project_id> <run_id>
+    uv run python scripts/knoria_ops.py ask <project_id> "<question>" ["<question>" ...]
 
 Settings are read from the deployed API function's environment, so the script acts
 on exactly what the API sees. Runs with the operator's AWS credentials (AWS_PROFILE).
@@ -61,6 +62,9 @@ def main() -> None:
     republish = commands.add_parser("republish")
     republish.add_argument("project_id")
     republish.add_argument("run_id")
+    ask = commands.add_parser("ask")
+    ask.add_argument("project_id")
+    ask.add_argument("questions", nargs="+")
     args = parser.parse_args()
 
     if args.command == "republish":
@@ -85,6 +89,33 @@ def main() -> None:
     settings = get_settings()
     runs = DynamoAnalysisRepository(settings.table_name)
     sources = DynamoSourceRepository(settings.table_name)
+
+    if args.command == "ask":
+        import uuid
+        from datetime import UTC, datetime
+
+        from knoria_api.question_store import DynamoQuestionRepository, Question
+
+        questions = DynamoQuestionRepository(settings.table_name)
+        worker = deployed_function("AnalysisWorker")
+        for text in args.questions:
+            now = datetime.now(UTC)
+            question = Question(
+                id=f"question-{now:%Y%m%d%H%M%S}-{uuid.uuid4().hex[:6]}",
+                project_id=args.project_id,
+                question=text,
+                asked_by="ops",
+                asked_at=now,
+                status="running",
+            )
+            questions.put(question)
+            # Synchronously, so the answer can be printed; the API invokes without waiting.
+            invoke(
+                worker, {"action": "ask", "project_id": args.project_id, "question_id": question.id}
+            )
+            answered = questions.get(args.project_id, question.id)
+            print(json.dumps(answered.model_dump(mode="json"), ensure_ascii=False, indent=1))
+        return
 
     if args.command == "sources":
         table = boto3.resource("dynamodb").Table(settings.table_name)

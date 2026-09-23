@@ -1,0 +1,94 @@
+"""Answer a question: spec, SQL, execution, and results with code names."""
+
+import time
+from collections.abc import Callable
+from datetime import date
+from typing import Any
+
+from pydantic import BaseModel
+
+from knoria_core.analysis.athena import QueryFailed, QueryResult
+from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.query.compile import CompileError, compile_spec
+from knoria_core.query.intent import IntentError, to_spec
+from knoria_core.query.spec import QuerySpec
+
+
+class Answer(BaseModel):
+    question: str
+    status: str  # answered | not_answerable | failed
+    spec: QuerySpec | None = None
+    sql: str = ""
+    columns: list[str] = []
+    rows: list[list[str | None]] = []
+    notes: list[str] = []
+    message: str = ""
+    knowledge_version: int
+    elapsed_ms: dict[str, int] = {}
+    tokens: dict[str, int] = {}
+    scanned_bytes: int = 0
+
+
+def answer(
+    question: str,
+    snapshot: KnowledgeSnapshot,
+    *,
+    client: Any,
+    model_id: str,
+    run_sql: Callable[[str, str], QueryResult],
+    today: date,
+) -> Answer:
+    """`run_sql(base_table, sql)` runs where the base table's source lives."""
+    result = Answer(question=question, status="failed", knowledge_version=snapshot.version)
+    started = time.monotonic()
+    try:
+        spec, tokens = to_spec(question, snapshot, client, model_id, today)
+    except IntentError as error:
+        return result.model_copy(update={"message": str(error)})
+    result.spec, result.tokens = spec, tokens
+    result.elapsed_ms["intent"] = int((time.monotonic() - started) * 1000)
+    if not spec.answerable:
+        return result.model_copy(update={"status": "not_answerable", "message": spec.reason})
+    try:
+        compiled = compile_spec(snapshot, spec)
+    except CompileError as error:
+        return result.model_copy(update={"message": str(error)})
+    result.sql, result.notes = (
+        compiled.sql,
+        [*([spec.reason] if spec.reason else []), *compiled.notes],
+    )
+    started = time.monotonic()
+    try:
+        rows = run_sql(compiled.base_table, compiled.sql)
+    except QueryFailed as error:
+        return result.model_copy(update={"message": f"쿼리 실행 실패: {error}"})
+    result.elapsed_ms["query"] = int((time.monotonic() - started) * 1000)
+    result.scanned_bytes = rows.scanned_bytes
+
+    domains = {d.id: d.values for d in snapshot.code_domains}
+    # The SQL returns each dimension, then its name column when one was joined,
+    # then the measures. Code names from code lists are added here.
+    columns: list[str] = []
+    layout: list[tuple[str, str | None]] = []  # (kind, code domain)
+    for index, dimension in enumerate(spec.dimensions):
+        columns.append(dimension.label)
+        layout.append(("value", None))
+        if f"d{index}" in compiled.name_columns:
+            columns.append(f"{dimension.label} 이름")
+            layout.append(("value", None))
+        if f"d{index}" in compiled.code_columns:
+            columns.append(f"{dimension.label} 이름")
+            layout.append(("code", compiled.code_columns[f"d{index}"]))
+    columns += [m.label for m in spec.measures]
+    rendered = []
+    for row in rows.rows:
+        out: list[str | None] = []
+        values = iter(row)
+        for kind, domain in layout:
+            if kind == "code":
+                out.append(domains.get(domain or "", {}).get(out[-1] or "", None))
+            else:
+                out.append(next(values))
+        out += list(values)
+        rendered.append(out)
+    return result.model_copy(update={"status": "answered", "columns": columns, "rows": rendered})

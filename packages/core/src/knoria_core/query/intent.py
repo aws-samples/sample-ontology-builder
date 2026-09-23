@@ -1,0 +1,138 @@
+"""Turn a question into a QuerySpec with one model call over the knowledge catalog."""
+
+import json
+from datetime import date
+from typing import Any
+
+from pydantic import ValidationError
+
+from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.query.spec import QuerySpec
+
+SYSTEM = """You translate a business question into a QuerySpec for a data warehouse.
+Answer only through the `record_query` tool.
+
+You get a catalog: metrics (use their id), tables, columns with Korean labels and
+synonyms, code lists (code -> name), and the newest data date of each table.
+
+Rules:
+- Prefer a published metric whose label or synonyms match. Use an ad-hoc measure
+  (aggregation + table + column) only when no metric fits.
+- All measures must come from one table. Dimensions and filters may come from
+  tables that table joins to (listed under joins).
+- A filter on a code column uses the code, not the name. Look it up in the code list.
+- Periods: resolve relative dates ("어제", "지난달", "최근 7일") against the newest data
+  date of the measure's table, not today, and say so in `reason`. No period in the
+  question means period = null.
+- A breakdown over time ("일별", "월별") is a dimension on the time column with time_grain.
+- If the question cannot be answered from this catalog, set answerable=false and
+  explain in Korean what is missing. Do not guess tables or columns.
+"""
+
+
+def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
+    """What the model may choose from, compact."""
+    tables = []
+    for table in snapshot.tables:
+        columns = [
+            {
+                "name": c.name,
+                "label": c.label,
+                "role": c.role,
+                **({"synonyms": c.synonyms} if c.synonyms else {}),
+                **({"code_list": c.code_domain} if c.code_domain else {}),
+            }
+            for c in table.columns
+            if c.role in {"dimension", "code", "time", "identifier", "attribute"}
+        ]
+        tables.append(
+            {
+                "id": table.id,
+                "label": table.label,
+                "role": table.role,
+                "grain": table.grain,
+                "newest_data": table.latest_partition or None,
+                "columns": columns,
+            }
+        )
+    metrics = [
+        {
+            "id": m.id,
+            "label": m.label,
+            "synonyms": m.synonyms,
+            "table": m.table,
+            "description": m.description[:160],
+        }
+        for m in snapshot.metrics
+        if m.status == "valid"
+    ]
+    joins = sorted({f"{j.child_table} -> {j.parent_table}" for j in snapshot.joins})
+    codes = {d.id: d.values for d in snapshot.code_domains if d.values}
+    return {"metrics": metrics, "tables": tables, "joins": joins, "code_lists": codes}
+
+
+def tool_spec() -> dict[str, Any]:
+    schema = QuerySpec.model_json_schema()
+    schema.pop("title", None)
+    return {
+        "toolSpec": {
+            "name": "record_query",
+            "description": "Record the QuerySpec. The input is the spec itself, with answerable, "
+            "measures, dimensions, filters and period at the top level.",
+            "inputSchema": {"json": schema},
+        }
+    }
+
+
+class IntentError(ValueError):
+    pass
+
+
+def to_spec(
+    question: str,
+    snapshot: KnowledgeSnapshot,
+    client: Any,
+    model_id: str,
+    today: date,
+    history: list[dict[str, str]] | None = None,
+) -> tuple[QuerySpec, dict[str, int]]:
+    # The catalog is the same for every question on this version: cache it.
+    system = [
+        {"text": SYSTEM},
+        {"text": "CATALOG " + json.dumps(catalog(snapshot), ensure_ascii=False)},
+        {"cachePoint": {"type": "default"}},
+    ]
+    payload = {"today": today.isoformat(), "question": question}
+    messages = []
+    for turn in history or []:
+        messages.append({"role": "user", "content": [{"text": turn["question"]}]})
+        messages.append({"role": "assistant", "content": [{"text": turn["summary"]}]})
+    messages.append(
+        {"role": "user", "content": [{"text": json.dumps(payload, ensure_ascii=False)}]}
+    )
+    response = client.converse(
+        modelId=model_id,
+        system=system,
+        messages=messages,
+        toolConfig={"tools": [tool_spec()], "toolChoice": {"tool": {"name": "record_query"}}},
+        inferenceConfig={"maxTokens": 4000},
+    )
+    usage = response.get("usage", {})
+    tokens = {
+        "input": usage.get("inputTokens", 0),
+        "cached": usage.get("cacheReadInputTokens", 0),
+        "output": usage.get("outputTokens", 0),
+    }
+    blocks = response["output"]["message"]["content"]
+    tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
+    if tool is None:
+        raise IntentError("모델이 질문을 해석하지 못했습니다.")
+    answer = tool["input"]
+    if isinstance(answer, dict) and len(answer) == 1:
+        [(_, inner)] = answer.items()
+        if isinstance(inner, dict) and "answerable" in inner:
+            answer = inner
+    try:
+        return QuerySpec.model_validate(answer), tokens
+    except ValidationError as error:
+        raise IntentError(f"해석 결과가 형식에 맞지 않습니다: {error}") from error

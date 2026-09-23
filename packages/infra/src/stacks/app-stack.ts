@@ -142,6 +142,9 @@ export class AppStack extends Stack {
       // Room to convert a large CSV to UTF-8 before uploading it again.
       ephemeralStorageSize: Size.gibibytes(4),
       memorySize: 2048,
+      // Questions arrive as async invocations; the worker records its own failures, and a
+      // retry would run the question's query again.
+      retryAttempts: 0,
     });
     const stage = (
       id: string,
@@ -289,6 +292,17 @@ export class AppStack extends Stack {
         new PolicyStatement({
           actions: ['states:StartExecution'],
           resources: [analysis.stateMachineArn],
+        }),
+      ],
+    });
+
+    // Questions: the API records a question and invokes the worker without waiting.
+    new Policy(this, 'AskQuestion', {
+      roles: [apiRole],
+      statements: [
+        new PolicyStatement({
+          actions: ['lambda:InvokeFunction'],
+          resources: [worker.functionArn],
         }),
       ],
     });
@@ -458,6 +472,7 @@ export class AppStack extends Stack {
     apiFunction.addEnvironment('KNORIA_ANALYSIS_STATE_MACHINE_ARN', analysis.stateMachineArn);
     graphLoader.addEnvironment('KNORIA_GRAPH_ENDPOINT', props.graph.endpoint);
     apiFunction.addEnvironment('KNORIA_CSV_IMPORT_STATE_MACHINE_ARN', csvImport.stateMachineArn);
+    apiFunction.addEnvironment('KNORIA_QUESTION_FUNCTION_NAME', worker.functionName);
     worker.node.addDependency(csvWorkgroup);
 
     const runtimeConfig = {

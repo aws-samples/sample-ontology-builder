@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 
-from knoria_api import analyses, csv_sources, knowledge, projects, sources
+from knoria_api import analyses, csv_sources, knowledge, projects, questions, sources
 from knoria_api.analysis import InlineStarter, Pipeline, Starter, StepFunctionsStarter
 from knoria_api.analysis_store import DynamoAnalysisRepository, InMemoryAnalysisRepository
 from knoria_api.artifacts import InMemoryArtifactStore, S3ArtifactStore
@@ -14,6 +14,7 @@ from knoria_api.csv_import import (
 )
 from knoria_api.csv_warehouse import AwsCsvWarehouse, CsvWarehouse
 from knoria_api.knowledge_store import DynamoKnowledgeRepository, InMemoryKnowledgeRepository
+from knoria_api.question_store import DynamoQuestionRepository, InMemoryQuestionRepository
 from knoria_api.repository import (
     DynamoProjectRepository,
     InMemoryProjectRepository,
@@ -33,6 +34,7 @@ def create_app(
     query_factory=None,
     interpret_fn=None,
     csv_warehouse: CsvWarehouse | None = None,
+    model_client=None,
 ) -> FastAPI:
     settings = settings or get_settings()
     app = FastAPI(title="Knoria API")
@@ -43,12 +45,14 @@ def create_app(
         app.state.analyses = DynamoAnalysisRepository(settings.table_name)
         app.state.csv_uploads = DynamoUploadRepository(settings.table_name)
         app.state.knowledge = DynamoKnowledgeRepository(settings.table_name)
+        app.state.questions = DynamoQuestionRepository(settings.table_name)
     else:
         app.state.projects = project_repository or InMemoryProjectRepository()
         app.state.sources = InMemorySourceRepository()
         app.state.analyses = InMemoryAnalysisRepository()
         app.state.csv_uploads = InMemoryUploadRepository()
         app.state.knowledge = InMemoryKnowledgeRepository()
+        app.state.questions = InMemoryQuestionRepository()
     app.state.artifacts = (
         S3ArtifactStore(settings.artifact_bucket)
         if settings.artifact_bucket
@@ -105,6 +109,24 @@ def create_app(
     else:
         app.state.csv_import_starter = None
 
+    if settings.question_function_name:
+        app.state.question_starter = questions.LambdaQuestionStarter(
+            settings.question_function_name
+        )
+    else:
+        runner = questions.QuestionRunner(
+            app.state.questions,
+            app.state.knowledge,
+            app.state.artifacts,
+            app.state.sources,
+            settings.llm_model_id,
+        )
+        if model_client:
+            runner.model_client = model_client
+        if query_factory:
+            runner.query_factory = query_factory
+        app.state.question_starter = questions.InlineQuestionStarter(runner)
+
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
@@ -114,4 +136,5 @@ def create_app(
     app.include_router(analyses.router)
     app.include_router(csv_sources.router)
     app.include_router(knowledge.router)
+    app.include_router(questions.router)
     return app

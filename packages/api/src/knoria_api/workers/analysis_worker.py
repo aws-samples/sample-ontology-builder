@@ -1,4 +1,4 @@
-"""Step Functions task Lambda. `action` selects a stage of analysis or CSV import."""
+"""Worker Lambda. `action` selects a stage of analysis or CSV import, or answers a question."""
 
 from functools import cache
 from typing import Any
@@ -9,6 +9,8 @@ from knoria_api.artifacts import S3ArtifactStore
 from knoria_api.csv_import import CsvImportPipeline, DynamoUploadRepository
 from knoria_api.csv_warehouse import AwsCsvWarehouse
 from knoria_api.knowledge_store import DynamoKnowledgeRepository
+from knoria_api.question_store import DynamoQuestionRepository
+from knoria_api.questions import QuestionRunner
 from knoria_api.settings import get_settings
 from knoria_api.source_store import DynamoSourceRepository
 from knoria_core.analysis.athena import AthenaTarget
@@ -43,6 +45,18 @@ def _csv_import() -> CsvImportPipeline:
     )
 
 
+@cache
+def _questions() -> QuestionRunner:
+    settings = get_settings()
+    return QuestionRunner(
+        questions=DynamoQuestionRepository(settings.table_name),
+        knowledge=DynamoKnowledgeRepository(settings.table_name),
+        artifacts=S3ArtifactStore(settings.artifact_bucket),
+        sources=DynamoSourceRepository(settings.table_name),
+        model_id=settings.llm_model_id,
+    )
+
+
 ACTIONS = {
     "prepare": lambda: _analysis().prepare,
     "profile": lambda: _analysis().profile,
@@ -55,6 +69,7 @@ ACTIONS = {
     "csv_import_table": lambda: _csv_import().import_table,
     "csv_finalize": lambda: _csv_import().finalize,
     "csv_fail": lambda: _csv_import().fail,
+    "ask": lambda: _questions().run,
 }
 
 
