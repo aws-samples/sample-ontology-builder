@@ -71,3 +71,33 @@ def test_only_members_ask_or_read(client, project_id, as_user):
     assert ask(client, project_id, as_user("mallory")).status_code == 404
     listed = client.get(f"/projects/{project_id}/questions", headers=as_user("mallory"))
     assert listed.status_code == 404
+
+
+def test_an_evaluation_runs_each_question_and_its_gold_query(
+    app, client, project_id, as_user, model, source_queries
+):
+    from knoria_api.evaluation import EvalCase, evaluate
+
+    client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "DW", "config": CONFIG},
+        headers=as_user("alice"),
+    )
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "건수"}]}
+    source_queries.sql.clear()
+    runner = app.state.question_starter._runner
+    gold = "SELECT count(*) FROM game_dw.sales_txn"
+    report = evaluate(
+        runner,
+        project_id,
+        [
+            EvalCase(id="rows", question="결제 건수", gold_sql=gold),
+            EvalCase(id="bad", question="지워", gold_sql="DELETE FROM game_dw.sales_txn"),
+        ],
+        workers=1,
+    )
+    by_id = {c.id: c for c in report.cases}
+    assert (by_id["rows"].status, by_id["rows"].match) == ("answered", True)
+    assert by_id["bad"].status == "gold_failed"
+    assert not any(sql.startswith("DELETE") for sql in source_queries.sql)
+    assert gold in source_queries.sql

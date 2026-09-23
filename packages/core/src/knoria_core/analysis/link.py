@@ -44,6 +44,10 @@ DATE_SHARE = 0.9
 SKETCH_TARGET = 256
 MAX_COMPOSITE = 3
 INNER_SAFE = 0.95
+# A reference table that covers only part of its child (a product master missing some
+# products) still joins when many distinct keys match: coincidence does not reach that.
+PARTIAL_CONTAINMENT = 0.3
+PARTIAL_PARENT_KEYS = 50
 CHILD_MEASURE_ROWS = 1_000_000
 
 # Placeholders warehouses write instead of NULL. They are not values of any domain.
@@ -295,19 +299,31 @@ def find_candidates(columns: list[Column]) -> tuple[list[Candidate], list[Candid
 
 
 def composites(
-    partial: list[Candidate], keyed: list[Candidate], reference: set[str]
+    partial: list[Candidate],
+    keyed: list[Candidate],
+    reference: set[str],
+    *,
+    with_keys: bool = False,
 ) -> list[Relationship]:
-    """Two or more non-unique columns of one reference table matched by distinct child
-    columns of one child table, when no single-column key already joins those tables.
+    """Two or more columns of one reference table matched by distinct child columns of
+    one child table.
+
+    Without `with_keys`: non-unique columns, between tables no single column joins.
+    With it: between tables a single column seemed to key, that column included. A
+    column can look unique in the parent and still repeat (a product id reused across
+    games); only measuring tells, and a composite whose column joins alone is dropped.
 
     Only reference tables qualify: between two large tables, shared code columns
     (status, OS, country) overlap without identifying a row.
     """
-    joined = {(c.table_id, p.table_id) for c, p, _ in keyed}
+    keyed_tables = {(c.table_id, p.table_id) for c, p, _ in keyed}
     groups: dict[tuple[str, str], list[Candidate]] = defaultdict(list)
-    for child, parent, evidence in partial:
-        if parent.table_id in reference and (child.table_id, parent.table_id) not in joined:
-            groups[(child.table_id, parent.table_id)].append((child, parent, evidence))
+    for child, parent, evidence in [*partial, *keyed] if with_keys else partial:
+        if _integer(child) and _integer(parent):
+            continue  # counts and sequence numbers overlap without identifying anything
+        tables = (child.table_id, parent.table_id)
+        if parent.table_id in reference and (tables in keyed_tables) == with_keys:
+            groups[tables].append((child, parent, evidence))
     relationships = []
     for (child_table, parent_table), items in groups.items():
         items.sort(key=lambda x: (-x[2].containment, -x[2].shared))
@@ -327,6 +343,25 @@ def composites(
                 )
             )
     return relationships
+
+
+def _integer(column: Column) -> bool:
+    return column.profile.type.lower().startswith(("bigint", "int", "smallint", "tinyint"))
+
+
+def _without_redundant_composites(relationships: list[Relationship]) -> list[Relationship]:
+    """A composite is kept only if none of its child columns joins the parent alone."""
+    alone = {
+        (r.child_table, r.parent_table, r.pairs[0].child)
+        for r in relationships
+        if len(r.pairs) == 1 and r.status == "join"
+    }
+    return [
+        r
+        for r in relationships
+        if len(r.pairs) == 1
+        or not any((r.child_table, r.parent_table, p.child) in alone for p in r.pairs)
+    ]
 
 
 def best_per_child(candidates: list[Candidate]) -> list[Relationship]:
@@ -401,9 +436,10 @@ def judge(rel: Relationship, m: Measurement) -> None:
     one_child = m.max_child_rows_per_parent_key <= 1
     rel.cardinality = "1:1" if one_parent and one_child else "N:1" if one_parent else "N:M"
     # A join must find a parent for most child rows; a few coincidental hits are not one.
-    rel.status = (
-        "join" if one_parent and m.child_containment >= MIN_CONTAINMENT else "shared_domain"
+    covered = m.child_containment >= MIN_CONTAINMENT or (
+        m.child_containment >= PARTIAL_CONTAINMENT and m.parent_matched_rows >= PARTIAL_PARENT_KEYS
     )
+    rel.status = "join" if one_parent and covered else "shared_domain"
     rel.inner_safe = m.child_containment >= INNER_SAFE
 
 
@@ -563,6 +599,7 @@ def discover(
         joined = {
             (f"{r.child_table}.{p.child}", r.parent_table) for r in relationships for p in r.pairs
         }
+        relationships += composites(partial, keyed, reference, with_keys=True)
         for dictionary in dictionary_tables(profiles):
             try:
                 rows = query(dictionary_sql(dictionary)).rows
@@ -601,6 +638,7 @@ def discover(
 
         with ThreadPoolExecutor(max_workers=6) as pool:
             list(pool.map(run, relationships))
+        relationships = _without_redundant_composites(relationships)
     relationships.sort(key=lambda r: (r.status != "join", r.child_table, r.parent_table))
     return LinkResult(
         relationships=relationships,

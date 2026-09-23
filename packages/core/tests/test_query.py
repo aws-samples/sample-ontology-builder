@@ -29,6 +29,8 @@ SALES = TableKnowledge(
         ColumnKnowledge(name="base_dt", type="string", role="time", partition_key=True),
         ColumnKnowledge(name="payment_time", type="string", role="time"),
         ColumnKnowledge(name="country_cd", type="string", role="code"),
+        ColumnKnowledge(name="game_id", type="string", role="dimension"),
+        ColumnKnowledge(name="server_cd", type="string", role="code"),
         ColumnKnowledge(name="user_type_cd", type="string", role="code", code_domain="G1"),
         ColumnKnowledge(name="expt_yn", type="string", role="code"),
         ColumnKnowledge(name="guid", type="string", role="identifier"),
@@ -45,6 +47,19 @@ COUNTRY = TableKnowledge(
         ColumnKnowledge(name="col_04", type="string", role="identifier"),
         ColumnKnowledge(name="col_03", type="string", role="attribute"),
         ColumnKnowledge(name="col_06", type="string", role="attribute"),
+    ],
+)
+SERVER = TableKnowledge(
+    id="meta.server",
+    source_id="s",
+    database="meta",
+    name="server",
+    role="dimension",
+    columns=[
+        ColumnKnowledge(name="game_id", type="string", role="identifier"),
+        ColumnKnowledge(name="server_cd", type="string", role="identifier"),
+        ColumnKnowledge(name="server_nm", type="string", role="attribute"),
+        ColumnKnowledge(name="col_09", type="string", role="attribute"),
     ],
 )
 USERS = TableKnowledge(
@@ -75,7 +90,7 @@ SNAPSHOT = KnowledgeSnapshot(
     version=3,
     created_at=datetime.now(UTC),
     analysis_runs=[],
-    tables=[SALES, COUNTRY, USERS],
+    tables=[SALES, COUNTRY, SERVER, USERS],
     joins=[
         JoinKnowledge(
             id="j1",
@@ -84,7 +99,15 @@ SNAPSHOT = KnowledgeSnapshot(
             pairs=[("country_cd", "col_04")],
             cardinality="N:1",
             inner_safe=True,
-        )
+        ),
+        JoinKnowledge(
+            id="j2",
+            child_table="dw.sales",
+            parent_table="meta.server",
+            pairs=[("server_cd", "server_cd"), ("game_id", "game_id")],
+            cardinality="N:1",
+            inner_safe=True,
+        ),
     ],
     code_domains=[
         CodeDomain(
@@ -123,6 +146,19 @@ def test_a_code_that_joins_a_reference_table_shows_its_own_name_and_ranks_by_the
     # The period restricts the time column and prunes the partition key.
     assert "t0.\"base_dt\" BETWEEN '2026-07-01' AND '2026-07-31'" in compiled.sql
     assert compiled.name_columns == {"d0": "col_06"}
+
+
+def test_a_composite_key_names_only_the_column_it_is_named_for():
+    spec = by_country(
+        dimensions=[
+            Dimension(table="dw.sales", column="server_cd", label="서버"),
+            Dimension(table="dw.sales", column="game_id", label="게임"),
+        ]
+    )
+    compiled = compile_spec(SNAPSHOT, spec)
+    assert compiled.name_columns == {"d0": "server_nm"}
+    assert 't0."game_id" = t1."game_id"' in compiled.sql
+    assert "GROUP BY 1, 2, 3 ORDER BY 4 DESC" in compiled.sql
 
 
 def test_a_time_series_reads_in_time_order():
@@ -262,3 +298,108 @@ def test_an_unanswerable_question_is_not_run():
         today=date(2026, 9, 24),
     )
     assert (result.status, result.message) == ("not_answerable", "날씨 데이터가 없습니다")
+
+
+def result(columns, rows):
+    return QueryResult(columns=columns, rows=rows, scanned_bytes=0)
+
+
+def test_results_match_regardless_of_order_names_and_extra_name_columns():
+    from knoria_core.query.evaluate import same_result
+
+    gold = result(["country", "revenue"], [["JP", "1881288545"], ["KR", "24799765699"]])
+    answer = result(
+        ["d0", "d0_name", "m0"],
+        [["KR", "대한민국", "2.4799765699E10"], ["JP", "일본", "1.881288545E9"]],
+    )
+    assert same_result(gold, answer)
+    assert not same_result(gold, result(["d0", "m0"], [["KR", "2.48E10"], ["JP", "1"]]))
+    assert not same_result(gold, result(["d0", "m0"], [["KR", "2.4799765699E10"]]))
+    # A day is a day in any of its text forms; a month is its first day.
+    assert same_result(
+        result(["d"], [["2026-07-01"]]), result(["d"], [["2026-07-01 00:00:00.000"]])
+    )
+    assert same_result(result(["m"], [["2026-07"]]), result(["m"], [["2026-07-01"]]))
+
+
+def test_gold_queries_must_only_read():
+    from knoria_core.query.evaluate import NotReadOnly, read_only_tables
+
+    sql = "WITH x AS (SELECT * FROM dw.sales) SELECT * FROM x JOIN meta.country c ON 1=1"
+    assert read_only_tables(sql) == {"dw.sales", "meta.country"}
+    for bad in ["DROP TABLE dw.sales", "SELECT 1; SELECT 2", "INSERT INTO dw.a SELECT 1"]:
+        with pytest.raises(NotReadOnly):
+            read_only_tables(bad)
+
+
+def test_two_joins_into_one_table_are_two_aliases():
+    first = JoinKnowledge(
+        id="first",
+        child_table="dw.sales",
+        parent_table="meta.country",
+        pairs=[("first_cd", "col_04")],
+        cardinality="N:1",
+        inner_safe=True,
+    )
+    columns = [*SALES.columns, ColumnKnowledge(name="first_cd", type="string", role="code")]
+    snapshot = SNAPSHOT.model_copy(
+        update={
+            "tables": [SALES.model_copy(update={"columns": columns}), COUNTRY, SERVER, USERS],
+            "joins": [first, *SNAPSHOT.joins],
+        }
+    )
+    sql = compile_spec(snapshot, by_country()).sql
+    # The name of country_cd comes through country_cd's own join, not the first one.
+    assert 'ON t0."country_cd" = t1."col_04"' in sql
+    assert "first_cd" not in sql
+
+
+def test_a_trend_without_a_period_reads_every_partition():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.sales.revenue", label="매출")],
+        dimensions=[
+            Dimension(table="dw.sales", column="payment_time", label="월", time_grain="month")
+        ],
+    )
+    compiled = compile_spec(SNAPSHOT, spec)
+    assert "base_dt" not in compiled.sql
+    assert compiled.notes == ["기간을 지정하지 않아 전체 기간을 읽었습니다."]
+
+
+def test_a_ratio_divides_two_metrics_each_with_its_own_filters():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.sales.revenue", divide_by="dw.sales.payers", label="ARPPU")],
+        period=JULY,
+    )
+    sql = compile_spec(SNAPSHOT, spec).sql
+    assert (
+        'CAST(sum(CASE WHEN t0."expt_yn" = \'N\' THEN t0."amt" END) AS DOUBLE)'
+        ' / nullif(count(DISTINCT t0."guid"), 0) AS "m0"'
+    ) in sql
+    with pytest.raises(CompileError, match="등록된 지표끼리"):
+        compile_spec(
+            SNAPSHOT,
+            QuerySpec(
+                answerable=True,
+                measures=[
+                    Measure(
+                        aggregation="count",
+                        table="dw.sales",
+                        divide_by="dw.sales.payers",
+                        label="x",
+                    )
+                ],
+            ),
+        )
+
+
+def test_the_catalog_lists_values_of_uncoded_columns():
+    from knoria_core.query.intent import catalog
+
+    column = ColumnKnowledge(name="platform", type="string", role="code", values=["MOBILE", "PC"])
+    table = SALES.model_copy(update={"columns": [*SALES.columns, column]})
+    listed = catalog(SNAPSHOT.model_copy(update={"tables": [table]}))
+    [entry] = [c for c in listed["tables"][0]["columns"] if c["name"] == "platform"]
+    assert entry["values"] == ["MOBILE", "PC"]

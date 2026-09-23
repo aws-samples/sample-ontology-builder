@@ -26,6 +26,20 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9_]+", "_", text.lower()).strip("_")
 
 
+MAX_LISTED_VALUES = 40
+MAX_LISTED_LENGTH = 40
+
+
+def _observed_values(profile: TableProfile | None, column: str) -> list[str]:
+    found = next((c for c in profile.columns if c.name == column), None) if profile else None
+    if found is None or not found.values_complete or found.distinct > MAX_LISTED_VALUES:
+        return []
+    values = [v.value for v in sorted(found.values, key=lambda v: -v.count)]
+    if any(len(v) > MAX_LISTED_LENGTH for v in values):
+        return []  # free text, not a set of codes
+    return [v for v in values if v not in SENTINELS]
+
+
 def label_column(
     dictionary: TableProfile, code_column: str, condition_columns: set[str]
 ) -> str | None:
@@ -124,6 +138,7 @@ def assemble(
                     no_value_marker=known.no_value_marker if known else None,
                     partition_key=column in source_table.partition_keys,
                     code_domain=code_of.get((table_id, column.name)),
+                    values=_observed_values(profile, column.name),
                 )
             )
         tables.append(

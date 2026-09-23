@@ -25,6 +25,9 @@ class ColumnKnowledge(BaseModel):
     partition_key: bool = False
     # A code column: the values it holds and their names come from this domain.
     code_domain: str | None = None
+    # Values seen in the profile sample, most frequent first, for a column with few of
+    # them. Lets a question's words ("모바일") meet the stored values ("MOBILE").
+    values: list[str] = []
 
 
 class TableKnowledge(BaseModel):

@@ -21,6 +21,10 @@ Rules:
 - All measures must come from one table. Dimensions and filters may come from
   tables that table joins to (listed under joins).
 - A filter on a code column uses the code, not the name. Look it up in the code list.
+- A column with `values` holds those values (most frequent first, from a sample). Map the
+  question's words to them: "모바일" -> MOBILE, a game's Korean name -> its game_id.
+- A ratio of two metrics (ARPPU = revenue / paying users, conversion rates) is one measure
+  with `metric` as the numerator and `divide_by` as the denominator metric.
 - Periods: resolve relative dates ("어제", "지난달", "최근 7일") against the newest data
   date of the measure's table, not today, and say so in `reason`. No period in the
   question means period = null.
@@ -41,6 +45,7 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                 "role": c.role,
                 **({"synonyms": c.synonyms} if c.synonyms else {}),
                 **({"code_list": c.code_domain} if c.code_domain else {}),
+                **({"values": c.values} if c.values and not c.code_domain else {}),
             }
             for c in table.columns
             if c.role in {"dimension", "code", "time", "identifier", "attribute"}

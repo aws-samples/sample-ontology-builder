@@ -21,6 +21,9 @@ class Measure(BaseModel):
     table: str | None = Field(default=None, description="지표가 없을 때만: database.table")
     column: str | None = Field(default=None, description="지표가 없을 때만. count(*)면 null")
     label: str = Field(description="결과 컬럼 이름(한국어)")
+    divide_by: str | None = Field(
+        default=None, description="비율일 때 분모 지표 id (예: ARPPU = 매출 / 결제 유저 수)"
+    )
 
 
 class Dimension(BaseModel):

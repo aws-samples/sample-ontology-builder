@@ -8,6 +8,7 @@ from knoria_api.analysis_store import DynamoAnalysisRepository
 from knoria_api.artifacts import S3ArtifactStore
 from knoria_api.csv_import import CsvImportPipeline, DynamoUploadRepository
 from knoria_api.csv_warehouse import AwsCsvWarehouse
+from knoria_api.evaluation import EvalCase, evaluate
 from knoria_api.knowledge_store import DynamoKnowledgeRepository
 from knoria_api.question_store import DynamoQuestionRepository
 from knoria_api.questions import QuestionRunner
@@ -57,6 +58,16 @@ def _questions() -> QuestionRunner:
     )
 
 
+def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (scripts/knoria_ops.py evaluate); the report is also kept in S3."""
+    project_id = event["project_id"]
+    cases = [EvalCase.model_validate(c) for c in event["cases"]]
+    report = evaluate(_questions(), project_id, cases)
+    key = f"projects/{project_id}/evaluations/{report.started_at:%Y%m%dT%H%M%S}.json"
+    _questions().artifacts.put_json(key, report.model_dump_json())
+    return {"key": key, "matched": report.matched, **report.model_dump(mode="json")}
+
+
 ACTIONS = {
     "prepare": lambda: _analysis().prepare,
     "profile": lambda: _analysis().profile,
@@ -70,6 +81,7 @@ ACTIONS = {
     "csv_finalize": lambda: _csv_import().finalize,
     "csv_fail": lambda: _csv_import().fail,
     "ask": lambda: _questions().run,
+    "evaluate": lambda: _evaluate,
 }
 
 

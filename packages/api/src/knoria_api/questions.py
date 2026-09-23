@@ -27,7 +27,8 @@ from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.question_store import Question, QuestionRepository
 from knoria_api.source_store import SourceRepository
 from knoria_core.analysis.athena import QueryResult
-from knoria_core.query.answer import answer
+from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.query.answer import Answer, answer
 
 # Relative dates ("어제") are the users' days.
 LOCAL_ZONE = ZoneInfo("Asia/Seoul")
@@ -57,29 +58,41 @@ class QuestionRunner:
         return {"status": finished.status}
 
     def _answer(self, question: Question) -> Question:
-        version = self.knowledge.active(question.project_id)
-        if version is None:
-            raise LookupError("아직 반영된 지식이 없습니다.")
-        snapshot = load_snapshot(self.artifacts, version)
-
-        def run_sql(base_table: str, sql: str) -> QueryResult:
-            source_id = snapshot.table(base_table).source_id
-            source = self.sources.get(question.project_id, source_id)
-            if source is None:
-                raise LookupError(f"{base_table}의 소스 {source_id}가 없습니다.")
-            return self.query_factory(source, lambda _: None)(sql)
-
-        result = answer(
-            question.question,
-            snapshot,
-            client=self.model_client(),
-            model_id=self.model_id,
-            run_sql=run_sql,
-            today=datetime.now(LOCAL_ZONE).date(),
-        )
+        snapshot = self.snapshot(question.project_id)
+        result = self.ask(question.project_id, question.question, snapshot)
         return question.model_copy(
             update={"status": result.status, "answer": result, "error": result.message}
         )
+
+    def snapshot(self, project_id: str) -> KnowledgeSnapshot:
+        version = self.knowledge.active(project_id)
+        if version is None:
+            raise LookupError("아직 반영된 지식이 없습니다.")
+        return load_snapshot(self.artifacts, version)
+
+    def ask(self, project_id: str, text: str, snapshot: KnowledgeSnapshot) -> Answer:
+        return answer(
+            text,
+            snapshot,
+            client=self.model_client(),
+            model_id=self.model_id,
+            run_sql=self.sql_runner(project_id, snapshot),
+            today=datetime.now(LOCAL_ZONE).date(),
+        )
+
+    def sql_runner(
+        self, project_id: str, snapshot: KnowledgeSnapshot
+    ) -> Callable[[str, str], QueryResult]:
+        """`run(table, sql)` runs `sql` where the source of `table` lives."""
+
+        def run(table: str, sql: str) -> QueryResult:
+            source_id = snapshot.table(table).source_id
+            source = self.sources.get(project_id, source_id)
+            if source is None:
+                raise LookupError(f"{table}의 소스 {source_id}가 없습니다.")
+            return self.query_factory(source, lambda _: None)(sql)
+
+        return run
 
 
 class QuestionStarter(Protocol):

@@ -57,16 +57,18 @@ def _alias(index: int) -> str:
 
 
 def _metric(snapshot: KnowledgeSnapshot, measure: Measure) -> MetricKnowledge | None:
-    if measure.metric is None:
-        return None
+    return None if measure.metric is None else _metric_by_id(snapshot, measure.metric)
+
+
+def _metric_by_id(snapshot: KnowledgeSnapshot, metric_id: str) -> MetricKnowledge:
     for metric in snapshot.metrics:
-        if metric.id == measure.metric:
+        if metric.id == metric_id:
             if metric.status != "valid":
                 raise CompileError(
                     f"지표 {metric.label}은(는) 검증되지 않았습니다: {metric.problems}"
                 )
             return metric
-    raise CompileError(f"없는 지표 {measure.metric}")
+    raise CompileError(f"없는 지표 {metric_id}")
 
 
 def _base_table(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> str:
@@ -77,6 +79,10 @@ def _base_table(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> str:
         if not table:
             raise CompileError("지표도 테이블도 없는 측정값")
         tables.add(table)
+        if measure.divide_by:
+            if metric is None:
+                raise CompileError("비율은 등록된 지표끼리만 계산합니다.")
+            tables.add(_metric_by_id(snapshot, measure.divide_by).table)
     if len(tables) != 1:
         raise CompileError(
             "서로 다른 테이블의 측정값을 한 번에 계산하는 것은 아직 지원하지 않습니다."
@@ -151,20 +157,31 @@ def _grain_sql(table: TableKnowledge, ref: str, column: str, grain: str) -> str:
 _NAME_SUFFIXES = ("kr_nm", "ko_nm", "_nm", "_name", "name")
 
 
-def _name_lookup(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> tuple[str, str] | None:
-    """(reference table, its name column) when `column` joins a reference table's key."""
+def _name_lookup(
+    snapshot: KnowledgeSnapshot, table_id: str, column: str
+) -> tuple[JoinKnowledge, str] | None:
+    """(the join, the parent's name column) when `column` joins a reference table's key."""
     for join in snapshot.joins:
         if join.child_table != table_id or join.parent_conditions:
             continue
-        if [c for c, _ in join.pairs] != [column]:
+        keys = dict(join.pairs)
+        if column not in keys:
             continue
         parent = snapshot.table(join.parent_table)
         if parent.role not in {"dictionary", "dimension"}:
             continue
-        key = join.pairs[0][1]
+        key = keys[column]
         # The name of what the key identifies shares its leading word:
         # col_04 -> col_06, not col_03.
         stem = key.split("_")[0]
+        if len(join.pairs) > 1:
+            # In a composite key (server_cd, game_id) only a column named for exactly
+            # this key names it: server_nm for server_cd, nothing for game_id.
+            exact = re.compile(rf"{re.escape(stem)}(_kr|_ko)?_(nm|name)")
+            names = [c.name for c in parent.columns if exact.fullmatch(c.name)]
+            if names:
+                return join, sorted(names, key=lambda n: ("_kr_" not in n, n))[0]
+            continue
         ranked = sorted(
             (
                 (not candidate.name.startswith(stem), rank, candidate.name)
@@ -175,7 +192,7 @@ def _name_lookup(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> tup
             ),
         )
         if ranked:
-            return parent.id, ranked[0][2]
+            return join, ranked[0][2]
     return None
 
 
@@ -186,18 +203,20 @@ def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
     base = snapshot.table(base_id)
     notes: list[str] = []
 
-    aliases = {base_id: _alias(0)}
+    base_alias = _alias(0)
+    # One alias per join, not per table: a user's first and last country are two joins
+    # into the same country table.
+    joined: dict[str, str] = {}
     joins_sql: list[str] = []
 
-    def reach(table_id: str) -> str:
-        if table_id in aliases:
-            return aliases[table_id]
-        for join in join_path(snapshot, base_id, table_id):
-            if join.parent_table in aliases:
+    def via(path: list[JoinKnowledge]) -> str:
+        current = base_alias
+        for join in path:
+            if join.id in joined:
+                current = joined[join.id]
                 continue
-            child = aliases[join.child_table]
-            parent = _alias(len(aliases))
-            aliases[join.parent_table] = parent
+            child, parent = current, _alias(len(joined) + 1)
+            joined[join.id] = current = parent
             parent_table = snapshot.table(join.parent_table)
             on = [f"{child}.{ident(c)} = {parent}.{ident(p)}" for c, p in join.pairs]
             on += [
@@ -212,13 +231,15 @@ def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
                 f"LEFT JOIN {ident(parent_table.database)}.{ident(parent_table.name)} {parent} "
                 f"ON {' AND '.join(on)}"
             )
-        return aliases[table_id]
+        return current
 
-    def column_of(table_id: str, column: str) -> str:
+    def column_of(table_id: str, column: str, path: list[JoinKnowledge] | None = None) -> str:
         table = snapshot.table(table_id)
         if not any(c.name == column for c in table.columns):
             raise CompileError(f"{table_id}에 없는 컬럼 {column}")
-        return f"{reach(table_id)}.{ident(column)}"
+        if path is None:
+            path = join_path(snapshot, base_id, table_id)
+        return f"{via(path)}.{ident(column)}"
 
     select, group = [], []
     code_columns: dict[str, str] = {}
@@ -245,33 +266,42 @@ def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
         # A code that joins a reference table shows that table's name next to it.
         named = _name_lookup(snapshot, dimension.table, dimension.column)
         if named:
-            parent_table, name_column = named
-            select.append(f"{column_of(parent_table, name_column)} AS {ident(name + '_name')}")
+            join, name_column = named
+            path = [*join_path(snapshot, base_id, join.child_table), join]
+            ref = column_of(join.parent_table, name_column, path)
+            select.append(f"{ref} AS {ident(name + '_name')}")
             group.append(str(len(group) + 1))
             name_columns[name] = name_column
 
     where: list[str] = []
     metric_time: str | None = None
-    single = len(spec.measures) == 1
+    single = len(spec.measures) == 1 and not spec.measures[0].divide_by
+
+    def metric_expression(metric: MetricKnowledge) -> str:
+        nonlocal metric_time
+        target = column_of(base_id, metric.target_column) if metric.target_column else "*"
+        conditions = [
+            condition_sql(base, f.column, f.op, f.value, ref=column_of(base_id, f.column))
+            for f in metric.filters
+        ]
+        metric_time = metric_time or metric.time_column
+        notes.extend(f"{metric.label}: {u}" for u in metric.unknowns)
+        if single or not conditions:
+            where.extend(conditions)
+            return _AGG[metric.aggregation].format(target)
+        # Beside other metrics, a metric keeps its filters to itself.
+        value = target if target != "*" else "1"
+        return _AGG[metric.aggregation].format(
+            f"CASE WHEN {' AND '.join(conditions)} THEN {value} END"
+        )
+
     for index, measure in enumerate(spec.measures):
         metric = _metric(snapshot, measure)
         if metric:
-            target = column_of(base_id, metric.target_column) if metric.target_column else "*"
-            conditions = [
-                condition_sql(base, f.column, f.op, f.value, ref=column_of(base_id, f.column))
-                for f in metric.filters
-            ]
-            if single or not conditions:
-                where += conditions
-                expression = _AGG[metric.aggregation].format(target)
-            else:
-                # Beside other measures, a metric keeps its filters to itself.
-                value = target if target != "*" else "1"
-                expression = _AGG[metric.aggregation].format(
-                    f"CASE WHEN {' AND '.join(conditions)} THEN {value} END"
-                )
-            metric_time = metric_time or metric.time_column
-            notes += [f"{metric.label}: {u}" for u in metric.unknowns]
+            expression = metric_expression(metric)
+            if measure.divide_by:
+                denominator = metric_expression(_metric_by_id(snapshot, measure.divide_by))
+                expression = f"CAST({expression} AS DOUBLE) / nullif({denominator}, 0)"
         else:
             if measure.aggregation is None:
                 raise CompileError("임시 집계에는 집계 방법이 필요합니다.")
@@ -285,7 +315,7 @@ def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
         where.append(condition_sql(table, condition.column, condition.op, condition.value, ref=ref))
 
     time_column = metric_time or _time_column(base, None)
-    alias = aliases[base_id]
+    alias = base_alias
     if spec.period:
         if time_column:
             where.append(_period_sql(base, alias, time_column, spec.period.start, spec.period.end))
@@ -299,6 +329,11 @@ def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
                 )
         if base.role == "snapshot":
             notes.append("스냅샷 테이블을 기간으로 읽어 기준일마다 중복될 수 있습니다.")
+    elif base.latest_partition and any(
+        d.time_grain and d.table == base_id for d in spec.dimensions
+    ):
+        # A trend without a period is a trend over everything there is.
+        notes.append("기간을 지정하지 않아 전체 기간을 읽었습니다.")
     elif base.latest_partition:
         where += [
             f"{alias}.{ident(k)} = {typed_literal(column_type(base, k), v)}"

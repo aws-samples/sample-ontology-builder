@@ -175,3 +175,61 @@ def test_measurements_decide_between_joins_and_shared_domains():
 
     judge(rel, rel.measurement.model_copy(update={"max_parent_rows_per_child_key": 3}))
     assert (rel.status, rel.cardinality) == ("shared_domain", "N:M")
+
+
+def test_a_key_that_repeats_across_games_joins_together_with_the_game():
+    ids = [f"p{i}" for i in range(50)]
+    products = table(
+        "product",
+        [
+            # p0 belongs to both games: product_id alone looks unique but is not a key.
+            column("product_id", ids, counts=[2] + [1] * 49),
+            column("game_id", ["G1", "G2", "G3"], counts=[17, 17, 17]),
+        ],
+        rows=51,
+    )
+    sales = table(
+        "sales",
+        [
+            column("product_id", ids[:10], counts=[10] * 10),
+            column("game_id", ["G1", "G2", "G3"], counts=[60, 30, 10]),
+        ],
+        rows=100,
+        partitioned=True,
+    )
+
+    def query(sql):
+        if sql.startswith("SELECT CAST"):
+            return QueryResult([], [], 0)
+        repeats = "1" if "concat_ws" in sql else "2"
+        return QueryResult([], [["100", "51", "100", "10", "100", repeats, "10", "0"]], 0)
+
+    rels = [r for r in discover([products, sales], {}, query).relationships]
+    joins = [r for r in rels if r.status == "join" and r.child_table == "db.sales"]
+    assert [[(p.child, p.parent) for p in r.pairs] for r in joins] == [
+        [("product_id", "product_id"), ("game_id", "game_id")]
+    ]
+
+
+def test_a_reference_covering_part_of_its_child_joins_when_many_keys_match():
+    rel = Relationship(
+        child_table="db.sales",
+        parent_table="db.product",
+        pairs=[Pair(child="c", parent="p")],
+        evidence=[],
+    )
+    partial = Measurement(
+        child_rows=100,
+        parent_rows=3000,
+        child_matched_rows=39,
+        parent_matched_rows=245,
+        joined_rows=39,
+        max_parent_rows_per_child_key=1,
+        max_child_rows_per_parent_key=5,
+        child_null_key_rows=0,
+    )
+    judge(rel, partial)
+    assert (rel.status, rel.inner_safe) == ("join", False)
+    # The same coverage from a handful of keys is coincidence.
+    judge(rel, partial.model_copy(update={"parent_matched_rows": 6}))
+    assert rel.status == "shared_domain"

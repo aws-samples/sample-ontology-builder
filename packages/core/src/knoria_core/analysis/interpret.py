@@ -128,6 +128,9 @@ Rules:
   (or count of rows), optional filters, and the time column that scopes a period.
   Filters use values seen in the profile. Do not turn every number into a metric:
   pick the measures a business user would ask about.
+- Count what the business counts. When the grain is finer than the thing counted
+  (one row per product line of a payment), a count of payments is count_distinct of
+  the payment id, not a count of rows; name the metric after what it counts.
 - A snapshot table repeats each entity every day; its measures are usually states,
   and summing them across days is wrong. Say so in `unknowns` when it matters.
 - Keys: identifier columns point at one entity (user, character, payment). Codes
@@ -312,11 +315,32 @@ def interpret(
     invoke: Invoke,
     model_id: str,
 ) -> InterpretationResult:
+    """One model call; a failed or malformed answer is asked for once more."""
+    prompt = evidence(table, profile, relationships, neighbours)
+    first = _attempt(table, profile, prompt, invoke, model_id)
+    if first.status == "interpreted":
+        return first
+    second = _attempt(table, profile, prompt, invoke, model_id)
+    return second.model_copy(
+        update={
+            "input_tokens": first.input_tokens + second.input_tokens,
+            "output_tokens": first.output_tokens + second.output_tokens,
+            "issues": [
+                Issue(where="answer", problem=f"retried after: {first.error}"[:300]),
+                *second.issues,
+            ],
+        }
+    )
+
+
+def _attempt(
+    table: Table, profile: TableProfile, prompt: Any, invoke: Invoke, model_id: str
+) -> InterpretationResult:
     result = InterpretationResult(
         database=table.database, table=table.name, status="failed", model=model_id
     )
     try:
-        response = invoke(evidence(table, profile, relationships, neighbours))
+        response = invoke(prompt)
     except Exception as error:
         return result.model_copy(update={"error": f"model call failed: {error}"[:1000]})
     usage = response.get("usage", {})

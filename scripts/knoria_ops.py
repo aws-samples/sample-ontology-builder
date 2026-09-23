@@ -5,6 +5,9 @@
     uv run python scripts/knoria_ops.py run <project_id> <run_id>
     uv run python scripts/knoria_ops.py republish <project_id> <run_id>
     uv run python scripts/knoria_ops.py ask <project_id> "<question>" ["<question>" ...]
+    uv run python scripts/knoria_ops.py evaluate <project_id> <cases.jsonl> [--out results.json]
+
+An evaluation case is one JSON line: {"id", "question", "gold_sql", "tags"}.
 
 Settings are read from the deployed API function's environment, so the script acts
 on exactly what the API sees. Runs with the operator's AWS credentials (AWS_PROFILE).
@@ -17,6 +20,7 @@ import sys
 import time
 
 import boto3
+from botocore.config import Config
 
 
 def deployed_function(prefix: str) -> str:
@@ -31,7 +35,9 @@ def deployed_function(prefix: str) -> str:
 
 
 def invoke(function: str, payload: dict) -> dict:
-    response = boto3.client("lambda").invoke(
+    # A synchronous run lasts up to the worker's 15 minutes; a retry would start it again.
+    config = Config(read_timeout=900, retries={"total_max_attempts": 1})
+    response = boto3.client("lambda", config=config).invoke(
         FunctionName=function, Payload=json.dumps(payload).encode()
     )
     body = json.loads(response["Payload"].read())
@@ -65,6 +71,10 @@ def main() -> None:
     ask = commands.add_parser("ask")
     ask.add_argument("project_id")
     ask.add_argument("questions", nargs="+")
+    evaluate = commands.add_parser("evaluate")
+    evaluate.add_argument("project_id")
+    evaluate.add_argument("cases")
+    evaluate.add_argument("--out")
     args = parser.parse_args()
 
     if args.command == "republish":
@@ -76,6 +86,24 @@ def main() -> None:
             {"project_id": args.project_id, "version": published["version"]},
         )
         print("graph", graph)
+        return
+
+    if args.command == "evaluate":
+        with open(args.cases, encoding="utf-8") as lines:
+            cases = [json.loads(line) for line in lines if line.strip()]
+        report = invoke(
+            deployed_function("AnalysisWorker"),
+            {"action": "evaluate", "project_id": args.project_id, "cases": cases},
+        )
+        if args.out:
+            with open(args.out, "w", encoding="utf-8") as out:
+                json.dump(report, out, ensure_ascii=False, indent=1)
+        for case in report["cases"]:
+            mark = "O" if case["match"] else "X"
+            print(f"{mark} {case['id']:<24} {case['status']:<15} {case['message'][:90]}")
+        total = len(report["cases"])
+        print(f"EX {report['matched']}/{total} = {report['matched'] / total:.1%}", end=" ")
+        print(f"(knowledge v{report['knowledge_version']}, {report['key']})")
         return
 
     load_deployed_settings()

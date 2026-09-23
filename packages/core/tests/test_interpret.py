@@ -144,3 +144,24 @@ def test_the_tool_schema_has_no_top_level_title():
     schema = tool_spec()["toolSpec"]["inputSchema"]["json"]
     assert "title" not in schema
     assert {"description", "role", "grain", "columns", "metrics"} <= set(schema["properties"])
+
+
+def test_a_malformed_answer_is_asked_for_once_more():
+    answers = [{"parameter name": "table"}, interpretation(metric()).model_dump()]
+
+    def invoke(payload):
+        return {
+            "stopReason": "tool_use",
+            "usage": {"inputTokens": 10, "outputTokens": 5},
+            "output": {
+                "message": {
+                    "content": [{"toolUse": {"name": "record_table", "input": answers.pop(0)}}]
+                }
+            },
+        }
+
+    result = interpret(TABLE, PROFILE, [], {}, invoke, "model")
+
+    assert result.status == "interpreted"
+    assert (result.input_tokens, result.output_tokens) == (20, 10)
+    assert result.issues[0].problem.startswith("retried after: invalid answer")
