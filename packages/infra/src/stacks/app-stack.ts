@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { CfnOutput, Duration, RemovalPolicy, Stack, type StackProps } from 'aws-cdk-lib';
+import { CfnOutput, Duration, RemovalPolicy, Size, Stack, type StackProps } from 'aws-cdk-lib';
 import { HttpApi } from 'aws-cdk-lib/aws-apigatewayv2';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import {
@@ -15,8 +15,22 @@ import {
 import { HttpOrigin, S3BucketOrigin } from 'aws-cdk-lib/aws-cloudfront-origins';
 import { AccountRecovery, OAuthScope, UserPool } from 'aws-cdk-lib/aws-cognito';
 import type { ITableV2 } from 'aws-cdk-lib/aws-dynamodb';
-import { Effect, PolicyStatement, Role } from 'aws-cdk-lib/aws-iam';
+import { Effect, Policy, PolicyStatement, Role } from 'aws-cdk-lib/aws-iam';
 import { LogGroup, RetentionDays } from 'aws-cdk-lib/aws-logs';
+import {
+  Choice,
+  Condition,
+  DefinitionBody,
+  Fail,
+  JsonPath,
+  Map as MapState,
+  Parallel,
+  StateMachine,
+  Succeed,
+  TaskInput,
+} from 'aws-cdk-lib/aws-stepfunctions';
+import { LambdaInvoke, StepFunctionsStartExecution } from 'aws-cdk-lib/aws-stepfunctions-tasks';
+import { CfnWorkGroup } from 'aws-cdk-lib/aws-athena';
 import { BlockPublicAccess, Bucket, BucketEncryption, type IBucket } from 'aws-cdk-lib/aws-s3';
 import { BucketDeployment, Source } from 'aws-cdk-lib/aws-s3-deployment';
 import type { Construct } from 'constructs';
@@ -26,6 +40,7 @@ export interface AppStackProps extends StackProps {
   repoRoot: string;
   table: ITableV2;
   artifacts: IBucket;
+  datalake: IBucket;
   /**
    * Existing IAM role the API runs as. Customer roles trust it by name, so it lives
    * outside every stack; CDK only attaches policies to it.
@@ -101,6 +116,176 @@ export class AppStack extends Stack {
         conditions: { StringLike: { 'sts:RoleSessionName': 'text2sql-*' } },
       }),
     );
+
+    // Analysis: Step Functions drives the worker Lambda through the pipeline stages.
+    const workerLogs = new LogGroup(this, 'AnalysisWorkerLogs', {
+      retention: RetentionDays.ONE_MONTH,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    workerLogs.grantWrite(apiRole);
+    const worker = new PythonFunction(this, 'AnalysisWorker', {
+      repoRoot: props.repoRoot,
+      uvPackage: 'knoria-api',
+      handler: 'knoria_api.workers.analysis_worker.handler',
+      role: apiRole,
+      logGroup: workerLogs,
+      timeout: Duration.minutes(15),
+      // Room to convert a large CSV to UTF-8 before uploading it again.
+      ephemeralStorageSize: Size.gibibytes(4),
+      memorySize: 2048,
+    });
+    const stage = (id: string, action: string, fields: Record<string, string>) =>
+      new LambdaInvoke(this, id, {
+        lambdaFunction: worker,
+        payload: TaskInput.fromObject({ action, ...fields }),
+        payloadResponseOnly: true,
+        retryOnServiceExceptions: true,
+      });
+    const ids = {
+      'project_id.$': '$$.Execution.Input.project_id',
+      'run_id.$': '$$.Execution.Input.run_id',
+    };
+    const profileTables = new MapState(this, 'ProfileTables', {
+      itemsPath: JsonPath.stringAt('$.tables'),
+      maxConcurrency: 4,
+    }).itemProcessor(
+      stage('Profile', 'profile', {
+        'project_id.$': '$.project_id',
+        'run_id.$': '$.run_id',
+        'database.$': '$.database',
+        'table.$': '$.table',
+      }),
+    );
+    const pipeline = new Parallel(this, 'Pipeline', { outputPath: '$[0]' })
+      .branch(
+        stage('Prepare', 'prepare', ids)
+          .next(profileTables)
+          .next(stage('Finalize', 'finalize', { ...ids, 'results.$': '$' })),
+      )
+      .addCatch(
+        stage('RecordFailure', 'fail', { ...ids, 'error.$': '$' }).next(
+          new Fail(this, 'AnalysisFailed'),
+        ),
+      );
+    const analysis = new StateMachine(this, 'Analysis', {
+      definitionBody: DefinitionBody.fromChainable(pipeline),
+      timeout: Duration.hours(2),
+    });
+    // A policy of its own: in the role's shared policy it would make the worker (which
+    // needs that policy) and the state machine (which needs the worker) a cycle.
+    new Policy(this, 'StartAnalysis', {
+      roles: [apiRole],
+      statements: [
+        new PolicyStatement({
+          actions: ['states:StartExecution'],
+          resources: [analysis.stateMachineArn],
+        }),
+      ],
+    });
+
+    // CSV sources: our own Glue databases and Athena workgroup over the data lake.
+    const csvWorkgroupName = 'knoria';
+    const csvQueryOutput = `s3://${props.datalake.bucketName}/athena-results/`;
+    const csvWorkgroup = new CfnWorkGroup(this, 'CsvWorkgroup', {
+      name: csvWorkgroupName,
+      recursiveDeleteOption: true,
+      workGroupConfiguration: {
+        enforceWorkGroupConfiguration: true,
+        resultConfiguration: { outputLocation: csvQueryOutput },
+        bytesScannedCutoffPerQuery: 10 * 1024 ** 3,
+        engineVersion: { selectedEngineVersion: 'Athena engine version 3' },
+      },
+    });
+    props.datalake.grantReadWrite(apiRole);
+    new Policy(this, 'CsvCatalog', {
+      roles: [apiRole],
+      statements: [
+        new PolicyStatement({
+          actions: [
+            'athena:StartQueryExecution',
+            'athena:GetQueryExecution',
+            'athena:GetQueryResults',
+            'athena:StopQueryExecution',
+            'athena:GetWorkGroup',
+          ],
+          resources: [
+            `arn:aws:athena:${this.region}:${this.account}:workgroup/${csvWorkgroupName}`,
+          ],
+        }),
+        new PolicyStatement({
+          actions: [
+            'glue:CreateDatabase',
+            'glue:GetDatabase',
+            'glue:CreateTable',
+            'glue:DeleteTable',
+            'glue:GetTable',
+            'glue:GetTables',
+            'glue:GetPartitions',
+            'glue:BatchCreatePartition',
+          ],
+          resources: [
+            `arn:aws:glue:${this.region}:${this.account}:catalog`,
+            `arn:aws:glue:${this.region}:${this.account}:database/knoria_*`,
+            `arn:aws:glue:${this.region}:${this.account}:table/knoria_*/*`,
+          ],
+        }),
+      ],
+    });
+
+    const csvIds = {
+      'project_id.$': '$$.Execution.Input.project_id',
+      'source_id.$': '$$.Execution.Input.source_id',
+    };
+    const importTables = new MapState(this, 'ImportTables', {
+      itemsPath: JsonPath.stringAt('$.tables'),
+      maxConcurrency: 4,
+    }).itemProcessor(
+      stage('ImportTable', 'csv_import_table', {
+        'project_id.$': '$.project_id',
+        'source_id.$': '$.source_id',
+        'table_name.$': '$.table_name',
+      }),
+    );
+    // The state machine, not the worker, starts the analysis: the worker naming a state
+    // machine that invokes it would be a dependency cycle.
+    const startAnalysis = new StepFunctionsStartExecution(this, 'StartAnalysisRun', {
+      stateMachine: analysis,
+      input: TaskInput.fromObject({
+        'project_id.$': '$.analysis.project_id',
+        'run_id.$': '$.analysis.run_id',
+      }),
+      name: JsonPath.stringAt('$.analysis.run_id'),
+    });
+    const csvPipeline = new Parallel(this, 'CsvPipeline', { outputPath: '$[0]' })
+      .branch(
+        stage('CsvPrepare', 'csv_prepare', csvIds)
+          .next(importTables)
+          .next(stage('CsvFinalize', 'csv_finalize', { ...csvIds, 'results.$': '$' }))
+          .next(
+            new Choice(this, 'AnyTableImported')
+              .when(Condition.isNotNull('$.analysis'), startAnalysis)
+              .otherwise(new Succeed(this, 'NothingToAnalyze')),
+          ),
+      )
+      .addCatch(
+        stage('CsvRecordFailure', 'csv_fail', { ...csvIds, 'error.$': '$' }).next(
+          new Fail(this, 'CsvImportFailed'),
+        ),
+      );
+    const csvImport = new StateMachine(this, 'CsvImport', {
+      definitionBody: DefinitionBody.fromChainable(csvPipeline),
+      timeout: Duration.hours(2),
+    });
+    new Policy(this, 'StartCsvImport', {
+      roles: [apiRole],
+      statements: [
+        new PolicyStatement({
+          actions: ['states:StartExecution'],
+          resources: [csvImport.stateMachineArn],
+        }),
+      ],
+    });
+
     const httpApi = new HttpApi(this, 'HttpApi', {
       defaultIntegration: new HttpLambdaIntegration('Api', apiFunction),
     });
@@ -143,12 +328,25 @@ export class AppStack extends Stack {
       preventUserExistenceErrors: true,
     });
 
-    apiFunction.addEnvironment('KNORIA_AUTH_MODE', 'cognito');
-    apiFunction.addEnvironment('KNORIA_COGNITO_REGION', this.region);
-    apiFunction.addEnvironment('KNORIA_COGNITO_USER_POOL_ID', userPool.userPoolId);
-    apiFunction.addEnvironment('KNORIA_COGNITO_CLIENT_ID', client.userPoolClientId);
-    apiFunction.addEnvironment('KNORIA_TABLE_NAME', props.table.tableName);
-    apiFunction.addEnvironment('KNORIA_ARTIFACT_BUCKET', props.artifacts.bucketName);
+    // The API and the worker share one settings model, so they get the same environment.
+    const environment = {
+      KNORIA_AUTH_MODE: 'cognito',
+      KNORIA_COGNITO_REGION: this.region,
+      KNORIA_COGNITO_USER_POOL_ID: userPool.userPoolId,
+      KNORIA_COGNITO_CLIENT_ID: client.userPoolClientId,
+      KNORIA_TABLE_NAME: props.table.tableName,
+      KNORIA_ARTIFACT_BUCKET: props.artifacts.bucketName,
+      KNORIA_DATALAKE_BUCKET: props.datalake.bucketName,
+      KNORIA_CSV_WORKGROUP: csvWorkgroupName,
+      KNORIA_CSV_QUERY_OUTPUT: csvQueryOutput,
+    };
+    for (const fn of [apiFunction, worker]) {
+      for (const [name, value] of Object.entries(environment)) fn.addEnvironment(name, value);
+    }
+    // Only the API starts runs; the worker referring to its own state machine is a cycle.
+    apiFunction.addEnvironment('KNORIA_ANALYSIS_STATE_MACHINE_ARN', analysis.stateMachineArn);
+    apiFunction.addEnvironment('KNORIA_CSV_IMPORT_STATE_MACHINE_ARN', csvImport.stateMachineArn);
+    worker.node.addDependency(csvWorkgroup);
 
     const runtimeConfig = {
       auth: 'cognito',

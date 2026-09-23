@@ -1,5 +1,6 @@
 """Sources of a project. Only Athena/Glue for now; CSV uploads will produce the same catalog."""
 
+import contextlib
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Protocol
@@ -8,14 +9,17 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, StringConstraints
 
 from knoria_api.access import Role, require
+from knoria_api.analysis import start_run
+from knoria_api.artifacts import ArtifactStore
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.source_store import (
     CaptureSummary,
-    CatalogStore,
     Source,
     SourceRepository,
     catalog_key,
+    load_catalog,
+    save_catalog,
 )
 from knoria_core.sources import athena_glue
 from knoria_core.sources.athena_glue import AthenaGlueAccess, AthenaGlueConfig, SourceUnreachable
@@ -57,8 +61,8 @@ def _sources(request: Request) -> SourceRepository:
     return request.app.state.sources
 
 
-def _catalogs(request: Request) -> CatalogStore:
-    return request.app.state.catalogs
+def _artifacts(request: Request) -> ArtifactStore:
+    return request.app.state.artifacts
 
 
 def _connector(request: Request) -> AthenaGlueConnector:
@@ -66,7 +70,7 @@ def _connector(request: Request) -> AthenaGlueConnector:
 
 
 Sources = Annotated[SourceRepository, Depends(_sources)]
-Catalogs = Annotated[CatalogStore, Depends(_catalogs)]
+Artifacts = Annotated[ArtifactStore, Depends(_artifacts)]
 Connector = Annotated[AthenaGlueConnector, Depends(_connector)]
 
 router = APIRouter(prefix="/projects/{project_id}/sources", tags=["sources"])
@@ -78,14 +82,14 @@ def _unreachable(error: SourceUnreachable) -> HTTPException:
 
 def _capture(
     connector: AthenaGlueConnector,
-    catalogs: CatalogStore,
+    artifacts: ArtifactStore,
     project_id: str,
     source_id: str,
     config: AthenaGlueConfig,
 ) -> CaptureSummary:
     catalog = connector.capture(config, project_id)
     key = catalog_key(project_id, source_id, catalog.captured_at)
-    catalogs.save(key, catalog)
+    save_catalog(artifacts, key, catalog)
     return CaptureSummary(
         captured_at=catalog.captured_at, table_count=len(catalog.tables), catalog_key=key
     )
@@ -109,19 +113,20 @@ def list_databases(
 
 @router.post("", status_code=201)
 def create_source(
+    request: Request,
     project_id: str,
     body: SourceInput,
     principal: CurrentPrincipal,
     projects: ProjectRepo,
     sources: Sources,
-    catalogs: Catalogs,
+    artifacts: Artifacts,
     connector: Connector,
 ) -> Source:
     """Connect and capture in one step; a source that cannot be captured is not saved."""
     require(projects, project_id, principal.sub, Role.EDITOR)
     source_id = f"source-{uuid.uuid4().hex[:12]}"
     try:
-        capture = _capture(connector, catalogs, project_id, source_id, body.config)
+        capture = _capture(connector, artifacts, project_id, source_id, body.config)
     except SourceUnreachable as error:
         raise _unreachable(error) from error
     now = datetime.now(UTC)
@@ -136,6 +141,15 @@ def create_source(
         capture=capture,
     )
     sources.put(source)
+    # The initial analysis starts on its own; a failure to start is recorded on the run
+    # and does not undo a source that was captured successfully.
+    with contextlib.suppress(Exception):
+        start_run(
+            request.app.state.analyses,
+            request.app.state.analysis_starter,
+            source,
+            request.app.state.analysis_budget_bytes,
+        )
     return source
 
 
@@ -147,7 +161,7 @@ def list_sources(
     return SourceList(sources=sorted(sources.list(project_id), key=lambda s: s.created_at))
 
 
-def _source(sources: SourceRepository, project_id: str, source_id: str) -> Source:
+def source_or_404(sources: SourceRepository, project_id: str, source_id: str) -> Source:
     source = sources.get(project_id, source_id)
     if source is None:
         raise HTTPException(404, "소스를 찾을 수 없습니다.")
@@ -163,7 +177,7 @@ def get_source(
     sources: Sources,
 ) -> Source:
     require(projects, project_id, principal.sub, Role.VIEWER)
-    return _source(sources, project_id, source_id)
+    return source_or_404(sources, project_id, source_id)
 
 
 @router.get("/{source_id}/catalog")
@@ -173,10 +187,13 @@ def get_catalog(
     principal: CurrentPrincipal,
     projects: ProjectRepo,
     sources: Sources,
-    catalogs: Catalogs,
+    artifacts: Artifacts,
 ) -> Catalog:
     require(projects, project_id, principal.sub, Role.VIEWER)
-    return catalogs.load(_source(sources, project_id, source_id).capture.catalog_key)
+    source = source_or_404(sources, project_id, source_id)
+    if source.capture is None:
+        raise HTTPException(409, "아직 테이블 정보를 가져오는 중입니다.")
+    return load_catalog(artifacts, source.capture.catalog_key)
 
 
 @router.post("/{source_id}/capture")
@@ -186,15 +203,17 @@ def recapture(
     principal: CurrentPrincipal,
     projects: ProjectRepo,
     sources: Sources,
-    catalogs: Catalogs,
+    artifacts: Artifacts,
     connector: Connector,
 ) -> Source:
     """Capture again. On failure the previous catalog stays in use and the error is recorded."""
     require(projects, project_id, principal.sub, Role.EDITOR)
-    source = _source(sources, project_id, source_id)
+    source = source_or_404(sources, project_id, source_id)
+    if not isinstance(source.config, AthenaGlueConfig):
+        raise HTTPException(409, "CSV 소스는 파일을 추가하거나 삭제하면 테이블 정보가 갱신됩니다.")
     now = datetime.now(UTC)
     try:
-        capture = _capture(connector, catalogs, project_id, source_id, source.config)
+        capture = _capture(connector, artifacts, project_id, source_id, source.config)
     except SourceUnreachable as error:
         sources.put(source.model_copy(update={"last_error": str(error), "updated_at": now}))
         raise _unreachable(error) from error

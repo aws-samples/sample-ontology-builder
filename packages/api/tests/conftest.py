@@ -6,6 +6,8 @@ from fastapi.testclient import TestClient
 from knoria_api.app import create_app
 from knoria_api.auth import Principal, Unauthenticated
 from knoria_api.settings import Settings
+from knoria_core.analysis.athena import QueryResult
+from knoria_core.analysis.profile import TableProfile
 from knoria_core.sources.athena_glue import SourceUnreachable
 from knoria_core.sources.catalog import Catalog, Column, Table
 
@@ -51,12 +53,115 @@ def connector() -> FakeConnector:
     return FakeConnector()
 
 
+class FakeProfiler:
+    """Profiles every table as scanning `scanned` bytes; tables named in `fail` fail."""
+
+    def __init__(self):
+        self.scanned = 1_000
+        self.fail: set[str] = set()
+        self.calls: list[str] = []
+
+    def __call__(self, source, table, budget):
+        self.calls.append(table.name)
+        if budget.remaining() <= 0:
+            return TableProfile(database=table.database, table=table.name, status="skipped_budget")
+        if table.name in self.fail:
+            return TableProfile(
+                database=table.database, table=table.name, status="failed", error="HIVE_BAD_DATA"
+            )
+        budget.consume(self.scanned)
+        return TableProfile(
+            database=table.database,
+            table=table.name,
+            status="profiled",
+            sample_rows=10,
+            scanned_bytes=self.scanned,
+        )
+
+
 @pytest.fixture
-def app(connector):
+def profiler() -> FakeProfiler:
+    return FakeProfiler()
+
+
+class FakeWarehouse:
+    """Our account's lake, in memory: uploads are bytes, CTAS creates catalog tables."""
+
+    def __init__(self):
+        self.objects: dict[str, bytes] = {}
+        self.tables: dict[tuple[str, str], Table] = {}
+        self.sql: list[str] = []
+        self.lossy: dict[str, int] = {}
+        self.dropped: list[str] = []
+
+    def location(self, key):
+        return f"s3://lake/{key}"
+
+    def upload_url(self, key, expires_s):
+        return f"https://upload.test/{key}"
+
+    def size_of(self, key):
+        return len(self.objects[key]) if key in self.objects else None
+
+    def head_bytes(self, key, count):
+        return self.objects[key][:count]
+
+    def transcode(self, source_key, target_key, encoding):
+        self.objects[target_key] = self.objects[source_key].decode(encoding).encode()
+
+    def ensure_database(self, database):
+        pass
+
+    def query(self, sql):
+        self.sql.append(sql)
+        if sql.startswith("SELECT count_if"):
+            names = [
+                part.rsplit(" AS ", 1)[1].strip('"')
+                for part in sql[7:].split(" FROM ")[0].split(", count_if")
+            ]
+            return QueryResult(names, [[str(self.lossy.get(n, 0)) for n in names]], 0)
+        if sql.startswith("CREATE TABLE"):
+            database, table = [p.strip('"') for p in sql.split()[2].split(".")]
+            self.tables[(database, table)] = Table(
+                database=database, name=table, columns=[Column(name="c", type="string")]
+            )
+        return QueryResult([], [], 0)
+
+    def drop_table(self, database, table):
+        self.dropped.append(table)
+        self.tables.pop((database, table), None)
+
+    def delete_prefix(self, prefix):
+        self.objects = {k: v for k, v in self.objects.items() if not k.startswith(prefix)}
+
+    def capture(self, database):
+        return Catalog(
+            captured_at=datetime.now(UTC),
+            databases=[database],
+            tables=sorted(
+                (t for (d, _), t in self.tables.items() if d == database), key=lambda t: t.name
+            ),
+        )
+
+
+@pytest.fixture
+def warehouse() -> FakeWarehouse:
+    return FakeWarehouse()
+
+
+@pytest.fixture
+def settings() -> Settings:
+    return Settings(auth_mode="dev")
+
+
+@pytest.fixture
+def app(settings, connector, profiler, warehouse):
     return create_app(
-        settings=Settings(auth_mode="dev"),
+        settings=settings,
         authenticator=HeaderAuthenticator(),
         athena_glue=connector,
+        profile_fn=profiler,
+        csv_warehouse=warehouse,
     )
 
 

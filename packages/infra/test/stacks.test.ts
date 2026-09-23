@@ -7,11 +7,13 @@ import { Match, Template } from 'aws-cdk-lib/assertions';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { AppStack } from '../src/stacks/app-stack.js';
 import { DataStack } from '../src/stacks/data-stack.js';
+import { GraphStack } from '../src/stacks/graph-stack.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const env = { account: '123456789012', region: 'ap-northeast-2' };
 
 let data: Template;
+let graph: Template;
 let app: Template;
 
 beforeAll(() => {
@@ -25,11 +27,14 @@ beforeAll(() => {
     repoRoot,
     table: dataStack.table,
     artifacts: dataStack.artifacts,
+    datalake: dataStack.datalake,
     dbAccessRoleName: 'text2sql-api-role',
     webAssetPath: web,
     localOrigins: ['http://localhost:4400'],
   });
+  const graphStack = new GraphStack(cdk, 'Graph', { env });
   data = Template.fromStack(dataStack);
+  graph = Template.fromStack(graphStack);
   app = Template.fromStack(appStack);
 });
 
@@ -121,10 +126,95 @@ describe('app', () => {
     });
   });
 
+  test('analysis runs as a state machine over the worker, profiling tables in parallel', () => {
+    const [machine] = Object.values(app.findResources('AWS::StepFunctions::StateMachine'));
+    const definition = JSON.stringify(machine.Properties.DefinitionString);
+    for (const action of ['prepare', 'profile', 'finalize', 'fail']) {
+      expect(definition).toContain(`\\"action\\":\\"${action}\\"`);
+    }
+    expect(definition).toContain('\\"MaxConcurrency\\":4');
+    app.hasResourceProperties('AWS::Lambda::Function', {
+      Handler: 'knoria_api.workers.analysis_worker.handler',
+      Timeout: 900,
+      Environment: {
+        Variables: Match.objectLike({
+          KNORIA_AUTH_MODE: 'cognito',
+          KNORIA_TABLE_NAME: Match.anyValue(),
+        }),
+      },
+    });
+  });
+
+  test('CSV imports run as their own state machine that starts the analysis', () => {
+    const machines = Object.values(app.findResources('AWS::StepFunctions::StateMachine')).map((m) =>
+      JSON.stringify(m.Properties.DefinitionString),
+    );
+    const csv = machines.find((d) => d.includes('csv_import_table'));
+    expect(csv).toBeDefined();
+    expect(csv).toContain('states:startExecution');
+    app.hasResourceProperties('AWS::Athena::WorkGroup', {
+      Name: 'knoria',
+      WorkGroupConfiguration: Match.objectLike({
+        EnforceWorkGroupConfiguration: true,
+        BytesScannedCutoffPerQuery: 10 * 1024 ** 3,
+      }),
+    });
+  });
+
+  test('Glue access for CSV sources is limited to knoria_ databases', () => {
+    const policies = Object.values(app.findResources('AWS::IAM::Policy'));
+    const glue = policies
+      .flatMap((p) => p.Properties.PolicyDocument.Statement)
+      .filter((s) => [s.Action].flat().some((a: string) => a.startsWith('glue:')));
+    expect(JSON.stringify(glue)).toContain('database/knoria_*');
+    expect(JSON.stringify(glue)).not.toContain('database/*"');
+  });
+
+  test('the API can start analyses', () => {
+    app.hasResourceProperties('AWS::IAM::Policy', {
+      Roles: ['text2sql-api-role'],
+      PolicyDocument: {
+        Statement: Match.arrayWith([Match.objectLike({ Action: 'states:StartExecution' })]),
+      },
+    });
+  });
+
   test('the local dev server is an allowed OAuth callback', () => {
     app.hasResourceProperties('AWS::Cognito::UserPoolClient', {
       CallbackURLs: Match.arrayWith(['http://localhost:4400/']),
       AllowedOAuthFlows: ['code'],
+    });
+  });
+});
+
+describe('graph', () => {
+  test('Neptune is serverless at the 1 NCU floor, IAM-authenticated, encrypted and protected', () => {
+    graph.hasResource('AWS::Neptune::DBCluster', {
+      DeletionPolicy: 'Retain',
+      Properties: Match.objectLike({
+        IamAuthEnabled: true,
+        StorageEncrypted: true,
+        DeletionProtection: true,
+        ServerlessScalingConfiguration: { MinCapacity: 1, MaxCapacity: 2.5 },
+      }),
+    });
+    graph.hasResourceProperties('AWS::Neptune::DBInstance', { DBInstanceClass: 'db.serverless' });
+  });
+
+  test('the VPC has no NAT and only free gateway endpoints', () => {
+    graph.resourceCountIs('AWS::EC2::NatGateway', 0);
+    graph.resourceCountIs('AWS::EC2::InternetGateway', 0);
+    const endpoints = Object.values(graph.findResources('AWS::EC2::VPCEndpoint'));
+    expect(endpoints.every((e) => e.Properties.VpcEndpointType !== 'Interface')).toBe(true);
+    expect(endpoints).toHaveLength(2);
+  });
+
+  test('Neptune accepts connections only from graph clients on 8182', () => {
+    graph.hasResourceProperties('AWS::EC2::SecurityGroup', {
+      GroupDescription: 'Neptune: reachable from graph clients only',
+      SecurityGroupIngress: [
+        Match.objectLike({ FromPort: 8182, ToPort: 8182, SourceSecurityGroupId: Match.anyValue() }),
+      ],
     });
   });
 });

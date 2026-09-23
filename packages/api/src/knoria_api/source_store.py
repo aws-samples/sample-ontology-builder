@@ -3,7 +3,6 @@
 A capture never overwrites an earlier one; the source points at its latest catalog.
 """
 
-import json
 from datetime import datetime
 from typing import Any, Literal, Protocol
 
@@ -11,8 +10,10 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from pydantic import BaseModel
 
+from knoria_api.artifacts import ArtifactStore
 from knoria_core.sources.athena_glue import AthenaGlueConfig
 from knoria_core.sources.catalog import Catalog
+from knoria_core.sources.csv_files import CsvTableSpec
 
 
 class CaptureSummary(BaseModel):
@@ -21,16 +22,41 @@ class CaptureSummary(BaseModel):
     catalog_key: str
 
 
+class CsvTable(BaseModel):
+    """One uploaded file and the table it became."""
+
+    table_name: str
+    upload_id: str
+    file_name: str
+    spec: CsvTableSpec
+    encoding: str
+    delimiter: str
+    status: Literal["importing", "ready", "failed"]
+    # Per column: rows whose value did not convert to the column type.
+    lossy_rows: dict[str, int] = {}
+    error: str = ""
+    imported_at: datetime | None = None
+
+
+class CsvConfig(BaseModel):
+    """Files uploaded to Knoria, one table each, in a Glue database of our own account."""
+
+    glue_database: str
+    tables: list[CsvTable]
+
+
 class Source(BaseModel):
     id: str
     project_id: str
-    kind: Literal["athena_glue"]
+    kind: Literal["athena_glue", "csv_upload"]
     name: str
-    config: AthenaGlueConfig
+    # A plain union: each config has fields the other lacks, so validation picks the right one.
+    config: AthenaGlueConfig | CsvConfig
+    status: Literal["ready", "importing", "failed"] = "ready"
     created_at: datetime
     updated_at: datetime
-    capture: CaptureSummary
-    # The most recent capture failure, kept while the previous catalog stays in use.
+    capture: CaptureSummary | None = None
+    # The most recent capture or import failure; the previous catalog stays in use.
     last_error: str = ""
 
 
@@ -40,9 +66,12 @@ class SourceRepository(Protocol):
     def list(self, project_id: str) -> list[Source]: ...
 
 
-class CatalogStore(Protocol):
-    def save(self, key: str, catalog: Catalog) -> None: ...
-    def load(self, key: str) -> Catalog: ...
+def save_catalog(store: ArtifactStore, key: str, catalog: Catalog) -> None:
+    store.put_json(key, catalog.model_dump_json())
+
+
+def load_catalog(store: ArtifactStore, key: str) -> Catalog:
+    return Catalog.model_validate_json(store.get_json(key))
 
 
 def catalog_key(project_id: str, source_id: str, captured_at: datetime) -> str:
@@ -62,17 +91,6 @@ class InMemorySourceRepository:
 
     def list(self, project_id: str) -> list[Source]:
         return [s for (p, _), s in self._items.items() if p == project_id]
-
-
-class InMemoryCatalogStore:
-    def __init__(self) -> None:
-        self._items: dict[str, str] = {}
-
-    def save(self, key: str, catalog: Catalog) -> None:
-        self._items[key] = catalog.model_dump_json()
-
-    def load(self, key: str) -> Catalog:
-        return Catalog.model_validate_json(self._items[key])
 
 
 class DynamoSourceRepository:
@@ -106,21 +124,3 @@ class DynamoSourceRepository:
             if "LastEvaluatedKey" not in page:
                 return sources
             query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
-
-
-class S3CatalogStore:
-    def __init__(self, bucket: str) -> None:
-        self._bucket = bucket
-        self._s3 = boto3.client("s3")
-
-    def save(self, key: str, catalog: Catalog) -> None:
-        self._s3.put_object(
-            Bucket=self._bucket,
-            Key=key,
-            Body=catalog.model_dump_json().encode(),
-            ContentType="application/json",
-        )
-
-    def load(self, key: str) -> Catalog:
-        body = self._s3.get_object(Bucket=self._bucket, Key=key)["Body"].read()
-        return Catalog.model_validate(json.loads(body))

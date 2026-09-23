@@ -5,6 +5,7 @@ import { useParams } from 'react-router';
 import { projectsApi } from '../../lib/projects';
 import { sourcesApi } from '../../lib/sources';
 import { ConnectDatabaseDialog } from './ConnectDatabaseDialog';
+import { CsvUploadDialog } from './CsvUploadDialog';
 import { SourcesModal } from './SourcesModal';
 import { SourcesPanel, summaries, type SourceKind } from './SourcesPanel';
 import './project.css';
@@ -21,6 +22,7 @@ export function ProjectPage() {
   const { projectId = '' } = useParams();
   const [modal, setModal] = useState<{ selected?: SourceKind; origin: CSSProperties } | null>(null);
   const [connecting, setConnecting] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const project = useQuery({
     queryKey: ['projects', projectId],
     queryFn: () => projectsApi.get(projectId),
@@ -88,7 +90,12 @@ export function ProjectPage() {
           setModal(null);
           setConnecting(true);
         }}
+        onUploadCsv={() => {
+          setModal(null);
+          setUploading(true);
+        }}
       />
+      <CsvUploadDialog projectId={projectId} open={uploading} onClose={() => setUploading(false)} />
       <ConnectDatabaseDialog
         projectId={projectId}
         open={connecting}

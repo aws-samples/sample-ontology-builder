@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { App } from 'aws-cdk-lib';
 import { AppStack } from './stacks/app-stack.js';
 import { DataStack } from './stacks/data-stack.js';
+import { GraphStack } from './stacks/graph-stack.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const webAssetPath = path.join(repoRoot, 'packages/web/dist');
@@ -18,11 +19,13 @@ const env = { account, region };
 
 const app = new App();
 const data = new DataStack(app, 'Knoria-Data', { env });
+new GraphStack(app, 'Knoria-Graph', { env });
 new AppStack(app, 'Knoria-App', {
   env,
   repoRoot,
   table: data.table,
   artifacts: data.artifacts,
+  datalake: data.datalake,
   dbAccessRoleName: 'text2sql-api-role',
   webAssetPath,
   localOrigins: ['http://localhost:4400'],

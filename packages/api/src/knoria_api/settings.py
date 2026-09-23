@@ -22,6 +22,15 @@ class Settings(BaseSettings):
     # Empty means in-memory storage, for local development and tests.
     table_name: str = ""
     artifact_bucket: str = ""
+    # Empty means stages run inline in the API process (local development).
+    analysis_state_machine_arn: str = ""
+    analysis_budget_bytes: int = 100 * 1024**3
+    # Uploaded CSV files and the Parquet tables made from them (our own account).
+    datalake_bucket: str = ""
+    csv_workgroup: str = "knoria"
+    csv_query_output: str = ""
+    csv_import_state_machine_arn: str = ""
+    csv_max_file_bytes: int = 1024**3
 
     @model_validator(mode="after")
     def _cognito_is_configured(self) -> Settings:

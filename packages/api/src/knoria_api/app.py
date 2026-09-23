@@ -1,19 +1,26 @@
 from fastapi import FastAPI
 
-from knoria_api import projects, sources
+from knoria_api import analyses, csv_sources, projects, sources
+from knoria_api.analysis import InlineStarter, Pipeline, Starter, StepFunctionsStarter
+from knoria_api.analysis_store import DynamoAnalysisRepository, InMemoryAnalysisRepository
+from knoria_api.artifacts import InMemoryArtifactStore, S3ArtifactStore
 from knoria_api.auth import Authenticator, build_authenticator
+from knoria_api.csv_import import (
+    CsvImportPipeline,
+    DynamoUploadRepository,
+    InlineCsvImportStarter,
+    InMemoryUploadRepository,
+    StepFunctionsCsvImportStarter,
+)
+from knoria_api.csv_warehouse import AwsCsvWarehouse, CsvWarehouse
 from knoria_api.repository import (
     DynamoProjectRepository,
     InMemoryProjectRepository,
     ProjectRepository,
 )
 from knoria_api.settings import Settings, get_settings
-from knoria_api.source_store import (
-    DynamoSourceRepository,
-    InMemoryCatalogStore,
-    InMemorySourceRepository,
-    S3CatalogStore,
-)
+from knoria_api.source_store import DynamoSourceRepository, InMemorySourceRepository
+from knoria_core.analysis.athena import AthenaTarget
 
 
 def create_app(
@@ -21,6 +28,8 @@ def create_app(
     authenticator: Authenticator | None = None,
     project_repository: ProjectRepository | None = None,
     athena_glue: sources.AthenaGlueConnector | None = None,
+    profile_fn=None,
+    csv_warehouse: CsvWarehouse | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     app = FastAPI(title="Knoria API")
@@ -28,15 +37,59 @@ def create_app(
     if settings.table_name:
         app.state.projects = project_repository or DynamoProjectRepository(settings.table_name)
         app.state.sources = DynamoSourceRepository(settings.table_name)
+        app.state.analyses = DynamoAnalysisRepository(settings.table_name)
+        app.state.csv_uploads = DynamoUploadRepository(settings.table_name)
     else:
         app.state.projects = project_repository or InMemoryProjectRepository()
         app.state.sources = InMemorySourceRepository()
-    app.state.catalogs = (
-        S3CatalogStore(settings.artifact_bucket)
+        app.state.analyses = InMemoryAnalysisRepository()
+        app.state.csv_uploads = InMemoryUploadRepository()
+    app.state.artifacts = (
+        S3ArtifactStore(settings.artifact_bucket)
         if settings.artifact_bucket
-        else InMemoryCatalogStore()
+        else InMemoryArtifactStore()
     )
     app.state.athena_glue = athena_glue or sources.BotoAthenaGlueConnector()
+    app.state.analysis_budget_bytes = settings.analysis_budget_bytes
+    starter: Starter
+    if settings.analysis_state_machine_arn:
+        starter = StepFunctionsStarter(settings.analysis_state_machine_arn)
+    else:
+        pipeline = Pipeline(app.state.analyses, app.state.sources, app.state.artifacts)
+        if profile_fn:
+            pipeline.profile_fn = profile_fn
+        starter = InlineStarter(pipeline)
+    app.state.analysis_starter = starter
+
+    app.state.csv_max_file_bytes = settings.csv_max_file_bytes
+    app.state.csv_warehouse = csv_warehouse or (
+        AwsCsvWarehouse(
+            settings.datalake_bucket,
+            AthenaTarget(
+                workgroup=settings.csv_workgroup, output_location=settings.csv_query_output
+            ),
+        )
+        if settings.datalake_bucket
+        else None
+    )
+    if settings.csv_import_state_machine_arn:
+        app.state.csv_import_starter = StepFunctionsCsvImportStarter(
+            settings.csv_import_state_machine_arn
+        )
+    elif app.state.csv_warehouse is not None:
+        app.state.csv_import_starter = InlineCsvImportStarter(
+            CsvImportPipeline(
+                app.state.sources,
+                app.state.csv_uploads,
+                app.state.csv_warehouse,
+                app.state.artifacts,
+                app.state.analyses,
+                settings.analysis_budget_bytes,
+            ),
+            starter,
+        )
+    else:
+        app.state.csv_import_starter = None
 
     @app.get("/health")
     def health() -> dict[str, str]:
@@ -44,4 +97,6 @@ def create_app(
 
     app.include_router(projects.router)
     app.include_router(sources.router)
+    app.include_router(analyses.router)
+    app.include_router(csv_sources.router)
     return app

@@ -1,0 +1,46 @@
+import { request } from './api';
+
+export type TableStatus = 'profiled' | 'partial' | 'skipped_budget' | 'failed';
+
+export type TableResult = {
+  database: string;
+  table: string;
+  status: TableStatus;
+  scanned_bytes: number;
+  error: string;
+};
+
+export type AnalysisRun = {
+  id: string;
+  source_id: string;
+  status: 'running' | 'succeeded' | 'failed';
+  stage: string;
+  budget_bytes: number;
+  scanned_bytes: number;
+  table_count: number;
+  tables: TableResult[];
+  started_at: string;
+  finished_at: string | null;
+  error: string;
+};
+
+const base = (projectId: string, sourceId: string) =>
+  `/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(sourceId)}/analyses`;
+
+export const analysesApi = {
+  list: (projectId: string, sourceId: string) =>
+    request<{ analyses: AnalysisRun[] }>(base(projectId, sourceId)),
+  start: (projectId: string, sourceId: string) =>
+    request<AnalysisRun>(base(projectId, sourceId), { method: 'POST' }),
+};
+
+export function formatBytes(bytes: number): string {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toLocaleString('ko', { maximumFractionDigits: value < 10 && unit ? 1 : 0 })} ${units[unit]}`;
+}

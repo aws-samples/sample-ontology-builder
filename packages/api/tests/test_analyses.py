@@ -1,0 +1,120 @@
+import pytest
+
+from knoria_api.analysis import AlreadyRunning, InlineStarter, Pipeline, start_run
+from knoria_api.settings import Settings
+
+CONFIG = {
+    "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
+    "region": "ap-northeast-2",
+    "databases": ["game_dw"],
+    "output_location": "s3://results/athena/",
+}
+
+
+@pytest.fixture
+def project_id(client, as_user):
+    return client.post("/projects", json={"name": "p"}, headers=as_user("alice")).json()["id"]
+
+
+@pytest.fixture
+def source(client, project_id, as_user):
+    return client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "DW", "config": CONFIG},
+        headers=as_user("alice"),
+    ).json()
+
+
+def analyses(client, source, as_user, user="alice"):
+    return client.get(
+        f"/projects/{source['project_id']}/sources/{source['id']}/analyses", headers=as_user(user)
+    )
+
+
+def test_connecting_a_source_starts_its_analysis(client, source, as_user, profiler):
+    [run] = analyses(client, source, as_user).json()["analyses"]
+
+    assert run["status"] == "succeeded"
+    assert run["table_count"] == 2
+    assert sorted(t["table"] for t in run["tables"]) == ["sales_txn", "user_mst"]
+    assert run["scanned_bytes"] == 2_000
+    assert sorted(profiler.calls) == ["sales_txn", "user_mst"]
+
+
+def test_profiles_are_readable_per_table(client, source, as_user):
+    [run] = analyses(client, source, as_user).json()["analyses"]
+    base = f"/projects/{source['project_id']}/sources/{source['id']}/analyses/{run['id']}"
+
+    profile = client.get(f"{base}/profiles/game_dw/sales_txn", headers=as_user("alice")).json()
+    assert (profile["table"], profile["status"], profile["sample_rows"]) == (
+        "sales_txn",
+        "profiled",
+        10,
+    )
+    missing = client.get(f"{base}/profiles/game_dw/nope", headers=as_user("alice"))
+    assert missing.status_code == 404
+
+
+def test_a_failed_table_does_not_fail_the_run(client, project_id, as_user, profiler):
+    profiler.fail = {"user_mst"}
+    source = client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "DW", "config": CONFIG},
+        headers=as_user("alice"),
+    ).json()
+
+    [run] = analyses(client, source, as_user).json()["analyses"]
+    assert run["status"] == "succeeded"
+    assert {t["table"]: t["status"] for t in run["tables"]} == {
+        "sales_txn": "profiled",
+        "user_mst": "failed",
+    }
+
+
+@pytest.mark.parametrize("settings", [Settings(auth_mode="dev", analysis_budget_bytes=1_000)])
+def test_the_scan_budget_is_shared_across_tables(client, source, as_user):
+    [run] = analyses(client, source, as_user).json()["analyses"]
+
+    statuses = sorted(t["status"] for t in run["tables"])
+    assert statuses == ["profiled", "skipped_budget"]
+    assert run["scanned_bytes"] <= 1_000 + 1_000  # at most one query of overshoot
+
+
+def test_rerun_on_request_and_one_at_a_time(app, client, source, as_user):
+    base = f"/projects/{source['project_id']}/sources/{source['id']}/analyses"
+    assert client.post(base, headers=as_user("alice")).status_code == 202
+    assert len(analyses(client, source, as_user).json()["analyses"]) == 2
+
+    class Never:
+        def start(self, run):
+            pass  # leaves the run "running"
+
+    app.state.analysis_starter = Never()
+    assert client.post(base, headers=as_user("alice")).status_code == 202
+    assert client.post(base, headers=as_user("alice")).status_code == 409
+
+
+def test_viewers_see_runs_but_cannot_start_one(app, client, source, as_user):
+    from knoria_api.access import Role
+
+    app.state.projects.add_member(source["project_id"], "vera", Role.VIEWER)
+    assert analyses(client, source, as_user, user="vera").status_code == 200
+    started = client.post(
+        f"/projects/{source['project_id']}/sources/{source['id']}/analyses", headers=as_user("vera")
+    )
+    assert started.status_code == 403
+
+
+def test_pipeline_failure_is_recorded_on_the_run(app, source):
+    pipeline = Pipeline(app.state.analyses, app.state.sources, app.state.artifacts)
+    pipeline.profile_fn = lambda *_: (_ for _ in ()).throw(RuntimeError("athena exploded"))
+    stored = app.state.sources.get(source["project_id"], source["id"])
+
+    run = start_run(app.state.analyses, InlineStarter(pipeline), stored, 10**9)
+
+    assert run.status == "failed"
+    assert "athena exploded" in run.error
+    with pytest.raises(AlreadyRunning):
+        # A failed run does not block a new one; a running one does.
+        app.state.analyses.put(run.model_copy(update={"status": "running"}))
+        start_run(app.state.analyses, InlineStarter(pipeline), stored, 10**9)

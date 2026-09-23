@@ -191,3 +191,183 @@
   color: var(--info-ink);
   font-size: 10px;
 }
+
+.analysis-card {
+  display: grid;
+  gap: 14px;
+  margin-top: 24px;
+  padding: 18px 20px;
+  border: 1px solid var(--glass-border);
+  border-radius: 14px;
+  background:
+    linear-gradient(135deg, rgb(var(--pearl-rgb) / 8%), transparent 55%), var(--glass-fill);
+}
+
+.analysis-card header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.analysis-card h2 {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.analysis-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.analysis-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.analysis-status[data-status='running'] .analysis-dot {
+  background: var(--info-ink);
+  animation: analysis-pulse 1.4s ease-in-out infinite;
+}
+
+.analysis-status[data-status='succeeded'] .analysis-dot {
+  background: var(--success-ink);
+}
+
+.analysis-status[data-status='failed'] .analysis-dot {
+  background: var(--danger-ink);
+}
+
+.analysis-when {
+  margin-left: 6px;
+  opacity: 0.8;
+}
+
+.analysis-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+  margin: 0;
+}
+
+.analysis-facts dt {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.analysis-facts dd {
+  margin: 2px 0 0;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.analysis-facts [data-status='partial'] dd,
+.analysis-facts [data-status='skipped_budget'] dd {
+  color: var(--warning-ink);
+}
+
+.analysis-facts [data-status='failed'] dd {
+  color: var(--danger-ink);
+}
+
+.table-row-summary {
+  grid-template-columns: 16px minmax(180px, auto) 1fr auto auto;
+}
+
+.table-row-status {
+  padding: 1px 7px;
+  border: 1px solid var(--success-border);
+  border-radius: 6px;
+  background: var(--success-soft);
+  color: var(--success-ink);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.table-row-status[data-status='partial'],
+.table-row-status[data-status='skipped_budget'] {
+  border-color: var(--warning-border);
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+}
+
+.table-row-status[data-status='failed'] {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+}
+
+@keyframes analysis-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .analysis-status[data-status='running'] .analysis-dot {
+    animation: none;
+  }
+}
+
+.csv-imports {
+  margin-top: 24px;
+}
+
+.csv-imports h2 {
+  margin-bottom: 10px;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.csv-imports ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.csv-imports li {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--glass-border);
+  border-radius: 11px;
+  background: var(--glass-fill);
+}
+
+.csv-imports li > span:first-child {
+  display: grid;
+}
+
+.csv-imports small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.csv-import-status {
+  color: var(--success-ink);
+  font-size: 11px;
+}
+
+.csv-imports li[data-status='importing'] .csv-import-status {
+  color: var(--info-ink);
+}
+
+.csv-imports li[data-status='failed'] .csv-import-status {
+  color: var(--danger-ink);
+}
+
+.csv-import-error {
+  grid-column: 1 / -1;
+  color: var(--danger-ink);
+  font-size: 12px;
+}

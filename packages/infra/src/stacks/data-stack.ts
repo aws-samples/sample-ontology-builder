@@ -1,6 +1,6 @@
-import { RemovalPolicy, Stack, type StackProps } from 'aws-cdk-lib';
+import { Duration, RemovalPolicy, Stack, type StackProps } from 'aws-cdk-lib';
 import { AttributeType, Billing, TableV2 } from 'aws-cdk-lib/aws-dynamodb';
-import { BlockPublicAccess, Bucket, BucketEncryption } from 'aws-cdk-lib/aws-s3';
+import { BlockPublicAccess, Bucket, BucketEncryption, HttpMethods } from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
 
 /** Stateful resources. Retained on stack deletion so the app stack can be rebuilt freely. */
@@ -8,6 +8,8 @@ export class DataStack extends Stack {
   readonly table: TableV2;
   /** Captured catalogs and, later, knowledge snapshots. Objects are never overwritten. */
   readonly artifacts: Bucket;
+  /** Uploaded CSV files and the Parquet tables made from them. */
+  readonly datalake: Bucket;
 
   constructor(scope: Construct, id: string, props?: StackProps) {
     super(scope, id, props);
@@ -32,6 +34,25 @@ export class DataStack extends Stack {
       enforceSSL: true,
       versioned: true,
       removalPolicy: RemovalPolicy.RETAIN,
+    });
+    this.datalake = new Bucket(this, 'Datalake', {
+      blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
+      encryption: BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      versioned: true,
+      removalPolicy: RemovalPolicy.RETAIN,
+      cors: [
+        {
+          // Browsers PUT uploads directly with presigned URLs. The signature is the
+          // authorization; CORS only lets the page read the response.
+          allowedMethods: [HttpMethods.PUT],
+          allowedOrigins: ['*'],
+          allowedHeaders: ['*'],
+          maxAge: 3600,
+        },
+      ],
+      // Uploads are staging: once imported, the Parquet table is what remains.
+      lifecycleRules: [{ prefix: 'uploads/', expiration: Duration.days(7) }],
     });
   }
 }

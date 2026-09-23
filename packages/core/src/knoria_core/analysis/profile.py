@@ -1,0 +1,287 @@
+"""Profile each table from a bounded sample of its newest partition.
+
+One query per table: every column is cast to text and unpivoted, so the table is
+scanned once and each column returns one row. Per column it yields the sampled
+non-null count, the distinct count in the sample, and up to K values with their
+counts, chosen in md5 order. md5 order makes samples of the same value domain
+agree across tables, which is what value-based join discovery relies on.
+
+Catalogs drift from files (a column declared string stored as long, reordered
+ORC columns). One such column fails the whole query, so on failure the column
+set is bisected until the unreadable columns are isolated.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, Literal
+
+import boto3
+from pydantic import BaseModel
+
+from knoria_core.analysis.athena import AthenaTarget, QueryFailed, run_query
+from knoria_core.sources.catalog import Column, Table
+
+SAMPLE_ROWS = 5000
+VALUES_PER_COLUMN = 250
+MAX_VALUE_LENGTH = 100
+MAX_QUERIES_PER_TABLE = 24
+VALUE_SEPARATOR = "\x01"
+COUNT_SEPARATOR = "\x02"
+
+# Complex types cannot be cast to text as a whole; they are profiled later if needed.
+_COMPLEX = ("array<", "map<", "struct<", "row(")
+
+
+class PartitionPin(BaseModel):
+    """The partition the sample was read from, plus the table's partition range."""
+
+    values: dict[str, str]
+    partition_count: int
+    first: dict[str, str]
+    last: dict[str, str]
+
+
+class ValueCount(BaseModel):
+    value: str
+    count: int
+
+
+class ColumnProfile(BaseModel):
+    name: str
+    type: str
+    non_null: int
+    distinct: int
+    # True when every distinct value in the sample is listed.
+    values_complete: bool
+    values: list[ValueCount]
+
+
+class TableProfile(BaseModel):
+    database: str
+    table: str
+    status: Literal["profiled", "partial", "skipped_budget", "failed"]
+    # Rows in the pinned partition (or the table, when unpartitioned).
+    partition_rows: int | None = None
+    sample_percent: float = 100.0
+    sample_rows: int = 0
+    partition: PartitionPin | None = None
+    columns: list[ColumnProfile] = []
+    unreadable_columns: list[str] = []
+    scanned_bytes: int = 0
+    queries: int = 0
+    error: str = ""
+
+
+def ident(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def literal(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _profiled(column: Column) -> bool:
+    return not column.type.lower().startswith(_COMPLEX)
+
+
+def pin_partition(session: boto3.Session, table: Table) -> PartitionPin | None:
+    """The newest partition by key values, read from Glue without scanning data."""
+    if not table.partition_keys:
+        return None
+    keys = [k.name for k in table.partition_keys]
+    pages = (
+        session.client("glue")
+        .get_paginator("get_partitions")
+        .paginate(DatabaseName=table.database, TableName=table.name, ExcludeColumnSchema=True)
+    )
+    partitions = [tuple(p["Values"]) for page in pages for p in page["Partitions"]]
+    if not partitions:
+        return None
+    partitions.sort()
+    as_map = lambda values: dict(zip(keys, values, strict=True))  # noqa: E731
+    return PartitionPin(
+        values=as_map(partitions[-1]),
+        partition_count=len(partitions),
+        first=as_map(partitions[0]),
+        last=as_map(partitions[-1]),
+    )
+
+
+def partition_filter(table: Table, pin: PartitionPin | None) -> str:
+    if pin is None:
+        return ""
+    types = {k.name: k.type.lower() for k in table.partition_keys}
+    clauses = []
+    for key, value in pin.values.items():
+        numeric = types[key] in {"int", "integer", "bigint", "smallint", "tinyint"}
+        clauses.append(
+            f"{ident(key)} = {value if numeric and value.lstrip('-').isdigit() else literal(value)}"
+        )
+    return " WHERE " + " AND ".join(clauses)
+
+
+# A key no Glue column can have: it is present on every sampled row, so its count
+# is the sample size, and the table is still scanned once.
+ROWS_KEY = "\x00rows"
+
+
+def count_sql(table: Table, where: str) -> str:
+    # Parquet and ORC answer count(*) from file metadata, so this scans next to nothing.
+    return f"SELECT count(*) FROM {ident(table.database)}.{ident(table.name)}{where}"
+
+
+def sample_percent(rows: int | None, sample_rows: int) -> float:
+    """Bernoulli percentage that yields about `sample_rows` rows spread over the whole
+    partition. Reading the first N rows instead would sample one file's ordering."""
+    if not rows or rows <= sample_rows:
+        return 100.0
+    return max(round(100.0 * sample_rows * 1.2 / rows, 6), 0.000001)
+
+
+def profile_sql(
+    table: Table,
+    where: str,
+    columns: list[str],
+    *,
+    sample_rows: int,
+    per_column: int,
+    percent: float = 100.0,
+) -> str:
+    keys = ", ".join(literal(c) for c in [ROWS_KEY, *columns])
+    casts = ", ".join(["'1'", *(f"CAST({ident(c)} AS VARCHAR)" for c in columns)])
+    selected = ", ".join(ident(c) for c in columns)
+    source = f"{ident(table.database)}.{ident(table.name)}"
+    sampling = f" TABLESAMPLE BERNOULLI ({percent:g})" if percent < 100 else ""
+    return (
+        f"WITH s AS (SELECT {selected} FROM {source}{sampling}{where} LIMIT {sample_rows}), "
+        "u AS (SELECT k, v FROM s "
+        f"CROSS JOIN UNNEST(MAP(ARRAY[{keys}], ARRAY[{casts}])) AS m(k, v) "
+        f"WHERE v IS NOT NULL AND length(v) BETWEEN 1 AND {MAX_VALUE_LENGTH}), "
+        "d AS (SELECT k, v, count(*) AS c FROM u GROUP BY k, v), "
+        "r AS (SELECT k, v, c, "
+        "row_number() OVER (PARTITION BY k ORDER BY md5(to_utf8(v))) AS rn, "
+        "count(*) OVER (PARTITION BY k) AS n, sum(c) OVER (PARTITION BY k) AS nn FROM d) "
+        "SELECT k, CAST(max(n) AS VARCHAR) AS distinct_count, "
+        "CAST(max(nn) AS VARCHAR) AS non_null, "
+        "array_join(array_agg(v || chr(2) || CAST(c AS VARCHAR)), chr(1)) AS vals "
+        f"FROM r WHERE rn <= {per_column} GROUP BY k"
+    )
+
+
+def _parse(row: list[str | None], types: dict[str, str], per_column: int) -> ColumnProfile:
+    name, distinct, non_null, packed = row
+    values = []
+    for item in (packed or "").split(VALUE_SEPARATOR):
+        if item:
+            value, _, count = item.rpartition(COUNT_SEPARATOR)
+            values.append(ValueCount(value=value, count=int(count)))
+    values.sort(key=lambda v: (-v.count, v.value))
+    distinct_count = int(distinct or 0)
+    return ColumnProfile(
+        name=name or "",
+        type=types.get(name or "", ""),
+        non_null=int(non_null or 0),
+        distinct=distinct_count,
+        values_complete=distinct_count <= per_column,
+        values=values,
+    )
+
+
+@dataclass
+class ScanBudget:
+    """Bytes a source may still scan. Shared by parallel workers through `consume`."""
+
+    remaining: Callable[[], int]
+    consume: Callable[[int], None]
+
+
+def profile_table(
+    session: boto3.Session,
+    target: AthenaTarget,
+    table: Table,
+    budget: ScanBudget,
+    *,
+    sample_rows: int = SAMPLE_ROWS,
+    per_column: int = VALUES_PER_COLUMN,
+    query: Callable[..., Any] = run_query,
+) -> TableProfile:
+    result = TableProfile(database=table.database, table=table.name, status="profiled")
+    try:
+        result.partition = pin_partition(session, table)
+    except Exception as error:
+        return result.model_copy(update={"status": "failed", "error": f"partitions: {error}"})
+    where = partition_filter(table, result.partition)
+    if budget.remaining() <= 0:
+        return result.model_copy(
+            update={"status": "skipped_budget", "error": "scan budget exhausted"}
+        )
+    try:
+        counted = query(session, target, count_sql(table, where))
+        budget.consume(counted.scanned_bytes)
+        result.scanned_bytes += counted.scanned_bytes
+        result.queries += 1
+        result.partition_rows = int(counted.rows[0][0] or 0)
+    except QueryFailed:
+        result.partition_rows = None  # sample without a percentage; LIMIT still bounds it
+    result.sample_percent = sample_percent(result.partition_rows, sample_rows)
+    all_columns = [*table.columns, *table.partition_keys]
+    types = {c.name: c.type for c in all_columns}
+    profiled: dict[str, ColumnProfile] = {}
+    unreadable: list[str] = []
+    last_error = ""
+
+    def attempt(names: list[str]) -> bool:
+        """Profile `names`; returns False once the budget or the query allowance is spent."""
+        nonlocal last_error
+        if not names:
+            return True
+        if budget.remaining() <= 0:
+            return False
+        if result.queries >= MAX_QUERIES_PER_TABLE:
+            unreadable.extend(names)
+            return True
+        result.queries += 1
+        sql = profile_sql(
+            table,
+            where,
+            names,
+            sample_rows=sample_rows,
+            per_column=per_column,
+            percent=result.sample_percent,
+        )
+        try:
+            answer = query(session, target, sql)
+        except QueryFailed as error:
+            last_error = str(error)
+            if len(names) == 1:
+                unreadable.append(names[0])
+                return True
+            middle = len(names) // 2
+            return attempt(names[:middle]) and attempt(names[middle:])
+        result.scanned_bytes += answer.scanned_bytes
+        budget.consume(answer.scanned_bytes)
+        for row in answer.rows:
+            if row[0] == ROWS_KEY:
+                result.sample_rows = max(result.sample_rows, int(row[2] or 0))
+                continue
+            column = _parse(row, types, per_column)
+            profiled[column.name] = column
+        return True
+
+    names = [c.name for c in all_columns if _profiled(c)]
+    finished = attempt(names)
+    # Columns with no non-null value in the sample return no row; record them as empty.
+    for name in names:
+        if name not in profiled and name not in unreadable and finished:
+            profiled[name] = ColumnProfile(
+                name=name, type=types[name], non_null=0, distinct=0, values_complete=True, values=[]
+            )
+    result.columns = [profiled[n] for n in names if n in profiled]
+    result.unreadable_columns = unreadable
+    if not finished:
+        result.status = "skipped_budget" if not profiled else "partial"
+        result.error = "scan budget exhausted"
+    elif unreadable:
+        result.status = "partial" if profiled else "failed"
+        result.error = last_error
+    return result

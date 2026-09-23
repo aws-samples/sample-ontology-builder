@@ -1,0 +1,130 @@
+import pytest
+import sqlglot
+from pydantic import ValidationError
+
+from knoria_core.sources.csv_files import (
+    CsvColumn,
+    CsvFormatError,
+    CsvTableSpec,
+    ctas_sql,
+    infer_type,
+    lossy_rows_sql,
+    preview,
+    raw_table_ddl,
+    safe_identifier,
+)
+
+
+def test_utf8_comma_file_with_english_headers():
+    data = b"guid,payment_amount,base_dt,is_vip\nu1,100.5,2026-09-01,true\nu2,7,2026-09-02,false\n"
+
+    result = preview(data, "uploads/Sales Txn.csv")
+
+    assert (result.encoding, result.delimiter) == ("utf-8-sig", ",")
+    assert result.spec.table_name == "sales_txn"
+    assert [(c.name, c.type) for c in result.spec.columns] == [
+        ("guid", "string"),
+        ("payment_amount", "double"),
+        ("base_dt", "date"),
+        ("is_vip", "boolean"),
+    ]
+    assert result.rows[0] == ["u1", "100.5", "2026-09-01", "true"]
+
+
+def test_cp949_tab_file_with_korean_headers_keeps_them_as_descriptions():
+    data = "국가코드\t국가명\t인구\nKR\t대한민국\t51000000\nJP\t일본\t125000000\n".encode("cp949")
+
+    result = preview(data, "국가.tsv")
+
+    assert (result.encoding, result.delimiter) == ("cp949", "\t")
+    assert result.spec.table_name == "table"  # no ASCII in the file name
+    assert [(c.name, c.source_name, c.type) for c in result.spec.columns] == [
+        ("col_1", "국가코드", "string"),
+        ("col_2", "국가명", "string"),
+        ("col_3", "인구", "bigint"),
+    ]
+
+
+def test_a_multibyte_character_cut_at_the_sample_end_is_not_a_wrong_encoding():
+    full = "name,city\nkim,서울\nlee,부산\n".encode()
+    result = preview(full[:-2], "people.csv")  # cuts the last character in half
+
+    assert result.encoding == "utf-8-sig"
+    assert result.rows == [["kim", "서울"]]  # the cut-off last line is dropped
+
+
+def test_duplicate_and_numeric_headers_get_distinct_names():
+    result = preview(b"2024,2024,Amount (KRW)\n1,2,3\n", "x.csv")
+
+    assert [c.name for c in result.spec.columns] == ["_2024", "_2024_2", "amount_krw"]
+
+
+@pytest.mark.parametrize(
+    "values, expected",
+    [
+        (["1", "-2", ""], "bigint"),
+        (["1", "2.5"], "double"),
+        (["2026-01-01", "2026-12-31"], "date"),
+        (["2026-01-01 10:00:00", "2026-01-01T11:30"], "timestamp"),
+        (["TRUE", "false"], "boolean"),
+        (["1", "abc"], "string"),
+        (["", " "], "string"),
+        (["12345678901234567890"], "double"),  # beyond bigint
+    ],
+)
+def test_type_inference(values, expected):
+    assert infer_type(values) == expected
+
+
+def test_unreadable_and_empty_files_are_rejected():
+    with pytest.raises(CsvFormatError):
+        preview(b"", "empty.csv")
+    with pytest.raises(CsvFormatError):
+        preview(bytes([0xFF, 0xFE, 0x00, 0x81, 0x81, 0x81]) * 10, "binary.csv")
+
+
+def test_spec_rejects_unsafe_or_duplicate_names():
+    with pytest.raises(ValidationError):
+        CsvTableSpec(table_name="Sales-Txn", columns=[CsvColumn(name="a", type="string")])
+    with pytest.raises(ValidationError):
+        CsvTableSpec(
+            table_name="t",
+            columns=[CsvColumn(name="a", type="string"), CsvColumn(name="a", type="bigint")],
+        )
+
+
+SPEC = CsvTableSpec(
+    table_name="sales",
+    columns=[
+        CsvColumn(name="guid", type="string"),
+        CsvColumn(name="amt", type="double"),
+        CsvColumn(name="at", type="timestamp"),
+    ],
+)
+
+
+def test_generated_sql_is_valid():
+    ddl = raw_table_ddl("knoria_s1", "sales__raw", SPEC, "s3://lake/raw/sales/", "\t")
+    sqlglot.parse_one(ddl, dialect="hive")
+    assert "'separatorChar' = '\\t'" in ddl
+    assert "skip.header.line.count" in ddl
+
+    ctas = ctas_sql("knoria_s1", "sales__raw", "sales", SPEC, "s3://lake/tables/sales/")
+    sqlglot.parse_one(ctas, dialect="trino")
+    assert "TRY_CAST(NULLIF(trim(\"amt\"), '') AS double)" in ctas
+    assert "format = 'PARQUET'" in ctas
+
+    lossy = lossy_rows_sql("knoria_s1", "sales__raw", SPEC)
+    sqlglot.parse_one(lossy, dialect="trino")
+    assert '"guid"' not in lossy  # text columns cannot lose values
+
+
+def test_all_text_table_needs_no_loss_check():
+    spec = CsvTableSpec(table_name="t", columns=[CsvColumn(name="a", type="string")])
+    assert lossy_rows_sql("db", "raw", spec) is None
+
+
+def test_safe_identifier():
+    assert safe_identifier("  payment Amt (KRW) ", "c") == "paymt_amt_krw"
+    assert safe_identifier("금액", "col_3") == "col_3"
+    assert safe_identifier("9lives", "c") == "_9lives"

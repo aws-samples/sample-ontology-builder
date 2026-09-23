@@ -1,9 +1,9 @@
-import { ArrowLeft, ArrowRight, ArrowUpRight, Database, Plus } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUpRight, Database, FileSpreadsheet, Plus } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import { Link } from 'react-router';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
-import type { Source } from '../../lib/sources';
+import { sourceSummary, type Source } from '../../lib/sources';
 import { displayValue, type SourceKind, type SourceSummary } from './SourcesPanel';
 
 const COMING: Partial<Record<SourceKind, string>> = {
@@ -17,12 +17,14 @@ function DatabaseView({
   sources,
   canEdit,
   onConnect,
+  onUploadCsv,
   onNavigate,
 }: {
   projectId: string;
   sources: Source[] | undefined;
   canEdit: boolean;
   onConnect: () => void;
+  onUploadCsv: () => void;
   onNavigate: () => void;
 }) {
   if (!sources) return <p className="page-status">불러오는 중</p>;
@@ -30,18 +32,20 @@ function DatabaseView({
     <>
       {sources.length === 0 ? (
         <p className="sources-empty-copy">
-          아직 연결된 데이터가 없습니다. 데이터베이스를 연결해 시작하세요.
+          아직 연결된 데이터가 없습니다. 데이터베이스를 연결하거나 CSV 파일을 올려 시작하세요.
         </p>
       ) : (
         <ul className="database-rows">
           {sources.map((source) => (
             <li key={source.id} className="database-row">
-              <Database size={20} aria-hidden="true" />
+              {source.kind === 'csv_upload' ? (
+                <FileSpreadsheet size={20} aria-hidden="true" />
+              ) : (
+                <Database size={20} aria-hidden="true" />
+              )}
               <span>
                 <strong>{source.name}</strong>
-                <small>
-                  {source.config.databases.join(' · ')} · 테이블 {source.capture.table_count}개
-                </small>
+                <small>{sourceSummary(source)}</small>
               </span>
               <Link
                 className="button button-secondary"
@@ -57,6 +61,10 @@ function DatabaseView({
       )}
       {canEdit && (
         <div className="sources-modal-actions">
+          <Button variant="secondary" onClick={onUploadCsv}>
+            <FileSpreadsheet size={16} aria-hidden="true" />
+            CSV 업로드
+          </Button>
           <Button variant={sources.length === 0 ? 'primary' : 'secondary'} onClick={onConnect}>
             <Plus size={16} aria-hidden="true" />
             연결하기
@@ -78,6 +86,7 @@ export function SourcesModal({
   onSelect,
   onClose,
   onConnect,
+  onUploadCsv,
 }: {
   projectId: string;
   open: boolean;
@@ -89,6 +98,7 @@ export function SourcesModal({
   onSelect: (kind: SourceKind | undefined) => void;
   onClose: () => void;
   onConnect: () => void;
+  onUploadCsv: () => void;
 }) {
   const chosen = items.find((item) => item.kind === selected);
   return (
@@ -112,6 +122,7 @@ export function SourcesModal({
               sources={sources}
               canEdit={canEdit}
               onConnect={onConnect}
+              onUploadCsv={onUploadCsv}
               onNavigate={onClose}
             />
           ) : (
