@@ -9,7 +9,7 @@ import contextlib
 import json
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
@@ -25,6 +25,13 @@ from knoria_api.analysis_store import (
     save_profile,
 )
 from knoria_api.artifacts import ArtifactStore
+from knoria_api.knowledge_store import (
+    InMemoryKnowledgeRepository,
+    KnowledgeRepository,
+    KnowledgeVersion,
+    load_snapshot,
+    version_prefix,
+)
 from knoria_api.settings import get_settings
 from knoria_api.source_access import session_for, target_for
 from knoria_api.source_store import Source, SourceRepository, load_catalog
@@ -32,6 +39,10 @@ from knoria_core.analysis.athena import QueryResult, run_query
 from knoria_core.analysis.interpret import InterpretationResult, bedrock_invoke, interpret
 from knoria_core.analysis.link import Relationship, discover
 from knoria_core.analysis.profile import ScanBudget, TableProfile, partition_filter, profile_table
+from knoria_core.knowledge.assemble import assemble
+from knoria_core.knowledge.merge import replace_source
+from knoria_core.knowledge.rdf import mapping_graph, ontology_graph
+from knoria_core.knowledge.verify import verify_metrics
 from knoria_core.sources.catalog import Table
 
 ProfileFn = Callable[[Source, Table, ScanBudget], TableProfile]
@@ -82,6 +93,7 @@ class Pipeline:
     artifacts: ArtifactStore
     profile_fn: ProfileFn = profile_source_table
     query_factory: QueryFactory = source_query
+    knowledge: KnowledgeRepository = field(default_factory=InMemoryKnowledgeRepository)
     interpret_fn: InterpretFn = interpret_with_bedrock
 
     def _run(self, event: dict[str, Any]) -> AnalysisRun:
@@ -152,6 +164,7 @@ class Pipeline:
                     "relationships": [r.model_dump() for r in result.relationships],
                     "widespread_values": result.widespread_values,
                     "errors": result.errors,
+                    "dictionary_rows": result.dictionary_rows,
                 },
                 ensure_ascii=False,
             ),
@@ -204,6 +217,74 @@ class Pipeline:
             "error": result.error,
         }
 
+    def publish(self, event: dict[str, Any]) -> dict[str, Any]:
+        """Assemble, check every metric against the source, and activate a new version.
+
+        The first knowledge of a project is applied automatically; so is the initial
+        analysis of a newly connected source.
+        """
+        run = self._run(event)
+        self.runs.put(run.model_copy(update={"stage": "publish"}))
+        source = self.sources.get(run.project_id, run.source_id)
+        catalog = load_catalog(self.artifacts, run.catalog_key)
+        ids = [f"{t.database}.{t.name}" for t in catalog.tables]
+        profiles = {
+            i: TableProfile.model_validate_json(
+                self.artifacts.get_json(profile_key(run, *i.split(".", 1)))
+            )
+            for i in ids
+        }
+        linked = json.loads(self.artifacts.get_json(relationships_key(run)))
+        interpretations = {
+            i: InterpretationResult.model_validate_json(
+                self.artifacts.get_json(interpretation_key(run, *i.split(".", 1)))
+            )
+            for i in ids
+        }
+        active = self.knowledge.active(run.project_id)
+        number = (active.version if active else 0) + 1
+        fresh = assemble(
+            project_id=run.project_id,
+            version=number,
+            source_id=run.source_id,
+            run_id=run.id,
+            catalog=catalog,
+            profiles=profiles,
+            relationships=[Relationship.model_validate(r) for r in linked["relationships"]],
+            interpretations=interpretations,
+            dictionary_rows=linked.get("dictionary_rows", {}),
+        )
+        consume = lambda n: self.runs.add_scanned(run.project_id, run.id, n)  # noqa: E731
+        fresh = verify_metrics(fresh, self.query_factory(source, consume))
+        snapshot = replace_source(
+            load_snapshot(self.artifacts, active) if active else None, fresh, run.source_id
+        )
+        prefix = version_prefix(run.project_id, number)
+        version = KnowledgeVersion(
+            project_id=run.project_id,
+            version=number,
+            created_at=snapshot.created_at,
+            origin=run.id,
+            applied="automatic",
+            snapshot_key=f"{prefix}/snapshot.json",
+            ontology_key=f"{prefix}/ontology.ttl",
+            mapping_key=f"{prefix}/mapping.ttl",
+            tables=len(snapshot.tables),
+            joins=len(snapshot.joins),
+            metrics=len(snapshot.metrics),
+            valid_metrics=sum(m.status == "valid" for m in snapshot.metrics),
+        )
+        self.artifacts.put_json(version.snapshot_key, snapshot.model_dump_json())
+        self.artifacts.put_json(
+            version.ontology_key, ontology_graph(snapshot).serialize(format="turtle")
+        )
+        self.artifacts.put_json(
+            version.mapping_key, mapping_graph(snapshot).serialize(format="turtle")
+        )
+        self.knowledge.put_version(version)
+        self.knowledge.activate(version, active.version if active else None)
+        return {"version": number, "metrics": version.metrics, "valid": version.valid_metrics}
+
     def _scanned(self, run: AnalysisRun) -> int:
         current = self.runs.get(run.project_id, run.id)
         return current.scanned_bytes if current else 0
@@ -221,6 +302,7 @@ class Pipeline:
                     r["status"] == "interpreted" for r in event.get("interpretations", [])
                 ),
                 "metrics": sum(r["metrics"] for r in event.get("interpretations", [])),
+                "knowledge_version": (event.get("publish") or {}).get("version"),
                 "finished_at": datetime.now(UTC),
             }
         )
@@ -279,8 +361,15 @@ class InlineStarter:
             results = [self._pipeline.profile(item) for item in items]
             linked = self._pipeline.link(ids)
             interpretations = [self._pipeline.interpret(item) for item in items]
+            published = self._pipeline.publish(ids)
             self._pipeline.finalize(
-                {**ids, "results": results, "link": linked, "interpretations": interpretations}
+                {
+                    **ids,
+                    "results": results,
+                    "link": linked,
+                    "interpretations": interpretations,
+                    "publish": published,
+                }
             )
         except Exception as error:
             self._pipeline.fail(

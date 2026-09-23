@@ -3,6 +3,7 @@
     uv run python scripts/knoria_ops.py sources
     uv run python scripts/knoria_ops.py analyze <project_id> <source_id> [--wait]
     uv run python scripts/knoria_ops.py run <project_id> <run_id>
+    uv run python scripts/knoria_ops.py republish <project_id> <run_id>
 
 Settings are read from the deployed API function's environment, so the script acts
 on exactly what the API sees. Runs with the operator's AWS credentials (AWS_PROFILE).
@@ -17,15 +18,29 @@ import time
 import boto3
 
 
-def load_deployed_settings() -> None:
-    cloudformation = boto3.client("cloudformation")
-    resources = cloudformation.describe_stack_resources(StackName="Knoria-App")["StackResources"]
+def deployed_function(prefix: str) -> str:
+    resources = boto3.client("cloudformation").describe_stack_resources(StackName="Knoria-App")
     [function] = [
         r["PhysicalResourceId"]
-        for r in resources
+        for r in resources["StackResources"]
         if r["ResourceType"] == "AWS::Lambda::Function"
-        and r["LogicalResourceId"].startswith("ApiFunction")
+        and r["LogicalResourceId"].startswith(prefix)
     ]
+    return function
+
+
+def invoke(function: str, payload: dict) -> dict:
+    response = boto3.client("lambda").invoke(
+        FunctionName=function, Payload=json.dumps(payload).encode()
+    )
+    body = json.loads(response["Payload"].read())
+    if "FunctionError" in response:
+        sys.exit(f"{function} failed: {body}")
+    return body
+
+
+def load_deployed_settings() -> None:
+    function = deployed_function("ApiFunction")
     env = boto3.client("lambda").get_function_configuration(FunctionName=function)["Environment"][
         "Variables"
     ]
@@ -43,7 +58,21 @@ def main() -> None:
     run = commands.add_parser("run")
     run.add_argument("project_id")
     run.add_argument("run_id")
+    republish = commands.add_parser("republish")
+    republish.add_argument("project_id")
+    republish.add_argument("run_id")
     args = parser.parse_args()
+
+    if args.command == "republish":
+        ids = {"project_id": args.project_id, "run_id": args.run_id}
+        published = invoke(deployed_function("AnalysisWorker"), {"action": "publish", **ids})
+        print("published", published)
+        graph = invoke(
+            deployed_function("GraphLoader"),
+            {"project_id": args.project_id, "version": published["version"]},
+        )
+        print("graph", graph)
+        return
 
     load_deployed_settings()
     from boto3.dynamodb.conditions import Attr

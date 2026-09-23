@@ -78,6 +78,7 @@ class Concept(BaseModel):
 
 
 class TableInterpretation(BaseModel):
+    label: str = Field(default="", description="짧은 한국어 이름, 예: 매출 거래")
     description: str = Field(description="이 테이블이 담는 것, 한국어 1~3문장")
     role: TableRole = Field(
         description="event=사건마다 한 행, snapshot=기준일마다 상태, dimension=참조 대상, "

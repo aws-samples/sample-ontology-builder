@@ -22,6 +22,7 @@ beforeAll(() => {
   // Skip Lambda bundling: these tests check the template, not the bundle.
   const cdk = new App({ context: { 'aws:cdk:bundling-stacks': [] } });
   const dataStack = new DataStack(cdk, 'Data', { env });
+  const graphStack = new GraphStack(cdk, 'Graph', { env });
   const appStack = new AppStack(cdk, 'App', {
     env,
     repoRoot,
@@ -30,10 +31,15 @@ beforeAll(() => {
     datalake: dataStack.datalake,
     dbAccessRoleName: 'text2sql-api-role',
     llmModelId: 'global.anthropic.claude-sonnet-5',
+    graph: {
+      vpc: graphStack.vpc,
+      clientSecurityGroup: graphStack.clientSecurityGroup,
+      endpoint: graphStack.cluster.attrEndpoint,
+      clusterResourceId: graphStack.cluster.attrClusterResourceId,
+    },
     webAssetPath: web,
     localOrigins: ['http://localhost:4400'],
   });
-  const graphStack = new GraphStack(cdk, 'Graph', { env });
   data = Template.fromStack(dataStack);
   graph = Template.fromStack(graphStack);
   app = Template.fromStack(appStack);
@@ -130,7 +136,15 @@ describe('app', () => {
   test('analysis runs as a state machine over the worker, profiling tables in parallel', () => {
     const [machine] = Object.values(app.findResources('AWS::StepFunctions::StateMachine'));
     const definition = JSON.stringify(machine.Properties.DefinitionString);
-    for (const action of ['prepare', 'profile', 'link', 'interpret', 'finalize', 'fail']) {
+    for (const action of [
+      'prepare',
+      'profile',
+      'link',
+      'interpret',
+      'publish',
+      'finalize',
+      'fail',
+    ]) {
       expect(definition).toContain(`\\"action\\":\\"${action}\\"`);
     }
     expect(definition).toContain('\\"MaxConcurrency\\":4');
@@ -169,6 +183,17 @@ describe('app', () => {
       .filter((s) => [s.Action].flat().some((a: string) => a.startsWith('glue:')));
     expect(JSON.stringify(glue)).toContain('database/knoria_*');
     expect(JSON.stringify(glue)).not.toContain('database/*"');
+  });
+
+  test('the graph loader runs inside the graph VPC with Neptune data access', () => {
+    app.hasResourceProperties('AWS::Lambda::Function', {
+      Handler: 'knoria_api.workers.graph_loader.handler',
+      VpcConfig: Match.objectLike({ SecurityGroupIds: Match.anyValue() }),
+    });
+    const statements = Object.values(app.findResources('AWS::IAM::Policy')).flatMap(
+      (p) => p.Properties.PolicyDocument.Statement,
+    );
+    expect(JSON.stringify(statements)).toContain('neptune-db:WriteDataViaQuery');
   });
 
   test('the API can start analyses', () => {

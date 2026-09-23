@@ -38,6 +38,7 @@ class AnalysisRun(BaseModel):
     # Tables the interpret stage explained, and the metrics it proposed.
     interpreted: int = 0
     metrics: int = 0
+    knowledge_version: int | None = None
     started_at: datetime
     finished_at: datetime | None = None
     error: str = ""

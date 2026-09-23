@@ -8,6 +8,7 @@ from knoria_api.analysis_store import DynamoAnalysisRepository
 from knoria_api.artifacts import S3ArtifactStore
 from knoria_api.csv_import import CsvImportPipeline, DynamoUploadRepository
 from knoria_api.csv_warehouse import AwsCsvWarehouse
+from knoria_api.knowledge_store import DynamoKnowledgeRepository
 from knoria_api.settings import get_settings
 from knoria_api.source_store import DynamoSourceRepository
 from knoria_core.analysis.athena import AthenaTarget
@@ -20,6 +21,7 @@ def _analysis() -> Pipeline:
         runs=DynamoAnalysisRepository(settings.table_name),
         sources=DynamoSourceRepository(settings.table_name),
         artifacts=S3ArtifactStore(settings.artifact_bucket),
+        knowledge=DynamoKnowledgeRepository(settings.table_name),
     )
 
 
@@ -46,6 +48,7 @@ ACTIONS = {
     "profile": lambda: _analysis().profile,
     "link": lambda: _analysis().link,
     "interpret": lambda: _analysis().interpret,
+    "publish": lambda: _analysis().publish,
     "finalize": lambda: _analysis().finalize,
     "fail": lambda: _analysis().fail,
     "csv_prepare": lambda: _csv_import().prepare,

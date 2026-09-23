@@ -1,0 +1,75 @@
+"""SQL for a single metric over its own table: enough to prove it compiles and runs.
+
+The query engine builds richer SQL (dimensions, joins, periods) from QuerySpecs;
+this is the check the analysis runs before publishing a metric.
+"""
+
+import re
+
+from knoria_core.analysis.profile import ident, literal
+from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
+
+_NUMERIC = re.compile(r"^(tinyint|smallint|int|integer|bigint|float|real|double|decimal)")
+_NUMBER = re.compile(r"^-?\d+(\.\d+)?$")
+
+
+class LiteralError(ValueError):
+    """A value that does not fit its column's type; it is reported, never coerced."""
+
+
+def typed_literal(column_type: str, value: str) -> str:
+    kind = column_type.lower()
+    if _NUMERIC.match(kind):
+        if not _NUMBER.match(value.strip()):
+            raise LiteralError(f"{value!r} is not a number for a {column_type} column")
+        return value.strip()
+    if kind.startswith("boolean"):
+        if value.lower() not in {"true", "false"}:
+            raise LiteralError(f"{value!r} is not a boolean")
+        return value.lower()
+    if kind.startswith("date"):
+        return f"DATE {literal(value)}"
+    if kind.startswith("timestamp"):
+        return f"TIMESTAMP {literal(value)}"
+    return literal(value)
+
+
+def column_type(table: TableKnowledge, column: str) -> str:
+    return next((c.type for c in table.columns if c.name == column), "string")
+
+
+_AGGREGATES = {
+    "sum": "sum({})",
+    "avg": "avg({})",
+    "min": "min({})",
+    "max": "max({})",
+    "count": "count({})",
+    "count_distinct": "count(DISTINCT {})",
+}
+
+
+def condition_sql(table: TableKnowledge, column: str, op: str, value: str | list[str]) -> str:
+    kind = column_type(table, column)
+    if op in {"in", "not in"}:
+        values = value if isinstance(value, list) else [value]
+        rendered = ", ".join(typed_literal(kind, v) for v in values)
+        return f"{ident(column)} {op.upper()} ({rendered})"
+    single = value[0] if isinstance(value, list) else value
+    return f"{ident(column)} {op} {typed_literal(kind, single)}"
+
+
+def partition_sql(table: TableKnowledge) -> list[str]:
+    return [
+        f"{ident(k)} = {typed_literal(column_type(table, k), v)}"
+        for k, v in table.latest_partition.items()
+    ]
+
+
+def metric_sql(snapshot: KnowledgeSnapshot, metric: MetricKnowledge) -> str:
+    table = snapshot.table(metric.table)
+    target = ident(metric.target_column) if metric.target_column else "*"
+    expression = _AGGREGATES[metric.aggregation].format(target)
+    where = [condition_sql(table, f.column, f.op, f.value) for f in metric.filters]
+    where += partition_sql(table)
+    clause = f" WHERE {' AND '.join(where)}" if where else ""
+    return f"SELECT {expression} AS value FROM {ident(table.database)}.{ident(table.name)}{clause}"

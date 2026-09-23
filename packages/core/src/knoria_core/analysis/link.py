@@ -539,6 +539,9 @@ class LinkResult:
     relationships: list[Relationship]
     widespread_values: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    # Every row of each small reference table read for code groups, keyed by table id;
+    # columns follow that table's profile.
+    dictionary_rows: dict[str, list[list[str | None]]] = field(default_factory=dict)
 
 
 def discover(
@@ -552,6 +555,7 @@ def discover(
     columns = candidate_columns(profiles)
     errors = fill_sketches(columns, filters, query) if measure else []
     widespread = drop_widespread(columns)
+    dictionary_rows: dict[str, list[list[str | None]]] = {}
     keyed, partial = find_candidates(columns)
     reference = {f"{p.database}.{p.table}" for p in profiles if is_reference(p)}
     relationships = best_per_child(keyed) + composites(partial, keyed, reference)
@@ -565,6 +569,7 @@ def discover(
             except QueryFailed as error:
                 errors.append(f"{dictionary.database}.{dictionary.table}: {error}")
                 continue
+            dictionary_rows[f"{dictionary.database}.{dictionary.table}"] = rows
             relationships += scoped_candidates(columns, dictionary, rows, joined)
     if measure:
 
@@ -598,5 +603,8 @@ def discover(
             list(pool.map(run, relationships))
     relationships.sort(key=lambda r: (r.status != "join", r.child_table, r.parent_table))
     return LinkResult(
-        relationships=relationships, widespread_values=widespread[:200], errors=errors
+        relationships=relationships,
+        widespread_values=widespread[:200],
+        errors=errors,
+        dictionary_rows=dictionary_rows,
     )

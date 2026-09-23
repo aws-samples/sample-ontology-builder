@@ -1,0 +1,101 @@
+from datetime import UTC, datetime
+
+import pytest
+
+from knoria_api.knowledge_store import (
+    InMemoryKnowledgeRepository,
+    KnowledgeVersion,
+    VersionConflict,
+)
+
+CONFIG = {
+    "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
+    "region": "ap-northeast-2",
+    "databases": ["game_dw"],
+    "output_location": "s3://results/athena/",
+}
+
+
+@pytest.fixture
+def project_id(client, as_user):
+    return client.post("/projects", json={"name": "p"}, headers=as_user("alice")).json()["id"]
+
+
+def connect(client, project_id, as_user, name="DW"):
+    return client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": name, "config": CONFIG},
+        headers=as_user("alice"),
+    ).json()
+
+
+def active(client, project_id, as_user):
+    return client.get(f"/projects/{project_id}/knowledge", headers=as_user("alice"))
+
+
+def test_nothing_is_known_before_an_analysis(client, project_id, as_user):
+    assert active(client, project_id, as_user).status_code == 404
+
+
+def test_the_first_analysis_is_applied_automatically(client, project_id, as_user):
+    connect(client, project_id, as_user)
+
+    body = active(client, project_id, as_user).json()
+    assert body["version"]["version"] == 1
+    assert body["version"]["applied"] == "automatic"
+    assert sorted(t["name"] for t in body["snapshot"]["tables"]) == ["sales_txn", "user_mst"]
+    assert {m["name"] for m in body["snapshot"]["metrics"]} == {"sales_txn_rows", "user_mst_rows"}
+    assert all(m["status"] == "valid" for m in body["snapshot"]["metrics"])
+
+
+def test_reanalysis_makes_a_new_version_and_keeps_other_sources(
+    client, project_id, as_user, connector
+):
+    first = connect(client, project_id, as_user, "A")
+    connector.tables = ["refund_txn"]
+    second = connect(client, project_id, as_user, "B")
+    # Both sources hold game_dw tables here, so the second capture replaces by table id.
+    body = active(client, project_id, as_user).json()
+    assert body["version"]["version"] == 2
+    assert {t["name"] for t in body["snapshot"]["tables"]} == {
+        "sales_txn",
+        "user_mst",
+        "refund_txn",
+    }
+
+    client.post(f"/projects/{project_id}/sources/{second['id']}/analyses", headers=as_user("alice"))
+    body = active(client, project_id, as_user).json()
+    assert body["version"]["version"] == 3
+    assert {t["source_id"] for t in body["snapshot"]["tables"]} == {first["id"], second["id"]}
+    versions = client.get(
+        f"/projects/{project_id}/knowledge/versions", headers=as_user("alice")
+    ).json()["versions"]
+    assert [v["version"] for v in versions] == [3, 2, 1]
+
+
+def test_the_pointer_only_moves_from_the_version_it_replaces():
+    repo = InMemoryKnowledgeRepository()
+
+    def version(n):
+        return KnowledgeVersion(
+            project_id="p",
+            version=n,
+            created_at=datetime.now(UTC),
+            origin="r",
+            applied="automatic",
+            snapshot_key="s",
+            ontology_key="o",
+            mapping_key="m",
+            tables=0,
+            joins=0,
+            metrics=0,
+            valid_metrics=0,
+        )
+
+    repo.put_version(version(1))
+    repo.activate(version(1), None)
+    repo.put_version(version(2))
+    repo.activate(version(2), 1)
+    with pytest.raises(VersionConflict):
+        repo.activate(version(3), 1)  # someone already moved it to 2
+    assert repo.active("p").version == 2

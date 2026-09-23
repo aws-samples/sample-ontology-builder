@@ -31,6 +31,7 @@ import {
 } from 'aws-cdk-lib/aws-stepfunctions';
 import { LambdaInvoke, StepFunctionsStartExecution } from 'aws-cdk-lib/aws-stepfunctions-tasks';
 import { CfnWorkGroup } from 'aws-cdk-lib/aws-athena';
+import { SubnetType, type ISecurityGroup, type IVpc } from 'aws-cdk-lib/aws-ec2';
 import { BlockPublicAccess, Bucket, BucketEncryption, type IBucket } from 'aws-cdk-lib/aws-s3';
 import { BucketDeployment, Source } from 'aws-cdk-lib/aws-s3-deployment';
 import type { Construct } from 'constructs';
@@ -48,6 +49,12 @@ export interface AppStackProps extends StackProps {
   dbAccessRoleName: string;
   /** Bedrock model (inference profile) used by analysis. */
   llmModelId: string;
+  graph: {
+    vpc: IVpc;
+    clientSecurityGroup: ISecurityGroup;
+    endpoint: string;
+    clusterResourceId: string;
+  };
   /** Built web app (packages/web/dist). */
   webAssetPath: string;
   /** Extra OAuth callback origins, e.g. the local dev server. */
@@ -178,18 +185,77 @@ export class AppStack extends Stack {
         'table.$': '$.table',
       }),
     );
+    // The graph is rebuilt from the published Turtle, from inside the graph VPC.
+    const graphLogs = new LogGroup(this, 'GraphLoaderLogs', {
+      retention: RetentionDays.ONE_MONTH,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    graphLogs.grantWrite(apiRole);
+    const graphLoader = new PythonFunction(this, 'GraphLoader', {
+      repoRoot: props.repoRoot,
+      uvPackage: 'knoria-api',
+      handler: 'knoria_api.workers.graph_loader.handler',
+      role: apiRole,
+      logGroup: graphLogs,
+      timeout: Duration.minutes(10),
+      memorySize: 2048,
+      vpc: props.graph.vpc,
+      vpcSubnets: { subnetType: SubnetType.PRIVATE_ISOLATED },
+      securityGroups: [props.graph.clientSecurityGroup],
+    });
+    new Policy(this, 'GraphAccess', {
+      roles: [apiRole],
+      statements: [
+        new PolicyStatement({
+          actions: [
+            'neptune-db:connect',
+            'neptune-db:ReadDataViaQuery',
+            'neptune-db:WriteDataViaQuery',
+            'neptune-db:DeleteDataViaQuery',
+          ],
+          resources: [
+            `arn:aws:neptune-db:${this.region}:${this.account}:${props.graph.clusterResourceId}/*`,
+          ],
+        }),
+        // A Lambda in a VPC needs these; an imported role cannot take the managed policy.
+        new PolicyStatement({
+          actions: [
+            'ec2:CreateNetworkInterface',
+            'ec2:DescribeNetworkInterfaces',
+            'ec2:DeleteNetworkInterface',
+            'ec2:AssignPrivateIpAddresses',
+            'ec2:UnassignPrivateIpAddresses',
+          ],
+          resources: ['*'],
+        }),
+      ],
+    });
+    const loadGraph = new LambdaInvoke(this, 'LoadGraph', {
+      lambdaFunction: graphLoader,
+      payload: TaskInput.fromObject({
+        'project_id.$': '$$.Execution.Input.project_id',
+        'version.$': '$.publish.version',
+      }),
+      payloadResponseOnly: true,
+      retryOnServiceExceptions: true,
+      resultPath: '$.graph',
+    });
+
     const pipeline = new Parallel(this, 'Pipeline', { outputPath: '$[0]' })
       .branch(
         stage('Prepare', 'prepare', ids)
           .next(profileTables)
           .next(stage('Link', 'link', ids, '$.link'))
           .next(interpretTables)
+          .next(stage('Publish', 'publish', ids, '$.publish'))
+          .next(loadGraph)
           .next(
             stage('Finalize', 'finalize', {
               ...ids,
               'results.$': '$.results',
               'link.$': '$.link',
               'interpretations.$': '$.interpretations',
+              'publish.$': '$.publish',
             }),
           ),
       )
@@ -385,11 +451,12 @@ export class AppStack extends Stack {
       KNORIA_CSV_QUERY_OUTPUT: csvQueryOutput,
       KNORIA_LLM_MODEL_ID: props.llmModelId,
     };
-    for (const fn of [apiFunction, worker]) {
+    for (const fn of [apiFunction, worker, graphLoader]) {
       for (const [name, value] of Object.entries(environment)) fn.addEnvironment(name, value);
     }
     // Only the API starts runs; the worker referring to its own state machine is a cycle.
     apiFunction.addEnvironment('KNORIA_ANALYSIS_STATE_MACHINE_ARN', analysis.stateMachineArn);
+    graphLoader.addEnvironment('KNORIA_GRAPH_ENDPOINT', props.graph.endpoint);
     apiFunction.addEnvironment('KNORIA_CSV_IMPORT_STATE_MACHINE_ARN', csvImport.stateMachineArn);
     worker.node.addDependency(csvWorkgroup);
 

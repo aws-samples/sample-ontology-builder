@@ -1,0 +1,180 @@
+"""Publish a snapshot as RDF: SKOS concepts and metrics, and a standard R2RML mapping.
+
+Two graphs, both Turtle:
+- ontology: concepts, table classes, column properties, metrics (SKOS + a small
+  `kn:` vocabulary for what SKOS cannot say: aggregation, filters, time column);
+- mapping: R2RML only, so an OBDA engine (Ontop) can read it unchanged. Joins are
+  reference object maps; a join into one code group uses an R2RML view of that group.
+"""
+
+from urllib.parse import quote
+
+from rdflib import RDF, RDFS, BNode, Graph, Literal, Namespace, URIRef
+from rdflib.namespace import SKOS, XSD
+
+from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
+
+RR = Namespace("http://www.w3.org/ns/r2rml#")
+KN = Namespace("urn:knoria:vocab#")
+
+
+def _ns(snapshot: KnowledgeSnapshot) -> Namespace:
+    return Namespace(f"urn:knoria:{snapshot.project_id}:")
+
+
+def _local(text: str) -> str:
+    """A safe IRI segment: dots become "__", anything else outside [A-Za-z0-9_-] is
+    percent-encoded (ids hold '>', '=', ','; codes may hold anything)."""
+    return quote(text.replace(".", "__"), safe="-_")
+
+
+def table_class(snapshot: KnowledgeSnapshot, table_id: str) -> URIRef:
+    return _ns(snapshot)[f"table/{_local(table_id)}"]
+
+
+def column_property(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> URIRef:
+    return _ns(snapshot)[f"column/{_local(table_id)}/{column}"]
+
+
+def ontology_graph(snapshot: KnowledgeSnapshot) -> Graph:
+    ns = _ns(snapshot)
+    g = Graph()
+    g.bind("skos", SKOS)
+    g.bind("kn", KN)
+    g.bind("p", ns)
+    for concept in snapshot.concepts:
+        node = ns[f"concept/{concept.name}"]
+        g.add((node, RDF.type, SKOS.Concept))
+        g.add((node, SKOS.prefLabel, Literal(concept.label, lang="ko")))
+        for synonym in concept.synonyms:
+            g.add((node, SKOS.altLabel, Literal(synonym, lang="ko")))
+        for identifier in concept.identifiers:
+            table_id, column = identifier.rsplit(".", 1)
+            g.add((node, KN.identifiedBy, column_property(snapshot, table_id, column)))
+    for table in snapshot.tables:
+        cls = table_class(snapshot, table.id)
+        g.add((cls, RDF.type, RDFS.Class))
+        g.add((cls, RDFS.label, Literal(table.label or table.name, lang="ko")))
+        g.add((cls, RDFS.comment, Literal(table.description, lang="ko")))
+        g.add((cls, KN.tableRole, Literal(table.role)))
+        g.add((cls, KN.grain, Literal(table.grain, lang="ko")))
+        g.add((cls, KN.physicalTable, Literal(table.id)))
+        for column in table.columns:
+            prop = column_property(snapshot, table.id, column.name)
+            g.add((prop, RDF.type, RDF.Property))
+            g.add((prop, RDFS.domain, cls))
+            g.add((prop, RDFS.label, Literal(column.label or column.name, lang="ko")))
+            if column.description:
+                g.add((prop, RDFS.comment, Literal(column.description, lang="ko")))
+            g.add((prop, KN.columnRole, Literal(column.role)))
+            g.add((prop, KN.physicalColumn, Literal(column.name)))
+            for synonym in column.synonyms:
+                g.add((prop, SKOS.altLabel, Literal(synonym, lang="ko")))
+            if column.code_domain:
+                g.add((prop, KN.codeDomain, ns[f"codes/{_local(column.code_domain)}"]))
+    for domain in snapshot.code_domains:
+        node = ns[f"codes/{_local(domain.id)}"]
+        g.add((node, RDF.type, SKOS.ConceptScheme))
+        for code, name in domain.values.items():
+            value = ns[f"codes/{_local(domain.id)}/{code}"]
+            g.add((value, RDF.type, SKOS.Concept))
+            g.add((value, SKOS.inScheme, node))
+            g.add((value, SKOS.notation, Literal(code)))
+            g.add((value, SKOS.prefLabel, Literal(name, lang="ko")))
+    for metric in snapshot.metrics:
+        node = ns[f"metric/{_local(metric.id)}"]
+        g.add((node, RDF.type, KN.Metric))
+        g.add((node, RDF.type, SKOS.Concept))
+        g.add((node, SKOS.prefLabel, Literal(metric.label, lang="ko")))
+        for synonym in metric.synonyms:
+            g.add((node, SKOS.altLabel, Literal(synonym, lang="ko")))
+        g.add((node, SKOS.definition, Literal(metric.description, lang="ko")))
+        g.add((node, KN.onTable, table_class(snapshot, metric.table)))
+        g.add((node, KN.aggregation, Literal(metric.aggregation)))
+        if metric.target_column:
+            g.add((node, KN.target, column_property(snapshot, metric.table, metric.target_column)))
+        if metric.time_column:
+            g.add(
+                (node, KN.timeColumn, column_property(snapshot, metric.table, metric.time_column))
+            )
+        for condition in metric.filters:
+            f = BNode()
+            g.add((node, KN.filter, f))
+            g.add((f, KN.column, column_property(snapshot, metric.table, condition.column)))
+            g.add((f, KN.operator, Literal(condition.op)))
+            values = condition.value if isinstance(condition.value, list) else [condition.value]
+            for value in values:
+                g.add((f, KN.value, Literal(value)))
+        g.add((node, KN.status, Literal(metric.status)))
+        g.add((node, KN.version, Literal(snapshot.version, datatype=XSD.integer)))
+    return g
+
+
+def _sql_table(table: TableKnowledge) -> str:
+    return f'"{table.database}"."{table.name}"'
+
+
+def _template(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> str:
+    keys = table.grain_columns or [c.name for c in table.columns if c.role == "identifier"][:1]
+    keys = keys or [table.columns[0].name]
+    parts = "/".join(f"{{{k}}}" for k in keys)
+    return f"urn:knoria:{snapshot.project_id}:row/{_local(table.id)}/{parts}"
+
+
+def mapping_graph(snapshot: KnowledgeSnapshot) -> Graph:
+    ns = _ns(snapshot)
+    g = Graph()
+    g.bind("rr", RR)
+    g.bind("p", ns)
+    maps: dict[str, URIRef] = {}
+    for table in snapshot.tables:
+        triples_map = ns[f"map/{_local(table.id)}"]
+        maps[table.id] = triples_map
+        g.add((triples_map, RDF.type, RR.TriplesMap))
+        logical = BNode()
+        g.add((triples_map, RR.logicalTable, logical))
+        g.add((logical, RR.tableName, Literal(_sql_table(table))))
+        subject = BNode()
+        g.add((triples_map, RR.subjectMap, subject))
+        g.add((subject, RR.template, Literal(_template(snapshot, table))))
+        g.add((subject, RR["class"], table_class(snapshot, table.id)))
+        for column in table.columns:
+            pom, obj = BNode(), BNode()
+            g.add((triples_map, RR.predicateObjectMap, pom))
+            g.add((pom, RR.predicate, column_property(snapshot, table.id, column.name)))
+            g.add((pom, RR.objectMap, obj))
+            g.add((obj, RR.column, Literal(f'"{column.name}"')))
+    for join in snapshot.joins:
+        parent_map = maps.get(join.parent_table)
+        child_map = maps.get(join.child_table)
+        if parent_map is None or child_map is None:
+            continue
+        if join.parent_conditions:
+            # A view of the parent restricted to one code group.
+            parent = snapshot.table(join.parent_table)
+            view = ns[f"map/{_local(join.parent_table)}/{_local(join.id)}"]
+            g.add((view, RDF.type, RR.TriplesMap))
+            logical = BNode()
+            g.add((view, RR.logicalTable, logical))
+            where = " AND ".join(
+                f""""{c}" = '{v.replace("'", "''")}'""" for c, v in join.parent_conditions
+            )
+            g.add(
+                (logical, RR.sqlQuery, Literal(f"SELECT * FROM {_sql_table(parent)} WHERE {where}"))
+            )
+            subject = BNode()
+            g.add((view, RR.subjectMap, subject))
+            g.add((subject, RR.template, Literal(_template(snapshot, parent))))
+            g.add((subject, RR["class"], table_class(snapshot, parent.id)))
+            parent_map = view
+        pom, ref = BNode(), BNode()
+        g.add((child_map, RR.predicateObjectMap, pom))
+        g.add((pom, RR.predicate, ns[f"join/{_local(join.id)}"]))
+        g.add((pom, RR.objectMap, ref))
+        g.add((ref, RR.parentTriplesMap, parent_map))
+        for child, parent_column in join.pairs:
+            condition = BNode()
+            g.add((ref, RR.joinCondition, condition))
+            g.add((condition, RR.child, Literal(f'"{child}"')))
+            g.add((condition, RR.parent, Literal(f'"{parent_column}"')))
+    return g

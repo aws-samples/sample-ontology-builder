@@ -19,7 +19,7 @@ const env = { account, region };
 
 const app = new App();
 const data = new DataStack(app, 'Knoria-Data', { env });
-new GraphStack(app, 'Knoria-Graph', { env });
+const graph = new GraphStack(app, 'Knoria-Graph', { env });
 new AppStack(app, 'Knoria-App', {
   env,
   repoRoot,
@@ -28,6 +28,12 @@ new AppStack(app, 'Knoria-App', {
   datalake: data.datalake,
   dbAccessRoleName: 'text2sql-api-role',
   llmModelId: 'global.anthropic.claude-sonnet-5',
+  graph: {
+    vpc: graph.vpc,
+    clientSecurityGroup: graph.clientSecurityGroup,
+    endpoint: graph.cluster.attrEndpoint,
+    clusterResourceId: graph.cluster.attrClusterResourceId,
+  },
   webAssetPath,
   localOrigins: ['http://localhost:4400'],
 });

@@ -1,0 +1,212 @@
+"""Assemble a snapshot from one analysis run: catalog, profiles, joins, interpretations."""
+
+import re
+from collections import defaultdict
+from datetime import UTC, datetime
+
+from knoria_core.analysis.interpret import InterpretationResult
+from knoria_core.analysis.link import SENTINELS, Relationship
+from knoria_core.analysis.profile import TableProfile
+from knoria_core.knowledge.model import (
+    CodeDomain,
+    ColumnKnowledge,
+    Concept,
+    JoinKnowledge,
+    KnowledgeSnapshot,
+    MetricKnowledge,
+    TableKnowledge,
+)
+from knoria_core.sources.catalog import Catalog
+
+MAX_DOMAIN_VALUES = 500
+_HANGUL = re.compile(r"[가-힣]")
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9_]+", "_", text.lower()).strip("_")
+
+
+def label_column(
+    dictionary: TableProfile, code_column: str, condition_columns: set[str]
+) -> str | None:
+    """The column naming each code: text, as varied as the codes, preferably Korean."""
+    best = None
+    for column in dictionary.columns:
+        if column.name in condition_columns or column.name == code_column:
+            continue
+        values = [v.value for v in column.values if v.value not in SENTINELS]
+        if not values or all(v.lstrip("-").replace(".", "").isdigit() for v in values):
+            continue
+        korean = sum(bool(_HANGUL.search(v)) for v in values) / len(values)
+        rank = (column.distinct, korean)
+        if best is None or rank > best[0]:
+            best = (rank, column.name)
+    return best[1] if best else None
+
+
+def assemble(
+    *,
+    project_id: str,
+    version: int,
+    source_id: str,
+    run_id: str,
+    catalog: Catalog,
+    profiles: dict[str, TableProfile],
+    relationships: list[Relationship],
+    interpretations: dict[str, InterpretationResult],
+    dictionary_rows: dict[str, list[list[str | None]]] | None = None,
+) -> KnowledgeSnapshot:
+    dictionary_rows = dictionary_rows or {}
+    tables: list[TableKnowledge] = []
+    concepts: dict[str, Concept] = {}
+    metrics: list[MetricKnowledge] = []
+
+    code_domains: dict[str, CodeDomain] = {}
+    code_of: dict[tuple[str, str], str] = {}  # (table, column) -> domain id
+    joins: list[JoinKnowledge] = []
+    for rel in relationships:
+        if rel.status != "join":
+            continue
+        conditions = [(c.column, c.value) for c in rel.parent_conditions]
+        joins.append(
+            JoinKnowledge(
+                id=f"{rel.child_table}->{rel.parent_table}:" + "+".join(p.child for p in rel.pairs),
+                child_table=rel.child_table,
+                parent_table=rel.parent_table,
+                pairs=[(p.child, p.parent) for p in rel.pairs],
+                parent_conditions=conditions,
+                cardinality="1:1" if rel.cardinality == "1:1" else "N:1",
+                inner_safe=bool(rel.inner_safe),
+            )
+        )
+        if conditions and len(rel.pairs) == 1:
+            dictionary = profiles.get(rel.parent_table)
+            code_column = rel.pairs[0].parent
+            domain_id = rel.parent_table + ":" + ",".join(f"{c}={v}" for c, v in conditions)
+            if domain_id not in code_domains and dictionary is not None:
+                label = label_column(dictionary, code_column, {c for c, _ in conditions})
+                code_domains[domain_id] = CodeDomain(
+                    id=domain_id,
+                    table=rel.parent_table,
+                    code_column=code_column,
+                    label_column=label,
+                    conditions=conditions,
+                    values=_domain_values(
+                        dictionary,
+                        dictionary_rows.get(rel.parent_table, []),
+                        code_column,
+                        label,
+                        conditions,
+                    ),
+                )
+            code_of[(rel.child_table, rel.pairs[0].child)] = domain_id
+
+    for source_table in catalog.tables:
+        table_id = f"{source_table.database}.{source_table.name}"
+        profile = profiles.get(table_id)
+        result = interpretations.get(table_id)
+        meaning = result.interpretation if result and result.interpretation else None
+        by_column = {c.column: c for c in meaning.columns} if meaning else {}
+        pin = profile.partition if profile else None
+        columns = []
+        for column in [*source_table.columns, *source_table.partition_keys]:
+            known = by_column.get(column.name)
+            columns.append(
+                ColumnKnowledge(
+                    name=column.name,
+                    type=column.type,
+                    label=known.label if known else "",
+                    description=known.description if known else "",
+                    source_description=column.description,
+                    role=known.role if known else "other",
+                    synonyms=known.synonyms if known else [],
+                    unit=known.unit if known else None,
+                    no_value_marker=known.no_value_marker if known else None,
+                    partition_key=column in source_table.partition_keys,
+                    code_domain=code_of.get((table_id, column.name)),
+                )
+            )
+        tables.append(
+            TableKnowledge(
+                id=table_id,
+                source_id=source_id,
+                database=source_table.database,
+                name=source_table.name,
+                label=(meaning.label or meaning.description.split(" — ")[0]) if meaning else "",
+                description=meaning.description if meaning else source_table.description,
+                role=meaning.role if meaning else "other",
+                grain=meaning.grain if meaning else "",
+                grain_columns=meaning.grain_columns if meaning else [],
+                temporal_partition_keys=pin.temporal_keys if pin else [],
+                latest_partition=pin.values if pin else {},
+                columns=columns,
+            )
+        )
+        if not meaning:
+            continue
+        for concept in meaning.concepts:
+            name = _slug(concept.name) or "entity"
+            merged = concepts.setdefault(name, Concept(name=name, label=concept.label))
+            merged.synonyms = sorted(set(merged.synonyms) | set(concept.synonyms))
+            merged.identifiers = sorted(
+                set(merged.identifiers) | {f"{table_id}.{c}" for c in concept.identifier_columns}
+            )
+        problems_by_metric: dict[str, list[str]] = defaultdict(list)
+        for issue in result.issues:
+            if issue.where.startswith("metric "):
+                problems_by_metric[issue.where.removeprefix("metric ")].append(issue.problem)
+        for metric in meaning.metrics:
+            problems = problems_by_metric.get(metric.name, [])
+            metrics.append(
+                MetricKnowledge(
+                    id=f"{table_id}.{_slug(metric.name)}",
+                    name=_slug(metric.name),
+                    label=metric.label,
+                    description=metric.description,
+                    synonyms=metric.synonyms,
+                    table=table_id,
+                    aggregation=metric.aggregation,
+                    target_column=metric.target_column,
+                    filters=metric.filters,
+                    time_column=metric.time_column,
+                    unknowns=metric.unknowns,
+                    status="invalid" if problems else "valid",
+                    problems=problems,
+                )
+            )
+
+    return KnowledgeSnapshot(
+        project_id=project_id,
+        version=version,
+        created_at=datetime.now(UTC),
+        analysis_runs=[run_id],
+        tables=tables,
+        joins=joins,
+        code_domains=list(code_domains.values()),
+        concepts=sorted(concepts.values(), key=lambda c: c.name),
+        metrics=metrics,
+    )
+
+
+def _domain_values(
+    dictionary: TableProfile,
+    rows: list[list[str | None]],
+    code_column: str,
+    label: str | None,
+    conditions: list[tuple[str, str]],
+) -> dict[str, str]:
+    if not rows or label is None:
+        return {}
+    names = [c.name for c in dictionary.columns]
+    index = {n: i for i, n in enumerate(names)}
+    if code_column not in index or label not in index:
+        return {}
+    values: dict[str, str] = {}
+    for row in rows:
+        if all(row[index[c]] == v for c, v in conditions if c in index):
+            code, name = row[index[code_column]], row[index[label]]
+            if code is not None and name is not None:
+                values[code] = name
+        if len(values) >= MAX_DOMAIN_VALUES:
+            break
+    return values

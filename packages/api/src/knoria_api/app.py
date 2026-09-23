@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 
-from knoria_api import analyses, csv_sources, projects, sources
+from knoria_api import analyses, csv_sources, knowledge, projects, sources
 from knoria_api.analysis import InlineStarter, Pipeline, Starter, StepFunctionsStarter
 from knoria_api.analysis_store import DynamoAnalysisRepository, InMemoryAnalysisRepository
 from knoria_api.artifacts import InMemoryArtifactStore, S3ArtifactStore
@@ -13,6 +13,7 @@ from knoria_api.csv_import import (
     StepFunctionsCsvImportStarter,
 )
 from knoria_api.csv_warehouse import AwsCsvWarehouse, CsvWarehouse
+from knoria_api.knowledge_store import DynamoKnowledgeRepository, InMemoryKnowledgeRepository
 from knoria_api.repository import (
     DynamoProjectRepository,
     InMemoryProjectRepository,
@@ -41,11 +42,13 @@ def create_app(
         app.state.sources = DynamoSourceRepository(settings.table_name)
         app.state.analyses = DynamoAnalysisRepository(settings.table_name)
         app.state.csv_uploads = DynamoUploadRepository(settings.table_name)
+        app.state.knowledge = DynamoKnowledgeRepository(settings.table_name)
     else:
         app.state.projects = project_repository or InMemoryProjectRepository()
         app.state.sources = InMemorySourceRepository()
         app.state.analyses = InMemoryAnalysisRepository()
         app.state.csv_uploads = InMemoryUploadRepository()
+        app.state.knowledge = InMemoryKnowledgeRepository()
     app.state.artifacts = (
         S3ArtifactStore(settings.artifact_bucket)
         if settings.artifact_bucket
@@ -57,7 +60,12 @@ def create_app(
     if settings.analysis_state_machine_arn:
         starter = StepFunctionsStarter(settings.analysis_state_machine_arn)
     else:
-        pipeline = Pipeline(app.state.analyses, app.state.sources, app.state.artifacts)
+        pipeline = Pipeline(
+            app.state.analyses,
+            app.state.sources,
+            app.state.artifacts,
+            knowledge=app.state.knowledge,
+        )
         if profile_fn:
             pipeline.profile_fn = profile_fn
         if query_factory:
@@ -105,4 +113,5 @@ def create_app(
     app.include_router(sources.router)
     app.include_router(analyses.router)
     app.include_router(csv_sources.router)
+    app.include_router(knowledge.router)
     return app
