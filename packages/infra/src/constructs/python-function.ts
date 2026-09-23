@@ -1,0 +1,100 @@
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { AssetHashType, Duration } from 'aws-cdk-lib';
+import { Architecture, Code, Function, Runtime, type FunctionProps } from 'aws-cdk-lib/aws-lambda';
+import type { Construct } from 'constructs';
+
+const RUNTIME = Runtime.PYTHON_3_14;
+
+/** Files that determine the bundle: the lockfile and the Python sources. */
+function sourceHash(repoRoot: string, packages: string[]): string {
+  const hash = createHash('sha256');
+  const add = (file: string) => hash.update(file).update(readFileSync(file));
+  add(path.join(repoRoot, 'uv.lock'));
+  const walk = (dir: string) => {
+    for (const name of readdirSync(dir).sort()) {
+      const full = path.join(dir, name);
+      if (name === '__pycache__') continue;
+      if (statSync(full).isDirectory()) walk(full);
+      else add(full);
+    }
+  };
+  for (const pkg of packages) {
+    add(path.join(repoRoot, 'packages', pkg, 'pyproject.toml'));
+    walk(path.join(repoRoot, 'packages', pkg, 'src'));
+  }
+  return hash.digest('hex');
+}
+
+/**
+ * Bundles a uv workspace package for Lambda (arm64) with uv on the host: locked
+ * third-party wheels for the target platform, then the workspace packages
+ * themselves. No Docker is needed.
+ */
+function bundle(repoRoot: string, pkg: string, outputDir: string) {
+  const uv = (args: string[]) => execFileSync('uv', args, { cwd: repoRoot, stdio: 'inherit' });
+  const requirements = path.join(outputDir, '.requirements.txt');
+  uv([
+    'export',
+    '--frozen',
+    '--no-dev',
+    '--no-emit-workspace',
+    '--no-hashes',
+    '--package',
+    pkg,
+    '--output-file',
+    requirements,
+  ]);
+  const target = [
+    '--target',
+    outputDir,
+    '--python-platform',
+    'aarch64-manylinux2014',
+    '--python-version',
+    '3.14',
+  ];
+  uv(['pip', 'install', ...target, '--only-binary', ':all:', '--requirements', requirements]);
+  uv([
+    'pip',
+    'install',
+    ...target,
+    '--no-deps',
+    'packages/core',
+    `packages/${pkg.replace('knoria-', '')}`,
+  ]);
+}
+
+export interface PythonFunctionProps extends Omit<FunctionProps, 'code' | 'runtime'> {
+  repoRoot: string;
+  /** uv workspace package name, e.g. "knoria-api". */
+  uvPackage: string;
+}
+
+export class PythonFunction extends Function {
+  constructor(scope: Construct, id: string, props: PythonFunctionProps) {
+    const { repoRoot, uvPackage, ...rest } = props;
+    const packageDir = uvPackage.replace('knoria-', '');
+    super(scope, id, {
+      runtime: RUNTIME,
+      architecture: Architecture.ARM_64,
+      memorySize: 1024,
+      timeout: Duration.seconds(29),
+      ...rest,
+      code: Code.fromAsset(path.join(repoRoot, 'packages', packageDir, 'src'), {
+        assetHashType: AssetHashType.CUSTOM,
+        assetHash: sourceHash(repoRoot, ['core', packageDir]),
+        bundling: {
+          image: RUNTIME.bundlingImage,
+          local: {
+            tryBundle(outputDir) {
+              bundle(repoRoot, uvPackage, outputDir);
+              return true;
+            },
+          },
+        },
+      }),
+    });
+  }
+}

@@ -1,0 +1,77 @@
+from datetime import UTC, datetime
+
+import boto3
+import pytest
+from moto import mock_aws
+
+from knoria_api.access import Role
+from knoria_api.repository import DynamoProjectRepository, Project
+
+TABLE = "knoria-test"
+
+
+@pytest.fixture
+def repo(monkeypatch):
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")
+    for name in ("AWS_PROFILE", "AWS_REGION"):
+        monkeypatch.delenv(name, raising=False)
+    with mock_aws():
+        boto3.client("dynamodb").create_table(
+            TableName=TABLE,
+            BillingMode="PAY_PER_REQUEST",
+            AttributeDefinitions=[
+                {"AttributeName": n, "AttributeType": "S"} for n in ("PK", "SK", "GSI1PK", "GSI1SK")
+            ],
+            KeySchema=[
+                {"AttributeName": "PK", "KeyType": "HASH"},
+                {"AttributeName": "SK", "KeyType": "RANGE"},
+            ],
+            GlobalSecondaryIndexes=[
+                {
+                    "IndexName": "GSI1",
+                    "KeySchema": [
+                        {"AttributeName": "GSI1PK", "KeyType": "HASH"},
+                        {"AttributeName": "GSI1SK", "KeyType": "RANGE"},
+                    ],
+                    "Projection": {"ProjectionType": "ALL"},
+                }
+            ],
+        )
+        yield DynamoProjectRepository(TABLE)
+
+
+def project(i: int) -> Project:
+    now = datetime(2026, 9, 23, tzinfo=UTC)
+    return Project(
+        id=f"project-{i:03}", name=f"p{i}", description="", created_at=now, updated_at=now
+    )
+
+
+def test_create_get_and_role(repo):
+    repo.create(project(1), owner_sub="alice")
+
+    assert repo.get("project-001") == project(1)
+    assert repo.role_of("project-001", "alice") is Role.OWNER
+    assert repo.role_of("project-001", "bob") is None
+    assert repo.get("project-missing") is None
+
+
+def test_create_does_not_overwrite(repo):
+    repo.create(project(1), owner_sub="alice")
+
+    with pytest.raises(repo._client.exceptions.TransactionCanceledException):
+        repo.create(project(1), owner_sub="bob")
+    assert repo.role_of("project-001", "bob") is None
+
+
+def test_list_for_returns_only_the_users_projects_beyond_one_batch(repo):
+    for i in range(130):  # more than one 100-key BatchGetItem
+        repo.create(project(i), owner_sub="alice")
+    repo.create(project(999), owner_sub="bob")
+
+    listed = repo.list_for("alice")
+
+    assert len(listed) == 130
+    assert {p.id for p, _ in listed} == {f"project-{i:03}" for i in range(130)}
+    assert all(role is Role.OWNER for _, role in listed)
+    assert [p.id for p, _ in repo.list_for("bob")] == ["project-999"]

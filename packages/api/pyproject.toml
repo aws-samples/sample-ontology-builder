@@ -1,0 +1,27 @@
+[project]
+name = "knoria-api"
+version = "0.1.0"
+description = "Knoria HTTP API"
+requires-python = ">=3.14"
+dependencies = [
+    "boto3>=1.43.100",
+    "fastapi>=0.141.1",
+    "knoria-core",
+    "mangum>=0.22.0",
+    "pydantic-settings>=2.15.0",
+    "pyjwt[crypto]>=2.14.0",
+]
+
+[tool.uv.sources]
+knoria-core = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.12.0,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.13.1",
+    "moto[dynamodb]>=5.2.3",
+    "uvicorn>=0.53.0",
+]

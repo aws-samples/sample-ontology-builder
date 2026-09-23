@@ -1,0 +1,27 @@
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { App } from 'aws-cdk-lib';
+import { AppStack } from './stacks/app-stack.js';
+import { DataStack } from './stacks/data-stack.js';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const webAssetPath = path.join(repoRoot, 'packages/web/dist');
+if (!existsSync(path.join(webAssetPath, 'index.html'))) {
+  throw new Error(`Web build not found at ${webAssetPath}. Run "mise run build" first.`);
+}
+
+const account = process.env.CDK_DEFAULT_ACCOUNT;
+const region = process.env.CDK_DEFAULT_REGION;
+if (!account || !region) throw new Error('No AWS account/region resolved from AWS_PROFILE.');
+const env = { account, region };
+
+const app = new App();
+const data = new DataStack(app, 'Knoria-Data', { env });
+new AppStack(app, 'Knoria-App', {
+  env,
+  repoRoot,
+  table: data.table,
+  webAssetPath,
+  localOrigins: ['http://localhost:4400'],
+});

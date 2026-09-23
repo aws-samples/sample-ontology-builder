@@ -1,0 +1,13 @@
+node_modules/
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+dist/
+cdk.out/
+.env
+.env.local
+.DS_Store
+cdk-outputs.json
+local.env
+docs/local/

@@ -1,0 +1,57 @@
+[env]
+_.file = { path = "local.env", redact = true }
+AWS_PROFILE = "customer_01"
+AWS_REGION = "ap-northeast-2"
+
+[tools]
+node = "24"
+python = "3.14"
+uv = "latest"
+pnpm = "10"
+
+[tasks.install]
+description = "Install all dependencies"
+run = ["pnpm install", "uv sync --all-packages"]
+
+[tasks.frontend]
+description = "Run the web app locally (http://localhost:4400)"
+run = "pnpm --filter @knoria/web dev"
+
+[tasks.backend]
+description = "Run the API locally (http://localhost:8400)"
+env = { KNORIA_AUTH_MODE = "dev" }
+run = "uv run uvicorn knoria_api.app:create_app --factory --reload --port 8400"
+
+[tasks.dev]
+description = "Run the web app and the API together"
+depends = ["frontend", "backend"]
+
+[tasks.test]
+description = "Run all tests"
+run = ["uv run pytest -q", "pnpm -r test"]
+
+[tasks.lint]
+description = "Lint and format-check all packages"
+run = ["uv run ruff check .", "uv run ruff format --check .", "pnpm -r lint"]
+
+[tasks.typecheck]
+description = "Typecheck the web app"
+run = "pnpm -r typecheck"
+
+[tasks.build]
+description = "Build the web app"
+run = "pnpm --filter @knoria/web build"
+
+[tasks.synth]
+description = "Synthesize the CloudFormation templates"
+depends = ["build"]
+run = "pnpm --filter @knoria/infra synth"
+
+[tasks.deploy]
+description = "Deploy all stacks to AWS_PROFILE, then create the initial user"
+depends = ["build"]
+run = ["pnpm --filter @knoria/infra deploy", "scripts/seed-user.sh"]
+
+[tasks.seed-user]
+description = "Create the initial login from local.env if it does not exist"
+run = "scripts/seed-user.sh"

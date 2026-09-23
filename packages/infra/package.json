@@ -1,0 +1,25 @@
+{
+  "name": "@knoria/infra",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "synth": "cdk synth --quiet",
+    "diff": "cdk diff",
+    "deploy": "cdk deploy --all --require-approval broadening --outputs-file cdk-outputs.json",
+    "typecheck": "tsc",
+    "test": "vitest run",
+    "lint": "prettier --check src test"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.270.0",
+    "constructs": "^10.8.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.2",
+    "aws-cdk": "^2.1142.0",
+    "prettier": "^3.9.9",
+    "tsx": "^4.23.15",
+    "typescript": "~6.0.3",
+    "vitest": "^5.0.1"
+  }
+}
