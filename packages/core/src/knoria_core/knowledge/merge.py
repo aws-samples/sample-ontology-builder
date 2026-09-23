@@ -1,6 +1,6 @@
 """Combine a source's new knowledge with what the project already knows."""
 
-from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
 
 
 def replace_source(
@@ -10,6 +10,11 @@ def replace_source(
 
     Concepts are shared across sources, so they are merged by name, identifiers
     of the replaced source dropped first.
+
+    Published metrics outlive a re-analysis: the model does not answer the same way
+    twice, and "매출" must not change its meaning because it was asked again. A metric
+    of a table that still exists keeps its definition; a different new definition is
+    kept beside it as a proposal. Only new metrics are added outright.
     """
     if active is None:
         return fresh
@@ -36,6 +41,18 @@ def replace_source(
             )
         else:
             concepts[concept.name] = concept
+    fresh_metrics = {m.id: m for m in fresh.metrics}
+    metrics = [m for m in active.metrics if keeps(m.table)]
+    for published in active.metrics:
+        if keeps(published.table) or published.table not in fresh_tables:
+            continue
+        new = fresh_metrics.pop(published.id, None)
+        if published.status == "invalid" and new is not None:
+            metrics.append(new)  # nothing usable was published; the new one is no change
+            continue
+        differs = new is not None and _definition(new) != _definition(published)
+        metrics.append(published.model_copy(update={"proposed": new if differs else None}))
+    metrics += fresh_metrics.values()
     return fresh.model_copy(
         update={
             "analysis_runs": [*active.analysis_runs, *fresh.analysis_runs][-20:],
@@ -44,6 +61,11 @@ def replace_source(
             + fresh.joins,
             "code_domains": [d for d in active.code_domains if keeps(d.table)] + fresh.code_domains,
             "concepts": sorted(concepts.values(), key=lambda c: c.name),
-            "metrics": [m for m in active.metrics if keeps(m.table)] + fresh.metrics,
+            "metrics": metrics,
         }
     )
+
+
+def _definition(metric: MetricKnowledge) -> tuple:
+    filters = sorted((f.column, f.op, str(f.value)) for f in metric.filters)
+    return (metric.aggregation, metric.target_column, tuple(filters), metric.time_column)

@@ -16,8 +16,10 @@ You get a catalog: metrics (use their id), tables, columns with Korean labels an
 synonyms, code lists (code -> name), and the newest data date of each table.
 
 Rules:
-- Prefer a published metric whose label or synonyms match. Use an ad-hoc measure
-  (aggregation + table + column) only when no metric fits.
+- Prefer a published metric whose label or synonyms match. When none means exactly
+  what is asked, use an ad-hoc measure (aggregation + table + column): the absence of
+  a metric is never a reason to refuse. Do not take a metric whose filter the question
+  did not ask for: "유저 수" is all users, not active users (AU).
 - All measures must come from one table. Dimensions and filters may come from
   tables that table joins to (listed under joins).
 - A filter on a code column uses the code, not the name. Look it up in the code list.
@@ -29,6 +31,9 @@ Rules:
   date of the measure's table, not today, and say so in `reason`. No period in the
   question means period = null.
 - A breakdown over time ("일별", "월별") is a dimension on the time column with time_grain.
+- When one table answers the question as asked (sales of all games answer "매출"
+  with no game named), answer from it and state the assumption in `reason`; ask
+  back only when the choice would change the number and nothing favors one table.
 - If the question cannot be answered from this catalog, set answerable=false and
   explain in Korean what is missing. Do not guess tables or columns.
 """
@@ -100,7 +105,9 @@ def to_spec(
     model_id: str,
     today: date,
     history: list[dict[str, str]] | None = None,
+    failed: tuple[QuerySpec, str] | None = None,
 ) -> tuple[QuerySpec, dict[str, int]]:
+    """`failed`: a previous spec for this question and why it could not run."""
     # The catalog is the same for every question on this version: cache it.
     system = [
         {"text": SYSTEM},
@@ -115,6 +122,14 @@ def to_spec(
     messages.append(
         {"role": "user", "content": [{"text": json.dumps(payload, ensure_ascii=False)}]}
     )
+    if failed:
+        spec, error = failed
+        messages.append({"role": "assistant", "content": [{"text": spec.model_dump_json()}]})
+        retry = (
+            f"이 spec은 실행하지 못했습니다: {error}\n"
+            "카탈로그에 있는 지표 id와 컬럼만 써서 다시 답하세요."
+        )
+        messages.append({"role": "user", "content": [{"text": retry}]})
     response = client.converse(
         modelId=model_id,
         system=system,

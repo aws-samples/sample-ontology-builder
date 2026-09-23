@@ -41,8 +41,9 @@ from knoria_core.analysis.link import Relationship, discover
 from knoria_core.analysis.profile import ScanBudget, TableProfile, partition_filter, profile_table
 from knoria_core.knowledge.assemble import assemble
 from knoria_core.knowledge.merge import replace_source
+from knoria_core.knowledge.ontop import db_metadata
 from knoria_core.knowledge.rdf import mapping_graph, ontology_graph
-from knoria_core.knowledge.verify import verify_metrics
+from knoria_core.knowledge.verify import verify_keys, verify_metrics
 from knoria_core.sources.catalog import Table
 
 ProfileFn = Callable[[Source, Table, ScanBudget], TableProfile]
@@ -255,7 +256,8 @@ class Pipeline:
             dictionary_rows=linked.get("dictionary_rows", {}),
         )
         consume = lambda n: self.runs.add_scanned(run.project_id, run.id, n)  # noqa: E731
-        fresh = verify_metrics(fresh, self.query_factory(source, consume))
+        query = self.query_factory(source, consume)
+        fresh = verify_keys(verify_metrics(fresh, query), query)
         snapshot = replace_source(
             load_snapshot(self.artifacts, active) if active else None, fresh, run.source_id
         )
@@ -280,6 +282,10 @@ class Pipeline:
         )
         self.artifacts.put_json(
             version.mapping_key, mapping_graph(snapshot).serialize(format="turtle")
+        )
+        # Beside the mapping: what Ontop needs to translate without reading the database.
+        self.artifacts.put_json(
+            f"{prefix}/ontop-metadata.json", json.dumps(db_metadata(snapshot), ensure_ascii=False)
         )
         self.knowledge.put_version(version)
         self.knowledge.activate(version, active.version if active else None)

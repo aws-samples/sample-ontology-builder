@@ -40,29 +40,43 @@ def answer(
 ) -> Answer:
     """`run_sql(base_table, sql)` runs where the base table's source lives."""
     result = Answer(question=question, status="failed", knowledge_version=snapshot.version)
-    started = time.monotonic()
-    try:
-        spec, tokens = to_spec(question, snapshot, client, model_id, today)
-    except IntentError as error:
-        return result.model_copy(update={"message": str(error)})
-    result.spec, result.tokens = spec, tokens
-    result.elapsed_ms["intent"] = int((time.monotonic() - started) * 1000)
-    if not spec.answerable:
-        return result.model_copy(update={"status": "not_answerable", "message": spec.reason})
-    try:
-        compiled = compile_spec(snapshot, spec)
-    except CompileError as error:
-        return result.model_copy(update={"message": str(error)})
-    result.sql, result.notes = (
-        compiled.sql,
-        [*([spec.reason] if spec.reason else []), *compiled.notes],
-    )
-    started = time.monotonic()
-    try:
-        rows = run_sql(compiled.base_table, compiled.sql)
-    except QueryFailed as error:
-        return result.model_copy(update={"message": f"쿼리 실행 실패: {error}"})
-    result.elapsed_ms["query"] = int((time.monotonic() - started) * 1000)
+    failed: tuple[QuerySpec, str] | None = None
+    # A spec that does not compile or run is sent back once with the reason: the
+    # model names a metric that does not exist more often than it misreads a question.
+    for attempt in range(2):
+        started = time.monotonic()
+        try:
+            spec, tokens = to_spec(question, snapshot, client, model_id, today, failed=failed)
+        except IntentError as error:
+            return result.model_copy(update={"message": str(error)})
+        result.spec = spec
+        result.tokens = {k: result.tokens.get(k, 0) + v for k, v in tokens.items()}
+        result.elapsed_ms["intent"] = result.elapsed_ms.get("intent", 0) + int(
+            (time.monotonic() - started) * 1000
+        )
+        if not spec.answerable:
+            return result.model_copy(update={"status": "not_answerable", "message": spec.reason})
+        try:
+            compiled = compile_spec(snapshot, spec)
+        except CompileError as error:
+            failed = (spec, str(error))
+            continue
+        result.sql = compiled.sql
+        result.notes = [*([spec.reason] if spec.reason else []), *compiled.notes]
+        started = time.monotonic()
+        try:
+            rows = run_sql(compiled.base_table, compiled.sql)
+        except QueryFailed as error:
+            failed = (spec, f"쿼리 실행 실패: {error}")
+            continue
+        result.elapsed_ms["query"] = int((time.monotonic() - started) * 1000)
+        if attempt:
+            result.notes.append(
+                f"첫 해석이 실패해 다시 해석했습니다: {failed[1] if failed else ''}"
+            )
+        break
+    else:
+        return result.model_copy(update={"message": failed[1] if failed else ""})
     result.scanned_bytes = rows.scanned_bytes
 
     domains = {d.id: d.values for d in snapshot.code_domains}

@@ -3,6 +3,9 @@
 Every metric's SQL goes through the engine's EXPLAIN, which plans the query
 without reading data. A filter value the profile sample never showed is looked
 up in the newest partition; found, the doubt is lifted, not found, it stays.
+
+Each table's row key (the grain the model stated, plus the temporal partition
+keys) is counted on the newest partition: rows against distinct keys.
 """
 
 import re
@@ -10,8 +13,9 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
 from knoria_core.analysis.athena import QueryFailed, QueryResult
+from knoria_core.analysis.link import key_sql
 from knoria_core.analysis.profile import ident
-from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
+from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
 from knoria_core.knowledge.sql import LiteralError, condition_sql, metric_sql, partition_sql
 
 _UNSEEN = re.compile(r"^(?P<column>\w+)에 없는 값 '(?P<value>.*)'$")
@@ -53,6 +57,40 @@ def _verify(
     return metric.model_copy(
         update={"problems": problems, "status": "invalid" if problems else "valid"}
     )
+
+
+def row_key(table: TableKnowledge) -> list[str]:
+    names = {c.name for c in table.columns}
+    grain = [c for c in table.grain_columns if c in names]
+    return [
+        *table.temporal_partition_keys,
+        *(c for c in grain if c not in table.temporal_partition_keys),
+    ]
+
+
+def _verify_key(table: TableKnowledge, query: Callable[[str], QueryResult]) -> TableKnowledge:
+    key = row_key(table)
+    if not key or key == table.temporal_partition_keys:
+        return table.model_copy(update={"key_columns": key, "key_verified": False})
+    where = partition_sql(table)
+    sql = (
+        f"SELECT count(*), count(DISTINCT {key_sql(key)}) "
+        f"FROM {ident(table.database)}.{ident(table.name)}"
+        + (f" WHERE {' AND '.join(where)}" if where else "")
+    )
+    try:
+        rows, distinct = (int(v or 0) for v in query(sql).rows[0])
+    except QueryFailed:
+        return table.model_copy(update={"key_columns": key, "key_verified": False})
+    return table.model_copy(update={"key_columns": key, "key_verified": rows == distinct > 0})
+
+
+def verify_keys(
+    snapshot: KnowledgeSnapshot, query: Callable[[str], QueryResult]
+) -> KnowledgeSnapshot:
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        tables = list(pool.map(lambda t: _verify_key(t, query), snapshot.tables))
+    return snapshot.model_copy(update={"tables": tables})
 
 
 def verify_metrics(

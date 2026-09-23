@@ -44,6 +44,10 @@ class TableKnowledge(BaseModel):
     temporal_partition_keys: list[str] = []
     latest_partition: dict[str, str] = {}
     columns: list[ColumnKnowledge]
+    # What identifies one row: the grain plus the temporal partition keys. It names the
+    # row in RDF, so it must be unique; `key_verified` says it was counted to be.
+    key_columns: list[str] = []
+    key_verified: bool = False
 
 
 class JoinKnowledge(BaseModel):
@@ -88,6 +92,9 @@ class MetricKnowledge(BaseModel):
     unknowns: list[str] = []
     status: Literal["valid", "invalid"] = "valid"
     problems: list[str] = []
+    # A later analysis defined this metric differently; published definitions change
+    # only by approval, so the new one waits here.
+    proposed: MetricKnowledge | None = None
 
 
 class KnowledgeSnapshot(BaseModel):

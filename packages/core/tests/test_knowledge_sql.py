@@ -72,3 +72,49 @@ def test_metric_sql_types_filters_and_pins_the_newest_partition():
         'WHERE "active_flag" = 1 AND "dt" = DATE \'2026-07-29\''
     )
     sqlglot.parse_one(sql, dialect="trino")
+
+
+def test_row_keys_are_counted_and_only_counted_keys_reach_ontop():
+    from datetime import UTC, datetime
+
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.knowledge.model import KnowledgeSnapshot
+    from knoria_core.knowledge.ontop import db_metadata
+    from knoria_core.knowledge.verify import verify_keys
+
+    events = TABLE.model_copy(
+        update={
+            "id": "dw.events",
+            "name": "events",
+            "grain_columns": ["active_flag"],
+            "temporal_partition_keys": ["dt"],
+            "latest_partition": {"dt": "2026-07-29"},
+        }
+    )
+    users = TABLE.model_copy(update={"grain_columns": ["yn"]})
+    snapshot = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=datetime.now(UTC),
+        analysis_runs=[],
+        tables=[events, users],
+        joins=[],
+        code_domains=[],
+        concepts=[],
+        metrics=[],
+    )
+    asked: list[str] = []
+
+    def query(sql):
+        asked.append(sql)
+        # events: unique within the day; user: yn repeats.
+        return QueryResult(["n", "d"], [["10", "10" if "events" in sql else "2"]], 0)
+
+    verified = verify_keys(snapshot, query)
+    events_k, users_k = verified.tables
+    assert (events_k.key_columns, events_k.key_verified) == (["dt", "active_flag"], True)
+    assert (users_k.key_columns, users_k.key_verified) == (["yn"], False)
+    assert any("\"dt\" = DATE '2026-07-29'" in sql for sql in asked)
+    relations = db_metadata(verified)["relations"]
+    assert relations[0]["uniqueConstraints"][0]["determinants"] == ['"dt"', '"active_flag"']
+    assert relations[1]["uniqueConstraints"] == []

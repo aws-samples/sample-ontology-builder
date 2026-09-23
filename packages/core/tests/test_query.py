@@ -403,3 +403,35 @@ def test_the_catalog_lists_values_of_uncoded_columns():
     listed = catalog(SNAPSHOT.model_copy(update={"tables": [table]}))
     [entry] = [c for c in listed["tables"][0]["columns"] if c["name"] == "platform"]
     assert entry["values"] == ["MOBILE", "PC"]
+
+
+def test_a_spec_that_does_not_compile_is_sent_back_once():
+    good = by_country().model_dump(mode="json")
+    bad = {**good, "measures": [{"metric": "dw.sales.ghost", "label": "매출"}]}
+
+    class Model(FakeModel):
+        def converse(self, **request):
+            self.spec = bad if not self.calls else good
+            return super().converse(**request)
+
+    model = Model(bad)
+    result = answer(
+        "국가별 매출",
+        SNAPSHOT,
+        client=model,
+        model_id="m",
+        run_sql=lambda *_: result_rows(),
+        today=date(2026, 9, 24),
+    )
+    assert result.status == "answered"
+    assert len(model.calls) == 2
+    retry = model.calls[1]["messages"][-1]["content"][0]["text"]
+    assert "없는 지표 dw.sales.ghost" in retry
+    assert result.tokens["cached"] == 1800
+    assert any("다시 해석" in n for n in result.notes)
+
+
+def result_rows():
+    return QueryResult(
+        columns=["d0", "d0_name", "m0"], rows=[["KR", "대한민국", "1"]], scanned_bytes=0
+    )

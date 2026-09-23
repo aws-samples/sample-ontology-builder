@@ -115,7 +115,8 @@ def _sql_table(table: TableKnowledge) -> str:
 
 
 def _template(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> str:
-    keys = table.grain_columns or [c.name for c in table.columns if c.role == "identifier"][:1]
+    keys = table.key_columns or table.grain_columns
+    keys = keys or [c.name for c in table.columns if c.role == "identifier"][:1]
     keys = keys or [table.columns[0].name]
     parts = "/".join(f"{{{k}}}" for k in keys)
     return f"urn:knoria:{snapshot.project_id}:row/{_local(table.id)}/{parts}"

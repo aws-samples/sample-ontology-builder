@@ -384,7 +384,7 @@ def best_per_child(candidates: list[Candidate]) -> list[Relationship]:
     ]
 
 
-def _key(columns: list[str]) -> str:
+def key_sql(columns: list[str]) -> str:
     if len(columns) == 1:
         return f"CAST({ident(columns[0])} AS VARCHAR)"
     parts = ", ".join(f"COALESCE(CAST({ident(c)} AS VARCHAR), '')" for c in columns)
@@ -412,9 +412,9 @@ def fanout_sql(rel: Relationship, where_child: str, where_parent: str) -> str:
     return (
         f"WITH cs AS (SELECT {selected} FROM {ident(child_db)}.{ident(child_table)}"
         f"{where_child} LIMIT {CHILD_MEASURE_ROWS}), "
-        f"c AS (SELECT {_key(child_cols)} AS k, count(*) AS f, count_if({nulls}) AS nulls "
+        f"c AS (SELECT {key_sql(child_cols)} AS k, count(*) AS f, count_if({nulls}) AS nulls "
         "FROM cs GROUP BY 1), "
-        f"p AS (SELECT {_key(parent_cols)} AS k, count(*) AS f "
+        f"p AS (SELECT {key_sql(parent_cols)} AS k, count(*) AS f "
         f"FROM {ident(parent_db)}.{ident(parent_table)}{where_parent} GROUP BY 1) "
         "SELECT coalesce(sum(c.f), 0), coalesce(sum(p.f), 0), "
         "coalesce(sum(CASE WHEN p.k IS NOT NULL THEN c.f END), 0), "
