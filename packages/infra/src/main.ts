@@ -27,6 +27,7 @@ new AppStack(app, 'Knoria-App', {
   artifacts: data.artifacts,
   datalake: data.datalake,
   dbAccessRoleName: 'text2sql-api-role',
+  llmModelId: 'global.anthropic.claude-sonnet-5',
   webAssetPath,
   localOrigins: ['http://localhost:4400'],
 });

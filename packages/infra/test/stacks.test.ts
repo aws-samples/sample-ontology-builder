@@ -29,6 +29,7 @@ beforeAll(() => {
     artifacts: dataStack.artifacts,
     datalake: dataStack.datalake,
     dbAccessRoleName: 'text2sql-api-role',
+    llmModelId: 'global.anthropic.claude-sonnet-5',
     webAssetPath: web,
     localOrigins: ['http://localhost:4400'],
   });
@@ -129,7 +130,7 @@ describe('app', () => {
   test('analysis runs as a state machine over the worker, profiling tables in parallel', () => {
     const [machine] = Object.values(app.findResources('AWS::StepFunctions::StateMachine'));
     const definition = JSON.stringify(machine.Properties.DefinitionString);
-    for (const action of ['prepare', 'profile', 'link', 'finalize', 'fail']) {
+    for (const action of ['prepare', 'profile', 'link', 'interpret', 'finalize', 'fail']) {
       expect(definition).toContain(`\\"action\\":\\"${action}\\"`);
     }
     expect(definition).toContain('\\"MaxConcurrency\\":4');

@@ -39,6 +39,7 @@ def test_connecting_a_source_starts_its_analysis(client, source, as_user, profil
     assert sorted(t["table"] for t in run["tables"]) == ["sales_txn", "user_mst"]
     assert run["scanned_bytes"] == 2_000
     assert sorted(profiler.calls) == ["sales_txn", "user_mst"]
+    assert (run["interpreted"], run["metrics"]) == (2, 2)
 
 
 def test_profiles_are_readable_per_table(client, source, as_user):

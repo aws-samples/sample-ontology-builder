@@ -7,6 +7,7 @@ from knoria_api.app import create_app
 from knoria_api.auth import Principal, Unauthenticated
 from knoria_api.settings import Settings
 from knoria_core.analysis.athena import QueryResult
+from knoria_core.analysis.interpret import InterpretationResult, Metric, TableInterpretation
 from knoria_core.analysis.profile import TableProfile
 from knoria_core.sources.athena_glue import SourceUnreachable
 from knoria_core.sources.catalog import Catalog, Column, Table
@@ -158,6 +159,31 @@ class FakeSourceQueries:
         return query
 
 
+def fake_interpret(table, profile, relationships, neighbours):
+    """Proposes one row-count metric per table, without a model."""
+    return InterpretationResult(
+        database=table.database,
+        table=table.name,
+        status="interpreted",
+        interpretation=TableInterpretation(
+            description=f"{table.name} 테이블",
+            role="event",
+            grain="1건",
+            grain_columns=[],
+            concepts=[],
+            columns=[],
+            metrics=[
+                Metric(
+                    name=f"{table.name}_rows",
+                    label="건수",
+                    description="행 수",
+                    aggregation="count",
+                )
+            ],
+        ),
+    )
+
+
 @pytest.fixture
 def source_queries() -> FakeSourceQueries:
     return FakeSourceQueries()
@@ -181,6 +207,7 @@ def app(settings, connector, profiler, warehouse, source_queries):
         athena_glue=connector,
         profile_fn=profiler,
         query_factory=source_queries,
+        interpret_fn=fake_interpret,
         csv_warehouse=warehouse,
     )
 

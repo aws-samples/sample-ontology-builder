@@ -46,6 +46,8 @@ export interface AppStackProps extends StackProps {
    * outside every stack; CDK only attaches policies to it.
    */
   dbAccessRoleName: string;
+  /** Bedrock model (inference profile) used by analysis. */
+  llmModelId: string;
   /** Built web app (packages/web/dist). */
   webAssetPath: string;
   /** Extra OAuth callback origins, e.g. the local dev server. */
@@ -163,16 +165,31 @@ export class AppStack extends Stack {
         'table.$': '$.table',
       }),
     );
+    // One model call per table; a few at a time to stay within the model's rate limits.
+    const interpretTables = new MapState(this, 'InterpretTables', {
+      itemsPath: JsonPath.stringAt('$.tables'),
+      maxConcurrency: 4,
+      resultPath: '$.interpretations',
+    }).itemProcessor(
+      stage('Interpret', 'interpret', {
+        'project_id.$': '$.project_id',
+        'run_id.$': '$.run_id',
+        'database.$': '$.database',
+        'table.$': '$.table',
+      }),
+    );
     const pipeline = new Parallel(this, 'Pipeline', { outputPath: '$[0]' })
       .branch(
         stage('Prepare', 'prepare', ids)
           .next(profileTables)
           .next(stage('Link', 'link', ids, '$.link'))
+          .next(interpretTables)
           .next(
             stage('Finalize', 'finalize', {
               ...ids,
               'results.$': '$.results',
               'link.$': '$.link',
+              'interpretations.$': '$.interpretations',
             }),
           ),
       )
@@ -187,6 +204,19 @@ export class AppStack extends Stack {
     });
     // A policy of its own: in the role's shared policy it would make the worker (which
     // needs that policy) and the state machine (which needs the worker) a cycle.
+    new Policy(this, 'InvokeModel', {
+      roles: [apiRole],
+      statements: [
+        new PolicyStatement({
+          actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
+          resources: [
+            `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/${props.llmModelId}`,
+            // A global inference profile routes to the model in any region.
+            `arn:aws:bedrock:*::foundation-model/${props.llmModelId.replace(/^global\./, '')}`,
+          ],
+        }),
+      ],
+    });
     new Policy(this, 'StartAnalysis', {
       roles: [apiRole],
       statements: [
@@ -353,6 +383,7 @@ export class AppStack extends Stack {
       KNORIA_DATALAKE_BUCKET: props.datalake.bucketName,
       KNORIA_CSV_WORKGROUP: csvWorkgroupName,
       KNORIA_CSV_QUERY_OUTPUT: csvQueryOutput,
+      KNORIA_LLM_MODEL_ID: props.llmModelId,
     };
     for (const fn of [apiFunction, worker]) {
       for (const [name, value] of Object.entries(environment)) fn.addEnvironment(name, value);

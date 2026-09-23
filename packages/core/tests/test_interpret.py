@@ -1,0 +1,146 @@
+from knoria_core.analysis.interpret import (
+    ColumnMeaning,
+    Filter,
+    Metric,
+    TableInterpretation,
+    check,
+    interpret,
+    tool_spec,
+)
+from knoria_core.analysis.profile import ColumnProfile, TableProfile, ValueCount
+from knoria_core.sources.catalog import Column, Table
+
+TABLE = Table(
+    database="dw",
+    name="sales",
+    columns=[
+        Column(name="guid", type="string"),
+        Column(name="payment_amount", type="decimal(18,2)"),
+        Column(name="payment_time", type="string"),
+        Column(name="col_07", type="string"),
+        Column(name="memo", type="string"),
+    ],
+)
+PROFILE = TableProfile(
+    database="dw",
+    table="sales",
+    status="profiled",
+    columns=[
+        ColumnProfile(
+            name="payment_time",
+            type="string",
+            non_null=2,
+            distinct=2,
+            values_complete=False,
+            values=[ValueCount(value="2026-09-01 10:00:00", count=1)],
+        ),
+        ColumnProfile(
+            name="col_07",
+            type="string",
+            non_null=2,
+            distinct=2,
+            values_complete=True,
+            values=[ValueCount(value="Y", count=1), ValueCount(value="N", count=1)],
+        ),
+        ColumnProfile(
+            name="memo",
+            type="string",
+            non_null=1,
+            distinct=1,
+            values_complete=True,
+            values=[ValueCount(value="hello", count=1)],
+        ),
+    ],
+)
+
+
+def interpretation(*metrics, columns=()):
+    return TableInterpretation(
+        description="결제",
+        role="event",
+        grain="결제 1건",
+        grain_columns=["guid"],
+        concepts=[],
+        columns=list(columns),
+        metrics=list(metrics),
+    )
+
+
+def metric(**overrides):
+    return Metric(
+        **{
+            "name": "revenue",
+            "label": "매출",
+            "description": "",
+            "aggregation": "sum",
+            "target_column": "payment_amount",
+            "time_column": "payment_time",
+        }
+        | overrides
+    )
+
+
+def test_a_grounded_metric_has_no_issues():
+    result = interpretation(metric(filters=[Filter(column="col_07", op="=", value="N")]))
+    assert check(result, TABLE, PROFILE) == []
+
+
+def test_unknown_columns_non_numeric_sums_and_unseen_values_are_reported():
+    result = interpretation(
+        metric(name="a", target_column="nope"),
+        metric(name="b", target_column="guid"),
+        metric(name="c", time_column="memo"),
+        metric(name="d", filters=[Filter(column="col_07", op="=", value="1")]),
+        columns=[ColumnMeaning(column="ghost", label="", description="", role="other")],
+    )
+
+    problems = {(i.where, i.problem) for i in check(result, TABLE, PROFILE)}
+
+    assert ("metric a", "없는 컬럼 'nope'") in problems
+    assert ("metric b", "sum은 숫자 컬럼에만") in problems
+    assert ("metric c", "시간 컬럼이 아님: memo") in problems
+    assert ("metric d", "col_07에 없는 값 '1'") in problems
+    assert ("columns", "없는 컬럼 'ghost'") in problems
+
+
+def test_answers_nested_under_one_key_are_unwrapped_and_noted():
+    answer = interpretation(metric()).model_dump()
+
+    def invoke(payload):
+        return {
+            "stopReason": "tool_use",
+            "usage": {"inputTokens": 10, "outputTokens": 5},
+            "output": {
+                "message": {
+                    "content": [{"toolUse": {"name": "record_table", "input": {"table": answer}}}]
+                }
+            },
+        }
+
+    result = interpret(TABLE, PROFILE, [], {}, invoke, "model")
+
+    assert result.status == "interpreted"
+    assert result.issues[0].where == "answer"
+    assert result.interpretation.metrics[0].name == "revenue"
+
+
+def test_cut_off_or_missing_tool_answers_fail_the_table():
+    cut = interpret(
+        TABLE, PROFILE, [], {}, lambda p: {"stopReason": "max_tokens", "output": {}}, "m"
+    )
+    assert (cut.status, cut.error) == ("failed", "model output was cut off (max tokens)")
+    text = interpret(
+        TABLE,
+        PROFILE,
+        [],
+        {},
+        lambda p: {"stopReason": "end_turn", "output": {"message": {"content": [{"text": "hi"}]}}},
+        "m",
+    )
+    assert text.status == "failed"
+
+
+def test_the_tool_schema_has_no_top_level_title():
+    schema = tool_spec()["toolSpec"]["inputSchema"]["json"]
+    assert "title" not in schema
+    assert {"description", "role", "grain", "columns", "metrics"} <= set(schema["properties"])

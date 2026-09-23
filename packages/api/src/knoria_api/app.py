@@ -30,6 +30,7 @@ def create_app(
     athena_glue: sources.AthenaGlueConnector | None = None,
     profile_fn=None,
     query_factory=None,
+    interpret_fn=None,
     csv_warehouse: CsvWarehouse | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
@@ -61,6 +62,8 @@ def create_app(
             pipeline.profile_fn = profile_fn
         if query_factory:
             pipeline.query_factory = query_factory
+        if interpret_fn:
+            pipeline.interpret_fn = interpret_fn
         starter = InlineStarter(pipeline)
     app.state.analysis_starter = starter
 

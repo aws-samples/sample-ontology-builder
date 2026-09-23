@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     # Empty means stages run inline in the API process (local development).
     analysis_state_machine_arn: str = ""
     analysis_budget_bytes: int = 100 * 1024**3
+    llm_model_id: str = "global.anthropic.claude-sonnet-5"
     # Uploaded CSV files and the Parquet tables made from them (our own account).
     datalake_bucket: str = ""
     csv_workgroup: str = "knoria"

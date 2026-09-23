@@ -19,6 +19,7 @@ from knoria_api.analysis_store import (
     AnalysisRepository,
     AnalysisRun,
     TableResult,
+    interpretation_key,
     profile_key,
     relationships_key,
     save_profile,
@@ -28,17 +29,38 @@ from knoria_api.settings import get_settings
 from knoria_api.source_access import session_for, target_for
 from knoria_api.source_store import Source, SourceRepository, load_catalog
 from knoria_core.analysis.athena import QueryResult, run_query
-from knoria_core.analysis.link import discover
+from knoria_core.analysis.interpret import InterpretationResult, bedrock_invoke, interpret
+from knoria_core.analysis.link import Relationship, discover
 from knoria_core.analysis.profile import ScanBudget, TableProfile, partition_filter, profile_table
 from knoria_core.sources.catalog import Table
 
 ProfileFn = Callable[[Source, Table, ScanBudget], TableProfile]
+InterpretFn = Callable[
+    [Table, TableProfile, list[Relationship], dict[str, Table]], InterpretationResult
+]
 # Runs SQL where the source lives; returns the result and bills the scan to the run.
 QueryFactory = Callable[[Source, Callable[[int], None]], Callable[[str], QueryResult]]
 
 
 def profile_source_table(source: Source, table: Table, budget: ScanBudget) -> TableProfile:
     return profile_table(session_for(source), target_for(source, get_settings()), table, budget)
+
+
+def interpret_with_bedrock(
+    table: Table,
+    profile: TableProfile,
+    relationships: list[Relationship],
+    neighbours: dict[str, Table],
+) -> InterpretationResult:
+    model_id = get_settings().llm_model_id
+    return interpret(
+        table,
+        profile,
+        relationships,
+        neighbours,
+        bedrock_invoke(boto3.client("bedrock-runtime"), model_id),
+        model_id,
+    )
 
 
 def source_query(source: Source, consume: Callable[[int], None]) -> Callable[[str], QueryResult]:
@@ -60,6 +82,7 @@ class Pipeline:
     artifacts: ArtifactStore
     profile_fn: ProfileFn = profile_source_table
     query_factory: QueryFactory = source_query
+    interpret_fn: InterpretFn = interpret_with_bedrock
 
     def _run(self, event: dict[str, Any]) -> AnalysisRun:
         run = self.runs.get(event["project_id"], event["run_id"])
@@ -138,6 +161,49 @@ class Pipeline:
             counts[rel.status] = counts.get(rel.status, 0) + 1
         return {"relationships": counts}
 
+    def interpret(self, event: dict[str, Any]) -> dict[str, Any]:
+        """Explain one table with the model, grounded in its profile and measured joins."""
+        run = self._run(event)
+        if run.stage != "interpret":
+            self.runs.put(run.model_copy(update={"stage": "interpret"}))
+        catalog = load_catalog(self.artifacts, run.catalog_key)
+        tables = {f"{t.database}.{t.name}": t for t in catalog.tables}
+        table_id = f"{event['database']}.{event['table']}"
+        table = tables[table_id]
+        profile = TableProfile.model_validate_json(
+            self.artifacts.get_json(profile_key(run, table.database, table.name))
+        )
+        relationships = [
+            Relationship.model_validate(r)
+            for r in json.loads(self.artifacts.get_json(relationships_key(run)))["relationships"]
+        ]
+        # The tables it joins, parents first: they say what its keys point at.
+        related = [
+            r.parent_table
+            for r in relationships
+            if r.status == "join" and r.child_table == table_id
+        ]
+        related += [
+            r.child_table
+            for r in relationships
+            if r.status == "join" and r.parent_table == table_id
+        ]
+        neighbours = {name: tables[name] for name in dict.fromkeys(related) if name in tables}
+        result = self.interpret_fn(
+            table, profile, relationships, dict(list(neighbours.items())[:3])
+        )
+        self.artifacts.put_json(
+            interpretation_key(run, table.database, table.name), result.model_dump_json()
+        )
+        metrics = len(result.interpretation.metrics) if result.interpretation else 0
+        return {
+            "table": table_id,
+            "status": result.status,
+            "metrics": metrics,
+            "issues": len(result.issues),
+            "error": result.error,
+        }
+
     def _scanned(self, run: AnalysisRun) -> int:
         current = self.runs.get(run.project_id, run.id)
         return current.scanned_bytes if current else 0
@@ -151,6 +217,10 @@ class Pipeline:
                 "stage": "done",
                 "tables": tables,
                 "relationships": (event.get("link") or {}).get("relationships", {}),
+                "interpreted": sum(
+                    r["status"] == "interpreted" for r in event.get("interpretations", [])
+                ),
+                "metrics": sum(r["metrics"] for r in event.get("interpretations", [])),
                 "finished_at": datetime.now(UTC),
             }
         )
@@ -208,7 +278,10 @@ class InlineStarter:
             items = self._pipeline.prepare(ids)["tables"]
             results = [self._pipeline.profile(item) for item in items]
             linked = self._pipeline.link(ids)
-            self._pipeline.finalize({**ids, "results": results, "link": linked})
+            interpretations = [self._pipeline.interpret(item) for item in items]
+            self._pipeline.finalize(
+                {**ids, "results": results, "link": linked, "interpretations": interpretations}
+            )
         except Exception as error:
             self._pipeline.fail(
                 {**ids, "error": {"Error": type(error).__name__, "Cause": str(error)}}

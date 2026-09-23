@@ -35,6 +35,9 @@ class AnalysisRun(BaseModel):
     tables: list[TableResult] = []
     # Relationships found by the link stage, by status (join / shared_domain / failed).
     relationships: dict[str, int] = {}
+    # Tables the interpret stage explained, and the metrics it proposed.
+    interpreted: int = 0
+    metrics: int = 0
     started_at: datetime
     finished_at: datetime | None = None
     error: str = ""
@@ -57,6 +60,10 @@ def profile_key(run: AnalysisRun, database: str, table: str) -> str:
 
 def run_prefix(run: AnalysisRun) -> str:
     return f"projects/{run.project_id}/sources/{run.source_id}/analyses/{run.id}"
+
+
+def interpretation_key(run: AnalysisRun, database: str, table: str) -> str:
+    return f"{run_prefix(run)}/interpretations/{database}.{table}.json"
 
 
 def relationships_key(run: AnalysisRun) -> str:
