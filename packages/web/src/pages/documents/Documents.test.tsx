@@ -33,6 +33,11 @@ const segment: Segment = {
   blocks: [],
   image_key: null,
 };
+// The second page holds nothing the analysis read; the first holds it all.
+const pages: Segment[] = [
+  segment,
+  { ...segment, index: 1, title: '부록', text: '부록에는 참고 자료만 있다.' },
+];
 const evidence = (quote: string) => ({
   segment: 0,
   quote,
@@ -108,8 +113,27 @@ function renderDocuments() {
           ],
         });
       if (url.endsWith('/documents/d-new')) return Response.json(record('d-new', 'analyzed', ''));
-      if (url.includes('/documents/d-new/segments'))
-        return Response.json({ segments: [segment], total: 1 });
+      if (url.includes('/documents/d-new/segments')) {
+        const start = Number(new URL(url, 'http://x').searchParams.get('start'));
+        return Response.json({ segments: [pages[start]], total: pages.length });
+      }
+      if (url.endsWith('/documents/d-new/outline')) {
+        return Response.json({
+          document_id: 'd-new',
+          analysis_version: 1,
+          items: pages.map((p) => ({
+            index: p.index,
+            kind: p.kind,
+            page: p.page,
+            start_s: null,
+            end_s: null,
+            title: p.title,
+            has_image: false,
+            summary: '',
+            evidence: p.index === 0 ? 3 : 0,
+          })),
+        });
+      }
       if (url.endsWith('/documents/d-new/analysis')) return Response.json(analysis);
       if (url.endsWith('/knowledge/changes')) {
         return Response.json({
@@ -175,6 +199,11 @@ test('a document reads beside its analysis: a claim lights its words, a proposal
   const lit = document.querySelector('mark[data-active="true"]');
   expect(lit).toHaveTextContent('game_01_ko 나이트메어');
 
+  // One page at a time: the second is a step away, and a claim brings the first back.
+  await user.click(screen.getByRole('button', { name: '다음 쪽' }));
+  expect(await screen.findByText('부록에는 참고 자료만 있다.')).toBeInTheDocument();
+  expect(screen.getByRole('combobox', { name: '쪽 고르기' })).toHaveValue('1');
+
   await user.click(within(analysisPanel).getByRole('tab', { name: /관계/ }));
   await user.click(within(analysisPanel).getByRole('button', { name: /운영한다/ }));
   expect(document.querySelector('mark[data-active="true"]')).toHaveTextContent('운영은');
@@ -191,6 +220,18 @@ test('on a page image every mention is a box in place, the chosen one lit', asyn
     page: 1,
     image_key: 'pages/00000.png',
     blocks: [{ text, box: { left: 0.1, top: 0.2, width: 0.8, height: 0.05 } }],
+    analysis: {
+      summary: '3분기 매출 막대그래프',
+      figures: [
+        {
+          kind: 'chart',
+          title: '월별 매출',
+          description: '막대 3개',
+          facts: ['9월 매출이 가장 높다'],
+        },
+      ],
+      model: 'm',
+    },
   };
   const box = { left: 0.1, top: 0.2, width: 0.3, height: 0.05 };
   vi.stubGlobal(
@@ -203,7 +244,22 @@ test('on a page image every mention is a box in place, the chosen one lit', asyn
       <DocumentViewer
         projectId="p1"
         documentId="d1"
-        segments={[page]}
+        outline={[
+          {
+            index: 0,
+            kind: 'page',
+            page: 1,
+            start_s: null,
+            end_s: null,
+            title: '',
+            has_image: true,
+            summary: '',
+            evidence: 2,
+          },
+        ]}
+        at={0}
+        segment={page}
+        onGo={() => {}}
         marks={[
           {
             evidence: { ...evidence('game_01_ko 나이트메어'), box },
@@ -225,6 +281,10 @@ test('on a page image every mention is a box in place, the chosen one lit', asyn
   expect(lit).toHaveStyle({ left: '10%', width: '30%' });
   await userEvent.click(screen.getByRole('button', { name: '라이브운영팀' }));
   expect(picked).toEqual(['entity:e2']);
+  // What the model read on the page as a whole sits beside it.
+  const reading = screen.getByRole('complementary', { name: 'AI 분석' });
+  expect(reading).toHaveTextContent('3분기 매출 막대그래프');
+  expect(reading).toHaveTextContent('9월 매출이 가장 높다');
   // The lines read on the page are drawn on request.
   expect(document.querySelector('.segment-line')).toBeNull();
   await userEvent.click(screen.getByLabelText('판독한 줄 보기'));

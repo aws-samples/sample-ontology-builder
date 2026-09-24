@@ -1,6 +1,15 @@
 import { useQuery } from '@tanstack/react-query';
+import { ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { documentsApi, type Box, type Evidence, type Segment } from '../../lib/documents';
+import {
+  documentsApi,
+  segmentPlace,
+  type Box,
+  type Evidence,
+  type OutlineItem,
+  type PageAnalysis,
+  type Segment,
+} from '../../lib/documents';
 
 /** A span of a segment's text to mark, and what picking it opens. */
 export type Mark = { evidence: Evidence; id: string; active: boolean };
@@ -40,18 +49,6 @@ function marked(text: string, marks: Mark[], onPick: (id: string) => void): Reac
   return pieces;
 }
 
-function where(segment: Segment): string {
-  if (segment.kind === 'page') return `${segment.page ?? segment.index + 1}쪽`;
-  if (segment.kind === 'slide') return `슬라이드 ${segment.page ?? segment.index + 1}`;
-  if (segment.kind === 'sheet') return `시트 ${segment.index + 1}`;
-  if (segment.start_s !== null) {
-    const time = (s: number) =>
-      `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-    return `${time(segment.start_s)}–${time(segment.end_s ?? segment.start_s)}`;
-  }
-  return `조각 ${segment.index + 1}`;
-}
-
 const place = (box: Box) => ({
   left: `${box.left * 100}%`,
   top: `${box.top * 100}%`,
@@ -75,7 +72,6 @@ function PageImage({
   documentId: string;
   segment: Segment;
   marks: Mark[];
-  /** Draw every line read on the page, as OCR tools do. */
   lines: boolean;
   onPick: (id: string) => void;
 }) {
@@ -90,18 +86,22 @@ function PageImage({
   }
   if (!page.data) return <div className="segment-image loading" aria-hidden="true" />;
   const boxed = marks.filter((m) => m.evidence.box);
+  // The lit ones last, so they sit on top.
   const ordered = [...boxed.filter((m) => !m.active), ...boxed.filter((m) => m.active)];
   const firstLit = ordered.findIndex((m) => m.active);
   return (
     <div className="segment-image">
-      <img src={page.data.url} alt={`${where(segment)} 원본`} onError={() => setBroken(true)} />
+      <img
+        src={page.data.url}
+        alt={`${segmentPlace(segment)} 원본`}
+        onError={() => setBroken(true)}
+      />
       {lines &&
         segment.blocks
           .filter((b) => b.box)
           .map((b, i) => (
             <span key={`line-${i}`} className="segment-line" style={place(b.box!)} title={b.text} />
           ))}
-      {/* The lit ones last, so they sit on top. */}
       {ordered.map((m, i) => (
         <button
           key={i}
@@ -119,76 +119,187 @@ function PageImage({
   );
 }
 
+const FIGURE: Record<string, string> = {
+  chart: '차트',
+  table: '표',
+  diagram: '도식',
+  photo: '사진',
+  screenshot: '화면',
+  other: '그림',
+};
+
+/** What the model read on the page as a whole: a summary, and each figure with its facts. */
+function PageReading({ analysis }: { analysis: PageAnalysis }) {
+  return (
+    <aside className="page-reading" aria-label="AI 분석">
+      <h4>
+        <Sparkles size={13} aria-hidden="true" />
+        AI 분석
+      </h4>
+      <p>{analysis.summary}</p>
+      {analysis.figures.map((figure, i) => (
+        <section key={i} className="page-figure">
+          <h5>
+            <em>{FIGURE[figure.kind] ?? '그림'}</em> {figure.title}
+          </h5>
+          <p>{figure.description}</p>
+          {figure.facts.length > 0 && (
+            <ul>
+              {figure.facts.map((fact) => (
+                <li key={fact}>{fact}</li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ))}
+    </aside>
+  );
+}
+
 /**
- * The document as it was read, segment by segment: page images where there are any,
- * and the text with every mention marked. The chosen claim's words are lit and
- * scrolled into view.
+ * The document one page at a time: a strip showing where the evidence is, the page
+ * with its image and what the model read on it, and its text with every mention marked.
+ * Only the page shown and its neighbours are fetched.
  */
 export function DocumentViewer({
   projectId,
   documentId,
-  segments,
+  outline,
+  at,
+  segment,
   marks,
+  onGo,
   onPick,
 }: {
   projectId: string;
   documentId: string;
-  segments: Segment[];
+  outline: OutlineItem[];
+  /** The index of the segment shown. */
+  at: number;
+  segment: Segment | undefined;
   marks: Mark[];
+  onGo: (index: number) => void;
   onPick: (id: string) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const [lines, setLines] = useState(false);
-  const active = marks.find((m) => m.active);
+  const position = outline.findIndex((item) => item.index === at);
+  const go = (step: number) => {
+    const next = outline[position + step];
+    if (next) onGo(next.index);
+  };
+  const own = marks.filter((m) => m.evidence.segment === at);
+  const active = own.find((m) => m.active);
   const target = active ? `${active.evidence.segment}:${active.evidence.start}` : '';
   useEffect(() => {
-    if (!target) return;
+    if (!target || !segment) return;
     // On a page image the lit box shows where it is; in text, the lit words.
     const found =
       root.current?.querySelector('.segment-box[data-first="true"]') ??
       root.current?.querySelector('mark[data-first="true"]');
     found?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  }, [target]);
-  const read = segments.some((s) => s.image_key && s.blocks.some((b) => b.box));
+  }, [target, segment]);
+  const litWithoutBox = own.some((m) => m.active && !m.evidence.box);
+
   return (
-    <div ref={root} className="document-viewer">
-      {read && (
-        <label className="segment-lines-toggle">
-          <input type="checkbox" checked={lines} onChange={(e) => setLines(e.target.checked)} />
-          판독한 줄 보기
-        </label>
+    <div
+      ref={root}
+      className="document-viewer"
+      tabIndex={0}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (event.key === 'ArrowRight') go(1);
+        if (event.key === 'ArrowLeft') go(-1);
+      }}
+    >
+      <div className="viewer-bar">
+        <button type="button" aria-label="이전 쪽" disabled={position <= 0} onClick={() => go(-1)}>
+          <ChevronLeft size={16} aria-hidden="true" />
+        </button>
+        <select
+          aria-label="쪽 고르기"
+          value={at}
+          onChange={(event) => onGo(Number(event.target.value))}
+        >
+          {outline.map((item) => (
+            <option key={item.index} value={item.index}>
+              {segmentPlace(item)}
+              {item.title ? ` · ${item.title}` : ''}
+              {item.evidence ? ` · 근거 ${item.evidence}` : ''}
+            </option>
+          ))}
+        </select>
+        <span className="viewer-count">
+          {position + 1} / {outline.length}
+        </span>
+        <button
+          type="button"
+          aria-label="다음 쪽"
+          disabled={position >= outline.length - 1}
+          onClick={() => go(1)}
+        >
+          <ChevronRight size={16} aria-hidden="true" />
+        </button>
+        {segment?.blocks.some((b) => b.box) && (
+          <label className="segment-lines-toggle">
+            <input type="checkbox" checked={lines} onChange={(e) => setLines(e.target.checked)} />
+            판독한 줄 보기
+          </label>
+        )}
+      </div>
+      {outline.length > 1 && (
+        <div className="viewer-strip" role="group" aria-label="쪽별 근거">
+          {outline.map((item) => (
+            <button
+              key={item.index}
+              type="button"
+              aria-label={`${segmentPlace(item)}${item.evidence ? `, 근거 ${item.evidence}` : ''}`}
+              aria-current={item.index === at || undefined}
+              data-evidence={item.evidence > 0}
+              data-lit={
+                marks.some((m) => m.active && m.evidence.segment === item.index) || undefined
+              }
+              title={item.summary || segmentPlace(item)}
+              onClick={() => onGo(item.index)}
+            />
+          ))}
+        </div>
       )}
-      {segments.map((segment) => {
-        const own = marks.filter((m) => m.evidence.segment === segment.index);
-        const text = <p className="segment-text">{marked(segment.text, own, onPick)}</p>;
-        return (
-          <section key={segment.index} className="segment" aria-label={where(segment)}>
-            <header>
-              <span>{where(segment)}</span>
-              {segment.title && <strong>{segment.title}</strong>}
-            </header>
-            {segment.image_key ? (
-              <>
-                <PageImage
-                  projectId={projectId}
-                  documentId={documentId}
-                  segment={segment}
-                  marks={own}
-                  lines={lines}
-                  onPick={onPick}
-                />
-                {/* The page is the source; the words read from it are there to check. */}
-                <details className="segment-read" open={!own.some((m) => m.evidence.box)}>
-                  <summary>판독한 글자</summary>
-                  {text}
-                </details>
-              </>
-            ) : (
-              text
-            )}
-          </section>
-        );
-      })}
+      {!segment ? (
+        <div className="segment loading" aria-hidden="true" />
+      ) : (
+        <section className="segment" aria-label={segmentPlace(segment)}>
+          <header>
+            <span>{segmentPlace(segment)}</span>
+            {segment.title && <strong>{segment.title}</strong>}
+          </header>
+          {segment.image_key ? (
+            <div className={`segment-page${segment.analysis ? ' with-reading' : ''}`}>
+              <PageImage
+                projectId={projectId}
+                documentId={documentId}
+                segment={segment}
+                marks={own}
+                lines={lines}
+                onPick={onPick}
+              />
+              {segment.analysis && <PageReading analysis={segment.analysis} />}
+            </div>
+          ) : (
+            segment.analysis && <PageReading analysis={segment.analysis} />
+          )}
+          {segment.image_key ? (
+            // The page is the source; the words read from it are there to check. A claim
+            // read from a figure has no box: its words are in the text, so the text opens.
+            <details key={`${at}:${litWithoutBox}`} className="segment-read" open={litWithoutBox}>
+              <summary>판독한 글자</summary>
+              <p className="segment-text">{marked(segment.text, own, onPick)}</p>
+            </details>
+          ) : (
+            <p className="segment-text">{marked(segment.text, own, onPick)}</p>
+          )}
+        </section>
+      )}
     </div>
   );
 }

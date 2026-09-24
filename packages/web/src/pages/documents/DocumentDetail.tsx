@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, ExternalLink, RefreshCw, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '../../components/Button';
 import { refetchWhile } from '../../lib/activity';
 import {
@@ -15,7 +15,6 @@ import {
   type DocumentEntity,
   type DocumentStage,
   type Evidence,
-  type Segment,
 } from '../../lib/documents';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { DraftProvider, PendingChanges } from '../source/KnowledgeEditor';
@@ -46,20 +45,48 @@ const LINK: Record<ReturnType<typeof linkKind>, { label: string; note: string }>
   none: { label: '잇지 못함', note: '어느 개체인지 정하지 못했습니다' },
 };
 
-/** Every segment, fetched in pages of fifty. */
-function useSegments(projectId: string, documentId: string, enabled: boolean) {
-  return useQuery({
-    queryKey: ['document-segments', projectId, documentId],
-    enabled,
-    queryFn: async () => {
-      const all: Segment[] = [];
-      for (let start = 0; ; start += 50) {
-        const page = await documentsApi.segments(projectId, documentId, start);
-        all.push(...page.segments);
-        if (!page.segments.length || all.length >= page.total) return all;
+const segmentQuery = (projectId: string, documentId: string, index: number) => ({
+  queryKey: ['document-segment', projectId, documentId, index],
+  queryFn: async () => (await documentsApi.segments(projectId, documentId, index, 1)).segments[0],
+  staleTime: Infinity, // a segment of an analysed document does not change
+});
+
+/** The segment shown, with the ones either side fetched ahead, never the whole document. */
+function useSegment(projectId: string, documentId: string, index: number | null, count: number) {
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (index === null) return;
+    for (const near of [index - 1, index + 1]) {
+      if (near >= 0 && near < count) {
+        void queryClient.prefetchQuery(segmentQuery(projectId, documentId, near));
       }
-    },
+    }
+  }, [queryClient, projectId, documentId, index, count]);
+  return useQuery({
+    ...segmentQuery(projectId, documentId, index ?? 0),
+    enabled: index !== null,
   });
+}
+
+/** The words a choice rests on, so the viewer can go to the page they are on. */
+function evidenceOf(analysis: DocumentAnalysis, chosen: Chosen): Evidence[] {
+  if (!chosen) return [];
+  if (chosen.kind === 'entity') {
+    const e = analysis.entities.find((x) => x.id === chosen.id);
+    return e ? [...e.mentions, ...e.attributes.map((a) => a.evidence)] : [];
+  }
+  if (chosen.kind === 'relation') {
+    const r = analysis.relations.find((x) => x.id === chosen.id);
+    return r ? [r.evidence] : [];
+  }
+  if (chosen.kind === 'statement') {
+    const st = analysis.statements.find((x) => x.id === chosen.id);
+    return st ? [st.evidence] : [];
+  }
+  const p = [...analysis.class_proposals, ...analysis.relation_proposals].find(
+    (x) => x.name === chosen.id,
+  );
+  return p?.evidence ?? [];
 }
 
 function marksFor(analysis: DocumentAnalysis, chosen: Chosen): Mark[] {
@@ -118,7 +145,17 @@ export function DocumentDetail({
       ),
   });
   const analysed = doc.data?.analysis_version !== null && doc.data?.analysis_version !== undefined;
-  const segments = useSegments(projectId, documentId, analysed);
+  const outline = useQuery({
+    queryKey: ['document-outline', projectId, documentId, doc.data?.analysis_version],
+    queryFn: () => documentsApi.outline(projectId, documentId),
+    enabled: analysed,
+    retry: false,
+  });
+  const [page, setPage] = useState<number | null>(null);
+  const items = outline.data?.items ?? [];
+  // Open where the analysis found something, or at the start.
+  const at = page ?? items.find((i) => i.evidence > 0)?.index ?? items[0]?.index ?? null;
+  const segment = useSegment(projectId, documentId, at, doc.data?.segments ?? 0);
   const analysis = useQuery({
     queryKey: ['document-analysis', projectId, documentId, doc.data?.analysis_version],
     queryFn: () => documentsApi.analysis(projectId, documentId),
@@ -152,6 +189,9 @@ export function DocumentDetail({
   const choose = (next: Chosen, to?: Tab) => {
     setChosen(next);
     if (to) setTab(to);
+    // A claim on another page takes the viewer there.
+    const where = analysis.data ? evidenceOf(analysis.data, next) : [];
+    if (where.length && !where.some((e) => e.segment === at)) setPage(where[0].segment);
   };
 
   return (
@@ -239,13 +279,22 @@ export function DocumentDetail({
         </div>
       )}
 
-      {analysis.data && segments.data && (
+      {analysed && outline.isError && (
+        <div className="document-note" role="status">
+          <strong>이 문서는 이전 방식으로 분석되어 쪽 목록이 없습니다.</strong>
+          <span>다시 분석하면 쪽별로 넘겨 보고, 쪽마다 AI가 읽은 내용을 볼 수 있습니다.</span>
+        </div>
+      )}
+      {analysis.data && outline.data && at !== null && (
         <div className="document-body">
           <DocumentViewer
             projectId={projectId}
             documentId={documentId}
-            segments={segments.data}
+            outline={items}
+            at={at}
+            segment={segment.data}
             marks={marksFor(analysis.data, chosen)}
+            onGo={setPage}
             onPick={(id) => {
               const [kind, rest] = id.split(':') as [NonNullable<Chosen>['kind'], string];
               choose({ kind, id: rest }, kind === 'entity' ? 'entities' : undefined);

@@ -28,6 +28,36 @@ export type DocumentRecord = {
 /** A region of a page, as fractions of its width and height. */
 export type Box = { left: number; top: number; width: number; height: number };
 
+/** A picture on the page as the model read it: what it shows and what can be read off it. */
+export type Figure = {
+  kind: 'chart' | 'table' | 'diagram' | 'photo' | 'screenshot' | 'other';
+  title: string;
+  description: string;
+  facts: string[];
+};
+
+/** What the page is about, read from its image and text together. */
+export type PageAnalysis = { summary: string; figures: Figure[]; model: string };
+
+/** One segment, light: enough to list pages, pick one, and see where evidence is. */
+export type OutlineItem = {
+  index: number;
+  kind: Segment['kind'];
+  page: number | null;
+  start_s: number | null;
+  end_s: number | null;
+  title: string;
+  has_image: boolean;
+  summary: string;
+  evidence: number;
+};
+
+export type Outline = {
+  document_id: string;
+  analysis_version: number | null;
+  items: OutlineItem[];
+};
+
 export type Segment = {
   index: number;
   kind: 'page' | 'slide' | 'sheet' | 'section' | 'audio' | 'video';
@@ -39,6 +69,7 @@ export type Segment = {
   text: string;
   blocks: { text: string; box: Box | null }[];
   image_key: string | null;
+  analysis?: PageAnalysis | null;
 };
 
 /** `segments[segment].text.slice(start, end) === quote`. */
@@ -138,6 +169,7 @@ export const documentsApi = {
     request<{ url: string; media_type: string }>(`${one(projectId, id)}/file`),
   page: (projectId: string, id: string, index: number) =>
     request<{ url: string }>(`${one(projectId, id)}/pages/${index}`),
+  outline: (projectId: string, id: string) => request<Outline>(`${one(projectId, id)}/outline`),
   segments: (projectId: string, id: string, start: number, limit = 50) =>
     request<{ segments: Segment[]; total: number }>(
       `${one(projectId, id)}/segments?start=${start}&limit=${limit}`,
@@ -211,4 +243,19 @@ export function shortIri(iri: string): string {
   } catch {
     return path;
   }
+}
+
+type Place = Pick<Segment, 'kind' | 'page' | 'index' | 'start_s' | 'end_s'>;
+
+/** Where a segment is, as people count: 3쪽, 슬라이드 2, 1:20–2:05. */
+export function segmentPlace(segment: Place): string {
+  if (segment.kind === 'page') return `${segment.page ?? segment.index + 1}쪽`;
+  if (segment.kind === 'slide') return `슬라이드 ${segment.page ?? segment.index + 1}`;
+  if (segment.kind === 'sheet') return `시트 ${segment.index + 1}`;
+  if (segment.start_s !== null) {
+    const time = (s: number) =>
+      `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+    return `${time(segment.start_s)}–${time(segment.end_s ?? segment.start_s)}`;
+  }
+  return `조각 ${segment.index + 1}`;
 }
