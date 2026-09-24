@@ -3,6 +3,7 @@ import type ko from '../ko/sources';
 
 export default {
   stage: {
+    import: 'Import',
     queued: 'Queued',
     profile: 'Profiling',
     link: 'Finding relationships',
@@ -39,6 +40,19 @@ export default {
     summary: 'View summary',
   },
   analysis: {
+    runningStage: '{{stage}} · step {{step}} of {{steps}}',
+    elapsed: '{{time}} elapsed',
+    progress: 'Analysis progress',
+    keepsGoing: 'The analysis goes on if you close this; you will be told when it ends.',
+    tables: 'Tables',
+    files: 'Files',
+    fact: {
+      tables: 'Tables',
+      joins: 'Joins',
+      metrics: 'Metrics',
+      scanned: 'Scanned / budget',
+      knowledge: 'Knowledge',
+    },
     label: 'Analysis',
     none: 'Not analyzed yet.',
     running: 'Analyzing',
@@ -49,6 +63,7 @@ export default {
     problems: 'Tables to check',
     rawError: 'Original error',
     steps: {
+      import: 'Reads the CSV files into typed tables',
       profile: 'Reads a sample of every table to measure how its values are distributed',
       link: 'Compares values to find the columns that actually connect',
       interpret: 'Decides what tables and columns mean and which metrics to compute',
@@ -61,6 +76,8 @@ export default {
       failed: 'Failed',
     },
     result: {
+      imported: '{{ready}}/{{total}} files',
+      importFailed: '{{count}} failed',
       profiled: '{{done}}/{{total}} · {{bytes}} read',
       links: '{{joins}} joins · {{shared}} shared values',
       interpreted: '{{count}} interpreted · {{metrics}} metrics',
@@ -112,7 +129,6 @@ export default {
     noMatch: 'No matching tables.',
     noTables: 'No tables.',
     tabs: 'Source views',
-    csvFile: 'CSV files',
     importingFiles: 'Importing files.',
     capturedAt: '{{summary}} · captured {{when}}',
     addFile: 'Add files',

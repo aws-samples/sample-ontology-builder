@@ -1,5 +1,6 @@
 export default {
   stage: {
+    import: '가져오기',
     queued: '준비',
     profile: '프로파일',
     link: '관계 발견',
@@ -33,6 +34,19 @@ export default {
     summary: '요약 보기',
   },
   analysis: {
+    runningStage: '{{stage}} 중 · {{step}}/{{steps}}단계',
+    elapsed: '경과 {{time}}',
+    progress: '분석 진행률',
+    keepsGoing: '이 화면을 닫아도 분석은 계속됩니다. 끝나면 알려 드립니다.',
+    tables: '테이블',
+    files: '파일',
+    fact: {
+      tables: '테이블',
+      joins: '조인',
+      metrics: '지표',
+      scanned: '스캔 / 예산',
+      knowledge: '지식',
+    },
     label: '분석',
     none: '아직 분석하지 않았습니다.',
     running: '분석 중',
@@ -43,6 +57,7 @@ export default {
     problems: '확인할 테이블',
     rawError: '원문 오류',
     steps: {
+      import: 'CSV 파일을 읽어 타입을 맞춘 테이블로 만듭니다',
       profile: '테이블마다 표본을 읽어 값의 분포를 잽니다',
       link: '값을 서로 비교해 실제로 이어지는 컬럼을 찾습니다',
       interpret: '테이블·컬럼의 의미와 계산할 지표를 정합니다',
@@ -55,6 +70,8 @@ export default {
       failed: '실패',
     },
     result: {
+      imported: '{{ready}}/{{total}}개 파일',
+      importFailed: '실패 {{count}}개',
       profiled: '{{done}}/{{total}}개 · {{bytes}} 읽음',
       links: '조인 {{joins}}개 · 공유 값 {{shared}}개',
       interpreted: '{{count}}개 해석 · 지표 {{metrics}}개',
@@ -102,7 +119,6 @@ export default {
     noMatch: '일치하는 테이블이 없습니다.',
     noTables: '테이블이 없습니다.',
     tabs: '소스 보기',
-    csvFile: 'CSV 파일',
     importingFiles: '파일을 가져오는 중입니다.',
     capturedAt: '{{summary}} · {{when}}에 가져옴',
     addFile: '파일 추가',

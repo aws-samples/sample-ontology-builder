@@ -1,0 +1,95 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, within } from '@testing-library/react';
+import { afterEach, vi } from 'vitest';
+import type { AnalysisRun } from '../../lib/analyses';
+import type { Source } from '../../lib/sources';
+import { AnalysisProgress } from './AnalysisProgress';
+
+const run = (extra: Partial<AnalysisRun>): AnalysisRun => ({
+  id: 'r1',
+  source_id: 's1',
+  status: 'running',
+  stage: 'interpret',
+  budget_bytes: 10e9,
+  scanned_bytes: 2e9,
+  table_count: 4,
+  profiled_done: 4,
+  interpreted_done: 1,
+  tables: [
+    { database: 'dw', table: 'sales', status: 'profiled', scanned_bytes: 1, error: '' },
+    { database: 'dw', table: 'users', status: 'partial', scanned_bytes: 1, error: '' },
+  ],
+  relationships: { join: 3 },
+  interpreted: 0,
+  metrics: 0,
+  knowledge_version: null,
+  started_at: new Date(Date.now() - 65_000).toISOString(),
+  finished_at: null,
+  error: '',
+  ...extra,
+});
+
+const csv = (status: Source['status'], files: ('importing' | 'ready' | 'failed')[]): Source => ({
+  id: 's1',
+  project_id: 'p1',
+  name: 'CSV',
+  kind: 'csv_upload',
+  status,
+  created_at: '',
+  updated_at: new Date().toISOString(),
+  capture: null,
+  last_error: '',
+  config: {
+    glue_database: 'knoria_x',
+    tables: files.map((state, i) => ({
+      table_name: `t${i}`,
+      upload_id: `u${i}`,
+      file_name: `t${i}.csv`,
+      spec: { table_name: `t${i}`, columns: [] },
+      encoding: 'utf-8',
+      delimiter: ',',
+      status: state,
+      lossy_rows: {},
+      error: '',
+      imported_at: null,
+    })),
+  },
+});
+
+function show(latest: AnalysisRun | null, source?: Source) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ analyses: latest ? [latest] : [] })),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AnalysisProgress projectId="p1" sourceId="s1" canEdit source={source} />
+    </QueryClientProvider>,
+  );
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+test('a running analysis says which step it is on, how far, and for how long', async () => {
+  show(run({}));
+  expect(await screen.findByText('의미 해석 중 · 3/4단계')).toBeInTheDocument();
+  expect(screen.getByText(/경과 1:0\d/)).toBeInTheDocument();
+  const bar = screen.getByRole('progressbar', { name: '분석 진행률' });
+  expect(Number(bar.getAttribute('aria-valuenow'))).toBeGreaterThan(50);
+  const steps = screen.getAllByRole('listitem').filter((li) => li.dataset.state);
+  expect(steps.map((li) => li.dataset.state).slice(0, 4)).toEqual([
+    'done',
+    'done',
+    'active',
+    'waiting',
+  ]);
+  expect(within(steps[2]).getByText('1/4개 해석')).toBeInTheDocument();
+});
+
+test("a CSV source's import is the first step, its files the tiles", async () => {
+  show(run({ status: 'succeeded' }), csv('importing', ['ready', 'importing', 'failed']));
+  expect(await screen.findByText('가져오기 중 · 1/5단계')).toBeInTheDocument();
+  expect(screen.getByText('1/3개 파일 · 실패 1개')).toBeInTheDocument();
+  const tiles = within(screen.getByRole('region', { name: '테이블' })).getAllByRole('listitem');
+  expect(tiles.map((li) => li.dataset.state)).toEqual(['done', 'active', 'failed']);
+});

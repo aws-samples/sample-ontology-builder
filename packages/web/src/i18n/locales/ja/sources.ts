@@ -3,6 +3,7 @@ import type ko from '../ko/sources';
 
 export default {
   stage: {
+    import: '取り込み',
     queued: '準備',
     profile: 'プロファイル',
     link: '関係の発見',
@@ -37,6 +38,19 @@ export default {
     summary: '概要を見る',
   },
   analysis: {
+    runningStage: '{{stage}}中 · {{step}}/{{steps}} ステップ',
+    elapsed: '経過 {{time}}',
+    progress: '分析の進行状況',
+    keepsGoing: 'この画面を閉じても分析は続きます。終わったらお知らせします。',
+    tables: 'テーブル',
+    files: 'ファイル',
+    fact: {
+      tables: 'テーブル',
+      joins: '結合',
+      metrics: '指標',
+      scanned: 'スキャン / 予算',
+      knowledge: 'ナレッジ',
+    },
     label: '分析',
     none: 'まだ分析していません。',
     running: '分析中',
@@ -47,6 +61,7 @@ export default {
     problems: '確認が必要なテーブル',
     rawError: '元のエラー',
     steps: {
+      import: 'CSV ファイルを読み込み、型をそろえたテーブルにします',
       profile: 'テーブルごとにサンプルを読み、値の分布を測ります',
       link: '値を比較し、実際につながる列を見つけます',
       interpret: 'テーブル・列の意味と計算する指標を決めます',
@@ -59,6 +74,8 @@ export default {
       failed: '失敗',
     },
     result: {
+      imported: '{{ready}}/{{total}} ファイル',
+      importFailed: '失敗 {{count}} 件',
       profiled: '{{done}}/{{total}}件 · {{bytes}} 読み込み',
       links: '結合 {{joins}}件 · 共有値 {{shared}}件',
       interpreted: '{{count}}件を解釈 · 指標 {{metrics}}件',
@@ -107,7 +124,6 @@ export default {
     noMatch: '一致するテーブルがありません。',
     noTables: 'テーブルがありません。',
     tabs: 'ソースの表示',
-    csvFile: 'CSV ファイル',
     importingFiles: 'ファイルを取り込んでいます。',
     capturedAt: '{{summary}} · {{when}}に取り込み',
     addFile: 'ファイルを追加',

@@ -5,7 +5,14 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import i18n, { locale } from '../../i18n';
 import type { TableResult } from '../../lib/analyses';
-import { csvApi, sourceSummary, sourcesApi, type Source, type Table } from '../../lib/sources';
+import {
+  connectionOf,
+  csvApi,
+  sourceSummary,
+  sourcesApi,
+  type Source,
+  type Table,
+} from '../../lib/sources';
 import { CsvUploadDialog } from '../project/CsvUploadDialog';
 import { runProgress } from '../../lib/analyses';
 import { AnalysisProgress, useLatestAnalysis } from './AnalysisProgress';
@@ -102,16 +109,18 @@ function CsvTables({
   });
   const failed = source.config.tables.filter((table) => table.status === 'failed').length;
   return (
-    <section className="csv-imports" aria-label={t('detail.csvFiles')}>
-      <div className="csv-imports-head">
-        <h2>{t('detail.files')}</h2>
+    <details className="csv-imports" open={failed > 0}>
+      <summary className="csv-imports-head">
+        <h2>
+          {t('detail.files')} <span>{source.config.tables.length}</span>
+        </h2>
         {canEdit && failed > 0 && source.status !== 'importing' && (
           <Button variant="secondary" disabled={retry.isPending} onClick={() => retry.mutate()}>
             <RefreshCw size={15} aria-hidden="true" />
             {t('detail.retryFailed', { count: failed })}
           </Button>
         )}
-      </div>
+      </summary>
       <ul>
         {source.config.tables.map((table) => (
           <li key={table.table_name} data-status={table.status}>
@@ -155,7 +164,7 @@ function CsvTables({
           {remove.error.message}
         </p>
       )}
-    </section>
+    </details>
   );
 }
 
@@ -295,7 +304,7 @@ export function SourceDetail({
           ))}
         </div>
         <p className="source-meta">
-          {isCsv ? t('detail.csvFile') : 'AWS Glue / Athena'} ·{' '}
+          {t(`connect.method.${connectionOf(data)}.title`)} ·{' '}
           {data.status === 'importing'
             ? t('detail.importingFiles')
             : t('detail.capturedAt', {
@@ -346,10 +355,13 @@ export function SourceDetail({
         )}
         {tab === 'analysis' && (
           <>
+            <AnalysisProgress
+              projectId={projectId}
+              sourceId={sourceId}
+              canEdit={canEdit}
+              source={data}
+            />
             {isCsv && <CsvTables projectId={projectId} source={data} canEdit={canEdit} />}
-            {data.capture && (
-              <AnalysisProgress projectId={projectId} sourceId={sourceId} canEdit={canEdit} />
-            )}
           </>
         )}
         {tab === 'tables' && <Tables projectId={projectId} source={data} />}
