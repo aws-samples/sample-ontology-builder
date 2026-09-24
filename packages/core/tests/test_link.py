@@ -350,7 +350,7 @@ def test_a_small_dated_dimension_is_read_as_a_dictionary_of_its_newest_day():
 def test_a_small_log_of_one_day_is_not_a_dictionary_but_a_reloaded_dimension_is():
     from knoria_core.analysis.link import is_dictionary
 
-    stamps = [f"2026-07-29 0{h}:15:00" for h in range(6)]
+    stamps = [f"2026-07-29 {h:02}:15:00" for h in range(0, 24, 4)]
     log = daily("refunds", rows=32).model_copy(
         update={
             "columns": [
@@ -366,8 +366,8 @@ def test_a_small_log_of_one_day_is_not_a_dictionary_but_a_reloaded_dimension_is(
                 column("base_dt", ["2026-07-29"], counts=[3000]),
                 column("dim_cd", ["A1", "A2", "A3"]),
                 column("reg_dt", ["2024-01-03", "2025-06-01", "2026-02-11"]),
-                # When the day's copy was loaded: one stamp, not the rows' own times.
-                column("work_dtm", ["2026-07-29 03:00:00"], counts=[3000]),
+                # When the day's copy was loaded: many stamps, minutes apart.
+                column("work_dtm", [f"2026-07-30 04:17:{s:02}" for s in range(25)]),
             ]
         }
     )

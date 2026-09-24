@@ -26,7 +26,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Literal
 
 from pydantic import BaseModel
@@ -558,26 +558,39 @@ def is_reference(table: TableProfile) -> bool:
     )
 
 
-# A load stamp or two is when the partition was written; more are when its rows happened.
-LOG_STAMPS = 3
+# A day's copy is loaded within minutes; the rows of a log happened across the day.
+LOG_SPAN = timedelta(hours=1)
+_STAMP = re.compile(r"^(\d{4})-?(\d{2})-?(\d{2})[ T](\d{2}):(\d{2})")
+
+
+def _stamp(value: str) -> datetime | None:
+    found = _STAMP.match(value)
+    if not found:
+        return None
+    try:
+        return datetime(*(int(g) for g in found.groups()))
+    except ValueError:
+        return None
 
 
 def logs_its_day(table: TableProfile) -> bool:
-    """A dated table whose rows are stamped throughout the day it holds is a log of that
-    day's events. A dimension reloaded daily carries dates from its history instead."""
+    """A dated table whose rows are stamped across the day it holds is a log of that
+    day's events. A dimension reloaded daily carries dates from its history, and load
+    stamps a few minutes apart."""
     key = date_key(table)
     if key is None:
         return False
     day = _day(key[1])
     assert day is not None
     for column in table.columns:
-        if column.name == key[0] or column.distinct < LOG_STAMPS:
+        if column.name == key[0] or not column.values:
             continue
-        stamped = [v.value for v in column.values if _DATE.match(v.value)]
-        if not stamped or len(stamped) < len(column.values) * DATE_SHARE:
+        stamps = [_stamp(v.value) for v in column.values]
+        if None in stamps:
             continue
-        days = [_day(v[:10] if "-" in v[:5] else v[:8]) for v in stamped]
-        if all(d is not None and abs((d - day).days) <= 1 for d in days):
+        times = [t for t in stamps if t is not None]
+        on_day = all(abs((t.date() - day).days) <= 1 for t in times)
+        if on_day and max(times) - min(times) >= LOG_SPAN:
             return True
     return False
 
