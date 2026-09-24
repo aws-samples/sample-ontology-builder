@@ -17,15 +17,6 @@ body {
   margin: 0;
   min-width: 360px;
   -webkit-font-smoothing: antialiased;
-  font-weight: 400;
-  /* A cold haze of light over near-black, and a faint instrument grid. */
-  background:
-    radial-gradient(60vw 50vh at 62% 38%, rgb(var(--metal-rgb) / 9%), transparent 70%),
-    radial-gradient(40vw 40vh at 18% 85%, rgb(var(--blue-rgb) / 6%), transparent 70%),
-    linear-gradient(rgb(255 255 255 / 1.6%) 1px, transparent 1px) 0 0 / 48px 48px,
-    linear-gradient(90deg, rgb(255 255 255 / 1.6%) 1px, transparent 1px) 0 0 / 48px 48px,
-    linear-gradient(160deg, #0b1319, var(--bg) 60%);
-  background-attachment: fixed;
 }
 
 h1,

@@ -3,10 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from './app/App';
 import { AuthBoundary } from './app/auth';
 import { loadConfig } from './lib/config';
-import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css';
-import '@fontsource-variable/outfit';
 import './styles/tokens.css';
-import './styles/glass.css';
 import './styles/base.css';
 
 const root = createRoot(document.getElementById('root')!);

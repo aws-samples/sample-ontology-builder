@@ -9,11 +9,3 @@ export function HeaderPortal({ children }: { children: ReactNode }) {
   const slot = useContext(HeaderSlotContext);
   return slot ? createPortal(children, slot) : null;
 }
-
-/** The middle of the top bar: a page's views (개요 · 지식 · 문서 · 대화). */
-export const HeaderCenterContext = createContext<HTMLElement | null>(null);
-
-export function HeaderCenterPortal({ children }: { children: ReactNode }) {
-  const slot = useContext(HeaderCenterContext);
-  return slot ? createPortal(children, slot) : null;
-}

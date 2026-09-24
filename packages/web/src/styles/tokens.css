@@ -1,38 +1,35 @@
-/* Knoria design tokens: a deep-space instrument panel. Near-black blue slate, liquid
-   glass, cyan light for signal and a warm glow for what needs a person (docs/DESIGN.md). */
+/* Knoria design tokens: deep slate glass with teal, blue and pearl light. */
 :root {
   color-scheme: dark;
 
   --font-sans:
-    'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo',
+    'Pretendard', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Apple SD Gothic Neo',
     'Noto Sans KR', sans-serif;
-  /* Numbers and Latin labels: a light geometric face. */
-  --font-display: 'Outfit Variable', 'Pretendard Variable', sans-serif;
   --font-mono: 'SFMono-Regular', Consolas, monospace;
 
-  --bg: #070b0f;
-  --surface: #111a21;
-  --soft: #18242c;
-  --line: #25343d;
-  --ink: #e6f0f3;
-  --muted: #93a7b1;
-  --primary: #245766;
-  --primary-hover: #2d6a7c;
-  --brand: #8fd8e8;
-  --link: #bfe7f0;
-  --accent: #5d8f9d;
-  --brand-soft: #122d36;
-  --hover: #1b2a33;
+  --bg: #0b1216;
+  --surface: #182329;
+  --soft: #233139;
+  --line: #35464e;
+  --ink: #e8f0f2;
+  --muted: #afbec5;
+  --primary: #375c69;
+  --primary-hover: #426a78;
+  --brand: #9dc9d4;
+  --link: #bddfe7;
+  --accent: #6d929e;
+  --brand-soft: #203740;
+  --hover: #2b414b;
   --on-primary: #fff;
-  --shadow-color: #00000059;
-  --backdrop: #03070acc;
+  --shadow-color: #00000038;
+  --backdrop: #07111680;
 
   --success-ink: #c1d7a8;
   --success-soft: #202b1b;
   --success-border: #526948;
-  --warning-ink: #ffb27d;
-  --warning-soft: #2e1c15;
-  --warning-border: #8a4a32;
+  --warning-ink: #f6c76f;
+  --warning-soft: #33291a;
+  --warning-border: #8b662e;
   --danger-ink: #ffb4b8;
   --danger-soft: #3b1c26;
   --danger-border: #864655;
@@ -43,29 +40,21 @@
   --violet-ink: #d0dbe9;
   --violet-soft: #293543;
   --violet-border: #647c94;
-  --graph-edge: #5f93a3;
+  --graph-edge: #638895;
   --graph-node-border: #aed7de;
 
   /* Light sources as RGB triplets so gradients can vary alpha. */
-  --metal-rgb: 127 214 232;
-  --warm-rgb: 255 122 82;
-  --shine-rgb: 225 244 248;
-  --blue-rgb: 96 150 220;
-  --teal-rgb: 86 178 190;
-  --pearl-rgb: 178 204 214;
-  --surface-rgb: 16 24 30;
+  --metal-rgb: 126 186 201;
+  --warm-rgb: 173 139 107;
+  --shine-rgb: 217 243 246;
+  --blue-rgb: 109 137 187;
+  --teal-rgb: 83 156 158;
+  --pearl-rgb: 184 202 209;
+  --surface-rgb: 24 35 41;
   --shadow-rgb: 0 0 0;
 
-  --glass-fill: rgb(20 30 38 / 46%);
-  --glass-border: rgb(255 255 255 / 8%);
-  --glass-blur: blur(24px) saturate(140%);
-  --glass-shine: inset 0 1px 0 rgb(255 255 255 / 7%);
-  --glass-shadow: 0 24px 60px rgb(0 0 0 / 45%);
-  --alert: #ff7a52;
-  --alert-deep: #e2493a;
-  --radius-card: 14px;
-  --radius-panel: 20px;
-  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --glass-fill: color-mix(in srgb, var(--surface) 48%, transparent);
+  --glass-border: color-mix(in srgb, var(--ink) 18%, transparent);
 
   --header-height: 64px;
 }
