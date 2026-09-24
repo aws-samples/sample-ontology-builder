@@ -98,6 +98,41 @@ def _verify_key(table: TableKnowledge, query: Callable[[str], QueryResult]) -> T
     return table.model_copy(update={"key_columns": key, "key_verified": False})
 
 
+def _excluded_rows(table: TableKnowledge, column: str, value: str, query) -> int | None:
+    try:
+        where = [condition_sql(table, column, "=", value), *partition_sql(table)]
+        sql = (
+            f"SELECT count(*) FROM {ident(table.database)}.{ident(table.name)} "
+            f"WHERE {' AND '.join(where)}"
+        )
+        return int(query(sql).rows[0][0] or 0)
+    except QueryFailed, LiteralError:
+        return None
+
+
+def _count_excluded(table: TableKnowledge, query: Callable[[str], QueryResult]) -> TableKnowledge:
+    if all(c.excludes_rows_when is None for c in table.columns):
+        return table
+    columns = [
+        c
+        if c.excludes_rows_when is None
+        else c.model_copy(
+            update={"excluded_rows": _excluded_rows(table, c.name, c.excludes_rows_when, query)}
+        )
+        for c in table.columns
+    ]
+    return table.model_copy(update={"columns": columns})
+
+
+def verify_exclusions(
+    snapshot: KnowledgeSnapshot, query: Callable[[str], QueryResult]
+) -> KnowledgeSnapshot:
+    """How many rows each exclusion rule leaves out of the newest partition: the evidence."""
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        tables = list(pool.map(lambda t: _count_excluded(t, query), snapshot.tables))
+    return snapshot.model_copy(update={"tables": tables})
+
+
 def verify_keys(
     snapshot: KnowledgeSnapshot, query: Callable[[str], QueryResult]
 ) -> KnowledgeSnapshot:

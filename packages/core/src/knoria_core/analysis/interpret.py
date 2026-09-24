@@ -39,6 +39,11 @@ class ColumnMeaning(BaseModel):
     no_value_marker: str | None = Field(
         default=None, description="값 없음을 뜻하는 표시값(예: '_')이 쓰이면 그 값"
     )
+    excludes_rows_when: str | None = Field(
+        default=None,
+        description="이 컬럼이 업무 집계에서 뺄 행(테스트·내부·제외 대상·삭제 등)을 표시하면, "
+        "빼야 하는 행의 값(예: 'Y'). 표본에 그 값이 없어도 이름과 설명으로 판단한다",
+    )
 
 
 class Filter(BaseModel):
@@ -124,6 +129,10 @@ Rules:
 - Do not invent meaning. If a description or the values do not support something,
   leave it out or record it under `unknowns`. Prefer fewer, correct statements.
 - A column repeating one value like "_" marks "no value"; report it as no_value_marker.
+- A column that marks rows to leave out of business totals (excluded, test or internal
+  users, deleted rows) gets excludes_rows_when = the marking value, even when the sample
+  holds none. It applies to every figure from this table, so do not repeat it as a
+  metric filter.
 - Metrics must be computable from this table alone: an aggregation of one column
   (or count of rows), optional filters, and the time column that scopes a period.
   Filters use values seen in the profile. Do not turn every number into a metric:

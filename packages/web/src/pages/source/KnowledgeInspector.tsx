@@ -191,6 +191,7 @@ function TableDetail({
   onSelect: (selection: Selection) => void;
 }) {
   const metrics = snapshot.metrics.filter((m) => m.table === table.id);
+  const exclusions = table.columns.filter((c) => Boolean(c.excludes_rows_when));
   const outgoing = snapshot.joins.filter((j) => j.child_table === table.id);
   const incoming = snapshot.joins.filter((j) => j.parent_table === table.id);
   const domains = new Map(snapshot.code_domains.map((d) => [d.id, d]));
@@ -218,6 +219,23 @@ function TableDetail({
           <div>
             <dt>{newest.length ? `${newest.join(' · ')} 하루` : '행 수'}</dt>
             <dd>{fullKo(table.rows)}행</dd>
+          </div>
+        )}
+        {exclusions.length > 0 && (
+          <div>
+            <dt>집계에서 빼는 행</dt>
+            <dd>
+              {exclusions.map((c) => (
+                <span key={c.name} className="exclusion">
+                  {c.label || c.name} = {c.excludes_rows_when}
+                  {typeof c.excluded_rows === 'number' && <small> · 최신일 {fullKo(c.excluded_rows)}행</small>}
+                </span>
+              ))}
+              <span className="inspector-note">
+                분석이 이 컬럼을 제외 표시로 판단했습니다. 이 테이블의 모든 지표와 질문에
+                적용됩니다.
+              </span>
+            </dd>
           </div>
         )}
         <div>

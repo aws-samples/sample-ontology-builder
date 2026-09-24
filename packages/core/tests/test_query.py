@@ -482,3 +482,65 @@ def test_sparql_that_does_not_parse_goes_back_once():
     assert written.sparql == good["sparql"]
     assert "SPARQL 문법 오류" in model.calls[1]["messages"][-1]["content"][0]["text"]
     assert tokens["input"] == 20
+
+
+def test_rows_a_table_marks_as_excluded_leave_every_figure():
+    from knoria_core.knowledge.sql import metric_sql
+
+    columns = [
+        c.model_copy(update={"excludes_rows_when": "Y"}) if c.name == "expt_yn" else c
+        for c in SALES.columns
+    ]
+    sales = SALES.model_copy(update={"columns": columns})
+    snapshot = SNAPSHOT.model_copy(update={"tables": [sales, COUNTRY, SERVER, USERS]})
+    rule = '(t0."expt_yn" IS NULL OR t0."expt_yn" != \'Y\')'
+    # An ad-hoc aggregate as well as a published metric.
+    adhoc = QuerySpec(
+        answerable=True,
+        measures=[Measure(aggregation="sum", table="dw.sales", column="amt", label="합계")],
+    )
+    for spec in [by_country(), adhoc]:
+        compiled = compile_spec(snapshot, spec)
+        assert rule in compiled.sql
+        assert "expt_yn = Y인 행은 집계에서 뺐습니다." in compiled.notes
+    payers = next(m for m in snapshot.metrics if m.name == "payers")
+    assert '("expt_yn" IS NULL OR "expt_yn" != \'Y\')' in metric_sql(snapshot, payers)
+
+
+def test_a_published_exclusion_survives_a_reanalysis_that_missed_it():
+    from knoria_core.knowledge.merge import replace_source
+
+    marked = [
+        c.model_copy(update={"excludes_rows_when": "Y"}) if c.name == "expt_yn" else c
+        for c in SALES.columns
+    ]
+    published = SNAPSHOT.model_copy(
+        update={"tables": [SALES.model_copy(update={"columns": marked})]}
+    )
+    fresh = SNAPSHOT.model_copy(update={"tables": [SALES]})
+    merged = replace_source(published, fresh, "s")
+    column = next(c for c in merged.table("dw.sales").columns if c.name == "expt_yn")
+    assert column.excludes_rows_when == "Y"
+
+
+def test_the_rows_an_exclusion_leaves_out_are_counted():
+    from knoria_core.knowledge.verify import verify_exclusions
+
+    marked = [
+        c.model_copy(update={"excludes_rows_when": "Y"}) if c.name == "expt_yn" else c
+        for c in SALES.columns
+    ]
+    snapshot = SNAPSHOT.model_copy(
+        update={"tables": [SALES.model_copy(update={"columns": marked})]}
+    )
+    asked: list[str] = []
+
+    def query(sql):
+        asked.append(sql)
+        return QueryResult(["n"], [["12"]], 0)
+
+    [table] = verify_exclusions(snapshot, query).tables
+    assert next(c for c in table.columns if c.name == "expt_yn").excluded_rows == 12
+    assert asked == [
+        'SELECT count(*) FROM "dw"."sales" WHERE "expt_yn" = \'Y\' AND "base_dt" = \'2026-07-29\''
+    ]

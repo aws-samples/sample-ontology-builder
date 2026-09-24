@@ -1016,3 +1016,12 @@ li[data-state='active'] .step-mark {
     height: 60dvh;
   }
 }
+
+.exclusion {
+  color: var(--warning-ink);
+  font-size: 12px;
+}
+
+.exclusion small {
+  color: var(--muted);
+}

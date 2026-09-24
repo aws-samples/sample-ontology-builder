@@ -25,6 +25,10 @@ class ColumnKnowledge(BaseModel):
     partition_key: bool = False
     # A code column: the values it holds and their names come from this domain.
     code_domain: str | None = None
+    # Rows holding this value are left out of every figure from the table (a flag for
+    # excluded or test users). `excluded_rows`: how many the newest partition holds.
+    excludes_rows_when: str | None = None
+    excluded_rows: int | None = None
     # Values seen in the profile sample, most frequent first, for a column with few of
     # them. Lets a question's words ("모바일") meet the stored values ("MOBILE").
     values: list[str] = []

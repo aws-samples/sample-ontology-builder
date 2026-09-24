@@ -137,6 +137,7 @@ def assemble(
                     synonyms=known.synonyms if known else [],
                     unit=known.unit if known else None,
                     no_value_marker=known.no_value_marker if known else None,
+                    excludes_rows_when=known.excludes_rows_when if known else None,
                     partition_key=column in source_table.partition_keys,
                     code_domain=code_of.get((table_id, column.name)),
                     values=_observed_values(profile, column.name),

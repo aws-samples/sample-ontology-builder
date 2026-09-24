@@ -36,6 +36,8 @@ Rules:
   tables hold one row per entity per day: without a period, read the `newest` day.
   A join into a snapshot table matches the entity on every day: filter its day too.
 - Periods: resolve relative dates against the newest data date, not today.
+- A table's `exclude_rows` are rows no figure counts: always leave them out (rows where
+  the column is unbound stay in).
 - A ratio (ARPPU = revenue / paying users) is one expression over two aggregates.
   No metric for what is asked is no reason to refuse: aggregate the column directly.
 - When one table answers the question as asked (sales of all games answer "매출" with
@@ -84,6 +86,17 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                     if c.role != "other"
                 ],
                 **({"joins": joins} if joins else {}),
+                **(
+                    {"exclude_rows": excluded}
+                    if (
+                        excluded := [
+                            f"{c.name} = {c.excludes_rows_when}"
+                            for c in table.columns
+                            if c.excludes_rows_when is not None
+                        ]
+                    )
+                    else {}
+                ),
             }
         )
     metrics = [

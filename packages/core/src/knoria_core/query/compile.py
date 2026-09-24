@@ -24,7 +24,7 @@ from knoria_core.knowledge.model import (
     MetricKnowledge,
     TableKnowledge,
 )
-from knoria_core.knowledge.sql import column_type, condition_sql, typed_literal
+from knoria_core.knowledge.sql import column_type, condition_sql, exclusion_sql, typed_literal
 from knoria_core.query.spec import Measure, QuerySpec
 
 _AGG = {
@@ -308,6 +308,14 @@ def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
             target = column_of(base_id, measure.column) if measure.column else "*"
             expression = _AGG[measure.aggregation].format(target)
         select.append(f"{expression} AS {ident(f'm{index}')}")
+
+    # A table-wide rule, not a choice per question: every figure leaves these rows out.
+    where += exclusion_sql(base, base_alias)
+    notes += [
+        f"{c.label or c.name} = {c.excludes_rows_when}인 행은 집계에서 뺐습니다."
+        for c in base.columns
+        if c.excludes_rows_when is not None
+    ]
 
     for condition in spec.filters:
         table = snapshot.table(condition.table)

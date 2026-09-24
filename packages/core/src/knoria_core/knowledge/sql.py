@@ -69,11 +69,24 @@ def partition_sql(table: TableKnowledge) -> list[str]:
     ]
 
 
+def exclusion_sql(table: TableKnowledge, alias: str | None = None) -> list[str]:
+    """The table's rule for rows that no figure counts. Unmarked (NULL) rows stay in."""
+    conditions = []
+    for column in table.columns:
+        if column.excludes_rows_when is None:
+            continue
+        ref = f"{alias}.{ident(column.name)}" if alias else ident(column.name)
+        kept = condition_sql(table, column.name, "!=", column.excludes_rows_when, ref=ref)
+        conditions.append(f"({ref} IS NULL OR {kept})")
+    return conditions
+
+
 def metric_sql(snapshot: KnowledgeSnapshot, metric: MetricKnowledge) -> str:
     table = snapshot.table(metric.table)
     target = ident(metric.target_column) if metric.target_column else "*"
     expression = _AGGREGATES[metric.aggregation].format(target)
     where = [condition_sql(table, f.column, f.op, f.value) for f in metric.filters]
+    where += exclusion_sql(table)
     where += partition_sql(table)
     clause = f" WHERE {' AND '.join(where)}" if where else ""
     return f"SELECT {expression} AS value FROM {ident(table.database)}.{ident(table.name)}{clause}"

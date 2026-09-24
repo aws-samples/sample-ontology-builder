@@ -53,10 +53,28 @@ def replace_source(
         differs = new is not None and _definition(new) != _definition(published)
         metrics.append(published.model_copy(update={"proposed": new if differs else None}))
     metrics += fresh_metrics.values()
+    # An exclusion rule, like a metric, changes only by approval: a re-analysis that
+    # did not see the flag does not drop it.
+    published = {(t.id, c.name): c for t in active.tables for c in t.columns}
+    tables = [
+        table.model_copy(
+            update={
+                "columns": [
+                    column
+                    if column.excludes_rows_when is not None
+                    or (old := published.get((table.id, column.name))) is None
+                    or old.excludes_rows_when is None
+                    else column.model_copy(update={"excludes_rows_when": old.excludes_rows_when})
+                    for column in table.columns
+                ]
+            }
+        )
+        for table in fresh.tables
+    ]
     return fresh.model_copy(
         update={
             "analysis_runs": [*active.analysis_runs, *fresh.analysis_runs][-20:],
-            "tables": [t for t in active.tables if keeps(t.id)] + fresh.tables,
+            "tables": [t for t in active.tables if keeps(t.id)] + tables,
             "joins": [j for j in active.joins if keeps(j.child_table) and keeps(j.parent_table)]
             + fresh.joins,
             "code_domains": [d for d in active.code_domains if keeps(d.table)] + fresh.code_domains,

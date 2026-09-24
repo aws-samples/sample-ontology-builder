@@ -14,6 +14,8 @@ export type ColumnKnowledge = {
   partition_key: boolean;
   code_domain: string | null;
   values: string[];
+  excludes_rows_when: string | null;
+  excluded_rows: number | null;
 };
 
 export type TableKnowledge = {
