@@ -80,6 +80,9 @@ class QuerySpec(BaseModel):
     period: Period | None = Field(
         default=None, description="기간. 질문에 기간이 없으면 null(최신 데이터 기준)"
     )
+    used_terms: list[str] = Field(
+        default=[], description="해석에 쓴 terms의 term들(카탈로그의 terms 중)"
+    )
     assumed_terms: list[AssumedTerm] = Field(
         default=[],
         description="terms에 없는 말을 스스로 판단해 카탈로그에 이었을 때 그 판단들"

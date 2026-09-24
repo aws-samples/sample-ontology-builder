@@ -24,6 +24,8 @@ Korean labels and, for a few, their values), its joins to other tables as proper
 and metric definitions (aggregation, column, filters) that say what business terms mean.
 
 Rules:
+- `terms` are this project's own words, defined by its users: read the question with
+  them first ("term_01" -> the property and value it refers to).
 - Use the IRIs exactly as given, in full <...> form, and no PREFIX declarations (the
   IRIs contain "/", which prefixed names cannot). Every row of a table is an instance
   of its class; `?row <column property> ?value` reads a column.
@@ -111,7 +113,26 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
         for m in snapshot.metrics
         if m.status == "valid"
     ]
-    return {"tables": tables, "metrics": metrics}
+    terms = [
+        {
+            "term": t.term,
+            "meaning": t.meaning,
+            "refers": [
+                {
+                    **({"class": str(table_class(snapshot, r.table))} if r.table else {}),
+                    **(
+                        {"property": str(column_property(snapshot, r.table, r.column))}
+                        if r.table and r.column
+                        else {}
+                    ),
+                    **({"values": r.values} if r.values else {}),
+                }
+                for r in t.refers
+            ],
+        }
+        for t in snapshot.terms
+    ]
+    return {"terms": terms, "tables": tables, "metrics": metrics}
 
 
 def tool_spec() -> dict[str, Any]:

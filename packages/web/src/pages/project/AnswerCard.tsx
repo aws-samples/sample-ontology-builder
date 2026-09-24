@@ -1,5 +1,5 @@
 import { AlertTriangle, BookPlus, ChevronDown, Info, Loader2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { formatBytes } from '../../lib/analyses';
 import { compactKo, fullKo, toNumber } from '../../lib/format';
 import type { Answer, Question } from '../../lib/questions';
@@ -166,46 +166,210 @@ function Result({ answer }: { answer: Answer }) {
   );
 }
 
-function Evidence({ answer }: { answer: Answer }) {
+function Step({
+  n,
+  title,
+  note,
+  children,
+}: {
+  n: number;
+  title: string;
+  note?: string;
+  children: ReactNode;
+}) {
+  return (
+    <li className="pipeline-step">
+      <span className="pipeline-n" aria-hidden="true">
+        {n}
+      </span>
+      <div>
+        <h5>
+          {title}
+          {note && <small>{note}</small>}
+        </h5>
+        {children}
+      </div>
+    </li>
+  );
+}
+
+function value(v: string | string[]): string {
+  return Array.isArray(v) ? v.join(', ') : v;
+}
+
+/** How the answer was made, step by step: what was understood, the spec, the SQL, the run. */
+function Evidence({ question, onCompare }: { question: Question; onCompare?: () => void }) {
+  const answer = question.answer!;
   const [open, setOpen] = useState(false);
   const seconds = (ms: number | undefined) => (ms ? `${(ms / 1000).toFixed(1)}초` : '');
+  const spec = answer.spec;
   return (
     <div className="answer-evidence">
       <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         <ChevronDown size={14} aria-hidden="true" />
         근거
         <span>
-          지식 v{answer.knowledge_version} · 해석 {seconds(answer.elapsed_ms.intent)}
+          QuerySpec → SQL(AST) · 지식 v{answer.knowledge_version} · 해석{' '}
+          {seconds(answer.elapsed_ms.intent)}
           {answer.elapsed_ms.query ? ` · 실행 ${seconds(answer.elapsed_ms.query)}` : ''}
           {answer.scanned_bytes ? ` · ${formatBytes(answer.scanned_bytes)} 읽음` : ''}
         </span>
       </button>
-      {open && (
-        <div className="answer-evidence-body">
-          {answer.spec && (
-            <dl>
+      {open && spec && (
+        <ol className="pipeline">
+          <Step n={1} title="해석 (Intent)" note="모델이 질문을 지식의 말로 옮긴 것">
+            <dl className="intent">
               <dt>계산</dt>
-              <dd>{answer.spec.measures.map((m) => m.label).join(', ')}</dd>
-              {answer.spec.dimensions.length > 0 && (
+              <dd>
+                {spec.measures.map((m) => (
+                  <span key={m.label} className="intent-chip">
+                    {m.label}
+                    {m.metric && <code>{m.metric.split('.').slice(-1)[0]}</code>}
+                    {m.divide_by && <code>÷ {m.divide_by.split('.').slice(-1)[0]}</code>}
+                  </span>
+                ))}
+              </dd>
+              {spec.dimensions.length > 0 && (
                 <>
                   <dt>기준</dt>
-                  <dd>{answer.spec.dimensions.map((d) => d.label).join(', ')}</dd>
-                </>
-              )}
-              {answer.spec.period && (
-                <>
-                  <dt>기간</dt>
                   <dd>
-                    {answer.spec.period.start} ~ {answer.spec.period.end}
+                    {spec.dimensions.map((d) => (
+                      <span key={d.label} className="intent-chip">
+                        {d.label}
+                        <code>
+                          {d.column}
+                          {d.time_grain ? ` · ${d.time_grain}` : ''}
+                        </code>
+                      </span>
+                    ))}
                   </dd>
                 </>
               )}
+              {(spec.filters ?? []).length > 0 && (
+                <>
+                  <dt>조건</dt>
+                  <dd>
+                    {spec.filters!.map((f) => (
+                      <span key={`${f.column}${f.op}`} className="intent-chip">
+                        <code>
+                          {f.column} {f.op} {value(f.value)}
+                        </code>
+                      </span>
+                    ))}
+                  </dd>
+                </>
+              )}
+              {spec.period && (
+                <>
+                  <dt>기간</dt>
+                  <dd>
+                    {spec.period.start} ~ {spec.period.end}
+                  </dd>
+                </>
+              )}
+              {(spec.used_terms ?? []).length > 0 && (
+                <>
+                  <dt>쓴 지식</dt>
+                  <dd>
+                    {spec.used_terms!.map((t) => (
+                      <span key={t} className="intent-term">
+                        #{t}
+                      </span>
+                    ))}
+                  </dd>
+                </>
+              )}
+              {spec.reason && (
+                <>
+                  <dt>가정</dt>
+                  <dd>{spec.reason}</dd>
+                </>
+              )}
             </dl>
-          )}
-          {answer.sql && <pre>{answer.sql}</pre>}
-        </div>
+          </Step>
+          <Step n={2} title="QuerySpec" note="모델이 쓴 것은 여기까지: 닫힌 형식의 질의 명세">
+            <details className="pipeline-json">
+              <summary>JSON 보기</summary>
+              <pre>{JSON.stringify(spec, null, 2)}</pre>
+            </details>
+          </Step>
+          <Step
+            n={3}
+            title="SQL 컴파일 (AST)"
+            note="모델 없이 결정적으로: 측정된 조인, 파티션, 제외 규칙, 타입"
+          >
+            <pre>{answer.sql_pretty || answer.sql}</pre>
+          </Step>
+          <Step n={4} title="실행" note="Athena, 고객 계정">
+            <p className="pipeline-run">
+              {answer.rows.length}행 · {seconds(answer.elapsed_ms.query)}
+              {answer.scanned_bytes ? ` · ${formatBytes(answer.scanned_bytes)} 읽음` : ''}
+            </p>
+          </Step>
+          <OntopStep question={question} onCompare={onCompare} />
+        </ol>
       )}
     </div>
+  );
+}
+
+/** The other engine on the same question: SPARQL over the mapping, SQL by Ontop. */
+function OntopStep({ question, onCompare }: { question: Question; onCompare?: () => void }) {
+  const run = question.ontop;
+  return (
+    <li className="pipeline-step pipeline-ontop">
+      <span className="pipeline-n" aria-hidden="true">
+        ⇄
+      </span>
+      <div>
+        <h5>
+          Ontop으로 비교
+          <small>같은 지식(R2RML)을 SPARQL로 묻고 Ontop이 SQL로 옮김</small>
+        </h5>
+        {!run ? (
+          <button type="button" className="button button-secondary" onClick={onCompare}>
+            Ontop으로도 풀어보기
+          </button>
+        ) : run.status === 'running' ? (
+          <p className="answer-waiting">
+            <Loader2 size={14} className="spin" aria-hidden="true" />
+            SPARQL을 쓰고 Ontop이 SQL로 옮기는 중
+          </p>
+        ) : (
+          <div className="ontop-result">
+            <p className="ontop-verdict" data-same={String(run.same_as_answer)}>
+              {run.status !== 'answered'
+                ? `Ontop 경로는 답하지 못했습니다. ${run.message}`
+                : run.same_as_answer
+                  ? `두 엔진의 결과가 같습니다 · ${run.rows.length}행 · ${(run.elapsed_ms / 1000).toFixed(1)}초`
+                  : `결과가 다릅니다 · Ontop ${run.rows.length}행`}
+            </p>
+            {run.sparql && (
+              <details className="pipeline-json">
+                <summary>SPARQL</summary>
+                <pre>{run.sparql}</pre>
+              </details>
+            )}
+            {run.sql && (
+              <details className="pipeline-json">
+                <summary>Ontop이 만든 SQL</summary>
+                <pre>{run.sql}</pre>
+              </details>
+            )}
+            {run.status === 'answered' && !run.same_as_answer && run.rows.length > 0 && (
+              <details className="pipeline-json" open>
+                <summary>Ontop 결과</summary>
+                <pre>
+                  {[run.columns.join('\t'), ...run.rows.slice(0, 10).map((r) => r.join('\t'))].join(
+                    '\n',
+                  )}
+                </pre>
+              </details>
+            )}
+          </div>
+        )}
+      </div>
+    </li>
   );
 }
 
@@ -230,6 +394,7 @@ export function AnswerCard({
   replying = false,
   onReply,
   onRemember,
+  onCompare,
   onOpenKnowledge,
 }: {
   question: Question;
@@ -237,6 +402,7 @@ export function AnswerCard({
   replying?: boolean;
   onReply?: (reply: { option?: number; text?: string }) => void;
   onRemember?: (assumption: number) => void;
+  onCompare?: () => void;
   onOpenKnowledge?: () => void;
 }) {
   const assumed = question.answer?.spec?.assumed_terms ?? [];
@@ -307,7 +473,7 @@ export function AnswerCard({
                 })}
               </ul>
             )}
-            <Evidence answer={answer} />
+            <Evidence question={question} onCompare={onCompare} />
           </>
         ) : (
           <p className="answer-problem">

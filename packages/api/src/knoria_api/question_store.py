@@ -37,6 +37,20 @@ class KnowledgeAdded(BaseModel):
     version: int
 
 
+class OntopRun(BaseModel):
+    """The same question through the other engine: SPARQL over the mapping, SQL by Ontop."""
+
+    status: Literal["running", "answered", "not_answerable", "failed"]
+    sparql: str = ""
+    sql: str = ""
+    columns: list[str] = []
+    rows: list[list[str | None]] = []
+    message: str = ""
+    # Whether its result equals the QuerySpec answer's, compared as in the evaluation.
+    same_as_answer: bool | None = None
+    elapsed_ms: int = 0
+
+
 class Question(BaseModel):
     id: str
     project_id: str
@@ -54,6 +68,7 @@ class Question(BaseModel):
     knowledge_added: KnowledgeAdded | None = None
     # Assumptions of the answer (by index) the user confirmed into terms.
     remembered: list[int] = []
+    ontop: OntopRun | None = None
 
 
 class QuestionRepository(Protocol):

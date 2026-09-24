@@ -28,6 +28,7 @@ from knoria_api.question_store import (
     Conversation,
     ConversationRepository,
     KnowledgeAdded,
+    OntopRun,
     Question,
     QuestionRepository,
     TermAnswer,
@@ -208,6 +209,8 @@ def graph_loader(function_name: str) -> Callable[[str, int], None]:
 
 class QuestionStarter(Protocol):
     def start(self, question: Question) -> None: ...
+    def compare(self, question: Question) -> None:
+        """Answer the question through Ontop too, beside the answer it has."""
 
 
 class LambdaQuestionStarter:
@@ -224,6 +227,15 @@ class LambdaQuestionStarter:
             ),
         )
 
+    def compare(self, question: Question) -> None:
+        self._lambda.invoke(
+            FunctionName=self._name,
+            InvocationType="Event",
+            Payload=json.dumps(
+                {"action": "compare", "project_id": question.project_id, "question_id": question.id}
+            ),
+        )
+
 
 class InlineQuestionStarter:
     """Answers before returning. Local development and tests."""
@@ -233,6 +245,13 @@ class InlineQuestionStarter:
 
     def start(self, question: Question) -> None:
         self._runner.run({"project_id": question.project_id, "question_id": question.id})
+
+    def compare(self, question: Question) -> None:
+        self._runner.questions.put(
+            question.model_copy(
+                update={"ontop": OntopRun(status="failed", message="이 환경에는 Ontop이 없습니다.")}
+            )
+        )
 
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
@@ -459,6 +478,30 @@ def remember(
     )
     questions.put(remembered)
     return remembered
+
+
+@router.post("/questions/{question_id}/compare", status_code=202)
+def compare(
+    project_id: str,
+    question_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    questions: Questions,
+    starter: Starter,
+) -> Question:
+    """Answer an answered question through Ontop as well, to see the two engines side by side."""
+    require(projects, project_id, principal.sub, Role.VIEWER)
+    question = questions.get(project_id, question_id)
+    if question is None or question.asked_by != principal.sub:
+        raise HTTPException(404, "질문을 찾을 수 없습니다.")
+    if question.status != "answered":
+        raise HTTPException(409, "답이 나온 질문만 비교할 수 있습니다.")
+    if question.ontop and question.ontop.status == "running":
+        return question
+    running = question.model_copy(update={"ontop": OntopRun(status="running")})
+    questions.put(running)
+    starter.compare(running)
+    return questions.get(project_id, question_id) or running
 
 
 @router.get("/questions/{question_id}")

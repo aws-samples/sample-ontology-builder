@@ -584,3 +584,25 @@ def test_a_period_after_the_newest_data_says_so():
         "요청 기간(2026-09-14~2026-09-20)에는 데이터가 없습니다. "
         "최신 데이터는 2026-07-29까지입니다." in notes
     )
+
+
+def test_the_sparql_vocabulary_carries_the_learned_terms():
+    from knoria_core.knowledge.model import TermKnowledge, TermRef
+    from knoria_core.query.sparql import vocabulary
+
+    term = TermKnowledge(
+        term="term_01",
+        meaning="게임",
+        refers=[TermRef(table="dw.sales", column="game_id", values=["code_04"])],
+        source="conversation:c1",
+        added_by="alice",
+        added_at=datetime.now(UTC),
+    )
+    [entry] = vocabulary(SNAPSHOT.model_copy(update={"terms": [term]}))["terms"]
+    assert entry["refers"] == [
+        {
+            "class": "urn:knoria:p:table/dw__sales",
+            "property": "urn:knoria:p:column/dw__sales/game_id",
+            "values": ["code_04"],
+        }
+    ]

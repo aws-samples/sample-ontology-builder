@@ -1,5 +1,6 @@
 """Worker Lambda. `action` selects a stage of analysis or CSV import, or answers a question."""
 
+import time
 from functools import cache
 from typing import Any
 
@@ -11,11 +12,12 @@ from knoria_api.csv_warehouse import AwsCsvWarehouse
 from knoria_api.evaluation import EvalCase, evaluate
 from knoria_api.knowledge_store import DynamoKnowledgeRepository
 from knoria_api.ontop_engine import ontop_engine
-from knoria_api.question_store import DynamoQuestionRepository
+from knoria_api.question_store import DynamoQuestionRepository, OntopRun
 from knoria_api.questions import QuestionRunner, graph_loader
 from knoria_api.settings import get_settings
 from knoria_api.source_store import DynamoSourceRepository
-from knoria_core.analysis.athena import AthenaTarget
+from knoria_core.analysis.athena import AthenaTarget, QueryResult
+from knoria_core.query.evaluate import same_result
 
 
 @cache
@@ -81,6 +83,41 @@ def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _compare(event: dict[str, Any]) -> dict[str, Any]:
+    """Answer a question through Ontop too, and say whether it agrees with the answer."""
+    runner = _questions()
+    question = runner.questions.get(event["project_id"], event["question_id"])
+    settings = get_settings()
+    started = time.monotonic()
+    try:
+        if not settings.ontop_function_name:
+            raise LookupError("Ontop이 배포되지 않았습니다.")
+        snapshot = runner.snapshot(question.project_id)
+        engine = ontop_engine(runner, question.project_id, settings.ontop_function_name)
+        status, sparql, sql, found, message = engine(question.question, snapshot)
+        answer = question.answer
+        same = (
+            same_result(found, QueryResult(answer.columns, answer.rows, 0))
+            if found is not None and answer is not None
+            else None
+        )
+        run = OntopRun(
+            status=status,
+            sparql=sparql,
+            sql=sql,
+            columns=found.columns if found else [],
+            rows=found.rows[:200] if found else [],
+            message=message,
+            same_as_answer=same,
+        )
+    except Exception as error:
+        run = OntopRun(status="failed", message=f"{type(error).__name__}: {error}"[:500])
+    run.elapsed_ms = int((time.monotonic() - started) * 1000)
+    latest = runner.questions.get(question.project_id, question.id) or question
+    runner.questions.put(latest.model_copy(update={"ontop": run}))
+    return {"status": run.status}
+
+
 ACTIONS = {
     "prepare": lambda: _analysis().prepare,
     "profile": lambda: _analysis().profile,
@@ -94,6 +131,7 @@ ACTIONS = {
     "csv_finalize": lambda: _csv_import().finalize,
     "csv_fail": lambda: _csv_import().fail,
     "ask": lambda: _questions().run,
+    "compare": lambda: _compare,
     "evaluate": lambda: _evaluate,
 }
 

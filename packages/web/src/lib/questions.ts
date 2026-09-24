@@ -19,11 +19,17 @@ export type Answer = {
   spec: {
     measures: Measure[];
     dimensions: Dimension[];
+    filters?: { table: string; column: string; op: string; value: string | string[] }[];
     period: { start: string; end: string } | null;
+    order?: string;
+    limit?: number;
     reason: string;
+    used_terms?: string[];
     assumed_terms?: { term: string; meaning: string; refers: TermRef[] }[];
   } | null;
+  engine?: string;
   sql: string;
+  sql_pretty?: string;
   columns: string[];
   rows: (string | null)[][];
   notes: string[];
@@ -47,6 +53,18 @@ export type Question = {
   term_answer: { question_id: string; option: number | null; text: string | null } | null;
   knowledge_added: { term: string; meaning: string; version: number } | null;
   remembered?: number[];
+  ontop?: OntopRun | null;
+};
+
+export type OntopRun = {
+  status: 'running' | 'answered' | 'not_answerable' | 'failed';
+  sparql: string;
+  sql: string;
+  columns: string[];
+  rows: (string | null)[][];
+  message: string;
+  same_as_answer: boolean | null;
+  elapsed_ms: number;
 };
 
 export type Conversation = { id: string; title: string; created_at: string; updated_at: string };
@@ -64,6 +82,10 @@ export const questionsApi = {
     request<Question>(`${base(projectId)}/questions`, {
       method: 'POST',
       body: JSON.stringify({ question, conversation_id: conversationId ?? null }),
+    }),
+  compare: (projectId: string, questionId: string) =>
+    request<Question>(`${base(projectId)}/questions/${encodeURIComponent(questionId)}/compare`, {
+      method: 'POST',
     }),
   remember: (projectId: string, questionId: string, assumption: number) =>
     request<Question>(`${base(projectId)}/questions/${encodeURIComponent(questionId)}/remember`, {

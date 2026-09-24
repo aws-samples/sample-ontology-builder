@@ -246,3 +246,20 @@ def test_an_assumption_the_answer_made_is_remembered_once_confirmed(
         headers=as_user("alice"),
     ).json()
     assert again["knowledge_added"]["version"] == 2
+
+
+def test_an_answered_question_can_be_compared_with_ontop(client, project_id, as_user, model):
+    connected(client, project_id, as_user)
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
+    asked = ask(client, project_id, as_user("alice")).json()
+    assert asked["answer"]["engine"] == "queryspec"
+    assert asked["answer"]["sql_pretty"].startswith("SELECT")
+    compared = client.post(
+        f"/projects/{project_id}/questions/{asked['id']}/compare", headers=as_user("alice")
+    )
+    assert compared.status_code == 202
+    # Locally there is no Ontop service; the comparison says so instead of hanging.
+    question = client.get(
+        f"/projects/{project_id}/questions/{asked['id']}", headers=as_user("alice")
+    ).json()
+    assert question["ontop"]["status"] == "failed"

@@ -35,7 +35,7 @@ Rules:
   with no game named), answer from it and state the assumption in `reason`; ask
   back only when the choice would change the number and nothing favors one table.
 - `terms` are this project's own words, defined by its users: use them before anything
-  else, as their `refers` say.
+  else, as their `refers` say, and list the ones you used in `used_terms`.
 - A word you cannot tie to the catalog or the terms (a game's nickname, a grouping of
   countries, an item name, a business definition) is asked back, not refused: set
   answerable=false and `clarify` with the word, a short Korean question and 2-4 options

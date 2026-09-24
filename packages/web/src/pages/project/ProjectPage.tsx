@@ -1,15 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUp, Plus } from 'lucide-react';
+import { ArrowUp } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useParams } from 'react-router';
 import { useProjectActivity } from '../../lib/activity';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { projectsApi } from '../../lib/projects';
-import { questionsApi, type Conversation } from '../../lib/questions';
+import { questionsApi } from '../../lib/questions';
 import { sourcesApi } from '../../lib/sources';
 import { useKnowledge } from '../source/KnowledgeView';
 import { AnswerCard } from './AnswerCard';
 import { ConnectDatabaseDialog } from './ConnectDatabaseDialog';
+import { ConversationMenu } from './ConversationMenu';
 import { CsvUploadDialog } from './CsvUploadDialog';
 import { SourcesModal } from './SourcesModal';
 import { SourcesPanel, summaries, type SourceKind } from './SourcesPanel';
@@ -35,51 +36,6 @@ function examples(snapshot: KnowledgeSnapshot | undefined): string[] {
     ...events.slice(1, 2).map((m) => `최근 7일 일별 ${m.label}`),
     ...states.slice(0, 1).map((m) => m.label),
   ];
-}
-
-const dayTime = new Intl.DateTimeFormat('ko', {
-  month: 'short',
-  day: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-});
-
-function ConversationList({
-  conversations,
-  current,
-  onPick,
-  onNew,
-}: {
-  conversations: Conversation[];
-  current: string | null;
-  onPick: (id: string) => void;
-  onNew: () => void;
-}) {
-  return (
-    <aside className="conversations" aria-label="대화">
-      <button type="button" className="conversation-new" onClick={onNew}>
-        <Plus size={15} aria-hidden="true" />새 대화
-      </button>
-      {conversations.length === 0 ? (
-        <p className="conversations-empty">질문하면 대화가 여기에 남습니다.</p>
-      ) : (
-        <ul>
-          {conversations.map((conversation) => (
-            <li key={conversation.id}>
-              <button
-                type="button"
-                aria-current={conversation.id === current}
-                onClick={() => onPick(conversation.id)}
-              >
-                <span>{conversation.title}</span>
-                <small>{dayTime.format(new Date(conversation.updated_at))}</small>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </aside>
-  );
 }
 
 function Questions({
@@ -110,7 +66,15 @@ function Questions({
     queryFn: () => questionsApi.inConversation(projectId, current!),
     enabled: enabled && current !== null,
     refetchInterval: (query) =>
-      query.state.data?.questions.some((q) => q.status === 'running') ? 2000 : false,
+      query.state.data?.questions.some(
+        (q) => q.status === 'running' || q.ontop?.status === 'running',
+      )
+        ? 2000
+        : false,
+  });
+  const compare = useMutation({
+    mutationFn: (id: string) => questionsApi.compare(projectId, id),
+    onSuccess: (question) => refresh(question.conversation_id),
   });
   const refresh = (conversationId: string) => {
     void queryClient.invalidateQueries({ queryKey: ['conversation', projectId, conversationId] });
@@ -185,6 +149,7 @@ function Questions({
                 replying={reply.isPending}
                 onReply={(answer) => reply.mutate({ id: question.id, answer })}
                 onRemember={(index) => remember.mutate({ id: question.id, index })}
+                onCompare={() => compare.mutate(question.id)}
                 onOpenKnowledge={onOpenKnowledge}
               />
             ))}
@@ -244,7 +209,7 @@ function Questions({
           </div>
         </form>
       </main>
-      <ConversationList
+      <ConversationMenu
         conversations={conversations.data?.conversations ?? []}
         current={current}
         onPick={setCurrent}

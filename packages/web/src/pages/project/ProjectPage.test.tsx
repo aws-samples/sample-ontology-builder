@@ -3,6 +3,8 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, vi } from 'vitest';
+import { useState } from 'react';
+import { HeaderSlotContext } from '../../app/HeaderSlot';
 import { ProjectPage } from './ProjectPage';
 
 const project = { id: 'p1', name: '게임 분석', description: '', role: 'owner' };
@@ -49,6 +51,17 @@ type Question = {
   answer: unknown;
   error: string;
 };
+
+/** The page with the top bar's slot around it, as the app shell gives it. */
+function WithHeader() {
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  return (
+    <HeaderSlotContext.Provider value={slot}>
+      <div ref={setSlot} />
+      <ProjectPage />
+    </HeaderSlotContext.Provider>
+  );
+}
 
 function renderPage(
   sources: unknown[],
@@ -106,7 +119,7 @@ function renderPage(
       return Response.json({ ...project, role });
     }),
   );
-  const router = createMemoryRouter([{ path: '/projects/:projectId', element: <ProjectPage /> }], {
+  const router = createMemoryRouter([{ path: '/projects/:projectId', element: <WithHeader /> }], {
     initialEntries: ['/projects/p1'],
   });
   render(
@@ -236,7 +249,8 @@ test('an unknown word is asked back, and the chosen meaning is sent to be learne
   };
   renderPage([source], 'owner', [clarifying]);
 
-  await userEvent.click(await screen.findByRole('button', { name: /term_01 매출/ }));
+  await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
+  await userEvent.click(await screen.findByRole('menuitem', { name: /term_01 매출/ }));
   expect(await screen.findByText("'term_01'는 어떤 게임인가요?")).toBeInTheDocument();
   await userEvent.click(screen.getAllByRole('radio')[0]);
   await userEvent.click(screen.getByRole('button', { name: '지식에 더하고 다시 묻기' }));

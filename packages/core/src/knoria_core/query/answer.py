@@ -5,6 +5,7 @@ from collections.abc import Callable
 from datetime import date
 from typing import Any
 
+import sqlglot
 from pydantic import BaseModel
 
 from knoria_core.analysis.athena import QueryFailed, QueryResult
@@ -19,7 +20,11 @@ class Answer(BaseModel):
     question: str
     status: str  # answered | needs_clarification | not_answerable | failed
     spec: QuerySpec | None = None
+    # The path that wrote the SQL: the model's QuerySpec, compiled to SQL (an AST) here.
+    engine: str = "queryspec"
     sql: str = ""
+    # The same SQL laid out for reading.
+    sql_pretty: str = ""
     columns: list[str] = []
     rows: list[list[str | None]] = []
     notes: list[str] = []
@@ -81,6 +86,9 @@ def answer(
             failed = (spec, str(error))
             continue
         result.sql = compiled.sql
+        result.sql_pretty = sqlglot.parse_one(compiled.sql, dialect="trino").sql(
+            dialect="trino", pretty=True
+        )
         result.notes = [*([spec.reason] if spec.reason else []), *compiled.notes]
         started = time.monotonic()
         try:
