@@ -1,0 +1,224 @@
+from datetime import UTC, datetime
+
+import pytest
+
+from knoria_core.analysis.interpret import Filter
+from knoria_core.knowledge.edit import (
+    ColumnUpdate,
+    EditError,
+    ExclusionReject,
+    ExclusionSet,
+    JoinRemove,
+    MetricAdd,
+    MetricDefinition,
+    MetricRemove,
+    MetricUpdate,
+    ProposalAccept,
+    ProposalReject,
+    TableUpdate,
+    TermRemove,
+    TermUpdate,
+    apply_changes,
+    recorded,
+    replay,
+)
+from knoria_core.knowledge.merge import replace_source
+from knoria_core.knowledge.model import (
+    ColumnKnowledge,
+    JoinKnowledge,
+    KnowledgeSnapshot,
+    MetricKnowledge,
+    TableKnowledge,
+    TermKnowledge,
+)
+
+SALES = TableKnowledge(
+    id="dw.sales",
+    source_id="s1",
+    database="dw",
+    name="sales",
+    label="매출",
+    columns=[
+        ColumnKnowledge(name="amt", type="double"),
+        ColumnKnowledge(name="yn", type="string"),
+        ColumnKnowledge(name="flag", type="bigint"),
+        ColumnKnowledge(name="dt", type="string"),
+    ],
+)
+COUNTRY = TableKnowledge(
+    id="dw.country",
+    source_id="s1",
+    database="dw",
+    name="country",
+    columns=[ColumnKnowledge(name="cd", type="string")],
+)
+REVENUE = MetricKnowledge(
+    id="dw.sales.revenue",
+    name="revenue",
+    label="매출",
+    table="dw.sales",
+    aggregation="sum",
+    target_column="amt",
+    time_column="dt",
+)
+JOIN = JoinKnowledge(
+    id="j1",
+    child_table="dw.sales",
+    parent_table="dw.country",
+    pairs=[("yn", "cd")],
+    cardinality="N:1",
+    inner_safe=False,
+)
+
+
+def snapshot(**changes) -> KnowledgeSnapshot:
+    base = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=datetime.now(UTC),
+        analysis_runs=[],
+        tables=[SALES, COUNTRY],
+        joins=[JOIN],
+        code_domains=[],
+        concepts=[],
+        metrics=[REVENUE],
+    )
+    return base.model_copy(update=changes)
+
+
+def test_labels_descriptions_and_synonyms_change_in_place():
+    edited = apply_changes(
+        snapshot(),
+        [
+            TableUpdate(table="dw.sales", label="공통 매출", description="결제 한 줄"),
+            ColumnUpdate(table="dw.sales", column="amt", label="결제금액", synonyms=["매출액"]),
+        ],
+    )
+    sales = edited.table("dw.sales")
+    assert (sales.label, sales.description) == ("공통 매출", "결제 한 줄")
+    amt = next(c for c in sales.columns if c.name == "amt")
+    assert (amt.label, amt.synonyms) == ("결제금액", ["매출액"])
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        (MetricUpdate(metric="dw.sales.revenue", target_column="yn"), "숫자 컬럼"),
+        (MetricUpdate(metric="dw.sales.revenue", target_column="ghost"), "없는 컬럼 ghost"),
+        (
+            MetricUpdate(
+                metric="dw.sales.revenue", filters=[Filter(column="flag", op="=", value="Y")]
+            ),
+            "조건 flag",
+        ),
+        (MetricUpdate(metric="dw.sales.nope"), "없는 지표"),
+        (ColumnUpdate(table="dw.sales", column="ghost", label="x"), "없는 컬럼"),
+        (ExclusionSet(table="dw.sales", column="flag", value="Y"), "제외 값"),
+    ],
+)
+def test_an_edit_that_could_not_run_is_refused_with_its_reason(change, reason):
+    with pytest.raises(EditError, match=reason):
+        apply_changes(snapshot(), [change])
+
+
+def test_metrics_are_added_edited_and_removed():
+    added = apply_changes(
+        snapshot(),
+        [
+            MetricAdd(
+                table="dw.sales",
+                name="paid_rows",
+                definition=MetricDefinition(
+                    label="결제 건수",
+                    aggregation="count",
+                    filters=[Filter(column="yn", op="=", value="N")],
+                ),
+            ),
+            MetricUpdate(
+                metric="dw.sales.revenue",
+                filters=[Filter(column="yn", op="=", value="N")],
+                clear_time=True,
+            ),
+        ],
+    )
+    revenue = next(m for m in added.metrics if m.id == "dw.sales.revenue")
+    assert (revenue.filters[0].value, revenue.time_column) == ("N", None)
+    assert [m.id for m in added.metrics] == ["dw.sales.revenue", "dw.sales.paid_rows"]
+    removed = apply_changes(added, [MetricRemove(metric="dw.sales.paid_rows")])
+    assert [m.id for m in removed.metrics] == ["dw.sales.revenue"]
+
+
+def test_proposals_are_accepted_or_rejected():
+    proposed = REVENUE.model_copy(update={"filters": [Filter(column="yn", op="=", value="N")]})
+    waiting = snapshot(metrics=[REVENUE.model_copy(update={"proposed": proposed})])
+    accepted = apply_changes(waiting, [ProposalAccept(metric="dw.sales.revenue")])
+    assert accepted.metrics[0].filters == proposed.filters
+    assert accepted.metrics[0].proposed is None
+    rejected = apply_changes(waiting, [ProposalReject(metric="dw.sales.revenue")])
+    assert (rejected.metrics[0].filters, rejected.metrics[0].proposed) == ([], None)
+
+    columns = [
+        c.model_copy(update={"proposed_exclusion": "Y"}) if c.name == "yn" else c
+        for c in SALES.columns
+    ]
+    flagged = snapshot(tables=[SALES.model_copy(update={"columns": columns}), COUNTRY])
+    for change, rule in [
+        (ExclusionSet(table="dw.sales", column="yn", value="Y"), "Y"),
+        (ExclusionReject(table="dw.sales", column="yn"), None),
+    ]:
+        yn = next(
+            c for c in apply_changes(flagged, [change]).table("dw.sales").columns if c.name == "yn"
+        )
+        assert (yn.excludes_rows_when, yn.proposed_exclusion) == (rule, None)
+
+
+def test_terms_and_joins():
+    term = TermKnowledge(
+        term="term_01",
+        meaning="잘못된 이름",
+        source="conversation:c1",
+        added_by="alice",
+        added_at=datetime.now(UTC),
+    )
+    edited = apply_changes(
+        snapshot(terms=[term]),
+        [TermUpdate(term="term_01", meaning="카오스 제로 나이트메어"), JoinRemove(join="j1")],
+    )
+    assert edited.terms[0].meaning == "카오스 제로 나이트메어"
+    assert edited.joins == []
+    assert apply_changes(edited, [TermRemove(term="term_01")]).terms == []
+
+
+def test_the_whole_change_set_applies_or_none_of_it():
+    with pytest.raises(EditError, match="변경 2"):
+        apply_changes(
+            snapshot(),
+            [TableUpdate(table="dw.sales", label="x"), JoinRemove(join="missing")],
+        )
+
+
+def test_a_persons_corrections_outlive_a_reanalysis():
+    edited = recorded(
+        snapshot(),
+        [
+            TableUpdate(table="dw.sales", label="공통 매출"),
+            JoinRemove(join="j1"),
+            ExclusionSet(table="dw.sales", column="yn", value="Y"),
+            MetricRemove(metric="dw.sales.revenue"),
+        ],
+    )
+    # A re-analysis finds the original label, join and metric again.
+    fresh = snapshot(version=2)
+    merged, skipped = replay(replace_source(edited, fresh, "s1"))
+    assert merged.table("dw.sales").label == "공통 매출"
+    assert merged.joins == []
+    assert (
+        next(c for c in merged.table("dw.sales").columns if c.name == "yn").excludes_rows_when
+        == "Y"
+    )
+    assert merged.metrics == []
+    assert skipped == []
+    # An edit whose table is gone is skipped and named, not fatal.
+    gone, skipped = replay(merged.model_copy(update={"tables": [COUNTRY]}))
+    assert gone.tables == [COUNTRY]
+    assert skipped and "없는 테이블" in skipped[0]

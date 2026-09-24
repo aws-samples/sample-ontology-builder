@@ -83,6 +83,7 @@ def replace_source(
             "metrics": metrics,
             # Terms belong to the project's users, not to an analysis: they stay.
             "terms": active.terms,
+            "edits": active.edits,
         }
     )
 

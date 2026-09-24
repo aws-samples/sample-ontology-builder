@@ -5,7 +5,7 @@ concepts, an R2RML mapping, metric definitions) for the graph and for Ontop.
 """
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -144,6 +144,9 @@ class KnowledgeSnapshot(BaseModel):
     concepts: list[Concept]
     metrics: list[MetricKnowledge]
     terms: list[TermKnowledge] = []
+    # Changes people applied (knowledge/edit.py), in order. Each analysis replays them
+    # over what it found, so a person's correction outlives the next re-analysis.
+    edits: list[dict[str, Any]] = []
 
     def table(self, table_id: str) -> TableKnowledge:
         return next(t for t in self.tables if t.id == table_id)

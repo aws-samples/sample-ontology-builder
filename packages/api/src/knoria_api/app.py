@@ -1,10 +1,19 @@
 from fastapi import FastAPI
 
-from knoria_api import analyses, csv_sources, knowledge, projects, questions, sources
+from knoria_api import (
+    analyses,
+    csv_sources,
+    knowledge,
+    knowledge_changes,
+    projects,
+    questions,
+    sources,
+)
 from knoria_api.analysis import InlineStarter, Pipeline, Starter, StepFunctionsStarter
 from knoria_api.analysis_store import DynamoAnalysisRepository, InMemoryAnalysisRepository
 from knoria_api.artifacts import InMemoryArtifactStore, S3ArtifactStore
 from knoria_api.auth import Authenticator, build_authenticator
+from knoria_api.change_store import DynamoChangeRepository, InMemoryChangeRepository
 from knoria_api.csv_import import (
     CsvImportPipeline,
     DynamoUploadRepository,
@@ -52,6 +61,7 @@ def create_app(
         app.state.knowledge = DynamoKnowledgeRepository(settings.table_name)
         app.state.questions = DynamoQuestionRepository(settings.table_name)
         app.state.conversations = DynamoConversationRepository(settings.table_name)
+        app.state.knowledge_changes = DynamoChangeRepository(settings.table_name)
     else:
         app.state.projects = project_repository or InMemoryProjectRepository()
         app.state.sources = InMemorySourceRepository()
@@ -60,6 +70,7 @@ def create_app(
         app.state.knowledge = InMemoryKnowledgeRepository()
         app.state.questions = InMemoryQuestionRepository()
         app.state.conversations = InMemoryConversationRepository()
+        app.state.knowledge_changes = InMemoryChangeRepository()
     app.state.artifacts = (
         S3ArtifactStore(settings.artifact_bucket)
         if settings.artifact_bucket
@@ -116,13 +127,15 @@ def create_app(
     else:
         app.state.csv_import_starter = None
 
+    graph_loader = questions.graph_loader(settings.graph_loader_function_name)
+    app.state.graph_loader = graph_loader
     runner = questions.QuestionRunner(
         app.state.questions,
         app.state.knowledge,
         app.state.artifacts,
         app.state.sources,
         settings.llm_model_id,
-        on_published=questions.graph_loader(settings.graph_loader_function_name),
+        on_published=graph_loader,
     )
     if model_client:
         runner.model_client = model_client
@@ -146,4 +159,5 @@ def create_app(
     app.include_router(csv_sources.router)
     app.include_router(knowledge.router)
     app.include_router(questions.router)
+    app.include_router(knowledge_changes.router)
     return app

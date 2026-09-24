@@ -41,6 +41,7 @@ from knoria_core.analysis.interpret import InterpretationResult, bedrock_invoke,
 from knoria_core.analysis.link import Relationship, discover
 from knoria_core.analysis.profile import ScanBudget, TableProfile, partition_filter, profile_table
 from knoria_core.knowledge.assemble import assemble
+from knoria_core.knowledge.edit import replay
 from knoria_core.knowledge.merge import replace_source
 from knoria_core.knowledge.verify import verify_exclusions, verify_keys, verify_metrics
 from knoria_core.sources.catalog import Table
@@ -271,6 +272,8 @@ class Pipeline:
         snapshot = replace_source(
             load_snapshot(self.artifacts, active) if active else None, fresh, run.source_id
         )
+        # People's corrections come after the analysis: they win where both speak.
+        snapshot, _ = replay(snapshot)
         version = publish_version(
             self.artifacts,
             self.knowledge,
