@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
+  Blocks,
   ChevronDown,
   Database,
   FileSpreadsheet,
@@ -18,13 +19,27 @@ const EMPTY_ACCESS: AthenaGlueAccess = {
   region: 'ap-northeast-2',
   external_id: '',
   table_bucket: '',
+  catalog: '',
 };
 
-/** Glue and S3 Tables are one path (the customer's role, Athena); only the catalog differs. */
-type Catalog = 'glue' | 's3tables';
+/**
+ * Every way but CSV is one path (the customer's role, Athena); only the catalog differs:
+ * the account's Glue catalog, an S3 table bucket's, or one the customer made in Athena
+ * (a JDBC data source, a connector).
+ */
+type Catalog = 'glue' | 's3tables' | 'jdbc' | 'connector';
+
+const INTRO: Record<Catalog, string> = {
+  glue: 'AWS Glue Data Catalog와 Athena로 조회하는 데이터베이스를 연결합니다.',
+  s3tables:
+    'S3 테이블 버킷을 Athena로 조회합니다. 버킷이 AWS 분석 서비스와 통합돼 있어야 하고(Glue의 s3tablescatalog), 역할에 그 카탈로그를 읽을 권한이 필요합니다.',
+  jdbc: 'PostgreSQL·MySQL·Redshift·SQL Server·Oracle·Snowflake를 Athena 데이터 소스로 조회합니다. 고객 계정의 Athena에서 데이터 소스를 만든 뒤(Glue 연결, 관리형 커넥터) 그 카탈로그 이름을 입력하세요.',
+  connector:
+    'Athena 연합 커넥터(Databricks 등, Lambda)로 만든 카탈로그를 조회합니다. 역할에 그 커넥터 Lambda를 호출할 권한이 필요합니다.',
+};
 
 const METHODS: {
-  id: Catalog | 'csv' | 'jdbc';
+  id: Catalog | 'csv';
   icon: LucideIcon;
   title: string;
   caption: string;
@@ -41,13 +56,19 @@ const METHODS: {
     title: 'S3 Tables',
     caption: 'S3 테이블 버킷(Iceberg)의 네임스페이스',
   },
-  { id: 'csv', icon: FileSpreadsheet, title: 'CSV 파일', caption: '파일을 올려 테이블로 만듭니다' },
   {
     id: 'jdbc',
     icon: Plug,
     title: 'JDBC',
-    caption: 'PostgreSQL·MySQL 같은 데이터베이스에 직접 연결 · 준비 중',
+    caption: 'PostgreSQL·MySQL 등, Athena 데이터 소스로',
   },
+  {
+    id: 'connector',
+    icon: Blocks,
+    title: '커스텀 커넥터',
+    caption: 'Databricks 등, Athena 연합 커넥터로',
+  },
+  { id: 'csv', icon: FileSpreadsheet, title: 'CSV 파일', caption: '파일을 올려 테이블로 만듭니다' },
 ];
 
 /**
@@ -118,7 +139,7 @@ export function ConnectDatabaseDialog({
     if (id === 'csv') {
       close();
       onChooseCsv();
-    } else if (id !== 'jdbc') {
+    } else {
       reset();
       setCatalog(id);
     }
@@ -143,6 +164,7 @@ export function ConnectDatabaseDialog({
 
   const databases = test.data?.databases;
   const tables = catalog === 's3tables';
+  const named = catalog === 'jdbc' || catalog === 'connector';
   // Namespaces are the databases of a table bucket.
   const unit = tables ? '네임스페이스' : '데이터베이스';
   const toggle = (database: string) =>
@@ -161,7 +183,6 @@ export function ConnectDatabaseDialog({
                 key={method.id}
                 type="button"
                 className="connect-method"
-                disabled={method.id === 'jdbc'}
                 onClick={() => choose(method.id)}
               >
                 <method.icon size={20} aria-hidden="true" />
@@ -183,10 +204,8 @@ export function ConnectDatabaseDialog({
             ) : (
               <Database size={16} aria-hidden="true" />
             )}
-            {tables
-              ? 'S3 테이블 버킷을 Athena로 조회합니다. 버킷이 AWS 분석 서비스와 통합돼 있어야 하고(Glue의 s3tablescatalog), 역할에 그 카탈로그를 읽을 권한이 필요합니다.'
-              : 'AWS Glue Data Catalog와 Athena로 조회하는 데이터베이스를 연결합니다.'}{' '}
-            고객 계정의 IAM 역할로 접속하며, 데이터는 복사하지 않고 테이블·컬럼 정보만 가져옵니다.
+            {INTRO[catalog]} 고객 계정의 IAM 역할로 접속하며, 데이터는 복사하지 않고 테이블·컬럼
+            정보만 가져옵니다.
           </p>
 
           <form className="connect-step" onSubmit={submitTest}>
@@ -208,6 +227,17 @@ export function ConnectDatabaseDialog({
                 onChange={(event) => editAccess({ region: event.target.value })}
               />
             </label>
+            {named && (
+              <label className="field">
+                Athena 카탈로그
+                <input
+                  required
+                  placeholder="예: game_postgres"
+                  value={access.catalog}
+                  onChange={(event) => editAccess({ catalog: event.target.value })}
+                />
+              </label>
+            )}
             {tables && (
               <label className="field">
                 S3 테이블 버킷
@@ -252,6 +282,7 @@ export function ConnectDatabaseDialog({
                 disabled={
                   !access.role_arn.trim() ||
                   (tables && !access.table_bucket.trim()) ||
+                  (named && !access.catalog.trim()) ||
                   test.isPending
                 }
               >

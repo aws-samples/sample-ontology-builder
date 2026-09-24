@@ -70,6 +70,7 @@ test('tests access, captures the chosen databases and opens the source', async (
       region: 'ap-northeast-2',
       external_id: '',
       table_bucket: '',
+      catalog: '',
       databases: ['dw', 'meta'],
       workgroup: 'primary',
       output_location: 's3://results/',
@@ -124,10 +125,27 @@ test('changing the role discards databases found with the old one', async () => 
 test('offers the ways to connect: a catalog opens its form, CSV its own dialog', async () => {
   const { csv, closed } = renderDialog(null);
 
-  expect(screen.getByRole('button', { name: /JDBC/ })).toBeDisabled();
+  for (const name of ['AWS Glue Data Catalog', 'S3 Tables', 'JDBC', '커스텀 커넥터']) {
+    expect(screen.getByRole('button', { name: new RegExp(name) })).toBeEnabled();
+  }
   await pick('CSV 파일');
   expect(closed).toHaveBeenCalled();
   expect(csv).toHaveBeenCalled();
+});
+
+test('a JDBC database is connected through the Athena catalog made for it', async () => {
+  const calls = serve({
+    '/projects/p1/sources/athena-glue/databases': () => [200, { databases: ['public'] }],
+  });
+  await renderDialog('JDBC').chosen;
+
+  await userEvent.type(screen.getByLabelText('IAM 역할 ARN'), ROLE);
+  expect(screen.getByRole('button', { name: '연결 테스트' })).toBeDisabled();
+  await userEvent.type(screen.getByLabelText('Athena 카탈로그'), 'game_postgres');
+  await userEvent.click(screen.getByRole('button', { name: '연결 테스트' }));
+
+  expect(await screen.findByLabelText('public')).toBeInTheDocument();
+  expect(calls[0].body).toMatchObject({ catalog: 'game_postgres', table_bucket: '' });
 });
 
 test('an S3 table bucket is connected through its namespaces', async () => {

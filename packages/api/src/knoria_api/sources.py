@@ -33,14 +33,16 @@ class AthenaGlueConnector(Protocol):
 
 class BotoAthenaGlueConnector:
     def list_databases(self, access: AthenaGlueAccess, session_name: str) -> list[str]:
-        return athena_glue.list_databases(
-            athena_glue.assume(access, session_name), access.glue_catalog_id
-        )
+        session = athena_glue.assume(access, session_name)
+        if access.catalog:
+            return athena_glue.list_catalog_databases(session, access.catalog)
+        return athena_glue.list_databases(session, access.glue_catalog_id)
 
     def capture(self, config: AthenaGlueConfig, session_name: str) -> Catalog:
-        return athena_glue.capture_catalog(
-            athena_glue.assume(config, session_name), config.databases, config.glue_catalog_id
-        )
+        session = athena_glue.assume(config, session_name)
+        if config.catalog:
+            return athena_glue.capture_catalog_metadata(session, config.catalog, config.databases)
+        return athena_glue.capture_catalog(session, config.databases, config.glue_catalog_id)
 
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]

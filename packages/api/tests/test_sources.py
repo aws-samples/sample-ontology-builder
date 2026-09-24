@@ -133,3 +133,18 @@ def test_a_table_bucket_source_queries_its_own_catalog(client, project_id, as_us
     source = Source.model_validate(response.json())
     assert source.config.table_bucket == "game-lake"
     assert target_for(source, settings).catalog == "s3tablescatalog/game-lake"
+
+
+def test_a_catalog_made_in_athena_is_where_its_source_queries(
+    client, project_id, as_user, settings
+):
+    from knoria_api.source_access import target_for
+    from knoria_api.source_store import Source
+
+    response = client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "주문 DB", "config": CONFIG | {"catalog": "game_postgres"}},
+        headers=as_user("alice"),
+    )
+    source = Source.model_validate(response.json())
+    assert target_for(source, settings).catalog == "game_postgres"

@@ -3,7 +3,10 @@
 The caller runs as our DB access role; the customer role trusts that role, not the user.
 An S3 table bucket is the same path: AWS lists it in Glue as the catalog
 `s3tablescatalog/<bucket>` (its namespaces are the databases) and Athena queries it
-there, so only the catalog differs.
+there, so only the catalog differs. So is any other catalog the customer made in
+Athena: a JDBC data source (PostgreSQL, MySQL … federated through Glue), a connector
+(Databricks …) or another account's catalog. Those are read with Athena's own
+metadata API, which lists every kind of catalog the same way.
 """
 
 import re
@@ -12,7 +15,7 @@ from typing import Any
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from knoria_core.sources.catalog import Catalog, Column, Table
 
@@ -20,6 +23,8 @@ ROLE_ARN = re.compile(r"^arn:aws:iam::\d{12}:role/[\w+=,.@/-]{1,512}$")
 REGION = re.compile(r"^[a-z]{2}(-[a-z]+)+-\d$")
 TABLE_BUCKET = re.compile(r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
 TABLE_BUCKET_ARN = re.compile(r"^arn:aws:s3tables:[a-z0-9-]+:\d{12}:bucket/(?P<name>[^/]+)$")
+ATHENA_CATALOG = re.compile(r"^[A-Za-z0-9_@/-]{1,256}$")
+DEFAULT_CATALOG = "AwsDataCatalog"
 # The customer trust only admits sessions named text2sql-*.
 SESSION_PREFIX = "text2sql-knoria-"
 
@@ -36,6 +41,9 @@ class AthenaGlueAccess(BaseModel):
     external_id: str = ""
     # An S3 table bucket in the role's account; empty: the account's Glue Data Catalog.
     table_bucket: str = ""
+    # A catalog the customer made in Athena (a JDBC data source, a connector);
+    # empty: the account's Glue Data Catalog.
+    catalog: str = ""
 
     @field_validator("role_arn")
     @classmethod
@@ -63,6 +71,22 @@ class AthenaGlueAccess(BaseModel):
             raise ValueError("S3 테이블 버킷 이름 형식이 아닙니다 (소문자·숫자·하이픈 3~63자).")
         return name
 
+    @field_validator("catalog")
+    @classmethod
+    def _catalog(cls, value: str) -> str:
+        value = value.strip()
+        if value == DEFAULT_CATALOG:
+            return ""
+        if value and not ATHENA_CATALOG.match(value):
+            raise ValueError("Athena 카탈로그 이름 형식이 아닙니다 (영문·숫자·_·-·@).")
+        return value
+
+    @model_validator(mode="after")
+    def _one_catalog(self) -> AthenaGlueAccess:
+        if self.table_bucket and self.catalog:
+            raise ValueError("S3 테이블 버킷과 Athena 카탈로그는 함께 지정할 수 없습니다.")
+        return self
+
     @property
     def glue_catalog_id(self) -> str | None:
         """The Glue catalog to read; None: the account's own."""
@@ -73,7 +97,9 @@ class AthenaGlueAccess(BaseModel):
 
     @property
     def athena_catalog(self) -> str:
-        return f"s3tablescatalog/{self.table_bucket}" if self.table_bucket else "AwsDataCatalog"
+        if self.table_bucket:
+            return f"s3tablescatalog/{self.table_bucket}"
+        return self.catalog or DEFAULT_CATALOG
 
 
 class AthenaGlueConfig(AthenaGlueAccess):
@@ -172,6 +198,49 @@ def capture_catalog(
             )
             for page in pages:
                 tables += [_table(database, raw) for raw in page["TableList"]]
+    except (ClientError, BotoCoreError) as error:
+        raise SourceUnreachable(f"테이블 목록을 읽지 못했습니다. {_describe(error)}") from error
+    tables.sort(key=lambda t: (t.database, t.name))
+    return Catalog(captured_at=datetime.now(UTC), databases=sorted(databases), tables=tables)
+
+
+def list_catalog_databases(session: boto3.Session, catalog: str) -> list[str]:
+    """The databases (schemas) of a catalog made in Athena, as Athena lists them."""
+    try:
+        pages = (
+            session.client("athena").get_paginator("list_databases").paginate(CatalogName=catalog)
+        )
+        return sorted(db["Name"] for page in pages for db in page["DatabaseList"])
+    except (ClientError, BotoCoreError) as error:
+        raise SourceUnreachable(
+            f"Athena 카탈로그 {catalog}의 데이터베이스 목록을 읽지 못했습니다. {_describe(error)}"
+        ) from error
+
+
+def _metadata_table(database: str, raw: dict[str, Any]) -> Table:
+    parameters = raw.get("Parameters", {})
+    return Table(
+        database=database,
+        name=raw["Name"],
+        description=parameters.get("comment", ""),
+        table_type=raw.get("TableType", ""),
+        location=parameters.get("location", ""),
+        columns=_columns(raw.get("Columns", [])),
+        partition_keys=_columns(raw.get("PartitionKeys", [])),
+    )
+
+
+def capture_catalog_metadata(session: boto3.Session, catalog: str, databases: list[str]) -> Catalog:
+    """Every table and column of the selected databases of a catalog made in Athena."""
+    athena = session.client("athena")
+    tables: list[Table] = []
+    try:
+        for database in databases:
+            pages = athena.get_paginator("list_table_metadata").paginate(
+                CatalogName=catalog, DatabaseName=database
+            )
+            for page in pages:
+                tables += [_metadata_table(database, raw) for raw in page["TableMetadataList"]]
     except (ClientError, BotoCoreError) as error:
         raise SourceUnreachable(f"테이블 목록을 읽지 못했습니다. {_describe(error)}") from error
     tables.sort(key=lambda t: (t.database, t.name))

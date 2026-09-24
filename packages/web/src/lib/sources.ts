@@ -6,6 +6,8 @@ export type AthenaGlueAccess = {
   external_id: string;
   /** An S3 table bucket; empty: the account's Glue Data Catalog. */
   table_bucket: string;
+  /** A catalog made in Athena (a JDBC data source, a connector); empty: the Glue catalog. */
+  catalog: string;
 };
 
 export type AthenaGlueConfig = AthenaGlueAccess & {
@@ -50,12 +52,18 @@ export type Source =
   | (SourceBase & { kind: 'athena_glue'; config: AthenaGlueConfig })
   | (SourceBase & { kind: 'csv_upload'; config: CsvConfig });
 
+function catalogLabel(config: AthenaGlueConfig): string {
+  if (config.table_bucket) return `S3 Tables ${config.table_bucket} · `;
+  if (config.catalog) return `카탈로그 ${config.catalog} · `;
+  return '';
+}
+
 /** What a source reads from, in one line. */
 export function sourceSummary(source: Source): string {
   const tables = `테이블 ${source.capture?.table_count ?? 0}개`;
   return source.kind === 'csv_upload'
     ? `CSV 파일 ${source.config.tables.length}개 · ${tables}`
-    : `${source.config.table_bucket ? `S3 Tables ${source.config.table_bucket} · ` : ''}${source.config.databases.join(' · ')} · ${tables}`;
+    : `${catalogLabel(source.config)}${source.config.databases.join(' · ')} · ${tables}`;
 }
 
 export type Column = { name: string; type: string; description: string };

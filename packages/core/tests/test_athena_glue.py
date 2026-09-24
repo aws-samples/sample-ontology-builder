@@ -9,6 +9,8 @@ from knoria_core.sources.athena_glue import (
     SourceUnreachable,
     assume,
     capture_catalog,
+    capture_catalog_metadata,
+    list_catalog_databases,
     list_databases,
 )
 
@@ -185,3 +187,73 @@ def test_an_s3_table_bucket_is_read_through_its_catalog():
 def test_a_malformed_table_bucket_is_rejected():
     with pytest.raises(ValidationError):
         AthenaGlueAccess(role_arn=ROLE, region="ap-northeast-2", table_bucket="Game_Lake")
+
+
+def test_a_catalog_made_in_athena_is_read_through_athenas_metadata():
+    access = AthenaGlueAccess(role_arn=ROLE, region="ap-northeast-2", catalog="game_postgres")
+    assert access.athena_catalog == "game_postgres"
+    assert access.glue_catalog_id is None
+    # Naming the default catalog is naming none.
+    assert (
+        AthenaGlueAccess(role_arn=ROLE, region="ap-northeast-2", catalog="AwsDataCatalog").catalog
+        == ""
+    )
+
+    asked = []
+
+    class Pages:
+        def __init__(self, operation):
+            self.operation = operation
+
+        def paginate(self, **request):
+            asked.append((self.operation, request))
+            if self.operation == "list_databases":
+                return [{"DatabaseList": [{"Name": "public"}, {"Name": "billing"}]}]
+            return [
+                {
+                    "TableMetadataList": [
+                        {
+                            "Name": "orders",
+                            "TableType": "EXTERNAL_TABLE",
+                            "Columns": [
+                                {"Name": "order_id", "Type": "bigint", "Comment": "주문 번호"},
+                                {"Name": "user_id", "Type": "varchar"},
+                            ],
+                            "PartitionKeys": [],
+                            "Parameters": {"comment": "주문"},
+                        }
+                    ]
+                }
+            ]
+
+    class Athena:
+        def get_paginator(self, operation):
+            return Pages(operation)
+
+    class Session:
+        def client(self, service):
+            assert service == "athena"
+            return Athena()
+
+    assert list_catalog_databases(Session(), "game_postgres") == ["billing", "public"]
+    catalog = capture_catalog_metadata(Session(), "game_postgres", ["public"])
+    [orders] = catalog.tables
+    assert orders.qualified_name == "public.orders"
+    assert orders.description == "주문"
+    assert [(c.name, c.type, c.description) for c in orders.columns] == [
+        ("order_id", "bigint", "주문 번호"),
+        ("user_id", "varchar", ""),
+    ]
+    assert asked == [
+        ("list_databases", {"CatalogName": "game_postgres"}),
+        ("list_table_metadata", {"CatalogName": "game_postgres", "DatabaseName": "public"}),
+    ]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"catalog": "bad name"}, {"catalog": "pg", "table_bucket": "game-lake"}],
+)
+def test_a_catalog_is_one_well_formed_name(extra):
+    with pytest.raises(ValidationError):
+        AthenaGlueAccess(role_arn=ROLE, region="ap-northeast-2", **extra)
