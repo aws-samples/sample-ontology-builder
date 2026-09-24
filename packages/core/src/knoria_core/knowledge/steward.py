@@ -1,14 +1,17 @@
-"""The knowledge steward: a conversation that turns what a person says into knowledge.
+"""The knowledge steward: a conversation that grows the knowledge.
 
 A person says how something should be read ("이탈 유저는 CHURN이면서 표준 유저이고
 제외 유저가 아니다"). The steward does not write that down as said: it reads what the
 knowledge already holds (a rule may already apply to every figure, a metric may already
 say it another way), checks the words against the data (a condition that counts no one
 is a question, not a fact), says what it found, and when the person agrees proposes the
-smallest set of changes. The changes are checked like any edit and wait for review;
-nothing here changes the knowledge.
+smallest set of changes. It sees what documents said and what waits for review too,
+so it can point to a waiting change, combine several, or withdraw a duplicate. The
+changes are checked like any edit; nothing here changes the knowledge until a person
+applies them.
 
-The model has three tools: look something up, measure it, propose changes.
+This module holds what does not depend on where the steward runs: its instructions, the
+knowledge it starts from, and looking up, measuring and proposing over a snapshot.
 """
 
 import json
@@ -16,47 +19,65 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime
 from typing import Any
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, model_validator
 
 from knoria_core.analysis.athena import QueryFailed, QueryResult
-from knoria_core.knowledge.edit import Change, EditError, apply_changes
+from knoria_core.knowledge.edit import Change
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.compile import CompileError, compile_spec
 from knoria_core.query.intent import catalog
 from knoria_core.query.spec import Condition, Dimension, Measure, Period, QuerySpec
 
-MAX_ROUNDS = 8
 MAX_ROWS = 20
 
 SYSTEM = """You are the steward of this project's knowledge: the tables, their columns and
 code values, metrics, rules that leave rows out of every figure, words its people defined
-(terms) and concepts. People come to you to correct or add to it, in Korean.
+(terms), concepts and how they relate; what analysed documents say; and the changes that
+wait for review. People come to you to grow it, correct it and tidy it, in Korean.
+
+What you can see:
+- The knowledge below, and every record in full with `look_up`.
+- The analysed documents with `find_documents`, and one document's analysis (its
+  entities, statements, proposed concepts and relations) with `look_up` kind document.
+- Every change waiting for review with `pending_changes`: what it changes, where it came
+  from (a document, a conversation, an edit) and who sent it.
+- The data, with `measure`.
 
 How you work:
-- First read what the knowledge already says about what they mention, with `look_up`. Say
-  when something they ask for is already there (for example an exclusion that already
-  applies to every figure of the table) or conflicts with something that is.
+- First read what is already there: the knowledge, the documents and what waits. Say
+  when what they ask for already exists, already waits for review (point to it: it can
+  simply be applied), conflicts with something, or is said differently elsewhere.
+- Look for what belongs together: waiting changes that say the same thing from several
+  documents or conversations, a concept a document proposes that the data already has
+  under another name, a relation a document names that the knowledge lacks. Suggest
+  combining them into one proposal, applying a waiting one as it is, withdrawing a
+  duplicate, and what else the knowledge could learn from it (a term, a relation, a
+  metric), or what is wrong or stale and should be removed.
 - When they name columns, values or a condition, check it against the data with `measure`
   before agreeing: count the rows, see which values a column holds, compare with and
   without a condition. A condition that counts no one, or values that do not exist, is a
   question to ask, not a fact to record. Say what you measured and the numbers.
+- Do not invent what a business means by a word. What the data, a document or the person
+  says is evidence; what you guess is a question.
 - Ask when it is unclear what they mean or which of several readings they want. Keep to
   one or two questions at a time.
-- When you and the person agree, call `propose` with the smallest set of changes that
-  says it: prefer updating an existing metric or term over adding a near-duplicate; a
-  word people use goes in a term that refers to the table, columns and values; a figure
-  goes in a metric. Only name tables, columns and values that exist. Then say in one or
-  two sentences what the proposal does. Proposing changes nothing: the person accepts it,
-  and an editor applies it.
+- When you and the person agree, call `propose` once with the smallest change that says
+  it: prefer updating an existing record over adding a near-duplicate. `changes` are new
+  edits; `applies` names waiting change sets to apply as they are, with it; `replaces`
+  names waiting change sets it takes the place of, which are withdrawn (put in `changes`
+  whatever of them should still happen). Only name tables, columns, values, concepts and
+  change sets that exist. Then say in one or two sentences what it does and ask whether
+  to apply it. Proposing changes nothing: the person applies it, or sends it for review.
 - Answer in Korean, briefly and plainly. Use the labels people see (결제금액), with the
-  column in parentheses when it helps (payment_amount). Do not show SQL unless asked.
+  column in parentheses when it helps (payment_amount). Do not show SQL or ids unless asked.
 """
 
 
 class LookUp(BaseModel):
-    kind: str = Field(description="table | metric | term | concept | code_list")
+    kind: str = Field(description="table | metric | term | concept | code_list | document | change")
     id: str = Field(
-        description="database.table, a metric id, a term, a concept name, or a code list id"
+        description="database.table, a metric id, a term, a concept name, a code list id, "
+        "a document id or a change set id"
     )
 
 
@@ -71,7 +92,21 @@ class MeasureInput(BaseModel):
 
 class Proposal(BaseModel):
     summary: str = Field(description="한국어 한두 문장: 이 변경이 무엇을 하는지")
-    changes: list[Change] = Field(min_length=1)
+    changes: list[Change] = []
+    applies: list[str] = Field(
+        default=[], description="ids of waiting change sets to apply as they are, with it"
+    )
+    replaces: list[str] = Field(
+        default=[], description="ids of waiting change sets this takes the place of (withdrawn)"
+    )
+
+    @model_validator(mode="after")
+    def _does_something(self) -> Proposal:
+        if not (self.changes or self.applies or self.replaces):
+            raise ValueError("changes, applies or replaces must name something")
+        if set(self.applies) & set(self.replaces):
+            raise ValueError("a change set cannot be both applied and replaced")
+        return self
 
 
 class Check(BaseModel):
@@ -82,41 +117,6 @@ class Check(BaseModel):
     columns: list[str] = []
     rows: list[list[str | None]] = []
     error: str = ""
-
-
-class StewardTurn(BaseModel):
-    """What one turn of the conversation produced."""
-
-    text: str
-    checks: list[Check] = []
-    proposal: Proposal | None = None
-    # The model's side of the turn, to continue from next time.
-    transcript: list[dict[str, Any]]
-    tokens: dict[str, int] = {}
-
-
-def _tool(name: str, description: str, model: type[BaseModel]) -> dict[str, Any]:
-    schema = model.model_json_schema()
-    schema.pop("title", None)
-    return {"toolSpec": {"name": name, "description": description, "inputSchema": {"json": schema}}}
-
-
-TOOLS = [
-    _tool("look_up", "Read what the knowledge holds about one thing, in full.", LookUp),
-    _tool(
-        "measure",
-        "Run a measurement over the data through the query compiler: a published metric "
-        "or an ad-hoc aggregate, optionally grouped and filtered. Rules that leave rows out "
-        "of a table's figures apply as they do for every answer. Returns up to 20 rows.",
-        MeasureInput,
-    ),
-    _tool(
-        "propose",
-        "Propose changes to the knowledge once the person agrees. For term.add, leave "
-        "source, added_by and added_at empty: they are filled in.",
-        Proposal,
-    ),
-]
 
 
 def look_up(snapshot: KnowledgeSnapshot, request: LookUp) -> dict[str, Any]:
@@ -179,7 +179,7 @@ def measure(
     )
 
 
-def _stamped(raw: dict[str, Any], author: str, source: str) -> dict[str, Any]:
+def stamped(raw: dict[str, Any], author: str, source: str) -> dict[str, Any]:
     """A term the model proposes is the person's, taught in this conversation."""
     changes = []
     for change in raw.get("changes", []):
@@ -221,100 +221,3 @@ def context_of(snapshot: KnowledgeSnapshot, today: date) -> list[dict[str, Any]]
         {"cachePoint": {"type": "default"}},
         {"text": f"오늘은 {today.isoformat()}입니다. 지식 버전 v{snapshot.version}."},
     ]
-
-
-def converse(
-    snapshot: KnowledgeSnapshot,
-    transcript: list[dict[str, Any]],
-    message: str,
-    *,
-    client: Any,
-    model_id: str,
-    run_sql: Callable[[str, str], QueryResult],
-    today: date,
-    author: str,
-    source: str,
-) -> StewardTurn:
-    """One turn: the person's `message` after the conversation so far, answered with
-    whatever looking up and measuring it takes."""
-    messages = [*transcript, {"role": "user", "content": [{"text": message}]}]
-    system = context_of(snapshot, today)
-    checks: list[Check] = []
-    proposal: Proposal | None = None
-    tokens = {"input": 0, "cached": 0, "output": 0}
-    for _ in range(MAX_ROUNDS):
-        response = client.converse(
-            modelId=model_id,
-            system=system,
-            messages=messages,
-            toolConfig={"tools": TOOLS},
-            inferenceConfig={"maxTokens": 4000},
-        )
-        usage = response.get("usage", {})
-        tokens["input"] += usage.get("inputTokens", 0)
-        tokens["cached"] += usage.get("cacheReadInputTokens", 0)
-        tokens["output"] += usage.get("outputTokens", 0)
-        reply = response["output"]["message"]
-        messages.append(reply)
-        uses = [b["toolUse"] for b in reply["content"] if "toolUse" in b]
-        if response.get("stopReason") != "tool_use" or not uses:
-            text = "\n".join(b["text"] for b in reply["content"] if "text" in b).strip()
-            return StewardTurn(
-                text=text,
-                checks=checks,
-                proposal=proposal,
-                transcript=messages,
-                tokens=tokens,
-            )
-        results = []
-        for use in uses:
-            content, failed = _run_tool(use, snapshot, run_sql, author, source)
-            if isinstance(content, Check):
-                checks.append(content)
-                failed = bool(content.error)
-                content = content.model_dump(exclude={"label"})
-            if isinstance(content, Proposal):
-                proposal = content
-                content = {"ok": "제안을 기록했습니다. 사람이 받아들이면 대기 변경이 됩니다."}
-            results.append(
-                {
-                    "toolResult": {
-                        "toolUseId": use["toolUseId"],
-                        "content": [{"json": content}],
-                        **({"status": "error"} if failed else {}),
-                    }
-                }
-            )
-        # Every result of one reply goes back in one message.
-        messages.append({"role": "user", "content": results})
-    return StewardTurn(
-        text="확인할 것이 많아 여기서 멈췄습니다. 무엇을 먼저 볼지 알려 주세요.",
-        checks=checks,
-        proposal=proposal,
-        transcript=messages,
-        tokens=tokens,
-    )
-
-
-def _run_tool(
-    use: dict[str, Any],
-    snapshot: KnowledgeSnapshot,
-    run_sql: Callable[[str, str], QueryResult],
-    author: str,
-    source: str,
-) -> tuple[Any, bool]:
-    """A tool's result and whether it failed; a failure goes back for the model to fix."""
-    name, raw = use["name"], use.get("input") or {}
-    try:
-        if name == "look_up":
-            found = look_up(snapshot, LookUp.model_validate(raw))
-            return found, "error" in found
-        if name == "measure":
-            return measure(snapshot, MeasureInput.model_validate(raw), run_sql), False
-        if name == "propose":
-            proposal = Proposal.model_validate(_stamped(raw, author, source))
-            apply_changes(snapshot, proposal.changes)  # checked like any edit
-            return proposal, False
-    except (ValidationError, EditError) as error:
-        return {"error": str(error)[:2000]}, True
-    return {"error": f"알 수 없는 도구 {name}"}, True

@@ -167,14 +167,6 @@ def create_app(
         if settings.question_function_name
         else questions.InlineQuestionStarter(runner)
     )
-    # The steward answers in the same worker as questions.
-    app.state.chat_starter = (
-        knowledge_chat.LambdaChatStarter(settings.question_function_name)
-        if settings.question_function_name
-        else knowledge_chat.InlineChatStarter(
-            knowledge_chat.ChatRunner(app.state.knowledge_chats, app.state.artifacts, runner)
-        )
-    )
 
     app.state.document_files = (
         S3DocumentFiles(settings.document_bucket)

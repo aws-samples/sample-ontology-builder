@@ -1,0 +1,110 @@
+"""The steward as a Strands agent: the instructions and knowledge it starts from, and its
+tools bound to one conversation's desk."""
+
+from datetime import date
+from typing import Any
+
+from pydantic import ValidationError
+from strands import Agent, tool
+from strands.models import BedrockModel, Model
+
+from knoria_core.knowledge.steward import (
+    LookUp,
+    MeasureInput,
+    Proposal,
+    context_of,
+    stamped,
+)
+from knoria_core.query.spec import Condition, Dimension, Measure, Period
+from knoria_steward.desk import Desk
+
+PROPOSAL_SCHEMA = {k: v for k, v in Proposal.model_json_schema().items() if k != "title"}
+
+
+def tools_for(desk: Desk, source: str) -> list[Any]:
+    @tool
+    def look_up(kind: str, id: str) -> dict[str, Any]:
+        """Read one thing in full. kind: table (database.table), metric (id), term,
+        concept (name), code_list (id), document (id) or change (a waiting change set id).
+        """
+        return desk.look_up(LookUp(kind=kind, id=id))
+
+    @tool
+    def find_documents(query: str = "") -> dict[str, Any]:
+        """The analysed documents, newest first, with their summary, the concepts they
+        name and how many of their proposed changes still wait. `query` narrows to those
+        whose name or summary mentions it."""
+        return desk.find_documents(query)
+
+    @tool
+    def pending_changes(origin: str = "") -> dict[str, Any]:
+        """Every change set waiting for review, oldest first, with its changes, origin
+        (document:{id}, chat:{id}, or empty for an edit) and author. `origin` narrows to
+        one origin."""
+        return desk.pending_changes(origin)
+
+    @tool
+    def measure(
+        measures: list[Measure],
+        dimensions: list[Dimension] | None = None,
+        filters: list[Condition] | None = None,
+        period: Period | None = None,
+    ) -> dict[str, Any]:
+        """Run a measurement over the data through the query compiler: a published metric
+        or an ad-hoc aggregate, optionally grouped and filtered. Rules that leave rows out
+        of a table's figures apply as they do for every answer. Returns up to 20 rows."""
+        check = desk.measure(
+            MeasureInput(
+                measures=measures,
+                dimensions=dimensions or [],
+                filters=filters or [],
+                period=period,
+            )
+        )
+        return check.model_dump(exclude={"label"})
+
+    # The model sees what a change is; the input stays raw until a term is stamped as the
+    # person's, then it is checked like any edit.
+    @tool(inputSchema={"json": PROPOSAL_SCHEMA})
+    def propose(
+        summary: str,
+        changes: list[dict[str, Any]] | None = None,
+        applies: list[str] | None = None,
+        replaces: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Propose, once the person agrees, what to do to the knowledge: new `changes`,
+        waiting change sets to apply as they are (`applies`), and waiting change sets this
+        takes the place of (`replaces`, withdrawn). For term.add leave source, added_by and
+        added_at empty: they are filled in."""
+        raw = {
+            "summary": summary,
+            "changes": changes or [],
+            "applies": applies or [],
+            "replaces": replaces or [],
+        }
+        try:
+            proposal = Proposal.model_validate(stamped(raw, desk.user, source))
+        except ValidationError as error:
+            return {"error": str(error)[:2000]}
+        return desk.propose(proposal)
+
+    return [look_up, find_documents, pending_changes, measure, propose]
+
+
+def steward_agent(
+    desk: Desk,
+    *,
+    model_id: str,
+    region: str,
+    today: date,
+    source: str,
+    messages: list[dict[str, Any]],
+    model: Model | None = None,
+) -> Agent:
+    return Agent(
+        model=model or BedrockModel(model_id=model_id, region_name=region, max_tokens=16000),
+        system_prompt=context_of(desk.snapshot, today),
+        tools=tools_for(desk, source),
+        messages=messages,
+        callback_handler=None,
+    )

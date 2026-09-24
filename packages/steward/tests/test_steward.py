@@ -1,0 +1,211 @@
+import asyncio
+import json
+from datetime import UTC, datetime
+
+import pytest
+from strands.models import Model
+
+from knoria_api.artifacts import InMemoryArtifactStore
+from knoria_api.change_store import InMemoryChangeRepository, new_change_set
+from knoria_api.chat_store import InMemoryChatRepository, load_transcript
+from knoria_api.document_store import InMemoryDocumentRepository
+from knoria_api.question_store import InMemoryQuestionRepository
+from knoria_api.repository import InMemoryProjectRepository, Project
+from knoria_core.documents.model import Document
+from knoria_core.knowledge.edit import TermAdd
+from knoria_core.knowledge.model import (
+    ColumnKnowledge,
+    KnowledgeSnapshot,
+    TableKnowledge,
+    TermKnowledge,
+)
+from knoria_core.knowledge.steward import Check
+from knoria_steward.conversation import Services, turn
+
+NOW = datetime(2026, 9, 24, 10, tzinfo=UTC)
+SNAPSHOT = KnowledgeSnapshot(
+    project_id="p",
+    version=3,
+    created_at=NOW,
+    analysis_runs=[],
+    tables=[
+        TableKnowledge(
+            id="dw.sales",
+            source_id="s",
+            database="dw",
+            name="sales",
+            role="event",
+            columns=[ColumnKnowledge(name="guid", type="string", role="identifier")],
+        )
+    ],
+    joins=[],
+    code_domains=[],
+    concepts=[],
+    metrics=[],
+)
+
+
+def term(word: str, by: str = "bob") -> TermAdd:
+    return TermAdd(
+        term=TermKnowledge(
+            term=word,
+            meaning=f"{word}의 뜻",
+            refers=[{"table": "dw.sales"}],
+            source="document:d1",
+            added_by=by,
+            added_at=NOW,
+        )
+    )
+
+
+class Scripted(Model):
+    """A model that says the given things, one reply per call: text, or a tool use."""
+
+    def __init__(self, *replies):
+        self.replies = list(replies)
+        self.seen: list[list] = []
+
+    def update_config(self, **config):
+        pass
+
+    def get_config(self):
+        return {}
+
+    async def structured_output(self, *args, **kwargs):
+        raise NotImplementedError
+        yield
+
+    async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+        self.seen.append([m["role"] for m in messages])
+        reply = self.replies.pop(0)
+        yield {"messageStart": {"role": "assistant"}}
+        if isinstance(reply, str):
+            yield {"contentBlockStart": {"start": {}}}
+            yield {"contentBlockDelta": {"delta": {"text": reply}}}
+            yield {"contentBlockStop": {}}
+            yield {"messageStop": {"stopReason": "end_turn"}}
+            return
+        name, given, use_id = reply
+        yield {"contentBlockStart": {"start": {"toolUse": {"toolUseId": use_id, "name": name}}}}
+        yield {"contentBlockDelta": {"delta": {"toolUse": {"input": json.dumps(given)}}}}
+        yield {"contentBlockStop": {}}
+        yield {"messageStop": {"stopReason": "tool_use"}}
+
+
+@pytest.fixture
+def services():
+    projects = InMemoryProjectRepository()
+    projects.create(Project("p", "p", "", NOW, NOW), "alice")
+    documents = InMemoryDocumentRepository()
+    documents.put(
+        Document(
+            id="d1",
+            project_id="p",
+            name="memo.md",
+            media_type="text/markdown",
+            uploaded_by="alice",
+            uploaded_at=NOW,
+            status="analyzed",
+            summary="운영 계획",
+        )
+    )
+    measured: list = []
+
+    def measurer(project_id, user):
+        def run(request):
+            measured.append((project_id, user, request))
+            return Check(label=request.measures[0].label, columns=["n"], rows=[["7"]])
+
+        return run
+
+    found = Services(
+        projects=projects,
+        chats=InMemoryChatRepository(),
+        changes=InMemoryChangeRepository(),
+        documents=documents,
+        questions=InMemoryQuestionRepository(),
+        artifacts=InMemoryArtifactStore(),
+        snapshot=lambda project_id, user: SNAPSHOT,
+        measurer=measurer,
+        model_id="m",
+        region="ap-northeast-2",
+    )
+    found.measured = measured
+    return found
+
+
+def talk(services, payload, user="alice"):
+    async def run():
+        return [event async for event in turn(services, user, payload)]
+
+    return asyncio.run(run())
+
+
+def test_a_turn_about_a_document_sees_what_waits_and_proposes_combining_it(services):
+    first = new_change_set("p", [term("결제건")], title="문서", author="bob", base_version=3)
+    second = new_change_set("p", [term("결제 건")], title="문서", author="bob", base_version=3)
+    for change in (first, second):
+        services.changes.put(change.model_copy(update={"origin": "document:d1"}))
+    services.model = Scripted(
+        ("pending_changes", {"origin": "document:d1"}, "t1"),
+        ("measure", {"measures": [{"metric": "dw.sales.rows", "label": "건수"}]}, "t2"),
+        (
+            "propose",
+            {"summary": "같은 용어 둘을 하나로", "applies": [second.id], "replaces": [first.id]},
+            "t3",
+        ),
+        "같은 뜻의 대기 변경 둘을 하나로 묶었습니다. 반영할까요?",
+    )
+    events = talk(
+        services,
+        {
+            "project_id": "p",
+            "message": "이 문서 제안 정리해 줘",
+            "about": {"kind": "document", "id": "d1"},
+        },
+    )
+    kinds = [e["type"] for e in events]
+    assert kinds[0] == "chat" and kinds[-1] == "done"
+    assert [e["name"] for e in events if e["type"] == "tool"] == [
+        "pending_changes",
+        "measure",
+        "propose",
+    ]
+    assert [e["check"]["rows"] for e in events if e["type"] == "check"] == [[["7"]]]
+    assert "".join(e["text"] for e in events if e["type"] == "text").endswith("반영할까요?")
+
+    chat = events[-1]["chat"]
+    assert (chat["status"], chat["about"]["title"]) == ("idle", "memo.md")
+    reply = chat["messages"][-1]
+    assert reply["proposal"]["applies"] == [second.id]
+    assert reply["proposal"]["replaces"] == [first.id]
+    # The measurement ran for this person in this project.
+    assert services.measured[0][:2] == ("p", "alice")
+    # The steward was told what the conversation is about, and continues from it.
+    stored = services.chats.get("p", chat["id"])
+    transcript = load_transcript(services.artifacts, stored)
+    assert "memo.md" in transcript[0]["content"][0]["text"]
+    assert [m["role"] for m in transcript][-1] == "assistant"
+
+
+def test_a_proposal_naming_what_does_not_wait_goes_back_to_the_model(services):
+    services.model = Scripted(
+        ("propose", {"summary": "없는 것", "applies": ["change-gone"]}, "t1"),
+        "그 변경은 이미 처리되었네요.",
+    )
+    events = talk(services, {"project_id": "p", "message": "반영해 줘"})
+    chat = events[-1]["chat"]
+    assert chat["messages"][-1]["proposal"] is None
+    stored = services.chats.get("p", chat["id"])
+    result = load_transcript(services.artifacts, stored)[2]["content"][0]["toolResult"]
+    assert "기다리는 변경이 아닙니다" in json.dumps(result, ensure_ascii=False)
+
+
+def test_only_members_talk_and_a_conversation_is_its_starters(services):
+    [refused] = talk(services, {"project_id": "p", "message": "안녕"}, user="mallory")
+    assert (refused["type"], refused["status"]) == ("error", 404)
+    services.model = Scripted("안녕하세요")
+    chat = talk(services, {"project_id": "p", "message": "안녕"})[-1]["chat"]
+    services.projects.add_member("p", "bob", services.projects.role_of("p", "alice"))
+    [other] = talk(services, {"project_id": "p", "message": "이어서", "chat_id": chat["id"]}, "bob")
+    assert (other["type"], other["status"]) == ("error", 404)

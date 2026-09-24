@@ -53,7 +53,7 @@ def _active(knowledge, artifacts, project_id: str):
     return load_snapshot(artifacts, version)
 
 
-def _apply(
+def apply_sets(
     request: Request, knowledge, artifacts, sets: list[ChangeSet], user: str
 ) -> list[ChangeSet]:
     """Apply `sets` in order as one new version; each is marked applied in it."""
@@ -126,12 +126,12 @@ def propose(
         base_version=snapshot.version,
     )
     if body.apply:
-        [change] = _apply(request, knowledge, artifacts, [change], principal.sub)
+        [change] = apply_sets(request, knowledge, artifacts, [change], principal.sub)
     changes.put(change)
     return change
 
 
-def _pending(changes: ChangeRepository, project_id: str, change_id: str) -> ChangeSet:
+def pending_set(changes: ChangeRepository, project_id: str, change_id: str) -> ChangeSet:
     change = changes.get(project_id, change_id)
     if change is None:
         raise HTTPException(404, "변경을 찾을 수 없습니다.")
@@ -152,8 +152,8 @@ def apply(
     changes: Changes,
 ) -> ChangeSet:
     require(projects, project_id, principal.sub, Role.EDITOR)
-    [change] = _apply(
-        request, knowledge, artifacts, [_pending(changes, project_id, change_id)], principal.sub
+    [change] = apply_sets(
+        request, knowledge, artifacts, [pending_set(changes, project_id, change_id)], principal.sub
     )
     changes.put(change)
     return change
@@ -177,10 +177,10 @@ def apply_together(
     """Apply several pending change sets as one version, oldest first."""
     require(projects, project_id, principal.sub, Role.EDITOR)
     pending = sorted(
-        (_pending(changes, project_id, i) for i in dict.fromkeys(body.ids)),
+        (pending_set(changes, project_id, i) for i in dict.fromkeys(body.ids)),
         key=lambda c: c.created_at,
     )
-    applied = _apply(request, knowledge, artifacts, pending, principal.sub)
+    applied = apply_sets(request, knowledge, artifacts, pending, principal.sub)
     for change in applied:
         changes.put(change)
     return ChangeList(changes=applied)
@@ -195,7 +195,7 @@ def discard(
     changes: Changes,
 ) -> ChangeSet:
     _, role = require(projects, project_id, principal.sub, Role.VIEWER)
-    change = _pending(changes, project_id, change_id)
+    change = pending_set(changes, project_id, change_id)
     if change.author != principal.sub and not role.allows(Role.EDITOR):
         raise HTTPException(403, "다른 사람의 제안은 편집 권한이 있어야 거둘 수 있습니다.")
     discarded = change.model_copy(

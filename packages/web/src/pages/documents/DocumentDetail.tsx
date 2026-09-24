@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, ExternalLink, RefreshCw, Trash2, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ExternalLink, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '../../components/Button';
 import { refetchWhile } from '../../lib/activity';
@@ -19,6 +19,7 @@ import {
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { DraftProvider, PendingChanges } from '../source/KnowledgeEditor';
 import { useKnowledge } from '../source/KnowledgeView';
+import { StewardChat } from '../project/StewardChat';
 import { DocumentViewer, type Mark } from './DocumentViewer';
 
 type Tab = 'summary' | 'entities' | 'relations' | 'statements' | 'proposals';
@@ -138,6 +139,7 @@ export function DocumentDetail({
   const knowledge = useKnowledge(projectId);
   const [tab, setTab] = useState<Tab>('summary');
   const [chosen, setChosen] = useState<Chosen>(null);
+  const [talking, setTalking] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const doc = useQuery({
     queryKey: ['document', projectId, documentId],
@@ -315,19 +317,33 @@ export function DocumentDetail({
               choose({ kind, id: rest }, kind === 'entity' ? 'entities' : undefined);
             }}
           />
-          <aside className="knowledge-inspector document-analysis" aria-label="분석 결과">
-            <Analysis
+          {talking ? (
+            <StewardChat
               projectId={projectId}
-              documentId={documentId}
-              analysis={analysis.data}
-              snapshot={knowledge.data?.snapshot}
+              start={{
+                about: { kind: 'document', id: documentId, title: d.name },
+                seed: '이 문서의 제안을 검토해 줘. ',
+              }}
               canEdit={canEdit}
-              tab={tab}
-              chosen={chosen}
-              onTab={setTab}
-              onChoose={choose}
+              embedded
+              onClose={() => setTalking(false)}
             />
-          </aside>
+          ) : (
+            <aside className="knowledge-inspector document-analysis" aria-label="분석 결과">
+              <Analysis
+                projectId={projectId}
+                documentId={documentId}
+                analysis={analysis.data}
+                snapshot={knowledge.data?.snapshot}
+                canEdit={canEdit}
+                tab={tab}
+                chosen={chosen}
+                onTab={setTab}
+                onChoose={choose}
+                onDiscuss={() => setTalking(true)}
+              />
+            </aside>
+          )}
         </div>
       )}
     </div>
@@ -344,6 +360,7 @@ function Analysis({
   chosen,
   onTab,
   onChoose,
+  onDiscuss,
 }: {
   projectId: string;
   documentId: string;
@@ -354,6 +371,8 @@ function Analysis({
   chosen: Chosen;
   onTab: (tab: Tab) => void;
   onChoose: (chosen: Chosen, tab?: Tab) => void;
+  /** Talks the proposals through with the knowledge steward. */
+  onDiscuss: () => void;
 }) {
   const conceptLabel = (name: string) =>
     snapshot?.concepts?.find((c) => c.name === name)?.label ??
@@ -582,6 +601,15 @@ function Analysis({
               이 문서가 지식에 없는 개념·관계를 보았습니다. 반영하면 다른 문서에서도 같은 개념으로
               읽습니다. 각 제안의 근거를 눌러 원문에서 확인하세요.
             </p>
+            <button type="button" className="document-discuss" onClick={onDiscuss}>
+              <Sparkles size={15} aria-hidden="true" />
+              <span>
+                <strong>지식 담당과 검토하기</strong>
+                <small>
+                  이미 있는 지식·다른 문서·대기 변경과 맞춰 보고 묶거나 고쳐서 반영합니다
+                </small>
+              </span>
+            </button>
             <ul className="item-list">
               {analysis.class_proposals.map((p) => (
                 <li key={p.name} className="item proposal" data-open={isChosen('proposal', p.name)}>

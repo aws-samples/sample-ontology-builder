@@ -14,6 +14,12 @@ export function setAccessTokenSource(source: () => string | undefined) {
   accessToken = source;
 }
 
+/** The signed-in person's authorization, for calls that do not go through `request`. */
+export function authorization(): Record<string, string> {
+  const token = accessToken();
+  return token ? { authorization: `Bearer ${token}` } : {};
+}
+
 /** FastAPI sends a string, or for validation errors a list of { msg } objects. */
 function errorMessage(detail: unknown): string {
   if (typeof detail === 'string') return detail;

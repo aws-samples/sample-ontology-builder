@@ -45,6 +45,7 @@ from knoria_api.source_store import SourceRepository
 from knoria_core.analysis.athena import QueryResult
 from knoria_core.knowledge.edit import TermAdd, apply_changes
 from knoria_core.knowledge.model import KnowledgeSnapshot, TermKnowledge
+from knoria_core.knowledge.steward import Check, MeasureInput, measure
 from knoria_core.query.answer import Answer, answer
 from knoria_core.query.terms import (
     term_from_assumption,
@@ -175,6 +176,11 @@ class QuestionRunner:
             if isinstance(change, TermAdd)
         ]
         return apply_changes(snapshot, taught) if taught else snapshot
+
+    def measure(self, project_id: str, user: str, request: MeasureInput) -> Check:
+        """A steward's measurement over the knowledge its person sees."""
+        snapshot = self.snapshot(project_id, user)
+        return measure(snapshot, request, self.sql_runner(project_id, snapshot))
 
     def ask(
         self,

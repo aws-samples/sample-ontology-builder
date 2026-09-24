@@ -939,3 +939,43 @@
     display: none;
   }
 }
+
+/* Talking a document's proposals through with the knowledge steward */
+.document-discuss {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 12px;
+  padding: 10px 13px;
+  border: 1px solid rgb(var(--teal-rgb) / 40%);
+  border-radius: 12px;
+  background: rgb(var(--teal-rgb) / 9%);
+  color: var(--brand);
+  text-align: left;
+  transition: background 160ms ease;
+}
+
+.document-discuss:hover {
+  background: rgb(var(--teal-rgb) / 16%);
+}
+
+.document-discuss span {
+  display: grid;
+  gap: 2px;
+}
+
+.document-discuss strong {
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.document-discuss small {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.document-body > .steward-panel.embedded {
+  align-self: stretch;
+  animation: steward-in 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}

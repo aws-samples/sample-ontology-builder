@@ -1,0 +1,19 @@
+[project]
+name = "knoria-steward"
+version = "0.1.0"
+description = "Knoria knowledge steward: a Strands agent on Bedrock AgentCore Runtime"
+requires-python = ">=3.14"
+dependencies = [
+    "bedrock-agentcore>=1.1.5,<1.2.0",
+    "knoria-api",
+    "knoria-core",
+    "strands-agents>=1.50.2",
+]
+
+[tool.uv.sources]
+knoria-api = { workspace = true }
+knoria-core = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.12.0,<0.13.0"]
+build-backend = "uv_build"

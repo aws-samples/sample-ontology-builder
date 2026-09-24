@@ -19,10 +19,19 @@ from knoria_core.knowledge.steward import Check
 
 
 class ChatProposal(BaseModel):
+    """What the steward proposed: new changes, waiting change sets to apply with them, and
+    waiting change sets they take the place of."""
+
     summary: str
-    changes: list[Change]
-    # The pending change set it became, once the person accepted it.
+    changes: list[Change] = []
+    applies: list[str] = []
+    replaces: list[str] = []
+    # Sent for review, or applied by an editor; undecided until then.
+    decided: Literal["review", "applied"] | None = None
+    # The change set its own changes became, if it had any.
     change_id: str | None = None
+    # The version it became part of, once applied.
+    applied_version: int | None = None
 
 
 class ChatMessage(BaseModel):
@@ -34,11 +43,11 @@ class ChatMessage(BaseModel):
 
 
 class ChatAbout(BaseModel):
-    """The answer a conversation started from."""
+    """What a conversation started from: an answer, or a document."""
 
-    question_id: str
-    question: str
-    reading: str = ""
+    kind: Literal["question", "document"]
+    id: str
+    title: str
 
 
 class KnowledgeChat(BaseModel):

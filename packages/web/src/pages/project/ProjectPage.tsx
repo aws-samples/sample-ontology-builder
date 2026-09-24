@@ -156,7 +156,10 @@ function Questions({
                 onCompare={() => compare.mutate(question.id)}
                 onOpenKnowledge={onOpenKnowledge}
                 onDiscuss={(seed) =>
-                  setSteward({ questionId: question.id, question: question.question, seed })
+                  setSteward({
+                    about: { kind: 'question', id: question.id, title: question.question },
+                    seed,
+                  })
                 }
               />
             ))}
@@ -227,7 +230,7 @@ function Questions({
       />
       {steward && (
         <StewardChat
-          key={`${steward.questionId}:${steward.seed}`}
+          key={`${steward.about?.id}:${steward.seed}`}
           projectId={projectId}
           start={steward}
           canEdit={canEdit}

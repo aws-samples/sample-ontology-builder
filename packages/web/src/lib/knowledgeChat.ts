@@ -1,7 +1,8 @@
-import { request } from './api';
+import { ApiError, authorization, request } from './api';
 import type { Change } from './knowledge';
 
-// A conversation with the knowledge steward. Mirrors knoria_api/chat_store.py.
+// A conversation with the knowledge steward. Mirrors knoria_api/chat_store.py; turns are
+// answered by the steward agent (knoria_steward), streamed from `/steward/invocations`.
 
 export type ChatCheck = {
   label: string;
@@ -11,7 +12,17 @@ export type ChatCheck = {
   error: string;
 };
 
-export type ChatProposal = { summary: string; changes: Change[]; change_id: string | null };
+export type ChatProposal = {
+  summary: string;
+  changes: Change[];
+  /** Waiting change sets to apply as they are, with it. */
+  applies: string[];
+  /** Waiting change sets it takes the place of: withdrawn when it is decided. */
+  replaces: string[];
+  decided: 'review' | 'applied' | null;
+  change_id: string | null;
+  applied_version: number | null;
+};
 
 export type ChatMessage = {
   role: 'user' | 'assistant';
@@ -21,34 +32,89 @@ export type ChatMessage = {
   proposal: ChatProposal | null;
 };
 
+export type ChatAbout = { kind: 'question' | 'document'; id: string; title: string };
+
 export type KnowledgeChat = {
   id: string;
   title: string;
   status: 'idle' | 'thinking' | 'failed';
   error: string;
-  about: { question_id: string; question: string; reading: string } | null;
+  about: ChatAbout | null;
   messages: ChatMessage[];
   knowledge_version: number | null;
   updated_at: string;
 };
 
+/** What one turn shows while it happens. */
+export type TurnEvent =
+  | { type: 'chat' | 'done'; chat: KnowledgeChat }
+  | { type: 'text'; text: string }
+  | { type: 'tool'; name: string }
+  | { type: 'check'; check: ChatCheck }
+  | { type: 'error'; message: string; status?: number };
+
+export type TurnInput = {
+  projectId: string;
+  message: string;
+  chatId?: string | null;
+  about?: Pick<ChatAbout, 'kind' | 'id'> | null;
+};
+
 const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/knowledge/chats`;
 const one = (projectId: string, id: string) => `${base(projectId)}/${encodeURIComponent(id)}`;
+
+/** AgentCore keeps a conversation on one session; its id must be 33 characters or more. */
+const session = (chatId: string | null | undefined) =>
+  chatId ? `knoria-steward-${chatId}` : `knoria-steward-${crypto.randomUUID()}`;
+
+/**
+ * The events of a streamed turn. AgentCore sends each as an SSE `data:` line; a line may
+ * arrive split across chunks, so only whole lines are read.
+ */
+export async function talk(input: TurnInput, onEvent: (event: TurnEvent) => void) {
+  const response = await fetch('/steward/invocations', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'text/event-stream',
+      'X-Amzn-Bedrock-AgentCore-Runtime-Session-Id': session(input.chatId),
+      ...authorization(),
+    },
+    body: JSON.stringify({
+      project_id: input.projectId,
+      message: input.message,
+      chat_id: input.chatId ?? null,
+      about: input.about ? { kind: input.about.kind, id: input.about.id } : null,
+    }),
+  });
+  if (!response.ok || !response.body) {
+    throw new ApiError(response.status, '지식 담당에게 닿지 못했습니다.');
+  }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let rest = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    rest += value ?? '';
+    const lines = rest.split('\n');
+    rest = done ? '' : (lines.pop() ?? '');
+    for (const raw of lines) {
+      const line = raw.startsWith('data:') ? raw.slice(5).trim() : raw.trim();
+      if (!line) continue;
+      const event = JSON.parse(line) as TurnEvent;
+      if (event.type === 'error') throw new ApiError(event.status ?? 500, event.message);
+      onEvent(event);
+    }
+    if (done) return;
+  }
+}
 
 export const chatApi = {
   list: (projectId: string) => request<{ chats: KnowledgeChat[] }>(base(projectId)),
   get: (projectId: string, id: string) => request<KnowledgeChat>(one(projectId, id)),
-  start: (projectId: string, message: string, questionId?: string) =>
-    request<KnowledgeChat>(base(projectId), {
-      method: 'POST',
-      body: JSON.stringify({ message, question_id: questionId ?? null }),
-    }),
-  send: (projectId: string, id: string, message: string) =>
-    request<KnowledgeChat>(`${one(projectId, id)}/messages`, {
-      method: 'POST',
-      body: JSON.stringify({ message }),
-    }),
-  /** The steward's proposal in message `index` becomes a pending change set. */
+  /** The proposal in message `index` goes to review: its changes wait, what it replaces is withdrawn. */
   accept: (projectId: string, id: string, index: number) =>
     request<KnowledgeChat>(`${one(projectId, id)}/messages/${index}/accept`, { method: 'POST' }),
+  /** An editor applies the proposal in message `index` as one new version. */
+  apply: (projectId: string, id: string, index: number) =>
+    request<KnowledgeChat>(`${one(projectId, id)}/messages/${index}/apply`, { method: 'POST' }),
 };
