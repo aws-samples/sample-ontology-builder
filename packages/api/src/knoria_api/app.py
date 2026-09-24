@@ -3,6 +3,7 @@ from fastapi import FastAPI
 from knoria_api import (
     analyses,
     csv_sources,
+    documents,
     knowledge,
     knowledge_changes,
     projects,
@@ -22,6 +23,18 @@ from knoria_api.csv_import import (
     StepFunctionsCsvImportStarter,
 )
 from knoria_api.csv_warehouse import AwsCsvWarehouse, CsvWarehouse
+from knoria_api.document_pipeline import (
+    DocumentPipeline,
+    InlineDocumentStarter,
+    StepFunctionsDocumentStarter,
+    lambda_graph_loader,
+)
+from knoria_api.document_store import (
+    DynamoDocumentRepository,
+    InMemoryDocumentFiles,
+    InMemoryDocumentRepository,
+    S3DocumentFiles,
+)
 from knoria_api.knowledge_store import DynamoKnowledgeRepository, InMemoryKnowledgeRepository
 from knoria_api.question_store import (
     DynamoConversationRepository,
@@ -62,6 +75,7 @@ def create_app(
         app.state.questions = DynamoQuestionRepository(settings.table_name)
         app.state.conversations = DynamoConversationRepository(settings.table_name)
         app.state.knowledge_changes = DynamoChangeRepository(settings.table_name)
+        app.state.documents = DynamoDocumentRepository(settings.table_name)
     else:
         app.state.projects = project_repository or InMemoryProjectRepository()
         app.state.sources = InMemorySourceRepository()
@@ -71,6 +85,7 @@ def create_app(
         app.state.questions = InMemoryQuestionRepository()
         app.state.conversations = InMemoryConversationRepository()
         app.state.knowledge_changes = InMemoryChangeRepository()
+        app.state.documents = InMemoryDocumentRepository()
     app.state.artifacts = (
         S3ArtifactStore(settings.artifact_bucket)
         if settings.artifact_bucket
@@ -149,6 +164,29 @@ def create_app(
         else questions.InlineQuestionStarter(runner)
     )
 
+    app.state.document_files = (
+        S3DocumentFiles(settings.artifact_bucket)
+        if settings.artifact_bucket
+        else InMemoryDocumentFiles()
+    )
+    app.state.document_graph_loader = lambda_graph_loader(settings.graph_loader_function_name)
+    if settings.document_state_machine_arn:
+        app.state.document_starter = StepFunctionsDocumentStarter(
+            settings.document_state_machine_arn
+        )
+    else:
+        app.state.document_starter = InlineDocumentStarter(
+            DocumentPipeline(
+                app.state.documents,
+                app.state.document_files,
+                app.state.artifacts,
+                app.state.knowledge,
+                app.state.knowledge_changes,
+                settings.llm_model_id,
+                graph_loader=app.state.document_graph_loader,
+            )
+        )
+
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
@@ -160,4 +198,5 @@ def create_app(
     app.include_router(knowledge.router)
     app.include_router(questions.router)
     app.include_router(knowledge_changes.router)
+    app.include_router(documents.router)
     return app

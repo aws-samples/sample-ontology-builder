@@ -1,0 +1,266 @@
+import io
+from datetime import UTC, datetime
+
+import pytest
+from rdflib import RDF, URIRef
+
+from knoria_core.documents.extract import (
+    ExtractedEntity,
+    ExtractedRelation,
+    ExtractedStatement,
+    Extraction,
+    NewConcept,
+    NewRelation,
+    Quote,
+    ontology_context,
+    validate,
+)
+from knoria_core.documents.model import Document, DocumentAnalysis, Segment
+from knoria_core.documents.prepare import UnsupportedDocument, prepare
+from knoria_core.documents.rdf import document_graph
+from knoria_core.documents.resolve import resolve
+from knoria_core.knowledge.model import (
+    CodeDomain,
+    ColumnKnowledge,
+    Concept,
+    ConceptBinding,
+    KnowledgeSnapshot,
+    TableKnowledge,
+)
+
+MEMO = """# game_01_ko 나이트메어 운영 정책
+
+라이브운영팀은 game_01_ko 나이트메어(game_02)를 운영한다.
+
+## 용어
+
+NPU는 첫 결제일이 기준일인 유저를 말한다.
+"""
+
+
+def test_text_is_cut_into_sections_at_headings():
+    prepared = prepare("memo.md", "text/markdown", MEMO.encode())
+    assert [s.title for s in prepared.segments] == ["game_01_ko 나이트메어 운영 정책", "용어"]
+    assert "라이브운영팀" in prepared.segments[0].text
+    assert prepared.unread == []
+
+
+def test_html_reads_as_markdown_without_scripts():
+    page = (
+        b"<html><head><script>x()</script></head><body><h1>Title</h1>"
+        b"<p>One &amp; two</p><ul><li>a</li></ul></body></html>"
+    )
+    [segment] = prepare("p.html", "text/html", page).segments
+    assert segment.text.startswith("# Title")
+    assert "One & two" in segment.text and "- a" in segment.text and "x()" not in segment.text
+
+
+def test_office_documents_become_sections_slides_and_sheets():
+    import docx
+    from openpyxl import Workbook
+    from pptx import Presentation
+
+    word = docx.Document()
+    word.add_heading("정책", level=1)
+    word.add_paragraph("환불은 7일 안에 한다.")
+    table = word.add_table(rows=2, cols=2)
+    table.cell(0, 0).text, table.cell(0, 1).text = "항목", "값"
+    table.cell(1, 0).text, table.cell(1, 1).text = "기한", "7일"
+    out = io.BytesIO()
+    word.save(out)
+    [section] = prepare("a.docx", MEDIA["docx"], out.getvalue()).segments
+    assert section.text.startswith("# 정책") and "| 기한 | 7일 |" in section.text
+
+    deck = Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[1])
+    slide.shapes.title.text = "로드맵"
+    slide.placeholders[1].text = "3분기 출시"
+    out = io.BytesIO()
+    deck.save(out)
+    [page] = prepare("a.pptx", MEDIA["pptx"], out.getvalue()).segments
+    assert (page.kind, page.page, page.title) == ("slide", 1, "로드맵")
+    assert "3분기 출시" in page.text
+
+    book = Workbook()
+    book.active.title = "일정"
+    book.active.append(["게임", "출시"])
+    book.active.append(["game_02", "2026-10"])
+    out = io.BytesIO()
+    book.save(out)
+    [sheet] = prepare("a.xlsx", MEDIA["xlsx"], out.getvalue()).segments
+    assert sheet.title == "일정" and "| game_02 | 2026-10 |" in sheet.text
+
+
+def test_a_scanned_pdf_page_is_left_to_be_read_from_its_image():
+    import pypdfium2
+
+    pdf = pypdfium2.PdfDocument.new()
+    pdf.new_page(200, 200)
+    out = io.BytesIO()
+    pdf.save(out)
+    prepared = prepare("scan.pdf", "application/pdf", out.getvalue())
+    assert prepared.unread == [0]
+    assert prepared.images[0].startswith(b"\x89PNG")
+
+
+def test_an_unknown_format_is_refused():
+    with pytest.raises(UnsupportedDocument):
+        prepare("a.bin", "application/octet-stream", b"")
+
+
+MEDIA = {
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+}
+
+SEGMENTS = prepare("memo.md", "text/markdown", MEMO.encode()).segments
+
+
+def extraction() -> Extraction:
+    return Extraction(
+        summary="운영 정책",
+        entities=[
+            ExtractedEntity(
+                ref="e1",
+                name="game_01_ko 나이트메어",
+                aliases=["game_02"],
+                concept="game",
+                mentions=[Quote(segment=0, quote="game_01_ko 나이트메어(game_02)")],
+            ),
+            ExtractedEntity(
+                ref="e2",
+                name="라이브운영팀",
+                concept="team",
+                new_concept=NewConcept(name="team", label="팀", description="회사의 조직 단위"),
+                mentions=[Quote(segment=0, quote="라이브운영팀은")],
+            ),
+            ExtractedEntity(
+                ref="e3",
+                name="유령",
+                concept="game",
+                mentions=[Quote(segment=0, quote="문서에 없는 말")],
+            ),
+        ],
+        relations=[
+            ExtractedRelation(
+                subject="e2",
+                predicate="operates",
+                new_relation=NewRelation(
+                    name="operates", label="운영한다", domain="team", range="game"
+                ),
+                object="e1",
+                quote=Quote(segment=0, quote="운영한다"),
+            )
+        ],
+        statements=[
+            ExtractedStatement(
+                kind="definition",
+                term="NPU",
+                text="NPU는 첫 결제일이 기준일인 유저다.",
+                quote=Quote(segment=1, quote="NPU는  첫 결제일이"),
+            )
+        ],
+    )
+
+
+def test_what_the_document_does_not_say_is_dropped_and_new_kinds_are_proposed():
+    part = validate(extraction(), SEGMENTS, {"game", "user"}, set(), "b1-")
+    assert [e.name for e in part.entities] == ["game_01_ko 나이트메어", "라이브운영팀"]
+    assert part.rejected and "문서에 없는 말" in part.rejected[0]
+    game, team = part.entities
+    assert not game.proposed_concept and team.proposed_concept
+    quote = game.mentions[0]
+    assert SEGMENTS[0].text[quote.start : quote.end] == quote.quote
+    assert [p.name for p in part.class_proposals] == ["team"]
+    [relation] = part.relations
+    assert (relation.subject, relation.object, relation.proposed_predicate) == (
+        "b1-e2",
+        "b1-e1",
+        True,
+    )
+    # Spacing loosened, the words exactly the document's.
+    assert part.statements[0].evidence.quote == "NPU는 첫 결제일이"
+
+
+def snapshot() -> KnowledgeSnapshot:
+    games = TableKnowledge(
+        id="dw.sales",
+        source_id="s",
+        database="dw",
+        name="sales",
+        columns=[ColumnKnowledge(name="game_id", type="string", code_domain="dw.codes:g")],
+    )
+    return KnowledgeSnapshot(
+        project_id="p",
+        version=3,
+        created_at=datetime.now(UTC),
+        analysis_runs=[],
+        tables=[games],
+        joins=[],
+        code_domains=[
+            CodeDomain(
+                id="dw.codes:g",
+                table="dw.codes",
+                code_column="cd",
+                label_column="nm",
+                values={"code_04": "game_01_ko 나이트메어", "code_05": "game_04_ko"},
+            )
+        ],
+        concepts=[
+            Concept(
+                name="game",
+                label="게임",
+                bindings=[ConceptBinding(table="dw.sales", columns=["game_id"])],
+            )
+        ],
+        metrics=[],
+    )
+
+
+def test_an_entity_named_like_a_code_is_the_databases_instance():
+    context = ontology_context(snapshot())
+    assert "game_01_ko 나이트메어 (code_04)" in context["known_names"]["game"]
+    first = validate(extraction(), SEGMENTS, {"game"}, set(), "b1-")
+    second = validate(extraction(), SEGMENTS, {"game"}, set(), "b2-")
+    resolved = resolve([first, second], snapshot(), "p")
+    # The two batches name the same game and the same team: one each.
+    assert len(resolved.entities) == 2
+    game, team = resolved.entities
+    assert (game.link.iri, game.link.by) == ("urn:knoria:p:entity/game/code_04", "code")
+    assert team.link.by == "document" and team.link.iri.startswith("urn:knoria:p:named/team/")
+    assert len(game.mentions) == 2
+    assert {(r.subject, r.object) for r in resolved.relations} == {("b1-e2", "b1-e1")}
+
+
+def test_the_documents_graph_types_instances_and_keeps_the_words():
+    part = resolve([validate(extraction(), SEGMENTS, {"game"}, set(), "b1-")], snapshot(), "p")
+    analysis = DocumentAnalysis(
+        project_id="p",
+        document_id="d1",
+        version=1,
+        created_at=datetime.now(UTC),
+        model="m",
+        prompt_version="v",
+        **part.model_dump(),
+    )
+    document = Document(
+        id="d1",
+        project_id="p",
+        name="memo.md",
+        media_type="text/markdown",
+        uploaded_by="u",
+        uploaded_at=datetime.now(UTC),
+    )
+    g = document_graph(document, analysis, approved=set())
+    game = URIRef("urn:knoria:p:entity/game/code_04")
+    assert (game, RDF.type, URIRef("urn:knoria:p:concept/game")) in g
+    operates = URIRef("urn:knoria:p:relation-type/operates")
+    assert any(g.triples((None, operates, game)))
+    quotes = {str(o) for o in g.objects(None, URIRef("urn:knoria:vocab#quote"))}
+    assert "game_01_ko 나이트메어(game_02)" in quotes
+
+
+def test_segments_keep_their_text_for_the_viewer():
+    segment = Segment(index=0, kind="page", page=1, text="x")
+    assert Segment.model_validate_json(segment.model_dump_json()) == segment

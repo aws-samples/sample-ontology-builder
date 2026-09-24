@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     ontop_function_name: str = ""
     # Loads a published version into the graph; empty when there is no graph (locally).
     graph_loader_function_name: str = ""
+    # Empty means documents are analyzed inline in the API process (local development).
+    document_state_machine_arn: str = ""
 
     @model_validator(mode="after")
     def _cognito_is_configured(self) -> Settings:

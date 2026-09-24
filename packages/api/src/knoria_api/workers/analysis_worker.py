@@ -1,4 +1,5 @@
-"""Worker Lambda. `action` selects a stage of analysis or CSV import, or answers a question."""
+"""Worker Lambda. `action` selects a stage of analysis, CSV import or document analysis,
+or answers a question."""
 
 import time
 from functools import cache
@@ -10,6 +11,8 @@ from knoria_api.artifacts import S3ArtifactStore
 from knoria_api.change_store import DynamoChangeRepository
 from knoria_api.csv_import import CsvImportPipeline, DynamoUploadRepository
 from knoria_api.csv_warehouse import AwsCsvWarehouse
+from knoria_api.document_pipeline import DocumentPipeline, lambda_graph_loader
+from knoria_api.document_store import DynamoDocumentRepository, S3DocumentFiles
 from knoria_api.evaluation import EvalCase, evaluate
 from knoria_api.knowledge_store import DynamoKnowledgeRepository
 from knoria_api.ontop_engine import ontop_engine
@@ -47,6 +50,20 @@ def _csv_import() -> CsvImportPipeline:
         artifacts=S3ArtifactStore(settings.artifact_bucket),
         runs=DynamoAnalysisRepository(settings.table_name),
         budget_bytes=settings.analysis_budget_bytes,
+    )
+
+
+@cache
+def _documents() -> DocumentPipeline:
+    settings = get_settings()
+    return DocumentPipeline(
+        documents=DynamoDocumentRepository(settings.table_name),
+        files=S3DocumentFiles(settings.artifact_bucket),
+        artifacts=S3ArtifactStore(settings.artifact_bucket),
+        knowledge=DynamoKnowledgeRepository(settings.table_name),
+        changes=DynamoChangeRepository(settings.table_name),
+        model_id=settings.llm_model_id,
+        graph_loader=lambda_graph_loader(settings.graph_loader_function_name),
     )
 
 
@@ -131,6 +148,10 @@ ACTIONS = {
     "csv_import_table": lambda: _csv_import().import_table,
     "csv_finalize": lambda: _csv_import().finalize,
     "csv_fail": lambda: _csv_import().fail,
+    "document_prepare": lambda: _documents().prepare,
+    "document_extract": lambda: _documents().extract,
+    "document_publish": lambda: _documents().publish,
+    "document_fail": lambda: _documents().fail,
     "ask": lambda: _questions().run,
     "compare": lambda: _compare,
     "evaluate": lambda: _evaluate,

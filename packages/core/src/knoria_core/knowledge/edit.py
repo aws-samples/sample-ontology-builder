@@ -18,6 +18,7 @@ from knoria_core.knowledge.model import (
     KnowledgeSnapshot,
     MetricComputation,
     MetricKnowledge,
+    RelationType,
     TableKnowledge,
     TermKnowledge,
     TermRef,
@@ -148,6 +149,18 @@ class ConceptAdd(BaseModel):
     name: str = Field(pattern=r"^[a-z][a-z0-9_]{1,62}$")
     label: str
     synonyms: list[str] = []
+    description: str = ""
+    source: str = ""
+
+
+class RelationTypeAdd(BaseModel):
+    kind: Literal["relation_type.add"] = "relation_type.add"
+    relation: RelationType
+
+
+class RelationTypeRemove(BaseModel):
+    kind: Literal["relation_type.remove"] = "relation_type.remove"
+    name: str
 
 
 class ConceptRemove(BaseModel):
@@ -198,7 +211,9 @@ Change = Annotated[
     | ConceptRemove
     | ConceptMerge
     | ConceptBind
-    | ConceptUnbind,
+    | ConceptUnbind
+    | RelationTypeAdd
+    | RelationTypeRemove,
     Field(discriminator="kind"),
 ]
 
@@ -418,7 +433,7 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
         case ConceptAdd():
             if any(c.name == change.name for c in snapshot.concepts):
                 raise EditError(f"이미 있는 개념 {change.name}")
-            added = Concept(name=change.name, label=change.label, synonyms=change.synonyms)
+            added = Concept(**change.model_dump(exclude={"kind"}))
             return _with_concepts(snapshot, [*snapshot.concepts, added])
         case ConceptRemove():
             _concept(snapshot, change.concept)
@@ -456,6 +471,23 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
                 identifiers = [i for i in concept.identifiers if i not in refs]
             return _replace_concept(
                 snapshot, concept.model_copy(update={"identifiers": identifiers})
+            )
+        case RelationTypeAdd():
+            relation = change.relation
+            if any(r.name == relation.name for r in snapshot.relation_types):
+                raise EditError(f"이미 있는 관계 {relation.name}")
+            for end in (relation.domain, relation.range):
+                _concept(snapshot, end)
+            return snapshot.model_copy(
+                update={"relation_types": [*snapshot.relation_types, relation]}
+            )
+        case RelationTypeRemove():
+            if not any(r.name == change.name for r in snapshot.relation_types):
+                raise EditError(f"없는 관계 {change.name}")
+            return snapshot.model_copy(
+                update={
+                    "relation_types": [r for r in snapshot.relation_types if r.name != change.name]
+                }
             )
     raise EditError(f"알 수 없는 변경 {change}")
 

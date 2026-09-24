@@ -40,7 +40,8 @@ def replace_source(
     fresh_concepts = _keep_names(active.concepts, fresh.concepts)
     for concept in active.concepts:
         kept = [i for i in concept.identifiers if keeps(i.rsplit(".", 1)[0])]
-        if kept:
+        # A type a document introduced is not the analysis's to drop.
+        if kept or concept.source:
             concepts[concept.name] = concept.model_copy(update={"identifiers": kept})
     for concept in fresh_concepts:
         if concept.name in concepts:
@@ -102,6 +103,7 @@ def replace_source(
             "metrics": metrics,
             # Terms belong to the project's users, not to an analysis: they stay.
             "terms": active.terms,
+            "relation_types": active.relation_types,
             "edits": active.edits,
         }
     )

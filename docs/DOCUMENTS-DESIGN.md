@@ -1,0 +1,71 @@
+# 문서 → 온톨로지 설계
+
+회사의 비정형 문서(PDF·이미지·Office·텍스트·HTML·음성·영상)를 올리면 분석해서 **DB와 같은 온톨로지**에
+쌓는다. 검색용 동시 언급 그래프(이름만 있는 엔티티, 엔티티–페이지 엣지 하나)가 아니라, 타입이 있는
+개체와 관계, 정의·규칙, 그리고 모든 주장의 원문 근거를 남긴다. 분석한 것은 전부 저장하고 볼 수 있다.
+
+## 원칙
+
+1. **모든 주장에 근거.** 개체·관계·정의는 원문 인용(조각 안의 정확한 부분 문자열), 조각 위치(쪽·시간·
+   좌표), 모델·프롬프트 버전을 가진다. 인용이 원문에 없으면 그 주장은 버린다(검증은 결정적으로).
+2. **하나의 온톨로지.** 추출은 이미 아는 개념(DB에서 나온 유저·게임·상품…)과 관계를 먼저 쓴다. 문서에만
+   있는 타입(사람·조직·정책·이벤트…)은 모델이 **제안**하고 사람이 승인해 스키마가 자란다.
+3. **식별은 결정적으로.** 문서의 값이 DB 개체의 키·코드 값·용어와 맞으면 같은 개체 IRI
+   (`entity/game/code_04`)에 붙인다. 맞는 것이 없으면 문서 개체(`doc-entity/{hash}`)로 두고,
+   다른 개체와 같다는 판단은 근거가 붙은 **합치기 제안**이 된다. 이름만 같다고 합치지 않는다.
+4. **반영.** 기존 스키마 안의 개체·관계·근거는 자동 반영. 새 클래스·새 관계·용어 정의·개체 합치기는
+   대기 변경(검토 후 한 버전으로).
+5. **원문 보관.** 원문과 페이지 이미지는 프로젝트 S3에 둔다(DB 실데이터를 복사하지 않는 원칙과 다르다:
+   문서는 근거 보기·재분석·검색에 원문이 필요하다). 삭제하면 원문·분석·그래프에서 모두 지운다.
+
+## 흐름
+
+```
+업로드(presigned PUT) → complete → Step Functions
+  1. prepare    형식별로 조각(segment)을 만든다: 텍스트 + 블록(좌표) + 페이지 이미지
+                PDF 텍스트층 / 스캔·이미지·pptx·표는 BDA / docx·pptx는 변환 / HTML·md·txt는 구획
+                음성·영상은 Transcribe(시간 구간)
+  2. extract    조각 묶음마다 모델 1회(병렬): 온톨로지 문맥(개념·관계·코드 값·용어)을 주고
+                개체·관계·정의/규칙을 구조화 출력으로. 인용 검증.
+  3. resolve    문서 안 같은 개체 묶기(클래스+정규화 이름, 인용 겹침) → DB 개체 IRI에 결정적 연결
+                (코드 사전 값, 컬럼 값, 용어·동의어) → 문서 간 연결
+  4. publish    문서 분석 저장(S3, 버전) → 자동 반영분은 지식에, 제안은 대기 변경으로 → RDF(문서별
+                named graph) → Neptune
+```
+
+## 저장
+
+- S3 `projects/{p}/documents/{d}/`
+  - `original/{파일명}`: 원문
+  - `segments/{index:05d}.json`: 조각(텍스트·블록·이미지 키)
+  - `pages/{index:05d}.png`: 페이지 이미지(있을 때)
+  - `analysis/v{n}.json`: 문서 분석(개체·관계·주장·제안, 근거 포함) — 문서 지식의 원본
+  - `analysis/v{n}.ttl`: 그 분석의 RDF(named graph `urn:knoria:{p}:document/{d}`)
+- DynamoDB: 문서 레코드(상태·진행·현재 분석 버전), 기존 테이블.
+- 지식 스냅샷에는 **스키마 수준**만 들어간다: 문서에서 승인된 클래스·관계 종류·용어, 문서 목록과 현재
+  분석 버전. 개체·언급 같은 **인스턴스 수준**은 문서 분석과 문서별 named graph에 있다(스냅샷이 문서
+  수에 비례해 커지지 않게).
+
+## 데이터 모델 (`knoria_core/documents/model.py`)
+
+- `Document`: id, 이름, 형식, 크기, sha256, 올린 사람·시각, 상태(uploaded/processing/analyzed/failed),
+  단계·진행(조각 수, 추출 완료 수), 현재 분석 버전, 오류.
+- `Segment`: index, 종류(page/slide/sheet/section/audio/video), 쪽 번호 또는 시간 구간, 텍스트(마크다운),
+  블록(텍스트·좌표), 이미지 키.
+- `Evidence`: 조각 index, 인용(정확한 부분 문자열), 조각 텍스트 안 위치(start, end), 좌표(있으면).
+- `DocumentEntity`: 문서 안 id, 이름, 다른 이름, 클래스(개념 이름; 새 타입이면 제안된 클래스 이름),
+  속성(이름·값·근거), 언급(근거들), 식별(연결된 개체 IRI, 방법: key/code/term/none, 근거, 후보).
+- `DocumentRelation`: 주어·술어(관계 id 또는 제안된 관계 이름)·목적어, 근거.
+- `DocumentStatement`: 종류(definition/rule/metric/fact), 용어, 문장, 가리키는 것, 근거.
+- `ClassProposal` / `RelationProposal`: 이름·설명·상위 클래스 또는 정의역·치역, 근거.
+- `DocumentAnalysis`: 문서 id, 버전, 모델·프롬프트 버전, 요약, 위의 목록들.
+
+## API (계약)
+
+- `POST /projects/{p}/documents` {files:[이름]} → 업로드 URL
+- `POST /projects/{p}/documents/{d}/complete` → 분석 시작
+- `GET  /projects/{p}/documents` / `GET .../{d}` (상태·진행)
+- `GET  .../{d}/file` (원문 보기 URL), `GET .../{d}/segments?start&limit`, `GET .../{d}/pages/{i}` (이미지 URL)
+- `GET  .../{d}/analysis` (현재 버전, `?version=`)
+- `POST .../{d}/reanalyze`, `DELETE .../{d}`
+- 제안은 기존 `/knowledge/changes`의 대기 변경으로 나온다(새 변경 종류: 관계 종류 추가, 개체 합치기).

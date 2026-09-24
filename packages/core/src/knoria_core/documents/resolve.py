@@ -1,0 +1,179 @@
+"""One document's assertions as one set, and each entity tied to its instance.
+
+Within the document, an entity named twice (in two batches, or by an alias) is one
+entity: same concept, and a name or alias in common. Then each is tied to an
+instance of the ontology, deterministically:
+
+- key / code: its name, an alias or an attribute value is a key value the database
+  holds for that concept, or a code's name in its code list ("game_01_ko 나이트메어"
+  is the name of code code_04). It gets the database instance's IRI.
+- term: a term of the project names it, and the term points at that value.
+- document: nothing matched. The instance is named by its concept and normalized
+  name, so the same thing named the same way in two documents is one instance; any
+  other sameness (a person's judgement, an alias) is a merge for review, never a
+  silent guess.
+
+Two or more matches are not guessed between: they are candidates, left unlinked.
+"""
+
+import re
+import unicodedata
+from collections import defaultdict
+from urllib.parse import quote
+
+from knoria_core.documents.extract import Validated
+from knoria_core.documents.model import (
+    ClassProposal,
+    DocumentEntity,
+    DocumentRelation,
+    DocumentStatement,
+    EntityLink,
+    RelationProposal,
+)
+from knoria_core.knowledge.concepts import entity_template
+from knoria_core.knowledge.model import KnowledgeSnapshot
+
+
+def normalized(text: str) -> str:
+    text = unicodedata.normalize("NFKC", text).casefold()
+    return re.sub(r"[\s\-_·.,()\[\]'\"]+", "", text)
+
+
+def document_entity_iri(project_id: str, concept: str, name: str) -> str:
+    return f"urn:knoria:{project_id}:named/{quote(concept, safe='-_')}/{quote(normalized(name))}"
+
+
+def _names(entity: DocumentEntity) -> set[str]:
+    return {n for n in (normalized(x) for x in [entity.name, *entity.aliases]) if n}
+
+
+def merge_within(parts: list[Validated]) -> Validated:
+    """Batches of one document as one: entities sharing a concept and a name are one."""
+    groups: list[DocumentEntity] = []
+    renamed: dict[str, str] = {}
+    for entity in (e for part in parts for e in part.entities):
+        same = next(
+            (g for g in groups if g.concept == entity.concept and _names(g) & _names(entity)),
+            None,
+        )
+        if same is None:
+            groups.append(entity)
+            renamed[entity.id] = entity.id
+            continue
+        index = groups.index(same)
+        groups[index] = same.model_copy(
+            update={
+                "aliases": sorted({*same.aliases, *entity.aliases, entity.name} - {same.name}),
+                "attributes": [*same.attributes, *entity.attributes],
+                "mentions": [*same.mentions, *entity.mentions],
+            }
+        )
+        renamed[entity.id] = same.id
+
+    def ids(items: list[str]) -> list[str]:
+        return list(dict.fromkeys(renamed[i] for i in items if i in renamed))
+
+    relations: dict[tuple[str, str, str], DocumentRelation] = {}
+    for relation in (r for part in parts for r in part.relations):
+        moved = relation.model_copy(
+            update={"subject": renamed[relation.subject], "object": renamed[relation.object]}
+        )
+        relations.setdefault((moved.subject, moved.predicate, moved.object), moved)
+    statements: list[DocumentStatement] = [
+        s.model_copy(update={"entities": ids(s.entities)})
+        for part in parts
+        for s in part.statements
+    ]
+    classes: dict[str, ClassProposal] = {}
+    for proposal in (c for part in parts for c in part.class_proposals):
+        classes.setdefault(proposal.name, proposal)
+    kinds: dict[str, RelationProposal] = {}
+    for proposal in (r for part in parts for r in part.relation_proposals):
+        kinds.setdefault(proposal.name, proposal)
+    return Validated(
+        summary="\n\n".join(p.summary for p in parts if p.summary),
+        entities=groups,
+        relations=list(relations.values()),
+        statements=statements,
+        class_proposals=list(classes.values()),
+        relation_proposals=list(kinds.values()),
+        rejected=[r for part in parts for r in part.rejected],
+    )
+
+
+def instance_names(snapshot: KnowledgeSnapshot) -> dict[str, dict[str, set[tuple[str, str]]]]:
+    """concept -> normalized name -> {(key value, why)}, for concepts one column identifies."""
+    domains = {d.id: d for d in snapshot.code_domains}
+    tables = {t.id: t for t in snapshot.tables}
+    found: dict[str, dict[str, set[tuple[str, str]]]] = defaultdict(lambda: defaultdict(set))
+    bound: dict[tuple[str, str], str] = {}
+    for concept in snapshot.concepts:
+        if concept.key_size != 1:
+            continue
+        for binding in concept.bindings:
+            table = tables.get(binding.table)
+            if table is None or not binding.aligned or len(binding.columns) != 1:
+                continue
+            bound[(binding.table, binding.columns[0])] = concept.name
+            column = next((c for c in table.columns if c.name == binding.columns[0]), None)
+            if column is None:
+                continue
+            where = f"{table.label or table.name}.{column.label or column.name}"
+            for value in column.values:
+                found[concept.name][normalized(value)].add((value, f"key:{where} 값 {value}"))
+            domain = domains.get(column.code_domain or "")
+            for code, name in (domain.values if domain else {}).items():
+                found[concept.name][normalized(code)].add((code, f"code:코드 {code}"))
+                found[concept.name][normalized(name)].add((code, f"code:코드 {code}의 이름 {name}"))
+    for term in snapshot.terms:
+        for ref in term.refers:
+            concept = bound.get((ref.table or "", ref.column or ""))
+            if concept is None or len(ref.values) != 1:
+                continue
+            for word in [term.term, *term.synonyms]:
+                found[concept][normalized(word)].add(
+                    (ref.values[0], f"term:용어 {term.term} = {ref.values[0]}")
+                )
+    return found
+
+
+def link(entity: DocumentEntity, project_id: str, names) -> EntityLink:
+    known = names.get(entity.concept, {})
+    words = [entity.name, *entity.aliases, *(a.value for a in entity.attributes)]
+    matches: dict[str, str] = {}
+    for word in words:
+        for value, why in known.get(normalized(word), set()):
+            matches.setdefault(value, why)
+    if len(matches) == 1:
+        [(value, why)] = matches.items()
+        by, reason = why.split(":", 1)
+        return EntityLink(
+            iri=entity_template(project_id, entity.concept, []) + quote(value, safe=""),
+            by=by,  # type: ignore[arg-type]
+            reason=reason,
+        )
+    candidates = [
+        entity_template(project_id, entity.concept, []) + quote(v, safe="") for v in matches
+    ]
+    return EntityLink(
+        iri=document_entity_iri(project_id, entity.concept, entity.name),
+        by="document",
+        reason="데이터베이스·용어에서 같은 개체를 찾지 못해 이 개념의 같은 이름으로 식별"
+        if not candidates
+        else f"후보가 {len(candidates)}개라 고르지 않음",
+        candidates=candidates,
+    )
+
+
+def resolve(
+    parts: list[Validated], snapshot: KnowledgeSnapshot | None, project_id: str
+) -> Validated:
+    merged = merge_within(parts)
+    names = instance_names(snapshot) if snapshot else {}
+    return merged.model_copy(
+        update={
+            "entities": [
+                e.model_copy(update={"link": link(e, project_id, names)}) for e in merged.entities
+            ]
+        }
+    )

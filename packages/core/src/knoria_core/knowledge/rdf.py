@@ -47,8 +47,17 @@ def join_property(snapshot: KnowledgeSnapshot, join_id: str) -> URIRef:
     return _ns(snapshot)[f"join/{_local(join_id)}"]
 
 
+def concept_iri(project_id: str, name: str) -> URIRef:
+    return URIRef(f"urn:knoria:{project_id}:concept/{name}")
+
+
 def concept_class(snapshot: KnowledgeSnapshot, name: str) -> URIRef:
-    return _ns(snapshot)[f"concept/{name}"]
+    return concept_iri(snapshot.project_id, name)
+
+
+def relation_type_property(project_id: str, name: str) -> URIRef:
+    """A relation documents state; one IRI for every document that states it."""
+    return URIRef(f"urn:knoria:{project_id}:relation-type/{quote(name, safe='-_')}")
 
 
 def relation_property(snapshot: KnowledgeSnapshot, relation_id: str) -> URIRef:
@@ -76,6 +85,10 @@ def _concepts(g: Graph, snapshot: KnowledgeSnapshot) -> None:
         g.add((node, RDFS.label, Literal(concept.label, lang="ko")))
         for synonym in concept.synonyms:
             g.add((node, SKOS.altLabel, Literal(synonym, lang="ko")))
+        if concept.description:
+            g.add((node, SKOS.definition, Literal(concept.description, lang="ko")))
+        if concept.source:
+            g.add((node, KN.definedIn, Literal(concept.source)))
         g.add((node, KN.keySize, Literal(concept.key_size, datatype=XSD.integer)))
         g.add(
             (node, KN.instancesAt, Literal(entity_template(snapshot.project_id, concept.name, [])))
@@ -101,6 +114,16 @@ def _concepts(g: Graph, snapshot: KnowledgeSnapshot) -> None:
             g.add((mention, RDFS.label, Literal(concept.label, lang="ko")))
         for problem in concept.problems:
             g.add((node, KN.problem, Literal(problem, lang="ko")))
+    for kind in snapshot.relation_types:
+        prop = relation_type_property(snapshot.project_id, kind.name)
+        g.add((prop, RDF.type, OWL.ObjectProperty))
+        g.add((prop, RDFS.label, Literal(kind.label, lang="ko")))
+        g.add((prop, RDFS.domain, concept_class(snapshot, kind.domain)))
+        g.add((prop, RDFS.range, concept_class(snapshot, kind.range)))
+        if kind.description:
+            g.add((prop, SKOS.definition, Literal(kind.description, lang="ko")))
+        if kind.source:
+            g.add((prop, KN.definedIn, Literal(kind.source)))
     for relation in snapshot.concept_relations:
         prop = relation_property(snapshot, relation.id)
         g.add((prop, RDF.type, OWL.ObjectProperty))

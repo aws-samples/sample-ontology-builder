@@ -29,7 +29,7 @@ function sourceHash(repoRoot: string, packages: string[]): string {
 }
 
 /**
- * Bundles a uv workspace package for Lambda (arm64) with uv on the host: locked
+ * Bundles a uv workspace package for Lambda (arm64, glibc 2.28+) with uv on the host: locked
  * third-party wheels for the target platform, then the workspace packages
  * themselves. No Docker is needed.
  */
@@ -51,7 +51,8 @@ function bundle(repoRoot: string, pkg: string, outputDir: string) {
     '--target',
     outputDir,
     '--python-platform',
-    'aarch64-manylinux2014',
+    // Lambda's Python 3.14 runtime is Amazon Linux 2023 (glibc 2.34).
+    'aarch64-manylinux_2_28',
     '--python-version',
     '3.14',
   ];

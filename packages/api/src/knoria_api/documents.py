@@ -1,0 +1,312 @@
+"""Documents: upload, analyze into the ontology, and see everything the analysis found."""
+
+import uuid
+from datetime import UTC, datetime
+from pathlib import PurePosixPath
+from typing import Annotated, Protocol
+
+from botocore.exceptions import ClientError
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field, StringConstraints
+
+from knoria_api.access import Role, require
+from knoria_api.auth import CurrentPrincipal
+from knoria_api.document_store import (
+    DocumentFiles,
+    DocumentRepository,
+    document_prefix,
+    load_analysis,
+    load_segment,
+    original_key,
+    page_key,
+)
+from knoria_api.projects import Repository as ProjectRepo
+from knoria_api.sources import Artifacts
+from knoria_core.documents.model import Document, DocumentAnalysis, Segment
+
+MAX_FILES = 20
+URL_TTL_S = 3600
+MAX_SEGMENTS_PER_PAGE = 50
+
+# What can be analyzed, by extension; the browser's media type is not trusted.
+MEDIA_TYPES = {
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".tif": "image/tiff",
+    ".tiff": "image/tiff",
+    ".webp": "image/webp",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".txt": "text/plain",
+    ".md": "text/markdown",
+    ".html": "text/html",
+    ".htm": "text/html",
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".m4a": "audio/mp4",
+    ".flac": "audio/flac",
+    ".mp4": "video/mp4",
+    ".mov": "video/quicktime",
+    ".webm": "video/webm",
+}
+
+FileName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+
+
+def media_type_of(name: str) -> str:
+    media_type = MEDIA_TYPES.get(PurePosixPath(name).suffix.lower())
+    if media_type is None:
+        supported = ", ".join(sorted(MEDIA_TYPES))
+        raise HTTPException(422, f"분석할 수 없는 형식입니다: {name}. 지원 형식: {supported}")
+    return media_type
+
+
+class DocumentAnalysisStarter(Protocol):
+    def start(self, document: Document) -> None: ...
+
+
+class UploadRequest(BaseModel):
+    files: list[FileName] = Field(min_length=1, max_length=MAX_FILES)
+
+
+class DocumentUpload(BaseModel):
+    document: Document
+    url: str
+
+
+class DocumentUploads(BaseModel):
+    uploads: list[DocumentUpload]
+
+
+class DocumentList(BaseModel):
+    documents: list[Document]
+
+
+class SegmentPage(BaseModel):
+    segments: list[Segment]
+    total: int
+
+
+class FileLink(BaseModel):
+    url: str
+    media_type: str
+
+
+def _documents(request: Request) -> DocumentRepository:
+    return request.app.state.documents
+
+
+def _files(request: Request) -> DocumentFiles:
+    return request.app.state.document_files
+
+
+def _starter(request: Request) -> DocumentAnalysisStarter:
+    return request.app.state.document_starter
+
+
+Documents = Annotated[DocumentRepository, Depends(_documents)]
+Files = Annotated[DocumentFiles, Depends(_files)]
+Starter = Annotated[DocumentAnalysisStarter, Depends(_starter)]
+
+router = APIRouter(prefix="/projects/{project_id}/documents", tags=["documents"])
+
+
+def document_or_404(documents: DocumentRepository, project_id: str, document_id: str) -> Document:
+    document = documents.get(project_id, document_id)
+    if document is None:
+        raise HTTPException(404, "문서를 찾을 수 없습니다.")
+    return document
+
+
+@router.post("", status_code=201)
+def create_uploads(
+    project_id: str,
+    body: UploadRequest,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    documents: Documents,
+    files: Files,
+) -> DocumentUploads:
+    """One document per file, each with a link to put the file to; `complete` analyzes it."""
+    require(projects, project_id, principal.sub, Role.EDITOR)
+    uploads = []
+    for name in body.files:
+        media_type = media_type_of(name)
+        now = datetime.now(UTC)
+        document = Document(
+            id=f"document-{now:%Y%m%d%H%M%S%f}-{uuid.uuid4().hex[:6]}",
+            project_id=project_id,
+            name=PurePosixPath(name).name,
+            media_type=media_type,
+            uploaded_by=principal.sub,
+            uploaded_at=now,
+        )
+        documents.put(document)
+        url = files.upload_url(original_key(document), media_type, URL_TTL_S)
+        uploads.append(DocumentUpload(document=document, url=url))
+    return DocumentUploads(uploads=uploads)
+
+
+@router.post("/{document_id}/complete")
+def complete_upload(
+    project_id: str,
+    document_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    documents: Documents,
+    files: Files,
+    starter: Starter,
+) -> Document:
+    require(projects, project_id, principal.sub, Role.EDITOR)
+    document = document_or_404(documents, project_id, document_id)
+    if document.status != "uploaded":
+        raise HTTPException(409, "이미 분석을 시작한 문서입니다.")
+    size = files.size_of(original_key(document))
+    if size is None:
+        raise HTTPException(422, "업로드한 파일이 없습니다. 파일을 먼저 올려 주세요.")
+    return _start(documents, starter, document.model_copy(update={"size": size}))
+
+
+@router.post("/{document_id}/reanalyze")
+def reanalyze(
+    project_id: str,
+    document_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    documents: Documents,
+    starter: Starter,
+) -> Document:
+    """Analyze again with the knowledge as it is now; the earlier analysis stays viewable."""
+    require(projects, project_id, principal.sub, Role.EDITOR)
+    document = document_or_404(documents, project_id, document_id)
+    if document.status == "processing":
+        raise HTTPException(409, "분석 중인 문서입니다.")
+    return _start(documents, starter, document)
+
+
+def _start(documents: DocumentRepository, starter: DocumentAnalysisStarter, document: Document):
+    started = document.model_copy(
+        update={"status": "processing", "stage": "prepare", "extracted": 0, "error": ""}
+    )
+    documents.put(started)
+    starter.start(started)
+    return documents.get(document.project_id, document.id) or started
+
+
+@router.get("")
+def list_documents(
+    project_id: str, principal: CurrentPrincipal, projects: ProjectRepo, documents: Documents
+) -> DocumentList:
+    require(projects, project_id, principal.sub, Role.VIEWER)
+    return DocumentList(documents=documents.list(project_id))
+
+
+@router.get("/{document_id}")
+def get_document(
+    project_id: str,
+    document_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    documents: Documents,
+) -> Document:
+    require(projects, project_id, principal.sub, Role.VIEWER)
+    return document_or_404(documents, project_id, document_id)
+
+
+@router.get("/{document_id}/file")
+def get_file(
+    project_id: str,
+    document_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    documents: Documents,
+    files: Files,
+) -> FileLink:
+    require(projects, project_id, principal.sub, Role.VIEWER)
+    document = document_or_404(documents, project_id, document_id)
+    return FileLink(
+        url=files.view_url(original_key(document), URL_TTL_S), media_type=document.media_type
+    )
+
+
+@router.get("/{document_id}/segments")
+def list_segments(
+    project_id: str,
+    document_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    documents: Documents,
+    artifacts: Artifacts,
+    start: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=MAX_SEGMENTS_PER_PAGE)] = 20,
+) -> SegmentPage:
+    require(projects, project_id, principal.sub, Role.VIEWER)
+    document = document_or_404(documents, project_id, document_id)
+    end = min(start + limit, document.segments)
+    return SegmentPage(
+        segments=[load_segment(artifacts, project_id, document_id, i) for i in range(start, end)],
+        total=document.segments,
+    )
+
+
+@router.get("/{document_id}/pages/{index}")
+def get_page_image(
+    project_id: str,
+    document_id: str,
+    index: int,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    documents: Documents,
+    files: Files,
+) -> FileLink:
+    require(projects, project_id, principal.sub, Role.VIEWER)
+    document_or_404(documents, project_id, document_id)
+    key = page_key(project_id, document_id, index)
+    if files.size_of(key) is None:
+        raise HTTPException(404, "이 조각에는 페이지 이미지가 없습니다.")
+    return FileLink(url=files.view_url(key, URL_TTL_S), media_type="image/png")
+
+
+@router.get("/{document_id}/analysis")
+def get_analysis(
+    project_id: str,
+    document_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    documents: Documents,
+    artifacts: Artifacts,
+    version: int | None = None,
+) -> DocumentAnalysis:
+    require(projects, project_id, principal.sub, Role.VIEWER)
+    document = document_or_404(documents, project_id, document_id)
+    wanted = version or document.analysis_version
+    if wanted is None:
+        raise HTTPException(404, "아직 분석 결과가 없습니다.")
+    try:
+        return load_analysis(artifacts, project_id, document_id, wanted)
+    except (KeyError, ClientError) as error:
+        raise HTTPException(404, f"분석 버전 {wanted}이(가) 없습니다.") from error
+
+
+@router.delete("/{document_id}", status_code=204)
+def delete_document(
+    request: Request,
+    project_id: str,
+    document_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    documents: Documents,
+    files: Files,
+) -> None:
+    """The original, its segments, analyses, pages and its graph go."""
+    require(projects, project_id, principal.sub, Role.EDITOR)
+    document = document_or_404(documents, project_id, document_id)
+    if document.status == "processing":
+        raise HTTPException(409, "분석 중인 문서는 지울 수 없습니다.")
+    files.delete_prefix(document_prefix(project_id, document_id))
+    documents.delete(project_id, document_id)
+    if request.app.state.document_graph_loader:
+        request.app.state.document_graph_loader(project_id, document_id, None)

@@ -1,0 +1,160 @@
+"""A document, the pieces it is cut into, and what its analysis asserts, with evidence.
+
+Every assertion points back at the words it rests on: a quote that is an exact
+substring of one segment's text, and where it sits. See docs/DOCUMENTS-DESIGN.md.
+"""
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+DocumentStatus = Literal["uploaded", "processing", "analyzed", "failed"]
+DocumentStage = Literal["prepare", "extract", "resolve", "publish", "done"]
+SegmentKind = Literal["page", "slide", "sheet", "section", "audio", "video"]
+
+
+class Document(BaseModel):
+    id: str
+    project_id: str
+    name: str
+    media_type: str
+    size: int = 0
+    sha256: str = ""
+    uploaded_by: str
+    uploaded_at: datetime
+    status: DocumentStatus = "uploaded"
+    stage: DocumentStage | None = None
+    segments: int = 0
+    extracted: int = 0
+    analysis_version: int | None = None
+    error: str = ""
+
+
+class Box(BaseModel):
+    """A region of a page, as fractions of its width and height."""
+
+    left: float
+    top: float
+    width: float
+    height: float
+
+
+class Block(BaseModel):
+    text: str
+    box: Box | None = None
+
+
+class Segment(BaseModel):
+    index: int
+    kind: SegmentKind
+    # A page or slide number, or a time span in seconds for audio and video.
+    page: int | None = None
+    start_s: float | None = None
+    end_s: float | None = None
+    title: str = ""
+    text: str
+    blocks: list[Block] = []
+    image_key: str | None = None
+
+
+class Evidence(BaseModel):
+    segment: int
+    quote: str
+    # Where the quote sits in the segment's text: text[start:end] == quote.
+    start: int
+    end: int
+    box: Box | None = None
+
+
+class Attribute(BaseModel):
+    name: str
+    value: str
+    evidence: Evidence
+
+
+Resolution = Literal["key", "code", "term", "document", "none"]
+
+
+class EntityLink(BaseModel):
+    """Which instance of the ontology this is, and why that one."""
+
+    # entity/{concept}/{key}: the same IRI as the database's, or a document entity's.
+    iri: str | None = None
+    by: Resolution = "none"
+    # What matched: "table_03 게임 코드 code_04", "용어 term_01".
+    reason: str = ""
+    # Other instances it might be; a merge with one of them waits for review.
+    candidates: list[str] = []
+
+
+class DocumentEntity(BaseModel):
+    id: str  # within the analysis: e1, e2, ...
+    name: str
+    aliases: list[str] = []
+    # A concept of the ontology, or a proposed class (see `ClassProposal`).
+    concept: str
+    proposed_concept: bool = False
+    attributes: list[Attribute] = []
+    mentions: list[Evidence] = Field(min_length=1)
+    link: EntityLink = EntityLink()
+
+
+class DocumentRelation(BaseModel):
+    id: str
+    subject: str  # entity id
+    # A relation of the ontology (its id), or a proposed relation's name.
+    predicate: str
+    proposed_predicate: bool = False
+    label: str = ""
+    object: str  # entity id
+    evidence: Evidence
+
+
+StatementKind = Literal["definition", "rule", "metric", "fact"]
+
+
+class DocumentStatement(BaseModel):
+    """What the document says a word means, or a rule of the business it states."""
+
+    id: str
+    kind: StatementKind
+    term: str = ""
+    text: str
+    entities: list[str] = []
+    evidence: Evidence
+
+
+class ClassProposal(BaseModel):
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]{1,62}$")
+    label: str
+    description: str = ""
+    parent: str | None = None
+    evidence: list[Evidence] = Field(min_length=1)
+
+
+class RelationProposal(BaseModel):
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]{1,62}$")
+    label: str
+    domain: str
+    range: str
+    evidence: list[Evidence] = Field(min_length=1)
+
+
+class DocumentAnalysis(BaseModel):
+    project_id: str
+    document_id: str
+    version: int
+    created_at: datetime
+    model: str
+    prompt_version: str
+    # The knowledge version whose concepts and relations the extraction was given.
+    knowledge_version: int | None = None
+    summary: str = ""
+    entities: list[DocumentEntity] = []
+    relations: list[DocumentRelation] = []
+    statements: list[DocumentStatement] = []
+    class_proposals: list[ClassProposal] = []
+    relation_proposals: list[RelationProposal] = []
+    # Assertions dropped because their quote is not in the document, with why.
+    rejected: list[str] = []

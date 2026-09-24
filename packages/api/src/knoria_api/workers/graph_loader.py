@@ -1,4 +1,4 @@
-"""Load a knowledge version's RDF into Neptune (runs inside the graph VPC).
+"""Load a knowledge version's RDF, or a document's graph, into Neptune (graph VPC).
 
 Neptune is a derived view: every graph can be rebuilt from the version's Turtle in
 S3. Each graph is replaced whole (drop, then insert in chunks) inside its own
@@ -60,6 +60,13 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     repo = DynamoKnowledgeRepository(settings.table_name)
     artifacts = S3ArtifactStore(settings.artifact_bucket)
     project_id = event["project_id"]
+    if "document_id" in event:
+        # A document's own graph: replaced by its latest analysis, dropped with it.
+        graph = graph_iri(project_id, f"document/{event['document_id']}")
+        if event.get("key") is None:
+            _update(endpoint, f"DROP SILENT GRAPH <{graph}>")
+            return {"dropped": graph}
+        return {"loaded": True, "triples": load(endpoint, graph, artifacts.get_json(event["key"]))}
     version = next(v for v in repo.list(project_id) if v.version == event["version"])
     counts = {}
     try:

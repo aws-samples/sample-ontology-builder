@@ -1,0 +1,212 @@
+"""Documents: their records, their files, the segments they are cut into, their analyses."""
+
+from typing import Any, Protocol
+
+import boto3
+from boto3.dynamodb.conditions import Key
+from botocore.exceptions import ClientError
+
+from knoria_api.artifacts import ArtifactStore
+from knoria_core.documents.model import Document, DocumentAnalysis, Segment
+
+
+def document_prefix(project_id: str, document_id: str) -> str:
+    return f"projects/{project_id}/documents/{document_id}"
+
+
+def original_key(document: Document) -> str:
+    return f"{document_prefix(document.project_id, document.id)}/original/{document.name}"
+
+
+def segment_key(project_id: str, document_id: str, index: int) -> str:
+    return f"{document_prefix(project_id, document_id)}/segments/{index:05d}.json"
+
+
+def page_key(project_id: str, document_id: str, index: int) -> str:
+    return f"{document_prefix(project_id, document_id)}/pages/{index:05d}.png"
+
+
+def analysis_key(project_id: str, document_id: str, version: int) -> str:
+    return f"{document_prefix(project_id, document_id)}/analysis/v{version:04d}.json"
+
+
+def save_segment(artifacts: ArtifactStore, project_id: str, document_id: str, s: Segment) -> None:
+    artifacts.put_json(segment_key(project_id, document_id, s.index), s.model_dump_json())
+
+
+def load_segment(
+    artifacts: ArtifactStore, project_id: str, document_id: str, index: int
+) -> Segment:
+    return Segment.model_validate_json(
+        artifacts.get_json(segment_key(project_id, document_id, index))
+    )
+
+
+def save_analysis(artifacts: ArtifactStore, analysis: DocumentAnalysis) -> None:
+    key = analysis_key(analysis.project_id, analysis.document_id, analysis.version)
+    artifacts.put_json(key, analysis.model_dump_json())
+
+
+def load_analysis(
+    artifacts: ArtifactStore, project_id: str, document_id: str, version: int
+) -> DocumentAnalysis:
+    return DocumentAnalysis.model_validate_json(
+        artifacts.get_json(analysis_key(project_id, document_id, version))
+    )
+
+
+class DocumentRepository(Protocol):
+    def put(self, document: Document) -> None: ...
+    def get(self, project_id: str, document_id: str) -> Document | None: ...
+    def list(self, project_id: str) -> list[Document]:
+        """Newest first."""
+
+    def delete(self, project_id: str, document_id: str) -> None: ...
+    def add_extracted(self, project_id: str, document_id: str, count: int) -> None:
+        """Count segments whose extraction finished; parallel workers add at once."""
+
+
+class InMemoryDocumentRepository:
+    def __init__(self) -> None:
+        self._items: dict[tuple[str, str], Document] = {}
+
+    def put(self, document: Document) -> None:
+        self._items[(document.project_id, document.id)] = document
+
+    def get(self, project_id: str, document_id: str) -> Document | None:
+        return self._items.get((project_id, document_id))
+
+    def list(self, project_id: str) -> list[Document]:
+        mine = [d for (p, _), d in self._items.items() if p == project_id]
+        return sorted(mine, key=lambda d: d.uploaded_at, reverse=True)
+
+    def delete(self, project_id: str, document_id: str) -> None:
+        self._items.pop((project_id, document_id), None)
+
+    def add_extracted(self, project_id: str, document_id: str, count: int) -> None:
+        document = self._items[(project_id, document_id)]
+        self.put(document.model_copy(update={"extracted": document.extracted + count}))
+
+
+class DynamoDocumentRepository:
+    """PK PROJECT#{project}, SK DOCUMENT#{id}; `extracted` is a counter beside the record."""
+
+    def __init__(self, table_name: str) -> None:
+        self._table = boto3.resource("dynamodb").Table(table_name)
+
+    def _key(self, project_id: str, document_id: str) -> dict[str, str]:
+        return {"PK": f"PROJECT#{project_id}", "SK": f"DOCUMENT#{document_id}"}
+
+    def put(self, document: Document) -> None:
+        self._table.put_item(
+            Item={
+                **self._key(document.project_id, document.id),
+                "document": document.model_dump_json(exclude={"extracted"}),
+                "extracted": document.extracted,
+            }
+        )
+
+    def _read(self, item: dict[str, Any]) -> Document:
+        document = Document.model_validate_json(item["document"])
+        return document.model_copy(update={"extracted": int(item.get("extracted", 0))})
+
+    def get(self, project_id: str, document_id: str) -> Document | None:
+        item = self._table.get_item(Key=self._key(project_id, document_id)).get("Item")
+        return self._read(item) if item else None
+
+    def list(self, project_id: str) -> list[Document]:
+        query: dict[str, Any] = {
+            "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
+            & Key("SK").begins_with("DOCUMENT#"),
+        }
+        found: list[Document] = []
+        while True:
+            page = self._table.query(**query)
+            found += [self._read(i) for i in page["Items"]]
+            if "LastEvaluatedKey" not in page:
+                return sorted(found, key=lambda d: d.uploaded_at, reverse=True)
+            query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+    def delete(self, project_id: str, document_id: str) -> None:
+        self._table.delete_item(Key=self._key(project_id, document_id))
+
+    def add_extracted(self, project_id: str, document_id: str, count: int) -> None:
+        self._table.update_item(
+            Key=self._key(project_id, document_id),
+            UpdateExpression="ADD extracted :n",
+            ExpressionAttributeValues={":n": count},
+        )
+
+
+class DocumentFiles(Protocol):
+    """The originals and page images: bytes, not JSON, and links a browser can use."""
+
+    def upload_url(self, key: str, media_type: str, expires_s: int) -> str: ...
+    def view_url(self, key: str, expires_s: int) -> str: ...
+    def size_of(self, key: str) -> int | None: ...
+    def read(self, key: str) -> bytes: ...
+    def write(self, key: str, body: bytes, media_type: str) -> None: ...
+    def delete_prefix(self, prefix: str) -> None: ...
+
+
+class InMemoryDocumentFiles:
+    def __init__(self) -> None:
+        self.items: dict[str, bytes] = {}
+
+    def upload_url(self, key: str, media_type: str, expires_s: int) -> str:
+        return f"memory://upload/{key}"
+
+    def view_url(self, key: str, expires_s: int) -> str:
+        return f"memory://view/{key}"
+
+    def size_of(self, key: str) -> int | None:
+        return len(self.items[key]) if key in self.items else None
+
+    def read(self, key: str) -> bytes:
+        return self.items[key]
+
+    def write(self, key: str, body: bytes, media_type: str) -> None:
+        self.items[key] = body
+
+    def delete_prefix(self, prefix: str) -> None:
+        for key in [k for k in self.items if k.startswith(prefix)]:
+            del self.items[key]
+
+
+class S3DocumentFiles:
+    def __init__(self, bucket: str) -> None:
+        self._bucket = bucket
+        self._s3 = boto3.client("s3")
+
+    def upload_url(self, key: str, media_type: str, expires_s: int) -> str:
+        return self._s3.generate_presigned_url(
+            "put_object",
+            Params={"Bucket": self._bucket, "Key": key, "ContentType": media_type},
+            ExpiresIn=expires_s,
+        )
+
+    def view_url(self, key: str, expires_s: int) -> str:
+        return self._s3.generate_presigned_url(
+            "get_object", Params={"Bucket": self._bucket, "Key": key}, ExpiresIn=expires_s
+        )
+
+    def size_of(self, key: str) -> int | None:
+        try:
+            return self._s3.head_object(Bucket=self._bucket, Key=key)["ContentLength"]
+        except ClientError as error:
+            if error.response["Error"]["Code"] in {"404", "NoSuchKey", "NotFound"}:
+                return None
+            raise
+
+    def read(self, key: str) -> bytes:
+        return self._s3.get_object(Bucket=self._bucket, Key=key)["Body"].read()
+
+    def write(self, key: str, body: bytes, media_type: str) -> None:
+        self._s3.put_object(Bucket=self._bucket, Key=key, Body=body, ContentType=media_type)
+
+    def delete_prefix(self, prefix: str) -> None:
+        paginator = self._s3.get_paginator("list_objects_v2")
+        for page in paginator.paginate(Bucket=self._bucket, Prefix=prefix + "/"):
+            keys = [{"Key": o["Key"]} for o in page.get("Contents", [])]
+            if keys:
+                self._s3.delete_objects(Bucket=self._bucket, Delete={"Objects": keys})

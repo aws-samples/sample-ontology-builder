@@ -1,0 +1,195 @@
+import pytest
+
+from knoria_api.access import Role
+from knoria_api.document_pipeline import DocumentPipeline, InlineDocumentStarter
+from knoria_api.document_store import original_key
+
+CONFIG = {
+    "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
+    "region": "ap-northeast-2",
+    "databases": ["game_dw"],
+    "output_location": "s3://results/athena/",
+}
+MEMO = """# 운영 정책
+
+라이브운영팀은 game_01_ko 나이트메어를 운영한다.
+
+## 용어
+
+NPU는 첫 결제일이 기준일인 유저를 말한다.
+"""
+
+EXTRACTION = {
+    "summary": "운영 정책과 용어",
+    "entities": [
+        {
+            "ref": "e1",
+            "name": "game_01_ko 나이트메어",
+            "concept": "game",
+            "new_concept": {"name": "game", "label": "게임", "description": "회사의 게임"},
+            "mentions": [{"segment": 0, "quote": "game_01_ko 나이트메어를"}],
+        },
+        {
+            "ref": "e2",
+            "name": "라이브운영팀",
+            "concept": "team",
+            "new_concept": {"name": "team", "label": "팀", "description": "조직 단위"},
+            "mentions": [{"segment": 0, "quote": "라이브운영팀은"}],
+        },
+    ],
+    "relations": [
+        {
+            "subject": "e2",
+            "predicate": "operates",
+            "new_relation": {
+                "name": "operates",
+                "label": "운영한다",
+                "domain": "team",
+                "range": "game",
+            },
+            "object": "e1",
+            "quote": {"segment": 0, "quote": "운영한다"},
+        }
+    ],
+    "statements": [
+        {
+            "kind": "definition",
+            "term": "NPU",
+            "text": "NPU는 첫 결제일이 기준일인 유저다.",
+            "quote": {"segment": 1, "quote": "NPU는 첫 결제일이 기준일인 유저"},
+        }
+    ],
+}
+
+
+def fake_invoke(body):
+    return {"output": {"message": {"content": [{"toolUse": {"input": EXTRACTION}}]}}}
+
+
+@pytest.fixture
+def documents_app(app):
+    """The app, reading documents with a fake model."""
+    app.state.document_starter = InlineDocumentStarter(
+        DocumentPipeline(
+            app.state.documents,
+            app.state.document_files,
+            app.state.artifacts,
+            app.state.knowledge,
+            app.state.knowledge_changes,
+            "test-model",
+            read_fn=lambda png: "",
+            invoke=fake_invoke,
+        )
+    )
+    return app
+
+
+@pytest.fixture
+def project_id(documents_app, client, as_user):
+    app = documents_app
+    project = client.post("/projects", json={"name": "p"}, headers=as_user("alice")).json()["id"]
+    app.state.projects.add_member(project, "vera", Role.VIEWER)
+    client.post(
+        f"/projects/{project}/sources",
+        json={"name": "DW", "config": CONFIG},
+        headers=as_user("alice"),
+    )
+    return project
+
+
+def upload(app, client, project_id, as_user, name="memo.md"):
+    [ticket] = client.post(
+        f"/projects/{project_id}/documents", json={"files": [name]}, headers=as_user("alice")
+    ).json()["uploads"]
+    document = ticket["document"]
+    app.state.document_files.write(
+        original_key(app.state.documents.get(project_id, document["id"])),
+        MEMO.encode(),
+        "text/markdown",
+    )
+    return document["id"]
+
+
+def test_a_document_is_analyzed_into_assertions_with_their_words(app, client, project_id, as_user):
+    document_id = upload(app, client, project_id, as_user)
+    done = client.post(
+        f"/projects/{project_id}/documents/{document_id}/complete", headers=as_user("alice")
+    ).json()
+    assert (done["status"], done["segments"], done["analysis_version"]) == ("analyzed", 2, 1)
+
+    base = f"/projects/{project_id}/documents/{document_id}"
+    segments = client.get(f"{base}/segments", headers=as_user("vera")).json()
+    assert segments["total"] == 2 and segments["segments"][1]["title"] == "용어"
+    analysis = client.get(f"{base}/analysis", headers=as_user("vera")).json()
+    game = next(e for e in analysis["entities"] if e["name"] == "game_01_ko 나이트메어")
+    mention = game["mentions"][0]
+    text = segments["segments"][0]["text"]
+    assert text[mention["start"] : mention["end"]] == "game_01_ko 나이트메어를"
+    assert analysis["relations"][0]["proposed_predicate"] is True
+
+    [change] = [
+        c
+        for c in client.get(
+            f"/projects/{project_id}/knowledge/changes", headers=as_user("alice")
+        ).json()["changes"]
+        if c["origin"] == f"document:{document_id}"
+    ]
+    kinds = [c["kind"] for c in change["changes"]]
+    assert kinds.count("concept.add") >= 1 and "relation_type.add" in kinds
+    assert "term.add" in kinds
+
+
+def test_approved_kinds_are_recognized_when_analyzed_again(app, client, project_id, as_user):
+    document_id = upload(app, client, project_id, as_user)
+    base = f"/projects/{project_id}/documents/{document_id}"
+    client.post(f"{base}/complete", headers=as_user("alice"))
+    [change] = [
+        c
+        for c in client.get(
+            f"/projects/{project_id}/knowledge/changes", headers=as_user("alice")
+        ).json()["changes"]
+        if c["origin"] == f"document:{document_id}"
+    ]
+    applied = client.post(
+        f"/projects/{project_id}/knowledge/changes/{change['id']}/apply", headers=as_user("alice")
+    )
+    assert applied.status_code == 200, applied.text
+    knowledge = client.get(f"/projects/{project_id}/knowledge", headers=as_user("alice")).json()
+    assert [r["name"] for r in knowledge["snapshot"]["relation_types"]] == ["operates"]
+    assert any(c["name"] == "team" for c in knowledge["snapshot"]["concepts"])
+
+    again = client.post(f"{base}/reanalyze", headers=as_user("alice")).json()
+    assert again["analysis_version"] == 2
+    analysis = client.get(f"{base}/analysis", headers=as_user("vera")).json()
+    assert analysis["relations"][0]["proposed_predicate"] is False
+    assert client.get(f"{base}/analysis?version=1", headers=as_user("vera")).status_code == 200
+
+
+def test_viewers_read_editors_upload_and_unknown_formats_are_refused(
+    app, client, project_id, as_user
+):
+    refused = client.post(
+        f"/projects/{project_id}/documents", json={"files": ["a.md"]}, headers=as_user("vera")
+    )
+    assert refused.status_code == 403
+    unknown = client.post(
+        f"/projects/{project_id}/documents", json={"files": ["a.exe"]}, headers=as_user("alice")
+    )
+    assert unknown.status_code == 422
+    [ticket] = client.post(
+        f"/projects/{project_id}/documents", json={"files": ["a.md"]}, headers=as_user("alice")
+    ).json()["uploads"]
+    missing = client.post(
+        f"/projects/{project_id}/documents/{ticket['document']['id']}/complete",
+        headers=as_user("alice"),
+    )
+    assert missing.status_code == 422
+
+
+def test_a_deleted_document_takes_its_files_with_it(app, client, project_id, as_user):
+    document_id = upload(app, client, project_id, as_user)
+    base = f"/projects/{project_id}/documents/{document_id}"
+    client.post(f"{base}/complete", headers=as_user("alice"))
+    assert client.delete(base, headers=as_user("alice")).status_code == 204
+    assert client.get(base, headers=as_user("alice")).status_code == 404
+    assert not any(document_id in key for key in app.state.document_files.items)

@@ -1,0 +1,361 @@
+"""Analyze a document into the ontology: prepare, extract (in parallel), publish.
+
+Run by Step Functions (prepare, a map over batches, publish), or inline for local runs
+and tests. What is within the ontology is published at once, in the document's own
+graph; new concepts, relation types and the document's definitions wait as one
+change set for review.
+"""
+
+import contextlib
+import json
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from functools import cache
+from typing import Any, Protocol
+
+import boto3
+from botocore.config import Config
+
+from knoria_api.artifacts import ArtifactStore
+from knoria_api.change_store import ChangeRepository, new_change_set
+from knoria_api.document_store import (
+    DocumentFiles,
+    DocumentRepository,
+    document_prefix,
+    load_segment,
+    original_key,
+    page_key,
+    save_analysis,
+    save_segment,
+)
+from knoria_api.knowledge_store import KnowledgeRepository, load_snapshot
+from knoria_core.documents.extract import (
+    PROMPT_VERSION,
+    Validated,
+    bedrock_invoke,
+    extract,
+    ontology_context,
+    validate,
+)
+from knoria_core.documents.model import Document, DocumentAnalysis, Segment
+from knoria_core.documents.prepare import UnsupportedDocument, prepare
+from knoria_core.documents.rdf import document_graph
+from knoria_core.documents.resolve import resolve
+from knoria_core.knowledge.edit import ConceptAdd, RelationTypeAdd, TermAdd
+from knoria_core.knowledge.model import KnowledgeSnapshot, RelationType, TermKnowledge
+
+# A batch is what one extraction call reads: whole segments, up to this much text.
+BATCH_CHARS = 14_000
+BATCH_SEGMENTS = 8
+READ_WORKERS = 8
+EXTRACT_WORKERS = 8
+
+READ_PROMPT = (
+    "이 페이지(이미지)에 쓰인 글을 빠짐없이 원문 그대로 옮겨 적어라. 요약하거나 고치지 않는다. "
+    "제목은 #, 표는 마크다운 표로. 그림·도표는 [그림: 무엇인지 한 문장]으로 적는다. "
+    "옮겨 적은 글만 답한다."
+)
+
+ReadFn = Callable[[bytes], str]
+
+
+def read_with_bedrock(model_id: str) -> ReadFn:
+    def read(png: bytes) -> str:
+        response = _bedrock().converse(
+            modelId=model_id,
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"image": {"format": "png", "source": {"bytes": png}}},
+                        {"text": READ_PROMPT},
+                    ],
+                }
+            ],
+            inferenceConfig={"maxTokens": 8000},
+        )
+        blocks = response["output"]["message"]["content"]
+        return "\n".join(b["text"] for b in blocks if "text" in b).strip()
+
+    return read
+
+
+@cache
+def _bedrock() -> Any:
+    # Many pages at once; a throttled call waits and tries again.
+    return boto3.client(
+        "bedrock-runtime",
+        config=Config(retries={"mode": "adaptive", "max_attempts": 10}, read_timeout=300),
+    )
+
+
+class GraphLoader(Protocol):
+    def __call__(self, project_id: str, document_id: str, key: str | None) -> None:
+        """Load the document's graph from `key` into the graph store; None drops it."""
+
+
+def lambda_graph_loader(function_name: str) -> GraphLoader | None:
+    if not function_name:
+        return None
+
+    def load(project_id: str, document_id: str, key: str | None) -> None:
+        boto3.client("lambda").invoke(
+            FunctionName=function_name,
+            InvocationType="Event",
+            Payload=json.dumps(
+                {"project_id": project_id, "document_id": document_id, "key": key}
+            ).encode(),
+        )
+
+    return load
+
+
+def batches(segments: list[Segment]) -> list[list[int]]:
+    found: list[list[int]] = []
+    current: list[int] = []
+    size = 0
+    for segment in segments:
+        if not segment.text.strip():
+            continue
+        if current and (size + len(segment.text) > BATCH_CHARS or len(current) >= BATCH_SEGMENTS):
+            found.append(current)
+            current, size = [], 0
+        current.append(segment.index)
+        size += len(segment.text)
+    if current:
+        found.append(current)
+    return found
+
+
+def _part_key(document: Document, version: int, number: int) -> str:
+    return (
+        f"{document_prefix(document.project_id, document.id)}/work/v{version:04d}/{number:04d}.json"
+    )
+
+
+def graph_key(document: Document, version: int) -> str:
+    return f"{document_prefix(document.project_id, document.id)}/analysis/v{version:04d}.ttl"
+
+
+@dataclass
+class DocumentPipeline:
+    documents: DocumentRepository
+    files: DocumentFiles
+    artifacts: ArtifactStore
+    knowledge: KnowledgeRepository
+    changes: ChangeRepository
+    model_id: str
+    read_fn: ReadFn | None = None
+    invoke: Callable[[dict[str, Any]], dict[str, Any]] | None = None
+    graph_loader: GraphLoader | None = None
+
+    def _document(self, event: dict[str, Any]) -> Document:
+        document = self.documents.get(event["project_id"], event["document_id"])
+        if document is None:
+            raise LookupError(f"document {event['document_id']} not found")
+        return document
+
+    def _snapshot(self, project_id: str) -> KnowledgeSnapshot | None:
+        active = self.knowledge.active(project_id)
+        return load_snapshot(self.artifacts, active) if active else None
+
+    def prepare(self, event: dict[str, Any]) -> dict[str, Any]:
+        document = self._document(event)
+        if document.media_type.startswith(("audio/", "video/")):
+            raise UnsupportedDocument("음성·영상 문서는 아직 분석하지 못합니다(곧 지원).")
+        prepared = prepare(
+            document.name, document.media_type, self.files.read(original_key(document))
+        )
+        read = self.read_fn or read_with_bedrock(self.model_id)
+        with ThreadPoolExecutor(max_workers=READ_WORKERS) as pool:
+            texts = list(pool.map(lambda i: read(prepared.images[i]), prepared.unread))
+        segments = list(prepared.segments)
+        for index, text in zip(prepared.unread, texts, strict=True):
+            segments[index] = segments[index].model_copy(update={"text": text})
+        for segment in segments:
+            if segment.index in prepared.images:
+                key = page_key(document.project_id, document.id, segment.index)
+                self.files.write(key, prepared.images[segment.index], "image/png")
+                segment = segment.model_copy(update={"image_key": key})
+            save_segment(self.artifacts, document.project_id, document.id, segment)
+        version = (document.analysis_version or 0) + 1
+        self.documents.put(
+            document.model_copy(
+                update={"stage": "extract", "segments": len(segments), "extracted": 0}
+            )
+        )
+        return {
+            "project_id": document.project_id,
+            "document_id": document.id,
+            "version": version,
+            "batches": [
+                {"number": n, "segments": b} for n, b in enumerate(batches(segments), start=1)
+            ],
+        }
+
+    def extract(self, event: dict[str, Any]) -> dict[str, Any]:
+        document = self._document(event)
+        snapshot = self._snapshot(document.project_id)
+        segments = [
+            load_segment(self.artifacts, document.project_id, document.id, i)
+            for i in event["segments"]
+        ]
+        invoke = self.invoke or bedrock_invoke(_bedrock(), self.model_id)
+        extraction = extract(segments, ontology_context(snapshot), invoke)
+        known = {c.name for c in snapshot.concepts} if snapshot else set()
+        approved = {r.name for r in snapshot.relation_types} if snapshot else set()
+        part = validate(extraction, segments, known, approved, f"b{event['number']}-")
+        self.artifacts.put_json(
+            _part_key(document, event["version"], event["number"]), part.model_dump_json()
+        )
+        self.documents.add_extracted(document.project_id, document.id, len(segments))
+        return {"number": event["number"], "entities": len(part.entities)}
+
+    def publish(self, event: dict[str, Any]) -> dict[str, Any]:
+        document = self._document(event)
+        version = event["version"]
+        self.documents.put(document.model_copy(update={"stage": "resolve"}))
+        parts = [
+            Validated.model_validate_json(
+                self.artifacts.get_json(_part_key(document, version, b["number"]))
+            )
+            for b in event["batches"]
+        ]
+        snapshot = self._snapshot(document.project_id)
+        resolved = resolve(parts, snapshot, document.project_id)
+        analysis = DocumentAnalysis(
+            project_id=document.project_id,
+            document_id=document.id,
+            version=version,
+            created_at=datetime.now(UTC),
+            model=self.model_id,
+            prompt_version=PROMPT_VERSION,
+            knowledge_version=snapshot.version if snapshot else None,
+            **resolved.model_dump(),
+        )
+        save_analysis(self.artifacts, analysis)
+        approved = {r.name for r in snapshot.relation_types} if snapshot else set()
+        turtle = document_graph(document, analysis, approved).serialize(format="turtle")
+        self.artifacts.put_json(graph_key(document, version), turtle)
+        if self.graph_loader:
+            self.graph_loader(document.project_id, document.id, graph_key(document, version))
+        change = self._propose(document, analysis, snapshot)
+        self.documents.put(
+            self._document(event).model_copy(
+                update={
+                    "status": "analyzed",
+                    "stage": "done",
+                    "analysis_version": version,
+                    "error": "",
+                }
+            )
+        )
+        return {
+            "version": version,
+            "entities": len(analysis.entities),
+            "relations": len(analysis.relations),
+            "statements": len(analysis.statements),
+            "change": change,
+        }
+
+    def _propose(
+        self, document: Document, analysis: DocumentAnalysis, snapshot: KnowledgeSnapshot | None
+    ) -> str | None:
+        """New concepts, relation types and definitions, as one change set for review.
+
+        A re-analysis replaces the document's earlier pending set.
+        """
+        origin = f"document:{document.id}"
+        for earlier in self.changes.list(document.project_id):
+            if earlier.origin == origin and earlier.status == "pending":
+                self.changes.put(earlier.model_copy(update={"status": "discarded"}))
+        known = {c.name for c in snapshot.concepts} if snapshot else set()
+        terms = {t.term for t in snapshot.terms} if snapshot else set()
+        now = datetime.now(UTC)
+        changes: list[Any] = [
+            ConceptAdd(name=p.name, label=p.label, description=p.description, source=origin)
+            for p in analysis.class_proposals
+            if p.name not in known
+        ]
+        changes += [
+            RelationTypeAdd(
+                relation=RelationType(
+                    name=p.name, label=p.label, domain=p.domain, range=p.range, source=origin
+                )
+            )
+            for p in analysis.relation_proposals
+        ]
+        seen = set()
+        for statement in analysis.statements:
+            word = statement.term.strip()
+            if statement.kind not in {"definition", "metric"} or not word or word in terms | seen:
+                continue
+            seen.add(word)
+            changes.append(
+                TermAdd(
+                    term=TermKnowledge(
+                        term=word,
+                        meaning=statement.text,
+                        source=f"{origin}#segment-{statement.evidence.segment}",
+                        added_by=document.uploaded_by,
+                        added_at=now,
+                    )
+                )
+            )
+        if not changes:
+            return None
+        change = new_change_set(
+            document.project_id,
+            changes,
+            title=f"문서 '{document.name}'에서 제안",
+            author=document.uploaded_by,
+            base_version=snapshot.version if snapshot else 0,
+            origin=origin,
+        )
+        self.changes.put(change)
+        return change.id
+
+    def fail(self, event: dict[str, Any]) -> dict[str, Any]:
+        document = self._document(event)
+        cause = event.get("error", {})
+        message = cause.get("Cause") or cause.get("Error") or str(cause) or "분석에 실패했습니다."
+        with contextlib.suppress(ValueError, AttributeError):
+            message = json.loads(message).get("errorMessage", message)
+        self.documents.put(
+            document.model_copy(update={"status": "failed", "error": message[:1000]})
+        )
+        return {"failed": document.id}
+
+    def run(self, document: Document) -> None:
+        """All steps in this process: local runs and tests."""
+        ids = {"project_id": document.project_id, "document_id": document.id}
+        try:
+            prepared = self.prepare(ids)
+            with ThreadPoolExecutor(max_workers=EXTRACT_WORKERS) as pool:
+                list(pool.map(lambda b: self.extract({**prepared, **b}), prepared["batches"]))
+            self.publish(prepared)
+        except Exception as error:
+            self.fail({**ids, "error": {"Cause": str(error)}})
+
+
+class InlineDocumentStarter:
+    def __init__(self, pipeline: DocumentPipeline) -> None:
+        self._pipeline = pipeline
+
+    def start(self, document: Document) -> None:
+        self._pipeline.run(document)
+
+
+class StepFunctionsDocumentStarter:
+    def __init__(self, state_machine_arn: str) -> None:
+        self._arn = state_machine_arn
+        self._sfn = boto3.client("stepfunctions")
+
+    def start(self, document: Document) -> None:
+        self._sfn.start_execution(
+            stateMachineArn=self._arn,
+            name=f"{document.id}-{datetime.now(UTC):%H%M%S%f}"[:80],
+            input=json.dumps({"project_id": document.project_id, "document_id": document.id}),
+        )

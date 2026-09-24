@@ -108,6 +108,10 @@ class Concept(BaseModel):
     name: str
     label: str
     synonyms: list[str] = []
+    description: str = ""
+    # Where it was first defined when not by the analysis of a database:
+    # `document:{id}` for a type a document introduced, approved by a person.
+    source: str = ""
     # table.column references the analysis (or a person) said point at an instance.
     identifiers: list[str] = []
     # Derived from the identifiers and what was measured (knowledge/concepts.py).
@@ -137,6 +141,21 @@ class MetricComputation(BaseModel):
     target_column: str | None
     filters: list[Filter] = []
     time_column: str | None
+
+
+class RelationType(BaseModel):
+    """A kind of relation documents state between instances (담당한다, 출시했다).
+
+    Database relations follow from columns (ConceptRelation); these are the ones
+    written in words, approved once and then recognized in every document.
+    """
+
+    name: str
+    label: str
+    description: str = ""
+    domain: str  # concept
+    range: str  # concept
+    source: str = ""
 
 
 class MetricKnowledge(BaseModel):
@@ -197,6 +216,7 @@ class KnowledgeSnapshot(BaseModel):
     code_domains: list[CodeDomain]
     concepts: list[Concept]
     concept_relations: list[ConceptRelation] = []
+    relation_types: list[RelationType] = []
     metrics: list[MetricKnowledge]
     terms: list[TermKnowledge] = []
     # Changes people applied (knowledge/edit.py), in order. Each analysis replays them
