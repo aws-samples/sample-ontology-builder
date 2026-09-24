@@ -344,3 +344,49 @@ def test_two_documents_proposing_the_same_kind_both_apply():
     second = ConceptAdd(name="team", label="조직", source="document:d2")
     applied = apply_changes(apply_changes(snapshot(), [first]), [second])
     assert [c.label for c in applied.concepts if c.name == "team"] == ["팀"]
+
+
+def test_read_text_takes_the_boxes_ocr_found_even_where_ocr_misread():
+    from knoria_core.documents.layout import align, box_of
+    from knoria_core.documents.model import Box
+
+    def row(top):
+        return Box(left=0.03, top=top, width=0.5, height=0.1)
+
+    text = "# 운영 공지\n\n환불 요청은 결제 후 7일 이내에만 처리한다.\n문의: 라이브운영팀 김서연"
+    # What OCR reads of Korean can be noise; where it found the lines is not.
+    detected = [
+        (row(0.1), "운영 공지"),
+        (row(0.4), "그리라매애기이 롬"),
+        (row(0.7), "아 융공어:능"),
+    ]
+    blocks = align(text, detected)
+    assert [round(b.box.top, 1) for b in blocks] == [0.1, 0.4, 0.7]
+    segment = Segment(index=0, kind="page", text=text, blocks=blocks)
+    at = text.index("라이브운영팀")
+    box = box_of(segment, at, at + len("라이브운영팀"))
+    # Within its line, and to the right of "문의: ".
+    assert box.top == 0.7 and 0.03 < box.left and box.width < 0.5
+
+
+def test_a_pdf_page_knows_where_each_line_is():
+    from knoria_core.documents.layout import pdf_blocks
+
+    class Page:
+        lines = {
+            (60.0, 700.0, 300.0, 712.0): "환불 기한은 7일이다.",
+            (60.0, 670.0, 200.0, 682.0): " ",
+        }
+
+        def count_rects(self):
+            return len(self.lines)
+
+        def get_rect(self, i):
+            return list(self.lines)[i]
+
+        def get_text_bounded(self, *rect):
+            return self.lines[tuple(rect)]
+
+    [block] = pdf_blocks(Page(), 600, 800)
+    assert block.text == "환불 기한은 7일이다."
+    assert (round(block.box.left, 2), round(block.box.top, 3)) == (0.1, 0.11)

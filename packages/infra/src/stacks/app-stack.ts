@@ -16,7 +16,13 @@ import { HttpOrigin, S3BucketOrigin } from 'aws-cdk-lib/aws-cloudfront-origins';
 import { AccountRecovery, OAuthScope, UserPool } from 'aws-cdk-lib/aws-cognito';
 import type { ITableV2 } from 'aws-cdk-lib/aws-dynamodb';
 import { Effect, Policy, PolicyStatement, Role } from 'aws-cdk-lib/aws-iam';
-import type { IFunction } from 'aws-cdk-lib/aws-lambda';
+import {
+  Architecture,
+  DockerImageCode,
+  DockerImageFunction,
+  type IFunction,
+} from 'aws-cdk-lib/aws-lambda';
+import { Platform } from 'aws-cdk-lib/aws-ecr-assets';
 import { LogGroup, RetentionDays } from 'aws-cdk-lib/aws-logs';
 import {
   Choice,
@@ -416,6 +422,32 @@ export class AppStack extends Stack {
         }),
       ],
     });
+
+    // OCR finds the lines on scanned pages (PP-OCRv5 on ONNX Runtime): too large for a
+    // zip bundle, so a container image with its models built in.
+    const ocrLogs = new LogGroup(this, 'DocumentOcrLogs', {
+      retention: RetentionDays.ONE_MONTH,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    ocrLogs.grantWrite(apiRole);
+    const ocr = new DockerImageFunction(this, 'DocumentOcr', {
+      code: DockerImageCode.fromImageAsset(path.join(props.repoRoot, 'packages/ocr'), {
+        platform: Platform.LINUX_ARM64,
+      }),
+      architecture: Architecture.ARM_64,
+      role: apiRole,
+      logGroup: ocrLogs,
+      memorySize: 3008,
+      timeout: Duration.minutes(2),
+      environment: { KNORIA_DOCUMENT_BUCKET: props.documents.bucketName },
+    });
+    new Policy(this, 'ReadPageLines', {
+      roles: [apiRole],
+      statements: [
+        new PolicyStatement({ actions: ['lambda:InvokeFunction'], resources: [ocr.functionArn] }),
+      ],
+    });
+    worker.addEnvironment('KNORIA_OCR_FUNCTION_NAME', ocr.functionName);
 
     // Documents: prepare, extract batches in parallel, publish. Extraction waits on the
     // model; a throttled call retries with backoff (document_pipeline.py).

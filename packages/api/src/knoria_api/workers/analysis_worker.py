@@ -11,7 +11,7 @@ from knoria_api.artifacts import S3ArtifactStore
 from knoria_api.change_store import DynamoChangeRepository
 from knoria_api.csv_import import CsvImportPipeline, DynamoUploadRepository
 from knoria_api.csv_warehouse import AwsCsvWarehouse
-from knoria_api.document_pipeline import DocumentPipeline, lambda_graph_loader
+from knoria_api.document_pipeline import DocumentPipeline, lambda_graph_loader, lambda_ocr
 from knoria_api.document_store import DynamoDocumentRepository, S3DocumentFiles
 from knoria_api.evaluation import EvalCase, evaluate
 from knoria_api.knowledge_store import DynamoKnowledgeRepository
@@ -65,6 +65,7 @@ def _documents() -> DocumentPipeline:
         model_id=settings.llm_model_id,
         graph_loader=lambda_graph_loader(settings.graph_loader_function_name),
         sources=DynamoSourceRepository(settings.table_name),
+        ocr_fn=lambda_ocr(settings.ocr_function_name),
     )
 
 

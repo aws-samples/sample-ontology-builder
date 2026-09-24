@@ -194,3 +194,34 @@ def test_a_deleted_document_takes_its_files_with_it(app, client, project_id, as_
     assert client.delete(base, headers=as_user("alice")).status_code == 204
     assert client.get(base, headers=as_user("alice")).status_code == 404
     assert not any(document_id in key for key in app.state.document_files.items)
+
+
+def test_a_scanned_page_gets_its_words_read_and_its_lines_placed(app, client, project_id, as_user):
+    import io
+
+    from PIL import Image
+
+    from knoria_core.documents.model import Box
+
+    app.state.document_starter._pipeline.read_fn = lambda png: (
+        "라이브운영팀은 game_01_ko 나이트메어를 운영한다.\nNPU는 첫 결제일이 기준일인 유저를 말한다."
+    )
+    app.state.document_starter._pipeline.ocr_fn = lambda key: [
+        (Box(left=0.1, top=0.2, width=0.6, height=0.05), "라이브운영팀은 game_01_ko"),
+        (Box(left=0.1, top=0.3, width=0.6, height=0.05), "NPU는 첫 결제일"),
+    ]
+    out = io.BytesIO()
+    Image.new("RGB", (40, 20), "white").save(out, format="PNG")
+    [ticket] = client.post(
+        f"/projects/{project_id}/documents", json={"files": ["scan.png"]}, headers=as_user("alice")
+    ).json()["uploads"]
+    document_id = ticket["document"]["id"]
+    app.state.document_files.write(
+        original_key(app.state.documents.get(project_id, document_id)), out.getvalue(), "image/png"
+    )
+    base = f"/projects/{project_id}/documents/{document_id}"
+    client.post(f"{base}/complete", headers=as_user("alice"))
+    assert client.get(f"{base}/pages/0", headers=as_user("vera")).status_code == 200
+    analysis = client.get(f"{base}/analysis", headers=as_user("vera")).json()
+    team = next(e for e in analysis["entities"] if e["name"] == "라이브운영팀")
+    assert team["mentions"][0]["box"]["top"] == 0.2

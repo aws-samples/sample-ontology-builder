@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     graph_loader_function_name: str = ""
     # Uploaded documents and everything made from them; empty means in memory.
     document_bucket: str = ""
+    # Finds the lines on scanned pages; empty means a scan's evidence has no page boxes.
+    ocr_function_name: str = ""
     # Empty means documents are analyzed inline in the API process (local development).
     document_state_machine_arn: str = ""
 

@@ -17,6 +17,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
+from knoria_core.documents.layout import box_of
 from knoria_core.documents.model import (
     Attribute,
     ClassProposal,
@@ -266,19 +267,24 @@ def extract(segments: list[Segment], context: dict[str, Any], invoke: Invoke) ->
 
 
 def locate(segment: Segment, quote: str) -> Evidence | None:
-    """The quote's place in the segment's text: exactly, or with its spacing loosened."""
+    """The quote's place in the segment's text (exactly, or with its spacing loosened),
+    and on its page when the segment knows where its lines are."""
     text = segment.text
     at = text.find(quote)
     if at >= 0:
-        return Evidence(segment=segment.index, quote=quote, start=at, end=at + len(quote))
-    words = quote.split()
-    if not words:
-        return None
-    found = re.search(r"\s+".join(re.escape(w) for w in words), text)
-    if found is None:
-        return None
+        start, end = at, at + len(quote)
+    else:
+        words = quote.split()
+        found = re.search(r"\s+".join(re.escape(w) for w in words), text) if words else None
+        if found is None:
+            return None
+        start, end = found.start(), found.end()
     return Evidence(
-        segment=segment.index, quote=found.group(0), start=found.start(), end=found.end()
+        segment=segment.index,
+        quote=text[start:end],
+        start=start,
+        end=end,
+        box=box_of(segment, start, end),
     )
 
 

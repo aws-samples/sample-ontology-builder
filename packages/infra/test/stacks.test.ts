@@ -83,6 +83,13 @@ describe('data', () => {
 });
 
 describe('app', () => {
+  test('scanned pages are read for their lines by a container image on arm64', () => {
+    app.hasResourceProperties('AWS::Lambda::Function', {
+      PackageType: 'Image',
+      Architectures: ['arm64'],
+    });
+  });
+
   test('a document is prepared, its batches extracted in parallel, then published', () => {
     const machines = app.findResources('AWS::StepFunctions::StateMachine');
     const definitions = Object.values(machines).map((m) => JSON.stringify(m.Properties));

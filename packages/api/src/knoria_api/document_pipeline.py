@@ -43,8 +43,9 @@ from knoria_core.documents.extract import (
     ontology_context,
     validate,
 )
+from knoria_core.documents.layout import align
 from knoria_core.documents.lookup import Lookup
-from knoria_core.documents.model import Document, DocumentAnalysis, Segment
+from knoria_core.documents.model import Box, Document, DocumentAnalysis, Segment
 from knoria_core.documents.prepare import UnsupportedDocument, prepare
 from knoria_core.documents.rdf import document_graph
 from knoria_core.documents.resolve import resolve
@@ -94,6 +95,31 @@ def _bedrock() -> Any:
         "bedrock-runtime",
         config=Config(retries={"mode": "adaptive", "max_attempts": 10}, read_timeout=300),
     )
+
+
+OcrFn = Callable[[str], list[tuple[Box, str]]]
+
+
+def lambda_ocr(function_name: str) -> OcrFn | None:
+    if not function_name:
+        return None
+
+    def detect(key: str) -> list[tuple[Box, str]]:
+        response = boto3.client("lambda", config=Config(read_timeout=120)).invoke(
+            FunctionName=function_name, Payload=json.dumps({"key": key}).encode()
+        )
+        body = json.loads(response["Payload"].read())
+        if "FunctionError" in response:
+            raise RuntimeError(f"OCR 실패: {body.get('errorMessage', body)}")
+        return [
+            (
+                Box(**dict(zip(("left", "top", "width", "height"), line["box"], strict=True))),
+                line["text"],
+            )
+            for line in body["lines"]
+        ]
+
+    return detect
 
 
 class GraphLoader(Protocol):
@@ -158,6 +184,8 @@ class DocumentPipeline:
     read_fn: ReadFn | None = None
     invoke: Callable[[dict[str, Any]], dict[str, Any]] | None = None
     graph_loader: GraphLoader | None = None
+    # Finds the lines on a page image (by its key); without it a scan has no boxes.
+    ocr_fn: OcrFn | None = None
     # Where the knowledge's tables live, to look a document's names up in them.
     sources: SourceRepository | None = None
     query_factory: QueryFactory = source_query
@@ -179,17 +207,25 @@ class DocumentPipeline:
         prepared = prepare(
             document.name, document.media_type, self.files.read(original_key(document))
         )
-        read = self.read_fn or read_with_bedrock(self.model_id)
-        with ThreadPoolExecutor(max_workers=READ_WORKERS) as pool:
-            texts = list(pool.map(lambda i: read(prepared.images[i]), prepared.unread))
         segments = list(prepared.segments)
-        for index, text in zip(prepared.unread, texts, strict=True):
-            segments[index] = segments[index].model_copy(update={"text": text})
+        for index, image in prepared.images.items():
+            key = page_key(document.project_id, document.id, index)
+            self.files.write(key, image, "image/png")
+            segments[index] = segments[index].model_copy(update={"image_key": key})
+        # A page without a text layer: its words read by the vision model, where its lines
+        # are found by OCR, the two paired line by line.
+        read = self.read_fn or read_with_bedrock(self.model_id)
+
+        def read_page(index: int) -> Segment:
+            segment = segments[index]
+            text = read(prepared.images[index])
+            detected = self.ocr_fn(segment.image_key or "") if self.ocr_fn else []
+            return segment.model_copy(update={"text": text, "blocks": align(text, detected)})
+
+        with ThreadPoolExecutor(max_workers=READ_WORKERS) as pool:
+            for segment in pool.map(read_page, prepared.unread):
+                segments[segment.index] = segment
         for segment in segments:
-            if segment.index in prepared.images:
-                key = page_key(document.project_id, document.id, segment.index)
-                self.files.write(key, prepared.images[segment.index], "image/png")
-                segment = segment.model_copy(update={"image_key": key})
             save_segment(self.files, document.project_id, document.id, segment)
         version = (document.analysis_version or 0) + 1
         self.documents.put(

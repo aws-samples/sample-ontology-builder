@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from typing import ClassVar
 
+from knoria_core.documents.layout import pdf_blocks
 from knoria_core.documents.model import Segment
 
 # A section longer than this is cut at paragraph boundaries.
@@ -78,14 +79,20 @@ def _pdf(data: bytes) -> Prepared:
     prepared = Prepared(segments=[])
     for index in range(len(pdf)):
         page = pdf[index]
-        text = _tidy(page.get_textpage().get_text_range())
+        width, height = page.get_size()
+        # The text is the text layer's lines, so every quote's place maps to its box.
+        blocks = pdf_blocks(page.get_textpage(), width, height)
+        text = "\n".join(b.text for b in blocks)
         image = page.render(scale=PAGE_SCALE).to_pil()
         out = io.BytesIO()
         image.save(out, format="PNG")
         prepared.images[index] = out.getvalue()
-        prepared.segments.append(Segment(index=index, kind="page", page=index + 1, text=text))
         if len(text) < MIN_PAGE_TEXT:
             prepared.unread.append(index)
+            text, blocks = "", []
+        prepared.segments.append(
+            Segment(index=index, kind="page", page=index + 1, text=text, blocks=blocks)
+        )
     return prepared
 
 
