@@ -29,6 +29,10 @@ class Document(BaseModel):
     extracted: int = 0
     analysis_version: int | None = None
     error: str = ""
+    # Of the current analysis, to list and place documents without reading each one.
+    summary: str = ""
+    # Concept -> how many of its instances the document names.
+    concepts: dict[str, int] = {}
 
 
 class Box(BaseModel):

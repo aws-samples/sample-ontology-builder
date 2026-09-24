@@ -8,6 +8,7 @@ from typing import Any, Protocol
 
 import boto3
 from boto3.dynamodb.conditions import Key
+from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from knoria_api.artifacts import ArtifactStore
@@ -190,7 +191,15 @@ class InMemoryDocumentFiles:
 class S3DocumentFiles:
     def __init__(self, bucket: str) -> None:
         self._bucket = bucket
-        self._s3 = boto3.client("s3")
+        # Signed for the regional host: a new bucket answers the global one with a
+        # redirect, and a signature is bound to the host it was made for.
+        region = boto3.session.Session().region_name
+        self._s3 = boto3.client(
+            "s3",
+            region_name=region,
+            endpoint_url=f"https://s3.{region}.amazonaws.com",
+            config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}),
+        )
 
     def put_json(self, key: str, body: str) -> None:
         self.write(key, body.encode(), "application/json")

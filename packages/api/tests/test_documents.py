@@ -116,6 +116,7 @@ def test_a_document_is_analyzed_into_assertions_with_their_words(app, client, pr
         f"/projects/{project_id}/documents/{document_id}/complete", headers=as_user("alice")
     ).json()
     assert (done["status"], done["segments"], done["analysis_version"]) == ("analyzed", 2, 1)
+    assert done["concepts"] == {"game": 1, "team": 1} and done["summary"]
 
     base = f"/projects/{project_id}/documents/{document_id}"
     segments = client.get(f"{base}/segments", headers=as_user("vera")).json()

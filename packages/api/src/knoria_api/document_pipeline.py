@@ -8,6 +8,7 @@ change set for review.
 
 import contextlib
 import json
+from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -260,6 +261,8 @@ class DocumentPipeline:
                     "stage": "done",
                     "analysis_version": version,
                     "error": "",
+                    "summary": analysis.summary[:1000],
+                    "concepts": dict(Counter(e.concept for e in analysis.entities)),
                 }
             )
         )
