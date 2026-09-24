@@ -39,7 +39,7 @@ from knoria_api.source_store import Source, SourceRepository, load_catalog
 from knoria_core.analysis.athena import QueryResult, run_query
 from knoria_core.analysis.interpret import InterpretationResult, bedrock_invoke, interpret
 from knoria_core.analysis.link import Relationship, discover
-from knoria_core.analysis.profile import ScanBudget, TableProfile, partition_filter, profile_table
+from knoria_core.analysis.profile import ScanMeter, TableProfile, partition_filter, profile_table
 from knoria_core.knowledge.assemble import assemble
 from knoria_core.knowledge.edit import replay
 from knoria_core.knowledge.merge import replace_source
@@ -51,7 +51,7 @@ from knoria_core.knowledge.verify import (
 )
 from knoria_core.sources.catalog import Table
 
-ProfileFn = Callable[[Source, Table, ScanBudget], TableProfile]
+ProfileFn = Callable[[Source, Table, ScanMeter], TableProfile]
 InterpretFn = Callable[
     [Table, TableProfile, list[Relationship], dict[str, Table]], InterpretationResult
 ]
@@ -59,8 +59,8 @@ InterpretFn = Callable[
 QueryFactory = Callable[[Source, Callable[[int], None]], Callable[[str], QueryResult]]
 
 
-def profile_source_table(source: Source, table: Table, budget: ScanBudget) -> TableProfile:
-    return profile_table(session_for(source), target_for(source, get_settings()), table, budget)
+def profile_source_table(source: Source, table: Table, meter: ScanMeter) -> TableProfile:
+    return profile_table(session_for(source), target_for(source, get_settings()), table, meter)
 
 
 def interpret_with_bedrock(
@@ -134,11 +134,8 @@ class Pipeline:
         table = next(
             t for t in catalog.tables if (t.database, t.name) == (event["database"], event["table"])
         )
-        budget = ScanBudget(
-            remaining=lambda: run.budget_bytes - self._scanned(run),
-            consume=lambda n: self.runs.add_scanned(run.project_id, run.id, n),
-        )
-        profile = self.profile_fn(source, table, budget)
+        meter = ScanMeter(consume=lambda n: self.runs.add_scanned(run.project_id, run.id, n))
+        profile = self.profile_fn(source, table, meter)
         save_profile(self.artifacts, run, profile)
         self.runs.add_progress(run.project_id, run.id, "profiled")
         return TableResult(
@@ -171,7 +168,6 @@ class Pipeline:
             profiles,
             filters,
             self.query_factory(source, consume),
-            remaining=lambda: run.budget_bytes - self._scanned(run),
         )
         self.artifacts.put_json(
             relationships_key(run),
@@ -296,10 +292,6 @@ class Pipeline:
             "metrics": version.metrics,
             "valid": version.valid_metrics,
         }
-
-    def _scanned(self, run: AnalysisRun) -> int:
-        current = self.runs.get(run.project_id, run.id)
-        return current.scanned_bytes if current else 0
 
     def finalize(self, event: dict[str, Any]) -> dict[str, Any]:
         run = self._run(event)

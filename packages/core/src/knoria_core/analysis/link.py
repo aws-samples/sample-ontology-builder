@@ -742,7 +742,6 @@ def discover(
     query: Callable[[str], QueryResult],
     *,
     measure: bool = True,
-    remaining: Callable[[], int] = lambda: 1,
 ) -> LinkResult:
     columns = candidate_columns(profiles)
     errors = fill_sketches(columns, filters, query) if measure else []
@@ -768,9 +767,6 @@ def discover(
     if measure:
 
         def run(rel: Relationship) -> None:
-            if remaining() <= 0:
-                rel.status, rel.error = "failed", "scan budget exhausted"
-                return
             sql = fanout_sql(
                 rel, filters.get(rel.child_table, ""), filters.get(rel.parent_table, "")
             )
@@ -799,8 +795,7 @@ def discover(
         by_id = {f"{p.database}.{p.table}": p for p in profiles}
 
         def check(rel: Relationship) -> None:
-            if remaining() > 0:
-                align(rel, by_id, filters, query)
+            align(rel, by_id, filters, query)
 
         with ThreadPoolExecutor(max_workers=6) as pool:
             list(pool.map(check, relationships))

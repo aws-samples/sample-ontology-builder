@@ -38,6 +38,7 @@ export default {
     summary: '概要を見る',
   },
   analysis: {
+    overBudget: '予算を {{bytes}} 超過 · 分析は最後まで続けます',
     runningStage: '{{stage}}中 · {{step}}/{{steps}} ステップ',
     elapsed: '経過 {{time}}',
     progress: '分析の進行状況',

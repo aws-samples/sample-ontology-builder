@@ -9,7 +9,7 @@ from knoria_core.analysis.athena import AthenaTarget, QueryFailed, QueryResult
 from knoria_core.analysis.profile import (
     ROWS_KEY,
     PartitionPin,
-    ScanBudget,
+    ScanMeter,
     partition_filter,
     pin_partition,
     profile_sql,
@@ -71,10 +71,9 @@ class FakeAthena:
 
 
 def budget_of(total):
+    """A meter, and what is left of `total` once the queries have scanned."""
     left = [total]
-    return ScanBudget(
-        remaining=lambda: left[0], consume=lambda n: left.__setitem__(0, left[0] - n)
-    ), left
+    return ScanMeter(consume=lambda n: left.__setitem__(0, left[0] - n)), left
 
 
 @pytest.fixture
@@ -160,26 +159,17 @@ def test_unreadable_column_is_isolated_and_the_rest_profiled(session):
     )
 
 
-def test_an_exhausted_budget_stops_before_querying(session):
+def test_a_table_is_read_whole_whatever_was_scanned_before(session):
     athena = FakeAthena()
-    budget, _ = budget_of(0)
+    # Nothing left of a budget: every column is still read, and what it scans counted.
+    meter, left = budget_of(0)
 
-    profile = profile_table(session, TARGET, SALES, budget, query=athena)
+    profile = profile_table(session, TARGET, SALES, meter, query=athena)
 
-    assert profile.status == "skipped_budget"
-    assert athena.queries == []
-
-
-def test_budget_running_out_mid_table_is_partial(session):
-    athena = FakeAthena(scanned=600)
-    # The full-width query fails (unbilled); the first half then spends the whole budget.
-    budget, _ = budget_of(500)
-
-    profile = profile_table(session, TARGET, SALES, budget, query=athena)
-
-    assert profile.status == "partial"
-    assert profile.error == "scan budget exhausted"
-    assert profile.columns  # what was read before the budget ran out is kept
+    assert {"guid", "payment_amount", "base_dt"} <= {c.name for c in profile.columns}
+    assert profile.unreadable_columns == ["broken"]  # only what fails to read is left out
+    assert "budget" not in profile.error
+    assert left[0] < 0
 
 
 def test_large_partitions_are_sampled_across_all_rows(session):

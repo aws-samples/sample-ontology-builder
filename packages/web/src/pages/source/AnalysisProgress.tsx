@@ -297,12 +297,19 @@ export function AnalysisProgress({
               <dt>{t('analysis.fact.metrics')}</dt>
               <dd>{run.metrics}</dd>
             </div>
-            <div>
+            <div data-over={run.scanned_bytes > run.budget_bytes || undefined}>
               <dt>{t('analysis.fact.scanned')}</dt>
               <dd>
                 {formatBytes(run.scanned_bytes)}
                 <small> / {formatBytes(run.budget_bytes)}</small>
               </dd>
+              {run.scanned_bytes > run.budget_bytes && (
+                <small className="analysis-over">
+                  {t('analysis.overBudget', {
+                    bytes: formatBytes(run.scanned_bytes - run.budget_bytes),
+                  })}
+                </small>
+              )}
             </div>
             {run.knowledge_version !== null && (
               <div>

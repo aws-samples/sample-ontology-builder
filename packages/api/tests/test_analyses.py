@@ -73,12 +73,13 @@ def test_a_failed_table_does_not_fail_the_run(client, project_id, as_user, profi
 
 
 @pytest.mark.parametrize("settings", [Settings(auth_mode="dev", analysis_budget_bytes=1_000)])
-def test_the_scan_budget_is_shared_across_tables(client, source, as_user):
+def test_the_scan_budget_is_a_line_reported_not_a_stop(client, source, as_user):
     [run] = analyses(client, source, as_user).json()["analyses"]
 
-    statuses = sorted(t["status"] for t in run["tables"])
-    assert statuses == ["profiled", "skipped_budget"]
-    assert run["scanned_bytes"] <= 1_000 + 1_000  # at most one query of overshoot
+    # Past the budget, every table is still read and the knowledge is published.
+    assert sorted(t["status"] for t in run["tables"]) == ["profiled", "profiled"]
+    assert run["scanned_bytes"] > run["budget_bytes"]
+    assert run["status"] == "succeeded" and run["knowledge_version"] is not None
 
 
 def test_rerun_on_request_and_one_at_a_time(app, client, source, as_user):

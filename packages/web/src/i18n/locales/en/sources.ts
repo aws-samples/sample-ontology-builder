@@ -40,6 +40,7 @@ export default {
     summary: 'View summary',
   },
   analysis: {
+    overBudget: '{{bytes}} over budget · the analysis still reads everything',
     runningStage: '{{stage}} · step {{step}} of {{steps}}',
     elapsed: '{{time}} elapsed',
     progress: 'Analysis progress',

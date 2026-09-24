@@ -34,6 +34,7 @@ export default {
     summary: '요약 보기',
   },
   analysis: {
+    overBudget: '예산보다 {{bytes}} 더 읽음 · 분석은 끝까지 진행합니다',
     runningStage: '{{stage}} 중 · {{step}}/{{steps}}단계',
     elapsed: '경과 {{time}}',
     progress: '분석 진행률',

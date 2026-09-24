@@ -65,6 +65,7 @@ class ColumnProfile(BaseModel):
 class TableProfile(BaseModel):
     database: str
     table: str
+    # skipped_budget: only in runs from before the budget stopped nothing.
     status: Literal["profiled", "partial", "skipped_budget", "failed"]
     # Rows in the pinned partition (or the table, when unpartitioned).
     partition_rows: int | None = None
@@ -204,10 +205,13 @@ def _parse(row: list[str | None], types: dict[str, str], per_column: int) -> Col
 
 
 @dataclass
-class ScanBudget:
-    """Bytes a source may still scan. Shared by parallel workers through `consume`."""
+class ScanMeter:
+    """Where the bytes a table's queries scan are counted, across parallel workers.
 
-    remaining: Callable[[], int]
+    Counted, never a stop: an analysis reads every table whole. The run's budget is the
+    line it reports going past, so a cut-short analysis never publishes less knowledge.
+    """
+
     consume: Callable[[int], None]
 
 
@@ -215,7 +219,7 @@ def profile_table(
     session: boto3.Session,
     target: AthenaTarget,
     table: Table,
-    budget: ScanBudget,
+    meter: ScanMeter,
     *,
     sample_rows: int = SAMPLE_ROWS,
     per_column: int = VALUES_PER_COLUMN,
@@ -227,13 +231,9 @@ def profile_table(
     except Exception as error:
         return result.model_copy(update={"status": "failed", "error": f"partitions: {error}"})
     where = partition_filter(table, result.partition)
-    if budget.remaining() <= 0:
-        return result.model_copy(
-            update={"status": "skipped_budget", "error": "scan budget exhausted"}
-        )
     try:
         counted = query(session, target, count_sql(table, where))
-        budget.consume(counted.scanned_bytes)
+        meter.consume(counted.scanned_bytes)
         result.scanned_bytes += counted.scanned_bytes
         result.queries += 1
         result.partition_rows = int(counted.rows[0][0] or 0)
@@ -246,16 +246,15 @@ def profile_table(
     unreadable: list[str] = []
     last_error = ""
 
-    def attempt(names: list[str]) -> bool:
-        """Profile `names`; returns False once the budget or the query allowance is spent."""
+    def attempt(names: list[str]) -> None:
+        """Profile `names`, halving on a failed query; past the query allowance, the
+        rest are unreadable."""
         nonlocal last_error
         if not names:
-            return True
-        if budget.remaining() <= 0:
-            return False
+            return
         if result.queries >= MAX_QUERIES_PER_TABLE:
             unreadable.extend(names)
-            return True
+            return
         result.queries += 1
         sql = profile_sql(
             table,
@@ -271,33 +270,31 @@ def profile_table(
             last_error = str(error)
             if len(names) == 1:
                 unreadable.append(names[0])
-                return True
+                return
             middle = len(names) // 2
-            return attempt(names[:middle]) and attempt(names[middle:])
+            attempt(names[:middle])
+            attempt(names[middle:])
+            return
         result.scanned_bytes += answer.scanned_bytes
-        budget.consume(answer.scanned_bytes)
+        meter.consume(answer.scanned_bytes)
         for row in answer.rows:
             if row[0] == ROWS_KEY:
                 result.sample_rows = max(result.sample_rows, int(row[2] or 0))
                 continue
             column = _parse(row, types, per_column)
             profiled[column.name] = column
-        return True
 
     names = [c.name for c in all_columns if _profiled(c)]
-    finished = attempt(names)
+    attempt(names)
     # Columns with no non-null value in the sample return no row; record them as empty.
     for name in names:
-        if name not in profiled and name not in unreadable and finished:
+        if name not in profiled and name not in unreadable:
             profiled[name] = ColumnProfile(
                 name=name, type=types[name], non_null=0, distinct=0, values_complete=True, values=[]
             )
     result.columns = [profiled[n] for n in names if n in profiled]
     result.unreadable_columns = unreadable
-    if not finished:
-        result.status = "skipped_budget" if not profiled else "partial"
-        result.error = "scan budget exhausted"
-    elif unreadable:
+    if unreadable:
         result.status = "partial" if profiled else "failed"
         result.error = last_error
     return result

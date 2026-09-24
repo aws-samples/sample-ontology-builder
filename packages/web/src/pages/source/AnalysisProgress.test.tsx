@@ -84,6 +84,14 @@ test('a running analysis says which step it is on, how far, and for how long', a
     'waiting',
   ]);
   expect(within(steps[2]).getByText('1/4개 해석')).toBeInTheDocument();
+  expect(screen.queryByText(/예산보다/)).toBeNull();
+});
+
+test('past its budget, an analysis says so and goes on', async () => {
+  show(run({ scanned_bytes: 12e9 }));
+  expect(
+    await screen.findByText(/예산보다 .* 더 읽음 · 분석은 끝까지 진행합니다/),
+  ).toBeInTheDocument();
 });
 
 test("a CSV source's import is the first step, its files the tiles", async () => {

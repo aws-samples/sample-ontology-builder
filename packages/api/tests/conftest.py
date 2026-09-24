@@ -62,15 +62,13 @@ class FakeProfiler:
         self.fail: set[str] = set()
         self.calls: list[str] = []
 
-    def __call__(self, source, table, budget):
+    def __call__(self, source, table, meter):
         self.calls.append(table.name)
-        if budget.remaining() <= 0:
-            return TableProfile(database=table.database, table=table.name, status="skipped_budget")
         if table.name in self.fail:
             return TableProfile(
                 database=table.database, table=table.name, status="failed", error="HIVE_BAD_DATA"
             )
-        budget.consume(self.scanned)
+        meter.consume(self.scanned)
         return TableProfile(
             database=table.database,
             table=table.name,
