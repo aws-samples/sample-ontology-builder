@@ -335,3 +335,12 @@ def test_a_quote_given_as_bare_words_is_found_in_the_batch():
     )
     part = validate(item, SEGMENTS, {"game"}, set(), "b1-")
     assert part.statements[0].evidence.segment == 1
+
+
+def test_two_documents_proposing_the_same_kind_both_apply():
+    from knoria_core.knowledge.edit import ConceptAdd, apply_changes
+
+    first = ConceptAdd(name="team", label="팀", source="document:d1")
+    second = ConceptAdd(name="team", label="조직", source="document:d2")
+    applied = apply_changes(apply_changes(snapshot(), [first]), [second])
+    assert [c.label for c in applied.concepts if c.name == "team"] == ["팀"]

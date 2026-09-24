@@ -432,6 +432,9 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
             return _replace_concept(snapshot, concept.model_copy(update=fields))
         case ConceptAdd():
             if any(c.name == change.name for c in snapshot.concepts):
+                if change.source.startswith("document:"):
+                    # Every document proposes the kinds it needs; one is enough.
+                    return snapshot
                 raise EditError(f"이미 있는 개념 {change.name}")
             added = Concept(**change.model_dump(exclude={"kind"}))
             return _with_concepts(snapshot, [*snapshot.concepts, added])
@@ -475,6 +478,8 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
         case RelationTypeAdd():
             relation = change.relation
             if any(r.name == relation.name for r in snapshot.relation_types):
+                if relation.source.startswith("document:"):
+                    return snapshot
                 raise EditError(f"이미 있는 관계 {relation.name}")
             for end in (relation.domain, relation.range):
                 _concept(snapshot, end)
