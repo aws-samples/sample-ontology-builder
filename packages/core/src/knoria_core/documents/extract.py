@@ -31,7 +31,7 @@ from knoria_core.documents.model import (
 )
 from knoria_core.knowledge.model import KnowledgeSnapshot
 
-PROMPT_VERSION = "documents-extract-4"
+PROMPT_VERSION = "documents-extract-5"
 MAX_KNOWN_NAMES = 40
 
 
@@ -136,8 +136,12 @@ Rules:
 - Extract what a knowledge graph of this company should hold: named things (products,
   games, teams, people, systems, policies, events, places), their properties and the
   relations between them. Skip generic words ("사용자", "데이터") that name no one thing.
-- Be complete: every name, date, amount, identifier, condition and decision the pages
-  state belongs somewhere (an entity's attribute, a relation, a statement). A segment's
+- Be complete. Every named thing the pages mention (a person, team, game, country,
+  character, product, system, event) is an entity with its mentions, even when a
+  statement also says it: statements do not replace entities. Every date, amount,
+  identifier, condition and decision belongs somewhere too: an entity's attribute, a
+  relation, or a statement. An author, owner or approver named in a heading or a
+  byline is a relation or an attribute like any other. A segment's
   `page` notes (document type, key information) were written by a reader of the page:
   use them to see what matters, but quote the text.
 - What matters depends on the document: in a policy or contract, its parties,
