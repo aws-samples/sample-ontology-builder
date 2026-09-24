@@ -43,3 +43,29 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   return response.json() as Promise<T>;
 }
+
+/**
+ * PUT a file to a presigned URL, with progress; fetch cannot report upload progress.
+ * A URL signed for a content type needs that type sent back.
+ */
+export function putFile(
+  url: string,
+  file: File,
+  onProgress: (fraction: number) => void,
+  contentType?: string,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', url);
+    if (contentType) xhr.setRequestHeader('content-type', contentType);
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress(event.loaded / event.total);
+    };
+    xhr.onload = () =>
+      xhr.status >= 200 && xhr.status < 300
+        ? resolve()
+        : reject(new Error(`업로드 실패 (${xhr.status})`));
+    xhr.onerror = () => reject(new Error('업로드 중 연결이 끊겼습니다.'));
+    xhr.send(file);
+  });
+}

@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import {
   layoutGraph,
   type ConceptGraph,
+  type DocumentSource,
   type GraphEdge,
   type GraphNode,
 } from '../../lib/concept-graph';
@@ -41,14 +42,19 @@ function edgePath(edge: GraphEdge, bend: boolean): string {
 export function ConceptMap({
   graph,
   tables,
+  documents = [],
   focus,
   highlight,
   onFocus,
   onDrill,
+  onOpenDocument,
   onBackground,
 }: {
   graph: ConceptGraph;
   tables: TableKnowledge[];
+  /** Documents, each hung off the concepts it speaks of. */
+  documents?: DocumentSource[];
+  onOpenDocument?: (id: string) => void;
   focus: Focus | null;
   /** Node ids (`c:…`, `t:…`) matching a search; the rest are dimmed. */
   highlight: Set<string> | null;
@@ -56,7 +62,8 @@ export function ConceptMap({
   onDrill: (drill: Drill) => void;
   onBackground: () => void;
 }) {
-  const layout = useMemo(() => layoutGraph(graph, tables), [graph, tables]);
+  const layout = useMemo(() => layoutGraph(graph, tables, documents), [graph, tables, documents]);
+  const byDocument = new Map(documents.map((d) => [d.id, d]));
   const byTable = new Map(tables.map((t) => [t.id, t]));
   const info = new Map(graph.concepts.map((c) => [c.concept.name, c]));
   const reverse = new Set(
@@ -64,7 +71,13 @@ export function ConceptMap({
   );
 
   const selected =
-    focus?.kind === 'concept' ? `c:${focus.id}` : focus?.kind === 'table' ? `t:${focus.id}` : null;
+    focus?.kind === 'concept'
+      ? `c:${focus.id}`
+      : focus?.kind === 'table'
+        ? `t:${focus.id}`
+        : focus?.kind === 'document'
+          ? `d:${focus.id}`
+          : null;
   const near = new Set<string>();
   if (selected) {
     near.add(selected);
@@ -80,6 +93,11 @@ export function ConceptMap({
       : !highlight || (highlight.has(edge.source.id) && highlight.has(edge.target.id));
   const pick = (node: GraphNode) => {
     if (node.kind === 'term') return onFocus({ kind: 'list', list: 'terms' });
+    if (node.kind === 'document') {
+      if (selected === node.id) onOpenDocument?.(node.ref);
+      else onFocus({ kind: 'document', id: node.ref });
+      return;
+    }
     const kind = node.kind === 'concept' ? 'concept' : 'table';
     if (selected === node.id) onDrill({ kind, id: node.ref });
     else onFocus({ kind, id: node.ref });
@@ -206,6 +224,27 @@ export function ConceptMap({
                 {fit(tableTitle(table), 130, 11)}
               </text>
               <title>{`${tableTitle(table)} · ${table.id}`}</title>
+            </g>
+          );
+        }
+        if (node.kind === 'document') {
+          const doc = byDocument.get(node.ref)!;
+          return (
+            <g
+              key={node.id}
+              {...common}
+              aria-label={`문서 ${doc.name}`}
+              className={`graph-document${on ? ' lit' : ''}${selected === node.id ? ' selected' : ''}${
+                (selected && near.has(node.id)) || highlight?.has(node.id) ? ' named' : ''
+              }`}
+              transform={`translate(${node.x} ${node.y})`}
+            >
+              <path d="M -6 -8 H 3 L 7 -4 V 8 H -6 Z" />
+              <path d="M 3 -8 V -4 H 7" className="graph-document-fold" />
+              <text x={12} y={4} className="graph-table-label">
+                {fit(doc.name, 130, 11)}
+              </text>
+              <title>{`${doc.name} — 누르면 요약, 한 번 더 누르면 원문과 분석`}</title>
             </g>
           );
         }

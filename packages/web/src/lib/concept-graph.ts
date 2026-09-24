@@ -10,6 +10,7 @@ import {
 } from 'd3-force';
 import type {
   ConceptBinding,
+  RelationType,
   ConceptKnowledge,
   ConceptRelation,
   KnowledgeSnapshot,
@@ -44,7 +45,12 @@ export type ConceptInfo = {
   terms: TermKnowledge[];
   /** No relation in or out: nothing measured or stated connects it to another concept. */
   isolated: boolean;
+  /** Documents that speak of it. */
+  documents: string[];
 };
+
+/** A document, by the concepts its analysis read in it. */
+export type DocumentSource = { id: string; name: string; summary: string; concepts: string[] };
 
 /** Each `from` has a `to`, through one or more relations (first and last country …). */
 export type ConceptLink = {
@@ -54,6 +60,8 @@ export type ConceptLink = {
   relations: ConceptRelation[];
   /** At least one of them rests on a measured join. */
   measured: boolean;
+  /** Kinds of relation documents state between them (운영한다, 출시된다). */
+  stated: RelationType[];
 };
 
 export type ConceptGraph = {
@@ -63,24 +71,34 @@ export type ConceptGraph = {
   home: Map<string, string>;
 };
 
-export function conceptGraph(snapshot: KnowledgeSnapshot, tables: TableKnowledge[]): ConceptGraph {
+export function conceptGraph(
+  snapshot: KnowledgeSnapshot,
+  tables: TableKnowledge[],
+  documents: DocumentSource[] = [],
+): ConceptGraph {
   const scope = new Set(tables.map((t) => t.id));
   const links = new Map<string, ConceptLink>();
-  for (const relation of snapshot.concept_relations ?? []) {
-    if (!scope.has(relation.table)) continue;
-    const key = `${relation.subject}>${relation.object}`;
+  const link = (from: string, to: string) => {
+    const key = `${from}>${to}`;
     const found = links.get(key) ?? {
-      from: relation.subject,
-      to: relation.object,
+      from,
+      to,
       tables: [],
       relations: [],
       measured: false,
+      stated: [],
     };
+    links.set(key, found);
+    return found;
+  };
+  for (const relation of snapshot.concept_relations ?? []) {
+    if (!scope.has(relation.table)) continue;
+    const found = link(relation.subject, relation.object);
     if (!found.tables.includes(relation.table)) found.tables.push(relation.table);
     found.relations.push(relation);
     found.measured ||= relation.join !== null;
-    links.set(key, found);
   }
+  for (const kind of snapshot.relation_types ?? []) link(kind.domain, kind.range).stated.push(kind);
   const linked = new Set([...links.values()].flatMap((l) => [l.from, l.to]));
 
   const home = new Map<string, string>();
@@ -99,6 +117,7 @@ export function conceptGraph(snapshot: KnowledgeSnapshot, tables: TableKnowledge
       metrics: [],
       terms: [],
       isolated: !linked.has(concept.name),
+      documents: documents.filter((d) => d.concepts.includes(concept.name)).map((d) => d.id),
     };
   });
   const byName = new Map(concepts.map((c) => [c.concept.name, c]));
@@ -133,17 +152,22 @@ export function conceptGraph(snapshot: KnowledgeSnapshot, tables: TableKnowledge
     for (const name of names) byName.get(name)?.terms.push(term);
   }
 
+  // A concept documents brought in has no tables; it is there as long as they speak of it.
+  const shown = concepts.filter(
+    (c) => c.tables.length || c.documents.length || c.concept.source?.startsWith('document:'),
+  );
+  const names = new Set(shown.map((c) => c.concept.name));
   return {
-    concepts: concepts.filter((c) => c.tables.length),
-    links: [...links.values()],
+    concepts: shown,
+    links: [...links.values()].filter((l) => names.has(l.from) && names.has(l.to)),
     home,
   };
 }
 
 export type GraphNode = SimulationNodeDatum & {
   id: string;
-  kind: 'concept' | 'table' | 'term';
-  /** Concept name, table id, or the term. */
+  kind: 'concept' | 'table' | 'term' | 'document';
+  /** Concept name, table id, the term, or a document id. */
   ref: string;
   r: number;
   x: number;
@@ -152,7 +176,7 @@ export type GraphNode = SimulationNodeDatum & {
 
 export type GraphEdge = {
   id: string;
-  kind: 'relation' | 'record' | 'mention' | 'term';
+  kind: 'relation' | 'record' | 'mention' | 'term' | 'document';
   source: GraphNode;
   target: GraphNode;
   link?: ConceptLink;
@@ -172,7 +196,11 @@ export const conceptRadius = (info: ConceptInfo) => 14 + 5 * Math.sqrt(info.tabl
  * A force layout, run to rest before drawing. The nodes go in a fixed order from fixed
  * starting places, so the same knowledge always draws the same picture.
  */
-export function layoutGraph(graph: ConceptGraph, tables: TableKnowledge[]): GraphLayout {
+export function layoutGraph(
+  graph: ConceptGraph,
+  tables: TableKnowledge[],
+  documents: DocumentSource[] = [],
+): GraphLayout {
   const nodes: GraphNode[] = [];
   const at = new Map<string, GraphNode>();
   const add = (node: Omit<GraphNode, 'x' | 'y'>) => {
@@ -208,6 +236,14 @@ export function layoutGraph(graph: ConceptGraph, tables: TableKnowledge[]): Grap
       }
     }
   }
+  const shown = new Set(graph.concepts.map((c) => c.concept.name));
+  for (const doc of [...documents].sort((a, b) => a.id.localeCompare(b.id))) {
+    const about = doc.concepts.filter((c) => shown.has(c));
+    if (!about.length) continue;
+    add({ id: `d:${doc.id}`, kind: 'document', ref: doc.id, r: 8 });
+    for (const c of about)
+      links.push({ source: `d:${doc.id}`, target: `c:${c}`, kind: 'document' });
+  }
   const seen = new Set<string>();
   for (const c of ordered) {
     for (const term of c.terms) {
@@ -225,8 +261,24 @@ export function layoutGraph(graph: ConceptGraph, tables: TableKnowledge[]): Grap
       'link',
       forceLink<GraphNode, Link>(links)
         .id((n) => n.id)
-        .distance((l) => (l.kind === 'relation' ? 150 : l.kind === 'mention' ? 110 : 64))
-        .strength((l) => (l.kind === 'relation' ? 0.25 : l.kind === 'mention' ? 0.15 : 0.9)),
+        .distance((l) =>
+          l.kind === 'relation'
+            ? 150
+            : l.kind === 'mention'
+              ? 110
+              : l.kind === 'document'
+                ? 96
+                : 64,
+        )
+        .strength((l) =>
+          l.kind === 'relation'
+            ? 0.25
+            : l.kind === 'mention'
+              ? 0.15
+              : l.kind === 'document'
+                ? 0.3
+                : 0.9,
+        ),
     )
     .force(
       'charge',

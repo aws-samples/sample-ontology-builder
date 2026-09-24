@@ -18,6 +18,7 @@ import { DraftBar, DraftProvider, usePendingChanges } from './KnowledgeEditor';
 import { KnowledgeInspector } from './KnowledgeInspector';
 import { listCount } from './KnowledgeLists';
 import { KnowledgeMap } from './KnowledgeMap';
+import { useDocumentSources } from '../documents/useDocumentSources';
 
 const dateTime = new Intl.DateTimeFormat('ko', { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -58,6 +59,9 @@ function describe(view: View, now: View, scope: KnowledgeScope, mode: KnowledgeM
   if (focus.kind === 'list') return LIST_TITLE[focus.list];
   if (focus.kind === 'table') return title(focus.id);
   if (focus.kind === 'concept') return concept(focus.id);
+  if (focus.kind === 'document') {
+    return scope.documents.find((d) => d.id === focus.id)?.name ?? '문서';
+  }
   const join = scope.snapshot.joins.find((j) => j.id === focus.id);
   return join ? `${title(join.child_table)} → ${title(join.parent_table)}` : '조인';
 }
@@ -73,14 +77,18 @@ export function KnowledgeView({
   sourceId,
   mode = 'tables',
   canEdit = false,
+  onOpenDocument,
 }: {
   projectId: string;
   sourceId?: string;
   mode?: KnowledgeMode;
   /** Edits apply at once; without it they are sent as proposals. */
   canEdit?: boolean;
+  /** Opens a document with its analysis, from the knowledge graph. */
+  onOpenDocument?: (id: string) => void;
 }) {
   const knowledge = useKnowledge(projectId);
+  const documents = useDocumentSources(projectId, mode === 'graph');
   const pending = usePendingChanges(projectId);
   const [history, setHistory] = useState<View[]>([{ focus: null, drill: null }]);
   const [search, setSearch] = useState('');
@@ -104,8 +112,15 @@ export function KnowledgeView({
     const ids = new Set(tables.map((t) => t.id));
     const joins = snapshot.joins.filter((j) => ids.has(j.child_table) && ids.has(j.parent_table));
     const metrics = snapshot.metrics.filter((m) => ids.has(m.table));
-    return { snapshot, tables, joins, metrics, concepts: conceptGraph(snapshot, tables) };
-  }, [knowledge.data, sourceId]);
+    return {
+      snapshot,
+      tables,
+      joins,
+      metrics,
+      concepts: conceptGraph(snapshot, tables, documents),
+      documents,
+    };
+  }, [knowledge.data, sourceId, documents]);
 
   if (knowledge.isPending) return <p className="page-status">지식을 불러오는 중</p>;
   if (knowledge.isError || !scope) {
@@ -283,6 +298,8 @@ export function KnowledgeView({
               <ConceptMap
                 graph={scope.concepts}
                 tables={scope.tables}
+                documents={scope.documents}
+                onOpenDocument={onOpenDocument}
                 focus={view.focus}
                 highlight={graphHighlight}
                 onFocus={focusOn}
@@ -315,6 +332,7 @@ export function KnowledgeView({
               onBack={() => setHistory((steps) => steps.slice(0, -1))}
               onFocus={focusOn}
               onDrill={drillInto}
+              onOpenDocument={onOpenDocument}
             />
           </aside>
         </div>

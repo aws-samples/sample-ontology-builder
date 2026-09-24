@@ -938,13 +938,21 @@ const waitedSince = new Intl.DateTimeFormat('ko', {
 export function PendingChanges({
   projectId,
   snapshot,
+  origin,
+  title = '반영을 기다리는 변경',
 }: {
   projectId: string;
   snapshot: KnowledgeSnapshot;
+  /** Only the changes from here: `document:{id}`. */
+  origin?: string;
+  title?: string;
 }) {
   const draft = useDraft();
   const queryClient = useQueryClient();
-  const pending = usePendingChanges(projectId);
+  const all = usePendingChanges(projectId);
+  const pending = {
+    data: origin ? all.data?.filter((c) => c.origin === origin) : all.data,
+  };
   // Everything waiting is chosen until unticked, new arrivals too.
   const [left, setLeft] = useState<Set<string>>(new Set());
   const settle = () => {
@@ -971,7 +979,9 @@ export function PendingChanges({
   const busy = apply.isPending || discard.isPending;
   return (
     <section className="pending-changes">
-      <h4>반영을 기다리는 변경 {pending.data.length}</h4>
+      <h4>
+        {title} {pending.data.length}
+      </h4>
       <p className="inspector-note">
         대화에서 배운 용어와 사람이 보낸 제안입니다. 가르친 사람의 질문에는 이미 쓰이고, 반영하면
         모두의 질문에 쓰입니다. 골라서 한 번에 반영하면 버전은 하나만 올라갑니다.
@@ -991,8 +1001,12 @@ export function PendingChanges({
               <div>
                 <strong>{change.title}</strong>
                 <small className="pending-origin">
-                  {change.origin?.startsWith('conversation:') ? '대화에서' : '제안'} ·{' '}
-                  {change.author} · {waitedSince.format(new Date(change.created_at))}
+                  {change.origin?.startsWith('conversation:')
+                    ? '대화에서'
+                    : change.origin?.startsWith('document:')
+                      ? '문서에서'
+                      : '제안'}{' '}
+                  · {change.author} · {waitedSince.format(new Date(change.created_at))}
                 </small>
                 <ul className="proposal-changes">
                   {change.changes.map((c, i) => (

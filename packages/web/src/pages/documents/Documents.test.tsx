@@ -1,0 +1,184 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, vi } from 'vitest';
+import type { DocumentAnalysis, DocumentRecord, Segment } from '../../lib/documents';
+import { DocumentsView } from './DocumentsView';
+
+const text = 'game_01_ko 나이트메어 운영은 라이브운영팀이 맡는다.';
+const record = (id: string, status: DocumentRecord['status'], at: string): DocumentRecord => ({
+  id,
+  project_id: 'p1',
+  name: 'memo.md',
+  media_type: 'text/markdown',
+  size: 1200,
+  uploaded_by: 'alice',
+  uploaded_at: at,
+  status,
+  stage: status === 'analyzed' ? 'done' : 'extract',
+  segments: 1,
+  extracted: status === 'analyzed' ? 1 : 0,
+  analysis_version: status === 'analyzed' ? 1 : null,
+  error: status === 'failed' ? '추출 결과를 읽지 못했습니다' : '',
+});
+const segment: Segment = {
+  index: 0,
+  kind: 'section',
+  page: null,
+  start_s: null,
+  end_s: null,
+  title: '개요',
+  text,
+  blocks: [],
+  image_key: null,
+};
+const evidence = (quote: string) => ({
+  segment: 0,
+  quote,
+  start: text.indexOf(quote),
+  end: text.indexOf(quote) + quote.length,
+  box: null,
+});
+const analysis: DocumentAnalysis = {
+  document_id: 'd-new',
+  version: 1,
+  created_at: '2026-09-24T00:00:00Z',
+  model: 'claude',
+  prompt_version: 'documents-extract-2',
+  knowledge_version: 14,
+  summary: '라이브 운영 계획',
+  entities: [
+    {
+      id: 'e1',
+      name: 'game_01_ko 나이트메어',
+      aliases: [],
+      concept: 'game',
+      proposed_concept: false,
+      attributes: [],
+      mentions: [evidence('game_01_ko 나이트메어')],
+      link: {
+        iri: 'urn:knoria:p1:entity/game/code_04',
+        by: 'key',
+        reason: '모델이 알려진 이름으로 읽음 · game_id 값 code_04',
+        candidates: [],
+      },
+    },
+    {
+      id: 'e2',
+      name: '라이브운영팀',
+      aliases: [],
+      concept: 'team',
+      proposed_concept: true,
+      attributes: [],
+      mentions: [evidence('라이브운영팀')],
+      link: { iri: null, by: 'document', reason: '', candidates: [] },
+    },
+  ],
+  relations: [
+    {
+      id: 'r1',
+      subject: 'e2',
+      predicate: 'operates',
+      proposed_predicate: true,
+      label: '운영한다',
+      object: 'e1',
+      evidence: evidence('운영은 라이브운영팀이 맡는다'),
+    },
+  ],
+  statements: [],
+  class_proposals: [
+    { name: 'team', label: '팀', description: '조직 단위', evidence: [evidence('라이브운영팀')] },
+  ],
+  relation_proposals: [],
+  rejected: [],
+};
+
+afterEach(() => vi.unstubAllGlobals());
+
+function renderDocuments() {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url.endsWith('/documents'))
+        return Response.json({
+          documents: [
+            record('d-new', 'analyzed', '2026-09-24T09:00:00Z'),
+            record('d-old', 'failed', '2026-09-24T08:00:00Z'),
+          ],
+        });
+      if (url.endsWith('/documents/d-new')) return Response.json(record('d-new', 'analyzed', ''));
+      if (url.includes('/documents/d-new/segments'))
+        return Response.json({ segments: [segment], total: 1 });
+      if (url.endsWith('/documents/d-new/analysis')) return Response.json(analysis);
+      if (url.endsWith('/knowledge/changes')) {
+        return Response.json({
+          changes: [
+            {
+              id: 'c1',
+              title: "문서 'memo.md'에서 제안",
+              changes: [{ kind: 'concept.add', name: 'team', label: '팀', synonyms: [] }],
+              status: 'pending',
+              author: 'alice',
+              created_at: '2026-09-24T09:00:00Z',
+              base_version: 14,
+              applied_version: null,
+              decided_by: null,
+              origin: 'document:d-new',
+            },
+          ],
+        });
+      }
+      if (url.endsWith('/knowledge')) {
+        return Response.json({
+          version: { version: 14 },
+          snapshot: {
+            version: 14,
+            tables: [],
+            metrics: [],
+            concepts: [{ name: 'game', label: '게임' }],
+          },
+        });
+      }
+      return Response.json({});
+    }),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DocumentsView projectId="p1" canEdit />
+    </QueryClientProvider>,
+  );
+}
+
+test('a document of one name is listed once, its failed earlier try folded under it', async () => {
+  const user = userEvent.setup();
+  renderDocuments();
+  const rows = await screen.findAllByRole('button', { name: /memo\.md/ });
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toHaveTextContent('분석 완료');
+  await user.click(screen.getByRole('button', { name: '이전 기록 1' }));
+  expect(screen.getAllByRole('button', { name: /memo\.md/ })[1]).toHaveTextContent('분석 실패');
+});
+
+test('a document reads beside its analysis: a claim lights its words, a proposal waits for review', async () => {
+  const user = userEvent.setup();
+  renderDocuments();
+  await user.click((await screen.findAllByRole('button', { name: /memo\.md/ }))[0]);
+  const analysisPanel = await screen.findByRole('complementary', { name: '분석 결과' });
+
+  await user.click(within(analysisPanel).getByRole('tab', { name: /개체/ }));
+  // The data confirmed a name the model read as a known one: said so, apart from a data match.
+  expect(within(analysisPanel).getByText('모델이 읽고 데이터로 확인')).toBeInTheDocument();
+  expect(within(analysisPanel).getByText('문서에만 있음')).toBeInTheDocument();
+  await user.click(within(analysisPanel).getByRole('button', { name: /game_01_ko 나이트메어/ }));
+  expect(within(analysisPanel).getByText('entity/game/code_04')).toBeInTheDocument();
+  const lit = document.querySelector('mark[data-active="true"]');
+  expect(lit).toHaveTextContent('game_01_ko 나이트메어');
+
+  await user.click(within(analysisPanel).getByRole('tab', { name: /관계/ }));
+  await user.click(within(analysisPanel).getByRole('button', { name: /운영한다/ }));
+  expect(document.querySelector('mark[data-active="true"]')).toHaveTextContent('운영은');
+
+  await user.click(within(analysisPanel).getByRole('tab', { name: /제안/ }));
+  expect(await within(analysisPanel).findByText('이 문서에서 온 대기 변경 1')).toBeInTheDocument();
+  expect(within(analysisPanel).getByText('개념 추가: 팀')).toBeInTheDocument();
+});

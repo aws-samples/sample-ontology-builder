@@ -8,7 +8,13 @@ export default defineConfig({
     port: 4400,
     strictPort: true,
     // The API runs separately (`mise run backend`); proxying keeps the browser same-origin.
-    proxy: { '/api': { target: 'http://localhost:8400', rewrite: (path) => path.replace(/^\/api/, '') } },
+    // KNORIA_API_URL points a second dev server at another local API (default: `mise run backend`).
+    proxy: {
+      '/api': {
+        target: process.env.KNORIA_API_URL ?? 'http://localhost:8400',
+        rewrite: (path) => path.replace(/^\/api/, ''),
+      },
+    },
   },
   test: {
     environment: 'jsdom',

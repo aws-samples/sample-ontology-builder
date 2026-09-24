@@ -134,11 +134,13 @@ afterEach(() => vi.unstubAllGlobals());
 function renderView(mode: 'graph' | 'tables' = 'tables') {
   vi.stubGlobal(
     'fetch',
-    vi.fn(async () =>
-      Response.json({
-        version: { version: 4, applied: 'approved', created_at: '2026-09-24T00:00:00Z' },
-        snapshot,
-      }),
+    vi.fn(async (url: string) =>
+      url.endsWith('/documents')
+        ? Response.json({ documents: [] })
+        : Response.json({
+            version: { version: 4, applied: 'approved', created_at: '2026-09-24T00:00:00Z' },
+            snapshot,
+          }),
     ),
   );
   render(

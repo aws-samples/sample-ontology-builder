@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowRight, ChevronRight, Network } from 'lucide-react';
-import type { ConceptGraph, ConceptInfo } from '../../lib/concept-graph';
+import type { ConceptGraph, ConceptInfo, DocumentSource } from '../../lib/concept-graph';
 import { describeMetric, tableTitle, type TableKnowledge } from '../../lib/knowledge';
 import { ConceptBindButton, ConceptEdit, DraftButton } from './KnowledgeEditor';
 import type { ConceptTab, Drill, Focus } from './knowledge-focus';
@@ -10,6 +10,7 @@ type Go = (focus: Focus, replace?: boolean) => void;
 export function ConceptDetail({
   info,
   graph,
+  documents = [],
   tables,
   tab = 'overview',
   drilled,
@@ -18,6 +19,7 @@ export function ConceptDetail({
 }: {
   info: ConceptInfo;
   graph: ConceptGraph;
+  documents?: DocumentSource[];
   tables: Map<string, TableKnowledge>;
   tab?: ConceptTab;
   drilled: boolean;
@@ -150,6 +152,12 @@ export function ConceptDetail({
                                 <span>{title(r.table)}</span>
                               </small>
                             ))}
+                            {link.stated.map((kind) => (
+                              <small key={kind.name} className="concept-relation">
+                                {kind.label}
+                                <em data-measured={false}>문서가 말함</em>
+                              </small>
+                            ))}
                           </span>
                           <ChevronRight size={14} className="item-chevron" aria-hidden="true" />
                         </button>
@@ -158,6 +166,16 @@ export function ConceptDetail({
                   </ul>
                 </section>
               ))}
+            {info.documents.length > 0 && (
+              <div className="item-refs">
+                <h6>이 개념을 말하는 문서</h6>
+                {info.documents.map((id) => (
+                  <button key={id} type="button" onClick={() => onFocus({ kind: 'document', id })}>
+                    {documents.find((d) => d.id === id)?.name ?? id}
+                  </button>
+                ))}
+              </div>
+            )}
             {info.terms.length > 0 && (
               <div className="item-refs learned">
                 <h6>대화에서 배운 용어</h6>

@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, ChevronRight, Network } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ChevronRight, FileText, Network } from 'lucide-react';
 import {
   columnName,
   proposalsOf,
@@ -9,6 +9,7 @@ import {
 import { LANES } from '../../lib/knowledge-map';
 import { Coverage } from './inspector-parts';
 import { ConceptDetail } from './ConceptDetail';
+import type { DocumentSource } from '../../lib/concept-graph';
 import type { Drill, Focus, KnowledgeScope } from './knowledge-focus';
 import { KnowledgeList, conceptsToReview } from './KnowledgeLists';
 import { TableDetail } from './TableDetail';
@@ -24,6 +25,7 @@ export function KnowledgeInspector({
   onBack,
   onFocus,
   onDrill,
+  onOpenDocument,
 }: {
   mode: 'graph' | 'tables';
   scope: KnowledgeScope;
@@ -35,6 +37,7 @@ export function KnowledgeInspector({
   onBack: () => void;
   onFocus: (focus: Focus, replace?: boolean) => void;
   onDrill: (drill: Drill, focus?: Focus) => void;
+  onOpenDocument?: (id: string) => void;
 }) {
   const { snapshot } = scope;
   const tables = new Map(snapshot.tables.map((t) => [t.id, t]));
@@ -72,6 +75,11 @@ export function KnowledgeInspector({
         />
       );
     }
+  } else if (focus?.kind === 'document') {
+    const doc = scope.documents.find((d) => d.id === focus.id);
+    if (doc) {
+      body = <DocumentBrief doc={doc} scope={scope} onFocus={onFocus} onOpen={onOpenDocument} />;
+    }
   } else if (focus?.kind === 'concept') {
     const info = scope.concepts.concepts.find((c) => c.concept.name === focus.id);
     if (info) {
@@ -80,6 +88,7 @@ export function KnowledgeInspector({
           key={focus.id}
           info={info}
           graph={scope.concepts}
+          documents={scope.documents}
           tables={tables}
           tab={focus.tab}
           drilled={drill?.kind === 'concept' && drill.id === focus.id}
@@ -167,6 +176,52 @@ function Start({
         <ChevronRight size={16} aria-hidden="true" />
       </button>
       {mode === 'graph' ? <GraphLegend scope={scope} /> : <MapLegend />}
+    </div>
+  );
+}
+
+/** A document on the graph: what it says, and the concepts it speaks of. */
+function DocumentBrief({
+  doc,
+  scope,
+  onFocus,
+  onOpen,
+}: {
+  doc: DocumentSource;
+  scope: KnowledgeScope;
+  onFocus: (focus: Focus) => void;
+  onOpen?: (id: string) => void;
+}) {
+  const label = (name: string) =>
+    scope.concepts.concepts.find((c) => c.concept.name === name)?.concept.label ?? name;
+  const shown = new Set(scope.concepts.concepts.map((c) => c.concept.name));
+  return (
+    <div className="inspector">
+      <header className="inspector-head">
+        <p className="inspector-kind">문서</p>
+        <h3>{doc.name}</h3>
+        {doc.summary && <p className="inspector-lead">{doc.summary}</p>}
+        {onOpen && (
+          <button type="button" className="inspector-drill" onClick={() => onOpen(doc.id)}>
+            <FileText size={14} aria-hidden="true" />
+            원문과 분석 보기
+          </button>
+        )}
+      </header>
+      <div className="item-refs">
+        <h6>이 문서가 말하는 개념</h6>
+        {doc.concepts.map((name) =>
+          shown.has(name) ? (
+            <button key={name} type="button" onClick={() => onFocus({ kind: 'concept', id: name })}>
+              {label(name)}
+            </button>
+          ) : (
+            <span key={name} className="tag warning" title="검토를 기다리는 새 개념">
+              {name} · 제안
+            </span>
+          ),
+        )}
+      </div>
     </div>
   );
 }

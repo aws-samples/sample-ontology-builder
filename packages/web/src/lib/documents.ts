@@ -1,0 +1,214 @@
+import { putFile, request } from './api';
+
+// A document, the segments it is cut into, and what its analysis asserts, each claim
+// resting on an exact quote of a segment. Mirrors knoria_core/documents/model.py.
+
+export type DocumentStatus = 'uploaded' | 'processing' | 'analyzed' | 'failed';
+export type DocumentStage = 'prepare' | 'extract' | 'resolve' | 'publish' | 'done';
+
+export type DocumentRecord = {
+  id: string;
+  project_id: string;
+  name: string;
+  media_type: string;
+  size: number;
+  uploaded_by: string;
+  uploaded_at: string;
+  status: DocumentStatus;
+  stage: DocumentStage | null;
+  segments: number;
+  extracted: number;
+  analysis_version: number | null;
+  error: string;
+  /** Filled when an analysis is published: what it says, and how many of each concept. */
+  summary?: string;
+  concepts?: Record<string, number>;
+};
+
+/** A region of a page, as fractions of its width and height. */
+export type Box = { left: number; top: number; width: number; height: number };
+
+export type Segment = {
+  index: number;
+  kind: 'page' | 'slide' | 'sheet' | 'section' | 'audio' | 'video';
+  page: number | null;
+  start_s: number | null;
+  end_s: number | null;
+  title: string;
+  /** Markdown. */
+  text: string;
+  blocks: { text: string; box: Box | null }[];
+  image_key: string | null;
+};
+
+/** `segments[segment].text.slice(start, end) === quote`. */
+export type Evidence = {
+  segment: number;
+  quote: string;
+  start: number;
+  end: number;
+  box: Box | null;
+};
+
+export type EntityLink = {
+  iri: string | null;
+  by: 'key' | 'code' | 'term' | 'document' | 'none';
+  reason: string;
+  candidates: string[];
+};
+
+export type DocumentEntity = {
+  id: string;
+  name: string;
+  aliases: string[];
+  concept: string;
+  proposed_concept: boolean;
+  attributes: { name: string; value: string; evidence: Evidence }[];
+  mentions: Evidence[];
+  link: EntityLink;
+};
+
+export type DocumentRelation = {
+  id: string;
+  subject: string;
+  predicate: string;
+  proposed_predicate: boolean;
+  label: string;
+  object: string;
+  evidence: Evidence;
+};
+
+export type DocumentStatement = {
+  id: string;
+  kind: 'definition' | 'rule' | 'metric' | 'fact';
+  term: string;
+  text: string;
+  entities: string[];
+  evidence: Evidence;
+};
+
+export type DocumentAnalysis = {
+  document_id: string;
+  version: number;
+  created_at: string;
+  model: string;
+  prompt_version: string;
+  knowledge_version: number | null;
+  summary: string;
+  entities: DocumentEntity[];
+  relations: DocumentRelation[];
+  statements: DocumentStatement[];
+  class_proposals: { name: string; label: string; description: string; evidence: Evidence[] }[];
+  relation_proposals: {
+    name: string;
+    label: string;
+    domain: string;
+    range: string;
+    evidence: Evidence[];
+  }[];
+  rejected: string[];
+};
+
+const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/documents`;
+const one = (projectId: string, id: string) => `${base(projectId)}/${encodeURIComponent(id)}`;
+
+export const documentsApi = {
+  list: (projectId: string) => request<{ documents: DocumentRecord[] }>(base(projectId)),
+  get: (projectId: string, id: string) => request<DocumentRecord>(one(projectId, id)),
+  /** Uploads each file to its presigned URL, then starts its analysis. */
+  async upload(
+    projectId: string,
+    files: File[],
+    onProgress: (name: string, fraction: number) => void,
+  ): Promise<DocumentRecord[]> {
+    const { uploads } = await request<{ uploads: { document: DocumentRecord; url: string }[] }>(
+      base(projectId),
+      { method: 'POST', body: JSON.stringify({ files: files.map((f) => f.name) }) },
+    );
+    return Promise.all(
+      uploads.map(async ({ document, url }, i) => {
+        await putFile(url, files[i], (f) => onProgress(files[i].name, f), document.media_type);
+        return request<DocumentRecord>(`${one(projectId, document.id)}/complete`, {
+          method: 'POST',
+        });
+      }),
+    );
+  },
+  file: (projectId: string, id: string) =>
+    request<{ url: string; media_type: string }>(`${one(projectId, id)}/file`),
+  page: (projectId: string, id: string, index: number) =>
+    request<{ url: string }>(`${one(projectId, id)}/pages/${index}`),
+  segments: (projectId: string, id: string, start: number, limit = 50) =>
+    request<{ segments: Segment[]; total: number }>(
+      `${one(projectId, id)}/segments?start=${start}&limit=${limit}`,
+    ),
+  analysis: (projectId: string, id: string) =>
+    request<DocumentAnalysis>(`${one(projectId, id)}/analysis`),
+  reanalyze: (projectId: string, id: string) =>
+    request<DocumentRecord>(`${one(projectId, id)}/reanalyze`, { method: 'POST' }),
+  remove: (projectId: string, id: string) =>
+    request<void>(one(projectId, id), { method: 'DELETE' }),
+};
+
+export const STAGE: Record<DocumentStage, string> = {
+  prepare: '원문 나누기',
+  extract: '내용 읽기',
+  resolve: '데이터와 잇기',
+  publish: '지식에 반영',
+  done: '완료',
+};
+
+/** "내용 읽기 2/4" while analysing; the stage alone otherwise. */
+export function documentProgress(doc: DocumentRecord): string {
+  if (doc.status === 'failed') return '분석 실패';
+  if (doc.status === 'analyzed') return '분석 완료';
+  if (doc.status === 'uploaded') return '올리는 중';
+  const stage = doc.stage ? STAGE[doc.stage] : '준비';
+  return doc.stage === 'extract' && doc.segments
+    ? `${stage} ${doc.extracted}/${doc.segments}`
+    : stage;
+}
+
+/** What kind of file it is, in words. */
+export function documentKind(doc: DocumentRecord): string {
+  const type = doc.media_type;
+  if (type === 'application/pdf') return 'PDF';
+  if (type.startsWith('image/')) return '이미지';
+  if (type.startsWith('audio/')) return '음성';
+  if (type.startsWith('video/')) return '영상';
+  if (type.includes('presentation')) return '슬라이드';
+  if (type.includes('spreadsheet') || type.includes('excel')) return '스프레드시트';
+  if (type.includes('word')) return '문서(Word)';
+  if (type === 'text/html') return 'HTML';
+  if (type === 'text/markdown') return '마크다운';
+  return '텍스트';
+}
+
+/**
+ * How an entity is tied to the ontology, for a person: a value found in the data, a
+ * name the model read as a known one and the data confirmed, a word defined in the
+ * project, or only the document's own.
+ */
+export function linkKind(link: EntityLink): 'data' | 'model' | 'term' | 'document' | 'none' {
+  if (link.by === 'none') return 'none';
+  if (link.by === 'document') return 'document';
+  if (link.by === 'term') return 'term';
+  return link.reason.startsWith('모델이 알려진 이름으로 읽음') ? 'model' : 'data';
+}
+
+const MODEL_READ = /^모델이 알려진 이름으로 읽음\s*·\s*/;
+
+/** The link's reason without the "the model read it as a known name" marker. */
+export function linkReason(link: EntityLink): string {
+  return link.reason.replace(MODEL_READ, '');
+}
+
+/** `…:entity/game/code_04` → `entity/game/code_04`, readable. */
+export function shortIri(iri: string): string {
+  const path = iri.replace(/^urn:knoria:[^:]+:/, '');
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}

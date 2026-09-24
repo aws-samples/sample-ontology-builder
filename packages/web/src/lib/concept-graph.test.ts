@@ -156,3 +156,40 @@ test('the same knowledge always draws the same picture', () => {
     ]),
   ).toEqual(first);
 });
+
+test('documents hang off the concepts they speak of; a concept they brought in shows without tables', () => {
+  const withTeam = {
+    ...snapshot,
+    concepts: [
+      ...snapshot.concepts,
+      { ...concept('team', []), source: 'document:d1' },
+      concept('forgotten', []),
+    ],
+    relation_types: [
+      {
+        name: 'serves',
+        label: '담당한다',
+        description: '',
+        domain: 'team',
+        range: 'user',
+        source: '',
+      },
+    ],
+  };
+  const documents = [
+    { id: 'd1', name: 'memo.md', summary: '', concepts: ['team', 'user', 'unknown'] },
+  ];
+  const graph = conceptGraph(withTeam, tables, documents);
+  const names = graph.concepts.map((c) => c.concept.name);
+  expect(names).toContain('team');
+  expect(names).not.toContain('forgotten'); // no table, no document: nothing to show
+  expect(graph.concepts.find((c) => c.concept.name === 'user')!.documents).toEqual(['d1']);
+  // A kind of relation a document stated is a line between its concepts.
+  expect(graph.links.find((l) => l.from === 'team' && l.to === 'user')!.stated[0].label).toBe(
+    '담당한다',
+  );
+
+  const layout = layoutGraph(graph, tables, documents);
+  const edges = layout.edges.filter((e) => e.kind === 'document').map((e) => e.target.ref);
+  expect(edges.sort()).toEqual(['team', 'user']); // not a concept the knowledge lacks
+});

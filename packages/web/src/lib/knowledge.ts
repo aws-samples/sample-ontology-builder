@@ -108,6 +108,9 @@ export type ConceptKnowledge = {
   name: string;
   label: string;
   synonyms: string[];
+  description?: string;
+  /** `document:{id}` for a concept a document introduced; empty for one from the data. */
+  source?: string;
   /** `database.table.column` references the analysis or a person claimed. */
   identifiers: string[];
   bindings: ConceptBinding[];
@@ -127,6 +130,16 @@ export type ConceptRelation = {
   coverage: number | null;
 };
 
+/** A kind of relation documents state between instances (담당한다, 출시했다). */
+export type RelationType = {
+  name: string;
+  label: string;
+  description: string;
+  domain: string;
+  range: string;
+  source: string;
+};
+
 export type KnowledgeSnapshot = {
   project_id: string;
   version: number;
@@ -136,6 +149,7 @@ export type KnowledgeSnapshot = {
   code_domains: CodeDomain[];
   metrics: MetricKnowledge[];
   concepts?: ConceptKnowledge[];
+  relation_types?: RelationType[];
   concept_relations?: ConceptRelation[];
   terms?: TermKnowledge[];
 };
@@ -199,7 +213,16 @@ export type Change =
   | { kind: 'term.remove'; term: string }
   | { kind: 'join.remove'; join: string }
   | { kind: 'concept.update'; concept: string; label?: string; synonyms?: string[] }
-  | { kind: 'concept.add'; name: string; label: string; synonyms: string[] }
+  | {
+      kind: 'concept.add';
+      name: string;
+      label: string;
+      synonyms: string[];
+      description?: string;
+      source?: string;
+    }
+  | { kind: 'relation_type.add'; relation: RelationType }
+  | { kind: 'relation_type.remove'; name: string }
   | { kind: 'concept.remove'; concept: string }
   | { kind: 'concept.merge'; concept: string; into: string }
   | { kind: 'concept.bind'; concept: string; table: string; columns: string[] }
@@ -303,7 +326,11 @@ export function describeChange(change: Change, snapshot: KnowledgeSnapshot): str
     case 'concept.update':
       return `개념 ${concept(change.concept)} 수정`;
     case 'concept.add':
-      return `개념 추가: ${change.label}`;
+      return `개념 추가: ${change.label}${change.description ? ` — ${change.description}` : ''}`;
+    case 'relation_type.add':
+      return `관계 종류 추가: ${concept(change.relation.domain)} —${change.relation.label}→ ${concept(change.relation.range)}`;
+    case 'relation_type.remove':
+      return `관계 종류 삭제: ${snapshot.relation_types?.find((r) => r.name === change.name)?.label ?? change.name}`;
     case 'concept.remove':
       return `개념 삭제: ${concept(change.concept)}`;
     case 'concept.merge':

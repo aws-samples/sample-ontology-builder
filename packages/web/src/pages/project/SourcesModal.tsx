@@ -1,16 +1,16 @@
 import { ArrowLeft, ArrowRight, Database, FileSpreadsheet, Plus } from 'lucide-react';
-import type { CSSProperties } from 'react';
+import { useState, type CSSProperties } from 'react';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { runProgress } from '../../lib/analyses';
 import { sourceSummary, type Source } from '../../lib/sources';
 import { useLatestAnalysis } from '../source/AnalysisProgress';
+import { DocumentsView } from '../documents/DocumentsView';
 import { KnowledgeView } from '../source/KnowledgeView';
 import { SourceDetail } from '../source/SourceDetail';
 import { displayValue, type SourceKind, type SourceSummary } from './SourcesPanel';
 
 const COMING: Partial<Record<SourceKind, string>> = {
-  documents: '문서를 올리면 원문을 분석해 개념과 연결합니다. 다음 단계에서 제공합니다.',
   apis: 'API를 등록하면 데이터의 식별자로 최신 값을 조회합니다. 다음 단계에서 제공합니다.',
 };
 
@@ -120,8 +120,10 @@ export function SourcesModal({
   onUploadCsv: () => void;
 }) {
   const chosen = items.find((item) => item.kind === selected);
+  // A document opened from the knowledge graph opens in the documents view.
+  const [document, setDocument] = useState<string | null>(null);
   const source = sources?.find((s) => s.id === sourceId);
-  const wide = Boolean(sourceId) || chosen?.kind === 'knowledge';
+  const wide = Boolean(sourceId) || chosen?.kind === 'knowledge' || chosen?.kind === 'documents';
   return (
     <Dialog
       open={open}
@@ -159,7 +161,17 @@ export function SourcesModal({
               onOpen={onOpenSource}
             />
           ) : chosen.kind === 'knowledge' ? (
-            <KnowledgeView projectId={projectId} mode="graph" canEdit={canEdit} />
+            <KnowledgeView
+              projectId={projectId}
+              mode="graph"
+              canEdit={canEdit}
+              onOpenDocument={(id) => {
+                setDocument(id);
+                onSelect('documents');
+              }}
+            />
+          ) : chosen.kind === 'documents' ? (
+            <DocumentsView projectId={projectId} canEdit={canEdit} initial={document} />
           ) : (
             <p className="sources-empty-copy">{COMING[chosen.kind]}</p>
           )}

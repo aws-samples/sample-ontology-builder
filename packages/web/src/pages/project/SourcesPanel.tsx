@@ -27,6 +27,7 @@ export type SourceSummary = {
 export function summaries(
   databaseCount: number | undefined,
   concepts: number | null | undefined,
+  documents: number | undefined,
 ): SourceSummary[] {
   return [
     {
@@ -43,7 +44,13 @@ export function summaries(
       caption: '업무 개념과 그 관계, 지표와 배운 용어',
       value: concepts,
     },
-    { kind: 'documents', icon: FileText, title: '문서', caption: '원문과 분석 결과', value: null },
+    {
+      kind: 'documents',
+      icon: FileText,
+      title: '문서',
+      caption: '원문과 분석 결과',
+      value: documents,
+    },
     { kind: 'apis', icon: Braces, title: 'API', caption: '등록된 호출 계약', value: null },
   ];
 }

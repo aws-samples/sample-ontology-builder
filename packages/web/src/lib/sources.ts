@@ -1,4 +1,4 @@
-import { request } from './api';
+import { putFile, request } from './api';
 
 export type AthenaGlueAccess = { role_arn: string; region: string; external_id: string };
 
@@ -101,23 +101,6 @@ export type CsvTableInput = { upload_id: string; spec: CsvTableSpec };
 
 const project = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
 
-/** PUT with progress; fetch cannot report upload progress. */
-function put(url: string, file: File, onProgress: (fraction: number) => void): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('PUT', url);
-    xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable) onProgress(event.loaded / event.total);
-    };
-    xhr.onload = () =>
-      xhr.status >= 200 && xhr.status < 300
-        ? resolve()
-        : reject(new Error(`업로드 실패 (${xhr.status})`));
-    xhr.onerror = () => reject(new Error('업로드 중 연결이 끊겼습니다.'));
-    xhr.send(file);
-  });
-}
-
 export const csvApi = {
   async upload(
     projectId: string,
@@ -130,7 +113,7 @@ export const csvApi = {
       `${project(projectId)}/csv-uploads`,
       { method: 'POST', body: JSON.stringify({ files: [file.name] }) },
     );
-    await put(ticket.url, file, onProgress);
+    await putFile(ticket.url, file, onProgress);
     return request<CsvPreview>(
       `${project(projectId)}/csv-uploads/${encodeURIComponent(ticket.upload_id)}/preview`,
       { method: 'POST' },

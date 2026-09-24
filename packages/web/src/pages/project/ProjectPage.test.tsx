@@ -73,6 +73,7 @@ function renderPage(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       if (url.endsWith('/sources')) return Response.json({ sources });
+      if (url.endsWith('/documents')) return Response.json({ documents: [] });
       if (url.endsWith('/sources/source-1'))
         return Response.json({ ...source, kind: 'athena_glue' });
       if (url.endsWith('/knowledge')) {
@@ -180,7 +181,11 @@ test('the directory leads to each source kind and back', async () => {
   await userEvent.click(await screen.findByRole('button', { name: '소스 살펴보기' }));
   const dialog = screen.getByRole('dialog', { name: '소스' });
   await userEvent.click(within(dialog).getByRole('button', { name: '문서 보기' }));
-  expect(screen.getByRole('dialog', { name: '문서' })).toHaveTextContent('다음 단계에서 제공');
+  expect(
+    await within(screen.getByRole('dialog', { name: '문서' })).findByText(
+      /아직 올린 문서가 없습니다/,
+    ),
+  ).toBeInTheDocument();
 
   await userEvent.click(screen.getByRole('button', { name: '소스 목록' }));
   expect(screen.getByRole('dialog', { name: '소스' })).toBeInTheDocument();

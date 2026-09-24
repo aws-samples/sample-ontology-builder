@@ -8,6 +8,7 @@ import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { projectsApi } from '../../lib/projects';
 import { questionsApi } from '../../lib/questions';
 import { sourcesApi } from '../../lib/sources';
+import { currentDocuments, useDocuments } from '../documents/DocumentsView';
 import { useKnowledge } from '../source/KnowledgeView';
 import { AnswerCard } from './AnswerCard';
 import { ConnectDatabaseDialog } from './ConnectDatabaseDialog';
@@ -240,6 +241,7 @@ export function ProjectPage() {
     enabled: project.isSuccess,
   });
   const knowledge = useKnowledge(projectId);
+  const documents = useDocuments(projectId);
   const activity = useProjectActivity(
     projectId,
     (sources.data?.sources ?? []).map((s) => s.id),
@@ -259,7 +261,11 @@ export function ProjectPage() {
     : knowledge.data
       ? conceptGraph(knowledge.data.snapshot, knowledge.data.snapshot.tables).concepts.length
       : 0;
-  const items = summaries(sources.data?.sources.length, concepts);
+  const items = summaries(
+    sources.data?.sources.length,
+    concepts,
+    documents.data ? currentDocuments(documents.data).length : undefined,
+  );
   // A saved source opens in the sources window, where its analysis shows progress.
   const openSource = (sourceId: string) =>
     setModal({ selected: 'databases', sourceId, origin: {} });

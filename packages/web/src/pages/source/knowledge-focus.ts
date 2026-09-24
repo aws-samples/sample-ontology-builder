@@ -1,4 +1,4 @@
-import type { ConceptGraph } from '../../lib/concept-graph';
+import type { ConceptGraph, DocumentSource } from '../../lib/concept-graph';
 import type {
   JoinKnowledge,
   KnowledgeSnapshot,
@@ -13,6 +13,8 @@ export type KnowledgeScope = {
   joins: JoinKnowledge[];
   metrics: MetricKnowledge[];
   concepts: ConceptGraph;
+  /** Analysed documents, by the concepts they speak of (the knowledge graph only). */
+  documents: DocumentSource[];
 };
 
 export type ListKind =
@@ -25,6 +27,7 @@ export type Focus =
   | { kind: 'concept'; id: string; tab?: ConceptTab }
   | { kind: 'table'; id: string; tab?: TableTab; item?: string }
   | { kind: 'join'; id: string }
+  | { kind: 'document'; id: string }
   | { kind: 'list'; list: ListKind; words?: string };
 
 /** What the map is drilled into: a table's columns, or where a concept lives. */
