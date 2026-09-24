@@ -308,3 +308,30 @@ def test_an_answered_question_can_be_compared_with_ontop(client, project_id, as_
         f"/projects/{project_id}/questions/{asked['id']}", headers=as_user("alice")
     ).json()
     assert question["ontop"]["status"] == "failed"
+
+
+def test_sql_that_writes_or_reads_beyond_the_knowledge_never_reaches_the_source(
+    app, client, project_id, as_user, source_queries
+):
+    from knoria_core.analysis.athena import QueryFailed
+    from knoria_core.query.firewall import DataScope
+
+    client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "DW", "config": CONFIG},
+        headers=as_user("alice"),
+    )
+    runner = app.state.question_runner
+    snapshot = runner.snapshot(project_id, "alice")
+    table = ROWS_METRIC.rsplit(".", 1)[0]
+    run = runner.sql_runner(project_id, snapshot)
+    source_queries.sql.clear()
+    for sql in [f"DROP TABLE {table}", "SELECT * FROM information_schema.tables"]:
+        with pytest.raises(QueryFailed):
+            run(table, sql)
+    kept_out = runner.sql_runner(project_id, snapshot, DataScope(tables=frozenset()))
+    with pytest.raises(QueryFailed, match="볼 권한"):
+        kept_out(table, f"SELECT count(*) FROM {table}")
+    assert source_queries.sql == []
+    run(table, f"SELECT count(*) FROM {table}")
+    assert len(source_queries.sql) == 1

@@ -47,6 +47,7 @@ from knoria_core.knowledge.edit import TermAdd, apply_changes
 from knoria_core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from knoria_core.knowledge.steward import Check, MeasureInput, measure
 from knoria_core.query.answer import Answer, answer
+from knoria_core.query.firewall import EVERYTHING, DataScope, guard_sql
 from knoria_core.query.terms import (
     term_from_assumption,
     term_from_option,
@@ -200,15 +201,17 @@ class QuestionRunner:
         )
 
     def sql_runner(
-        self, project_id: str, snapshot: KnowledgeSnapshot
+        self, project_id: str, snapshot: KnowledgeSnapshot, scope: DataScope = EVERYTHING
     ) -> Callable[[str, str], QueryResult]:
-        """`run(table, sql)` runs `sql` where the source of `table` lives."""
+        """`run(table, sql)` runs `sql` where the source of `table` lives, if it only
+        reads that source's tables and what `scope` lets the person see."""
 
         def run(table: str, sql: str) -> QueryResult:
             source_id = snapshot.table(table).source_id
             source = self.sources.get(project_id, source_id)
             if source is None:
                 raise LookupError(f"{table}의 소스 {source_id}가 없습니다.")
+            guard_sql(sql, [t.id for t in snapshot.tables if t.source_id == source_id], scope)
             return self.query_factory(source, lambda _: None)(sql)
 
         return run
