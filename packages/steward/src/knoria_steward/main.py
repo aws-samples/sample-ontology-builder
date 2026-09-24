@@ -73,6 +73,8 @@ def services() -> Services:
     artifacts = S3ArtifactStore(settings.artifact_bucket)
     changes = DynamoChangeRepository(table)
     questions = DynamoQuestionRepository(table)
+    projects = DynamoProjectRepository(table)
+    # What each member may read of the data: the snapshot the steward sees is narrowed to it.
     runner = QuestionRunner(
         questions,
         DynamoKnowledgeRepository(table),
@@ -80,9 +82,10 @@ def services() -> Services:
         DynamoSourceRepository(table),
         settings.llm_model_id,
         changes=changes,
+        scopes=projects.scope_of,
     )
     return Services(
-        projects=DynamoProjectRepository(table),
+        projects=projects,
         chats=DynamoChatRepository(table),
         changes=changes,
         documents=DynamoDocumentRepository(table),
