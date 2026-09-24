@@ -204,7 +204,8 @@ def test_a_scanned_page_gets_its_words_read_and_its_lines_placed(app, client, pr
     from knoria_core.documents.model import Box
 
     app.state.document_starter._pipeline.read_fn = lambda png: (
-        "라이브운영팀은 game_01_ko 나이트메어를 운영한다.\nNPU는 첫 결제일이 기준일인 유저를 말한다."
+        "라이브운영팀은 game_01_ko 나이트메어를 운영한다.\n"
+        "NPU는 첫 결제일이 기준일인 유저를 말한다."
     )
     app.state.document_starter._pipeline.ocr_fn = lambda key: [
         (Box(left=0.1, top=0.2, width=0.6, height=0.05), "라이브운영팀은 game_01_ko"),

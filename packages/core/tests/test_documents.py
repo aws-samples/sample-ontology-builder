@@ -1,5 +1,6 @@
 import io
 from datetime import UTC, datetime
+from typing import ClassVar
 
 import pytest
 from rdflib import RDF, URIRef
@@ -366,14 +367,14 @@ def test_read_text_takes_the_boxes_ocr_found_even_where_ocr_misread():
     at = text.index("라이브운영팀")
     box = box_of(segment, at, at + len("라이브운영팀"))
     # Within its line, and to the right of "문의: ".
-    assert box.top == 0.7 and 0.03 < box.left and box.width < 0.5
+    assert box.top == 0.7 and box.left > 0.03 and box.width < 0.5
 
 
 def test_a_pdf_page_knows_where_each_line_is():
     from knoria_core.documents.layout import pdf_blocks
 
     class Page:
-        lines = {
+        lines: ClassVar = {
             (60.0, 700.0, 300.0, 712.0): "환불 기한은 7일이다.",
             (60.0, 670.0, 200.0, 682.0): " ",
         }
