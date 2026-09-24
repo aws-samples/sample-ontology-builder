@@ -200,24 +200,22 @@ export function SourcesModal({
                 aria-label={`${item.title} 보기`}
                 onClick={() => onSelect(item.kind)}
               >
-                <span className="sources-category-top">
-                  <span className="sources-symbol" aria-hidden="true">
-                    <item.icon size={22} />
-                  </span>
-                  <ArrowRight size={17} aria-hidden="true" />
+                <span className="sources-symbol" aria-hidden="true">
+                  <item.icon size={20} />
                 </span>
-                <span className="sources-category-heading">
+                <span className="sources-category-text">
                   <strong>{item.title}</strong>
-                  <span>{displayValue(item.value)}</span>
+                  <span className="sources-category-caption">
+                    {item.caption} ·{' '}
+                    {item.value === null
+                      ? '준비 중'
+                      : item.kind === 'databases' && item.value === 0
+                        ? '데이터베이스를 연결해 시작하세요'
+                        : '요약 보기'}
+                  </span>
                 </span>
-                <span className="sources-category-caption">{item.caption}</span>
-                <span className="sources-category-status">
-                  {item.value === null
-                    ? '준비 중'
-                    : item.kind === 'databases' && item.value === 0
-                      ? '데이터베이스를 연결해 시작하세요'
-                      : '요약 보기'}
-                </span>
+                <span className="sources-category-value">{displayValue(item.value)}</span>
+                <ArrowRight size={17} aria-hidden="true" />
               </button>
             ))}
           </div>

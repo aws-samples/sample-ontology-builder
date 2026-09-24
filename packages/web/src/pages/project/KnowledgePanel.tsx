@@ -45,8 +45,6 @@ export function displayValue(value: SourceSummary['value']) {
   return value === undefined ? '···' : value === null ? '—' : value.toLocaleString('ko');
 }
 
-const TOP_CONCEPTS = 5;
-
 /** Checked metrics per version, as a small line. */
 function Growth({ versions }: { versions: KnowledgeVersion[] }) {
   const points = [...versions].sort((a, b) => a.version - b.version);
@@ -78,8 +76,8 @@ function Growth({ versions }: { versions: KnowledgeVersion[] }) {
 
 /**
  * What the project knows, at a glance: the knowledge graph in miniature, what waits
- * for a person, the main concepts, how it grew; and, below, where it comes from (the
- * sources, opened as their own list).
+ * for a person, how it grew; and, below, where it comes from (the sources, opened as
+ * their own list).
  */
 export function KnowledgePanel({
   snapshot,
@@ -110,12 +108,6 @@ export function KnowledgePanel({
     { label: '재분석이 바꾼 지표', count: proposals, list: 'proposals' as const },
     { label: '확인 필요한 개념', count: doubted, list: 'reviews' as const },
   ].filter((r) => r.count > 0);
-  const concepts = [...(graph?.concepts ?? [])]
-    .sort((a, b) => b.tables.length - a.tables.length)
-    .slice(0, TOP_CONCEPTS);
-  const most = Math.max(1, ...concepts.map((c) => c.tables.length));
-  const relations = (name: string) =>
-    graph?.links.filter((l) => l.from === name || l.to === name).length ?? 0;
 
   return (
     <aside className="sources-panel knowledge-panel" aria-label="지식">
@@ -183,34 +175,6 @@ export function KnowledgePanel({
               <strong>{r.count}</strong>
             </button>
           ))}
-        </section>
-      )}
-
-      {concepts.length > 0 && (
-        <section className="knowledge-concepts" aria-label="주요 개념">
-          <div className="knowledge-section-title">
-            <span>주요 개념</span>
-            <small>관계</small>
-          </div>
-          <ul>
-            {concepts.map((c) => (
-              <li key={c.concept.name}>
-                <button
-                  type="button"
-                  aria-label={`개념 ${c.concept.label}`}
-                  onClick={() =>
-                    onOpenKnowledge({ focus: { kind: 'concept', id: c.concept.name }, drill: null })
-                  }
-                >
-                  <span className="knowledge-concept-name">{c.concept.label}</span>
-                  <span className="knowledge-concept-bar" aria-hidden="true">
-                    <span style={{ width: `${(c.tables.length / most) * 100}%` }} />
-                  </span>
-                  <strong>{relations(c.concept.name)}</strong>
-                </button>
-              </li>
-            ))}
-          </ul>
         </section>
       )}
 
