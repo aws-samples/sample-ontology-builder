@@ -75,9 +75,9 @@ function Growth({ versions }: { versions: KnowledgeVersion[] }) {
 }
 
 /**
- * What the project knows, at a glance: the knowledge graph in miniature, what waits
- * for a person, how it grew; and, below, where it comes from (the sources, opened as
- * their own list).
+ * What the project knows, at a glance: the knowledge graph in miniature, where it
+ * comes from (the sources, opened as their own list), what waits for a person, and how
+ * it grew.
  */
 export function KnowledgePanel({
   snapshot,
@@ -157,6 +157,25 @@ export function KnowledgePanel({
         </button>
       )}
 
+      <button
+        type="button"
+        className="knowledge-sources"
+        aria-label="소스 보기"
+        onClick={(event) => onOpenSources(undefined, event.currentTarget.getBoundingClientRect())}
+      >
+        <span className="knowledge-sources-title">
+          소스
+          <ArrowRight size={15} aria-hidden="true" />
+        </span>
+        <span className="knowledge-sources-counts">
+          {sources.map((s) => (
+            <span key={s.kind}>
+              <s.icon size={13} aria-hidden="true" />
+              {s.title} <strong>{displayValue(s.value)}</strong>
+            </span>
+          ))}
+        </span>
+      </button>
       {review.length > 0 && (
         <section className="knowledge-review" aria-label="확인할 것">
           <div className="knowledge-section-title">
@@ -179,26 +198,6 @@ export function KnowledgePanel({
       )}
 
       <Growth versions={versions} />
-
-      <button
-        type="button"
-        className="knowledge-sources"
-        aria-label="소스 보기"
-        onClick={(event) => onOpenSources(undefined, event.currentTarget.getBoundingClientRect())}
-      >
-        <span className="knowledge-sources-title">
-          소스
-          <ArrowRight size={15} aria-hidden="true" />
-        </span>
-        <span className="knowledge-sources-counts">
-          {sources.map((s) => (
-            <span key={s.kind}>
-              <s.icon size={13} aria-hidden="true" />
-              {s.title} <strong>{displayValue(s.value)}</strong>
-            </span>
-          ))}
-        </span>
-      </button>
     </aside>
   );
 }

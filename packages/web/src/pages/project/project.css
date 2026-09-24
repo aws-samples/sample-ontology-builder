@@ -259,13 +259,13 @@
   vector-effect: non-scaling-stroke;
 }
 
-/* Where the knowledge comes from: one row, opening the sources. */
+/* Where the knowledge comes from, under its graph: opens the sources. */
 .knowledge-sources {
   display: grid;
   gap: 8px;
   width: 100%;
-  padding-top: 12px;
-  border-top: 1px solid rgb(var(--shine-rgb) / 8%);
+  padding: 2px 0 12px;
+  border-bottom: 1px solid rgb(var(--shine-rgb) / 8%);
   text-align: left;
 }
 
