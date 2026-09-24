@@ -43,7 +43,12 @@ from knoria_core.analysis.profile import ScanBudget, TableProfile, partition_fil
 from knoria_core.knowledge.assemble import assemble
 from knoria_core.knowledge.edit import replay
 from knoria_core.knowledge.merge import replace_source
-from knoria_core.knowledge.verify import verify_exclusions, verify_keys, verify_metrics
+from knoria_core.knowledge.verify import (
+    verify_exclusions,
+    verify_identities,
+    verify_keys,
+    verify_metrics,
+)
 from knoria_core.sources.catalog import Table
 
 ProfileFn = Callable[[Source, Table, ScanBudget], TableProfile]
@@ -268,7 +273,8 @@ class Pipeline:
         )
         consume = lambda n: self.runs.add_scanned(run.project_id, run.id, n)  # noqa: E731
         query = self.query_factory(source, consume)
-        fresh = verify_exclusions(verify_keys(verify_metrics(fresh, query), query), query)
+        fresh = verify_keys(verify_metrics(fresh, query), query)
+        fresh = verify_identities(verify_exclusions(fresh, query), query)
         snapshot = replace_source(
             load_snapshot(self.artifacts, active) if active else None, fresh, run.source_id
         )

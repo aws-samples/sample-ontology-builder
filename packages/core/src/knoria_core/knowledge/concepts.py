@@ -1,0 +1,197 @@
+"""Concepts as an ontology: what identifies one, where it appears, how concepts relate.
+
+The analysis names the concepts and says which columns of a table point at one (the
+concept's `identifiers`). The rest is derived from what was measured, the same way
+for any database:
+
+- identity: the table's rows are the concept's instances, one per row at a time. The
+  claimed columns hold the table's key (less its time partitions), or they were
+  counted unique in the newest partition (`TableKnowledge.unique_sets`).
+- reference: columns holding an instance's key. Either the analysis claimed them, or
+  they are the child side of a measured join into a table the concept is the identity
+  of, matched column for column. What was measured beats what was stated.
+- key: how many columns identify one instance. A binding of another shape cannot name
+  the same instance, so it is kept as a problem, not joined up.
+- relation: a table the concept is the identity of, holding a reference to another
+  concept. Each instance has one (a character's user, a user's first country).
+
+An instance gets one IRI wherever it appears (`entity/user/{guid}`), so the tables
+that name the same user, and later documents and APIs, meet at one node.
+"""
+
+from collections import Counter, defaultdict
+from urllib.parse import quote
+
+from knoria_core.knowledge.model import (
+    ConceptBinding,
+    ConceptRelation,
+    KnowledgeSnapshot,
+    TableKnowledge,
+)
+
+# A claim longer than this is a list of separate identifiers, not a composite key.
+MAX_KEY_COLUMNS = 4
+
+
+def natural_key(table: TableKnowledge) -> list[str]:
+    """What identifies a row at one point in time: the verified key, less time partitions."""
+    if not table.key_verified:
+        return []
+    return [c for c in table.key_columns if c not in table.temporal_partition_keys]
+
+
+def claims(snapshot: KnowledgeSnapshot) -> dict[tuple[str, str], list[str]]:
+    """(concept, table) -> the claimed columns, in the table's column order."""
+    order = {t.id: [c.name for c in t.columns] for t in snapshot.tables}
+    found: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for concept in snapshot.concepts:
+        for identifier in concept.identifiers:
+            table, column = identifier.rsplit(".", 1)
+            if column in order.get(table, []):
+                found[(concept.name, table)].add(column)
+    return {
+        key: [c for c in order[key[1]] if c in columns] for key, columns in sorted(found.items())
+    }
+
+
+def uniqueness_candidates(snapshot: KnowledgeSnapshot) -> list[tuple[str, list[str]]]:
+    """Claims that could make a table a concept's identity, if counted unique."""
+    tables = {t.id: t for t in snapshot.tables}
+    claimed = claims(snapshot)
+    # A table whose key a concept claims is that concept's identity already.
+    keyed = {
+        table_id
+        for (_, table_id), columns in claimed.items()
+        if (key := natural_key(tables[table_id])) and set(key) <= set(columns)
+    }
+    seen = set()
+    candidates = []
+    for (_, table_id), columns in claimed.items():
+        if table_id in keyed or len(columns) > MAX_KEY_COLUMNS:
+            continue
+        if (table_id, tuple(columns)) not in seen:
+            seen.add((table_id, tuple(columns)))
+            candidates.append((table_id, columns))
+    return candidates
+
+
+def _identity_columns(table: TableKnowledge, columns: list[str]) -> list[str] | None:
+    key = natural_key(table)
+    if key and set(key) <= set(columns):
+        return key
+    if any(set(u) == set(columns) for u in table.unique_sets):
+        return columns
+    return None
+
+
+def _label(table: TableKnowledge, columns: list[str]) -> str:
+    named = {c.name: c.label or c.name for c in table.columns}
+    return " · ".join(named.get(c, c) for c in columns)
+
+
+def derive_concepts(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
+    tables = {t.id: t for t in snapshot.tables}
+    concepts = {c.name: c for c in snapshot.concepts}
+    claimed = claims(snapshot)
+    spread = Counter(name for name, _ in claimed)
+
+    # Identity first: one concept per table, the one its key names, else the most widely held.
+    candidates = []
+    for (name, table_id), columns in claimed.items():
+        own = _identity_columns(tables[table_id], columns)
+        if own is not None:
+            by_key = own == natural_key(tables[table_id])
+            candidates.append((not by_key, -spread[name], name, table_id, own))
+    identity: dict[str, tuple[str, list[str]]] = {}
+    for *_, name, table_id, own in sorted(candidates):
+        identity.setdefault(table_id, (name, own))
+
+    bindings: dict[str, list[ConceptBinding]] = defaultdict(list)
+    for table_id, (name, columns) in identity.items():
+        bindings[name].append(ConceptBinding(table=table_id, columns=columns, identity=True))
+
+    # References the measured joins show: into a table the concept is the identity of.
+    measured: dict[tuple[str, str, tuple[str, ...]], ConceptBinding] = {}
+    for join in sorted(snapshot.joins, key=lambda j: (-(j.coverage or 0), j.id)):
+        if join.parent_conditions or join.parent_table not in identity:
+            continue
+        name, parent_key = identity[join.parent_table]
+        child_of = {parent: child for child, parent in join.pairs}
+        if set(child_of) != set(parent_key):
+            continue
+        if identity.get(join.child_table, (None,))[0] == name:
+            continue  # the same instances, recorded twice
+        columns = [child_of[p] for p in parent_key]
+        # Two joins into tables of the same concept name the same reference; the one
+        # that found more of its parents speaks for it.
+        measured.setdefault(
+            (name, join.child_table, tuple(columns)),
+            ConceptBinding(
+                table=join.child_table, columns=columns, join=join.id, coverage=join.coverage
+            ),
+        )
+    for (name, _, _), binding in measured.items():
+        bindings[name].append(binding)
+    joined_columns = {(table, c) for _, table, columns in measured for c in columns}
+
+    # References the analysis stated: each claimed column on its own, unless a measured
+    # join already says what it points at. In the concept's own identity table, another
+    # claimed column is a second identifier of the same row (a 3-letter country code).
+    for (name, table_id), columns in claimed.items():
+        own = identity.get(table_id)
+        if own and own[0] == name:
+            continue
+        for column in columns:
+            if (table_id, column) in joined_columns:
+                continue
+            bindings[name].append(ConceptBinding(table=table_id, columns=[column]))
+
+    derived = []
+    for name, concept in sorted(concepts.items()):
+        mine = bindings.get(name, [])
+        sizes = Counter(len(b.columns) for b in mine if b.identity)
+        key_size = min(sizes, key=lambda n: (-sizes[n], n)) if sizes else 1
+        problems = []
+        aligned = []
+        for binding in mine:
+            fits = len(binding.columns) == key_size
+            aligned.append(binding.model_copy(update={"aligned": fits}))
+            if not fits:
+                problems.append(
+                    f"{binding.table}의 ({', '.join(binding.columns)})는 컬럼 "
+                    f"{len(binding.columns)}개로 가리켜, 컬럼 {key_size}개로 식별하는 "
+                    f"{concept.label}와 같은 개체로 잇지 않았습니다."
+                )
+        aligned.sort(key=lambda b: (not b.identity, b.table, b.columns))
+        derived.append(
+            concept.model_copy(
+                update={"bindings": aligned, "key_size": key_size, "problems": problems}
+            )
+        )
+
+    relations = []
+    for concept in derived:
+        for own in (b for b in concept.bindings if b.identity and b.aligned):
+            for other in derived:
+                for ref in other.bindings:
+                    if ref.table != own.table or ref.identity or not ref.aligned:
+                        continue
+                    relations.append(
+                        ConceptRelation(
+                            id=f"{concept.name}>{other.name}:{own.table}.{'+'.join(ref.columns)}",
+                            subject=concept.name,
+                            object=other.name,
+                            table=own.table,
+                            columns=ref.columns,
+                            label=_label(tables[own.table], ref.columns),
+                            join=ref.join,
+                            coverage=ref.coverage,
+                        )
+                    )
+    return snapshot.model_copy(update={"concepts": derived, "concept_relations": relations})
+
+
+def entity_template(project_id: str, concept: str, columns: list[str]) -> str:
+    """The IRI of one instance, the same from every table that holds its key."""
+    parts = "/".join(f"{{{c}}}" for c in columns)
+    return f"urn:knoria:{project_id}:entity/{quote(concept, safe='-_')}/{parts}"

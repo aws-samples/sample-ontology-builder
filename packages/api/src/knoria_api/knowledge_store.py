@@ -14,6 +14,7 @@ from boto3.dynamodb.conditions import Key
 from pydantic import BaseModel
 
 from knoria_api.artifacts import ArtifactStore
+from knoria_core.knowledge.concepts import derive_concepts
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.knowledge.ontop import db_metadata
 from knoria_core.knowledge.rdf import mapping_graph, ontology_graph
@@ -144,6 +145,8 @@ def publish_version(
     Every change goes this way, an analysis or a word a user defined, so each version
     is complete and the pointer moves only from the version the change started from.
     """
+    # What concepts are, where they appear and how they relate follows from the rest.
+    snapshot = derive_concepts(snapshot)
     prefix = version_prefix(snapshot.project_id, snapshot.version)
     version = KnowledgeVersion(
         project_id=snapshot.project_id,

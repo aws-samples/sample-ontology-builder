@@ -1,6 +1,8 @@
 """Combine a source's new knowledge with what the project already knows."""
 
-from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
+from collections import Counter
+
+from knoria_core.knowledge.model import Concept, KnowledgeSnapshot, MetricKnowledge
 
 
 def replace_source(
@@ -9,7 +11,8 @@ def replace_source(
     """`fresh` replaces everything `active` knew about `source_id`; other sources stay.
 
     Concepts are shared across sources, so they are merged by name, identifiers
-    of the replaced source dropped first.
+    of the replaced source dropped first. Like metrics, a published concept keeps its
+    name: a new analysis calling the same columns something else adds a synonym.
 
     Published metrics outlive a re-analysis: the model does not answer the same way
     twice, and "매출" must not change its meaning because it was asked again. A metric
@@ -27,11 +30,12 @@ def replace_source(
         return table_id not in gone
 
     concepts = {}
+    fresh_concepts = _keep_names(active.concepts, fresh.concepts)
     for concept in active.concepts:
         kept = [i for i in concept.identifiers if keeps(i.rsplit(".", 1)[0])]
         if kept:
             concepts[concept.name] = concept.model_copy(update={"identifiers": kept})
-    for concept in fresh.concepts:
+    for concept in fresh_concepts:
         if concept.name in concepts:
             merged = concepts[concept.name]
             concepts[concept.name] = merged.model_copy(
@@ -117,6 +121,31 @@ def _stamped(snapshot: KnowledgeSnapshot, run: str | None) -> KnowledgeSnapshot:
             ]
         }
     )
+
+
+def _keep_names(published: list[Concept], fresh: list[Concept]) -> list[Concept]:
+    """A fresh concept claiming mostly what one published concept claims takes its name."""
+    owner = {i: c for c in published for i in c.identifiers}
+    names = {c.name for c in published}
+    kept = []
+    for concept in fresh:
+        votes = Counter(owner[i].name for i in concept.identifiers if i in owner)
+        if concept.name in names or not votes:
+            kept.append(concept)
+            continue
+        name, _ = votes.most_common(1)[0]
+        old = next(c for c in published if c.name == name)
+        synonyms = [concept.label, *concept.synonyms]
+        kept.append(
+            concept.model_copy(
+                update={
+                    "name": name,
+                    "label": old.label,
+                    "synonyms": sorted({*old.synonyms, *synonyms} - {old.label}),
+                }
+            )
+        )
+    return kept
 
 
 def _definition(metric: MetricKnowledge) -> tuple:

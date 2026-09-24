@@ -5,7 +5,9 @@ without reading data. A filter value the profile sample never showed is looked
 up in the newest partition; found, the doubt is lifted, not found, it stays.
 
 Each table's row key (the grain the model stated, plus the temporal partition
-keys) is counted on the newest partition: rows against distinct keys.
+keys) is counted on the newest partition: rows against distinct keys. So are the
+columns said to identify a concept, when they are not the key: counted unique, the
+table's rows are that concept's instances.
 """
 
 import re
@@ -15,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.analysis.link import key_sql
 from knoria_core.analysis.profile import ident
+from knoria_core.knowledge.concepts import uniqueness_candidates
 from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
 from knoria_core.knowledge.sql import LiteralError, condition_sql, metric_sql, partition_sql
 
@@ -166,3 +169,30 @@ def verify_metrics(
     with ThreadPoolExecutor(max_workers=6) as pool:
         metrics = list(pool.map(lambda m: _verify(snapshot, m, query), snapshot.metrics))
     return snapshot.model_copy(update={"metrics": metrics})
+
+
+def verify_identities(
+    snapshot: KnowledgeSnapshot, query: Callable[[str], QueryResult]
+) -> KnowledgeSnapshot:
+    """Count each concept claim that is not a table's key, within the newest partition."""
+    tables = {t.id: t for t in snapshot.tables}
+    candidates = uniqueness_candidates(snapshot)
+
+    def unique(candidate: tuple[str, list[str]]) -> bool:
+        table = tables[candidate[0]]
+        return _unique(table, [*table.temporal_partition_keys, *candidate[1]], query)
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        found = list(pool.map(unique, candidates))
+    unique_sets: dict[str, list[list[str]]] = {}
+    for (table_id, columns), is_unique in zip(candidates, found, strict=True):
+        if is_unique:
+            unique_sets.setdefault(table_id, []).append(columns)
+    return snapshot.model_copy(
+        update={
+            "tables": [
+                t.model_copy(update={"unique_sets": unique_sets.get(t.id, [])})
+                for t in snapshot.tables
+            ]
+        }
+    )

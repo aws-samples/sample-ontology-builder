@@ -1,18 +1,25 @@
 """Publish a snapshot as RDF: SKOS concepts and metrics, and a standard R2RML mapping.
 
 Two graphs, both Turtle:
-- ontology: concepts, table classes, column properties, metrics (SKOS + a small
-  `kn:` vocabulary for what SKOS cannot say: aggregation, filters, time column);
+- ontology: concepts as classes with the relations between them (OWL object
+  properties, each with its domain, range and the columns it runs through), table
+  classes, column properties, metrics (SKOS + a small `kn:` vocabulary for what SKOS
+  cannot say: aggregation, filters, time column, where a concept appears);
 - mapping: R2RML only, so an OBDA engine (Ontop) can read it unchanged. Joins are
   reference object maps; a join into one code group uses an R2RML view of that group.
+  A concept instance has one IRI from every table holding its key: each row links to
+  the instances it names, and a concept's identity table maps its instances and their
+  relations.
 """
 
 from urllib.parse import quote
 
 from rdflib import RDF, RDFS, BNode, Graph, Literal, Namespace, URIRef
-from rdflib.namespace import SKOS, XSD
+from rdflib.collection import Collection
+from rdflib.namespace import OWL, SKOS, XSD
 
-from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
+from knoria_core.knowledge.concepts import entity_template
+from knoria_core.knowledge.model import ConceptBinding, KnowledgeSnapshot, TableKnowledge
 
 RR = Namespace("http://www.w3.org/ns/r2rml#")
 KN = Namespace("urn:knoria:vocab#")
@@ -40,21 +47,84 @@ def join_property(snapshot: KnowledgeSnapshot, join_id: str) -> URIRef:
     return _ns(snapshot)[f"join/{_local(join_id)}"]
 
 
+def concept_class(snapshot: KnowledgeSnapshot, name: str) -> URIRef:
+    return _ns(snapshot)[f"concept/{name}"]
+
+
+def relation_property(snapshot: KnowledgeSnapshot, relation_id: str) -> URIRef:
+    return _ns(snapshot)[f"relation/{_local(relation_id)}"]
+
+
+def mention_property(snapshot: KnowledgeSnapshot, binding: ConceptBinding) -> URIRef:
+    """A row of the table names an instance through these columns."""
+    return _ns(snapshot)[f"mentions/{_local(binding.table)}/{'+'.join(binding.columns)}"]
+
+
+def _columns(g: Graph, snapshot: KnowledgeSnapshot, table_id: str, columns: list[str]) -> BNode:
+    head = BNode()
+    Collection(g, head, [column_property(snapshot, table_id, c) for c in columns])
+    return head
+
+
+def _concepts(g: Graph, snapshot: KnowledgeSnapshot) -> None:
+    labels = {c.name: c.label for c in snapshot.concepts}
+    for concept in snapshot.concepts:
+        node = concept_class(snapshot, concept.name)
+        g.add((node, RDF.type, OWL.Class))
+        g.add((node, RDF.type, SKOS.Concept))
+        g.add((node, SKOS.prefLabel, Literal(concept.label, lang="ko")))
+        g.add((node, RDFS.label, Literal(concept.label, lang="ko")))
+        for synonym in concept.synonyms:
+            g.add((node, SKOS.altLabel, Literal(synonym, lang="ko")))
+        g.add((node, KN.keySize, Literal(concept.key_size, datatype=XSD.integer)))
+        g.add(
+            (node, KN.instancesAt, Literal(entity_template(snapshot.project_id, concept.name, [])))
+        )
+        for identifier in concept.identifiers:
+            table_id, column = identifier.rsplit(".", 1)
+            g.add((node, KN.identifiedBy, column_property(snapshot, table_id, column)))
+        for binding in concept.bindings:
+            at = BNode()
+            g.add((node, KN.appearsIn, at))
+            g.add((at, KN.onTable, table_class(snapshot, binding.table)))
+            g.add((at, KN.columns, _columns(g, snapshot, binding.table, binding.columns)))
+            g.add((at, KN.identity, Literal(binding.identity)))
+            g.add((at, KN.aligned, Literal(binding.aligned)))
+            if binding.join:
+                g.add((at, KN.viaJoin, join_property(snapshot, binding.join)))
+            if not binding.aligned:
+                continue
+            mention = mention_property(snapshot, binding)
+            g.add((mention, RDF.type, OWL.ObjectProperty))
+            g.add((mention, RDFS.domain, table_class(snapshot, binding.table)))
+            g.add((mention, RDFS.range, node))
+            g.add((mention, RDFS.label, Literal(concept.label, lang="ko")))
+        for problem in concept.problems:
+            g.add((node, KN.problem, Literal(problem, lang="ko")))
+    for relation in snapshot.concept_relations:
+        prop = relation_property(snapshot, relation.id)
+        g.add((prop, RDF.type, OWL.ObjectProperty))
+        g.add((prop, RDFS.domain, concept_class(snapshot, relation.subject)))
+        g.add((prop, RDFS.range, concept_class(snapshot, relation.object)))
+        name = relation.label or labels.get(relation.object, relation.object)
+        g.add((prop, RDFS.label, Literal(name, lang="ko")))
+        g.add((prop, KN.onTable, table_class(snapshot, relation.table)))
+        g.add((prop, KN.columns, _columns(g, snapshot, relation.table, relation.columns)))
+        g.add((prop, KN.cardinality, Literal("N:1")))
+        if relation.join:
+            g.add((prop, KN.viaJoin, join_property(snapshot, relation.join)))
+        if relation.coverage is not None:
+            g.add((prop, KN.coverage, Literal(relation.coverage, datatype=XSD.decimal)))
+
+
 def ontology_graph(snapshot: KnowledgeSnapshot) -> Graph:
     ns = _ns(snapshot)
     g = Graph()
     g.bind("skos", SKOS)
+    g.bind("owl", OWL)
     g.bind("kn", KN)
     g.bind("p", ns)
-    for concept in snapshot.concepts:
-        node = ns[f"concept/{concept.name}"]
-        g.add((node, RDF.type, SKOS.Concept))
-        g.add((node, SKOS.prefLabel, Literal(concept.label, lang="ko")))
-        for synonym in concept.synonyms:
-            g.add((node, SKOS.altLabel, Literal(synonym, lang="ko")))
-        for identifier in concept.identifiers:
-            table_id, column = identifier.rsplit(".", 1)
-            g.add((node, KN.identifiedBy, column_property(snapshot, table_id, column)))
+    _concepts(g, snapshot)
     for table in snapshot.tables:
         cls = table_class(snapshot, table.id)
         g.add((cls, RDF.type, RDFS.Class))
@@ -143,6 +213,47 @@ def _template(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> str:
     return f"urn:knoria:{snapshot.project_id}:row/{_local(table.id)}/{parts}"
 
 
+def _template_map(g: Graph, triples_map: URIRef, predicate: URIRef, template: str) -> None:
+    pom, obj = BNode(), BNode()
+    g.add((triples_map, RR.predicateObjectMap, pom))
+    g.add((pom, RR.predicate, predicate))
+    g.add((pom, RR.objectMap, obj))
+    g.add((obj, RR.template, Literal(template)))
+
+
+def _entity_maps(g: Graph, snapshot: KnowledgeSnapshot, maps: dict[str, URIRef]) -> None:
+    """Rows name the instances they hold; identity tables map instances and relations."""
+    ns = _ns(snapshot)
+    project = snapshot.project_id
+    for concept in snapshot.concepts:
+        for binding in concept.bindings:
+            row_map = maps.get(binding.table)
+            if not binding.aligned or row_map is None:
+                continue
+            template = entity_template(project, concept.name, binding.columns)
+            _template_map(g, row_map, mention_property(snapshot, binding), template)
+            if not binding.identity:
+                continue
+            table = snapshot.table(binding.table)
+            entity_map = ns[f"map/entity/{concept.name}/{_local(table.id)}"]
+            g.add((entity_map, RDF.type, RR.TriplesMap))
+            logical = BNode()
+            g.add((entity_map, RR.logicalTable, logical))
+            g.add((logical, RR.tableName, Literal(_sql_table(table))))
+            subject = BNode()
+            g.add((entity_map, RR.subjectMap, subject))
+            g.add((subject, RR.template, Literal(template)))
+            g.add((subject, RR["class"], concept_class(snapshot, concept.name)))
+            for relation in snapshot.concept_relations:
+                if relation.subject == concept.name and relation.table == table.id:
+                    _template_map(
+                        g,
+                        entity_map,
+                        relation_property(snapshot, relation.id),
+                        entity_template(project, relation.object, relation.columns),
+                    )
+
+
 def mapping_graph(snapshot: KnowledgeSnapshot) -> Graph:
     ns = _ns(snapshot)
     g = Graph()
@@ -166,6 +277,7 @@ def mapping_graph(snapshot: KnowledgeSnapshot) -> Graph:
             g.add((pom, RR.predicate, column_property(snapshot, table.id, column.name)))
             g.add((pom, RR.objectMap, obj))
             g.add((obj, RR.column, Literal(f'"{column.name}"')))
+    _entity_maps(g, snapshot, maps)
     for join in snapshot.joins:
         parent_map = maps.get(join.parent_table)
         child_map = maps.get(join.child_table)

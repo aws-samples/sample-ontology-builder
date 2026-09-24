@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from knoria_core.analysis.interpret import Aggregation, Filter
 from knoria_core.knowledge.model import (
+    Concept,
     KnowledgeSnapshot,
     MetricKnowledge,
     TableKnowledge,
@@ -125,6 +126,49 @@ class JoinRemove(BaseModel):
     join: str
 
 
+class ConceptUpdate(BaseModel):
+    kind: Literal["concept.update"] = "concept.update"
+    concept: str
+    label: str | None = None
+    synonyms: list[str] | None = None
+
+
+class ConceptAdd(BaseModel):
+    kind: Literal["concept.add"] = "concept.add"
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]{1,62}$")
+    label: str
+    synonyms: list[str] = []
+
+
+class ConceptRemove(BaseModel):
+    kind: Literal["concept.remove"] = "concept.remove"
+    concept: str
+
+
+class ConceptMerge(BaseModel):
+    """Two names for one thing: `concept`'s columns and names move to `into`."""
+
+    kind: Literal["concept.merge"] = "concept.merge"
+    concept: str
+    into: str
+
+
+class ConceptBind(BaseModel):
+    """These columns of the table point at one instance of the concept (or stop to)."""
+
+    kind: Literal["concept.bind"] = "concept.bind"
+    concept: str
+    table: str
+    columns: list[str] = Field(min_length=1)
+
+
+class ConceptUnbind(BaseModel):
+    kind: Literal["concept.unbind"] = "concept.unbind"
+    concept: str
+    table: str
+    columns: list[str] = Field(min_length=1)
+
+
 Change = Annotated[
     TableUpdate
     | ColumnUpdate
@@ -137,7 +181,13 @@ Change = Annotated[
     | ProposalReject
     | TermUpdate
     | TermRemove
-    | JoinRemove,
+    | JoinRemove
+    | ConceptUpdate
+    | ConceptAdd
+    | ConceptRemove
+    | ConceptMerge
+    | ConceptBind
+    | ConceptUnbind,
     Field(discriminator="kind"),
 ]
 
@@ -147,6 +197,23 @@ def _table(snapshot: KnowledgeSnapshot, table_id: str) -> TableKnowledge:
         if table.id == table_id:
             return table
     raise EditError(f"없는 테이블 {table_id}")
+
+
+def _concept(snapshot: KnowledgeSnapshot, name: str) -> Concept:
+    for concept in snapshot.concepts:
+        if concept.name == name:
+            return concept
+    raise EditError(f"없는 개념 {name}")
+
+
+def _with_concepts(snapshot: KnowledgeSnapshot, concepts: list[Concept]) -> KnowledgeSnapshot:
+    return snapshot.model_copy(update={"concepts": sorted(concepts, key=lambda c: c.name)})
+
+
+def _replace_concept(snapshot: KnowledgeSnapshot, concept: Concept) -> KnowledgeSnapshot:
+    return _with_concepts(
+        snapshot, [concept if c.name == concept.name else c for c in snapshot.concepts]
+    )
 
 
 def _metric_index(snapshot: KnowledgeSnapshot, metric_id: str) -> int:
@@ -307,6 +374,52 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
             return snapshot.model_copy(
                 update={"joins": [j for j in snapshot.joins if j.id != change.join]}
             )
+        case ConceptUpdate():
+            concept = _concept(snapshot, change.concept)
+            fields = change.model_dump(exclude={"kind", "concept"}, exclude_none=True)
+            return _replace_concept(snapshot, concept.model_copy(update=fields))
+        case ConceptAdd():
+            if any(c.name == change.name for c in snapshot.concepts):
+                raise EditError(f"이미 있는 개념 {change.name}")
+            added = Concept(name=change.name, label=change.label, synonyms=change.synonyms)
+            return _with_concepts(snapshot, [*snapshot.concepts, added])
+        case ConceptRemove():
+            _concept(snapshot, change.concept)
+            return _with_concepts(
+                snapshot, [c for c in snapshot.concepts if c.name != change.concept]
+            )
+        case ConceptMerge():
+            gone, into = _concept(snapshot, change.concept), _concept(snapshot, change.into)
+            if gone.name == into.name:
+                raise EditError("같은 개념끼리는 합칠 수 없습니다.")
+            merged = into.model_copy(
+                update={
+                    "identifiers": sorted({*into.identifiers, *gone.identifiers}),
+                    "synonyms": sorted({*into.synonyms, gone.label, *gone.synonyms} - {into.label}),
+                }
+            )
+            kept = [merged if c.name == into.name else c for c in snapshot.concepts]
+            return _with_concepts(snapshot, [c for c in kept if c.name != gone.name])
+        case ConceptBind() | ConceptUnbind():
+            concept = _concept(snapshot, change.concept)
+            table = _table(snapshot, change.table)
+            names = {c.name for c in table.columns}
+            for column in change.columns:
+                if column not in names:
+                    raise EditError(f"{table.id}에 없는 컬럼 {column}")
+            refs = {f"{table.id}.{c}" for c in change.columns}
+            if isinstance(change, ConceptBind):
+                identifiers = sorted({*concept.identifiers, *refs})
+            else:
+                if not refs & set(concept.identifiers):
+                    raise EditError(
+                        f"{concept.label}의 식별 컬럼이 아닙니다. 측정된 조인으로 이어졌다면 "
+                        "그 조인을 지우세요."
+                    )
+                identifiers = [i for i in concept.identifiers if i not in refs]
+            return _replace_concept(
+                snapshot, concept.model_copy(update={"identifiers": identifiers})
+            )
     raise EditError(f"알 수 없는 변경 {change}")
 
 
@@ -338,6 +451,12 @@ _REPLAYED = {
     "metric.add",
     "metric.remove",
     "join.remove",
+    "concept.update",
+    "concept.add",
+    "concept.remove",
+    "concept.merge",
+    "concept.bind",
+    "concept.unbind",
 }
 
 
@@ -363,6 +482,10 @@ def replay(snapshot: KnowledgeSnapshot) -> tuple[KnowledgeSnapshot, list[str]]:
         if raw.get("kind") not in _REPLAYED:
             continue
         change = _Edit.model_validate({"change": raw}).change
+        if isinstance(change, ConceptMerge | ConceptRemove) and not any(
+            c.name == change.concept for c in snapshot.concepts
+        ):
+            continue  # already gone: a re-analysis that kept the names folded it in
         try:
             snapshot = apply_change(snapshot, change)
         except EditError as error:

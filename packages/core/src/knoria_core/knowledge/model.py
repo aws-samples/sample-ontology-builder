@@ -59,6 +59,9 @@ class TableKnowledge(BaseModel):
     # row in RDF, so it must be unique; `key_verified` says it was counted to be.
     key_columns: list[str] = []
     key_verified: bool = False
+    # Other column sets counted unique within the newest partition: the columns the
+    # analysis said identify a concept, when they are not the key (knowledge/concepts.py).
+    unique_sets: list[list[str]] = []
 
 
 class JoinKnowledge(BaseModel):
@@ -83,12 +86,46 @@ class CodeDomain(BaseModel):
     values: dict[str, str] = {}
 
 
+class ConceptBinding(BaseModel):
+    """Where a concept appears: columns of a table that hold one instance's key."""
+
+    table: str
+    # In the order of the concept's key, so the same instance gets the same IRI.
+    columns: list[str]
+    # The table's rows are the instances (one row per instance at a time), not mentions.
+    identity: bool = False
+    # The measured join this reference was found through; None: the analysis said so.
+    join: str | None = None
+    coverage: float | None = None
+    # False: its key has another shape than the concept's, so it cannot name the same
+    # instance; kept to be seen and corrected, left out of the graph and the mapping.
+    aligned: bool = True
+
+
 class Concept(BaseModel):
     name: str
     label: str
     synonyms: list[str] = []
-    # table.column references that identify one instance.
+    # table.column references the analysis (or a person) said point at an instance.
     identifiers: list[str] = []
+    # Derived from the identifiers and what was measured (knowledge/concepts.py).
+    bindings: list[ConceptBinding] = []
+    key_size: int = 1
+    problems: list[str] = []
+
+
+class ConceptRelation(BaseModel):
+    """Each instance of `subject` has one `object`, through columns of a table whose
+    rows are the subject's instances (a character's user, a user's first country)."""
+
+    id: str
+    subject: str
+    object: str
+    table: str
+    columns: list[str]
+    label: str = ""
+    join: str | None = None
+    coverage: float | None = None
 
 
 class MetricKnowledge(BaseModel):
@@ -146,6 +183,7 @@ class KnowledgeSnapshot(BaseModel):
     joins: list[JoinKnowledge]
     code_domains: list[CodeDomain]
     concepts: list[Concept]
+    concept_relations: list[ConceptRelation] = []
     metrics: list[MetricKnowledge]
     terms: list[TermKnowledge] = []
     # Changes people applied (knowledge/edit.py), in order. Each analysis replays them
