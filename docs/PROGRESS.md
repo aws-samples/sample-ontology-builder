@@ -299,3 +299,17 @@
   제안 대기 중).
 - 남은 범용 후보: 서비스·테넌트 범위(D), 스냅샷 기간 상태(C: 플래그↔날짜), 숫자 센티넬·0 상태(H), 같은 스키마
   테이블 묶음(F), 코드 부분집합 그룹(G), 사전의 사용 여부 플래그, Ontop 메타데이터의 날짜 쌍 FK.
+
+### aws/context-ontology-accelerator(COA)에서 가져온 것 (2026-09-24)
+- COA를 읽고 비교했다. 지식을 만드는 방식은 우리가 앞선다. COA는 FK를 이름으로 LLM이 추정하고, 지표는 완성된 SELECT 문 하나라 필터·기간·그룹을 표현할 수 없으며,
+  버전은 latest 하나다. COA 벤치마크에서도 NL→SQL(F1 0.59)이 Ontop SPARQL(0.055)보다 훨씬 나았다. 연결 방식과 보안 장치는 가져왔다.
+- 연결: Glue, S3 Tables(`s3tablescatalog/<버킷>`), JDBC·커스텀 커넥터(고객이 Athena에 만든 카탈로그 이름, Athena
+  ListDatabases·ListTableMetadata로 읽음), CSV. 모두 Athena의 QueryExecutionContext.Catalog 하나로 모이므로 분석·지식·SQL은
+  그대로다. Knoria가 연합 카탈로그를 대신 만들어 주는 방식(Glue MANAGED_CONNECTION + Lake Formation)은 아직이다. 실제 JDBC DB로는
+  확인하지 못했다(고객 계정에 테스트 DB를 만드는 것은 허락을 받지 않음).
+- SQL 방화벽(`core/query/firewall.py`): 한 문장·조회만, 그 소스의 지식에 있는 테이블만, 멤버 범위 밖의 테이블·컬럼·`*`는 막는다.
+  QuestionRunner.sql_runner 한 곳에 붙어 답변·steward 측정·Ontop 모두에 적용된다. v18 평가의 컴파일·Ontop·정답 SQL 86개가 모두 통과했다.
+- 멤버별 데이터 범위: 뷰어에게 허용 테이블·차단 컬럼을 둔다(소유자 API). 그 사람의 지식은 범위 밖을 뺀 모습으로 보이고(조인·지표·사전·개념
+  결합·용어까지), 원본(카탈로그·프로파일·대기 변경)은 403이다.
+- MCP 서버(`packages/mcp`, stdio): list_projects·list_metrics·describe_knowledge·ask·reply. 그 사람의 토큰으로 API를 부르므로 역할·범위·
+  방화벽이 그대로 적용되고, 에이전트는 SQL을 쓰지 않는다. v18에서 "7월 29일 term_01 AU 수"를 물으니 306899로, 평가 정답과 같았다.
