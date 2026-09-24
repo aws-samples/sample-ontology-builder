@@ -1,10 +1,12 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { projectsApi } from '../../lib/projects';
 
 export function CreateProjectDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { t } = useTranslation('projects');
   const queryClient = useQueryClient();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -29,10 +31,10 @@ export function CreateProjectDialog({ open, onClose }: { open: boolean; onClose:
   }
 
   return (
-    <Dialog open={open} title="새 프로젝트" onClose={close}>
+    <Dialog open={open} title={t('new')} onClose={close}>
       <form className="create-project-form" onSubmit={submit}>
         <label className="field">
-          이름
+          {t('create.name')}
           <input
             required
             autoFocus
@@ -42,7 +44,7 @@ export function CreateProjectDialog({ open, onClose }: { open: boolean; onClose:
           />
         </label>
         <label className="field">
-          설명
+          {t('create.description')}
           <textarea
             maxLength={500}
             value={description}
@@ -56,10 +58,10 @@ export function CreateProjectDialog({ open, onClose }: { open: boolean; onClose:
         )}
         <div className="create-project-actions">
           <Button variant="ghost" onClick={close}>
-            취소
+            {t('create.cancel')}
           </Button>
           <Button type="submit" disabled={!name.trim() || create.isPending}>
-            만들기
+            {t('create.submit')}
           </Button>
         </div>
       </form>

@@ -1,5 +1,6 @@
 import { WebStorageStateStore } from 'oidc-client-ts';
 import { createContext, useContext, useEffect, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { AuthProvider, useAuth } from 'react-oidc-context';
 import { setAccessTokenSource } from '../lib/api';
 import type { RuntimeConfig } from '../lib/config';
@@ -16,6 +17,7 @@ function CognitoSession({
   config: Extract<RuntimeConfig, { auth: 'cognito' }>;
   children: ReactNode;
 }) {
+  const { t } = useTranslation();
   const auth = useAuth();
   // Registered during render, not in an effect: child queries start before parent effects run.
   setAccessTokenSource(() => auth.user?.access_token);
@@ -27,8 +29,10 @@ function CognitoSession({
     }
   }, [auth]);
 
-  if (auth.error) return <p className="auth-status">로그인에 실패했습니다: {auth.error.message}</p>;
-  if (!auth.isAuthenticated) return <p className="auth-status">로그인 중</p>;
+  if (auth.error) {
+    return <p className="auth-status">{t('auth.failed', { message: auth.error.message })}</p>;
+  }
+  if (!auth.isAuthenticated) return <p className="auth-status">{t('auth.signingIn')}</p>;
 
   const profile = auth.user?.profile;
   const signOut = () => {

@@ -1,4 +1,8 @@
 import '@testing-library/jest-dom/vitest';
+import i18n from './i18n';
+
+// The screens are written and tested in Korean; the browser here says en-US.
+await i18n.changeLanguage('ko');
 
 // jsdom does not implement modal dialogs; model just the open state.
 HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {

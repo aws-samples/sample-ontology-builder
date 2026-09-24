@@ -1,3 +1,4 @@
+import i18n from '../i18n';
 import { request } from './api';
 
 export type ColumnRole =
@@ -277,125 +278,174 @@ export const knowledgeApi = {
 
 /** A change in words, for the review before it is applied. */
 export function describeChange(change: Change, snapshot: KnowledgeSnapshot): string {
+  const t = i18n.t.bind(i18n);
   const table = (id: string) => {
     const found = snapshot.tables.find((t) => t.id === id);
     return found ? tableTitle(found) : id;
   };
   const metric = (id: string) => snapshot.metrics.find((m) => m.id === id)?.label ?? id;
   const concept = (name: string) => snapshot.concepts?.find((c) => c.name === name)?.label ?? name;
+  const none = t('knowledge:change.none');
   switch (change.kind) {
     case 'table.update':
       return `${table(change.table)}: ${[
-        change.label && `이름 → ${change.label}`,
-        change.description !== undefined && '설명 수정',
+        change.label && t('knowledge:change.nameTo', { label: change.label }),
+        change.description !== undefined && t('knowledge:change.descriptionEdited'),
       ]
         .filter(Boolean)
         .join(', ')}`;
     case 'column.update':
       return `${table(change.table)}.${change.column}: ${[
-        change.label && `이름 → ${change.label}`,
-        change.description !== undefined && '설명 수정',
-        change.synonyms && `동의어 ${change.synonyms.join(', ') || '없음'}`,
+        change.label && t('knowledge:change.nameTo', { label: change.label }),
+        change.description !== undefined && t('knowledge:change.descriptionEdited'),
+        change.synonyms &&
+          t('knowledge:change.synonyms', { list: change.synonyms.join(', ') || none }),
       ]
         .filter(Boolean)
         .join(', ')}`;
     case 'exclusion.set':
       return change.value === null
-        ? `${table(change.table)}: ${change.column} 제외 규칙 해제`
-        : `${table(change.table)}: ${change.column} = ${change.value}인 행을 모든 집계에서 뺌`;
+        ? t('knowledge:change.exclusionCleared', {
+            table: table(change.table),
+            column: change.column,
+          })
+        : t('knowledge:change.exclusionSet', {
+            table: table(change.table),
+            column: change.column,
+            value: change.value,
+          });
     case 'exclusion.reject':
-      return `${table(change.table)}: ${change.column} 제외 제안 거절`;
+      return t('knowledge:change.exclusionRejected', {
+        table: table(change.table),
+        column: change.column,
+      });
     case 'metric.update': {
       // What it changes, in the metric's own terms: a proposal is read before it is accepted.
       const found = snapshot.metrics.find((m) => m.id === change.metric);
       const on = snapshot.tables.find((t) => t.id === found?.table);
       const parts = [
-        change.label && `이름 → ${change.label}`,
-        change.aggregation && `계산 → ${AGGREGATION[change.aggregation]}`,
-        change.target_column && `대상 → ${columnName(on, change.target_column)}`,
+        change.label && t('knowledge:change.nameTo', { label: change.label }),
+        change.aggregation &&
+          t('knowledge:change.aggregationTo', { aggregation: AGGREGATION[change.aggregation] }),
+        change.target_column &&
+          t('knowledge:change.targetTo', { column: columnName(on, change.target_column) }),
         change.filters &&
-          `조건 → ${
-            change.filters
-              .map(
-                (f) =>
-                  `${columnName(on, f.column)} ${f.op} ${Array.isArray(f.value) ? f.value.join(', ') : f.value}`,
-              )
-              .join(' · ') || '없음'
-          }`,
-        change.time_column && `시간 기준 → ${columnName(on, change.time_column)}`,
-        change.synonyms && `다른 이름 → ${change.synonyms.join(', ')}`,
-        change.description && '설명 수정',
+          t('knowledge:change.filtersTo', {
+            filters:
+              change.filters
+                .map(
+                  (f) =>
+                    `${columnName(on, f.column)} ${f.op} ${Array.isArray(f.value) ? f.value.join(', ') : f.value}`,
+                )
+                .join(' · ') || none,
+          }),
+        change.time_column &&
+          t('knowledge:change.timeTo', { column: columnName(on, change.time_column) }),
+        change.synonyms && t('knowledge:change.otherNamesTo', { list: change.synonyms.join(', ') }),
+        change.description && t('knowledge:change.descriptionEdited'),
       ].filter(Boolean);
-      return `지표 ${metric(change.metric)}: ${parts.join(' · ') || '수정'}`;
+      return t('knowledge:change.metricUpdate', {
+        metric: metric(change.metric),
+        parts: parts.join(' · ') || t('knowledge:change.edited'),
+      });
     }
     case 'metric.add':
-      return `지표 추가: ${change.definition.label} (${table(change.table)})`;
+      return t('knowledge:change.metricAdd', {
+        label: change.definition.label,
+        table: table(change.table),
+      });
     case 'metric.remove':
-      return `지표 삭제: ${metric(change.metric)}`;
+      return t('knowledge:change.metricRemove', { metric: metric(change.metric) });
     case 'proposal.accept':
-      return `지표 ${metric(change.metric)}: 재분석이 제안한 정의로 바꿈`;
+      return t('knowledge:change.proposalAccept', { metric: metric(change.metric) });
     case 'proposal.reject':
-      return `지표 ${metric(change.metric)}: 재분석 제안 거절`;
+      return t('knowledge:change.proposalReject', { metric: metric(change.metric) });
     case 'term.add':
-      return `용어 ${change.term.term}: ${change.term.meaning}`;
+      return t('knowledge:change.termAdd', {
+        term: change.term.term,
+        meaning: change.term.meaning,
+      });
     case 'term.update':
-      return `용어 ${change.term} 수정`;
+      return t('knowledge:change.termUpdate', { term: change.term });
     case 'term.remove':
-      return `용어 ${change.term} 삭제`;
+      return t('knowledge:change.termRemove', { term: change.term });
     case 'join.remove':
-      return `조인 삭제: ${change.join}`;
+      return t('knowledge:change.joinRemove', { join: change.join });
     case 'concept.update':
-      return `개념 ${concept(change.concept)} 수정`;
+      return t('knowledge:change.conceptUpdate', { concept: concept(change.concept) });
     case 'concept.add':
-      return `개념 추가: ${change.label}${change.description ? ` — ${change.description}` : ''}`;
+      return change.description
+        ? t('knowledge:change.conceptAddDescribed', {
+            label: change.label,
+            description: change.description,
+          })
+        : t('knowledge:change.conceptAdd', { label: change.label });
     case 'relation_type.add':
-      return `관계 종류 추가: ${concept(change.relation.domain)} —${change.relation.label}→ ${concept(change.relation.range)}`;
+      return t('knowledge:change.relationTypeAdd', {
+        domain: concept(change.relation.domain),
+        label: change.relation.label,
+        range: concept(change.relation.range),
+      });
     case 'relation_type.remove':
-      return `관계 종류 삭제: ${snapshot.relation_types?.find((r) => r.name === change.name)?.label ?? change.name}`;
+      return t('knowledge:change.relationTypeRemove', {
+        label: snapshot.relation_types?.find((r) => r.name === change.name)?.label ?? change.name,
+      });
     case 'concept.remove':
-      return `개념 삭제: ${concept(change.concept)}`;
+      return t('knowledge:change.conceptRemove', { concept: concept(change.concept) });
     case 'concept.merge':
-      return `개념 합치기: ${concept(change.concept)} → ${concept(change.into)}`;
+      return t('knowledge:change.conceptMerge', {
+        concept: concept(change.concept),
+        into: concept(change.into),
+      });
     case 'concept.bind':
-      return `${table(change.table)}.${change.columns.join('+')} → 개념 ${concept(change.concept)}`;
+      return t('knowledge:change.conceptBind', {
+        columns: `${table(change.table)}.${change.columns.join('+')}`,
+        concept: concept(change.concept),
+      });
     case 'concept.unbind':
-      return `${table(change.table)}.${change.columns.join('+')} ↛ 개념 ${concept(change.concept)}`;
+      return t('knowledge:change.conceptUnbind', {
+        columns: `${table(change.table)}.${change.columns.join('+')}`,
+        concept: concept(change.concept),
+      });
   }
 }
 
-export const TABLE_ROLE: Record<TableKnowledge['role'], string> = {
-  event: '사건',
-  snapshot: '일별 상태',
-  dimension: '기준정보',
-  dictionary: '코드 사전',
-  other: '기타',
-};
+/**
+ * Names of roles and computations in the screen's language: each read gives the
+ * current one, so these stay plain lookups (TABLE_ROLE[role]) for every caller.
+ */
+function translated<K extends string>(keys: readonly K[], prefix: string): Record<K, string> {
+  const names = {} as Record<K, string>;
+  for (const key of keys) {
+    Object.defineProperty(names, key, {
+      enumerable: true,
+      get: () => i18n.t(`${prefix}.${key}` as never),
+    });
+  }
+  return names;
+}
 
-export const COLUMN_ROLE: Record<ColumnRole, string> = {
-  time: '시간',
-  identifier: '식별자',
-  code: '코드',
-  dimension: '구분',
-  measure: '측정값',
-  attribute: '속성',
-  other: '기타',
-};
+export const TABLE_ROLE: Record<TableKnowledge['role'], string> = translated(
+  ['event', 'snapshot', 'dimension', 'dictionary', 'other'],
+  'knowledge:tableRole',
+);
 
-export const AGGREGATION: Record<MetricKnowledge['aggregation'], string> = {
-  sum: '합계',
-  avg: '평균',
-  min: '최솟값',
-  max: '최댓값',
-  count: '행 수',
-  count_distinct: '고유 개수',
-};
+export const COLUMN_ROLE: Record<ColumnRole, string> = translated(
+  ['time', 'identifier', 'code', 'dimension', 'measure', 'attribute', 'other'],
+  'knowledge:columnRole',
+);
+
+export const AGGREGATION: Record<MetricKnowledge['aggregation'], string> = translated(
+  ['sum', 'avg', 'min', 'max', 'count', 'count_distinct'],
+  'knowledge:aggregation',
+);
 
 /** "결제금액 합계 · 제외유저여부 = N" — a metric's definition in words. */
 export function describeMetric(metric: MetricKnowledge, table: TableKnowledge | undefined): string {
   const label = (name: string) => table?.columns.find((c) => c.name === name)?.label || name;
   const what =
     metric.aggregation === 'count' && !metric.target_column
-      ? '행 수'
+      ? AGGREGATION.count
       : `${label(metric.target_column ?? '')} ${AGGREGATION[metric.aggregation]}`;
   const filters = metric.filters.map(
     (f) => `${label(f.column)} ${f.op} ${Array.isArray(f.value) ? f.value.join(', ') : f.value}`,
@@ -409,7 +459,8 @@ export function describeMetric(metric: MetricKnowledge, table: TableKnowledge | 
  */
 export function tableTitle(table: TableKnowledge): string {
   const label = (table.label || table.name).split(/\s[-—–:]\s|,\s|\.\s/)[0].trim();
-  return label.replace(/ ?테이블(로)?$/, '') || table.name;
+  // A trailing "테이블" ("table", as the model often writes it in Korean) is not the title.
+  return label.replace(/ ?\uD14C\uC774\uBE14(\uB85C)?$/, '') || table.name;
 }
 
 /** "제외유저여부(col_07)" — a column as people read it, with the name it has. */
@@ -458,8 +509,8 @@ export function proposalsOf(tables: TableKnowledge[], metrics: MetricKnowledge[]
 /** Why an exclusion the analysis saw was not applied by itself. */
 export function exclusionHeldBack(table: TableKnowledge): string {
   return table.role === 'dimension' || table.role === 'dictionary'
-    ? '기준정보 표는 이름을 주는 표라 행을 빼지 않습니다.'
-    : '예외 표시라 하기엔 해당 행이 많습니다.';
+    ? i18n.t('knowledge:heldBack.reference')
+    : i18n.t('knowledge:heldBack.tooMany');
 }
 
 /** One part of a metric's definition that a proposal changes, in words. */
@@ -475,7 +526,8 @@ export function metricDifferences(
   proposed: MetricKnowledge,
   table: TableKnowledge | undefined,
 ): MetricDifference[] {
-  const column = (name: string | null) => (name ? columnName(table, name) : '없음');
+  const none = i18n.t('knowledge:difference.none');
+  const column = (name: string | null) => (name ? columnName(table, name) : none);
   const conditions = (m: MetricKnowledge) =>
     m.filters.length
       ? m.filters
@@ -484,15 +536,18 @@ export function metricDifferences(
               `${columnName(table, f.column)} ${f.op} ${Array.isArray(f.value) ? f.value.join(', ') : f.value}`,
           )
           .join(' · ')
-      : '없음';
+      : none;
   const parts: [string, (m: MetricKnowledge) => string][] = [
-    ['계산', (m) => AGGREGATION[m.aggregation]],
+    [i18n.t('knowledge:difference.aggregation'), (m) => AGGREGATION[m.aggregation]],
     [
-      '대상',
-      (m) => (m.aggregation === 'count' && !m.target_column ? '행' : column(m.target_column)),
+      i18n.t('knowledge:difference.target'),
+      (m) =>
+        m.aggregation === 'count' && !m.target_column
+          ? i18n.t('knowledge:difference.rows')
+          : column(m.target_column),
     ],
-    ['조건', conditions],
-    ['시간 기준', (m) => column(m.time_column)],
+    [i18n.t('knowledge:difference.filters'), conditions],
+    [i18n.t('knowledge:difference.time'), (m) => column(m.time_column)],
   ];
   return parts
     .map(([what, show]) => ({ what, now: show(now), proposed: show(proposed) }))

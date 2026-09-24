@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { Mark } from './DocumentViewer';
+import { useTranslation } from 'react-i18next';
 
 /** A piece of the segment's text: where it starts, and the words. */
 export type Span = { start: number; text: string };
@@ -126,9 +127,10 @@ export function SourceText({
   marks: Mark[];
   onPick: (id: string) => void;
 }) {
+  const { t } = useTranslation('documents');
   const words = (span: Span) => marked(span, marks, onPick);
   return (
-    <div className={`source-text${plain ? ' plain' : ''}`} aria-label="원문">
+    <div className={`source-text${plain ? ' plain' : ''}`} aria-label={t('sourceText.label')}>
       {blocks(text, plain).map((block, i) => {
         if (block.kind === 'heading') {
           const Tag = `h${Math.min(block.level + 2, 6)}` as 'h3';

@@ -1,5 +1,7 @@
 import { AlertTriangle, BookPlus, Info, ListTree, Loader2, Sparkles } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
+import i18n from '../../i18n';
 import { Dialog } from '../../components/Dialog';
 import { formatBytes } from '../../lib/analyses';
 import { compactKo, fullKo, toNumber } from '../../lib/format';
@@ -26,12 +28,13 @@ function kinds(answer: Answer): ColumnKind[] {
 function timeText(value: string | null, grain: string | null | undefined): string {
   if (!value) return '';
   const [y, m, d] = value.slice(0, 10).split('-');
-  if (grain === 'month') return `${y}년 ${Number(m)}월`;
-  if (grain === 'year') return `${y}년`;
-  return `${Number(m)}월 ${Number(d)}일`;
+  if (grain === 'month') return i18n.t('project:answer.month', { y, m: Number(m) });
+  if (grain === 'year') return i18n.t('project:answer.year', { y });
+  return i18n.t('project:answer.day', { m: Number(m), d: Number(d) });
 }
 
 function LineChart({ points, label }: { points: { x: string; y: number }[]; label: string }) {
+  const { t } = useTranslation('project');
   const width = 640;
   const height = 180;
   const pad = { left: 8, right: 8, top: 16, bottom: 26 };
@@ -53,7 +56,7 @@ function LineChart({ points, label }: { points: { x: string; y: number }[]; labe
       className="answer-chart"
       viewBox={`0 0 ${width} ${height}`}
       role="img"
-      aria-label={`${label} 추이`}
+      aria-label={t('answer.trend', { label })}
     >
       <path d={area} className="answer-chart-area" />
       <path d={line} className="answer-chart-line" />
@@ -64,7 +67,7 @@ function LineChart({ points, label }: { points: { x: string; y: number }[]; labe
         textAnchor="middle"
         className="answer-chart-value"
       >
-        최고 {compactKo(points[peak].y)}
+        {t('answer.peak', { value: compactKo(points[peak].y) })}
       </text>
       {ticks.map((i) => (
         <text
@@ -82,12 +85,13 @@ function LineChart({ points, label }: { points: { x: string; y: number }[]; labe
 }
 
 function Result({ answer }: { answer: Answer }) {
+  const { t } = useTranslation('project');
   // A chart says it already; the table is there for exact values.
   const [table, setTable] = useState(false);
   const columnKinds = kinds(answer);
   const grain = answer.spec?.dimensions.find((d) => d.time_grain)?.time_grain;
   const measureAt = columnKinds.indexOf('measure');
-  if (!answer.rows.length) return <p className="answer-empty">조건에 맞는 데이터가 없습니다.</p>;
+  if (!answer.rows.length) return <p className="answer-empty">{t('answer.empty')}</p>;
 
   // One number: say it plainly.
   if (answer.rows.length === 1 && answer.columns.length === 1) {
@@ -116,7 +120,7 @@ function Result({ answer }: { answer: Answer }) {
       {points && <LineChart points={points} label={answer.columns[measureAt]} />}
       {points && (
         <button type="button" className="answer-toggle" onClick={() => setTable((v) => !v)}>
-          {table ? '표 접기' : `표로 보기 (${answer.rows.length}행)`}
+          {table ? t('answer.collapseTable') : t('answer.showTable', { count: answer.rows.length })}
         </button>
       )}
       {(!points || table) && (
@@ -200,25 +204,33 @@ function value(v: string | string[]): string {
 
 /** How the answer was made, step by step: what was understood, the spec, the SQL, the run. */
 function Evidence({ question, onCompare }: { question: Question; onCompare?: () => void }) {
+  const { t } = useTranslation('project');
   const answer = question.answer!;
   const [open, setOpen] = useState(false);
-  const seconds = (ms: number | undefined) => (ms ? `${(ms / 1000).toFixed(1)}초` : '');
+  const seconds = (ms: number | undefined) =>
+    ms ? t('answer.seconds', { value: (ms / 1000).toFixed(1) }) : '';
   const spec = answer.spec;
   return (
     <div className="answer-evidence">
       <button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
         <ListTree size={14} aria-hidden="true" />
-        근거
+        {t('evidence.button')}
         <span>
-          QuerySpec → SQL(AST) · 지식 v{answer.knowledge_version} · 해석{' '}
-          {seconds(answer.elapsed_ms.intent)}
-          {answer.elapsed_ms.query ? ` · 실행 ${seconds(answer.elapsed_ms.query)}` : ''}
-          {answer.scanned_bytes ? ` · ${formatBytes(answer.scanned_bytes)} 읽음` : ''}
+          {t('evidence.summary', {
+            version: answer.knowledge_version,
+            seconds: seconds(answer.elapsed_ms.intent),
+          })}
+          {answer.elapsed_ms.query
+            ? t('evidence.ran', { seconds: seconds(answer.elapsed_ms.query) })
+            : ''}
+          {answer.scanned_bytes
+            ? t('evidence.read', { bytes: formatBytes(answer.scanned_bytes) })
+            : ''}
         </span>
       </button>
       <Dialog
         open={open && Boolean(spec)}
-        title="이 답을 만든 과정"
+        title={t('evidence.title')}
         onClose={() => setOpen(false)}
         className="evidence-dialog"
       >
@@ -226,9 +238,9 @@ function Evidence({ question, onCompare }: { question: Question; onCompare?: () 
           <div className="evidence-body">
             <p className="evidence-question">{question.question}</p>
             <ol className="pipeline">
-              <Step n={1} title="해석 (Intent)" note="모델이 질문을 지식의 말로 옮긴 것">
+              <Step n={1} title={t('evidence.intent')} note={t('evidence.intentNote')}>
                 <dl className="intent">
-                  <dt>계산</dt>
+                  <dt>{t('evidence.measures')}</dt>
                   <dd>
                     {spec.measures.map((m) => (
                       <span key={m.label} className="intent-chip">
@@ -240,7 +252,7 @@ function Evidence({ question, onCompare }: { question: Question; onCompare?: () 
                   </dd>
                   {spec.dimensions.length > 0 && (
                     <>
-                      <dt>기준</dt>
+                      <dt>{t('evidence.dimensions')}</dt>
                       <dd>
                         {spec.dimensions.map((d) => (
                           <span key={d.label} className="intent-chip">
@@ -256,7 +268,7 @@ function Evidence({ question, onCompare }: { question: Question; onCompare?: () 
                   )}
                   {(spec.filters ?? []).length > 0 && (
                     <>
-                      <dt>조건</dt>
+                      <dt>{t('evidence.filters')}</dt>
                       <dd>
                         {spec.filters!.map((f) => (
                           <span key={`${f.column}${f.op}`} className="intent-chip">
@@ -270,7 +282,7 @@ function Evidence({ question, onCompare }: { question: Question; onCompare?: () 
                   )}
                   {spec.period && (
                     <>
-                      <dt>기간</dt>
+                      <dt>{t('evidence.period')}</dt>
                       <dd>
                         {spec.period.start} ~ {spec.period.end}
                       </dd>
@@ -278,11 +290,11 @@ function Evidence({ question, onCompare }: { question: Question; onCompare?: () 
                   )}
                   {(spec.used_terms ?? []).length > 0 && (
                     <>
-                      <dt>쓴 지식</dt>
+                      <dt>{t('evidence.usedTerms')}</dt>
                       <dd>
-                        {spec.used_terms!.map((t) => (
-                          <span key={t} className="intent-term">
-                            #{t}
+                        {spec.used_terms!.map((term) => (
+                          <span key={term} className="intent-term">
+                            #{term}
                           </span>
                         ))}
                       </dd>
@@ -290,29 +302,28 @@ function Evidence({ question, onCompare }: { question: Question; onCompare?: () 
                   )}
                   {spec.reason && (
                     <>
-                      <dt>가정</dt>
+                      <dt>{t('evidence.assumption')}</dt>
                       <dd>{spec.reason}</dd>
                     </>
                   )}
                 </dl>
               </Step>
-              <Step n={2} title="QuerySpec" note="모델이 쓴 것은 여기까지: 닫힌 형식의 질의 명세">
+              <Step n={2} title="QuerySpec" note={t('evidence.specNote')}>
                 <details className="pipeline-json">
-                  <summary>JSON 보기</summary>
+                  <summary>{t('evidence.json')}</summary>
                   <pre>{JSON.stringify(spec, null, 2)}</pre>
                 </details>
               </Step>
-              <Step
-                n={3}
-                title="SQL 컴파일 (AST)"
-                note="모델 없이 결정적으로: 측정된 조인, 파티션, 제외 규칙, 타입"
-              >
+              <Step n={3} title={t('evidence.compile')} note={t('evidence.compileNote')}>
                 <pre>{answer.sql_pretty || answer.sql}</pre>
               </Step>
-              <Step n={4} title="실행" note="Athena, 고객 계정">
+              <Step n={4} title={t('evidence.run')} note={t('evidence.runNote')}>
                 <p className="pipeline-run">
-                  {answer.rows.length}행 · {seconds(answer.elapsed_ms.query)}
-                  {answer.scanned_bytes ? ` · ${formatBytes(answer.scanned_bytes)} 읽음` : ''}
+                  {t('evidence.rows', { count: answer.rows.length })} ·{' '}
+                  {seconds(answer.elapsed_ms.query)}
+                  {answer.scanned_bytes
+                    ? t('evidence.read', { bytes: formatBytes(answer.scanned_bytes) })
+                    : ''}
                 </p>
               </Step>
               <OntopStep question={question} onCompare={onCompare} />
@@ -326,6 +337,7 @@ function Evidence({ question, onCompare }: { question: Question; onCompare?: () 
 
 /** The other engine on the same question: SPARQL over the mapping, SQL by Ontop. */
 function OntopStep({ question, onCompare }: { question: Question; onCompare?: () => void }) {
+  const { t } = useTranslation('project');
   const run = question.ontop;
   return (
     <li className="pipeline-step pipeline-ontop">
@@ -334,26 +346,29 @@ function OntopStep({ question, onCompare }: { question: Question; onCompare?: ()
       </span>
       <div>
         <h5>
-          Ontop으로 비교
-          <small>같은 지식(R2RML)을 SPARQL로 묻고 Ontop이 SQL로 옮김</small>
+          {t('ontop.title')}
+          <small>{t('ontop.note')}</small>
         </h5>
         {!run ? (
           <button type="button" className="button button-secondary" onClick={onCompare}>
-            Ontop으로도 풀어보기
+            {t('ontop.try')}
           </button>
         ) : run.status === 'running' ? (
           <p className="answer-waiting">
             <Loader2 size={14} className="spin" aria-hidden="true" />
-            SPARQL을 쓰고 Ontop이 SQL로 옮기는 중
+            {t('ontop.running')}
           </p>
         ) : (
           <div className="ontop-result">
             <p className="ontop-verdict" data-same={String(run.same_as_answer)}>
               {run.status !== 'answered'
-                ? `Ontop 경로는 답하지 못했습니다. ${run.message}`
+                ? t('ontop.failed', { message: run.message })
                 : run.same_as_answer
-                  ? `두 엔진의 결과가 같습니다 · ${run.rows.length}행 · ${(run.elapsed_ms / 1000).toFixed(1)}초`
-                  : `결과가 다릅니다 · Ontop ${run.rows.length}행`}
+                  ? t('ontop.same', {
+                      count: run.rows.length,
+                      seconds: (run.elapsed_ms / 1000).toFixed(1),
+                    })
+                  : t('ontop.different', { count: run.rows.length })}
             </p>
             {run.sparql && (
               <details className="pipeline-json">
@@ -363,13 +378,13 @@ function OntopStep({ question, onCompare }: { question: Question; onCompare?: ()
             )}
             {run.sql && (
               <details className="pipeline-json">
-                <summary>Ontop이 만든 SQL</summary>
+                <summary>{t('ontop.sql')}</summary>
                 <pre>{run.sql}</pre>
               </details>
             )}
             {run.status === 'answered' && !run.same_as_answer && run.rows.length > 0 && (
               <details className="pipeline-json" open>
-                <summary>Ontop 결과</summary>
+                <summary>{t('ontop.result')}</summary>
                 <pre>
                   {[run.columns.join('\t'), ...run.rows.slice(0, 10).map((r) => r.join('\t'))].join(
                     '\n',
@@ -385,6 +400,7 @@ function OntopStep({ question, onCompare }: { question: Question; onCompare?: ()
 }
 
 function Waiting({ since, label }: { since: string; label?: string }) {
+  const { t } = useTranslation('project');
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -394,16 +410,18 @@ function Waiting({ since, label }: { since: string; label?: string }) {
   return (
     <p className="answer-waiting">
       <Loader2 size={15} className="spin" aria-hidden="true" />
-      {label ?? (elapsed < 6 ? '질문을 해석하는 중' : '데이터를 조회하는 중')} · {elapsed}초
+      {label ?? (elapsed < 6 ? t('answer.interpreting') : t('answer.querying'))} ·{' '}
+      {t('answer.seconds', { value: elapsed })}
     </p>
   );
 }
 
 function DiscussButton({ onDiscuss }: { onDiscuss: (seed?: string) => void }) {
+  const { t } = useTranslation('project');
   return (
     <button type="button" className="answer-discuss" onClick={() => onDiscuss()}>
       <Sparkles size={13} aria-hidden="true" />
-      지식 담당과 이야기하기
+      {t('answer.discuss')}
     </button>
   );
 }
@@ -428,6 +446,7 @@ export function AnswerCard({
   /** Opens the knowledge steward on this answer, with words to start from. */
   onDiscuss?: (seed?: string) => void;
 }) {
+  const { t } = useTranslation('project');
   const assumed = question.answer?.spec?.assumed_terms ?? [];
   const answer = question.answer;
   const assumptions = answer?.notes ?? [];
@@ -441,13 +460,13 @@ export function AnswerCard({
         <button type="button" className="knowledge-added" onClick={onOpenKnowledge}>
           <BookPlus size={15} aria-hidden="true" />
           <span>
-            {question.knowledge_added.change_id ? '배운 용어' : '지식에 추가됨'} ·{' '}
+            {question.knowledge_added.change_id ? t('answer.learnedTerm') : t('answer.added')} ·{' '}
             <strong>{question.knowledge_added.term}</strong> {question.knowledge_added.meaning}
           </span>
           <small>
             {question.knowledge_added.change_id
-              ? '검토 대기 · 이 대화에서는 바로 쓰고, 반영되면 모두의 질문에 쓰입니다'
-              : `지식 v${question.knowledge_added.version} · 지도에서 보기`}
+              ? t('answer.awaitingReview')
+              : t('answer.addedVersion', { version: question.knowledge_added.version ?? '' })}
           </small>
         </button>
       )}
@@ -455,7 +474,7 @@ export function AnswerCard({
         {question.status === 'running' ? (
           <Waiting
             since={question.asked_at}
-            label={repeated ? '지식에 더하고 다시 답하는 중' : undefined}
+            label={repeated ? t('answer.relearning') : undefined}
           />
         ) : asking ? (
           <ClarifyCard
@@ -484,24 +503,31 @@ export function AnswerCard({
                   return (
                     <li key={item.term}>
                       <span>
-                        <strong>{item.term}</strong>을(를) {item.meaning}(으)로 읽었습니다.
+                        <Trans
+                          t={t}
+                          i18nKey="answer.assumedRead"
+                          values={{ term: item.term, meaning: item.meaning }}
+                          components={[<strong key="term" />]}
+                        />
                       </span>
                       {done ? (
-                        <small>지식에 저장됨</small>
+                        <small>{t('answer.saved')}</small>
                       ) : (
                         <span className="answer-assumed-actions">
                           {canReply && (
                             <button type="button" onClick={() => onRemember?.(index)}>
-                              맞아요, 기억하기
+                              {t('answer.remember')}
                             </button>
                           )}
                           {onDiscuss && (
                             <button
                               type="button"
                               className="answer-assumed-other"
-                              onClick={() => onDiscuss(`'${item.term}'은(는) 이렇게 봐야 해요: `)}
+                              onClick={() =>
+                                onDiscuss(t('answer.discussSeed', { term: item.term }))
+                              }
                             >
-                              다르게 봐야 해요
+                              {t('answer.seeDifferently')}
                             </button>
                           )}
                         </span>
@@ -518,8 +544,8 @@ export function AnswerCard({
           <p className="answer-problem">
             <AlertTriangle size={15} aria-hidden="true" />
             {question.status === 'not_answerable'
-              ? question.error || '지금 지식으로는 답할 수 없습니다.'
-              : `답을 만들지 못했습니다. ${question.error}`}
+              ? question.error || t('answer.cannotAnswer')
+              : t('answer.failed', { error: question.error })}
           </p>
         )}
         {onDiscuss &&

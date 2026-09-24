@@ -1,3 +1,4 @@
+import i18n, { locale } from '../i18n';
 import { request } from './api';
 
 export type TableStatus = 'profiled' | 'partial' | 'skipped_budget' | 'failed';
@@ -40,17 +41,14 @@ export const analysesApi = {
     request<AnalysisRun>(base(projectId, sourceId), { method: 'POST' }),
 };
 
-const STAGE_TITLE: Record<string, string> = {
-  queued: '준비',
-  profile: '프로파일',
-  link: '관계 발견',
-  interpret: '의미 해석',
-  publish: '검증·반영',
-};
+const STAGES = ['queued', 'profile', 'link', 'interpret', 'publish'] as const;
+type Stage = (typeof STAGES)[number];
 
 /** "의미 해석 9/17" — where a running analysis is, in words. */
 export function runProgress(run: AnalysisRun): string {
-  const title = STAGE_TITLE[run.stage] ?? run.stage;
+  const title = (STAGES as readonly string[]).includes(run.stage)
+    ? i18n.t(`sources:stage.${run.stage as Stage}`)
+    : run.stage;
   if (run.stage === 'profile') return `${title} ${run.profiled_done}/${run.table_count}`;
   if (run.stage === 'interpret') return `${title} ${run.interpreted_done}/${run.table_count}`;
   return title;
@@ -64,5 +62,5 @@ export function formatBytes(bytes: number): string {
     value /= 1024;
     unit += 1;
   }
-  return `${value.toLocaleString('ko', { maximumFractionDigits: value < 10 && unit ? 1 : 0 })} ${units[unit]}`;
+  return `${value.toLocaleString(locale(), { maximumFractionDigits: value < 10 && unit ? 1 : 0 })} ${units[unit]}`;
 }

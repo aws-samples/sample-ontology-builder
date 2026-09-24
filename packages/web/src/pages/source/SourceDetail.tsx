@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ChevronRight, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
+import i18n, { locale } from '../../i18n';
 import type { TableResult } from '../../lib/analyses';
 import { csvApi, sourceSummary, sourcesApi, type Source, type Table } from '../../lib/sources';
 import { CsvUploadDialog } from '../project/CsvUploadDialog';
@@ -10,16 +12,13 @@ import { AnalysisProgress, useLatestAnalysis } from './AnalysisProgress';
 import { KnowledgeView, useKnowledge } from './KnowledgeView';
 import './source.css';
 
-const dateTime = new Intl.DateTimeFormat('ko', { dateStyle: 'medium', timeStyle: 'short' });
+const dateTime = (value: Date) =>
+  new Intl.DateTimeFormat(locale(), { dateStyle: 'medium', timeStyle: 'short' }).format(value);
 
-const PROFILE_LABEL: Record<TableResult['status'], string> = {
-  profiled: '프로파일 완료',
-  partial: '일부 컬럼',
-  skipped_budget: '예산 초과',
-  failed: '프로파일 실패',
-};
+const profileLabel = (status: TableResult['status']) => i18n.t(`sources:detail.profile.${status}`);
 
 function TableRow({ table, status }: { table: Table; status?: TableResult }) {
+  const { t } = useTranslation('sources');
   const [open, setOpen] = useState(false);
   const columns = [...table.columns, ...table.partition_keys];
   return (
@@ -33,10 +32,12 @@ function TableRow({ table, status }: { table: Table; status?: TableResult }) {
         <ChevronRight size={15} aria-hidden="true" />
         <code>{table.name}</code>
         <span className="table-row-description">{table.description}</span>
-        <span className="table-row-count">컬럼 {columns.length}</span>
+        <span className="table-row-count">
+          {t('detail.columnCount', { count: columns.length })}
+        </span>
         {status && (
           <span className="table-row-status" data-status={status.status} title={status.error}>
-            {PROFILE_LABEL[status.status]}
+            {profileLabel(status.status)}
           </span>
         )}
       </button>
@@ -44,9 +45,9 @@ function TableRow({ table, status }: { table: Table; status?: TableResult }) {
         <table className="column-table">
           <thead>
             <tr>
-              <th>컬럼</th>
-              <th>타입</th>
-              <th>설명</th>
+              <th>{t('detail.column')}</th>
+              <th>{t('detail.type')}</th>
+              <th>{t('detail.description')}</th>
             </tr>
           </thead>
           <tbody>
@@ -64,7 +65,8 @@ function TableRow({ table, status }: { table: Table; status?: TableResult }) {
             {table.partition_keys.map((column) => (
               <tr key={column.name}>
                 <td>
-                  <code>{column.name}</code> <span className="partition-badge">파티션</span>
+                  <code>{column.name}</code>{' '}
+                  <span className="partition-badge">{t('detail.partition')}</span>
                 </td>
                 <td>
                   <code>{column.type}</code>
@@ -88,14 +90,15 @@ function CsvTables({
   source: Extract<Source, { kind: 'csv_upload' }>;
   canEdit: boolean;
 }) {
+  const { t } = useTranslation('sources');
   const queryClient = useQueryClient();
   const remove = useMutation({
     mutationFn: (table: string) => csvApi.deleteTable(projectId, source.id, table),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['sources', projectId] }),
   });
   return (
-    <section className="csv-imports" aria-label="CSV 파일">
-      <h2>파일</h2>
+    <section className="csv-imports" aria-label={t('detail.csvFiles')}>
+      <h2>{t('detail.files')}</h2>
       <ul>
         {source.config.tables.map((table) => (
           <li key={table.table_name} data-status={table.status}>
@@ -105,19 +108,19 @@ function CsvTables({
             </span>
             <span className="csv-import-status">
               {table.status === 'importing'
-                ? '가져오는 중'
+                ? t('detail.importing')
                 : table.status === 'ready'
-                  ? '가져옴'
-                  : '실패'}
+                  ? t('detail.imported')
+                  : t('detail.importFailed')}
             </span>
             {canEdit && source.status !== 'importing' && (
               <button
                 type="button"
                 className="csv-remove"
-                aria-label={`${table.table_name} 삭제`}
+                aria-label={t('detail.removeTable', { table: table.table_name })}
                 disabled={remove.isPending}
                 onClick={() => {
-                  if (window.confirm(`${table.table_name} 테이블을 삭제할까요?`)) {
+                  if (window.confirm(t('detail.confirmRemove', { table: table.table_name }))) {
                     remove.mutate(table.table_name);
                   }
                 }}
@@ -142,16 +145,15 @@ type Tab = 'knowledge' | 'analysis' | 'tables';
 
 function minutesSince(iso: string): string {
   const minutes = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
-  return minutes < 1 ? '방금 시작' : `${minutes}분 경과`;
+  return minutes < 1
+    ? i18n.t('sources:detail.justStarted')
+    : i18n.t('sources:detail.minutesElapsed', { count: minutes });
 }
 
-const TABS: { tab: Tab; title: string }[] = [
-  { tab: 'knowledge', title: '테이블 지도' },
-  { tab: 'analysis', title: '분석' },
-  { tab: 'tables', title: '테이블' },
-];
+const TABS: Tab[] = ['knowledge', 'analysis', 'tables'];
 
 function Tables({ projectId, source }: { projectId: string; source: Source }) {
+  const { t } = useTranslation('sources');
   const [filter, setFilter] = useState('');
   const catalogKey = source.capture?.catalog_key;
   const catalog = useQuery({
@@ -161,11 +163,10 @@ function Tables({ projectId, source }: { projectId: string; source: Source }) {
   });
   const latest = useLatestAnalysis(projectId, source.id);
   const tableStatus = new Map(
-    (latest.data?.tables ?? []).map((t) => [`${t.database}.${t.table}`, t] as const),
+    (latest.data?.tables ?? []).map((r) => [`${r.database}.${r.table}`, r] as const),
   );
-  if (!source.capture)
-    return <p className="sources-empty-copy">테이블을 아직 가져오지 않았습니다.</p>;
-  if (catalog.isPending) return <p className="page-status">테이블 정보를 불러오는 중</p>;
+  if (!source.capture) return <p className="sources-empty-copy">{t('detail.notCaptured')}</p>;
+  if (catalog.isPending) return <p className="page-status">{t('detail.loadingTables')}</p>;
   if (catalog.isError) {
     return (
       <p className="form-error" role="alert">
@@ -173,9 +174,9 @@ function Tables({ projectId, source }: { projectId: string; source: Source }) {
       </p>
     );
   }
-  const search = filter.trim().toLocaleLowerCase('ko');
-  const tables = catalog.data.tables.filter((t) =>
-    `${t.name} ${t.description}`.toLocaleLowerCase('ko').includes(search),
+  const search = filter.trim().toLocaleLowerCase(locale());
+  const tables = catalog.data.tables.filter((table) =>
+    `${table.name} ${table.description}`.toLocaleLowerCase(locale()).includes(search),
   );
   return (
     <div className="source-tables">
@@ -183,23 +184,21 @@ function Tables({ projectId, source }: { projectId: string; source: Source }) {
         <Search size={16} aria-hidden="true" />
         <input
           type="search"
-          aria-label="테이블 검색"
-          placeholder="테이블 이름 또는 설명으로 검색"
+          aria-label={t('detail.searchLabel')}
+          placeholder={t('detail.searchPlaceholder')}
           value={filter}
           onChange={(event) => setFilter(event.target.value)}
         />
       </div>
       {catalog.data.databases.map((database) => {
-        const inDatabase = tables.filter((t) => t.database === database);
+        const inDatabase = tables.filter((table) => table.database === database);
         return (
           <section key={database} className="database-group" aria-label={database}>
             <h2>
               {database} <span>{inDatabase.length}</span>
             </h2>
             {inDatabase.length === 0 ? (
-              <p className="field-hint">
-                {search ? '일치하는 테이블이 없습니다.' : '테이블이 없습니다.'}
-              </p>
+              <p className="field-hint">{search ? t('detail.noMatch') : t('detail.noTables')}</p>
             ) : (
               <ul className="table-list">
                 {inDatabase.map((table) => (
@@ -228,6 +227,7 @@ export function SourceDetail({
   sourceId: string;
   canEdit: boolean;
 }) {
+  const { t } = useTranslation(['sources', 'common']);
   const queryClient = useQueryClient();
   const knowledge = useKnowledge(projectId);
   const latest = useLatestAnalysis(projectId, sourceId).data;
@@ -244,7 +244,7 @@ export function SourceDetail({
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['sources', projectId] }),
   });
 
-  if (source.isPending) return <p className="page-status">불러오는 중</p>;
+  if (source.isPending) return <p className="page-status">{t('common:loading')}</p>;
   if (source.isError) {
     return (
       <p className="page-status" role="alert">
@@ -254,14 +254,14 @@ export function SourceDetail({
   }
   const data = source.data;
   const isCsv = data.kind === 'csv_upload';
-  const known = knowledge.data?.snapshot.tables.some((t) => t.source_id === sourceId);
+  const known = knowledge.data?.snapshot.tables.some((table) => table.source_id === sourceId);
   const tab = chosen ?? (known ? 'knowledge' : 'analysis');
 
   return (
     <div className="source-detail">
       <header className="source-header">
-        <div className="source-tabs" role="tablist" aria-label="소스 보기">
-          {TABS.map(({ tab: value, title }) => (
+        <div className="source-tabs" role="tablist" aria-label={t('detail.tabs')}>
+          {TABS.map((value) => (
             <button
               key={value}
               type="button"
@@ -269,20 +269,21 @@ export function SourceDetail({
               aria-selected={tab === value}
               onClick={() => setChosen(value)}
             >
-              {title}
+              {t(`detail.tab.${value}`)}
               {value === 'analysis' && running && (
-                <span className="activity-dot" aria-label="분석 중" />
+                <span className="activity-dot" aria-label={t('analysis.running')} />
               )}
             </button>
           ))}
         </div>
         <p className="source-meta">
-          {isCsv ? 'CSV 파일' : 'AWS Glue / Athena'} ·{' '}
+          {isCsv ? t('detail.csvFile') : 'AWS Glue / Athena'} ·{' '}
           {data.status === 'importing'
-            ? '파일을 가져오는 중입니다.'
-            : `${sourceSummary(data)} · ${
-                data.capture ? dateTime.format(new Date(data.capture.captured_at)) : ''
-              }에 가져옴`}
+            ? t('detail.importingFiles')
+            : t('detail.capturedAt', {
+                summary: sourceSummary(data),
+                when: data.capture ? dateTime(new Date(data.capture.captured_at)) : '',
+              })}
         </p>
         {canEdit &&
           (isCsv ? (
@@ -292,7 +293,7 @@ export function SourceDetail({
               disabled={data.status === 'importing'}
             >
               <Plus size={15} aria-hidden="true" />
-              파일 추가
+              {t('detail.addFile')}
             </Button>
           ) : (
             <Button
@@ -301,7 +302,7 @@ export function SourceDetail({
               disabled={recapture.isPending}
             >
               <RefreshCw size={15} aria-hidden="true" />
-              {recapture.isPending ? '가져오는 중' : '테이블 다시 가져오기'}
+              {recapture.isPending ? t('detail.importing') : t('detail.recapture')}
             </Button>
           ))}
       </header>
@@ -316,11 +317,8 @@ export function SourceDetail({
       {running && tab !== 'analysis' && (
         <button type="button" className="analysis-banner" onClick={() => setChosen('analysis')}>
           <span className="activity-dot" aria-hidden="true" />
-          <strong>새 분석이 진행 중입니다 · {runProgress(running)}</strong>
-          <span>
-            {minutesSince(running.started_at)} · 끝나면 테이블 지도가 새 버전으로 바뀝니다. 진행
-            보기
-          </span>
+          <strong>{t('detail.bannerTitle', { progress: runProgress(running) })}</strong>
+          <span>{t('detail.bannerBody', { elapsed: minutesSince(running.started_at) })}</span>
         </button>
       )}
 

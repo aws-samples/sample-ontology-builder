@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { percent } from '../../lib/format';
 import {
   TABLE_ROLE,
@@ -36,6 +37,7 @@ export function KnowledgeMap({
   onDrill: (table: string, focus?: Focus) => void;
   onBackground: () => void;
 }) {
+  const { t } = useTranslation('concepts');
   const layout = useMemo(() => layoutMap(tables, joins), [tables, joins]);
   const at = new Map(layout.nodes.map((node) => [node.table.id, node]));
   const termsOf = new Map<string, string[]>();
@@ -75,13 +77,9 @@ export function KnowledgeMap({
   return (
     <MapCanvas
       bounds={{ x: -24, y: -16, width: layout.width + 48, height: layout.height + 32 }}
-      label="테이블 지도: 테이블과 측정된 조인"
+      label={t('knowledgeMap.label')}
       defs={<ArrowMarker id="map-arrow" />}
-      hint={
-        selectedTable || selectedJoin
-          ? '한 번 더 누르면 컬럼을 펼쳐, 어느 컬럼이 어디에 이어지는지 봅니다.'
-          : '카드를 누르면 연결된 것만 밝아지고, 한 번 더 누르면 컬럼까지 펼칩니다. 끌거나 스크롤해 옮기고, ⌘/Ctrl + 스크롤로 확대합니다.'
-      }
+      hint={selectedTable || selectedJoin ? t('knowledgeMap.hintSelected') : t('knowledgeMap.hint')}
       onBackground={onBackground}
     >
       {LANES.map(({ lane, title, caption }) => {
@@ -104,7 +102,7 @@ export function KnowledgeMap({
         const parent = at.get(join.parent_table);
         if (!child || !parent) return null;
         const on = joinLit(join);
-        const label = `${join.cardinality} · ${join.coverage === null ? '연결' : percent(join.coverage)}`;
+        const label = `${join.cardinality} · ${join.coverage === null ? t('knowledgeMap.linked') : percent(join.coverage)}`;
         return (
           <g
             key={join.id}

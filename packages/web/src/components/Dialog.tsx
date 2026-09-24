@@ -1,5 +1,6 @@
 import { X } from 'lucide-react';
 import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import './ui.css';
 
 /** Native modal dialog: focus trapping, Escape and backdrop come from the platform. */
@@ -20,6 +21,7 @@ export function Dialog({
   className?: string;
   style?: CSSProperties;
 }) {
+  const { t } = useTranslation();
   const ref = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -42,7 +44,7 @@ export function Dialog({
     >
       <header className="dialog-header">
         <h2>{title}</h2>
-        <button type="button" className="dialog-close" aria-label="닫기" onClick={onClose}>
+        <button type="button" className="dialog-close" aria-label={t('close')} onClick={onClose}>
           <X size={18} aria-hidden="true" />
         </button>
       </header>

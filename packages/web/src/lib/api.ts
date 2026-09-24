@@ -1,3 +1,5 @@
+import i18n from '../i18n';
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -70,8 +72,8 @@ export function putFile(
     xhr.onload = () =>
       xhr.status >= 200 && xhr.status < 300
         ? resolve()
-        : reject(new Error(`업로드 실패 (${xhr.status})`));
-    xhr.onerror = () => reject(new Error('업로드 중 연결이 끊겼습니다.'));
+        : reject(new Error(i18n.t('common:upload.failed', { status: xhr.status })));
+    xhr.onerror = () => reject(new Error(i18n.t('common:upload.disconnected')));
     xhr.send(file);
   });
 }

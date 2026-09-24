@@ -9,7 +9,9 @@ import {
   Upload,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
+import { locale } from '../../i18n';
 import { refetchWhile } from '../../lib/activity';
 import {
   documentKind,
@@ -40,12 +42,13 @@ const ACCEPT = [
   '.mov',
 ].join(',');
 
-const uploadedAt = new Intl.DateTimeFormat('ko', {
-  month: 'short',
-  day: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-});
+const uploadedAt = () =>
+  new Intl.DateTimeFormat(locale(), {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 
 export function useDocuments(projectId: string, enabled = true) {
   return useQuery({
@@ -119,6 +122,7 @@ function DocumentRow({
   /** Open beside the list. */
   current?: boolean;
 }) {
+  const { t } = useTranslation('documents');
   return (
     <button
       type="button"
@@ -130,10 +134,12 @@ function DocumentRow({
       <span className="document-row-name">
         <strong>{doc.name}</strong>
         <small>
-          {documentKind(doc)} · {size(doc.size)} · {uploadedAt.format(new Date(doc.uploaded_at))}
-          {earlier ? ` · 이전 기록 ${earlier}` : ''}
+          {documentKind(doc)} · {size(doc.size)} · {uploadedAt().format(new Date(doc.uploaded_at))}
+          {earlier ? ` · ${t('list.earlier', { count: earlier })}` : ''}
         </small>
-        {proposals > 0 && <small className="document-proposals">검토할 제안 {proposals}</small>}
+        {proposals > 0 && (
+          <small className="document-proposals">{t('list.proposals', { count: proposals })}</small>
+        )}
         {doc.status === 'failed' && doc.error && (
           <small className="document-error">{doc.error.split('\n')[0].slice(0, 90)}</small>
         )}
@@ -144,7 +150,7 @@ function DocumentRow({
         )}
         {documentProgress(doc)}
         {doc.analysis_version !== null && doc.status === 'analyzed' && (
-          <small>분석 v{doc.analysis_version}</small>
+          <small>{t('list.analysisVersion', { version: doc.analysis_version })}</small>
         )}
       </span>
     </button>
@@ -168,6 +174,7 @@ export function DocumentsView({
   /** Told when a document opens beside the list, or closes. */
   onOpenedChange?: (open: boolean) => void;
 }) {
+  const { t } = useTranslation('documents');
   const documents = useDocuments(projectId);
   const pending = usePendingChanges(projectId);
   // What each document proposed that no one has decided yet, counted by change.
@@ -218,13 +225,11 @@ export function DocumentsView({
           >
             <Upload size={20} aria-hidden="true" />
             <span>
-              <strong>문서를 끌어 놓거나 골라서 올리세요</strong>
-              <small>
-                PDF · Word · 슬라이드 · 스프레드시트 · 텍스트 · HTML · 이미지 (음성·영상은 곧 지원)
-              </small>
+              <strong>{t('list.dropTitle')}</strong>
+              <small>{t('list.dropFormats')}</small>
             </span>
             <Button variant="secondary" onClick={() => input.current?.click()}>
-              파일 고르기
+              {t('list.chooseFiles')}
             </Button>
             <input
               ref={input}
@@ -232,7 +237,7 @@ export function DocumentsView({
               multiple
               accept={ACCEPT}
               hidden
-              aria-label="올릴 문서"
+              aria-label={t('list.filesToUpload')}
               onChange={(event) => {
                 send(event.target.files);
                 event.target.value = '';
@@ -241,7 +246,7 @@ export function DocumentsView({
           </div>
         )}
         {Object.keys(progress).length > 0 && (
-          <ul className="document-uploads" aria-label="올리는 중">
+          <ul className="document-uploads" aria-label={t('list.uploading')}>
             {Object.entries(progress).map(([name, fraction]) => (
               <li key={name}>
                 <span>{name}</span>
@@ -259,16 +264,13 @@ export function DocumentsView({
           </p>
         )}
         {documents.isPending ? (
-          <p className="page-status">문서를 불러오는 중</p>
+          <p className="page-status">{t('list.loading')}</p>
         ) : documents.isError ? (
           <p className="form-error" role="alert">
             {documents.error.message}
           </p>
         ) : groups.length === 0 ? (
-          <p className="sources-empty-copy">
-            아직 올린 문서가 없습니다. 문서를 올리면 원문을 조각으로 나눠 읽고, 개체·관계·정의를
-            원문 근거와 함께 뽑아 데이터의 개념에 잇습니다.
-          </p>
+          <p className="sources-empty-copy">{t('list.empty')}</p>
         ) : (
           <ul className="document-list">
             {groups.map(({ current, earlier }) => (
@@ -296,7 +298,7 @@ export function DocumentsView({
                       }
                     >
                       <ChevronDown size={13} aria-hidden="true" />
-                      이전 기록 {earlier.length}
+                      {t('list.earlier', { count: earlier.length })}
                     </button>
                     {expanded.has(current.name) && (
                       <ul className="document-earlier">
@@ -320,7 +322,7 @@ export function DocumentsView({
         )}
       </div>
       {opened && (
-        <section className="documents-detail-panel" key={opened} aria-label="문서">
+        <section className="documents-detail-panel" key={opened} aria-label={t('list.panel')}>
           <DocumentDetail
             projectId={projectId}
             documentId={opened}

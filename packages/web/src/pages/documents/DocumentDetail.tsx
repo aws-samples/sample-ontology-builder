@@ -1,16 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, ExternalLink, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { refetchWhile } from '../../lib/activity';
 import {
-  STAGE,
   documentKind,
   documentProgress,
   documentsApi,
   linkKind,
   linkReason,
   shortIri,
+  stageLabel,
   type DocumentAnalysis,
   type DocumentEntity,
   type DocumentStage,
@@ -28,23 +29,15 @@ type Chosen = { kind: 'entity' | 'relation' | 'statement' | 'proposal'; id: stri
 
 const STAGES: DocumentStage[] = ['prepare', 'extract', 'resolve', 'publish'];
 
-const STATEMENT: Record<string, string> = {
-  definition: '정의',
-  rule: '규칙',
-  metric: '지표',
-  fact: '사실',
-};
+const STATEMENT = {
+  definition: 'statement.definition',
+  rule: 'statement.rule',
+  metric: 'statement.metric',
+  fact: 'statement.fact',
+} as const;
 
-const LINK: Record<ReturnType<typeof linkKind>, { label: string; note: string }> = {
-  data: { label: '데이터로 확인', note: '문서의 값이 데이터의 값과 같습니다' },
-  model: {
-    label: '모델이 읽고 데이터로 확인',
-    note: '문서에 적힌 이름을 모델이 알려진 이름으로 읽었고, 그 값이 데이터에 있습니다',
-  },
-  term: { label: '배운 용어', note: '프로젝트에서 정한 용어로 찾았습니다' },
-  document: { label: '문서에만 있음', note: '데이터에서 같은 개체를 찾지 못했습니다' },
-  none: { label: '잇지 못함', note: '어느 개체인지 정하지 못했습니다' },
-};
+const statementKey = (kind: string) =>
+  kind in STATEMENT ? STATEMENT[kind as keyof typeof STATEMENT] : undefined;
 
 const segmentQuery = (projectId: string, documentId: string, index: number) => ({
   queryKey: ['document-segment', projectId, documentId, index],
@@ -135,6 +128,7 @@ export function DocumentDetail({
   /** Beside the list, as a panel of its own: it closes rather than going back. */
   closeable?: boolean;
 }) {
+  const { t } = useTranslation('documents');
   const queryClient = useQueryClient();
   const knowledge = useKnowledge(projectId);
   const [tab, setTab] = useState<Tab>('summary');
@@ -187,7 +181,7 @@ export function DocumentDetail({
   };
 
   if (!doc.data) {
-    return <p className="page-status">{doc.isError ? doc.error.message : '문서를 불러오는 중'}</p>;
+    return <p className="page-status">{doc.isError ? doc.error.message : t('detail.loading')}</p>;
   }
   const d = doc.data;
   const working = d.status === 'processing' || d.status === 'uploaded';
@@ -206,7 +200,7 @@ export function DocumentDetail({
           <button
             type="button"
             className="document-panel-close"
-            aria-label="문서 닫기"
+            aria-label={t('detail.close')}
             onClick={onBack}
           >
             <X size={17} aria-hidden="true" />
@@ -214,7 +208,7 @@ export function DocumentDetail({
         ) : (
           <button type="button" className="sources-modal-back" onClick={onBack}>
             <ArrowLeft size={15} aria-hidden="true" />
-            문서 목록
+            {t('detail.backToList')}
           </button>
         )}
         <div className="document-title">
@@ -225,14 +219,18 @@ export function DocumentDetail({
           </span>
         </div>
         <p className="document-meta">
-          {documentKind(d)} · 조각 {d.segments}
+          {t('detail.meta', { kind: documentKind(d), segments: d.segments })}
           {analysis.data &&
-            ` · 분석 v${analysis.data.version} (지식 v${analysis.data.knowledge_version ?? '—'} 기준, ${analysis.data.model})`}
+            t('detail.metaAnalysis', {
+              version: analysis.data.version,
+              knowledge: analysis.data.knowledge_version ?? '—',
+              model: analysis.data.model,
+            })}
         </p>
         <div className="document-actions">
           <Button variant="secondary" onClick={() => void openFile()}>
             <ExternalLink size={14} aria-hidden="true" />
-            원본 열기
+            {t('detail.openOriginal')}
           </Button>
           {canEdit && (
             <>
@@ -242,7 +240,7 @@ export function DocumentDetail({
                 onClick={() => reanalyze.mutate()}
               >
                 <RefreshCw size={14} aria-hidden="true" />
-                다시 분석
+                {t('detail.reanalyze')}
               </Button>
               {confirming ? (
                 <Button
@@ -252,12 +250,12 @@ export function DocumentDetail({
                   disabled={remove.isPending}
                 >
                   <Trash2 size={14} aria-hidden="true" />
-                  원문·분석·그래프에서 모두 지우기
+                  {t('detail.confirmDelete')}
                 </Button>
               ) : (
                 <Button variant="secondary" onClick={() => setConfirming(true)}>
                   <Trash2 size={14} aria-hidden="true" />
-                  삭제
+                  {t('detail.delete')}
                 </Button>
               )}
             </>
@@ -271,13 +269,13 @@ export function DocumentDetail({
       </header>
 
       {working && (
-        <ol className="document-stages" aria-label="분석 단계">
+        <ol className="document-stages" aria-label={t('detail.stages')}>
           {STAGES.map((stage) => {
             const at = STAGES.indexOf(d.stage ?? 'prepare');
             const here = STAGES.indexOf(stage);
             return (
               <li key={stage} data-state={here < at ? 'done' : here === at ? 'now' : 'next'}>
-                {STAGE[stage]}
+                {stageLabel(stage)}
                 {stage === 'extract' && here === at && d.segments > 0 && (
                   <small>
                     {d.extracted}/{d.segments}
@@ -290,15 +288,17 @@ export function DocumentDetail({
       )}
       {d.status === 'failed' && (
         <div className="document-failed" role="alert">
-          <strong>분석하지 못했습니다{d.stage ? ` (${STAGE[d.stage]})` : ''}</strong>
+          <strong>
+            {d.stage ? t('detail.failedAt', { stage: stageLabel(d.stage) }) : t('detail.failed')}
+          </strong>
           <pre>{d.error}</pre>
         </div>
       )}
 
       {analysed && outline.isError && (
         <div className="document-note" role="status">
-          <strong>이 문서는 이전 방식으로 분석되어 쪽 목록이 없습니다.</strong>
-          <span>다시 분석하면 쪽별로 넘겨 보고, 쪽마다 AI가 읽은 내용을 볼 수 있습니다.</span>
+          <strong>{t('detail.legacyTitle')}</strong>
+          <span>{t('detail.legacyBody')}</span>
         </div>
       )}
       {analysis.data && outline.data && at !== null && (
@@ -322,14 +322,17 @@ export function DocumentDetail({
               projectId={projectId}
               start={{
                 about: { kind: 'document', id: documentId, title: d.name },
-                seed: '이 문서의 제안을 검토해 줘. ',
+                seed: t('detail.stewardSeed'),
               }}
               canEdit={canEdit}
               embedded
               onClose={() => setTalking(false)}
             />
           ) : (
-            <aside className="knowledge-inspector document-analysis" aria-label="분석 결과">
+            <aside
+              className="knowledge-inspector document-analysis"
+              aria-label={t('detail.analysisResult')}
+            >
               <Analysis
                 projectId={projectId}
                 documentId={documentId}
@@ -374,6 +377,7 @@ function Analysis({
   /** Talks the proposals through with the knowledge steward. */
   onDiscuss: () => void;
 }) {
+  const { t } = useTranslation('documents');
   const conceptLabel = (name: string) =>
     snapshot?.concepts?.find((c) => c.name === name)?.label ??
     analysis.class_proposals.find((c) => c.name === name)?.label ??
@@ -386,11 +390,11 @@ function Analysis({
   const entity = (id: string) => analysis.entities.find((e) => e.id === id);
   const proposals = analysis.class_proposals.length + analysis.relation_proposals.length;
   const tabs: { tab: Tab; title: string; count?: number }[] = [
-    { tab: 'summary', title: '요약' },
-    { tab: 'entities', title: '개체', count: analysis.entities.length },
-    { tab: 'relations', title: '관계', count: analysis.relations.length },
-    { tab: 'statements', title: '정의·규칙', count: analysis.statements.length },
-    { tab: 'proposals', title: '제안', count: proposals },
+    { tab: 'summary', title: t('analysis.tabs.summary') },
+    { tab: 'entities', title: t('analysis.tabs.entities'), count: analysis.entities.length },
+    { tab: 'relations', title: t('analysis.tabs.relations'), count: analysis.relations.length },
+    { tab: 'statements', title: t('analysis.tabs.statements'), count: analysis.statements.length },
+    { tab: 'proposals', title: t('analysis.tabs.proposals'), count: proposals },
   ];
   const isChosen = (kind: NonNullable<Chosen>['kind'], id: string) =>
     chosen?.kind === kind && chosen.id === id;
@@ -405,17 +409,17 @@ function Analysis({
 
   return (
     <div className="inspector">
-      <div className="inspector-tabs" role="tablist" aria-label="문서 분석">
-        {tabs.map((t) => (
+      <div className="inspector-tabs" role="tablist" aria-label={t('analysis.tablist')}>
+        {tabs.map((item) => (
           <button
-            key={t.tab}
+            key={item.tab}
             type="button"
             role="tab"
-            aria-selected={tab === t.tab}
-            onClick={() => onTab(t.tab)}
+            aria-selected={tab === item.tab}
+            onClick={() => onTab(item.tab)}
           >
-            {t.title}
-            {t.count !== undefined && <span>{t.count}</span>}
+            {item.title}
+            {item.count !== undefined && <span>{item.count}</span>}
           </button>
         ))}
       </div>
@@ -425,26 +429,29 @@ function Analysis({
             <p className="inspector-lead">{analysis.summary}</p>
             <dl className="inspector-facts">
               <div>
-                <dt>데이터와 이어진 개체</dt>
+                <dt>{t('analysis.linkedEntities')}</dt>
                 <dd>
-                  {
-                    analysis.entities.filter((e) =>
+                  {t('analysis.linkedCount', {
+                    linked: analysis.entities.filter((e) =>
                       ['data', 'model', 'term'].includes(linkKind(e.link)),
-                    ).length
-                  }
-                  개 / 전체 {analysis.entities.length}개
+                    ).length,
+                    total: analysis.entities.length,
+                  })}
                 </dd>
               </div>
               <div>
-                <dt>새로 제안한 개념·관계</dt>
+                <dt>{t('analysis.proposedTitle')}</dt>
                 <dd>
-                  개념 {analysis.class_proposals.length} · 관계 {analysis.relation_proposals.length}
-                  <span className="inspector-note">검토해 반영해야 지식에 들어갑니다.</span>
+                  {t('analysis.proposedCount', {
+                    concepts: analysis.class_proposals.length,
+                    relations: analysis.relation_proposals.length,
+                  })}
+                  <span className="inspector-note">{t('analysis.proposedNote')}</span>
                 </dd>
               </div>
               {analysis.rejected.length > 0 && (
                 <div>
-                  <dt>근거가 원문에 없어 버린 주장</dt>
+                  <dt>{t('analysis.rejected')}</dt>
                   <dd>
                     {analysis.rejected.map((r) => (
                       <span key={r} className="inspector-note">
@@ -455,11 +462,14 @@ function Analysis({
                 </div>
               )}
               <div>
-                <dt>분석</dt>
+                <dt>{t('analysis.analysisTitle')}</dt>
                 <dd>
                   <span className="inspector-note">
-                    {analysis.model} · 프롬프트 {analysis.prompt_version} · 지식 v
-                    {analysis.knowledge_version ?? '—'}의 개념·관계로 읽음
+                    {t('analysis.readWith', {
+                      model: analysis.model,
+                      prompt: analysis.prompt_version,
+                      knowledge: analysis.knowledge_version ?? '—',
+                    })}
                   </span>
                 </dd>
               </div>
@@ -472,7 +482,9 @@ function Analysis({
             <section key={concept} className="item-group">
               <h5>
                 {conceptLabel(concept)} <span>{entities.length}</span>
-                {entities[0].proposed_concept && <em className="tag warning">새 개념 제안</em>}
+                {entities[0].proposed_concept && (
+                  <em className="tag warning">{t('analysis.newConceptTag')}</em>
+                )}
               </h5>
               <ul className="item-list">
                 {entities.map((e) => {
@@ -489,27 +501,29 @@ function Analysis({
                         <span>
                           <strong>{e.name}</strong>
                           <small>
-                            언급 {e.mentions.length}
+                            {t('analysis.mentions', { count: e.mentions.length })}
                             {e.aliases.length > 0 && ` · ${e.aliases.join(', ')}`}
                           </small>
                         </span>
                         <span className="document-link" data-kind={kind}>
-                          {LINK[kind].label}
+                          {t(`link.${kind}.label`)}
                         </span>
                       </button>
                       {open && (
                         <div className="item-body">
                           <dl className="item-facts">
                             <div>
-                              <dt>이 개체</dt>
+                              <dt>{t('analysis.thisEntity')}</dt>
                               <dd>
-                                <code>{e.link.iri ? shortIri(e.link.iri) : '없음'}</code>
+                                <code>
+                                  {e.link.iri ? shortIri(e.link.iri) : t('analysis.none')}
+                                </code>
                               </dd>
                             </div>
                             <div>
-                              <dt>찾은 방법</dt>
+                              <dt>{t('analysis.foundBy')}</dt>
                               <dd>
-                                {LINK[kind].note}
+                                {t(`link.${kind}.note`)}
                                 {linkReason(e.link) && (
                                   <span className="inspector-note">{linkReason(e.link)}</span>
                                 )}
@@ -517,7 +531,7 @@ function Analysis({
                             </div>
                             {e.link.candidates.length > 0 && (
                               <div>
-                                <dt>같을 수도 있는 개체</dt>
+                                <dt>{t('analysis.candidates')}</dt>
                                 <dd>
                                   {e.link.candidates.map((c) => (
                                     <code key={c}>{shortIri(c)}</code>
@@ -562,13 +576,15 @@ function Analysis({
                       </strong>
                       <small>“{r.evidence.quote}”</small>
                     </span>
-                    {r.proposed_predicate && <span className="tag warning">새 관계 제안</span>}
+                    {r.proposed_predicate && (
+                      <span className="tag warning">{t('analysis.newRelationTag')}</span>
+                    )}
                   </button>
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="inspector-note">이 문서에서 읽은 관계가 없습니다.</p>
+            <p className="inspector-note">{t('analysis.noRelations')}</p>
           ))}
 
         {tab === 'statements' && (
@@ -583,7 +599,7 @@ function Analysis({
                   <span>
                     <strong>
                       <em className="tag" data-kind={s.kind}>
-                        {STATEMENT[s.kind]}
+                        {statementKey(s.kind) && t(statementKey(s.kind)!)}
                       </em>{' '}
                       {s.term}
                     </strong>
@@ -597,17 +613,12 @@ function Analysis({
 
         {tab === 'proposals' && (
           <>
-            <p className="inspector-note">
-              이 문서가 지식에 없는 개념·관계를 보았습니다. 반영하면 다른 문서에서도 같은 개념으로
-              읽습니다. 각 제안의 근거를 눌러 원문에서 확인하세요.
-            </p>
+            <p className="inspector-note">{t('analysis.proposalsIntro')}</p>
             <button type="button" className="document-discuss" onClick={onDiscuss}>
               <Sparkles size={15} aria-hidden="true" />
               <span>
-                <strong>지식 담당과 검토하기</strong>
-                <small>
-                  이미 있는 지식·다른 문서·대기 변경과 맞춰 보고 묶거나 고쳐서 반영합니다
-                </small>
+                <strong>{t('analysis.discussTitle')}</strong>
+                <small>{t('analysis.discussNote')}</small>
               </span>
             </button>
             <ul className="item-list">
@@ -619,7 +630,7 @@ function Analysis({
                     onClick={() => onChoose({ kind: 'proposal', id: p.name })}
                   >
                     <span>
-                      <small className="proposal-kind">새 개념</small>
+                      <small className="proposal-kind">{t('analysis.newConcept')}</small>
                       <strong>
                         {p.label} <code>{p.name}</code>
                       </strong>
@@ -636,7 +647,7 @@ function Analysis({
                     onClick={() => onChoose({ kind: 'proposal', id: p.name })}
                   >
                     <span>
-                      <small className="proposal-kind">새 관계</small>
+                      <small className="proposal-kind">{t('analysis.newRelation')}</small>
                       <strong className="document-relation">
                         {conceptLabel(p.domain)}
                         <em>
@@ -656,7 +667,7 @@ function Analysis({
                   projectId={projectId}
                   snapshot={snapshot}
                   origin={`document:${documentId}`}
-                  title="이 문서에서 온 대기 변경"
+                  title={t('analysis.pendingTitle')}
                 />
               </DraftProvider>
             )}

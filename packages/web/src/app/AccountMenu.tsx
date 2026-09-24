@@ -1,11 +1,14 @@
 import { LogOut } from 'lucide-react';
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { locale } from '../i18n';
 import { useSession } from './auth';
 
 export function AccountMenu() {
+  const { t } = useTranslation();
   const { name, signOut } = useSession();
   const [open, setOpen] = useState(false);
-  const initial = Array.from(name.trim())[0]?.toLocaleUpperCase('ko') ?? '?';
+  const initial = Array.from(name.trim())[0]?.toLocaleUpperCase(locale()) ?? '?';
 
   return (
     <div
@@ -18,7 +21,7 @@ export function AccountMenu() {
       <button
         type="button"
         className="avatar"
-        aria-label={`계정: ${name}`}
+        aria-label={t('account.label', { name })}
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
       >
@@ -30,7 +33,7 @@ export function AccountMenu() {
           {signOut && (
             <button type="button" role="menuitem" onClick={signOut}>
               <LogOut size={15} aria-hidden="true" />
-              로그아웃
+              {t('account.signOut')}
             </button>
           )}
         </div>

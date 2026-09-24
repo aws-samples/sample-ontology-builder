@@ -1,5 +1,6 @@
 import { Maximize, Minus, Plus } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 
 type Camera = { x: number; y: number; zoom: number };
 export type Bounds = { x: number; y: number; width: number; height: number };
@@ -50,6 +51,7 @@ export function MapCanvas({
   onBackground: () => void;
   children: ReactNode;
 }) {
+  const { t } = useTranslation('concepts');
   const svg = useRef<SVGSVGElement>(null);
   const [box, setBox] = useState({ width: 900, height: 640 });
   const [moved, setMoved] = useState<Camera | null>(null);
@@ -112,13 +114,13 @@ export function MapCanvas({
     <div className="knowledge-map">
       {overlay}
       <div className="map-controls">
-        <button type="button" aria-label="확대" onClick={() => zoomBy(1.2)}>
+        <button type="button" aria-label={t('canvas.zoomIn')} onClick={() => zoomBy(1.2)}>
           <Plus size={16} aria-hidden="true" />
         </button>
-        <button type="button" aria-label="축소" onClick={() => zoomBy(1 / 1.2)}>
+        <button type="button" aria-label={t('canvas.zoomOut')} onClick={() => zoomBy(1 / 1.2)}>
           <Minus size={16} aria-hidden="true" />
         </button>
-        <button type="button" aria-label="전체 보기" onClick={() => setMoved(null)}>
+        <button type="button" aria-label={t('canvas.fit')} onClick={() => setMoved(null)}>
           <Maximize size={16} aria-hidden="true" />
         </button>
       </div>

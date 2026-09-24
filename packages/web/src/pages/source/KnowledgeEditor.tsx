@@ -1,9 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
+import { locale } from '../../i18n';
 import {
+  AGGREGATION,
   describeChange,
   knowledgeApi,
   tableTitle,
@@ -85,10 +88,11 @@ const words = (text: string) =>
     .filter(Boolean);
 
 function EditButton({ label, onClick }: { label: string; onClick: () => void }) {
+  const { t } = useTranslation('knowledge');
   return (
     <button type="button" className="edit-button" aria-label={label} onClick={onClick}>
       <Pencil size={13} aria-hidden="true" />
-      편집
+      {t('editor.edit')}
     </button>
   );
 }
@@ -117,6 +121,7 @@ function EditDialog({
   danger?: { label: string; onClick: () => void };
   children: ReactNode;
 }) {
+  const { t } = useTranslation('knowledge');
   return (
     <Dialog open={open} title={title} onClose={onClose} className="edit-dialog">
       <form
@@ -143,9 +148,9 @@ function EditDialog({
             </button>
           )}
           <Button variant="secondary" type="button" onClick={onClose}>
-            취소
+            {t('editor.cancel')}
           </Button>
-          <Button type="submit">변경에 담기</Button>
+          <Button type="submit">{t('editor.addToDraft')}</Button>
         </div>
       </form>
     </Dialog>
@@ -153,6 +158,7 @@ function EditDialog({
 }
 
 export function TableEdit({ table }: { table: TableKnowledge }) {
+  const { t } = useTranslation('knowledge');
   const draft = useDraft();
   const [open, setOpen] = useState(false);
   const [label, setLabel] = useState(table.label);
@@ -160,9 +166,12 @@ export function TableEdit({ table }: { table: TableKnowledge }) {
   if (!draft) return null;
   return (
     <>
-      <EditButton label={`${tableTitle(table)} 편집`} onClick={() => setOpen(true)} />
+      <EditButton
+        label={t('editor.editLabel', { name: tableTitle(table) })}
+        onClick={() => setOpen(true)}
+      />
       <EditDialog
-        title={`테이블 · ${table.name}`}
+        title={t('editor.tableTitle', { name: table.name })}
         open={open}
         onClose={() => setOpen(false)}
         onSave={() =>
@@ -174,10 +183,10 @@ export function TableEdit({ table }: { table: TableKnowledge }) {
           })
         }
       >
-        <Field label="이름">
+        <Field label={t('editor.name')}>
           <input value={label} onChange={(e) => setLabel(e.target.value)} />
         </Field>
-        <Field label="설명">
+        <Field label={t('editor.description')}>
           <textarea rows={4} value={description} onChange={(e) => setDescription(e.target.value)} />
         </Field>
       </EditDialog>
@@ -186,6 +195,7 @@ export function TableEdit({ table }: { table: TableKnowledge }) {
 }
 
 export function ColumnEdit({ table, column }: { table: TableKnowledge; column: string }) {
+  const { t } = useTranslation('knowledge');
   const draft = useDraft();
   const current = table.columns.find((c) => c.name === column)!;
   const [open, setOpen] = useState(false);
@@ -199,13 +209,13 @@ export function ColumnEdit({ table, column }: { table: TableKnowledge; column: s
       <button
         type="button"
         className="edit-inline"
-        aria-label={`${column} 편집`}
+        aria-label={t('editor.editLabel', { name: column })}
         onClick={() => setOpen(true)}
       >
         <Pencil size={12} aria-hidden="true" />
       </button>
       <EditDialog
-        title={`컬럼 · ${table.name}.${column}`}
+        title={t('editor.columnTitle', { name: `${table.name}.${column}` })}
         open={open}
         onClose={() => setOpen(false)}
         onSave={() => {
@@ -229,19 +239,19 @@ export function ColumnEdit({ table, column }: { table: TableKnowledge; column: s
           }
         }}
       >
-        <Field label="이름">
+        <Field label={t('editor.name')}>
           <input value={label} onChange={(e) => setLabel(e.target.value)} />
         </Field>
-        <Field label="설명">
+        <Field label={t('editor.description')}>
           <textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
         </Field>
-        <Field label="동의어 (쉼표로 구분)">
+        <Field label={t('editor.synonymsComma')}>
           <input value={synonyms} onChange={(e) => setSynonyms(e.target.value)} />
         </Field>
-        <Field label="이 값인 행은 모든 집계에서 빼기">
+        <Field label={t('editor.excludeRowsWith')}>
           <input
             list={`values-${column}`}
-            placeholder="비우면 빼지 않음 (예: Y)"
+            placeholder={t('editor.excludePlaceholder')}
             value={exclusion}
             onChange={(e) => setExclusion(e.target.value)}
           />
@@ -256,13 +266,13 @@ export function ColumnEdit({ table, column }: { table: TableKnowledge; column: s
   );
 }
 
-const AGGREGATIONS: [MetricKnowledge['aggregation'], string][] = [
-  ['sum', '합계'],
-  ['count', '행 수'],
-  ['count_distinct', '고유 개수'],
-  ['avg', '평균'],
-  ['min', '최솟값'],
-  ['max', '최댓값'],
+const AGGREGATIONS: MetricKnowledge['aggregation'][] = [
+  'sum',
+  'count',
+  'count_distinct',
+  'avg',
+  'min',
+  'max',
 ];
 const OPS = ['=', '!=', 'in', 'not in', '>', '>=', '<', '<='];
 
@@ -292,6 +302,7 @@ function MetricForm({
   title: string;
   danger?: { label: string; onClick: () => void };
 }) {
+  const { t } = useTranslation('knowledge');
   const [label, setLabel] = useState(initial.label);
   const [description, setDescription] = useState(initial.description);
   const [synonyms, setSynonyms] = useState(initial.synonyms.join(', '));
@@ -318,25 +329,25 @@ function MetricForm({
         })
       }
     >
-      <Field label="이름">
+      <Field label={t('editor.name')}>
         <input required value={label} onChange={(e) => setLabel(e.target.value)} />
       </Field>
       <div className="edit-row">
-        <Field label="계산">
+        <Field label={t('editor.aggregation')}>
           <select
             value={aggregation}
             onChange={(e) => setAggregation(e.target.value as MetricKnowledge['aggregation'])}
           >
-            {AGGREGATIONS.map(([value, name]) => (
+            {AGGREGATIONS.map((value) => (
               <option key={value} value={value}>
-                {name}
+                {AGGREGATION[value]}
               </option>
             ))}
           </select>
         </Field>
-        <Field label="대상 컬럼">
+        <Field label={t('editor.targetColumn')}>
           <select value={target} onChange={(e) => setTarget(e.target.value)}>
-            <option value="">(행 수)</option>
+            <option value="">{t('editor.rowCountOption')}</option>
             {columns.map((c) => (
               <option key={c.name} value={c.name}>
                 {c.label ? `${c.label} · ${c.name}` : c.name}
@@ -344,9 +355,9 @@ function MetricForm({
             ))}
           </select>
         </Field>
-        <Field label="기간 기준 컬럼">
+        <Field label={t('editor.timeColumn')}>
           <select value={time} onChange={(e) => setTime(e.target.value)}>
-            <option value="">없음</option>
+            <option value="">{t('editor.none')}</option>
             {columns
               .filter((c) => c.role === 'time')
               .map((c) => (
@@ -358,11 +369,11 @@ function MetricForm({
         </Field>
       </div>
       <fieldset className="edit-filters">
-        <legend>조건</legend>
+        <legend>{t('editor.conditions')}</legend>
         {filters.map((filter, index) => (
           <div key={index} className="edit-filter">
             <select
-              aria-label="조건 컬럼"
+              aria-label={t('editor.conditionColumn')}
               value={filter.column}
               onChange={(e) =>
                 setFilters((all) =>
@@ -377,7 +388,7 @@ function MetricForm({
               ))}
             </select>
             <select
-              aria-label="연산"
+              aria-label={t('editor.operator')}
               value={filter.op}
               onChange={(e) =>
                 setFilters((all) =>
@@ -390,7 +401,7 @@ function MetricForm({
               ))}
             </select>
             <input
-              aria-label="값"
+              aria-label={t('editor.value')}
               value={Array.isArray(filter.value) ? filter.value.join(', ') : filter.value}
               onChange={(e) =>
                 setFilters((all) =>
@@ -407,7 +418,7 @@ function MetricForm({
             />
             <button
               type="button"
-              aria-label="조건 지우기"
+              aria-label={t('editor.removeCondition')}
               onClick={() => setFilters((all) => all.filter((_, i) => i !== index))}
             >
               <X size={14} aria-hidden="true" />
@@ -422,13 +433,13 @@ function MetricForm({
           }
         >
           <Plus size={13} aria-hidden="true" />
-          조건 추가
+          {t('editor.addCondition')}
         </button>
       </fieldset>
-      <Field label="동의어 (쉼표로 구분)">
+      <Field label={t('editor.synonymsComma')}>
         <input value={synonyms} onChange={(e) => setSynonyms(e.target.value)} />
       </Field>
-      <Field label="설명">
+      <Field label={t('editor.description')}>
         <textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
       </Field>
     </EditDialog>
@@ -436,6 +447,7 @@ function MetricForm({
 }
 
 export function MetricEdit({ metric, table }: { metric: MetricKnowledge; table: TableKnowledge }) {
+  const { t } = useTranslation('knowledge');
   const draft = useDraft();
   const [open, setOpen] = useState(false);
   if (!draft) return null;
@@ -444,20 +456,20 @@ export function MetricEdit({ metric, table }: { metric: MetricKnowledge; table: 
       <button
         type="button"
         className="edit-inline"
-        aria-label={`${metric.label} 편집`}
+        aria-label={t('editor.editLabel', { name: metric.label })}
         onClick={() => setOpen(true)}
       >
         <Pencil size={12} aria-hidden="true" />
       </button>
       {open && (
         <MetricForm
-          title={`지표 · ${metric.label}`}
+          title={t('editor.metricTitle', { label: metric.label })}
           table={table}
           initial={metric}
           open={open}
           onClose={() => setOpen(false)}
           danger={{
-            label: '지표 삭제',
+            label: t('editor.removeMetric'),
             onClick: () => draft.add({ kind: 'metric.remove', metric: metric.id }),
           }}
           onSave={(edited) =>
@@ -482,6 +494,7 @@ export function MetricEdit({ metric, table }: { metric: MetricKnowledge; table: 
 }
 
 export function MetricAddButton({ table }: { table: TableKnowledge }) {
+  const { t } = useTranslation('knowledge');
   const draft = useDraft();
   const [open, setOpen] = useState(false);
   if (!draft) return null;
@@ -489,11 +502,11 @@ export function MetricAddButton({ table }: { table: TableKnowledge }) {
     <>
       <button type="button" className="edit-button" onClick={() => setOpen(true)}>
         <Plus size={13} aria-hidden="true" />
-        지표 추가
+        {t('editor.addMetric')}
       </button>
       {open && (
         <MetricForm
-          title={`지표 추가 · ${tableTitle(table)}`}
+          title={t('editor.addMetricTitle', { table: tableTitle(table) })}
           table={table}
           initial={{
             label: '',
@@ -521,6 +534,7 @@ export function MetricAddButton({ table }: { table: TableKnowledge }) {
 }
 
 export function TermEdit({ term }: { term: TermKnowledge }) {
+  const { t } = useTranslation('knowledge');
   const draft = useDraft();
   const [open, setOpen] = useState(false);
   const [meaning, setMeaning] = useState(term.meaning);
@@ -531,17 +545,17 @@ export function TermEdit({ term }: { term: TermKnowledge }) {
       <button
         type="button"
         className="edit-inline"
-        aria-label={`${term.term} 편집`}
+        aria-label={t('editor.editLabel', { name: term.term })}
         onClick={() => setOpen(true)}
       >
         <Pencil size={12} aria-hidden="true" />
       </button>
       <EditDialog
-        title={`용어 · ${term.term}`}
+        title={t('editor.termTitle', { term: term.term })}
         open={open}
         onClose={() => setOpen(false)}
         danger={{
-          label: '용어 삭제',
+          label: t('editor.removeTerm'),
           onClick: () => draft.add({ kind: 'term.remove', term: term.term }),
         }}
         onSave={() =>
@@ -553,10 +567,10 @@ export function TermEdit({ term }: { term: TermKnowledge }) {
           })
         }
       >
-        <Field label="뜻">
+        <Field label={t('editor.meaning')}>
           <textarea rows={3} value={meaning} onChange={(e) => setMeaning(e.target.value)} />
         </Field>
-        <Field label="같은 뜻의 다른 말 (쉼표로 구분)">
+        <Field label={t('editor.otherWords')}>
           <input value={synonyms} onChange={(e) => setSynonyms(e.target.value)} />
         </Field>
       </EditDialog>
@@ -577,16 +591,20 @@ export function ConceptEdit({
   const [label, setLabel] = useState(concept.label);
   const [synonyms, setSynonyms] = useState(concept.synonyms.join(', '));
   const [into, setInto] = useState('');
+  const { t } = useTranslation('knowledge');
   if (!draft) return null;
   return (
     <>
-      <EditButton label={`${concept.label} 편집`} onClick={() => setOpen(true)} />
+      <EditButton
+        label={t('editor.editLabel', { name: concept.label })}
+        onClick={() => setOpen(true)}
+      />
       <EditDialog
-        title={`개념 · ${concept.name}`}
+        title={t('editor.conceptTitle', { name: concept.name })}
         open={open}
         onClose={() => setOpen(false)}
         danger={{
-          label: '개념 삭제',
+          label: t('editor.removeConcept'),
           onClick: () => draft.add({ kind: 'concept.remove', concept: concept.name }),
         }}
         onSave={() => {
@@ -602,20 +620,20 @@ export function ConceptEdit({
           if (into) draft.add({ kind: 'concept.merge', concept: concept.name, into });
         }}
       >
-        <Field label="이름">
+        <Field label={t('editor.name')}>
           <input value={label} onChange={(e) => setLabel(e.target.value)} />
         </Field>
-        <Field label="같은 뜻의 다른 말 (쉼표로 구분)">
+        <Field label={t('editor.otherWords')}>
           <input value={synonyms} onChange={(e) => setSynonyms(e.target.value)} />
         </Field>
-        <Field label="같은 것을 가리키는 다른 개념과 합치기">
+        <Field label={t('editor.mergeInto')}>
           <select value={into} onChange={(e) => setInto(e.target.value)}>
-            <option value="">합치지 않음</option>
+            <option value="">{t('editor.dontMerge')}</option>
             {concepts
               .filter((c) => c.name !== concept.name)
               .map((c) => (
                 <option key={c.name} value={c.name}>
-                  {c.label} ({c.name})로 합치기
+                  {t('editor.mergeIntoOption', { label: c.label, name: c.name })}
                 </option>
               ))}
           </select>
@@ -641,10 +659,11 @@ function ColumnsOfTable({
   onTable: (table: string) => void;
   onColumns: (columns: string[]) => void;
 }) {
+  const { t } = useTranslation('knowledge');
   const chosen = tables.find((t) => t.id === table);
   return (
     <>
-      <Field label="테이블">
+      <Field label={t('editor.table')}>
         <select
           value={table}
           onChange={(e) => {
@@ -652,10 +671,10 @@ function ColumnsOfTable({
             onColumns([]);
           }}
         >
-          <option value="">테이블 고르기</option>
-          {tables.map((t) => (
-            <option key={t.id} value={t.id}>
-              {tableTitle(t)} ({t.name})
+          <option value="">{t('editor.chooseTable')}</option>
+          {tables.map((each) => (
+            <option key={each.id} value={each.id}>
+              {tableTitle(each)} ({each.name})
             </option>
           ))}
         </select>
@@ -663,7 +682,7 @@ function ColumnsOfTable({
       {chosen && (
         <fieldset className="edit-columns">
           <legend>
-            컬럼{keySize > 1 ? ` — 이 개념은 컬럼 ${keySize}개가 함께 하나를 가리킵니다` : ''}
+            {keySize > 1 ? t('editor.columnsTogether', { count: keySize }) : t('editor.columns')}
           </legend>
           {chosen.columns.map((c) => (
             <label key={c.name}>
@@ -699,15 +718,16 @@ export function ConceptBindButton({
   const [open, setOpen] = useState(false);
   const [table, setTable] = useState('');
   const [columns, setColumns] = useState<string[]>([]);
+  const { t } = useTranslation('knowledge');
   if (!draft) return null;
   return (
     <>
       <button type="button" className="edit-button" onClick={() => setOpen(true)}>
         <Plus size={13} aria-hidden="true" />
-        식별 컬럼 잇기
+        {t('editor.bindColumns')}
       </button>
       <EditDialog
-        title={`${concept.label} · 식별 컬럼 잇기`}
+        title={t('editor.bindTitle', { concept: concept.label })}
         open={open}
         onClose={() => setOpen(false)}
         onSave={() => {
@@ -716,10 +736,7 @@ export function ConceptBindButton({
           }
         }}
       >
-        <p className="edit-note">
-          고른 컬럼의 값이 {concept.label} 하나를 가리킨다고 알려 줍니다. 반영하면 그 테이블도 이
-          개념으로 이어지고, 같은 값은 어느 테이블에서든 같은 개체가 됩니다.
-        </p>
+        <p className="edit-note">{t('editor.bindNote', { concept: concept.label })}</p>
         <ColumnsOfTable
           tables={tables}
           table={table}
@@ -748,6 +765,7 @@ export function ConceptAddButton({
   const [synonyms, setSynonyms] = useState('');
   const [table, setTable] = useState('');
   const [columns, setColumns] = useState<string[]>([]);
+  const { t } = useTranslation('knowledge');
   if (!draft) return null;
   const taken = concepts.some((c) => c.name === name);
   const valid = /^[a-z][a-z0-9_]{1,62}$/.test(name) && !taken && label.trim() !== '';
@@ -755,10 +773,10 @@ export function ConceptAddButton({
     <>
       <button type="button" className="edit-button" onClick={() => setOpen(true)}>
         <Plus size={13} aria-hidden="true" />
-        개념 추가
+        {t('editor.addConcept')}
       </button>
       <EditDialog
-        title="개념 추가"
+        title={t('editor.addConcept')}
         open={open}
         onClose={() => setOpen(false)}
         onSave={() => {
@@ -769,19 +787,23 @@ export function ConceptAddButton({
           }
         }}
       >
-        <Field label="이름">
-          <input value={label} placeholder="예: 길드" onChange={(e) => setLabel(e.target.value)} />
+        <Field label={t('editor.name')}>
+          <input
+            value={label}
+            placeholder={t('editor.conceptNamePlaceholder')}
+            onChange={(e) => setLabel(e.target.value)}
+          />
         </Field>
-        <Field label="영문 식별자 (소문자·숫자·_)">
+        <Field label={t('editor.identifier')}>
           <input
             value={name}
-            placeholder="예: guild"
+            placeholder={t('editor.identifierPlaceholder')}
             aria-invalid={Boolean(name) && !valid}
             onChange={(e) => setName(e.target.value.trim())}
           />
         </Field>
-        {taken && <p className="form-error">이미 있는 개념입니다.</p>}
-        <Field label="같은 뜻의 다른 말 (쉼표로 구분)">
+        {taken && <p className="form-error">{t('editor.conceptTaken')}</p>}
+        <Field label={t('editor.otherWords')}>
           <input value={synonyms} onChange={(e) => setSynonyms(e.target.value)} />
         </Field>
         <ColumnsOfTable
@@ -807,6 +829,7 @@ export function DraftButton({
   children: ReactNode;
   tone?: 'accept' | 'reject';
 }) {
+  const { t } = useTranslation('knowledge');
   const draft = useDraft();
   if (!draft) return null;
   const queued = draft.changes.some((c) => JSON.stringify(c) === JSON.stringify(change));
@@ -818,7 +841,7 @@ export function DraftButton({
       onClick={() => draft.add(change)}
     >
       {queued ? <Check size={13} aria-hidden="true" /> : null}
-      {queued ? '변경에 담김' : children}
+      {queued ? t('editor.queued') : children}
     </button>
   );
 }
@@ -831,6 +854,7 @@ export function DraftBar({
   projectId: string;
   snapshot: KnowledgeSnapshot;
 }) {
+  const { t } = useTranslation('knowledge');
   const draft = useDraft();
   const queryClient = useQueryClient();
   const [reviewing, setReviewing] = useState(false);
@@ -854,40 +878,44 @@ export function DraftBar({
   return (
     <>
       <div className="draft-bar" role="status">
-        <strong>변경 {draft.changes.length}개</strong>
-        <span>아직 반영되지 않았습니다.</span>
+        <strong>{t('draft.count', { count: draft.changes.length })}</strong>
+        <span>{t('draft.notApplied')}</span>
         <Button variant="secondary" onClick={draft.clear}>
-          모두 취소
+          {t('draft.discardAll')}
         </Button>
         <Button onClick={() => setReviewing(true)}>
-          검토하고 {draft.canApply ? '반영' : '제안'}
+          {draft.canApply ? t('draft.reviewApply') : t('draft.reviewPropose')}
         </Button>
       </div>
       <Dialog
         open={reviewing}
-        title={draft.canApply ? '변경을 검토하고 반영' : '변경을 제안'}
+        title={draft.canApply ? t('draft.reviewTitleApply') : t('draft.reviewTitlePropose')}
         onClose={() => setReviewing(false)}
         className="edit-dialog"
       >
         <div className="edit-form">
           <p className="edit-note">
             {draft.canApply
-              ? `반영하면 새 지식 버전(v${snapshot.version + 1})이 되고, 다음 질문부터 쓰입니다. 다시 분석해도 사람이 고친 내용이 이깁니다.`
-              : '편집 권한이 있는 사람이 검토해 반영합니다.'}
+              ? t('draft.applyNote', { version: snapshot.version + 1 })
+              : t('draft.proposeNote')}
           </p>
           <ol className="draft-list">
             {draft.changes.map((change, index) => (
               <li key={index}>
                 <span>{describeChange(change, snapshot)}</span>
-                <button type="button" aria-label="이 변경 빼기" onClick={() => draft.remove(index)}>
+                <button
+                  type="button"
+                  aria-label={t('draft.removeChange')}
+                  onClick={() => draft.remove(index)}
+                >
                   <X size={14} aria-hidden="true" />
                 </button>
               </li>
             ))}
           </ol>
-          <Field label="무엇을 바꿨나요 (선택)">
+          <Field label={t('draft.whatChanged')}>
             <input
-              placeholder="예: 매출 정의에서 테스트 계정 제외"
+              placeholder={t('draft.whatChangedPlaceholder')}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
             />
@@ -899,14 +927,14 @@ export function DraftBar({
           )}
           <div className="edit-actions">
             <Button variant="secondary" onClick={() => setReviewing(false)}>
-              더 고치기
+              {t('draft.keepEditing')}
             </Button>
             <Button disabled={send.isPending} onClick={() => send.mutate()}>
               {send.isPending
-                ? '저장 중'
+                ? t('draft.saving')
                 : draft.canApply
-                  ? `반영하기 (v${snapshot.version + 1})`
-                  : '제안 보내기'}
+                  ? t('draft.apply', { version: snapshot.version + 1 })
+                  : t('draft.send')}
             </Button>
           </div>
         </div>
@@ -923,12 +951,13 @@ export function usePendingChanges(projectId: string) {
   });
 }
 
-const waitedSince = new Intl.DateTimeFormat('ko', {
-  month: 'short',
-  day: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-});
+const waitedSince = () =>
+  new Intl.DateTimeFormat(locale(), {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 
 /**
  * Change sets waiting for an editor: words taught in conversations and proposals people
@@ -939,7 +968,7 @@ export function PendingChanges({
   projectId,
   snapshot,
   origin,
-  title = '반영을 기다리는 변경',
+  title,
 }: {
   projectId: string;
   snapshot: KnowledgeSnapshot;
@@ -947,6 +976,7 @@ export function PendingChanges({
   origin?: string;
   title?: string;
 }) {
+  const { t } = useTranslation('knowledge');
   const draft = useDraft();
   const queryClient = useQueryClient();
   const all = usePendingChanges(projectId);
@@ -980,12 +1010,9 @@ export function PendingChanges({
   return (
     <section className="pending-changes">
       <h4>
-        {title} {pending.data.length}
+        {title ?? t('pending.title')} {pending.data.length}
       </h4>
-      <p className="inspector-note">
-        대화에서 배운 용어와 사람이 보낸 제안입니다. 가르친 사람의 질문에는 이미 쓰이고, 반영하면
-        모두의 질문에 쓰입니다. 골라서 한 번에 반영하면 버전은 하나만 올라갑니다.
-      </p>
+      <p className="inspector-note">{t('pending.note')}</p>
       <ul className="item-list">
         {pending.data.map((change) => (
           <li key={change.id} className="item proposal">
@@ -993,7 +1020,7 @@ export function PendingChanges({
               {draft?.canApply && (
                 <input
                   type="checkbox"
-                  aria-label={`${change.title} 반영에 포함`}
+                  aria-label={t('pending.include', { title: change.title })}
                   checked={!left.has(change.id)}
                   onChange={() => toggle(change.id)}
                 />
@@ -1002,11 +1029,11 @@ export function PendingChanges({
                 <strong>{change.title}</strong>
                 <small className="pending-origin">
                   {change.origin?.startsWith('conversation:')
-                    ? '대화에서'
+                    ? t('pending.fromConversation')
                     : change.origin?.startsWith('document:')
-                      ? '문서에서'
-                      : '제안'}{' '}
-                  · {change.author} · {waitedSince.format(new Date(change.created_at))}
+                      ? t('pending.fromDocument')
+                      : t('pending.proposal')}{' '}
+                  · {change.author} · {waitedSince().format(new Date(change.created_at))}
                 </small>
                 <ul className="proposal-changes">
                   {change.changes.map((c, i) => (
@@ -1020,7 +1047,7 @@ export function PendingChanges({
                 disabled={busy}
                 onClick={() => discard.mutate(change.id)}
               >
-                거두기
+                {t('pending.withdraw')}
               </button>
             </div>
           </li>
@@ -1030,7 +1057,7 @@ export function PendingChanges({
         <div className="pending-apply">
           <Button disabled={busy || chosen.length === 0} onClick={() => apply.mutate(chosen)}>
             <Check size={15} aria-hidden="true" />
-            선택한 {chosen.length}건 반영 (v{snapshot.version + 1})
+            {t('pending.applyChosen', { count: chosen.length, version: snapshot.version + 1 })}
           </Button>
         </div>
       )}

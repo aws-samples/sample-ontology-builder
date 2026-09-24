@@ -12,4 +12,26 @@ export default tseslint.config(
     plugins: { 'react-hooks': reactHooks },
     rules: reactHooks.configs.recommended.rules,
   },
+  {
+    // Every word on the screen comes from src/i18n/locales: no Korean anywhere else.
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/i18n/**', 'src/**/*.test.{ts,tsx}', 'src/test-setup.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'Literal[value=/[가-힣]/]',
+          message: '화면 문구는 src/i18n/locales에 두고 t()로 씁니다.',
+        },
+        {
+          selector: 'TemplateElement[value.raw=/[가-힣]/]',
+          message: '화면 문구는 src/i18n/locales에 두고 t()로 씁니다.',
+        },
+        {
+          selector: 'JSXText[value=/[가-힣]/]',
+          message: '화면 문구는 src/i18n/locales에 두고 t()로 씁니다.',
+        },
+      ],
+    },
+  },
 );

@@ -1,8 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { AlertCircle, ArrowDownUp, FolderOpen, Plus, RefreshCw, Search, X } from 'lucide-react';
 import { useId, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useSession } from '../../app/auth';
 import { Button } from '../../components/Button';
+import { locale } from '../../i18n';
 import { projectsApi, type Project } from '../../lib/projects';
 import { CreateProjectDialog } from './CreateProjectDialog';
 import { ProjectCard } from './ProjectCard';
@@ -11,18 +13,19 @@ import './projects.css';
 
 type Sort = 'recent' | 'name';
 
-const collator = new Intl.Collator('ko', { sensitivity: 'base', numeric: true });
-
 function visibleProjects(projects: Project[], filter: string, sort: Sort) {
-  const search = filter.trim().toLocaleLowerCase('ko');
+  const lang = locale();
+  const collator = new Intl.Collator(lang, { sensitivity: 'base', numeric: true });
+  const search = filter.trim().toLocaleLowerCase(lang);
   return projects
-    .filter((p) => `${p.name} ${p.description}`.toLocaleLowerCase('ko').includes(search))
+    .filter((p) => `${p.name} ${p.description}`.toLocaleLowerCase(lang).includes(search))
     .sort((a, b) =>
       sort === 'name' ? collator.compare(a.name, b.name) : b.updated_at.localeCompare(a.updated_at),
     );
 }
 
 export function ProjectsPage() {
+  const { t } = useTranslation('projects');
   const headingId = useId();
   const [filter, setFilter] = useState('');
   const [sort, setSort] = useState<Sort>('recent');
@@ -39,7 +42,7 @@ export function ProjectsPage() {
   if (projects.isPending) {
     return (
       <p className="projects-loading" role="status">
-        프로젝트를 불러오는 중
+        {t('loading')}
       </p>
     );
   }
@@ -56,17 +59,18 @@ export function ProjectsPage() {
     <div className="projects-page">
       <div className="page-heading">
         <div>
-          <h1>지식을 연결하고, 답을 발견하세요.</h1>
-          <p>데이터·문서·API를 하나의 맥락으로 엮어, 질문을 근거 있는 답으로 이어갑니다.</p>
+          <h1>{t('heading')}</h1>
+          <p>{t('lede')}</p>
         </div>
         <Button className="projects-create" onClick={() => setCreating(true)}>
-          <Plus size={17} aria-hidden="true" />새 프로젝트
+          <Plus size={17} aria-hidden="true" />
+          {t('new')}
         </Button>
       </div>
 
       <div className="projects-toolbar">
         <h2 id={headingId}>
-          모든 프로젝트
+          {t('shell.allProjects', { ns: 'common' })}
           {projects.isSuccess && <span className="projects-total">{all.length}</span>}
         </h2>
         <div className="projects-controls">
@@ -74,16 +78,16 @@ export function ProjectsPage() {
             <Search size={17} aria-hidden="true" />
             <input
               type="search"
-              aria-label="프로젝트 검색"
+              aria-label={t('search')}
               value={filter}
               onChange={(event) => setFilter(event.target.value)}
-              placeholder="이름 또는 설명으로 검색"
+              placeholder={t('searchPlaceholder')}
             />
             {filter && (
               <button
                 type="button"
                 className="projects-clear"
-                aria-label="검색 지우기"
+                aria-label={t('clearSearch')}
                 onClick={() => setFilter('')}
               >
                 <X size={16} aria-hidden="true" />
@@ -93,12 +97,12 @@ export function ProjectsPage() {
           <label className="projects-sort">
             <ArrowDownUp size={16} aria-hidden="true" />
             <select
-              aria-label="프로젝트 정렬"
+              aria-label={t('sort')}
               value={sort}
               onChange={(event) => setSort(event.target.value as Sort)}
             >
-              <option value="recent">최근 업데이트</option>
-              <option value="name">이름순</option>
+              <option value="recent">{t('sortRecent')}</option>
+              <option value="name">{t('sortName')}</option>
             </select>
           </label>
         </div>
@@ -108,21 +112,21 @@ export function ProjectsPage() {
         <div className="projects-error" role="alert">
           <AlertCircle size={21} aria-hidden="true" />
           <div>
-            <strong>확인이 필요합니다</strong>
+            <strong>{t('errorTitle')}</strong>
             <p>{projects.error.message}</p>
           </div>
           <Button variant="secondary" onClick={() => void projects.refetch()}>
             <RefreshCw size={15} aria-hidden="true" />
-            다시 시도
+            {t('retry')}
           </Button>
         </div>
       ) : shown.length === 0 ? (
         <div className="projects-empty">
           <FolderOpen size={27} aria-hidden="true" />
-          <h3>일치하는 프로젝트가 없습니다</h3>
-          <p>다른 검색어를 입력해 주세요.</p>
+          <h3>{t('noMatch')}</h3>
+          <p>{t('noMatchHint')}</p>
           <Button variant="secondary" onClick={() => setFilter('')}>
-            검색 지우기
+            {t('clearSearch')}
           </Button>
         </div>
       ) : (

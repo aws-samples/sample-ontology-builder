@@ -1,6 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import i18n, { locale } from '../../i18n';
 import { conceptGraph } from '../../lib/concept-graph';
 import { knowledgeApi, tableTitle } from '../../lib/knowledge';
 import { ConceptFocusMap } from './ConceptFocusMap';
@@ -19,8 +21,6 @@ import { KnowledgeInspector } from './KnowledgeInspector';
 import { listCount } from './KnowledgeLists';
 import { KnowledgeMap } from './KnowledgeMap';
 import { useDocumentSources } from '../documents/useDocumentSources';
-
-const dateTime = new Intl.DateTimeFormat('ko', { dateStyle: 'medium', timeStyle: 'short' });
 
 export function useKnowledge(projectId: string) {
   return useQuery({
@@ -52,18 +52,22 @@ function describe(view: View, now: View, scope: KnowledgeScope, mode: KnowledgeM
   const key = (f: Focus | null) => (!f ? '' : f.kind === 'list' ? f.list : `${f.kind}:${f.id}`);
   // Going back only folds the map up again: say so, not the table that stays open.
   if (key(focus) === key(now.focus) && !sameDrill(drill, now.drill)) {
-    if (!drill) return mode === 'graph' ? '지식 그래프' : '전체 지도';
-    return drill.kind === 'table' ? `${title(drill.id)} 컬럼` : `${concept(drill.id)} 테이블`;
+    if (!drill) return i18n.t(mode === 'graph' ? 'concepts:view.graph' : 'concepts:view.map');
+    return drill.kind === 'table'
+      ? i18n.t('concepts:view.columns', { table: title(drill.id) })
+      : i18n.t('concepts:view.conceptTables', { concept: concept(drill.id) });
   }
-  if (!focus) return '지식 요약';
+  if (!focus) return i18n.t('concepts:view.summary');
   if (focus.kind === 'list') return LIST_TITLE[focus.list];
   if (focus.kind === 'table') return title(focus.id);
   if (focus.kind === 'concept') return concept(focus.id);
   if (focus.kind === 'document') {
-    return scope.documents.find((d) => d.id === focus.id)?.name ?? '문서';
+    return scope.documents.find((d) => d.id === focus.id)?.name ?? i18n.t('concepts:view.document');
   }
   const join = scope.snapshot.joins.find((j) => j.id === focus.id);
-  return join ? `${title(join.child_table)} → ${title(join.parent_table)}` : '조인';
+  return join
+    ? `${title(join.child_table)} → ${title(join.parent_table)}`
+    : i18n.t('concepts:view.join');
 }
 
 /**
@@ -90,6 +94,7 @@ export function KnowledgeView({
   /** Opened on this (a concept or a list picked in the knowledge panel). */
   initial?: View;
 }) {
+  const { t } = useTranslation('concepts');
   const knowledge = useKnowledge(projectId);
   const documents = useDocumentSources(projectId, mode === 'graph');
   const pending = usePendingChanges(projectId);
@@ -125,25 +130,21 @@ export function KnowledgeView({
     };
   }, [knowledge.data, sourceId, documents]);
 
-  if (knowledge.isPending) return <p className="page-status">지식을 불러오는 중</p>;
+  if (knowledge.isPending) return <p className="page-status">{t('view.loading')}</p>;
   if (knowledge.isError || !scope) {
-    return (
-      <p className="sources-empty-copy">분석이 끝나 지식이 반영되면 여기에 지도가 나타납니다.</p>
-    );
+    return <p className="sources-empty-copy">{t('view.empty')}</p>;
   }
   if (!scope.tables.length) {
-    return (
-      <p className="sources-empty-copy">이 소스의 테이블은 아직 지식에 반영되지 않았습니다.</p>
-    );
+    return <p className="sources-empty-copy">{t('view.noTables')}</p>;
   }
-  const words = search.trim().toLocaleLowerCase('ko');
+  const words = search.trim().toLocaleLowerCase(locale());
   const highlight = words
     ? new Set(
         scope.tables
           .filter((t) =>
             [t.label, t.name, t.description, ...t.columns.map((c) => `${c.label} ${c.name}`)]
               .join(' ')
-              .toLocaleLowerCase('ko')
+              .toLocaleLowerCase(locale())
               .includes(words),
           )
           .map((t) => t.id),
@@ -156,7 +157,7 @@ export function KnowledgeView({
           .filter((c) =>
             [c.concept.label, c.concept.name, ...c.concept.synonyms]
               .join(' ')
-              .toLocaleLowerCase('ko')
+              .toLocaleLowerCase(locale())
               .includes(words),
           )
           .map((c) => `c:${c.concept.name}`),
@@ -251,22 +252,24 @@ export function KnowledgeView({
             <Search size={15} aria-hidden="true" />
             <input
               type="search"
-              aria-label={mode === 'graph' ? '개념·테이블·컬럼 검색' : '테이블·컬럼 검색'}
-              placeholder={
-                mode === 'graph'
-                  ? '개념·테이블·컬럼 찾기 (예: 유저, guid)'
-                  : '테이블·컬럼 찾기 (예: 국가, guid)'
-              }
+              aria-label={mode === 'graph' ? t('view.searchGraph') : t('view.searchMap')}
+              placeholder={mode === 'graph' ? t('view.findGraph') : t('view.findMap')}
               value={search}
               onChange={(event) => setSearch(event.target.value)}
             />
             {mode === 'graph'
-              ? graphHighlight && <small>{graphHighlight.size}개</small>
-              : highlight && <small>{highlight.size}개</small>}
+              ? graphHighlight && <small>{t('view.found', { count: graphHighlight.size })}</small>
+              : highlight && <small>{t('view.found', { count: highlight.size })}</small>}
           </label>
           <span className="knowledge-version">
-            지식 v{version.version} · {version.applied === 'automatic' ? '자동 반영' : '승인 반영'}{' '}
-            · {dateTime.format(new Date(version.created_at))}
+            {t('view.version', {
+              version: version.version,
+              applied: version.applied === 'automatic' ? t('view.automatic') : t('view.approved'),
+              date: new Intl.DateTimeFormat(locale(), {
+                dateStyle: 'medium',
+                timeStyle: 'short',
+              }).format(new Date(version.created_at)),
+            })}
           </span>
         </div>
         <DraftBar projectId={projectId} snapshot={scope.snapshot} />
@@ -280,7 +283,7 @@ export function KnowledgeView({
                 joins={scope.joins}
                 focus={view.focus}
                 words={words}
-                overview={mode === 'graph' ? '지식 그래프' : '전체 지도'}
+                overview={mode === 'graph' ? t('view.graph') : t('view.map')}
                 onFocus={focusOn}
                 onDrill={(id) => drillInto({ kind: 'table', id })}
                 onOverview={overview}
@@ -323,7 +326,7 @@ export function KnowledgeView({
               />
             )}
           </div>
-          <aside ref={inspector} className="knowledge-inspector" aria-label="선택한 항목">
+          <aside ref={inspector} className="knowledge-inspector" aria-label={t('view.selected')}>
             <KnowledgeInspector
               mode={mode}
               scope={scope}

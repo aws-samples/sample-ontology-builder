@@ -1,3 +1,4 @@
+import i18n from '../../i18n';
 import type { ConceptGraph, DocumentSource } from '../../lib/concept-graph';
 import type {
   JoinKnowledge,
@@ -36,13 +37,21 @@ export type Drill = { kind: 'table' | 'concept'; id: string };
 /** One step of the view: what is inspected, and what the map is drilled into. */
 export type View = { focus: Focus | null; drill: Drill | null };
 
-export const LIST_TITLE: Record<ListKind, string> = {
-  concepts: '개념',
-  tables: '테이블',
-  joins: '확인된 조인',
-  metrics: '지표',
-  codes: '코드 목록',
-  terms: '배운 용어',
-  proposals: '검토할 변경 제안',
-  reviews: '확인할 개념',
-};
+const LISTS: ListKind[] = [
+  'concepts',
+  'tables',
+  'joins',
+  'metrics',
+  'codes',
+  'terms',
+  'proposals',
+  'reviews',
+];
+
+/** Each list's title, in the screen's language at the time it is read. */
+export const LIST_TITLE = Object.defineProperties(
+  {},
+  Object.fromEntries(
+    LISTS.map((list) => [list, { enumerable: true, get: () => i18n.t(`concepts:lists.${list}`) }]),
+  ),
+) as Readonly<Record<ListKind, string>>;

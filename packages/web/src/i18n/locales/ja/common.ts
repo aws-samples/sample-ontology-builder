@@ -1,0 +1,20 @@
+import type { Messages } from '../../messages';
+import type ko from '../ko/common';
+
+export default {
+  language: { label: '表示言語' },
+  loading: '読み込み中',
+  close: '閉じる',
+  configFailed: '設定を読み込めませんでした: {{message}}',
+  shell: {
+    allProjects: 'すべてのプロジェクト',
+    backToProjects: 'すべてのプロジェクトに戻る: {{name}}',
+    brand: 'Knoria プロジェクト',
+  },
+  account: { label: 'アカウント: {{name}}', signOut: 'ログアウト' },
+  auth: { failed: 'ログインに失敗しました: {{message}}', signingIn: 'ログイン中' },
+  upload: {
+    failed: 'アップロードに失敗しました ({{status}})',
+    disconnected: 'アップロード中に接続が切れました。',
+  },
+} satisfies Messages<typeof ko>;

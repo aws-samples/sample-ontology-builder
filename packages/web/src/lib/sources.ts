@@ -1,3 +1,4 @@
+import i18n from '../i18n';
 import { putFile, request } from './api';
 
 export type AthenaGlueAccess = {
@@ -54,15 +55,15 @@ export type Source =
 
 function catalogLabel(config: AthenaGlueConfig): string {
   if (config.table_bucket) return `S3 Tables ${config.table_bucket} · `;
-  if (config.catalog) return `카탈로그 ${config.catalog} · `;
+  if (config.catalog) return `${i18n.t('sources:summary.catalog', { name: config.catalog })} · `;
   return '';
 }
 
 /** What a source reads from, in one line. */
 export function sourceSummary(source: Source): string {
-  const tables = `테이블 ${source.capture?.table_count ?? 0}개`;
+  const tables = i18n.t('sources:summary.tables', { count: source.capture?.table_count ?? 0 });
   return source.kind === 'csv_upload'
-    ? `CSV 파일 ${source.config.tables.length}개 · ${tables}`
+    ? `${i18n.t('sources:summary.csvFiles', { count: source.config.tables.length })} · ${tables}`
     : `${catalogLabel(source.config)}${source.config.databases.join(' · ')} · ${tables}`;
 }
 

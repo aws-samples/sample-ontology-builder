@@ -1,5 +1,6 @@
 import { ArrowLeft, ArrowRight, Database, FileSpreadsheet, Plus } from 'lucide-react';
 import { useState, type CSSProperties } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { runProgress } from '../../lib/analyses';
@@ -11,21 +12,22 @@ import { SourceDetail } from '../source/SourceDetail';
 import type { View } from '../source/knowledge-focus';
 import { displayValue, type SourceKind, type SourceSummary } from './KnowledgePanel';
 
-const COMING: Partial<Record<SourceKind, string>> = {
-  apis: 'API를 등록하면 데이터의 식별자로 최신 값을 조회합니다. 다음 단계에서 제공합니다.',
+const COMING: Partial<Record<SourceKind, 'modal.comingApis'>> = {
+  apis: 'modal.comingApis',
 };
 
 function SourceStatus({ projectId, sourceId }: { projectId: string; sourceId: string }) {
+  const { t } = useTranslation('sources');
   const run = useLatestAnalysis(projectId, sourceId).data;
   if (!run) return null;
   return (
     <span className="source-status" data-status={run.status}>
       <span className="activity-dot" aria-hidden="true" />
       {run.status === 'running'
-        ? `분석 중 · ${runProgress(run)}`
+        ? t('status.running', { progress: runProgress(run) })
         : run.status === 'succeeded'
-          ? `분석 완료 · 지식 v${run.knowledge_version ?? ''}`
-          : '분석 실패'}
+          ? t('status.succeeded', { version: run.knowledge_version ?? '' })
+          : t('status.failed')}
     </span>
   );
 }
@@ -43,13 +45,12 @@ function DatabaseView({
   onConnect: () => void;
   onOpen: (sourceId: string) => void;
 }) {
-  if (!sources) return <p className="page-status">불러오는 중</p>;
+  const { t } = useTranslation(['sources', 'common']);
+  if (!sources) return <p className="page-status">{t('common:loading')}</p>;
   return (
     <>
       {sources.length === 0 ? (
-        <p className="sources-empty-copy">
-          아직 연결된 데이터가 없습니다. Glue·S3 Tables를 연결하거나 CSV 파일을 올려 시작하세요.
-        </p>
+        <p className="sources-empty-copy">{t('modal.empty')}</p>
       ) : (
         <ul className="database-rows">
           {sources.map((source) => (
@@ -65,7 +66,7 @@ function DatabaseView({
                 <SourceStatus projectId={projectId} sourceId={source.id} />
               </span>
               <Button variant="secondary" onClick={() => onOpen(source.id)}>
-                분석·지식 보기
+                {t('modal.openSource')}
                 <ArrowRight size={15} aria-hidden="true" />
               </Button>
             </li>
@@ -76,7 +77,7 @@ function DatabaseView({
         <div className="sources-modal-actions">
           <Button variant={sources.length === 0 ? 'primary' : 'secondary'} onClick={onConnect}>
             <Plus size={16} aria-hidden="true" />
-            연결하기
+            {t('modal.connect')}
           </Button>
         </div>
       )}
@@ -118,6 +119,7 @@ export function SourcesModal({
   onClose: () => void;
   onConnect: () => void;
 }) {
+  const { t } = useTranslation('sources');
   const chosen = items.find((item) => item.kind === selected);
   // A document opened from the knowledge graph opens in the documents view.
   const [document, setDocument] = useState<string | null>(null);
@@ -130,7 +132,10 @@ export function SourcesModal({
   return (
     <Dialog
       open={open}
-      title={source?.name ?? (knowledge ? '지식 그래프' : (chosen?.title ?? '소스'))}
+      title={
+        source?.name ??
+        (knowledge ? t('modal.knowledgeGraph') : (chosen?.title ?? t('modal.sources')))
+      }
       onClose={onClose}
       className={`sources-modal${wide ? ' sources-modal-wide' : ''}${
         documents ? ` sources-modal-documents${reading ? ' sources-modal-stage' : ''}` : ''
@@ -145,13 +150,13 @@ export function SourcesModal({
             onClick={() => onOpenSource(undefined)}
           >
             <ArrowLeft size={15} aria-hidden="true" />
-            데이터베이스 목록
+            {t('modal.backToDatabases')}
           </button>
           <SourceDetail projectId={projectId} sourceId={sourceId} canEdit={canEdit} />
         </div>
       ) : knowledge ? (
         <div className="sources-modal-view" key="knowledge">
-          <p className="sources-modal-intro">업무 개념과 그 관계, 지표와 배운 용어</p>
+          <p className="sources-modal-intro">{t('modal.knowledgeIntro')}</p>
           <KnowledgeView
             projectId={projectId}
             mode="graph"
@@ -167,7 +172,7 @@ export function SourcesModal({
         <div className="sources-modal-view" key={chosen.kind}>
           <button type="button" className="sources-modal-back" onClick={() => onSelect(undefined)}>
             <ArrowLeft size={15} aria-hidden="true" />
-            소스 목록
+            {t('modal.backToSources')}
           </button>
           <p className="sources-modal-intro">{chosen.caption}</p>
           {chosen.kind === 'databases' ? (
@@ -186,19 +191,19 @@ export function SourcesModal({
               onOpenedChange={setReading}
             />
           ) : (
-            <p className="sources-empty-copy">{COMING[chosen.kind]}</p>
+            <p className="sources-empty-copy">{COMING[chosen.kind] && t(COMING[chosen.kind]!)}</p>
           )}
         </div>
       ) : (
         <div className="sources-modal-view" key="directory">
-          <p className="sources-modal-intro">소스를 선택해 자세히 살펴보세요.</p>
+          <p className="sources-modal-intro">{t('modal.directoryIntro')}</p>
           <div className="sources-directory">
             {items.map((item) => (
               <button
                 key={item.kind}
                 type="button"
                 className={`sources-category sources-category-${item.kind}`}
-                aria-label={`${item.title} 보기`}
+                aria-label={t('modal.view', { title: item.title })}
                 onClick={() => onSelect(item.kind)}
               >
                 <span className="sources-symbol" aria-hidden="true">
@@ -209,10 +214,10 @@ export function SourcesModal({
                   <span className="sources-category-caption">
                     {item.caption} ·{' '}
                     {item.value === null
-                      ? '준비 중'
+                      ? t('modal.comingSoon')
                       : item.kind === 'databases' && item.value === 0
-                        ? '데이터베이스를 연결해 시작하세요'
-                        : '요약 보기'}
+                        ? t('modal.connectToStart')
+                        : t('modal.summary')}
                   </span>
                 </span>
                 <span className="sources-category-value">{displayValue(item.value)}</span>

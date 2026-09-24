@@ -1,3 +1,4 @@
+import i18n from '../i18n';
 import { putFile, request } from './api';
 
 // A document, the segments it is cut into, and what its analysis asserts, each claim
@@ -193,20 +194,17 @@ export const documentsApi = {
     request<void>(one(projectId, id), { method: 'DELETE' }),
 };
 
-export const STAGE: Record<DocumentStage, string> = {
-  prepare: '원문 나누기',
-  extract: '내용 읽기',
-  resolve: '데이터와 잇기',
-  publish: '지식에 반영',
-  done: '완료',
-};
+/** A stage of a document's analysis, in words. */
+export function stageLabel(stage: DocumentStage): string {
+  return i18n.t(`documents:stage.${stage}`);
+}
 
-/** "내용 읽기 2/4" while analysing; the stage alone otherwise. */
+/** "Reading 2/4" while analysing; the stage alone otherwise. */
 export function documentProgress(doc: DocumentRecord): string {
-  if (doc.status === 'failed') return '분석 실패';
-  if (doc.status === 'analyzed') return '분석 완료';
-  if (doc.status === 'uploaded') return '올리는 중';
-  const stage = doc.stage ? STAGE[doc.stage] : '준비';
+  if (doc.status === 'failed') return i18n.t('documents:progress.failed');
+  if (doc.status === 'analyzed') return i18n.t('documents:progress.analyzed');
+  if (doc.status === 'uploaded') return i18n.t('documents:progress.uploading');
+  const stage = doc.stage ? stageLabel(doc.stage) : i18n.t('documents:progress.preparing');
   return doc.stage === 'extract' && doc.segments
     ? `${stage} ${doc.extracted}/${doc.segments}`
     : stage;
@@ -216,15 +214,16 @@ export function documentProgress(doc: DocumentRecord): string {
 export function documentKind(doc: DocumentRecord): string {
   const type = doc.media_type;
   if (type === 'application/pdf') return 'PDF';
-  if (type.startsWith('image/')) return '이미지';
-  if (type.startsWith('audio/')) return '음성';
-  if (type.startsWith('video/')) return '영상';
-  if (type.includes('presentation')) return '슬라이드';
-  if (type.includes('spreadsheet') || type.includes('excel')) return '스프레드시트';
-  if (type.includes('word')) return '문서(Word)';
+  if (type.startsWith('image/')) return i18n.t('documents:kind.image');
+  if (type.startsWith('audio/')) return i18n.t('documents:kind.audio');
+  if (type.startsWith('video/')) return i18n.t('documents:kind.video');
+  if (type.includes('presentation')) return i18n.t('documents:kind.slides');
+  if (type.includes('spreadsheet') || type.includes('excel'))
+    return i18n.t('documents:kind.spreadsheet');
+  if (type.includes('word')) return i18n.t('documents:kind.word');
   if (type === 'text/html') return 'HTML';
-  if (type === 'text/markdown') return '마크다운';
-  return '텍스트';
+  if (type === 'text/markdown') return i18n.t('documents:kind.markdown');
+  return i18n.t('documents:kind.text');
 }
 
 /**
@@ -236,9 +235,12 @@ export function linkKind(link: EntityLink): 'data' | 'model' | 'term' | 'documen
   if (link.by === 'none') return 'none';
   if (link.by === 'document') return 'document';
   if (link.by === 'term') return 'term';
-  return link.reason.startsWith('모델이 알려진 이름으로 읽음') ? 'model' : 'data';
+  return MODEL_READ_MARK.test(link.reason) ? 'model' : 'data';
 }
 
+// The marker the API writes (in Korean) before a reason the model read: data, not a
+// word of the screen.
+const MODEL_READ_MARK = /^모델이 알려진 이름으로 읽음/;
 const MODEL_READ = /^모델이 알려진 이름으로 읽음\s*·\s*/;
 
 /** The link's reason without the "the model read it as a known name" marker. */
@@ -258,15 +260,17 @@ export function shortIri(iri: string): string {
 
 type Place = Pick<Segment, 'kind' | 'page' | 'index' | 'start_s' | 'end_s'>;
 
-/** Where a segment is, as people count: 3쪽, 슬라이드 2, 1:20–2:05. */
+/** Where a segment is, as people count: page 3, slide 2, 1:20–2:05. */
 export function segmentPlace(segment: Place): string {
-  if (segment.kind === 'page') return `${segment.page ?? segment.index + 1}쪽`;
-  if (segment.kind === 'slide') return `슬라이드 ${segment.page ?? segment.index + 1}`;
-  if (segment.kind === 'sheet') return `시트 ${segment.index + 1}`;
+  const number = segment.page ?? segment.index + 1;
+  if (segment.kind === 'page') return i18n.t('documents:place.page', { number });
+  if (segment.kind === 'slide') return i18n.t('documents:place.slide', { number });
+  if (segment.kind === 'sheet')
+    return i18n.t('documents:place.sheet', { number: segment.index + 1 });
   if (segment.start_s !== null) {
     const time = (s: number) =>
       `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
     return `${time(segment.start_s)}–${time(segment.end_s ?? segment.start_s)}`;
   }
-  return `조각 ${segment.index + 1}`;
+  return i18n.t('documents:place.segment', { number: segment.index + 1 });
 }

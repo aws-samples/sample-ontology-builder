@@ -1,12 +1,20 @@
+import i18n from '../i18n';
 import type { ColumnKnowledge, ColumnRole, JoinKnowledge, TableKnowledge } from './knowledge';
 
 export type Lane = 'event' | 'snapshot' | 'reference';
 
-export const LANES: { lane: Lane; title: string; caption: string }[] = [
-  { lane: 'event', title: '사건', caption: '결제·환불처럼 일어난 일, 한 행이 한 건' },
-  { lane: 'snapshot', title: '일별 상태', caption: '유저·캐릭터의 하루치 상태' },
-  { lane: 'reference', title: '기준정보', caption: '국가·서버·코드처럼 이름을 주는 표' },
-];
+/** The map's lanes; a title and caption are in the screen's language when read. */
+export const LANES: { lane: Lane; readonly title: string; readonly caption: string }[] = (
+  ['event', 'snapshot', 'reference'] as const
+).map((lane) => ({
+  lane,
+  get title() {
+    return i18n.t(`concepts:lanes.${lane}.title`);
+  },
+  get caption() {
+    return i18n.t(`concepts:lanes.${lane}.caption`);
+  },
+}));
 
 export const NODE_WIDTH = 236;
 export const NODE_HEIGHT = 58;

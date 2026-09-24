@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { FileSpreadsheet, Upload, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import {
@@ -11,14 +12,7 @@ import {
   type Source,
 } from '../../lib/sources';
 
-const TYPES: { value: ColumnType; label: string }[] = [
-  { value: 'string', label: '문자열' },
-  { value: 'bigint', label: '정수' },
-  { value: 'double', label: '실수' },
-  { value: 'date', label: '날짜' },
-  { value: 'timestamp', label: '일시' },
-  { value: 'boolean', label: '참/거짓' },
-];
+const TYPES: ColumnType[] = ['string', 'bigint', 'double', 'date', 'timestamp', 'boolean'];
 
 type Item = {
   key: string;
@@ -49,6 +43,7 @@ export function CsvUploadDialog({
   /** Files were accepted for import into this source. */
   onSaved?: (sourceId: string) => void;
 }) {
+  const { t } = useTranslation('sources');
   const queryClient = useQueryClient();
   const [items, setItems] = useState<Item[]>([]);
   const [name, setName] = useState('');
@@ -115,17 +110,16 @@ export function CsvUploadDialog({
   }
 
   return (
-    <Dialog open={open} title={source ? '파일 추가' : 'CSV 업로드'} onClose={close} wide>
+    <Dialog open={open} title={source ? t('detail.addFile') : t('csv.title')} onClose={close} wide>
       <form className="csv-upload" onSubmit={onSubmit}>
         <p className="connect-intro">
           <FileSpreadsheet size={16} aria-hidden="true" />
-          파일 하나가 테이블 하나가 됩니다. 첫 줄은 컬럼 이름이어야 하며, UTF-8과 CP949(엑셀 한글)
-          파일을 읽을 수 있습니다.
+          {t('csv.intro')}
         </p>
 
         <label className="csv-drop">
           <Upload size={20} aria-hidden="true" />
-          <span>파일 선택 (여러 개 가능)</span>
+          <span>{t('csv.choose')}</span>
           <input
             type="file"
             accept={ACCEPT}
@@ -145,7 +139,7 @@ export function CsvUploadDialog({
               <button
                 type="button"
                 className="csv-remove"
-                aria-label={`${item.file.name} 빼기`}
+                aria-label={t('csv.remove', { file: item.file.name })}
                 onClick={() => setItems((current) => current.filter((i) => i.key !== item.key))}
               >
                 <X size={15} aria-hidden="true" />
@@ -156,7 +150,11 @@ export function CsvUploadDialog({
                 {item.error}
               </p>
             ) : !item.preview || !item.spec ? (
-              <progress value={item.progress} max={1} aria-label={`${item.file.name} 업로드`} />
+              <progress
+                value={item.progress}
+                max={1}
+                aria-label={t('csv.upload', { file: item.file.name })}
+              />
             ) : (
               <TableEditor
                 preview={item.preview}
@@ -169,11 +167,11 @@ export function CsvUploadDialog({
 
         {!source && (
           <label className="field">
-            소스 이름
+            {t('csv.sourceName')}
             <input
               required
               maxLength={80}
-              placeholder="예: 운영팀 보조 데이터"
+              placeholder={t('csv.sourceNamePlaceholder')}
               value={name}
               onChange={(event) => setName(event.target.value)}
             />
@@ -186,13 +184,15 @@ export function CsvUploadDialog({
         )}
         <div className="connect-actions">
           <Button variant="ghost" onClick={close}>
-            취소
+            {t('csv.cancel')}
           </Button>
           <Button
             type="submit"
             disabled={ready.length === 0 || busy || (!source && !name.trim()) || submit.isPending}
           >
-            {submit.isPending ? '가져오는 중' : `테이블 ${ready.length}개 가져오기`}
+            {submit.isPending
+              ? t('detail.importing')
+              : t('csv.importTables', { count: ready.length })}
           </Button>
         </div>
       </form>
@@ -209,6 +209,7 @@ function TableEditor({
   spec: CsvTableSpec;
   onChange: (spec: CsvTableSpec) => void;
 }) {
+  const { t } = useTranslation('sources');
   const setColumn = (index: number, type: ColumnType) =>
     onChange({
       ...spec,
@@ -218,26 +219,28 @@ function TableEditor({
     <div className="csv-table-editor">
       <div className="csv-meta">
         <label className="field">
-          테이블 이름
+          {t('csv.tableName')}
           <input
             value={spec.table_name}
             pattern="[a-z_][a-z0-9_]*"
-            title="영문 소문자, 숫자, 밑줄"
+            title={t('csv.tableNamePattern')}
             onChange={(event) => onChange({ ...spec, table_name: event.target.value })}
           />
         </label>
         <span className="field-hint">
-          {preview.encoding === 'cp949' ? 'CP949' : 'UTF-8'} · 구분자{' '}
-          {preview.delimiter === '\t' ? '탭' : `"${preview.delimiter}"`}
+          {preview.encoding === 'cp949' ? 'CP949' : 'UTF-8'} ·{' '}
+          {t('csv.delimiter', {
+            delimiter: preview.delimiter === '\t' ? t('csv.tab') : `"${preview.delimiter}"`,
+          })}
         </span>
       </div>
       <table className="csv-columns">
         <thead>
           <tr>
-            <th>컬럼</th>
-            <th>원래 이름</th>
-            <th>예시</th>
-            <th>타입</th>
+            <th>{t('detail.column')}</th>
+            <th>{t('csv.sourceColumn')}</th>
+            <th>{t('csv.example')}</th>
+            <th>{t('detail.type')}</th>
           </tr>
         </thead>
         <tbody>
@@ -256,13 +259,13 @@ function TableEditor({
               </td>
               <td>
                 <select
-                  aria-label={`${column.name} 타입`}
+                  aria-label={t('csv.columnType', { column: column.name })}
                   value={column.type}
                   onChange={(event) => setColumn(index, event.target.value as ColumnType)}
                 >
-                  {TYPES.map((t) => (
-                    <option key={t.value} value={t.value}>
-                      {t.label}
+                  {TYPES.map((type) => (
+                    <option key={type} value={type}>
+                      {t(`csv.type.${type}`)}
                     </option>
                   ))}
                 </select>

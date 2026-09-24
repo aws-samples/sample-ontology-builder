@@ -1,4 +1,5 @@
 import { ArrowLeft, ArrowRight, ChevronRight, Network } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import type { ConceptGraph, ConceptInfo, DocumentSource } from '../../lib/concept-graph';
 import { describeMetric, tableTitle, type TableKnowledge } from '../../lib/knowledge';
 import { ConceptBindButton, ConceptEdit, DraftButton } from './KnowledgeEditor';
@@ -26,6 +27,7 @@ export function ConceptDetail({
   onFocus: Go;
   onDrill: (drill: Drill) => void;
 }) {
+  const { t } = useTranslation('concepts');
   const { concept } = info;
   const label = (name: string) =>
     graph.concepts.find((c) => c.concept.name === name)?.concept.label ?? name;
@@ -36,13 +38,13 @@ export function ConceptDetail({
     return table ? tableTitle(table) : id;
   };
   const tabs: { tab: ConceptTab; title: string; count?: number }[] = [
-    { tab: 'overview', title: '개요' },
+    { tab: 'overview', title: t('concept.tabOverview') },
     {
       tab: 'metrics',
-      title: '지표',
+      title: t('concept.tabMetrics'),
       count: info.metrics.filter((m) => m.status === 'valid').length,
     },
-    { tab: 'tables', title: '테이블', count: info.tables.length },
+    { tab: 'tables', title: t('concept.tabTables'), count: info.tables.length },
   ];
   const open = (next: ConceptTab) =>
     onFocus({ kind: 'concept', id: concept.name, tab: next }, true);
@@ -51,7 +53,7 @@ export function ConceptDetail({
     <div className="inspector">
       <header className="inspector-head">
         <p className="inspector-kind" data-kind="concept">
-          개념 · <code>{concept.name}</code>
+          {t('concept.kind')} · <code>{concept.name}</code>
         </p>
         <div className="inspector-title">
           <h3>{concept.label}</h3>
@@ -62,16 +64,14 @@ export function ConceptDetail({
           />
         </div>
         <p className="inspector-lead">
-          테이블 {info.tables.length}개에 나옵니다.
+          {t('concept.appears', { count: info.tables.length })}
           {info.records.length > 0
-            ? ` 그중 ${info.records.length}개 테이블은 한 행이 ${concept.label} 하나입니다.`
-            : ` 한 행이 ${concept.label} 하나인 테이블은 없고, 다른 테이블이 가리키기만 합니다.`}
-          {info.isolated && ' 다른 개념과 이어진 관계는 아직 없습니다.'}
+            ? t('concept.records', { count: info.records.length, label: concept.label })
+            : t('concept.noRecords', { label: concept.label })}
+          {info.isolated && t('concept.isolated')}
         </p>
         <p className="concept-key">
-          <span>
-            식별 컬럼 {concept.key_size}개 · 같은 {concept.label}는 어느 테이블에서든 한 IRI
-          </span>
+          <span>{t('concept.key', { count: concept.key_size, label: concept.label })}</span>
           <code>
             entity/{concept.name}/
             {(info.bindings.find((b) => b.identity && b.aligned) ?? info.bindings[0])?.columns
@@ -80,7 +80,7 @@ export function ConceptDetail({
           </code>
         </p>
         {concept.synonyms.length > 0 && (
-          <p className="chips" aria-label="이렇게도 부릅니다">
+          <p className="chips" aria-label={t('concept.synonyms')}>
             {concept.synonyms.map((s) => (
               <span key={s}>{s}</span>
             ))}
@@ -93,22 +93,22 @@ export function ConceptDetail({
             onClick={() => onDrill({ kind: 'concept', id: concept.name })}
           >
             <Network size={14} aria-hidden="true" />
-            어느 테이블의 어느 컬럼인지 펼쳐 보기
+            {t('concept.drill')}
           </button>
         )}
       </header>
 
-      <div className="inspector-tabs" role="tablist" aria-label="개념 지식">
-        {tabs.map((t) => (
+      <div className="inspector-tabs" role="tablist" aria-label={t('concept.tabs')}>
+        {tabs.map((item) => (
           <button
-            key={t.tab}
+            key={item.tab}
             type="button"
             role="tab"
-            aria-selected={tab === t.tab}
-            onClick={() => open(t.tab)}
+            aria-selected={tab === item.tab}
+            onClick={() => open(item.tab)}
           >
-            {t.title}
-            {t.count !== undefined && <span>{t.count}</span>}
+            {item.title}
+            {item.count !== undefined && <span>{item.count}</span>}
           </button>
         ))}
       </div>
@@ -117,8 +117,8 @@ export function ConceptDetail({
         {tab === 'overview' && (
           <>
             {[
-              { title: '이 개념이 가리키는 것', list: outgoing, other: 'to' as const },
-              { title: '이 개념을 가리키는 것', list: incoming, other: 'from' as const },
+              { title: t('concept.outgoing'), list: outgoing, other: 'to' as const },
+              { title: t('concept.incoming'), list: incoming, other: 'from' as const },
             ]
               .filter((group) => group.list.length)
               .map((group) => (
@@ -146,8 +146,12 @@ export function ConceptDetail({
                                 {r.label || r.columns.join(', ')}
                                 <em data-measured={r.join !== null}>
                                   {r.join
-                                    ? `측정된 조인${r.coverage !== null ? ` ${Math.round(r.coverage * 100)}%` : ''}`
-                                    : '분석 판단'}
+                                    ? r.coverage !== null
+                                      ? t('concept.measuredShare', {
+                                          share: Math.round(r.coverage * 100),
+                                        })
+                                      : t('concept.measured')
+                                    : t('concept.judged')}
                                 </em>
                                 <span>{title(r.table)}</span>
                               </small>
@@ -155,7 +159,7 @@ export function ConceptDetail({
                             {link.stated.map((kind) => (
                               <small key={kind.name} className="concept-relation">
                                 {kind.label}
-                                <em data-measured={false}>문서가 말함</em>
+                                <em data-measured={false}>{t('concept.stated')}</em>
                               </small>
                             ))}
                           </span>
@@ -168,7 +172,7 @@ export function ConceptDetail({
               ))}
             {info.documents.length > 0 && (
               <div className="item-refs">
-                <h6>이 개념을 말하는 문서</h6>
+                <h6>{t('concept.documents')}</h6>
                 {info.documents.map((id) => (
                   <button key={id} type="button" onClick={() => onFocus({ kind: 'document', id })}>
                     {documents.find((d) => d.id === id)?.name ?? id}
@@ -178,29 +182,25 @@ export function ConceptDetail({
             )}
             {info.terms.length > 0 && (
               <div className="item-refs learned">
-                <h6>대화에서 배운 용어</h6>
-                {info.terms.map((t) => (
+                <h6>{t('concept.terms')}</h6>
+                {info.terms.map((term) => (
                   <button
-                    key={t.term}
+                    key={term.term}
                     type="button"
                     onClick={() => onFocus({ kind: 'list', list: 'terms' })}
                   >
-                    #{t.term}
+                    #{term.term}
                   </button>
                 ))}
               </div>
             )}
             {!outgoing.length && !incoming.length && (
-              <p className="inspector-note">
-                이 개념과 이어진 다른 개념이 없습니다: 이 개념의 테이블을 가리키는 측정된 조인도, 이
-                개념의 테이블에 있는 다른 개념의 식별 컬럼도 없습니다. 실제로 연결이 있다면 지식
-                편집에서 식별 컬럼을 이어 주세요.
-              </p>
+              <p className="inspector-note">{t('concept.noLinks')}</p>
             )}
             {concept.problems.length > 0 && (
               <section className="item-group">
                 <h5>
-                  확인이 필요한 점 <span>{concept.problems.length}</span>
+                  {t('concept.problems')} <span>{concept.problems.length}</span>
                 </h5>
                 <ul className="concept-problems">
                   {concept.problems.map((p) => (
@@ -243,7 +243,7 @@ export function ConceptDetail({
               })}
             </ul>
           ) : (
-            <p className="inspector-note">이 개념에서 만든 지표가 없습니다.</p>
+            <p className="inspector-note">{t('concept.noMetrics')}</p>
           ))}
 
         {tab === 'tables' && (
@@ -265,15 +265,15 @@ export function ConceptDetail({
                     </span>
                     <span className="item-tags">
                       {info.records.includes(id) ? (
-                        <span className="tag key">한 행이 한 개체</span>
+                        <span className="tag key">{t('concept.record')}</span>
                       ) : (
-                        <span className="tag">가리킴</span>
+                        <span className="tag">{t('concept.points')}</span>
                       )}
                       {info.bindings.some((b) => b.table === id && b.join) && (
-                        <span className="tag">측정된 조인</span>
+                        <span className="tag">{t('concept.measured')}</span>
                       )}
                       {info.bindings.some((b) => b.table === id && !b.aligned) && (
-                        <span className="tag warning">키 모양 다름</span>
+                        <span className="tag warning">{t('concept.keyShape')}</span>
                       )}
                     </span>
                     <ChevronRight size={14} className="item-chevron" aria-hidden="true" />
@@ -304,7 +304,7 @@ export function ConceptDetail({
                               className="concept-binding-why"
                               onClick={() => onFocus({ kind: 'join', id: b.join! })}
                             >
-                              측정된 조인으로 이어짐 · 조인 보기
+                              {t('concept.viaJoin')}
                             </button>
                           ) : (
                             <DraftButton
@@ -316,7 +316,7 @@ export function ConceptDetail({
                               }}
                               tone="reject"
                             >
-                              연결 끊기
+                              {t('concept.unbind')}
                             </DraftButton>
                           )}
                         </div>

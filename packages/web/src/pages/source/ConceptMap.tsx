@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   layoutGraph,
   type ConceptGraph,
@@ -62,6 +63,7 @@ export function ConceptMap({
   onDrill: (drill: Drill) => void;
   onBackground: () => void;
 }) {
+  const { t } = useTranslation('concepts');
   const layout = useMemo(() => layoutGraph(graph, tables, documents), [graph, tables, documents]);
   const byDocument = new Map(documents.map((d) => [d.id, d]));
   const byTable = new Map(tables.map((t) => [t.id, t]));
@@ -106,14 +108,10 @@ export function ConceptMap({
   return (
     <MapCanvas
       bounds={layout.bounds}
-      label="지식 그래프: 개념과 그 관계"
+      label={t('conceptMap.label')}
       whole
       defs={<ArrowMarker id="concept-arrow" />}
-      hint={
-        selected
-          ? '한 번 더 누르면 펼쳐 봅니다: 개념은 어느 테이블의 어느 컬럼에 있는지, 테이블은 컬럼과 연결을.'
-          : '원은 개념(클수록 여러 테이블에 있음), 화살표는 관계(실선: 측정된 조인, 흐린 선: 분석 판단), 점선 원은 다른 개념과 이어지지 않은 개념, 작은 사각형은 테이블, #은 대화에서 배운 용어입니다. 누르면 설명이 열리고, 한 번 더 누르면 펼쳐집니다.'
-      }
+      hint={selected ? t('conceptMap.hintSelected') : t('conceptMap.hint')}
       onBackground={onBackground}
     >
       {layout.edges.map((edge) => (
@@ -148,7 +146,7 @@ export function ConceptMap({
                   ...edge.link.relations.map(
                     (r) =>
                       `· ${r.label || r.columns.join(', ')} (${byTable.get(r.table)?.name ?? r.table}, ${
-                        r.join ? '측정된 조인' : '분석 판단'
+                        r.join ? t('concept.measured') : t('concept.judged')
                       })`,
                   ),
                 ].join('\n')}
@@ -173,7 +171,7 @@ export function ConceptMap({
             <g
               key={node.id}
               {...common}
-              aria-label={`개념 ${c.concept.label}`}
+              aria-label={t('conceptMap.concept', { label: c.concept.label })}
               className={`graph-concept${on ? ' lit' : ''}${selected === node.id ? ' selected' : ''}${
                 c.isolated ? ' isolated' : ''
               }`}
@@ -207,7 +205,7 @@ export function ConceptMap({
             <g
               key={node.id}
               {...common}
-              aria-label={`테이블 ${tableTitle(table)}`}
+              aria-label={t('conceptMap.table', { title: tableTitle(table) })}
               data-lane={laneOf(table)}
               className={`graph-table${on ? ' lit' : ''}${selected === node.id ? ' selected' : ''}${
                 (selected && near.has(node.id)) || highlight?.has(node.id) ? ' named' : ''
@@ -233,7 +231,7 @@ export function ConceptMap({
             <g
               key={node.id}
               {...common}
-              aria-label={`문서 ${doc.name}`}
+              aria-label={t('conceptMap.document', { name: doc.name })}
               className={`graph-document${on ? ' lit' : ''}${selected === node.id ? ' selected' : ''}${
                 (selected && near.has(node.id)) || highlight?.has(node.id) ? ' named' : ''
               }`}
@@ -244,7 +242,7 @@ export function ConceptMap({
               <text x={12} y={4} className="graph-table-label">
                 {fit(doc.name, 130, 11)}
               </text>
-              <title>{`${doc.name} — 누르면 요약, 한 번 더 누르면 원문과 분석`}</title>
+              <title>{t('conceptMap.documentTitle', { name: doc.name })}</title>
             </g>
           );
         }
@@ -252,7 +250,7 @@ export function ConceptMap({
           <g
             key={node.id}
             {...common}
-            aria-label={`배운 용어 ${node.ref}`}
+            aria-label={t('conceptMap.term', { term: node.ref })}
             className={`graph-term${on ? ' lit' : ''}`}
             transform={`translate(${node.x} ${node.y})`}
           >

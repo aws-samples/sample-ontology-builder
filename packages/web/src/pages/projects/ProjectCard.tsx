@@ -1,9 +1,9 @@
 import { ArrowRight, CalendarDays } from 'lucide-react';
 import type { PointerEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import { locale } from '../../i18n';
 import type { Project } from '../../lib/projects';
-
-const dateFormat = new Intl.DateTimeFormat('ko', { dateStyle: 'medium' });
 
 /** The glow follows the pointer; touch input has no hover, so it is skipped. */
 function trackGlow(event: PointerEvent<HTMLElement>) {
@@ -15,13 +15,15 @@ function trackGlow(event: PointerEvent<HTMLElement>) {
 }
 
 export function ProjectCard({ project }: { project: Project }) {
-  const mark = Array.from(project.name.trim()).slice(0, 2).join('').toLocaleUpperCase('ko');
+  const { t } = useTranslation('projects');
+  const lang = locale();
+  const mark = Array.from(project.name.trim()).slice(0, 2).join('').toLocaleUpperCase(lang);
   return (
     <article className="project-card" onPointerMove={trackGlow}>
       <Link
         className="project-card-link"
         to={`/projects/${encodeURIComponent(project.id)}`}
-        aria-label={`${project.name} 프로젝트 열기`}
+        aria-label={t('card.open', { name: project.name })}
       >
         <div className="project-card-mark" aria-hidden="true">
           {mark}
@@ -32,18 +34,20 @@ export function ProjectCard({ project }: { project: Project }) {
             project.description ? 'project-card-description' : 'project-card-description empty'
           }
         >
-          {project.description || '아직 설명이 없습니다.'}
+          {project.description || t('card.noDescription')}
         </p>
         <footer>
           <span className="project-card-date">
             <CalendarDays size={14} aria-hidden="true" />
-            <span className="visually-hidden">업데이트</span>
+            <span className="visually-hidden">{t('card.updated')}</span>
             <time dateTime={project.updated_at}>
-              {dateFormat.format(new Date(project.updated_at))}
+              {new Intl.DateTimeFormat(lang, { dateStyle: 'medium' }).format(
+                new Date(project.updated_at),
+              )}
             </time>
           </span>
           <span className="project-card-open">
-            열기 <ArrowRight size={14} aria-hidden="true" />
+            {t('card.openShort')} <ArrowRight size={14} aria-hidden="true" />
           </span>
         </footer>
       </Link>

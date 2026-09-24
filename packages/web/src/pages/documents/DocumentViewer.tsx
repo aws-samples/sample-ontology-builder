@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   documentsApi,
   segmentPlace,
@@ -41,6 +42,7 @@ function PageImage({
   lines: boolean;
   onPick: (id: string) => void;
 }) {
+  const { t } = useTranslation('documents');
   const [broken, setBroken] = useState(false);
   const page = useQuery({
     queryKey: ['document-page', projectId, documentId, segment.index],
@@ -48,7 +50,7 @@ function PageImage({
     staleTime: 50 * 60 * 1000, // the URL is signed for an hour
   });
   if (page.isError || broken) {
-    return <p className="segment-image-missing">이 쪽의 원본 이미지를 불러오지 못했습니다.</p>;
+    return <p className="segment-image-missing">{t('viewer.imageMissing')}</p>;
   }
   if (!page.data) return <div className="segment-image loading" aria-hidden="true" />;
   const boxed = marks.filter((m) => m.evidence.box);
@@ -59,7 +61,7 @@ function PageImage({
     <div className="segment-image">
       <img
         src={page.data.url}
-        alt={`${segmentPlace(segment)} 원본`}
+        alt={t('viewer.imageAlt', { place: segmentPlace(segment) })}
         onError={() => setBroken(true)}
       />
       {lines &&
@@ -85,37 +87,34 @@ function PageImage({
   );
 }
 
-const FIGURE: Record<string, string> = {
-  chart: '차트',
-  table: '표',
-  diagram: '도식',
-  photo: '사진',
-  screenshot: '화면',
-  other: '그림',
-};
+const FIGURES = ['chart', 'table', 'diagram', 'photo', 'screenshot', 'other'] as const;
+type Figure = (typeof FIGURES)[number];
+const figureKind = (kind: string): Figure =>
+  (FIGURES as readonly string[]).includes(kind) ? (kind as Figure) : 'other';
 
 /** What the model read on the page as a whole: a summary, and each figure with its facts. */
 function PageReading({ analysis }: { analysis: PageAnalysis }) {
+  const { t } = useTranslation('documents');
   if (analysis.kind === 'blank' || analysis.kind === 'decorative') {
     return (
       <p className="page-reading-empty">
         <Sparkles size={13} aria-hidden="true" />
-        {analysis.kind === 'blank' ? '빈 쪽입니다' : '장식 쪽입니다'} · 읽을 내용이 없습니다
+        {analysis.kind === 'blank' ? t('reading.blank') : t('reading.decorative')}
       </p>
     );
   }
   return (
-    <aside className="page-reading" aria-label="AI 분석">
+    <aside className="page-reading" aria-label={t('reading.title')}>
       <h4>
         <Sparkles size={13} aria-hidden="true" />
-        AI 분석
+        {t('reading.title')}
         {analysis.document_type && <em>{analysis.document_type}</em>}
       </h4>
       {analysis.purpose && <p className="page-purpose">{analysis.purpose}</p>}
       <p>{analysis.summary}</p>
       {(analysis.key_information?.length ?? 0) > 0 && (
         <section className="page-figure">
-          <h5>핵심 정보</h5>
+          <h5>{t('reading.keyInformation')}</h5>
           <ul>
             {analysis.key_information!.map((item) => (
               <li key={item}>{item}</li>
@@ -126,7 +125,7 @@ function PageReading({ analysis }: { analysis: PageAnalysis }) {
       {analysis.figures.map((figure, i) => (
         <section key={i} className="page-figure">
           <h5>
-            <em>{FIGURE[figure.kind] ?? '그림'}</em> {figure.title}
+            <em>{t(`figure.${figureKind(figure.kind)}`)}</em> {figure.title}
           </h5>
           <p>{figure.description}</p>
           {figure.facts.length > 0 && (
@@ -140,7 +139,7 @@ function PageReading({ analysis }: { analysis: PageAnalysis }) {
       ))}
       {(analysis.uncertainties?.length ?? 0) > 0 && (
         <section className="page-figure page-uncertain">
-          <h5>불확실한 점</h5>
+          <h5>{t('reading.uncertainties')}</h5>
           <ul>
             {analysis.uncertainties!.map((item) => (
               <li key={item}>{item}</li>
@@ -180,6 +179,7 @@ export function DocumentViewer({
   onGo: (index: number) => void;
   onPick: (id: string) => void;
 }) {
+  const { t } = useTranslation('documents');
   const root = useRef<HTMLDivElement>(null);
   const [lines, setLines] = useState(false);
   const position = outline.findIndex((item) => item.index === at);
@@ -212,11 +212,16 @@ export function DocumentViewer({
       }}
     >
       <div className="viewer-bar">
-        <button type="button" aria-label="이전 쪽" disabled={position <= 0} onClick={() => go(-1)}>
+        <button
+          type="button"
+          aria-label={t('viewer.previous')}
+          disabled={position <= 0}
+          onClick={() => go(-1)}
+        >
           <ChevronLeft size={16} aria-hidden="true" />
         </button>
         <select
-          aria-label="쪽 고르기"
+          aria-label={t('viewer.choosePage')}
           value={at}
           onChange={(event) => onGo(Number(event.target.value))}
         >
@@ -224,7 +229,7 @@ export function DocumentViewer({
             <option key={item.index} value={item.index}>
               {segmentPlace(item)}
               {item.title ? ` · ${item.title}` : ''}
-              {item.evidence ? ` · 근거 ${item.evidence}` : ''}
+              {item.evidence ? t('viewer.optionEvidence', { count: item.evidence }) : ''}
             </option>
           ))}
         </select>
@@ -233,7 +238,7 @@ export function DocumentViewer({
         </span>
         <button
           type="button"
-          aria-label="다음 쪽"
+          aria-label={t('viewer.next')}
           disabled={position >= outline.length - 1}
           onClick={() => go(1)}
         >
@@ -242,17 +247,21 @@ export function DocumentViewer({
         {segment?.blocks.some((b) => b.box) && (
           <label className="segment-lines-toggle">
             <input type="checkbox" checked={lines} onChange={(e) => setLines(e.target.checked)} />
-            판독한 줄 보기
+            {t('viewer.showLines')}
           </label>
         )}
       </div>
       {outline.length > 1 && (
-        <div className="viewer-strip" role="group" aria-label="쪽별 근거">
+        <div className="viewer-strip" role="group" aria-label={t('viewer.strip')}>
           {outline.map((item) => (
             <button
               key={item.index}
               type="button"
-              aria-label={`${segmentPlace(item)}${item.evidence ? `, 근거 ${item.evidence}` : ''}`}
+              aria-label={
+                item.evidence
+                  ? t('viewer.stripItem', { place: segmentPlace(item), count: item.evidence })
+                  : segmentPlace(item)
+              }
               aria-current={item.index === at || undefined}
               data-evidence={item.evidence > 0}
               data-lit={
@@ -300,7 +309,7 @@ export function DocumentViewer({
             // The page is the source; the words read from it are there to check. A claim
             // read from a figure has no box: its words are in the text, so the text opens.
             <details key={`${at}:${litWithoutBox}`} className="segment-read" open={litWithoutBox}>
-              <summary>판독한 글자</summary>
+              <summary>{t('viewer.readText')}</summary>
               <p className="segment-text">
                 {marked({ start: 0, text: segment.text }, own, onPick)}
               </p>

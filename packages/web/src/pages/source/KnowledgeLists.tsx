@@ -1,4 +1,6 @@
 import { ArrowRight, ChevronRight } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import i18n, { locale } from '../../i18n';
 import { fullKo, percent } from '../../lib/format';
 import {
   columnName,
@@ -60,23 +62,17 @@ export function conceptsToReview(scope: KnowledgeScope) {
         info,
         reasons: [
           ...info.concept.problems,
-          ...(info.isolated ? ['다른 개념과 이어지지 않았습니다.'] : []),
-          ...(misaligned
-            ? [`키 모양이 다른 테이블 ${misaligned}곳에서 가리킵니다 (개체가 합쳐지지 않음).`]
-            : []),
+          ...(info.isolated ? [i18n.t('knowledge:lists.notConnected')] : []),
+          ...(misaligned ? [i18n.t('knowledge:lists.misaligned', { count: misaligned })] : []),
         ],
       };
     })
     .filter((r) => r.reasons.length);
 }
 
-const PLACEHOLDER: Partial<Record<ListKind, string>> = {
-  concepts: '개념 이름·다른 이름 찾기',
-  tables: '테이블 이름·뜻 찾기',
-  joins: '테이블·컬럼 찾기',
-  metrics: '지표 이름·동의어 찾기',
-  codes: '코드·이름 찾기',
-};
+const SEARCHABLE = ['concepts', 'tables', 'joins', 'metrics', 'codes'] as const;
+const searchable = (list: ListKind): list is (typeof SEARCHABLE)[number] =>
+  (SEARCHABLE as readonly string[]).includes(list);
 
 /** Everything of one kind the knowledge holds; an item opens where it lives. */
 export function KnowledgeList({
@@ -91,13 +87,14 @@ export function KnowledgeList({
   scope: KnowledgeScope;
   onFocus: Go;
 }) {
+  const { t } = useTranslation('knowledge');
   const setWords = (next: string) => onFocus({ kind: 'list', list, words: next }, true);
   const tables = new Map(scope.snapshot.tables.map((t) => [t.id, t]));
-  const placeholder = PLACEHOLDER[list];
+  const placeholder = searchable(list) ? t(`lists.placeholder.${list}`) : undefined;
   return (
     <div className="inspector">
       <header className="inspector-head">
-        <p className="inspector-kind">목록</p>
+        <p className="inspector-kind">{t('lists.kind')}</p>
         <h3>
           {LIST_TITLE[list]} <span className="inspector-count">{listCount(list, scope)}</span>
         </h3>
@@ -110,10 +107,7 @@ export function KnowledgeList({
       )}
       {list === 'reviews' && (
         <>
-          <p className="inspector-note">
-            측정이 분석의 판단과 맞지 않았거나, 다른 개념과 이어지지 않은 개념입니다. 개념을 열어
-            이름을 고치거나, 다른 개념과 합치거나, 식별 컬럼을 잇거나 끊으세요.
-          </p>
+          <p className="inspector-note">{t('lists.reviewNote')}</p>
           <ul className="item-list">
             {conceptsToReview(scope).map(({ info, reasons }) => (
               <li key={info.concept.name} className="item proposal">
@@ -125,7 +119,10 @@ export function KnowledgeList({
                   <span>
                     <strong>{info.concept.label}</strong>
                     <small>
-                      테이블 {info.tables.length} · 지표 {info.metrics.length}
+                      {t('lists.counts', {
+                        tables: info.tables.length,
+                        metrics: info.metrics.length,
+                      })}
                     </small>
                   </span>
                   <ChevronRight size={14} className="item-chevron" aria-hidden="true" />
@@ -155,8 +152,8 @@ export function KnowledgeList({
                   <span>
                     <strong>{c.concept.label}</strong>
                     <small>
-                      테이블 {c.tables.length} · 지표 {c.metrics.length}
-                      {c.terms.length > 0 && ` · 배운 용어 ${c.terms.length}`}
+                      {t('lists.counts', { tables: c.tables.length, metrics: c.metrics.length })}
+                      {c.terms.length > 0 && t('lists.learnedTerms', { count: c.terms.length })}
                     </small>
                     {c.concept.synonyms.length > 0 && (
                       <code>{c.concept.synonyms.slice(0, 6).join(' · ')}</code>
@@ -239,7 +236,7 @@ export function KnowledgeList({
                       <strong>{column?.label || domain.code_column}</strong>
                       <small>
                         {table ? tableTitle(table) : domain.table} ·{' '}
-                        {Object.keys(domain.values).length}개 코드
+                        {t('lists.codeCount', { count: Object.keys(domain.values).length })}
                       </small>
                       {domain.conditions.map(([c, v]) => (
                         <code key={c} className="join-scope">
@@ -275,6 +272,7 @@ export function KnowledgeList({
 }
 
 function Tables({ scope, words, onFocus }: { scope: KnowledgeScope; words: string; onFocus: Go }) {
+  const { t } = useTranslation('knowledge');
   const metricCount = new Map<string, number>();
   for (const m of scope.metrics) {
     if (m.status === 'valid') metricCount.set(m.table, (metricCount.get(m.table) ?? 0) + 1);
@@ -309,7 +307,9 @@ function Tables({ scope, words, onFocus }: { scope: KnowledgeScope; words: strin
                         <span className="tag">ƒ {metricCount.get(table.id)}</span>
                       )}
                       {table.rows !== null && (
-                        <span className="tag muted">{fullKo(table.rows)}행</span>
+                        <span className="tag muted">
+                          {t('lists.rows', { rows: fullKo(table.rows) })}
+                        </span>
                       )}
                     </span>
                   </button>
@@ -362,12 +362,13 @@ function Metrics({ scope, words, onFocus }: { scope: KnowledgeScope; words: stri
   );
 }
 
-const learnedAt = new Intl.DateTimeFormat('ko', {
-  month: 'short',
-  day: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-});
+const learnedAt = () =>
+  new Intl.DateTimeFormat(locale(), {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 
 /** Words this project's users taught it in conversations, newest first. */
 function Terms({
@@ -379,13 +380,9 @@ function Terms({
   tables: Map<string, TableKnowledge>;
   onFocus: Go;
 }) {
+  const { t } = useTranslation('knowledge');
   if (!terms.length) {
-    return (
-      <p className="inspector-note">
-        아직 배운 용어가 없습니다. 질문에서 모르는 말을 되물어 답을 받거나, 답이 스스로 판단한 말을
-        확인하면 여기에 쌓입니다.
-      </p>
-    );
+    return <p className="inspector-note">{t('lists.noTerms')}</p>;
   }
   return (
     <ul className="item-list">
@@ -405,7 +402,7 @@ function Terms({
               </p>
             )}
             <div className="item-refs">
-              <h6>가리키는 것</h6>
+              <h6>{t('lists.refersTo')}</h6>
               {term.refers.map((ref, i) => {
                 const table = ref.table ? tables.get(ref.table) : undefined;
                 return (
@@ -434,7 +431,7 @@ function Terms({
               })}
             </div>
             <small className="term-source">
-              대화에서 · {learnedAt.format(new Date(term.added_at))}
+              {t('lists.fromConversation', { date: learnedAt().format(new Date(term.added_at)) })}
             </small>
           </div>
         </li>
@@ -453,8 +450,9 @@ function Proposals({
   proposals: Proposal[];
   onFocus: Go;
 }) {
+  const { t } = useTranslation('knowledge');
   if (!proposals.length) {
-    return <p className="inspector-note">검토할 제안이 없습니다.</p>;
+    return <p className="inspector-note">{t('lists.noProposals')}</p>;
   }
   // One line per analysis the proposals came from.
   const origins = new Map<string, { sourceId: string; runId: string | null }>();
@@ -468,10 +466,7 @@ function Proposals({
       {[...origins].map(([key, origin]) => (
         <ProposalOrigin key={key} projectId={projectId} {...origin} />
       ))}
-      <p className="inspector-note">
-        재분석이 이미 쓰고 있는 정의와 다르게 본 곳입니다. 지금 정의가 그대로 쓰이고, 제안은
-        받아들여야 바뀝니다. 다음 재분석은 제안을 새로 만듭니다.
-      </p>
+      <p className="inspector-note">{t('lists.proposalsNote')}</p>
       <ul className="item-list">
         {proposals.map((p) =>
           p.kind === 'metric' ? (
@@ -485,7 +480,9 @@ function Proposals({
               >
                 <span>
                   <small className="proposal-kind">
-                    지표 정의 · {p.table ? tableTitle(p.table) : p.metric.table}
+                    {t('lists.metricDefinition', {
+                      table: p.table ? tableTitle(p.table) : p.metric.table,
+                    })}
                   </small>
                   <strong>{p.metric.label}</strong>
                 </span>
@@ -497,13 +494,13 @@ function Proposals({
                   change={{ kind: 'proposal.accept', metric: p.metric.id }}
                   tone="accept"
                 >
-                  제안대로 바꾸기
+                  {t('lists.acceptProposal')}
                 </DraftButton>
                 <DraftButton
                   change={{ kind: 'proposal.reject', metric: p.metric.id }}
                   tone="reject"
                 >
-                  지금 정의 유지
+                  {t('lists.keepDefinition')}
                 </DraftButton>
               </div>
             </li>
@@ -517,21 +514,28 @@ function Proposals({
                 }
               >
                 <span>
-                  <small className="proposal-kind">집계 제외 · {tableTitle(p.table)}</small>
+                  <small className="proposal-kind">
+                    {t('lists.exclusion', { table: tableTitle(p.table) })}
+                  </small>
                   <strong>
-                    {p.column.label || p.column.name} = {p.column.proposed_exclusion} 인 행 빼기
+                    {t('lists.excludeRows', {
+                      column: p.column.label || p.column.name,
+                      value: p.column.proposed_exclusion ?? '',
+                    })}
                   </strong>
                   {typeof p.column.excluded_rows === 'number' && p.table.rows ? (
                     <small>
-                      최신일 {fullKo(p.column.excluded_rows)}행 (
-                      {percent(p.column.excluded_rows / p.table.rows)})
+                      {t('lists.latestRows', {
+                        rows: fullKo(p.column.excluded_rows),
+                        share: percent(p.column.excluded_rows / p.table.rows),
+                      })}
                     </small>
                   ) : null}
                 </span>
                 <ChevronRight size={14} className="item-chevron" aria-hidden="true" />
               </button>
               <p className="inspector-note proposal-why">
-                자동으로 적용하지 않은 이유: {exclusionHeldBack(p.table)}
+                {t('lists.whyHeldBack', { reason: exclusionHeldBack(p.table) })}
               </p>
               <div className="proposal-actions">
                 <DraftButton
@@ -543,13 +547,13 @@ function Proposals({
                   }}
                   tone="accept"
                 >
-                  적용
+                  {t('lists.apply')}
                 </DraftButton>
                 <DraftButton
                   change={{ kind: 'exclusion.reject', table: p.table.id, column: p.column.name }}
                   tone="reject"
                 >
-                  거절
+                  {t('lists.reject')}
                 </DraftButton>
               </div>
             </li>

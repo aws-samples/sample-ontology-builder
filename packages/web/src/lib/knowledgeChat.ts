@@ -1,3 +1,4 @@
+import i18n from '../i18n';
 import { ApiError, authorization, request } from './api';
 import type { Change } from './knowledge';
 
@@ -101,7 +102,7 @@ export async function talk(input: TurnInput, onEvent: (event: TurnEvent) => void
     }),
   });
   if (!response.ok || !response.body) {
-    throw new ApiError(response.status, '지식 담당에게 닿지 못했습니다.');
+    throw new ApiError(response.status, i18n.t('project:steward.unreachable'));
   }
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let rest = '';

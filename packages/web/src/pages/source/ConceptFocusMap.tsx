@@ -1,5 +1,6 @@
 import { ArrowLeft, ChevronRight } from 'lucide-react';
 import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { layoutConceptFocus, type ConceptInfo } from '../../lib/concept-graph';
 import type { TableKnowledge } from '../../lib/knowledge';
 import { Card, Row } from './FocusMap';
@@ -27,6 +28,7 @@ export function ConceptFocusMap({
   onOverview: () => void;
   onBackground: () => void;
 }) {
+  const { t } = useTranslation('concepts');
   const layout = useMemo(() => layoutConceptFocus(info, tables), [info, tables]);
   const { centre } = layout;
   const chosen =
@@ -37,13 +39,17 @@ export function ConceptFocusMap({
   return (
     <MapCanvas
       bounds={{ x: -20, y: -20, width: layout.width + 40, height: layout.height + 40 }}
-      label={`${info.concept.label}: 있는 테이블과 컬럼`}
-      hint={`${info.concept.label}: 테이블 ${info.tables.length}개의 컬럼 ${info.identifiers.length}개가 가리킵니다. 컬럼을 누르면 뜻을, 테이블 이름을 누르면 그 테이블의 컬럼과 연결을 봅니다.`}
+      label={t('conceptFocus.label', { concept: info.concept.label })}
+      hint={t('conceptFocus.hint', {
+        concept: info.concept.label,
+        tables: info.tables.length,
+        columns: info.identifiers.length,
+      })}
       overlay={
-        <nav className="map-crumbs" aria-label="지도 위치">
+        <nav className="map-crumbs" aria-label={t('focus.crumbs')}>
           <button type="button" onClick={onOverview}>
             <ArrowLeft size={14} aria-hidden="true" />
-            지식 그래프
+            {t('view.graph')}
           </button>
           <ChevronRight size={13} aria-hidden="true" />
           <strong>{info.concept.label}</strong>
@@ -84,7 +90,13 @@ export function ConceptFocusMap({
                 row={row}
                 label={c?.label || row.column}
                 name={row.column}
-                tag={key && records.has(card.table.id) ? '기록' : key ? '키' : ''}
+                tag={
+                  key && records.has(card.table.id)
+                    ? t('focus.tagRecord')
+                    : key
+                      ? t('focus.tagKey')
+                      : ''
+                }
                 tagKind="key"
                 selected={chosen === `${card.table.id}.${row.column}`}
                 dim={Boolean(chosen) && chosen !== `${card.table.id}.${row.column}`}

@@ -1,15 +1,19 @@
 import { Plus } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 
 /**
  * The whole projects screen when the user has no projects yet. It replaces the
- * heading and the grid: a "모든 프로젝트" list over nothing reads as broken.
+ * heading and the grid: an "all projects" list over nothing reads as broken.
  *
  * Lines rise one after another at the line level, never per character, which
  * would break Hangul apart mid-animation. Reduced motion shows the final state.
  */
 export function WelcomeFirstProject({ name, onCreate }: { name: string; onCreate: () => void }) {
-  const greeting = name.trim() ? `${name.trim()}님, 환영합니다` : '환영합니다';
+  const { t } = useTranslation('projects');
+  const greeting = name.trim()
+    ? t('welcome.greetingName', { name: name.trim() })
+    : t('welcome.greeting');
   return (
     <section className="welcome">
       <div
@@ -25,15 +29,15 @@ export function WelcomeFirstProject({ name, onCreate }: { name: string; onCreate
         {greeting}
       </p>
       <h1 className="welcome-rise welcome-title" style={{ animationDelay: '300ms' }}>
-        첫 프로젝트를 만들어 볼까요?
+        {t('welcome.title')}
       </h1>
       <p className="welcome-rise welcome-lede" style={{ animationDelay: '450ms' }}>
-        프로젝트에 데이터베이스·CSV·문서·API를 연결하면, 그 안의 개념과 관계가 하나의 지식으로
-        엮입니다. 연결한 지식 위에서 질문하고 근거 있는 답을 받아 보세요.
+        {t('welcome.lede')}
       </p>
       <div className="welcome-rise" style={{ animationDelay: '600ms' }}>
         <Button className="welcome-create" onClick={onCreate}>
-          <Plus size={18} aria-hidden="true" />첫 프로젝트 만들기
+          <Plus size={18} aria-hidden="true" />
+          {t('welcome.create')}
         </Button>
       </div>
     </section>

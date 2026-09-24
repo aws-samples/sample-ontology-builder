@@ -1,5 +1,6 @@
 import { Check, ChevronDown, History, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { HeaderPortal } from '../../app/HeaderSlot';
 import type { Conversation } from '../../lib/questions';
 
@@ -22,6 +23,7 @@ export function ConversationMenu({
   onPick: (id: string) => void;
   onNew: () => void;
 }) {
+  const { t } = useTranslation('project');
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const title = conversations.find((c) => c.id === current)?.title;
@@ -55,17 +57,18 @@ export function ConversationMenu({
           onClick={() => setOpen((v) => !v)}
         >
           <History size={15} aria-hidden="true" />
-          <span className="conversation-current">{title ?? '대화 이력'}</span>
+          <span className="conversation-current">{title ?? t('conversations.history')}</span>
           {conversations.length > 0 && <small>{conversations.length}</small>}
           <ChevronDown size={14} aria-hidden="true" />
         </button>
         <button type="button" className="header-button header-button-primary" onClick={onNew}>
-          <Plus size={15} aria-hidden="true" />새 대화
+          <Plus size={15} aria-hidden="true" />
+          {t('conversations.new')}
         </button>
         {open && (
-          <div className="conversation-popover" role="menu" aria-label="대화 이력">
+          <div className="conversation-popover" role="menu" aria-label={t('conversations.history')}>
             {conversations.length === 0 ? (
-              <p>질문하면 대화가 여기에 남습니다.</p>
+              <p>{t('conversations.empty')}</p>
             ) : (
               <ul>
                 {conversations.map((conversation) => (

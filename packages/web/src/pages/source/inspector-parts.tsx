@@ -1,6 +1,8 @@
 import { Search } from 'lucide-react';
 import { useProposingAnalysis } from './AnalysisProgress';
 import { useEffect, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
+import { locale } from '../../i18n';
 import {
   describeMetric,
   metricDifferences,
@@ -44,8 +46,8 @@ export function Filter({
 
 /** Whether any of the texts contains what was typed; nothing typed matches everything. */
 export function matches(words: string, ...texts: (string | null | undefined)[]): boolean {
-  const typed = words.trim().toLocaleLowerCase('ko');
-  return !typed || texts.join(' ').toLocaleLowerCase('ko').includes(typed);
+  const typed = words.trim().toLocaleLowerCase(locale());
+  return !typed || texts.join(' ').toLocaleLowerCase(locale()).includes(typed);
 }
 
 export function CodeValues({
@@ -76,7 +78,8 @@ export function CodeValues({
 
 /** How many rows found their partner, as a bar and a number. */
 export function Coverage({ share, partial }: { share: number | null; partial: boolean }) {
-  if (share === null) return <span className="coverage">측정값 없음</span>;
+  const { t } = useTranslation('concepts');
+  if (share === null) return <span className="coverage">{t('parts.noMeasure')}</span>;
   return (
     <span className="coverage" data-partial={partial}>
       <span className="coverage-bar" aria-hidden="true">
@@ -86,8 +89,6 @@ export function Coverage({ share, partial }: { share: number | null; partial: bo
     </span>
   );
 }
-
-const analysedAt = new Intl.DateTimeFormat('ko', { dateStyle: 'medium', timeStyle: 'short' });
 
 /** Which analysis made a proposal, and when. */
 export function ProposalOrigin({
@@ -99,12 +100,20 @@ export function ProposalOrigin({
   sourceId: string;
   runId: string | null;
 }) {
+  const { t } = useTranslation('concepts');
   const run = useProposingAnalysis(projectId, sourceId, runId).data;
-  if (!run) return runId ? <p className="proposal-origin">분석 {runId}에서 나온 제안</p> : null;
+  if (!run) {
+    return runId ? <p className="proposal-origin">{t('parts.originRun', { run: runId })}</p> : null;
+  }
+  const date = new Intl.DateTimeFormat(locale(), {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(new Date(run.started_at));
   return (
     <p className="proposal-origin" title={run.id}>
-      {analysedAt.format(new Date(run.started_at))} 재분석
-      {run.knowledge_version !== null && ` (지식 v${run.knowledge_version}로 반영)`}에서 나온 제안
+      {run.knowledge_version !== null
+        ? t('parts.originApplied', { date, version: run.knowledge_version })
+        : t('parts.origin', { date })}
     </p>
   );
 }
@@ -120,6 +129,7 @@ export function ProposalDiff({
   /** Given, the proposal says which analysis it came from. */
   projectId?: string;
 }) {
+  const { t } = useTranslation('concepts');
   const proposed = metric.proposed!;
   const differences = metricDifferences(metric, proposed, table);
   return (
@@ -132,15 +142,15 @@ export function ProposalDiff({
         />
       )}
       <p className="proposal-now">
-        <span>지금 정의</span>
+        <span>{t('parts.now')}</span>
         {describeMetric(metric, table)}
       </p>
       <table className="proposal-changes-table">
         <thead>
           <tr>
-            <th scope="col">바뀌는 것</th>
-            <th scope="col">지금</th>
-            <th scope="col">제안</th>
+            <th scope="col">{t('parts.changes')}</th>
+            <th scope="col">{t('parts.current')}</th>
+            <th scope="col">{t('parts.proposed')}</th>
           </tr>
         </thead>
         <tbody>
@@ -154,7 +164,9 @@ export function ProposalDiff({
         </tbody>
       </table>
       {proposed.description && proposed.description !== metric.description && (
-        <p className="inspector-note">제안의 설명: {proposed.description}</p>
+        <p className="inspector-note">
+          {t('parts.description', { description: proposed.description })}
+        </p>
       )}
     </div>
   );

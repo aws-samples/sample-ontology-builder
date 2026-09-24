@@ -1,5 +1,7 @@
 import { ArrowLeft, ChevronRight } from 'lucide-react';
 import { useMemo, type KeyboardEvent, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { locale } from '../../i18n';
 import {
   TABLE_ROLE,
   tableTitle,
@@ -14,7 +16,7 @@ import { ArrowMarker, MapCanvas } from './MapCanvas';
 export function fit(text: string, width: number, size: number): string {
   let used = 0;
   for (let i = 0; i < text.length; i++) {
-    used += (/[ㄱ-힝]/.test(text[i]) ? 1 : 0.6) * size;
+    used += (/[\u3131-\uD79D]/.test(text[i]) ? 1 : 0.6) * size;
     if (used > width) return `${text.slice(0, Math.max(1, i - 1))}…`;
   }
   return text;
@@ -39,7 +41,7 @@ export function FocusMap({
   words,
   onFocus,
   onDrill,
-  overview = '전체 지도',
+  overview,
   onOverview,
   onBackground,
 }: {
@@ -56,6 +58,7 @@ export function FocusMap({
   onOverview: () => void;
   onBackground: () => void;
 }) {
+  const { t } = useTranslation('concepts');
   const layout = useMemo(() => layoutFocus(table, tables, joins), [table, tables, joins]);
   const column =
     focus?.kind === 'table' && focus.id === table.id && focus.tab === 'columns'
@@ -78,7 +81,9 @@ export function FocusMap({
   const byName = new Map(table.columns.map((c) => [c.name, c]));
   const matches = (name: string) => {
     const c = byName.get(name);
-    return Boolean(words && c && `${c.label} ${c.name}`.toLocaleLowerCase('ko').includes(words));
+    return Boolean(
+      words && c && `${c.label} ${c.name}`.toLocaleLowerCase(locale()).includes(words),
+    );
   };
   const pickColumn = (name: string) =>
     onFocus({ kind: 'table', id: table.id, tab: 'columns', item: name });
@@ -92,21 +97,21 @@ export function FocusMap({
   return (
     <MapCanvas
       bounds={{ x: from - 20, y: -20, width: to - from + 40, height: layout.height + 40 }}
-      label={`${tableTitle(table)}의 컬럼과 연결`}
+      label={t('focus.label', { table: tableTitle(table) })}
       defs={<ArrowMarker id="focus-arrow" />}
       hint={[
-        left ? `왼쪽 ${left}개 표가 이 표를 가리킵니다.` : '',
-        right ? `이 표는 오른쪽 ${right}개 표를 가리킵니다.` : '',
-        !left && !right ? '이 표와 측정으로 이어진 표가 없습니다.' : '',
-        '컬럼을 누르면 그 컬럼의 뜻과 연결을, 옆 표 이름을 누르면 그 표로 들어갑니다.',
+        left ? t('focus.left', { count: left }) : '',
+        right ? t('focus.right', { count: right }) : '',
+        !left && !right ? t('focus.none') : '',
+        t('focus.how'),
       ]
         .filter(Boolean)
         .join(' ')}
       overlay={
-        <nav className="map-crumbs" aria-label="지도 위치">
+        <nav className="map-crumbs" aria-label={t('focus.crumbs')}>
           <button type="button" onClick={onOverview}>
             <ArrowLeft size={14} aria-hidden="true" />
-            {overview}
+            {overview ?? t('view.map')}
           </button>
           <ChevronRight size={13} aria-hidden="true" />
           <strong>{tableTitle(table)}</strong>
@@ -129,13 +134,13 @@ export function FocusMap({
       <Card card={layout.centre} centre>
         {layout.centre.rows.map((row) => {
           const c = byName.get(row.column)!;
-          const tag = keys.has(c.name)
-            ? '키'
+          const kind = keys.has(c.name)
+            ? 'key'
             : c.excludes_rows_when
-              ? '제외'
+              ? 'warning'
               : c.partition_key
-                ? '파티션'
-                : '';
+                ? 'muted'
+                : null;
           return (
             <Row
               key={row.key}
@@ -143,8 +148,16 @@ export function FocusMap({
               row={row}
               label={c.label || c.name}
               name={c.name}
-              tag={tag}
-              tagKind={tag === '제외' ? 'warning' : tag === '키' ? 'key' : 'muted'}
+              tag={
+                kind === 'key'
+                  ? t('focus.tagKey')
+                  : kind === 'warning'
+                    ? t('focus.tagExcluded')
+                    : kind === 'muted'
+                      ? t('focus.tagPartition')
+                      : ''
+              }
+              tagKind={kind ?? 'muted'}
               selected={column === c.name}
               dim={choosing && !litColumns.has(c.name) && column !== c.name}
               match={matches(c.name)}
@@ -215,6 +228,7 @@ export function Card({
   onOpen?: () => void;
   children: ReactNode;
 }) {
+  const { t } = useTranslation('concepts');
   const { table } = card;
   const head = (
     <>
@@ -226,7 +240,7 @@ export function Card({
       </text>
       {centre ? (
         <text x={card.width - 14} y={25} textAnchor="end" className="focus-card-meta">
-          {TABLE_ROLE[table.role]} · 컬럼 {table.columns.length}
+          {t('focus.meta', { role: TABLE_ROLE[table.role], count: table.columns.length })}
         </text>
       ) : (
         <text x={card.width - 14} y={26} textAnchor="end" className="focus-card-open">
@@ -249,13 +263,13 @@ export function Card({
           className="focus-card-head"
           role="button"
           tabIndex={0}
-          aria-label={`${tableTitle(table)} 펼쳐 보기`}
+          aria-label={t('focus.open', { table: tableTitle(table) })}
           onClick={onOpen}
           onKeyDown={press(onOpen)}
         >
           <rect width={card.width} height={50} rx={14} className="focus-card-head-hit" />
           {head}
-          <title>{`${tableTitle(table)} — 눌러서 이 표의 컬럼과 연결을 봅니다`}</title>
+          <title>{t('focus.openTitle', { table: tableTitle(table) })}</title>
         </g>
       ) : (
         head

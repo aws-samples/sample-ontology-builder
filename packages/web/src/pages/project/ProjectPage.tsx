@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUp } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router';
+import i18n from '../../i18n';
 import { useProjectActivity } from '../../lib/activity';
 import { knowledgeApi, type KnowledgeSnapshot } from '../../lib/knowledge';
 import { projectsApi } from '../../lib/projects';
@@ -35,8 +37,8 @@ function examples(snapshot: KnowledgeSnapshot | undefined): string[] {
   const events = valid.filter((m) => role.get(m.table) === 'event' && m.time_column);
   const states = valid.filter((m) => role.get(m.table) === 'snapshot');
   return [
-    ...events.slice(0, 1).map((m) => `지난달 ${m.label}`),
-    ...events.slice(1, 2).map((m) => `최근 7일 일별 ${m.label}`),
+    ...events.slice(0, 1).map((m) => i18n.t('project:page.exampleLastMonth', { metric: m.label })),
+    ...events.slice(1, 2).map((m) => i18n.t('project:page.exampleDaily', { metric: m.label })),
     ...states.slice(0, 1).map((m) => m.label),
   ];
 }
@@ -54,6 +56,7 @@ function Questions({
   canEdit: boolean;
   onOpenKnowledge: () => void;
 }) {
+  const { t } = useTranslation('project');
   const queryClient = useQueryClient();
   const knowledge = useKnowledge(projectId);
   const [text, setText] = useState('');
@@ -131,8 +134,8 @@ function Questions({
         ) : thread.length === 0 ? (
           <div className="question-welcome">
             <img className="question-mark" src="/brand-mark.svg" alt="" />
-            <h1>연결된 지식에서 답을 찾으세요.</h1>
-            <p>모르는 말은 되물어 배우고, 배운 것은 지식으로 쌓입니다.</p>
+            <h1>{t('page.welcome')}</h1>
+            <p>{t('page.welcomeCaption')}</p>
             {ready && (
               <div className="question-examples">
                 {examples(knowledge.data.snapshot).map((example) => (
@@ -174,7 +177,7 @@ function Questions({
           }}
         >
           <label className="visually-hidden" htmlFor="question">
-            질문
+            {t('page.question')}
           </label>
           <textarea
             id="question"
@@ -189,11 +192,7 @@ function Questions({
               }
             }}
             placeholder={
-              !ready
-                ? '질문은 데이터베이스 분석이 끝난 뒤 사용할 수 있습니다.'
-                : current
-                  ? '이어서 질문하기 (예: 그럼 국가별로는?)'
-                  : '예: 7월 국가별 매출 상위 5개'
+              !ready ? t('page.notReady') : current ? t('page.followUp') : t('page.placeholder')
             }
           />
           {(ask.isError || reply.isError) && (
@@ -204,14 +203,15 @@ function Questions({
           <div className="composer-footer">
             <span>
               {name}
-              {knowledge.data && ` · 지식 v${knowledge.data.version.version}`}
+              {knowledge.data &&
+                t('page.knowledgeVersion', { version: knowledge.data.version.version })}
               {(knowledge.data?.snapshot.terms?.length ?? 0) > 0 &&
-                ` · 배운 용어 ${knowledge.data?.snapshot.terms?.length}`}
+                t('page.learnedTerms', { count: knowledge.data?.snapshot.terms?.length ?? 0 })}
             </span>
             <button
               type="submit"
               className="send-button"
-              aria-label="질문 보내기"
+              aria-label={t('page.send')}
               disabled={!ready || !text.trim() || ask.isPending}
             >
               <ArrowUp size={17} aria-hidden="true" />
@@ -249,6 +249,7 @@ type Modal = {
 };
 
 export function ProjectPage() {
+  const { t } = useTranslation('project');
   const { projectId = '' } = useParams();
   const [modal, setModal] = useState<Modal | null>(null);
   const [connecting, setConnecting] = useState(false);
@@ -279,7 +280,7 @@ export function ProjectPage() {
     (sources.data?.sources ?? []).map((s) => s.id),
   );
 
-  if (project.isPending) return <p className="page-status">불러오는 중</p>;
+  if (project.isPending) return <p className="page-status">{t('loading', { ns: 'common' })}</p>;
   if (project.isError) {
     return (
       <p className="page-status" role="alert">
@@ -340,9 +341,9 @@ export function ProjectPage() {
         <div className="toast" role="status">
           <span className="toast-dot" data-status={activity.finished.status} aria-hidden="true" />
           {activity.finished.status === 'succeeded'
-            ? `분석이 끝나 지식 v${activity.finished.knowledge_version ?? ''}이 반영됐습니다.`
-            : '분석이 실패했습니다. 소스의 분석 탭에서 이유를 확인하세요.'}
-          <button type="button" onClick={activity.dismiss} aria-label="알림 닫기">
+            ? t('page.analysisDone', { version: activity.finished.knowledge_version ?? '' })
+            : t('page.analysisFailed')}
+          <button type="button" onClick={activity.dismiss} aria-label={t('page.dismiss')}>
             ×
           </button>
         </div>

@@ -10,6 +10,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { sourcesApi, type AthenaGlueAccess } from '../../lib/sources';
@@ -29,46 +30,12 @@ const EMPTY_ACCESS: AthenaGlueAccess = {
  */
 type Catalog = 'glue' | 's3tables' | 'jdbc' | 'connector';
 
-const INTRO: Record<Catalog, string> = {
-  glue: 'AWS Glue Data Catalog와 Athena로 조회하는 데이터베이스를 연결합니다.',
-  s3tables:
-    'S3 테이블 버킷을 Athena로 조회합니다. 버킷이 AWS 분석 서비스와 통합돼 있어야 하고(Glue의 s3tablescatalog), 역할에 그 카탈로그를 읽을 권한이 필요합니다.',
-  jdbc: 'PostgreSQL·MySQL·Redshift·SQL Server·Oracle·Snowflake를 Athena 데이터 소스로 조회합니다. 고객 계정의 Athena에서 데이터 소스를 만든 뒤(Glue 연결, 관리형 커넥터) 그 카탈로그 이름을 입력하세요.',
-  connector:
-    'Athena 연합 커넥터(Databricks 등, Lambda)로 만든 카탈로그를 조회합니다. 역할에 그 커넥터 Lambda를 호출할 권한이 필요합니다.',
-};
-
-const METHODS: {
-  id: Catalog | 'csv';
-  icon: LucideIcon;
-  title: string;
-  caption: string;
-}[] = [
-  {
-    id: 'glue',
-    icon: Database,
-    title: 'AWS Glue Data Catalog',
-    caption: 'Athena로 조회하는 Glue 데이터베이스',
-  },
-  {
-    id: 's3tables',
-    icon: Table2,
-    title: 'S3 Tables',
-    caption: 'S3 테이블 버킷(Iceberg)의 네임스페이스',
-  },
-  {
-    id: 'jdbc',
-    icon: Plug,
-    title: 'JDBC',
-    caption: 'PostgreSQL·MySQL 등, Athena 데이터 소스로',
-  },
-  {
-    id: 'connector',
-    icon: Blocks,
-    title: '커스텀 커넥터',
-    caption: 'Databricks 등, Athena 연합 커넥터로',
-  },
-  { id: 'csv', icon: FileSpreadsheet, title: 'CSV 파일', caption: '파일을 올려 테이블로 만듭니다' },
+const METHODS: { id: Catalog | 'csv'; icon: LucideIcon }[] = [
+  { id: 'glue', icon: Database },
+  { id: 's3tables', icon: Table2 },
+  { id: 'jdbc', icon: Plug },
+  { id: 'connector', icon: Blocks },
+  { id: 'csv', icon: FileSpreadsheet },
 ];
 
 /**
@@ -90,6 +57,7 @@ export function ConnectDatabaseDialog({
   /** CSV files are uploaded in their own dialog. */
   onChooseCsv: () => void;
 }) {
+  const { t } = useTranslation('sources');
   const queryClient = useQueryClient();
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [name, setName] = useState('');
@@ -166,17 +134,17 @@ export function ConnectDatabaseDialog({
   const tables = catalog === 's3tables';
   const named = catalog === 'jdbc' || catalog === 'connector';
   // Namespaces are the databases of a table bucket.
-  const unit = tables ? '네임스페이스' : '데이터베이스';
+  const unit = tables ? t('connect.namespace') : t('connect.database');
   const toggle = (database: string) =>
     setSelected((current) =>
       current.includes(database) ? current.filter((d) => d !== database) : [...current, database],
     );
 
   return (
-    <Dialog open={open} title="데이터 연결" onClose={close} wide>
+    <Dialog open={open} title={t('connect.title')} onClose={close} wide>
       {catalog === null ? (
         <div className="connect-db">
-          <p className="connect-intro">어떤 데이터를 연결할지 고르세요.</p>
+          <p className="connect-intro">{t('connect.choose')}</p>
           <div className="connect-methods">
             {METHODS.map((method) => (
               <button
@@ -186,8 +154,8 @@ export function ConnectDatabaseDialog({
                 onClick={() => choose(method.id)}
               >
                 <method.icon size={20} aria-hidden="true" />
-                <strong>{method.title}</strong>
-                <span>{method.caption}</span>
+                <strong>{t(`connect.method.${method.id}.title`)}</strong>
+                <span>{t(`connect.method.${method.id}.caption`)}</span>
               </button>
             ))}
           </div>
@@ -196,7 +164,7 @@ export function ConnectDatabaseDialog({
         <div className="connect-db">
           <button type="button" className="connect-back" onClick={() => setCatalog(null)}>
             <ArrowLeft size={14} aria-hidden="true" />
-            연결 방식
+            {t('connect.back')}
           </button>
           <p className="connect-intro">
             {tables ? (
@@ -204,14 +172,13 @@ export function ConnectDatabaseDialog({
             ) : (
               <Database size={16} aria-hidden="true" />
             )}
-            {INTRO[catalog]} 고객 계정의 IAM 역할로 접속하며, 데이터는 복사하지 않고 테이블·컬럼
-            정보만 가져옵니다.
+            {t(`connect.intro.${catalog}`)} {t('connect.introCommon')}
           </p>
 
           <form className="connect-step" onSubmit={submitTest}>
-            <h3>1. 접속 확인</h3>
+            <h3>{t('connect.stepAccess')}</h3>
             <label className="field">
-              IAM 역할 ARN
+              {t('connect.roleArn')}
               <input
                 required
                 placeholder="arn:aws:iam::123456789012:role/DataAccess"
@@ -220,7 +187,7 @@ export function ConnectDatabaseDialog({
               />
             </label>
             <label className="field">
-              리전
+              {t('connect.region')}
               <input
                 required
                 value={access.region}
@@ -229,10 +196,10 @@ export function ConnectDatabaseDialog({
             </label>
             {named && (
               <label className="field">
-                Athena 카탈로그
+                {t('connect.catalog')}
                 <input
                   required
-                  placeholder="예: game_postgres"
+                  placeholder={t('connect.catalogPlaceholder')}
                   value={access.catalog}
                   onChange={(event) => editAccess({ catalog: event.target.value })}
                 />
@@ -240,10 +207,10 @@ export function ConnectDatabaseDialog({
             )}
             {tables && (
               <label className="field">
-                S3 테이블 버킷
+                {t('connect.tableBucket')}
                 <input
                   required
-                  placeholder="버킷 이름 또는 arn:aws:s3tables:…:bucket/이름"
+                  placeholder={t('connect.tableBucketPlaceholder')}
                   value={access.table_bucket}
                   onChange={(event) => editAccess({ table_bucket: event.target.value })}
                 />
@@ -256,18 +223,16 @@ export function ConnectDatabaseDialog({
               onClick={() => setAdvanced((value) => !value)}
             >
               <ChevronDown size={14} aria-hidden="true" />
-              고급 설정
+              {t('connect.advanced')}
             </button>
             {advanced && (
               <label className="field">
-                External ID (선택)
+                {t('connect.externalId')}
                 <input
                   value={access.external_id}
                   onChange={(event) => editAccess({ external_id: event.target.value })}
                 />
-                <span className="field-hint">
-                  역할의 신뢰 정책이 External ID를 요구할 때만 입력합니다.
-                </span>
+                <span className="field-hint">{t('connect.externalIdHint')}</span>
               </label>
             )}
             {test.isError && (
@@ -286,16 +251,20 @@ export function ConnectDatabaseDialog({
                   test.isPending
                 }
               >
-                {test.isPending ? '확인 중' : databases ? '다시 확인' : '연결 테스트'}
+                {test.isPending
+                  ? t('connect.testing')
+                  : databases
+                    ? t('connect.retest')
+                    : t('connect.test')}
               </Button>
             </div>
           </form>
 
           {databases && (
             <form className="connect-step" onSubmit={submitCreate}>
-              <h3>2. 가져올 {unit}</h3>
+              <h3>{t('connect.stepImport', { unit })}</h3>
               {databases.length === 0 ? (
-                <p className="field-hint">이 역할로 볼 수 있는 {unit}가 없습니다.</p>
+                <p className="field-hint">{t('connect.nothingVisible', { unit })}</p>
               ) : (
                 <fieldset className="connect-databases">
                   <legend className="visually-hidden">{unit}</legend>
@@ -312,11 +281,11 @@ export function ConnectDatabaseDialog({
                 </fieldset>
               )}
               <label className="field">
-                소스 이름
+                {t('csv.sourceName')}
                 <input
                   required
                   maxLength={80}
-                  placeholder="예: 게임 데이터 웨어하우스"
+                  placeholder={t('connect.sourceNamePlaceholder')}
                   value={name}
                   onChange={(event) => setName(event.target.value)}
                 />
@@ -331,7 +300,7 @@ export function ConnectDatabaseDialog({
                   />
                 </label>
                 <label className="field">
-                  쿼리 결과 위치
+                  {t('connect.output')}
                   <input
                     required
                     placeholder="s3://bucket/athena-results/"
@@ -347,7 +316,7 @@ export function ConnectDatabaseDialog({
               )}
               <div className="connect-actions">
                 <Button variant="ghost" onClick={close}>
-                  취소
+                  {t('csv.cancel')}
                 </Button>
                 <Button
                   type="submit"
@@ -355,7 +324,7 @@ export function ConnectDatabaseDialog({
                     selected.length === 0 || !name.trim() || !output.trim() || create.isPending
                   }
                 >
-                  {create.isPending ? '테이블 정보를 가져오는 중' : '연결하고 가져오기'}
+                  {create.isPending ? t('connect.capturing') : t('connect.create')}
                 </Button>
               </div>
             </form>

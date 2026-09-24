@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './app/App';
+import i18n from './i18n';
 import { AuthBoundary } from './app/auth';
 import { loadConfig } from './lib/config';
 import { setStewardRuntime } from './lib/knowledgeChat';
@@ -21,5 +22,7 @@ loadConfig().then(
     );
   },
   (error: Error) =>
-    root.render(<p className="auth-status">설정을 불러오지 못했습니다: {error.message}</p>),
+    root.render(
+      <p className="auth-status">{i18n.t('configFailed', { message: error.message })}</p>,
+    ),
 );
