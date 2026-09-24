@@ -71,6 +71,12 @@ def _metric_by_id(snapshot: KnowledgeSnapshot, metric_id: str) -> MetricKnowledg
     raise CompileError(f"없는 지표 {metric_id}")
 
 
+def _denominator(measure: Measure, metric: MetricKnowledge | None) -> str | None:
+    """The metric a measure is divided by: asked for in the question, or part of the metric
+    itself (ARPPU is revenue over paying users)."""
+    return measure.divide_by or (metric.divide_by if metric else None)
+
+
 def _base_table(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> str:
     tables = set()
     for measure in spec.measures:
@@ -79,10 +85,11 @@ def _base_table(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> str:
         if not table:
             raise CompileError("지표도 테이블도 없는 측정값")
         tables.add(table)
-        if measure.divide_by:
+        denominator = _denominator(measure, metric)
+        if denominator:
             if metric is None:
                 raise CompileError("비율은 등록된 지표끼리만 계산합니다.")
-            tables.add(_metric_by_id(snapshot, measure.divide_by).table)
+            tables.add(_metric_by_id(snapshot, denominator).table)
     if len(tables) != 1:
         raise CompileError(
             "서로 다른 테이블의 측정값을 한 번에 계산하는 것은 아직 지원하지 않습니다."
@@ -234,10 +241,18 @@ def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
                 f"{parent}.{ident(c)} = {typed_literal(column_type(parent_table, c), v)}"
                 for c, v in join.parent_conditions
             ]
-            on += [
-                f"{parent}.{ident(k)} = {typed_literal(column_type(parent_table, k), v)}"
-                for k, v in parent_table.latest_partition.items()
-            ]
+            if join.aligned_on:
+                # Both daily: each child row meets its own day's parent row.
+                day_child, day_parent = join.aligned_on
+                on.append(
+                    f"CAST({child}.{ident(day_child)} AS VARCHAR) = "
+                    f"CAST({parent}.{ident(day_parent)} AS VARCHAR)"
+                )
+            else:
+                on += [
+                    f"{parent}.{ident(k)} = {typed_literal(column_type(parent_table, k), v)}"
+                    for k, v in parent_table.latest_partition.items()
+                ]
             joins_sql.append(
                 f"LEFT JOIN {ident(parent_table.database)}.{ident(parent_table.name)} {parent} "
                 f"ON {' AND '.join(on)}"
@@ -286,7 +301,9 @@ def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
 
     where: list[str] = []
     metric_time: str | None = None
-    single = len(spec.measures) == 1 and not spec.measures[0].divide_by
+    single = len(spec.measures) == 1 and not _denominator(
+        spec.measures[0], _metric(snapshot, spec.measures[0])
+    )
 
     def metric_expression(metric: MetricKnowledge) -> str:
         nonlocal metric_time
@@ -310,8 +327,9 @@ def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
         metric = _metric(snapshot, measure)
         if metric:
             expression = metric_expression(metric)
-            if measure.divide_by:
-                denominator = metric_expression(_metric_by_id(snapshot, measure.divide_by))
+            denominator_id = _denominator(measure, metric)
+            if denominator_id:
+                denominator = metric_expression(_metric_by_id(snapshot, denominator_id))
                 expression = f"CAST({expression} AS DOUBLE) / nullif({denominator}, 0)"
         else:
             if measure.aggregation is None:

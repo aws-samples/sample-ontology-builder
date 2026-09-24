@@ -5,6 +5,7 @@ from knoria_core.analysis.link import (
     Measurement,
     Pair,
     Relationship,
+    align,
     candidate_columns,
     discover,
     fanout_sql,
@@ -239,3 +240,70 @@ def test_na_is_a_code_not_a_missing_value():
     from knoria_core.analysis.link import SENTINELS
 
     assert "NA" not in SENTINELS and "N/A" in SENTINELS
+
+
+def daily(name, rows=1000):
+    pin = PartitionPin(
+        values={"base_dt": "2026-07-29"},
+        partition_count=90,
+        first={"base_dt": "2026-05-01"},
+        last={"base_dt": "2026-07-29"},
+        temporal_keys=["base_dt"],
+    )
+    return TableProfile(
+        database="db", table=name, status="profiled", partition_rows=rows, partition=pin
+    )
+
+
+def test_a_join_between_daily_tables_pairs_the_days_when_each_day_has_one_parent():
+    def joined():
+        rel = Relationship(
+            child_table="db.sales",
+            parent_table="db.users",
+            pairs=[Pair(child="guid", parent="guid")],
+            evidence=[],
+            status="join",
+        )
+        rel.measurement = Measurement(
+            child_rows=100,
+            parent_rows=90,
+            child_matched_rows=97,
+            parent_matched_rows=60,
+            joined_rows=97,
+            max_parent_rows_per_child_key=1,
+            max_child_rows_per_parent_key=3,
+            child_null_key_rows=0,
+        )
+        return rel
+
+    profiles = {"db.sales": daily("sales"), "db.users": daily("users")}
+    filters = {"db.sales": " WHERE \"base_dt\" = '2026-07-29'"}
+    sent = []
+
+    def answering(*row):
+        def query(sql):
+            sent.append(sql)
+            return QueryResult(["rows", "matched", "most", "days"], [list(row)], 0)
+
+        return query
+
+    # Three days, each child row finds its own day's user, one row per user a day.
+    rel = joined()
+    align(rel, profiles, filters, answering("300", "288", "1", "3"))
+    assert (rel.aligned_on, rel.aligned_coverage) == (Pair(child="base_dt", parent="base_dt"), 0.96)
+    sql = sent[-1]
+    assert "'2026-07-29', '2026-07-28', '2026-07-27'" in sql and "c.d = p.d" in sql
+    sqlglot.parse_one(sql, dialect="trino")
+
+    # A user that has two rows a day is not a parent to join a day to.
+    rel = joined()
+    align(rel, profiles, filters, answering("300", "288", "2", "3"))
+    assert rel.aligned_on is None
+    # Found on the newest day only, the parent is not joined day by day.
+    rel = joined()
+    align(rel, profiles, filters, answering("300", "100", "1", "3"))
+    assert rel.aligned_on is None
+    # A table without a daily partition is joined as it is.
+    rel = joined()
+    align(rel, {**profiles, "db.users": table("users", [])}, filters, answering("1", "1", "1", "3"))
+    assert rel.aligned_on is None

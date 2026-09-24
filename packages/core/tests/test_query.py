@@ -606,3 +606,58 @@ def test_the_sparql_vocabulary_carries_the_learned_terms():
             "values": ["code_04"],
         }
     ]
+
+
+def test_a_date_aligned_join_meets_each_days_parent_not_the_newest():
+    users = TableKnowledge(
+        id="dw.daily_users",
+        source_id="s",
+        database="dw",
+        name="daily_users",
+        role="snapshot",
+        temporal_partition_keys=["base_dt"],
+        latest_partition={"base_dt": "2026-07-29"},
+        columns=[
+            ColumnKnowledge(name="base_dt", type="string", role="time", partition_key=True),
+            ColumnKnowledge(name="guid", type="string", role="identifier"),
+            ColumnKnowledge(name="grade_cd", type="string", role="code"),
+        ],
+    )
+    join = JoinKnowledge(
+        id="j-users",
+        child_table="dw.sales",
+        parent_table="dw.daily_users",
+        pairs=[("guid", "guid")],
+        cardinality="N:1",
+        inner_safe=True,
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.sales.revenue", label="매출")],
+        dimensions=[Dimension(table="dw.daily_users", column="grade_cd", label="등급")],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 29)),
+    )
+
+    def compiled(j):
+        snapshot = SNAPSHOT.model_copy(
+            update={"tables": [*SNAPSHOT.tables, users], "joins": [*SNAPSHOT.joins, j]}
+        )
+        return compile_spec(snapshot, spec).sql
+
+    # Not aligned: the user as of the newest day, whatever day the sale was.
+    assert "t1.\"base_dt\" = '2026-07-29'" in compiled(join)
+    # Aligned: each sale meets that day's user.
+    aligned = compiled(join.model_copy(update={"aligned_on": ("base_dt", "base_dt")}))
+    assert 'CAST(t0."base_dt" AS VARCHAR) = CAST(t1."base_dt" AS VARCHAR)' in aligned
+    assert "t1.\"base_dt\" = '2026-07-29'" not in aligned
+
+
+def test_a_ratio_metric_divides_by_its_own_denominator():
+    payers = next(m for m in SNAPSHOT.metrics if m.name == "payers")
+    arppu = metric("arppu", "sum", "amt").model_copy(update={"divide_by": payers.id})
+    snapshot = SNAPSHOT.model_copy(update={"metrics": [*SNAPSHOT.metrics, arppu]})
+    sql = compile_spec(
+        snapshot,
+        QuerySpec(answerable=True, measures=[Measure(metric=arppu.id, label="ARPPU")]),
+    ).sql
+    assert "/ nullif(" in sql and "DISTINCT" in sql

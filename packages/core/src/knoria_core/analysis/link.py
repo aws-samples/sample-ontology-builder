@@ -26,6 +26,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from typing import Literal
 
 from pydantic import BaseModel
@@ -49,13 +50,15 @@ INNER_SAFE = 0.95
 PARTIAL_CONTAINMENT = 0.3
 PARTIAL_PARENT_KEYS = 50
 CHILD_MEASURE_ROWS = 1_000_000
+# Days a date-aligned join is checked over, newest first, and how close its day-by-day
+# match must stay to the match on the newest day alone.
+ALIGN_DAYS = 3
+ALIGN_TOLERANCE = 0.05
 
 # Placeholders warehouses write instead of NULL. They are not values of any domain.
 # Written for "no value" by convention. Not "NA": that is a code (North America, Namibia),
 # and a column that means "no value" by it says so in its profile (no_value_marker).
-SENTINELS = frozenset(
-    {"_", "-", "--", "?", "null", "NULL", "(null)", "N/A", "n/a", "none", "None"}
-)
+SENTINELS = frozenset({"_", "-", "--", "?", "null", "NULL", "(null)", "N/A", "n/a", "none", "None"})
 
 _KEY_TYPES = ("string", "varchar", "char", "int", "bigint", "smallint", "tinyint")
 _DATE = re.compile(r"^\d{4}-?\d{2}-?\d{2}([ T]\d{2}:\d{2}(:\d{2})?(\.\d+)?)?$")
@@ -260,6 +263,10 @@ class Relationship(BaseModel):
     cardinality: Literal["N:1", "1:1", "N:M", "unknown"] = "unknown"
     inner_safe: bool | None = None
     measurement: Measurement | None = None
+    # Both sides are daily (partitioned by date) and the parent holds one row per key a
+    # day: a child row joins the parent row of its own day, not the newest one.
+    aligned_on: Pair | None = None
+    aligned_coverage: float | None = None
     error: str = ""
 
 
@@ -443,6 +450,93 @@ def judge(rel: Relationship, m: Measurement) -> None:
     )
     rel.status = "join" if one_parent and covered else "shared_domain"
     rel.inner_safe = m.child_containment >= INNER_SAFE
+
+
+def _day(value: str) -> date | None:
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        return date.fromisoformat(value)
+    if re.fullmatch(r"\d{8}", value):
+        return date(int(value[:4]), int(value[4:6]), int(value[6:]))
+    return None
+
+
+def _as_written(example: str, day: date) -> str:
+    return day.isoformat() if "-" in example else day.strftime("%Y%m%d")
+
+
+def date_key(table: TableProfile) -> tuple[str, str] | None:
+    """The table's one date partition key and its newest value, when it has one."""
+    pin = table.partition
+    if pin is None or len(pin.temporal_keys) != 1:
+        return None
+    key = pin.temporal_keys[0]
+    value = pin.values.get(key, "")
+    return (key, value) if _day(value) else None
+
+
+def alignment_sql(
+    rel: Relationship,
+    child: tuple[str, str],
+    parent: tuple[str, str],
+    days: list[str],
+    quoted: bool,
+) -> str:
+    """Over a few recent days: child rows, those whose key finds a parent row of the same
+    day, the most parent rows one (key, day) has, and how many days the child holds."""
+    child_db, child_table = rel.child_table.split(".", 1)
+    parent_db, parent_table = rel.parent_table.split(".", 1)
+    listed = ", ".join(literal(d) if quoted else d for d in days)
+    child_key, parent_key = (
+        key_sql([p.child for p in rel.pairs]),
+        key_sql([p.parent for p in rel.pairs]),
+    )
+    where_parent = _and(f" WHERE {ident(parent[0])} IN ({listed})", rel.parent_conditions)
+    return (
+        f"WITH c AS (SELECT {child_key} AS k, CAST({ident(child[0])} AS VARCHAR) AS d, "
+        f"count(*) AS f FROM {ident(child_db)}.{ident(child_table)} "
+        f"WHERE {ident(child[0])} IN ({listed}) GROUP BY 1, 2), "
+        f"p AS (SELECT {parent_key} AS k, CAST({ident(parent[0])} AS VARCHAR) AS d, "
+        f"count(*) AS f FROM {ident(parent_db)}.{ident(parent_table)}{where_parent} GROUP BY 1, 2) "
+        "SELECT coalesce(sum(c.f), 0), "
+        "coalesce(sum(CASE WHEN p.k IS NOT NULL THEN c.f END), 0), "
+        "coalesce(max(p.f), 0), count(DISTINCT c.d) "
+        "FROM c LEFT JOIN p ON c.k = p.k AND c.d = p.d"
+    )
+
+
+def align(
+    rel: Relationship,
+    profiles: dict[str, TableProfile],
+    filters: dict[str, str],
+    query: Callable[[str], QueryResult],
+) -> None:
+    """A join between two daily tables is checked day by day: if the parent holds one
+    row per key each day and the child still finds it on earlier days, the join pairs
+    the days too. Otherwise a question over a period would attach every day of the child
+    to the parent's newest day."""
+    if rel.status != "join" or rel.measurement is None:
+        return
+    child_profile, parent_profile = profiles.get(rel.child_table), profiles.get(rel.parent_table)
+    child = date_key(child_profile) if child_profile else None
+    parent = date_key(parent_profile) if parent_profile else None
+    if child is None or parent is None:
+        return
+    newest = min(_day(child[1]), _day(parent[1]))  # type: ignore[type-var]
+    days = [_as_written(child[1], newest - timedelta(days=n)) for n in range(ALIGN_DAYS)]
+    # Written the way the table's own filter writes it: quoted, or a number.
+    quoted = "'" in filters.get(rel.child_table, "'")
+    try:
+        values = [
+            int(v or 0) for v in query(alignment_sql(rel, child, parent, days, quoted)).rows[0]
+        ]
+    except QueryFailed as error:
+        rel.error = f"날짜 맞춤을 재지 못함: {str(error)[:300]}"
+        return
+    rows, matched, most, seen = values
+    coverage = matched / rows if rows else 0.0
+    if seen >= 2 and most <= 1 and coverage >= rel.measurement.child_containment - ALIGN_TOLERANCE:
+        rel.aligned_on = Pair(child=child[0], parent=parent[0])
+        rel.aligned_coverage = round(coverage, 4)
 
 
 DICTIONARY_MAX_ROWS = 20_000
@@ -641,6 +735,14 @@ def discover(
         with ThreadPoolExecutor(max_workers=6) as pool:
             list(pool.map(run, relationships))
         relationships = _without_redundant_composites(relationships)
+        by_id = {f"{p.database}.{p.table}": p for p in profiles}
+
+        def check(rel: Relationship) -> None:
+            if remaining() > 0:
+                align(rel, by_id, filters, query)
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            list(pool.map(check, relationships))
     relationships.sort(key=lambda r: (r.status != "join", r.child_table, r.parent_table))
     return LinkResult(
         relationships=relationships,
