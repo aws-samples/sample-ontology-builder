@@ -25,12 +25,21 @@ export type ChatProposal = {
   applied_version: number | null;
 };
 
+export type ChatQuestion = {
+  question: string;
+  header: string;
+  options: { label: string; description: string }[];
+  multiple: boolean;
+};
+
 export type ChatMessage = {
   role: 'user' | 'assistant';
   text: string;
   at: string;
   checks: ChatCheck[];
   proposal: ChatProposal | null;
+  /** What the steward asked the person to decide, answered by their next message. */
+  questions: ChatQuestion[];
 };
 
 export type ChatAbout = { kind: 'question' | 'document'; id: string; title: string };

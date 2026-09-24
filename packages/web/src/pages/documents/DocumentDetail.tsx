@@ -20,7 +20,7 @@ import {
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { DraftProvider, PendingChanges } from '../source/KnowledgeEditor';
 import { useKnowledge } from '../source/KnowledgeView';
-import { StewardChat } from '../project/StewardChat';
+import { useSteward } from '../project/StewardDock';
 import { DocumentViewer, type Mark } from './DocumentViewer';
 
 type Tab = 'summary' | 'entities' | 'relations' | 'statements' | 'proposals';
@@ -133,7 +133,7 @@ export function DocumentDetail({
   const knowledge = useKnowledge(projectId);
   const [tab, setTab] = useState<Tab>('summary');
   const [chosen, setChosen] = useState<Chosen>(null);
-  const [talking, setTalking] = useState(false);
+  const openSteward = useSteward();
   const [confirming, setConfirming] = useState(false);
   const doc = useQuery({
     queryKey: ['document', projectId, documentId],
@@ -317,36 +317,28 @@ export function DocumentDetail({
               choose({ kind, id: rest }, kind === 'entity' ? 'entities' : undefined);
             }}
           />
-          {talking ? (
-            <StewardChat
+          <aside
+            className="knowledge-inspector document-analysis"
+            aria-label={t('detail.analysisResult')}
+          >
+            <Analysis
               projectId={projectId}
-              start={{
-                about: { kind: 'document', id: documentId, title: d.name },
-                seed: t('detail.stewardSeed'),
-              }}
+              documentId={documentId}
+              analysis={analysis.data}
+              snapshot={knowledge.data?.snapshot}
               canEdit={canEdit}
-              embedded
-              onClose={() => setTalking(false)}
+              tab={tab}
+              chosen={chosen}
+              onTab={setTab}
+              onChoose={choose}
+              onDiscuss={() =>
+                openSteward({
+                  about: { kind: 'document', id: documentId, title: d.name },
+                  seed: t('detail.stewardSeed'),
+                })
+              }
             />
-          ) : (
-            <aside
-              className="knowledge-inspector document-analysis"
-              aria-label={t('detail.analysisResult')}
-            >
-              <Analysis
-                projectId={projectId}
-                documentId={documentId}
-                analysis={analysis.data}
-                snapshot={knowledge.data?.snapshot}
-                canEdit={canEdit}
-                tab={tab}
-                chosen={chosen}
-                onTab={setTab}
-                onChoose={choose}
-                onDiscuss={() => setTalking(true)}
-              />
-            </aside>
-          )}
+          </aside>
         </div>
       )}
     </div>

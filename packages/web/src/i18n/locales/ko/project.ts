@@ -65,6 +65,7 @@ export default {
       pending_changes: '대기 변경 보기',
       measure: '데이터로 세기',
       propose: '제안 정리',
+      ask: '질문 정리',
     },
     about: { question: '이 답에 대해', document: '문서' },
     check: '데이터로 확인 · {{label}}',
@@ -93,6 +94,10 @@ export default {
     placeholder: '예: 이 문서가 말하는 팀 개념, 이미 있는 것과 겹치면 묶어 줘',
     send: '보내기',
     unreachable: '지식 담당에게 닿지 못했습니다.',
+    fold: '접기',
+    unfold: '지식 담당 펼치기',
+    ownAnswer: '직접 입력',
+    answer: '답하기',
   },
   sources: {
     databases: '데이터베이스',

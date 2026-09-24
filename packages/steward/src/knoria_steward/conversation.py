@@ -149,20 +149,36 @@ def _chat(services: Services, request: TurnInput, user: str, now: datetime) -> K
 
 async def _beating(events: AsyncIterator[dict], every: float) -> AsyncIterator[dict | None]:
     """The events, with None whenever `every` seconds pass without one: a measurement or a
-    long tool call is silent, and CloudFront closes a response that stays silent."""
-    stream = aiter(events)
-    step = asyncio.ensure_future(anext(stream))
-    while True:
-        done, _ = await asyncio.wait({step}, timeout=every)
-        if not done:
-            yield None
-            continue
+    long tool call is silent, and CloudFront closes a response that stays silent.
+
+    One task reads the stream to its end: the agent keeps context (its trace) across
+    steps, which a new task per step would break."""
+    queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+
+    async def read() -> None:
         try:
-            event = step.result()
-        except StopAsyncIteration:
-            return
-        yield event
-        step = asyncio.ensure_future(anext(stream))
+            async for event in events:
+                await queue.put(("event", event))
+        except Exception as error:
+            await queue.put(("error", error))
+        else:
+            await queue.put(("end", None))
+
+    reader = asyncio.create_task(read())
+    try:
+        while True:
+            try:
+                kind, value = await asyncio.wait_for(queue.get(), timeout=every)
+            except TimeoutError:
+                yield None
+                continue
+            if kind == "end":
+                return
+            if kind == "error":
+                raise value
+            yield value
+    finally:
+        reader.cancel()
 
 
 def _failed(chat: KnowledgeChat, error: str) -> KnowledgeChat:

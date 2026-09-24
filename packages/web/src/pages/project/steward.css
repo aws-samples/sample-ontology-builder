@@ -1,21 +1,78 @@
 /* The knowledge steward: a conversation beside the answers */
-.steward-panel {
+/* The dock: placed anywhere in the window, in a dialog's box while one is open */
+.steward-dock {
   position: fixed;
-  z-index: 40;
-  top: calc(var(--header-height) + 12px);
-  right: 16px;
-  bottom: 16px;
+  z-index: 60;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 24px);
+}
+
+.steward-dock[hidden] {
+  display: none;
+}
+
+.steward-probe {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.steward-panel {
   display: flex;
   flex-direction: column;
-  width: min(480px, calc(100vw - 32px));
+  width: 100%;
+  height: 100%;
   border: 1px solid rgb(var(--shine-rgb) / 14%);
   border-radius: 22px;
   background:
     radial-gradient(ellipse at 100% 0%, rgb(var(--teal-rgb) / 14%), transparent 55%),
-    rgb(var(--surface-rgb) / 92%);
-  box-shadow: 0 30px 80px rgb(var(--shadow-rgb) / 40%);
+    rgb(var(--surface-rgb) / 94%);
+  box-shadow: 0 30px 80px rgb(var(--shadow-rgb) / 45%);
   backdrop-filter: blur(30px) saturate(140%);
   animation: steward-in 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Folded: the mark, to move or to open again */
+.steward-bubble {
+  position: fixed;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border: 1px solid rgb(var(--teal-rgb) / 45%);
+  border-radius: 50%;
+  background: rgb(var(--surface-rgb) / 92%);
+  box-shadow:
+    0 14px 36px rgb(var(--shadow-rgb) / 45%),
+    0 0 0 6px rgb(var(--teal-rgb) / 8%);
+  backdrop-filter: blur(20px);
+  cursor: grab;
+  touch-action: none;
+  animation: steward-bubble-in 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.steward-bubble:hover {
+  box-shadow:
+    0 14px 36px rgb(var(--shadow-rgb) / 45%),
+    0 0 0 8px rgb(var(--teal-rgb) / 16%);
+}
+
+.steward-bubble img {
+  width: 36px;
+  height: 36px;
+  pointer-events: none;
+}
+
+@keyframes steward-bubble-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
 }
 
 @keyframes steward-in {
@@ -26,11 +83,14 @@
 }
 
 .steward-head {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 12px;
-  padding: 16px 18px 10px;
+  gap: 8px;
+  padding: 16px 14px 10px 18px;
 }
 
 .steward-head span:nth-child(2) {
@@ -235,17 +295,6 @@
   font-size: 11px;
 }
 
-/* Inside another panel (a document's detail), filling it */
-.steward-panel.embedded {
-  position: static;
-  z-index: auto;
-  width: auto;
-  height: 100%;
-  min-height: 0;
-  box-shadow: none;
-  backdrop-filter: none;
-}
-
 .steward-proposal-state {
   display: flex;
   flex-wrap: wrap;
@@ -350,4 +399,125 @@
   background: rgb(var(--surface-rgb) / 90%);
   color: var(--ink);
   font-size: 12px;
+}
+
+/* What the steward wrote, as markdown */
+.steward-text {
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.steward-text > * {
+  margin: 0;
+}
+
+.steward-text :is(h1, h2, h3, h4) {
+  margin-top: 4px;
+  font-size: 13.5px;
+}
+
+.steward-text :is(ul, ol) {
+  padding-left: 18px;
+}
+
+.steward-text code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgb(var(--shine-rgb) / 8%);
+  font-size: 0.92em;
+}
+
+.steward-text table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+
+.steward-text :is(th, td) {
+  padding: 4px 7px;
+  border: 1px solid rgb(var(--shine-rgb) / 12%);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.steward-text th {
+  background: rgb(var(--shine-rgb) / 6%);
+}
+
+/* What the steward asks the person to decide */
+.steward-questions {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid rgb(var(--teal-rgb) / 35%);
+  border-radius: 13px;
+  background: rgb(var(--teal-rgb) / 7%);
+}
+
+.steward-question {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.steward-question legend {
+  display: grid;
+  gap: 2px;
+  margin-bottom: 4px;
+  padding: 0;
+  font-weight: 600;
+}
+
+.steward-question legend small {
+  color: var(--link);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.steward-option {
+  display: grid;
+  gap: 2px;
+  padding: 8px 11px;
+  border: 1px solid rgb(var(--shine-rgb) / 14%);
+  border-radius: 10px;
+  background: rgb(var(--shine-rgb) / 4%);
+  color: var(--ink);
+  text-align: left;
+}
+
+.steward-option:hover {
+  border-color: rgb(var(--teal-rgb) / 45%);
+}
+
+.steward-option[aria-pressed='true'] {
+  border-color: rgb(var(--teal-rgb) / 70%);
+  background: rgb(var(--teal-rgb) / 16%);
+}
+
+.steward-option small {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.steward-question input {
+  padding: 7px 10px;
+  border: 1px solid rgb(var(--shine-rgb) / 14%);
+  border-radius: 10px;
+  background: rgb(var(--shine-rgb) / 3%);
+  color: var(--ink);
+}
+
+.steward-questions > button {
+  justify-self: end;
+}
+
+/* A dialog holding the dock does not clip it: the dock is placed in the window */
+dialog:has(> .steward-dock:not([hidden])),
+dialog:has(> .steward-bubble) {
+  overflow: visible;
 }

@@ -1,0 +1,210 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react';
+import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
+import { StewardChat, type StewardStart } from './StewardChat';
+
+type Place = { x: number; y: number };
+
+const STORED = 'knoria-steward-place';
+const PANEL = { width: 440, height: 640 };
+const BUBBLE = 56;
+const MARGIN = 12;
+
+function kept(): Place | null {
+  try {
+    const place = JSON.parse(localStorage.getItem(STORED) ?? 'null') as Place | null;
+    return place && Number.isFinite(place.x) && Number.isFinite(place.y) ? place : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A place kept inside the window for something `width` by `height`. */
+function inside(place: Place, width: number, height: number): Place {
+  return {
+    x: Math.min(Math.max(MARGIN, place.x), Math.max(MARGIN, innerWidth - width - MARGIN)),
+    y: Math.min(Math.max(MARGIN, place.y), Math.max(MARGIN, innerHeight - height - MARGIN)),
+  };
+}
+
+/**
+ * Where the dock can be used: a modal dialog makes everything outside it inert, so while
+ * one is open the dock lives inside the topmost one; otherwise in the page.
+ */
+function useHost(): HTMLElement {
+  const find = () =>
+    [...document.querySelectorAll<HTMLDialogElement>('dialog[open]')]
+      .filter((d) => d.matches(':modal'))
+      .at(-1) ?? document.body;
+  const [host, setHost] = useState<HTMLElement>(() => find());
+  useEffect(() => {
+    const observer = new MutationObserver(() => setHost(find()));
+    observer.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['open'],
+    });
+    return () => observer.disconnect();
+  }, []);
+  return host;
+}
+
+/**
+ * Drags by a handle: moves `place` with the pointer, and tells whether it moved at all
+ * (a press that did not move is a click).
+ */
+function useDrag(
+  place: Place,
+  size: { width: number; height: number },
+  onMove: (p: Place) => void,
+) {
+  const moved = useRef(false);
+  const start = (event: ReactPointerEvent) => {
+    if (event.button !== 0) return;
+    // A control inside the handle keeps its click; the handle itself may be a button.
+    const control = (event.target as HTMLElement).closest('button, select, a, input, textarea');
+    if (control && control !== event.currentTarget) return;
+    const from = { x: event.clientX - place.x, y: event.clientY - place.y };
+    const origin = { x: event.clientX, y: event.clientY };
+    moved.current = false;
+    const move = (e: PointerEvent) => {
+      if (Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > 4) moved.current = true;
+      if (moved.current) {
+        onMove(inside({ x: e.clientX - from.x, y: e.clientY - from.y }, size.width, size.height));
+      }
+    };
+    const up = () => {
+      removeEventListener('pointermove', move);
+      removeEventListener('pointerup', up);
+    };
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', up);
+  };
+  return { start, moved };
+}
+
+type Opened = { start: StewardStart; key: number };
+
+const Steward = createContext<(start?: StewardStart) => void>(() => {});
+
+/** Opens the knowledge steward, about something when given. */
+export const useSteward = () => useContext(Steward);
+
+/**
+ * The knowledge steward, one per project, above whatever is on screen: moved by its
+ * header anywhere in the window, folded to a round mark and unfolded again. The
+ * conversation stays while it is folded, and while it moves in and out of a dialog.
+ */
+export function StewardDock({
+  projectId,
+  canEdit,
+  children,
+}: {
+  projectId: string;
+  canEdit: boolean;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation('project');
+  const [opened, setOpened] = useState<Opened | null>(null);
+  const [folded, setFolded] = useState(false);
+  const [chatId, setChatId] = useState<string | null>(null);
+  const [place, setPlace] = useState<Place>(
+    () =>
+      kept() ?? {
+        x: innerWidth - PANEL.width - 24,
+        y: Math.max(MARGIN, innerHeight - PANEL.height - 24),
+      },
+  );
+  const size = folded ? { width: BUBBLE, height: BUBBLE } : PANEL;
+  const move = useCallback((next: Place) => {
+    setPlace(next);
+    localStorage.setItem(STORED, JSON.stringify(next));
+  }, []);
+  const drag = useDrag(place, size, move);
+  const host = useHost();
+  // Inside a dialog, a fixed box is placed from the dialog's box, not the window's.
+  const probe = useRef<HTMLSpanElement>(null);
+  const [origin, setOrigin] = useState<Place>({ x: 0, y: 0 });
+  useLayoutEffect(() => {
+    const measure = () => {
+      const box = probe.current?.getBoundingClientRect();
+      if (box) setOrigin({ x: box.left, y: box.top });
+    };
+    measure();
+    // A dialog that opens with an animation settles after it.
+    const settled = setTimeout(measure, 450);
+    addEventListener('resize', measure);
+    return () => {
+      clearTimeout(settled);
+      removeEventListener('resize', measure);
+    };
+  }, [host, opened, folded]);
+  useEffect(() => {
+    const keep = () => setPlace((p) => inside(p, size.width, size.height));
+    keep();
+    addEventListener('resize', keep);
+    return () => removeEventListener('resize', keep);
+  }, [size.width, size.height]);
+
+  const open = useCallback((start: StewardStart = {}) => {
+    setOpened((current) => ({ start, key: (current?.key ?? 0) + 1 }));
+    setChatId(null);
+    setFolded(false);
+  }, []);
+  const value = useMemo(() => open, [open]);
+  const at = { left: place.x - origin.x, top: place.y - origin.y };
+
+  return (
+    <Steward.Provider value={value}>
+      {children}
+      {opened &&
+        createPortal(
+          <>
+            <span ref={probe} className="steward-probe" aria-hidden="true" />
+            {folded && (
+              <button
+                type="button"
+                className="steward-bubble"
+                style={at}
+                aria-label={t('steward.unfold')}
+                title={t('steward.name')}
+                onPointerDown={drag.start}
+                onClick={() => {
+                  if (!drag.moved.current) setFolded(false);
+                }}
+              >
+                <img src="/brand-mark.svg" alt="" draggable={false} />
+              </button>
+            )}
+            {/* Folded, the conversation keeps going: a turn under way still arrives. */}
+            <div className="steward-dock" hidden={folded} style={{ ...at, ...PANEL }}>
+              <StewardChat
+                key={opened.key}
+                projectId={projectId}
+                start={opened.start}
+                canEdit={canEdit}
+                chatId={chatId}
+                onChatId={setChatId}
+                onDragStart={drag.start}
+                onFold={() => setFolded(true)}
+                onClose={() => setOpened(null)}
+              />
+            </div>
+          </>,
+          host,
+        )}
+    </Steward.Provider>
+  );
+}

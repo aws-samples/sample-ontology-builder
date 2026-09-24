@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUp, Check, Database, GitPullRequestArrow, Sparkles, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { ArrowUp, Check, Database, GitPullRequestArrow, Minus, Sparkles, X } from 'lucide-react';
+import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import Markdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { describeChange, type ChangeSet, type KnowledgeSnapshot } from '../../lib/knowledge';
 import {
   chatApi,
@@ -10,6 +12,7 @@ import {
   type ChatCheck,
   type ChatMessage,
   type ChatProposal,
+  type ChatQuestion,
   type KnowledgeChat,
 } from '../../lib/knowledgeChat';
 import { usePendingChanges } from '../source/KnowledgeEditor';
@@ -20,7 +23,14 @@ import './steward.css';
 export type StewardStart = { about?: ChatAbout; seed?: string };
 
 /** The steward's tools, named for the person watching it work (steward.tools.*). */
-const TOOLS = ['look_up', 'find_documents', 'pending_changes', 'measure', 'propose'] as const;
+const TOOLS = [
+  'look_up',
+  'find_documents',
+  'pending_changes',
+  'measure',
+  'propose',
+  'ask',
+] as const;
 const isTool = (name: string): name is (typeof TOOLS)[number] =>
   (TOOLS as readonly string[]).includes(name);
 
@@ -148,6 +158,92 @@ function ProposalView({
   );
 }
 
+/** What the steward said, as the markdown it writes: tables, lists, emphasis, code. */
+function Said({ text }: { text: string }) {
+  return (
+    <div className="steward-text">
+      <Markdown remarkPlugins={[remarkGfm]}>{text}</Markdown>
+    </div>
+  );
+}
+
+/**
+ * What the steward asks the person to decide: each question's options to pick, or their
+ * own words instead. The answers go back as the person's next message.
+ */
+function QuestionsView({
+  questions,
+  busy,
+  onAnswer,
+}: {
+  questions: ChatQuestion[];
+  busy: boolean;
+  onAnswer: (text: string) => void;
+}) {
+  const { t } = useTranslation('project');
+  const [picked, setPicked] = useState<string[][]>(() => questions.map(() => []));
+  const [own, setOwn] = useState<string[]>(() => questions.map(() => ''));
+  const answerOf = (i: number) => own[i].trim() || picked[i].join(', ');
+  const complete = questions.every((_, i) => answerOf(i));
+  const pick = (i: number, label: string, multiple: boolean) =>
+    setPicked((all) =>
+      all.map((chosen, j) => {
+        if (j !== i) return chosen;
+        if (!multiple) return [label];
+        return chosen.includes(label) ? chosen.filter((l) => l !== label) : [...chosen, label];
+      }),
+    );
+  return (
+    <form
+      className="steward-questions"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!complete || busy) return;
+        onAnswer(questions.map((q, i) => `${q.header || q.question}: ${answerOf(i)}`).join('\n'));
+      }}
+    >
+      {questions.map((q, i) => (
+        <fieldset key={i} className="steward-question">
+          <legend>
+            {q.header && <small>{q.header}</small>}
+            {q.question}
+          </legend>
+          {q.options.map((option) => {
+            const chosen = picked[i].includes(option.label) && !own[i].trim();
+            return (
+              <button
+                key={option.label}
+                type="button"
+                className="steward-option"
+                aria-pressed={chosen}
+                onClick={() => {
+                  setOwn((all) => all.map((v, j) => (j === i ? '' : v)));
+                  pick(i, option.label, q.multiple);
+                }}
+              >
+                <strong>{option.label}</strong>
+                {option.description && <small>{option.description}</small>}
+              </button>
+            );
+          })}
+          <input
+            aria-label={t('steward.ownAnswer')}
+            placeholder={t('steward.ownAnswer')}
+            value={own[i]}
+            onChange={(event) => {
+              const value = event.target.value;
+              setOwn((all) => all.map((v, j) => (j === i ? value : v)));
+            }}
+          />
+        </fieldset>
+      ))}
+      <button type="submit" className="draft-button accept" disabled={!complete || busy}>
+        {t('steward.answer')}
+      </button>
+    </form>
+  );
+}
+
 /**
  * A conversation with the knowledge steward, anywhere knowledge is looked at: it sees the
  * whole knowledge, what documents said and what waits for review, checks what is said
@@ -158,21 +254,28 @@ export function StewardChat({
   projectId,
   start,
   canEdit,
+  chatId,
+  onChatId,
+  onDragStart,
+  onFold,
   onClose,
-  embedded = false,
 }: {
   projectId: string;
   start: StewardStart;
   canEdit: boolean;
+  /** The conversation shown; kept by the dock, so it outlives this panel. */
+  chatId: string | null;
+  onChatId: (id: string | null) => void;
+  /** Moves the panel by its header. */
+  onDragStart: (event: PointerEvent) => void;
+  /** Folds the panel to its round mark. */
+  onFold: () => void;
   onClose: () => void;
-  /** Inside another panel, filling it, instead of floating beside the page. */
-  embedded?: boolean;
 }) {
   const { t } = useTranslation('project');
   const queryClient = useQueryClient();
   const knowledge = useKnowledge(projectId);
   const pending = usePendingChanges(projectId);
-  const [chatId, setChatId] = useState<string | null>(null);
   const [text, setText] = useState(start.seed ?? '');
   const [live, setLive] = useState<Live | null>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -194,7 +297,7 @@ export function StewardChat({
     refetchInterval: (query) => (query.state.data?.status === 'thinking' ? 2000 : false),
   });
   const put = (next: KnowledgeChat) => {
-    setChatId(next.id);
+    onChatId(next.id);
     queryClient.setQueryData(['knowledge-chat', projectId, next.id], next);
   };
   const settled = () => {
@@ -240,8 +343,8 @@ export function StewardChat({
   const about = chat.data?.about ?? (chatId ? null : start.about);
 
   return (
-    <aside className={`steward-panel${embedded ? ' embedded' : ''}`} aria-label={t('steward.name')}>
-      <header className="steward-head">
+    <aside className="steward-panel" aria-label={t('steward.name')}>
+      <header className="steward-head" onPointerDown={onDragStart}>
         <span className="steward-mark" aria-hidden="true">
           <Sparkles size={16} />
         </span>
@@ -249,6 +352,14 @@ export function StewardChat({
           <strong>{t('steward.name')}</strong>
           <small>{t('steward.tagline')}</small>
         </span>
+        <button
+          type="button"
+          className="dialog-close"
+          aria-label={t('steward.fold')}
+          onClick={onFold}
+        >
+          <Minus size={18} aria-hidden="true" />
+        </button>
         <button
           type="button"
           className="dialog-close"
@@ -261,7 +372,7 @@ export function StewardChat({
       {(earlier.data?.length ?? 0) > 0 && (
         <label className="steward-earlier">
           <span>{t('steward.earlier')}</span>
-          <select value={chatId ?? ''} onChange={(event) => setChatId(event.target.value || null)}>
+          <select value={chatId ?? ''} onChange={(event) => onChatId(event.target.value || null)}>
             <option value="">{t('steward.newChat')}</option>
             {earlier.data!.map((c) => (
               <option key={c.id} value={c.id}>
@@ -285,7 +396,15 @@ export function StewardChat({
             {message.checks.map((check, i) => (
               <CheckView key={i} check={check} />
             ))}
-            <p>{message.text}</p>
+            {message.role === 'assistant' ? <Said text={message.text} /> : <p>{message.text}</p>}
+            {message.questions.length > 0 && index === messages.length - 1 && !thinking && (
+              <QuestionsView
+                key={`${chatId}:${index}`}
+                questions={message.questions}
+                busy={send.isPending}
+                onAnswer={(answer) => send.mutate(answer)}
+              />
+            )}
             {message.proposal && (
               <ProposalView
                 proposal={message.proposal}
@@ -311,7 +430,7 @@ export function StewardChat({
             {live.checks.map((check, i) => (
               <CheckView key={i} check={check} />
             ))}
-            {live.text && <p>{live.text}</p>}
+            {live.text && <Said text={live.text} />}
           </div>
         )}
         {thinking && !live?.text && (

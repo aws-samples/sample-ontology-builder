@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, vi } from 'vitest';
-import { StewardChat } from './StewardChat';
+import { StewardDock, useSteward } from './StewardDock';
 
 const proposal = {
   summary: '같은 용어 둘을 하나로',
@@ -13,7 +13,14 @@ const proposal = {
   change_id: null as string | null,
   applied_version: null as number | null,
 };
-const said = { role: 'user', text: '이 문서 제안 정리해 줘', at: '', checks: [], proposal: null };
+const said = {
+  role: 'user',
+  text: '이 문서 제안 정리해 줘',
+  at: '',
+  checks: [],
+  proposal: null,
+  questions: [],
+};
 const check = {
   label: '이탈 유저',
   sql: 'SELECT 1',
@@ -37,6 +44,7 @@ const reply = (decided: typeof proposal) => ({
   at: '',
   checks: [check],
   proposal: decided,
+  questions: [],
 });
 const waiting = (id: string, title: string) => ({
   id,
@@ -69,6 +77,21 @@ function streamed(events: unknown[]) {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+/** Opens the steward about a document, as the document's detail does. */
+function Opener() {
+  const open = useSteward();
+  return (
+    <button
+      type="button"
+      onClick={() =>
+        open({ about: { kind: 'document', id: 'd1', title: 'memo.md' }, seed: '이 문서 ' })
+      }
+    >
+      open
+    </button>
+  );
+}
 
 test('a conversation about a document streams, and an editor applies what it proposes', async () => {
   const sent: { url: string; body: unknown; session?: string }[] = [];
@@ -119,15 +142,13 @@ test('a conversation about a document streams, and an editor applies what it pro
   );
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <StewardChat
-        projectId="p1"
-        start={{ about: { kind: 'document', id: 'd1', title: 'memo.md' }, seed: '이 문서 ' }}
-        canEdit
-        embedded
-        onClose={() => {}}
-      />
+      <StewardDock projectId="p1" canEdit>
+        <Opener />
+      </StewardDock>
     </QueryClientProvider>,
   );
+  await userEvent.click(screen.getByRole('button', { name: 'open' }));
+
   expect(screen.getByText('memo.md')).toBeInTheDocument();
   const box = screen.getByLabelText('지식 담당에게');
   await userEvent.type(box, '제안 정리해 줘{Enter}');
@@ -149,4 +170,86 @@ test('a conversation about a document streams, and an editor applies what it pro
   await userEvent.click(screen.getByRole('button', { name: '반영하기 (v15)' }));
   expect(await screen.findByText('지식 v15로 반영했습니다')).toBeInTheDocument();
   expect(sent[1].url).toBe('/api/projects/p1/knowledge/chats/chat-1/messages/1/apply');
+});
+
+test("the steward asks with choices; a pick, or the person's own words, is the answer", async () => {
+  const bodies: { message: string; chat_id: string | null }[] = [];
+  const asked = {
+    ...chat('idle', [
+      said,
+      {
+        role: 'assistant',
+        text: '**두 문서**가 같은 관계를 다른 이름으로 제안했습니다.',
+        at: '',
+        checks: [],
+        proposal: null,
+        questions: [
+          {
+            question: '관계 이름을 무엇으로 통일할까요?',
+            header: '관계 이름',
+            multiple: false,
+            options: [
+              { label: 'released_in', description: '출시된다' },
+              { label: 'belongs_to_game', description: '게임에 속한다' },
+            ],
+          },
+        ],
+      },
+    ]),
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/steward/invocations') {
+        bodies.push(JSON.parse(String(init!.body)));
+        return streamed([
+          { type: 'chat', chat: chat('thinking', [said]) },
+          { type: 'done', chat: asked },
+        ]);
+      }
+      if (url.endsWith('/knowledge/chats/chat-1')) return Response.json(asked);
+      if (url.endsWith('/knowledge/changes')) return Response.json({ changes: [] });
+      return Response.json({ chats: [] });
+    }),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <StewardDock projectId="p1" canEdit>
+        <Opener />
+      </StewardDock>
+    </QueryClientProvider>,
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'open' }));
+  await userEvent.type(screen.getByLabelText('지식 담당에게'), '캐릭터{Enter}');
+
+  // Markdown is drawn, not shown as asterisks.
+  expect(await screen.findByText('두 문서', { selector: 'strong' })).toBeInTheDocument();
+  const answer = screen.getByRole('button', { name: '답하기' });
+  expect(answer).toBeDisabled();
+  await userEvent.click(screen.getByRole('button', { name: /released_in/ }));
+  await userEvent.click(answer);
+  expect(bodies[1]).toEqual(
+    expect.objectContaining({ message: '관계 이름: released_in', chat_id: 'chat-1' }),
+  );
+});
+
+test('the steward folds to its mark and opens again with the conversation kept', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ chats: [], changes: [] })),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <StewardDock projectId="p1" canEdit>
+        <Opener />
+      </StewardDock>
+    </QueryClientProvider>,
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'open' }));
+  const box = screen.getByLabelText('지식 담당에게');
+  await userEvent.type(box, '쓰던 말');
+  await userEvent.click(screen.getByRole('button', { name: '접기' }));
+  expect(screen.queryByLabelText('지식 담당에게')).not.toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '지식 담당 펼치기' }));
+  expect(screen.getByLabelText('지식 담당에게')).toHaveValue('이 문서 쓰던 말');
 });

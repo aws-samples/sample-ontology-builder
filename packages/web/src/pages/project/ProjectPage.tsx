@@ -13,7 +13,7 @@ import { currentDocuments, useDocuments } from '../documents/DocumentsView';
 import type { View } from '../source/knowledge-focus';
 import { useKnowledge } from '../source/KnowledgeView';
 import { AnswerCard } from './AnswerCard';
-import { StewardChat, type StewardStart } from './StewardChat';
+import { StewardDock, useSteward } from './StewardDock';
 import { ConnectDatabaseDialog } from './ConnectDatabaseDialog';
 import { ConversationMenu } from './ConversationMenu';
 import { CsvUploadDialog } from './CsvUploadDialog';
@@ -61,7 +61,7 @@ function Questions({
   const knowledge = useKnowledge(projectId);
   const [text, setText] = useState('');
   const [current, setCurrent] = useState<string | null>(null);
-  const [steward, setSteward] = useState<StewardStart | null>(null);
+  const openSteward = useSteward();
   const end = useRef<HTMLDivElement>(null);
   const conversations = useQuery({
     queryKey: ['conversations', projectId],
@@ -159,7 +159,7 @@ function Questions({
                 onCompare={() => compare.mutate(question.id)}
                 onOpenKnowledge={onOpenKnowledge}
                 onDiscuss={(seed) =>
-                  setSteward({
+                  openSteward({
                     about: { kind: 'question', id: question.id, title: question.question },
                     seed,
                   })
@@ -228,15 +228,6 @@ function Questions({
           setText('');
         }}
       />
-      {steward && (
-        <StewardChat
-          key={`${steward.about?.id}:${steward.seed}`}
-          projectId={projectId}
-          start={steward}
-          canEdit={canEdit}
-          onClose={() => setSteward(null)}
-        />
-      )}
     </>
   );
 }
@@ -299,68 +290,70 @@ export function ProjectPage() {
   const openSource = (sourceId: string) =>
     setModal({ selected: 'databases', sourceId, origin: {} });
   return (
-    <div className="project-canvas">
-      <div className="glass-workspace">
-        <KnowledgePanel
-          snapshot={knowledge.data?.snapshot}
-          changes={changes.data?.changes ?? []}
-          versions={versions.data?.versions ?? []}
-          sources={items}
-          running={activity.running}
-          onOpenKnowledge={openKnowledge}
-          onOpenSources={(selected, rect) => setModal({ selected, origin: originOf(rect) })}
-        />
-        <Questions
+    <StewardDock projectId={projectId} canEdit={project.data.role !== 'viewer'}>
+      <div className="project-canvas">
+        <div className="glass-workspace">
+          <KnowledgePanel
+            snapshot={knowledge.data?.snapshot}
+            changes={changes.data?.changes ?? []}
+            versions={versions.data?.versions ?? []}
+            sources={items}
+            running={activity.running}
+            onOpenKnowledge={openKnowledge}
+            onOpenSources={(selected, rect) => setModal({ selected, origin: originOf(rect) })}
+          />
+          <Questions
+            projectId={projectId}
+            name={project.data.name}
+            enabled={(sources.data?.sources.length ?? 0) > 0}
+            canEdit={project.data.role !== 'viewer'}
+            onOpenKnowledge={() => openKnowledge()}
+          />
+        </div>
+
+        <SourcesModal
           projectId={projectId}
-          name={project.data.name}
-          enabled={(sources.data?.sources.length ?? 0) > 0}
+          open={modal !== null}
+          selected={modal?.selected}
+          knowledgeAt={modal?.knowledgeAt}
+          sourceId={modal?.sourceId}
+          origin={modal?.origin ?? {}}
+          items={items}
+          sources={sources.data?.sources}
           canEdit={project.data.role !== 'viewer'}
-          onOpenKnowledge={() => openKnowledge()}
+          onSelect={(selected) => setModal((current) => current && { ...current, selected })}
+          onOpenSource={(sourceId) => setModal((current) => current && { ...current, sourceId })}
+          onClose={() => setModal(null)}
+          onConnect={() => {
+            setModal(null);
+            setConnecting(true);
+          }}
+        />
+        {activity.finished && (
+          <div className="toast" role="status">
+            <span className="toast-dot" data-status={activity.finished.status} aria-hidden="true" />
+            {activity.finished.status === 'succeeded'
+              ? t('page.analysisDone', { version: activity.finished.knowledge_version ?? '' })
+              : t('page.analysisFailed')}
+            <button type="button" onClick={activity.dismiss} aria-label={t('page.dismiss')}>
+              ×
+            </button>
+          </div>
+        )}
+        <CsvUploadDialog
+          projectId={projectId}
+          open={uploading}
+          onClose={() => setUploading(false)}
+          onSaved={openSource}
+        />
+        <ConnectDatabaseDialog
+          projectId={projectId}
+          open={connecting}
+          onClose={() => setConnecting(false)}
+          onSaved={openSource}
+          onChooseCsv={() => setUploading(true)}
         />
       </div>
-
-      <SourcesModal
-        projectId={projectId}
-        open={modal !== null}
-        selected={modal?.selected}
-        knowledgeAt={modal?.knowledgeAt}
-        sourceId={modal?.sourceId}
-        origin={modal?.origin ?? {}}
-        items={items}
-        sources={sources.data?.sources}
-        canEdit={project.data.role !== 'viewer'}
-        onSelect={(selected) => setModal((current) => current && { ...current, selected })}
-        onOpenSource={(sourceId) => setModal((current) => current && { ...current, sourceId })}
-        onClose={() => setModal(null)}
-        onConnect={() => {
-          setModal(null);
-          setConnecting(true);
-        }}
-      />
-      {activity.finished && (
-        <div className="toast" role="status">
-          <span className="toast-dot" data-status={activity.finished.status} aria-hidden="true" />
-          {activity.finished.status === 'succeeded'
-            ? t('page.analysisDone', { version: activity.finished.knowledge_version ?? '' })
-            : t('page.analysisFailed')}
-          <button type="button" onClick={activity.dismiss} aria-label={t('page.dismiss')}>
-            ×
-          </button>
-        </div>
-      )}
-      <CsvUploadDialog
-        projectId={projectId}
-        open={uploading}
-        onClose={() => setUploading(false)}
-        onSaved={openSource}
-      />
-      <ConnectDatabaseDialog
-        projectId={projectId}
-        open={connecting}
-        onClose={() => setConnecting(false)}
-        onSaved={openSource}
-        onChooseCsv={() => setUploading(true)}
-      />
-    </div>
+    </StewardDock>
   );
 }

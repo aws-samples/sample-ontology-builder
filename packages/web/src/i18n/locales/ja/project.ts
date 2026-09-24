@@ -68,6 +68,7 @@ export default {
       pending_changes: '保留中の変更を確認',
       measure: 'データで数える',
       propose: '提案をまとめる',
+      ask: '質問の整理',
     },
     about: { question: 'この回答について', document: '文書' },
     check: 'データで確認 · {{label}}',
@@ -96,6 +97,10 @@ export default {
     placeholder: '例: この文書が述べるチームの概念、既存のものと重なるならまとめて',
     send: '送信',
     unreachable: 'ナレッジ担当に接続できませんでした。',
+    fold: 'たたむ',
+    unfold: 'ナレッジ担当を開く',
+    ownAnswer: '自由に入力',
+    answer: '回答する',
   },
   sources: {
     databases: 'データベース',

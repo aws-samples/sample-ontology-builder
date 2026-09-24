@@ -73,6 +73,7 @@ export default {
       pending_changes: 'Checking pending changes',
       measure: 'Counting in the data',
       propose: 'Drafting a proposal',
+      ask: 'Asking',
     },
     about: { question: 'About this answer', document: 'Document' },
     check: 'Checked against the data · {{label}}',
@@ -103,6 +104,10 @@ export default {
       'e.g. The team concept this document describes: combine it with an existing one if they overlap',
     send: 'Send',
     unreachable: 'Could not reach the knowledge steward.',
+    fold: 'Fold',
+    unfold: 'Open the knowledge steward',
+    ownAnswer: 'Or write your own',
+    answer: 'Answer',
   },
   sources: {
     databases: 'Databases',

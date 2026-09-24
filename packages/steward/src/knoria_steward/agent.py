@@ -92,8 +92,9 @@ def tools_for(desk: Desk, source: str) -> list[Any]:
     @tool
     def ask(questions: list[Question]) -> dict[str, Any]:
         """Ask the person to decide: one to three questions, each with two to four options
-        (recommended first). The screen shows them as choices; the person may also write
-        their own answer, which comes as their next message. End the turn after asking."""
+        (recommended first). The screen shows them as choices and always lets the person
+        write their own answer, so no option asks for that. The answer comes as their next
+        message; end the turn after asking."""
         return desk.ask(questions)
 
     return [look_up, find_documents, pending_changes, measure, propose, ask]
