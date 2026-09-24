@@ -8,6 +8,8 @@ import {
   Layers3,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import type { KnowledgeSnapshot } from '../../lib/knowledge';
+import { MiniMap } from './MiniMap';
 
 export type SourceKind = 'databases' | 'knowledge' | 'documents' | 'apis';
 
@@ -20,7 +22,10 @@ export type SourceSummary = {
   value: number | null | undefined;
 };
 
-export function summaries(databaseCount: number | undefined): SourceSummary[] {
+export function summaries(
+  databaseCount: number | undefined,
+  knownTables: number | null | undefined,
+): SourceSummary[] {
   return [
     {
       kind: 'databases',
@@ -33,8 +38,8 @@ export function summaries(databaseCount: number | undefined): SourceSummary[] {
       kind: 'knowledge',
       icon: GitBranch,
       title: '지식 그래프',
-      caption: '승인된 정의와 관계',
-      value: null,
+      caption: '분석으로 확인한 관계와 지표',
+      value: knownTables,
     },
     { kind: 'documents', icon: FileText, title: '문서', caption: '원문과 분석 결과', value: null },
     { kind: 'apis', icon: Braces, title: 'API', caption: '등록된 호출 계약', value: null },
@@ -51,9 +56,12 @@ export function displayValue(value: SourceSummary['value']) {
  */
 export function SourcesPanel({
   items,
+  snapshot,
   onOpen,
 }: {
   items: SourceSummary[];
+  /** The active knowledge, drawn in miniature; opens the knowledge map. */
+  snapshot: KnowledgeSnapshot | undefined;
   onOpen: (kind: SourceKind | undefined, origin: DOMRect) => void;
 }) {
   const open = (kind?: SourceKind) => (event: React.MouseEvent<HTMLButtonElement>) =>
@@ -71,10 +79,25 @@ export function SourcesPanel({
         </span>
         <ArrowUpRight size={17} aria-hidden="true" />
       </button>
-      <div className="sources-panel-preview" aria-hidden="true">
-        <GitBranch size={24} />
-        <span>표시할 지식 관계가 없습니다.</span>
-      </div>
+      {snapshot?.tables.length ? (
+        <button
+          type="button"
+          className="sources-panel-preview"
+          aria-label="지식 지도 보기"
+          onClick={open('knowledge')}
+        >
+          <MiniMap snapshot={snapshot} />
+          <span>
+            테이블 {snapshot.tables.length} · 조인 {snapshot.joins.length} · 지표{' '}
+            {snapshot.metrics.filter((m) => m.status === 'valid').length}
+          </span>
+        </button>
+      ) : (
+        <div className="sources-panel-preview" aria-hidden="true">
+          <GitBranch size={24} />
+          <span>분석이 끝나면 지식 지도가 여기에 나타납니다.</span>
+        </div>
+      )}
       <ul className="sources-panel-stats">
         {items.map((item) => (
           <li key={item.kind}>

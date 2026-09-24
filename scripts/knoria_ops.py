@@ -5,6 +5,7 @@
     uv run python scripts/knoria_ops.py run <project_id> <run_id>
     uv run python scripts/knoria_ops.py republish <project_id> <run_id>
     uv run python scripts/knoria_ops.py ask <project_id> "<question>" ["<question>" ...]
+    uv run python scripts/knoria_ops.py live-env   # env for a local API over deployed data
     uv run python scripts/knoria_ops.py evaluate <project_id> <cases.jsonl> [--out results.json]
 
 An evaluation case is one JSON line: {"id", "question", "gold_sql", "tags"}.
@@ -71,6 +72,7 @@ def main() -> None:
     ask = commands.add_parser("ask")
     ask.add_argument("project_id")
     ask.add_argument("questions", nargs="+")
+    commands.add_parser("live-env")
     evaluate = commands.add_parser("evaluate")
     evaluate.add_argument("project_id")
     evaluate.add_argument("cases")
@@ -86,6 +88,23 @@ def main() -> None:
             {"project_id": args.project_id, "version": published["version"]},
         )
         print("graph", graph)
+        return
+
+    if args.command == "live-env":
+        # A local API (dev auth, localhost only) acting as the initial user on deployed data.
+        function = deployed_function("ApiFunction")
+        env = boto3.client("lambda").get_function_configuration(FunctionName=function)[
+            "Environment"
+        ]["Variables"]
+        user = boto3.client("cognito-idp").admin_get_user(
+            UserPoolId=env["KNORIA_COGNITO_USER_POOL_ID"],
+            Username=os.environ["KNORIA_INITIAL_USERNAME"],
+        )
+        sub = next(a["Value"] for a in user["UserAttributes"] if a["Name"] == "sub")
+        live = {k: v for k, v in env.items() if k.startswith("KNORIA_")}
+        live.update(KNORIA_AUTH_MODE="dev", KNORIA_DEV_SUB=sub)
+        for key, value in sorted(live.items()):
+            print(f"export {key}={value}")
         return
 
     if args.command == "evaluate":

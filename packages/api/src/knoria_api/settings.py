@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="KNORIA_")
 
     auth_mode: Literal["cognito", "dev"] = "cognito"
+    dev_sub: str = "dev-user"
     cognito_region: str = ""
     cognito_user_pool_id: str = ""
     cognito_client_id: str = ""

@@ -15,20 +15,75 @@ const source = {
   last_error: '',
 };
 
-function renderPage(sources: unknown[], role = 'owner') {
+const snapshot = {
+  version: 3,
+  tables: [
+    {
+      id: 'dw.sales',
+      source_id: 'source-1',
+      database: 'dw',
+      name: 'sales',
+      label: '매출내역',
+      description: '결제 한 건',
+      role: 'event',
+      grain: '결제 1건',
+      temporal_partition_keys: ['base_dt'],
+      latest_partition: { base_dt: '2026-07-29' },
+      rows: 46785,
+      columns: [],
+      key_columns: ['base_dt', 'id'],
+      key_verified: true,
+    },
+  ],
+  joins: [],
+  code_domains: [],
+  metrics: [],
+};
+
+type Question = {
+  id: string;
+  question: string;
+  asked_at: string;
+  status: string;
+  answer: unknown;
+  error: string;
+};
+
+function renderPage(sources: unknown[], role = 'owner', questions: Question[] = []) {
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (url: string) =>
-      Response.json(url.endsWith('/sources') ? { sources } : { ...project, role }),
-    ),
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/sources')) return Response.json({ sources });
+      if (url.endsWith('/sources/source-1'))
+        return Response.json({ ...source, kind: 'athena_glue' });
+      if (url.endsWith('/knowledge')) {
+        return sources.length
+          ? Response.json({
+              version: { version: 3, applied: 'automatic', created_at: '2026-09-24T00:00:00Z' },
+              snapshot,
+            })
+          : Response.json({ detail: '아직 반영된 지식이 없습니다.' }, { status: 404 });
+      }
+      if (url.endsWith('/questions') && init?.method === 'POST') {
+        const asked = JSON.parse(String(init.body)).question;
+        questions.unshift({
+          id: 'q1',
+          question: asked,
+          asked_at: new Date().toISOString(),
+          status: 'running',
+          answer: null,
+          error: '',
+        });
+        return Response.json(questions[0], { status: 202 });
+      }
+      if (url.endsWith('/questions')) return Response.json({ questions });
+      if (url.includes('/analyses')) return Response.json({ analyses: [] });
+      return Response.json({ ...project, role });
+    }),
   );
-  const router = createMemoryRouter(
-    [
-      { path: '/projects/:projectId', element: <ProjectPage /> },
-      { path: '/projects/:projectId/sources/:sourceId', element: <p>tables</p> },
-    ],
-    { initialEntries: ['/projects/p1'] },
-  );
+  const router = createMemoryRouter([{ path: '/projects/:projectId', element: <ProjectPage /> }], {
+    initialEntries: ['/projects/p1'],
+  });
   render(
     <QueryClientProvider client={new QueryClient()}>
       <RouterProvider router={router} />
@@ -39,7 +94,7 @@ function renderPage(sources: unknown[], role = 'owner') {
 
 afterEach(() => vi.unstubAllGlobals());
 
-test('the sources panel counts databases and opens the database view directly', async () => {
+test('a source opens inside the sources window, on what its analysis learned', async () => {
   const router = renderPage([source]);
 
   const row = await screen.findByRole('button', { name: '데이터베이스 보기' });
@@ -48,8 +103,32 @@ test('the sources panel counts databases and opens the database view directly', 
 
   const dialog = screen.getByRole('dialog', { name: '데이터베이스' });
   expect(within(dialog).getByText('dw · meta · 테이블 17개')).toBeInTheDocument();
-  await userEvent.click(within(dialog).getByRole('link', { name: /테이블 보기/ }));
-  expect(router.state.location.pathname).toBe('/projects/p1/sources/source-1');
+  await userEvent.click(within(dialog).getByRole('button', { name: /분석·지식 보기/ }));
+
+  const detail = await screen.findByRole('dialog', { name: '게임 DW' });
+  expect(
+    await within(detail).findByRole('tab', { name: '지식 지도', selected: true }),
+  ).toBeInTheDocument();
+  await userEvent.click(await within(detail).findByRole('button', { name: /매출내역/ }));
+  expect(within(detail).getByText('결제 1건')).toBeInTheDocument();
+  expect(within(detail).getByText('base_dt + id')).toBeInTheDocument();
+  expect(router.state.location.pathname).toBe('/projects/p1');
+});
+
+test('a question is asked once knowledge is active, and waits for its answer', async () => {
+  renderPage([source]);
+
+  const box = await screen.findByLabelText('질문');
+  await vi.waitFor(() => expect(box).toBeEnabled());
+  await userEvent.type(box, '7월 매출{Enter}');
+
+  expect(await screen.findByText('7월 매출')).toBeInTheDocument();
+  expect(await screen.findByText(/질문을 해석하는 중/)).toBeInTheDocument();
+});
+
+test('without knowledge the question box explains why it is closed', async () => {
+  renderPage([]);
+  expect(await screen.findByPlaceholderText(/분석이 끝난 뒤/)).toBeDisabled();
 });
 
 test('the directory leads to each source kind and back', async () => {

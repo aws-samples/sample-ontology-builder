@@ -1,7 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { FileSpreadsheet, Upload, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import {
@@ -41,14 +40,16 @@ export function CsvUploadDialog({
   source,
   open,
   onClose,
+  onSaved,
 }: {
   projectId: string;
   source?: Source;
   open: boolean;
   onClose: () => void;
+  /** Files were accepted for import into this source. */
+  onSaved?: (sourceId: string) => void;
 }) {
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const [items, setItems] = useState<Item[]>([]);
   const [name, setName] = useState('');
 
@@ -93,7 +94,7 @@ export function CsvUploadDialog({
     onSuccess: async (saved) => {
       await queryClient.invalidateQueries({ queryKey: ['sources', projectId] });
       close();
-      navigate(`/projects/${encodeURIComponent(projectId)}/sources/${saved.id}`);
+      onSaved?.(saved.id);
     },
   });
 

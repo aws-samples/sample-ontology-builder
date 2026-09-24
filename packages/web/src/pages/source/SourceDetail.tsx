@@ -1,21 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  AlertTriangle,
-  ArrowLeft,
-  ChevronRight,
-  Plus,
-  RefreshCw,
-  Search,
-  Trash2,
-} from 'lucide-react';
+import { AlertTriangle, ChevronRight, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { useState } from 'react';
-import { Link, useParams } from 'react-router';
 import { Button } from '../../components/Button';
-import { projectsApi } from '../../lib/projects';
 import type { TableResult } from '../../lib/analyses';
 import { csvApi, sourceSummary, sourcesApi, type Source, type Table } from '../../lib/sources';
 import { CsvUploadDialog } from '../project/CsvUploadDialog';
-import { AnalysisCard, useLatestAnalysis } from './AnalysisCard';
+import { AnalysisProgress, useLatestAnalysis } from './AnalysisProgress';
+import { KnowledgeView, useKnowledge } from './KnowledgeView';
 import './source.css';
 
 const dateTime = new Intl.DateTimeFormat('ko', { dateStyle: 'medium', timeStyle: 'short' });
@@ -146,30 +137,100 @@ function CsvTables({
   );
 }
 
-export function SourcePage() {
-  const { projectId = '', sourceId = '' } = useParams();
-  const queryClient = useQueryClient();
+type Tab = 'knowledge' | 'analysis' | 'tables';
+
+const TABS: { tab: Tab; title: string }[] = [
+  { tab: 'knowledge', title: '지식 지도' },
+  { tab: 'analysis', title: '분석' },
+  { tab: 'tables', title: '테이블' },
+];
+
+function Tables({ projectId, source }: { projectId: string; source: Source }) {
   const [filter, setFilter] = useState('');
-  const [adding, setAdding] = useState(false);
-  const project = useQuery({
-    queryKey: ['projects', projectId],
-    queryFn: () => projectsApi.get(projectId),
+  const catalogKey = source.capture?.catalog_key;
+  const catalog = useQuery({
+    queryKey: ['catalog', projectId, source.id, catalogKey],
+    queryFn: () => sourcesApi.catalog(projectId, source.id),
+    enabled: Boolean(catalogKey),
   });
+  const latest = useLatestAnalysis(projectId, source.id);
+  const tableStatus = new Map(
+    (latest.data?.tables ?? []).map((t) => [`${t.database}.${t.table}`, t] as const),
+  );
+  if (!source.capture)
+    return <p className="sources-empty-copy">테이블을 아직 가져오지 않았습니다.</p>;
+  if (catalog.isPending) return <p className="page-status">테이블 정보를 불러오는 중</p>;
+  if (catalog.isError) {
+    return (
+      <p className="form-error" role="alert">
+        {catalog.error.message}
+      </p>
+    );
+  }
+  const search = filter.trim().toLocaleLowerCase('ko');
+  const tables = catalog.data.tables.filter((t) =>
+    `${t.name} ${t.description}`.toLocaleLowerCase('ko').includes(search),
+  );
+  return (
+    <div className="source-tables">
+      <div className="source-search">
+        <Search size={16} aria-hidden="true" />
+        <input
+          type="search"
+          aria-label="테이블 검색"
+          placeholder="테이블 이름 또는 설명으로 검색"
+          value={filter}
+          onChange={(event) => setFilter(event.target.value)}
+        />
+      </div>
+      {catalog.data.databases.map((database) => {
+        const inDatabase = tables.filter((t) => t.database === database);
+        return (
+          <section key={database} className="database-group" aria-label={database}>
+            <h2>
+              {database} <span>{inDatabase.length}</span>
+            </h2>
+            {inDatabase.length === 0 ? (
+              <p className="field-hint">
+                {search ? '일치하는 테이블이 없습니다.' : '테이블이 없습니다.'}
+              </p>
+            ) : (
+              <ul className="table-list">
+                {inDatabase.map((table) => (
+                  <TableRow
+                    key={table.name}
+                    table={table}
+                    status={tableStatus.get(`${table.database}.${table.name}`)}
+                  />
+                ))}
+              </ul>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+/** One source, inside the sources window: what was learned, how, and from which tables. */
+export function SourceDetail({
+  projectId,
+  sourceId,
+  canEdit,
+}: {
+  projectId: string;
+  sourceId: string;
+  canEdit: boolean;
+}) {
+  const queryClient = useQueryClient();
+  const knowledge = useKnowledge(projectId);
+  const [chosen, setChosen] = useState<Tab | null>(null);
+  const [adding, setAdding] = useState(false);
   const source = useQuery({
     queryKey: ['sources', projectId, sourceId],
     queryFn: () => sourcesApi.get(projectId, sourceId),
     refetchInterval: (query) => (query.state.data?.status === 'importing' ? 4000 : false),
   });
-  const catalogKey = source.data?.capture?.catalog_key;
-  const catalog = useQuery({
-    queryKey: ['catalog', projectId, sourceId, catalogKey],
-    queryFn: () => sourcesApi.catalog(projectId, sourceId),
-    enabled: Boolean(catalogKey),
-  });
-  const latest = useLatestAnalysis(projectId, sourceId);
-  const tableStatus = new Map(
-    (latest.data?.tables ?? []).map((t) => [`${t.database}.${t.table}`, t] as const),
-  );
   const recapture = useMutation({
     mutationFn: () => sourcesApi.recapture(projectId, sourceId),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['sources', projectId] }),
@@ -183,36 +244,35 @@ export function SourcePage() {
       </p>
     );
   }
-
   const data = source.data;
   const isCsv = data.kind === 'csv_upload';
-  const search = filter.trim().toLocaleLowerCase('ko');
-  const tables = (catalog.data?.tables ?? []).filter((t) =>
-    `${t.name} ${t.description}`.toLocaleLowerCase('ko').includes(search),
-  );
-  const databases = catalog.data?.databases ?? (isCsv ? [] : data.config.databases);
-  const canEdit = Boolean(project.data && project.data.role !== 'viewer');
+  const known = knowledge.data?.snapshot.tables.some((t) => t.source_id === sourceId);
+  const tab = chosen ?? (known ? 'knowledge' : 'analysis');
 
   return (
-    <div className="source-page">
-      <Link className="source-back" to={`/projects/${encodeURIComponent(projectId)}`}>
-        <ArrowLeft size={14} aria-hidden="true" />
-        {project.data?.name ?? '프로젝트'}
-      </Link>
+    <div className="source-detail">
       <header className="source-header">
-        <div>
-          <p className="source-kind">
-            {isCsv ? 'CSV 파일 · Knoria 데이터 레이크' : '데이터베이스 · AWS Glue / Athena'}
-          </p>
-          <h1>{data.name}</h1>
-          <p className="source-meta">
-            {data.status === 'importing'
-              ? '파일을 가져오는 중입니다.'
-              : `${sourceSummary(data)} · ${
-                  data.capture ? dateTime.format(new Date(data.capture.captured_at)) : ''
-                }에 가져옴`}
-          </p>
+        <div className="source-tabs" role="tablist" aria-label="소스 보기">
+          {TABS.map(({ tab: value, title }) => (
+            <button
+              key={value}
+              type="button"
+              role="tab"
+              aria-selected={tab === value}
+              onClick={() => setChosen(value)}
+            >
+              {title}
+            </button>
+          ))}
         </div>
+        <p className="source-meta">
+          {isCsv ? 'CSV 파일' : 'AWS Glue / Athena'} ·{' '}
+          {data.status === 'importing'
+            ? '파일을 가져오는 중입니다.'
+            : `${sourceSummary(data)} · ${
+                data.capture ? dateTime.format(new Date(data.capture.captured_at)) : ''
+              }에 가져옴`}
+        </p>
         {canEdit &&
           (isCsv ? (
             <Button
@@ -230,7 +290,7 @@ export function SourcePage() {
               disabled={recapture.isPending}
             >
               <RefreshCw size={15} aria-hidden="true" />
-              {recapture.isPending ? '가져오는 중' : '다시 가져오기'}
+              {recapture.isPending ? '가져오는 중' : '테이블 다시 가져오기'}
             </Button>
           ))}
       </header>
@@ -242,59 +302,18 @@ export function SourcePage() {
         </p>
       )}
 
-      {isCsv && <CsvTables projectId={projectId} source={data} canEdit={canEdit} />}
-
-      {data.capture && <AnalysisCard projectId={projectId} sourceId={sourceId} canEdit={canEdit} />}
-
-      {data.capture && (
-        <>
-          <div className="source-toolbar">
-            <div className="source-search">
-              <Search size={16} aria-hidden="true" />
-              <input
-                type="search"
-                aria-label="테이블 검색"
-                placeholder="테이블 이름 또는 설명으로 검색"
-                value={filter}
-                onChange={(event) => setFilter(event.target.value)}
-              />
-            </div>
-          </div>
-          {catalog.isPending ? (
-            <p className="page-status">테이블 정보를 불러오는 중</p>
-          ) : catalog.isError ? (
-            <p className="form-error" role="alert">
-              {catalog.error.message}
-            </p>
-          ) : (
-            databases.map((database) => {
-              const inDatabase = tables.filter((t) => t.database === database);
-              return (
-                <section key={database} className="database-group" aria-label={database}>
-                  <h2>
-                    {database} <span>{inDatabase.length}</span>
-                  </h2>
-                  {inDatabase.length === 0 ? (
-                    <p className="field-hint">
-                      {search ? '일치하는 테이블이 없습니다.' : '테이블이 없습니다.'}
-                    </p>
-                  ) : (
-                    <ul className="table-list">
-                      {inDatabase.map((table) => (
-                        <TableRow
-                          key={table.name}
-                          table={table}
-                          status={tableStatus.get(`${table.database}.${table.name}`)}
-                        />
-                      ))}
-                    </ul>
-                  )}
-                </section>
-              );
-            })
-          )}
-        </>
-      )}
+      <div role="tabpanel" className="source-tab-panel">
+        {tab === 'knowledge' && <KnowledgeView projectId={projectId} sourceId={sourceId} />}
+        {tab === 'analysis' && (
+          <>
+            {isCsv && <CsvTables projectId={projectId} source={data} canEdit={canEdit} />}
+            {data.capture && (
+              <AnalysisProgress projectId={projectId} sourceId={sourceId} canEdit={canEdit} />
+            )}
+          </>
+        )}
+        {tab === 'tables' && <Tables projectId={projectId} source={data} />}
+      </div>
 
       {isCsv && (
         <CsvUploadDialog

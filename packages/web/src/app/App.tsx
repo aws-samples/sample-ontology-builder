@@ -4,7 +4,6 @@ import { ApiError } from '../lib/api';
 import { createBrowserRouter, RouterProvider } from 'react-router';
 import { ProjectPage } from '../pages/project/ProjectPage';
 import { ProjectsPage } from '../pages/projects/ProjectsPage';
-import { SourcePage } from '../pages/source/SourcePage';
 import { AppShell } from './AppShell';
 
 const router = createBrowserRouter([
@@ -13,7 +12,6 @@ const router = createBrowserRouter([
     children: [
       { index: true, element: <ProjectsPage /> },
       { path: 'projects/:projectId', element: <ProjectPage /> },
-      { path: 'projects/:projectId/sources/:sourceId', element: <SourcePage /> },
     ],
   },
 ]);

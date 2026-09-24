@@ -1,31 +1,29 @@
-import { ArrowLeft, ArrowRight, ArrowUpRight, Database, FileSpreadsheet, Plus } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Database, FileSpreadsheet, Plus } from 'lucide-react';
 import type { CSSProperties } from 'react';
-import { Link } from 'react-router';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { sourceSummary, type Source } from '../../lib/sources';
+import { KnowledgeView } from '../source/KnowledgeView';
+import { SourceDetail } from '../source/SourceDetail';
 import { displayValue, type SourceKind, type SourceSummary } from './SourcesPanel';
 
 const COMING: Partial<Record<SourceKind, string>> = {
-  knowledge: 'DB 분석이 끝나면 테이블·컬럼에서 찾은 업무 개념과 계산 정의가 여기에 모입니다.',
   documents: '문서를 올리면 원문을 분석해 개념과 연결합니다. 다음 단계에서 제공합니다.',
   apis: 'API를 등록하면 데이터의 식별자로 최신 값을 조회합니다. 다음 단계에서 제공합니다.',
 };
 
 function DatabaseView({
-  projectId,
   sources,
   canEdit,
   onConnect,
   onUploadCsv,
-  onNavigate,
+  onOpen,
 }: {
-  projectId: string;
   sources: Source[] | undefined;
   canEdit: boolean;
   onConnect: () => void;
   onUploadCsv: () => void;
-  onNavigate: () => void;
+  onOpen: (sourceId: string) => void;
 }) {
   if (!sources) return <p className="page-status">불러오는 중</p>;
   return (
@@ -47,14 +45,10 @@ function DatabaseView({
                 <strong>{source.name}</strong>
                 <small>{sourceSummary(source)}</small>
               </span>
-              <Link
-                className="button button-secondary"
-                to={`/projects/${encodeURIComponent(projectId)}/sources/${source.id}`}
-                onClick={onNavigate}
-              >
-                테이블 보기
-                <ArrowUpRight size={15} aria-hidden="true" />
-              </Link>
+              <Button variant="secondary" onClick={() => onOpen(source.id)}>
+                분석·지식 보기
+                <ArrowRight size={15} aria-hidden="true" />
+              </Button>
             </li>
           ))}
         </ul>
@@ -79,11 +73,13 @@ export function SourcesModal({
   projectId,
   open,
   selected,
+  sourceId,
   origin,
   items,
   sources,
   canEdit,
   onSelect,
+  onOpenSource,
   onClose,
   onConnect,
   onUploadCsv,
@@ -91,25 +87,42 @@ export function SourcesModal({
   projectId: string;
   open: boolean;
   selected: SourceKind | undefined;
+  /** A source opened from the database list. */
+  sourceId: string | undefined;
   origin: CSSProperties;
   items: SourceSummary[];
   sources: Source[] | undefined;
   canEdit: boolean;
   onSelect: (kind: SourceKind | undefined) => void;
+  onOpenSource: (sourceId: string | undefined) => void;
   onClose: () => void;
   onConnect: () => void;
   onUploadCsv: () => void;
 }) {
   const chosen = items.find((item) => item.kind === selected);
+  const source = sources?.find((s) => s.id === sourceId);
+  const wide = Boolean(sourceId) || chosen?.kind === 'knowledge';
   return (
     <Dialog
       open={open}
-      title={chosen?.title ?? '소스'}
+      title={source?.name ?? chosen?.title ?? '소스'}
       onClose={onClose}
-      className="sources-modal"
+      className={`sources-modal${wide ? ' sources-modal-wide' : ''}`}
       style={origin}
     >
-      {chosen ? (
+      {sourceId ? (
+        <div className="sources-modal-view" key={`source-${sourceId}`}>
+          <button
+            type="button"
+            className="sources-modal-back"
+            onClick={() => onOpenSource(undefined)}
+          >
+            <ArrowLeft size={15} aria-hidden="true" />
+            데이터베이스 목록
+          </button>
+          <SourceDetail projectId={projectId} sourceId={sourceId} canEdit={canEdit} />
+        </div>
+      ) : chosen ? (
         <div className="sources-modal-view" key={chosen.kind}>
           <button type="button" className="sources-modal-back" onClick={() => onSelect(undefined)}>
             <ArrowLeft size={15} aria-hidden="true" />
@@ -118,13 +131,14 @@ export function SourcesModal({
           <p className="sources-modal-intro">{chosen.caption}</p>
           {chosen.kind === 'databases' ? (
             <DatabaseView
-              projectId={projectId}
               sources={sources}
               canEdit={canEdit}
               onConnect={onConnect}
               onUploadCsv={onUploadCsv}
-              onNavigate={onClose}
+              onOpen={onOpenSource}
             />
+          ) : chosen.kind === 'knowledge' ? (
+            <KnowledgeView projectId={projectId} />
           ) : (
             <p className="sources-empty-copy">{COMING[chosen.kind]}</p>
           )}

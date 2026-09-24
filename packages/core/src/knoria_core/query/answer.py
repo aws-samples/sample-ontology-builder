@@ -29,6 +29,11 @@ class Answer(BaseModel):
     scanned_bytes: int = 0
 
 
+def _name_label(label: str) -> str:
+    """ "국가코드" -> "국가 이름": the name beside a code names the thing, not the code."""
+    return f"{label.removesuffix('코드').strip() or label} 이름"
+
+
 def answer(
     question: str,
     snapshot: KnowledgeSnapshot,
@@ -88,10 +93,10 @@ def answer(
         columns.append(dimension.label)
         layout.append(("value", None))
         if f"d{index}" in compiled.name_columns:
-            columns.append(f"{dimension.label} 이름")
+            columns.append(_name_label(dimension.label))
             layout.append(("value", None))
         if f"d{index}" in compiled.code_columns:
-            columns.append(f"{dimension.label} 이름")
+            columns.append(_name_label(dimension.label))
             layout.append(("code", compiled.code_columns[f"d{index}"]))
     columns += [m.label for m in spec.measures]
     rendered = []

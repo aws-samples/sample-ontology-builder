@@ -19,6 +19,10 @@ export type AnalysisRun = {
   scanned_bytes: number;
   table_count: number;
   tables: TableResult[];
+  relationships: Record<string, number>;
+  interpreted: number;
+  metrics: number;
+  knowledge_version: number | null;
   started_at: string;
   finished_at: string | null;
   error: string;

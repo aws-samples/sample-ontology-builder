@@ -53,9 +53,14 @@ class CognitoAuthenticator:
 
 
 class DevAuthenticator:
-    """Local development only: every request is the same fixed user."""
+    """Local development only: every request is the same fixed user.
 
-    principal = Principal(sub="dev-user", username="developer")
+    `sub` lets a local API act as a real account against deployed data
+    (`mise run dev-live`); it defaults to a user no deployed project knows.
+    """
+
+    def __init__(self, sub: str = "dev-user") -> None:
+        self.principal = Principal(sub=sub, username="developer")
 
     def authenticate(self, authorization: str) -> Principal:
         return self.principal
@@ -63,7 +68,7 @@ class DevAuthenticator:
 
 def build_authenticator(settings: Settings) -> Authenticator:
     if settings.auth_mode == "dev":
-        return DevAuthenticator()
+        return DevAuthenticator(settings.dev_sub)
     return CognitoAuthenticator(settings)
 
 

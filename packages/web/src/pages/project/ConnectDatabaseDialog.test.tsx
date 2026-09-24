@@ -1,7 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, vi } from 'vitest';
 import { ConnectDatabaseDialog } from './ConnectDatabaseDialog';
 
@@ -23,19 +22,13 @@ function serve(routes: Record<string, Handler>) {
 }
 
 function renderDialog() {
-  const router = createMemoryRouter(
-    [
-      { path: '/', element: <ConnectDatabaseDialog projectId="p1" open onClose={() => {}} /> },
-      { path: '/projects/:projectId/sources/:sourceId', element: <p>source page</p> },
-    ],
-    { initialEntries: ['/'] },
-  );
+  const saved = vi.fn();
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <RouterProvider router={router} />
+      <ConnectDatabaseDialog projectId="p1" open onClose={() => {}} onSaved={saved} />
     </QueryClientProvider>,
   );
-  return router;
+  return saved;
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -47,7 +40,7 @@ test('tests access, captures the chosen databases and opens the source', async (
     '/projects/p1/sources/athena-glue/databases': () => [200, { databases: ['dw', 'meta', 'x'] }],
     '/projects/p1/sources': () => [201, { id: 'source-1' }],
   });
-  const router = renderDialog();
+  const saved = renderDialog();
 
   await userEvent.type(screen.getByLabelText('IAM 역할 ARN'), ROLE);
   await userEvent.click(screen.getByRole('button', { name: '연결 테스트' }));
@@ -57,8 +50,7 @@ test('tests access, captures the chosen databases and opens the source', async (
   await userEvent.type(screen.getByLabelText('쿼리 결과 위치'), 's3://results/');
   await userEvent.click(screen.getByRole('button', { name: '연결하고 가져오기' }));
 
-  expect(await screen.findByText('source page')).toBeInTheDocument();
-  expect(router.state.location.pathname).toBe('/projects/p1/sources/source-1');
+  await vi.waitFor(() => expect(saved).toHaveBeenCalledWith('source-1'));
   expect(calls[1].body).toEqual({
     name: '게임 DW',
     config: {

@@ -84,6 +84,7 @@
 }
 
 .sources-panel-preview {
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -163,6 +164,9 @@
   min-width: 0;
   max-width: 900px;
   width: 100%;
+  /* The thread scrolls; the composer stays at the bottom. */
+  height: calc(100dvh - var(--header-height) - 24px);
+  padding-bottom: 24px;
   justify-self: center;
 }
 
@@ -269,6 +273,12 @@
     0 36px 100px rgb(var(--shadow-rgb) / 32%),
     inset 0 1px 1px rgb(var(--shine-rgb) / 42%),
     inset 1px 0 0 rgb(var(--shine-rgb) / 12%);
+}
+
+/* A source or the knowledge map needs the room of the whole window. */
+.dialog.sources-modal.sources-modal-wide {
+  width: min(1400px, calc(100vw - 40px));
+  max-height: 94dvh;
 }
 
 .dialog.sources-modal[open] {
@@ -682,4 +692,330 @@
   color: var(--muted);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Questions and answers */
+.question-examples {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 22px;
+}
+
+.question-examples button {
+  padding: 8px 14px;
+  border: 1px solid rgb(var(--shine-rgb) / 14%);
+  border-radius: 999px;
+  background: rgb(var(--surface-rgb) / 45%);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+
+.question-examples button:hover {
+  border-color: rgb(var(--shine-rgb) / 30%);
+  background: var(--hover);
+}
+
+.question-thread {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  gap: 26px;
+  min-height: 0;
+  margin: 8px 0 18px;
+  padding: 6px 4px 0;
+  overflow-y: auto;
+}
+
+.qa {
+  display: grid;
+  gap: 10px;
+  animation: source-view-open 220ms ease-out both;
+}
+
+.qa-question {
+  justify-self: end;
+  max-width: 80%;
+  padding: 10px 16px;
+  border-radius: 18px 18px 4px;
+  background: var(--primary);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.qa-answer {
+  display: grid;
+  gap: 12px;
+  padding: 18px 20px;
+  border: 1px solid rgb(var(--shine-rgb) / 12%);
+  border-radius: 4px 20px 20px;
+  background:
+    linear-gradient(145deg, rgb(var(--shine-rgb) / 6%), transparent 60%),
+    rgb(var(--surface-rgb) / 55%);
+  backdrop-filter: blur(18px);
+}
+
+.answer-waiting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.answer-figure {
+  display: grid;
+  gap: 2px;
+}
+
+.answer-figure-label {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.answer-figure strong {
+  font-size: 40px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.answer-figure small {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.answer-chart {
+  width: 100%;
+  height: auto;
+}
+
+.answer-chart-area {
+  fill: rgb(var(--teal-rgb) / 16%);
+}
+
+.answer-chart-line {
+  fill: none;
+  stroke: var(--brand);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.answer-chart-peak {
+  fill: var(--brand);
+}
+
+.answer-chart-value {
+  fill: var(--ink);
+  font-size: 11px;
+}
+
+.answer-chart-tick {
+  fill: var(--muted);
+  font-size: 11px;
+}
+
+.answer-table-wrap {
+  max-height: 420px;
+  overflow: auto;
+  border-radius: 12px;
+  background: rgb(var(--shine-rgb) / 3%);
+}
+
+.answer-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.answer-table th {
+  position: sticky;
+  top: 0;
+  padding: 9px 12px;
+  background: rgb(var(--surface-rgb) / 96%);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.answer-table td {
+  padding: 8px 12px;
+  border-top: 1px solid rgb(var(--shine-rgb) / 6%);
+}
+
+.answer-table [data-kind='measure'] {
+  text-align: right;
+}
+
+.answer-table td[data-kind='measure'] {
+  width: 38%;
+}
+
+.measure-cell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-height: 22px;
+}
+
+.measure-bar {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+  border-radius: 5px;
+  background: linear-gradient(90deg, rgb(var(--teal-rgb) / 30%), rgb(var(--teal-rgb) / 12%));
+}
+
+.measure-value {
+  position: relative;
+  padding-right: 4px;
+}
+
+.answer-empty,
+.answer-problem {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.answer-problem {
+  display: flex;
+  gap: 8px;
+  color: var(--warning-ink);
+}
+
+.answer-problem svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+
+.qa-answer[data-status='failed'] .answer-problem {
+  color: var(--danger-ink);
+}
+
+.answer-notes {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--info-ink);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.answer-notes li {
+  display: flex;
+  gap: 7px;
+}
+
+.answer-notes svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+
+.answer-evidence > button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.answer-evidence > button span {
+  opacity: 0.8;
+}
+
+.answer-evidence > button svg {
+  transition: transform 160ms;
+}
+
+.answer-evidence > button[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.answer-evidence-body {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.answer-evidence-body dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 14px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.answer-evidence-body dt {
+  color: var(--muted);
+}
+
+.answer-evidence-body pre {
+  max-height: 240px;
+  overflow: auto;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgb(var(--shadow-rgb) / 28%);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.composer-error {
+  padding: 0 18px;
+}
+
+button.sources-panel-preview:hover .mini-map rect {
+  fill: rgb(var(--shine-rgb) / 30%);
+}
+
+.mini-map {
+  width: 100%;
+  max-height: 150px;
+}
+
+.mini-map path {
+  fill: none;
+  stroke: var(--graph-edge);
+  stroke-width: 3;
+  opacity: 0.45;
+}
+
+.mini-map rect {
+  fill: rgb(var(--teal-rgb) / 55%);
+  transition: fill 160ms;
+}
+
+.mini-map rect[data-lane='event'] {
+  fill: rgb(var(--warm-rgb) / 60%);
+}
+
+.mini-map rect[data-lane='reference'] {
+  fill: rgb(var(--blue-rgb) / 60%);
+}
+
+.answer-toggle {
+  justify-self: start;
+  color: var(--link);
+  font-size: 12px;
 }

@@ -43,6 +43,8 @@ class TableKnowledge(BaseModel):
     # Pinned in queries unless a question names a period: the newest value.
     temporal_partition_keys: list[str] = []
     latest_partition: dict[str, str] = {}
+    # Rows in the newest partition (or the table), as profiled.
+    rows: int | None = None
     columns: list[ColumnKnowledge]
     # What identifies one row: the grain plus the temporal partition keys. It names the
     # row in RDF, so it must be unique; `key_verified` says it was counted to be.
@@ -58,6 +60,8 @@ class JoinKnowledge(BaseModel):
     parent_conditions: list[tuple[str, str]] = []  # (column, value)
     cardinality: Literal["N:1", "1:1"]
     inner_safe: bool
+    # Share of child rows that found their parent, as measured.
+    coverage: float | None = None
 
 
 class CodeDomain(BaseModel):

@@ -91,6 +91,7 @@ def assemble(
                 parent_conditions=conditions,
                 cardinality="1:1" if rel.cardinality == "1:1" else "N:1",
                 inner_safe=bool(rel.inner_safe),
+                coverage=round(rel.measurement.child_containment, 4) if rel.measurement else None,
             )
         )
         if conditions and len(rel.pairs) == 1:
@@ -154,6 +155,7 @@ def assemble(
                 grain_columns=meaning.grain_columns if meaning else [],
                 temporal_partition_keys=pin.temporal_keys if pin else [],
                 latest_partition=pin.values if pin else {},
+                rows=profile.partition_rows if profile else None,
                 columns=columns,
             )
         )

@@ -1,7 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, Database } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { sourcesApi, type AthenaGlueAccess } from '../../lib/sources';
@@ -16,13 +15,15 @@ export function ConnectDatabaseDialog({
   projectId,
   open,
   onClose,
+  onSaved,
 }: {
   projectId: string;
   open: boolean;
   onClose: () => void;
+  /** The source was created; its analysis has started. */
+  onSaved: (sourceId: string) => void;
 }) {
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const [name, setName] = useState('');
   const [access, setAccess] = useState(EMPTY_ACCESS);
   const [advanced, setAdvanced] = useState(false);
@@ -45,7 +46,7 @@ export function ConnectDatabaseDialog({
     onSuccess: async (source) => {
       await queryClient.invalidateQueries({ queryKey: ['sources', projectId] });
       close();
-      navigate(`/projects/${encodeURIComponent(projectId)}/sources/${source.id}`);
+      onSaved(source.id);
     },
   });
 
