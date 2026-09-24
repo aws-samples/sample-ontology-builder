@@ -7,6 +7,8 @@ export type RuntimeConfig =
       userPoolId: string;
       clientId: string;
       cognitoDomain: string;
+      /** The steward's AgentCore Runtime, reached through CloudFront at /steward/*. */
+      stewardRuntimeArn?: string;
     };
 
 export async function loadConfig(): Promise<RuntimeConfig> {

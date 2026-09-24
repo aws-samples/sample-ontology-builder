@@ -50,6 +50,7 @@ export type TurnEvent =
   | { type: 'chat' | 'done'; chat: KnowledgeChat }
   | { type: 'text'; text: string }
   | { type: 'tool'; name: string }
+  | { type: 'working' }
   | { type: 'check'; check: ChatCheck }
   | { type: 'error'; message: string; status?: number };
 
@@ -63,6 +64,18 @@ export type TurnInput = {
 const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/knowledge/chats`;
 const one = (projectId: string, id: string) => `${base(projectId)}/${encodeURIComponent(id)}`;
 
+let invocations = '/steward/invocations';
+
+/**
+ * Where turns are sent: the deployed runtime by its ARN, through CloudFront; locally the
+ * agent itself (`mise run steward-live`), which serves `/invocations`.
+ */
+export function setStewardRuntime(arn: string | undefined) {
+  invocations = arn
+    ? `/steward/runtimes/${encodeURIComponent(arn)}/invocations?qualifier=DEFAULT`
+    : '/steward/invocations';
+}
+
 /** AgentCore keeps a conversation on one session; its id must be 33 characters or more. */
 const session = (chatId: string | null | undefined) =>
   chatId ? `knoria-steward-${chatId}` : `knoria-steward-${crypto.randomUUID()}`;
@@ -72,7 +85,7 @@ const session = (chatId: string | null | undefined) =>
  * arrive split across chunks, so only whole lines are read.
  */
 export async function talk(input: TurnInput, onEvent: (event: TurnEvent) => void) {
-  const response = await fetch('/steward/invocations', {
+  const response = await fetch(invocations, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',

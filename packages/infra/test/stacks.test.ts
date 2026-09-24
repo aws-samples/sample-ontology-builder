@@ -135,7 +135,29 @@ describe('app', () => {
         AllowedMethods: expect.arrayContaining(['POST', 'DELETE']),
         CachePolicyId: '4135ea2d-6df8-44a3-9df3-4b5a84be39ad', // Managed-CachingDisabled
       }),
+      expect.objectContaining({
+        PathPattern: '/steward/*',
+        CachePolicyId: '4135ea2d-6df8-44a3-9df3-4b5a84be39ad',
+        FunctionAssociations: [expect.objectContaining({ EventType: 'viewer-request' })],
+      }),
     ]);
+  });
+
+  test('the steward runs on AgentCore, admitting only the web client, and measures through the worker', () => {
+    const [runtime] = Object.values(app.findResources('AWS::BedrockAgentCore::Runtime'));
+    const props = runtime.Properties;
+    expect(props.AgentRuntimeName).toBe('knoria_steward');
+    expect(props.NetworkConfiguration).toEqual({ NetworkMode: 'PUBLIC' });
+    const jwt = props.AuthorizerConfiguration.CustomJWTAuthorizer;
+    expect(jwt.AllowedClients).toHaveLength(1);
+    expect(props.EnvironmentVariables).toEqual(
+      expect.objectContaining({
+        KNORIA_AUTH_MODE: 'cognito',
+        KNORIA_QUESTION_FUNCTION_NAME: expect.anything(),
+      }),
+    );
+    // It runs as a role of its own, not the role customer accounts trust.
+    expect(JSON.stringify(props.RoleArn)).not.toContain('text2sql-api-role');
   });
 
   test('the API runs as the existing DB access role and CDK never creates an IAM role for it', () => {

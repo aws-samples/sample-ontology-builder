@@ -209,3 +209,19 @@ def test_only_members_talk_and_a_conversation_is_its_starters(services):
     services.projects.add_member("p", "bob", services.projects.role_of("p", "alice"))
     [other] = talk(services, {"project_id": "p", "message": "이어서", "chat_id": chat["id"]}, "bob")
     assert (other["type"], other["status"]) == ("error", 404)
+
+
+def test_a_silent_stretch_of_a_turn_is_filled_with_heartbeats():
+    from knoria_steward.conversation import _beating
+
+    async def slow():
+        yield {"data": "a"}
+        await asyncio.sleep(0.05)
+        yield {"data": "b"}
+
+    async def run():
+        return [e async for e in _beating(slow(), 0.01)]
+
+    events = asyncio.run(run())
+    assert events[0] == {"data": "a"} and events[-1] == {"data": "b"}
+    assert None in events

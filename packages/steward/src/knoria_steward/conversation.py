@@ -6,6 +6,7 @@ The conversation is recorded where the API reads it: what people see in the tabl
 model's side of the exchange in S3. Accepting or applying a proposal goes through the API.
 """
 
+import asyncio
 import json
 import logging
 import uuid
@@ -42,6 +43,7 @@ from knoria_steward.desk import Desk
 log = logging.getLogger(__name__)
 
 STALE = timedelta(minutes=15)
+HEARTBEAT = 15.0
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
 
 
@@ -144,6 +146,24 @@ def _chat(services: Services, request: TurnInput, user: str, now: datetime) -> K
     )
 
 
+async def _beating(events: AsyncIterator[dict], every: float) -> AsyncIterator[dict | None]:
+    """The events, with None whenever `every` seconds pass without one: a measurement or a
+    long tool call is silent, and CloudFront closes a response that stays silent."""
+    stream = aiter(events)
+    step = asyncio.ensure_future(anext(stream))
+    while True:
+        done, _ = await asyncio.wait({step}, timeout=every)
+        if not done:
+            yield None
+            continue
+        try:
+            event = step.result()
+        except StopAsyncIteration:
+            return
+        yield event
+        step = asyncio.ensure_future(anext(stream))
+
+
 def _failed(chat: KnowledgeChat, error: str) -> KnowledgeChat:
     return chat.model_copy(
         update={"status": "failed", "error": error, "updated_at": datetime.now(UTC)}
@@ -198,7 +218,10 @@ async def turn(services: Services, user: str, payload: dict[str, Any]) -> AsyncI
         )
         told: set[str] = set()
         shown = 0
-        async for event in agent.stream_async(message):
+        async for event in _beating(agent.stream_async(message), HEARTBEAT):
+            if event is None:
+                yield {"type": "working"}
+                continue
             if text := event.get("data"):
                 yield {"type": "text", "text": text}
             use = event.get("current_tool_use") or {}

@@ -38,6 +38,12 @@ import {
 } from 'aws-cdk-lib/aws-stepfunctions';
 import { LambdaInvoke, StepFunctionsStartExecution } from 'aws-cdk-lib/aws-stepfunctions-tasks';
 import { CfnWorkGroup } from 'aws-cdk-lib/aws-athena';
+import {
+  AgentRuntimeArtifact,
+  Runtime,
+  RuntimeAuthorizerConfiguration,
+  RuntimeNetworkConfiguration,
+} from 'aws-cdk-lib/aws-bedrockagentcore';
 import { SubnetType, type ISecurityGroup, type IVpc } from 'aws-cdk-lib/aws-ec2';
 import { BlockPublicAccess, Bucket, BucketEncryption, type IBucket } from 'aws-cdk-lib/aws-s3';
 import { BucketDeployment, Source } from 'aws-cdk-lib/aws-s3-deployment';
@@ -72,6 +78,13 @@ export interface AppStackProps extends StackProps {
 }
 
 /** Web routes without a file extension are served by the SPA; /api/* never reaches this. */
+// /steward/runtimes/{arn}/invocations reaches AgentCore as /runtimes/{arn}/invocations.
+const STEWARD_REWRITE = `function handler(event) {
+  var request = event.request;
+  request.uri = request.uri.replace(/^\\/steward/, '');
+  return request;
+}`;
+
 const SPA_REWRITE = `function handler(event) {
   var request = event.request;
   if (!request.uri.includes('.')) request.uri = '/index.html';
@@ -105,6 +118,9 @@ export class AppStack extends Stack {
     });
     const spaRewrite = new CloudFrontFunction(this, 'SpaRewrite', {
       code: FunctionCode.fromInline(SPA_REWRITE),
+    });
+    const stewardRewrite = new CloudFrontFunction(this, 'StewardRewrite', {
+      code: FunctionCode.fromInline(STEWARD_REWRITE),
     });
 
     // API: FastAPI on Lambda behind an HTTP API, reached through CloudFront at /api/*.
@@ -529,6 +545,20 @@ export class AppStack extends Stack {
           cachePolicy: CachePolicy.CACHING_DISABLED,
           originRequestPolicy: OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
         },
+        // The knowledge steward, streamed from AgentCore Runtime. A turn may be quiet while
+        // it measures; the steward sends a heartbeat well inside the read timeout.
+        '/steward/*': {
+          origin: new HttpOrigin(`bedrock-agentcore.${this.region}.amazonaws.com`, {
+            readTimeout: Duration.seconds(60),
+          }),
+          viewerProtocolPolicy: ViewerProtocolPolicy.HTTPS_ONLY,
+          allowedMethods: AllowedMethods.ALLOW_ALL,
+          cachePolicy: CachePolicy.CACHING_DISABLED,
+          originRequestPolicy: OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+          functionAssociations: [
+            { function: stewardRewrite, eventType: FunctionEventType.VIEWER_REQUEST },
+          ],
+        },
       },
     });
     const appUrl = `https://${distribution.distributionDomainName}`;
@@ -602,12 +632,58 @@ export class AppStack extends Stack {
     }
     worker.node.addDependency(csvWorkgroup);
 
+    // The knowledge steward: a Strands agent on AgentCore Runtime. AgentCore admits only
+    // this pool's access tokens for the web client; the steward reads and records with a
+    // role of its own and measures through the worker, which reaches customer data.
+    const steward = new Runtime(this, 'Steward', {
+      runtimeName: 'knoria_steward',
+      description: 'Knoria knowledge steward',
+      agentRuntimeArtifact: AgentRuntimeArtifact.fromAsset(props.repoRoot, {
+        file: 'packages/steward/Dockerfile',
+        platform: Platform.LINUX_ARM64,
+        exclude: [
+          '**/node_modules',
+          '**/.venv',
+          '**/__pycache__',
+          '**/cdk.out',
+          '**/dist',
+          '.git',
+          'docs',
+          'local.env',
+          'packages/web',
+          'packages/infra',
+          'packages/ocr',
+          'packages/ontop',
+        ],
+      }),
+      networkConfiguration: RuntimeNetworkConfiguration.usingPublicNetwork(),
+      authorizerConfiguration: RuntimeAuthorizerConfiguration.usingCognito(userPool, [client]),
+      requestHeaderConfiguration: { allowlistedHeaders: ['Authorization'] },
+      environmentVariables: {
+        ...environment,
+        KNORIA_QUESTION_FUNCTION_NAME: worker.functionName,
+      },
+    });
+    props.table.grantReadWriteData(steward.role);
+    props.artifacts.grantReadWrite(steward.role);
+    worker.grantInvoke(steward.role);
+    steward.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
+        resources: [
+          `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/${props.llmModelId}`,
+          `arn:aws:bedrock:*::foundation-model/${props.llmModelId.replace(/^global\./, '')}`,
+        ],
+      }),
+    );
+
     const runtimeConfig = {
       auth: 'cognito',
       region: this.region,
       userPoolId: userPool.userPoolId,
       clientId: client.userPoolClientId,
       cognitoDomain: domain.baseUrl(),
+      stewardRuntimeArn: steward.agentRuntimeArn,
     };
     new BucketDeployment(this, 'DeploySite', {
       destinationBucket: site,
@@ -623,6 +699,7 @@ export class AppStack extends Stack {
     new CfnOutput(this, 'AppUrl', { value: appUrl });
     new CfnOutput(this, 'UserPoolId', { value: userPool.userPoolId });
     new CfnOutput(this, 'ClientId', { value: client.userPoolClientId });
+    new CfnOutput(this, 'StewardRuntimeArn', { value: steward.agentRuntimeArn });
     new CfnOutput(this, 'CognitoDomain', { value: domain.baseUrl() });
   }
 }
