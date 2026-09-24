@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   documentsApi,
   segmentPlace,
@@ -10,44 +10,10 @@ import {
   type PageAnalysis,
   type Segment,
 } from '../../lib/documents';
+import { marked, SourceText } from './SourceText';
 
 /** A span of a segment's text to mark, and what picking it opens. */
 export type Mark = { evidence: Evidence; id: string; active: boolean };
-
-/**
- * The segment's text with its marks. Marks may overlap: the text is cut at every
- * boundary, and each piece takes the marks that cover it (the active one wins).
- */
-function marked(text: string, marks: Mark[], onPick: (id: string) => void): ReactNode[] {
-  const cuts = new Set([0, text.length]);
-  for (const m of marks) {
-    cuts.add(Math.max(0, Math.min(text.length, m.evidence.start)));
-    cuts.add(Math.max(0, Math.min(text.length, m.evidence.end)));
-  }
-  const points = [...cuts].sort((a, b) => a - b);
-  const pieces: ReactNode[] = [];
-  for (let i = 0; i < points.length - 1; i++) {
-    const [from, to] = [points[i], points[i + 1]];
-    const covering = marks.filter((m) => m.evidence.start <= from && m.evidence.end >= to);
-    const piece = text.slice(from, to);
-    if (!covering.length) {
-      pieces.push(piece);
-      continue;
-    }
-    const lead = covering.find((m) => m.active) ?? covering[0];
-    pieces.push(
-      <mark
-        key={from}
-        data-active={lead.active}
-        data-first={lead.active && from === lead.evidence.start ? true : undefined}
-        onClick={() => onPick(lead.id)}
-      >
-        {piece}
-      </mark>,
-    );
-  }
-  return pieces;
-}
 
 const place = (box: Box) => ({
   left: `${box.left * 100}%`,
@@ -197,6 +163,7 @@ export function DocumentViewer({
   outline,
   at,
   segment,
+  mediaType,
   marks,
   onGo,
   onPick,
@@ -207,6 +174,8 @@ export function DocumentViewer({
   /** The index of the segment shown. */
   at: number;
   segment: Segment | undefined;
+  /** The document's file type: plain text is shown as it is, the rest as markdown. */
+  mediaType: string;
   marks: Mark[];
   onGo: (index: number) => void;
   onPick: (id: string) => void;
@@ -316,17 +285,26 @@ export function DocumentViewer({
               {segment.analysis && <PageReading analysis={segment.analysis} />}
             </div>
           ) : (
-            segment.analysis && <PageReading analysis={segment.analysis} />
+            // A written document is its own source: shown as written, beside the reading.
+            <div className={`segment-page${segment.analysis ? ' with-reading' : ''}`}>
+              <SourceText
+                text={segment.text}
+                plain={mediaType === 'text/plain' || mediaType === 'text/csv'}
+                marks={own}
+                onPick={onPick}
+              />
+              {segment.analysis && <PageReading analysis={segment.analysis} />}
+            </div>
           )}
-          {segment.image_key ? (
+          {segment.image_key && (
             // The page is the source; the words read from it are there to check. A claim
             // read from a figure has no box: its words are in the text, so the text opens.
             <details key={`${at}:${litWithoutBox}`} className="segment-read" open={litWithoutBox}>
               <summary>판독한 글자</summary>
-              <p className="segment-text">{marked(segment.text, own, onPick)}</p>
+              <p className="segment-text">
+                {marked({ start: 0, text: segment.text }, own, onPick)}
+              </p>
             </details>
-          ) : (
-            <p className="segment-text">{marked(segment.text, own, onPick)}</p>
           )}
         </section>
       )}

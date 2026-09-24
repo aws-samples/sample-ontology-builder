@@ -296,7 +296,91 @@
   word-break: keep-all;
 }
 
-.segment-text mark {
+/* A written document as it was written, like a page: headings, lists, tables. */
+.source-text {
+  padding: 16px 18px;
+  border: 1px solid rgb(var(--shine-rgb) / 10%);
+  border-radius: 10px;
+  background: rgb(var(--shine-rgb) / 4%);
+  color: var(--ink);
+  font-size: 13.5px;
+  line-height: 1.75;
+  word-break: keep-all;
+}
+
+.source-text.plain p {
+  white-space: pre-wrap;
+}
+
+.source-text > :first-child {
+  margin-top: 0;
+}
+
+.source-text > :last-child {
+  margin-bottom: 0;
+}
+
+.source-text p,
+.source-text blockquote {
+  margin: 0 0 10px;
+}
+
+.source-text :is(h3, h4, h5, h6) {
+  margin: 16px 0 8px;
+  line-height: 1.4;
+}
+
+.source-text h3 {
+  font-size: 17px;
+}
+
+.source-text h4 {
+  font-size: 15px;
+}
+
+.source-text :is(h5, h6) {
+  font-size: 13.5px;
+}
+
+.source-text .source-item {
+  position: relative;
+  margin: 0 0 4px;
+  padding-left: 16px;
+}
+
+.source-text .source-item::before {
+  position: absolute;
+  left: 3px;
+  color: var(--muted);
+  content: '•';
+}
+
+.source-text blockquote {
+  padding-left: 12px;
+  border-left: 3px solid rgb(var(--metal-rgb) / 40%);
+  color: var(--muted);
+}
+
+.source-text table {
+  width: 100%;
+  margin: 0 0 12px;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.source-text :is(th, td) {
+  padding: 5px 8px;
+  border: 1px solid rgb(var(--shine-rgb) / 12%);
+  text-align: left;
+  vertical-align: top;
+}
+
+.source-text th {
+  background: rgb(var(--shine-rgb) / 6%);
+}
+
+.segment-text mark,
+.source-text mark {
   border-radius: 3px;
   background: transparent;
   box-shadow: inset 0 -2px 0 rgb(var(--metal-rgb) / 45%);
@@ -304,11 +388,13 @@
   cursor: pointer;
 }
 
-.segment-text mark:hover {
+.segment-text mark:hover,
+.source-text mark:hover {
   background: rgb(var(--metal-rgb) / 16%);
 }
 
-.segment-text mark[data-active='true'] {
+.segment-text mark[data-active='true'],
+.source-text mark[data-active='true'] {
   background: rgb(246 199 111 / 28%);
   box-shadow: inset 0 -2px 0 var(--warning-ink);
 }

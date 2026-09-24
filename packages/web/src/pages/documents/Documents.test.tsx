@@ -249,6 +249,7 @@ test('on a page image every mention is a box in place, the chosen one lit', asyn
       <DocumentViewer
         projectId="p1"
         documentId="d1"
+        mediaType="application/pdf"
         outline={[
           {
             index: 0,

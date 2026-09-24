@@ -307,6 +307,7 @@ export function DocumentDetail({
             outline={items}
             at={at}
             segment={segment.data}
+            mediaType={d.media_type}
             marks={marksFor(analysis.data, chosen)}
             onGo={setPage}
             onPick={(id) => {
