@@ -11,9 +11,11 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import cache
 from typing import Any, Protocol
 
 import boto3
+from botocore.config import Config
 
 from knoria_api.analysis_store import (
     AnalysisRepository,
@@ -70,8 +72,17 @@ def interpret_with_bedrock(
         profile,
         relationships,
         neighbours,
-        bedrock_invoke(boto3.client("bedrock-runtime"), model_id),
+        bedrock_invoke(_bedrock(), model_id),
         model_id,
+    )
+
+
+@cache
+def _bedrock() -> Any:
+    # Every table is interpreted at once; a throttled call waits and tries again.
+    return boto3.client(
+        "bedrock-runtime",
+        config=Config(retries={"mode": "adaptive", "max_attempts": 10}, read_timeout=300),
     )
 
 
@@ -126,6 +137,7 @@ class Pipeline:
         )
         profile = self.profile_fn(source, table, budget)
         save_profile(self.artifacts, run, profile)
+        self.runs.add_progress(run.project_id, run.id, "profiled")
         return TableResult(
             database=profile.database,
             table=profile.table,
@@ -209,6 +221,7 @@ class Pipeline:
         self.artifacts.put_json(
             interpretation_key(run, table.database, table.name), result.model_dump_json()
         )
+        self.runs.add_progress(run.project_id, run.id, "interpreted")
         metrics = len(result.interpretation.metrics) if result.interpretation else 0
         return {
             "table": table_id,

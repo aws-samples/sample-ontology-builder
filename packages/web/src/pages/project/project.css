@@ -1019,3 +1019,150 @@ button.sources-panel-preview:hover .mini-map rect {
   color: var(--link);
   font-size: 12px;
 }
+
+/* The wide window is exactly the viewport's height: its content fills it, never overflows. */
+.dialog.sources-modal.sources-modal-wide[open] {
+  display: flex;
+  flex-direction: column;
+  height: 94dvh;
+  overflow: hidden;
+}
+
+.sources-modal-wide .sources-modal-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.sources-modal-wide .source-detail,
+.sources-modal-wide .knowledge-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.sources-modal-wide .source-tab-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.dialog,
+.sources-modal-wide .source-tab-panel {
+  scrollbar-width: none;
+}
+
+.dialog::-webkit-scrollbar,
+.sources-modal-wide .source-tab-panel::-webkit-scrollbar {
+  display: none;
+}
+
+/* Analysis in progress */
+.activity-dot {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--info-ink);
+  animation: analysis-pulse 1.4s ease-in-out infinite;
+}
+
+.source-tabs .activity-dot {
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
+.sources-panel-activity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin: -6px 0 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--info-border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--info-soft) 70%, transparent);
+  color: var(--info-ink);
+  font-size: 11.5px;
+}
+
+.source-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.source-status[data-status='succeeded'] .activity-dot {
+  background: var(--success-ink);
+  animation: none;
+}
+
+.source-status[data-status='failed'] .activity-dot {
+  background: var(--danger-ink);
+  animation: none;
+}
+
+.source-status[data-status='running'] {
+  color: var(--info-ink);
+}
+
+.analysis-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--info-border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--info-soft) 75%, transparent);
+  color: var(--info-ink);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.analysis-banner span:last-child {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.toast {
+  position: fixed;
+  z-index: 50;
+  right: 24px;
+  bottom: 24px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px 12px 16px;
+  border: 1px solid rgb(var(--shine-rgb) / 16%);
+  border-radius: 14px;
+  background: rgb(var(--surface-rgb) / 92%);
+  box-shadow: 0 18px 40px rgb(var(--shadow-rgb) / 40%);
+  font-size: 13px;
+  backdrop-filter: blur(16px);
+  animation: source-view-open 220ms ease-out both;
+}
+
+.toast button {
+  color: var(--muted);
+  font-size: 16px;
+}
+
+.toast-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--success-ink);
+}
+
+.toast-dot[data-status='failed'] {
+  background: var(--danger-ink);
+}

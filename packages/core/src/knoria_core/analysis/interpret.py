@@ -41,8 +41,8 @@ class ColumnMeaning(BaseModel):
     )
     excludes_rows_when: str | None = Field(
         default=None,
-        description="이 컬럼이 업무 집계에서 뺄 행(테스트·내부·제외 대상·삭제 등)을 표시하면, "
-        "빼야 하는 행의 값(예: 'Y'). 표본에 그 값이 없어도 이름과 설명으로 판단한다",
+        description="이 컬럼의 뜻이 '공식 집계에서 뺄 행'(제외 대상, 테스트·내부 계정)일 때만, "
+        "빼야 하는 행의 값(예: 'Y'). 무료·표준·사용 여부 같은 상태 구분은 해당하지 않는다",
     )
 
 
@@ -129,10 +129,11 @@ Rules:
 - Do not invent meaning. If a description or the values do not support something,
   leave it out or record it under `unknowns`. Prefer fewer, correct statements.
 - A column repeating one value like "_" marks "no value"; report it as no_value_marker.
-- A column that marks rows to leave out of business totals (excluded, test or internal
-  users, deleted rows) gets excludes_rows_when = the marking value, even when the sample
-  holds none. It applies to every figure from this table, so do not repeat it as a
-  metric filter.
+- A column whose meaning is "leave these rows out of official figures" (제외 대상 유저,
+  test or internal accounts) gets excludes_rows_when = the marking value, even when the
+  sample holds none. It then applies to every figure from the table: do not repeat it
+  as a metric filter. A flag that describes the row (무료 여부, 표준 유저 여부, 사용 여부,
+  신규 여부) is not an exclusion: it is a dimension a question may filter on.
 - Metrics must be computable from this table alone: an aggregation of one column
   (or count of rows), optional filters, and the time column that scopes a period.
   Filters use values seen in the profile. Do not turn every number into a metric:

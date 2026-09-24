@@ -2,7 +2,9 @@ import { ArrowLeft, ArrowRight, Database, FileSpreadsheet, Plus } from 'lucide-r
 import type { CSSProperties } from 'react';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
+import { runProgress } from '../../lib/analyses';
 import { sourceSummary, type Source } from '../../lib/sources';
+import { useLatestAnalysis } from '../source/AnalysisProgress';
 import { KnowledgeView } from '../source/KnowledgeView';
 import { SourceDetail } from '../source/SourceDetail';
 import { displayValue, type SourceKind, type SourceSummary } from './SourcesPanel';
@@ -12,13 +14,30 @@ const COMING: Partial<Record<SourceKind, string>> = {
   apis: 'API를 등록하면 데이터의 식별자로 최신 값을 조회합니다. 다음 단계에서 제공합니다.',
 };
 
+function SourceStatus({ projectId, sourceId }: { projectId: string; sourceId: string }) {
+  const run = useLatestAnalysis(projectId, sourceId).data;
+  if (!run) return null;
+  return (
+    <span className="source-status" data-status={run.status}>
+      <span className="activity-dot" aria-hidden="true" />
+      {run.status === 'running'
+        ? `분석 중 · ${runProgress(run)}`
+        : run.status === 'succeeded'
+          ? `분석 완료 · 지식 v${run.knowledge_version ?? ''}`
+          : '분석 실패'}
+    </span>
+  );
+}
+
 function DatabaseView({
+  projectId,
   sources,
   canEdit,
   onConnect,
   onUploadCsv,
   onOpen,
 }: {
+  projectId: string;
   sources: Source[] | undefined;
   canEdit: boolean;
   onConnect: () => void;
@@ -44,6 +63,7 @@ function DatabaseView({
               <span>
                 <strong>{source.name}</strong>
                 <small>{sourceSummary(source)}</small>
+                <SourceStatus projectId={projectId} sourceId={source.id} />
               </span>
               <Button variant="secondary" onClick={() => onOpen(source.id)}>
                 분석·지식 보기
@@ -131,6 +151,7 @@ export function SourcesModal({
           <p className="sources-modal-intro">{chosen.caption}</p>
           {chosen.kind === 'databases' ? (
             <DatabaseView
+              projectId={projectId}
               sources={sources}
               canEdit={canEdit}
               onConnect={onConnect}

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUp } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useParams } from 'react-router';
+import { useProjectActivity } from '../../lib/activity';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { projectsApi } from '../../lib/projects';
 import { questionsApi } from '../../lib/questions';
@@ -73,7 +74,9 @@ function Questions({
 
   return (
     <main className="question-main">
-      {thread.length === 0 ? (
+      {enabled && questions.isPending ? (
+        <div className="question-thread" />
+      ) : thread.length === 0 ? (
         <div className="question-welcome">
           <img className="question-mark" src="/brand-mark.svg" alt="" />
           <h1>연결된 지식에서 답을 찾으세요.</h1>
@@ -165,6 +168,10 @@ export function ProjectPage() {
     enabled: project.isSuccess,
   });
   const knowledge = useKnowledge(projectId);
+  const activity = useProjectActivity(
+    projectId,
+    (sources.data?.sources ?? []).map((s) => s.id),
+  );
 
   if (project.isPending) return <p className="page-status">불러오는 중</p>;
   if (project.isError) {
@@ -188,6 +195,7 @@ export function ProjectPage() {
         <SourcesPanel
           items={items}
           snapshot={knowledge.data?.snapshot}
+          running={activity.running}
           onOpen={(selected, rect) => setModal({ selected, origin: originOf(rect) })}
         />
         <Questions
@@ -218,6 +226,17 @@ export function ProjectPage() {
           setUploading(true);
         }}
       />
+      {activity.finished && (
+        <div className="toast" role="status">
+          <span className="toast-dot" data-status={activity.finished.status} aria-hidden="true" />
+          {activity.finished.status === 'succeeded'
+            ? `분석이 끝나 지식 v${activity.finished.knowledge_version ?? ''}이 반영됐습니다.`
+            : '분석이 실패했습니다. 소스의 분석 탭에서 이유를 확인하세요.'}
+          <button type="button" onClick={activity.dismiss} aria-label="알림 닫기">
+            ×
+          </button>
+        </div>
+      )}
       <CsvUploadDialog
         projectId={projectId}
         open={uploading}

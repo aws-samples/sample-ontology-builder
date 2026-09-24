@@ -507,7 +507,7 @@ def test_rows_a_table_marks_as_excluded_leave_every_figure():
     assert '("expt_yn" IS NULL OR "expt_yn" != \'Y\')' in metric_sql(snapshot, payers)
 
 
-def test_a_published_exclusion_survives_a_reanalysis_that_missed_it():
+def test_an_exclusion_the_latest_analysis_missed_waits_as_a_proposal():
     from knoria_core.knowledge.merge import replace_source
 
     marked = [
@@ -520,7 +520,7 @@ def test_a_published_exclusion_survives_a_reanalysis_that_missed_it():
     fresh = SNAPSHOT.model_copy(update={"tables": [SALES]})
     merged = replace_source(published, fresh, "s")
     column = next(c for c in merged.table("dw.sales").columns if c.name == "expt_yn")
-    assert column.excludes_rows_when == "Y"
+    assert (column.excludes_rows_when, column.proposed_exclusion) == (None, "Y")
 
 
 def test_the_rows_an_exclusion_leaves_out_are_counted():
@@ -544,3 +544,34 @@ def test_the_rows_an_exclusion_leaves_out_are_counted():
     assert asked == [
         'SELECT count(*) FROM "dw"."sales" WHERE "expt_yn" = \'Y\' AND "base_dt" = \'2026-07-29\''
     ]
+
+
+def test_an_exclusion_is_only_applied_where_it_looks_like_a_flag_for_exceptions():
+    from knoria_core.knowledge.verify import verify_exclusions
+
+    def marked(table, column, rows):
+        return table.model_copy(
+            update={
+                "rows": rows,
+                "columns": [
+                    *table.columns,
+                    ColumnKnowledge(name=column, type="string", excludes_rows_when="N"),
+                ],
+            }
+        )
+
+    events = marked(SALES, "std_yn", 100)
+    names = marked(COUNTRY, "use_yn", 100)
+    snapshot = SNAPSHOT.model_copy(update={"tables": [events, names]})
+    # 35 of 100 rows carry the mark: a way of dividing rows, not exceptions.
+    verified = verify_exclusions(snapshot, lambda sql: QueryResult(["n"], [["35"]], 0))
+    for table, column in [(verified.tables[0], "std_yn"), (verified.tables[1], "use_yn")]:
+        found = next(c for c in table.columns if c.name == column)
+        assert (found.excludes_rows_when, found.proposed_exclusion) == (None, "N")
+    # 2 of 100: applied.
+    applied = verify_exclusions(
+        SNAPSHOT.model_copy(update={"tables": [events]}),
+        lambda sql: QueryResult(["n"], [["2"]], 0),
+    )
+    found = next(c for c in applied.tables[0].columns if c.name == "std_yn")
+    assert (found.excludes_rows_when, found.excluded_rows) == ("N", 2)

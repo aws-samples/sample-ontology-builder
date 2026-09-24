@@ -16,6 +16,7 @@ export type ColumnKnowledge = {
   values: string[];
   excludes_rows_when: string | null;
   excluded_rows: number | null;
+  proposed_exclusion?: string | null;
 };
 
 export type TableKnowledge = {

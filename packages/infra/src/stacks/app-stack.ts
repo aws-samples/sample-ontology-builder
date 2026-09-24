@@ -166,9 +166,11 @@ export class AppStack extends Stack {
       'project_id.$': '$$.Execution.Input.project_id',
       'run_id.$': '$$.Execution.Input.run_id',
     };
+    // Profiling runs Athena in the customer's account, whose concurrent-query limit (about
+    // 20 per account) their own work shares: eight at a time leaves them room.
     const profileTables = new MapState(this, 'ProfileTables', {
       itemsPath: JsonPath.stringAt('$.tables'),
-      maxConcurrency: 4,
+      maxConcurrency: 8,
       resultPath: '$.results',
     }).itemProcessor(
       stage('Profile', 'profile', {
@@ -178,10 +180,11 @@ export class AppStack extends Stack {
         'table.$': '$.table',
       }),
     );
-    // One model call per table; a few at a time to stay within the model's rate limits.
+    // One model call per table, nearly all at once: the calls wait on the model, and a
+    // throttled one retries with backoff (see analysis.py).
     const interpretTables = new MapState(this, 'InterpretTables', {
       itemsPath: JsonPath.stringAt('$.tables'),
-      maxConcurrency: 4,
+      maxConcurrency: 16,
       resultPath: '$.interpretations',
     }).itemProcessor(
       stage('Interpret', 'interpret', {

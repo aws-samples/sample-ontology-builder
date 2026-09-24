@@ -522,8 +522,9 @@ li[data-state='active'] .step-mark {
   grid-template-columns: minmax(0, 1fr) 360px;
   gap: 14px;
   min-height: 0;
-  /* What is left of the window below the tabs and the summary. */
-  height: max(420px, calc(94dvh - 230px));
+  /* Fills what the window leaves below the tabs and the summary. */
+  flex: 1;
+  min-height: 360px;
 }
 
 .knowledge-canvas {
@@ -1024,4 +1025,9 @@ li[data-state='active'] .step-mark {
 
 .exclusion small {
   color: var(--muted);
+}
+
+.exclusion-proposal {
+  color: var(--muted);
+  font-size: 12px;
 }

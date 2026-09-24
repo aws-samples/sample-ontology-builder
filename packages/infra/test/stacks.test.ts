@@ -147,7 +147,9 @@ describe('app', () => {
     ]) {
       expect(definition).toContain(`\\"action\\":\\"${action}\\"`);
     }
-    expect(definition).toContain('\\"MaxConcurrency\\":4');
+    // Profiling shares the customer's Athena; interpretation waits on the model.
+    expect(definition).toContain('\\"MaxConcurrency\\":8');
+    expect(definition).toContain('\\"MaxConcurrency\\":16');
     app.hasResourceProperties('AWS::Lambda::Function', {
       Handler: 'knoria_api.workers.analysis_worker.handler',
       Timeout: 900,

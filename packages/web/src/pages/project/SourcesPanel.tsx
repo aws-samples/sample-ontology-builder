@@ -8,6 +8,7 @@ import {
   Layers3,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import { runProgress, type AnalysisRun } from '../../lib/analyses';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { MiniMap } from './MiniMap';
 
@@ -57,9 +58,12 @@ export function displayValue(value: SourceSummary['value']) {
 export function SourcesPanel({
   items,
   snapshot,
+  running = [],
   onOpen,
 }: {
   items: SourceSummary[];
+  /** Analyses in progress, shown under the map. */
+  running?: AnalysisRun[];
   /** The active knowledge, drawn in miniature; opens the knowledge map. */
   snapshot: KnowledgeSnapshot | undefined;
   onOpen: (kind: SourceKind | undefined, origin: DOMRect) => void;
@@ -97,6 +101,13 @@ export function SourcesPanel({
           <GitBranch size={24} />
           <span>분석이 끝나면 지식 지도가 여기에 나타납니다.</span>
         </div>
+      )}
+      {running.length > 0 && (
+        <button type="button" className="sources-panel-activity" onClick={open('databases')}>
+          <span className="activity-dot" aria-hidden="true" />
+          분석 중 · {runProgress(running[0])}
+          {running.length > 1 && ` 외 ${running.length - 1}개`}
+        </button>
       )}
       <ul className="sources-panel-stats">
         {items.map((item) => (

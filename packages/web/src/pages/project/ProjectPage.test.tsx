@@ -49,7 +49,12 @@ type Question = {
   error: string;
 };
 
-function renderPage(sources: unknown[], role = 'owner', questions: Question[] = []) {
+function renderPage(
+  sources: unknown[],
+  role = 'owner',
+  questions: Question[] = [],
+  analyses: unknown[] = [],
+) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -77,7 +82,7 @@ function renderPage(sources: unknown[], role = 'owner', questions: Question[] = 
         return Response.json(questions[0], { status: 202 });
       }
       if (url.endsWith('/questions')) return Response.json({ questions });
-      if (url.includes('/analyses')) return Response.json({ analyses: [] });
+      if (url.includes('/analyses')) return Response.json({ analyses });
       return Response.json({ ...project, role });
     }),
   );
@@ -157,4 +162,29 @@ test('viewers cannot connect', async () => {
 
   await userEvent.click(await screen.findByRole('button', { name: '데이터베이스 보기' }));
   expect(screen.queryByRole('button', { name: '연결하기' })).toBeNull();
+});
+
+test('an analysis in progress shows where it is, without opening anything', async () => {
+  renderPage(
+    [source],
+    'owner',
+    [],
+    [
+      {
+        id: 'run-1',
+        source_id: 'source-1',
+        status: 'running',
+        stage: 'interpret',
+        table_count: 17,
+        profiled_done: 17,
+        interpreted_done: 9,
+        tables: [],
+        relationships: {},
+        started_at: new Date().toISOString(),
+      },
+    ],
+  );
+  expect(
+    await screen.findByRole('button', { name: /분석 중 · 의미 해석 9\/17/ }),
+  ).toBeInTheDocument();
 });

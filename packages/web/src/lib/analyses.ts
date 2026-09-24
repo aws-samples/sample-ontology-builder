@@ -18,6 +18,8 @@ export type AnalysisRun = {
   budget_bytes: number;
   scanned_bytes: number;
   table_count: number;
+  profiled_done: number;
+  interpreted_done: number;
   tables: TableResult[];
   relationships: Record<string, number>;
   interpreted: number;
@@ -37,6 +39,22 @@ export const analysesApi = {
   start: (projectId: string, sourceId: string) =>
     request<AnalysisRun>(base(projectId, sourceId), { method: 'POST' }),
 };
+
+const STAGE_TITLE: Record<string, string> = {
+  queued: '준비',
+  profile: '프로파일',
+  link: '관계 발견',
+  interpret: '의미 해석',
+  publish: '검증·반영',
+};
+
+/** "의미 해석 9/17" — where a running analysis is, in words. */
+export function runProgress(run: AnalysisRun): string {
+  const title = STAGE_TITLE[run.stage] ?? run.stage;
+  if (run.stage === 'profile') return `${title} ${run.profiled_done}/${run.table_count}`;
+  if (run.stage === 'interpret') return `${title} ${run.interpreted_done}/${run.table_count}`;
+  return title;
+}
 
 export function formatBytes(bytes: number): string {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];

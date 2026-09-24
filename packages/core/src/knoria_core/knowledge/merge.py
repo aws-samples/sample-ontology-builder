@@ -52,9 +52,9 @@ def replace_source(
             continue
         differs = new is not None and _definition(new) != _definition(published)
         metrics.append(published.model_copy(update={"proposed": new if differs else None}))
-    metrics += fresh_metrics.values()
-    # An exclusion rule, like a metric, changes only by approval: a re-analysis that
-    # did not see the flag does not drop it.
+    metrics = _one_per_definition([*metrics, *fresh_metrics.values()])
+    # An exclusion the latest analysis no longer proposes is not dropped in silence, nor
+    # kept in force unchecked: it waits as a proposal, for approval to keep or remove.
     published = {(t.id, c.name): c for t in active.tables for c in t.columns}
     tables = [
         table.model_copy(
@@ -62,9 +62,10 @@ def replace_source(
                 "columns": [
                     column
                     if column.excludes_rows_when is not None
+                    or column.proposed_exclusion is not None
                     or (old := published.get((table.id, column.name))) is None
                     or old.excludes_rows_when is None
-                    else column.model_copy(update={"excludes_rows_when": old.excludes_rows_when})
+                    else column.model_copy(update={"proposed_exclusion": old.excludes_rows_when})
                     for column in table.columns
                 ]
             }
@@ -87,3 +88,23 @@ def replace_source(
 def _definition(metric: MetricKnowledge) -> tuple:
     filters = sorted((f.column, f.op, str(f.value)) for f in metric.filters)
     return (metric.aggregation, metric.target_column, tuple(filters), metric.time_column)
+
+
+def _one_per_definition(metrics: list[MetricKnowledge]) -> list[MetricKnowledge]:
+    """A second metric computing the same thing is a second name for it, not a new metric.
+
+    The model names metrics differently from one analysis to the next ("총 매출액",
+    "총 결제금액"); the first one, the published one, stays and takes the others'
+    names as synonyms.
+    """
+    kept: dict[tuple, MetricKnowledge] = {}
+    for metric in metrics:
+        key = (metric.table, metric.status, _definition(metric))
+        first = kept.get(key)
+        if first is None:
+            kept[key] = metric
+            continue
+        names = [metric.label, *metric.synonyms]
+        synonyms = list(dict.fromkeys([*first.synonyms, *(n for n in names if n != first.label)]))
+        kept[key] = first.model_copy(update={"synonyms": synonyms})
+    return list(kept.values())

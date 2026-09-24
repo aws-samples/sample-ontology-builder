@@ -110,24 +110,43 @@ def _excluded_rows(table: TableKnowledge, column: str, value: str, query) -> int
         return None
 
 
+# An exclusion flag marks exceptions (test or excluded users). One that would leave out
+# more than this share of the newest partition is a way of dividing rows, not a flag.
+MAX_EXCLUDED_SHARE = 0.05
+
+
 def _count_excluded(table: TableKnowledge, query: Callable[[str], QueryResult]) -> TableKnowledge:
     if all(c.excludes_rows_when is None for c in table.columns):
         return table
-    columns = [
-        c
-        if c.excludes_rows_when is None
-        else c.model_copy(
-            update={"excluded_rows": _excluded_rows(table, c.name, c.excludes_rows_when, query)}
-        )
-        for c in table.columns
-    ]
+    reference = table.role in {"dimension", "dictionary"}
+    columns = []
+    for column in table.columns:
+        value = column.excludes_rows_when
+        if value is None:
+            columns.append(column)
+            continue
+        # A reference table names things; its rows are not figures to leave out.
+        rows = None if reference else _excluded_rows(table, column.name, value, query)
+        share = rows / table.rows if rows is not None and table.rows else None
+        if reference or rows is None or (share is not None and share > MAX_EXCLUDED_SHARE):
+            column = column.model_copy(
+                update={
+                    "excludes_rows_when": None,
+                    "excluded_rows": rows,
+                    "proposed_exclusion": value,
+                }
+            )
+        else:
+            column = column.model_copy(update={"excluded_rows": rows})
+        columns.append(column)
     return table.model_copy(update={"columns": columns})
 
 
 def verify_exclusions(
     snapshot: KnowledgeSnapshot, query: Callable[[str], QueryResult]
 ) -> KnowledgeSnapshot:
-    """How many rows each exclusion rule leaves out of the newest partition: the evidence."""
+    """Count what each proposed exclusion leaves out of the newest partition, and apply
+    only those that look like flags for exceptions; the rest become proposals."""
     with ThreadPoolExecutor(max_workers=6) as pool:
         tables = list(pool.map(lambda t: _count_excluded(t, query), snapshot.tables))
     return snapshot.model_copy(update={"tables": tables})

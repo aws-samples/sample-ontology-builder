@@ -32,6 +32,9 @@ class AnalysisRun(BaseModel):
     budget_bytes: int
     scanned_bytes: int = 0
     table_count: int
+    # Tables done so far in the stages that run per table, counted as each one ends.
+    profiled_done: int = 0
+    interpreted_done: int = 0
     tables: list[TableResult] = []
     # Relationships found by the link stage, by status (join / shared_domain / failed).
     relationships: dict[str, int] = {}
@@ -50,6 +53,9 @@ class AnalysisRepository(Protocol):
     def list(self, project_id: str, source_id: str) -> list[AnalysisRun]: ...
     def add_scanned(self, project_id: str, run_id: str, scanned: int) -> int:
         """Atomically add to the run's scanned bytes; returns the new total."""
+
+    def add_progress(self, project_id: str, run_id: str, stage: str) -> None:
+        """Count one more table done in a per-table stage ("profiled" or "interpreted")."""
 
 
 def profile_key(run: AnalysisRun, database: str, table: str) -> str:
@@ -80,6 +86,15 @@ class InMemoryAnalysisRepository:
         self._runs: dict[tuple[str, str], AnalysisRun] = {}
 
     def put(self, run: AnalysisRun) -> None:
+        # Like the Dynamo table: counters belong to add_scanned/add_progress, not to put.
+        existing = self._runs.get((run.project_id, run.id))
+        if existing:
+            run = run.model_copy(
+                update={
+                    name: getattr(existing, name)
+                    for name in ("scanned_bytes", "profiled_done", "interpreted_done")
+                }
+            )
         self._runs[(run.project_id, run.id)] = run
 
     def get(self, project_id: str, run_id: str) -> AnalysisRun | None:
@@ -95,10 +110,15 @@ class InMemoryAnalysisRepository:
         run.scanned_bytes += scanned
         return run.scanned_bytes
 
+    def add_progress(self, project_id: str, run_id: str, stage: str) -> None:
+        run = self._runs[(project_id, run_id)]
+        setattr(run, f"{stage}_done", getattr(run, f"{stage}_done") + 1)
+
 
 class DynamoAnalysisRepository:
-    """PK PROJECT#{project}, SK ANALYSIS#{run}. scanned_bytes is also a top-level number
-    so parallel workers can ADD to it without rewriting the record."""
+    """PK PROJECT#{project}, SK ANALYSIS#{run}. scanned_bytes and the per-table progress
+    counts are also top-level numbers so parallel workers can ADD to them without
+    rewriting the record."""
 
     def __init__(self, table_name: str) -> None:
         self._table = boto3.resource("dynamodb").Table(table_name)
@@ -112,7 +132,10 @@ class DynamoAnalysisRepository:
         # so a worker's ADD cannot be lost to a concurrent put.
         self._table.update_item(
             Key=self._key(run.project_id, run.id),
-            UpdateExpression="SET #run = :run, source_id = :source ADD scanned_bytes :zero",
+            UpdateExpression=(
+                "SET #run = :run, source_id = :source "
+                "ADD scanned_bytes :zero, profiled_done :zero, interpreted_done :zero"
+            ),
             ExpressionAttributeNames={"#run": "run"},
             ExpressionAttributeValues={
                 ":run": run.model_dump_json(),
@@ -123,7 +146,12 @@ class DynamoAnalysisRepository:
 
     def _load(self, item: dict[str, Any]) -> AnalysisRun:
         run = AnalysisRun.model_validate_json(item["run"])
-        return run.model_copy(update={"scanned_bytes": int(item["scanned_bytes"])})
+        return run.model_copy(
+            update={
+                name: int(item.get(name, 0))
+                for name in ("scanned_bytes", "profiled_done", "interpreted_done")
+            }
+        )
 
     def get(self, project_id: str, run_id: str) -> AnalysisRun | None:
         item = self._table.get_item(Key=self._key(project_id, run_id)).get("Item")
@@ -151,3 +179,10 @@ class DynamoAnalysisRepository:
             ReturnValues="UPDATED_NEW",
         )
         return int(response["Attributes"]["scanned_bytes"])
+
+    def add_progress(self, project_id: str, run_id: str, stage: str) -> None:
+        self._table.update_item(
+            Key=self._key(project_id, run_id),
+            UpdateExpression=f"ADD {stage}_done :one",
+            ExpressionAttributeValues={":one": 1},
+        )

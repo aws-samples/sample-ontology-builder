@@ -192,6 +192,7 @@ function TableDetail({
 }) {
   const metrics = snapshot.metrics.filter((m) => m.table === table.id);
   const exclusions = table.columns.filter((c) => Boolean(c.excludes_rows_when));
+  const proposals = table.columns.filter((c) => Boolean(c.proposed_exclusion));
   const outgoing = snapshot.joins.filter((j) => j.child_table === table.id);
   const incoming = snapshot.joins.filter((j) => j.parent_table === table.id);
   const domains = new Map(snapshot.code_domains.map((d) => [d.id, d]));
@@ -228,12 +229,38 @@ function TableDetail({
               {exclusions.map((c) => (
                 <span key={c.name} className="exclusion">
                   {c.label || c.name} = {c.excludes_rows_when}
-                  {typeof c.excluded_rows === 'number' && <small> · 최신일 {fullKo(c.excluded_rows)}행</small>}
+                  {typeof c.excluded_rows === 'number' && (
+                    <small> · 최신일 {fullKo(c.excluded_rows)}행</small>
+                  )}
                 </span>
               ))}
               <span className="inspector-note">
                 분석이 이 컬럼을 제외 표시로 판단했습니다. 이 테이블의 모든 지표와 질문에
                 적용됩니다.
+              </span>
+            </dd>
+          </div>
+        )}
+        {proposals.length > 0 && (
+          <div>
+            <dt>검토할 제안</dt>
+            <dd>
+              {proposals.map((c) => (
+                <span key={c.name} className="exclusion-proposal">
+                  {c.label || c.name} = {c.proposed_exclusion} 인 행 빼기
+                  {typeof c.excluded_rows === 'number' && table.rows ? (
+                    <small>
+                      {' '}
+                      · 최신일 {fullKo(c.excluded_rows)}행 ({percent(c.excluded_rows / table.rows)})
+                    </small>
+                  ) : null}
+                </span>
+              ))}
+              <span className="inspector-note">
+                분석이 제외 표시로 보았지만 자동으로 적용하지 않았습니다.{' '}
+                {table.role === 'dimension' || table.role === 'dictionary'
+                  ? '기준정보 표는 이름을 주는 표라 행을 빼지 않습니다.'
+                  : '예외 표시라 하기엔 해당 행이 많습니다.'}
               </span>
             </dd>
           </div>

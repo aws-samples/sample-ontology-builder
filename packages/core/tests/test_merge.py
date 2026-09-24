@@ -48,12 +48,12 @@ def snapshot(version: int, *metrics: MetricKnowledge) -> KnowledgeSnapshot:
 
 def test_a_reanalysis_proposes_but_does_not_redefine_a_published_metric():
     unfiltered = revenue(filters=[])
-    new_metric = revenue(id="dw.sales.refunds", name="refunds")
+    new_metric = revenue(id="dw.sales.rows", name="rows", aggregation="count", target_column=None)
     merged = replace_source(snapshot(1, revenue()), snapshot(2, unfiltered, new_metric), "s1")
     by_id = {m.id: m for m in merged.metrics}
     assert by_id["dw.sales.revenue"].filters == revenue().filters
     assert by_id["dw.sales.revenue"].proposed == unfiltered
-    assert "dw.sales.refunds" in by_id
+    assert "dw.sales.rows" in by_id
 
 
 def test_a_published_metric_survives_an_analysis_that_forgot_it():
@@ -66,3 +66,10 @@ def test_an_invalid_published_metric_is_simply_replaced():
     broken = revenue(status="invalid", problems=["plan failed"])
     merged = replace_source(snapshot(1, broken), snapshot(2, revenue()), "s1")
     assert merged.metrics == [revenue()]
+
+
+def test_the_same_computation_under_a_new_name_becomes_a_synonym():
+    renamed = revenue(id="dw.sales.total_payment", name="total_payment", label="총 결제금액")
+    merged = replace_source(snapshot(1, revenue()), snapshot(2, revenue(), renamed), "s1")
+    assert [m.id for m in merged.metrics] == ["dw.sales.revenue"]
+    assert "총 결제금액" in merged.metrics[0].synonyms

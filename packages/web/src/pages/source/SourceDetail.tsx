@@ -5,6 +5,7 @@ import { Button } from '../../components/Button';
 import type { TableResult } from '../../lib/analyses';
 import { csvApi, sourceSummary, sourcesApi, type Source, type Table } from '../../lib/sources';
 import { CsvUploadDialog } from '../project/CsvUploadDialog';
+import { runProgress } from '../../lib/analyses';
 import { AnalysisProgress, useLatestAnalysis } from './AnalysisProgress';
 import { KnowledgeView, useKnowledge } from './KnowledgeView';
 import './source.css';
@@ -139,6 +140,11 @@ function CsvTables({
 
 type Tab = 'knowledge' | 'analysis' | 'tables';
 
+function minutesSince(iso: string): string {
+  const minutes = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
+  return minutes < 1 ? '방금 시작' : `${minutes}분 경과`;
+}
+
 const TABS: { tab: Tab; title: string }[] = [
   { tab: 'knowledge', title: '지식 지도' },
   { tab: 'analysis', title: '분석' },
@@ -224,6 +230,8 @@ export function SourceDetail({
 }) {
   const queryClient = useQueryClient();
   const knowledge = useKnowledge(projectId);
+  const latest = useLatestAnalysis(projectId, sourceId).data;
+  const running = latest?.status === 'running' ? latest : undefined;
   const [chosen, setChosen] = useState<Tab | null>(null);
   const [adding, setAdding] = useState(false);
   const source = useQuery({
@@ -262,6 +270,9 @@ export function SourceDetail({
               onClick={() => setChosen(value)}
             >
               {title}
+              {value === 'analysis' && running && (
+                <span className="activity-dot" aria-label="분석 중" />
+              )}
             </button>
           ))}
         </div>
@@ -300,6 +311,16 @@ export function SourceDetail({
           <AlertTriangle size={14} aria-hidden="true" />
           {recapture.isError ? recapture.error.message : data.last_error}
         </p>
+      )}
+
+      {running && tab !== 'analysis' && (
+        <button type="button" className="analysis-banner" onClick={() => setChosen('analysis')}>
+          <span className="activity-dot" aria-hidden="true" />
+          <strong>새 분석이 진행 중입니다 · {runProgress(running)}</strong>
+          <span>
+            {minutesSince(running.started_at)} · 끝나면 지식 지도가 새 버전으로 바뀝니다. 진행 보기
+          </span>
+        </button>
       )}
 
       <div role="tabpanel" className="source-tab-panel">

@@ -119,3 +119,24 @@ def test_pipeline_failure_is_recorded_on_the_run(app, source):
         # A failed run does not block a new one; a running one does.
         app.state.analyses.put(run.model_copy(update={"status": "running"}))
         start_run(app.state.analyses, InlineStarter(pipeline), stored, 10**9)
+
+
+def test_tables_done_are_counted_as_each_stage_ends(client, as_user):
+    project = client.post("/projects", json={"name": "p"}, headers=as_user("alice")).json()["id"]
+    source = client.post(
+        f"/projects/{project}/sources",
+        json={
+            "name": "DW",
+            "config": {
+                "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
+                "region": "ap-northeast-2",
+                "databases": ["game_dw"],
+                "output_location": "s3://results/athena/",
+            },
+        },
+        headers=as_user("alice"),
+    ).json()
+    [run] = client.get(
+        f"/projects/{project}/sources/{source['id']}/analyses", headers=as_user("alice")
+    ).json()["analyses"]
+    assert (run["profiled_done"], run["interpreted_done"]) == (2, 2)

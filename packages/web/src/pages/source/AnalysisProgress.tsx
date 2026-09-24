@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, RefreshCw } from 'lucide-react';
 import { Button } from '../../components/Button';
+import { refetchWhile } from '../../lib/activity';
 import { analysesApi, formatBytes, type AnalysisRun, type TableStatus } from '../../lib/analyses';
 
 const dateTime = new Intl.DateTimeFormat('ko', { dateStyle: 'medium', timeStyle: 'short' });
@@ -34,17 +35,18 @@ function stepState(run: AnalysisRun, index: number): 'done' | 'active' | 'waitin
 
 function stepResult(run: AnalysisRun, stage: (typeof STEPS)[number]['stage']): string {
   if (stage === 'profile') {
-    const done = run.tables.filter((t) => t.status === 'profiled' || t.status === 'partial').length;
-    return run.tables.length
-      ? `${done}/${run.table_count}개 · ${formatBytes(run.scanned_bytes)} 읽음`
-      : `${run.table_count}개 테이블`;
+    const done = run.tables.length || run.profiled_done;
+    return `${done}/${run.table_count}개 · ${formatBytes(run.scanned_bytes)} 읽음`;
   }
   if (stage === 'link') {
     const joins = run.relationships.join ?? 0;
     return joins ? `조인 ${joins}개 · 공유 값 ${run.relationships.shared_domain ?? 0}개` : '';
   }
-  if (stage === 'interpret')
-    return run.interpreted ? `${run.interpreted}개 해석 · 지표 ${run.metrics}개` : '';
+  if (stage === 'interpret') {
+    return run.interpreted
+      ? `${run.interpreted}개 해석 · 지표 ${run.metrics}개`
+      : `${run.interpreted_done}/${run.table_count}개 해석`;
+  }
   return run.knowledge_version ? `지식 v${run.knowledge_version} 반영` : '';
 }
 
@@ -64,8 +66,7 @@ export function useLatestAnalysis(projectId: string, sourceId: string) {
     queryKey: ['analyses', projectId, sourceId],
     queryFn: () => analysesApi.list(projectId, sourceId),
     select: (data) => data.analyses[0],
-    refetchInterval: (query) =>
-      query.state.data?.analyses[0]?.status === 'running' ? 5000 : false,
+    refetchInterval: (query) => refetchWhile(query.state.data?.analyses[0]?.status === 'running'),
   });
 }
 
