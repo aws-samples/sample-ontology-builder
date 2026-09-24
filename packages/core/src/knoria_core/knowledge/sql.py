@@ -104,11 +104,12 @@ def inherited_exclusions(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> 
 
     A table that marks its own excluded rows has said which ones; one that does not
     (an item log keyed by user) loses the rows of the users its user table excludes.
+    Several tables naming the same key say it once: the one holding most of the rows.
     """
     if _excludes(table):
         return []
     tables = {t.id: t for t in snapshot.tables}
-    return [
+    candidates = [
         join
         for join in snapshot.joins
         if join.child_table == table.id
@@ -117,6 +118,10 @@ def inherited_exclusions(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> 
         and _excludes(tables[join.parent_table])
         and _names_one_row(tables[join.parent_table], [p for _, p in join.pairs])
     ]
+    by_key: dict[tuple[str, ...], JoinKnowledge] = {}
+    for join in sorted(candidates, key=lambda j: (-(j.coverage or 0), j.id)):
+        by_key.setdefault(tuple(sorted(c for c, _ in join.pairs)), join)
+    return sorted(by_key.values(), key=lambda j: j.id)
 
 
 def inherited_exclusion_sql(

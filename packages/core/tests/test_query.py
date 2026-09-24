@@ -733,3 +733,42 @@ def test_rows_of_what_another_table_excludes_leave_a_table_that_marks_none():
         update={"tables": [SALES, COUNTRY, SERVER, USERS, loose], "joins": [*SNAPSHOT.joins, join]}
     )
     assert "NOT EXISTS" not in compile_spec(unkeyed, spec).sql
+
+
+def test_a_key_several_tables_exclude_by_is_checked_once_against_the_fullest():
+    from knoria_core.knowledge.sql import inherited_exclusions
+
+    def users(name):
+        return TableKnowledge(
+            id=f"dw.{name}",
+            source_id="s",
+            database="dw",
+            name=name,
+            role="snapshot",
+            key_columns=["guid"],
+            key_verified=True,
+            columns=[
+                ColumnKnowledge(name="guid", type="string", role="identifier"),
+                ColumnKnowledge(name="col_07", type="string", excludes_rows_when="Y"),
+            ],
+        )
+
+    def join(parent, coverage):
+        return JoinKnowledge(
+            id=f"j-{parent}",
+            child_table="dw.sales",
+            parent_table=f"dw.{parent}",
+            pairs=[("guid", "guid")],
+            cardinality="N:1",
+            inner_safe=False,
+            coverage=coverage,
+        )
+
+    snapshot = SNAPSHOT.model_copy(
+        update={
+            "tables": [*SNAPSHOT.tables, users("user_mst"), users("biz_users")],
+            "joins": [join("biz_users", 0.4), join("user_mst", 0.99)],
+        }
+    )
+    [only] = inherited_exclusions(snapshot, snapshot.table("dw.sales"))
+    assert only.parent_table == "dw.user_mst"
