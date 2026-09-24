@@ -131,13 +131,18 @@ export function SourcesModal({
   const [document, setDocument] = useState<string | null>(null);
   const source = sources?.find((s) => s.id === sourceId);
   const knowledge = selected === 'knowledge';
-  const wide = Boolean(sourceId) || knowledge || chosen?.kind === 'documents';
+  // Documents open narrow; a document opens beside the list, the two side by side.
+  const [reading, setReading] = useState(false);
+  const documents = !sourceId && chosen?.kind === 'documents';
+  const wide = Boolean(sourceId) || knowledge;
   return (
     <Dialog
       open={open}
       title={source?.name ?? (knowledge ? '지식 그래프' : (chosen?.title ?? '소스'))}
       onClose={onClose}
-      className={`sources-modal${wide ? ' sources-modal-wide' : ''}`}
+      className={`sources-modal${wide ? ' sources-modal-wide' : ''}${
+        documents ? ` sources-modal-documents${reading ? ' sources-modal-stage' : ''}` : ''
+      }`}
       style={origin}
     >
       {sourceId ? (
@@ -183,7 +188,12 @@ export function SourcesModal({
               onOpen={onOpenSource}
             />
           ) : chosen.kind === 'documents' ? (
-            <DocumentsView projectId={projectId} canEdit={canEdit} initial={document} />
+            <DocumentsView
+              projectId={projectId}
+              canEdit={canEdit}
+              initial={document}
+              onOpenedChange={setReading}
+            />
           ) : (
             <p className="sources-empty-copy">{COMING[chosen.kind]}</p>
           )}

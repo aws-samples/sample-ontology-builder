@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, ExternalLink, RefreshCw, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ExternalLink, RefreshCw, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '../../components/Button';
 import { refetchWhile } from '../../lib/activity';
@@ -125,11 +125,14 @@ export function DocumentDetail({
   documentId,
   canEdit,
   onBack,
+  closeable = false,
 }: {
   projectId: string;
   documentId: string;
   canEdit: boolean;
   onBack: () => void;
+  /** Beside the list, as a panel of its own: it closes rather than going back. */
+  closeable?: boolean;
 }) {
   const queryClient = useQueryClient();
   const knowledge = useKnowledge(projectId);
@@ -197,10 +200,21 @@ export function DocumentDetail({
   return (
     <div className="document-detail">
       <header className="document-head">
-        <button type="button" className="sources-modal-back" onClick={onBack}>
-          <ArrowLeft size={15} aria-hidden="true" />
-          문서 목록
-        </button>
+        {closeable ? (
+          <button
+            type="button"
+            className="document-panel-close"
+            aria-label="문서 닫기"
+            onClick={onBack}
+          >
+            <X size={17} aria-hidden="true" />
+          </button>
+        ) : (
+          <button type="button" className="sources-modal-back" onClick={onBack}>
+            <ArrowLeft size={15} aria-hidden="true" />
+            문서 목록
+          </button>
+        )}
         <div className="document-title">
           <h3>{d.name}</h3>
           <span className="document-status" data-status={d.status}>

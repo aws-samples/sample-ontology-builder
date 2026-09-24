@@ -8,7 +8,7 @@ import {
   Presentation,
   Upload,
 } from 'lucide-react';
-import { useRef, useState, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { Button } from '../../components/Button';
 import { refetchWhile } from '../../lib/activity';
 import {
@@ -107,13 +107,21 @@ function DocumentRow({
   doc,
   onOpen,
   earlier,
+  current = false,
 }: {
   doc: DocumentRecord;
   onOpen: (id: string) => void;
   earlier?: number;
+  /** Open beside the list. */
+  current?: boolean;
 }) {
   return (
-    <button type="button" className="document-row" onClick={() => onOpen(doc.id)}>
+    <button
+      type="button"
+      className="document-row"
+      aria-current={current || undefined}
+      onClick={() => onOpen(doc.id)}
+    >
       <KindIcon doc={doc} />
       <span className="document-row-name">
         <strong>{doc.name}</strong>
@@ -146,15 +154,19 @@ export function DocumentsView({
   projectId,
   canEdit,
   initial = null,
+  onOpenedChange,
 }: {
   projectId: string;
   canEdit: boolean;
   /** A document to open right away (from the knowledge graph). */
   initial?: string | null;
+  /** Told when a document opens beside the list, or closes. */
+  onOpenedChange?: (open: boolean) => void;
 }) {
   const documents = useDocuments(projectId);
   const queryClient = useQueryClient();
   const [opened, setOpened] = useState<string | null>(initial);
+  useEffect(() => onOpenedChange?.(opened !== null), [opened, onOpenedChange]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [progress, setProgress] = useState<Record<string, number>>({});
   const [dragging, setDragging] = useState(false);
@@ -173,124 +185,133 @@ export function DocumentsView({
     if (files?.length) upload.mutate([...files]);
   };
 
-  if (opened) {
-    return (
-      <DocumentDetail
-        projectId={projectId}
-        documentId={opened}
-        canEdit={canEdit}
-        onBack={() => setOpened(null)}
-      />
-    );
-  }
   const groups = documents.data ? byName(documents.data) : [];
+  // The list stays; a document opens beside it, as a panel of its own.
   return (
-    <div className="documents-view">
-      {canEdit && (
-        <div
-          className="document-drop"
-          data-dragging={dragging}
-          onDragOver={(event: DragEvent) => {
-            event.preventDefault();
-            setDragging(true);
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={(event: DragEvent) => {
-            event.preventDefault();
-            setDragging(false);
-            send(event.dataTransfer.files);
-          }}
-        >
-          <Upload size={20} aria-hidden="true" />
-          <span>
-            <strong>문서를 끌어 놓거나 골라서 올리세요</strong>
-            <small>
-              PDF · Word · 슬라이드 · 스프레드시트 · 텍스트 · HTML · 이미지 (음성·영상은 곧 지원)
-            </small>
-          </span>
-          <Button variant="secondary" onClick={() => input.current?.click()}>
-            파일 고르기
-          </Button>
-          <input
-            ref={input}
-            type="file"
-            multiple
-            accept={ACCEPT}
-            hidden
-            aria-label="올릴 문서"
-            onChange={(event) => {
-              send(event.target.files);
-              event.target.value = '';
+    <div className={`documents-stage${opened ? ' open' : ''}`}>
+      <div className="documents-view">
+        {canEdit && (
+          <div
+            className="document-drop"
+            data-dragging={dragging}
+            onDragOver={(event: DragEvent) => {
+              event.preventDefault();
+              setDragging(true);
             }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(event: DragEvent) => {
+              event.preventDefault();
+              setDragging(false);
+              send(event.dataTransfer.files);
+            }}
+          >
+            <Upload size={20} aria-hidden="true" />
+            <span>
+              <strong>문서를 끌어 놓거나 골라서 올리세요</strong>
+              <small>
+                PDF · Word · 슬라이드 · 스프레드시트 · 텍스트 · HTML · 이미지 (음성·영상은 곧 지원)
+              </small>
+            </span>
+            <Button variant="secondary" onClick={() => input.current?.click()}>
+              파일 고르기
+            </Button>
+            <input
+              ref={input}
+              type="file"
+              multiple
+              accept={ACCEPT}
+              hidden
+              aria-label="올릴 문서"
+              onChange={(event) => {
+                send(event.target.files);
+                event.target.value = '';
+              }}
+            />
+          </div>
+        )}
+        {Object.keys(progress).length > 0 && (
+          <ul className="document-uploads" aria-label="올리는 중">
+            {Object.entries(progress).map(([name, fraction]) => (
+              <li key={name}>
+                <span>{name}</span>
+                <span className="coverage-bar" aria-hidden="true">
+                  <span style={{ width: `${Math.round(fraction * 100)}%` }} />
+                </span>
+                <small>{Math.round(fraction * 100)}%</small>
+              </li>
+            ))}
+          </ul>
+        )}
+        {upload.isError && (
+          <p className="form-error" role="alert">
+            {upload.error.message}
+          </p>
+        )}
+        {documents.isPending ? (
+          <p className="page-status">문서를 불러오는 중</p>
+        ) : documents.isError ? (
+          <p className="form-error" role="alert">
+            {documents.error.message}
+          </p>
+        ) : groups.length === 0 ? (
+          <p className="sources-empty-copy">
+            아직 올린 문서가 없습니다. 문서를 올리면 원문을 조각으로 나눠 읽고, 개체·관계·정의를
+            원문 근거와 함께 뽑아 데이터의 개념에 잇습니다.
+          </p>
+        ) : (
+          <ul className="document-list">
+            {groups.map(({ current, earlier }) => (
+              <li key={current.id}>
+                <DocumentRow
+                  doc={current}
+                  onOpen={setOpened}
+                  earlier={earlier.length}
+                  current={opened === current.id}
+                />
+                {earlier.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      className="document-earlier-toggle"
+                      aria-expanded={expanded.has(current.name)}
+                      onClick={() =>
+                        setExpanded((names) => {
+                          const next = new Set(names);
+                          if (next.has(current.name)) next.delete(current.name);
+                          else next.add(current.name);
+                          return next;
+                        })
+                      }
+                    >
+                      <ChevronDown size={13} aria-hidden="true" />
+                      이전 기록 {earlier.length}
+                    </button>
+                    {expanded.has(current.name) && (
+                      <ul className="document-earlier">
+                        {earlier.map((doc) => (
+                          <li key={doc.id}>
+                            <DocumentRow doc={doc} onOpen={setOpened} current={opened === doc.id} />
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {opened && (
+        <section className="documents-detail-panel" key={opened} aria-label="문서">
+          <DocumentDetail
+            projectId={projectId}
+            documentId={opened}
+            canEdit={canEdit}
+            closeable
+            onBack={() => setOpened(null)}
           />
-        </div>
-      )}
-      {Object.keys(progress).length > 0 && (
-        <ul className="document-uploads" aria-label="올리는 중">
-          {Object.entries(progress).map(([name, fraction]) => (
-            <li key={name}>
-              <span>{name}</span>
-              <span className="coverage-bar" aria-hidden="true">
-                <span style={{ width: `${Math.round(fraction * 100)}%` }} />
-              </span>
-              <small>{Math.round(fraction * 100)}%</small>
-            </li>
-          ))}
-        </ul>
-      )}
-      {upload.isError && (
-        <p className="form-error" role="alert">
-          {upload.error.message}
-        </p>
-      )}
-      {documents.isPending ? (
-        <p className="page-status">문서를 불러오는 중</p>
-      ) : documents.isError ? (
-        <p className="form-error" role="alert">
-          {documents.error.message}
-        </p>
-      ) : groups.length === 0 ? (
-        <p className="sources-empty-copy">
-          아직 올린 문서가 없습니다. 문서를 올리면 원문을 조각으로 나눠 읽고, 개체·관계·정의를 원문
-          근거와 함께 뽑아 데이터의 개념에 잇습니다.
-        </p>
-      ) : (
-        <ul className="document-list">
-          {groups.map(({ current, earlier }) => (
-            <li key={current.id}>
-              <DocumentRow doc={current} onOpen={setOpened} earlier={earlier.length} />
-              {earlier.length > 0 && (
-                <>
-                  <button
-                    type="button"
-                    className="document-earlier-toggle"
-                    aria-expanded={expanded.has(current.name)}
-                    onClick={() =>
-                      setExpanded((names) => {
-                        const next = new Set(names);
-                        if (next.has(current.name)) next.delete(current.name);
-                        else next.add(current.name);
-                        return next;
-                      })
-                    }
-                  >
-                    <ChevronDown size={13} aria-hidden="true" />
-                    이전 기록 {earlier.length}
-                  </button>
-                  {expanded.has(current.name) && (
-                    <ul className="document-earlier">
-                      {earlier.map((doc) => (
-                        <li key={doc.id}>
-                          <DocumentRow doc={doc} onOpen={setOpened} />
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
+        </section>
       )}
     </div>
   );

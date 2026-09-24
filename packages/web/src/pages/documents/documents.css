@@ -633,3 +633,191 @@
   color: var(--muted);
   font-size: 12px;
 }
+
+/* Documents in their own window: the list alone, narrow; a document opened slides the
+   list to the left and rises beside it as a panel of its own. */
+.dialog.sources-modal.sources-modal-documents {
+  width: 520px;
+}
+
+.dialog.sources-modal.sources-modal-stage {
+  --stage-width: min(1480px, calc(100vw - 40px));
+  --list-width: 440px;
+  display: grid;
+  grid-template-columns: var(--list-width) minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  column-gap: 20px;
+  width: var(--stage-width);
+  height: 90dvh;
+  max-height: 90dvh;
+  overflow: visible;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  perspective: 1800px;
+}
+
+/* The list's own glass, behind its header, back link, words and rows. */
+.dialog.sources-modal-stage::before {
+  content: '';
+  position: relative;
+  z-index: 1;
+  grid-column: 1;
+  grid-row: 1 / -1;
+  border: 1px solid rgb(var(--shine-rgb) / 12%);
+  border-radius: 26px;
+  background:
+    radial-gradient(ellipse at 0% 0%, rgb(var(--shine-rgb) / 17%), transparent 52%),
+    radial-gradient(ellipse at 100% 100%, rgb(var(--blue-rgb) / 12%), transparent 65%),
+    rgb(var(--surface-rgb) / 38%);
+  backdrop-filter: blur(38px) saturate(150%);
+  box-shadow:
+    0 36px 100px rgb(var(--shadow-rgb) / 32%),
+    inset 0 1px 1px rgb(var(--shine-rgb) / 30%);
+}
+
+.sources-modal-stage .sources-modal-view,
+.sources-modal-stage .documents-stage {
+  display: contents;
+}
+
+.sources-modal-stage .dialog-header,
+.sources-modal-stage .sources-modal-back,
+.sources-modal-stage .sources-modal-intro,
+.sources-modal-stage .documents-view {
+  position: relative;
+  z-index: 1;
+  grid-column: 1;
+}
+
+/* Each in its row: placed by hand, they share the column with the glass behind them. */
+.sources-modal-stage .dialog-header {
+  grid-row: 1;
+}
+
+.sources-modal-stage .sources-modal-back {
+  grid-row: 2;
+}
+
+.sources-modal-stage .sources-modal-intro {
+  grid-row: 3;
+}
+
+.sources-modal-stage .documents-view {
+  grid-row: 4;
+}
+
+.sources-modal-stage .sources-modal-back,
+.sources-modal-stage .sources-modal-intro {
+  margin: 0 28px 12px;
+}
+
+.sources-modal-stage .documents-view {
+  min-height: 0;
+  padding: 0 20px 22px 28px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.sources-modal-stage .dialog-header,
+.sources-modal-stage .sources-modal-back,
+.sources-modal-stage .sources-modal-intro,
+.sources-modal-stage .documents-view,
+.dialog.sources-modal-stage::before {
+  animation: stage-list 480ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.documents-detail-panel {
+  position: relative;
+  z-index: 0;
+  grid-column: 2;
+  grid-row: 1 / -1;
+  min-height: 0;
+  padding: 26px 28px;
+  overflow-y: auto;
+  border: 1px solid rgb(var(--shine-rgb) / 12%);
+  border-radius: 26px;
+  background:
+    radial-gradient(ellipse at 100% 0%, rgb(var(--shine-rgb) / 14%), transparent 50%),
+    radial-gradient(ellipse at 0% 100%, rgb(var(--metal-rgb) / 10%), transparent 60%),
+    rgb(var(--surface-rgb) / 42%);
+  backdrop-filter: blur(38px) saturate(150%);
+  box-shadow:
+    0 36px 100px rgb(var(--shadow-rgb) / 36%),
+    inset 0 1px 1px rgb(var(--shine-rgb) / 30%);
+  transform-origin: 0% 50%;
+  animation: stage-panel 560ms cubic-bezier(0.16, 1, 0.3, 1) 60ms both;
+  scrollbar-width: none;
+}
+
+.documents-detail-panel .document-head {
+  position: relative;
+  padding-right: 40px;
+}
+
+.document-panel-close {
+  position: absolute;
+  top: -6px;
+  right: -8px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  color: var(--muted);
+}
+
+.document-panel-close:hover {
+  color: var(--ink);
+  background: rgb(var(--shine-rgb) / 8%);
+}
+
+.document-row[aria-current='true'] {
+  border-color: rgb(var(--metal-rgb) / 45%);
+  background: linear-gradient(110deg, rgb(var(--metal-rgb) / 14%), rgb(var(--surface-rgb) / 55%));
+  box-shadow: 0 0 24px rgb(var(--metal-rgb) / 12%);
+}
+
+@keyframes stage-list {
+  from {
+    transform: translateX(calc(var(--stage-width) / 2 - var(--list-width) / 2));
+  }
+}
+
+/* Out from behind the list, to the right: the list hands the document over. */
+@keyframes stage-panel {
+  from {
+    opacity: 0;
+    transform: translateX(-160px) rotateY(10deg) scale(0.94);
+  }
+  35% {
+    opacity: 0.6;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sources-modal-stage .dialog-header,
+  .sources-modal-stage .sources-modal-back,
+  .sources-modal-stage .sources-modal-intro,
+  .sources-modal-stage .documents-view,
+  .dialog.sources-modal-stage::before,
+  .documents-detail-panel {
+    animation: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .dialog.sources-modal.sources-modal-stage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .documents-detail-panel {
+    grid-column: 1;
+    grid-row: auto;
+  }
+
+  .sources-modal-stage .documents-view {
+    display: none;
+  }
+}
