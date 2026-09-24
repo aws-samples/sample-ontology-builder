@@ -673,6 +673,57 @@
   gap: 8px;
 }
 
+.connect-methods {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.connect-method {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 12px;
+  row-gap: 3px;
+  align-items: center;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  text-align: left;
+}
+
+.connect-method svg {
+  grid-row: span 2;
+  color: var(--brand);
+}
+
+.connect-method strong {
+  font-size: 13px;
+}
+
+.connect-method span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.connect-method:hover:not(:disabled) {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.connect-method:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.connect-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  justify-self: start;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 @media (max-width: 1100px) {
   .glass-workspace {
     grid-template-columns: minmax(0, 1fr);
@@ -699,7 +750,8 @@
 }
 
 @media (max-width: 680px) {
-  .connect-row {
+  .connect-row,
+  .connect-methods {
     grid-template-columns: 1fr;
   }
 

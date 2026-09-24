@@ -33,11 +33,13 @@ class AthenaGlueConnector(Protocol):
 
 class BotoAthenaGlueConnector:
     def list_databases(self, access: AthenaGlueAccess, session_name: str) -> list[str]:
-        return athena_glue.list_databases(athena_glue.assume(access, session_name))
+        return athena_glue.list_databases(
+            athena_glue.assume(access, session_name), access.glue_catalog_id
+        )
 
     def capture(self, config: AthenaGlueConfig, session_name: str) -> Catalog:
         return athena_glue.capture_catalog(
-            athena_glue.assume(config, session_name), config.databases
+            athena_glue.assume(config, session_name), config.databases, config.glue_catalog_id
         )
 
 

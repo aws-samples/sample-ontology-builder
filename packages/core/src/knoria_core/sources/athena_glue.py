@@ -1,6 +1,9 @@
 """Glue Data Catalog / Athena in a customer account, reached by assuming the customer's role.
 
 The caller runs as our DB access role; the customer role trusts that role, not the user.
+An S3 table bucket is the same path: AWS lists it in Glue as the catalog
+`s3tablescatalog/<bucket>` (its namespaces are the databases) and Athena queries it
+there, so only the catalog differs.
 """
 
 import re
@@ -15,6 +18,8 @@ from knoria_core.sources.catalog import Catalog, Column, Table
 
 ROLE_ARN = re.compile(r"^arn:aws:iam::\d{12}:role/[\w+=,.@/-]{1,512}$")
 REGION = re.compile(r"^[a-z]{2}(-[a-z]+)+-\d$")
+TABLE_BUCKET = re.compile(r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
+TABLE_BUCKET_ARN = re.compile(r"^arn:aws:s3tables:[a-z0-9-]+:\d{12}:bucket/(?P<name>[^/]+)$")
 # The customer trust only admits sessions named text2sql-*.
 SESSION_PREFIX = "text2sql-knoria-"
 
@@ -29,6 +34,8 @@ class AthenaGlueAccess(BaseModel):
     role_arn: str
     region: str
     external_id: str = ""
+    # An S3 table bucket in the role's account; empty: the account's Glue Data Catalog.
+    table_bucket: str = ""
 
     @field_validator("role_arn")
     @classmethod
@@ -45,6 +52,28 @@ class AthenaGlueAccess(BaseModel):
         if not REGION.match(value):
             raise ValueError("AWS 리전 형식이 아닙니다 (예: ap-northeast-2).")
         return value
+
+    @field_validator("table_bucket")
+    @classmethod
+    def _table_bucket(cls, value: str) -> str:
+        value = value.strip()
+        arn = TABLE_BUCKET_ARN.match(value)
+        name = arn.group("name") if arn else value
+        if name and not TABLE_BUCKET.match(name):
+            raise ValueError("S3 테이블 버킷 이름 형식이 아닙니다 (소문자·숫자·하이픈 3~63자).")
+        return name
+
+    @property
+    def glue_catalog_id(self) -> str | None:
+        """The Glue catalog to read; None: the account's own."""
+        if not self.table_bucket:
+            return None
+        account = self.role_arn.split(":")[4]
+        return f"{account}:s3tablescatalog/{self.table_bucket}"
+
+    @property
+    def athena_catalog(self) -> str:
+        return f"s3tablescatalog/{self.table_bucket}" if self.table_bucket else "AwsDataCatalog"
 
 
 class AthenaGlueConfig(AthenaGlueAccess):
@@ -92,9 +121,17 @@ def assume(access: AthenaGlueAccess, session_name: str) -> boto3.Session:
     )
 
 
-def list_databases(session: boto3.Session) -> list[str]:
+def _in_catalog(catalog_id: str | None) -> dict[str, str]:
+    return {"CatalogId": catalog_id} if catalog_id else {}
+
+
+def list_databases(session: boto3.Session, catalog_id: str | None = None) -> list[str]:
     try:
-        pages = session.client("glue").get_paginator("get_databases").paginate()
+        pages = (
+            session.client("glue")
+            .get_paginator("get_databases")
+            .paginate(**_in_catalog(catalog_id))
+        )
         return sorted(db["Name"] for page in pages for db in page["DatabaseList"])
     except (ClientError, BotoCoreError) as error:
         raise SourceUnreachable(
@@ -122,13 +159,18 @@ def _table(database: str, raw: dict[str, Any]) -> Table:
     )
 
 
-def capture_catalog(session: boto3.Session, databases: list[str]) -> Catalog:
+def capture_catalog(
+    session: boto3.Session, databases: list[str], catalog_id: str | None = None
+) -> Catalog:
     """Every table and column of the selected databases, as the Glue catalog declares them."""
     glue = session.client("glue")
     tables: list[Table] = []
     try:
         for database in databases:
-            for page in glue.get_paginator("get_tables").paginate(DatabaseName=database):
+            pages = glue.get_paginator("get_tables").paginate(
+                DatabaseName=database, **_in_catalog(catalog_id)
+            )
+            for page in pages:
                 tables += [_table(database, raw) for raw in page["TableList"]]
     except (ClientError, BotoCoreError) as error:
         raise SourceUnreachable(f"테이블 목록을 읽지 못했습니다. {_describe(error)}") from error

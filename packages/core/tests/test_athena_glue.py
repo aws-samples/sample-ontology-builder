@@ -134,3 +134,54 @@ def test_output_location_is_normalized_to_a_prefix():
     )
     assert config.role_arn == ROLE
     assert config.output_location == "s3://results/athena/"
+
+
+def test_an_s3_table_bucket_is_read_through_its_catalog():
+    access = AthenaGlueAccess(
+        role_arn=ROLE,
+        region="ap-northeast-2",
+        table_bucket="arn:aws:s3tables:ap-northeast-2:123456789012:bucket/game-lake",
+    )
+    assert access.table_bucket == "game-lake"
+    assert access.glue_catalog_id == "123456789012:s3tablescatalog/game-lake"
+    assert access.athena_catalog == "s3tablescatalog/game-lake"
+    # Without a bucket: the account's own Glue Data Catalog.
+    assert ACCESS.glue_catalog_id is None
+    assert ACCESS.athena_catalog == "AwsDataCatalog"
+
+    asked = []
+
+    class Pages:
+        def __init__(self, operation):
+            self.operation = operation
+
+        def paginate(self, **request):
+            asked.append((self.operation, request))
+            if self.operation == "get_databases":
+                return [{"DatabaseList": [{"Name": "games"}]}]
+            return [{"TableList": [{"Name": "sales", "StorageDescriptor": {"Columns": []}}]}]
+
+    class Glue:
+        def get_paginator(self, operation):
+            return Pages(operation)
+
+    class Session:
+        def client(self, service):
+            assert service == "glue"
+            return Glue()
+
+    assert list_databases(Session(), access.glue_catalog_id) == ["games"]
+    catalog = capture_catalog(Session(), ["games"], access.glue_catalog_id)
+    assert [t.qualified_name for t in catalog.tables] == ["games.sales"]
+    assert asked == [
+        ("get_databases", {"CatalogId": "123456789012:s3tablescatalog/game-lake"}),
+        (
+            "get_tables",
+            {"DatabaseName": "games", "CatalogId": "123456789012:s3tablescatalog/game-lake"},
+        ),
+    ]
+
+
+def test_a_malformed_table_bucket_is_rejected():
+    with pytest.raises(ValidationError):
+        AthenaGlueAccess(role_arn=ROLE, region="ap-northeast-2", table_bucket="Game_Lake")

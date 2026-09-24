@@ -332,10 +332,6 @@ export function ProjectPage() {
           setModal(null);
           setConnecting(true);
         }}
-        onUploadCsv={() => {
-          setModal(null);
-          setUploading(true);
-        }}
       />
       {activity.finished && (
         <div className="toast" role="status">
@@ -359,6 +355,7 @@ export function ProjectPage() {
         open={connecting}
         onClose={() => setConnecting(false)}
         onSaved={openSource}
+        onChooseCsv={() => setUploading(true)}
       />
     </div>
   );

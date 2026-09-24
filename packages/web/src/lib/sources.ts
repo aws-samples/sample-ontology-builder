@@ -1,6 +1,12 @@
 import { putFile, request } from './api';
 
-export type AthenaGlueAccess = { role_arn: string; region: string; external_id: string };
+export type AthenaGlueAccess = {
+  role_arn: string;
+  region: string;
+  external_id: string;
+  /** An S3 table bucket; empty: the account's Glue Data Catalog. */
+  table_bucket: string;
+};
 
 export type AthenaGlueConfig = AthenaGlueAccess & {
   databases: string[];
@@ -49,7 +55,7 @@ export function sourceSummary(source: Source): string {
   const tables = `테이블 ${source.capture?.table_count ?? 0}개`;
   return source.kind === 'csv_upload'
     ? `CSV 파일 ${source.config.tables.length}개 · ${tables}`
-    : `${source.config.databases.join(' · ')} · ${tables}`;
+    : `${source.config.table_bucket ? `S3 Tables ${source.config.table_bucket} · ` : ''}${source.config.databases.join(' · ')} · ${tables}`;
 }
 
 export type Column = { name: string; type: string; description: string };

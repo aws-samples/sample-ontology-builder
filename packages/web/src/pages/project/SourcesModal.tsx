@@ -35,14 +35,12 @@ function DatabaseView({
   sources,
   canEdit,
   onConnect,
-  onUploadCsv,
   onOpen,
 }: {
   projectId: string;
   sources: Source[] | undefined;
   canEdit: boolean;
   onConnect: () => void;
-  onUploadCsv: () => void;
   onOpen: (sourceId: string) => void;
 }) {
   if (!sources) return <p className="page-status">불러오는 중</p>;
@@ -50,7 +48,7 @@ function DatabaseView({
     <>
       {sources.length === 0 ? (
         <p className="sources-empty-copy">
-          아직 연결된 데이터가 없습니다. 데이터베이스를 연결하거나 CSV 파일을 올려 시작하세요.
+          아직 연결된 데이터가 없습니다. Glue·S3 Tables를 연결하거나 CSV 파일을 올려 시작하세요.
         </p>
       ) : (
         <ul className="database-rows">
@@ -76,10 +74,6 @@ function DatabaseView({
       )}
       {canEdit && (
         <div className="sources-modal-actions">
-          <Button variant="secondary" onClick={onUploadCsv}>
-            <FileSpreadsheet size={16} aria-hidden="true" />
-            CSV 업로드
-          </Button>
           <Button variant={sources.length === 0 ? 'primary' : 'secondary'} onClick={onConnect}>
             <Plus size={16} aria-hidden="true" />
             연결하기
@@ -107,7 +101,6 @@ export function SourcesModal({
   onOpenSource,
   onClose,
   onConnect,
-  onUploadCsv,
 }: {
   projectId: string;
   open: boolean;
@@ -124,7 +117,6 @@ export function SourcesModal({
   onOpenSource: (sourceId: string | undefined) => void;
   onClose: () => void;
   onConnect: () => void;
-  onUploadCsv: () => void;
 }) {
   const chosen = items.find((item) => item.kind === selected);
   // A document opened from the knowledge graph opens in the documents view.
@@ -184,7 +176,6 @@ export function SourcesModal({
               sources={sources}
               canEdit={canEdit}
               onConnect={onConnect}
-              onUploadCsv={onUploadCsv}
               onOpen={onOpenSource}
             />
           ) : chosen.kind === 'documents' ? (

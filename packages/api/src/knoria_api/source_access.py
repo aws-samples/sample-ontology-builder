@@ -26,7 +26,9 @@ def target_for(source: Source, settings: Settings) -> AthenaTarget:
             workgroup=settings.csv_workgroup, output_location=settings.csv_query_output
         )
     return AthenaTarget(
-        workgroup=source.config.workgroup, output_location=source.config.output_location
+        workgroup=source.config.workgroup,
+        output_location=source.config.output_location,
+        catalog=source.config.athena_catalog,
     )
 
 

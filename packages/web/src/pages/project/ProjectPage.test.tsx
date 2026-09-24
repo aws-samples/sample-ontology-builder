@@ -201,7 +201,8 @@ test('an empty database view offers to connect, and connecting opens the form', 
   await userEvent.click(screen.getByRole('button', { name: '데이터베이스 보기' }));
   await userEvent.click(screen.getByRole('button', { name: '연결하기' }));
 
-  expect(screen.getByRole('dialog', { name: '데이터베이스 연결' })).toBeInTheDocument();
+  expect(screen.getByRole('dialog', { name: '데이터 연결' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /CSV 업로드/ })).toBeNull();
 });
 
 test('viewers cannot connect', async () => {

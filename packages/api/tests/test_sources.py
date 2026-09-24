@@ -119,3 +119,17 @@ def test_non_members_cannot_see_sources(client, project_id, as_user):
 def test_unknown_source_is_404(client, project_id, as_user):
     response = client.get(f"/projects/{project_id}/sources/source-x", headers=as_user("alice"))
     assert response.status_code == 404
+
+
+def test_a_table_bucket_source_queries_its_own_catalog(client, project_id, as_user, settings):
+    from knoria_api.source_access import target_for
+    from knoria_api.source_store import Source
+
+    response = client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "레이크", "config": CONFIG | {"table_bucket": "game-lake"}},
+        headers=as_user("alice"),
+    )
+    source = Source.model_validate(response.json())
+    assert source.config.table_bucket == "game-lake"
+    assert target_for(source, settings).catalog == "s3tablescatalog/game-lake"
