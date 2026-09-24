@@ -3,20 +3,20 @@ import { ArrowUp } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useParams } from 'react-router';
 import { useProjectActivity } from '../../lib/activity';
-import { conceptGraph } from '../../lib/concept-graph';
-import type { KnowledgeSnapshot } from '../../lib/knowledge';
+import { knowledgeApi, type KnowledgeSnapshot } from '../../lib/knowledge';
 import { projectsApi } from '../../lib/projects';
 import { questionsApi } from '../../lib/questions';
 import { sourcesApi } from '../../lib/sources';
 import { currentDocuments, useDocuments } from '../documents/DocumentsView';
+import type { View } from '../source/knowledge-focus';
 import { useKnowledge } from '../source/KnowledgeView';
 import { AnswerCard } from './AnswerCard';
 import { StewardChat, type StewardStart } from './StewardChat';
 import { ConnectDatabaseDialog } from './ConnectDatabaseDialog';
 import { ConversationMenu } from './ConversationMenu';
 import { CsvUploadDialog } from './CsvUploadDialog';
-import { SourcesModal } from './SourcesModal';
-import { SourcesPanel, summaries, type SourceKind } from './SourcesPanel';
+import { KnowledgePanel, summaries } from './KnowledgePanel';
+import { SourcesModal, type ModalView } from './SourcesModal';
 import './project.css';
 
 /** The modal grows out of whatever was clicked. */
@@ -238,7 +238,12 @@ function Questions({
   );
 }
 
-type Modal = { selected?: SourceKind; sourceId?: string; origin: CSSProperties };
+type Modal = {
+  selected?: ModalView;
+  sourceId?: string;
+  knowledgeAt?: View;
+  origin: CSSProperties;
+};
 
 export function ProjectPage() {
   const { projectId = '' } = useParams();
@@ -256,6 +261,16 @@ export function ProjectPage() {
   });
   const knowledge = useKnowledge(projectId);
   const documents = useDocuments(projectId);
+  const changes = useQuery({
+    queryKey: ['knowledge-changes', projectId],
+    queryFn: () => knowledgeApi.changes(projectId),
+    enabled: project.isSuccess,
+  });
+  const versions = useQuery({
+    queryKey: ['knowledge-versions', projectId],
+    queryFn: () => knowledgeApi.versions(projectId),
+    enabled: project.isSuccess,
+  });
   const activity = useProjectActivity(
     projectId,
     (sources.data?.sources ?? []).map((s) => s.id),
@@ -270,34 +285,33 @@ export function ProjectPage() {
     );
   }
 
-  const concepts = knowledge.isPending
-    ? undefined
-    : knowledge.data
-      ? conceptGraph(knowledge.data.snapshot, knowledge.data.snapshot.tables).concepts.length
-      : 0;
   const items = summaries(
     sources.data?.sources.length,
-    concepts,
     documents.data ? currentDocuments(documents.data).length : undefined,
   );
+  const openKnowledge = (knowledgeAt?: View) =>
+    setModal({ selected: 'knowledge', knowledgeAt, origin: {} });
   // A saved source opens in the sources window, where its analysis shows progress.
   const openSource = (sourceId: string) =>
     setModal({ selected: 'databases', sourceId, origin: {} });
   return (
     <div className="project-canvas">
       <div className="glass-workspace">
-        <SourcesPanel
-          items={items}
+        <KnowledgePanel
           snapshot={knowledge.data?.snapshot}
+          changes={changes.data?.changes ?? []}
+          versions={versions.data?.versions ?? []}
+          sources={items}
           running={activity.running}
-          onOpen={(selected, rect) => setModal({ selected, origin: originOf(rect) })}
+          onOpenKnowledge={openKnowledge}
+          onOpenSources={(selected, rect) => setModal({ selected, origin: originOf(rect) })}
         />
         <Questions
           projectId={projectId}
           name={project.data.name}
           enabled={(sources.data?.sources.length ?? 0) > 0}
           canEdit={project.data.role !== 'viewer'}
-          onOpenKnowledge={() => setModal({ selected: 'knowledge', origin: {} })}
+          onOpenKnowledge={() => openKnowledge()}
         />
       </div>
 
@@ -305,6 +319,7 @@ export function ProjectPage() {
         projectId={projectId}
         open={modal !== null}
         selected={modal?.selected}
+        knowledgeAt={modal?.knowledgeAt}
         sourceId={modal?.sourceId}
         origin={modal?.origin ?? {}}
         items={items}

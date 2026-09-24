@@ -138,10 +138,13 @@ afterEach(() => {
   replies.length = 0;
 });
 
-test('a source opens inside the sources window, on what its analysis learned', async () => {
+test('the sources open from the knowledge panel, and a source on what its analysis learned', async () => {
   const router = renderPage([source]);
 
-  const row = await screen.findByRole('button', { name: '데이터베이스 보기' });
+  await userEvent.click(await screen.findByRole('button', { name: '소스 보기' }));
+  const row = within(screen.getByRole('dialog', { name: '소스' })).getByRole('button', {
+    name: '데이터베이스 보기',
+  });
   expect(await within(row).findByText('1')).toBeInTheDocument();
   await userEvent.click(row);
 
@@ -178,7 +181,7 @@ test('without knowledge the question box explains why it is closed', async () =>
 test('the directory leads to each source kind and back', async () => {
   renderPage([]);
 
-  await userEvent.click(await screen.findByRole('button', { name: '소스 살펴보기' }));
+  await userEvent.click(await screen.findByRole('button', { name: '소스 보기' }));
   const dialog = screen.getByRole('dialog', { name: '소스' });
   await userEvent.click(within(dialog).getByRole('button', { name: '문서 보기' }));
   expect(
@@ -194,7 +197,8 @@ test('the directory leads to each source kind and back', async () => {
 test('an empty database view offers to connect, and connecting opens the form', async () => {
   renderPage([]);
 
-  await userEvent.click(await screen.findByRole('button', { name: '데이터베이스 보기' }));
+  await userEvent.click(await screen.findByRole('button', { name: '소스 보기' }));
+  await userEvent.click(screen.getByRole('button', { name: '데이터베이스 보기' }));
   await userEvent.click(screen.getByRole('button', { name: '연결하기' }));
 
   expect(screen.getByRole('dialog', { name: '데이터베이스 연결' })).toBeInTheDocument();
@@ -203,7 +207,8 @@ test('an empty database view offers to connect, and connecting opens the form', 
 test('viewers cannot connect', async () => {
   renderPage([], 'viewer');
 
-  await userEvent.click(await screen.findByRole('button', { name: '데이터베이스 보기' }));
+  await userEvent.click(await screen.findByRole('button', { name: '소스 보기' }));
+  await userEvent.click(screen.getByRole('button', { name: '데이터베이스 보기' }));
   expect(screen.queryByRole('button', { name: '연결하기' })).toBeNull();
 });
 

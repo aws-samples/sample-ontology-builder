@@ -78,6 +78,7 @@ export function KnowledgeView({
   mode = 'tables',
   canEdit = false,
   onOpenDocument,
+  initial,
 }: {
   projectId: string;
   sourceId?: string;
@@ -86,11 +87,13 @@ export function KnowledgeView({
   canEdit?: boolean;
   /** Opens a document with its analysis, from the knowledge graph. */
   onOpenDocument?: (id: string) => void;
+  /** Opened on this (a concept or a list picked in the knowledge panel). */
+  initial?: View;
 }) {
   const knowledge = useKnowledge(projectId);
   const documents = useDocumentSources(projectId, mode === 'graph');
   const pending = usePendingChanges(projectId);
-  const [history, setHistory] = useState<View[]>([{ focus: null, drill: null }]);
+  const [history, setHistory] = useState<View[]>([initial ?? { focus: null, drill: null }]);
   const [search, setSearch] = useState('');
   const inspector = useRef<HTMLElement>(null);
   const current = history[history.length - 1].focus;

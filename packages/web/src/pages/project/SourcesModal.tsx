@@ -8,7 +8,8 @@ import { useLatestAnalysis } from '../source/AnalysisProgress';
 import { DocumentsView } from '../documents/DocumentsView';
 import { KnowledgeView } from '../source/KnowledgeView';
 import { SourceDetail } from '../source/SourceDetail';
-import { displayValue, type SourceKind, type SourceSummary } from './SourcesPanel';
+import type { View } from '../source/knowledge-focus';
+import { displayValue, type SourceKind, type SourceSummary } from './KnowledgePanel';
 
 const COMING: Partial<Record<SourceKind, string>> = {
   apis: 'API를 등록하면 데이터의 식별자로 최신 값을 조회합니다. 다음 단계에서 제공합니다.',
@@ -89,10 +90,14 @@ function DatabaseView({
   );
 }
 
+/** What the window shows: the sources (a kind of them), or the knowledge graph. */
+export type ModalView = SourceKind | 'knowledge';
+
 export function SourcesModal({
   projectId,
   open,
   selected,
+  knowledgeAt,
   sourceId,
   origin,
   items,
@@ -106,14 +111,16 @@ export function SourcesModal({
 }: {
   projectId: string;
   open: boolean;
-  selected: SourceKind | undefined;
+  selected: ModalView | undefined;
+  /** Where the knowledge graph opens (a concept, a list). */
+  knowledgeAt?: View;
   /** A source opened from the database list. */
   sourceId: string | undefined;
   origin: CSSProperties;
   items: SourceSummary[];
   sources: Source[] | undefined;
   canEdit: boolean;
-  onSelect: (kind: SourceKind | undefined) => void;
+  onSelect: (kind: ModalView | undefined) => void;
   onOpenSource: (sourceId: string | undefined) => void;
   onClose: () => void;
   onConnect: () => void;
@@ -123,11 +130,12 @@ export function SourcesModal({
   // A document opened from the knowledge graph opens in the documents view.
   const [document, setDocument] = useState<string | null>(null);
   const source = sources?.find((s) => s.id === sourceId);
-  const wide = Boolean(sourceId) || chosen?.kind === 'knowledge' || chosen?.kind === 'documents';
+  const knowledge = selected === 'knowledge';
+  const wide = Boolean(sourceId) || knowledge || chosen?.kind === 'documents';
   return (
     <Dialog
       open={open}
-      title={source?.name ?? chosen?.title ?? '소스'}
+      title={source?.name ?? (knowledge ? '지식 그래프' : (chosen?.title ?? '소스'))}
       onClose={onClose}
       className={`sources-modal${wide ? ' sources-modal-wide' : ''}`}
       style={origin}
@@ -144,6 +152,20 @@ export function SourcesModal({
           </button>
           <SourceDetail projectId={projectId} sourceId={sourceId} canEdit={canEdit} />
         </div>
+      ) : knowledge ? (
+        <div className="sources-modal-view" key="knowledge">
+          <p className="sources-modal-intro">업무 개념과 그 관계, 지표와 배운 용어</p>
+          <KnowledgeView
+            projectId={projectId}
+            mode="graph"
+            canEdit={canEdit}
+            initial={knowledgeAt}
+            onOpenDocument={(id) => {
+              setDocument(id);
+              onSelect('documents');
+            }}
+          />
+        </div>
       ) : chosen ? (
         <div className="sources-modal-view" key={chosen.kind}>
           <button type="button" className="sources-modal-back" onClick={() => onSelect(undefined)}>
@@ -159,16 +181,6 @@ export function SourcesModal({
               onConnect={onConnect}
               onUploadCsv={onUploadCsv}
               onOpen={onOpenSource}
-            />
-          ) : chosen.kind === 'knowledge' ? (
-            <KnowledgeView
-              projectId={projectId}
-              mode="graph"
-              canEdit={canEdit}
-              onOpenDocument={(id) => {
-                setDocument(id);
-                onSelect('documents');
-              }}
             />
           ) : chosen.kind === 'documents' ? (
             <DocumentsView projectId={projectId} canEdit={canEdit} initial={document} />
