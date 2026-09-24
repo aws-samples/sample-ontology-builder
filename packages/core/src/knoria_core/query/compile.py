@@ -24,7 +24,14 @@ from knoria_core.knowledge.model import (
     MetricKnowledge,
     TableKnowledge,
 )
-from knoria_core.knowledge.sql import column_type, condition_sql, exclusion_sql, typed_literal
+from knoria_core.knowledge.sql import (
+    column_type,
+    condition_sql,
+    exclusion_sql,
+    inherited_exclusion_sql,
+    inherited_exclusions,
+    typed_literal,
+)
 from knoria_core.query.spec import Measure, QuerySpec
 
 _AGG = {
@@ -345,6 +352,15 @@ def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
         for c in base.columns
         if c.excludes_rows_when is not None
     ]
+    where += inherited_exclusion_sql(snapshot, base, base_alias)
+    for join in inherited_exclusions(snapshot, base):
+        parent = snapshot.table(join.parent_table)
+        rule = ", ".join(
+            f"{c.label or c.name} = {c.excludes_rows_when}"
+            for c in parent.columns
+            if c.excludes_rows_when is not None
+        )
+        notes.append(f"{parent.label or parent.name}에서 {rule}인 대상의 행은 집계에서 뺐습니다.")
 
     for condition in spec.filters:
         table = snapshot.table(condition.table)

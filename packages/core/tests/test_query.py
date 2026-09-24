@@ -661,3 +661,75 @@ def test_a_ratio_metric_divides_by_its_own_denominator():
         QuerySpec(answerable=True, measures=[Measure(metric=arppu.id, label="ARPPU")]),
     ).sql
     assert "/ nullif(" in sql and "DISTINCT" in sql
+
+
+def test_rows_of_what_another_table_excludes_leave_a_table_that_marks_none():
+    import sqlglot
+
+    from knoria_core.knowledge.sql import metric_sql
+
+    users = TableKnowledge(
+        id="dw.daily_users",
+        source_id="s",
+        database="dw",
+        name="daily_users",
+        label="유저",
+        role="snapshot",
+        temporal_partition_keys=["base_dt"],
+        latest_partition={"base_dt": "2026-07-29"},
+        key_columns=["base_dt", "guid"],
+        key_verified=True,
+        columns=[
+            ColumnKnowledge(name="base_dt", type="string", role="time", partition_key=True),
+            ColumnKnowledge(name="guid", type="string", role="identifier"),
+            ColumnKnowledge(name="col_07", type="string", excludes_rows_when="Y"),
+        ],
+    )
+    join = JoinKnowledge(
+        id="j-users",
+        child_table="dw.sales",
+        parent_table="dw.daily_users",
+        pairs=[("guid", "guid")],
+        cardinality="N:1",
+        inner_safe=True,
+    )
+    spec = QuerySpec(answerable=True, measures=[Measure(metric="dw.sales.revenue", label="매출")])
+
+    def snapshot(j, sales=SALES):
+        return SNAPSHOT.model_copy(
+            update={"tables": [sales, COUNTRY, SERVER, USERS, users], "joins": [*SNAPSHOT.joins, j]}
+        )
+
+    compiled = compile_spec(snapshot(join), spec)
+    assert (
+        'NOT EXISTS (SELECT 1 FROM "dw"."daily_users" x0 WHERE x0."guid" = t0."guid" '
+        "AND x0.\"base_dt\" = '2026-07-29' AND (x0.\"col_07\" = 'Y'))"
+    ) in compiled.sql
+    assert "유저에서 col_07 = Y인 대상의 행은 집계에서 뺐습니다." in compiled.notes
+    # Aligned by date: the user as of the sale's own day.
+    aligned = compile_spec(
+        snapshot(join.model_copy(update={"aligned_on": ("base_dt", "base_dt")})), spec
+    ).sql
+    assert 'CAST(x0."base_dt" AS VARCHAR) = CAST(t0."base_dt" AS VARCHAR)' in aligned
+    revenue = next(m for m in SNAPSHOT.metrics if m.id == "dw.sales.revenue")
+    checked = metric_sql(snapshot(join), revenue)
+    assert 'FROM "dw"."sales" t0 WHERE' in checked
+    for sql in [compiled.sql, aligned, checked]:
+        sqlglot.parse_one(sql, read="trino")
+
+    # A table that marks its own excluded rows has said which ones.
+    own = SALES.model_copy(
+        update={
+            "columns": [
+                c.model_copy(update={"excludes_rows_when": "Y"}) if c.name == "expt_yn" else c
+                for c in SALES.columns
+            ]
+        }
+    )
+    assert "NOT EXISTS" not in compile_spec(snapshot(join, own), spec).sql
+    # A join that does not name one user is not who the row belongs to.
+    loose = users.model_copy(update={"key_verified": False})
+    unkeyed = SNAPSHOT.model_copy(
+        update={"tables": [SALES, COUNTRY, SERVER, USERS, loose], "joins": [*SNAPSHOT.joins, join]}
+    )
+    assert "NOT EXISTS" not in compile_spec(unkeyed, spec).sql

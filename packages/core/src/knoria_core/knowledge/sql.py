@@ -7,7 +7,12 @@ this is the check the analysis runs before publishing a metric.
 import re
 
 from knoria_core.analysis.profile import ident, literal
-from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
+from knoria_core.knowledge.model import (
+    JoinKnowledge,
+    KnowledgeSnapshot,
+    MetricKnowledge,
+    TableKnowledge,
+)
 
 _NUMERIC = re.compile(r"^(tinyint|smallint|int|integer|bigint|float|real|double|decimal)")
 _NUMBER = re.compile(r"^-?\d+(\.\d+)?$")
@@ -81,6 +86,75 @@ def exclusion_sql(table: TableKnowledge, alias: str | None = None) -> list[str]:
     return conditions
 
 
+def _excludes(table: TableKnowledge) -> bool:
+    return any(c.excludes_rows_when is not None for c in table.columns)
+
+
+def _names_one_row(table: TableKnowledge, columns: list[str]) -> bool:
+    """Whether these columns pick one row of the table's newest partition."""
+    key = set(table.key_columns) - set(table.temporal_partition_keys)
+    held = set(columns)
+    return bool(table.key_verified and key and key <= held) or any(
+        set(s) <= held for s in table.unique_sets
+    )
+
+
+def inherited_exclusions(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> list[JoinKnowledge]:
+    """Joins through which the table's rows belong to what another table excludes.
+
+    A table that marks its own excluded rows has said which ones; one that does not
+    (an item log keyed by user) loses the rows of the users its user table excludes.
+    """
+    if _excludes(table):
+        return []
+    tables = {t.id: t for t in snapshot.tables}
+    return [
+        join
+        for join in snapshot.joins
+        if join.child_table == table.id
+        and not join.parent_conditions
+        and join.parent_table in tables
+        and _excludes(tables[join.parent_table])
+        and _names_one_row(tables[join.parent_table], [p for _, p in join.pairs])
+    ]
+
+
+def inherited_exclusion_sql(
+    snapshot: KnowledgeSnapshot, table: TableKnowledge, alias: str
+) -> list[str]:
+    """One NOT EXISTS per inherited exclusion; `alias` names the table in the outer query.
+
+    A daily parent is read on the child row's own day when the join is aligned by date,
+    otherwise on its newest partition, as the join itself would be.
+    """
+    conditions = []
+    for index, join in enumerate(inherited_exclusions(snapshot, table)):
+        parent = snapshot.table(join.parent_table)
+        inner = f"x{index}"
+        on = [f"{inner}.{ident(p)} = {alias}.{ident(c)}" for c, p in join.pairs]
+        if join.aligned_on:
+            day_child, day_parent = join.aligned_on
+            on.append(
+                f"CAST({inner}.{ident(day_parent)} AS VARCHAR) = "
+                f"CAST({alias}.{ident(day_child)} AS VARCHAR)"
+            )
+        else:
+            on += [
+                f"{inner}.{ident(k)} = {typed_literal(column_type(parent, k), v)}"
+                for k, v in parent.latest_partition.items()
+            ]
+        flagged = " OR ".join(
+            condition_sql(parent, c.name, "=", c.excludes_rows_when, ref=f"{inner}.{ident(c.name)}")
+            for c in parent.columns
+            if c.excludes_rows_when is not None
+        )
+        conditions.append(
+            f"NOT EXISTS (SELECT 1 FROM {ident(parent.database)}.{ident(parent.name)} {inner} "
+            f"WHERE {' AND '.join(on)} AND ({flagged}))"
+        )
+    return conditions
+
+
 def _aggregate(table: TableKnowledge, metric: MetricKnowledge) -> str:
     """The metric's value with its filters inside the aggregate, so each side of a ratio
     keeps its own."""
@@ -106,5 +180,12 @@ def metric_sql(snapshot: KnowledgeSnapshot, metric: MetricKnowledge) -> str:
         expression = _AGGREGATES[metric.aggregation].format(target)
         where = [condition_sql(table, f.column, f.op, f.value) for f in metric.filters]
     where += [*exclusion_sql(table), *partition_sql(table)]
+    inherited = inherited_exclusion_sql(snapshot, table, "t0")
+    where += inherited
     clause = f" WHERE {' AND '.join(where)}" if where else ""
-    return f"SELECT {expression} AS value FROM {ident(table.database)}.{ident(table.name)}{clause}"
+    # Named only when a subquery must tell the table's columns from its parent's.
+    named = " t0" if inherited else ""
+    return (
+        f"SELECT {expression} AS value FROM {ident(table.database)}.{ident(table.name)}"
+        f"{named}{clause}"
+    )
