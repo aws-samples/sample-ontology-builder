@@ -33,6 +33,17 @@ export default {
     findGraph: '概念・テーブル・カラムを探す (例: ユーザー, guid)',
     findMap: 'テーブル・カラムを探す (例: 国, guid)',
     found: '{{count}}件',
+    lit: {
+      concepts: '概念 {{count}} 件を強調しています',
+      tables: 'テーブル {{count}} 件を強調しています',
+      joins: '結合でつながるテーブル {{count}} 件を強調しています',
+      metrics: '指標のあるテーブル {{count}} 件を強調しています',
+      codes: 'コード辞書のあるテーブル {{count}} 件を強調しています',
+      terms: '学習した用語 {{count}} 件と、その用語が指す概念を強調しています',
+      reviews: '確認が必要な概念 {{count}} 件を強調しています',
+      proposals: 'レビュー待ちの変更があるテーブル {{count}} 件を強調しています',
+    },
+    litClear: '強調を解除',
     versionPick: 'バージョンを選ぶ',
     current: '現在',
     pastNote:

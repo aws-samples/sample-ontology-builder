@@ -611,6 +611,47 @@ li[data-state='active'] .step-mark {
   cursor: grabbing;
 }
 
+.knowledge-lit {
+  position: absolute;
+  z-index: 3;
+  top: 14px;
+  left: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid rgb(var(--teal-rgb) / 45%);
+  border-radius: 11px;
+  background: rgb(var(--surface-rgb) / 88%);
+  color: var(--ink);
+  font-size: 12px;
+  backdrop-filter: blur(12px);
+  animation: source-view-open 200ms ease-out both;
+}
+
+.knowledge-lit-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--brand);
+  box-shadow: 0 0 10px var(--brand);
+}
+
+.knowledge-lit button {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  color: var(--muted);
+}
+
+.knowledge-lit button:hover {
+  background: rgb(var(--shine-rgb) / 10%);
+  color: var(--ink);
+}
+
 .map-controls {
   position: absolute;
   z-index: 1;

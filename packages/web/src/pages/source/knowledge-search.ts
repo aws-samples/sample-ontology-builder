@@ -6,7 +6,9 @@ import type {
   TableKnowledge,
   TermKnowledge,
 } from '../../lib/knowledge';
-import type { KnowledgeScope } from './knowledge-focus';
+import { proposalsOf } from '../../lib/knowledge';
+import type { KnowledgeScope, ListKind } from './knowledge-focus';
+import { conceptsToReview } from './KnowledgeLists';
 
 /** A code a dictionary names, found by its code or its name. */
 export type FoundCode = { table: TableKnowledge; column: string; code: string; label: string };
@@ -80,4 +82,72 @@ export function foundTables(found: Found): Set<string> {
   return new Set(
     [...foundNodes(found)].filter((id) => id.startsWith('t:')).map((id) => id.slice(2)),
   );
+}
+
+/** What a list shows, lit on the map: the graph's nodes, the table map's tables, how many. */
+export type Lit = { nodes: Set<string>; tables: Set<string>; count: number };
+
+const tableOfMetric = (id: string) => id.slice(0, id.lastIndexOf('.'));
+
+export function listNodes(list: ListKind, scope: KnowledgeScope): Lit | null {
+  const concepts = (names: string[]) => names.map((n) => `c:${n}`);
+  const tables = (ids: Iterable<string>) => [...new Set(ids)].map((id) => `t:${id}`);
+  let nodes: string[];
+  let count: number;
+  switch (list) {
+    case 'concepts':
+      nodes = concepts(scope.concepts.concepts.map((c) => c.concept.name));
+      count = nodes.length;
+      break;
+    case 'tables':
+    case 'joins':
+    case 'codes':
+      nodes = tables(
+        list === 'tables'
+          ? scope.tables.map((t) => t.id)
+          : list === 'joins'
+            ? scope.joins.flatMap((j) => [j.child_table, j.parent_table])
+            : (scope.snapshot.code_domains ?? []).map((d) => d.table),
+      );
+      count = nodes.length;
+      break;
+    case 'metrics': {
+      const valid = scope.metrics.filter((m) => m.status === 'valid');
+      nodes = tables(valid.map((m) => m.table));
+      count = nodes.length;
+      break;
+    }
+    case 'terms': {
+      const terms = scope.snapshot.terms ?? [];
+      nodes = [
+        ...terms.map((t) => `w:${t.term}`),
+        ...scope.concepts.concepts.filter((c) => c.terms.length).map((c) => `c:${c.concept.name}`),
+      ];
+      count = terms.length;
+      break;
+    }
+    case 'reviews':
+      nodes = concepts(conceptsToReview(scope).map((r) => r.info.concept.name));
+      count = nodes.length;
+      break;
+    case 'proposals': {
+      const touched = [
+        ...proposalsOf(scope.tables, scope.metrics).flatMap((p) => (p.table ? [p.table.id] : [])),
+        ...scope.pending.flatMap((set) =>
+          set.changes.flatMap((change) => {
+            const c = change as { table?: string; metric?: string };
+            return c.table ? [c.table] : c.metric ? [tableOfMetric(c.metric)] : [];
+          }),
+        ),
+      ];
+      nodes = tables(touched);
+      count = nodes.length;
+      break;
+    }
+  }
+  return {
+    nodes: new Set(nodes),
+    tables: new Set(nodes.filter((id) => id.startsWith('t:')).map((id) => id.slice(2))),
+    count,
+  };
 }

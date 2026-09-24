@@ -291,3 +291,16 @@ test('a search finds terms, metrics, tables and columns, and each opens where it
   // The metric opens on its table.
   expect(within(inspector()).getByRole('heading', { name: /매출내역/ })).toBeInTheDocument();
 });
+
+test('a count opened lights what it counts on the map, and says so', async () => {
+  const user = userEvent.setup();
+  renderView('graph');
+  await user.click(await screen.findByRole('button', { name: '배운 용어 1' }));
+  expect(screen.getByRole('status')).toHaveTextContent(
+    '배운 용어 1개와 그 용어가 가리키는 개념을 밝혔습니다',
+  );
+  await user.click(screen.getByRole('button', { name: '테이블 2' }));
+  expect(screen.getByRole('status')).toHaveTextContent('테이블 2개를 밝혔습니다');
+  await user.click(screen.getByRole('button', { name: '밝힌 것 지우기' }));
+  expect(screen.queryByRole('status')).toBeNull();
+});

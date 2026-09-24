@@ -30,6 +30,17 @@ export default {
     findGraph: '개념·테이블·컬럼 찾기 (예: 유저, guid)',
     findMap: '테이블·컬럼 찾기 (예: 국가, guid)',
     found: '{{count}}개',
+    lit: {
+      concepts: '개념 {{count}}개를 밝혔습니다',
+      tables: '테이블 {{count}}개를 밝혔습니다',
+      joins: '조인으로 이어진 테이블 {{count}}개를 밝혔습니다',
+      metrics: '지표가 있는 테이블 {{count}}개를 밝혔습니다',
+      codes: '코드 사전이 있는 테이블 {{count}}개를 밝혔습니다',
+      terms: '배운 용어 {{count}}개와 그 용어가 가리키는 개념을 밝혔습니다',
+      reviews: '확인할 개념 {{count}}개를 밝혔습니다',
+      proposals: '검토할 변경이 걸린 테이블 {{count}}개를 밝혔습니다',
+    },
+    litClear: '밝힌 것 지우기',
     versionPick: '버전 고르기',
     current: '지금',
     pastNote:

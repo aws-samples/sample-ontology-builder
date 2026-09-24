@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { History, Search } from 'lucide-react';
+import { History, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import i18n, { locale } from '../../i18n';
@@ -21,7 +21,13 @@ import { KnowledgeInspector } from './KnowledgeInspector';
 import { listCount } from './KnowledgeLists';
 import { KnowledgeMap } from './KnowledgeMap';
 import { useDocumentSources } from '../documents/useDocumentSources';
-import { foundCount, foundNodes, foundTables, searchKnowledge } from './knowledge-search';
+import {
+  foundCount,
+  foundNodes,
+  foundTables,
+  listNodes,
+  searchKnowledge,
+} from './knowledge-search';
 
 export function useKnowledge(projectId: string) {
   return useQuery({
@@ -156,8 +162,11 @@ export function KnowledgeView({
   }
   const words = search.trim().toLocaleLowerCase(locale());
   const found = searchKnowledge(scope, search);
-  const graphHighlight = found ? foundNodes(found) : null;
-  const highlight = found ? foundTables(found) : null;
+  // A list opened lights what it lists on the map; a search lights what it found.
+  const listed = current?.kind === 'list' ? current.list : null;
+  const lit = listed ? listNodes(listed, scope) : null;
+  const graphHighlight = found ? foundNodes(found) : (lit?.nodes ?? null);
+  const highlight = found ? foundTables(found) : (lit?.tables ?? null);
   const { version } = knowledge.data;
   const view = history[history.length - 1];
   const drilledTable =
@@ -301,6 +310,19 @@ export function KnowledgeView({
       )}
       <div className="knowledge-body">
         <div className="knowledge-canvas">
+          {listed && lit && !found && !view.drill && (
+            <p className="knowledge-lit" role="status">
+              <span className="knowledge-lit-dot" aria-hidden="true" />
+              {t(`view.lit.${listed}`, { count: lit.count })}
+              <button
+                type="button"
+                aria-label={t('view.litClear')}
+                onClick={() => go({ focus: null, drill: view.drill })}
+              >
+                <X size={13} aria-hidden="true" />
+              </button>
+            </p>
+          )}
           {drilledTable ? (
             <FocusMap
               key={drilledTable.id}
