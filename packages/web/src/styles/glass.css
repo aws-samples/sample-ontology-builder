@@ -1,0 +1,227 @@
+/* Liquid glass: the surfaces every screen is made of (docs/DESIGN.md). */
+
+.glass {
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-panel);
+  background: linear-gradient(180deg, rgb(255 255 255 / 3.5%), transparent 40%), var(--glass-fill);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-shine), var(--glass-shadow);
+}
+
+/* A card that opens something: it lights on hover and lifts a little. */
+.glass-card {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 14px 16px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-card);
+  color: var(--ink);
+  text-align: left;
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 4.5%), rgb(255 255 255 / 1%)), rgb(24 35 43 / 55%);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow:
+    var(--glass-shine),
+    0 12px 32px rgb(0 0 0 / 30%);
+  transition:
+    transform 200ms var(--ease),
+    border-color 200ms var(--ease),
+    background 200ms var(--ease),
+    box-shadow 200ms var(--ease);
+}
+
+.glass-card:hover,
+.glass-card:focus-visible,
+.glass-card[aria-expanded='true'] {
+  transform: translateY(-1px);
+  border-color: rgb(var(--metal-rgb) / 30%);
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 6%), rgb(255 255 255 / 1.5%)), rgb(30 44 53 / 62%);
+  box-shadow:
+    var(--glass-shine),
+    0 16px 40px rgb(0 0 0 / 36%),
+    0 0 0 1px rgb(var(--metal-rgb) / 8%),
+    0 0 28px rgb(var(--metal-rgb) / 10%);
+  outline: none;
+}
+
+/* Something a person should look at: the card glows warm from below. */
+.glass-card.attention,
+.glass.attention {
+  background:
+    radial-gradient(120% 70% at 50% 120%, rgb(var(--warm-rgb) / 38%), transparent 70%),
+    linear-gradient(180deg, rgb(255 255 255 / 4%), transparent), rgb(34 30 32 / 58%);
+  border-color: rgb(var(--warm-rgb) / 24%);
+}
+
+/* A section's name: small, spaced, quiet. */
+.section-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px 2px;
+  color: rgb(var(--pearl-rgb) / 70%);
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.section-label em {
+  color: rgb(var(--pearl-rgb) / 45%);
+  font-style: normal;
+  letter-spacing: 0.08em;
+}
+
+/* Numbers are the loudest thing on a card; units are small beside them. */
+.figure {
+  font-family: var(--font-display);
+  font-weight: 300;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+
+.figure small {
+  margin-left: 3px;
+  font-size: 0.55em;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+
+/* A thin meter: how much of something, at a glance. */
+.meter {
+  position: relative;
+  height: 3px;
+  border-radius: 3px;
+  background: rgb(255 255 255 / 8%);
+  overflow: hidden;
+}
+
+.meter > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, rgb(var(--metal-rgb) / 55%), rgb(var(--shine-rgb) / 95%));
+  box-shadow: 0 0 8px rgb(var(--metal-rgb) / 50%);
+}
+
+.meter.warm > span {
+  background: linear-gradient(90deg, var(--alert-deep), var(--alert));
+  box-shadow: 0 0 8px rgb(var(--warm-rgb) / 50%);
+}
+
+/* Tick bars: a count drawn as short strokes, lit up to its share. */
+.ticks {
+  display: inline-flex;
+  gap: 2px;
+  align-items: flex-end;
+  height: 12px;
+}
+
+.ticks > i {
+  width: 2px;
+  height: 100%;
+  border-radius: 1px;
+  background: rgb(255 255 255 / 14%);
+}
+
+.ticks > i.on {
+  background: rgb(var(--shine-rgb) / 90%);
+}
+
+.ticks.warm > i.on {
+  background: var(--alert);
+}
+
+/* A small count with a dot: live, or needs looking at. */
+.pill-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 34px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-family: var(--font-display);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  background: rgb(0 0 0 / 28%);
+  border: 1px solid rgb(255 255 255 / 6%);
+}
+
+.pill-count::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgb(var(--metal-rgb) / 90%);
+  box-shadow: 0 0 6px rgb(var(--metal-rgb) / 80%);
+}
+
+.pill-count.warm::before {
+  background: var(--alert);
+  box-shadow: 0 0 6px rgb(var(--warm-rgb) / 80%);
+}
+
+.pill-count.quiet::before {
+  background: rgb(255 255 255 / 30%);
+  box-shadow: none;
+}
+
+/* Round glass icon buttons of the top bar. */
+.glass-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border: 1px solid var(--glass-border);
+  border-radius: 12px;
+  color: rgb(var(--shine-rgb) / 85%);
+  background: rgb(24 35 43 / 50%);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-shine);
+  transition:
+    border-color 180ms var(--ease),
+    color 180ms var(--ease);
+}
+
+.glass-icon:hover,
+.glass-icon[aria-expanded='true'] {
+  border-color: rgb(var(--metal-rgb) / 30%);
+  color: var(--ink);
+}
+
+.glass-icon .dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--alert);
+  box-shadow: 0 0 8px rgb(var(--warm-rgb) / 90%);
+}
+
+@keyframes glass-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glass-card,
+  .glass-icon {
+    transition: none;
+  }
+}

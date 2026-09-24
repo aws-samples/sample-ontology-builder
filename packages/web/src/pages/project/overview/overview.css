@@ -1,0 +1,671 @@
+/* The project at a glance: sources → concepts → the graph, growth and the question bar. */
+
+.overview {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(270px, 310px) minmax(240px, 280px) minmax(0, 1fr) 272px;
+  grid-template-rows: minmax(0, 1fr) 200px;
+  column-gap: 20px;
+  row-gap: 18px;
+  height: calc(100dvh - var(--header-height));
+  padding: 6px 24px 96px;
+  overflow: hidden;
+}
+
+.overview-links {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.overview-links path {
+  fill: none;
+  stroke: rgb(var(--pearl-rgb) / 16%);
+  stroke-width: 1;
+  transition: stroke 220ms var(--ease);
+}
+
+.overview-links path.lit {
+  stroke: rgb(var(--metal-rgb) / 70%);
+  stroke-width: 1.4;
+  filter: drop-shadow(0 0 3px rgb(var(--metal-rgb) / 60%));
+}
+
+.overview-links circle {
+  fill: rgb(var(--shine-rgb) / 70%);
+}
+
+.overview-concepts {
+  margin-left: 40px;
+}
+
+.overview-sources,
+.overview-concepts {
+  position: relative;
+  z-index: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 2px 12px;
+  scrollbar-width: none;
+}
+
+.overview-sources::-webkit-scrollbar,
+.overview-concepts::-webkit-scrollbar {
+  display: none;
+}
+
+.card-stack {
+  display: grid;
+  gap: 12px;
+}
+
+.card-stack.tight {
+  gap: 8px;
+}
+
+/* A source: its name, what it holds, and three measured shares. */
+.card-head {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.card-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  color: rgb(var(--shine-rgb) / 85%);
+  background: rgb(255 255 255 / 6%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 6%);
+}
+
+.card-title {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 1px;
+}
+
+.card-title strong {
+  overflow: hidden;
+  font-size: 14.5px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card-title small {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  letter-spacing: 0.02em;
+}
+
+.status-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #69e0a8;
+  box-shadow: 0 0 8px #69e0a8;
+}
+
+.status-dot.running {
+  background: var(--brand);
+  box-shadow: 0 0 10px var(--brand);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.card-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 12px 0 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.card-sub b {
+  margin-left: 4px;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 400;
+}
+
+.card-rows {
+  display: grid;
+  gap: 6px;
+}
+
+.card-row {
+  display: grid;
+  grid-template-columns: 44px 1fr 92px;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: rgb(0 0 0 / 22%);
+  font-size: 12.5px;
+}
+
+.card-row-pct {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.card-row-label {
+  color: var(--muted);
+}
+
+.card-live {
+  margin-top: 10px;
+  color: var(--brand);
+  font-size: 12px;
+}
+
+.source-card.quiet {
+  opacity: 0.72;
+}
+
+/* A concept: a slim row, like a tower in a list, its relations counted on the right. */
+.overview .concept-card {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 8px 12px;
+}
+
+.concept-card .card-icon {
+  width: 28px;
+  height: 28px;
+}
+
+.concept-card .card-title small {
+  white-space: nowrap;
+}
+
+.concept-card .card-title small {
+  gap: 8px;
+}
+
+.more-link {
+  padding: 8px 4px;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.more-link:hover {
+  color: var(--brand);
+}
+
+/* The graph: the canvas's light source. */
+.overview-graph {
+  position: relative;
+  z-index: 1;
+  grid-row: 1 / 3;
+  grid-column: 3;
+  min-height: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(70% 60% at 50% 45%, rgb(var(--metal-rgb) / 8%), transparent 70%),
+    rgb(12 19 25 / 40%);
+}
+
+.panel-head {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px 0;
+}
+
+.panel-head .section-label {
+  margin: 0;
+}
+
+.panel-link {
+  padding: 6px 10px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.panel-link:hover {
+  color: var(--ink);
+  background: rgb(255 255 255 / 6%);
+}
+
+.panel-empty {
+  padding: 24px 20px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.graph-glow {
+  position: absolute;
+  inset: 48px 0 8px;
+}
+
+.glow-edge path {
+  fill: none;
+  stroke: rgb(var(--metal-rgb) / 7%);
+  stroke-width: 0.7;
+  transition: stroke 240ms var(--ease);
+}
+
+.glow-edge.on path {
+  stroke: rgb(var(--metal-rgb) / 30%);
+}
+
+.glow-edge.on:hover path,
+.overview-graph:has(.glow-node.selected) .glow-edge.on path {
+  stroke: rgb(var(--shine-rgb) / 55%);
+}
+
+.glow-edge.on {
+  filter: drop-shadow(0 0 2px rgb(var(--metal-rgb) / 55%));
+}
+
+.glow-edge.stated path {
+  stroke-dasharray: 2 4;
+}
+
+.glow-node.isolated .glow-core {
+  fill: rgb(var(--warm-rgb) / 90%);
+}
+
+.glow-thread {
+  stroke: rgb(var(--pearl-rgb) / 7%);
+  stroke-width: 0.8;
+}
+
+.glow-node {
+  cursor: pointer;
+  opacity: 0.35;
+  outline: none;
+  transition: opacity 220ms var(--ease);
+}
+
+.glow-node.on {
+  opacity: 1;
+}
+
+.glow-node .glow-core {
+  fill: rgb(var(--shine-rgb));
+}
+
+.glow-node.selected .glow-halo {
+  transform: scale(1.35);
+}
+
+.glow-halo {
+  opacity: 0.75;
+  transition:
+    transform 260ms var(--ease),
+    opacity 260ms var(--ease);
+}
+
+.glow-node.selected .glow-halo,
+.glow-node:hover .glow-halo {
+  opacity: 0.9;
+}
+
+.glow-node text {
+  fill: rgb(var(--shine-rgb) / 88%);
+  font-size: 12.5px;
+  font-weight: 400;
+  paint-order: stroke;
+  stroke: rgb(8 13 17 / 80%);
+  stroke-width: 4px;
+}
+
+.glow-node:hover .glow-halo,
+.glow-node:focus-visible .glow-halo {
+  transform: scale(1.25);
+}
+
+/* The right rail: what waits for a person, the words learned, the latest conversations. */
+.overview-rail {
+  position: relative;
+  z-index: 2;
+  grid-column: 4;
+  grid-row: 1 / 3;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: none;
+}
+
+.overview .attention-card {
+  padding: 14px 16px 18px;
+}
+
+.attention-card .section-label {
+  margin-bottom: 10px;
+  color: rgb(255 214 196 / 85%);
+}
+
+.attention-card ul {
+  display: grid;
+  gap: 9px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.attention-card li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+  color: rgb(var(--shine-rgb) / 85%);
+}
+
+.terms-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: var(--radius-card);
+}
+
+.terms-strip .section-label {
+  width: 100%;
+  margin: 0 0 4px;
+}
+
+.terms-strip button {
+  padding: 4px 10px;
+  border: 1px solid rgb(var(--metal-rgb) / 22%);
+  border-radius: 999px;
+  color: var(--link);
+  background: rgb(var(--metal-rgb) / 8%);
+  font-size: 12px;
+}
+
+.terms-strip button:hover {
+  border-color: rgb(var(--metal-rgb) / 50%);
+}
+
+/* How the knowledge grew. */
+.overview-growth {
+  position: relative;
+  z-index: 1;
+  grid-row: 2;
+  grid-column: 1 / 3;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.growth-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.growth-legend i {
+  display: inline-block;
+  width: 14px;
+  height: 2px;
+  border-radius: 2px;
+}
+
+.growth-legend i.metrics,
+.growth-line.metrics {
+  background: rgb(var(--metal-rgb));
+  stroke: rgb(var(--metal-rgb));
+}
+
+.growth-legend i.joins,
+.growth-line.joins {
+  background: rgb(var(--blue-rgb));
+  stroke: rgb(var(--blue-rgb) / 70%);
+}
+
+.growth-legend i.tables,
+.growth-line.tables {
+  background: rgb(var(--pearl-rgb) / 50%);
+  stroke: rgb(var(--pearl-rgb) / 40%);
+}
+
+.growth-box {
+  min-height: 0;
+  padding: 0 8px 4px;
+}
+
+.growth-chart {
+  display: block;
+}
+
+.growth-line {
+  fill: none;
+  stroke-width: 1.6;
+  vector-effect: non-scaling-stroke;
+}
+
+.growth-line.metrics {
+  stroke-width: 2;
+  filter: drop-shadow(0 0 4px rgb(var(--metal-rgb) / 70%));
+}
+
+.growth-grid line {
+  stroke: rgb(255 255 255 / 5%);
+  vector-effect: non-scaling-stroke;
+}
+
+.growth-grid text,
+.growth-mark text {
+  fill: var(--muted);
+  font-family: var(--font-display);
+  font-size: 11px;
+}
+
+.growth-mark circle {
+  fill: rgb(var(--shine-rgb));
+  stroke: rgb(8 13 17);
+  stroke-width: 1.5;
+}
+
+.growth-mark circle[data-origin='conversation'] {
+  fill: #69e0a8;
+}
+
+.growth-mark circle[data-origin='change'] {
+  fill: var(--alert);
+}
+
+.overview-recent {
+  padding-bottom: 10px;
+  border-radius: var(--radius-card);
+}
+
+.overview-recent .panel-head {
+  padding: 14px 16px 0;
+}
+
+.overview-recent ul {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  margin: 8px 8px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.overview-recent button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 8px;
+  overflow: hidden;
+  border-radius: 8px;
+  color: rgb(var(--shine-rgb) / 85%);
+  font-size: 13px;
+  text-align: left;
+}
+
+.overview-recent button svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.overview-recent button span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.overview-recent button:hover {
+  color: var(--ink);
+  background: rgb(255 255 255 / 6%);
+}
+
+.overview-recent .panel-head svg {
+  color: var(--muted);
+}
+
+/* The question bar floats over the bottom of the canvas. */
+.ask-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 22px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(760px, calc(100% - 48px));
+  padding: 8px 8px 8px 22px;
+  border-radius: 18px;
+  transform: translateX(-50%);
+}
+
+.ask-bar input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  font-size: 14.5px;
+}
+
+.ask-bar input::placeholder {
+  color: rgb(var(--pearl-rgb) / 55%);
+}
+
+.ask-bar button {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  color: #06232b;
+  background: linear-gradient(180deg, #bff0fa, var(--brand));
+  box-shadow: 0 0 18px rgb(var(--metal-rgb) / 35%);
+}
+
+.ask-bar button:disabled {
+  color: var(--muted);
+  background: rgb(255 255 255 / 8%);
+  box-shadow: none;
+}
+
+.popover-figures {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 0 0 14px;
+}
+
+.popover-figures div {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgb(0 0 0 / 22%);
+}
+
+.popover-figures dt {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.popover-figures dd {
+  margin: 2px 0 0;
+  font-size: 22px;
+}
+
+.popover-row .of {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.popover-note.warm {
+  color: var(--warning-ink);
+}
+
+@media (max-width: 1180px) {
+  .overview {
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: auto auto auto;
+    height: auto;
+    overflow: visible;
+  }
+
+  .overview-graph {
+    grid-column: 1 / 3;
+    grid-row: auto;
+    min-height: 520px;
+  }
+
+  .overview-growth {
+    grid-row: auto;
+    min-height: 200px;
+  }
+
+  .overview-links {
+    display: none;
+  }
+
+  .overview-rail {
+    grid-column: 1 / 3;
+    grid-row: auto;
+  }
+}
+
+.overview .empty-source {
+  display: grid;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.empty-actions {
+  display: flex;
+  gap: 8px;
+}

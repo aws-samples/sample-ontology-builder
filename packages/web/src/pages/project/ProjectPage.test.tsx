@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, vi } from 'vitest';
 import { useState } from 'react';
-import { HeaderSlotContext } from '../../app/HeaderSlot';
+import { HeaderCenterContext, HeaderSlotContext } from '../../app/HeaderSlot';
 import { ProjectPage } from './ProjectPage';
 
 const project = { id: 'p1', name: '게임 분석', description: '', role: 'owner' };
@@ -55,11 +55,15 @@ type Question = {
 /** The page with the top bar's slot around it, as the app shell gives it. */
 function WithHeader() {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const [center, setCenter] = useState<HTMLElement | null>(null);
   return (
-    <HeaderSlotContext.Provider value={slot}>
-      <div ref={setSlot} />
-      <ProjectPage />
-    </HeaderSlotContext.Provider>
+    <HeaderCenterContext.Provider value={center}>
+      <HeaderSlotContext.Provider value={slot}>
+        <div ref={setCenter} />
+        <div ref={setSlot} />
+        <ProjectPage />
+      </HeaderSlotContext.Provider>
+    </HeaderCenterContext.Provider>
   );
 }
 
@@ -138,16 +142,13 @@ afterEach(() => {
   replies.length = 0;
 });
 
-test('a source opens inside the sources window, on what its analysis learned', async () => {
+test('a source card opens a popover, and from it the source on its own', async () => {
   const router = renderPage([source]);
 
-  const row = await screen.findByRole('button', { name: '데이터베이스 보기' });
-  expect(await within(row).findByText('1')).toBeInTheDocument();
-  await userEvent.click(row);
-
-  const dialog = screen.getByRole('dialog', { name: '데이터베이스' });
-  expect(within(dialog).getByText('dw · meta · 테이블 17개')).toBeInTheDocument();
-  await userEvent.click(within(dialog).getByRole('button', { name: /분석·지식 보기/ }));
+  await userEvent.click(await screen.findByRole('button', { name: /데이터베이스 게임 DW/ }));
+  const popover = screen.getByRole('dialog', { name: '게임 DW' });
+  expect(within(popover).getByText('테이블')).toBeInTheDocument();
+  await userEvent.click(within(popover).getByRole('button', { name: '펼쳐 보기' }));
 
   const detail = await screen.findByRole('dialog', { name: '게임 DW' });
   expect(
@@ -156,7 +157,7 @@ test('a source opens inside the sources window, on what its analysis learned', a
   await userEvent.click(await within(detail).findByRole('button', { name: /매출내역/ }));
   expect(within(detail).getByText('결제 1건')).toBeInTheDocument();
   expect(within(detail).getByText('base_dt + id')).toBeInTheDocument();
-  expect(router.state.location.pathname).toBe('/projects/p1');
+  expect(router.state.location.search).toBe('?view=source&id=source-1');
 });
 
 test('a question is asked once knowledge is active, and waits for its answer', async () => {
@@ -175,36 +176,31 @@ test('without knowledge the question box explains why it is closed', async () =>
   expect(await screen.findByPlaceholderText(/분석이 끝난 뒤/)).toBeDisabled();
 });
 
-test('the directory leads to each source kind and back', async () => {
+test('the views open over the overview, and the path leads back', async () => {
   renderPage([]);
 
-  await userEvent.click(await screen.findByRole('button', { name: '소스 살펴보기' }));
-  const dialog = screen.getByRole('dialog', { name: '소스' });
-  await userEvent.click(within(dialog).getByRole('button', { name: '문서 보기' }));
-  expect(
-    await within(screen.getByRole('dialog', { name: '문서' })).findByText(
-      /아직 올린 문서가 없습니다/,
-    ),
-  ).toBeInTheDocument();
+  const views = await screen.findByRole('navigation', { name: '보기' });
+  await userEvent.click(within(views).getByRole('button', { name: '문서' }));
+  const documents = await screen.findByRole('dialog', { name: '문서' });
+  expect(await within(documents).findByText(/아직 올린 문서가 없습니다/)).toBeInTheDocument();
 
-  await userEvent.click(screen.getByRole('button', { name: '소스 목록' }));
-  expect(screen.getByRole('dialog', { name: '소스' })).toBeInTheDocument();
+  await userEvent.click(within(documents).getByRole('button', { name: '개요' }));
+  expect(screen.queryByRole('dialog', { name: '문서' })).toBeNull();
 });
 
-test('an empty database view offers to connect, and connecting opens the form', async () => {
+test('with no database the overview offers to connect, and connecting opens the form', async () => {
   renderPage([]);
 
-  await userEvent.click(await screen.findByRole('button', { name: '데이터베이스 보기' }));
-  await userEvent.click(screen.getByRole('button', { name: '연결하기' }));
-
+  await userEvent.click(await screen.findByRole('button', { name: '연결하기' }));
   expect(screen.getByRole('dialog', { name: '데이터베이스 연결' })).toBeInTheDocument();
 });
 
 test('viewers cannot connect', async () => {
   renderPage([], 'viewer');
 
-  await userEvent.click(await screen.findByRole('button', { name: '데이터베이스 보기' }));
+  expect(await screen.findByText(/편집 권한이 있는 사람/)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '연결하기' })).toBeNull();
+  expect(screen.getByRole('button', { name: '데이터베이스 연결' })).toBeDisabled();
 });
 
 test('an analysis in progress shows where it is, without opening anything', async () => {
@@ -228,7 +224,7 @@ test('an analysis in progress shows where it is, without opening anything', asyn
     ],
   );
   expect(
-    await screen.findByRole('button', { name: /분석 중 · 의미 해석 9\/17/ }),
+    await screen.findByRole('button', { name: /게임 DW · 분석 중 · 의미 해석 9\/17/ }),
   ).toBeInTheDocument();
 });
 
@@ -254,8 +250,8 @@ test('an unknown word is asked back, and the chosen meaning is sent to be learne
   };
   renderPage([source], 'owner', [clarifying]);
 
-  await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
-  await userEvent.click(await screen.findByRole('menuitem', { name: /term_01 매출/ }));
+  // The latest conversations are on the overview; one opens where it was left.
+  await userEvent.click(await screen.findByRole('button', { name: /term_01 매출/ }));
   expect(await screen.findByText("'term_01'는 어떤 게임인가요?")).toBeInTheDocument();
   await userEvent.click(screen.getAllByRole('radio')[0]);
   await userEvent.click(screen.getByRole('button', { name: '지식에 더하고 다시 묻기' }));
