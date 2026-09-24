@@ -41,6 +41,10 @@ class Quote(BaseModel):
     )
 
 
+# A quote given as bare words is found in the batch's segments, the same way.
+Cited = Quote | str
+
+
 class NewConcept(BaseModel):
     name: str = Field(description="영문 snake_case, 예: team, policy, event")
     label: str = Field(description="한국어 이름")
@@ -51,7 +55,7 @@ class NewConcept(BaseModel):
 class ExtractedAttribute(BaseModel):
     name: str = Field(description="속성 이름(한국어), 예: 출시일, 담당자, 가격")
     value: str
-    quote: Quote
+    quote: Cited
 
 
 class ExtractedEntity(BaseModel):
@@ -65,7 +69,7 @@ class ExtractedEntity(BaseModel):
         default=None, description="기존 개념 어디에도 맞지 않을 때만"
     )
     attributes: list[ExtractedAttribute] = []
-    mentions: list[Quote] = Field(min_length=1)
+    mentions: list[Cited] = Field(min_length=1)
 
 
 class NewRelation(BaseModel):
@@ -81,7 +85,7 @@ class ExtractedRelation(BaseModel):
     predicate: str = Field(description="relation_types의 name, 새 관계면 new_relation.name")
     new_relation: NewRelation | None = None
     object: str = Field(description="목적어 개체의 ref")
-    quote: Quote
+    quote: Cited
 
 
 class ExtractedStatement(BaseModel):
@@ -94,7 +98,7 @@ class ExtractedStatement(BaseModel):
     )
     text: str = Field(description="문서가 말하는 것을 한국어 한 문장으로")
     entities: list[str] = Field(default=[], description="관련 개체 ref")
-    quote: Quote
+    quote: Cited
 
 
 class Extraction(BaseModel):
@@ -302,11 +306,16 @@ def validate(
     by_index = {s.index: s for s in segments}
     rejected: list[str] = []
 
-    def evidence(quote: Quote, what: str) -> Evidence | None:
-        segment = by_index.get(quote.segment)
-        found = locate(segment, quote.quote) if segment else None
+    def evidence(quote: Cited, what: str) -> Evidence | None:
+        if isinstance(quote, str):
+            found = next((e for s in segments if (e := locate(s, quote))), None)
+            where, words = "이 조각들", quote
+        else:
+            segment = by_index.get(quote.segment)
+            found = locate(segment, quote.quote) if segment else None
+            where, words = f"조각 {quote.segment}", quote.quote
         if found is None:
-            rejected.append(f"{what}: 조각 {quote.segment}에 없는 인용 {quote.quote[:80]!r}")
+            rejected.append(f"{what}: {where}에 없는 인용 {words[:80]!r}")
         return found
 
     classes: dict[str, ClassProposal] = {}

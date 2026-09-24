@@ -323,3 +323,15 @@ def test_a_name_found_in_the_concepts_table_is_that_row():
     [country] = resolved.entities
     assert (country.link.iri, country.link.by) == ("urn:knoria:p:entity/country/KR", "key")
     assert country.link.reason in {"country.kr_nm = 한국", "country.cd = KR"}
+
+
+def test_a_quote_given_as_bare_words_is_found_in_the_batch():
+    item = extraction().model_copy(
+        update={
+            "statements": [
+                ExtractedStatement(kind="rule", text="x", quote="NPU는 첫 결제일이 기준일인 유저")
+            ]
+        }
+    )
+    part = validate(item, SEGMENTS, {"game"}, set(), "b1-")
+    assert part.statements[0].evidence.segment == 1
