@@ -17,10 +17,35 @@ export default {
   noMatch: 'No projects match',
   noMatchHint: 'Try another search.',
   create: {
+    intro:
+      'A project is one area of work. Connect its databases and documents, and their concepts and relations are woven into one body of knowledge; ask questions on it and get answers with their evidence.',
     name: 'Name',
+    namePlaceholder: 'e.g. Game revenue and players',
+    nameHint: 'A name the people you work with will recognise.',
     description: 'Description',
+    descriptionPlaceholder:
+      'e.g. Ask about revenue, paying players and currency flows across our games.',
+    descriptionHint:
+      'Say what you want to learn, so colleagues see what this project is for. You can change it later.',
+    nextTitle: 'Once it is made',
+    next: {
+      connect: {
+        title: 'Connect data',
+        caption: 'Connect Glue, S3 Tables, JDBC or CSV; its tables are analysed into knowledge',
+      },
+      documents: {
+        title: 'Upload documents',
+        caption: 'Concepts and definitions are drawn from policies and plans and tied to the data',
+      },
+      ask: {
+        title: 'Ask',
+        caption:
+          'Ask in words: answered through the knowledge in SQL; unknown words are asked back and learned',
+      },
+    },
     cancel: 'Cancel',
     submit: 'Create',
+    creating: 'Creating',
   },
   welcome: {
     greetingName: 'Welcome, {{name}}',

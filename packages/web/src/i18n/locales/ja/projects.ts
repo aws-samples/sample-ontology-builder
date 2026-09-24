@@ -17,10 +17,33 @@ export default {
   noMatch: '一致するプロジェクトがありません',
   noMatchHint: '別のキーワードを入力してください。',
   create: {
+    intro:
+      'プロジェクトはひとつの業務領域です。データベースと文書を接続すると、その中の概念と関係がひとつのナレッジにまとまり、そのナレッジの上で質問して根拠のある答えを得られます。',
     name: '名前',
+    namePlaceholder: '例: ゲーム売上・ユーザー分析',
+    nameHint: '一緒に使う人がわかりやすい名前にしてください。',
     description: '説明',
+    descriptionPlaceholder: '例: 各ゲームの売上、課金ユーザー、通貨の流れについて質問します。',
+    descriptionHint:
+      '何を知りたいかを書いておくと、同僚がこのプロジェクトを理解しやすくなります。あとで変更できます。',
+    nextTitle: '作成したあとは',
+    next: {
+      connect: {
+        title: 'データを接続',
+        caption: 'Glue・S3 Tables・JDBC・CSV を接続すると、テーブルを分析してナレッジを作ります',
+      },
+      documents: {
+        title: '文書をアップロード',
+        caption: 'ポリシーや企画書から概念と定義を取り出し、データにつなげます',
+      },
+      ask: {
+        title: '質問する',
+        caption: '言葉で聞くとナレッジを通して SQL で答え、知らない言葉は聞き返して学びます',
+      },
+    },
     cancel: 'キャンセル',
     submit: '作成',
+    creating: '作成中',
   },
   welcome: {
     greetingName: '{{name}}さん、ようこそ',

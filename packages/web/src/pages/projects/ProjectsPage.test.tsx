@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, vi } from 'vitest';
@@ -79,4 +79,37 @@ test('a search with no matches keeps the list layout', async () => {
   await userEvent.type(await screen.findByLabelText('프로젝트 검색'), '없는이름');
   expect(screen.getByText('일치하는 프로젝트가 없습니다')).toBeInTheDocument();
   expect(screen.getByRole('heading', { name: /모든 프로젝트/ })).toBeInTheDocument();
+});
+
+test('a new project says what it is for, and opens once made', async () => {
+  const created = project('project-new', '게임 매출', '2026-09-25T00:00:00Z');
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url: string, init?: RequestInit) =>
+      init?.method === 'POST'
+        ? new Response(JSON.stringify(created), { status: 201 })
+        : new Response(JSON.stringify({ projects: [] })),
+    ),
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const router = createMemoryRouter([
+    { path: '/', element: <ProjectsPage /> },
+    { path: '/projects/:projectId', element: <p>opened</p> },
+  ]);
+  render(
+    <SessionContext.Provider value={{ name: '' }}>
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </SessionContext.Provider>,
+  );
+  await userEvent.click(await screen.findByRole('button', { name: '첫 프로젝트 만들기' }));
+  const dialog = screen.getByRole('dialog', { name: '새 프로젝트' });
+  expect(within(dialog).getByText(/프로젝트는 하나의 업무 영역입니다/)).toBeInTheDocument();
+  expect(within(dialog).getByText('데이터 연결')).toBeInTheDocument();
+  await userEvent.type(within(dialog).getByLabelText(/이름/), '게임 매출');
+  expect(within(dialog).getByText('5/80')).toBeInTheDocument();
+  await userEvent.click(within(dialog).getByRole('button', { name: '만들기' }));
+  expect(await screen.findByText('opened')).toBeInTheDocument();
+  expect(router.state.location.pathname).toBe('/projects/project-new');
 });

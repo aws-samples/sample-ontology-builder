@@ -332,6 +332,87 @@
   padding: 10px 20px 20px;
 }
 
+.create-project-intro {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.create-project-mark {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  background: rgb(var(--teal-rgb) / 22%);
+  color: var(--brand);
+}
+
+.create-project-label {
+  display: flex;
+  justify-content: space-between;
+}
+
+.create-project-label small {
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.create-project-next {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgb(var(--shine-rgb) / 3%);
+}
+
+.create-project-next h3 {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.create-project-next ol {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: next;
+}
+
+.create-project-next li {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.create-project-next li svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--brand);
+}
+
+.create-project-next li span {
+  display: grid;
+  gap: 1px;
+}
+
+.create-project-next strong {
+  font-size: 12.5px;
+}
+
+.create-project-next small {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
 .create-project-error {
   color: var(--danger-ink);
   font-size: 12px;
