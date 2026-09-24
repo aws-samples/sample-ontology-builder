@@ -102,6 +102,11 @@ class Column:
         return f"{self.table_id}.{self.name}"
 
 
+def dated_share(profile: ColumnProfile) -> float:
+    values = [v.value for v in profile.values if v.value not in SENTINELS]
+    return sum(bool(_DATE.match(v)) for v in values) / len(values) if values else 0.0
+
+
 def _key_like(profile: ColumnProfile) -> bool:
     values = [v.value for v in profile.values]
     if not values or not profile.type.lower().startswith(_KEY_TYPES):
@@ -553,13 +558,39 @@ def is_reference(table: TableProfile) -> bool:
     )
 
 
+# A load stamp or two is when the partition was written; more are when its rows happened.
+LOG_STAMPS = 3
+
+
+def logs_its_day(table: TableProfile) -> bool:
+    """A dated table whose rows are stamped throughout the day it holds is a log of that
+    day's events. A dimension reloaded daily carries dates from its history instead."""
+    key = date_key(table)
+    if key is None:
+        return False
+    day = _day(key[1])
+    assert day is not None
+    for column in table.columns:
+        if column.name == key[0] or column.distinct < LOG_STAMPS:
+            continue
+        stamped = [v.value for v in column.values if _DATE.match(v.value)]
+        if not stamped or len(stamped) < len(column.values) * DATE_SHARE:
+            continue
+        days = [_day(v[:10] if "-" in v[:5] else v[:8]) for v in stamped]
+        if all(d is not None and abs((d - day).days) <= 1 for d in days):
+            return True
+    return False
+
+
 def is_dictionary(table: TableProfile) -> bool:
     """Small enough to read whole for code groups: its newest partition, when it has
-    dated partitions (a dimension reloaded every day is a dictionary too)."""
+    dated partitions (a dimension reloaded every day is a dictionary too; a small log of
+    one day's events is not)."""
     return (
         table.status in {"profiled", "partial"}
         and table.partition_rows is not None
         and 0 < table.partition_rows <= DICTIONARY_MAX_ROWS
+        and not logs_its_day(table)
     )
 
 

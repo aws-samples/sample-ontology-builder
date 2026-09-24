@@ -345,3 +345,46 @@ def test_a_small_dated_dimension_is_read_as_a_dictionary_of_its_newest_day():
     assert any('FROM "db"."svc_dim" WHERE "dt" = \'2026-09-01\' LIMIT' in sql for sql in asked)
     for sql in asked:
         sqlglot.parse_one(sql, read="trino")
+
+
+def test_a_small_log_of_one_day_is_not_a_dictionary_but_a_reloaded_dimension_is():
+    from knoria_core.analysis.link import is_dictionary
+
+    stamps = [f"2026-07-29 0{h}:15:00" for h in range(6)]
+    log = daily("refunds", rows=32).model_copy(
+        update={
+            "columns": [
+                column("base_dt", ["2026-07-29"], counts=[32]),
+                column("refund_dtm", stamps),
+                column("market_cd", ["GOOGLE", "APPLE"], counts=[20, 12]),
+            ]
+        }
+    )
+    dimension = daily("svc_dim", rows=3000).model_copy(
+        update={
+            "columns": [
+                column("base_dt", ["2026-07-29"], counts=[3000]),
+                column("dim_cd", ["A1", "A2", "A3"]),
+                column("reg_dt", ["2024-01-03", "2025-06-01", "2026-02-11"]),
+                # When the day's copy was loaded: one stamp, not the rows' own times.
+                column("work_dtm", ["2026-07-29 03:00:00"], counts=[3000]),
+            ]
+        }
+    )
+    assert not is_dictionary(log)
+    assert is_dictionary(dimension)
+
+
+def test_a_time_does_not_name_codes():
+    from knoria_core.knowledge.assemble import label_column
+
+    dictionary = table(
+        "codes",
+        [
+            column("code", ["A", "B", "C"]),
+            column("name", ["가", "나"], counts=[2, 1]),
+            column("paid_dtm", ["2026-07-29 01:00:00", "2026-07-29 02:00:00", "2026-07-29 03:00"]),
+        ],
+        rows=3,
+    )
+    assert label_column(dictionary, "code", set()) == "name"

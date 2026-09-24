@@ -5,7 +5,7 @@ from collections import defaultdict
 from datetime import UTC, datetime
 
 from knoria_core.analysis.interpret import InterpretationResult
-from knoria_core.analysis.link import SENTINELS, Relationship
+from knoria_core.analysis.link import DATE_SHARE, SENTINELS, Relationship, dated_share
 from knoria_core.analysis.profile import TableProfile
 from knoria_core.knowledge.model import (
     CodeDomain,
@@ -51,6 +51,8 @@ def label_column(
         values = [v.value for v in column.values if v.value not in SENTINELS]
         if not values or all(v.lstrip("-").replace(".", "").isdigit() for v in values):
             continue
+        if dated_share(column) >= DATE_SHARE:
+            continue  # a time is when, not what a code is called
         korean = sum(bool(_HANGUL.search(v)) for v in values) / len(values)
         rank = (column.distinct, korean)
         if best is None or rank > best[0]:
