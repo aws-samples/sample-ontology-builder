@@ -735,7 +735,7 @@
   grid-row: 1 / -1;
   min-height: 0;
   padding: 26px 28px;
-  overflow-y: auto;
+  overflow: hidden;
   border: 1px solid rgb(var(--shine-rgb) / 12%);
   border-radius: 26px;
   background:
@@ -749,6 +749,27 @@
   transform-origin: 0% 50%;
   animation: stage-panel 560ms cubic-bezier(0.16, 1, 0.3, 1) 60ms both;
   scrollbar-width: none;
+}
+
+/* The panel is the document's full height: its reader and its analysis fill it, each
+   scrolling on its own. */
+.documents-detail-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.documents-detail-panel .document-detail {
+  flex: 1;
+  min-height: 0;
+}
+
+.documents-detail-panel .document-body {
+  min-height: 0;
+}
+
+.documents-detail-panel .document-analysis {
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .documents-detail-panel .document-head {
