@@ -160,6 +160,7 @@ def create_app(
         runner.model_client = model_client
     if query_factory:
         runner.query_factory = query_factory
+    runner.scopes = app.state.projects.scope_of
     # The API learns a confirmed term itself; questions are answered in the worker.
     app.state.question_runner = runner
     app.state.question_starter = (

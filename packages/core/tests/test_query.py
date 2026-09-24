@@ -772,3 +772,32 @@ def test_a_key_several_tables_exclude_by_is_checked_once_against_the_fullest():
     )
     [only] = inherited_exclusions(snapshot, snapshot.table("dw.sales"))
     assert only.parent_table == "dw.user_mst"
+
+
+def test_a_person_sees_the_knowledge_without_what_their_scope_keeps_from_them():
+    from knoria_core.query.firewall import EVERYTHING, DataScope, visible
+
+    assert visible(SNAPSHOT, EVERYTHING) is SNAPSHOT
+    scope = DataScope(
+        tables=frozenset({"dw.sales", "meta.server"}),
+        denied_columns=frozenset({"dw.sales.amt"}),
+    )
+    seen = visible(SNAPSHOT, scope)
+    assert [t.id for t in seen.tables] == ["dw.sales", "meta.server"]
+    assert "amt" not in {c.name for c in seen.table("dw.sales").columns}
+    # The country join goes with the country table; the server join stays.
+    assert [j.id for j in seen.joins] == ["j2"]
+    # Metrics over the hidden amount go; a count of payers stays.
+    assert [m.name for m in seen.metrics] == ["payers"]
+    # A dictionary on a table not shown goes, and the column no longer names it.
+    assert seen.code_domains == []
+    assert (
+        seen.table("dw.sales")
+        .columns[[c.name for c in seen.table("dw.sales").columns].index("user_type_cd")]
+        .code_domain
+        is None
+    )
+    # Nothing is written over the amount, whatever asks.
+    spec = QuerySpec(answerable=True, measures=[Measure(metric="dw.sales.revenue", label="매출")])
+    with pytest.raises(CompileError):
+        compile_spec(seen, spec)

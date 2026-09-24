@@ -47,7 +47,7 @@ from knoria_core.knowledge.edit import TermAdd, apply_changes
 from knoria_core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from knoria_core.knowledge.steward import Check, MeasureInput, measure
 from knoria_core.query.answer import Answer, answer
-from knoria_core.query.firewall import EVERYTHING, DataScope, guard_sql
+from knoria_core.query.firewall import EVERYTHING, DataScope, guard_sql, visible
 from knoria_core.query.terms import (
     term_from_assumption,
     term_from_option,
@@ -84,6 +84,8 @@ class QuestionRunner:
     query_factory: QueryFactory = source_query
     # Where a word someone taught waits for review.
     changes: ChangeRepository = field(default_factory=InMemoryChangeRepository)
+    # What of the data each member may read: (project, user) -> scope.
+    scopes: Callable[[str, str], DataScope] = lambda _project, _user: EVERYTHING
 
     def run(self, event: dict[str, Any]) -> dict[str, Any]:
         question = self.questions.get(event["project_id"], event["question_id"])
@@ -108,7 +110,13 @@ class QuestionRunner:
             for q in self.questions.in_conversation(question.project_id, question.conversation_id)
             if q.asked_at < question.asked_at and q.status in {"answered", "clarified"}
         ][-4:]
-        result = self.ask(question.project_id, question.question, snapshot, earlier)
+        result = self.ask(
+            question.project_id,
+            question.question,
+            snapshot,
+            earlier,
+            self.scopes(question.project_id, question.asked_by),
+        )
         return question.model_copy(
             update={
                 "status": result.status,
@@ -162,13 +170,15 @@ class QuestionRunner:
         return KnowledgeAdded(term=term.term, meaning=term.meaning, change_id=change.id)
 
     def snapshot(self, project_id: str, user: str | None = None) -> KnowledgeSnapshot:
-        """The active knowledge; for `user`, with the words they taught that wait for review."""
+        """The active knowledge; for `user`, as their scope lets them see it, with the
+        words they taught that wait for review."""
         version = self.knowledge.active(project_id)
         if version is None:
             raise LookupError("아직 반영된 지식이 없습니다.")
         snapshot = load_snapshot(self.artifacts, version)
         if user is None:
             return snapshot
+        snapshot = visible(snapshot, self.scopes(project_id, user))
         taught = [
             change
             for pending in reversed(self.changes.list(project_id))
@@ -181,7 +191,8 @@ class QuestionRunner:
     def measure(self, project_id: str, user: str, request: MeasureInput) -> Check:
         """A steward's measurement over the knowledge its person sees."""
         snapshot = self.snapshot(project_id, user)
-        return measure(snapshot, request, self.sql_runner(project_id, snapshot))
+        scope = self.scopes(project_id, user)
+        return measure(snapshot, request, self.sql_runner(project_id, snapshot, scope))
 
     def ask(
         self,
@@ -189,13 +200,14 @@ class QuestionRunner:
         text: str,
         snapshot: KnowledgeSnapshot,
         history: list[dict[str, str]] | None = None,
+        scope: DataScope = EVERYTHING,
     ) -> Answer:
         return answer(
             text,
             snapshot,
             client=self.model_client(),
             model_id=self.model_id,
-            run_sql=self.sql_runner(project_id, snapshot),
+            run_sql=self.sql_runner(project_id, snapshot, scope),
             today=datetime.now(LOCAL_ZONE).date(),
             history=history,
         )

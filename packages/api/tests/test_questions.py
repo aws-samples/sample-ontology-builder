@@ -335,3 +335,49 @@ def test_sql_that_writes_or_reads_beyond_the_knowledge_never_reaches_the_source(
     assert source_queries.sql == []
     run(table, f"SELECT count(*) FROM {table}")
     assert len(source_queries.sql) == 1
+
+
+def test_owners_decide_what_of_the_data_each_member_reads(
+    app, client, project_id, as_user, model, source_queries
+):
+    client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "DW", "config": CONFIG},
+        headers=as_user("alice"),
+    )
+    app.state.projects.add_member(project_id, "vera", Role.VIEWER)
+    table = ROWS_METRIC.rsplit(".", 1)[0]
+    members = f"/projects/{project_id}/members"
+
+    assert client.get(members, headers=as_user("vera")).status_code == 403
+    scoped = client.put(
+        f"{members}/vera/scope", json={"tables": [], "denied_columns": []}, headers=as_user("alice")
+    )
+    assert scoped.json() == {"sub": "vera", "role": "viewer", "tables": [], "denied_columns": []}
+    assert (
+        client.put(
+            f"{members}/alice/scope", json={"tables": []}, headers=as_user("alice")
+        ).status_code
+        == 400
+    )
+    assert (
+        client.put(
+            f"{members}/nobody/scope", json={"tables": []}, headers=as_user("alice")
+        ).status_code
+        == 404
+    )
+    listed = client.get(members, headers=as_user("alice")).json()["members"]
+    assert {m["sub"]: m["tables"] for m in listed} == {"alice": None, "vera": []}
+
+    # Vera's knowledge has no table she may not read; nothing runs on it for her.
+    runner = app.state.question_runner
+    assert runner.snapshot(project_id, "vera").tables == []
+    assert table in {t.id for t in runner.snapshot(project_id, "alice").tables}
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
+    source_queries.sql.clear()
+    asked = ask(client, project_id, as_user("vera"))
+    question = client.get(
+        f"/projects/{project_id}/questions/{asked.json()['id']}", headers=as_user("vera")
+    ).json()
+    assert question["status"] != "answered"
+    assert source_queries.sql == []

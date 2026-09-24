@@ -18,6 +18,7 @@ from knoria_api.knowledge_store import DynamoKnowledgeRepository
 from knoria_api.ontop_engine import ontop_engine
 from knoria_api.question_store import DynamoQuestionRepository, OntopRun
 from knoria_api.questions import QuestionRunner
+from knoria_api.repository import DynamoProjectRepository
 from knoria_api.settings import get_settings
 from knoria_api.source_store import DynamoSourceRepository
 from knoria_core.analysis.athena import AthenaTarget, QueryResult
@@ -80,6 +81,7 @@ def _questions() -> QuestionRunner:
         sources=DynamoSourceRepository(settings.table_name),
         model_id=settings.llm_model_id,
         changes=DynamoChangeRepository(settings.table_name),
+        scopes=DynamoProjectRepository(settings.table_name).scope_of,
     )
 
 

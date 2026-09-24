@@ -12,6 +12,7 @@ import sqlglot
 from sqlglot import exp
 
 from knoria_core.analysis.athena import QueryFailed
+from knoria_core.knowledge.model import KnowledgeSnapshot
 
 # Statements that change something, wherever they appear in the tree.
 _WRITES = (
@@ -117,3 +118,92 @@ def _check_columns(
         for table in tables:
             if column.name in denied[table]:
                 raise Refused(f"{table}.{column.name}을(를) 볼 권한이 없습니다.")
+
+
+def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
+    """The knowledge as one person may see it: without the tables and columns their
+    scope keeps them from, and everything built on them (joins, metrics, dictionaries,
+    concept bindings, what terms point at). What they are asked is planned on this, so
+    no answer is written over what they cannot read; guard_sql still checks the SQL."""
+    if scope == EVERYTHING:
+        return snapshot
+    shown = {t.id for t in snapshot.tables if scope.allows(t.id)}
+
+    def ok(table: str | None, *columns: str | None) -> bool:
+        if table is None:
+            return True
+        denied = scope.denied_in(table)
+        return table in shown and not any(c in denied for c in columns if c)
+
+    domains = [
+        d
+        for d in snapshot.code_domains
+        if ok(d.table, d.code_column, d.label_column, *(c for c, _ in d.conditions))
+    ]
+    domain_ids = {d.id for d in domains}
+    tables = []
+    for table in snapshot.tables:
+        if table.id not in shown:
+            continue
+        denied = scope.denied_in(table.id)
+        columns = [
+            c.model_copy(
+                update={"code_domain": c.code_domain if c.code_domain in domain_ids else None}
+            )
+            for c in table.columns
+            if c.name not in denied
+        ]
+        keyed = not denied & set(table.key_columns)
+        tables.append(
+            table.model_copy(
+                update={
+                    "columns": columns,
+                    "grain_columns": [c for c in table.grain_columns if c not in denied],
+                    "key_columns": table.key_columns if keyed else [],
+                    "key_verified": table.key_verified and keyed,
+                    "unique_sets": [s for s in table.unique_sets if not denied & set(s)],
+                }
+            )
+        )
+    joins = [
+        j
+        for j in snapshot.joins
+        if ok(j.child_table, *(c for c, _ in j.pairs), *(j.aligned_on or ()))
+        and ok(j.parent_table, *(p for _, p in j.pairs), *(c for c, _ in j.parent_conditions))
+    ]
+    metrics = [
+        m
+        for m in snapshot.metrics
+        if ok(m.table, m.target_column, m.time_column, *(f.column for f in m.filters))
+    ]
+    metric_ids = {m.id for m in metrics}
+    metrics = [m for m in metrics if m.divide_by is None or m.divide_by in metric_ids]
+    concepts = []
+    for concept in snapshot.concepts:
+        bindings = [b for b in concept.bindings if ok(b.table, *b.columns)]
+        if concept.bindings and not bindings:
+            continue
+        concepts.append(concept.model_copy(update={"bindings": bindings}))
+    names = {c.name for c in concepts}
+    relations = [
+        r
+        for r in snapshot.concept_relations
+        if ok(r.table, *r.columns) and r.subject in names and r.object in names
+    ]
+    terms = []
+    for term in snapshot.terms:
+        refers = [r for r in term.refers if ok(r.table, r.column)]
+        if term.refers and not refers:
+            continue
+        terms.append(term.model_copy(update={"refers": refers}))
+    return snapshot.model_copy(
+        update={
+            "tables": tables,
+            "joins": joins,
+            "code_domains": domains,
+            "concepts": concepts,
+            "concept_relations": relations,
+            "metrics": metrics,
+            "terms": terms,
+        }
+    )

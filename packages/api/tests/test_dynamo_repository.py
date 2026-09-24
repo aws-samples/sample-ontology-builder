@@ -83,3 +83,25 @@ def test_added_members_see_the_project_with_their_role(repo):
 
     assert repo.role_of("project-001", "bob") is Role.VIEWER
     assert repo.list_for("bob") == [(project(1), Role.VIEWER)]
+
+
+def test_a_members_scope_is_kept_on_their_membership(repo):
+    from knoria_core.query.firewall import EVERYTHING, DataScope
+
+    repo.create(project(1), owner_sub="alice")
+    repo.add_member("project-001", "vera", Role.VIEWER)
+    assert repo.scope_of("project-001", "vera") == EVERYTHING
+
+    only = DataScope(tables=frozenset({"dw.sales"}), denied_columns=frozenset({"dw.sales.amt"}))
+    assert repo.set_scope("project-001", "vera", only)
+    assert repo.scope_of("project-001", "vera") == only
+    # Every table again, still without the amount.
+    wide = DataScope(denied_columns=frozenset({"dw.sales.amt"}))
+    assert repo.set_scope("project-001", "vera", wide)
+    assert repo.scope_of("project-001", "vera") == wide
+    assert not repo.set_scope("project-001", "nobody", only)
+    assert repo.role_of("project-001", "nobody") is None
+    assert {(m.sub, m.role, m.scope) for m in repo.members("project-001")} == {
+        ("alice", Role.OWNER, EVERYTHING),
+        ("vera", Role.VIEWER, wide),
+    }

@@ -9,6 +9,7 @@ import boto3
 from boto3.dynamodb.conditions import Key
 
 from knoria_api.access import Role
+from knoria_core.query.firewall import EVERYTHING, DataScope
 
 
 @dataclass(frozen=True)
@@ -18,6 +19,14 @@ class Project:
     description: str
     created_at: datetime
     updated_at: datetime
+
+
+@dataclass(frozen=True)
+class Member:
+    sub: str
+    role: Role
+    # What of the data the member may read; owners always read everything.
+    scope: DataScope = EVERYTHING
 
 
 class ProjectRepository(Protocol):
@@ -33,6 +42,13 @@ class ProjectRepository(Protocol):
     def list_for(self, sub: str) -> list[tuple[Project, Role]]:
         """Projects the user is a member of, with their role in each."""
 
+    def members(self, project_id: str) -> list[Member]: ...
+
+    def scope_of(self, project_id: str, sub: str) -> DataScope: ...
+
+    def set_scope(self, project_id: str, sub: str, scope: DataScope) -> bool:
+        """False when `sub` is not a member."""
+
 
 class InMemoryProjectRepository:
     """Contents are lost on restart."""
@@ -40,6 +56,7 @@ class InMemoryProjectRepository:
     def __init__(self) -> None:
         self._projects: dict[str, Project] = {}
         self._roles: dict[tuple[str, str], Role] = {}
+        self._scopes: dict[tuple[str, str], DataScope] = {}
 
     def create(self, project: Project, owner_sub: str) -> None:
         self._projects[project.id] = project
@@ -61,6 +78,22 @@ class InMemoryProjectRepository:
             if member == sub
         ]
 
+    def members(self, project_id: str) -> list[Member]:
+        return [
+            Member(sub, role, self.scope_of(project_id, sub))
+            for (project, sub), role in sorted(self._roles.items())
+            if project == project_id
+        ]
+
+    def scope_of(self, project_id: str, sub: str) -> DataScope:
+        return self._scopes.get((project_id, sub), EVERYTHING)
+
+    def set_scope(self, project_id: str, sub: str, scope: DataScope) -> bool:
+        if (project_id, sub) not in self._roles:
+            return False
+        self._scopes[(project_id, sub)] = scope
+        return True
+
 
 def _project_key(project_id: str) -> dict[str, str]:
     return {"PK": f"PROJECT#{project_id}", "SK": "META"}
@@ -77,6 +110,14 @@ def _member_item(project_id: str, sub: str, role: Role) -> dict[str, str]:
         "GSI1PK": f"USER#{sub}",
         "GSI1SK": f"PROJECT#{project_id}",
     }
+
+
+def _to_scope(item: dict[str, Any]) -> DataScope:
+    tables = item.get("scope_tables")
+    return DataScope(
+        tables=frozenset(tables) if tables is not None else None,
+        denied_columns=frozenset(item.get("scope_denied_columns", [])),
+    )
 
 
 def _to_project(item: dict[str, Any]) -> Project:
@@ -135,6 +176,44 @@ class DynamoProjectRepository:
     def role_of(self, project_id: str, sub: str) -> Role | None:
         item = self._table.get_item(Key=_member_key(project_id, sub)).get("Item")
         return Role(item["role"]) if item else None
+
+    def members(self, project_id: str) -> list[Member]:
+        members: list[Member] = []
+        query: dict[str, Any] = {
+            "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
+            & Key("SK").begins_with("MEMBER#")
+        }
+        while True:
+            page = self._table.query(**query)
+            members += [
+                Member(item["SK"].removeprefix("MEMBER#"), Role(item["role"]), _to_scope(item))
+                for item in page["Items"]
+            ]
+            if "LastEvaluatedKey" not in page:
+                return members
+            query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+    def scope_of(self, project_id: str, sub: str) -> DataScope:
+        item = self._table.get_item(Key=_member_key(project_id, sub)).get("Item")
+        return _to_scope(item) if item else EVERYTHING
+
+    def set_scope(self, project_id: str, sub: str, scope: DataScope) -> bool:
+        values: dict[str, Any] = {":denied": sorted(scope.denied_columns)}
+        if scope.tables is None:
+            expression = "SET scope_denied_columns = :denied REMOVE scope_tables"
+        else:
+            expression = "SET scope_denied_columns = :denied, scope_tables = :tables"
+            values[":tables"] = sorted(scope.tables)
+        try:
+            self._table.update_item(
+                Key=_member_key(project_id, sub),
+                UpdateExpression=expression,
+                ExpressionAttributeValues=values,
+                ConditionExpression="attribute_exists(PK)",
+            )
+        except self._client.exceptions.ConditionalCheckFailedException:
+            return False
+        return True
 
     def list_for(self, sub: str) -> list[tuple[Project, Role]]:
         roles: dict[str, Role] = {}
