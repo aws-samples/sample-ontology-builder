@@ -2309,3 +2309,13 @@ li[data-state='active'] .step-mark {
   display: flex;
   justify-content: flex-end;
 }
+
+.legend-line.stated svg {
+  opacity: 0.4;
+}
+
+.legend-concept.isolated {
+  fill: rgb(var(--warm-rgb) / 12%);
+  stroke: rgb(var(--warm-rgb) / 90%);
+  stroke-dasharray: 3 2.5;
+}

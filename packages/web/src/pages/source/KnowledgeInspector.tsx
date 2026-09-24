@@ -177,6 +177,20 @@ function GraphLegend({ scope }: { scope: KnowledgeScope }) {
           </svg>
           <span>한 개념이 다른 개념을 가리킵니다 (결제 → 유저: 결제 기록에 유저가 적혀 있음)</span>
         </li>
+        <li className="legend-line stated">
+          <svg width="34" height="10" aria-hidden="true">
+            <path d="M 1 5 L 30 5" />
+            <path d="M 26 1.5 L 32 5 L 26 8.5 z" className="head" />
+          </svg>
+          <span>흐린 화살표는 분석이 판단한 관계입니다 (값을 비교해 측정한 조인은 아님)</span>
+        </li>
+        <li className="legend-shape">
+          <svg width="34" height="22" aria-hidden="true">
+            <circle cx="17" cy="11" r="9" className="legend-concept isolated" />
+          </svg>
+          <strong>점선 원</strong>
+          <span>다른 개념과 이어지지 않은 개념</span>
+        </li>
         {LANES.map(({ lane, title }) => (
           <li key={lane} data-lane={lane} className="legend-shape">
             <svg width="34" height="14" aria-hidden="true">
