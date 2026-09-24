@@ -84,6 +84,7 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             "synonyms": m.synonyms,
             "table": m.table,
             "description": m.description[:160],
+            **({"divide_by": m.divide_by} if m.divide_by else {}),
         }
         for m in snapshot.metrics
         if m.status == "valid"

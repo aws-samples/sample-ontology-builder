@@ -76,6 +76,11 @@ class JoinKnowledge(BaseModel):
     inner_safe: bool
     # Share of child rows that found their parent, as measured.
     coverage: float | None = None
+    # (child date column, parent date column): both tables are daily and a child row joins
+    # its own day's parent row, as measured over recent days. None: the parent is joined
+    # as it is on its newest day.
+    aligned_on: tuple[str, str] | None = None
+    aligned_coverage: float | None = None
 
 
 class CodeDomain(BaseModel):
@@ -141,6 +146,8 @@ class MetricComputation(BaseModel):
     target_column: str | None
     filters: list[Filter] = []
     time_column: str | None
+    # A ratio: this value over another metric of the same table (ARPPU = 매출 / 결제 유저).
+    divide_by: str | None = None
 
 
 class RelationType(BaseModel):
@@ -169,6 +176,8 @@ class MetricKnowledge(BaseModel):
     target_column: str | None
     filters: list[Filter] = []
     time_column: str | None
+    # A ratio: this value over another metric of the same table (its id).
+    divide_by: str | None = None
     unknowns: list[str] = []
     status: Literal["valid", "invalid"] = "valid"
     problems: list[str] = []

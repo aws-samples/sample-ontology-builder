@@ -68,6 +68,11 @@ class Metric(BaseModel):
     time_column: str | None = Field(
         default=None, description="기간 조건을 걸 시간 컬럼. 모르면 null"
     )
+    divide_by: str | None = Field(
+        default=None,
+        description="비율 지표일 때 분모가 되는 이 테이블의 다른 지표 name. "
+        "예: ARPPU는 매출(sum) 지표를 결제 유저 수(count_distinct) 지표로 나눈다",
+    )
     unknowns: list[str] = Field(
         default=[], description="확정하지 못한 점(예: VAT 포함 여부, 제외 대상 유저 조건)"
     )
@@ -141,6 +146,10 @@ Rules:
 - Count what the business counts. When the grain is finer than the thing counted
   (one row per product line of a payment), a count of payments is count_distinct of
   the payment id, not a count of rows; name the metric after what it counts.
+- A per-entity figure (ARPPU, ARPU, 객단가, 전환율, 비율) is a ratio of two metrics: give
+  the numerator as its aggregation, column and filters, and the denominator metric's
+  name in `divide_by` (that metric defined too). It is never avg() of a column: the
+  average over rows is per row, not per user or per payment.
 - A snapshot table repeats each entity every day; its measures are usually states,
   and summing them across days is wrong. Say so in `unknowns` when it matters.
 - Keys: identifier columns point at one entity (user, character, payment). Codes
@@ -270,6 +279,11 @@ def check(result: TableInterpretation, table: Table, profile: TableProfile) -> l
                 issues.append(Issue(where=where, problem=f"{metric.aggregation}은 숫자 컬럼에만"))
         elif metric.target_column is None and metric.aggregation != "count":
             issues.append(Issue(where=where, problem="대상 컬럼 없이 count 외 집계"))
+        names = {m.name for m in result.metrics}
+        if metric.divide_by is not None and (
+            metric.divide_by not in names or metric.divide_by == metric.name
+        ):
+            issues.append(Issue(where=where, problem=f"분모 지표가 없음: {metric.divide_by}"))
         if known(where, metric.time_column) and metric.time_column:
             column = columns[metric.time_column]
             observed = profiles.get(metric.time_column)

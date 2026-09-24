@@ -153,3 +153,39 @@ def test_a_repeating_grain_is_completed_with_another_identifier():
 
     [table] = verify_keys(snapshot, query).tables
     assert (table.key_columns, table.key_verified) == (["line_id", "payment_id"], True)
+
+
+def test_a_ratio_metric_divides_two_metrics_each_with_its_own_filters():
+    from datetime import UTC, datetime
+
+    from knoria_core.analysis.interpret import Filter
+    from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
+    from knoria_core.knowledge.sql import metric_sql
+
+    revenue = MetricKnowledge(
+        id="dw.users.revenue",
+        name="revenue",
+        label="매출",
+        table=TABLE.id,
+        aggregation="count",
+        target_column=None,
+        filters=[Filter(column="yn", op="=", value="Y")],
+        time_column=None,
+    )
+    payers = revenue.model_copy(update={"id": "dw.users.payers", "name": "payers", "filters": []})
+    arppu = revenue.model_copy(
+        update={"id": "dw.users.arppu", "name": "arppu", "divide_by": "dw.users.payers"}
+    )
+    snapshot = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=datetime.now(UTC),
+        analysis_runs=[],
+        tables=[TABLE],
+        joins=[],
+        code_domains=[],
+        concepts=[],
+        metrics=[revenue, payers, arppu],
+    )
+    sql = metric_sql(snapshot, arppu)
+    assert "CAST(count(CASE WHEN" in sql and "/ nullif(count(*), 0)" in sql

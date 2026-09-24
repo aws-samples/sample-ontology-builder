@@ -71,6 +71,8 @@ class MetricDefinition(BaseModel):
     target_column: str | None = None
     filters: list[Filter] = []
     time_column: str | None = None
+    # Another metric of the same table (its id) this one is divided by: a ratio.
+    divide_by: str | None = None
 
 
 class MetricUpdate(BaseModel):
@@ -83,9 +85,11 @@ class MetricUpdate(BaseModel):
     target_column: str | None = None
     filters: list[Filter] | None = None
     time_column: str | None = None
-    # target_column/time_column set to None is "no change"; these say "clear it".
+    divide_by: str | None = None
+    # target_column/time_column/divide_by set to None is "no change"; these clear them.
     clear_target: bool = False
     clear_time: bool = False
+    clear_divide_by: bool = False
 
 
 class MetricAdd(BaseModel):
@@ -272,6 +276,18 @@ def _with_column(
     return _with_table(snapshot, table.model_copy(update={"columns": columns}))
 
 
+def _check_denominator(snapshot: KnowledgeSnapshot, metric: MetricKnowledge) -> None:
+    if metric.divide_by is None:
+        return
+    denominator = next((m for m in snapshot.metrics if m.id == metric.divide_by), None)
+    if denominator is None or denominator.id == metric.id:
+        raise EditError(f"분모 지표가 없습니다: {metric.divide_by}")
+    if denominator.table != metric.table:
+        raise EditError("분모 지표는 같은 테이블의 지표여야 합니다.")
+    if denominator.divide_by is not None:
+        raise EditError("분모 지표가 다시 비율일 수는 없습니다.")
+
+
 def check_metric(metric: MetricKnowledge, table: TableKnowledge) -> None:
     """What makes a metric runnable, checked without running it."""
     types = {c.name: c.type.lower() for c in table.columns}
@@ -352,15 +368,18 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
             index = _metric_index(snapshot, change.metric)
             metric = snapshot.metrics[index]
             names = ("label", "description", "synonyms", "aggregation", "target_column")
-            names += ("filters", "time_column")
+            names += ("filters", "time_column", "divide_by")
             fields = {n: getattr(change, n) for n in names if getattr(change, n) is not None}
             if change.clear_target:
                 fields["target_column"] = None
             if change.clear_time:
                 fields["time_column"] = None
+            if change.clear_divide_by:
+                fields["divide_by"] = None
             # An edited metric is checked below; the analysis's verdict no longer applies.
             edited = metric.model_copy(update=fields | {"status": "valid", "problems": []})
             check_metric(edited, _table(snapshot, metric.table))
+            _check_denominator(snapshot, edited)
             return _with_metric(snapshot, index, edited)
         case MetricAdd():
             table = _table(snapshot, change.table)
@@ -371,6 +390,7 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
                 id=metric_id, name=change.name, table=table.id, **change.definition.model_dump()
             )
             check_metric(metric, table)
+            _check_denominator(snapshot, metric)
             return snapshot.model_copy(update={"metrics": [*snapshot.metrics, metric]})
         case MetricRemove():
             _metric_index(snapshot, change.metric)

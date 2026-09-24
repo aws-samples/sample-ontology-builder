@@ -165,3 +165,13 @@ def test_a_malformed_answer_is_asked_for_once_more():
     assert result.status == "interpreted"
     assert (result.input_tokens, result.output_tokens) == (20, 10)
     assert result.issues[0].problem.startswith("retried after: invalid answer")
+
+
+def test_a_ratio_names_a_denominator_among_the_tables_metrics():
+    payers = metric(name="payers", aggregation="count_distinct", target_column="guid")
+    ratio = interpretation(metric(name="arppu", divide_by="payers"), payers)
+    assert check(ratio, TABLE, PROFILE) == []
+    missing = interpretation(metric(name="arppu", divide_by="ghost"))
+    assert ("metric arppu", "분모 지표가 없음: ghost") in {
+        (i.where, i.problem) for i in check(missing, TABLE, PROFILE)
+    }

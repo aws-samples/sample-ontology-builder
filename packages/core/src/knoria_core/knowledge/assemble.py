@@ -92,6 +92,10 @@ def assemble(
                 cardinality="1:1" if rel.cardinality == "1:1" else "N:1",
                 inner_safe=bool(rel.inner_safe),
                 coverage=round(rel.measurement.child_containment, 4) if rel.measurement else None,
+                aligned_on=(rel.aligned_on.child, rel.aligned_on.parent)
+                if rel.aligned_on
+                else None,
+                aligned_coverage=rel.aligned_coverage,
             )
         )
         if conditions and len(rel.pairs) == 1:
@@ -187,6 +191,7 @@ def assemble(
                     target_column=metric.target_column,
                     filters=metric.filters,
                     time_column=metric.time_column,
+                    divide_by=f"{table_id}.{_slug(metric.divide_by)}" if metric.divide_by else None,
                     unknowns=metric.unknowns,
                     status="invalid" if problems else "valid",
                     problems=problems,

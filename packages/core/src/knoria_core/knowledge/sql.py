@@ -81,12 +81,30 @@ def exclusion_sql(table: TableKnowledge, alias: str | None = None) -> list[str]:
     return conditions
 
 
+def _aggregate(table: TableKnowledge, metric: MetricKnowledge) -> str:
+    """The metric's value with its filters inside the aggregate, so each side of a ratio
+    keeps its own."""
+    target = ident(metric.target_column) if metric.target_column else "*"
+    if not metric.filters:
+        return _AGGREGATES[metric.aggregation].format(target)
+    conditions = " AND ".join(condition_sql(table, f.column, f.op, f.value) for f in metric.filters)
+    value = target if target != "*" else "1"
+    return _AGGREGATES[metric.aggregation].format(f"CASE WHEN {conditions} THEN {value} END")
+
+
 def metric_sql(snapshot: KnowledgeSnapshot, metric: MetricKnowledge) -> str:
     table = snapshot.table(metric.table)
-    target = ident(metric.target_column) if metric.target_column else "*"
-    expression = _AGGREGATES[metric.aggregation].format(target)
-    where = [condition_sql(table, f.column, f.op, f.value) for f in metric.filters]
-    where += exclusion_sql(table)
-    where += partition_sql(table)
+    if metric.divide_by:
+        denominator = next(m for m in snapshot.metrics if m.id == metric.divide_by)
+        expression = (
+            f"CAST({_aggregate(table, metric)} AS DOUBLE)"
+            f" / nullif({_aggregate(table, denominator)}, 0)"
+        )
+        where = []
+    else:
+        target = ident(metric.target_column) if metric.target_column else "*"
+        expression = _AGGREGATES[metric.aggregation].format(target)
+        where = [condition_sql(table, f.column, f.op, f.value) for f in metric.filters]
+    where += [*exclusion_sql(table), *partition_sql(table)]
     clause = f" WHERE {' AND '.join(where)}" if where else ""
     return f"SELECT {expression} AS value FROM {ident(table.database)}.{ident(table.name)}{clause}"

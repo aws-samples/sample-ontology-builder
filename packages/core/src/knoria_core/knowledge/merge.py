@@ -181,7 +181,13 @@ def _keep_names(published: list[Concept], fresh: list[Concept]) -> list[Concept]
 
 def _definition(metric: MetricKnowledge | MetricComputation) -> tuple:
     filters = sorted((f.column, f.op, str(f.value)) for f in metric.filters)
-    return (metric.aggregation, metric.target_column, tuple(filters), metric.time_column)
+    return (
+        metric.aggregation,
+        metric.target_column,
+        tuple(filters),
+        metric.time_column,
+        metric.divide_by,
+    )
 
 
 def _one_per_definition(metrics: list[MetricKnowledge]) -> list[MetricKnowledge]:
