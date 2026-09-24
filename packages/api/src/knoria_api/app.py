@@ -14,7 +14,12 @@ from knoria_api.csv_import import (
 )
 from knoria_api.csv_warehouse import AwsCsvWarehouse, CsvWarehouse
 from knoria_api.knowledge_store import DynamoKnowledgeRepository, InMemoryKnowledgeRepository
-from knoria_api.question_store import DynamoQuestionRepository, InMemoryQuestionRepository
+from knoria_api.question_store import (
+    DynamoConversationRepository,
+    DynamoQuestionRepository,
+    InMemoryConversationRepository,
+    InMemoryQuestionRepository,
+)
 from knoria_api.repository import (
     DynamoProjectRepository,
     InMemoryProjectRepository,
@@ -46,6 +51,7 @@ def create_app(
         app.state.csv_uploads = DynamoUploadRepository(settings.table_name)
         app.state.knowledge = DynamoKnowledgeRepository(settings.table_name)
         app.state.questions = DynamoQuestionRepository(settings.table_name)
+        app.state.conversations = DynamoConversationRepository(settings.table_name)
     else:
         app.state.projects = project_repository or InMemoryProjectRepository()
         app.state.sources = InMemorySourceRepository()
@@ -53,6 +59,7 @@ def create_app(
         app.state.csv_uploads = InMemoryUploadRepository()
         app.state.knowledge = InMemoryKnowledgeRepository()
         app.state.questions = InMemoryQuestionRepository()
+        app.state.conversations = InMemoryConversationRepository()
     app.state.artifacts = (
         S3ArtifactStore(settings.artifact_bucket)
         if settings.artifact_bucket
@@ -109,23 +116,25 @@ def create_app(
     else:
         app.state.csv_import_starter = None
 
-    if settings.question_function_name:
-        app.state.question_starter = questions.LambdaQuestionStarter(
-            settings.question_function_name
-        )
-    else:
-        runner = questions.QuestionRunner(
-            app.state.questions,
-            app.state.knowledge,
-            app.state.artifacts,
-            app.state.sources,
-            settings.llm_model_id,
-        )
-        if model_client:
-            runner.model_client = model_client
-        if query_factory:
-            runner.query_factory = query_factory
-        app.state.question_starter = questions.InlineQuestionStarter(runner)
+    runner = questions.QuestionRunner(
+        app.state.questions,
+        app.state.knowledge,
+        app.state.artifacts,
+        app.state.sources,
+        settings.llm_model_id,
+        on_published=questions.graph_loader(settings.graph_loader_function_name),
+    )
+    if model_client:
+        runner.model_client = model_client
+    if query_factory:
+        runner.query_factory = query_factory
+    # The API learns a confirmed term itself; questions are answered in the worker.
+    app.state.question_runner = runner
+    app.state.question_starter = (
+        questions.LambdaQuestionStarter(settings.question_function_name)
+        if settings.question_function_name
+        else questions.InlineQuestionStarter(runner)
+    )
 
     @app.get("/health")
     def health() -> dict[str, str]:

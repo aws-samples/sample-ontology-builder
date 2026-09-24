@@ -11,6 +11,7 @@ import {
   type JoinKnowledge,
   type KnowledgeSnapshot,
   type TableKnowledge,
+  type TermKnowledge,
 } from '../../lib/knowledge';
 import type { Selection } from './KnowledgeMap';
 
@@ -43,8 +44,10 @@ export function KnowledgeInspector({
     if (table)
       return <TableDetail table={table} snapshot={snapshot} tables={tables} onSelect={onSelect} />;
   }
+  const terms = snapshot.terms ?? [];
   return (
     <div className="inspector-empty">
+      {terms.length > 0 && <Terms terms={terms} tables={tables} onSelect={onSelect} />}
       <h3>무엇을 알게 되었나</h3>
       <p>
         왼쪽은 <strong>사건</strong>(한 행이 결제 한 건 같은 일), 가운데는{' '}
@@ -192,6 +195,7 @@ function TableDetail({
 }) {
   const metrics = snapshot.metrics.filter((m) => m.table === table.id);
   const exclusions = table.columns.filter((c) => Boolean(c.excludes_rows_when));
+  const namedBy = (snapshot.terms ?? []).filter((t) => t.refers.some((r) => r.table === table.id));
   const proposals = table.columns.filter((c) => Boolean(c.proposed_exclusion));
   const outgoing = snapshot.joins.filter((j) => j.child_table === table.id);
   const incoming = snapshot.joins.filter((j) => j.parent_table === table.id);
@@ -209,6 +213,14 @@ function TableDetail({
       </p>
       <h3>{tableTitle(table)}</h3>
       {table.description && <p className="inspector-lead">{table.description}</p>}
+      {namedBy.length > 0 && (
+        <p className="inspector-named">
+          이렇게도 부릅니다{' '}
+          {namedBy.map((t) => (
+            <span key={t.term}>#{t.term}</span>
+          ))}
+        </p>
+      )}
       <dl className="inspector-facts">
         {table.grain && (
           <div>
@@ -380,5 +392,57 @@ function TableDetail({
         ))}
       </section>
     </div>
+  );
+}
+
+const learnedAt = new Intl.DateTimeFormat('ko', {
+  month: 'short',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
+/** Words this project's users taught it in conversations, newest first. */
+function Terms({
+  terms,
+  tables,
+  onSelect,
+}: {
+  terms: TermKnowledge[];
+  tables: Map<string, TableKnowledge>;
+  onSelect: (selection: Selection) => void;
+}) {
+  return (
+    <section className="inspector-terms">
+      <h4>
+        대화에서 배운 용어 <span>{terms.length}</span>
+      </h4>
+      <ul>
+        {[...terms].reverse().map((term) => (
+          <li key={term.term}>
+            <strong>{term.term}</strong>
+            <span>{term.meaning}</span>
+            <span className="term-refs">
+              {term.refers.map((ref, i) => {
+                const table = ref.table ? tables.get(ref.table) : undefined;
+                return (
+                  <button
+                    key={i}
+                    type="button"
+                    disabled={!table}
+                    onClick={() => table && onSelect({ kind: 'table', id: table.id })}
+                  >
+                    {[table ? tableTitle(table) : ref.table, ref.column, ref.values?.join(', ')]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </button>
+                );
+              })}
+            </span>
+            <small>대화에서 · {learnedAt.format(new Date(term.added_at))}</small>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

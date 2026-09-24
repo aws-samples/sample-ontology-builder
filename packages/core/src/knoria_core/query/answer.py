@@ -11,12 +11,13 @@ from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.compile import CompileError, compile_spec
 from knoria_core.query.intent import IntentError, to_spec
-from knoria_core.query.spec import QuerySpec
+from knoria_core.query.spec import Clarification, QuerySpec
+from knoria_core.query.terms import grounded_options
 
 
 class Answer(BaseModel):
     question: str
-    status: str  # answered | not_answerable | failed
+    status: str  # answered | needs_clarification | not_answerable | failed
     spec: QuerySpec | None = None
     sql: str = ""
     columns: list[str] = []
@@ -24,6 +25,8 @@ class Answer(BaseModel):
     notes: list[str] = []
     message: str = ""
     knowledge_version: int
+    # Asked back: a word the knowledge does not know, with candidates to choose from.
+    clarification: Clarification | None = None
     elapsed_ms: dict[str, int] = {}
     tokens: dict[str, int] = {}
     scanned_bytes: int = 0
@@ -42,6 +45,7 @@ def answer(
     model_id: str,
     run_sql: Callable[[str, str], QueryResult],
     today: date,
+    history: list[dict[str, str]] | None = None,
 ) -> Answer:
     """`run_sql(base_table, sql)` runs where the base table's source lives."""
     result = Answer(question=question, status="failed", knowledge_version=snapshot.version)
@@ -51,7 +55,9 @@ def answer(
     for attempt in range(2):
         started = time.monotonic()
         try:
-            spec, tokens = to_spec(question, snapshot, client, model_id, today, failed=failed)
+            spec, tokens = to_spec(
+                question, snapshot, client, model_id, today, history=history, failed=failed
+            )
         except IntentError as error:
             return result.model_copy(update={"message": str(error)})
         result.spec = spec
@@ -59,6 +65,14 @@ def answer(
         result.elapsed_ms["intent"] = result.elapsed_ms.get("intent", 0) + int(
             (time.monotonic() - started) * 1000
         )
+        if not spec.answerable and spec.clarify:
+            return result.model_copy(
+                update={
+                    "status": "needs_clarification",
+                    "clarification": grounded_options(spec.clarify, snapshot),
+                    "message": spec.clarify.question,
+                }
+            )
         if not spec.answerable:
             return result.model_copy(update={"status": "not_answerable", "message": spec.reason})
         try:

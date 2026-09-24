@@ -575,3 +575,12 @@ def test_an_exclusion_is_only_applied_where_it_looks_like_a_flag_for_exceptions(
     )
     found = next(c for c in applied.tables[0].columns if c.name == "std_yn")
     assert (found.excludes_rows_when, found.excluded_rows) == ("N", 2)
+
+
+def test_a_period_after_the_newest_data_says_so():
+    spec = by_country(period=Period(start=date(2026, 9, 14), end=date(2026, 9, 20)))
+    notes = compile_spec(SNAPSHOT, spec).notes
+    assert (
+        "요청 기간(2026-09-14~2026-09-20)에는 데이터가 없습니다. "
+        "최신 데이터는 2026-07-29까지입니다." in notes
+    )

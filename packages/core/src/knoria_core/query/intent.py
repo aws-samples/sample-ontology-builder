@@ -34,8 +34,20 @@ Rules:
 - When one table answers the question as asked (sales of all games answer "매출"
   with no game named), answer from it and state the assumption in `reason`; ask
   back only when the choice would change the number and nothing favors one table.
-- If the question cannot be answered from this catalog, set answerable=false and
-  explain in Korean what is missing. Do not guess tables or columns.
+- `terms` are this project's own words, defined by its users: use them before anything
+  else, as their `refers` say.
+- A word you cannot tie to the catalog or the terms (a game's nickname, a grouping of
+  countries, an item name, a business definition) is asked back, not refused: set
+  answerable=false and `clarify` with the word, a short Korean question and 2-4 options
+  grounded in the catalog (tables, columns, values, code lists that could be meant).
+  With no candidate at all, leave options empty; the user will say it in words.
+- Ask about one word at a time, the one the answer depends on most.
+- When you tie a word to the catalog by your own reading, not through `terms` or an
+  exact label or synonym ("term_01" -> game_id code_04), answer and list it in
+  `assumed_terms`: the user confirms it once, and it becomes a term.
+- If the question cannot be answered from this catalog for another reason (a shape of
+  calculation it does not support), set answerable=false and explain in Korean what
+  is missing. Do not guess tables or columns.
 """
 
 
@@ -78,7 +90,22 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
     ]
     joins = sorted({f"{j.child_table} -> {j.parent_table}" for j in snapshot.joins})
     codes = {d.id: d.values for d in snapshot.code_domains if d.values}
-    return {"metrics": metrics, "tables": tables, "joins": joins, "code_lists": codes}
+    terms = [
+        {
+            "term": t.term,
+            "meaning": t.meaning,
+            **({"synonyms": t.synonyms} if t.synonyms else {}),
+            "refers": [r.model_dump(exclude_defaults=True) for r in t.refers],
+        }
+        for t in snapshot.terms
+    ]
+    return {
+        "terms": terms,
+        "metrics": metrics,
+        "tables": tables,
+        "joins": joins,
+        "code_lists": codes,
+    }
 
 
 def tool_spec() -> dict[str, Any]:

@@ -30,9 +30,8 @@ from knoria_api.artifacts import ArtifactStore
 from knoria_api.knowledge_store import (
     InMemoryKnowledgeRepository,
     KnowledgeRepository,
-    KnowledgeVersion,
     load_snapshot,
-    version_prefix,
+    publish_version,
 )
 from knoria_api.settings import get_settings
 from knoria_api.source_access import session_for, target_for
@@ -43,8 +42,6 @@ from knoria_core.analysis.link import Relationship, discover
 from knoria_core.analysis.profile import ScanBudget, TableProfile, partition_filter, profile_table
 from knoria_core.knowledge.assemble import assemble
 from knoria_core.knowledge.merge import replace_source
-from knoria_core.knowledge.ontop import db_metadata
-from knoria_core.knowledge.rdf import mapping_graph, ontology_graph
 from knoria_core.knowledge.verify import verify_exclusions, verify_keys, verify_metrics
 from knoria_core.sources.catalog import Table
 
@@ -274,34 +271,14 @@ class Pipeline:
         snapshot = replace_source(
             load_snapshot(self.artifacts, active) if active else None, fresh, run.source_id
         )
-        prefix = version_prefix(run.project_id, number)
-        version = KnowledgeVersion(
-            project_id=run.project_id,
-            version=number,
-            created_at=snapshot.created_at,
+        version = publish_version(
+            self.artifacts,
+            self.knowledge,
+            snapshot,
             origin=run.id,
             applied="automatic",
-            snapshot_key=f"{prefix}/snapshot.json",
-            ontology_key=f"{prefix}/ontology.ttl",
-            mapping_key=f"{prefix}/mapping.ttl",
-            tables=len(snapshot.tables),
-            joins=len(snapshot.joins),
-            metrics=len(snapshot.metrics),
-            valid_metrics=sum(m.status == "valid" for m in snapshot.metrics),
+            replaces=active.version if active else None,
         )
-        self.artifacts.put_json(version.snapshot_key, snapshot.model_dump_json())
-        self.artifacts.put_json(
-            version.ontology_key, ontology_graph(snapshot).serialize(format="turtle")
-        )
-        self.artifacts.put_json(
-            version.mapping_key, mapping_graph(snapshot).serialize(format="turtle")
-        )
-        # Beside the mapping: what Ontop needs to translate without reading the database.
-        self.artifacts.put_json(
-            f"{prefix}/ontop-metadata.json", json.dumps(db_metadata(snapshot), ensure_ascii=False)
-        )
-        self.knowledge.put_version(version)
-        self.knowledge.activate(version, active.version if active else None)
         # A republish moves the run's version too, so its record names what is active.
         self.runs.put(self._run(event).model_copy(update={"knowledge_version": number}))
         return {"version": number, "metrics": version.metrics, "valid": version.valid_metrics}

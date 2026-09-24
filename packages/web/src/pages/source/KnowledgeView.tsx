@@ -72,6 +72,9 @@ export function KnowledgeView({ projectId, sourceId }: { projectId: string; sour
         <span>
           코드 목록 <strong>{view.snapshot.code_domains.length}</strong>
         </span>
+        <span className={(view.snapshot.terms?.length ?? 0) > 0 ? 'summary-learned' : undefined}>
+          배운 용어 <strong>{view.snapshot.terms?.length ?? 0}</strong>
+        </span>
         {proposals > 0 && (
           <span className="summary-attention">
             검토할 변경 제안 <strong>{proposals}</strong>
@@ -99,6 +102,7 @@ export function KnowledgeView({ projectId, sourceId }: { projectId: string; sour
             tables={view.tables}
             joins={view.joins}
             metrics={view.metrics}
+            terms={view.snapshot.terms ?? []}
             selection={selection}
             highlight={highlight}
             onSelect={setSelection}

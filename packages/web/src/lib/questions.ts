@@ -2,21 +2,33 @@ import { request } from './api';
 
 export type Dimension = { table: string; column: string; label: string; time_grain: string | null };
 export type Measure = { metric: string | null; label: string; divide_by: string | null };
+export type TermRef = { table?: string | null; column?: string | null; values?: string[] };
+
+export type ClarifyOption = {
+  label: string;
+  description: string;
+  meaning: string;
+  refers: TermRef[];
+};
+
+export type Clarification = { term: string; question: string; options: ClarifyOption[] };
 
 export type Answer = {
   question: string;
-  status: 'answered' | 'not_answerable' | 'failed';
+  status: 'answered' | 'needs_clarification' | 'not_answerable' | 'failed';
   spec: {
     measures: Measure[];
     dimensions: Dimension[];
     period: { start: string; end: string } | null;
     reason: string;
+    assumed_terms?: { term: string; meaning: string; refers: TermRef[] }[];
   } | null;
   sql: string;
   columns: string[];
   rows: (string | null)[][];
   notes: string[];
   message: string;
+  clarification: Clarification | null;
   knowledge_version: number;
   elapsed_ms: Record<string, number>;
   scanned_bytes: number;
@@ -24,20 +36,43 @@ export type Answer = {
 
 export type Question = {
   id: string;
+  conversation_id: string;
   question: string;
   asked_at: string;
   finished_at: string | null;
-  status: 'running' | 'answered' | 'not_answerable' | 'failed';
+  status:
+    'running' | 'answered' | 'needs_clarification' | 'clarified' | 'not_answerable' | 'failed';
   answer: Answer | null;
   error: string;
+  term_answer: { question_id: string; option: number | null; text: string | null } | null;
+  knowledge_added: { term: string; meaning: string; version: number } | null;
+  remembered?: number[];
 };
 
-const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/questions`;
+export type Conversation = { id: string; title: string; created_at: string; updated_at: string };
+
+const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
 
 export const questionsApi = {
-  list: (projectId: string) => request<{ questions: Question[] }>(base(projectId)),
-  get: (projectId: string, id: string) =>
-    request<Question>(`${base(projectId)}/${encodeURIComponent(id)}`),
-  ask: (projectId: string, question: string) =>
-    request<Question>(base(projectId), { method: 'POST', body: JSON.stringify({ question }) }),
+  conversations: (projectId: string) =>
+    request<{ conversations: Conversation[] }>(`${base(projectId)}/conversations`),
+  inConversation: (projectId: string, conversationId: string) =>
+    request<{ questions: Question[] }>(
+      `${base(projectId)}/conversations/${encodeURIComponent(conversationId)}/questions`,
+    ),
+  ask: (projectId: string, question: string, conversationId?: string) =>
+    request<Question>(`${base(projectId)}/questions`, {
+      method: 'POST',
+      body: JSON.stringify({ question, conversation_id: conversationId ?? null }),
+    }),
+  remember: (projectId: string, questionId: string, assumption: number) =>
+    request<Question>(`${base(projectId)}/questions/${encodeURIComponent(questionId)}/remember`, {
+      method: 'POST',
+      body: JSON.stringify({ assumption }),
+    }),
+  reply: (projectId: string, questionId: string, reply: { option?: number; text?: string }) =>
+    request<Question>(`${base(projectId)}/questions/${encodeURIComponent(questionId)}/reply`, {
+      method: 'POST',
+      body: JSON.stringify(reply),
+    }),
 };

@@ -51,7 +51,14 @@ def test_a_question_is_answered_with_sql_on_the_active_knowledge(
     assert "count(*)" in question["answer"]["sql"]
     assert '"결제 건수"' in model.questions[0]
 
-    listed = client.get(f"/projects/{project_id}/questions", headers=as_user("alice")).json()
+    [conversation] = client.get(
+        f"/projects/{project_id}/conversations", headers=as_user("alice")
+    ).json()["conversations"]
+    assert conversation["title"] == "결제 건수"
+    listed = client.get(
+        f"/projects/{project_id}/conversations/{conversation['id']}/questions",
+        headers=as_user("alice"),
+    ).json()
     assert [q["id"] for q in listed["questions"]] == [question["id"]]
 
 
@@ -69,7 +76,7 @@ def test_an_unanswerable_question_runs_no_sql(client, project_id, as_user, sourc
 
 def test_only_members_ask_or_read(client, project_id, as_user):
     assert ask(client, project_id, as_user("mallory")).status_code == 404
-    listed = client.get(f"/projects/{project_id}/questions", headers=as_user("mallory"))
+    listed = client.get(f"/projects/{project_id}/conversations", headers=as_user("mallory"))
     assert listed.status_code == 404
 
 
@@ -101,3 +108,141 @@ def test_an_evaluation_runs_each_question_and_its_gold_query(
     assert by_id["bad"].status == "gold_failed"
     assert not any(sql.startswith("DELETE") for sql in source_queries.sql)
     assert gold in source_queries.sql
+
+
+CLARIFY = {
+    "answerable": False,
+    "clarify": {
+        "term": "term_01",
+        "question": "'term_01'는 어떤 게임인가요?",
+        "options": [
+            {
+                "label": "sales_txn의 게임",
+                "meaning": "term_01는 sales_txn 테이블의 게임이다.",
+                "refers": [{"table": "game_dw.sales_txn"}],
+            },
+            {
+                "label": "없는 테이블",
+                "meaning": "근거 없는 선택",
+                "refers": [{"table": "nowhere.at_all"}],
+            },
+        ],
+    },
+}
+
+
+def connected(client, project_id, as_user):
+    client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "DW", "config": CONFIG},
+        headers=as_user("alice"),
+    )
+
+
+def test_an_unknown_word_is_asked_back_with_grounded_options(client, project_id, as_user, model):
+    connected(client, project_id, as_user)
+    model.spec = CLARIFY
+    question = ask(client, project_id, as_user("alice"), "term_01 결제 건수").json()
+
+    assert question["status"] == "needs_clarification"
+    clarification = question["answer"]["clarification"]
+    assert clarification["term"] == "term_01"
+    # An option cannot point at a table the knowledge does not have.
+    assert clarification["options"][1]["refers"] == []
+
+
+def test_the_reply_becomes_a_term_and_the_question_is_answered_with_it(
+    client, project_id, as_user, model
+):
+    connected(client, project_id, as_user)
+    model.spec = CLARIFY
+    asked = ask(client, project_id, as_user("alice"), "term_01 결제 건수").json()
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
+
+    again = client.post(
+        f"/projects/{project_id}/questions/{asked['id']}/reply",
+        json={"option": 0},
+        headers=as_user("alice"),
+    )
+    assert again.status_code == 202
+    answered = again.json()
+    assert answered["status"] == "answered"
+    assert answered["knowledge_added"] == {
+        "term": "term_01",
+        "meaning": "term_01는 sales_txn 테이블의 게임이다.",
+        "version": 2,
+    }
+    assert answered["answer"]["knowledge_version"] == 2
+    assert answered["conversation_id"] == asked["conversation_id"]
+    # The next model call sees the term in the catalog.
+    knowledge = client.get(f"/projects/{project_id}/knowledge", headers=as_user("alice")).json()
+    [term] = knowledge["snapshot"]["terms"]
+    assert (term["term"], term["source"]) == ("term_01", f"conversation:{asked['conversation_id']}")
+    assert knowledge["version"]["applied"] == "approved"
+    # Asked once more, the reply is refused: the clarification is settled.
+    repeat = client.post(
+        f"/projects/{project_id}/questions/{asked['id']}/reply",
+        json={"option": 0},
+        headers=as_user("alice"),
+    )
+    assert repeat.status_code == 409
+
+
+def test_a_follow_up_is_read_with_the_conversation_so_far(client, project_id, as_user, model):
+    connected(client, project_id, as_user)
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
+    first = ask(client, project_id, as_user("alice"), "결제 건수").json()
+    client.post(
+        f"/projects/{project_id}/questions",
+        json={"question": "그럼 어제는?", "conversation_id": first["conversation_id"]},
+        headers=as_user("alice"),
+    )
+    last = model.calls[-1]["messages"]
+    assert last[0]["content"][0]["text"] == "결제 건수"
+    assert "결제 건수" in last[1]["content"][0]["text"]  # the earlier answer, summarized
+
+
+def test_a_viewer_cannot_add_knowledge(client, project_id, as_user, model):
+    connected(client, project_id, as_user)
+    model.spec = CLARIFY
+    asked = ask(client, project_id, as_user("alice"), "term_01 결제 건수").json()
+    response = client.post(
+        f"/projects/{project_id}/questions/{asked['id']}/reply",
+        json={"option": 0},
+        headers=as_user("bob"),
+    )
+    assert response.status_code == 404  # bob is not a member here at all
+
+
+def test_an_assumption_the_answer_made_is_remembered_once_confirmed(
+    client, project_id, as_user, model
+):
+    connected(client, project_id, as_user)
+    model.spec = {
+        "answerable": True,
+        "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}],
+        "assumed_terms": [
+            {
+                "term": "term_01",
+                "meaning": "sales_txn의 게임",
+                "refers": [{"table": "game_dw.sales_txn"}],
+            }
+        ],
+    }
+    asked = ask(client, project_id, as_user("alice"), "term_01 결제 건수").json()
+    remembered = client.post(
+        f"/projects/{project_id}/questions/{asked['id']}/remember",
+        json={"assumption": 0},
+        headers=as_user("alice"),
+    ).json()
+    assert remembered["remembered"] == [0]
+    assert remembered["knowledge_added"]["version"] == 2
+    knowledge = client.get(f"/projects/{project_id}/knowledge", headers=as_user("alice")).json()
+    assert [t["term"] for t in knowledge["snapshot"]["terms"]] == ["term_01"]
+    # Confirming again adds nothing.
+    again = client.post(
+        f"/projects/{project_id}/questions/{asked['id']}/remember",
+        json={"assumption": 0},
+        headers=as_user("alice"),
+    ).json()
+    assert again["knowledge_added"]["version"] == 2

@@ -190,8 +190,10 @@ class FakeModel:
     def __init__(self):
         self.spec: dict = {"answerable": False, "reason": "모름"}
         self.questions: list[str] = []
+        self.calls: list[dict] = []
 
     def converse(self, **request):
+        self.calls.append(request)
         self.questions.append(request["messages"][-1]["content"][0]["text"])
         return {
             "output": {"message": {"content": [{"toolUse": {"input": self.spec}}]}},

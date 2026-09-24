@@ -7,6 +7,7 @@ import {
   type JoinKnowledge,
   type MetricKnowledge,
   type TableKnowledge,
+  type TermKnowledge,
 } from '../../lib/knowledge';
 import { LANES, NODE_HEIGHT, NODE_WIDTH, joinPath, layoutMap } from '../../lib/knowledge-map';
 
@@ -18,6 +19,7 @@ export function KnowledgeMap({
   tables,
   joins,
   metrics,
+  terms = [],
   selection,
   highlight,
   onSelect,
@@ -25,6 +27,7 @@ export function KnowledgeMap({
   tables: TableKnowledge[];
   joins: JoinKnowledge[];
   metrics: MetricKnowledge[];
+  terms?: TermKnowledge[];
   selection: Selection;
   /** Tables matching a search; the rest are dimmed. Null when not searching. */
   highlight: Set<string> | null;
@@ -37,6 +40,12 @@ export function KnowledgeMap({
     null,
   );
   const at = new Map(layout.nodes.map((node) => [node.table.id, node]));
+  const termsOf = new Map<string, string[]>();
+  for (const term of terms) {
+    for (const ref of term.refers) {
+      if (ref.table) termsOf.set(ref.table, [...(termsOf.get(ref.table) ?? []), term.term]);
+    }
+  }
   const metricCount = new Map<string, number>();
   for (const metric of metrics) {
     if (metric.status === 'valid')
@@ -220,6 +229,13 @@ export function KnowledgeMap({
                 <text x={16} y={43} className="map-node-name">
                   {clip(table.name, 26)}
                 </text>
+                {(termsOf.get(table.id) ?? []).length > 0 && (
+                  <g transform={`translate(${NODE_WIDTH - 12} ${NODE_HEIGHT - 12})`}>
+                    <text textAnchor="end" className="map-node-term">
+                      {clip(`#${[...new Set(termsOf.get(table.id))].join(' #')}`, 18)}
+                    </text>
+                  </g>
+                )}
                 {count > 0 && (
                   <g transform={`translate(${NODE_WIDTH - 14} 20)`} className="map-node-badge">
                     <text textAnchor="end">ƒ {count}</text>

@@ -196,6 +196,17 @@ def _name_lookup(
     return None
 
 
+def _newest_day(table: TableKnowledge) -> date | None:
+    """The newest day the table holds, when its partition key is a date."""
+    for key in table.temporal_partition_keys:
+        value = table.latest_partition.get(key, "")
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            return date.fromisoformat(value)
+        if re.fullmatch(r"\d{8}", value):
+            return date(int(value[:4]), int(value[4:6]), int(value[6:]))
+    return None
+
+
 def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
     if not spec.answerable or not spec.measures:
         raise CompileError(spec.reason or "무엇을 계산할지 정하지 못했습니다.")
@@ -337,6 +348,12 @@ def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
                 )
         if base.role == "snapshot":
             notes.append("스냅샷 테이블을 기간으로 읽어 기준일마다 중복될 수 있습니다.")
+        newest = _newest_day(base)
+        if newest and spec.period.start > newest:
+            notes.append(
+                f"요청 기간({spec.period.start}~{spec.period.end})에는 데이터가 없습니다. "
+                f"최신 데이터는 {newest}까지입니다."
+            )
     elif base.latest_partition and any(
         d.time_grain and d.table == base_id for d in spec.dimensions
     ):

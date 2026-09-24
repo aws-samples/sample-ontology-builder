@@ -5,6 +5,7 @@
     uv run python scripts/knoria_ops.py run <project_id> <run_id>
     uv run python scripts/knoria_ops.py republish <project_id> <run_id>
     uv run python scripts/knoria_ops.py ask <project_id> "<question>" ["<question>" ...]
+    uv run python scripts/knoria_ops.py term <project_id> "<term>" --meaning "<meaning>"
     uv run python scripts/knoria_ops.py live-env   # env for a local API over deployed data
     uv run python scripts/knoria_ops.py evaluate <project_id> <cases.jsonl> [--out results.json]
 
@@ -72,6 +73,10 @@ def main() -> None:
     ask = commands.add_parser("ask")
     ask.add_argument("project_id")
     ask.add_argument("questions", nargs="+")
+    term = commands.add_parser("term")
+    term.add_argument("project_id")
+    term.add_argument("term")
+    term.add_argument("--meaning", required=True)
     commands.add_parser("live-env")
     evaluate = commands.add_parser("evaluate")
     evaluate.add_argument("project_id")
@@ -166,6 +171,20 @@ def main() -> None:
             )
             answered = questions.get(args.project_id, question.id)
             print(json.dumps(answered.model_dump(mode="json"), ensure_ascii=False, indent=1))
+        return
+
+    if args.command == "term":
+        # Correct a term's meaning (what it refers to stays), as a new approved version.
+        from knoria_api.questions import graph_loader
+        from knoria_api.workers.analysis_worker import _questions
+
+        runner = _questions()
+        runner.on_published = graph_loader(settings.graph_loader_function_name)
+        snapshot = runner.snapshot(args.project_id)
+        [found] = [t for t in snapshot.terms if t.term == args.term]
+        corrected = found.model_copy(update={"meaning": args.meaning})
+        learned = runner.learn(snapshot, corrected)
+        print(f"term {args.term!r} corrected in knowledge v{learned.version}")
         return
 
     if args.command == "sources":

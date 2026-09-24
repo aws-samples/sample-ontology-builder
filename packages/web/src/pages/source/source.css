@@ -1031,3 +1031,83 @@ li[data-state='active'] .step-mark {
   color: var(--muted);
   font-size: 12px;
 }
+
+.summary-learned,
+.summary-learned strong {
+  color: var(--success-ink);
+}
+
+.map-node-term {
+  fill: var(--success-ink);
+  font-size: 10.5px;
+}
+
+.inspector-terms {
+  display: grid;
+  gap: 8px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid rgb(var(--shine-rgb) / 8%);
+}
+
+.inspector-terms h4 {
+  color: var(--success-ink);
+  font-size: 13px;
+}
+
+.inspector-terms h4 span {
+  margin-left: 4px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.inspector-terms ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.inspector-terms li {
+  display: grid;
+  gap: 3px;
+  padding: 9px 11px;
+  border: 1px solid color-mix(in srgb, var(--success-border) 60%, transparent);
+  border-radius: 10px;
+  color: var(--ink);
+}
+
+.inspector-terms li small {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.term-refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.term-refs button {
+  padding: 0 7px;
+  border-radius: 6px;
+  background: rgb(var(--shine-rgb) / 6%);
+  color: var(--link);
+  font-size: 11px;
+}
+
+.term-refs button:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.inspector-named {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.inspector-named span {
+  color: var(--success-ink);
+}

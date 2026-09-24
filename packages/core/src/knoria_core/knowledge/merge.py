@@ -81,6 +81,8 @@ def replace_source(
             "code_domains": [d for d in active.code_domains if keeps(d.table)] + fresh.code_domains,
             "concepts": sorted(concepts.values(), key=lambda c: c.name),
             "metrics": metrics,
+            # Terms belong to the project's users, not to an analysis: they stay.
+            "terms": active.terms,
         }
     )
 

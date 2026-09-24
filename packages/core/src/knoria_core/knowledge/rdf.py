@@ -85,6 +85,23 @@ def ontology_graph(snapshot: KnowledgeSnapshot) -> Graph:
             g.add((value, SKOS.inScheme, node))
             g.add((value, SKOS.notation, Literal(code)))
             g.add((value, SKOS.prefLabel, Literal(name, lang="ko")))
+    # The users' own words: a concept each, pointing at the tables and columns it means.
+    for term in snapshot.terms:
+        node = ns[f"term/{_local(term.term)}"]
+        g.add((node, RDF.type, SKOS.Concept))
+        g.add((node, RDF.type, KN.Term))
+        g.add((node, SKOS.prefLabel, Literal(term.term, lang="ko")))
+        g.add((node, SKOS.definition, Literal(term.meaning, lang="ko")))
+        g.add((node, KN.definedIn, Literal(term.source)))
+        for synonym in term.synonyms:
+            g.add((node, SKOS.altLabel, Literal(synonym, lang="ko")))
+        for ref in term.refers:
+            if ref.table and ref.column:
+                g.add((node, KN.refersTo, column_property(snapshot, ref.table, ref.column)))
+                for value in ref.values:
+                    g.add((node, KN.meansValue, Literal(value)))
+            elif ref.table:
+                g.add((node, KN.refersTo, table_class(snapshot, ref.table)))
     for metric in snapshot.metrics:
         node = ns[f"metric/{_local(metric.id)}"]
         g.add((node, RDF.type, KN.Metric))

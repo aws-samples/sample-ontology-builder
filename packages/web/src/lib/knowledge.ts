@@ -75,6 +75,16 @@ export type MetricKnowledge = {
   proposed: MetricKnowledge | null;
 };
 
+export type TermKnowledge = {
+  term: string;
+  meaning: string;
+  refers: { table?: string | null; column?: string | null; values?: string[] }[];
+  synonyms: string[];
+  source: string;
+  added_by: string;
+  added_at: string;
+};
+
 export type KnowledgeSnapshot = {
   project_id: string;
   version: number;
@@ -83,6 +93,7 @@ export type KnowledgeSnapshot = {
   joins: JoinKnowledge[];
   code_domains: CodeDomain[];
   metrics: MetricKnowledge[];
+  terms?: TermKnowledge[];
 };
 
 export type KnowledgeVersion = {

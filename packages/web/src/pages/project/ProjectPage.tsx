@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUp } from 'lucide-react';
+import { ArrowUp, Plus } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useParams } from 'react-router';
 import { useProjectActivity } from '../../lib/activity';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { projectsApi } from '../../lib/projects';
-import { questionsApi } from '../../lib/questions';
+import { questionsApi, type Conversation } from '../../lib/questions';
 import { sourcesApi } from '../../lib/sources';
 import { useKnowledge } from '../source/KnowledgeView';
 import { AnswerCard } from './AnswerCard';
@@ -37,33 +37,116 @@ function examples(snapshot: KnowledgeSnapshot | undefined): string[] {
   ];
 }
 
+const dayTime = new Intl.DateTimeFormat('ko', {
+  month: 'short',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
+function ConversationList({
+  conversations,
+  current,
+  onPick,
+  onNew,
+}: {
+  conversations: Conversation[];
+  current: string | null;
+  onPick: (id: string) => void;
+  onNew: () => void;
+}) {
+  return (
+    <aside className="conversations" aria-label="대화">
+      <button type="button" className="conversation-new" onClick={onNew}>
+        <Plus size={15} aria-hidden="true" />새 대화
+      </button>
+      {conversations.length === 0 ? (
+        <p className="conversations-empty">질문하면 대화가 여기에 남습니다.</p>
+      ) : (
+        <ul>
+          {conversations.map((conversation) => (
+            <li key={conversation.id}>
+              <button
+                type="button"
+                aria-current={conversation.id === current}
+                onClick={() => onPick(conversation.id)}
+              >
+                <span>{conversation.title}</span>
+                <small>{dayTime.format(new Date(conversation.updated_at))}</small>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </aside>
+  );
+}
+
 function Questions({
   projectId,
   name,
   enabled,
+  canEdit,
+  onOpenKnowledge,
 }: {
   projectId: string;
   name: string;
   enabled: boolean;
+  canEdit: boolean;
+  onOpenKnowledge: () => void;
 }) {
   const queryClient = useQueryClient();
   const knowledge = useKnowledge(projectId);
   const [text, setText] = useState('');
+  const [current, setCurrent] = useState<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
-  const questions = useQuery({
-    queryKey: ['questions', projectId],
-    queryFn: () => questionsApi.list(projectId),
+  const conversations = useQuery({
+    queryKey: ['conversations', projectId],
+    queryFn: () => questionsApi.conversations(projectId),
     enabled,
+  });
+  const questions = useQuery({
+    queryKey: ['conversation', projectId, current],
+    queryFn: () => questionsApi.inConversation(projectId, current!),
+    enabled: enabled && current !== null,
     refetchInterval: (query) =>
       query.state.data?.questions.some((q) => q.status === 'running') ? 2000 : false,
   });
+  const refresh = (conversationId: string) => {
+    void queryClient.invalidateQueries({ queryKey: ['conversation', projectId, conversationId] });
+    void queryClient.invalidateQueries({ queryKey: ['conversations', projectId] });
+  };
   const ask = useMutation({
-    mutationFn: (question: string) => questionsApi.ask(projectId, question),
-    onSuccess: () => setText(''),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['questions', projectId] }),
+    mutationFn: (question: string) => questionsApi.ask(projectId, question, current ?? undefined),
+    onSuccess: (asked) => {
+      setText('');
+      setCurrent(asked.conversation_id);
+      refresh(asked.conversation_id);
+    },
   });
-  const thread = [...(questions.data?.questions ?? [])].reverse();
+  const reply = useMutation({
+    mutationFn: ({ id, answer }: { id: string; answer: { option?: number; text?: string } }) =>
+      questionsApi.reply(projectId, id, answer),
+    onSuccess: (asked) => {
+      refresh(asked.conversation_id);
+      void queryClient.invalidateQueries({ queryKey: ['knowledge', projectId] });
+    },
+  });
+  const remember = useMutation({
+    mutationFn: ({ id, index }: { id: string; index: number }) =>
+      questionsApi.remember(projectId, id, index),
+    onSuccess: (question) => {
+      refresh(question.conversation_id);
+      void queryClient.invalidateQueries({ queryKey: ['knowledge', projectId] });
+    },
+  });
+  const thread = current ? (questions.data?.questions ?? []) : [];
   const last = thread.at(-1);
+  // A reply's new knowledge version arrives when the repeated question finishes.
+  const learned = thread.filter((q) => q.knowledge_added).length;
+  useEffect(() => {
+    if (learned) void queryClient.invalidateQueries({ queryKey: ['knowledge', projectId] });
+  }, [learned, projectId, queryClient]);
   useEffect(() => {
     end.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [thread.length, last?.status]);
@@ -73,81 +156,104 @@ function Questions({
   };
 
   return (
-    <main className="question-main">
-      {enabled && questions.isPending ? (
-        <div className="question-thread" />
-      ) : thread.length === 0 ? (
-        <div className="question-welcome">
-          <img className="question-mark" src="/brand-mark.svg" alt="" />
-          <h1>연결된 지식에서 답을 찾으세요.</h1>
-          <p>질문을 입력하면 관련 자료를 찾아 근거와 함께 답합니다.</p>
-          {ready && (
-            <div className="question-examples">
-              {examples(knowledge.data.snapshot).map((example) => (
-                <button key={example} type="button" onClick={() => send(example)}>
-                  {example}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      ) : (
-        <div className="question-thread" aria-live="polite">
-          {thread.map((question) => (
-            <AnswerCard key={question.id} question={question} />
-          ))}
-          <div ref={end} />
-        </div>
-      )}
-      <form
-        className="question-composer"
-        onSubmit={(event) => {
-          event.preventDefault();
-          send(text);
-        }}
-      >
-        <label className="visually-hidden" htmlFor="question">
-          질문
-        </label>
-        <textarea
-          id="question"
-          rows={2}
-          disabled={!ready}
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              send(text);
-            }
-          }}
-          placeholder={
-            ready
-              ? '예: 7월 국가별 매출 상위 5개'
-              : '질문은 데이터베이스 분석이 끝난 뒤 사용할 수 있습니다.'
-          }
-        />
-        {ask.isError && (
-          <p className="form-error composer-error" role="alert">
-            {ask.error.message}
-          </p>
+    <>
+      <main className="question-main">
+        {current && questions.isPending ? (
+          <div className="question-thread" />
+        ) : thread.length === 0 ? (
+          <div className="question-welcome">
+            <img className="question-mark" src="/brand-mark.svg" alt="" />
+            <h1>연결된 지식에서 답을 찾으세요.</h1>
+            <p>모르는 말은 되물어 배우고, 배운 것은 지식으로 쌓입니다.</p>
+            {ready && (
+              <div className="question-examples">
+                {examples(knowledge.data.snapshot).map((example) => (
+                  <button key={example} type="button" onClick={() => send(example)}>
+                    {example}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="question-thread" aria-live="polite">
+            {thread.map((question) => (
+              <AnswerCard
+                key={question.id}
+                question={question}
+                canReply={canEdit}
+                replying={reply.isPending}
+                onReply={(answer) => reply.mutate({ id: question.id, answer })}
+                onRemember={(index) => remember.mutate({ id: question.id, index })}
+                onOpenKnowledge={onOpenKnowledge}
+              />
+            ))}
+            <div ref={end} />
+          </div>
         )}
-        <div className="composer-footer">
-          <span>
-            {name}
-            {knowledge.data && ` · 지식 v${knowledge.data.version.version}`}
-          </span>
-          <button
-            type="submit"
-            className="send-button"
-            aria-label="질문 보내기"
-            disabled={!ready || !text.trim() || ask.isPending}
-          >
-            <ArrowUp size={17} aria-hidden="true" />
-          </button>
-        </div>
-      </form>
-    </main>
+        <form
+          className="question-composer"
+          onSubmit={(event) => {
+            event.preventDefault();
+            send(text);
+          }}
+        >
+          <label className="visually-hidden" htmlFor="question">
+            질문
+          </label>
+          <textarea
+            id="question"
+            rows={2}
+            disabled={!ready}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                send(text);
+              }
+            }}
+            placeholder={
+              !ready
+                ? '질문은 데이터베이스 분석이 끝난 뒤 사용할 수 있습니다.'
+                : current
+                  ? '이어서 질문하기 (예: 그럼 국가별로는?)'
+                  : '예: 7월 국가별 매출 상위 5개'
+            }
+          />
+          {(ask.isError || reply.isError) && (
+            <p className="form-error composer-error" role="alert">
+              {(ask.error ?? reply.error)?.message}
+            </p>
+          )}
+          <div className="composer-footer">
+            <span>
+              {name}
+              {knowledge.data && ` · 지식 v${knowledge.data.version.version}`}
+              {(knowledge.data?.snapshot.terms?.length ?? 0) > 0 &&
+                ` · 배운 용어 ${knowledge.data?.snapshot.terms?.length}`}
+            </span>
+            <button
+              type="submit"
+              className="send-button"
+              aria-label="질문 보내기"
+              disabled={!ready || !text.trim() || ask.isPending}
+            >
+              <ArrowUp size={17} aria-hidden="true" />
+            </button>
+          </div>
+        </form>
+      </main>
+      <ConversationList
+        conversations={conversations.data?.conversations ?? []}
+        current={current}
+        onPick={setCurrent}
+        onNew={() => {
+          setCurrent(null);
+          setText('');
+        }}
+      />
+    </>
   );
 }
 
@@ -202,6 +308,8 @@ export function ProjectPage() {
           projectId={projectId}
           name={project.data.name}
           enabled={(sources.data?.sources.length ?? 0) > 0}
+          canEdit={project.data.role !== 'viewer'}
+          onOpenKnowledge={() => setModal({ selected: 'knowledge', origin: {} })}
         />
       </div>
 

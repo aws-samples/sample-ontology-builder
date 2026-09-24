@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from knoria_core.analysis.interpret import Aggregation, FilterOp
+from knoria_core.knowledge.model import TermRef
 
 
 class Measure(BaseModel):
@@ -47,6 +48,29 @@ class Period(BaseModel):
     end: date = Field(description="포함")
 
 
+class Option(BaseModel):
+    label: str = Field(
+        description="짧은 선택지 이름(예: 'game_01_ko 나이트메어 (code_04)')"
+    )
+    description: str = Field(default="", description="이 선택이 무엇을 뜻하는지 한 줄")
+    meaning: str = Field(default="", description="이 선택일 때 용어의 뜻, 한국어 한 문장")
+    refers: list[TermRef] = Field(default=[], description="카탈로그의 테이블·컬럼·값만")
+
+
+class Clarification(BaseModel):
+    term: str = Field(description="질문 속의 모르는 말 그대로(예: 'term_01')")
+    question: str = Field(description="사용자에게 되물을 한국어 질문")
+    options: list[Option] = Field(
+        default=[], description="카탈로그에 근거한 후보 2~4개. 근거가 없으면 비운다"
+    )
+
+
+class AssumedTerm(BaseModel):
+    term: str = Field(description="질문 속의 말 그대로")
+    meaning: str = Field(description="그 말을 무엇으로 읽었는지, 한국어 한 문장")
+    refers: list[TermRef] = Field(default=[], description="카탈로그의 테이블·컬럼·값만")
+
+
 class QuerySpec(BaseModel):
     answerable: bool = Field(description="지식으로 답할 수 있으면 true")
     reason: str = Field(default="", description="답할 수 없거나 가정한 것이 있으면 한국어로")
@@ -55,6 +79,14 @@ class QuerySpec(BaseModel):
     filters: list[Condition] = []
     period: Period | None = Field(
         default=None, description="기간. 질문에 기간이 없으면 null(최신 데이터 기준)"
+    )
+    assumed_terms: list[AssumedTerm] = Field(
+        default=[],
+        description="terms에 없는 말을 스스로 판단해 카탈로그에 이었을 때 그 판단들"
+        "(사용자가 확인하면 지식이 된다)",
+    )
+    clarify: Clarification | None = Field(
+        default=None, description="모르는 말이 있어 되물어야 할 때. 이때 answerable=false"
     )
     order: Literal["desc", "asc", "none"] = "desc"
     limit: int = Field(default=100, ge=1, le=1000)

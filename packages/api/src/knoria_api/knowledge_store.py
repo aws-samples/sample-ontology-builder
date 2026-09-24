@@ -5,6 +5,7 @@ pointer with a condition on the version it replaces, so two analyses finishing
 together cannot overwrite each other.
 """
 
+import json
 from datetime import datetime
 from typing import Any, Protocol
 
@@ -14,6 +15,8 @@ from pydantic import BaseModel
 
 from knoria_api.artifacts import ArtifactStore
 from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.knowledge.ontop import db_metadata
+from knoria_core.knowledge.rdf import mapping_graph, ontology_graph
 
 
 class KnowledgeVersion(BaseModel):
@@ -125,3 +128,44 @@ class DynamoKnowledgeRepository:
             & Key("SK").begins_with("KNOWLEDGE#v")
         )["Items"]
         return [KnowledgeVersion.model_validate_json(i["knowledge"]) for i in items]
+
+
+def publish_version(
+    artifacts: ArtifactStore,
+    knowledge: KnowledgeRepository,
+    snapshot: KnowledgeSnapshot,
+    *,
+    origin: str,
+    applied: str,
+    replaces: int | None,
+) -> KnowledgeVersion:
+    """Write `snapshot` as a new version (JSON, RDF, Ontop metadata) and make it active.
+
+    Every change goes this way, an analysis or a word a user defined, so each version
+    is complete and the pointer moves only from the version the change started from.
+    """
+    prefix = version_prefix(snapshot.project_id, snapshot.version)
+    version = KnowledgeVersion(
+        project_id=snapshot.project_id,
+        version=snapshot.version,
+        created_at=snapshot.created_at,
+        origin=origin,
+        applied=applied,
+        snapshot_key=f"{prefix}/snapshot.json",
+        ontology_key=f"{prefix}/ontology.ttl",
+        mapping_key=f"{prefix}/mapping.ttl",
+        tables=len(snapshot.tables),
+        joins=len(snapshot.joins),
+        metrics=len(snapshot.metrics),
+        valid_metrics=sum(m.status == "valid" for m in snapshot.metrics),
+    )
+    artifacts.put_json(version.snapshot_key, snapshot.model_dump_json())
+    artifacts.put_json(version.ontology_key, ontology_graph(snapshot).serialize(format="turtle"))
+    artifacts.put_json(version.mapping_key, mapping_graph(snapshot).serialize(format="turtle"))
+    # Beside the mapping: what Ontop needs to translate without reading the database.
+    artifacts.put_json(
+        f"{prefix}/ontop-metadata.json", json.dumps(db_metadata(snapshot), ensure_ascii=False)
+    )
+    knowledge.put_version(version)
+    knowledge.activate(version, replaces)
+    return version

@@ -73,3 +73,17 @@ def test_the_same_computation_under_a_new_name_becomes_a_synonym():
     merged = replace_source(snapshot(1, revenue()), snapshot(2, revenue(), renamed), "s1")
     assert [m.id for m in merged.metrics] == ["dw.sales.revenue"]
     assert "총 결제금액" in merged.metrics[0].synonyms
+
+
+def test_terms_users_defined_survive_a_reanalysis():
+    from knoria_core.knowledge.model import TermKnowledge
+
+    term = TermKnowledge(
+        term="term_01",
+        meaning="game_01_ko 나이트메어",
+        source="conversation:c1",
+        added_by="alice",
+        added_at=datetime.now(UTC),
+    )
+    active = snapshot(3, revenue()).model_copy(update={"terms": [term]})
+    assert replace_source(active, snapshot(4, revenue()), "s1").terms == [term]

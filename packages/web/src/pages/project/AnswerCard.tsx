@@ -1,8 +1,9 @@
-import { AlertTriangle, ChevronDown, Info, Loader2 } from 'lucide-react';
+import { AlertTriangle, BookPlus, ChevronDown, Info, Loader2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { formatBytes } from '../../lib/analyses';
 import { compactKo, fullKo, toNumber } from '../../lib/format';
 import type { Answer, Question } from '../../lib/questions';
+import { ClarifyCard } from './ClarifyCard';
 
 type ColumnKind = 'time' | 'label' | 'measure';
 
@@ -208,7 +209,7 @@ function Evidence({ answer }: { answer: Answer }) {
   );
 }
 
-function Waiting({ since }: { since: string }) {
+function Waiting({ since, label }: { since: string; label?: string }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -218,20 +219,58 @@ function Waiting({ since }: { since: string }) {
   return (
     <p className="answer-waiting">
       <Loader2 size={15} className="spin" aria-hidden="true" />
-      {elapsed < 6 ? '질문을 해석하는 중' : '데이터를 조회하는 중'} · {elapsed}초
+      {label ?? (elapsed < 6 ? '질문을 해석하는 중' : '데이터를 조회하는 중')} · {elapsed}초
     </p>
   );
 }
 
-export function AnswerCard({ question }: { question: Question }) {
+export function AnswerCard({
+  question,
+  canReply = false,
+  replying = false,
+  onReply,
+  onRemember,
+  onOpenKnowledge,
+}: {
+  question: Question;
+  canReply?: boolean;
+  replying?: boolean;
+  onReply?: (reply: { option?: number; text?: string }) => void;
+  onRemember?: (assumption: number) => void;
+  onOpenKnowledge?: () => void;
+}) {
+  const assumed = question.answer?.spec?.assumed_terms ?? [];
   const answer = question.answer;
   const assumptions = answer?.notes ?? [];
+  const asking = question.status === 'needs_clarification' || question.status === 'clarified';
+  // A question asked again after a reply shows once: the reply above already holds it.
+  const repeated = Boolean(question.term_answer);
   return (
     <article className="qa" aria-label={question.question}>
-      <p className="qa-question">{question.question}</p>
+      {!repeated && <p className="qa-question">{question.question}</p>}
+      {question.knowledge_added && (
+        <button type="button" className="knowledge-added" onClick={onOpenKnowledge}>
+          <BookPlus size={15} aria-hidden="true" />
+          <span>
+            지식에 추가됨 · <strong>{question.knowledge_added.term}</strong>{' '}
+            {question.knowledge_added.meaning}
+          </span>
+          <small>지식 v{question.knowledge_added.version} · 지도에서 보기</small>
+        </button>
+      )}
       <div className="qa-answer" data-status={question.status}>
         {question.status === 'running' ? (
-          <Waiting since={question.asked_at} />
+          <Waiting
+            since={question.asked_at}
+            label={repeated ? '지식에 더하고 다시 답하는 중' : undefined}
+          />
+        ) : asking ? (
+          <ClarifyCard
+            question={question}
+            canReply={canReply}
+            busy={replying}
+            onReply={(reply) => onReply?.(reply)}
+          />
         ) : question.status === 'answered' && answer ? (
           <>
             <Result answer={answer} />
@@ -243,6 +282,29 @@ export function AnswerCard({ question }: { question: Question }) {
                     {note}
                   </li>
                 ))}
+              </ul>
+            )}
+            {assumed.length > 0 && (
+              <ul className="answer-assumed">
+                {assumed.map((item, index) => {
+                  const done = question.remembered?.includes(index);
+                  return (
+                    <li key={item.term}>
+                      <span>
+                        <strong>{item.term}</strong>을(를) {item.meaning}(으)로 읽었습니다.
+                      </span>
+                      {done ? (
+                        <small>지식에 저장됨</small>
+                      ) : (
+                        canReply && (
+                          <button type="button" onClick={() => onRemember?.(index)}>
+                            맞아요, 기억하기
+                          </button>
+                        )
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             )}
             <Evidence answer={answer} />

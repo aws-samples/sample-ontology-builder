@@ -7,7 +7,7 @@ concepts, an R2RML mapping, metric definitions) for the graph and for Ontop.
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from knoria_core.analysis.interpret import Aggregation, ColumnRole, Filter, TableRole
 
@@ -108,6 +108,31 @@ class MetricKnowledge(BaseModel):
     proposed: MetricKnowledge | None = None
 
 
+class TermRef(BaseModel):
+    """What a term points at: a table, a column of it, and optionally some of its values."""
+
+    table: str | None = Field(default=None, description="database.table")
+    column: str | None = None
+    values: list[str] = Field(default=[], description="이 컬럼의 값 중 이 용어가 뜻하는 것")
+
+
+class TermKnowledge(BaseModel):
+    """A word of this project's own ("term_01", "주요 국가"), defined by its users.
+
+    Analysis cannot know these; a question that meets one asks, and the answer is kept
+    here, versioned like the rest of the knowledge.
+    """
+
+    term: str
+    meaning: str
+    refers: list[TermRef] = []
+    synonyms: list[str] = []
+    # Where it came from: the conversation that asked, and who answered.
+    source: str
+    added_by: str
+    added_at: datetime
+
+
 class KnowledgeSnapshot(BaseModel):
     project_id: str
     version: int
@@ -118,6 +143,7 @@ class KnowledgeSnapshot(BaseModel):
     code_domains: list[CodeDomain]
     concepts: list[Concept]
     metrics: list[MetricKnowledge]
+    terms: list[TermKnowledge] = []
 
     def table(self, table_id: str) -> TableKnowledge:
         return next(t for t in self.tables if t.id == table_id)

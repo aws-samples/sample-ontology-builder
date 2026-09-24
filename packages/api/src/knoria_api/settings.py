@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     question_function_name: str = ""
     # The Ontop translator, when the Ontop comparison is deployed.
     ontop_function_name: str = ""
+    # Loads a published version into the graph; empty when there is no graph (locally).
+    graph_loader_function_name: str = ""
 
     @model_validator(mode="after")
     def _cognito_is_configured(self) -> Settings:

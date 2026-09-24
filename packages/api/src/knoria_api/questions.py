@@ -22,16 +22,44 @@ from knoria_api.analysis import QueryFactory, source_query
 from knoria_api.artifacts import ArtifactStore
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.knowledge import Knowledge
-from knoria_api.knowledge_store import KnowledgeRepository, load_snapshot
+from knoria_api.knowledge_store import KnowledgeRepository, load_snapshot, publish_version
 from knoria_api.projects import Repository as ProjectRepo
-from knoria_api.question_store import Question, QuestionRepository
+from knoria_api.question_store import (
+    Conversation,
+    ConversationRepository,
+    KnowledgeAdded,
+    Question,
+    QuestionRepository,
+    TermAnswer,
+)
 from knoria_api.source_store import SourceRepository
 from knoria_core.analysis.athena import QueryResult
-from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from knoria_core.query.answer import Answer, answer
+from knoria_core.query.terms import (
+    term_from_assumption,
+    term_from_option,
+    term_from_text,
+    with_term,
+)
 
 # Relative dates ("어제") are the users' days.
 LOCAL_ZONE = ZoneInfo("Asia/Seoul")
+
+
+def _summary(question: Question) -> str:
+    """What an earlier turn answered, for reading the next question in its light."""
+    found = question.answer
+    if found is None or found.spec is None:
+        return found.message if found else question.error
+    spec = found.spec
+    parts = [
+        "측정: " + ", ".join(m.label for m in spec.measures),
+        *(["기준: " + ", ".join(d.label for d in spec.dimensions)] if spec.dimensions else []),
+        *([f"기간: {spec.period.start}~{spec.period.end}"] if spec.period else []),
+        *([f"가정: {spec.reason}"] if spec.reason else []),
+    ]
+    return " / ".join(parts)
 
 
 @dataclass
@@ -43,6 +71,8 @@ class QuestionRunner:
     model_id: str
     model_client: Callable[[], Any] = lambda: boto3.client("bedrock-runtime")
     query_factory: QueryFactory = source_query
+    # Called with each version a user's answer published, to load it into the graph.
+    on_published: Callable[[str, int], None] = lambda project_id, version: None
 
     def run(self, event: dict[str, Any]) -> dict[str, Any]:
         question = self.questions.get(event["project_id"], event["question_id"])
@@ -59,10 +89,70 @@ class QuestionRunner:
 
     def _answer(self, question: Question) -> Question:
         snapshot = self.snapshot(question.project_id)
-        result = self.ask(question.project_id, question.question, snapshot)
+        added = None
+        if question.term_answer:
+            snapshot, added = self._learn(question, snapshot)
+        earlier = [
+            {"question": q.question, "summary": _summary(q)}
+            for q in self.questions.in_conversation(question.project_id, question.conversation_id)
+            if q.asked_at < question.asked_at and q.status in {"answered", "clarified"}
+        ][-4:]
+        result = self.ask(question.project_id, question.question, snapshot, earlier)
         return question.model_copy(
-            update={"status": result.status, "answer": result, "error": result.message}
+            update={
+                "status": result.status,
+                "answer": result,
+                "error": result.message,
+                "knowledge_added": added,
+            }
         )
+
+    def _learn(
+        self, question: Question, snapshot: KnowledgeSnapshot
+    ) -> tuple[KnowledgeSnapshot, KnowledgeAdded]:
+        """The user's answer to a clarification becomes a term, in a new knowledge version."""
+        reply = question.term_answer
+        asked = self.questions.get(question.project_id, reply.question_id)
+        clarification = asked.answer.clarification if asked and asked.answer else None
+        if clarification is None:
+            raise LookupError("되물은 질문을 찾을 수 없습니다.")
+        source = f"conversation:{question.conversation_id}"
+        if reply.option is not None:
+            term = term_from_option(
+                clarification,
+                clarification.options[reply.option],
+                source=source,
+                added_by=question.asked_by,
+            )
+        else:
+            term = term_from_text(
+                clarification,
+                reply.text or "",
+                snapshot,
+                self.model_client(),
+                self.model_id,
+                source=source,
+                added_by=question.asked_by,
+            )
+        learned = self.learn(snapshot, term)
+        added = KnowledgeAdded(term=term.term, meaning=term.meaning, version=learned.version)
+        return learned, added
+
+    def learn(self, snapshot: KnowledgeSnapshot, term: TermKnowledge) -> KnowledgeSnapshot:
+        """A new knowledge version with `term`, approved by the user who gave it."""
+        learned = with_term(snapshot, term).model_copy(
+            update={"version": snapshot.version + 1, "created_at": datetime.now(UTC)}
+        )
+        publish_version(
+            self.artifacts,
+            self.knowledge,
+            learned,
+            origin=term.source,
+            applied="approved",
+            replaces=snapshot.version,
+        )
+        self.on_published(snapshot.project_id, learned.version)
+        return learned
 
     def snapshot(self, project_id: str) -> KnowledgeSnapshot:
         version = self.knowledge.active(project_id)
@@ -70,7 +160,13 @@ class QuestionRunner:
             raise LookupError("아직 반영된 지식이 없습니다.")
         return load_snapshot(self.artifacts, version)
 
-    def ask(self, project_id: str, text: str, snapshot: KnowledgeSnapshot) -> Answer:
+    def ask(
+        self,
+        project_id: str,
+        text: str,
+        snapshot: KnowledgeSnapshot,
+        history: list[dict[str, str]] | None = None,
+    ) -> Answer:
         return answer(
             text,
             snapshot,
@@ -78,6 +174,7 @@ class QuestionRunner:
             model_id=self.model_id,
             run_sql=self.sql_runner(project_id, snapshot),
             today=datetime.now(LOCAL_ZONE).date(),
+            history=history,
         )
 
     def sql_runner(
@@ -93,6 +190,20 @@ class QuestionRunner:
             return self.query_factory(source, lambda _: None)(sql)
 
         return run
+
+
+def graph_loader(function_name: str) -> Callable[[str, int], None]:
+    """Start loading a version into the graph without waiting: an answer does not need it."""
+
+    def load(project_id: str, version: int) -> None:
+        if function_name:
+            boto3.client("lambda").invoke(
+                FunctionName=function_name,
+                InvocationType="Event",
+                Payload=json.dumps({"project_id": project_id, "version": version}).encode(),
+            )
+
+    return load
 
 
 class QuestionStarter(Protocol):
@@ -129,14 +240,30 @@ Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 
 class QuestionInput(BaseModel):
     question: Text
+    conversation_id: str | None = None
+
+
+class ClarificationReply(BaseModel):
+    """One of the offered options, or the user's own words."""
+
+    option: int | None = None
+    text: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] | None = None
 
 
 class QuestionList(BaseModel):
     questions: list[Question]
 
 
+class ConversationList(BaseModel):
+    conversations: list[Conversation]
+
+
 def _questions(request: Request) -> QuestionRepository:
     return request.app.state.questions
+
+
+def _conversations(request: Request) -> ConversationRepository:
+    return request.app.state.conversations
 
 
 def _starter(request: Request) -> QuestionStarter:
@@ -144,32 +271,17 @@ def _starter(request: Request) -> QuestionStarter:
 
 
 Questions = Annotated[QuestionRepository, Depends(_questions)]
+Conversations = Annotated[ConversationRepository, Depends(_conversations)]
 Starter = Annotated[QuestionStarter, Depends(_starter)]
-router = APIRouter(prefix="/projects/{project_id}/questions", tags=["questions"])
+router = APIRouter(prefix="/projects/{project_id}", tags=["questions"])
 
 
-@router.post("", status_code=202)
-def ask(
-    project_id: str,
-    body: QuestionInput,
-    principal: CurrentPrincipal,
-    projects: ProjectRepo,
-    knowledge: Knowledge,
-    questions: Questions,
-    starter: Starter,
-) -> Question:
-    require(projects, project_id, principal.sub, Role.VIEWER)
-    if knowledge.active(project_id) is None:
-        raise HTTPException(409, "아직 반영된 지식이 없습니다. 소스 분석이 끝난 뒤 질문하세요.")
-    now = datetime.now(UTC)
-    question = Question(
-        id=f"question-{now:%Y%m%d%H%M%S}-{uuid.uuid4().hex[:6]}",
-        project_id=project_id,
-        question=body.question,
-        asked_by=principal.sub,
-        asked_at=now,
-        status="running",
-    )
+def _new_id(kind: str) -> str:
+    # Microseconds: two questions of one second still sort in the order they were asked.
+    return f"{kind}-{datetime.now(UTC):%Y%m%d%H%M%S%f}-{uuid.uuid4().hex[:6]}"
+
+
+def _start(questions: QuestionRepository, starter: QuestionStarter, question: Question) -> Question:
     questions.put(question)
     try:
         starter.start(question)
@@ -180,18 +292,176 @@ def ask(
             )
         )
         raise
-    return questions.get(project_id, question.id) or question
+    return questions.get(question.project_id, question.id) or question
 
 
-@router.get("")
-def list_questions(
-    project_id: str, principal: CurrentPrincipal, projects: ProjectRepo, questions: Questions
+def _conversation_or_404(
+    conversations: ConversationRepository, project_id: str, conversation_id: str, user: str
+) -> Conversation:
+    conversation = conversations.get(project_id, conversation_id)
+    if conversation is None or conversation.created_by != user:
+        raise HTTPException(404, "대화를 찾을 수 없습니다.")
+    return conversation
+
+
+@router.get("/conversations")
+def list_conversations(
+    project_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    conversations: Conversations,
+) -> ConversationList:
+    require(projects, project_id, principal.sub, Role.VIEWER)
+    return ConversationList(conversations=conversations.of_user(project_id, principal.sub))
+
+
+@router.get("/conversations/{conversation_id}/questions")
+def conversation_questions(
+    project_id: str,
+    conversation_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    conversations: Conversations,
+    questions: Questions,
 ) -> QuestionList:
     require(projects, project_id, principal.sub, Role.VIEWER)
-    return QuestionList(questions=questions.list(project_id, limit=50))
+    _conversation_or_404(conversations, project_id, conversation_id, principal.sub)
+    return QuestionList(questions=questions.in_conversation(project_id, conversation_id))
 
 
-@router.get("/{question_id}")
+@router.post("/questions", status_code=202)
+def ask(
+    project_id: str,
+    body: QuestionInput,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    knowledge: Knowledge,
+    questions: Questions,
+    conversations: Conversations,
+    starter: Starter,
+) -> Question:
+    require(projects, project_id, principal.sub, Role.VIEWER)
+    if knowledge.active(project_id) is None:
+        raise HTTPException(409, "아직 반영된 지식이 없습니다. 소스 분석이 끝난 뒤 질문하세요.")
+    now = datetime.now(UTC)
+    if body.conversation_id:
+        conversation = _conversation_or_404(
+            conversations, project_id, body.conversation_id, principal.sub
+        )
+    else:
+        conversation = Conversation(
+            id=_new_id("conversation"),
+            project_id=project_id,
+            title=body.question[:60],
+            created_by=principal.sub,
+            created_at=now,
+            updated_at=now,
+        )
+    conversations.put(conversation.model_copy(update={"updated_at": now}))
+    question = Question(
+        id=_new_id("question"),
+        project_id=project_id,
+        conversation_id=conversation.id,
+        question=body.question,
+        asked_by=principal.sub,
+        asked_at=now,
+        status="running",
+    )
+    return _start(questions, starter, question)
+
+
+@router.post("/questions/{question_id}/reply", status_code=202)
+def reply(
+    project_id: str,
+    question_id: str,
+    body: ClarificationReply,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    questions: Questions,
+    conversations: Conversations,
+    starter: Starter,
+) -> Question:
+    """Answer a clarification: the answer becomes knowledge, and the question is asked again."""
+    # A term changes the project's knowledge for everyone in it.
+    require(projects, project_id, principal.sub, Role.EDITOR)
+    asked = questions.get(project_id, question_id)
+    if asked is None or asked.asked_by != principal.sub:
+        raise HTTPException(404, "질문을 찾을 수 없습니다.")
+    clarification = asked.answer.clarification if asked.answer else None
+    if asked.status != "needs_clarification" or clarification is None:
+        raise HTTPException(409, "되묻는 중인 질문이 아닙니다.")
+    if body.option is None and not body.text:
+        raise HTTPException(422, "선택지를 고르거나 직접 입력하세요.")
+    if body.option is not None and not 0 <= body.option < len(clarification.options):
+        raise HTTPException(422, "없는 선택지입니다.")
+    now = datetime.now(UTC)
+    questions.put(asked.model_copy(update={"status": "clarified"}))
+    conversation = conversations.get(project_id, asked.conversation_id)
+    if conversation:
+        conversations.put(conversation.model_copy(update={"updated_at": now}))
+    again = Question(
+        id=_new_id("question"),
+        project_id=project_id,
+        conversation_id=asked.conversation_id,
+        question=asked.question,
+        asked_by=principal.sub,
+        asked_at=now,
+        status="running",
+        term_answer=TermAnswer(question_id=asked.id, option=body.option, text=body.text),
+    )
+    return _start(questions, starter, again)
+
+
+class RememberInput(BaseModel):
+    assumption: int
+
+
+def _runner(request: Request) -> QuestionRunner:
+    return request.app.state.question_runner
+
+
+@router.post("/questions/{question_id}/remember")
+def remember(
+    project_id: str,
+    question_id: str,
+    body: RememberInput,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    questions: Questions,
+    runner: Annotated[QuestionRunner, Depends(_runner)],
+) -> Question:
+    """Confirm how an answer read one of the question's words: it becomes a term."""
+    require(projects, project_id, principal.sub, Role.EDITOR)
+    question = questions.get(project_id, question_id)
+    if question is None or question.asked_by != principal.sub:
+        raise HTTPException(404, "질문을 찾을 수 없습니다.")
+    spec = question.answer.spec if question.answer else None
+    assumed = spec.assumed_terms if spec else []
+    if not 0 <= body.assumption < len(assumed):
+        raise HTTPException(422, "없는 판단입니다.")
+    if body.assumption in question.remembered:
+        return question
+    snapshot = runner.snapshot(project_id)
+    term = term_from_assumption(
+        assumed[body.assumption],
+        snapshot,
+        source=f"conversation:{question.conversation_id}",
+        added_by=principal.sub,
+    )
+    learned = runner.learn(snapshot, term)
+    remembered = question.model_copy(
+        update={
+            "remembered": [*question.remembered, body.assumption],
+            "knowledge_added": KnowledgeAdded(
+                term=term.term, meaning=term.meaning, version=learned.version
+            ),
+        }
+    )
+    questions.put(remembered)
+    return remembered
+
+
+@router.get("/questions/{question_id}")
 def get_question(
     project_id: str,
     question_id: str,
@@ -201,6 +471,6 @@ def get_question(
 ) -> Question:
     require(projects, project_id, principal.sub, Role.VIEWER)
     question = questions.get(project_id, question_id)
-    if question is None:
+    if question is None or question.asked_by != principal.sub:
         raise HTTPException(404, "질문을 찾을 수 없습니다.")
     return question

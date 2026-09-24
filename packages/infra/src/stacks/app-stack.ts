@@ -479,6 +479,18 @@ export class AppStack extends Stack {
     graphLoader.addEnvironment('KNORIA_GRAPH_ENDPOINT', props.graph.endpoint);
     apiFunction.addEnvironment('KNORIA_CSV_IMPORT_STATE_MACHINE_ARN', csvImport.stateMachineArn);
     apiFunction.addEnvironment('KNORIA_QUESTION_FUNCTION_NAME', worker.functionName);
+    // A term learned in a conversation is loaded into the graph as soon as it is published.
+    worker.addEnvironment('KNORIA_GRAPH_LOADER_FUNCTION_NAME', graphLoader.functionName);
+    apiFunction.addEnvironment('KNORIA_GRAPH_LOADER_FUNCTION_NAME', graphLoader.functionName);
+    new Policy(this, 'LoadLearnedKnowledge', {
+      roles: [apiRole],
+      statements: [
+        new PolicyStatement({
+          actions: ['lambda:InvokeFunction'],
+          resources: [graphLoader.functionArn],
+        }),
+      ],
+    });
     if (props.ontopTranslator) {
       worker.addEnvironment('KNORIA_ONTOP_FUNCTION_NAME', props.ontopTranslator.functionName);
       new Policy(this, 'TranslateSparql', {

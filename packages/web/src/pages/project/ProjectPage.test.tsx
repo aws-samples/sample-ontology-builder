@@ -42,6 +42,7 @@ const snapshot = {
 
 type Question = {
   id: string;
+  conversation_id?: string;
   question: string;
   asked_at: string;
   status: string;
@@ -69,11 +70,31 @@ function renderPage(
             })
           : Response.json({ detail: '아직 반영된 지식이 없습니다.' }, { status: 404 });
       }
+      if (url.endsWith('/reply')) {
+        replies.push(JSON.parse(String(init?.body)));
+        return Response.json({ ...questions[0], id: 'q2', status: 'running' }, { status: 202 });
+      }
+      if (url.endsWith('/conversations')) {
+        return Response.json({
+          conversations: questions.length
+            ? [
+                {
+                  id: 'c1',
+                  title: questions[0].question,
+                  created_at: '',
+                  updated_at: new Date().toISOString(),
+                },
+              ]
+            : [],
+        });
+      }
+      if (url.endsWith('/conversations/c1/questions')) return Response.json({ questions });
       if (url.endsWith('/questions') && init?.method === 'POST') {
         const asked = JSON.parse(String(init.body)).question;
         questions.unshift({
           id: 'q1',
           question: asked,
+          conversation_id: 'c1',
           asked_at: new Date().toISOString(),
           status: 'running',
           answer: null,
@@ -81,7 +102,6 @@ function renderPage(
         });
         return Response.json(questions[0], { status: 202 });
       }
-      if (url.endsWith('/questions')) return Response.json({ questions });
       if (url.includes('/analyses')) return Response.json({ analyses });
       return Response.json({ ...project, role });
     }),
@@ -97,7 +117,12 @@ function renderPage(
   return router;
 }
 
-afterEach(() => vi.unstubAllGlobals());
+const replies: unknown[] = [];
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  replies.length = 0;
+});
 
 test('a source opens inside the sources window, on what its analysis learned', async () => {
   const router = renderPage([source]);
@@ -127,7 +152,7 @@ test('a question is asked once knowledge is active, and waits for its answer', a
   await vi.waitFor(() => expect(box).toBeEnabled());
   await userEvent.type(box, '7월 매출{Enter}');
 
-  expect(await screen.findByText('7월 매출')).toBeInTheDocument();
+  expect(await screen.findByRole('article', { name: '7월 매출' })).toBeInTheDocument();
   expect(await screen.findByText(/질문을 해석하는 중/)).toBeInTheDocument();
 });
 
@@ -187,4 +212,33 @@ test('an analysis in progress shows where it is, without opening anything', asyn
   expect(
     await screen.findByRole('button', { name: /분석 중 · 의미 해석 9\/17/ }),
   ).toBeInTheDocument();
+});
+
+test('an unknown word is asked back, and the chosen meaning is sent to be learned', async () => {
+  const clarifying = {
+    id: 'q1',
+    conversation_id: 'c1',
+    question: 'term_01 매출',
+    asked_at: new Date().toISOString(),
+    status: 'needs_clarification',
+    error: '',
+    answer: {
+      status: 'needs_clarification',
+      clarification: {
+        term: 'term_01',
+        question: "'term_01'는 어떤 게임인가요?",
+        options: [
+          { label: 'game_01_ko 나이트메어', description: '', meaning: 'game_02', refers: [] },
+          { label: 'game_04_ko', description: '', meaning: 'LORD', refers: [] },
+        ],
+      },
+    },
+  };
+  renderPage([source], 'owner', [clarifying]);
+
+  await userEvent.click(await screen.findByRole('button', { name: /term_01 매출/ }));
+  expect(await screen.findByText("'term_01'는 어떤 게임인가요?")).toBeInTheDocument();
+  await userEvent.click(screen.getAllByRole('radio')[0]);
+  await userEvent.click(screen.getByRole('button', { name: '지식에 더하고 다시 묻기' }));
+  await vi.waitFor(() => expect(replies).toEqual([{ option: 0 }]));
 });
