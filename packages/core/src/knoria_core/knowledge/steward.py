@@ -169,10 +169,12 @@ def measure(
         result = run_sql(compiled.base_table, compiled.sql)
     except QueryFailed as error:
         return Check(label=label, sql=compiled.sql, error=str(error))
+    # The compiler names output columns d0.., m0..; the person sees what they were called.
+    named = [d.label for d in request.dimensions] + [m.label for m in request.measures]
     return Check(
         label=label,
         sql=compiled.sql,
-        columns=result.columns,
+        columns=named if len(named) == len(result.columns) else result.columns,
         rows=[[None if v is None else str(v) for v in row] for row in result.rows[:MAX_ROWS]],
     )
 

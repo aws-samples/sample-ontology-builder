@@ -70,6 +70,11 @@ export function StewardChat({
   const [chatId, setChatId] = useState<string | null>(null);
   const [text, setText] = useState(start.seed ?? '');
   const end = useRef<HTMLDivElement>(null);
+  const earlier = useQuery({
+    queryKey: ['knowledge-chats', projectId],
+    queryFn: () => chatApi.list(projectId),
+    select: (data) => data.chats,
+  });
   const chat = useQuery({
     queryKey: ['knowledge-chat', projectId, chatId],
     queryFn: () => chatApi.get(projectId, chatId!),
@@ -88,6 +93,7 @@ export function StewardChat({
     onSuccess: (next) => {
       put(next);
       setText('');
+      void queryClient.invalidateQueries({ queryKey: ['knowledge-chats', projectId] });
     },
   });
   const accept = useMutation({
@@ -126,9 +132,22 @@ export function StewardChat({
           <X size={18} aria-hidden="true" />
         </button>
       </header>
-      {start.question && (
+      {(earlier.data?.length ?? 0) > 0 && (
+        <label className="steward-earlier">
+          <span>지난 대화</span>
+          <select value={chatId ?? ''} onChange={(event) => setChatId(event.target.value || null)}>
+            <option value="">새 대화</option>
+            {earlier.data!.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.title}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {(chat.data?.about?.question ?? (chatId ? null : start.question)) && (
         <p className="steward-about">
-          이 답에 대해 · <strong>{start.question}</strong>
+          이 답에 대해 · <strong>{chat.data?.about?.question ?? start.question}</strong>
         </p>
       )}
       <div className="steward-thread">

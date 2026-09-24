@@ -78,7 +78,7 @@ def talk(model, message="이탈은 CHURN으로 세야 해요", transcript=()):
 
     def run_sql(table: str, query: str) -> QueryResult:
         sql.append(query)
-        return QueryResult(["이탈"], [["0"]], 0)
+        return QueryResult(["m0"], [["0"]], 0)
 
     turn = converse(
         SNAPSHOT,
@@ -108,7 +108,7 @@ def test_the_steward_measures_before_it_proposes_and_the_proposal_is_checked():
     # The measurement went through the compiler: SQL it wrote, not SQL the model wrote.
     assert len(sql) == 1 and "CHURN" in sql[0]
     assert [c.rows for c in turn.checks] == [[["0"]]]
-    assert turn.checks[0].label == "이탈"
+    assert (turn.checks[0].label, turn.checks[0].columns) == ("이탈", ["이탈"])
     # The term is the person's, taught in this conversation.
     [change] = turn.proposal.changes
     assert (change.term.added_by, change.term.source) == ("alice", "chat:c1")

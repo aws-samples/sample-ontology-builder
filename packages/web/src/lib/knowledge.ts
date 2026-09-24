@@ -305,8 +305,29 @@ export function describeChange(change: Change, snapshot: KnowledgeSnapshot): str
         : `${table(change.table)}: ${change.column} = ${change.value}인 행을 모든 집계에서 뺌`;
     case 'exclusion.reject':
       return `${table(change.table)}: ${change.column} 제외 제안 거절`;
-    case 'metric.update':
-      return `지표 ${metric(change.metric)} 수정`;
+    case 'metric.update': {
+      // What it changes, in the metric's own terms: a proposal is read before it is accepted.
+      const found = snapshot.metrics.find((m) => m.id === change.metric);
+      const on = snapshot.tables.find((t) => t.id === found?.table);
+      const parts = [
+        change.label && `이름 → ${change.label}`,
+        change.aggregation && `계산 → ${AGGREGATION[change.aggregation]}`,
+        change.target_column && `대상 → ${columnName(on, change.target_column)}`,
+        change.filters &&
+          `조건 → ${
+            change.filters
+              .map(
+                (f) =>
+                  `${columnName(on, f.column)} ${f.op} ${Array.isArray(f.value) ? f.value.join(', ') : f.value}`,
+              )
+              .join(' · ') || '없음'
+          }`,
+        change.time_column && `시간 기준 → ${columnName(on, change.time_column)}`,
+        change.synonyms && `다른 이름 → ${change.synonyms.join(', ')}`,
+        change.description && '설명 수정',
+      ].filter(Boolean);
+      return `지표 ${metric(change.metric)}: ${parts.join(' · ') || '수정'}`;
+    }
     case 'metric.add':
       return `지표 추가: ${change.definition.label} (${table(change.table)})`;
     case 'metric.remove':
