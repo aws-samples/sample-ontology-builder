@@ -16,7 +16,14 @@ from knoria_api.document_store import DocumentRepository, load_analysis
 from knoria_core.documents.model import DocumentAnalysis
 from knoria_core.knowledge.edit import EditError, apply_changes
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.knowledge.steward import Check, LookUp, MeasureInput, Proposal, look_up
+from knoria_core.knowledge.steward import (
+    Check,
+    LookUp,
+    MeasureInput,
+    Proposal,
+    Question,
+    look_up,
+)
 
 MAX_DOCUMENTS = 30
 MAX_ITEMS = 60
@@ -83,10 +90,13 @@ class Desk:
     changes: ChangeRepository
     documents: DocumentRepository
     artifacts: ArtifactStore
+    # Where documents and their analyses are kept.
+    files: ArtifactStore
     measurer: Callable[[MeasureInput], Check]
     # What the conversation made this turn, for the person to see.
     checks: list[Check] = field(default_factory=list)
     proposal: Proposal | None = None
+    questions: list[Question] = field(default_factory=list)
 
     def pending(self) -> dict[str, ChangeSet]:
         """Every change set waiting for review, oldest first."""
@@ -120,10 +130,14 @@ class Desk:
             ],
         }
         if document.analysis_version is not None:
-            analysis = load_analysis(
-                self.artifacts, self.project_id, document.id, document.analysis_version
-            )
-            found["analysis"] = _analysis_of(analysis)
+            try:
+                analysis = load_analysis(
+                    self.files, self.project_id, document.id, document.analysis_version
+                )
+            except Exception as error:  # a missing object reads as the S3 error it is
+                found["analysis_error"] = f"{type(error).__name__}: {error}"[:300]
+            else:
+                found["analysis"] = _analysis_of(analysis)
         return found
 
     def find_documents(self, query: str = "") -> dict[str, Any]:
@@ -176,3 +190,7 @@ class Desk:
             return {"error": str(error)[:2000]}
         self.proposal = proposal
         return {"ok": "제안을 기록했습니다. 사람이 반영하거나 검토로 보내면 적용됩니다."}
+
+    def ask(self, questions: list[Question]) -> dict[str, Any]:
+        self.questions = questions
+        return {"ok": "질문을 선택지로 보여 줬습니다. 답을 기다리며 이번 차례를 마치세요."}

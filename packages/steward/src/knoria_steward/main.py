@@ -20,7 +20,7 @@ from knoria_api.artifacts import S3ArtifactStore
 from knoria_api.auth import Unauthenticated, build_authenticator
 from knoria_api.change_store import DynamoChangeRepository
 from knoria_api.chat_store import DynamoChatRepository
-from knoria_api.document_store import DynamoDocumentRepository
+from knoria_api.document_store import DynamoDocumentRepository, S3DocumentFiles
 from knoria_api.knowledge_store import DynamoKnowledgeRepository
 from knoria_api.question_store import DynamoQuestionRepository
 from knoria_api.questions import QuestionRunner
@@ -91,6 +91,7 @@ def services() -> Services:
         documents=DynamoDocumentRepository(table),
         questions=questions,
         artifacts=artifacts,
+        files=S3DocumentFiles(settings.document_bucket),
         snapshot=runner.snapshot,
         measurer=_measurer(runner, settings.question_function_name),
         model_id=settings.llm_model_id,

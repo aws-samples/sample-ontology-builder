@@ -69,6 +69,7 @@ class Services:
     documents: DocumentRepository
     questions: QuestionRepository
     artifacts: ArtifactStore
+    files: ArtifactStore
     snapshot: Callable[[str, str], KnowledgeSnapshot]
     measurer: Callable[[str, str], Callable[[MeasureInput], Check]]
     model_id: str
@@ -201,6 +202,7 @@ async def turn(services: Services, user: str, payload: dict[str, Any]) -> AsyncI
             changes=services.changes,
             documents=services.documents,
             artifacts=services.artifacts,
+            files=services.files,
             measurer=services.measurer(chat.project_id, user),
         )
         transcript = load_transcript(services.artifacts, chat)
@@ -240,6 +242,7 @@ async def turn(services: Services, user: str, payload: dict[str, Any]) -> AsyncI
             at=datetime.now(UTC),
             checks=desk.checks,
             proposal=ChatProposal(**proposal.model_dump()) if proposal else None,
+            questions=desk.questions,
         )
         answered = chat.model_copy(
             update={

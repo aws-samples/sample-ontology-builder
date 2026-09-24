@@ -12,6 +12,7 @@ from knoria_core.knowledge.steward import (
     LookUp,
     MeasureInput,
     Proposal,
+    Question,
     context_of,
     stamped,
 )
@@ -88,7 +89,14 @@ def tools_for(desk: Desk, source: str) -> list[Any]:
             return {"error": str(error)[:2000]}
         return desk.propose(proposal)
 
-    return [look_up, find_documents, pending_changes, measure, propose]
+    @tool
+    def ask(questions: list[Question]) -> dict[str, Any]:
+        """Ask the person to decide: one to three questions, each with two to four options
+        (recommended first). The screen shows them as choices; the person may also write
+        their own answer, which comes as their next message. End the turn after asking."""
+        return desk.ask(questions)
+
+    return [look_up, find_documents, pending_changes, measure, propose, ask]
 
 
 def steward_agent(

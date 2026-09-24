@@ -666,6 +666,8 @@ export class AppStack extends Stack {
     });
     props.table.grantReadWriteData(steward.role);
     props.artifacts.grantReadWrite(steward.role);
+    // Document analyses are kept beside the documents.
+    props.documents.grantRead(steward.role);
     worker.grantInvoke(steward.role);
     steward.role.addToPrincipalPolicy(
       new PolicyStatement({

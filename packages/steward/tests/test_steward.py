@@ -8,10 +8,14 @@ from strands.models import Model
 from knoria_api.artifacts import InMemoryArtifactStore
 from knoria_api.change_store import InMemoryChangeRepository, new_change_set
 from knoria_api.chat_store import InMemoryChatRepository, load_transcript
-from knoria_api.document_store import InMemoryDocumentRepository
+from knoria_api.document_store import (
+    InMemoryDocumentFiles,
+    InMemoryDocumentRepository,
+    save_analysis,
+)
 from knoria_api.question_store import InMemoryQuestionRepository
 from knoria_api.repository import InMemoryProjectRepository, Project
-from knoria_core.documents.model import Document
+from knoria_core.documents.model import Document, DocumentAnalysis
 from knoria_core.knowledge.edit import TermAdd
 from knoria_core.knowledge.model import (
     ColumnKnowledge,
@@ -125,6 +129,7 @@ def services():
         documents=documents,
         questions=InMemoryQuestionRepository(),
         artifacts=InMemoryArtifactStore(),
+        files=InMemoryDocumentFiles(),
         snapshot=lambda project_id, user: SNAPSHOT,
         measurer=measurer,
         model_id="m",
@@ -225,3 +230,40 @@ def test_a_silent_stretch_of_a_turn_is_filled_with_heartbeats():
     events = asyncio.run(run())
     assert events[0] == {"data": "a"} and events[-1] == {"data": "b"}
     assert None in events
+
+
+def test_the_steward_reads_a_documents_analysis_where_documents_are_kept_and_asks_to_decide(
+    services,
+):
+    document = services.documents.get("p", "d1")
+    services.documents.put(document.model_copy(update={"analysis_version": 2}))
+    analysis = DocumentAnalysis(
+        project_id="p",
+        document_id="d1",
+        version=2,
+        created_at=NOW,
+        model="m",
+        prompt_version="x",
+        summary="신규 캐릭터 출시",
+    )
+    save_analysis(services.files, analysis)
+    question = {
+        "question": "캐릭터와 게임의 관계 이름을 무엇으로 통일할까요?",
+        "header": "관계 이름",
+        "options": [
+            {"label": "released_in", "description": "출시된다"},
+            {"label": "belongs_to_game", "description": "게임에 속한다"},
+        ],
+    }
+    services.model = Scripted(
+        ("look_up", {"kind": "document", "id": "d1"}, "t1"),
+        ("ask", {"questions": [question]}, "t2"),
+        "두 문서가 같은 관계를 다른 이름으로 제안했습니다.",
+    )
+    events = talk(services, {"project_id": "p", "message": "캐릭터 제안 있어?"})
+    chat = events[-1]["chat"]
+    stored = services.chats.get("p", chat["id"])
+    read = load_transcript(services.artifacts, stored)[2]["content"][0]["toolResult"]
+    assert "신규 캐릭터 출시" in json.dumps(read, ensure_ascii=False)
+    [asked] = chat["messages"][-1]["questions"]
+    assert [o["label"] for o in asked["options"]] == ["released_in", "belongs_to_game"]

@@ -59,8 +59,11 @@ How you work:
   question to ask, not a fact to record. Say what you measured and the numbers.
 - Do not invent what a business means by a word. What the data, a document or the person
   says is evidence; what you guess is a question.
-- Ask when it is unclear what they mean or which of several readings they want. Keep to
-  one or two questions at a time.
+- Ask when it is unclear what they mean or which of several readings they want, and
+  whenever the person has to decide (which name to keep, whether to combine, whether to
+  apply). Ask with `ask`: one to three questions, each with two to four concrete options
+  drawn from what you found, the one you recommend first; the person picks or writes their
+  own. Do not repeat the questions in your text; say what you found, then ask, then stop.
 - When you and the person agree, call `propose` once with the smallest change that says
   it: prefer updating an existing record over adding a near-duplicate. `changes` are new
   edits; `applies` names waiting change sets to apply as they are, with it; `replaces`
@@ -107,6 +110,20 @@ class Proposal(BaseModel):
         if set(self.applies) & set(self.replaces):
             raise ValueError("a change set cannot be both applied and replaced")
         return self
+
+
+class Choice(BaseModel):
+    label: str = Field(description="짧은 선택지 (1~6 단어)")
+    description: str = Field(default="", description="이 선택이 무엇을 뜻하는지 한 문장")
+
+
+class Question(BaseModel):
+    """Something the person decides: options to pick, or their own words."""
+
+    question: str = Field(description="한국어 질문 한 문장")
+    header: str = Field(default="", description="질문을 가리키는 짧은 이름 (12자 이내)")
+    options: list[Choice] = Field(min_length=2, max_length=4)
+    multiple: bool = Field(default=False, description="여러 개를 고를 수 있는지")
 
 
 class Check(BaseModel):

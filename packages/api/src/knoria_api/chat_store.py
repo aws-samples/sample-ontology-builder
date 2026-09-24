@@ -15,7 +15,7 @@ from pydantic import BaseModel
 
 from knoria_api.artifacts import ArtifactStore
 from knoria_core.knowledge.edit import Change
-from knoria_core.knowledge.steward import Check
+from knoria_core.knowledge.steward import Check, Question
 
 
 class ChatProposal(BaseModel):
@@ -40,6 +40,8 @@ class ChatMessage(BaseModel):
     at: datetime
     checks: list[Check] = []
     proposal: ChatProposal | None = None
+    # What the steward asked the person to decide, answered by their next message.
+    questions: list[Question] = []
 
 
 class ChatAbout(BaseModel):
