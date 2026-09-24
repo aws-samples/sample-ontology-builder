@@ -51,6 +51,15 @@ export default {
     none: { label: 'Not linked', note: 'Could not tell which entity this is' },
   },
   list: {
+    add: 'Add documents',
+    search: 'Find a document by name',
+    count: '{{count}} documents',
+    count_one: '{{count}} document',
+    noMatch: 'No document has that name.',
+    pages: 'Document pages',
+    previous: 'Previous page',
+    next: 'Next page',
+    range: '{{from}}–{{to}} of {{total}}',
     earlier: 'Earlier versions {{count}}',
     proposals: 'Proposals to review {{count}}',
     analysisVersion: 'Analysis v{{version}}',
@@ -147,4 +156,8 @@ export default {
     other: 'Figure',
   },
   sourceText: { label: 'Source text' },
+  upload: {
+    title: 'Add documents',
+    hint: 'Uploaded documents go on being analysed in the list; you can close this window.',
+  },
 } satisfies Messages<typeof ko>;

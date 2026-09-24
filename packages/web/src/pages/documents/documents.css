@@ -8,6 +8,54 @@
   min-height: 0;
 }
 
+.documents-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.documents-toolbar .map-search {
+  flex: 1;
+  min-width: 0;
+}
+
+.documents-count {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.documents-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.documents-pager button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--ink);
+}
+
+.documents-pager button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.document-upload {
+  display: grid;
+  gap: 12px;
+  padding: 6px 20px 20px;
+}
+
 .document-drop {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;

@@ -1,14 +1,17 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import {
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   FileAudio,
   FileImage,
   FileText,
   FileVideo,
+  Plus,
   Presentation,
-  Upload,
+  Search,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { locale } from '../../i18n';
@@ -21,26 +24,11 @@ import {
 } from '../../lib/documents';
 import { usePendingChanges } from '../source/KnowledgeEditor';
 import { DocumentDetail } from './DocumentDetail';
+import { DocumentUploadDialog } from './DocumentUploadDialog';
 import './documents.css';
 
-const ACCEPT = [
-  '.pdf',
-  '.docx',
-  '.pptx',
-  '.xlsx',
-  '.md',
-  '.txt',
-  '.html',
-  '.htm',
-  '.png',
-  '.jpg',
-  '.jpeg',
-  '.mp3',
-  '.wav',
-  '.m4a',
-  '.mp4',
-  '.mov',
-].join(',');
+// Documents per page: names, newest first; earlier attempts fold under each.
+export const PAGE_SIZE = 20;
 
 const uploadedAt = () =>
   new Intl.DateTimeFormat(locale(), {
@@ -182,98 +170,59 @@ export function DocumentsView({
     (pending.data ?? [])
       .filter((c) => c.origin === `document:${id}`)
       .reduce((n, c) => n + c.changes.length, 0);
-  const queryClient = useQueryClient();
   const [opened, setOpened] = useState<string | null>(initial);
   useEffect(() => onOpenedChange?.(opened !== null), [opened, onOpenedChange]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [progress, setProgress] = useState<Record<string, number>>({});
-  const [dragging, setDragging] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
-  const upload = useMutation({
-    mutationFn: (files: File[]) =>
-      documentsApi.upload(projectId, files, (name, fraction) =>
-        setProgress((current) => ({ ...current, [name]: fraction })),
-      ),
-    onSettled: () => {
-      setProgress({});
-      void queryClient.invalidateQueries({ queryKey: ['documents', projectId] });
-    },
-  });
-  const send = (files: FileList | null) => {
-    if (files?.length) upload.mutate([...files]);
-  };
-
-  const groups = documents.data ? byName(documents.data) : [];
+  const [adding, setAdding] = useState(false);
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(0);
+  const words = search.trim().toLocaleLowerCase(locale());
+  const all = documents.data ? byName(documents.data) : [];
+  const groups = words
+    ? all.filter(({ current }) => current.name.toLocaleLowerCase(locale()).includes(words))
+    : all;
+  const pages = Math.max(1, Math.ceil(groups.length / PAGE_SIZE));
+  const at = Math.min(page, pages - 1);
+  const shown = groups.slice(at * PAGE_SIZE, (at + 1) * PAGE_SIZE);
   // The list stays; a document opens beside it, as a panel of its own.
   return (
     <div className={`documents-stage${opened ? ' open' : ''}`}>
       <div className="documents-view">
-        {canEdit && (
-          <div
-            className="document-drop"
-            data-dragging={dragging}
-            onDragOver={(event: DragEvent) => {
-              event.preventDefault();
-              setDragging(true);
-            }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={(event: DragEvent) => {
-              event.preventDefault();
-              setDragging(false);
-              send(event.dataTransfer.files);
-            }}
-          >
-            <Upload size={20} aria-hidden="true" />
-            <span>
-              <strong>{t('list.dropTitle')}</strong>
-              <small>{t('list.dropFormats')}</small>
-            </span>
-            <Button variant="secondary" onClick={() => input.current?.click()}>
-              {t('list.chooseFiles')}
-            </Button>
+        <div className="documents-toolbar">
+          <label className="map-search">
+            <Search size={15} aria-hidden="true" />
             <input
-              ref={input}
-              type="file"
-              multiple
-              accept={ACCEPT}
-              hidden
-              aria-label={t('list.filesToUpload')}
+              type="search"
+              aria-label={t('list.search')}
+              placeholder={t('list.search')}
+              value={search}
               onChange={(event) => {
-                send(event.target.files);
-                event.target.value = '';
+                setSearch(event.target.value);
+                setPage(0);
               }}
             />
-          </div>
-        )}
-        {Object.keys(progress).length > 0 && (
-          <ul className="document-uploads" aria-label={t('list.uploading')}>
-            {Object.entries(progress).map(([name, fraction]) => (
-              <li key={name}>
-                <span>{name}</span>
-                <span className="coverage-bar" aria-hidden="true">
-                  <span style={{ width: `${Math.round(fraction * 100)}%` }} />
-                </span>
-                <small>{Math.round(fraction * 100)}%</small>
-              </li>
-            ))}
-          </ul>
-        )}
-        {upload.isError && (
-          <p className="form-error" role="alert">
-            {upload.error.message}
-          </p>
-        )}
+          </label>
+          <span className="documents-count">{t('list.count', { count: groups.length })}</span>
+          {canEdit && (
+            <Button onClick={() => setAdding(true)}>
+              <Plus size={16} aria-hidden="true" />
+              {t('list.add')}
+            </Button>
+          )}
+        </div>
         {documents.isPending ? (
           <p className="page-status">{t('list.loading')}</p>
         ) : documents.isError ? (
           <p className="form-error" role="alert">
             {documents.error.message}
           </p>
-        ) : groups.length === 0 ? (
+        ) : all.length === 0 ? (
           <p className="sources-empty-copy">{t('list.empty')}</p>
+        ) : groups.length === 0 ? (
+          <p className="sources-empty-copy">{t('list.noMatch')}</p>
         ) : (
           <ul className="document-list">
-            {groups.map(({ current, earlier }) => (
+            {shown.map(({ current, earlier }) => (
               <li key={current.id}>
                 <DocumentRow
                   doc={current}
@@ -320,7 +269,35 @@ export function DocumentsView({
             ))}
           </ul>
         )}
+        {pages > 1 && (
+          <nav className="documents-pager" aria-label={t('list.pages')}>
+            <button
+              type="button"
+              aria-label={t('list.previous')}
+              disabled={at === 0}
+              onClick={() => setPage(at - 1)}
+            >
+              <ChevronLeft size={16} aria-hidden="true" />
+            </button>
+            <span>
+              {t('list.range', {
+                from: at * PAGE_SIZE + 1,
+                to: Math.min((at + 1) * PAGE_SIZE, groups.length),
+                total: groups.length,
+              })}
+            </span>
+            <button
+              type="button"
+              aria-label={t('list.next')}
+              disabled={at >= pages - 1}
+              onClick={() => setPage(at + 1)}
+            >
+              <ChevronRight size={16} aria-hidden="true" />
+            </button>
+          </nav>
+        )}
       </div>
+      <DocumentUploadDialog projectId={projectId} open={adding} onClose={() => setAdding(false)} />
       {opened && (
         <section className="documents-detail-panel" key={opened} aria-label={t('list.panel')}>
           <DocumentDetail

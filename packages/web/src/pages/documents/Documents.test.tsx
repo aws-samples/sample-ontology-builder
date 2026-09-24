@@ -298,3 +298,40 @@ test('on a page image every mention is a box in place, the chosen one lit', asyn
   await userEvent.click(screen.getByLabelText('판독한 줄 보기'));
   expect(document.querySelector('.segment-line')).not.toBeNull();
 });
+
+test('documents are added from a dialog, and a long list pages and filters by name', async () => {
+  const user = userEvent.setup();
+  const many = Array.from({ length: 25 }, (_, i) => ({
+    ...record(`d${i}`, 'analyzed', `2026-09-${String(24 - (i % 20)).padStart(2, '0')}T00:00:00Z`),
+    name: `report-${String(i).padStart(2, '0')}.pdf`,
+  }));
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url.endsWith('/documents')) return Response.json({ documents: many });
+      if (url.endsWith('/knowledge/changes')) return Response.json({ changes: [] });
+      return Response.json({});
+    }),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DocumentsView projectId="p1" canEdit />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText('1–20 / 25')).toBeInTheDocument();
+  expect(screen.getAllByRole('button', { name: /report-/ })).toHaveLength(20);
+  await user.click(screen.getByRole('button', { name: '다음 쪽' }));
+  expect(screen.getByText('21–25 / 25')).toBeInTheDocument();
+  expect(screen.getAllByRole('button', { name: /report-/ })).toHaveLength(5);
+
+  await user.type(screen.getByRole('searchbox', { name: '문서 이름으로 찾기' }), 'report-0');
+  expect(screen.getAllByRole('button', { name: /report-0/ })).toHaveLength(10);
+  expect(screen.queryByRole('navigation', { name: '문서 쪽' })).toBeNull();
+
+  // No drop zone in the list: adding opens its own dialog.
+  expect(screen.queryByText('문서를 끌어 놓거나 골라서 올리세요')).toBeNull();
+  await user.click(screen.getByRole('button', { name: '문서 추가' }));
+  const dialog = screen.getByRole('dialog', { name: '문서 추가' });
+  expect(within(dialog).getByText('문서를 끌어 놓거나 골라서 올리세요')).toBeInTheDocument();
+  expect(within(dialog).getByLabelText('올릴 문서')).toBeInTheDocument();
+});

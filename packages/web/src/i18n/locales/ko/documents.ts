@@ -45,6 +45,14 @@ export default {
     none: { label: '잇지 못함', note: '어느 개체인지 정하지 못했습니다' },
   },
   list: {
+    add: '문서 추가',
+    search: '문서 이름으로 찾기',
+    count: '문서 {{count}}',
+    noMatch: '찾는 이름의 문서가 없습니다.',
+    pages: '문서 쪽',
+    previous: '이전 쪽',
+    next: '다음 쪽',
+    range: '{{from}}–{{to}} / {{total}}',
     earlier: '이전 기록 {{count}}',
     proposals: '검토할 제안 {{count}}',
     analysisVersion: '분석 v{{version}}',
@@ -138,4 +146,8 @@ export default {
     other: '그림',
   },
   sourceText: { label: '원문' },
+  upload: {
+    title: '문서 추가',
+    hint: '올린 문서는 목록에서 분석이 이어집니다. 창을 닫아도 됩니다.',
+  },
 } as const;

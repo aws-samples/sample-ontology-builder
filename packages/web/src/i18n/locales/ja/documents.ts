@@ -48,6 +48,14 @@ export default {
     none: { label: '未連携', note: 'どのエンティティか判断できませんでした' },
   },
   list: {
+    add: '文書を追加',
+    search: '文書名で探す',
+    count: '文書 {{count}}',
+    noMatch: 'その名前の文書はありません。',
+    pages: '文書のページ',
+    previous: '前のページ',
+    next: '次のページ',
+    range: '{{from}}–{{to}} / {{total}}',
     earlier: '以前の記録 {{count}}',
     proposals: '確認待ちの提案 {{count}}',
     analysisVersion: '分析 v{{version}}',
@@ -142,4 +150,8 @@ export default {
     other: '図',
   },
   sourceText: { label: '原文' },
+  upload: {
+    title: '文書を追加',
+    hint: 'アップロードした文書の分析は一覧で続きます。このウィンドウは閉じてもかまいません。',
+  },
 } satisfies Messages<typeof ko>;
