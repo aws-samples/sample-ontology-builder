@@ -100,8 +100,12 @@ def main() -> None:
                 json.dump(report, out, ensure_ascii=False, indent=1)
         for case in report["cases"]:
             mark = "O" if case["match"] else "X"
-            print(f"{mark} {case['id']:<24} {case['status']:<15} {case['message'][:90]}")
+            ontop = case.get("ontop")
+            other = ("O" if ontop["match"] else "X") if ontop else " "
+            print(f"{mark}{other} {case['id']:<26} {case['status']:<15} {case['message'][:80]}")
         total = len(report["cases"])
+        if report.get("ontop_matched") is not None:
+            print(f"Ontop EX {report['ontop_matched']}/{total}")
         print(f"EX {report['matched']}/{total} = {report['matched'] / total:.1%}", end=" ")
         print(f"(knowledge v{report['knowledge_version']}, {report['key']})")
         return

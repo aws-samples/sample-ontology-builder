@@ -118,3 +118,38 @@ def test_row_keys_are_counted_and_only_counted_keys_reach_ontop():
     relations = db_metadata(verified)["relations"]
     assert relations[0]["uniqueConstraints"][0]["determinants"] == ['"dt"', '"active_flag"']
     assert relations[1]["uniqueConstraints"] == []
+
+
+def test_a_repeating_grain_is_completed_with_another_identifier():
+    from datetime import UTC, datetime
+
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.knowledge.model import KnowledgeSnapshot
+    from knoria_core.knowledge.verify import verify_keys
+
+    lines = TABLE.model_copy(
+        update={
+            "columns": [
+                ColumnKnowledge(name="line_id", type="string", role="identifier"),
+                ColumnKnowledge(name="payment_id", type="string", role="identifier"),
+            ],
+            "grain_columns": ["line_id"],
+        }
+    )
+    snapshot = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=datetime.now(UTC),
+        analysis_runs=[],
+        tables=[lines],
+        joins=[],
+        code_domains=[],
+        concepts=[],
+        metrics=[],
+    )
+
+    def query(sql):
+        return QueryResult(["n", "d"], [["10", "10" if "payment_id" in sql else "7"]], 0)
+
+    [table] = verify_keys(snapshot, query).tables
+    assert (table.key_columns, table.key_verified) == (["line_id", "payment_id"], True)

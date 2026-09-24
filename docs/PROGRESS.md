@@ -99,3 +99,30 @@
 - 분석 개선(재분석 2회, 각 약 80GB 스캔·약 $2): 제품 복합키(game_id, product_id) 조인, 부분 커버 참조(39%, 245개 키)
   조인 인정, 정수쌍 복합키 제외, 해석 실패 1회 재시도(17/17), 저카디널리티 컬럼 값을 카탈로그에, 행 키 검증(17개 중 13개
   유일 — `table_04`은 명시된 grain이 유일하지 않음).
+
+### 3단계 Ontop 병행 시험 — ECS
+- 구성(`Knoria-Ontop`, `local.env`의 `KNORIA_ONTOP_PROJECT`가 있을 때만): Fargate arm64 1vCPU/2GB 1개, 그래프 VPC
+  사설 서브넷, Cloud Map `ontop.knoria.internal`, 인터페이스 엔드포인트 3개(ECR api·dkr, Logs, 한 AZ).
+  월 약 $40(Fargate 약 $18 + 엔드포인트 약 $22). VPC Lambda(Translator)가 worker의 SPARQL을 Ontop에 전달한다.
+- **Ontop은 번역만 한다**(`/ontop/reformulate`, dev 모드에서만 열림). SQL 실행은 기존 실행기(같은 AssumeRole)라
+  두 경로의 차이는 SQL을 누가 쓰느냐뿐이고, Ontop은 고객 계정에 접근하지 않는다(고객 신뢰 역할 변경 없음).
+- 드라이버: Athena용 Simba 드라이버는 연결할 때 AWS를 호출해 번역 전용에 쓸 수 없다. Trino JDBC(연결 시 서버에
+  접속하지 않음) + Ontop의 Athena 함수·타입 팩토리로 Athena SQL을 만든다. 풀 검증은 끈다(`jdbc.pool.keepAlive=false`).
+- DB 메타데이터는 우리가 만든다(`ontop-metadata.json`, 버전마다 발행): 측정된 참조 키, inner-safe 조인만 FK,
+  검증된 행 키만 unique. 행 키가 없으면 Ontop은 테이블을 컬럼 수만큼 자기 조인하고 DISTINCT를 씌운다(느리고,
+  RDF 집합 의미론 때문에 같은 IRI의 행이 합쳐져 SUM이 틀릴 수 있다).
+- 행 키 검증: grain + 날짜 파티션 키를 최신 파티션에서 count(*) = count(DISTINCT)로 확인, 반복되면 식별자 하나를
+  더해 시도. 17개 중 14개 검증(`table_04`은 grain `col_10`만으로는 반복 → 식별자 추가로 확인).
+
+| 실행 | QuerySpec 경로 | Ontop 경로 |
+| --- | --- | --- |
+| v5, 1차(풀 검증·SPARQL 문법) | 29/30 | 1/30 |
+| v6, 행 키 보완 후 | 29/30 | 13/30 |
+| v6, 풀 설정·프롬프트 동등화 | 30/30 | 27/30 |
+| v6, 반복 | 29/30 | 26/30 |
+
+- Ontop이 틀린 유형: 다른 테이블 선택, 거래 수 대신 행 수(`COUNT(?row)`: 현재 매핑은 테이블 = 클래스라
+  "결제"라는 개체가 없다), SPARQL GROUP BY 식 문법(rdf4j 거부). NULL 값 그룹은 SPARQL에서 사라진다(SQL은 남음).
+- 판단: 주 경로는 QuerySpec 유지. Ontop은 같은 R2RML이 표준 도구로 그대로 동작함을 확인했고, 개념별 식별자
+  체계(PLAN §2: 결제·유저가 자체 IRI)를 매핑에 넣은 뒤 다시 비교할 가치가 있다. 한 프로세스가 매핑 하나만 올리므로
+  프로젝트·버전별 서비스가 필요하고, 새 버전은 서비스 재시작으로 반영한다(지금은 수동).

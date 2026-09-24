@@ -1,0 +1,195 @@
+"""The Ontop path: a question becomes SPARQL over the published mapping; Ontop writes SQL.
+
+This is the comparison to the QuerySpec compiler. The model sees the same knowledge,
+only as RDF: a class per table, a property per column and per measured join, and
+the same metric definitions so both paths share the business rules.
+"""
+
+import json
+import re
+from datetime import date
+from typing import Any
+
+from pydantic import BaseModel, Field
+from rdflib.plugins.sparql import prepareQuery
+
+from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.knowledge.rdf import column_property, join_property, table_class
+
+SYSTEM = """You translate a business question into one SPARQL 1.1 SELECT query over a
+virtual knowledge graph of a data warehouse. Answer only through the `record_sparql` tool.
+
+You get a vocabulary: for each table its class IRI, its columns as property IRIs (with
+Korean labels and, for a few, their values), its joins to other tables as property IRIs,
+and metric definitions (aggregation, column, filters) that say what business terms mean.
+
+Rules:
+- Use the IRIs exactly as given, in full <...> form, and no PREFIX declarations (the
+  IRIs contain "/", which prefixed names cannot). Every row of a table is an instance
+  of its class; `?row <column property> ?value` reads a column.
+- Values are typed as their columns: strings compare as strings ("2026-07-29"), integer
+  columns as numbers (?flag = 1, not "1").
+- A metric named in the question is computed as its definition says: same aggregation,
+  column and filters. A count of rows is COUNT(?row).
+- Tables with a `partition` column hold every day up to `newest`, the latest one.
+  Event tables: a period filters the event's time column and the partition. Snapshot
+  tables hold one row per entity per day: without a period, read the `newest` day.
+  A join into a snapshot table matches the entity on every day: filter its day too.
+- Periods: resolve relative dates against the newest data date, not today.
+- A ratio (ARPPU = revenue / paying users) is one expression over two aggregates.
+  No metric for what is asked is no reason to refuse: aggregate the column directly.
+- When one table answers the question as asked (sales of all games answer "매출" with
+  no game named), answer from it and state the assumption in `reason`.
+- Group, order and limit as the question asks. Return codes, not names.
+- If the vocabulary cannot answer the question, set answerable=false and say why in Korean.
+"""
+
+
+class SparqlAnswer(BaseModel):
+    answerable: bool
+    reason: str = Field(default="", description="답할 수 없거나 가정한 것이 있으면 한국어로")
+    sparql: str = Field(default="", description="SPARQL 1.1 SELECT 하나")
+
+
+def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
+    tables = []
+    for table in snapshot.tables:
+        joins = [
+            {
+                "property": str(join_property(snapshot, j.id)),
+                "to": str(table_class(snapshot, j.parent_table)),
+            }
+            for j in snapshot.joins
+            if j.child_table == table.id
+        ]
+        tables.append(
+            {
+                "table": table.id,
+                "class": str(table_class(snapshot, table.id)),
+                "label": table.label,
+                "role": table.role,
+                **(
+                    {"partition": table.temporal_partition_keys[0], "newest": latest}
+                    if table.temporal_partition_keys
+                    and (latest := table.latest_partition.get(table.temporal_partition_keys[0]))
+                    else {}
+                ),
+                "columns": [
+                    {
+                        "property": str(column_property(snapshot, table.id, c.name)),
+                        "label": c.label,
+                        **({"values": c.values} if c.values else {}),
+                    }
+                    for c in table.columns
+                    if c.role != "other"
+                ],
+                **({"joins": joins} if joins else {}),
+            }
+        )
+    metrics = [
+        {
+            "label": m.label,
+            "synonyms": m.synonyms,
+            "table": m.table,
+            "aggregation": m.aggregation,
+            "column": m.target_column,
+            "filters": [f"{f.column} {f.op} {f.value}" for f in m.filters],
+        }
+        for m in snapshot.metrics
+        if m.status == "valid"
+    ]
+    return {"tables": tables, "metrics": metrics}
+
+
+def tool_spec() -> dict[str, Any]:
+    schema = SparqlAnswer.model_json_schema()
+    schema.pop("title", None)
+    return {
+        "toolSpec": {
+            "name": "record_sparql",
+            "description": "Record the SPARQL query, or why the question cannot be answered.",
+            "inputSchema": {"json": schema},
+        }
+    }
+
+
+def to_sparql(
+    question: str, snapshot: KnowledgeSnapshot, client: Any, model_id: str, today: date
+) -> tuple[SparqlAnswer, dict[str, int]]:
+    """One model call; SPARQL that does not parse goes back once with the parser's error."""
+    messages: list[dict[str, Any]] = [
+        {
+            "role": "user",
+            "content": [
+                {
+                    "text": json.dumps(
+                        {"today": today.isoformat(), "question": question}, ensure_ascii=False
+                    )
+                }
+            ],
+        }
+    ]
+    tokens: dict[str, int] = {}
+    for _ in range(2):
+        written, used = _write(snapshot, client, model_id, messages)
+        tokens = {k: tokens.get(k, 0) + v for k, v in used.items()}
+        if not written.answerable:
+            return written, tokens
+        try:
+            prepareQuery(written.sparql)
+        except Exception as error:  # the parser raises several kinds
+            messages += [
+                {"role": "assistant", "content": [{"text": written.sparql}]},
+                {
+                    "role": "user",
+                    "content": [{"text": f"SPARQL 문법 오류: {error}\n고쳐서 다시 답하세요."}],
+                },
+            ]
+            continue
+        return written, tokens
+    return SparqlAnswer(answerable=False, reason="SPARQL 문법 오류가 반복됐습니다."), tokens
+
+
+def _write(
+    snapshot: KnowledgeSnapshot, client: Any, model_id: str, messages: list[dict[str, Any]]
+) -> tuple[SparqlAnswer, dict[str, int]]:
+    response = client.converse(
+        modelId=model_id,
+        system=[
+            {"text": SYSTEM},
+            {"text": "VOCABULARY " + json.dumps(vocabulary(snapshot), ensure_ascii=False)},
+            {"cachePoint": {"type": "default"}},
+        ],
+        messages=messages,
+        toolConfig={"tools": [tool_spec()], "toolChoice": {"tool": {"name": "record_sparql"}}},
+        inferenceConfig={"maxTokens": 4000},
+    )
+    usage = response.get("usage", {})
+    tokens = {
+        "input": usage.get("inputTokens", 0),
+        "cached": usage.get("cacheReadInputTokens", 0),
+        "output": usage.get("outputTokens", 0),
+    }
+    blocks = response["output"]["message"]["content"]
+    tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
+    if tool is None:
+        return SparqlAnswer(answerable=False, reason="모델이 SPARQL을 쓰지 않았습니다."), tokens
+    return SparqlAnswer.model_validate(tool["input"]), tokens
+
+
+class TranslationError(ValueError):
+    pass
+
+
+_NATIVE = re.compile(r"^\s*NATIVE \[.*\]\s*$")
+
+
+def native_sql(reformulation: str) -> str:
+    """The SQL of Ontop's reformulation: what follows its one NATIVE node."""
+    lines = reformulation.splitlines()
+    starts = [i for i, line in enumerate(lines) if _NATIVE.match(line)]
+    if not starts and "EMPTY" in reformulation:
+        return ""  # Ontop proved the answer empty: nothing to run
+    if len(starts) != 1:
+        raise TranslationError(f"Ontop이 SQL 하나로 번역하지 못했습니다 (NATIVE {len(starts)}개).")
+    return "\n".join(lines[starts[0] + 1 :]).strip()

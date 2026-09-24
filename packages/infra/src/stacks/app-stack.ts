@@ -16,6 +16,7 @@ import { HttpOrigin, S3BucketOrigin } from 'aws-cdk-lib/aws-cloudfront-origins';
 import { AccountRecovery, OAuthScope, UserPool } from 'aws-cdk-lib/aws-cognito';
 import type { ITableV2 } from 'aws-cdk-lib/aws-dynamodb';
 import { Effect, Policy, PolicyStatement, Role } from 'aws-cdk-lib/aws-iam';
+import type { IFunction } from 'aws-cdk-lib/aws-lambda';
 import { LogGroup, RetentionDays } from 'aws-cdk-lib/aws-logs';
 import {
   Choice,
@@ -55,6 +56,8 @@ export interface AppStackProps extends StackProps {
     endpoint: string;
     clusterResourceId: string;
   };
+  /** Carries SPARQL to Ontop, when the Ontop comparison is deployed. */
+  ontopTranslator?: IFunction;
   /** Built web app (packages/web/dist). */
   webAssetPath: string;
   /** Extra OAuth callback origins, e.g. the local dev server. */
@@ -473,6 +476,18 @@ export class AppStack extends Stack {
     graphLoader.addEnvironment('KNORIA_GRAPH_ENDPOINT', props.graph.endpoint);
     apiFunction.addEnvironment('KNORIA_CSV_IMPORT_STATE_MACHINE_ARN', csvImport.stateMachineArn);
     apiFunction.addEnvironment('KNORIA_QUESTION_FUNCTION_NAME', worker.functionName);
+    if (props.ontopTranslator) {
+      worker.addEnvironment('KNORIA_ONTOP_FUNCTION_NAME', props.ontopTranslator.functionName);
+      new Policy(this, 'TranslateSparql', {
+        roles: [apiRole],
+        statements: [
+          new PolicyStatement({
+            actions: ['lambda:InvokeFunction'],
+            resources: [props.ontopTranslator.functionArn],
+          }),
+        ],
+      });
+    }
     worker.node.addDependency(csvWorkgroup);
 
     const runtimeConfig = {

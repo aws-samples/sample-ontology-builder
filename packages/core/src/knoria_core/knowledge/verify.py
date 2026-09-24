@@ -68,10 +68,10 @@ def row_key(table: TableKnowledge) -> list[str]:
     ]
 
 
-def _verify_key(table: TableKnowledge, query: Callable[[str], QueryResult]) -> TableKnowledge:
-    key = row_key(table)
-    if not key or key == table.temporal_partition_keys:
-        return table.model_copy(update={"key_columns": key, "key_verified": False})
+MAX_KEY_TRIES = 5
+
+
+def _unique(table: TableKnowledge, key: list[str], query: Callable[[str], QueryResult]) -> bool:
     where = partition_sql(table)
     sql = (
         f"SELECT count(*), count(DISTINCT {key_sql(key)}) "
@@ -81,8 +81,21 @@ def _verify_key(table: TableKnowledge, query: Callable[[str], QueryResult]) -> T
     try:
         rows, distinct = (int(v or 0) for v in query(sql).rows[0])
     except QueryFailed:
+        return False
+    return rows == distinct > 0
+
+
+def _verify_key(table: TableKnowledge, query: Callable[[str], QueryResult]) -> TableKnowledge:
+    """The stated grain, or the grain plus one more identifier when the grain repeats
+    (a payment line id is unique only within its payment)."""
+    key = row_key(table)
+    if not key or key == table.temporal_partition_keys:
         return table.model_copy(update={"key_columns": key, "key_verified": False})
-    return table.model_copy(update={"key_columns": key, "key_verified": rows == distinct > 0})
+    extra = [c.name for c in table.columns if c.role == "identifier" and c.name not in key]
+    for candidate in [key, *([*key, c] for c in extra[: MAX_KEY_TRIES - 1])]:
+        if _unique(table, candidate, query):
+            return table.model_copy(update={"key_columns": candidate, "key_verified": True})
+    return table.model_copy(update={"key_columns": key, "key_verified": False})
 
 
 def verify_keys(

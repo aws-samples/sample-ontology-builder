@@ -36,6 +36,10 @@ def column_property(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> 
     return _ns(snapshot)[f"column/{_local(table_id)}/{column}"]
 
 
+def join_property(snapshot: KnowledgeSnapshot, join_id: str) -> URIRef:
+    return _ns(snapshot)[f"join/{_local(join_id)}"]
+
+
 def ontology_graph(snapshot: KnowledgeSnapshot) -> Graph:
     ns = _ns(snapshot)
     g = Graph()
@@ -170,7 +174,7 @@ def mapping_graph(snapshot: KnowledgeSnapshot) -> Graph:
             parent_map = view
         pom, ref = BNode(), BNode()
         g.add((child_map, RR.predicateObjectMap, pom))
-        g.add((pom, RR.predicate, ns[f"join/{_local(join.id)}"]))
+        g.add((pom, RR.predicate, join_property(snapshot, join.id)))
         g.add((pom, RR.objectMap, ref))
         g.add((ref, RR.parentTriplesMap, parent_map))
         for child, parent_column in join.pairs:

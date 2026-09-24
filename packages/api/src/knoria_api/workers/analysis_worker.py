@@ -10,6 +10,7 @@ from knoria_api.csv_import import CsvImportPipeline, DynamoUploadRepository
 from knoria_api.csv_warehouse import AwsCsvWarehouse
 from knoria_api.evaluation import EvalCase, evaluate
 from knoria_api.knowledge_store import DynamoKnowledgeRepository
+from knoria_api.ontop_engine import ontop_engine
 from knoria_api.question_store import DynamoQuestionRepository
 from knoria_api.questions import QuestionRunner
 from knoria_api.settings import get_settings
@@ -62,10 +63,21 @@ def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
     """Operators only (scripts/knoria_ops.py evaluate); the report is also kept in S3."""
     project_id = event["project_id"]
     cases = [EvalCase.model_validate(c) for c in event["cases"]]
-    report = evaluate(_questions(), project_id, cases)
+    settings = get_settings()
+    ontop = (
+        ontop_engine(_questions(), project_id, settings.ontop_function_name)
+        if settings.ontop_function_name
+        else None
+    )
+    report = evaluate(_questions(), project_id, cases, ontop=ontop)
     key = f"projects/{project_id}/evaluations/{report.started_at:%Y%m%dT%H%M%S}.json"
     _questions().artifacts.put_json(key, report.model_dump_json())
-    return {"key": key, "matched": report.matched, **report.model_dump(mode="json")}
+    return {
+        "key": key,
+        "matched": report.matched,
+        "ontop_matched": report.ontop_matched if ontop else None,
+        **report.model_dump(mode="json"),
+    }
 
 
 ACTIONS = {

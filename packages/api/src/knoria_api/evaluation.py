@@ -4,6 +4,7 @@ Each question goes through the same path as a user's (active knowledge, model,
 compiler, Athena); its gold query runs where the gold query's tables live.
 """
 
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
@@ -24,6 +25,22 @@ class EvalCase(BaseModel):
     tags: list[str] = []
 
 
+class EngineResult(BaseModel):
+    """How the Ontop path did on the same case."""
+
+    status: str  # answered | not_answerable | failed
+    match: bool = False
+    sparql: str = ""
+    sql: str = ""
+    message: str = ""
+    answer_rows: int = 0
+    answer_sample: list[list[str | None]] = []
+
+
+# (question, snapshot) -> (status, sparql, sql, result or None, message)
+OntopEngine = Callable[[str, KnowledgeSnapshot], tuple[str, str, str, QueryResult | None, str]]
+
+
 class CaseResult(BaseModel):
     id: str
     question: str
@@ -37,6 +54,7 @@ class CaseResult(BaseModel):
     gold_sample: list[list[str | None]] = []
     answer_sample: list[list[str | None]] = []
     elapsed_ms: dict[str, int] = {}
+    ontop: EngineResult | None = None
 
 
 class EvaluationReport(BaseModel):
@@ -49,14 +67,23 @@ class EvaluationReport(BaseModel):
     def matched(self) -> int:
         return sum(c.match for c in self.cases)
 
+    @property
+    def ontop_matched(self) -> int:
+        return sum(bool(c.ontop and c.ontop.match) for c in self.cases)
+
 
 def evaluate(
-    runner: QuestionRunner, project_id: str, cases: list[EvalCase], *, workers: int = 4
+    runner: QuestionRunner,
+    project_id: str,
+    cases: list[EvalCase],
+    *,
+    workers: int = 4,
+    ontop: OntopEngine | None = None,
 ) -> EvaluationReport:
     snapshot = runner.snapshot(project_id)
     started = datetime.now(UTC)
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        results = list(pool.map(lambda c: _case(runner, project_id, snapshot, c), cases))
+        results = list(pool.map(lambda c: _case(runner, project_id, snapshot, c, ontop), cases))
     return EvaluationReport(
         project_id=project_id,
         knowledge_version=snapshot.version,
@@ -66,7 +93,11 @@ def evaluate(
 
 
 def _case(
-    runner: QuestionRunner, project_id: str, snapshot: KnowledgeSnapshot, case: EvalCase
+    runner: QuestionRunner,
+    project_id: str,
+    snapshot: KnowledgeSnapshot,
+    case: EvalCase,
+    ontop: OntopEngine | None,
 ) -> CaseResult:
     result = CaseResult(
         id=case.id, question=case.question, tags=case.tags, status="failed", match=False
@@ -82,6 +113,8 @@ def _case(
     except Exception as error:  # a throttled model call fails this case, not the run
         return result.model_copy(update={"message": f"{type(error).__name__}: {error}"[:500]})
     rows = answer.rows if answer.status == "answered" else []
+    if ontop is not None:
+        result.ontop = _ontop_case(ontop, case, snapshot, gold)
     return result.model_copy(
         update={
             "status": answer.status,
@@ -95,4 +128,23 @@ def _case(
             "answer_sample": rows[:SAMPLE_ROWS],
             "elapsed_ms": answer.elapsed_ms,
         }
+    )
+
+
+def _ontop_case(
+    engine: OntopEngine, case: EvalCase, snapshot: KnowledgeSnapshot, gold: QueryResult
+) -> EngineResult:
+    try:
+        status, sparql, sql, found, message = engine(case.question, snapshot)
+    except Exception as error:
+        return EngineResult(status="failed", message=f"{type(error).__name__}: {error}"[:500])
+    rows = found.rows if found else []
+    return EngineResult(
+        status=status,
+        match=found is not None and same_result(gold, found),
+        sparql=sparql,
+        sql=sql,
+        message=message[:500],
+        answer_rows=len(rows),
+        answer_sample=rows[:SAMPLE_ROWS],
     )

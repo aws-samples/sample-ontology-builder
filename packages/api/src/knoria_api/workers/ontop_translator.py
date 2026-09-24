@@ -1,0 +1,24 @@
+"""VPC Lambda: SPARQL in, SQL out, through the Ontop service. It never runs the SQL."""
+
+import os
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+from knoria_core.query.sparql import TranslationError, native_sql
+
+
+def handler(event: dict[str, Any], context: Any) -> dict[str, str]:
+    request = Request(
+        os.environ["KNORIA_ONTOP_URL"] + "/ontop/reformulate",
+        data=urlencode({"query": event["sparql"]}).encode(),
+        headers={"Content-Type": "application/x-www-form-urlencoded; charset=UTF-8"},
+    )
+    try:
+        with urlopen(request, timeout=50) as response:
+            return {"sql": native_sql(response.read().decode())}
+    except HTTPError as error:
+        return {"error": f"Ontop {error.code}: {error.read().decode()[:500]}"}
+    except (URLError, TimeoutError, TranslationError) as error:
+        return {"error": str(error)[:500]}

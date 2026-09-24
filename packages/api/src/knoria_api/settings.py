@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     csv_max_file_bytes: int = 1024**3
     # Empty means questions are answered inline in the API process (local development).
     question_function_name: str = ""
+    # The Ontop translator, when the Ontop comparison is deployed.
+    ontop_function_name: str = ""
 
     @model_validator(mode="after")
     def _cognito_is_configured(self) -> Settings:

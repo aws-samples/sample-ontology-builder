@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, date, datetime
 
 import pytest
@@ -435,3 +436,49 @@ def result_rows():
     return QueryResult(
         columns=["d0", "d0_name", "m0"], rows=[["KR", "대한민국", "1"]], scanned_bytes=0
     )
+
+
+def test_ontop_sql_is_taken_from_its_one_native_node():
+    from knoria_core.query.sparql import TranslationError, native_sql
+
+    text = (
+        "ans1(t, n)\nCONSTRUCT [t, n] [t/RDF(t1,xsd:string)]\n   NATIVE [t1, v2]\n"
+        'SELECT r1."t" AS "t1", COUNT(*) AS "v2"\nFROM "dw"."users" r1\nGROUP BY r1."t"\n'
+    )
+    assert native_sql(text).startswith('SELECT r1."t"')
+    assert native_sql(text).endswith('GROUP BY r1."t"')
+    with pytest.raises(TranslationError):
+        native_sql("ans1(t)\nUNION\n  NATIVE [a]\nSELECT 1\n  NATIVE [b]\nSELECT 2")
+
+
+def test_the_sparql_vocabulary_names_the_mapping_iris():
+    from knoria_core.query.sparql import vocabulary
+
+    words = vocabulary(SNAPSHOT)
+    sales = next(t for t in words["tables"] if t["table"] == "dw.sales")
+    assert sales["class"] == "urn:knoria:p:table/dw__sales"
+    assert (sales["partition"], sales["newest"]) == ("base_dt", "2026-07-29")
+    assert any(p["property"].endswith("column/dw__sales/amt") for p in sales["columns"])
+    assert {j["to"] for j in sales["joins"]} == {
+        "urn:knoria:p:table/meta__country",
+        "urn:knoria:p:table/meta__server",
+    }
+    assert "broken" not in json.dumps(words["metrics"])
+
+
+def test_sparql_that_does_not_parse_goes_back_once():
+    from knoria_core.query.sparql import to_sparql
+
+    bad = {"answerable": True, "sparql": "PREFIX c: <urn:x/> SELECT ?a WHERE { ?s c:t/amt ?a"}
+    good = {"answerable": True, "sparql": "SELECT ?a WHERE { ?s <urn:x/t/amt> ?a }"}
+
+    class Model(FakeModel):
+        def converse(self, **request):
+            self.spec = bad if not self.calls else good
+            return super().converse(**request)
+
+    model = Model(bad)
+    written, tokens = to_sparql("매출", SNAPSHOT, model, "m", date(2026, 9, 24))
+    assert written.sparql == good["sparql"]
+    assert "SPARQL 문법 오류" in model.calls[1]["messages"][-1]["content"][0]["text"]
+    assert tokens["input"] == 20

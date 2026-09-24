@@ -5,6 +5,7 @@ import { App } from 'aws-cdk-lib';
 import { AppStack } from './stacks/app-stack.js';
 import { DataStack } from './stacks/data-stack.js';
 import { GraphStack } from './stacks/graph-stack.js';
+import { OntopStack } from './stacks/ontop-stack.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const webAssetPath = path.join(repoRoot, 'packages/web/dist');
@@ -20,6 +21,19 @@ const env = { account, region };
 const app = new App();
 const data = new DataStack(app, 'Knoria-Data', { env });
 const graph = new GraphStack(app, 'Knoria-Graph', { env });
+// Ontop (SPARQL to SQL, for comparison) serves one project; set it in local.env.
+const ontopProject = process.env.KNORIA_ONTOP_PROJECT;
+const ontop = ontopProject
+  ? new OntopStack(app, 'Knoria-Ontop', {
+      env,
+      repoRoot,
+      vpc: graph.vpc,
+      clientSecurityGroup: graph.clientSecurityGroup,
+      table: data.table,
+      artifacts: data.artifacts,
+      projectId: ontopProject,
+    })
+  : undefined;
 new AppStack(app, 'Knoria-App', {
   env,
   repoRoot,
@@ -34,6 +48,7 @@ new AppStack(app, 'Knoria-App', {
     endpoint: graph.cluster.attrEndpoint,
     clusterResourceId: graph.cluster.attrClusterResourceId,
   },
+  ontopTranslator: ontop?.translator,
   webAssetPath,
   localOrigins: ['http://localhost:4400'],
 });
