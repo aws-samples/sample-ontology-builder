@@ -224,7 +224,8 @@ describe('app', () => {
     app.hasResourceProperties('AWS::Athena::WorkGroup', {
       Name: 'knoria',
       WorkGroupConfiguration: Match.objectLike({
-        EnforceWorkGroupConfiguration: true,
+        // A CTAS naming its external_location is refused where the workgroup enforces.
+        EnforceWorkGroupConfiguration: false,
         BytesScannedCutoffPerQuery: 10 * 1024 ** 3,
       }),
     });

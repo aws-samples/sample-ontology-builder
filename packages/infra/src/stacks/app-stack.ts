@@ -343,7 +343,11 @@ export class AppStack extends Stack {
       name: csvWorkgroupName,
       recursiveDeleteOption: true,
       workGroupConfiguration: {
-        enforceWorkGroupConfiguration: true,
+        // Not enforced: a CSV import is a CTAS that writes its table where the table
+        // lives (external_location), which a workgroup enforcing its settings refuses.
+        // Every query of ours names this output location itself; the per-query scan
+        // limit and the engine hold either way.
+        enforceWorkGroupConfiguration: false,
         resultConfiguration: { outputLocation: csvQueryOutput },
         bytesScannedCutoffPerQuery: 10 * 1024 ** 3,
         engineVersion: { selectedEngineVersion: 'Athena engine version 3' },
