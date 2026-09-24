@@ -12,11 +12,12 @@ const clamp = (zoom: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
  * The whole picture in view; a tall one (a drilled-in table with many columns) is instead
  * kept readable and starts at its top, to be scrolled.
  */
-function fit(box: { width: number; height: number }, bounds: Bounds): Camera {
+function fit(box: { width: number; height: number }, bounds: Bounds, whole: boolean): Camera {
   const pad = 28;
   const across = (box.width - pad * 2) / bounds.width;
   const down = (box.height - pad * 2) / bounds.height;
-  const zoom = clamp(Math.min(1.15, Math.max(Math.min(across, down), Math.min(across, 0.8))));
+  const readable = whole ? Math.min(across, down) : Math.min(across, 0.8);
+  const zoom = clamp(Math.min(1.15, Math.max(Math.min(across, down), readable)));
   const tall = bounds.height * zoom > box.height - pad * 2;
   return {
     zoom,
@@ -32,10 +33,13 @@ export function MapCanvas({
   defs,
   hint,
   overlay,
+  whole = false,
   onBackground,
   children,
 }: {
   bounds: Bounds;
+  /** Fit the whole picture however small, instead of keeping text readable and scrolling. */
+  whole?: boolean;
   label: string;
   defs?: ReactNode;
   /** How to use what is shown, under the picture. */
@@ -49,7 +53,7 @@ export function MapCanvas({
   const svg = useRef<SVGSVGElement>(null);
   const [box, setBox] = useState({ width: 900, height: 640 });
   const [moved, setMoved] = useState<Camera | null>(null);
-  const camera = moved ?? fit(box, bounds);
+  const camera = moved ?? fit(box, bounds, whole);
   // The wheel listener lives outside React and reads the camera as it is now.
   const current = useRef(camera);
   useLayoutEffect(() => {

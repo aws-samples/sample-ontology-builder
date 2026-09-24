@@ -75,7 +75,7 @@ export function KnowledgeMap({
   return (
     <MapCanvas
       bounds={{ x: -24, y: -16, width: layout.width + 48, height: layout.height + 32 }}
-      label="지식 지도: 테이블과 측정된 조인"
+      label="테이블 지도: 테이블과 측정된 조인"
       defs={<ArrowMarker id="map-arrow" />}
       hint={
         selectedTable || selectedJoin

@@ -35,7 +35,10 @@ export function Dialog({
       className={['dialog', wide && 'dialog-wide', className].filter(Boolean).join(' ')}
       style={style}
       aria-label={title}
-      onClose={onClose}
+      // A dialog opened inside this one closes too; React passes that event up the tree.
+      onClose={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
     >
       <header className="dialog-header">
         <h2>{title}</h2>

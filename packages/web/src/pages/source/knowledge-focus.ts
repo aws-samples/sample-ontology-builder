@@ -1,3 +1,4 @@
+import type { ConceptGraph } from '../../lib/concept-graph';
 import type {
   JoinKnowledge,
   KnowledgeSnapshot,
@@ -11,21 +12,29 @@ export type KnowledgeScope = {
   tables: TableKnowledge[];
   joins: JoinKnowledge[];
   metrics: MetricKnowledge[];
+  concepts: ConceptGraph;
 };
 
-export type ListKind = 'tables' | 'joins' | 'metrics' | 'codes' | 'terms' | 'proposals';
+export type ListKind =
+  'concepts' | 'tables' | 'joins' | 'metrics' | 'codes' | 'terms' | 'proposals';
 export type TableTab = 'overview' | 'metrics' | 'joins' | 'columns';
+export type ConceptTab = 'overview' | 'metrics' | 'tables';
 
 /** What the inspector shows. `item` opens one metric (metrics tab) or column (columns tab). */
 export type Focus =
+  | { kind: 'concept'; id: string; tab?: ConceptTab }
   | { kind: 'table'; id: string; tab?: TableTab; item?: string }
   | { kind: 'join'; id: string }
-  | { kind: 'list'; list: ListKind };
+  | { kind: 'list'; list: ListKind; words?: string };
 
-/** One step of the view: what is inspected, and which table the map is drilled into. */
-export type View = { focus: Focus | null; drill: string | null };
+/** What the map is drilled into: a table's columns, or where a concept lives. */
+export type Drill = { kind: 'table' | 'concept'; id: string };
+
+/** One step of the view: what is inspected, and what the map is drilled into. */
+export type View = { focus: Focus | null; drill: Drill | null };
 
 export const LIST_TITLE: Record<ListKind, string> = {
+  concepts: '개념',
   tables: '테이블',
   joins: '확인된 조인',
   metrics: '지표',

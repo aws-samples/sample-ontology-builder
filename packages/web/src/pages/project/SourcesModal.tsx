@@ -159,7 +159,7 @@ export function SourcesModal({
               onOpen={onOpenSource}
             />
           ) : chosen.kind === 'knowledge' ? (
-            <KnowledgeView projectId={projectId} />
+            <KnowledgeView projectId={projectId} mode="graph" canEdit={canEdit} />
           ) : (
             <p className="sources-empty-copy">{COMING[chosen.kind]}</p>
           )}

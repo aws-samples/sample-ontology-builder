@@ -100,7 +100,7 @@ export function joinPath(child: PlacedTable, parent: PlacedTable): string {
 export const FOCUS_HEAD = 56;
 export const FOCUS_ROW = 26;
 export const FOCUS_WIDTH = 310;
-export const SIDE_WIDTH = 256;
+export const SIDE_WIDTH = 280;
 const SIDE_GAP = 150;
 const CARD_GAP = 16;
 const CARD_FOOT = 10;

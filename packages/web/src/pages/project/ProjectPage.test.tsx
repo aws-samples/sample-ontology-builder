@@ -150,7 +150,7 @@ test('a source opens inside the sources window, on what its analysis learned', a
 
   const detail = await screen.findByRole('dialog', { name: '게임 DW' });
   expect(
-    await within(detail).findByRole('tab', { name: '지식 지도', selected: true }),
+    await within(detail).findByRole('tab', { name: '테이블 지도', selected: true }),
   ).toBeInTheDocument();
   await userEvent.click(await within(detail).findByRole('button', { name: /매출내역/ }));
   expect(within(detail).getByText('결제 1건')).toBeInTheDocument();

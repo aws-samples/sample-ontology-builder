@@ -1,0 +1,729 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Check, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { createContext, useContext, useState, type ReactNode } from 'react';
+import { Button } from '../../components/Button';
+import { Dialog } from '../../components/Dialog';
+import {
+  describeChange,
+  knowledgeApi,
+  tableTitle,
+  type Change,
+  type KnowledgeSnapshot,
+  type MetricFilter,
+  type MetricKnowledge,
+  type TableKnowledge,
+  type TermKnowledge,
+} from '../../lib/knowledge';
+
+/**
+ * Edits gather in a draft while one looks around the knowledge; nothing changes until
+ * the draft is reviewed and applied (an editor) or sent as a proposal (a viewer).
+ */
+type Draft = {
+  changes: Change[];
+  canApply: boolean;
+  add: (change: Change) => void;
+  remove: (index: number) => void;
+  clear: () => void;
+};
+
+const DraftContext = createContext<Draft | null>(null);
+
+export function useDraft(): Draft | null {
+  return useContext(DraftContext);
+}
+
+export function DraftProvider({ canApply, children }: { canApply: boolean; children: ReactNode }) {
+  const [changes, setChanges] = useState<Change[]>([]);
+  return (
+    <DraftContext.Provider
+      value={{
+        changes,
+        canApply,
+        add: (change) => setChanges((current) => [...current, change]),
+        remove: (index) => setChanges((current) => current.filter((_, i) => i !== index)),
+        clear: () => setChanges([]),
+      }}
+    >
+      {children}
+    </DraftContext.Provider>
+  );
+}
+
+const words = (text: string) =>
+  text
+    .split(',')
+    .map((w) => w.trim())
+    .filter(Boolean);
+
+function EditButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button type="button" className="edit-button" aria-label={label} onClick={onClick}>
+      <Pencil size={13} aria-hidden="true" />
+      편집
+    </button>
+  );
+}
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="edit-field">
+      <span>{label}</span>
+      {children}
+    </label>
+  );
+}
+
+function EditDialog({
+  title,
+  open,
+  onClose,
+  onSave,
+  danger,
+  children,
+}: {
+  title: string;
+  open: boolean;
+  onClose: () => void;
+  onSave: () => void;
+  danger?: { label: string; onClick: () => void };
+  children: ReactNode;
+}) {
+  return (
+    <Dialog open={open} title={title} onClose={onClose} className="edit-dialog">
+      <form
+        className="edit-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          onSave();
+          onClose();
+        }}
+      >
+        {children}
+        <div className="edit-actions">
+          {danger && (
+            <button
+              type="button"
+              className="edit-danger"
+              onClick={() => {
+                danger.onClick();
+                onClose();
+              }}
+            >
+              <Trash2 size={14} aria-hidden="true" />
+              {danger.label}
+            </button>
+          )}
+          <Button variant="secondary" type="button" onClick={onClose}>
+            취소
+          </Button>
+          <Button type="submit">변경에 담기</Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+export function TableEdit({ table }: { table: TableKnowledge }) {
+  const draft = useDraft();
+  const [open, setOpen] = useState(false);
+  const [label, setLabel] = useState(table.label);
+  const [description, setDescription] = useState(table.description);
+  if (!draft) return null;
+  return (
+    <>
+      <EditButton label={`${tableTitle(table)} 편집`} onClick={() => setOpen(true)} />
+      <EditDialog
+        title={`테이블 · ${table.name}`}
+        open={open}
+        onClose={() => setOpen(false)}
+        onSave={() =>
+          draft.add({
+            kind: 'table.update',
+            table: table.id,
+            ...(label !== table.label && { label }),
+            ...(description !== table.description && { description }),
+          })
+        }
+      >
+        <Field label="이름">
+          <input value={label} onChange={(e) => setLabel(e.target.value)} />
+        </Field>
+        <Field label="설명">
+          <textarea rows={4} value={description} onChange={(e) => setDescription(e.target.value)} />
+        </Field>
+      </EditDialog>
+    </>
+  );
+}
+
+export function ColumnEdit({ table, column }: { table: TableKnowledge; column: string }) {
+  const draft = useDraft();
+  const current = table.columns.find((c) => c.name === column)!;
+  const [open, setOpen] = useState(false);
+  const [label, setLabel] = useState(current.label);
+  const [description, setDescription] = useState(current.description);
+  const [synonyms, setSynonyms] = useState(current.synonyms.join(', '));
+  const [exclusion, setExclusion] = useState(current.excludes_rows_when ?? '');
+  if (!draft) return null;
+  return (
+    <>
+      <button
+        type="button"
+        className="edit-inline"
+        aria-label={`${column} 편집`}
+        onClick={() => setOpen(true)}
+      >
+        <Pencil size={12} aria-hidden="true" />
+      </button>
+      <EditDialog
+        title={`컬럼 · ${table.name}.${column}`}
+        open={open}
+        onClose={() => setOpen(false)}
+        onSave={() => {
+          const synonymList = words(synonyms);
+          const changed =
+            label !== current.label ||
+            description !== current.description ||
+            synonymList.join() !== current.synonyms.join();
+          if (changed) {
+            draft.add({
+              kind: 'column.update',
+              table: table.id,
+              column,
+              ...(label !== current.label && { label }),
+              ...(description !== current.description && { description }),
+              ...(synonymList.join() !== current.synonyms.join() && { synonyms: synonymList }),
+            });
+          }
+          if ((exclusion || null) !== (current.excludes_rows_when ?? null)) {
+            draft.add({ kind: 'exclusion.set', table: table.id, column, value: exclusion || null });
+          }
+        }}
+      >
+        <Field label="이름">
+          <input value={label} onChange={(e) => setLabel(e.target.value)} />
+        </Field>
+        <Field label="설명">
+          <textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
+        </Field>
+        <Field label="동의어 (쉼표로 구분)">
+          <input value={synonyms} onChange={(e) => setSynonyms(e.target.value)} />
+        </Field>
+        <Field label="이 값인 행은 모든 집계에서 빼기">
+          <input
+            list={`values-${column}`}
+            placeholder="비우면 빼지 않음 (예: Y)"
+            value={exclusion}
+            onChange={(e) => setExclusion(e.target.value)}
+          />
+          <datalist id={`values-${column}`}>
+            {current.values.map((v) => (
+              <option key={v} value={v} />
+            ))}
+          </datalist>
+        </Field>
+      </EditDialog>
+    </>
+  );
+}
+
+const AGGREGATIONS: [MetricKnowledge['aggregation'], string][] = [
+  ['sum', '합계'],
+  ['count', '행 수'],
+  ['count_distinct', '고유 개수'],
+  ['avg', '평균'],
+  ['min', '최솟값'],
+  ['max', '최댓값'],
+];
+const OPS = ['=', '!=', 'in', 'not in', '>', '>=', '<', '<='];
+
+function MetricForm({
+  table,
+  initial,
+  onSave,
+  open,
+  onClose,
+  title,
+  danger,
+}: {
+  table: TableKnowledge;
+  initial: Pick<
+    MetricKnowledge,
+    | 'label'
+    | 'description'
+    | 'synonyms'
+    | 'aggregation'
+    | 'target_column'
+    | 'filters'
+    | 'time_column'
+  >;
+  onSave: (metric: typeof initial) => void;
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  danger?: { label: string; onClick: () => void };
+}) {
+  const [label, setLabel] = useState(initial.label);
+  const [description, setDescription] = useState(initial.description);
+  const [synonyms, setSynonyms] = useState(initial.synonyms.join(', '));
+  const [aggregation, setAggregation] = useState(initial.aggregation);
+  const [target, setTarget] = useState(initial.target_column ?? '');
+  const [time, setTime] = useState(initial.time_column ?? '');
+  const [filters, setFilters] = useState<MetricFilter[]>(initial.filters);
+  const columns = table.columns;
+  return (
+    <EditDialog
+      title={title}
+      open={open}
+      onClose={onClose}
+      danger={danger}
+      onSave={() =>
+        onSave({
+          label,
+          description,
+          synonyms: words(synonyms),
+          aggregation,
+          target_column: target || null,
+          filters,
+          time_column: time || null,
+        })
+      }
+    >
+      <Field label="이름">
+        <input required value={label} onChange={(e) => setLabel(e.target.value)} />
+      </Field>
+      <div className="edit-row">
+        <Field label="계산">
+          <select
+            value={aggregation}
+            onChange={(e) => setAggregation(e.target.value as MetricKnowledge['aggregation'])}
+          >
+            {AGGREGATIONS.map(([value, name]) => (
+              <option key={value} value={value}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="대상 컬럼">
+          <select value={target} onChange={(e) => setTarget(e.target.value)}>
+            <option value="">(행 수)</option>
+            {columns.map((c) => (
+              <option key={c.name} value={c.name}>
+                {c.label ? `${c.label} · ${c.name}` : c.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="기간 기준 컬럼">
+          <select value={time} onChange={(e) => setTime(e.target.value)}>
+            <option value="">없음</option>
+            {columns
+              .filter((c) => c.role === 'time')
+              .map((c) => (
+                <option key={c.name} value={c.name}>
+                  {c.label ? `${c.label} · ${c.name}` : c.name}
+                </option>
+              ))}
+          </select>
+        </Field>
+      </div>
+      <fieldset className="edit-filters">
+        <legend>조건</legend>
+        {filters.map((filter, index) => (
+          <div key={index} className="edit-filter">
+            <select
+              aria-label="조건 컬럼"
+              value={filter.column}
+              onChange={(e) =>
+                setFilters((all) =>
+                  all.map((f, i) => (i === index ? { ...f, column: e.target.value } : f)),
+                )
+              }
+            >
+              {columns.map((c) => (
+                <option key={c.name} value={c.name}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="연산"
+              value={filter.op}
+              onChange={(e) =>
+                setFilters((all) =>
+                  all.map((f, i) => (i === index ? { ...f, op: e.target.value } : f)),
+                )
+              }
+            >
+              {OPS.map((op) => (
+                <option key={op}>{op}</option>
+              ))}
+            </select>
+            <input
+              aria-label="값"
+              value={Array.isArray(filter.value) ? filter.value.join(', ') : filter.value}
+              onChange={(e) =>
+                setFilters((all) =>
+                  all.map((f, i) =>
+                    i === index
+                      ? {
+                          ...f,
+                          value: f.op.includes('in') ? words(e.target.value) : e.target.value,
+                        }
+                      : f,
+                  ),
+                )
+              }
+            />
+            <button
+              type="button"
+              aria-label="조건 지우기"
+              onClick={() => setFilters((all) => all.filter((_, i) => i !== index))}
+            >
+              <X size={14} aria-hidden="true" />
+            </button>
+          </div>
+        ))}
+        <button
+          type="button"
+          className="edit-add"
+          onClick={() =>
+            setFilters((all) => [...all, { column: columns[0]?.name ?? '', op: '=', value: '' }])
+          }
+        >
+          <Plus size={13} aria-hidden="true" />
+          조건 추가
+        </button>
+      </fieldset>
+      <Field label="동의어 (쉼표로 구분)">
+        <input value={synonyms} onChange={(e) => setSynonyms(e.target.value)} />
+      </Field>
+      <Field label="설명">
+        <textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
+      </Field>
+    </EditDialog>
+  );
+}
+
+export function MetricEdit({ metric, table }: { metric: MetricKnowledge; table: TableKnowledge }) {
+  const draft = useDraft();
+  const [open, setOpen] = useState(false);
+  if (!draft) return null;
+  return (
+    <>
+      <button
+        type="button"
+        className="edit-inline"
+        aria-label={`${metric.label} 편집`}
+        onClick={() => setOpen(true)}
+      >
+        <Pencil size={12} aria-hidden="true" />
+      </button>
+      {open && (
+        <MetricForm
+          title={`지표 · ${metric.label}`}
+          table={table}
+          initial={metric}
+          open={open}
+          onClose={() => setOpen(false)}
+          danger={{
+            label: '지표 삭제',
+            onClick: () => draft.add({ kind: 'metric.remove', metric: metric.id }),
+          }}
+          onSave={(edited) =>
+            draft.add({
+              kind: 'metric.update',
+              metric: metric.id,
+              label: edited.label,
+              description: edited.description,
+              synonyms: edited.synonyms,
+              aggregation: edited.aggregation,
+              filters: edited.filters,
+              ...(edited.target_column
+                ? { target_column: edited.target_column }
+                : { clear_target: true }),
+              ...(edited.time_column ? { time_column: edited.time_column } : { clear_time: true }),
+            })
+          }
+        />
+      )}
+    </>
+  );
+}
+
+export function MetricAddButton({ table }: { table: TableKnowledge }) {
+  const draft = useDraft();
+  const [open, setOpen] = useState(false);
+  if (!draft) return null;
+  return (
+    <>
+      <button type="button" className="edit-button" onClick={() => setOpen(true)}>
+        <Plus size={13} aria-hidden="true" />
+        지표 추가
+      </button>
+      {open && (
+        <MetricForm
+          title={`지표 추가 · ${tableTitle(table)}`}
+          table={table}
+          initial={{
+            label: '',
+            description: '',
+            synonyms: [],
+            aggregation: 'count',
+            target_column: null,
+            filters: [],
+            time_column: table.columns.find((c) => c.role === 'time')?.name ?? null,
+          }}
+          open={open}
+          onClose={() => setOpen(false)}
+          onSave={(metric) =>
+            draft.add({
+              kind: 'metric.add',
+              table: table.id,
+              name: `user_${Date.now().toString(36)}`,
+              definition: metric,
+            })
+          }
+        />
+      )}
+    </>
+  );
+}
+
+export function TermEdit({ term }: { term: TermKnowledge }) {
+  const draft = useDraft();
+  const [open, setOpen] = useState(false);
+  const [meaning, setMeaning] = useState(term.meaning);
+  const [synonyms, setSynonyms] = useState(term.synonyms.join(', '));
+  if (!draft) return null;
+  return (
+    <>
+      <button
+        type="button"
+        className="edit-inline"
+        aria-label={`${term.term} 편집`}
+        onClick={() => setOpen(true)}
+      >
+        <Pencil size={12} aria-hidden="true" />
+      </button>
+      <EditDialog
+        title={`용어 · ${term.term}`}
+        open={open}
+        onClose={() => setOpen(false)}
+        danger={{
+          label: '용어 삭제',
+          onClick: () => draft.add({ kind: 'term.remove', term: term.term }),
+        }}
+        onSave={() =>
+          draft.add({
+            kind: 'term.update',
+            term: term.term,
+            meaning,
+            synonyms: words(synonyms),
+          })
+        }
+      >
+        <Field label="뜻">
+          <textarea rows={3} value={meaning} onChange={(e) => setMeaning(e.target.value)} />
+        </Field>
+        <Field label="같은 뜻의 다른 말 (쉼표로 구분)">
+          <input value={synonyms} onChange={(e) => setSynonyms(e.target.value)} />
+        </Field>
+      </EditDialog>
+    </>
+  );
+}
+
+/** Add one change to the draft with a button: accept, reject, remove. */
+export function DraftButton({
+  change,
+  children,
+  tone,
+}: {
+  change: Change;
+  children: ReactNode;
+  tone?: 'accept' | 'reject';
+}) {
+  const draft = useDraft();
+  if (!draft) return null;
+  const queued = draft.changes.some((c) => JSON.stringify(c) === JSON.stringify(change));
+  return (
+    <button
+      type="button"
+      className={`draft-button${tone ? ` ${tone}` : ''}`}
+      disabled={queued}
+      onClick={() => draft.add(change)}
+    >
+      {queued ? <Check size={13} aria-hidden="true" /> : null}
+      {queued ? '변경에 담김' : children}
+    </button>
+  );
+}
+
+/** The bar under the knowledge map while a draft holds changes; review, then apply. */
+export function DraftBar({
+  projectId,
+  snapshot,
+}: {
+  projectId: string;
+  snapshot: KnowledgeSnapshot;
+}) {
+  const draft = useDraft();
+  const queryClient = useQueryClient();
+  const [reviewing, setReviewing] = useState(false);
+  const [title, setTitle] = useState('');
+  const send = useMutation({
+    mutationFn: () =>
+      knowledgeApi.propose(projectId, {
+        title,
+        changes: draft!.changes,
+        apply: draft!.canApply,
+      }),
+    onSuccess: () => {
+      draft!.clear();
+      setReviewing(false);
+      setTitle('');
+      void queryClient.invalidateQueries({ queryKey: ['knowledge', projectId] });
+      void queryClient.invalidateQueries({ queryKey: ['knowledge-changes', projectId] });
+    },
+  });
+  if (!draft || draft.changes.length === 0) return null;
+  return (
+    <>
+      <div className="draft-bar" role="status">
+        <strong>변경 {draft.changes.length}개</strong>
+        <span>아직 반영되지 않았습니다.</span>
+        <Button variant="secondary" onClick={draft.clear}>
+          모두 취소
+        </Button>
+        <Button onClick={() => setReviewing(true)}>
+          검토하고 {draft.canApply ? '반영' : '제안'}
+        </Button>
+      </div>
+      <Dialog
+        open={reviewing}
+        title={draft.canApply ? '변경을 검토하고 반영' : '변경을 제안'}
+        onClose={() => setReviewing(false)}
+        className="edit-dialog"
+      >
+        <div className="edit-form">
+          <p className="edit-note">
+            {draft.canApply
+              ? `반영하면 새 지식 버전(v${snapshot.version + 1})이 되고, 다음 질문부터 쓰입니다. 다시 분석해도 사람이 고친 내용이 이깁니다.`
+              : '편집 권한이 있는 사람이 검토해 반영합니다.'}
+          </p>
+          <ol className="draft-list">
+            {draft.changes.map((change, index) => (
+              <li key={index}>
+                <span>{describeChange(change, snapshot)}</span>
+                <button type="button" aria-label="이 변경 빼기" onClick={() => draft.remove(index)}>
+                  <X size={14} aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ol>
+          <Field label="무엇을 바꿨나요 (선택)">
+            <input
+              placeholder="예: 매출 정의에서 테스트 계정 제외"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+          </Field>
+          {send.isError && (
+            <p className="form-error" role="alert">
+              {send.error.message}
+            </p>
+          )}
+          <div className="edit-actions">
+            <Button variant="secondary" onClick={() => setReviewing(false)}>
+              더 고치기
+            </Button>
+            <Button disabled={send.isPending} onClick={() => send.mutate()}>
+              {send.isPending
+                ? '저장 중'
+                : draft.canApply
+                  ? `반영하기 (v${snapshot.version + 1})`
+                  : '제안 보내기'}
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+    </>
+  );
+}
+
+/** Change sets people proposed, waiting for an editor to apply or discard them. */
+export function usePendingChanges(projectId: string) {
+  return useQuery({
+    queryKey: ['knowledge-changes', projectId],
+    queryFn: () => knowledgeApi.changes(projectId),
+    select: (data) => data.changes.filter((c) => c.status === 'pending'),
+  });
+}
+
+export function PendingChanges({
+  projectId,
+  snapshot,
+}: {
+  projectId: string;
+  snapshot: KnowledgeSnapshot;
+}) {
+  const draft = useDraft();
+  const queryClient = useQueryClient();
+  const pending = usePendingChanges(projectId);
+  const decide = useMutation({
+    mutationFn: ({ id, apply }: { id: string; apply: boolean }) =>
+      apply ? knowledgeApi.applyChange(projectId, id) : knowledgeApi.discardChange(projectId, id),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ['knowledge', projectId] });
+      void queryClient.invalidateQueries({ queryKey: ['knowledge-changes', projectId] });
+    },
+  });
+  if (!pending.data?.length) return null;
+  return (
+    <section className="pending-changes">
+      <h4>사람이 보낸 제안 {pending.data.length}</h4>
+      <ul className="item-list">
+        {pending.data.map((change) => (
+          <li key={change.id} className="item proposal">
+            <div className="item-body">
+              <strong>{change.title}</strong>
+              <ul className="proposal-changes">
+                {change.changes.map((c, i) => (
+                  <li key={i}>{describeChange(c, snapshot)}</li>
+                ))}
+              </ul>
+              <div className="proposal-actions">
+                {draft?.canApply && (
+                  <button
+                    type="button"
+                    className="draft-button accept"
+                    disabled={decide.isPending}
+                    onClick={() => decide.mutate({ id: change.id, apply: true })}
+                  >
+                    반영
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="draft-button reject"
+                  disabled={decide.isPending}
+                  onClick={() => decide.mutate({ id: change.id, apply: false })}
+                >
+                  거두기
+                </button>
+              </div>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {decide.isError && (
+        <p className="form-error" role="alert">
+          {decide.error.message}
+        </p>
+      )}
+    </section>
+  );
+}

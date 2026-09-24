@@ -11,7 +11,7 @@ import type { Focus } from './knowledge-focus';
 import { ArrowMarker, MapCanvas } from './MapCanvas';
 
 /** Cuts text to about `width` pixels: Hangul runs about 1em wide, Latin and digits about 0.6em. */
-function fit(text: string, width: number, size: number): string {
+export function fit(text: string, width: number, size: number): string {
   let used = 0;
   for (let i = 0; i < text.length; i++) {
     used += (/[ㄱ-힝]/.test(text[i]) ? 1 : 0.6) * size;
@@ -20,7 +20,7 @@ function fit(text: string, width: number, size: number): string {
   return text;
 }
 
-const press = (action: () => void) => (event: KeyboardEvent) => {
+export const press = (action: () => void) => (event: KeyboardEvent) => {
   if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault();
     action();
@@ -39,6 +39,7 @@ export function FocusMap({
   words,
   onFocus,
   onDrill,
+  overview = '전체 지도',
   onOverview,
   onBackground,
 }: {
@@ -50,6 +51,8 @@ export function FocusMap({
   words: string;
   onFocus: (focus: Focus) => void;
   onDrill: (table: string) => void;
+  /** What going up returns to: the whole map, or the knowledge graph. */
+  overview?: string;
   onOverview: () => void;
   onBackground: () => void;
 }) {
@@ -82,18 +85,28 @@ export function FocusMap({
 
   const left = layout.cards.filter((c) => c.side === 'left').length;
   const right = layout.cards.length - left;
+  // Only the sides that hold tables take room, so a table with one side reads larger.
+  const from = left ? 0 : layout.centre.x;
+  const to = right ? layout.width : layout.centre.x + layout.centre.width;
 
   return (
     <MapCanvas
-      bounds={{ x: -20, y: -20, width: layout.width + 40, height: layout.height + 40 }}
+      bounds={{ x: from - 20, y: -20, width: to - from + 40, height: layout.height + 40 }}
       label={`${tableTitle(table)}의 컬럼과 연결`}
       defs={<ArrowMarker id="focus-arrow" />}
-      hint={`왼쪽 ${left}개 표가 이 표를 가리키고, 이 표는 오른쪽 ${right}개 표를 가리킵니다. 컬럼을 누르면 그 컬럼의 연결만, 옆 표 이름을 누르면 그 표로 들어갑니다.`}
+      hint={[
+        left ? `왼쪽 ${left}개 표가 이 표를 가리킵니다.` : '',
+        right ? `이 표는 오른쪽 ${right}개 표를 가리킵니다.` : '',
+        !left && !right ? '이 표와 측정으로 이어진 표가 없습니다.' : '',
+        '컬럼을 누르면 그 컬럼의 뜻과 연결을, 옆 표 이름을 누르면 그 표로 들어갑니다.',
+      ]
+        .filter(Boolean)
+        .join(' ')}
       overlay={
         <nav className="map-crumbs" aria-label="지도 위치">
           <button type="button" onClick={onOverview}>
             <ArrowLeft size={14} aria-hidden="true" />
-            전체 지도
+            {overview}
           </button>
           <ChevronRight size={13} aria-hidden="true" />
           <strong>{tableTitle(table)}</strong>
@@ -160,7 +173,11 @@ export function FocusMap({
                   row={row}
                   label={c?.label || row.column}
                   name={row.column}
-                  tag={row.scope.map(([, v]) => v).join(' · ')}
+                  tag={
+                    row.scope.length > 1
+                      ? `${row.scope[0][1]} +${row.scope.length - 1}`
+                      : (row.scope[0]?.[1] ?? '')
+                  }
                   tagKind="scope"
                   selected={joinId === join.id}
                   dim={choosing && !litRows.has(`${card.table.id}:${row.key}`)}
@@ -184,7 +201,7 @@ export function FocusMap({
   );
 }
 
-function Card({
+export function Card({
   card,
   centre = false,
   dim = false,
@@ -248,7 +265,7 @@ function Card({
   );
 }
 
-function Row({
+export function Row({
   card,
   row,
   label,
@@ -277,7 +294,7 @@ function Row({
   onPick: () => void;
 }) {
   const top = row.y - FOCUS_ROW / 2;
-  const labelWidth = card.side === 'centre' ? 132 : 108;
+  const labelWidth = card.side === 'centre' ? 132 : 104;
   const nameX = 16 + labelWidth + 8;
   const tagWidth = tag ? Math.min(90, tag.length * 7 + 14) : 0;
   const nameWidth = card.width - nameX - 14 - tagWidth;

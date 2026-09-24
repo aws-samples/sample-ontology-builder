@@ -1,0 +1,216 @@
+import { useMemo } from 'react';
+import {
+  layoutGraph,
+  type ConceptGraph,
+  type GraphEdge,
+  type GraphNode,
+} from '../../lib/concept-graph';
+import { tableTitle, type TableKnowledge } from '../../lib/knowledge';
+import { laneOf } from '../../lib/knowledge-map';
+import { fit, press } from './FocusMap';
+import type { Drill, Focus } from './knowledge-focus';
+import { ArrowMarker, MapCanvas } from './MapCanvas';
+
+/** A point `by` along the way from `a` to `b`: a line ends on a circle's edge, not its middle. */
+function toward(a: GraphNode, b: GraphNode, by: number) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const length = Math.hypot(dx, dy) || 1;
+  return { x: a.x + (dx / length) * by, y: a.y + (dy / length) * by };
+}
+
+/** A relation that also runs the other way bends aside, so both stay visible. */
+function edgePath(edge: GraphEdge, bend: boolean): string {
+  const { source, target } = edge;
+  const start = toward(source, target, source.r + 2);
+  const end = toward(target, source, target.r + 6);
+  if (!bend) return `M ${start.x} ${start.y} L ${end.x} ${end.y}`;
+  const mx = (start.x + end.x) / 2;
+  const my = (start.y + end.y) / 2;
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const length = Math.hypot(dx, dy) || 1;
+  const off = Math.min(40, length * 0.18);
+  return `M ${start.x} ${start.y} Q ${mx - (dy / length) * off} ${my + (dx / length) * off}, ${end.x} ${end.y}`;
+}
+
+/**
+ * The knowledge as concepts: 유저, 결제, 상품 … sized by how many tables hold them, joined
+ * by what refers to what; the tables that record each hang off it, and so do learned words.
+ */
+export function ConceptMap({
+  graph,
+  tables,
+  focus,
+  highlight,
+  onFocus,
+  onDrill,
+  onBackground,
+}: {
+  graph: ConceptGraph;
+  tables: TableKnowledge[];
+  focus: Focus | null;
+  /** Node ids (`c:…`, `t:…`) matching a search; the rest are dimmed. */
+  highlight: Set<string> | null;
+  onFocus: (focus: Focus) => void;
+  onDrill: (drill: Drill) => void;
+  onBackground: () => void;
+}) {
+  const layout = useMemo(() => layoutGraph(graph, tables), [graph, tables]);
+  const byTable = new Map(tables.map((t) => [t.id, t]));
+  const info = new Map(graph.concepts.map((c) => [c.concept.name, c]));
+  const reverse = new Set(
+    layout.edges.filter((e) => e.kind === 'relation').map((e) => `${e.source.id}>${e.target.id}`),
+  );
+
+  const selected =
+    focus?.kind === 'concept' ? `c:${focus.id}` : focus?.kind === 'table' ? `t:${focus.id}` : null;
+  const near = new Set<string>();
+  if (selected) {
+    near.add(selected);
+    for (const edge of layout.edges) {
+      if (edge.source.id === selected) near.add(edge.target.id);
+      if (edge.target.id === selected) near.add(edge.source.id);
+    }
+  }
+  const lit = (id: string) => (highlight ? highlight.has(id) : !selected || near.has(id));
+  const edgeLit = (edge: GraphEdge) =>
+    selected
+      ? edge.source.id === selected || edge.target.id === selected
+      : !highlight || (highlight.has(edge.source.id) && highlight.has(edge.target.id));
+  const pick = (node: GraphNode) => {
+    if (node.kind === 'term') return onFocus({ kind: 'list', list: 'terms' });
+    const kind = node.kind === 'concept' ? 'concept' : 'table';
+    if (selected === node.id) onDrill({ kind, id: node.ref });
+    else onFocus({ kind, id: node.ref });
+  };
+
+  return (
+    <MapCanvas
+      bounds={layout.bounds}
+      label="지식 그래프: 개념과 그 관계"
+      whole
+      defs={<ArrowMarker id="concept-arrow" />}
+      hint={
+        selected
+          ? '한 번 더 누르면 펼쳐 봅니다: 개념은 어느 테이블의 어느 컬럼에 있는지, 테이블은 컬럼과 연결을.'
+          : '원은 개념(클수록 여러 테이블에 있음), 작은 사각형은 그 개념을 기록하는 테이블, #은 대화에서 배운 용어입니다. 누르면 설명이 열리고, 한 번 더 누르면 펼쳐집니다.'
+      }
+      onBackground={onBackground}
+    >
+      {layout.edges.map((edge) => (
+        <g
+          key={edge.id}
+          className={`graph-edge ${edge.kind}${edgeLit(edge) ? ' lit' : ''}`}
+          data-selectable={edge.kind === 'relation' || undefined}
+          onClick={
+            edge.kind === 'relation'
+              ? () => onFocus({ kind: 'concept', id: edge.source.ref, tab: 'overview' })
+              : undefined
+          }
+        >
+          <path
+            d={edgePath(
+              edge,
+              edge.kind === 'relation' && reverse.has(`${edge.target.id}>${edge.source.id}`),
+            )}
+            markerEnd={edge.kind === 'relation' ? 'url(#concept-arrow)' : undefined}
+            style={
+              edge.kind === 'relation'
+                ? { strokeWidth: Math.min(4, 1.2 + (edge.link?.tables.length ?? 1) * 0.5) }
+                : undefined
+            }
+          >
+            {edge.link && (
+              <title>
+                {`${info.get(edge.link.from)?.concept.label} → ${info.get(edge.link.to)?.concept.label}: 테이블 ${edge.link.tables.length}개에서`}
+              </title>
+            )}
+          </path>
+        </g>
+      ))}
+      {layout.nodes.map((node) => {
+        const on = lit(node.id);
+        const common = {
+          'data-selectable': true,
+          role: 'button',
+          tabIndex: 0,
+          'aria-pressed': selected === node.id,
+          onClick: () => pick(node),
+          onKeyDown: press(() => pick(node)),
+        };
+        if (node.kind === 'concept') {
+          const c = info.get(node.ref)!;
+          return (
+            <g
+              key={node.id}
+              {...common}
+              aria-label={`개념 ${c.concept.label}`}
+              className={`graph-concept${on ? ' lit' : ''}${selected === node.id ? ' selected' : ''}`}
+              transform={`translate(${node.x} ${node.y})`}
+            >
+              <circle r={node.r} className="graph-concept-body" />
+              <text y={5} textAnchor="middle" className="graph-concept-count">
+                {c.tables.length}
+              </text>
+              <text y={node.r + 17} textAnchor="middle" className="graph-concept-label">
+                {c.concept.label}
+              </text>
+              {(c.metrics.length > 0 || c.terms.length > 0) && (
+                <text y={node.r + 32} textAnchor="middle" className="graph-concept-meta">
+                  {[
+                    c.metrics.length && `ƒ ${c.metrics.length}`,
+                    c.terms.length && `#${c.terms.length}`,
+                  ]
+                    .filter(Boolean)
+                    .join('  ')}
+                </text>
+              )}
+            </g>
+          );
+        }
+        if (node.kind === 'table') {
+          const table = byTable.get(node.ref)!;
+          const home = layout.nodes.find((n) => n.id === `c:${graph.home.get(table.id)}`);
+          const right = !home || node.x >= home.x;
+          return (
+            <g
+              key={node.id}
+              {...common}
+              aria-label={`테이블 ${tableTitle(table)}`}
+              data-lane={laneOf(table)}
+              className={`graph-table${on ? ' lit' : ''}${selected === node.id ? ' selected' : ''}${
+                (selected && near.has(node.id)) || highlight?.has(node.id) ? ' named' : ''
+              }`}
+              transform={`translate(${node.x} ${node.y})`}
+            >
+              <rect x={-6} y={-6} width={12} height={12} rx={3} />
+              <text
+                x={right ? 12 : -12}
+                y={4}
+                textAnchor={right ? 'start' : 'end'}
+                className="graph-table-label"
+              >
+                {fit(tableTitle(table), 130, 11)}
+              </text>
+              <title>{`${tableTitle(table)} · ${table.id}`}</title>
+            </g>
+          );
+        }
+        return (
+          <g
+            key={node.id}
+            {...common}
+            aria-label={`배운 용어 ${node.ref}`}
+            className={`graph-term${on ? ' lit' : ''}`}
+            transform={`translate(${node.x} ${node.y})`}
+          >
+            <text y={4} textAnchor="middle">
+              #{node.ref}
+            </text>
+          </g>
+        );
+      })}
+    </MapCanvas>
+  );
+}

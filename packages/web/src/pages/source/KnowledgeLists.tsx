@@ -1,5 +1,4 @@
 import { ArrowRight, ChevronRight } from 'lucide-react';
-import { useState } from 'react';
 import { fullKo, percent } from '../../lib/format';
 import {
   columnName,
@@ -14,11 +13,14 @@ import {
 import { LANES, laneOf } from '../../lib/knowledge-map';
 import { CodeValues, Coverage, Filter, matches } from './inspector-parts';
 import { LIST_TITLE, type Focus, type KnowledgeScope, type ListKind } from './knowledge-focus';
+import { DraftButton, PendingChanges, TermEdit } from './KnowledgeEditor';
 
 type Go = (focus: Focus, replace?: boolean) => void;
 
 export function listCount(list: ListKind, scope: KnowledgeScope): number {
   switch (list) {
+    case 'concepts':
+      return scope.concepts.concepts.length;
     case 'tables':
       return scope.tables.length;
     case 'joins':
@@ -40,6 +42,7 @@ function codeDomains(scope: KnowledgeScope) {
 }
 
 const PLACEHOLDER: Partial<Record<ListKind, string>> = {
+  concepts: '개념 이름·다른 이름 찾기',
   tables: '테이블 이름·뜻 찾기',
   joins: '테이블·컬럼 찾기',
   metrics: '지표 이름·동의어 찾기',
@@ -49,14 +52,17 @@ const PLACEHOLDER: Partial<Record<ListKind, string>> = {
 /** Everything of one kind the knowledge holds; an item opens where it lives. */
 export function KnowledgeList({
   list,
+  words = '',
   scope,
   onFocus,
 }: {
   list: ListKind;
+  /** What the list is filtered by; kept with the step, so going back finds it again. */
+  words?: string;
   scope: KnowledgeScope;
   onFocus: Go;
 }) {
-  const [words, setWords] = useState('');
+  const setWords = (next: string) => onFocus({ kind: 'list', list, words: next }, true);
   const tables = new Map(scope.snapshot.tables.map((t) => [t.id, t]));
   const placeholder = PLACEHOLDER[list];
   return (
@@ -68,6 +74,34 @@ export function KnowledgeList({
         </h3>
       </header>
       {placeholder && <Filter value={words} placeholder={placeholder} onChange={setWords} />}
+      {list === 'concepts' && (
+        <ul className="item-list">
+          {[...scope.concepts.concepts]
+            .sort((a, b) => b.tables.length - a.tables.length)
+            .filter((c) => matches(words, c.concept.label, c.concept.name, ...c.concept.synonyms))
+            .map((c) => (
+              <li key={c.concept.name} className="item">
+                <button
+                  type="button"
+                  className="item-head"
+                  onClick={() => onFocus({ kind: 'concept', id: c.concept.name })}
+                >
+                  <span>
+                    <strong>{c.concept.label}</strong>
+                    <small>
+                      테이블 {c.tables.length} · 지표 {c.metrics.length}
+                      {c.terms.length > 0 && ` · 배운 용어 ${c.terms.length}`}
+                    </small>
+                    {c.concept.synonyms.length > 0 && (
+                      <code>{c.concept.synonyms.slice(0, 6).join(' · ')}</code>
+                    )}
+                  </span>
+                  <ChevronRight size={14} className="item-chevron" aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+        </ul>
+      )}
       {list === 'tables' && <Tables scope={scope} words={words} onFocus={onFocus} />}
       {list === 'joins' && (
         <ul className="item-list">
@@ -161,7 +195,10 @@ export function KnowledgeList({
         <Terms terms={scope.snapshot.terms ?? []} tables={tables} onFocus={onFocus} />
       )}
       {list === 'proposals' && (
-        <Proposals proposals={proposalsOf(scope.tables, scope.metrics)} onFocus={onFocus} />
+        <>
+          <PendingChanges projectId={scope.snapshot.project_id} snapshot={scope.snapshot} />
+          <Proposals proposals={proposalsOf(scope.tables, scope.metrics)} onFocus={onFocus} />
+        </>
       )}
     </div>
   );
@@ -285,7 +322,10 @@ function Terms({
       {[...terms].reverse().map((term) => (
         <li key={term.term} className="item term">
           <div className="item-body">
-            <strong className="term-word">{term.term}</strong>
+            <span className="item-edit-row">
+              <strong className="term-word">{term.term}</strong>
+              <TermEdit term={term} />
+            </span>
             <p>{term.meaning}</p>
             {term.synonyms.length > 0 && (
               <p className="chips">
@@ -373,6 +413,20 @@ function Proposals({ proposals, onFocus }: { proposals: Proposal[]; onFocus: Go 
                   <dd>{describeMetric(p.metric.proposed!, p.table)}</dd>
                 </div>
               </dl>
+              <div className="proposal-actions">
+                <DraftButton
+                  change={{ kind: 'proposal.accept', metric: p.metric.id }}
+                  tone="accept"
+                >
+                  새 정의로
+                </DraftButton>
+                <DraftButton
+                  change={{ kind: 'proposal.reject', metric: p.metric.id }}
+                  tone="reject"
+                >
+                  지금대로
+                </DraftButton>
+              </div>
             </li>
           ) : (
             <li key={`e:${p.table.id}:${p.column.name}`} className="item proposal">
@@ -400,6 +454,25 @@ function Proposals({ proposals, onFocus }: { proposals: Proposal[]; onFocus: Go 
               <p className="inspector-note proposal-why">
                 자동으로 적용하지 않은 이유: {exclusionHeldBack(p.table)}
               </p>
+              <div className="proposal-actions">
+                <DraftButton
+                  change={{
+                    kind: 'exclusion.set',
+                    table: p.table.id,
+                    column: p.column.name,
+                    value: p.column.proposed_exclusion ?? null,
+                  }}
+                  tone="accept"
+                >
+                  적용
+                </DraftButton>
+                <DraftButton
+                  change={{ kind: 'exclusion.reject', table: p.table.id, column: p.column.name }}
+                  tone="reject"
+                >
+                  거절
+                </DraftButton>
+              </div>
             </li>
           ),
         )}

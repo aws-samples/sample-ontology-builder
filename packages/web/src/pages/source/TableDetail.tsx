@@ -27,8 +27,12 @@ import {
 import { orderedColumns } from '../../lib/knowledge-map';
 import { CodeValues, Coverage, Filter, matches, useRevealed } from './inspector-parts';
 import type { Focus, TableTab } from './knowledge-focus';
+import { ColumnEdit, DraftButton, MetricAddButton, MetricEdit, TableEdit } from './KnowledgeEditor';
 
 type Go = (focus: Focus, replace?: boolean) => void;
+
+const label = (table: TableKnowledge | undefined, name: string) =>
+  table?.columns.find((c) => c.name === name)?.label || name;
 
 /** One table: a header that stays, and its knowledge split into tabs instead of one long page. */
 export function TableDetail({
@@ -74,7 +78,10 @@ export function TableDetail({
         <p className="inspector-kind" data-role={table.role}>
           {TABLE_ROLE[table.role]} · <code>{table.id}</code>
         </p>
-        <h3>{tableTitle(table)}</h3>
+        <div className="inspector-title">
+          <h3>{tableTitle(table)}</h3>
+          <TableEdit key={`${table.id}:${table.label}:${table.description}`} table={table} />
+        </div>
         {table.description && <p className="inspector-lead">{table.description}</p>}
         {namedBy.length > 0 && (
           <p className="inspector-named">
@@ -216,6 +223,27 @@ function Overview({ table }: { table: TableKnowledge }) {
             <span className="inspector-note">
               분석이 제외 표시로 보았지만 자동으로 적용하지 않았습니다. {exclusionHeldBack(table)}
             </span>
+            {proposals.map((c) => (
+              <span key={`decide:${c.name}`} className="proposal-actions">
+                <DraftButton
+                  change={{
+                    kind: 'exclusion.set',
+                    table: table.id,
+                    column: c.name,
+                    value: c.proposed_exclusion ?? null,
+                  }}
+                  tone="accept"
+                >
+                  {c.label || c.name} 규칙 적용
+                </DraftButton>
+                <DraftButton
+                  change={{ kind: 'exclusion.reject', table: table.id, column: c.name }}
+                  tone="reject"
+                >
+                  거절
+                </DraftButton>
+              </span>
+            ))}
           </dd>
         </div>
       )}
@@ -239,6 +267,9 @@ function Metrics({
   const shown = metrics.filter((m) => matches(words, m.label, m.name, ...m.synonyms));
   return (
     <>
+      <div className="item-list-tools">
+        <MetricAddButton table={table} />
+      </div>
       {metrics.length > 6 && (
         <Filter value={words} placeholder="지표 이름·동의어 찾기" onChange={setWords} />
       )}
@@ -340,6 +371,19 @@ function MetricItem({
               </div>
             </dl>
           )}
+          <div className="item-edit">
+            {metric.proposed && (
+              <>
+                <DraftButton change={{ kind: 'proposal.accept', metric: metric.id }} tone="accept">
+                  새 정의로
+                </DraftButton>
+                <DraftButton change={{ kind: 'proposal.reject', metric: metric.id }} tone="reject">
+                  지금대로
+                </DraftButton>
+              </>
+            )}
+            <MetricEdit metric={metric} table={table} />
+          </div>
         </div>
       )}
     </li>
@@ -400,15 +444,18 @@ function Joins({
                     <span>
                       <strong>{other ? tableTitle(other) : ''}</strong>
                       {join.pairs.map(([c, p]) => (
-                        <code key={c}>
-                          {columnName(child, c)} = {columnName(parent, p)}
-                        </code>
+                        <small
+                          key={c}
+                          title={`${join.child_table}.${c} = ${join.parent_table}.${p}`}
+                        >
+                          {label(child, c)} → {label(parent, p)}
+                        </small>
                       ))}
-                      {join.parent_conditions.map(([c, v]) => (
-                        <code key={c} className="join-scope">
-                          {columnName(parent, c)} = {v}
+                      {join.parent_conditions.length > 0 && (
+                        <code className="join-scope">
+                          {join.parent_conditions.map(([, v]) => v).join(' · ')}
                         </code>
-                      ))}
+                      )}
                     </span>
                     <Coverage share={join.coverage} partial={!join.inner_safe} />
                   </button>
@@ -531,6 +578,9 @@ function ColumnItem({
       </button>
       {open && (
         <div className="item-body">
+          <div className="item-edit">
+            <ColumnEdit table={table} column={c.name} />
+          </div>
           {c.description && <p>{c.description}</p>}
           <dl className="item-facts">
             <div>

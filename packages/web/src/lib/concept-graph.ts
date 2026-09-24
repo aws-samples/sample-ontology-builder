@@ -1,0 +1,332 @@
+import {
+  forceCollide,
+  forceLink,
+  forceManyBody,
+  forceSimulation,
+  forceX,
+  forceY,
+  type SimulationLinkDatum,
+  type SimulationNodeDatum,
+} from 'd3-force';
+import type {
+  ConceptKnowledge,
+  KnowledgeSnapshot,
+  MetricKnowledge,
+  TableKnowledge,
+  TermKnowledge,
+} from './knowledge';
+import { FOCUS_HEAD, FOCUS_ROW, SIDE_WIDTH, type FocusCard } from './knowledge-map';
+
+// The knowledge as people think of it: business concepts (유저, 결제, 상품 …) joined by
+// what refers to what, with the tables that record them hanging off each. Documents and
+// APIs will hang off the same concepts.
+
+export type Identifier = { table: string; column: string };
+
+export function parseIdentifier(ref: string): Identifier {
+  const cut = ref.lastIndexOf('.');
+  return { table: ref.slice(0, cut), column: ref.slice(cut + 1) };
+}
+
+export type ConceptInfo = {
+  concept: ConceptKnowledge;
+  /** Where one is identified, in the tables of the scope. */
+  identifiers: Identifier[];
+  tables: string[];
+  /** Tables whose rows are this concept: it names their key. */
+  records: string[];
+  metrics: MetricKnowledge[];
+  terms: TermKnowledge[];
+};
+
+/** Rows of `from` point at a `to`: a payment names its user. */
+export type ConceptLink = { from: string; to: string; tables: string[] };
+
+export type ConceptGraph = {
+  concepts: ConceptInfo[];
+  links: ConceptLink[];
+  /** The concept a table records, when its key says so. */
+  home: Map<string, string>;
+};
+
+export function conceptGraph(snapshot: KnowledgeSnapshot, tables: TableKnowledge[]): ConceptGraph {
+  const scope = new Set(tables.map((t) => t.id));
+  const concepts = (snapshot.concepts ?? []).map((concept): ConceptInfo => {
+    const identifiers = concept.identifiers.map(parseIdentifier).filter((i) => scope.has(i.table));
+    return {
+      concept,
+      identifiers,
+      tables: [...new Set(identifiers.map((i) => i.table))],
+      records: [],
+      metrics: [],
+      terms: [],
+    };
+  });
+  const byName = new Map(concepts.map((c) => [c.concept.name, c]));
+  const identified = new Map<string, string>();
+  for (const c of concepts) {
+    for (const i of c.identifiers) {
+      const key = `${i.table}.${i.column}`;
+      if (!identified.has(key)) identified.set(key, c.concept.name);
+    }
+  }
+
+  const home = new Map<string, string>();
+  const links = new Map<string, ConceptLink>();
+  const link = (from: string, to: string, table: string) => {
+    const key = `${from}>${to}`;
+    const found = links.get(key) ?? { from, to, tables: [] };
+    if (!found.tables.includes(table)) found.tables.push(table);
+    links.set(key, found);
+  };
+  for (const table of tables) {
+    const present = concepts.filter((c) => c.tables.includes(table.id));
+    const keyed = present.filter((c) =>
+      c.identifiers.some((i) => i.table === table.id && table.key_columns.includes(i.column)),
+    );
+    // Of the concepts its key names, the table records the most widely shared one; the
+    // others are its parts (a payment line belongs to a payment).
+    const own =
+      [...keyed].sort(
+        (a, b) => b.tables.length - a.tables.length || a.concept.name.localeCompare(b.concept.name),
+      )[0] ?? (present.length === 1 ? present[0] : undefined);
+    if (!own) continue;
+    home.set(table.id, own.concept.name);
+    own.records.push(table.id);
+    for (const other of present) {
+      if (other === own) continue;
+      if (keyed.includes(other)) link(other.concept.name, own.concept.name, table.id);
+      else link(own.concept.name, other.concept.name, table.id);
+    }
+  }
+
+  for (const metric of snapshot.metrics) {
+    if (!scope.has(metric.table)) continue;
+    // "유저 수" counts users wherever it is computed; other figures belong to what the
+    // table records.
+    const counted =
+      metric.aggregation === 'count_distinct' && metric.target_column
+        ? identified.get(`${metric.table}.${metric.target_column}`)
+        : undefined;
+    byName.get(counted ?? home.get(metric.table) ?? '')?.metrics.push(metric);
+  }
+  for (const term of snapshot.terms ?? []) {
+    const names = new Set(
+      term.refers.flatMap((ref) => {
+        if (!ref.table || !scope.has(ref.table)) return [];
+        const named = ref.column ? identified.get(`${ref.table}.${ref.column}`) : undefined;
+        const name = named ?? home.get(ref.table);
+        return name ? [name] : [];
+      }),
+    );
+    for (const name of names) byName.get(name)?.terms.push(term);
+  }
+
+  return {
+    concepts: concepts.filter((c) => c.tables.length),
+    links: [...links.values()],
+    home,
+  };
+}
+
+export type GraphNode = SimulationNodeDatum & {
+  id: string;
+  kind: 'concept' | 'table' | 'term';
+  /** Concept name, table id, or the term. */
+  ref: string;
+  r: number;
+  x: number;
+  y: number;
+};
+
+export type GraphEdge = {
+  id: string;
+  kind: 'relation' | 'record' | 'mention' | 'term';
+  source: GraphNode;
+  target: GraphNode;
+  link?: ConceptLink;
+};
+
+export type GraphLayout = {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  bounds: { x: number; y: number; width: number; height: number };
+};
+
+type Link = SimulationLinkDatum<GraphNode> & { kind: GraphEdge['kind']; link?: ConceptLink };
+
+export const conceptRadius = (info: ConceptInfo) => 14 + 5 * Math.sqrt(info.tables.length);
+
+/**
+ * A force layout, run to rest before drawing. The nodes go in a fixed order from fixed
+ * starting places, so the same knowledge always draws the same picture.
+ */
+export function layoutGraph(graph: ConceptGraph, tables: TableKnowledge[]): GraphLayout {
+  const nodes: GraphNode[] = [];
+  const at = new Map<string, GraphNode>();
+  const add = (node: Omit<GraphNode, 'x' | 'y'>) => {
+    const index = nodes.length;
+    // Start on a spiral, as d3 would, but from our own order.
+    const angle = index * 2.399963;
+    const radius = 12 * Math.sqrt(index + 0.5);
+    const placed = { ...node, x: radius * Math.cos(angle), y: radius * Math.sin(angle) };
+    nodes.push(placed);
+    at.set(node.id, placed);
+  };
+  const ordered = [...graph.concepts].sort(
+    (a, b) => b.tables.length - a.tables.length || a.concept.name.localeCompare(b.concept.name),
+  );
+  for (const c of ordered) {
+    add({ id: `c:${c.concept.name}`, kind: 'concept', ref: c.concept.name, r: conceptRadius(c) });
+  }
+  const links: Link[] = graph.links.map((link) => ({
+    source: `c:${link.from}`,
+    target: `c:${link.to}`,
+    kind: 'relation',
+    link,
+  }));
+  for (const table of [...tables].sort((a, b) => a.id.localeCompare(b.id))) {
+    const present = graph.concepts.filter((c) => c.tables.includes(table.id));
+    if (!present.length) continue;
+    add({ id: `t:${table.id}`, kind: 'table', ref: table.id, r: 7 });
+    const home = graph.home.get(table.id);
+    if (home) links.push({ source: `t:${table.id}`, target: `c:${home}`, kind: 'record' });
+    else {
+      for (const c of present) {
+        links.push({ source: `t:${table.id}`, target: `c:${c.concept.name}`, kind: 'mention' });
+      }
+    }
+  }
+  const seen = new Set<string>();
+  for (const c of ordered) {
+    for (const term of c.terms) {
+      const id = `w:${term.term}`;
+      if (!seen.has(id)) {
+        seen.add(id);
+        add({ id, kind: 'term', ref: term.term, r: 5 });
+      }
+      links.push({ source: id, target: `c:${c.concept.name}`, kind: 'term' });
+    }
+  }
+
+  const simulation = forceSimulation<GraphNode>(nodes)
+    .force(
+      'link',
+      forceLink<GraphNode, Link>(links)
+        .id((n) => n.id)
+        .distance((l) => (l.kind === 'relation' ? 150 : l.kind === 'mention' ? 110 : 64))
+        .strength((l) => (l.kind === 'relation' ? 0.25 : l.kind === 'mention' ? 0.15 : 0.9)),
+    )
+    .force(
+      'charge',
+      forceManyBody<GraphNode>()
+        .strength((n) => (n.kind === 'concept' ? -700 : -120))
+        .distanceMax(520),
+    )
+    .force(
+      'collide',
+      forceCollide<GraphNode>((n) => (n.kind === 'concept' ? n.r + 34 : 30)),
+    )
+    .force('x', forceX<GraphNode>(0).strength(0.07))
+    .force('y', forceY<GraphNode>(0).strength(0.12))
+    .stop();
+  simulation.tick(420);
+
+  const edges: GraphEdge[] = links.map((l, i) => ({
+    id: `${(l.source as GraphNode).id}>${(l.target as GraphNode).id}:${i}`,
+    kind: l.kind,
+    source: l.source as GraphNode,
+    target: l.target as GraphNode,
+    link: l.link,
+  }));
+  const pad = 70;
+  const xs = nodes.map((n) => n.x);
+  const ys = nodes.map((n) => n.y);
+  const minX = Math.min(...xs) - pad;
+  const minY = Math.min(...ys) - pad;
+  return {
+    nodes,
+    edges,
+    bounds: {
+      x: minX,
+      y: minY,
+      width: Math.max(...xs) + pad - minX,
+      height: Math.max(...ys) + pad - minY,
+    },
+  };
+}
+
+/** One concept drilled into: the tables that hold it, each with the columns that identify it. */
+export type ConceptFocusLayout = {
+  centre: { x: number; y: number; r: number };
+  cards: FocusCard[];
+  links: { table: string; column: string; path: string }[];
+  width: number;
+  height: number;
+};
+
+const GAP = 220;
+const CARD_GAP = 14;
+
+export function layoutConceptFocus(
+  info: ConceptInfo,
+  tables: TableKnowledge[],
+): ConceptFocusLayout {
+  const byId = new Map(tables.map((t) => [t.id, t]));
+  const ordered = [...info.tables].sort(
+    (a, b) =>
+      Number(info.records.includes(b)) - Number(info.records.includes(a)) || a.localeCompare(b),
+  );
+  const r = 46;
+  const centreX = SIDE_WIDTH + GAP;
+  const sides: Record<'left' | 'right', FocusCard[]> = { left: [], right: [] };
+  const next = { left: 0, right: 0 };
+  ordered.forEach((id, index) => {
+    const table = byId.get(id);
+    if (!table) return;
+    const side = index % 2 === 0 ? 'right' : 'left';
+    const columns = info.identifiers.filter((i) => i.table === id).map((i) => i.column);
+    const y = next[side];
+    const height = FOCUS_HEAD + columns.length * FOCUS_ROW + 10;
+    next[side] = y + height + CARD_GAP;
+    sides[side].push({
+      table,
+      side,
+      x: side === 'left' ? 0 : centreX + GAP,
+      y,
+      width: SIDE_WIDTH,
+      height,
+      rows: columns.map((column, i) => ({
+        key: column,
+        column,
+        scope: [],
+        y: y + FOCUS_HEAD + i * FOCUS_ROW + FOCUS_ROW / 2,
+      })),
+    });
+  });
+  // The shorter side sits level with the middle of the taller one.
+  const height = Math.max(next.left, next.right, r * 2) - CARD_GAP;
+  for (const side of ['left', 'right'] as const) {
+    const shift = (height - (next[side] - CARD_GAP)) / 2;
+    for (const card of sides[side]) {
+      card.y += shift;
+      for (const row of card.rows) row.y += shift;
+    }
+  }
+  const centre = { x: centreX, y: height / 2, r };
+  const cards = [...sides.left, ...sides.right];
+  const links = cards.flatMap((card) =>
+    card.rows.map((row) => {
+      const left = card.side === 'left';
+      const ex = left ? card.x + card.width : card.x;
+      const sx = centre.x + (left ? -r : r);
+      const bend = (ex - sx) * 0.5;
+      return {
+        table: card.table.id,
+        column: row.column,
+        path: `M ${sx} ${centre.y} C ${sx + bend} ${centre.y}, ${ex - bend} ${row.y}, ${ex} ${row.y}`,
+      };
+    }),
+  );
+  return { centre, cards, links, width: centreX * 2, height };
+}

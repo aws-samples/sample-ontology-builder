@@ -8,12 +8,15 @@ import {
 } from '../../lib/knowledge';
 import { LANES } from '../../lib/knowledge-map';
 import { Coverage } from './inspector-parts';
-import type { Focus, KnowledgeScope } from './knowledge-focus';
+import { ConceptDetail } from './ConceptDetail';
+import type { Drill, Focus, KnowledgeScope } from './knowledge-focus';
 import { KnowledgeList } from './KnowledgeLists';
 import { TableDetail } from './TableDetail';
+import { DraftButton } from './KnowledgeEditor';
 
 /** The right side of the knowledge view: what is selected, a list, or where to start. */
 export function KnowledgeInspector({
+  mode,
   scope,
   focus,
   drill,
@@ -22,21 +25,23 @@ export function KnowledgeInspector({
   onFocus,
   onDrill,
 }: {
+  mode: 'graph' | 'tables';
   scope: KnowledgeScope;
   focus: Focus | null;
-  /** The table the map is drilled into. */
-  drill: string | null;
+  /** What the map is drilled into. */
+  drill: Drill | null;
   /** What going back returns to, if anything. */
   back: string | null;
   onBack: () => void;
   onFocus: (focus: Focus, replace?: boolean) => void;
-  onDrill: (table: string, focus?: Focus) => void;
+  onDrill: (drill: Drill, focus?: Focus) => void;
 }) {
   const { snapshot } = scope;
   const tables = new Map(snapshot.tables.map((t) => [t.id, t]));
-  let body = <Start scope={scope} onFocus={onFocus} />;
+  const drilledTable = drill?.kind === 'table' ? drill.id : null;
+  let body = <Start mode={mode} scope={scope} onFocus={onFocus} />;
   if (focus?.kind === 'list') {
-    body = <KnowledgeList key={focus.list} list={focus.list} scope={scope} onFocus={onFocus} />;
+    body = <KnowledgeList list={focus.list} words={focus.words} scope={scope} onFocus={onFocus} />;
   } else if (focus?.kind === 'join') {
     const join = snapshot.joins.find((j) => j.id === focus.id);
     if (join) {
@@ -44,9 +49,9 @@ export function KnowledgeInspector({
         <JoinDetail
           join={join}
           tables={tables}
-          drill={drill}
+          drill={drilledTable}
           onFocus={onFocus}
-          onDrill={(table) => onDrill(table, focus)}
+          onDrill={(table) => onDrill({ kind: 'table', id: table }, focus)}
         />
       );
     }
@@ -61,9 +66,25 @@ export function KnowledgeInspector({
           tables={tables}
           tab={focus.tab}
           item={focus.item}
-          drilled={drill === table.id}
+          drilled={drilledTable === table.id}
           onFocus={onFocus}
-          onDrill={() => onDrill(table.id, focus)}
+          onDrill={() => onDrill({ kind: 'table', id: table.id }, focus)}
+        />
+      );
+    }
+  } else if (focus?.kind === 'concept') {
+    const info = scope.concepts.concepts.find((c) => c.concept.name === focus.id);
+    if (info) {
+      body = (
+        <ConceptDetail
+          key={focus.id}
+          info={info}
+          graph={scope.concepts}
+          tables={tables}
+          tab={focus.tab}
+          drilled={drill?.kind === 'concept' && drill.id === focus.id}
+          onFocus={onFocus}
+          onDrill={(next) => onDrill(next, focus)}
         />
       );
     }
@@ -82,7 +103,15 @@ export function KnowledgeInspector({
 }
 
 /** Nothing selected: what needs a person first, then how to read the map. */
-function Start({ scope, onFocus }: { scope: KnowledgeScope; onFocus: (focus: Focus) => void }) {
+function Start({
+  mode,
+  scope,
+  onFocus,
+}: {
+  mode: 'graph' | 'tables';
+  scope: KnowledgeScope;
+  onFocus: (focus: Focus) => void;
+}) {
   const proposals = proposalsOf(scope.tables, scope.metrics);
   const terms = scope.snapshot.terms ?? [];
   return (
@@ -123,37 +152,90 @@ function Start({ scope, onFocus }: { scope: KnowledgeScope; onFocus: (focus: Foc
         </span>
         <ChevronRight size={16} aria-hidden="true" />
       </button>
-      <section className="inspector-legend" aria-label="지도 읽는 법">
-        <h4>지도 읽는 법</h4>
-        <ul>
-          {LANES.map(({ lane, title, caption }) => (
-            <li key={lane} data-lane={lane}>
-              <i aria-hidden="true" />
-              <strong>{title}</strong>
-              <span>{caption}</span>
-            </li>
-          ))}
-          <li className="legend-line">
-            <svg width="34" height="10" aria-hidden="true">
-              <path d="M 1 5 L 30 5" />
-              <path d="M 26 1.5 L 32 5 L 26 8.5 z" className="head" />
-            </svg>
-            <span>값을 비교해 확인한 조인. 화살표는 여러 행이 가리키는 한 행 쪽(N:1)</span>
-          </li>
-          <li className="legend-line partial">
-            <svg width="34" height="10" aria-hidden="true">
-              <path d="M 1 5 L 30 5" />
-              <path d="M 26 1.5 L 32 5 L 26 8.5 z" className="head" />
-            </svg>
-            <span>일부 행만 짝을 찾은 조인 (답할 때 행을 버리지 않게 LEFT JOIN)</span>
-          </li>
-        </ul>
-        <p className="inspector-note">
-          카드를 누르면 오른쪽에 설명이 열리고, 한 번 더 누르면 컬럼과 연결이 펼쳐집니다. 위의
-          숫자를 누르면 그 목록을 봅니다.
-        </p>
-      </section>
+      {mode === 'graph' ? <GraphLegend scope={scope} /> : <MapLegend />}
     </div>
+  );
+}
+
+/** How to read the concept graph, and what will join it later. */
+function GraphLegend({ scope }: { scope: KnowledgeScope }) {
+  return (
+    <section className="inspector-legend" aria-label="그래프 읽는 법">
+      <h4>그래프 읽는 법</h4>
+      <ul>
+        <li className="legend-shape">
+          <svg width="34" height="22" aria-hidden="true">
+            <circle cx="17" cy="11" r="9" className="legend-concept" />
+          </svg>
+          <strong>개념 {scope.concepts.concepts.length}</strong>
+          <span>유저·결제·상품처럼 업무에서 부르는 것. 클수록 여러 테이블에 있습니다.</span>
+        </li>
+        <li className="legend-line">
+          <svg width="34" height="10" aria-hidden="true">
+            <path d="M 1 5 L 30 5" />
+            <path d="M 26 1.5 L 32 5 L 26 8.5 z" className="head" />
+          </svg>
+          <span>한 개념이 다른 개념을 가리킵니다 (결제 → 유저: 결제 기록에 유저가 적혀 있음)</span>
+        </li>
+        {LANES.map(({ lane, title }) => (
+          <li key={lane} data-lane={lane} className="legend-shape">
+            <svg width="34" height="14" aria-hidden="true">
+              <rect x="11" y="1" width="12" height="12" rx="3" className="legend-table" />
+            </svg>
+            <strong>{title} 테이블</strong>
+            <span>그 개념을 기록하는 테이블</span>
+          </li>
+        ))}
+        <li className="legend-shape">
+          <svg width="34" height="14" aria-hidden="true">
+            <text x="17" y="11" textAnchor="middle" className="legend-term">
+              #
+            </text>
+          </svg>
+          <strong>배운 용어</strong>
+          <span>대화에서 사용자가 알려 준 말</span>
+        </li>
+      </ul>
+      <p className="inspector-note">
+        문서와 API를 연결하면, 같은 개념에 문서 조각과 API가 테이블처럼 붙습니다.
+      </p>
+    </section>
+  );
+}
+
+/** How to read the table map of a database. */
+function MapLegend() {
+  return (
+    <section className="inspector-legend" aria-label="지도 읽는 법">
+      <h4>지도 읽는 법</h4>
+      <ul>
+        {LANES.map(({ lane, title, caption }) => (
+          <li key={lane} data-lane={lane}>
+            <i aria-hidden="true" />
+            <strong>{title}</strong>
+            <span>{caption}</span>
+          </li>
+        ))}
+        <li className="legend-line">
+          <svg width="34" height="10" aria-hidden="true">
+            <path d="M 1 5 L 30 5" />
+            <path d="M 26 1.5 L 32 5 L 26 8.5 z" className="head" />
+          </svg>
+          <span>값을 비교해 확인한 조인. 화살표는 여러 행이 가리키는 한 행 쪽(N:1)</span>
+        </li>
+        <li className="legend-line partial">
+          <svg width="34" height="10" aria-hidden="true">
+            <path d="M 1 5 L 30 5" />
+            <path d="M 26 1.5 L 32 5 L 26 8.5 z" className="head" />
+          </svg>
+          <span>일부 행만 짝을 찾은 조인 (답할 때 행을 버리지 않게 LEFT JOIN)</span>
+        </li>
+      </ul>
+      <p className="inspector-note">
+        카드를 누르면 오른쪽에 설명이 열리고, 한 번 더 누르면 컬럼과 연결이 펼쳐집니다. 위의 숫자를
+        누르면 그 목록을 봅니다.
+      </p>
+    </section>
   );
 }
 
@@ -187,6 +269,11 @@ function JoinDetail({
           {join.cardinality === '1:1' ? '한 행은' : '여러 행이'}{' '}
           <strong>{parent ? tableTitle(parent) : join.parent_table}</strong>의 한 행을 가리킵니다.
         </p>
+        <div className="item-edit">
+          <DraftButton change={{ kind: 'join.remove', join: join.id }} tone="reject">
+            잘못된 조인이면 삭제
+          </DraftButton>
+        </div>
         {!drilled && (
           <button
             type="button"

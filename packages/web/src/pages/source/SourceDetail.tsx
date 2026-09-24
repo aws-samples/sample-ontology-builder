@@ -146,7 +146,7 @@ function minutesSince(iso: string): string {
 }
 
 const TABS: { tab: Tab; title: string }[] = [
-  { tab: 'knowledge', title: '지식 지도' },
+  { tab: 'knowledge', title: '테이블 지도' },
   { tab: 'analysis', title: '분석' },
   { tab: 'tables', title: '테이블' },
 ];
@@ -318,13 +318,16 @@ export function SourceDetail({
           <span className="activity-dot" aria-hidden="true" />
           <strong>새 분석이 진행 중입니다 · {runProgress(running)}</strong>
           <span>
-            {minutesSince(running.started_at)} · 끝나면 지식 지도가 새 버전으로 바뀝니다. 진행 보기
+            {minutesSince(running.started_at)} · 끝나면 테이블 지도가 새 버전으로 바뀝니다. 진행
+            보기
           </span>
         </button>
       )}
 
       <div role="tabpanel" className="source-tab-panel">
-        {tab === 'knowledge' && <KnowledgeView projectId={projectId} sourceId={sourceId} />}
+        {tab === 'knowledge' && (
+          <KnowledgeView projectId={projectId} sourceId={sourceId} canEdit={canEdit} />
+        )}
         {tab === 'analysis' && (
           <>
             {isCsv && <CsvTables projectId={projectId} source={data} canEdit={canEdit} />}

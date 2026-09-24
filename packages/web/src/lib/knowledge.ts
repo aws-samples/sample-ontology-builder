@@ -85,6 +85,15 @@ export type TermKnowledge = {
   added_at: string;
 };
 
+/** A business thing (유저, 결제, 상품 …) and the columns that identify one, across tables. */
+export type ConceptKnowledge = {
+  name: string;
+  label: string;
+  synonyms: string[];
+  /** `database.table.column` references. */
+  identifiers: string[];
+};
+
 export type KnowledgeSnapshot = {
   project_id: string;
   version: number;
@@ -93,6 +102,7 @@ export type KnowledgeSnapshot = {
   joins: JoinKnowledge[];
   code_domains: CodeDomain[];
   metrics: MetricKnowledge[];
+  concepts?: ConceptKnowledge[];
   terms?: TermKnowledge[];
 };
 
@@ -108,12 +118,138 @@ export type KnowledgeVersion = {
   graph_loaded: boolean;
 };
 
+export type Change =
+  | { kind: 'table.update'; table: string; label?: string; description?: string }
+  | {
+      kind: 'column.update';
+      table: string;
+      column: string;
+      label?: string;
+      description?: string;
+      synonyms?: string[];
+    }
+  | { kind: 'exclusion.set'; table: string; column: string; value: string | null }
+  | { kind: 'exclusion.reject'; table: string; column: string }
+  | {
+      kind: 'metric.update';
+      metric: string;
+      label?: string;
+      description?: string;
+      synonyms?: string[];
+      aggregation?: MetricKnowledge['aggregation'];
+      target_column?: string;
+      filters?: MetricFilter[];
+      time_column?: string;
+      clear_target?: boolean;
+      clear_time?: boolean;
+    }
+  | {
+      kind: 'metric.add';
+      table: string;
+      name: string;
+      definition: {
+        label: string;
+        description?: string;
+        synonyms?: string[];
+        aggregation: MetricKnowledge['aggregation'];
+        target_column?: string | null;
+        filters?: MetricFilter[];
+        time_column?: string | null;
+      };
+    }
+  | { kind: 'metric.remove'; metric: string }
+  | { kind: 'proposal.accept'; metric: string }
+  | { kind: 'proposal.reject'; metric: string }
+  | { kind: 'term.update'; term: string; meaning?: string; synonyms?: string[] }
+  | { kind: 'term.remove'; term: string }
+  | { kind: 'join.remove'; join: string };
+
+export type ChangeSet = {
+  id: string;
+  title: string;
+  changes: Change[];
+  status: 'pending' | 'applied' | 'discarded';
+  author: string;
+  created_at: string;
+  base_version: number;
+  applied_version: number | null;
+  decided_by: string | null;
+};
+
+const project = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
+
 export const knowledgeApi = {
   active: (projectId: string) =>
     request<{ version: KnowledgeVersion; snapshot: KnowledgeSnapshot }>(
-      `/projects/${encodeURIComponent(projectId)}/knowledge`,
+      `${project(projectId)}/knowledge`,
+    ),
+  versions: (projectId: string) =>
+    request<{ versions: KnowledgeVersion[] }>(`${project(projectId)}/knowledge/versions`),
+  changes: (projectId: string) =>
+    request<{ changes: ChangeSet[] }>(`${project(projectId)}/knowledge/changes`),
+  propose: (projectId: string, body: { title: string; changes: Change[]; apply: boolean }) =>
+    request<ChangeSet>(`${project(projectId)}/knowledge/changes`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  applyChange: (projectId: string, id: string) =>
+    request<ChangeSet>(`${project(projectId)}/knowledge/changes/${encodeURIComponent(id)}/apply`, {
+      method: 'POST',
+    }),
+  discardChange: (projectId: string, id: string) =>
+    request<ChangeSet>(
+      `${project(projectId)}/knowledge/changes/${encodeURIComponent(id)}/discard`,
+      { method: 'POST' },
     ),
 };
+
+/** A change in words, for the review before it is applied. */
+export function describeChange(change: Change, snapshot: KnowledgeSnapshot): string {
+  const table = (id: string) => {
+    const found = snapshot.tables.find((t) => t.id === id);
+    return found ? tableTitle(found) : id;
+  };
+  const metric = (id: string) => snapshot.metrics.find((m) => m.id === id)?.label ?? id;
+  switch (change.kind) {
+    case 'table.update':
+      return `${table(change.table)}: ${[
+        change.label && `이름 → ${change.label}`,
+        change.description !== undefined && '설명 수정',
+      ]
+        .filter(Boolean)
+        .join(', ')}`;
+    case 'column.update':
+      return `${table(change.table)}.${change.column}: ${[
+        change.label && `이름 → ${change.label}`,
+        change.description !== undefined && '설명 수정',
+        change.synonyms && `동의어 ${change.synonyms.join(', ') || '없음'}`,
+      ]
+        .filter(Boolean)
+        .join(', ')}`;
+    case 'exclusion.set':
+      return change.value === null
+        ? `${table(change.table)}: ${change.column} 제외 규칙 해제`
+        : `${table(change.table)}: ${change.column} = ${change.value}인 행을 모든 집계에서 뺌`;
+    case 'exclusion.reject':
+      return `${table(change.table)}: ${change.column} 제외 제안 거절`;
+    case 'metric.update':
+      return `지표 ${metric(change.metric)} 수정`;
+    case 'metric.add':
+      return `지표 추가: ${change.definition.label} (${table(change.table)})`;
+    case 'metric.remove':
+      return `지표 삭제: ${metric(change.metric)}`;
+    case 'proposal.accept':
+      return `지표 ${metric(change.metric)}: 재분석이 제안한 정의로 바꿈`;
+    case 'proposal.reject':
+      return `지표 ${metric(change.metric)}: 재분석 제안 거절`;
+    case 'term.update':
+      return `용어 ${change.term} 수정`;
+    case 'term.remove':
+      return `용어 ${change.term} 삭제`;
+    case 'join.remove':
+      return `조인 삭제: ${change.join}`;
+  }
+}
 
 export const TABLE_ROLE: Record<TableKnowledge['role'], string> = {
   event: '사건',

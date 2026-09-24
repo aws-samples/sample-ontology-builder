@@ -981,32 +981,43 @@
   padding: 0 18px;
 }
 
-button.sources-panel-preview:hover .mini-map rect {
-  fill: rgb(var(--shine-rgb) / 30%);
+button.sources-panel-preview:hover .mini-graph circle {
+  fill: rgb(var(--teal-rgb) / 75%);
 }
 
-.mini-map {
+.mini-graph {
   width: 100%;
   max-height: 150px;
 }
 
-.mini-map path {
-  fill: none;
+.mini-graph line {
   stroke: var(--graph-edge);
   stroke-width: 3;
   opacity: 0.45;
 }
 
-.mini-map rect {
+.mini-graph line:not([data-kind='relation']) {
+  opacity: 0.25;
+}
+
+.mini-graph circle {
   fill: rgb(var(--teal-rgb) / 55%);
   transition: fill 160ms;
 }
 
-.mini-map rect[data-lane='event'] {
+.mini-graph circle[data-kind='term'] {
+  fill: var(--success-ink);
+}
+
+.mini-graph rect {
+  fill: rgb(var(--teal-rgb) / 45%);
+}
+
+.mini-graph rect[data-lane='event'] {
   fill: rgb(var(--warm-rgb) / 60%);
 }
 
-.mini-map rect[data-lane='reference'] {
+.mini-graph rect[data-lane='reference'] {
   fill: rgb(var(--blue-rgb) / 60%);
 }
 

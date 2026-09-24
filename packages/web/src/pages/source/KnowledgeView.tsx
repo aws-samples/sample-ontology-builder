@@ -1,15 +1,20 @@
 import { useQuery } from '@tanstack/react-query';
 import { Search } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import { knowledgeApi, tableTitle, type TableKnowledge } from '../../lib/knowledge';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { conceptGraph } from '../../lib/concept-graph';
+import { knowledgeApi, tableTitle } from '../../lib/knowledge';
+import { ConceptFocusMap } from './ConceptFocusMap';
+import { ConceptMap } from './ConceptMap';
 import { FocusMap } from './FocusMap';
 import {
   LIST_TITLE,
+  type Drill,
   type Focus,
   type KnowledgeScope,
   type ListKind,
   type View,
 } from './knowledge-focus';
+import { DraftBar, DraftProvider, usePendingChanges } from './KnowledgeEditor';
 import { KnowledgeInspector } from './KnowledgeInspector';
 import { listCount } from './KnowledgeLists';
 import { KnowledgeMap } from './KnowledgeMap';
@@ -24,31 +29,74 @@ export function useKnowledge(projectId: string) {
   });
 }
 
-const CHIPS: ListKind[] = ['tables', 'joins', 'metrics', 'codes', 'terms', 'proposals'];
+export type KnowledgeMode = 'graph' | 'tables';
 
-/** What going back to a view returns to, in words. */
-function describe(view: View, scope: KnowledgeScope): string {
+/** The concept graph counts concepts first; a database's map counts its tables and joins. */
+const CHIPS: Record<KnowledgeMode, ListKind[]> = {
+  graph: ['concepts', 'tables', 'metrics', 'terms', 'proposals'],
+  tables: ['tables', 'joins', 'metrics', 'codes', 'terms', 'proposals'],
+};
+
+const sameDrill = (a: Drill | null, b: Drill | null) => a?.kind === b?.kind && a?.id === b?.id;
+
+/** What going back from `now` to `view` returns to, in words. */
+function describe(view: View, now: View, scope: KnowledgeScope, mode: KnowledgeMode): string {
   const title = (id: string) => {
     const table = scope.snapshot.tables.find((t) => t.id === id);
     return table ? tableTitle(table) : id;
   };
+  const concept = (name: string) =>
+    scope.concepts.concepts.find((c) => c.concept.name === name)?.concept.label ?? name;
   const { focus, drill } = view;
-  if (!focus) return drill ? `${title(drill)} 컬럼` : '지식 요약';
+  const key = (f: Focus | null) => (!f ? '' : f.kind === 'list' ? f.list : `${f.kind}:${f.id}`);
+  // Going back only folds the map up again: say so, not the table that stays open.
+  if (key(focus) === key(now.focus) && !sameDrill(drill, now.drill)) {
+    if (!drill) return mode === 'graph' ? '지식 그래프' : '전체 지도';
+    return drill.kind === 'table' ? `${title(drill.id)} 컬럼` : `${concept(drill.id)} 테이블`;
+  }
+  if (!focus) return '지식 요약';
   if (focus.kind === 'list') return LIST_TITLE[focus.list];
   if (focus.kind === 'table') return title(focus.id);
+  if (focus.kind === 'concept') return concept(focus.id);
   const join = scope.snapshot.joins.find((j) => j.id === focus.id);
   return join ? `${title(join.child_table)} → ${title(join.parent_table)}` : '조인';
 }
 
 /**
- * What the analysis learned, as a map and in words: one source, or the whole project.
- * A click opens something on the right; a second click drills the map into its columns.
+ * What the analysis learned, as a picture and in words. `graph` is the project's
+ * knowledge as concepts; `tables` is one database's tables and joins.
+ * A click opens something on the right; a second click drills the picture into it.
  * Each step is kept, so going back retraces them.
  */
-export function KnowledgeView({ projectId, sourceId }: { projectId: string; sourceId?: string }) {
+export function KnowledgeView({
+  projectId,
+  sourceId,
+  mode = 'tables',
+  canEdit = false,
+}: {
+  projectId: string;
+  sourceId?: string;
+  mode?: KnowledgeMode;
+  /** Edits apply at once; without it they are sent as proposals. */
+  canEdit?: boolean;
+}) {
   const knowledge = useKnowledge(projectId);
+  const pending = usePendingChanges(projectId);
   const [history, setHistory] = useState<View[]>([{ focus: null, drill: null }]);
   const [search, setSearch] = useState('');
+  const inspector = useRef<HTMLElement>(null);
+  const current = history[history.length - 1].focus;
+  // Typing in a list's filter or changing tab keeps the place; opening something else starts at the top.
+  const opened = !current
+    ? ''
+    : current.kind === 'list'
+      ? current.list
+      : `${current.kind}:${current.id}`;
+  const item = current?.kind === 'table' ? current.item : undefined;
+  // Something new opens at its top; an opened item scrolls itself into view instead.
+  useEffect(() => {
+    if (!item && inspector.current) inspector.current.scrollTop = 0;
+  }, [opened, item]);
   const scope = useMemo((): KnowledgeScope | null => {
     const snapshot = knowledge.data?.snapshot;
     if (!snapshot) return null;
@@ -56,7 +104,7 @@ export function KnowledgeView({ projectId, sourceId }: { projectId: string; sour
     const ids = new Set(tables.map((t) => t.id));
     const joins = snapshot.joins.filter((j) => ids.has(j.child_table) && ids.has(j.parent_table));
     const metrics = snapshot.metrics.filter((m) => ids.has(m.table));
-    return { snapshot, tables, joins, metrics };
+    return { snapshot, tables, joins, metrics, concepts: conceptGraph(snapshot, tables) };
   }, [knowledge.data, sourceId]);
 
   if (knowledge.isPending) return <p className="page-status">지식을 불러오는 중</p>;
@@ -83,123 +131,194 @@ export function KnowledgeView({ projectId, sourceId }: { projectId: string; sour
           .map((t) => t.id),
       )
     : null;
+  const graphHighlight = words
+    ? new Set([
+        ...[...(highlight ?? [])].map((id) => `t:${id}`),
+        ...scope.concepts.concepts
+          .filter((c) =>
+            [c.concept.label, c.concept.name, ...c.concept.synonyms]
+              .join(' ')
+              .toLocaleLowerCase('ko')
+              .includes(words),
+          )
+          .map((c) => `c:${c.concept.name}`),
+      ])
+    : null;
   const { version } = knowledge.data;
   const view = history[history.length - 1];
-  const drilled: TableKnowledge | undefined = view.drill
-    ? scope.tables.find((t) => t.id === view.drill)
-    : undefined;
+  const drilledTable =
+    view.drill?.kind === 'table' ? scope.tables.find((t) => t.id === view.drill!.id) : undefined;
+  const drilledConcept =
+    view.drill?.kind === 'concept'
+      ? scope.concepts.concepts.find((c) => c.concept.name === view.drill!.id)
+      : undefined;
 
   const go = (next: View, replace = false) =>
     setHistory((steps) => [...(replace ? steps.slice(0, -1) : steps), next].slice(-40));
   const focusOn = (focus: Focus, replace = false) => {
-    // Drilled in, the map follows what is opened; a column opened anywhere is shown on it.
+    // Drilled in, the picture follows what is opened; a column opened anywhere is shown on
+    // its table. A concept drilled into keeps showing while its columns are read.
     let drill = view.drill;
-    if (focus.kind === 'table' && (drill || (focus.tab === 'columns' && focus.item))) {
-      drill = focus.id;
+    const inConcept =
+      drill?.kind === 'concept' &&
+      focus.kind === 'table' &&
+      drilledConcept?.tables.includes(focus.id);
+    if (
+      focus.kind === 'table' &&
+      !inConcept &&
+      (drill || (focus.tab === 'columns' && focus.item))
+    ) {
+      drill = { kind: 'table', id: focus.id };
     }
+    if (focus.kind === 'concept' && drill) drill = { kind: 'concept', id: focus.id };
     if (focus.kind === 'join' && drill) {
       const join = scope.joins.find((j) => j.id === focus.id);
-      if (join && join.child_table !== drill && join.parent_table !== drill) {
-        drill = join.child_table;
+      if (join && join.child_table !== drill.id && join.parent_table !== drill.id) {
+        drill = { kind: 'table', id: join.child_table };
       }
     }
     go({ focus, drill }, replace);
   };
-  const drillInto = (table: string, focus?: Focus) => {
+  const drillInto = (drill: Drill, focus?: Focus) => {
     const tab = view.focus?.kind === 'table' ? view.focus.tab : undefined;
-    go({ focus: focus ?? { kind: 'table', id: table, tab }, drill: table });
+    go({
+      focus:
+        focus ??
+        (drill.kind === 'table'
+          ? { kind: 'table', id: drill.id, tab }
+          : { kind: 'concept', id: drill.id }),
+      drill,
+    });
   };
   const clear = () => {
-    if (drilled) {
-      if (view.focus?.kind !== 'table' || view.focus.id !== drilled.id || view.focus.item) {
-        go({ focus: { kind: 'table', id: drilled.id }, drill: drilled.id });
+    const d = view.drill;
+    if (d) {
+      const here = view.focus?.kind === d.kind && view.focus.id === d.id;
+      if (!here || (view.focus?.kind === 'table' && view.focus.item)) {
+        go({ focus: { kind: d.kind, id: d.id } as Focus, drill: d });
       }
     } else if (view.focus) {
       go({ focus: null, drill: null });
     }
   };
+  const overview = () => go({ focus: view.focus, drill: null });
   const openList = (list: ListKind) =>
     view.focus?.kind === 'list' && view.focus.list === list
       ? go({ focus: null, drill: view.drill })
       : go({ focus: { kind: 'list', list }, drill: view.drill });
 
   return (
-    <div className="knowledge-view">
-      <div className="knowledge-summary">
-        {CHIPS.map((list) => {
-          const count = listCount(list, scope);
-          if (list === 'proposals' && !count) return null;
-          return (
-            <button
-              key={list}
-              type="button"
-              className="summary-chip"
-              data-list={list}
-              data-some={count > 0}
-              aria-pressed={view.focus?.kind === 'list' && view.focus.list === list}
-              onClick={() => openList(list)}
-            >
-              {LIST_TITLE[list]} <strong>{count}</strong>
-            </button>
-          );
-        })}
-        <label className="map-search">
-          <Search size={15} aria-hidden="true" />
-          <input
-            type="search"
-            aria-label="테이블·컬럼 검색"
-            placeholder="테이블·컬럼 찾기 (예: 국가, guid)"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-          {highlight && <small>{highlight.size}개</small>}
-        </label>
-        <span className="knowledge-version">
-          지식 v{version.version} · {version.applied === 'automatic' ? '자동 반영' : '승인 반영'} ·{' '}
-          {dateTime.format(new Date(version.created_at))}
-        </span>
-      </div>
-      <div className="knowledge-body">
-        <div className="knowledge-canvas">
-          {drilled ? (
-            <FocusMap
-              key={drilled.id}
-              table={drilled}
-              tables={scope.tables}
-              joins={scope.joins}
-              focus={view.focus}
-              words={words}
-              onFocus={focusOn}
-              onDrill={(id) => drillInto(id)}
-              onOverview={() => go({ focus: view.focus, drill: null })}
-              onBackground={clear}
+    <DraftProvider canApply={canEdit}>
+      <div className="knowledge-view">
+        <div className="knowledge-summary">
+          {CHIPS[mode].map((list) => {
+            const count =
+              listCount(list, scope) + (list === 'proposals' ? (pending.data?.length ?? 0) : 0);
+            if (list === 'proposals' && !count) return null;
+            return (
+              <button
+                key={list}
+                type="button"
+                className="summary-chip"
+                data-list={list}
+                data-some={count > 0}
+                aria-pressed={view.focus?.kind === 'list' && view.focus.list === list}
+                onClick={() => openList(list)}
+              >
+                {LIST_TITLE[list]} <strong>{count}</strong>
+              </button>
+            );
+          })}
+          <label className="map-search">
+            <Search size={15} aria-hidden="true" />
+            <input
+              type="search"
+              aria-label={mode === 'graph' ? '개념·테이블·컬럼 검색' : '테이블·컬럼 검색'}
+              placeholder={
+                mode === 'graph'
+                  ? '개념·테이블·컬럼 찾기 (예: 유저, guid)'
+                  : '테이블·컬럼 찾기 (예: 국가, guid)'
+              }
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
             />
-          ) : (
-            <KnowledgeMap
-              tables={scope.tables}
-              joins={scope.joins}
-              metrics={scope.metrics}
-              terms={scope.snapshot.terms ?? []}
+            {mode === 'graph'
+              ? graphHighlight && <small>{graphHighlight.size}개</small>
+              : highlight && <small>{highlight.size}개</small>}
+          </label>
+          <span className="knowledge-version">
+            지식 v{version.version} · {version.applied === 'automatic' ? '자동 반영' : '승인 반영'}{' '}
+            · {dateTime.format(new Date(version.created_at))}
+          </span>
+        </div>
+        <DraftBar projectId={projectId} snapshot={scope.snapshot} />
+        <div className="knowledge-body">
+          <div className="knowledge-canvas">
+            {drilledTable ? (
+              <FocusMap
+                key={drilledTable.id}
+                table={drilledTable}
+                tables={scope.tables}
+                joins={scope.joins}
+                focus={view.focus}
+                words={words}
+                overview={mode === 'graph' ? '지식 그래프' : '전체 지도'}
+                onFocus={focusOn}
+                onDrill={(id) => drillInto({ kind: 'table', id })}
+                onOverview={overview}
+                onBackground={clear}
+              />
+            ) : drilledConcept ? (
+              <ConceptFocusMap
+                key={drilledConcept.concept.name}
+                info={drilledConcept}
+                tables={scope.tables}
+                focus={view.focus}
+                onFocus={focusOn}
+                onDrill={drillInto}
+                onOverview={overview}
+                onBackground={clear}
+              />
+            ) : mode === 'graph' ? (
+              <ConceptMap
+                graph={scope.concepts}
+                tables={scope.tables}
+                focus={view.focus}
+                highlight={graphHighlight}
+                onFocus={focusOn}
+                onDrill={drillInto}
+                onBackground={clear}
+              />
+            ) : (
+              <KnowledgeMap
+                tables={scope.tables}
+                joins={scope.joins}
+                metrics={scope.metrics}
+                terms={scope.snapshot.terms ?? []}
+                focus={view.focus}
+                highlight={highlight}
+                onFocus={focusOn}
+                onDrill={(id, focus) => drillInto({ kind: 'table', id }, focus)}
+                onBackground={clear}
+              />
+            )}
+          </div>
+          <aside ref={inspector} className="knowledge-inspector" aria-label="선택한 항목">
+            <KnowledgeInspector
+              mode={mode}
+              scope={scope}
               focus={view.focus}
-              highlight={highlight}
+              drill={view.drill}
+              back={
+                history.length > 1 ? describe(history[history.length - 2], view, scope, mode) : null
+              }
+              onBack={() => setHistory((steps) => steps.slice(0, -1))}
               onFocus={focusOn}
               onDrill={drillInto}
-              onBackground={clear}
             />
-          )}
+          </aside>
         </div>
-        <aside className="knowledge-inspector" aria-label="선택한 항목">
-          <KnowledgeInspector
-            scope={scope}
-            focus={view.focus}
-            drill={view.drill}
-            back={history.length > 1 ? describe(history[history.length - 2], scope) : null}
-            onBack={() => setHistory((steps) => steps.slice(0, -1))}
-            onFocus={focusOn}
-            onDrill={drillInto}
-          />
-        </aside>
       </div>
-    </div>
+    </DraftProvider>
   );
 }

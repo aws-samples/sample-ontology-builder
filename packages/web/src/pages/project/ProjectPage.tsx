@@ -3,6 +3,7 @@ import { ArrowUp } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useParams } from 'react-router';
 import { useProjectActivity } from '../../lib/activity';
+import { conceptGraph } from '../../lib/concept-graph';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { projectsApi } from '../../lib/projects';
 import { questionsApi } from '../../lib/questions';
@@ -253,10 +254,12 @@ export function ProjectPage() {
     );
   }
 
-  const knownTables = knowledge.isPending
+  const concepts = knowledge.isPending
     ? undefined
-    : (knowledge.data?.snapshot.tables.length ?? 0);
-  const items = summaries(sources.data?.sources.length, knownTables);
+    : knowledge.data
+      ? conceptGraph(knowledge.data.snapshot, knowledge.data.snapshot.tables).concepts.length
+      : 0;
+  const items = summaries(sources.data?.sources.length, concepts);
   // A saved source opens in the sources window, where its analysis shows progress.
   const openSource = (sourceId: string) =>
     setModal({ selected: 'databases', sourceId, origin: {} });

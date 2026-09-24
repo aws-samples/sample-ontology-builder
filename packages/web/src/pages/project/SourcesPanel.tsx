@@ -10,7 +10,8 @@ import {
 import type { LucideIcon } from 'lucide-react';
 import { runProgress, type AnalysisRun } from '../../lib/analyses';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
-import { MiniMap } from './MiniMap';
+import { conceptGraph } from '../../lib/concept-graph';
+import { MiniGraph } from './MiniGraph';
 
 export type SourceKind = 'databases' | 'knowledge' | 'documents' | 'apis';
 
@@ -25,7 +26,7 @@ export type SourceSummary = {
 
 export function summaries(
   databaseCount: number | undefined,
-  knownTables: number | null | undefined,
+  concepts: number | null | undefined,
 ): SourceSummary[] {
   return [
     {
@@ -39,8 +40,8 @@ export function summaries(
       kind: 'knowledge',
       icon: GitBranch,
       title: '지식 그래프',
-      caption: '분석으로 확인한 관계와 지표',
-      value: knownTables,
+      caption: '업무 개념과 그 관계, 지표와 배운 용어',
+      value: concepts,
     },
     { kind: 'documents', icon: FileText, title: '문서', caption: '원문과 분석 결과', value: null },
     { kind: 'apis', icon: Braces, title: 'API', caption: '등록된 호출 계약', value: null },
@@ -64,7 +65,7 @@ export function SourcesPanel({
   items: SourceSummary[];
   /** Analyses in progress, shown under the map. */
   running?: AnalysisRun[];
-  /** The active knowledge, drawn in miniature; opens the knowledge map. */
+  /** The active knowledge, drawn in miniature; opens the knowledge graph. */
   snapshot: KnowledgeSnapshot | undefined;
   onOpen: (kind: SourceKind | undefined, origin: DOMRect) => void;
 }) {
@@ -87,19 +88,20 @@ export function SourcesPanel({
         <button
           type="button"
           className="sources-panel-preview"
-          aria-label="지식 지도 보기"
+          aria-label="지식 그래프 보기"
           onClick={open('knowledge')}
         >
-          <MiniMap snapshot={snapshot} />
+          <MiniGraph snapshot={snapshot} />
           <span>
-            테이블 {snapshot.tables.length} · 조인 {snapshot.joins.length} · 지표{' '}
-            {snapshot.metrics.filter((m) => m.status === 'valid').length}
+            개념 {conceptGraph(snapshot, snapshot.tables).concepts.length} · 지표{' '}
+            {snapshot.metrics.filter((m) => m.status === 'valid').length} · 배운 용어{' '}
+            {snapshot.terms?.length ?? 0}
           </span>
         </button>
       ) : (
         <div className="sources-panel-preview" aria-hidden="true">
           <GitBranch size={24} />
-          <span>분석이 끝나면 지식 지도가 여기에 나타납니다.</span>
+          <span>분석이 끝나면 지식 그래프가 여기에 나타납니다.</span>
         </div>
       )}
       {running.length > 0 && (

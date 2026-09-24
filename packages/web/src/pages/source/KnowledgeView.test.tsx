@@ -1,0 +1,197 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, vi } from 'vitest';
+import type { ColumnKnowledge, KnowledgeSnapshot, TableKnowledge } from '../../lib/knowledge';
+import { KnowledgeView } from './KnowledgeView';
+
+function column(name: string, label: string, role: ColumnKnowledge['role']): ColumnKnowledge {
+  return {
+    name,
+    type: 'string',
+    label,
+    description: '',
+    role,
+    synonyms: [],
+    unit: null,
+    partition_key: false,
+    code_domain: null,
+    values: [],
+    excludes_rows_when: null,
+    excluded_rows: null,
+  };
+}
+
+function table(
+  id: string,
+  label: string,
+  role: TableKnowledge['role'],
+  columns: ColumnKnowledge[],
+) {
+  const [database, name] = id.split('.');
+  return {
+    id,
+    source_id: 's1',
+    database,
+    name,
+    label,
+    description: '',
+    role,
+    grain: '',
+    temporal_partition_keys: [],
+    latest_partition: {},
+    rows: 100,
+    columns,
+    key_columns: [],
+    key_verified: false,
+  } satisfies TableKnowledge;
+}
+
+const sales = table('dw.sales', '매출내역', 'event', [
+  column('amount', '결제금액', 'measure'),
+  column('country_cd', '국가코드', 'code'),
+  { ...column('free_yn', '무료여부', 'code'), proposed_exclusion: 'Y', excluded_rows: 40 },
+]);
+const country = table('meta.country', '국가', 'dimension', [column('cd', '국가2자리', 'code')]);
+const metric = {
+  id: 'dw.sales:revenue',
+  name: 'revenue',
+  label: '매출',
+  description: '',
+  synonyms: [],
+  table: 'dw.sales',
+  aggregation: 'sum' as const,
+  target_column: 'amount',
+  filters: [],
+  time_column: null,
+  unknowns: [],
+  status: 'valid' as const,
+  problems: [],
+  proposed: null,
+};
+const snapshot: KnowledgeSnapshot = {
+  project_id: 'p1',
+  version: 4,
+  created_at: '2026-09-24T00:00:00Z',
+  tables: [sales, country],
+  joins: [
+    {
+      id: 'j1',
+      child_table: 'dw.sales',
+      parent_table: 'meta.country',
+      pairs: [['country_cd', 'cd']],
+      parent_conditions: [],
+      cardinality: 'N:1',
+      inner_safe: true,
+      coverage: 1,
+    },
+  ],
+  code_domains: [],
+  metrics: [metric],
+  concepts: [
+    {
+      name: 'country',
+      label: '국가',
+      synonyms: ['나라'],
+      identifiers: ['dw.sales.country_cd', 'meta.country.cd'],
+    },
+  ],
+  terms: [
+    {
+      term: 'term_01',
+      meaning: '카오스 제로 나이트메어',
+      refers: [{ table: 'dw.sales', column: 'country_cd', values: ['KR'] }],
+      synonyms: [],
+      source: 'conversation',
+      added_by: 'u1',
+      added_at: '2026-09-24T00:00:00Z',
+    },
+  ],
+};
+
+afterEach(() => vi.unstubAllGlobals());
+
+function renderView(mode: 'graph' | 'tables' = 'tables') {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json({
+        version: { version: 4, applied: 'approved', created_at: '2026-09-24T00:00:00Z' },
+        snapshot,
+      }),
+    ),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <KnowledgeView projectId="p1" mode={mode} />
+    </QueryClientProvider>,
+  );
+}
+
+const inspector = () => screen.getByRole('complementary', { name: '선택한 항목' });
+
+test('the counts open what they count: learned terms and changes to review', async () => {
+  const user = userEvent.setup();
+  renderView();
+  await user.click(await screen.findByRole('button', { name: '배운 용어 1' }));
+  expect(within(inspector()).getByText('카오스 제로 나이트메어')).toBeInTheDocument();
+
+  await user.click(screen.getByRole('button', { name: '검토할 변경 제안 1' }));
+  expect(within(inspector()).getByText('무료여부 = Y 인 행 빼기')).toBeInTheDocument();
+
+  // An item opens where it lives; going back returns to the list.
+  await user.click(within(inspector()).getByText('무료여부 = Y 인 행 빼기'));
+  expect(within(inspector()).getByRole('tab', { name: /컬럼/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await user.click(within(inspector()).getByRole('button', { name: '검토할 변경 제안' }));
+  expect(
+    within(inspector()).getByRole('heading', { name: /검토할 변경 제안/ }),
+  ).toBeInTheDocument();
+});
+
+test('a card opens its table, a second click drills into its columns and their joins', async () => {
+  const user = userEvent.setup();
+  renderView();
+  const card = await screen.findByRole('button', { name: '매출내역 · 사건' });
+  await user.click(card);
+  expect(within(inspector()).getByRole('heading', { name: '매출내역' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '국가코드 country_cd' })).not.toBeInTheDocument();
+
+  await user.click(card);
+  const map = screen.getByRole('group', { name: '매출내역의 컬럼과 연결' });
+  expect(within(map).getByRole('button', { name: '결제금액 amount' })).toBeInTheDocument();
+  // The neighbour shows the column it is joined on.
+  expect(within(map).getByRole('button', { name: '국가2자리 cd' })).toBeInTheDocument();
+
+  // A column on the map opens it on the right, with where it leads.
+  await user.click(within(map).getByRole('button', { name: '국가코드 country_cd' }));
+  expect(within(inspector()).getByText('이 컬럼으로 이어지는 표')).toBeInTheDocument();
+
+  // The neighbour's name drills into it; the crumb goes back to the whole map.
+  await user.click(within(map).getByRole('button', { name: '국가 펼쳐 보기' }));
+  expect(screen.getByRole('group', { name: '국가의 컬럼과 연결' })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '전체 지도' }));
+  expect(
+    screen.getByRole('group', { name: '테이블 지도: 테이블과 측정된 조인' }),
+  ).toBeInTheDocument();
+});
+
+test('the knowledge graph opens a concept, then where it lives, then a table of it', async () => {
+  const user = userEvent.setup();
+  renderView('graph');
+  const country = await screen.findByRole('button', { name: '개념 국가' });
+  await user.click(country);
+  expect(within(inspector()).getByRole('heading', { name: '국가' })).toBeInTheDocument();
+
+  await user.click(country);
+  const map = screen.getByRole('group', { name: '국가: 있는 테이블과 컬럼' });
+  expect(within(map).getByRole('button', { name: '국가코드 country_cd' })).toBeInTheDocument();
+  expect(within(map).getByRole('button', { name: '국가2자리 cd' })).toBeInTheDocument();
+
+  await user.click(within(map).getByRole('button', { name: '매출내역 펼쳐 보기' }));
+  expect(screen.getByRole('group', { name: '매출내역의 컬럼과 연결' })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '지식 그래프' }));
+  expect(screen.getByRole('group', { name: '지식 그래프: 개념과 그 관계' })).toBeInTheDocument();
+});
