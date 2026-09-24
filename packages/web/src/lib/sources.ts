@@ -154,6 +154,12 @@ export const csvApi = {
       method: 'POST',
       body: JSON.stringify({ tables }),
     }),
+  /** Import again the files whose import failed, as they were uploaded and typed. */
+  retryTables: (projectId: string, sourceId: string) =>
+    request<Source>(
+      `${project(projectId)}/sources/${encodeURIComponent(sourceId)}/csv-tables/retry`,
+      { method: 'POST' },
+    ),
   deleteTable: (projectId: string, sourceId: string, table: string) =>
     request<Source>(
       `${project(projectId)}/sources/${encodeURIComponent(sourceId)}/csv-tables/${encodeURIComponent(table)}`,

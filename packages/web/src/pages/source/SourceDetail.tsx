@@ -96,9 +96,22 @@ function CsvTables({
     mutationFn: (table: string) => csvApi.deleteTable(projectId, source.id, table),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['sources', projectId] }),
   });
+  const retry = useMutation({
+    mutationFn: () => csvApi.retryTables(projectId, source.id),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['sources', projectId] }),
+  });
+  const failed = source.config.tables.filter((table) => table.status === 'failed').length;
   return (
     <section className="csv-imports" aria-label={t('detail.csvFiles')}>
-      <h2>{t('detail.files')}</h2>
+      <div className="csv-imports-head">
+        <h2>{t('detail.files')}</h2>
+        {canEdit && failed > 0 && source.status !== 'importing' && (
+          <Button variant="secondary" disabled={retry.isPending} onClick={() => retry.mutate()}>
+            <RefreshCw size={15} aria-hidden="true" />
+            {t('detail.retryFailed', { count: failed })}
+          </Button>
+        )}
+      </div>
       <ul>
         {source.config.tables.map((table) => (
           <li key={table.table_name} data-status={table.status}>
@@ -132,6 +145,11 @@ function CsvTables({
           </li>
         ))}
       </ul>
+      {retry.isError && (
+        <p className="form-error" role="alert">
+          {retry.error.message}
+        </p>
+      )}
       {remove.isError && (
         <p className="form-error" role="alert">
           {remove.error.message}

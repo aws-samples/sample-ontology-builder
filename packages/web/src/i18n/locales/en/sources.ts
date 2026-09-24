@@ -76,6 +76,8 @@ export default {
     },
   },
   detail: {
+    retryFailed: 'Import the {{count}} failed files again',
+    retryFailed_one: 'Import the failed file again',
     profile: {
       profiled: 'Profiled',
       partial: 'Some columns',

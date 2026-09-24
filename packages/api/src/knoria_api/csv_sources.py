@@ -261,6 +261,42 @@ def add_tables(
     return sources.get(project_id, source_id) or updated
 
 
+@router.post("/sources/{source_id}/csv-tables/retry", status_code=202)
+def retry_tables(
+    project_id: str,
+    source_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    sources: Sources,
+    starter: ImportStarter,
+    _: Warehouse,
+) -> Source:
+    """Import again the tables whose import failed, from the files and types they kept."""
+    require(projects, project_id, principal.sub, Role.EDITOR)
+    source, config = _csv_source(sources, project_id, source_id)
+    if source.status == "importing":
+        raise HTTPException(409, "이 소스의 파일을 가져오는 중입니다. 끝난 뒤 다시 시도해 주세요.")
+    if not any(t.status == "failed" for t in config.tables):
+        raise HTTPException(409, "다시 가져올 실패한 파일이 없습니다.")
+    tables = [
+        t.model_copy(update={"status": "importing", "error": "", "lossy_rows": {}})
+        if t.status == "failed"
+        else t
+        for t in config.tables
+    ]
+    updated = source.model_copy(
+        update={
+            "config": config.model_copy(update={"tables": tables}),
+            "status": "importing",
+            "last_error": "",
+            "updated_at": datetime.now(UTC),
+        }
+    )
+    sources.put(updated)
+    starter.start(updated)
+    return sources.get(project_id, source_id) or updated
+
+
 @router.delete("/sources/{source_id}/csv-tables/{table_name}")
 def delete_table(
     project_id: str,

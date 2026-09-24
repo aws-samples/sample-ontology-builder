@@ -74,6 +74,7 @@ export default {
     },
   },
   detail: {
+    retryFailed: '失敗したファイル {{count}} 件を再取り込み',
     profile: {
       profiled: 'プロファイル完了',
       partial: '一部の列',

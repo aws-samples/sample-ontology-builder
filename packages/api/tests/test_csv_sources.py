@@ -179,3 +179,29 @@ def test_file_names_cannot_escape_the_upload_prefix(client, project_id, as_user)
     ).json()["uploads"]
     assert "/../" not in ticket["url"]
     assert ticket["url"].endswith("/passwd")
+
+
+def test_a_failed_import_is_tried_again_from_the_files_it_kept(
+    client, warehouse, project_id, as_user
+):
+    previews = upload(
+        client, warehouse, project_id, as_user, {"sales.csv": SALES, "country.csv": COUNTRY}
+    )
+    warehouse.lossy = {"payment_amount": 3}
+    source = create(client, project_id, as_user, previews).json()
+    retry = f"/projects/{project_id}/sources/{source['id']}/csv-tables/retry"
+    assert client.post(retry, headers=as_user("bob")).status_code == 404
+
+    # Whatever made it fail is fixed: the same file imports, no new upload.
+    warehouse.lossy = {}
+    again = client.post(retry, headers=as_user("alice"))
+    assert again.status_code == 202
+    source = client.get(
+        f"/projects/{project_id}/sources/{source['id']}", headers=as_user("alice")
+    ).json()
+    assert {t["table_name"]: t["status"] for t in source["config"]["tables"]} == {
+        "sales": "ready",
+        "country": "ready",
+    }
+    assert source["capture"]["table_count"] == 2
+    assert client.post(retry, headers=as_user("alice")).status_code == 409

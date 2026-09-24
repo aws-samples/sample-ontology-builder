@@ -1838,6 +1838,17 @@ li[data-state='active'] .step-mark {
   opacity: 1;
 }
 
+/* New lately: a warm ring, whatever else is lit */
+.graph-concept[data-recent] .graph-concept-body,
+.graph-table[data-recent] rect {
+  stroke: var(--warning-ink);
+  stroke-dasharray: 3 2;
+}
+
+.graph-term[data-recent] text {
+  fill: var(--warning-ink);
+}
+
 .graph-concept-body {
   fill: rgb(var(--teal-rgb) / 22%);
   stroke: rgb(var(--teal-rgb) / 85%);
@@ -2466,4 +2477,29 @@ li[data-state='active'] .step-mark {
   stroke: rgb(var(--pearl-rgb) / 80%);
   stroke-dasharray: 1 3;
   stroke-linecap: round;
+}
+
+.concept-widen {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: start;
+  margin-top: 4px;
+  padding: 5px 11px;
+  border: 1px solid rgb(var(--teal-rgb) / 40%);
+  border-radius: 999px;
+  background: rgb(var(--teal-rgb) / 8%);
+  color: var(--brand);
+  font-size: 12px;
+}
+
+.concept-widen:hover {
+  background: rgb(var(--teal-rgb) / 16%);
+}
+
+.csv-imports-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }

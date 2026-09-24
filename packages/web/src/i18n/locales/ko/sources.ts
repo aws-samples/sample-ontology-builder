@@ -69,6 +69,7 @@ export default {
     },
   },
   detail: {
+    retryFailed: '실패한 파일 {{count}}개 다시 가져오기',
     profile: {
       profiled: '프로파일 완료',
       partial: '일부 컬럼',
