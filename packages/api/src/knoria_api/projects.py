@@ -117,8 +117,10 @@ def set_member_scope(
     role = repo.role_of(project_id, sub)
     if role is None:
         raise HTTPException(404, "멤버를 찾을 수 없습니다.")
-    if role is Role.OWNER:
-        raise HTTPException(400, "소유자는 모든 데이터를 봅니다.")
+    if role is not Role.VIEWER:
+        raise HTTPException(
+            400, "데이터 범위는 뷰어에게만 정합니다. 편집자와 소유자는 모든 데이터를 봅니다."
+        )
     scope = DataScope(
         tables=frozenset(body.tables) if body.tables is not None else None,
         denied_columns=frozenset(body.denied_columns),

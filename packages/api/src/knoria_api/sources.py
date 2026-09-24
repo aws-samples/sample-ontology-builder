@@ -8,7 +8,7 @@ from typing import Annotated, Protocol
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, StringConstraints
 
-from knoria_api.access import Role, require
+from knoria_api.access import Role, require, require_whole_data
 from knoria_api.analysis import start_run
 from knoria_api.artifacts import ArtifactStore
 from knoria_api.auth import CurrentPrincipal
@@ -193,7 +193,7 @@ def get_catalog(
     sources: Sources,
     artifacts: Artifacts,
 ) -> Catalog:
-    require(projects, project_id, principal.sub, Role.VIEWER)
+    require_whole_data(projects, project_id, principal.sub)
     source = source_or_404(sources, project_id, source_id)
     if source.capture is None:
         raise HTTPException(409, "아직 테이블 정보를 가져오는 중입니다.")

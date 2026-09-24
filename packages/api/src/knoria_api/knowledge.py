@@ -11,6 +11,7 @@ from knoria_api.knowledge_store import KnowledgeRepository, KnowledgeVersion, lo
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.sources import Artifacts
 from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.query.firewall import visible
 
 
 class ActiveKnowledge(BaseModel):
@@ -42,7 +43,10 @@ def active_knowledge(
     version = knowledge.active(project_id)
     if version is None:
         raise HTTPException(404, "아직 반영된 지식이 없습니다.")
-    return ActiveKnowledge(version=version, snapshot=load_snapshot(artifacts, version))
+    snapshot = load_snapshot(artifacts, version)
+    return ActiveKnowledge(
+        version=version, snapshot=visible(snapshot, projects.scope_of(project_id, principal.sub))
+    )
 
 
 @router.get("/versions")

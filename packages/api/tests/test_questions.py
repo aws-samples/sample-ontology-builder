@@ -381,3 +381,36 @@ def test_owners_decide_what_of_the_data_each_member_reads(
     ).json()
     assert question["status"] != "answered"
     assert source_queries.sql == []
+
+
+def test_a_member_kept_to_part_of_the_data_sees_only_that_knowledge_and_no_raw_source(
+    app, client, project_id, as_user
+):
+    source = client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "DW", "config": CONFIG},
+        headers=as_user("alice"),
+    ).json()
+    app.state.projects.add_member(project_id, "vera", Role.VIEWER)
+    app.state.projects.add_member(project_id, "ed", Role.EDITOR)
+    members = f"/projects/{project_id}/members"
+    table = ROWS_METRIC.rsplit(".", 1)[0]
+    catalog = f"/projects/{project_id}/sources/{source['id']}/catalog"
+    assert client.get(catalog, headers=as_user("vera")).status_code == 200
+
+    assert (
+        client.put(
+            f"{members}/ed/scope", json={"tables": [table]}, headers=as_user("alice")
+        ).status_code
+        == 400
+    )
+    client.put(f"{members}/vera/scope", json={"tables": [table]}, headers=as_user("alice"))
+
+    knowledge = client.get(f"/projects/{project_id}/knowledge", headers=as_user("vera")).json()
+    assert [t["id"] for t in knowledge["snapshot"]["tables"]] == [table]
+    everything = client.get(f"/projects/{project_id}/knowledge", headers=as_user("alice")).json()
+    assert len(everything["snapshot"]["tables"]) > 1
+    assert client.get(catalog, headers=as_user("vera")).status_code == 403
+    changes = f"/projects/{project_id}/knowledge/changes"
+    assert client.get(changes, headers=as_user("vera")).status_code == 403
+    assert client.get(changes, headers=as_user("alice")).status_code == 200

@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from knoria_api.access import Role, require
+from knoria_api.access import Role, require, require_whole_data
 from knoria_api.analysis import AlreadyRunning, Starter, start_run
 from knoria_api.analysis_store import AnalysisRepository, AnalysisRun, profile_key
 from knoria_api.auth import CurrentPrincipal
@@ -105,7 +105,7 @@ def get_profile(
     runs: Runs,
     artifacts: Artifacts,
 ) -> TableProfile:
-    require(projects, project_id, principal.sub, Role.VIEWER)
+    require_whole_data(projects, project_id, principal.sub)
     run = _run_or_404(runs, project_id, source_id, run_id)
     if not any((t.database, t.table) == (database, table) for t in run.tables):
         raise HTTPException(404, "이 분석에 해당 테이블의 프로파일이 없습니다.")

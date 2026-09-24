@@ -13,7 +13,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, StringConstraints
 
-from knoria_api.access import Role, require
+from knoria_api.access import Role, require, require_whole_data
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.change_store import ChangeRepository, ChangeSet, new_change_set
 from knoria_api.knowledge import Knowledge
@@ -93,7 +93,7 @@ def apply_sets(
 def list_changes(
     project_id: str, principal: CurrentPrincipal, projects: ProjectRepo, changes: Changes
 ) -> ChangeList:
-    require(projects, project_id, principal.sub, Role.VIEWER)
+    require_whole_data(projects, project_id, principal.sub)
     return ChangeList(changes=changes.list(project_id))
 
 
