@@ -581,9 +581,8 @@ def _short_numbers(values: Iterable[str]) -> bool:
 def dictionary_sql(table: TableProfile, where: str = "") -> str:
     columns = ", ".join(f"CAST({ident(c.name)} AS VARCHAR)" for c in table.columns)
     return (
-        f"SELECT {columns} FROM {ident(table.database)}.{ident(table.table)}"
-        + (f" WHERE {where}" if where else "")
-        + f" LIMIT {DICTIONARY_MAX_ROWS}"
+        f"SELECT {columns} FROM {ident(table.database)}.{ident(table.table)}{where}"
+        f" LIMIT {DICTIONARY_MAX_ROWS}"
     )
 
 

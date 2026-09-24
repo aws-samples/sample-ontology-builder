@@ -336,9 +336,12 @@ def test_a_small_dated_dimension_is_read_as_a_dictionary_of_its_newest_day():
             return QueryResult(["dim_type", "dim_cd", "dim_nm"], rows, 0)
         return QueryResult([], [["0"] * 8], 0)
 
-    filters = {"db.svc_dim": "\"dt\" = '2026-09-01'"}
+    # A pinned partition's filter, as profile.partition_filter writes it.
+    filters = {"db.svc_dim": " WHERE \"dt\" = '2026-09-01'"}
     rels = discover([dimension, goods], filters, query).relationships
     [scoped] = [r for r in rels if r.parent_conditions]
     # Seven-digit codes are identifiers, not small integers that fit anywhere.
     assert scoped.pairs == [Pair(child="goods_cd", parent="dim_cd")]
-    assert any('FROM "db"."svc_dim" WHERE "dt" = \'2026-09-01\'' in sql for sql in asked)
+    assert any('FROM "db"."svc_dim" WHERE "dt" = \'2026-09-01\' LIMIT' in sql for sql in asked)
+    for sql in asked:
+        sqlglot.parse_one(sql, read="trino")
