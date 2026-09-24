@@ -307,3 +307,38 @@ def test_a_join_between_daily_tables_pairs_the_days_when_each_day_has_one_parent
     rel = joined()
     align(rel, {**profiles, "db.users": table("users", [])}, filters, answering("1", "1", "1", "3"))
     assert rel.aligned_on is None
+
+
+def test_a_small_dated_dimension_is_read_as_a_dictionary_of_its_newest_day():
+    codes = ["2000001", "2000002", "2000003"]
+    dimension = table(
+        "svc_dim",
+        [
+            column("dim_type", ["ITEM", "GACHA"], counts=[3, 3]),
+            column("dim_cd", codes, counts=[2, 2, 2]),
+            column("dim_nm", ["a", "b", "c", "d", "e", "f"]),
+        ],
+        rows=6,
+        partitioned=True,
+    )
+    goods = table(
+        "goods_txn",
+        [column("goods_cd", codes[:2], counts=[500, 500])],
+        rows=50_000,
+        partitioned=True,
+    )
+    rows = [["ITEM", c, f"item {c}"] for c in codes] + [["GACHA", c, f"gacha {c}"] for c in codes]
+    asked = []
+
+    def query(sql):
+        asked.append(sql)
+        if sql.startswith("SELECT CAST"):
+            return QueryResult(["dim_type", "dim_cd", "dim_nm"], rows, 0)
+        return QueryResult([], [["0"] * 8], 0)
+
+    filters = {"db.svc_dim": "\"dt\" = '2026-09-01'"}
+    rels = discover([dimension, goods], filters, query).relationships
+    [scoped] = [r for r in rels if r.parent_conditions]
+    # Seven-digit codes are identifiers, not small integers that fit anywhere.
+    assert scoped.pairs == [Pair(child="goods_cd", parent="dim_cd")]
+    assert any('FROM "db"."svc_dim" WHERE "dt" = \'2026-09-01\'' in sql for sql in asked)

@@ -553,19 +553,37 @@ def is_reference(table: TableProfile) -> bool:
     )
 
 
+def is_dictionary(table: TableProfile) -> bool:
+    """Small enough to read whole for code groups: its newest partition, when it has
+    dated partitions (a dimension reloaded every day is a dictionary too)."""
+    return (
+        table.status in {"profiled", "partial"}
+        and table.partition_rows is not None
+        and 0 < table.partition_rows <= DICTIONARY_MAX_ROWS
+    )
+
+
 def dictionary_tables(profiles: Iterable[TableProfile]) -> list[TableProfile]:
-    return [p for p in profiles if is_reference(p)]
+    return [p for p in profiles if is_dictionary(p)]
 
 
-def _numeric(values: Iterable[str]) -> bool:
-    return all(v.lstrip("-").isdigit() for v in values)
+# Numbers this short fit inside any sequence of numeric codes: sharing them binds nothing.
+# Longer ones (2000001) are identifiers like any other.
+SHORT_NUMBER_DIGITS = 3
 
 
-def dictionary_sql(table: TableProfile) -> str:
+def _short_numbers(values: Iterable[str]) -> bool:
+    return all(
+        v.lstrip("-").isdigit() and len(v.lstrip("-")) <= SHORT_NUMBER_DIGITS for v in values
+    )
+
+
+def dictionary_sql(table: TableProfile, where: str = "") -> str:
     columns = ", ".join(f"CAST({ident(c.name)} AS VARCHAR)" for c in table.columns)
     return (
-        f"SELECT {columns} FROM {ident(table.database)}.{ident(table.table)} "
-        f"LIMIT {DICTIONARY_MAX_ROWS}"
+        f"SELECT {columns} FROM {ident(table.database)}.{ident(table.table)}"
+        + (f" WHERE {where}" if where else "")
+        + f" LIMIT {DICTIONARY_MAX_ROWS}"
     )
 
 
@@ -632,8 +650,7 @@ def scoped_candidates(
         for key, group in groups.items():
             if key in duplicated:
                 continue
-            # Small integers fit inside any sequence of numeric codes; that is not a binding.
-            if _numeric(child.values) and _numeric(group):
+            if _short_numbers(child.values) and all(v.lstrip("-").isdigit() for v in group):
                 continue
             shared = len(child.values & group)
             share = shared / len(child.values)
@@ -698,7 +715,8 @@ def discover(
         relationships += composites(partial, keyed, reference, with_keys=True)
         for dictionary in dictionary_tables(profiles):
             try:
-                rows = query(dictionary_sql(dictionary)).rows
+                table_id = f"{dictionary.database}.{dictionary.table}"
+                rows = query(dictionary_sql(dictionary, filters.get(table_id, ""))).rows
             except QueryFailed as error:
                 errors.append(f"{dictionary.database}.{dictionary.table}: {error}")
                 continue
