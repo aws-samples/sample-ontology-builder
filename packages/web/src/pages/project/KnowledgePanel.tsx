@@ -45,39 +45,94 @@ export function displayValue(value: SourceSummary['value']) {
   return value === undefined ? '···' : value === null ? '—' : value.toLocaleString('ko');
 }
 
-/** Checked metrics per version, as a small line. */
-function Growth({ versions }: { versions: KnowledgeVersion[] }) {
-  const points = [...versions].sort((a, b) => a.version - b.version);
-  if (points.length < 2) return null;
-  const values = points.map((v) => v.valid_metrics);
-  const max = Math.max(...values, 1);
-  const min = Math.min(...values);
-  const width = 200;
-  const height = 34;
-  const x = (i: number) => (i / (points.length - 1)) * width;
-  const y = (v: number) => height - 3 - ((v - min) / Math.max(max - min, 1)) * (height - 6);
-  const line = values.map((v, i) => `${i ? 'L' : 'M'} ${x(i).toFixed(1)} ${y(v).toFixed(1)}`);
-  const last = points[points.length - 1];
+const RECENT = 3;
+
+type Change = { version: number; at: string; what: string; detail: string };
+
+/** What each recent version changed, and what made it (an analysis, an edit, a word). */
+export function recentChanges(versions: KnowledgeVersion[], changes: ChangeSet[]): Change[] {
+  const ordered = [...versions].sort((a, b) => a.version - b.version);
+  const byVersion = new Map(
+    changes.filter((c) => c.applied_version !== null).map((c) => [c.applied_version, c]),
+  );
+  return ordered
+    .map((v, i) => {
+      const before = ordered[i - 1];
+      const delta = (label: string, now: number, then?: number) => {
+        const d = then === undefined ? 0 : now - then;
+        return d ? `${label} ${d > 0 ? '+' : ''}${d}` : '';
+      };
+      const counts = [
+        delta('지표', v.valid_metrics, before?.valid_metrics),
+        delta('조인', v.joins, before?.joins),
+        delta('테이블', v.tables, before?.tables),
+      ].filter(Boolean);
+      if (v.origin.startsWith('analysis')) {
+        return {
+          version: v.version,
+          at: v.created_at,
+          what: before ? '재분석' : '첫 분석',
+          detail: before
+            ? counts.join(' · ') || '바뀐 수치 없음'
+            : `지표 ${v.valid_metrics} · 조인 ${v.joins} · 테이블 ${v.tables}`,
+        };
+      }
+      if (v.origin.startsWith('conversation')) {
+        return { version: v.version, at: v.created_at, what: '대화', detail: '용어를 배움' };
+      }
+      const change = byVersion.get(v.version);
+      return {
+        version: v.version,
+        at: v.created_at,
+        what: '편집',
+        detail: change?.title || counts.join(' · ') || '지식 편집 반영',
+      };
+    })
+    .reverse()
+    .slice(0, RECENT);
+}
+
+function RecentChanges({
+  versions,
+  changes,
+}: {
+  versions: KnowledgeVersion[];
+  changes: ChangeSet[];
+}) {
+  const recent = recentChanges(versions, changes);
+  if (!recent.length) return null;
   return (
-    <div className="knowledge-growth">
+    <section className="knowledge-recent" aria-label="최근 변화">
       <div className="knowledge-section-title">
-        <span>지식의 흐름</span>
-        <small>
-          v{last.version} · 검증된 지표 {last.valid_metrics}
-        </small>
+        <span>최근 변화</span>
       </div>
-      <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true">
-        <path d={`${line.join(' ')} L ${width} ${height} L 0 ${height} Z`} className="area" />
-        <path d={line.join(' ')} className="line" />
-      </svg>
-    </div>
+      <ol>
+        {recent.map((c) => (
+          <li key={c.version}>
+            <span className="knowledge-recent-version">v{c.version}</span>
+            <span className="knowledge-recent-body">
+              <strong>{c.what}</strong>
+              <small>{c.detail}</small>
+            </span>
+            <time dateTime={c.at}>
+              {new Date(c.at).toLocaleString('ko', {
+                month: 'numeric',
+                day: 'numeric',
+                hour: 'numeric',
+                minute: '2-digit',
+              })}
+            </time>
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }
 
 /**
  * What the project knows, at a glance: the knowledge graph in miniature, where it
- * comes from (the sources, opened as their own list), what waits for a person, and how
- * it grew.
+ * comes from (the sources, opened as their own list), what waits for a person, and what
+ * changed lately.
  */
 export function KnowledgePanel({
   snapshot,
@@ -197,7 +252,7 @@ export function KnowledgePanel({
         </section>
       )}
 
-      <Growth versions={versions} />
+      <RecentChanges versions={versions} changes={changes} />
     </aside>
   );
 }
