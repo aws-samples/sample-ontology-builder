@@ -32,6 +32,8 @@ class ColumnKnowledge(BaseModel):
     # An exclusion the analysis proposed but the checks did not apply (a reference table,
     # or too many rows to be a flag for exceptions); it waits for approval.
     proposed_exclusion: str | None = None
+    # The analysis run that proposed it.
+    proposed_exclusion_by: str | None = None
     # Values seen in the profile sample, most frequent first, for a column with few of
     # them. Lets a question's words ("모바일") meet the stored values ("MOBILE").
     values: list[str] = []
@@ -106,6 +108,8 @@ class MetricKnowledge(BaseModel):
     # A later analysis defined this metric differently; published definitions change
     # only by approval, so the new one waits here.
     proposed: MetricKnowledge | None = None
+    # The analysis run that proposed it, so a person can tell when and why it appeared.
+    proposed_by: str | None = None
 
 
 class TermRef(BaseModel):

@@ -233,9 +233,16 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
                 change.column,
                 excludes_rows_when=change.value,
                 proposed_exclusion=None,
+                proposed_exclusion_by=None,
             )
         case ExclusionReject():
-            return _with_column(snapshot, change.table, change.column, proposed_exclusion=None)
+            return _with_column(
+                snapshot,
+                change.table,
+                change.column,
+                proposed_exclusion=None,
+                proposed_exclusion_by=None,
+            )
         case MetricUpdate():
             index = _metric_index(snapshot, change.metric)
             metric = snapshot.metrics[index]
@@ -270,11 +277,15 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
             proposed = snapshot.metrics[index].proposed
             if proposed is None:
                 raise EditError("이 지표에는 검토할 제안이 없습니다.")
-            return _with_metric(snapshot, index, proposed.model_copy(update={"proposed": None}))
+            return _with_metric(
+                snapshot, index, proposed.model_copy(update={"proposed": None, "proposed_by": None})
+            )
         case ProposalReject():
             index = _metric_index(snapshot, change.metric)
             metric = snapshot.metrics[index]
-            return _with_metric(snapshot, index, metric.model_copy(update={"proposed": None}))
+            return _with_metric(
+                snapshot, index, metric.model_copy(update={"proposed": None, "proposed_by": None})
+            )
         case TermUpdate():
             terms = [t for t in snapshot.terms if t.term == change.term]
             if not terms:

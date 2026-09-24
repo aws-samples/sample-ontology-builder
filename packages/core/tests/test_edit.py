@@ -150,15 +150,20 @@ def test_metrics_are_added_edited_and_removed():
 
 def test_proposals_are_accepted_or_rejected():
     proposed = REVENUE.model_copy(update={"filters": [Filter(column="yn", op="=", value="N")]})
-    waiting = snapshot(metrics=[REVENUE.model_copy(update={"proposed": proposed})])
+    waiting = snapshot(
+        metrics=[REVENUE.model_copy(update={"proposed": proposed, "proposed_by": "run2"})]
+    )
     accepted = apply_changes(waiting, [ProposalAccept(metric="dw.sales.revenue")])
     assert accepted.metrics[0].filters == proposed.filters
-    assert accepted.metrics[0].proposed is None
+    assert (accepted.metrics[0].proposed, accepted.metrics[0].proposed_by) == (None, None)
     rejected = apply_changes(waiting, [ProposalReject(metric="dw.sales.revenue")])
     assert (rejected.metrics[0].filters, rejected.metrics[0].proposed) == ([], None)
+    assert rejected.metrics[0].proposed_by is None
 
     columns = [
-        c.model_copy(update={"proposed_exclusion": "Y"}) if c.name == "yn" else c
+        c.model_copy(update={"proposed_exclusion": "Y", "proposed_exclusion_by": "run2"})
+        if c.name == "yn"
+        else c
         for c in SALES.columns
     ]
     flagged = snapshot(tables=[SALES.model_copy(update={"columns": columns}), COUNTRY])
@@ -170,6 +175,7 @@ def test_proposals_are_accepted_or_rejected():
             c for c in apply_changes(flagged, [change]).table("dw.sales").columns if c.name == "yn"
         )
         assert (yn.excludes_rows_when, yn.proposed_exclusion) == (rule, None)
+        assert yn.proposed_exclusion_by is None
 
 
 def test_terms_and_joins():

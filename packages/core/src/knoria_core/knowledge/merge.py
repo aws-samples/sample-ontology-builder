@@ -16,8 +16,9 @@ def replace_source(
     of a table that still exists keeps its definition; a different new definition is
     kept beside it as a proposal. Only new metrics are added outright.
     """
+    run = fresh.analysis_runs[-1] if fresh.analysis_runs else None
     if active is None:
-        return fresh
+        return _stamped(fresh, run)
     replaced = {t.id for t in active.tables if t.source_id == source_id}
     fresh_tables = {t.id for t in fresh.tables}
     gone = replaced | fresh_tables
@@ -51,7 +52,14 @@ def replace_source(
             metrics.append(new)  # nothing usable was published; the new one is no change
             continue
         differs = new is not None and _definition(new) != _definition(published)
-        metrics.append(published.model_copy(update={"proposed": new if differs else None}))
+        metrics.append(
+            published.model_copy(
+                update={
+                    "proposed": new if differs else None,
+                    "proposed_by": run if differs else None,
+                }
+            )
+        )
     metrics = _one_per_definition([*metrics, *fresh_metrics.values()])
     # An exclusion the latest analysis no longer proposes is not dropped in silence, nor
     # kept in force unchecked: it waits as a proposal, for approval to keep or remove.
@@ -72,7 +80,7 @@ def replace_source(
         )
         for table in fresh.tables
     ]
-    return fresh.model_copy(
+    merged = fresh.model_copy(
         update={
             "analysis_runs": [*active.analysis_runs, *fresh.analysis_runs][-20:],
             "tables": [t for t in active.tables if keeps(t.id)] + tables,
@@ -84,6 +92,29 @@ def replace_source(
             # Terms belong to the project's users, not to an analysis: they stay.
             "terms": active.terms,
             "edits": active.edits,
+        }
+    )
+    return _stamped(merged, run)
+
+
+def _stamped(snapshot: KnowledgeSnapshot, run: str | None) -> KnowledgeSnapshot:
+    """Name `run` on the exclusions it proposed; kept proposals keep the run that made them."""
+    return snapshot.model_copy(
+        update={
+            "tables": [
+                table.model_copy(
+                    update={
+                        "columns": [
+                            column.model_copy(update={"proposed_exclusion_by": run})
+                            if column.proposed_exclusion is not None
+                            and column.proposed_exclusion_by is None
+                            else column
+                            for column in table.columns
+                        ]
+                    }
+                )
+                for table in snapshot.tables
+            ]
         }
     )
 

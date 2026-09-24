@@ -5,6 +5,7 @@ import {
   describeMetric,
   exclusionHeldBack,
   proposalsOf,
+  proposedBy,
   tableTitle,
   type Proposal,
   type TableKnowledge,
@@ -397,11 +398,17 @@ function Proposals({
   if (!proposals.length) {
     return <p className="inspector-note">검토할 제안이 없습니다.</p>;
   }
-  const sources = [...new Set(proposals.flatMap((p) => (p.table ? [p.table.source_id] : [])))];
+  // One line per analysis the proposals came from.
+  const origins = new Map<string, { sourceId: string; runId: string | null }>();
+  for (const p of proposals) {
+    if (!p.table) continue;
+    const runId = proposedBy(p);
+    origins.set(`${p.table.source_id}:${runId}`, { sourceId: p.table.source_id, runId });
+  }
   return (
     <>
-      {sources.map((sourceId) => (
-        <ProposalOrigin key={sourceId} projectId={projectId} sourceId={sourceId} />
+      {[...origins].map(([key, origin]) => (
+        <ProposalOrigin key={key} projectId={projectId} {...origin} />
       ))}
       <p className="inspector-note">
         재분석이 이미 쓰고 있는 정의와 다르게 본 곳입니다. 지금 정의가 그대로 쓰이고, 제안은

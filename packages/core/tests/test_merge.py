@@ -87,3 +87,29 @@ def test_terms_users_defined_survive_a_reanalysis():
     )
     active = snapshot(3, revenue()).model_copy(update={"terms": [term]})
     assert replace_source(active, snapshot(4, revenue()), "s1").terms == [term]
+
+
+def test_a_proposal_names_the_analysis_that_made_it():
+    published = snapshot(1, revenue())
+    again = snapshot(2, revenue(filters=[]))
+    merged = replace_source(published, again, "s1")
+    [metric] = merged.metrics
+    assert metric.proposed is not None and metric.proposed_by == "run2"
+    # The next analysis that agrees with the published definition clears it.
+    agreeing = replace_source(merged, snapshot(3, revenue()), "s1")
+    assert agreeing.metrics[0].proposed is None and agreeing.metrics[0].proposed_by is None
+
+
+def test_an_exclusion_the_checks_held_back_names_the_analysis_too():
+    held = SALES.model_copy(
+        update={
+            "columns": [
+                ColumnKnowledge(name="amt", type="double"),
+                ColumnKnowledge(name="yn", type="string", proposed_exclusion="Y"),
+            ]
+        }
+    )
+    fresh = snapshot(1).model_copy(update={"tables": [held]})
+    for merged in (replace_source(None, fresh, "s1"), replace_source(snapshot(0), fresh, "s1")):
+        yn = next(c for c in merged.tables[0].columns if c.name == "yn")
+        assert yn.proposed_exclusion_by == "run1"

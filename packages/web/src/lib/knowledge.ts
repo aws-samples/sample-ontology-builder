@@ -17,6 +17,8 @@ export type ColumnKnowledge = {
   excludes_rows_when: string | null;
   excluded_rows: number | null;
   proposed_exclusion?: string | null;
+  /** The analysis run that proposed it. */
+  proposed_exclusion_by?: string | null;
 };
 
 export type TableKnowledge = {
@@ -73,6 +75,8 @@ export type MetricKnowledge = {
   status: 'valid' | 'invalid';
   problems: string[];
   proposed: MetricKnowledge | null;
+  /** The analysis run that proposed it. */
+  proposed_by?: string | null;
 };
 
 export type TermKnowledge = {
@@ -319,6 +323,15 @@ export function metricUses(metric: MetricKnowledge, column: string): boolean {
 export type Proposal =
   | { kind: 'metric'; table: TableKnowledge | undefined; metric: MetricKnowledge }
   | { kind: 'exclusion'; table: TableKnowledge; column: ColumnKnowledge };
+
+/** The analysis run a proposal names; older snapshots did not record it. */
+export function proposedBy(proposal: Proposal): string | null {
+  return (
+    (proposal.kind === 'metric'
+      ? proposal.metric.proposed_by
+      : proposal.column.proposed_exclusion_by) ?? null
+  );
+}
 
 export function proposalsOf(tables: TableKnowledge[], metrics: MetricKnowledge[]): Proposal[] {
   const byId = new Map(tables.map((t) => [t.id, t]));

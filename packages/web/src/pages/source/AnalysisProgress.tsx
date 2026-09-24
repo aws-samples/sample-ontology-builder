@@ -70,13 +70,19 @@ export function useLatestAnalysis(projectId: string, sourceId: string) {
   });
 }
 
-/** The source's latest analysis that published knowledge: where the current proposals come from. */
-export function usePublishedAnalysis(projectId: string, sourceId: string) {
+/**
+ * The analysis run that made a proposal: the one it names, or, for a proposal recorded
+ * before runs were named, the source's latest analysis that published knowledge (each
+ * re-analysis replaces the proposals, so theirs are that run's).
+ */
+export function useProposingAnalysis(projectId: string, sourceId: string, runId: string | null) {
   return useQuery({
     queryKey: ['analyses', projectId, sourceId],
     queryFn: () => analysesApi.list(projectId, sourceId),
     select: (data) =>
-      data.analyses.find((run) => run.status === 'succeeded' && run.knowledge_version !== null),
+      runId
+        ? data.analyses.find((run) => run.id === runId)
+        : data.analyses.find((run) => run.status === 'succeeded' && run.knowledge_version !== null),
   });
 }
 

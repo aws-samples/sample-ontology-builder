@@ -1,5 +1,5 @@
 import { Search } from 'lucide-react';
-import { usePublishedAnalysis } from './AnalysisProgress';
+import { useProposingAnalysis } from './AnalysisProgress';
 import { useEffect, useRef } from 'react';
 import {
   describeMetric,
@@ -89,16 +89,20 @@ export function Coverage({ share, partial }: { share: number | null; partial: bo
 
 const analysedAt = new Intl.DateTimeFormat('ko', { dateStyle: 'medium', timeStyle: 'short' });
 
-/**
- * Where a source's proposals come from. A re-analysis that finds a definition different
- * from the published one keeps it beside it; the next re-analysis replaces them all, so
- * they are always its latest analysis's.
- */
-export function ProposalOrigin({ projectId, sourceId }: { projectId: string; sourceId: string }) {
-  const run = usePublishedAnalysis(projectId, sourceId).data;
-  if (!run) return null;
+/** Which analysis made a proposal, and when. */
+export function ProposalOrigin({
+  projectId,
+  sourceId,
+  runId,
+}: {
+  projectId: string;
+  sourceId: string;
+  runId: string | null;
+}) {
+  const run = useProposingAnalysis(projectId, sourceId, runId).data;
+  if (!run) return runId ? <p className="proposal-origin">분석 {runId}에서 나온 제안</p> : null;
   return (
-    <p className="proposal-origin">
+    <p className="proposal-origin" title={run.id}>
       {analysedAt.format(new Date(run.started_at))} 재분석
       {run.knowledge_version !== null && ` (지식 v${run.knowledge_version}로 반영)`}에서 나온 제안
     </p>
@@ -120,7 +124,13 @@ export function ProposalDiff({
   const differences = metricDifferences(metric, proposed, table);
   return (
     <div className="proposal-diff">
-      {projectId && table && <ProposalOrigin projectId={projectId} sourceId={table.source_id} />}
+      {projectId && table && (
+        <ProposalOrigin
+          projectId={projectId}
+          sourceId={table.source_id}
+          runId={metric.proposed_by ?? null}
+        />
+      )}
       <p className="proposal-now">
         <span>지금 정의</span>
         {describeMetric(metric, table)}
