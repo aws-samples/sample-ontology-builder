@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import i18n, { locale } from '../../i18n';
 import { conceptGraph } from '../../lib/concept-graph';
-import { knowledgeApi, tableTitle } from '../../lib/knowledge';
+import { knowledgeApi, reachedNodes, tableTitle } from '../../lib/knowledge';
 import { ConceptFocusMap } from './ConceptFocusMap';
 import { ConceptMap } from './ConceptMap';
 import { FocusMap } from './FocusMap';
@@ -20,6 +20,7 @@ import { DraftBar, DraftProvider, usePendingChanges } from './KnowledgeEditor';
 import { KnowledgeInspector } from './KnowledgeInspector';
 import { listCount } from './KnowledgeLists';
 import { KnowledgeMap } from './KnowledgeMap';
+import { VersionChanges } from './VersionChanges';
 import { useDocumentSources } from '../documents/useDocumentSources';
 import {
   foundCount,
@@ -90,6 +91,7 @@ export function KnowledgeView({
   canEdit = false,
   onOpenDocument,
   initial,
+  initialVersion,
 }: {
   projectId: string;
   sourceId?: string;
@@ -100,11 +102,14 @@ export function KnowledgeView({
   onOpenDocument?: (id: string) => void;
   /** Opened on this (a concept or a list picked in the knowledge panel). */
   initial?: View;
+  /** Opened on this version, with what it changed (a point on the growth line). */
+  initialVersion?: number;
 }) {
   const { t } = useTranslation('concepts');
   const active = useKnowledge(projectId);
   // An earlier version, looked back at: read only, without what waits for the active one.
-  const [at, setAt] = useState<number | null>(null);
+  const [at, setAt] = useState<number | null>(initialVersion ?? null);
+  const [told, setTold] = useState(initialVersion !== undefined);
   const versions = useQuery({
     queryKey: ['knowledge-versions', projectId],
     queryFn: () => knowledgeApi.versions(projectId),
@@ -120,6 +125,18 @@ export function KnowledgeView({
   const knowledge = past ? earlier : active;
   const documents = useDocumentSources(projectId, mode === 'graph');
   const pending = usePendingChanges(projectId);
+  const recent = useQuery({
+    queryKey: ['knowledge-recent', projectId],
+    queryFn: () => knowledgeApi.recent(projectId),
+    enabled: mode === 'graph' && !past,
+  });
+  const recentNodes = useMemo(
+    () =>
+      recent.data && knowledge.data
+        ? reachedNodes(recent.data.reached, knowledge.data.snapshot)
+        : undefined,
+    [recent.data, knowledge.data],
+  );
   const [history, setHistory] = useState<View[]>([initial ?? { focus: null, drill: null }]);
   const [search, setSearch] = useState('');
   const inspector = useRef<HTMLElement>(null);
@@ -287,7 +304,31 @@ export function KnowledgeView({
             ))}
           </select>
         </label>
+        <button
+          type="button"
+          className="knowledge-version-changes"
+          aria-expanded={told}
+          onClick={() => setTold((open) => !open)}
+        >
+          <History size={14} aria-hidden="true" />
+          {told
+            ? t('versions.hideChanges', { ns: 'knowledge' })
+            : t('versions.changes', { ns: 'knowledge' })}
+        </button>
       </div>
+      {told && active.data && (
+        <VersionChanges
+          key={version.version}
+          projectId={projectId}
+          version={version.version}
+          current={active.data.version.version}
+          canEdit={canEdit}
+          onRestored={() => {
+            setAt(null);
+            setTold(false);
+          }}
+        />
+      )}
       {past && active.data ? (
         <div className="knowledge-past" role="status">
           <History size={15} aria-hidden="true" />
@@ -356,6 +397,7 @@ export function KnowledgeView({
               onOpenDocument={onOpenDocument}
               focus={view.focus}
               highlight={graphHighlight}
+              recent={recentNodes}
               onFocus={focusOn}
               onDrill={drillInto}
               onBackground={clear}

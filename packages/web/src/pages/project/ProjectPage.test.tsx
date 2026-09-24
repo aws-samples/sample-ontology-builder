@@ -6,6 +6,7 @@ import { afterEach, vi } from 'vitest';
 import { useState } from 'react';
 import { HeaderSlotContext } from '../../app/HeaderSlot';
 import { ProjectPage } from './ProjectPage';
+import { sideKnowledge } from '../../test-knowledge';
 
 const project = { id: 'p1', name: '게임 분석', description: '', role: 'owner' };
 const source = {
@@ -72,6 +73,8 @@ function renderPage(
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
+      const side = sideKnowledge(url);
+      if (side) return side;
       if (url.endsWith('/sources')) return Response.json({ sources });
       if (url.endsWith('/documents')) return Response.json({ documents: [] });
       if (url.endsWith('/sources/source-1'))

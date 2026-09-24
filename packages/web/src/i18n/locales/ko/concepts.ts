@@ -103,6 +103,9 @@ export default {
     codeGroupHint: '공통 코드 표 중 이 그룹의 코드만 연결합니다.',
   },
   concept: {
+    widen: '지식 담당과 이 개념 넓히기',
+    widenSeed:
+      '{{label}}에 대해 문서와 대기 변경이 말하는 것 중 더할 수 있는 관계·용어·지표를 찾아 줘. ',
     kind: '개념',
     tabOverview: '개요',
     tabMetrics: '지표',

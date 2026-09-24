@@ -70,7 +70,7 @@ export default {
       propose: '提案をまとめる',
       ask: '質問の整理',
     },
-    about: { question: 'この回答について', document: '文書' },
+    about: { question: 'この回答について', document: '文書', concept: '概念' },
     check: 'データで確認 · {{label}}',
     checkFailed: '確認できませんでした',
     rows: '{{count}}行',
@@ -112,6 +112,17 @@ export default {
   panel: {
     growth: 'ナレッジの推移',
     growthLast: 'v{{version}} · 検証済み指標 {{count}}',
+    growthPoint: 'v{{version}} · 検証済み指標 {{count}} · 変更を見る',
+    recent: '最近7日の新規',
+    recentKind: {
+      concept: '概念 {{count}}',
+      relation_type: '関係 {{count}}',
+      metric: '指標 {{count}}',
+      term: '用語 {{count}}',
+    },
+    repeated: '重複する保留中の変更',
+    repeatedSeed:
+      'レビュー待ちの変更のうち同じことを言っているものを探して一つにまとめて。何を残して何を取り下げるか、選択肢で聞いて。',
     pendingChanges: 'レビュー待ちの変更',
     changedMetrics: '分析が提案した変更',
     doubtedConcepts: '確認が必要な概念',

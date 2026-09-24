@@ -15,6 +15,7 @@ import {
   type ChatQuestion,
   type KnowledgeChat,
 } from '../../lib/knowledgeChat';
+import { ImpactView } from '../source/ImpactView';
 import { usePendingChanges } from '../source/KnowledgeEditor';
 import { useKnowledge } from '../source/KnowledgeView';
 import './steward.css';
@@ -104,9 +105,11 @@ function ProposalView({
   pending,
   canEdit,
   busy,
+  projectId,
   onApply,
   onReview,
 }: {
+  projectId: string;
   proposal: ChatProposal;
   snapshot: KnowledgeSnapshot | undefined;
   pending: ChangeSet[];
@@ -116,6 +119,7 @@ function ProposalView({
   onReview: () => void;
 }) {
   const { t } = useTranslation('project');
+  const [allowed, setAllowed] = useState(false);
   return (
     <div className="steward-proposal">
       <p className="steward-proposal-head">
@@ -141,18 +145,33 @@ function ProposalView({
             : t('steward.sentToReview')}
         </div>
       ) : (
-        <div className="steward-proposal-actions">
+        <>
           {canEdit && (
-            <button type="button" className="draft-button accept" disabled={busy} onClick={onApply}>
-              {snapshot
-                ? t('steward.applyVersion', { version: snapshot.version + 1 })
-                : t('steward.apply')}
-            </button>
+            <ImpactView
+              projectId={projectId}
+              changes={proposal.changes}
+              applies={proposal.applies}
+              onAllowed={setAllowed}
+            />
           )}
-          <button type="button" className="draft-button" disabled={busy} onClick={onReview}>
-            {t('steward.sendToReview')}
-          </button>
-        </div>
+          <div className="steward-proposal-actions">
+            {canEdit && (
+              <button
+                type="button"
+                className="draft-button accept"
+                disabled={busy || !allowed}
+                onClick={onApply}
+              >
+                {snapshot
+                  ? t('steward.applyVersion', { version: snapshot.version + 1 })
+                  : t('steward.apply')}
+              </button>
+            )}
+            <button type="button" className="draft-button" disabled={busy} onClick={onReview}>
+              {t('steward.sendToReview')}
+            </button>
+          </div>
+        </>
       )}
     </div>
   );
@@ -278,7 +297,7 @@ export function StewardChat({
   const pending = usePendingChanges(projectId);
   const [text, setText] = useState(start.seed ?? '');
   const [live, setLive] = useState<Live | null>(null);
-  const end = useRef<HTMLDivElement>(null);
+  const thread = useRef<HTMLDivElement>(null);
   const earlier = useQuery({
     queryKey: ['knowledge-chats', projectId],
     queryFn: () => chatApi.list(projectId),
@@ -337,7 +356,9 @@ export function StewardChat({
   const messages: ChatMessage[] = chat.data?.messages ?? [];
   const thinking = live !== null || chat.data?.status === 'thinking';
   useEffect(() => {
-    end.current?.scrollIntoView({ block: 'end', behavior: 'smooth' });
+    // Only the thread scrolls: scrolling into view would move the dialog around the dock too.
+    const box = thread.current;
+    if (box) box.scrollTop = box.scrollHeight;
   }, [messages.length, live?.text, live?.tools.length]);
   const snapshot = knowledge.data?.snapshot;
   const about = chat.data?.about ?? (chatId ? null : start.about);
@@ -387,7 +408,7 @@ export function StewardChat({
           {t(`steward.about.${about.kind}`)} · <strong>{about.title}</strong>
         </p>
       )}
-      <div className="steward-thread">
+      <div ref={thread} className="steward-thread">
         {messages.length === 0 && !thinking && (
           <p className="steward-empty">{t('steward.empty')}</p>
         )}
@@ -407,6 +428,7 @@ export function StewardChat({
             )}
             {message.proposal && (
               <ProposalView
+                projectId={projectId}
                 proposal={message.proposal}
                 snapshot={snapshot}
                 pending={pending.data ?? []}
@@ -449,7 +471,6 @@ export function StewardChat({
             {(send.error ?? decide.error)?.message}
           </p>
         )}
-        <div ref={end} />
       </div>
       <form
         className="steward-composer"

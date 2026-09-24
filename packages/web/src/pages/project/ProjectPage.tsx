@@ -236,6 +236,7 @@ type Modal = {
   selected?: ModalView;
   sourceId?: string;
   knowledgeAt?: View;
+  knowledgeVersion?: number;
   origin: CSSProperties;
 };
 
@@ -261,6 +262,11 @@ export function ProjectPage() {
     queryFn: () => knowledgeApi.changes(projectId),
     enabled: project.isSuccess,
   });
+  const recent = useQuery({
+    queryKey: ['knowledge-recent', projectId],
+    queryFn: () => knowledgeApi.recent(projectId),
+    enabled: project.isSuccess,
+  });
   const versions = useQuery({
     queryKey: ['knowledge-versions', projectId],
     queryFn: () => knowledgeApi.versions(projectId),
@@ -284,8 +290,8 @@ export function ProjectPage() {
     sources.data?.sources.length,
     documents.data ? currentDocuments(documents.data).length : undefined,
   );
-  const openKnowledge = (knowledgeAt?: View) =>
-    setModal({ selected: 'knowledge', knowledgeAt, origin: {} });
+  const openKnowledge = (knowledgeAt?: View, knowledgeVersion?: number) =>
+    setModal({ selected: 'knowledge', knowledgeAt, knowledgeVersion, origin: {} });
   // A saved source opens in the sources window, where its analysis shows progress.
   const openSource = (sourceId: string) =>
     setModal({ selected: 'databases', sourceId, origin: {} });
@@ -299,6 +305,7 @@ export function ProjectPage() {
             versions={versions.data?.versions ?? []}
             sources={items}
             running={activity.running}
+            recent={recent.data?.reached}
             onOpenKnowledge={openKnowledge}
             onOpenSources={(selected, rect) => setModal({ selected, origin: originOf(rect) })}
           />
@@ -316,6 +323,7 @@ export function ProjectPage() {
           open={modal !== null}
           selected={modal?.selected}
           knowledgeAt={modal?.knowledgeAt}
+          knowledgeVersion={modal?.knowledgeVersion}
           sourceId={modal?.sourceId}
           origin={modal?.origin ?? {}}
           items={items}

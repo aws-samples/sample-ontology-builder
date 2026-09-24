@@ -30,11 +30,27 @@ function kept(): Place | null {
   }
 }
 
-/** A place kept inside the window for something `width` by `height`. */
-function inside(place: Place, width: number, height: number): Place {
+type Box = { left: number; top: number; right: number; bottom: number };
+
+const WINDOW = (): Box => ({ left: 0, top: 0, right: innerWidth, bottom: innerHeight });
+
+/**
+ * Where the dock may be: the window, or inside a dialog's box while it lives in one, so
+ * the dialog never scrolls to show it and nothing of it is cut off.
+ */
+function boundsOf(host: HTMLElement): Box {
+  if (host === document.body) return WINDOW();
+  const box = host.getBoundingClientRect();
+  return { left: box.left, top: box.top, right: box.right, bottom: box.bottom };
+}
+
+/** A place kept inside `bounds` for something `width` by `height`. */
+function inside(place: Place, width: number, height: number, bounds: Box = WINDOW()): Place {
+  const x = Math.max(bounds.left + MARGIN, bounds.right - width - MARGIN);
+  const y = Math.max(bounds.top + MARGIN, bounds.bottom - height - MARGIN);
   return {
-    x: Math.min(Math.max(MARGIN, place.x), Math.max(MARGIN, innerWidth - width - MARGIN)),
-    y: Math.min(Math.max(MARGIN, place.y), Math.max(MARGIN, innerHeight - height - MARGIN)),
+    x: Math.min(Math.max(bounds.left + MARGIN, place.x), x),
+    y: Math.min(Math.max(bounds.top + MARGIN, place.y), y),
   };
 }
 
@@ -68,6 +84,7 @@ function useHost(): HTMLElement {
 function useDrag(
   place: Place,
   size: { width: number; height: number },
+  bounds: () => Box,
   onMove: (p: Place) => void,
 ) {
   const moved = useRef(false);
@@ -82,7 +99,14 @@ function useDrag(
     const move = (e: PointerEvent) => {
       if (Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > 4) moved.current = true;
       if (moved.current) {
-        onMove(inside({ x: e.clientX - from.x, y: e.clientY - from.y }, size.width, size.height));
+        onMove(
+          inside(
+            { x: e.clientX - from.x, y: e.clientY - from.y },
+            size.width,
+            size.height,
+            bounds(),
+          ),
+        );
       }
     };
     const up = () => {
@@ -132,8 +156,8 @@ export function StewardDock({
     setPlace(next);
     localStorage.setItem(STORED, JSON.stringify(next));
   }, []);
-  const drag = useDrag(place, size, move);
   const host = useHost();
+  const drag = useDrag(place, size, () => boundsOf(host), move);
   // Inside a dialog, a fixed box is placed from the dialog's box, not the window's.
   const probe = useRef<HTMLSpanElement>(null);
   const [origin, setOrigin] = useState<Place>({ x: 0, y: 0 });
@@ -151,12 +175,17 @@ export function StewardDock({
       removeEventListener('resize', measure);
     };
   }, [host, opened, folded]);
+  // Kept inside where it lives: moving into a dialog brings it within the dialog.
   useEffect(() => {
-    const keep = () => setPlace((p) => inside(p, size.width, size.height));
+    const keep = () => setPlace((p) => inside(p, size.width, size.height, boundsOf(host)));
     keep();
+    const settled = setTimeout(keep, 450);
     addEventListener('resize', keep);
-    return () => removeEventListener('resize', keep);
-  }, [size.width, size.height]);
+    return () => {
+      clearTimeout(settled);
+      removeEventListener('resize', keep);
+    };
+  }, [size.width, size.height, host, opened]);
 
   const open = useCallback((start: StewardStart = {}) => {
     setOpened((current) => ({ start, key: (current?.key ?? 0) + 1 }));

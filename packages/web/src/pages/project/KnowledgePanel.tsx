@@ -5,14 +5,18 @@ import i18n, { locale } from '../../i18n';
 import { runProgress, type AnalysisRun } from '../../lib/analyses';
 import { conceptGraph } from '../../lib/concept-graph';
 import {
+  overlapping,
   proposalsOf,
+  reachedNodes,
   type ChangeSet,
   type KnowledgeSnapshot,
   type KnowledgeVersion,
+  type Reached,
 } from '../../lib/knowledge';
 import type { View } from '../source/knowledge-focus';
 import { conceptsToReview } from '../source/KnowledgeLists';
 import { MiniGraph } from './MiniGraph';
+import { useSteward } from './StewardDock';
 
 /** The kinds of source: where the knowledge comes from. */
 export type SourceKind = 'databases' | 'documents' | 'apis';
@@ -60,7 +64,14 @@ export function displayValue(value: SourceSummary['value']) {
 }
 
 /** Checked metrics per version, as a small line. */
-function Growth({ versions }: { versions: KnowledgeVersion[] }) {
+/** Checked metrics per version, as a small line; each version opens what it changed. */
+function Growth({
+  versions,
+  onPick,
+}: {
+  versions: KnowledgeVersion[];
+  onPick: (version: number) => void;
+}) {
   const { t } = useTranslation('project');
   const points = [...versions].sort((a, b) => a.version - b.version);
   if (points.length < 2) return null;
@@ -79,10 +90,23 @@ function Growth({ versions }: { versions: KnowledgeVersion[] }) {
         <span>{t('panel.growth')}</span>
         <small>{t('panel.growthLast', { version: last.version, count: last.valid_metrics })}</small>
       </div>
-      <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true">
-        <path d={`${line.join(' ')} L ${width} ${height} L 0 ${height} Z`} className="area" />
-        <path d={line.join(' ')} className="line" />
-      </svg>
+      <div className="knowledge-growth-chart">
+        <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true">
+          <path d={`${line.join(' ')} L ${width} ${height} L 0 ${height} Z`} className="area" />
+          <path d={line.join(' ')} className="line" />
+        </svg>
+        {points.map((v, i) => (
+          <button
+            key={v.version}
+            type="button"
+            className="knowledge-growth-point"
+            style={{ left: `${(x(i) / width) * 100}%`, top: `${(y(values[i]) / height) * 100}%` }}
+            aria-label={t('panel.growthPoint', { version: v.version, count: v.valid_metrics })}
+            title={t('panel.growthPoint', { version: v.version, count: v.valid_metrics })}
+            onClick={() => onPick(v.version)}
+          />
+        ))}
+      </div>
     </div>
   );
 }
@@ -98,6 +122,7 @@ export function KnowledgePanel({
   versions,
   sources,
   running = [],
+  recent = [],
   onOpenKnowledge,
   onOpenSources,
 }: {
@@ -107,12 +132,15 @@ export function KnowledgePanel({
   sources: SourceSummary[];
   /** Analyses in progress. */
   running?: AnalysisRun[];
-  /** Opens the knowledge graph, on a concept or a list when given. */
-  onOpenKnowledge: (initial?: View) => void;
+  /** What the knowledge gained lately. */
+  recent?: Reached[];
+  /** Opens the knowledge graph, on a concept or a list, or on a version, when given. */
+  onOpenKnowledge: (initial?: View, version?: number) => void;
   /** Opens the sources, on one kind when given. */
   onOpenSources: (kind: SourceKind | undefined, origin: DOMRect) => void;
 }) {
   const { t } = useTranslation('project');
+  const openSteward = useSteward();
   const graph = snapshot ? conceptGraph(snapshot, snapshot.tables) : undefined;
   const pending = changes.filter((c) => c.status === 'pending').length;
   // Counted as the knowledge graph counts them, so the numbers agree where both show.
@@ -129,6 +157,14 @@ export function KnowledgePanel({
           pending: [],
         }).length
       : 0;
+  const repeated = overlapping(changes.filter((c) => c.status === 'pending')).length;
+  const lit = snapshot ? reachedNodes(recent, snapshot) : new Set<string>();
+  const gained = (['concept', 'relation_type', 'metric', 'term'] as const)
+    .map((kind) => ({
+      kind,
+      count: recent.filter((r) => r.kind === kind && r.how === 'added').length,
+    }))
+    .filter((g) => g.count > 0);
   const review = [
     { label: t('panel.pendingChanges'), count: pending, list: 'proposals' as const },
     { label: t('panel.changedMetrics'), count: proposals, list: 'proposals' as const },
@@ -155,7 +191,7 @@ export function KnowledgePanel({
           aria-label={t('panel.openGraph')}
           onClick={() => onOpenKnowledge()}
         >
-          <MiniGraph snapshot={snapshot} />
+          <MiniGraph snapshot={snapshot} recent={lit} />
           <span>
             {t('panel.counts', {
               concepts: graph?.concepts.length ?? 0,
@@ -169,6 +205,14 @@ export function KnowledgePanel({
           <GitBranch size={24} />
           <span>{t('panel.graphLater')}</span>
         </div>
+      )}
+
+      {gained.length > 0 && (
+        <button type="button" className="knowledge-recent" onClick={() => onOpenKnowledge()}>
+          <span className="knowledge-recent-dot" aria-hidden="true" />
+          {t('panel.recent')}{' '}
+          {gained.map((g) => t(`panel.recentKind.${g.kind}`, { count: g.count })).join(' · ')}
+        </button>
       )}
 
       {running.length > 0 && (
@@ -204,11 +248,21 @@ export function KnowledgePanel({
           ))}
         </span>
       </button>
-      {review.length > 0 && (
+      {(review.length > 0 || repeated > 0) && (
         <section className="knowledge-review" aria-label={t('panel.toCheck')}>
           <div className="knowledge-section-title">
             <span>{t('panel.toCheck')}</span>
           </div>
+          {repeated > 0 && (
+            <button
+              type="button"
+              className="knowledge-review-row"
+              onClick={() => openSteward({ seed: t('panel.repeatedSeed') })}
+            >
+              <span>{t('panel.repeated')}</span>
+              <strong>{repeated}</strong>
+            </button>
+          )}
           {review.map((r) => (
             <button
               key={r.label}
@@ -225,7 +279,7 @@ export function KnowledgePanel({
         </section>
       )}
 
-      <Growth versions={versions} />
+      <Growth versions={versions} onPick={(version) => onOpenKnowledge(undefined, version)} />
     </aside>
   );
 }

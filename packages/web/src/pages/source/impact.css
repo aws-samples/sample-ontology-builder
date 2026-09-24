@@ -1,0 +1,217 @@
+/* What a change would do, before it is applied */
+.impact {
+  display: grid;
+  gap: 7px;
+  padding: 10px 12px;
+  border: 1px solid rgb(var(--teal-rgb) / 30%);
+  border-radius: 11px;
+  background: rgb(var(--teal-rgb) / 6%);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.impact[data-safe='false'] {
+  border-color: rgb(246 199 111 / 50%);
+  background: rgb(246 199 111 / 8%);
+}
+
+.impact > [role='status'],
+.impact[role='status'],
+.impact-head,
+.impact-verdict {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.impact-head {
+  color: var(--brand);
+  font-weight: 600;
+}
+
+.impact-reach {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.impact-reach li {
+  padding: 1px 8px;
+  border: 1px solid rgb(var(--shine-rgb) / 12%);
+  border-radius: 999px;
+  background: rgb(var(--shine-rgb) / 4%);
+  color: var(--ink);
+  font-size: 11px;
+}
+
+.impact-reach em {
+  margin-right: 4px;
+  font-style: normal;
+  color: var(--muted);
+}
+
+.impact-reach li[data-how='added'] em {
+  color: var(--success-ink);
+}
+
+.impact-reach li[data-how='removed'] em {
+  color: var(--danger-ink);
+}
+
+.impact-reach li[data-how='changed'] em {
+  color: var(--warning-ink);
+}
+
+.impact-questions {
+  margin: 0;
+  color: var(--muted);
+}
+
+.impact-differing {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.impact-differing li {
+  display: grid;
+  gap: 2px;
+}
+
+.impact-differing em {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--warning-ink);
+}
+
+.impact-differing li[data-how='breaks'] em {
+  color: var(--danger-ink);
+}
+
+.impact-differing li[data-how='mends'] em {
+  color: var(--success-ink);
+}
+
+.impact-confirmed {
+  margin-right: 5px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgb(var(--teal-rgb) / 18%);
+  color: var(--link);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.impact-diff,
+.impact-same,
+.impact-error {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.impact-same {
+  color: var(--success-ink);
+}
+
+.impact-error {
+  color: var(--danger-ink);
+}
+
+.impact-run {
+  justify-self: start;
+  padding: 2px 10px;
+  border: 1px solid rgb(var(--teal-rgb) / 40%);
+  border-radius: 999px;
+  color: var(--link);
+  font-size: 11.5px;
+}
+
+.impact-verdict {
+  color: var(--success-ink);
+}
+
+.impact-verdict[data-warn] {
+  color: var(--warning-ink);
+  cursor: pointer;
+}
+
+/* What a version changed, and going back to it */
+.version-changes {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border: 1px solid rgb(var(--shine-rgb) / 12%);
+  border-radius: 12px;
+  background: rgb(var(--shine-rgb) / 3%);
+  font-size: 12px;
+}
+
+.version-sources ul {
+  margin: 2px 0 0;
+  padding-left: 16px;
+}
+
+.version-sources small,
+.version-sources li small {
+  color: var(--muted);
+}
+
+.version-restore {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.version-restore p {
+  flex: 1 1 100%;
+  margin: 0;
+  color: var(--warning-ink);
+}
+
+.knowledge-version-changes {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 1px solid rgb(var(--shine-rgb) / 14%);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.knowledge-version-changes[aria-expanded='true'] {
+  color: var(--link);
+}
+
+.version-origin {
+  margin: 0;
+  color: var(--muted);
+}
+
+.version-named {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding-left: 16px;
+}
+
+.version-named em {
+  font-style: normal;
+  color: var(--muted);
+}
+
+.version-named li[data-how='added'] em {
+  color: var(--success-ink);
+}
+
+.version-named li[data-how='removed'] em {
+  color: var(--danger-ink);
+}

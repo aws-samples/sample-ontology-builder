@@ -5,6 +5,7 @@ import { afterEach, vi } from 'vitest';
 import type { DocumentAnalysis, DocumentRecord, Segment } from '../../lib/documents';
 import { DocumentViewer } from './DocumentViewer';
 import { DocumentsView } from './DocumentsView';
+import { sideKnowledge } from '../../test-knowledge';
 
 const text = 'game_01_ko 나이트메어 운영은 라이브운영팀이 맡는다.';
 const record = (id: string, status: DocumentRecord['status'], at: string): DocumentRecord => ({
@@ -105,6 +106,8 @@ function renderDocuments() {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
+      const side = sideKnowledge(url);
+      if (side) return side;
       if (url.endsWith('/documents'))
         return Response.json({
           documents: [
@@ -308,6 +311,8 @@ test('documents are added from a dialog, and a long list pages and filters by na
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
+      const side = sideKnowledge(url);
+      if (side) return side;
       if (url.endsWith('/documents')) return Response.json({ documents: many });
       if (url.endsWith('/knowledge/changes')) return Response.json({ changes: [] });
       return Response.json({});

@@ -1,0 +1,20 @@
+/**
+ * The knowledge endpoints most screens call on the side (what is new lately, what a
+ * change would do), answered as for a project where nothing is new and nothing breaks.
+ * Test fetch stubs call this first; it answers nothing else.
+ */
+export function sideKnowledge(url: string): Response | null {
+  if (url.includes('/knowledge/recent')) return Response.json({ since: null, reached: [] });
+  if (url.endsWith('/knowledge/impact')) {
+    return Response.json({
+      base_version: 1,
+      reached: [],
+      reached_total: 0,
+      questions_read: 0,
+      counts: { same: 0, changes: 0, breaks: 0, mends: 0 },
+      differing: [],
+      safe: true,
+    });
+  }
+  return null;
+}

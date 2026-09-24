@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, vi } from 'vitest';
 import { StewardDock, useSteward } from './StewardDock';
+import { sideKnowledge } from '../../test-knowledge';
 
 const proposal = {
   summary: '같은 용어 둘을 하나로',
@@ -99,6 +100,8 @@ test('a conversation about a document streams, and an editor applies what it pro
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
+      const side = sideKnowledge(url);
+      if (side) return side;
       if (init?.method === 'POST') {
         const headers = init.headers as Record<string, string>;
         sent.push({
@@ -200,6 +203,8 @@ test("the steward asks with choices; a pick, or the person's own words, is the a
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
+      const side = sideKnowledge(url);
+      if (side) return side;
       if (url === '/steward/invocations') {
         bodies.push(JSON.parse(String(init!.body)));
         return streamed([

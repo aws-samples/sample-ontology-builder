@@ -124,6 +124,9 @@ export default {
     codeGroupHint: 'Only the codes of this group in the shared code table are joined.',
   },
   concept: {
+    widen: 'Widen this concept with the steward',
+    widenSeed:
+      'Find relations, terms or metrics about {{label}} that documents and waiting changes suggest. ',
     kind: 'Concept',
     tabOverview: 'Overview',
     tabMetrics: 'Metrics',

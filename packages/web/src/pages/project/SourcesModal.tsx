@@ -100,6 +100,7 @@ export function SourcesModal({
   open,
   selected,
   knowledgeAt,
+  knowledgeVersion,
   sourceId,
   origin,
   items,
@@ -115,6 +116,8 @@ export function SourcesModal({
   selected: ModalView | undefined;
   /** Where the knowledge graph opens (a concept, a list). */
   knowledgeAt?: View;
+  /** The knowledge opens on this version, with what it changed. */
+  knowledgeVersion?: number;
   /** A source opened from the database list. */
   sourceId: string | undefined;
   origin: CSSProperties;
@@ -169,6 +172,7 @@ export function SourcesModal({
             mode="graph"
             canEdit={canEdit}
             initial={knowledgeAt}
+            initialVersion={knowledgeVersion}
             onOpenDocument={(id) => {
               setDocument(id);
               onSelect('documents');

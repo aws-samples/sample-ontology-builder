@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
+import { ImpactView } from './ImpactView';
 import { locale } from '../../i18n';
 import {
   AGGREGATION,
@@ -964,6 +965,8 @@ const waitedSince = () =>
  * sent. They are chosen and applied together, so the knowledge moves by one version per
  * review, not one per word.
  */
+const NO_CHANGES: Change[] = [];
+
 export function PendingChanges({
   projectId,
   snapshot,
@@ -985,6 +988,7 @@ export function PendingChanges({
   };
   // Everything waiting is chosen until unticked, new arrivals too.
   const [left, setLeft] = useState<Set<string>>(new Set());
+  const [allowed, setAllowed] = useState(false);
   const settle = () => {
     void queryClient.invalidateQueries({ queryKey: ['knowledge', projectId] });
     void queryClient.invalidateQueries({ queryKey: ['knowledge-changes', projectId] });
@@ -1053,9 +1057,21 @@ export function PendingChanges({
           </li>
         ))}
       </ul>
+      {draft?.canApply && chosen.length > 0 && (
+        <ImpactView
+          key={chosen.join(',')}
+          projectId={projectId}
+          changes={NO_CHANGES}
+          applies={chosen}
+          onAllowed={setAllowed}
+        />
+      )}
       {draft?.canApply && (
         <div className="pending-apply">
-          <Button disabled={busy || chosen.length === 0} onClick={() => apply.mutate(chosen)}>
+          <Button
+            disabled={busy || chosen.length === 0 || !allowed}
+            onClick={() => apply.mutate(chosen)}
+          >
             <Check size={15} aria-hidden="true" />
             {t('pending.applyChosen', { count: chosen.length, version: snapshot.version + 1 })}
           </Button>

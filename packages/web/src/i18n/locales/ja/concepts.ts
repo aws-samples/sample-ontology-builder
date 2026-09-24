@@ -108,6 +108,8 @@ export default {
     codeGroupHint: '共通コード表のうち、このグループのコードだけを結合します。',
   },
   concept: {
+    widen: 'ナレッジ担当とこの概念を広げる',
+    widenSeed: '{{label}} について、文書と保留中の変更から追加できる関係・用語・指標を探して。 ',
     kind: '概念',
     tabOverview: '概要',
     tabMetrics: '指標',

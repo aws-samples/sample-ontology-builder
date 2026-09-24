@@ -131,6 +131,7 @@
 }
 
 .steward-thread {
+  scroll-behavior: smooth;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -516,8 +517,8 @@
   justify-self: end;
 }
 
-/* A dialog holding the dock does not clip it: the dock is placed in the window */
-dialog:has(> .steward-dock:not([hidden])),
-dialog:has(> .steward-bubble) {
-  overflow: visible;
+/* A dialog holding the dock keeps it within its box, and never scrolls to show it */
+dialog.dialog:has(> .steward-dock),
+dialog.dialog:has(> .steward-bubble) {
+  overflow: clip;
 }

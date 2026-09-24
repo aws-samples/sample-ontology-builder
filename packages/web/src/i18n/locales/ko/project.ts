@@ -67,7 +67,7 @@ export default {
       propose: '제안 정리',
       ask: '질문 정리',
     },
-    about: { question: '이 답에 대해', document: '문서' },
+    about: { question: '이 답에 대해', document: '문서', concept: '개념' },
     check: '데이터로 확인 · {{label}}',
     checkFailed: '확인하지 못함',
     rows: '{{count}}행',
@@ -109,6 +109,17 @@ export default {
   panel: {
     growth: '지식의 흐름',
     growthLast: 'v{{version}} · 검증된 지표 {{count}}',
+    growthPoint: 'v{{version}} · 검증된 지표 {{count}} · 바뀐 것 보기',
+    recent: '최근 7일 새로',
+    recentKind: {
+      concept: '개념 {{count}}',
+      relation_type: '관계 {{count}}',
+      metric: '지표 {{count}}',
+      term: '용어 {{count}}',
+    },
+    repeated: '겹치는 대기 변경',
+    repeatedSeed:
+      '검토를 기다리는 변경 중 같은 것을 말하는 것들을 찾아 하나로 묶어 줘. 무엇을 남기고 거둘지 선택지로 물어봐.',
     pendingChanges: '검토 대기 변경',
     changedMetrics: '분석이 제안한 변경',
     doubtedConcepts: '확인 필요한 개념',

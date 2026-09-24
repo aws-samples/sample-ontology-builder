@@ -1,7 +1,8 @@
-import { ArrowLeft, ArrowRight, ChevronRight, Network } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ChevronRight, Network, Sparkles } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { ConceptGraph, ConceptInfo, DocumentSource } from '../../lib/concept-graph';
 import { describeMetric, tableTitle, type TableKnowledge } from '../../lib/knowledge';
+import { useSteward } from '../project/StewardDock';
 import { ConceptBindButton, ConceptEdit, DraftButton } from './KnowledgeEditor';
 import type { ConceptTab, Drill, Focus } from './knowledge-focus';
 
@@ -28,6 +29,7 @@ export function ConceptDetail({
   onDrill: (drill: Drill) => void;
 }) {
   const { t } = useTranslation('concepts');
+  const openSteward = useSteward();
   const { concept } = info;
   const label = (name: string) =>
     graph.concepts.find((c) => c.concept.name === name)?.concept.label ?? name;
@@ -70,6 +72,19 @@ export function ConceptDetail({
             : t('concept.noRecords', { label: concept.label })}
           {info.isolated && t('concept.isolated')}
         </p>
+        <button
+          type="button"
+          className="concept-widen"
+          onClick={() =>
+            openSteward({
+              about: { kind: 'concept', id: concept.name, title: concept.label },
+              seed: t('concept.widenSeed', { label: concept.label }),
+            })
+          }
+        >
+          <Sparkles size={14} aria-hidden="true" />
+          {t('concept.widen')}
+        </button>
         <p className="concept-key">
           <span>{t('concept.key', { count: concept.key_size, label: concept.label })}</span>
           <code>

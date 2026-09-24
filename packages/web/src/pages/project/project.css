@@ -1917,3 +1917,59 @@ button.sources-panel-preview:hover .mini-graph circle {
   background: rgb(var(--shine-rgb) / 5%);
   font-size: 13px;
 }
+
+/* What the knowledge gained lately */
+.mini-graph [data-recent] {
+  stroke: var(--warning-ink);
+  stroke-width: 3;
+}
+
+.knowledge-recent {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  color: var(--warning-ink);
+  font-size: 12px;
+  text-align: left;
+}
+
+.knowledge-recent:hover {
+  background: rgb(246 199 111 / 10%);
+}
+
+.knowledge-recent-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warning-ink);
+  box-shadow: 0 0 0 4px rgb(246 199 111 / 18%);
+}
+
+/* Each version on the growth line opens what it changed */
+.knowledge-growth-chart {
+  position: relative;
+}
+
+.knowledge-growth-point {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  border: 2px solid rgb(var(--teal-rgb) / 80%);
+  border-radius: 50%;
+  background: rgb(var(--surface-rgb) / 95%);
+  opacity: 0;
+  transform: translate(-50%, -50%);
+  transition: opacity 140ms;
+}
+
+.knowledge-growth-chart:hover .knowledge-growth-point,
+.knowledge-growth-point:focus-visible {
+  opacity: 1;
+}
+
+.knowledge-growth-point:hover {
+  background: var(--brand);
+}

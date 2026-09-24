@@ -11,6 +11,7 @@ import {
   PendingChanges,
   TableEdit,
 } from './KnowledgeEditor';
+import { sideKnowledge } from '../../test-knowledge';
 
 const table = {
   id: 'dw.sales',
@@ -27,7 +28,9 @@ function renderEditor(canApply: boolean) {
   const sent: unknown[] = [];
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (_url: string, init?: RequestInit) => {
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const side = sideKnowledge(url);
+      if (side) return side;
       sent.push(JSON.parse(String(init?.body)));
       return Response.json(
         { id: 'change-1', status: canApply ? 'applied' : 'pending' },
@@ -110,6 +113,8 @@ test('words waiting for review are chosen and applied together as one version', 
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
+      const side = sideKnowledge(url);
+      if (side) return side;
       if (url.endsWith('/knowledge/changes/apply')) {
         sent.push(JSON.parse(String(init?.body)));
         return Response.json({ changes: [] });

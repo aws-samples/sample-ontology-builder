@@ -4,7 +4,14 @@ import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { laneOf } from '../../lib/knowledge-map';
 
 /** The knowledge graph in miniature: the same concepts, lines and tables, no words. */
-export function MiniGraph({ snapshot }: { snapshot: KnowledgeSnapshot }) {
+export function MiniGraph({
+  snapshot,
+  recent,
+}: {
+  snapshot: KnowledgeSnapshot;
+  /** Nodes that are new lately, lit. */
+  recent?: Set<string>;
+}) {
   const layout = useMemo(
     () => layoutGraph(conceptGraph(snapshot, snapshot.tables), snapshot.tables),
     [snapshot],
@@ -25,7 +32,13 @@ export function MiniGraph({ snapshot }: { snapshot: KnowledgeSnapshot }) {
       ))}
       {layout.nodes.map((node) =>
         node.kind === 'concept' ? (
-          <circle key={node.id} cx={node.x} cy={node.y} r={node.r} />
+          <circle
+            key={node.id}
+            cx={node.x}
+            cy={node.y}
+            r={node.r}
+            data-recent={recent?.has(node.id) || undefined}
+          />
         ) : node.kind === 'table' ? (
           <rect
             key={node.id}
@@ -35,9 +48,17 @@ export function MiniGraph({ snapshot }: { snapshot: KnowledgeSnapshot }) {
             height={18}
             rx={5}
             data-lane={laneOf(tables.get(node.ref)!)}
+            data-recent={recent?.has(node.id) || undefined}
           />
         ) : (
-          <circle key={node.id} cx={node.x} cy={node.y} r={7} data-kind="term" />
+          <circle
+            key={node.id}
+            cx={node.x}
+            cy={node.y}
+            r={7}
+            data-kind="term"
+            data-recent={recent?.has(node.id) || undefined}
+          />
         ),
       )}
     </svg>

@@ -245,7 +245,149 @@ export type ChangeSet = {
 
 const project = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
 
+/** A record a change reaches: added, removed, changed, or resting on one that is. */
+export type Reached = {
+  kind:
+    | 'table'
+    | 'column'
+    | 'join'
+    | 'code_list'
+    | 'concept'
+    | 'relation'
+    | 'relation_type'
+    | 'metric'
+    | 'term';
+  id: string;
+  label: string;
+  how: 'added' | 'removed' | 'changed' | 'depends';
+  through: string;
+};
+
+/** A question people asked, read again on the candidate knowledge. */
+export type Reread = {
+  question_id: string;
+  question: string;
+  confirmed: boolean;
+  how: 'same' | 'changes' | 'breaks' | 'mends';
+  before_sql: string;
+  after_sql: string;
+  error: string;
+  compared: {
+    columns: string[];
+    before: (string | null)[][];
+    after: (string | null)[][];
+    same: boolean | null;
+    error: string;
+  } | null;
+};
+
+/** What a change would do, before it is applied. Mirrors knoria_api/knowledge_impact.py. */
+export type Impact = {
+  base_version: number;
+  reached: Reached[];
+  reached_total: number;
+  questions_read: number;
+  counts: Record<Reread['how'], number>;
+  differing: Reread[];
+  safe: boolean;
+};
+
+export type VersionChanges = {
+  version: KnowledgeVersion;
+  previous: number | null;
+  sources: { id: string; title: string; origin: string; author: string }[];
+  reached: Reached[];
+};
+
+/** The graph nodes a reached record lights: its concept, term or table. */
+export function reachedNodes(reached: Reached[], snapshot: KnowledgeSnapshot): Set<string> {
+  const nodes = new Set<string>();
+  for (const r of reached) {
+    if (r.kind === 'concept') nodes.add(`c:${r.id}`);
+    else if (r.kind === 'term') nodes.add(`w:${r.id}`);
+    else if (r.kind === 'metric') {
+      const metric = snapshot.metrics.find((m) => m.id === r.id);
+      if (metric) nodes.add(`t:${metric.table}`);
+    } else if (r.kind === 'relation') {
+      const relation = snapshot.concept_relations?.find((c) => c.id === r.id);
+      if (relation) [relation.subject, relation.object].forEach((c) => nodes.add(`c:${c}`));
+    } else if (r.kind === 'relation_type') {
+      const kind = snapshot.relation_types?.find((k) => k.name === r.id);
+      if (kind) [kind.domain, kind.range].forEach((c) => nodes.add(`c:${c}`));
+    }
+  }
+  return nodes;
+}
+
+/** What one change is about, so two that say the same thing can be found. */
+function changeKey(change: Change): string {
+  switch (change.kind) {
+    case 'term.add':
+      return `term:${change.term.term}`;
+    case 'term.update':
+    case 'term.remove':
+      return `term:${change.term}`;
+    case 'concept.add':
+      return `concept:${change.name}`;
+    case 'relation_type.add':
+      return `relation_type:${change.relation.name}`;
+    case 'relation_type.remove':
+      return `relation_type:${change.name}`;
+    case 'metric.add':
+      return `metric:${change.table}.${change.name}`;
+    case 'column.update':
+    case 'exclusion.set':
+    case 'exclusion.reject':
+      return `column:${change.table}.${change.column}`;
+    case 'table.update':
+      return `table:${change.table}`;
+    case 'join.remove':
+      return `join:${change.join}`;
+    case 'concept.merge':
+    case 'concept.bind':
+    case 'concept.unbind':
+    case 'concept.update':
+    case 'concept.remove':
+      return `concept:${change.concept}`;
+    default:
+      return `metric:${change.metric}`;
+  }
+}
+
+/** Waiting change sets that say something another waiting set also says. */
+export function overlapping(pending: ChangeSet[]): ChangeSet[] {
+  const seen = new Map<string, Set<string>>();
+  for (const set of pending) {
+    for (const change of set.changes) {
+      const key = changeKey(change);
+      seen.set(key, (seen.get(key) ?? new Set()).add(set.id));
+    }
+  }
+  const shared = new Set(
+    [...seen.values()].filter((ids) => ids.size > 1).flatMap((ids) => [...ids]),
+  );
+  return pending.filter((set) => shared.has(set.id));
+}
+
 export const knowledgeApi = {
+  /** What `changes`, with the waiting sets `applies`, would do; `run` compares results too. */
+  impact: (projectId: string, body: { changes: Change[]; applies: string[]; run: boolean }) =>
+    request<Impact>(`${project(projectId)}/knowledge/impact`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  versionChanges: (projectId: string, version: number) =>
+    request<VersionChanges>(`${project(projectId)}/knowledge/versions/${version}/changes`),
+  /** An earlier version, published again as the newest. */
+  restore: (projectId: string, version: number) =>
+    request<KnowledgeVersion>(`${project(projectId)}/knowledge/versions/${version}/restore`, {
+      method: 'POST',
+    }),
+  /** What the knowledge gained in the last `days`. */
+  recent: (projectId: string, days = 7) =>
+    request<{ since: number | null; reached: Reached[] }>(
+      `${project(projectId)}/knowledge/recent?days=${days}`,
+    ),
   active: (projectId: string) =>
     request<{ version: KnowledgeVersion; snapshot: KnowledgeSnapshot }>(
       `${project(projectId)}/knowledge`,

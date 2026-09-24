@@ -75,7 +75,7 @@ export default {
       propose: 'Drafting a proposal',
       ask: 'Asking',
     },
-    about: { question: 'About this answer', document: 'Document' },
+    about: { question: 'About this answer', document: 'Document', concept: 'Concept' },
     check: 'Checked against the data · {{label}}',
     checkFailed: 'Could not check',
     rows: '{{count}} rows',
@@ -119,6 +119,17 @@ export default {
   panel: {
     growth: 'How the knowledge grew',
     growthLast: 'v{{version}} · {{count}} checked metrics',
+    growthPoint: 'v{{version}} · {{count}} checked metrics · see what changed',
+    recent: 'New this week:',
+    recentKind: {
+      concept: '{{count}} concepts',
+      relation_type: '{{count}} relations',
+      metric: '{{count}} metrics',
+      term: '{{count}} terms',
+    },
+    repeated: 'Overlapping changes',
+    repeatedSeed:
+      'Find the waiting changes that say the same thing and combine them into one. Ask me with choices what to keep and what to withdraw.',
     growthLast_one: 'v{{version}} · {{count}} checked metric',
     pendingChanges: 'Changes awaiting review',
     changedMetrics: 'Proposed by the analysis',

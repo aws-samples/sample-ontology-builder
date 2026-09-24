@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, vi } from 'vitest';
 import type { ColumnKnowledge, KnowledgeSnapshot, TableKnowledge } from '../../lib/knowledge';
 import { KnowledgeView } from './KnowledgeView';
+import { sideKnowledge } from '../../test-knowledge';
 
 function column(name: string, label: string, role: ColumnKnowledge['role']): ColumnKnowledge {
   return {
@@ -134,13 +135,15 @@ afterEach(() => vi.unstubAllGlobals());
 function renderView(mode: 'graph' | 'tables' = 'tables') {
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (url: string) =>
-      url.endsWith('/documents')
-        ? Response.json({ documents: [] })
-        : Response.json({
-            version: { version: 4, applied: 'approved', created_at: '2026-09-24T00:00:00Z' },
-            snapshot,
-          }),
+    vi.fn(
+      async (url: string) =>
+        sideKnowledge(url) ??
+        (url.endsWith('/documents')
+          ? Response.json({ documents: [] })
+          : Response.json({
+              version: { version: 4, applied: 'approved', created_at: '2026-09-24T00:00:00Z' },
+              snapshot,
+            })),
     ),
   );
   render(
@@ -232,6 +235,8 @@ test('an earlier version is looked back at, read only, and the current one is a 
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
+      const side = sideKnowledge(url);
+      if (side) return side;
       if (url.endsWith('/documents')) return Response.json({ documents: [] });
       if (url.endsWith('/knowledge/changes')) return Response.json({ changes: [] });
       if (url.endsWith('/knowledge/versions'))

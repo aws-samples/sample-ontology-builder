@@ -42,7 +42,7 @@ export type ChatMessage = {
   questions: ChatQuestion[];
 };
 
-export type ChatAbout = { kind: 'question' | 'document'; id: string; title: string };
+export type ChatAbout = { kind: 'question' | 'document' | 'concept'; id: string; title: string };
 
 export type KnowledgeChat = {
   id: string;
