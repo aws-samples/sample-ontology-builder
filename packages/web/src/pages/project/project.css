@@ -946,10 +946,6 @@
   transition: transform 160ms;
 }
 
-.answer-evidence > button[aria-expanded='true'] svg {
-  transform: rotate(180deg);
-}
-
 .answer-evidence-body {
   display: grid;
   gap: 10px;
@@ -1613,4 +1609,34 @@ button.sources-panel-preview:hover .mini-map rect {
 
 .ontop-verdict[data-same='false'] {
   color: var(--warning-ink);
+}
+
+/* The evidence opens as a window: the thread stays as it is. */
+.dialog.evidence-dialog {
+  width: min(920px, calc(100vw - 40px));
+  max-height: 88dvh;
+}
+
+.dialog.evidence-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.evidence-body {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 24px 24px;
+  scrollbar-width: none;
+}
+
+.evidence-body::-webkit-scrollbar {
+  display: none;
+}
+
+.evidence-question {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgb(var(--shine-rgb) / 5%);
+  font-size: 13px;
 }

@@ -1,9 +1,18 @@
 import { useQuery } from '@tanstack/react-query';
 import { Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { knowledgeApi } from '../../lib/knowledge';
+import { knowledgeApi, tableTitle, type TableKnowledge } from '../../lib/knowledge';
+import { FocusMap } from './FocusMap';
+import {
+  LIST_TITLE,
+  type Focus,
+  type KnowledgeScope,
+  type ListKind,
+  type View,
+} from './knowledge-focus';
 import { KnowledgeInspector } from './KnowledgeInspector';
-import { KnowledgeMap, type Selection } from './KnowledgeMap';
+import { listCount } from './KnowledgeLists';
+import { KnowledgeMap } from './KnowledgeMap';
 
 const dateTime = new Intl.DateTimeFormat('ko', { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -15,12 +24,32 @@ export function useKnowledge(projectId: string) {
   });
 }
 
-/** What the analysis learned, as a map and in words: one source, or the whole project. */
+const CHIPS: ListKind[] = ['tables', 'joins', 'metrics', 'codes', 'terms', 'proposals'];
+
+/** What going back to a view returns to, in words. */
+function describe(view: View, scope: KnowledgeScope): string {
+  const title = (id: string) => {
+    const table = scope.snapshot.tables.find((t) => t.id === id);
+    return table ? tableTitle(table) : id;
+  };
+  const { focus, drill } = view;
+  if (!focus) return drill ? `${title(drill)} 컬럼` : '지식 요약';
+  if (focus.kind === 'list') return LIST_TITLE[focus.list];
+  if (focus.kind === 'table') return title(focus.id);
+  const join = scope.snapshot.joins.find((j) => j.id === focus.id);
+  return join ? `${title(join.child_table)} → ${title(join.parent_table)}` : '조인';
+}
+
+/**
+ * What the analysis learned, as a map and in words: one source, or the whole project.
+ * A click opens something on the right; a second click drills the map into its columns.
+ * Each step is kept, so going back retraces them.
+ */
 export function KnowledgeView({ projectId, sourceId }: { projectId: string; sourceId?: string }) {
   const knowledge = useKnowledge(projectId);
-  const [selection, setSelection] = useState<Selection>(null);
+  const [history, setHistory] = useState<View[]>([{ focus: null, drill: null }]);
   const [search, setSearch] = useState('');
-  const view = useMemo(() => {
+  const scope = useMemo((): KnowledgeScope | null => {
     const snapshot = knowledge.data?.snapshot;
     if (!snapshot) return null;
     const tables = snapshot.tables.filter((t) => !sourceId || t.source_id === sourceId);
@@ -31,12 +60,12 @@ export function KnowledgeView({ projectId, sourceId }: { projectId: string; sour
   }, [knowledge.data, sourceId]);
 
   if (knowledge.isPending) return <p className="page-status">지식을 불러오는 중</p>;
-  if (knowledge.isError || !view) {
+  if (knowledge.isError || !scope) {
     return (
       <p className="sources-empty-copy">분석이 끝나 지식이 반영되면 여기에 지도가 나타납니다.</p>
     );
   }
-  if (!view.tables.length) {
+  if (!scope.tables.length) {
     return (
       <p className="sources-empty-copy">이 소스의 테이블은 아직 지식에 반영되지 않았습니다.</p>
     );
@@ -44,7 +73,7 @@ export function KnowledgeView({ projectId, sourceId }: { projectId: string; sour
   const words = search.trim().toLocaleLowerCase('ko');
   const highlight = words
     ? new Set(
-        view.tables
+        scope.tables
           .filter((t) =>
             [t.label, t.name, t.description, ...t.columns.map((c) => `${c.label} ${c.name}`)]
               .join(' ')
@@ -55,31 +84,65 @@ export function KnowledgeView({ projectId, sourceId }: { projectId: string; sour
       )
     : null;
   const { version } = knowledge.data;
-  const valid = view.metrics.filter((m) => m.status === 'valid').length;
-  const proposals = view.metrics.filter((m) => m.proposed).length;
+  const view = history[history.length - 1];
+  const drilled: TableKnowledge | undefined = view.drill
+    ? scope.tables.find((t) => t.id === view.drill)
+    : undefined;
+
+  const go = (next: View, replace = false) =>
+    setHistory((steps) => [...(replace ? steps.slice(0, -1) : steps), next].slice(-40));
+  const focusOn = (focus: Focus, replace = false) => {
+    // Drilled in, the map follows what is opened; a column opened anywhere is shown on it.
+    let drill = view.drill;
+    if (focus.kind === 'table' && (drill || (focus.tab === 'columns' && focus.item))) {
+      drill = focus.id;
+    }
+    if (focus.kind === 'join' && drill) {
+      const join = scope.joins.find((j) => j.id === focus.id);
+      if (join && join.child_table !== drill && join.parent_table !== drill) {
+        drill = join.child_table;
+      }
+    }
+    go({ focus, drill }, replace);
+  };
+  const drillInto = (table: string, focus?: Focus) => {
+    const tab = view.focus?.kind === 'table' ? view.focus.tab : undefined;
+    go({ focus: focus ?? { kind: 'table', id: table, tab }, drill: table });
+  };
+  const clear = () => {
+    if (drilled) {
+      if (view.focus?.kind !== 'table' || view.focus.id !== drilled.id || view.focus.item) {
+        go({ focus: { kind: 'table', id: drilled.id }, drill: drilled.id });
+      }
+    } else if (view.focus) {
+      go({ focus: null, drill: null });
+    }
+  };
+  const openList = (list: ListKind) =>
+    view.focus?.kind === 'list' && view.focus.list === list
+      ? go({ focus: null, drill: view.drill })
+      : go({ focus: { kind: 'list', list }, drill: view.drill });
+
   return (
     <div className="knowledge-view">
       <div className="knowledge-summary">
-        <span>
-          테이블 <strong>{view.tables.length}</strong>
-        </span>
-        <span>
-          확인된 조인 <strong>{view.joins.length}</strong>
-        </span>
-        <span>
-          지표 <strong>{valid}</strong>
-        </span>
-        <span>
-          코드 목록 <strong>{view.snapshot.code_domains.length}</strong>
-        </span>
-        <span className={(view.snapshot.terms?.length ?? 0) > 0 ? 'summary-learned' : undefined}>
-          배운 용어 <strong>{view.snapshot.terms?.length ?? 0}</strong>
-        </span>
-        {proposals > 0 && (
-          <span className="summary-attention">
-            검토할 변경 제안 <strong>{proposals}</strong>
-          </span>
-        )}
+        {CHIPS.map((list) => {
+          const count = listCount(list, scope);
+          if (list === 'proposals' && !count) return null;
+          return (
+            <button
+              key={list}
+              type="button"
+              className="summary-chip"
+              data-list={list}
+              data-some={count > 0}
+              aria-pressed={view.focus?.kind === 'list' && view.focus.list === list}
+              onClick={() => openList(list)}
+            >
+              {LIST_TITLE[list]} <strong>{count}</strong>
+            </button>
+          );
+        })}
         <label className="map-search">
           <Search size={15} aria-hidden="true" />
           <input
@@ -98,21 +161,42 @@ export function KnowledgeView({ projectId, sourceId }: { projectId: string; sour
       </div>
       <div className="knowledge-body">
         <div className="knowledge-canvas">
-          <KnowledgeMap
-            tables={view.tables}
-            joins={view.joins}
-            metrics={view.metrics}
-            terms={view.snapshot.terms ?? []}
-            selection={selection}
-            highlight={highlight}
-            onSelect={setSelection}
-          />
+          {drilled ? (
+            <FocusMap
+              key={drilled.id}
+              table={drilled}
+              tables={scope.tables}
+              joins={scope.joins}
+              focus={view.focus}
+              words={words}
+              onFocus={focusOn}
+              onDrill={(id) => drillInto(id)}
+              onOverview={() => go({ focus: view.focus, drill: null })}
+              onBackground={clear}
+            />
+          ) : (
+            <KnowledgeMap
+              tables={scope.tables}
+              joins={scope.joins}
+              metrics={scope.metrics}
+              terms={scope.snapshot.terms ?? []}
+              focus={view.focus}
+              highlight={highlight}
+              onFocus={focusOn}
+              onDrill={drillInto}
+              onBackground={clear}
+            />
+          )}
         </div>
         <aside className="knowledge-inspector" aria-label="선택한 항목">
           <KnowledgeInspector
-            snapshot={view.snapshot}
-            selection={selection}
-            onSelect={setSelection}
+            scope={scope}
+            focus={view.focus}
+            drill={view.drill}
+            back={history.length > 1 ? describe(history[history.length - 2], scope) : null}
+            onBack={() => setHistory((steps) => steps.slice(0, -1))}
+            onFocus={focusOn}
+            onDrill={drillInto}
           />
         </aside>
       </div>
