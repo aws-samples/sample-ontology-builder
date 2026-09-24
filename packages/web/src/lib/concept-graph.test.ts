@@ -41,16 +41,51 @@ function metric(id: string, tableId: string, over: Partial<MetricKnowledge>): Me
   };
 }
 
-const concept = (name: string, identifiers: string[]) => ({
+const binding = (
+  table: string,
+  columns: string[],
+  identity = false,
+  join: string | null = null,
+) => ({
+  table,
+  columns,
+  identity,
+  join,
+  coverage: join ? 0.99 : null,
+  aligned: true,
+});
+
+const concept = (name: string, bindings: ReturnType<typeof binding>[]) => ({
   name,
   label: name,
   synonyms: [],
-  identifiers,
+  identifiers: [],
+  bindings,
+  key_size: 1,
+  problems: [],
+});
+
+const relation = (
+  subject: string,
+  object: string,
+  table: string,
+  columns: string[],
+  join: string | null,
+) => ({
+  id: `${subject}>${object}:${table}.${columns.join('+')}`,
+  subject,
+  object,
+  table,
+  columns,
+  label: columns.join(' · '),
+  join,
+  coverage: join ? 0.99 : null,
 });
 
 const tables = [
   table('dw.sales', ['base_dt', 'txn_id', 'line_id']),
   table('dw.users', ['base_dt', 'guid']),
+  table('dw.dims', ['dim_cd']),
 ];
 const snapshot = {
   project_id: 'p',
@@ -64,9 +99,17 @@ const snapshot = {
     metric('buyers', 'dw.sales', { aggregation: 'count_distinct', target_column: 'guid' }),
   ],
   concepts: [
-    concept('payment', ['dw.sales.txn_id']),
-    concept('payment_line', ['dw.sales.line_id']),
-    concept('user', ['dw.sales.guid', 'dw.users.guid']),
+    concept('payment_line', [binding('dw.sales', ['line_id'], true)]),
+    concept('payment', [binding('dw.sales', ['txn_id'])]),
+    concept('user', [
+      binding('dw.users', ['guid'], true),
+      binding('dw.sales', ['guid'], false, 'j1'),
+    ]),
+    concept('dimension', [binding('dw.dims', ['dim_cd'], true)]),
+  ],
+  concept_relations: [
+    relation('payment_line', 'user', 'dw.sales', ['guid'], 'j1'),
+    relation('payment_line', 'payment', 'dw.sales', ['txn_id'], null),
   ],
   terms: [
     {
@@ -81,21 +124,23 @@ const snapshot = {
   ],
 } satisfies KnowledgeSnapshot;
 
-test('a table records the concept its key names, and points at the others it holds', () => {
+test('the graph draws the relations the knowledge holds, and marks a concept nothing connects', () => {
   const graph = conceptGraph(snapshot, tables);
-  // Its key names both payment and payment line; it records the more widely held one.
-  expect(graph.home.get('dw.sales')).toBe('payment');
+  expect(graph.home.get('dw.sales')).toBe('payment_line');
   expect(graph.home.get('dw.users')).toBe('user');
-  expect(graph.links.map((l) => `${l.from}>${l.to}`).sort()).toEqual([
-    'payment>user',
-    'payment_line>payment',
+  expect(graph.links.map((l) => `${l.from}>${l.to}:${l.measured}`).sort()).toEqual([
+    'payment_line>payment:false',
+    'payment_line>user:true',
   ]);
+  const of = (name: string) => graph.concepts.find((c) => c.concept.name === name)!;
+  expect(of('dimension').isolated).toBe(true);
+  expect(of('user').isolated).toBe(false);
 });
 
 test('a count of distinct ids belongs to what it counts; other figures to what the table records', () => {
   const graph = conceptGraph(snapshot, tables);
   const of = (name: string) => graph.concepts.find((c) => c.concept.name === name)!;
-  expect(of('payment').metrics.map((m) => m.id)).toEqual(['revenue']);
+  expect(of('payment_line').metrics.map((m) => m.id)).toEqual(['revenue']);
   expect(of('user').metrics.map((m) => m.id)).toEqual(['buyers']);
   expect(of('user').terms.map((t) => t.term)).toEqual(['결제자']);
 });

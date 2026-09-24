@@ -9,7 +9,9 @@ import {
   type SimulationNodeDatum,
 } from 'd3-force';
 import type {
+  ConceptBinding,
   ConceptKnowledge,
+  ConceptRelation,
   KnowledgeSnapshot,
   MetricKnowledge,
   TableKnowledge,
@@ -18,8 +20,9 @@ import type {
 import { FOCUS_HEAD, FOCUS_ROW, SIDE_WIDTH, type FocusCard } from './knowledge-map';
 
 // The knowledge as people think of it: business concepts (유저, 결제, 상품 …) joined by
-// what refers to what, with the tables that record them hanging off each. Documents and
-// APIs will hang off the same concepts.
+// the relations the analysis derived (a character's user, a user's first country), with
+// the tables that record them hanging off each. Documents and APIs will hang off the
+// same concepts: one instance has one IRI wherever it appears.
 
 export type Identifier = { table: string; column: string };
 
@@ -30,80 +33,88 @@ export function parseIdentifier(ref: string): Identifier {
 
 export type ConceptInfo = {
   concept: ConceptKnowledge;
-  /** Where one is identified, in the tables of the scope. */
+  /** Where it appears, in the tables of the scope. */
+  bindings: ConceptBinding[];
+  /** Every column of those bindings. */
   identifiers: Identifier[];
   tables: string[];
-  /** Tables whose rows are this concept: it names their key. */
+  /** Tables whose rows are this concept's instances. */
   records: string[];
   metrics: MetricKnowledge[];
   terms: TermKnowledge[];
+  /** No relation in or out: nothing measured or stated connects it to another concept. */
+  isolated: boolean;
 };
 
-/** Rows of `from` point at a `to`: a payment names its user. */
-export type ConceptLink = { from: string; to: string; tables: string[] };
+/** Each `from` has a `to`, through one or more relations (first and last country …). */
+export type ConceptLink = {
+  from: string;
+  to: string;
+  tables: string[];
+  relations: ConceptRelation[];
+  /** At least one of them rests on a measured join. */
+  measured: boolean;
+};
 
 export type ConceptGraph = {
   concepts: ConceptInfo[];
   links: ConceptLink[];
-  /** The concept a table records, when its key says so. */
+  /** The concept a table's rows are instances of. */
   home: Map<string, string>;
 };
 
 export function conceptGraph(snapshot: KnowledgeSnapshot, tables: TableKnowledge[]): ConceptGraph {
   const scope = new Set(tables.map((t) => t.id));
+  const links = new Map<string, ConceptLink>();
+  for (const relation of snapshot.concept_relations ?? []) {
+    if (!scope.has(relation.table)) continue;
+    const key = `${relation.subject}>${relation.object}`;
+    const found = links.get(key) ?? {
+      from: relation.subject,
+      to: relation.object,
+      tables: [],
+      relations: [],
+      measured: false,
+    };
+    if (!found.tables.includes(relation.table)) found.tables.push(relation.table);
+    found.relations.push(relation);
+    found.measured ||= relation.join !== null;
+    links.set(key, found);
+  }
+  const linked = new Set([...links.values()].flatMap((l) => [l.from, l.to]));
+
+  const home = new Map<string, string>();
   const concepts = (snapshot.concepts ?? []).map((concept): ConceptInfo => {
-    const identifiers = concept.identifiers.map(parseIdentifier).filter((i) => scope.has(i.table));
+    const bindings = (concept.bindings ?? []).filter((b) => scope.has(b.table));
+    const records = [
+      ...new Set(bindings.filter((b) => b.identity && b.aligned).map((b) => b.table)),
+    ];
+    for (const table of records) home.set(table, concept.name);
     return {
       concept,
-      identifiers,
-      tables: [...new Set(identifiers.map((i) => i.table))],
-      records: [],
+      bindings,
+      identifiers: bindings.flatMap((b) => b.columns.map((column) => ({ table: b.table, column }))),
+      tables: [...new Set(bindings.map((b) => b.table))],
+      records,
       metrics: [],
       terms: [],
+      isolated: !linked.has(concept.name),
     };
   });
   const byName = new Map(concepts.map((c) => [c.concept.name, c]));
+  // A column that alone names an instance: "유저 수" counts users wherever it is computed.
   const identified = new Map<string, string>();
   for (const c of concepts) {
-    for (const i of c.identifiers) {
-      const key = `${i.table}.${i.column}`;
-      if (!identified.has(key)) identified.set(key, c.concept.name);
-    }
-  }
-
-  const home = new Map<string, string>();
-  const links = new Map<string, ConceptLink>();
-  const link = (from: string, to: string, table: string) => {
-    const key = `${from}>${to}`;
-    const found = links.get(key) ?? { from, to, tables: [] };
-    if (!found.tables.includes(table)) found.tables.push(table);
-    links.set(key, found);
-  };
-  for (const table of tables) {
-    const present = concepts.filter((c) => c.tables.includes(table.id));
-    const keyed = present.filter((c) =>
-      c.identifiers.some((i) => i.table === table.id && table.key_columns.includes(i.column)),
-    );
-    // Of the concepts its key names, the table records the most widely shared one; the
-    // others are its parts (a payment line belongs to a payment).
-    const own =
-      [...keyed].sort(
-        (a, b) => b.tables.length - a.tables.length || a.concept.name.localeCompare(b.concept.name),
-      )[0] ?? (present.length === 1 ? present[0] : undefined);
-    if (!own) continue;
-    home.set(table.id, own.concept.name);
-    own.records.push(table.id);
-    for (const other of present) {
-      if (other === own) continue;
-      if (keyed.includes(other)) link(other.concept.name, own.concept.name, table.id);
-      else link(own.concept.name, other.concept.name, table.id);
+    for (const b of c.bindings) {
+      const key = `${b.table}.${b.columns[0]}`;
+      if (b.aligned && b.columns.length === 1 && !identified.has(key)) {
+        identified.set(key, c.concept.name);
+      }
     }
   }
 
   for (const metric of snapshot.metrics) {
     if (!scope.has(metric.table)) continue;
-    // "유저 수" counts users wherever it is computed; other figures belong to what the
-    // table records.
     const counted =
       metric.aggregation === 'count_distinct' && metric.target_column
         ? identified.get(`${metric.table}.${metric.target_column}`)

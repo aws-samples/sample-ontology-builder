@@ -52,10 +52,22 @@ export function ConceptDetail({
         </p>
         <h3>{concept.label}</h3>
         <p className="inspector-lead">
-          테이블 {info.tables.length}개의 컬럼 {info.identifiers.length}개가 {concept.label} 하나를
-          가리킵니다.
-          {info.records.length > 0 &&
-            ` 그중 ${info.records.length}개 테이블은 한 행이 ${concept.label}에 대한 기록입니다.`}
+          테이블 {info.tables.length}개에 나옵니다.
+          {info.records.length > 0
+            ? ` 그중 ${info.records.length}개 테이블은 한 행이 ${concept.label} 하나입니다.`
+            : ` 한 행이 ${concept.label} 하나인 테이블은 없고, 다른 테이블이 가리키기만 합니다.`}
+          {info.isolated && ' 다른 개념과 이어진 관계는 아직 없습니다.'}
+        </p>
+        <p className="concept-key">
+          <span>
+            식별 컬럼 {concept.key_size}개 · 같은 {concept.label}는 어느 테이블에서든 한 IRI
+          </span>
+          <code>
+            entity/{concept.name}/
+            {(info.bindings.find((b) => b.identity && b.aligned) ?? info.bindings[0])?.columns
+              .map((c) => `{${c}}`)
+              .join('/')}
+          </code>
         </p>
         {concept.synonyms.length > 0 && (
           <p className="chips" aria-label="이렇게도 부릅니다">
@@ -119,7 +131,17 @@ export function ConceptDetail({
                           )}
                           <span>
                             <strong>{label(link[group.other])}</strong>
-                            <small>{link.tables.map(title).join(' · ')}</small>
+                            {link.relations.map((r) => (
+                              <small key={r.id} className="concept-relation">
+                                {r.label || r.columns.join(', ')}
+                                <em data-measured={r.join !== null}>
+                                  {r.join
+                                    ? `측정된 조인${r.coverage !== null ? ` ${Math.round(r.coverage * 100)}%` : ''}`
+                                    : '분석 판단'}
+                                </em>
+                                <span>{title(r.table)}</span>
+                              </small>
+                            ))}
                           </span>
                           <ChevronRight size={14} className="item-chevron" aria-hidden="true" />
                         </button>
@@ -143,7 +165,23 @@ export function ConceptDetail({
               </div>
             )}
             {!outgoing.length && !incoming.length && (
-              <p className="inspector-note">측정으로 이어진 다른 개념이 없습니다.</p>
+              <p className="inspector-note">
+                이 개념과 이어진 다른 개념이 없습니다: 이 개념의 테이블을 가리키는 측정된 조인도, 이
+                개념의 테이블에 있는 다른 개념의 식별 컬럼도 없습니다. 실제로 연결이 있다면 지식
+                편집에서 식별 컬럼을 이어 주세요.
+              </p>
+            )}
+            {concept.problems.length > 0 && (
+              <section className="item-group">
+                <h5>
+                  확인이 필요한 점 <span>{concept.problems.length}</span>
+                </h5>
+                <ul className="concept-problems">
+                  {concept.problems.map((p) => (
+                    <li key={p}>{p}</li>
+                  ))}
+                </ul>
+              </section>
             )}
           </>
         )}
@@ -195,11 +233,19 @@ export function ConceptDetail({
                     <strong>{title(id)}</strong>
                     <code>{id}</code>
                   </span>
-                  {info.records.includes(id) && (
-                    <span className="item-tags">
-                      <span className="tag key">기록</span>
-                    </span>
-                  )}
+                  <span className="item-tags">
+                    {info.records.includes(id) ? (
+                      <span className="tag key">한 행이 한 개체</span>
+                    ) : (
+                      <span className="tag">가리킴</span>
+                    )}
+                    {info.bindings.some((b) => b.table === id && b.join) && (
+                      <span className="tag">측정된 조인</span>
+                    )}
+                    {info.bindings.some((b) => b.table === id && !b.aligned) && (
+                      <span className="tag warning">키 모양 다름</span>
+                    )}
+                  </span>
                   <ChevronRight size={14} className="item-chevron" aria-hidden="true" />
                 </button>
                 <div className="item-body item-refs">

@@ -1818,6 +1818,21 @@ li[data-state='active'] .step-mark {
   filter: drop-shadow(0 0 14px rgb(var(--metal-rgb) / 45%));
 }
 
+/* Nothing measured or stated connects it to another concept. */
+.graph-concept.isolated .graph-concept-body {
+  fill: rgb(var(--warm-rgb) / 12%);
+  stroke: rgb(var(--warm-rgb) / 90%);
+  stroke-dasharray: 5 4;
+}
+
+.graph-edge.relation.stated path {
+  opacity: 0.32;
+}
+
+.graph-edge.relation.stated.lit path {
+  opacity: 0.5;
+}
+
 .graph-concept-count {
   fill: var(--ink);
   font-size: 13px;
@@ -2216,4 +2231,50 @@ li[data-state='active'] .step-mark {
 .proposal-changes-table td:last-child {
   background: var(--warning-soft);
   color: var(--warning-ink);
+}
+
+/* A concept's identity and its relations, with what each rests on */
+.concept-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: baseline;
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.concept-key code {
+  color: var(--link);
+  font-size: 11.5px;
+}
+
+.concept-relation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: baseline;
+}
+
+.concept-relation em {
+  color: var(--muted);
+  font-size: 11px;
+  font-style: normal;
+}
+
+.concept-relation em[data-measured='true'] {
+  color: var(--success-ink);
+}
+
+.concept-relation span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.concept-problems {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  color: var(--warning-ink);
+  font-size: 12px;
+  line-height: 1.5;
 }

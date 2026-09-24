@@ -90,12 +90,41 @@ export type TermKnowledge = {
 };
 
 /** A business thing (유저, 결제, 상품 …) and the columns that identify one, across tables. */
+/** Where a concept appears: columns of a table holding one instance's key. */
+export type ConceptBinding = {
+  table: string;
+  /** In the order of the concept's key. */
+  columns: string[];
+  /** The table's rows are the instances, not mentions of them. */
+  identity: boolean;
+  /** The measured join it was found through; null: the analysis said so. */
+  join: string | null;
+  coverage: number | null;
+  /** False: a key of another shape, so not joined up with the concept's instances. */
+  aligned: boolean;
+};
+
 export type ConceptKnowledge = {
   name: string;
   label: string;
   synonyms: string[];
-  /** `database.table.column` references. */
+  /** `database.table.column` references the analysis or a person claimed. */
   identifiers: string[];
+  bindings: ConceptBinding[];
+  key_size: number;
+  problems: string[];
+};
+
+/** Each `subject` instance has one `object`, through columns of the subject's own table. */
+export type ConceptRelation = {
+  id: string;
+  subject: string;
+  object: string;
+  table: string;
+  columns: string[];
+  label: string;
+  join: string | null;
+  coverage: number | null;
 };
 
 export type KnowledgeSnapshot = {
@@ -107,6 +136,7 @@ export type KnowledgeSnapshot = {
   code_domains: CodeDomain[];
   metrics: MetricKnowledge[];
   concepts?: ConceptKnowledge[];
+  concept_relations?: ConceptRelation[];
   terms?: TermKnowledge[];
 };
 
@@ -164,6 +194,7 @@ export type Change =
   | { kind: 'metric.remove'; metric: string }
   | { kind: 'proposal.accept'; metric: string }
   | { kind: 'proposal.reject'; metric: string }
+  | { kind: 'term.add'; term: TermKnowledge }
   | { kind: 'term.update'; term: string; meaning?: string; synonyms?: string[] }
   | { kind: 'term.remove'; term: string }
   | { kind: 'join.remove'; join: string };
@@ -178,6 +209,8 @@ export type ChangeSet = {
   base_version: number;
   applied_version: number | null;
   decided_by: string | null;
+  /** `conversation:{id}` for a word taught in a conversation; empty for an edit. */
+  origin?: string;
 };
 
 const project = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
@@ -199,6 +232,12 @@ export const knowledgeApi = {
   applyChange: (projectId: string, id: string) =>
     request<ChangeSet>(`${project(projectId)}/knowledge/changes/${encodeURIComponent(id)}/apply`, {
       method: 'POST',
+    }),
+  /** Several pending change sets as one new version. */
+  applyTogether: (projectId: string, ids: string[]) =>
+    request<{ changes: ChangeSet[] }>(`${project(projectId)}/knowledge/changes/apply`, {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
     }),
   discardChange: (projectId: string, id: string) =>
     request<ChangeSet>(
@@ -246,6 +285,8 @@ export function describeChange(change: Change, snapshot: KnowledgeSnapshot): str
       return `지표 ${metric(change.metric)}: 재분석이 제안한 정의로 바꿈`;
     case 'proposal.reject':
       return `지표 ${metric(change.metric)}: 재분석 제안 거절`;
+    case 'term.add':
+      return `용어 ${change.term.term}: ${change.term.meaning}`;
     case 'term.update':
       return `용어 ${change.term} 수정`;
     case 'term.remove':

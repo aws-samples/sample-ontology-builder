@@ -94,14 +94,16 @@ export function ConceptMap({
       hint={
         selected
           ? '한 번 더 누르면 펼쳐 봅니다: 개념은 어느 테이블의 어느 컬럼에 있는지, 테이블은 컬럼과 연결을.'
-          : '원은 개념(클수록 여러 테이블에 있음), 작은 사각형은 그 개념을 기록하는 테이블, #은 대화에서 배운 용어입니다. 누르면 설명이 열리고, 한 번 더 누르면 펼쳐집니다.'
+          : '원은 개념(클수록 여러 테이블에 있음), 화살표는 관계(실선: 측정된 조인, 흐린 선: 분석 판단), 점선 원은 다른 개념과 이어지지 않은 개념, 작은 사각형은 테이블, #은 대화에서 배운 용어입니다. 누르면 설명이 열리고, 한 번 더 누르면 펼쳐집니다.'
       }
       onBackground={onBackground}
     >
       {layout.edges.map((edge) => (
         <g
           key={edge.id}
-          className={`graph-edge ${edge.kind}${edgeLit(edge) ? ' lit' : ''}`}
+          className={`graph-edge ${edge.kind}${edgeLit(edge) ? ' lit' : ''}${
+            edge.link && !edge.link.measured ? ' stated' : ''
+          }`}
           data-selectable={edge.kind === 'relation' || undefined}
           onClick={
             edge.kind === 'relation'
@@ -117,13 +119,21 @@ export function ConceptMap({
             markerEnd={edge.kind === 'relation' ? 'url(#concept-arrow)' : undefined}
             style={
               edge.kind === 'relation'
-                ? { strokeWidth: Math.min(4, 1.2 + (edge.link?.tables.length ?? 1) * 0.5) }
+                ? { strokeWidth: Math.min(4, 1.2 + (edge.link?.relations.length ?? 1) * 0.5) }
                 : undefined
             }
           >
             {edge.link && (
               <title>
-                {`${info.get(edge.link.from)?.concept.label} → ${info.get(edge.link.to)?.concept.label}: 테이블 ${edge.link.tables.length}개에서`}
+                {[
+                  `${info.get(edge.link.from)?.concept.label} → ${info.get(edge.link.to)?.concept.label}`,
+                  ...edge.link.relations.map(
+                    (r) =>
+                      `· ${r.label || r.columns.join(', ')} (${byTable.get(r.table)?.name ?? r.table}, ${
+                        r.join ? '측정된 조인' : '분석 판단'
+                      })`,
+                  ),
+                ].join('\n')}
               </title>
             )}
           </path>
@@ -146,7 +156,9 @@ export function ConceptMap({
               key={node.id}
               {...common}
               aria-label={`개념 ${c.concept.label}`}
-              className={`graph-concept${on ? ' lit' : ''}${selected === node.id ? ' selected' : ''}`}
+              className={`graph-concept${on ? ' lit' : ''}${selected === node.id ? ' selected' : ''}${
+                c.isolated ? ' isolated' : ''
+              }`}
               transform={`translate(${node.x} ${node.y})`}
             >
               <circle r={node.r} className="graph-concept-body" />

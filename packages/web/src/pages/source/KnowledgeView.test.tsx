@@ -94,6 +94,26 @@ const snapshot: KnowledgeSnapshot = {
       label: '국가',
       synonyms: ['나라'],
       identifiers: ['dw.sales.country_cd', 'meta.country.cd'],
+      bindings: [
+        {
+          table: 'meta.country',
+          columns: ['cd'],
+          identity: true,
+          join: null,
+          coverage: null,
+          aligned: true,
+        },
+        {
+          table: 'dw.sales',
+          columns: ['country_cd'],
+          identity: false,
+          join: 'j1',
+          coverage: 1,
+          aligned: true,
+        },
+      ],
+      key_size: 1,
+      problems: [],
     },
   ],
   terms: [
