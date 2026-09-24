@@ -130,13 +130,33 @@ const FIGURE: Record<string, string> = {
 
 /** What the model read on the page as a whole: a summary, and each figure with its facts. */
 function PageReading({ analysis }: { analysis: PageAnalysis }) {
+  if (analysis.kind === 'blank' || analysis.kind === 'decorative') {
+    return (
+      <p className="page-reading-empty">
+        <Sparkles size={13} aria-hidden="true" />
+        {analysis.kind === 'blank' ? '빈 쪽입니다' : '장식 쪽입니다'} · 읽을 내용이 없습니다
+      </p>
+    );
+  }
   return (
     <aside className="page-reading" aria-label="AI 분석">
       <h4>
         <Sparkles size={13} aria-hidden="true" />
         AI 분석
+        {analysis.document_type && <em>{analysis.document_type}</em>}
       </h4>
+      {analysis.purpose && <p className="page-purpose">{analysis.purpose}</p>}
       <p>{analysis.summary}</p>
+      {(analysis.key_information?.length ?? 0) > 0 && (
+        <section className="page-figure">
+          <h5>핵심 정보</h5>
+          <ul>
+            {analysis.key_information!.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        </section>
+      )}
       {analysis.figures.map((figure, i) => (
         <section key={i} className="page-figure">
           <h5>
@@ -152,6 +172,16 @@ function PageReading({ analysis }: { analysis: PageAnalysis }) {
           )}
         </section>
       ))}
+      {(analysis.uncertainties?.length ?? 0) > 0 && (
+        <section className="page-figure page-uncertain">
+          <h5>불확실한 점</h5>
+          <ul>
+            {analysis.uncertainties!.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        </section>
+      )}
     </aside>
   );
 }

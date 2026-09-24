@@ -604,3 +604,32 @@
   color: var(--info-ink);
   font-size: 12.5px;
 }
+
+.page-reading h4 em {
+  margin-left: auto;
+  padding: 0 7px;
+  border: 1px solid rgb(var(--teal-rgb) / 40%);
+  border-radius: 6px;
+  color: var(--link);
+  font-size: 10.5px;
+  font-style: normal;
+  font-weight: 500;
+}
+
+.page-purpose {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.page-uncertain h5,
+.page-uncertain li {
+  color: var(--warning-ink);
+}
+
+.page-reading-empty {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}

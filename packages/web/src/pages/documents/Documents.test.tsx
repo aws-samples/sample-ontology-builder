@@ -221,6 +221,11 @@ test('on a page image every mention is a box in place, the chosen one lit', asyn
     image_key: 'pages/00000.png',
     blocks: [{ text, box: { left: 0.1, top: 0.2, width: 0.8, height: 0.05 } }],
     analysis: {
+      kind: 'content',
+      document_type: '보고서',
+      purpose: '3분기 매출 공유',
+      key_information: ['8월이 가장 높다'],
+      uncertainties: ['연도가 없어 어느 해인지 불확실'],
       summary: '3분기 매출 막대그래프',
       figures: [
         {
@@ -285,6 +290,8 @@ test('on a page image every mention is a box in place, the chosen one lit', asyn
   const reading = screen.getByRole('complementary', { name: 'AI 분석' });
   expect(reading).toHaveTextContent('3분기 매출 막대그래프');
   expect(reading).toHaveTextContent('9월 매출이 가장 높다');
+  expect(reading).toHaveTextContent('보고서');
+  expect(reading).toHaveTextContent('연도가 없어 어느 해인지 불확실');
   // The lines read on the page are drawn on request.
   expect(document.querySelector('.segment-line')).toBeNull();
   await userEvent.click(screen.getByLabelText('판독한 줄 보기'));

@@ -37,7 +37,18 @@ export type Figure = {
 };
 
 /** What the page is about, read from its image and text together. */
-export type PageAnalysis = { summary: string; figures: Figure[]; model: string };
+export type PageAnalysis = {
+  /** A blank or decorative page carries nothing to read. */
+  kind?: 'content' | 'blank' | 'decorative';
+  document_type?: string;
+  purpose?: string;
+  summary: string;
+  key_information?: string[];
+  figures: Figure[];
+  /** What the page leaves unclear: "연도가 없어 7월 29일이 어느 해인지 불확실". */
+  uncertainties?: string[];
+  model: string;
+};
 
 /** One segment, light: enough to list pages, pick one, and see where evidence is. */
 export type OutlineItem = {
