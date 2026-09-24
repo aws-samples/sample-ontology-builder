@@ -31,7 +31,7 @@ from knoria_core.documents.model import (
 )
 from knoria_core.knowledge.model import KnowledgeSnapshot
 
-PROMPT_VERSION = "documents-extract-3"
+PROMPT_VERSION = "documents-extract-4"
 MAX_KNOWN_NAMES = 40
 
 
@@ -136,6 +136,13 @@ Rules:
 - Extract what a knowledge graph of this company should hold: named things (products,
   games, teams, people, systems, policies, events, places), their properties and the
   relations between them. Skip generic words ("사용자", "데이터") that name no one thing.
+- Be complete: every name, date, amount, identifier, condition and decision the pages
+  state belongs somewhere (an entity's attribute, a relation, a statement). A segment's
+  `page` notes (document type, key information) were written by a reader of the page:
+  use them to see what matters, but quote the text.
+- What matters depends on the document: in a policy or contract, its parties,
+  obligations, conditions, periods and amounts; in a report or plan, its findings,
+  decisions, owners and dates; in meeting notes, decisions and follow-ups with owners.
 - A segment's text may end with its figures as a reader described them ("[그림: …]"
   and its facts). What only a figure shows is as much the document's as its text;
   quote the figure's lines for it.
@@ -222,8 +229,14 @@ def payload(segments: list[Segment], context: dict[str, Any]) -> dict[str, Any]:
                 **({"page": s.page} if s.page is not None else {}),
                 **({"title": s.title} if s.title else {}),
                 **(
-                    {"page_summary": s.analysis.summary}
-                    if s.analysis and s.analysis.summary
+                    {
+                        "page": {
+                            "document_type": s.analysis.document_type,
+                            "summary": s.analysis.summary,
+                            "key_information": s.analysis.key_information,
+                        }
+                    }
+                    if s.analysis and s.analysis.kind == "content"
                     else {}
                 ),
                 "text": s.text,

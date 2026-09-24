@@ -68,17 +68,26 @@ BATCH_SEGMENTS = 8
 READ_WORKERS = 8
 EXTRACT_WORKERS = 8
 
-READ_PROMPT = (
-    "이 페이지(이미지)에 쓰인 글을 빠짐없이 원문 그대로 옮겨 적어라. 요약하거나 고치지 않는다. "
-    "제목은 #, 표는 마크다운 표로. 그림·도표는 [그림: 무엇인지 한 문장]으로 적는다. "
-    "옮겨 적은 글만 답한다."
-)
+READ_PROMPT = """이 페이지 이미지에 쓰인 글을 빠짐없이, 쓰인 그대로 옮겨 적어라.
 
-ReadFn = Callable[[bytes], str]
+- 페이지의 모든 영역을 위에서 아래로, 왼쪽에서 오른쪽으로: 제목, 본문, 표, 그림의 캡션과 레이블,
+  머리말과 꼬리말, 쪽 번호, 작은 글씨, 도장, 손글씨. 흥미로운 부분만 옮기고 멈추지 않는다.
+- 요약하거나 고치거나 번역하지 않는다. 숫자·이름·식별자는 쓰인 그대로(1,234.56은 1,234.56).
+- 제목은 #, 목록은 목록으로, 표는 모든 행과 열을 마크다운 표로.
+- 그림·도표 자체는 옮기지 않는다(따로 분석한다). 그 안에 쓰인 글자는 옮긴다.
+- 읽을 수 없는 글은 [illegible], 확신이 없는 글은 [uncertain: 추정]으로 표시한다. 추측하지 않는다.
+- 아래 OCR 판독은 참고용이다. 이미지와 다르면 이미지를 따른다. OCR이 빠뜨린 글도 옮긴다.
+
+옮겨 적은 글만 답한다. 설명이나 머리말을 붙이지 않는다.
+"""
+
+# (page image, OCR's reading of it for reference) -> the page's text
+ReadFn = Callable[[bytes, str], str]
 
 
 def read_with_bedrock(model_id: str) -> ReadFn:
-    def read(png: bytes) -> str:
+    def read(png: bytes, reference: str) -> str:
+        prompt = READ_PROMPT + (f"\n<ocr>\n{reference}\n</ocr>" if reference else "")
         response = _bedrock().converse(
             modelId=model_id,
             messages=[
@@ -86,7 +95,7 @@ def read_with_bedrock(model_id: str) -> ReadFn:
                     "role": "user",
                     "content": [
                         {"image": {"format": "png", "source": {"bytes": png}}},
-                        {"text": READ_PROMPT},
+                        {"text": prompt},
                     ],
                 }
             ],
@@ -230,8 +239,8 @@ class DocumentPipeline:
 
         def read_page(index: int) -> Segment:
             segment = segments[index]
-            text = read(prepared.images[index])
             detected = self.ocr_fn(segment.image_key or "") if self.ocr_fn else []
+            text = read(prepared.images[index], "\n".join(line for _, line in detected))
             return segment.model_copy(update={"text": text, "blocks": align(text, detected)})
 
         with ThreadPoolExecutor(max_workers=READ_WORKERS) as pool:

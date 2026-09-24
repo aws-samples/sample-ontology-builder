@@ -62,11 +62,21 @@ class Figure(BaseModel):
     facts: list[str] = []
 
 
+PageKind = Literal["content", "blank", "decorative"]
+
+
 class PageAnalysis(BaseModel):
     """What the page is about, read from its image and text together."""
 
+    # A blank or decorative page (a divider, a background) is described, not read.
+    kind: PageKind = "content"
+    document_type: str = ""  # 운영 계획서, 매출 보고서, 계약서 …
+    purpose: str = ""
     summary: str
     figures: list[Figure] = []
+    # What someone would look for on it: names, dates, amounts, identifiers, terms.
+    key_information: list[str] = []
+    uncertainties: list[str] = []
     model: str = ""
 
 

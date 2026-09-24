@@ -78,7 +78,7 @@ def documents_app(app):
             app.state.knowledge,
             app.state.knowledge_changes,
             "test-model",
-            read_fn=lambda png: "",
+            read_fn=lambda png, reference: "",
             invoke=fake_invoke,
             page_fn=lambda segment, image: PageAnalysis(summary=f"{segment.index}쪽 요약"),
         )
@@ -212,7 +212,7 @@ def test_a_scanned_page_gets_its_words_read_and_its_lines_placed(app, client, pr
 
     from knoria_core.documents.model import Box
 
-    app.state.document_starter._pipeline.read_fn = lambda png: (
+    app.state.document_starter._pipeline.read_fn = lambda png, reference: (
         "라이브운영팀은 game_01_ko 나이트메어를 운영한다.\n"
         "NPU는 첫 결제일이 기준일인 유저를 말한다."
     )
