@@ -1,0 +1,155 @@
+import json
+
+import anyio
+import httpx
+import pytest
+
+from knoria_mcp.server import KnoriaApi, build_server
+
+SNAPSHOT = {
+    "version": 18,
+    "tables": [
+        {
+            "id": "dw.sales",
+            "label": "매출",
+            "description": "결제 건별",
+            "role": "event",
+            "grain": "결제 1건",
+            "columns": [
+                {"name": "amt", "type": "double", "label": "금액", "role": "measure", "values": []}
+            ],
+        }
+    ],
+    "joins": [{"child_table": "dw.sales", "parent_table": "dw.users", "pairs": [["guid", "guid"]]}],
+    "concepts": [{"name": "user", "label": "유저", "synonyms": ["회원"]}],
+    "concept_relations": [{"subject": "payment", "object": "user", "label": "결제한 유저"}],
+    "metrics": [
+        {
+            "id": "dw.sales.arppu",
+            "label": "ARPPU",
+            "description": "",
+            "synonyms": ["객단가"],
+            "table": "dw.sales",
+            "aggregation": "sum",
+            "target_column": "amt",
+            "divide_by": "dw.sales.payers",
+            "status": "valid",
+        },
+        {
+            "id": "dw.sales.broken",
+            "label": "x",
+            "description": "",
+            "synonyms": [],
+            "table": "dw.sales",
+            "aggregation": "sum",
+            "target_column": "amt",
+            "status": "invalid",
+        },
+    ],
+    "terms": [{"term": "term_01", "meaning": "code_04", "synonyms": []}],
+}
+
+
+def serve(questions):
+    """The Knoria API: a question is running once, then answered or asked back."""
+    seen = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path, request.content))
+        path = request.url.path
+        if path == "/projects/p1/knowledge":
+            return httpx.Response(200, json={"snapshot": SNAPSHOT})
+        if path == "/projects":
+            return httpx.Response(403, json={"detail": "이 작업을 할 권한이 없습니다."})
+        if request.method == "POST":
+            return httpx.Response(202, json={"id": "q1", "status": "running"})
+        return httpx.Response(200, json=questions.pop(0))
+
+    client = httpx.Client(base_url="http://knoria", transport=httpx.MockTransport(handle))
+    return build_server(KnoriaApi(client), wait_s=10), seen
+
+
+def call(server, name, **arguments):
+    result = anyio.run(server.call_tool, name, arguments)
+    return result.structured_content or json.loads(result.content[0].text)
+
+
+@pytest.fixture(autouse=True)
+def fast(monkeypatch):
+    monkeypatch.setattr("knoria_mcp.server.POLL_S", 0)
+
+
+def test_metrics_are_the_checked_ones_with_what_they_compute():
+    server, _ = serve([])
+    found = call(server, "list_metrics", project_id="p1")
+    assert found["knowledge_version"] == 18
+    assert found["metrics"] == [
+        {
+            "id": "dw.sales.arppu",
+            "label": "ARPPU",
+            "description": "",
+            "synonyms": ["객단가"],
+            "table": "dw.sales",
+            "computes": "sum(amt) / dw.sales.payers",
+        }
+    ]
+    assert found["terms"][0]["term"] == "term_01"
+    described = call(server, "describe_knowledge", project_id="p1")
+    assert described["joins"] == [{"from": "dw.sales", "to": "dw.users", "on": [["guid", "guid"]]}]
+    table = call(server, "describe_knowledge", project_id="p1", table="dw.sales")
+    assert table["columns"][0]["label"] == "금액"
+
+
+def test_a_question_is_answered_with_the_sql_knoria_compiled():
+    answered = {
+        "id": "q1",
+        "status": "answered",
+        "answer": {
+            "columns": ["매출"],
+            "rows": [["100"]],
+            "sql": "SELECT sum(amt) FROM dw.sales",
+            "notes": ["테스트 유저는 뺐습니다."],
+            "message": "",
+            "knowledge_version": 18,
+        },
+    }
+    server, seen = serve([{"id": "q1", "status": "running"}, answered])
+    found = call(server, "ask", project_id="p1", question="7월 매출")
+    assert found["status"] == "answered"
+    assert found["rows"] == [["100"]]
+    assert found["sql"].startswith("SELECT")
+    assert found["notes"] == ["테스트 유저는 뺐습니다."]
+    assert json.loads(seen[0][2]) == {"question": "7월 매출"}
+
+
+def test_asked_back_the_options_come_back_and_a_choice_is_a_reply():
+    asked_back = {
+        "id": "q1",
+        "status": "needs_clarification",
+        "answer": {
+            "clarification": {
+                "term": "term_01",
+                "question": "어느 게임인가요?",
+                "options": [{"label": "game_01_ko", "meaning": "code_04"}],
+            },
+            "message": "",
+        },
+    }
+    server, seen = serve([asked_back, {"id": "q2", "status": "answered", "answer": {}}])
+    found = call(server, "ask", project_id="p1", question="term_01 매출")
+    assert found["clarification"]["options"] == [
+        {"option": 0, "label": "game_01_ko", "meaning": "code_04"}
+    ]
+    replied = call(server, "reply", project_id="p1", question_id="q1", option=0)
+    assert replied["status"] == "answered"
+    assert (seen[-2][0], seen[-2][1], json.loads(seen[-2][2])) == (
+        "POST",
+        "/projects/p1/questions/q1/reply",
+        {"option": 0},
+    )
+
+
+def test_what_the_person_may_not_do_is_said_not_hidden():
+    server, _ = serve([])
+    with pytest.raises(Exception, match="403"):
+        call(server, "list_projects")

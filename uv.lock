@@ -6,6 +6,7 @@ requires-python = ">=3.14"
 members = [
     "knoria-api",
     "knoria-core",
+    "knoria-mcp",
     "knoria-steward",
 ]
 
@@ -580,6 +581,21 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [{ name = "moto", extras = ["glue", "sts"], specifier = ">=5.2.3" }]
+
+[[package]]
+name = "knoria-mcp"
+version = "0.1.0"
+source = { editable = "packages/mcp" }
+dependencies = [
+    { name = "httpx" },
+    { name = "mcp" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.28.1" },
+    { name = "mcp", specifier = ">=2.1.1,<3" },
+]
 
 [[package]]
 name = "knoria-steward"
