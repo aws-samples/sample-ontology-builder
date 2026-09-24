@@ -1519,26 +1519,6 @@ li[data-state='active'] .step-mark {
   padding: 0;
 }
 
-.proposal-diff > div {
-  padding: 7px 10px;
-  border-radius: 9px;
-  background: rgb(var(--shine-rgb) / 4%);
-}
-
-.proposal-diff > div + div {
-  background: var(--warning-soft);
-}
-
-.proposal-diff dt {
-  color: var(--muted);
-  font-size: 10.5px;
-}
-
-.proposal-diff dd {
-  margin: 0;
-  font-size: 12px;
-}
-
 .proposal-why {
   padding: 0 11px 10px;
 }
@@ -2176,4 +2156,64 @@ li[data-state='active'] .step-mark {
   padding-left: 16px;
   color: var(--muted);
   font-size: 12px;
+}
+
+/* A proposal: where it came from, what it changes, and the choice, inside the card */
+.item > .proposal-actions {
+  padding: 0 11px 11px;
+}
+
+.proposal-origin {
+  color: var(--warning-ink);
+  font-size: 11px;
+}
+
+.proposal-now {
+  display: grid;
+  gap: 1px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: rgb(var(--shine-rgb) / 4%);
+  font-size: 12px;
+}
+
+.proposal-now span {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.proposal-changes-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 11.5px;
+}
+
+.proposal-changes-table th,
+.proposal-changes-table td {
+  padding: 5px 8px;
+  border-bottom: 1px solid rgb(var(--shine-rgb) / 7%);
+  text-align: left;
+  vertical-align: top;
+}
+
+.proposal-changes-table thead th:first-child {
+  width: 26%;
+}
+
+.proposal-changes-table thead th {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.proposal-changes-table tbody th {
+  color: var(--muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.proposal-changes-table td:last-child {
+  background: var(--warning-soft);
+  color: var(--warning-ink);
 }

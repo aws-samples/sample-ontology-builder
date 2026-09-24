@@ -11,7 +11,14 @@ import {
   type TermKnowledge,
 } from '../../lib/knowledge';
 import { LANES, laneOf } from '../../lib/knowledge-map';
-import { CodeValues, Coverage, Filter, matches } from './inspector-parts';
+import {
+  CodeValues,
+  Coverage,
+  Filter,
+  ProposalDiff,
+  ProposalOrigin,
+  matches,
+} from './inspector-parts';
 import { LIST_TITLE, type Focus, type KnowledgeScope, type ListKind } from './knowledge-focus';
 import { DraftButton, PendingChanges, TermEdit } from './KnowledgeEditor';
 
@@ -197,7 +204,11 @@ export function KnowledgeList({
       {list === 'proposals' && (
         <>
           <PendingChanges projectId={scope.snapshot.project_id} snapshot={scope.snapshot} />
-          <Proposals proposals={proposalsOf(scope.tables, scope.metrics)} onFocus={onFocus} />
+          <Proposals
+            projectId={scope.snapshot.project_id}
+            proposals={proposalsOf(scope.tables, scope.metrics)}
+            onFocus={onFocus}
+          />
         </>
       )}
     </div>
@@ -374,15 +385,27 @@ function Terms({
 }
 
 /** What the latest analysis saw differently from the knowledge in use. */
-function Proposals({ proposals, onFocus }: { proposals: Proposal[]; onFocus: Go }) {
+function Proposals({
+  projectId,
+  proposals,
+  onFocus,
+}: {
+  projectId: string;
+  proposals: Proposal[];
+  onFocus: Go;
+}) {
   if (!proposals.length) {
     return <p className="inspector-note">검토할 제안이 없습니다.</p>;
   }
+  const sources = [...new Set(proposals.flatMap((p) => (p.table ? [p.table.source_id] : [])))];
   return (
     <>
+      {sources.map((sourceId) => (
+        <ProposalOrigin key={sourceId} projectId={projectId} sourceId={sourceId} />
+      ))}
       <p className="inspector-note">
-        다시 분석한 결과가 지금 쓰는 지식과 다른 곳입니다. 지금 정의는 그대로 쓰이고, 제안은
-        승인해야 바뀝니다.
+        재분석이 이미 쓰고 있는 정의와 다르게 본 곳입니다. 지금 정의가 그대로 쓰이고, 제안은
+        받아들여야 바뀝니다. 다음 재분석은 제안을 새로 만듭니다.
       </p>
       <ul className="item-list">
         {proposals.map((p) =>
@@ -403,28 +426,19 @@ function Proposals({ proposals, onFocus }: { proposals: Proposal[]; onFocus: Go 
                 </span>
                 <ChevronRight size={14} className="item-chevron" aria-hidden="true" />
               </button>
-              <dl className="proposal-diff">
-                <div>
-                  <dt>지금 정의</dt>
-                  <dd>{describeMetric(p.metric, p.table)}</dd>
-                </div>
-                <div>
-                  <dt>다시 분석한 정의</dt>
-                  <dd>{describeMetric(p.metric.proposed!, p.table)}</dd>
-                </div>
-              </dl>
+              <ProposalDiff metric={p.metric} table={p.table} />
               <div className="proposal-actions">
                 <DraftButton
                   change={{ kind: 'proposal.accept', metric: p.metric.id }}
                   tone="accept"
                 >
-                  새 정의로
+                  제안대로 바꾸기
                 </DraftButton>
                 <DraftButton
                   change={{ kind: 'proposal.reject', metric: p.metric.id }}
                   tone="reject"
                 >
-                  지금대로
+                  지금 정의 유지
                 </DraftButton>
               </div>
             </li>

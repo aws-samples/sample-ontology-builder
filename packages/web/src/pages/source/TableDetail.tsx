@@ -25,7 +25,14 @@ import {
   type TableKnowledge,
 } from '../../lib/knowledge';
 import { orderedColumns } from '../../lib/knowledge-map';
-import { CodeValues, Coverage, Filter, matches, useRevealed } from './inspector-parts';
+import {
+  CodeValues,
+  Coverage,
+  Filter,
+  ProposalDiff,
+  matches,
+  useRevealed,
+} from './inspector-parts';
 import type { Focus, TableTab } from './knowledge-focus';
 import { ColumnEdit, DraftButton, MetricAddButton, MetricEdit, TableEdit } from './KnowledgeEditor';
 
@@ -125,6 +132,7 @@ export function TableDetail({
         {tab === 'overview' && <Overview table={table} />}
         {tab === 'metrics' && (
           <Metrics
+            projectId={snapshot.project_id}
             table={table}
             metrics={metrics}
             item={item}
@@ -252,11 +260,13 @@ function Overview({ table }: { table: TableKnowledge }) {
 }
 
 function Metrics({
+  projectId,
   table,
   metrics,
   item,
   onToggle,
 }: {
+  projectId: string;
   table: TableKnowledge;
   metrics: MetricKnowledge[];
   item?: string;
@@ -277,6 +287,7 @@ function Metrics({
         {shown.map((metric) => (
           <MetricItem
             key={metric.id}
+            projectId={projectId}
             metric={metric}
             table={table}
             open={item === metric.id}
@@ -289,11 +300,13 @@ function Metrics({
 }
 
 function MetricItem({
+  projectId,
   metric,
   table,
   open,
   onToggle,
 }: {
+  projectId: string;
   metric: MetricKnowledge;
   table: TableKnowledge;
   open: boolean;
@@ -359,26 +372,15 @@ function MetricItem({
           {metric.status === 'invalid' && (
             <p className="metric-problem">사용 안 함: {metric.problems.join(', ')}</p>
           )}
-          {metric.proposed && (
-            <dl className="proposal-diff">
-              <div>
-                <dt>지금 정의</dt>
-                <dd>{describeMetric(metric, table)}</dd>
-              </div>
-              <div>
-                <dt>다시 분석한 정의</dt>
-                <dd>{describeMetric(metric.proposed, table)}</dd>
-              </div>
-            </dl>
-          )}
+          {metric.proposed && <ProposalDiff metric={metric} table={table} projectId={projectId} />}
           <div className="item-edit">
             {metric.proposed && (
               <>
                 <DraftButton change={{ kind: 'proposal.accept', metric: metric.id }} tone="accept">
-                  새 정의로
+                  제안대로 바꾸기
                 </DraftButton>
                 <DraftButton change={{ kind: 'proposal.reject', metric: metric.id }} tone="reject">
-                  지금대로
+                  지금 정의 유지
                 </DraftButton>
               </>
             )}

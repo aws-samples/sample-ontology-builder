@@ -70,6 +70,16 @@ export function useLatestAnalysis(projectId: string, sourceId: string) {
   });
 }
 
+/** The source's latest analysis that published knowledge: where the current proposals come from. */
+export function usePublishedAnalysis(projectId: string, sourceId: string) {
+  return useQuery({
+    queryKey: ['analyses', projectId, sourceId],
+    queryFn: () => analysesApi.list(projectId, sourceId),
+    select: (data) =>
+      data.analyses.find((run) => run.status === 'succeeded' && run.knowledge_version !== null),
+  });
+}
+
 export function AnalysisProgress({
   projectId,
   sourceId,

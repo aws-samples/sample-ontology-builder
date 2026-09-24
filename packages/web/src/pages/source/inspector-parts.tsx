@@ -1,6 +1,14 @@
 import { Search } from 'lucide-react';
+import { usePublishedAnalysis } from './AnalysisProgress';
 import { useEffect, useRef } from 'react';
-import type { CodeDomain, ColumnKnowledge } from '../../lib/knowledge';
+import {
+  describeMetric,
+  metricDifferences,
+  type CodeDomain,
+  type ColumnKnowledge,
+  type MetricKnowledge,
+  type TableKnowledge,
+} from '../../lib/knowledge';
 
 /** Scrolls the opened item into view when something else (the map, a list) opened it. */
 export function useRevealed<T extends HTMLElement>(open: boolean) {
@@ -76,5 +84,68 @@ export function Coverage({ share, partial }: { share: number | null; partial: bo
       </span>
       {Math.round(share * 100)}%
     </span>
+  );
+}
+
+const analysedAt = new Intl.DateTimeFormat('ko', { dateStyle: 'medium', timeStyle: 'short' });
+
+/**
+ * Where a source's proposals come from. A re-analysis that finds a definition different
+ * from the published one keeps it beside it; the next re-analysis replaces them all, so
+ * they are always its latest analysis's.
+ */
+export function ProposalOrigin({ projectId, sourceId }: { projectId: string; sourceId: string }) {
+  const run = usePublishedAnalysis(projectId, sourceId).data;
+  if (!run) return null;
+  return (
+    <p className="proposal-origin">
+      {analysedAt.format(new Date(run.started_at))} 재분석
+      {run.knowledge_version !== null && ` (지식 v${run.knowledge_version}로 반영)`}에서 나온 제안
+    </p>
+  );
+}
+
+/** A proposed metric definition beside the one in use: only the parts that change. */
+export function ProposalDiff({
+  metric,
+  table,
+  projectId,
+}: {
+  metric: MetricKnowledge;
+  table: TableKnowledge | undefined;
+  /** Given, the proposal says which analysis it came from. */
+  projectId?: string;
+}) {
+  const proposed = metric.proposed!;
+  const differences = metricDifferences(metric, proposed, table);
+  return (
+    <div className="proposal-diff">
+      {projectId && table && <ProposalOrigin projectId={projectId} sourceId={table.source_id} />}
+      <p className="proposal-now">
+        <span>지금 정의</span>
+        {describeMetric(metric, table)}
+      </p>
+      <table className="proposal-changes-table">
+        <thead>
+          <tr>
+            <th scope="col">바뀌는 것</th>
+            <th scope="col">지금</th>
+            <th scope="col">제안</th>
+          </tr>
+        </thead>
+        <tbody>
+          {differences.map((d) => (
+            <tr key={d.what}>
+              <th scope="row">{d.what}</th>
+              <td>{d.now}</td>
+              <td>{d.proposed}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {proposed.description && proposed.description !== metric.description && (
+        <p className="inspector-note">제안의 설명: {proposed.description}</p>
+      )}
+    </div>
   );
 }

@@ -340,3 +340,40 @@ export function exclusionHeldBack(table: TableKnowledge): string {
     ? '기준정보 표는 이름을 주는 표라 행을 빼지 않습니다.'
     : '예외 표시라 하기엔 해당 행이 많습니다.';
 }
+
+/** One part of a metric's definition that a proposal changes, in words. */
+export type MetricDifference = { what: string; now: string; proposed: string };
+
+/**
+ * What a proposal changes, part by part: the parts a re-analysis compares (how it adds
+ * up, over what, under which conditions, by which time). A one-line description can read
+ * the same for both when only the time basis moved.
+ */
+export function metricDifferences(
+  now: MetricKnowledge,
+  proposed: MetricKnowledge,
+  table: TableKnowledge | undefined,
+): MetricDifference[] {
+  const column = (name: string | null) => (name ? columnName(table, name) : '없음');
+  const conditions = (m: MetricKnowledge) =>
+    m.filters.length
+      ? m.filters
+          .map(
+            (f) =>
+              `${columnName(table, f.column)} ${f.op} ${Array.isArray(f.value) ? f.value.join(', ') : f.value}`,
+          )
+          .join(' · ')
+      : '없음';
+  const parts: [string, (m: MetricKnowledge) => string][] = [
+    ['계산', (m) => AGGREGATION[m.aggregation]],
+    [
+      '대상',
+      (m) => (m.aggregation === 'count' && !m.target_column ? '행' : column(m.target_column)),
+    ],
+    ['조건', conditions],
+    ['시간 기준', (m) => column(m.time_column)],
+  ];
+  return parts
+    .map(([what, show]) => ({ what, now: show(now), proposed: show(proposed) }))
+    .filter((d) => d.now !== d.proposed);
+}
