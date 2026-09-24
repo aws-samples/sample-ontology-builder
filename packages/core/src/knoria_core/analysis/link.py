@@ -51,8 +51,10 @@ PARTIAL_PARENT_KEYS = 50
 CHILD_MEASURE_ROWS = 1_000_000
 
 # Placeholders warehouses write instead of NULL. They are not values of any domain.
+# Written for "no value" by convention. Not "NA": that is a code (North America, Namibia),
+# and a column that means "no value" by it says so in its profile (no_value_marker).
 SENTINELS = frozenset(
-    {"_", "-", "--", "?", "null", "NULL", "(null)", "N/A", "n/a", "NA", "none", "None"}
+    {"_", "-", "--", "?", "null", "NULL", "(null)", "N/A", "n/a", "none", "None"}
 )
 
 _KEY_TYPES = ("string", "varchar", "char", "int", "bigint", "smallint", "tinyint")

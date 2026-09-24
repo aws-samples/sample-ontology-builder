@@ -233,3 +233,9 @@ def test_a_reference_covering_part_of_its_child_joins_when_many_keys_match():
     # The same coverage from a handful of keys is coincidence.
     judge(rel, partial.model_copy(update={"parent_matched_rows": 6}))
     assert rel.status == "shared_domain"
+
+
+def test_na_is_a_code_not_a_missing_value():
+    from knoria_core.analysis.link import SENTINELS
+
+    assert "NA" not in SENTINELS and "N/A" in SENTINELS
