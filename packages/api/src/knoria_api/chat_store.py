@@ -45,9 +45,9 @@ class ChatMessage(BaseModel):
 
 
 class ChatAbout(BaseModel):
-    """What a conversation started from: an answer, or a document."""
+    """What a conversation started from: an answer, a document, or a concept."""
 
-    kind: Literal["question", "document"]
+    kind: Literal["question", "document", "concept"]
     id: str
     title: str
 

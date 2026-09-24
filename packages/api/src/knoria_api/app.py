@@ -7,6 +7,7 @@ from knoria_api import (
     knowledge,
     knowledge_changes,
     knowledge_chat,
+    knowledge_impact,
     projects,
     questions,
     sources,
@@ -205,5 +206,6 @@ def create_app(
     app.include_router(questions.router)
     app.include_router(knowledge_changes.router)
     app.include_router(knowledge_chat.router)
+    app.include_router(knowledge_impact.router)
     app.include_router(documents.router)
     return app

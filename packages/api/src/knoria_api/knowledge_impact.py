@@ -1,0 +1,178 @@
+"""What a change would do, shown before anyone applies it.
+
+The candidate knowledge is the active version with the change applied, as applying would
+make it. Its reach is every record it adds, removes or changes and what rests on them;
+its effect on answers is the questions people asked, compiled again on it. Where a
+question's SQL differs, both are run (a few, in parallel, within the request's time) and
+their results compared, so a reviewer sees "12 read, 2 answer differently" with the
+numbers, and a confirmed question that would change is called out before it does.
+"""
+
+from concurrent.futures import ThreadPoolExecutor, wait
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from knoria_api.access import require_whole_data
+from knoria_api.auth import CurrentPrincipal
+from knoria_api.change_store import ChangeRepository
+from knoria_api.knowledge import Knowledge
+from knoria_api.knowledge_changes import pending_set
+from knoria_api.knowledge_store import load_snapshot
+from knoria_api.projects import Repository as ProjectRepo
+from knoria_api.question_store import QuestionRepository
+from knoria_api.questions import QuestionRunner
+from knoria_api.sources import Artifacts
+from knoria_core.analysis.athena import QueryResult
+from knoria_core.knowledge.edit import Change, EditError, apply_changes
+from knoria_core.knowledge.impact import Asked, Reached, Reread, reached, reread
+from knoria_core.query.evaluate import same_result
+
+router = APIRouter(prefix="/projects/{project_id}/knowledge/impact", tags=["knowledge"])
+
+QUESTIONS = 300  # the newest asked, read again
+COMPARED = 6  # differing questions whose results are run and compared
+BUDGET_S = 20.0  # within the API's time
+SHOWN_ROWS = 5
+SHOWN_REACH = 80
+
+
+class ImpactInput(BaseModel):
+    changes: list[Change] = Field(default=[], max_length=100)
+    # Waiting change sets applied with them, as they are.
+    applies: list[str] = Field(default=[], max_length=100)
+    # Compare the results of questions whose SQL differs; off, only SQL is compared.
+    run: bool = True
+
+
+class Compared(BaseModel):
+    columns: list[str] = []
+    before: list[list[str | None]] = []
+    after: list[list[str | None]] = []
+    same: bool | None = None
+    error: str = ""
+
+
+class RereadResult(Reread):
+    compared: Compared | None = None
+
+
+class Impact(BaseModel):
+    base_version: int
+    reached: list[Reached]
+    reached_total: int
+    questions_read: int
+    counts: dict[str, int]
+    # Questions whose reading differs, most serious first; confirmed ones before others.
+    differing: list[RereadResult]
+    # No confirmed question breaks or answers differently.
+    safe: bool
+
+
+def _changes(request: Request) -> ChangeRepository:
+    return request.app.state.knowledge_changes
+
+
+def _questions(request: Request) -> QuestionRepository:
+    return request.app.state.questions
+
+
+def _runner(request: Request) -> QuestionRunner:
+    return request.app.state.question_runner
+
+
+Changes = Annotated[ChangeRepository, Depends(_changes)]
+Questions = Annotated[QuestionRepository, Depends(_questions)]
+Runner = Annotated[QuestionRunner, Depends(_runner)]
+
+
+def _asked(questions: QuestionRepository, project_id: str) -> list[Asked]:
+    """The newest question of each wording that was answered with a QuerySpec."""
+    found: dict[str, Asked] = {}
+    for q in questions.list(project_id, QUESTIONS):
+        spec = q.answer.spec if q.answer else None
+        if spec is None or q.answer.status != "answered":
+            continue
+        key = " ".join(q.question.split())
+        if key in found:
+            found[key].confirmed = found[key].confirmed or bool(q.remembered)
+            continue
+        found[key] = Asked(q.id, q.question, spec, confirmed=bool(q.remembered))
+    return list(found.values())
+
+
+def _compare(run, reading: Reread) -> Compared:
+    try:
+        before = run(reading.table, reading.before_sql)
+        after = run(reading.table, reading.after_sql)
+    except Exception as error:
+        return Compared(error=f"{type(error).__name__}: {error}"[:300])
+    return Compared(
+        columns=after.columns,
+        before=[list(r) for r in before.rows[:SHOWN_ROWS]],
+        after=[list(r) for r in after.rows[:SHOWN_ROWS]],
+        same=same_result(before, QueryResult(after.columns, after.rows, 0)),
+    )
+
+
+@router.post("")
+def impact(
+    project_id: str,
+    body: ImpactInput,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    knowledge: Knowledge,
+    artifacts: Artifacts,
+    changes: Changes,
+    questions: Questions,
+    runner: Runner,
+) -> Impact:
+    require_whole_data(projects, project_id, principal.sub)
+    version = knowledge.active(project_id)
+    if version is None:
+        raise HTTPException(409, "아직 반영된 지식이 없습니다.")
+    before = load_snapshot(artifacts, version)
+    together = [c for i in body.applies for c in pending_set(changes, project_id, i).changes]
+    try:
+        after = apply_changes(before, [*together, *body.changes])
+    except EditError as error:
+        raise HTTPException(422, str(error)) from error
+
+    found = reached(before, after)
+    asked = _asked(questions, project_id)
+    readings = reread(before, after, asked)
+    counts = {
+        how: sum(r.how == how for r in readings) for how in ("same", "changes", "breaks", "mends")
+    }
+    differing = [RereadResult(**r.model_dump()) for r in readings if r.how != "same"]
+
+    if body.run:
+        to_run = [r for r in differing if r.how == "changes"][:COMPARED]
+        run = runner.sql_runner(project_id, after)
+        pool = ThreadPoolExecutor(max_workers=COMPARED)
+        futures = {pool.submit(_compare, run, r): r for r in to_run}
+        done, _ = wait(futures, timeout=BUDGET_S)
+        for future, r in futures.items():
+            r.compared = (
+                future.result() if future in done else Compared(error="시간 안에 세지 못했습니다.")
+            )
+        pool.shutdown(wait=False, cancel_futures=True)
+
+    safe = not any(
+        r.confirmed
+        and (
+            r.how == "breaks"
+            or (r.how == "changes" and (r.compared is None or r.compared.same is not True))
+        )
+        for r in differing
+    )
+    return Impact(
+        base_version=before.version,
+        reached=found[:SHOWN_REACH],
+        reached_total=len(found),
+        questions_read=len(readings),
+        counts=counts,
+        differing=differing[:40],
+        safe=safe,
+    )

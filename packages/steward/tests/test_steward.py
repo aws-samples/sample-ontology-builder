@@ -267,3 +267,19 @@ def test_the_steward_reads_a_documents_analysis_where_documents_are_kept_and_ask
     assert "신규 캐릭터 출시" in json.dumps(read, ensure_ascii=False)
     [asked] = chat["messages"][-1]["questions"]
     assert [o["label"] for o in asked["options"]] == ["released_in", "belongs_to_game"]
+
+
+def test_a_conversation_about_a_concept_starts_from_what_is_known_of_it(services):
+    from knoria_core.knowledge.model import Concept
+
+    snapshot = SNAPSHOT.model_copy(update={"concepts": [Concept(name="character", label="캐릭터")]})
+    services.snapshot = lambda project_id, user: snapshot
+    services.model = Scripted("캐릭터는 두 테이블에 묶여 있습니다.")
+    events = talk(
+        services,
+        {"project_id": "p", "message": "넓혀 줘", "about": {"kind": "concept", "id": "character"}},
+    )
+    chat = events[-1]["chat"]
+    assert chat["about"] == {"kind": "concept", "id": "character", "title": "캐릭터"}
+    stored = services.chats.get("p", chat["id"])
+    assert "개념 '캐릭터'" in load_transcript(services.artifacts, stored)[0]["content"][0]["text"]

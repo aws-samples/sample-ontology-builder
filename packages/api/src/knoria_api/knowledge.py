@@ -1,15 +1,24 @@
-"""The project's active knowledge and its versions."""
+"""The project's active knowledge and its versions: what each version changed and where
+it came from, going back to an earlier one, and what is new lately."""
 
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from knoria_api.access import Role, require
+from knoria_api.access import Role, require, require_whole_data
 from knoria_api.auth import CurrentPrincipal
-from knoria_api.knowledge_store import KnowledgeRepository, KnowledgeVersion, load_snapshot
+from knoria_api.change_store import ChangeRepository
+from knoria_api.knowledge_store import (
+    KnowledgeRepository,
+    KnowledgeVersion,
+    load_snapshot,
+    publish_version,
+)
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.sources import Artifacts
+from knoria_core.knowledge.impact import Reached, reached
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.firewall import visible
 
@@ -76,4 +85,158 @@ def knowledge_version(
     snapshot = load_snapshot(artifacts, version)
     return ActiveKnowledge(
         version=version, snapshot=visible(snapshot, projects.scope_of(project_id, principal.sub))
+    )
+
+
+def _version(knowledge: KnowledgeRepository, project_id: str, number: int) -> KnowledgeVersion:
+    version = next((v for v in knowledge.list(project_id) if v.version == number), None)
+    if version is None:
+        raise HTTPException(404, "그 버전의 지식이 없습니다.")
+    return version
+
+
+class ChangeSource(BaseModel):
+    """A change set a version applied: what it was and where it came from."""
+
+    id: str
+    title: str
+    origin: str
+    author: str
+
+
+class VersionChanges(BaseModel):
+    version: KnowledgeVersion
+    # The version it follows; none for the first.
+    previous: int | None
+    sources: list[ChangeSource]
+    reached: list[Reached]
+
+
+def _changes(request: Request) -> ChangeRepository:
+    return request.app.state.knowledge_changes
+
+
+Changes = Annotated[ChangeRepository, Depends(_changes)]
+
+
+@router.get("/versions/{number}/changes")
+def version_changes(
+    project_id: str,
+    number: int,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    knowledge: Knowledge,
+    artifacts: Artifacts,
+    changes: Changes,
+) -> VersionChanges:
+    """What the version changed from the one before it, as its reader may see it."""
+    require(projects, project_id, principal.sub, Role.VIEWER)
+    scope = projects.scope_of(project_id, principal.sub)
+    version = _version(knowledge, project_id, number)
+    earlier = [v for v in knowledge.list(project_id) if v.version < number]
+    previous = max(earlier, key=lambda v: v.version) if earlier else None
+    after = visible(load_snapshot(artifacts, version), scope)
+    before = (
+        visible(load_snapshot(artifacts, previous), scope)
+        if previous
+        else after.model_copy(
+            update={
+                "tables": [],
+                "joins": [],
+                "code_domains": [],
+                "concepts": [],
+                "concept_relations": [],
+                "relation_types": [],
+                "metrics": [],
+                "terms": [],
+            }
+        )
+    )
+    sources = []
+    for part in version.origin.split(","):
+        if part.startswith("change:") and (change := changes.get(project_id, part[7:])):
+            sources.append(
+                ChangeSource(
+                    id=change.id, title=change.title, origin=change.origin, author=change.author
+                )
+            )
+    return VersionChanges(
+        version=version,
+        previous=previous.version if previous else None,
+        sources=sources,
+        reached=reached(before, after),
+    )
+
+
+@router.post("/versions/{number}/restore")
+def restore_version(
+    project_id: str,
+    number: int,
+    request: Request,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    knowledge: Knowledge,
+    artifacts: Artifacts,
+) -> KnowledgeVersion:
+    """Go back to an earlier version: published again as the newest, so going back is a
+    version too, and going forward again is one more."""
+    require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
+    active = knowledge.active(project_id)
+    if active is None:
+        raise HTTPException(409, "아직 반영된 지식이 없습니다.")
+    if number == active.version:
+        raise HTTPException(409, "이미 지금 버전입니다.")
+    earlier = load_snapshot(artifacts, _version(knowledge, project_id, number))
+    restored = earlier.model_copy(
+        update={"version": active.version + 1, "created_at": datetime.now(UTC)}
+    )
+    version = publish_version(
+        artifacts,
+        knowledge,
+        restored,
+        origin=f"restore:{number}",
+        applied="approved",
+        replaces=active.version,
+    )
+    if version.version != active.version:
+        request.app.state.graph_loader(project_id, version.version)
+    return version
+
+
+class Recent(BaseModel):
+    """What the knowledge gained lately: since the version active `days` ago."""
+
+    since: int | None
+    reached: list[Reached]
+
+
+@router.get("/recent")
+def recent_knowledge(
+    project_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    knowledge: Knowledge,
+    artifacts: Artifacts,
+    days: int = 7,
+) -> Recent:
+    require(projects, project_id, principal.sub, Role.VIEWER)
+    scope = projects.scope_of(project_id, principal.sub)
+    active = knowledge.active(project_id)
+    versions = sorted(knowledge.list(project_id), key=lambda v: v.version)
+    if active is None or not versions:
+        return Recent(since=None, reached=[])
+    cutoff = datetime.now(UTC) - timedelta(days=days)
+    # The version people had then; the first analysis is not "new" to anyone.
+    before = [v for v in versions if v.created_at <= cutoff] or versions[:1]
+    base = before[-1]
+    if base.version == active.version:
+        return Recent(since=base.version, reached=[])
+    found = reached(
+        visible(load_snapshot(artifacts, base), scope),
+        visible(load_snapshot(artifacts, active), scope),
+    )
+    shown = {"concept", "relation", "relation_type", "metric", "term"}
+    return Recent(
+        since=base.version,
+        reached=[r for r in found if r.kind in shown and r.how in ("added", "changed")],
     )

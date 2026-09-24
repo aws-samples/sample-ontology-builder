@@ -48,7 +48,7 @@ Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 
 
 class TurnAbout(BaseModel):
-    kind: Literal["question", "document"]
+    kind: Literal["question", "document", "concept"]
     id: str
 
 
@@ -103,6 +103,12 @@ def _about(services: Services, project_id: str, user: str, about: TurnAbout) -> 
         if question is None or question.asked_by != user:
             raise HTTPException(404, "질문을 찾을 수 없습니다.")
         return ChatAbout(kind="question", id=question.id, title=question.question)
+    if about.kind == "concept":
+        snapshot = services.snapshot(project_id, user)
+        concept = next((c for c in snapshot.concepts if c.name == about.id), None)
+        if concept is None:
+            raise HTTPException(404, "개념을 찾을 수 없습니다.")
+        return ChatAbout(kind="concept", id=concept.name, title=concept.label)
     document = services.documents.get(project_id, about.id)
     if document is None:
         raise HTTPException(404, "문서를 찾을 수 없습니다.")
@@ -117,6 +123,13 @@ def _opening(services: Services, chat: KnowledgeChat) -> str:
     if about.kind == "question":
         question = services.questions.get(chat.project_id, about.id)
         return _question_context(question) if question else f"질문: {about.title}"
+    if about.kind == "concept":
+        return (
+            f"이 대화는 개념 '{about.title}'({about.id})에서 시작했습니다. 사람은 이 개념을 넓히려 "
+            "합니다. look_up concept로 지금 아는 것(어디에 묶였는지, 관계)을 읽고, 문서와 대기 "
+            "변경에서 이 개념에 대해 말한 것을 찾아, 더할 수 있는 관계·용어·지표를 근거와 함께 "
+            "제안하세요."
+        )
     return (
         f"이 대화는 문서 '{about.title}'(id {about.id})에서 시작했습니다. 사람은 이 문서의 "
         "분석과 이 문서에서 온 대기 변경을 검토하려 합니다. 먼저 look_up document로 "
