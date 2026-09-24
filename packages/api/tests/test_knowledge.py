@@ -48,7 +48,7 @@ def test_the_first_analysis_is_applied_automatically(client, project_id, as_user
     assert all(m["status"] == "valid" for m in body["snapshot"]["metrics"])
 
 
-def test_reanalysis_makes_a_new_version_and_keeps_other_sources(
+def test_a_reanalysis_keeps_other_sources_and_makes_a_version_only_for_a_change(
     client, project_id, as_user, connector
 ):
     first = connect(client, project_id, as_user, "A")
@@ -63,10 +63,15 @@ def test_reanalysis_makes_a_new_version_and_keeps_other_sources(
         "refund_txn",
     }
 
+    # Analysed again over the same data, it finds the same: no new version.
     client.post(f"/projects/{project_id}/sources/{second['id']}/analyses", headers=as_user("alice"))
     body = active(client, project_id, as_user).json()
-    assert body["version"]["version"] == 3
+    assert body["version"]["version"] == 2
     assert {t["source_id"] for t in body["snapshot"]["tables"]} == {first["id"], second["id"]}
+    # A table more is a change, and a version.
+    connector.tables = ["refund_txn", "user_mst"]
+    client.post(f"/projects/{project_id}/sources/{second['id']}/capture", headers=as_user("alice"))
+    client.post(f"/projects/{project_id}/sources/{second['id']}/analyses", headers=as_user("alice"))
     versions = client.get(
         f"/projects/{project_id}/knowledge/versions", headers=as_user("alice")
     ).json()["versions"]

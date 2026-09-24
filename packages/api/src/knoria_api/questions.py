@@ -2,13 +2,16 @@
 
 A question takes a model call and an Athena query, often longer than an HTTP request
 may last, so POST records it and starts the worker; the client polls GET.
-Each question is answered against the knowledge version active when it runs.
+Each question is answered against the knowledge version active when it runs, with
+the words its asker taught that still wait for review: a word taught in a
+conversation is a pending change for everyone else, applied with others as one
+version by an editor.
 """
 
 import json
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Annotated, Any, Protocol
 from zoneinfo import ZoneInfo
@@ -21,8 +24,13 @@ from knoria_api.access import Role, require
 from knoria_api.analysis import QueryFactory, source_query
 from knoria_api.artifacts import ArtifactStore
 from knoria_api.auth import CurrentPrincipal
+from knoria_api.change_store import (
+    ChangeRepository,
+    InMemoryChangeRepository,
+    new_change_set,
+)
 from knoria_api.knowledge import Knowledge
-from knoria_api.knowledge_store import KnowledgeRepository, load_snapshot, publish_version
+from knoria_api.knowledge_store import KnowledgeRepository, load_snapshot
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.question_store import (
     Conversation,
@@ -35,13 +43,13 @@ from knoria_api.question_store import (
 )
 from knoria_api.source_store import SourceRepository
 from knoria_core.analysis.athena import QueryResult
+from knoria_core.knowledge.edit import TermAdd, apply_changes
 from knoria_core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from knoria_core.query.answer import Answer, answer
 from knoria_core.query.terms import (
     term_from_assumption,
     term_from_option,
     term_from_text,
-    with_term,
 )
 
 # Relative dates ("어제") are the users' days.
@@ -72,8 +80,8 @@ class QuestionRunner:
     model_id: str
     model_client: Callable[[], Any] = lambda: boto3.client("bedrock-runtime")
     query_factory: QueryFactory = source_query
-    # Called with each version a user's answer published, to load it into the graph.
-    on_published: Callable[[str, int], None] = lambda project_id, version: None
+    # Where a word someone taught waits for review.
+    changes: ChangeRepository = field(default_factory=InMemoryChangeRepository)
 
     def run(self, event: dict[str, Any]) -> dict[str, Any]:
         question = self.questions.get(event["project_id"], event["question_id"])
@@ -89,7 +97,7 @@ class QuestionRunner:
         return {"status": finished.status}
 
     def _answer(self, question: Question) -> Question:
-        snapshot = self.snapshot(question.project_id)
+        snapshot = self.snapshot(question.project_id, question.asked_by)
         added = None
         if question.term_answer:
             snapshot, added = self._learn(question, snapshot)
@@ -111,7 +119,7 @@ class QuestionRunner:
     def _learn(
         self, question: Question, snapshot: KnowledgeSnapshot
     ) -> tuple[KnowledgeSnapshot, KnowledgeAdded]:
-        """The user's answer to a clarification becomes a term, in a new knowledge version."""
+        """The user's answer to a clarification becomes a term, waiting for review."""
         reply = question.term_answer
         asked = self.questions.get(question.project_id, reply.question_id)
         clarification = asked.answer.clarification if asked and asked.answer else None
@@ -135,31 +143,38 @@ class QuestionRunner:
                 source=source,
                 added_by=question.asked_by,
             )
-        learned = self.learn(snapshot, term)
-        added = KnowledgeAdded(term=term.term, meaning=term.meaning, version=learned.version)
-        return learned, added
+        added = self.learn(snapshot, term)
+        return apply_changes(snapshot, [TermAdd(term=term)]), added
 
-    def learn(self, snapshot: KnowledgeSnapshot, term: TermKnowledge) -> KnowledgeSnapshot:
-        """A new knowledge version with `term`, approved by the user who gave it."""
-        learned = with_term(snapshot, term).model_copy(
-            update={"version": snapshot.version + 1, "created_at": datetime.now(UTC)}
-        )
-        publish_version(
-            self.artifacts,
-            self.knowledge,
-            learned,
+    def learn(self, snapshot: KnowledgeSnapshot, term: TermKnowledge) -> KnowledgeAdded:
+        """`term` as a pending change: its teacher uses it now, everyone once it is applied."""
+        change = new_change_set(
+            snapshot.project_id,
+            [TermAdd(term=term)],
+            title=f"대화에서 배운 용어: {term.term}",
+            author=term.added_by,
+            base_version=snapshot.version,
             origin=term.source,
-            applied="approved",
-            replaces=snapshot.version,
         )
-        self.on_published(snapshot.project_id, learned.version)
-        return learned
+        self.changes.put(change)
+        return KnowledgeAdded(term=term.term, meaning=term.meaning, change_id=change.id)
 
-    def snapshot(self, project_id: str) -> KnowledgeSnapshot:
+    def snapshot(self, project_id: str, user: str | None = None) -> KnowledgeSnapshot:
+        """The active knowledge; for `user`, with the words they taught that wait for review."""
         version = self.knowledge.active(project_id)
         if version is None:
             raise LookupError("아직 반영된 지식이 없습니다.")
-        return load_snapshot(self.artifacts, version)
+        snapshot = load_snapshot(self.artifacts, version)
+        if user is None:
+            return snapshot
+        taught = [
+            change
+            for pending in reversed(self.changes.list(project_id))
+            if pending.status == "pending" and pending.author == user
+            for change in pending.changes
+            if isinstance(change, TermAdd)
+        ]
+        return apply_changes(snapshot, taught) if taught else snapshot
 
     def ask(
         self,
@@ -400,9 +415,12 @@ def reply(
     conversations: Conversations,
     starter: Starter,
 ) -> Question:
-    """Answer a clarification: the answer becomes knowledge, and the question is asked again."""
-    # A term changes the project's knowledge for everyone in it.
-    require(projects, project_id, principal.sub, Role.EDITOR)
+    """Answer a clarification: the answer becomes a term, and the question is asked again.
+
+    The term waits for an editor's review before anyone else's questions use it, so a
+    viewer may teach one too.
+    """
+    require(projects, project_id, principal.sub, Role.VIEWER)
     asked = questions.get(project_id, question_id)
     if asked is None or asked.asked_by != principal.sub:
         raise HTTPException(404, "질문을 찾을 수 없습니다.")
@@ -449,8 +467,8 @@ def remember(
     questions: Questions,
     runner: Annotated[QuestionRunner, Depends(_runner)],
 ) -> Question:
-    """Confirm how an answer read one of the question's words: it becomes a term."""
-    require(projects, project_id, principal.sub, Role.EDITOR)
+    """Confirm how an answer read one of the question's words: it becomes a term, for review."""
+    require(projects, project_id, principal.sub, Role.VIEWER)
     question = questions.get(project_id, question_id)
     if question is None or question.asked_by != principal.sub:
         raise HTTPException(404, "질문을 찾을 수 없습니다.")
@@ -467,13 +485,10 @@ def remember(
         source=f"conversation:{question.conversation_id}",
         added_by=principal.sub,
     )
-    learned = runner.learn(snapshot, term)
     remembered = question.model_copy(
         update={
             "remembered": [*question.remembered, body.assumption],
-            "knowledge_added": KnowledgeAdded(
-                term=term.term, meaning=term.meaning, version=learned.version
-            ),
+            "knowledge_added": runner.learn(snapshot, term),
         }
     )
     questions.put(remembered)

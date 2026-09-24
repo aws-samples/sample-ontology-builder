@@ -135,7 +135,7 @@ def create_app(
         app.state.artifacts,
         app.state.sources,
         settings.llm_model_id,
-        on_published=graph_loader,
+        changes=app.state.knowledge_changes,
     )
     if model_client:
         runner.model_client = model_client

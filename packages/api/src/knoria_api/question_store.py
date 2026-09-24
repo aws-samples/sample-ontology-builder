@@ -32,9 +32,13 @@ class TermAnswer(BaseModel):
 
 
 class KnowledgeAdded(BaseModel):
+    """A word the question taught: a pending change until an editor applies it."""
+
     term: str
     meaning: str
-    version: int
+    change_id: str | None = None
+    # Set on words taught before they waited for review: the version they went into.
+    version: int | None = None
 
 
 class OntopRun(BaseModel):

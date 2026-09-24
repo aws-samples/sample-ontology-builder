@@ -2278,3 +2278,32 @@ li[data-state='active'] .step-mark {
   font-size: 12px;
   line-height: 1.5;
 }
+
+/* Changes waiting for review: chosen together, applied as one version */
+.pending-change {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  padding-top: 10px;
+}
+
+.pending-change input {
+  margin-top: 3px;
+  accent-color: var(--brand);
+}
+
+.pending-change > div {
+  display: grid;
+  gap: 2px;
+}
+
+.pending-origin {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.pending-apply {
+  display: flex;
+  justify-content: flex-end;
+}

@@ -2,7 +2,13 @@
 
 from collections import Counter
 
-from knoria_core.knowledge.model import Concept, KnowledgeSnapshot, MetricKnowledge
+from knoria_core.knowledge.model import (
+    ColumnKnowledge,
+    Concept,
+    KnowledgeSnapshot,
+    MetricComputation,
+    MetricKnowledge,
+)
 
 
 def replace_source(
@@ -17,7 +23,8 @@ def replace_source(
     Published metrics outlive a re-analysis: the model does not answer the same way
     twice, and "매출" must not change its meaning because it was asked again. A metric
     of a table that still exists keeps its definition; a different new definition is
-    kept beside it as a proposal. Only new metrics are added outright.
+    kept beside it as a proposal, unless a person declined that definition before.
+    Only new metrics are added outright.
     """
     run = fresh.analysis_runs[-1] if fresh.analysis_runs else None
     if active is None:
@@ -55,7 +62,11 @@ def replace_source(
         if published.status == "invalid" and new is not None:
             metrics.append(new)  # nothing usable was published; the new one is no change
             continue
-        differs = new is not None and _definition(new) != _definition(published)
+        differs = (
+            new is not None
+            and _definition(new) != _definition(published)
+            and all(_definition(new) != _definition(d) for d in published.declined)
+        )
         metrics.append(
             published.model_copy(
                 update={
@@ -65,19 +76,12 @@ def replace_source(
             )
         )
     metrics = _one_per_definition([*metrics, *fresh_metrics.values()])
-    # An exclusion the latest analysis no longer proposes is not dropped in silence, nor
-    # kept in force unchecked: it waits as a proposal, for approval to keep or remove.
     published = {(t.id, c.name): c for t in active.tables for c in t.columns}
     tables = [
         table.model_copy(
             update={
                 "columns": [
-                    column
-                    if column.excludes_rows_when is not None
-                    or column.proposed_exclusion is not None
-                    or (old := published.get((table.id, column.name))) is None
-                    or old.excludes_rows_when is None
-                    else column.model_copy(update={"proposed_exclusion": old.excludes_rows_when})
+                    _carried(column, published.get((table.id, column.name)))
                     for column in table.columns
                 ]
             }
@@ -86,7 +90,10 @@ def replace_source(
     ]
     merged = fresh.model_copy(
         update={
-            "analysis_runs": [*active.analysis_runs, *fresh.analysis_runs][-20:],
+            # A republish of the same run is one run.
+            "analysis_runs": list(dict.fromkeys([*active.analysis_runs, *fresh.analysis_runs]))[
+                -20:
+            ],
             "tables": [t for t in active.tables if keeps(t.id)] + tables,
             "joins": [j for j in active.joins if keeps(j.child_table) and keeps(j.parent_table)]
             + fresh.joins,
@@ -99,6 +106,28 @@ def replace_source(
         }
     )
     return _stamped(merged, run)
+
+
+def _carried(column: ColumnKnowledge, old: ColumnKnowledge | None) -> ColumnKnowledge:
+    """A fresh column, keeping what people decided about the published one.
+
+    A value a person declined to exclude by is neither proposed nor applied again. An
+    exclusion the latest analysis no longer finds is not dropped in silence, nor kept
+    in force unchecked: it waits as a proposal, for approval to keep or remove.
+    """
+    if old is None:
+        return column
+    declined = old.declined_exclusions
+    update: dict = {"declined_exclusions": declined}
+    if column.excludes_rows_when in declined:
+        update["excludes_rows_when"] = None
+    if column.proposed_exclusion in declined:
+        update["proposed_exclusion"] = None
+    applied = update.get("excludes_rows_when", column.excludes_rows_when)
+    proposed = update.get("proposed_exclusion", column.proposed_exclusion)
+    if applied is None and proposed is None and old.excludes_rows_when not in (None, *declined):
+        update["proposed_exclusion"] = old.excludes_rows_when
+    return column.model_copy(update=update)
 
 
 def _stamped(snapshot: KnowledgeSnapshot, run: str | None) -> KnowledgeSnapshot:
@@ -148,7 +177,7 @@ def _keep_names(published: list[Concept], fresh: list[Concept]) -> list[Concept]
     return kept
 
 
-def _definition(metric: MetricKnowledge) -> tuple:
+def _definition(metric: MetricKnowledge | MetricComputation) -> tuple:
     filters = sorted((f.column, f.op, str(f.value)) for f in metric.filters)
     return (metric.aggregation, metric.target_column, tuple(filters), metric.time_column)
 

@@ -288,9 +288,14 @@ class Pipeline:
             applied="automatic",
             replaces=active.version if active else None,
         )
-        # A republish moves the run's version too, so its record names what is active.
-        self.runs.put(self._run(event).model_copy(update={"knowledge_version": number}))
-        return {"version": number, "metrics": version.metrics, "valid": version.valid_metrics}
+        # A republish moves the run's version too, so its record names what is active;
+        # one that changed nothing keeps the active version.
+        self.runs.put(self._run(event).model_copy(update={"knowledge_version": version.version}))
+        return {
+            "version": version.version,
+            "metrics": version.metrics,
+            "valid": version.valid_metrics,
+        }
 
     def _scanned(self, run: AnalysisRun) -> int:
         current = self.runs.get(run.project_id, run.id)

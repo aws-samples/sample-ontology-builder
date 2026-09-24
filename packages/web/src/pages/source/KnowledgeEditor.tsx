@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Pencil, Plus, Trash2, X } from 'lucide-react';
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import {
@@ -33,8 +33,35 @@ export function useDraft(): Draft | null {
   return useContext(DraftContext);
 }
 
-export function DraftProvider({ canApply, children }: { canApply: boolean; children: ReactNode }) {
-  const [changes, setChanges] = useState<Change[]>([]);
+const draftKey = (projectId: string) => `knoria:draft:${projectId}`;
+
+function savedDraft(projectId: string): Change[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(draftKey(projectId)) ?? '[]');
+    return Array.isArray(saved) ? saved : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The draft outlives the window: closing the knowledge view, or reloading the page,
+ * keeps what one gathered until it is applied, sent or cleared.
+ */
+export function DraftProvider({
+  projectId,
+  canApply,
+  children,
+}: {
+  projectId: string;
+  canApply: boolean;
+  children: ReactNode;
+}) {
+  const [changes, setChanges] = useState<Change[]>(() => savedDraft(projectId));
+  useEffect(() => {
+    if (changes.length) localStorage.setItem(draftKey(projectId), JSON.stringify(changes));
+    else localStorage.removeItem(draftKey(projectId));
+  }, [projectId, changes]);
   return (
     <DraftContext.Provider
       value={{
@@ -654,7 +681,6 @@ export function DraftBar({
   );
 }
 
-/** Change sets people proposed, waiting for an editor to apply or discard them. */
 export function usePendingChanges(projectId: string) {
   return useQuery({
     queryKey: ['knowledge-changes', projectId],
@@ -663,6 +689,18 @@ export function usePendingChanges(projectId: string) {
   });
 }
 
+const waitedSince = new Intl.DateTimeFormat('ko', {
+  month: 'short',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
+/**
+ * Change sets waiting for an editor: words taught in conversations and proposals people
+ * sent. They are chosen and applied together, so the knowledge moves by one version per
+ * review, not one per word.
+ */
 export function PendingChanges({
   projectId,
   snapshot,
@@ -673,55 +711,84 @@ export function PendingChanges({
   const draft = useDraft();
   const queryClient = useQueryClient();
   const pending = usePendingChanges(projectId);
-  const decide = useMutation({
-    mutationFn: ({ id, apply }: { id: string; apply: boolean }) =>
-      apply ? knowledgeApi.applyChange(projectId, id) : knowledgeApi.discardChange(projectId, id),
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: ['knowledge', projectId] });
-      void queryClient.invalidateQueries({ queryKey: ['knowledge-changes', projectId] });
-    },
+  // Everything waiting is chosen until unticked, new arrivals too.
+  const [left, setLeft] = useState<Set<string>>(new Set());
+  const settle = () => {
+    void queryClient.invalidateQueries({ queryKey: ['knowledge', projectId] });
+    void queryClient.invalidateQueries({ queryKey: ['knowledge-changes', projectId] });
+  };
+  const apply = useMutation({
+    mutationFn: (ids: string[]) => knowledgeApi.applyTogether(projectId, ids),
+    onSettled: settle,
+  });
+  const discard = useMutation({
+    mutationFn: (id: string) => knowledgeApi.discardChange(projectId, id),
+    onSettled: settle,
   });
   if (!pending.data?.length) return null;
+  const chosen = pending.data.filter((c) => !left.has(c.id)).map((c) => c.id);
+  const toggle = (id: string) =>
+    setLeft((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const busy = apply.isPending || discard.isPending;
   return (
     <section className="pending-changes">
-      <h4>사람이 보낸 제안 {pending.data.length}</h4>
+      <h4>반영을 기다리는 변경 {pending.data.length}</h4>
+      <p className="inspector-note">
+        대화에서 배운 용어와 사람이 보낸 제안입니다. 가르친 사람의 질문에는 이미 쓰이고, 반영하면
+        모두의 질문에 쓰입니다. 골라서 한 번에 반영하면 버전은 하나만 올라갑니다.
+      </p>
       <ul className="item-list">
         {pending.data.map((change) => (
           <li key={change.id} className="item proposal">
-            <div className="item-body">
-              <strong>{change.title}</strong>
-              <ul className="proposal-changes">
-                {change.changes.map((c, i) => (
-                  <li key={i}>{describeChange(c, snapshot)}</li>
-                ))}
-              </ul>
-              <div className="proposal-actions">
-                {draft?.canApply && (
-                  <button
-                    type="button"
-                    className="draft-button accept"
-                    disabled={decide.isPending}
-                    onClick={() => decide.mutate({ id: change.id, apply: true })}
-                  >
-                    반영
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="draft-button reject"
-                  disabled={decide.isPending}
-                  onClick={() => decide.mutate({ id: change.id, apply: false })}
-                >
-                  거두기
-                </button>
+            <div className="item-body pending-change">
+              {draft?.canApply && (
+                <input
+                  type="checkbox"
+                  aria-label={`${change.title} 반영에 포함`}
+                  checked={!left.has(change.id)}
+                  onChange={() => toggle(change.id)}
+                />
+              )}
+              <div>
+                <strong>{change.title}</strong>
+                <small className="pending-origin">
+                  {change.origin?.startsWith('conversation:') ? '대화에서' : '제안'} ·{' '}
+                  {change.author} · {waitedSince.format(new Date(change.created_at))}
+                </small>
+                <ul className="proposal-changes">
+                  {change.changes.map((c, i) => (
+                    <li key={i}>{describeChange(c, snapshot)}</li>
+                  ))}
+                </ul>
               </div>
+              <button
+                type="button"
+                className="draft-button reject"
+                disabled={busy}
+                onClick={() => discard.mutate(change.id)}
+              >
+                거두기
+              </button>
             </div>
           </li>
         ))}
       </ul>
-      {decide.isError && (
+      {draft?.canApply && (
+        <div className="pending-apply">
+          <Button disabled={busy || chosen.length === 0} onClick={() => apply.mutate(chosen)}>
+            <Check size={15} aria-hidden="true" />
+            선택한 {chosen.length}건 반영 (v{snapshot.version + 1})
+          </Button>
+        </div>
+      )}
+      {(apply.isError || discard.isError) && (
         <p className="form-error" role="alert">
-          {decide.error.message}
+          {(apply.error ?? discard.error)?.message}
         </p>
       )}
     </section>

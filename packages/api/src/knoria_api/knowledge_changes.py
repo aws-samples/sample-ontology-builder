@@ -1,11 +1,12 @@
 """Editing the knowledge: propose a change set, then apply it as a new version.
 
 An editor may propose and apply in one step; a viewer proposes, and an editor
-applies or discards. Applying re-checks the changes against the active version,
-so a proposal made against an older version is applied only if it still fits.
+applies or discards. Several pending sets apply together as one version, so the
+knowledge moves in reviewed batches, not a version per word. Applying re-checks the
+changes against the active version, so a proposal made against an older version is
+applied only if it still fits.
 """
 
-import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -14,7 +15,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from knoria_api.access import Role, require
 from knoria_api.auth import CurrentPrincipal
-from knoria_api.change_store import ChangeRepository, ChangeSet
+from knoria_api.change_store import ChangeRepository, ChangeSet, new_change_set
 from knoria_api.knowledge import Knowledge
 from knoria_api.knowledge_store import load_snapshot, publish_version
 from knoria_api.projects import Repository as ProjectRepo
@@ -52,31 +53,40 @@ def _active(knowledge, artifacts, project_id: str):
     return load_snapshot(artifacts, version)
 
 
-def _apply(request: Request, knowledge, artifacts, change: ChangeSet, user: str) -> ChangeSet:
-    snapshot = _active(knowledge, artifacts, change.project_id)
-    try:
-        edited = recorded(snapshot, change.changes)
-    except EditError as error:
-        raise HTTPException(422, str(error)) from error
+def _apply(
+    request: Request, knowledge, artifacts, sets: list[ChangeSet], user: str
+) -> list[ChangeSet]:
+    """Apply `sets` in order as one new version; each is marked applied in it."""
+    snapshot = _active(knowledge, artifacts, sets[0].project_id)
+    edited = snapshot
+    for change in sets:
+        try:
+            edited = recorded(edited, change.changes)
+        except EditError as error:
+            raise HTTPException(422, f"{change.title}: {error}") from error
     now = datetime.now(UTC)
     edited = edited.model_copy(update={"version": snapshot.version + 1, "created_at": now})
-    publish_version(
+    version = publish_version(
         artifacts,
         knowledge,
         edited,
-        origin=f"change:{change.id}",
+        origin=",".join(f"change:{c.id}" for c in sets),
         applied="approved",
         replaces=snapshot.version,
     )
-    _graph(request)(change.project_id, edited.version)
-    return change.model_copy(
-        update={
-            "status": "applied",
-            "applied_version": edited.version,
-            "decided_by": user,
-            "decided_at": now,
-        }
-    )
+    if version.version != snapshot.version:
+        _graph(request)(edited.project_id, version.version)
+    return [
+        change.model_copy(
+            update={
+                "status": "applied",
+                "applied_version": version.version,
+                "decided_by": user,
+                "decided_at": now,
+            }
+        )
+        for change in sets
+    ]
 
 
 @router.get("")
@@ -108,18 +118,15 @@ def propose(
         apply_changes(snapshot, body.changes)  # checked now, so a proposal can apply
     except EditError as error:
         raise HTTPException(422, str(error)) from error
-    change = ChangeSet(
-        id=f"change-{datetime.now(UTC):%Y%m%d%H%M%S%f}-{uuid.uuid4().hex[:6]}",
-        project_id=project_id,
+    change = new_change_set(
+        project_id,
+        body.changes,
         title=body.title or f"변경 {len(body.changes)}개",
-        changes=body.changes,
-        status="pending",
         author=principal.sub,
-        created_at=datetime.now(UTC),
         base_version=snapshot.version,
     )
     if body.apply:
-        change = _apply(request, knowledge, artifacts, change, principal.sub)
+        [change] = _apply(request, knowledge, artifacts, [change], principal.sub)
     changes.put(change)
     return change
 
@@ -145,11 +152,38 @@ def apply(
     changes: Changes,
 ) -> ChangeSet:
     require(projects, project_id, principal.sub, Role.EDITOR)
-    change = _apply(
-        request, knowledge, artifacts, _pending(changes, project_id, change_id), principal.sub
+    [change] = _apply(
+        request, knowledge, artifacts, [_pending(changes, project_id, change_id)], principal.sub
     )
     changes.put(change)
     return change
+
+
+class ApplyInput(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=100)
+
+
+@router.post("/apply")
+def apply_together(
+    project_id: str,
+    body: ApplyInput,
+    request: Request,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    knowledge: Knowledge,
+    artifacts: Artifacts,
+    changes: Changes,
+) -> ChangeList:
+    """Apply several pending change sets as one version, oldest first."""
+    require(projects, project_id, principal.sub, Role.EDITOR)
+    pending = sorted(
+        (_pending(changes, project_id, i) for i in dict.fromkeys(body.ids)),
+        key=lambda c: c.created_at,
+    )
+    applied = _apply(request, knowledge, artifacts, pending, principal.sub)
+    for change in applied:
+        changes.put(change)
+    return ChangeList(changes=applied)
 
 
 @router.post("/{change_id}/discard")

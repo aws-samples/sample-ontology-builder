@@ -13,10 +13,13 @@ from pydantic import BaseModel, Field
 
 from knoria_core.analysis.interpret import Aggregation, Filter
 from knoria_core.knowledge.model import (
+    ColumnKnowledge,
     Concept,
     KnowledgeSnapshot,
+    MetricComputation,
     MetricKnowledge,
     TableKnowledge,
+    TermKnowledge,
     TermRef,
 )
 from knoria_core.knowledge.sql import LiteralError, typed_literal
@@ -108,6 +111,13 @@ class ProposalReject(BaseModel):
     metric: str
 
 
+class TermAdd(BaseModel):
+    """A word someone taught: added, or replacing an earlier one of the same word."""
+
+    kind: Literal["term.add"] = "term.add"
+    term: TermKnowledge
+
+
 class TermUpdate(BaseModel):
     kind: Literal["term.update"] = "term.update"
     term: str
@@ -179,6 +189,7 @@ Change = Annotated[
     | MetricRemove
     | ProposalAccept
     | ProposalReject
+    | TermAdd
     | TermUpdate
     | TermRemove
     | JoinRemove
@@ -227,6 +238,13 @@ def _with_table(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> Knowledge
     return snapshot.model_copy(
         update={"tables": [table if t.id == table.id else t for t in snapshot.tables]}
     )
+
+
+def _column(snapshot: KnowledgeSnapshot, table_id: str, name: str) -> ColumnKnowledge:
+    for column in _table(snapshot, table_id).columns:
+        if column.name == name:
+            return column
+    raise EditError(f"{table_id}에 없는 컬럼 {name}")
 
 
 def _with_column(
@@ -303,12 +321,17 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
                 proposed_exclusion_by=None,
             )
         case ExclusionReject():
+            column = _column(snapshot, change.table, change.column)
+            declined = column.declined_exclusions
+            if column.proposed_exclusion is not None:
+                declined = list(dict.fromkeys([*declined, column.proposed_exclusion]))
             return _with_column(
                 snapshot,
                 change.table,
                 change.column,
                 proposed_exclusion=None,
                 proposed_exclusion_by=None,
+                declined_exclusions=declined,
             )
         case MetricUpdate():
             index = _metric_index(snapshot, change.metric)
@@ -348,11 +371,25 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
                 snapshot, index, proposed.model_copy(update={"proposed": None, "proposed_by": None})
             )
         case ProposalReject():
+            # Declined once, the definition is remembered: a re-analysis does not ask again.
             index = _metric_index(snapshot, change.metric)
             metric = snapshot.metrics[index]
+            declined = metric.declined
+            if metric.proposed is not None:
+                declined = [
+                    *declined,
+                    MetricComputation.model_validate(metric.proposed.model_dump()),
+                ]
             return _with_metric(
-                snapshot, index, metric.model_copy(update={"proposed": None, "proposed_by": None})
+                snapshot,
+                index,
+                metric.model_copy(
+                    update={"proposed": None, "proposed_by": None, "declined": declined}
+                ),
             )
+        case TermAdd():
+            others = [t for t in snapshot.terms if t.term.casefold() != change.term.term.casefold()]
+            return snapshot.model_copy(update={"terms": [*others, change.term]})
         case TermUpdate():
             terms = [t for t in snapshot.terms if t.term == change.term]
             if not terms:

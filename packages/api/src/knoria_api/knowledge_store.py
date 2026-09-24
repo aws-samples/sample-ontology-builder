@@ -131,6 +131,12 @@ class DynamoKnowledgeRepository:
         return [KnowledgeVersion.model_validate_json(i["knowledge"]) for i in items]
 
 
+def _same(a: KnowledgeSnapshot, b: KnowledgeSnapshot) -> bool:
+    """The same knowledge, whenever and by whichever run it was made."""
+    ignored = {"version", "created_at", "analysis_runs"}
+    return a.model_dump(exclude=ignored) == b.model_dump(exclude=ignored)
+
+
 def publish_version(
     artifacts: ArtifactStore,
     knowledge: KnowledgeRepository,
@@ -144,9 +150,18 @@ def publish_version(
 
     Every change goes this way, an analysis or a word a user defined, so each version
     is complete and the pointer moves only from the version the change started from.
+    A change that leaves the knowledge as it is makes no version: the active one is
+    returned, so versions count changes, not publishes.
     """
     # What concepts are, where they appear and how they relate follows from the rest.
     snapshot = derive_concepts(snapshot)
+    active = knowledge.active(snapshot.project_id)
+    if (
+        active is not None
+        and active.version == replaces
+        and _same(load_snapshot(artifacts, active), snapshot)
+    ):
+        return active
     prefix = version_prefix(snapshot.project_id, snapshot.version)
     version = KnowledgeVersion(
         project_id=snapshot.project_id,

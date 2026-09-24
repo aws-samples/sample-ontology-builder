@@ -11,3 +11,6 @@ HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
 
 // jsdom does not lay out, so it has no scrolling.
 Element.prototype.scrollIntoView ??= function scrollIntoView() {};
+
+// A draft is kept in localStorage; each test starts without one.
+afterEach(() => localStorage.clear());

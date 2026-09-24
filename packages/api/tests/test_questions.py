@@ -1,5 +1,7 @@
 import pytest
 
+from knoria_api.access import Role
+
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
     "region": "ap-northeast-2",
@@ -151,10 +153,11 @@ def test_an_unknown_word_is_asked_back_with_grounded_options(client, project_id,
     assert clarification["options"][1]["refers"] == []
 
 
-def test_the_reply_becomes_a_term_and_the_question_is_answered_with_it(
+def test_the_reply_becomes_a_term_its_teacher_uses_now_and_others_after_review(
     client, project_id, as_user, model
 ):
     connected(client, project_id, as_user)
+    client.app.state.projects.add_member(project_id, "bob", Role.VIEWER)
     model.spec = CLARIFY
     asked = ask(client, project_id, as_user("alice"), "term_01 결제 건수").json()
     model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
@@ -167,18 +170,24 @@ def test_the_reply_becomes_a_term_and_the_question_is_answered_with_it(
     assert again.status_code == 202
     answered = again.json()
     assert answered["status"] == "answered"
-    assert answered["knowledge_added"] == {
-        "term": "term_01",
-        "meaning": "term_01는 sales_txn 테이블의 게임이다.",
-        "version": 2,
-    }
-    assert answered["answer"]["knowledge_version"] == 2
-    assert answered["conversation_id"] == asked["conversation_id"]
-    # The next model call sees the term in the catalog.
+    added = answered["knowledge_added"]
+    assert (added["term"], added["meaning"]) == ("term_01", "term_01는 sales_txn 테이블의 게임이다.")
+    # No version per word: the term waits, and the knowledge in use is still v1 …
+    assert answered["answer"]["knowledge_version"] == 1
     knowledge = client.get(f"/projects/{project_id}/knowledge", headers=as_user("alice")).json()
-    [term] = knowledge["snapshot"]["terms"]
-    assert (term["term"], term["source"]) == ("term_01", f"conversation:{asked['conversation_id']}")
-    assert knowledge["version"]["applied"] == "approved"
+    assert (knowledge["version"]["version"], knowledge["snapshot"]["terms"]) == (1, [])
+    [pending] = client.get(
+        f"/projects/{project_id}/knowledge/changes", headers=as_user("alice")
+    ).json()["changes"]
+    assert pending["id"] == added["change_id"]
+    assert (pending["status"], pending["origin"]) == (
+        "pending",
+        f"conversation:{asked['conversation_id']}",
+    )
+    # … yet its teacher's question was read with it, and another member's is not.
+    assert "term_01는 sales_txn" in str(model.calls[-1])
+    ask(client, project_id, as_user("bob"), "term_01 결제 건수")
+    assert "term_01는 sales_txn" not in str(model.calls[-1])
     # Asked once more, the reply is refused: the clarification is settled.
     repeat = client.post(
         f"/projects/{project_id}/questions/{asked['id']}/reply",
@@ -186,6 +195,39 @@ def test_the_reply_becomes_a_term_and_the_question_is_answered_with_it(
         headers=as_user("alice"),
     )
     assert repeat.status_code == 409
+
+
+def test_words_waiting_for_review_are_applied_together_as_one_version(
+    client, project_id, as_user, model
+):
+    connected(client, project_id, as_user)
+    ids = []
+    for word in ("term_01", "game_04_ko"):
+        model.spec = {
+            "answerable": True,
+            "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}],
+            "assumed_terms": [
+                {"term": word, "meaning": "게임", "refers": [{"table": "game_dw.sales_txn"}]}
+            ],
+        }
+        asked = ask(client, project_id, as_user("alice"), f"{word} 결제 건수").json()
+        remembered = client.post(
+            f"/projects/{project_id}/questions/{asked['id']}/remember",
+            json={"assumption": 0},
+            headers=as_user("alice"),
+        ).json()
+        ids.append(remembered["knowledge_added"]["change_id"])
+
+    applied = client.post(
+        f"/projects/{project_id}/knowledge/changes/apply",
+        json={"ids": ids},
+        headers=as_user("alice"),
+    )
+    assert applied.status_code == 200
+    assert {c["applied_version"] for c in applied.json()["changes"]} == {2}
+    knowledge = client.get(f"/projects/{project_id}/knowledge", headers=as_user("alice")).json()
+    assert knowledge["version"]["version"] == 2
+    assert sorted(t["term"] for t in knowledge["snapshot"]["terms"]) == ["game_04_ko", "term_01"]
 
 
 def test_a_follow_up_is_read_with_the_conversation_so_far(client, project_id, as_user, model):
@@ -202,7 +244,7 @@ def test_a_follow_up_is_read_with_the_conversation_so_far(client, project_id, as
     assert "결제 건수" in last[1]["content"][0]["text"]  # the earlier answer, summarized
 
 
-def test_a_viewer_cannot_add_knowledge(client, project_id, as_user, model):
+def test_only_members_teach_words(client, project_id, as_user, model):
     connected(client, project_id, as_user)
     model.spec = CLARIFY
     asked = ask(client, project_id, as_user("alice"), "term_01 결제 건수").json()
@@ -236,16 +278,19 @@ def test_an_assumption_the_answer_made_is_remembered_once_confirmed(
         headers=as_user("alice"),
     ).json()
     assert remembered["remembered"] == [0]
-    assert remembered["knowledge_added"]["version"] == 2
-    knowledge = client.get(f"/projects/{project_id}/knowledge", headers=as_user("alice")).json()
-    assert [t["term"] for t in knowledge["snapshot"]["terms"]] == ["term_01"]
+    change = remembered["knowledge_added"]["change_id"]
+    assert change
+    pending = client.get(f"/projects/{project_id}/knowledge/changes", headers=as_user("alice"))
+    assert [c["id"] for c in pending.json()["changes"]] == [change]
     # Confirming again adds nothing.
     again = client.post(
         f"/projects/{project_id}/questions/{asked['id']}/remember",
         json={"assumption": 0},
         headers=as_user("alice"),
     ).json()
-    assert again["knowledge_added"]["version"] == 2
+    assert again["knowledge_added"]["change_id"] == change
+    pending = client.get(f"/projects/{project_id}/knowledge/changes", headers=as_user("alice"))
+    assert len(pending.json()["changes"]) == 1
 
 
 def test_an_answered_question_can_be_compared_with_ontop(client, project_id, as_user, model):

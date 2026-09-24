@@ -117,9 +117,3 @@ def term_from_text(
         added_by=added_by,
         added_at=datetime.now(UTC),
     )
-
-
-def with_term(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> KnowledgeSnapshot:
-    """The snapshot with this term added, or replacing an earlier one of the same word."""
-    others = [t for t in snapshot.terms if t.term.casefold() != term.term.casefold()]
-    return snapshot.model_copy(update={"terms": [*others, term]})

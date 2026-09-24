@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 
 from knoria_core.analysis.interpret import Filter
+from knoria_core.knowledge.edit import ExclusionReject, ProposalReject, apply_changes
 from knoria_core.knowledge.merge import replace_source
 from knoria_core.knowledge.model import (
     ColumnKnowledge,
@@ -113,3 +114,46 @@ def test_an_exclusion_the_checks_held_back_names_the_analysis_too():
     for merged in (replace_source(None, fresh, "s1"), replace_source(snapshot(0), fresh, "s1")):
         yn = next(c for c in merged.tables[0].columns if c.name == "yn")
         assert yn.proposed_exclusion_by == "run1"
+
+
+def test_a_declined_definition_is_not_proposed_again():
+    published = snapshot(1, revenue())
+    unfiltered = revenue(filters=[])
+    proposed = replace_source(published, snapshot(2, unfiltered), "s1")
+    declined = apply_changes(proposed, [ProposalReject(metric="dw.sales.revenue")])
+    again = replace_source(declined, snapshot(3, revenue(filters=[])), "s1")
+    assert again.metrics[0].proposed is None
+    # A definition not declined yet is still proposed.
+    other = replace_source(declined, snapshot(4, revenue(time_column="amt")), "s1")
+    assert other.metrics[0].proposed is not None
+
+
+def test_a_declined_exclusion_is_neither_proposed_nor_applied_again():
+    def with_yn(**yn) -> KnowledgeSnapshot:
+        columns = [
+            ColumnKnowledge(name="amt", type="double"),
+            ColumnKnowledge(name="yn", type="string", **yn),
+        ]
+        return snapshot(1).model_copy(
+            update={"tables": [SALES.model_copy(update={"columns": columns})]}
+        )
+
+    declined = apply_changes(
+        replace_source(None, with_yn(proposed_exclusion="Y"), "s1"),
+        [ExclusionReject(table="dw.sales", column="yn")],
+    )
+    for fresh in (with_yn(proposed_exclusion="Y"), with_yn(excludes_rows_when="Y")):
+        yn = next(
+            c for c in replace_source(declined, fresh, "s1").tables[0].columns if c.name == "yn"
+        )
+        assert (yn.excludes_rows_when, yn.proposed_exclusion, yn.declined_exclusions) == (
+            None,
+            None,
+            ["Y"],
+        )
+
+
+def test_a_republished_run_is_listed_once():
+    first = snapshot(1)
+    again = replace_source(first, snapshot(1), "s1")
+    assert again.analysis_runs == ["run1"]

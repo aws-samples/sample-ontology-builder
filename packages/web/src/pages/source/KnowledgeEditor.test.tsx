@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, vi } from 'vitest';
 import type { KnowledgeSnapshot, TableKnowledge } from '../../lib/knowledge';
-import { DraftBar, DraftProvider, TableEdit } from './KnowledgeEditor';
+import { DraftBar, DraftProvider, PendingChanges, TableEdit } from './KnowledgeEditor';
 
 const table = {
   id: 'dw.sales',
@@ -30,7 +30,7 @@ function renderEditor(canApply: boolean) {
   );
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <DraftProvider canApply={canApply}>
+      <DraftProvider projectId="p1" canApply={canApply}>
         <TableEdit table={table} />
         <DraftBar projectId="p1" snapshot={snapshot} />
       </DraftProvider>
@@ -72,4 +72,56 @@ test('without edit rights the draft is sent as a proposal', async () => {
   await userEvent.click(screen.getByRole('button', { name: '제안 보내기' }));
   await vi.waitFor(() => expect(sent).toHaveLength(1));
   expect((sent[0] as { apply: boolean }).apply).toBe(false);
+});
+
+test('a draft outlives closing the knowledge window', async () => {
+  renderEditor(true);
+  await userEvent.click(screen.getByRole('button', { name: '매출 편집' }));
+  await userEvent.clear(screen.getByLabelText('이름'));
+  await userEvent.type(screen.getByLabelText('이름'), '공통 매출');
+  await userEvent.click(screen.getByRole('button', { name: '변경에 담기' }));
+  cleanup();
+
+  renderEditor(true);
+  expect(screen.getByText('변경 1개')).toBeInTheDocument();
+});
+
+test('words waiting for review are chosen and applied together as one version', async () => {
+  const word = (term: string, id: string) => ({
+    id,
+    title: `대화에서 배운 용어: ${term}`,
+    changes: [{ kind: 'term.add', term: { term, meaning: '게임' } }],
+    status: 'pending',
+    author: 'alice',
+    created_at: '2026-09-24T05:00:00Z',
+    base_version: 7,
+    applied_version: null,
+    decided_by: null,
+    origin: 'conversation:c1',
+  });
+  const sent: unknown[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/knowledge/changes/apply')) {
+        sent.push(JSON.parse(String(init?.body)));
+        return Response.json({ changes: [] });
+      }
+      return Response.json({
+        changes: [word('term_01', 'c-1'), word('game_04_ko', 'c-2'), word('보류', 'c-3')],
+      });
+    }),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DraftProvider projectId="p1" canApply>
+        <PendingChanges projectId="p1" snapshot={snapshot} />
+      </DraftProvider>
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText('반영을 기다리는 변경 3')).toBeInTheDocument();
+  expect(screen.getByText('용어 term_01: 게임')).toBeInTheDocument();
+  await userEvent.click(screen.getByLabelText('대화에서 배운 용어: 보류 반영에 포함'));
+  await userEvent.click(screen.getByRole('button', { name: '선택한 2건 반영 (v8)' }));
+  await vi.waitFor(() => expect(sent).toEqual([{ ids: ['c-1', 'c-2'] }]));
 });

@@ -197,7 +197,13 @@ export type Change =
   | { kind: 'term.add'; term: TermKnowledge }
   | { kind: 'term.update'; term: string; meaning?: string; synonyms?: string[] }
   | { kind: 'term.remove'; term: string }
-  | { kind: 'join.remove'; join: string };
+  | { kind: 'join.remove'; join: string }
+  | { kind: 'concept.update'; concept: string; label?: string; synonyms?: string[] }
+  | { kind: 'concept.add'; name: string; label: string; synonyms: string[] }
+  | { kind: 'concept.remove'; concept: string }
+  | { kind: 'concept.merge'; concept: string; into: string }
+  | { kind: 'concept.bind'; concept: string; table: string; columns: string[] }
+  | { kind: 'concept.unbind'; concept: string; table: string; columns: string[] };
 
 export type ChangeSet = {
   id: string;
@@ -253,6 +259,7 @@ export function describeChange(change: Change, snapshot: KnowledgeSnapshot): str
     return found ? tableTitle(found) : id;
   };
   const metric = (id: string) => snapshot.metrics.find((m) => m.id === id)?.label ?? id;
+  const concept = (name: string) => snapshot.concepts?.find((c) => c.name === name)?.label ?? name;
   switch (change.kind) {
     case 'table.update':
       return `${table(change.table)}: ${[
@@ -293,6 +300,18 @@ export function describeChange(change: Change, snapshot: KnowledgeSnapshot): str
       return `용어 ${change.term} 삭제`;
     case 'join.remove':
       return `조인 삭제: ${change.join}`;
+    case 'concept.update':
+      return `개념 ${concept(change.concept)} 수정`;
+    case 'concept.add':
+      return `개념 추가: ${change.label}`;
+    case 'concept.remove':
+      return `개념 삭제: ${concept(change.concept)}`;
+    case 'concept.merge':
+      return `개념 합치기: ${concept(change.concept)} → ${concept(change.into)}`;
+    case 'concept.bind':
+      return `${table(change.table)}.${change.columns.join('+')} → 개념 ${concept(change.concept)}`;
+    case 'concept.unbind':
+      return `${table(change.table)}.${change.columns.join('+')} ↛ 개념 ${concept(change.concept)}`;
   }
 }
 

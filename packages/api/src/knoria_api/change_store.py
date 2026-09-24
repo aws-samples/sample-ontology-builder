@@ -1,6 +1,7 @@
 """Change sets: edits people make to the knowledge, proposed and then applied."""
 
-from datetime import datetime
+import uuid
+from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
 
 import boto3
@@ -25,6 +26,33 @@ class ChangeSet(BaseModel):
     applied_version: int | None = None
     decided_by: str | None = None
     decided_at: datetime | None = None
+    # Where it came from when not the knowledge editor: `conversation:{id}` for a word
+    # someone taught in a conversation.
+    origin: str = ""
+
+
+def new_change_set(
+    project_id: str,
+    changes: list[Change],
+    *,
+    title: str,
+    author: str,
+    base_version: int,
+    origin: str = "",
+) -> ChangeSet:
+    """A pending change set: it changes nothing until an editor applies it."""
+    now = datetime.now(UTC)
+    return ChangeSet(
+        id=f"change-{now:%Y%m%d%H%M%S%f}-{uuid.uuid4().hex[:6]}",
+        project_id=project_id,
+        title=title,
+        changes=changes,
+        status="pending",
+        author=author,
+        created_at=now,
+        base_version=base_version,
+        origin=origin,
+    )
 
 
 class ChangeRepository(Protocol):

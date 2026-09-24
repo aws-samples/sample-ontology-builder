@@ -429,10 +429,14 @@ export function AnswerCard({
         <button type="button" className="knowledge-added" onClick={onOpenKnowledge}>
           <BookPlus size={15} aria-hidden="true" />
           <span>
-            지식에 추가됨 · <strong>{question.knowledge_added.term}</strong>{' '}
-            {question.knowledge_added.meaning}
+            {question.knowledge_added.change_id ? '배운 용어' : '지식에 추가됨'} ·{' '}
+            <strong>{question.knowledge_added.term}</strong> {question.knowledge_added.meaning}
           </span>
-          <small>지식 v{question.knowledge_added.version} · 지도에서 보기</small>
+          <small>
+            {question.knowledge_added.change_id
+              ? '검토 대기 · 이 대화에서는 바로 쓰고, 반영되면 모두의 질문에 쓰입니다'
+              : `지식 v${question.knowledge_added.version} · 지도에서 보기`}
+          </small>
         </button>
       )}
       <div className="qa-answer" data-status={question.status}>

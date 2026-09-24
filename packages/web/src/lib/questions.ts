@@ -51,7 +51,16 @@ export type Question = {
   answer: Answer | null;
   error: string;
   term_answer: { question_id: string; option: number | null; text: string | null } | null;
-  knowledge_added: { term: string; meaning: string; version: number } | null;
+  /**
+   * A word the question taught. `change_id`: it waits for review as a pending change;
+   * `version`: taught before words waited, the version it went into.
+   */
+  knowledge_added: {
+    term: string;
+    meaning: string;
+    change_id?: string | null;
+    version?: number | null;
+  } | null;
   remembered?: number[];
   ontop?: OntopRun | null;
 };

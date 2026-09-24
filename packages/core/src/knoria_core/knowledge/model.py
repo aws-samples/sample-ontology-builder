@@ -34,6 +34,8 @@ class ColumnKnowledge(BaseModel):
     proposed_exclusion: str | None = None
     # The analysis run that proposed it.
     proposed_exclusion_by: str | None = None
+    # Values a person declined to exclude by: no later analysis proposes them again.
+    declined_exclusions: list[str] = []
     # Values seen in the profile sample, most frequent first, for a column with few of
     # them. Lets a question's words ("모바일") meet the stored values ("MOBILE").
     values: list[str] = []
@@ -128,6 +130,15 @@ class ConceptRelation(BaseModel):
     coverage: float | None = None
 
 
+class MetricComputation(BaseModel):
+    """What a metric computes, the part a re-analysis compares: a metric's identity."""
+
+    aggregation: Aggregation
+    target_column: str | None
+    filters: list[Filter] = []
+    time_column: str | None
+
+
 class MetricKnowledge(BaseModel):
     id: str  # table.metric_name
     name: str
@@ -147,6 +158,8 @@ class MetricKnowledge(BaseModel):
     proposed: MetricKnowledge | None = None
     # The analysis run that proposed it, so a person can tell when and why it appeared.
     proposed_by: str | None = None
+    # Definitions a person declined: no later analysis proposes them again.
+    declined: list[MetricComputation] = []
 
 
 class TermRef(BaseModel):

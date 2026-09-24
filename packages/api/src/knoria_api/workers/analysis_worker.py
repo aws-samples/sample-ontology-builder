@@ -7,13 +7,14 @@ from typing import Any
 from knoria_api.analysis import Pipeline
 from knoria_api.analysis_store import DynamoAnalysisRepository
 from knoria_api.artifacts import S3ArtifactStore
+from knoria_api.change_store import DynamoChangeRepository
 from knoria_api.csv_import import CsvImportPipeline, DynamoUploadRepository
 from knoria_api.csv_warehouse import AwsCsvWarehouse
 from knoria_api.evaluation import EvalCase, evaluate
 from knoria_api.knowledge_store import DynamoKnowledgeRepository
 from knoria_api.ontop_engine import ontop_engine
 from knoria_api.question_store import DynamoQuestionRepository, OntopRun
-from knoria_api.questions import QuestionRunner, graph_loader
+from knoria_api.questions import QuestionRunner
 from knoria_api.settings import get_settings
 from knoria_api.source_store import DynamoSourceRepository
 from knoria_core.analysis.athena import AthenaTarget, QueryResult
@@ -58,7 +59,7 @@ def _questions() -> QuestionRunner:
         artifacts=S3ArtifactStore(settings.artifact_bucket),
         sources=DynamoSourceRepository(settings.table_name),
         model_id=settings.llm_model_id,
-        on_published=graph_loader(settings.graph_loader_function_name),
+        changes=DynamoChangeRepository(settings.table_name),
     )
 
 

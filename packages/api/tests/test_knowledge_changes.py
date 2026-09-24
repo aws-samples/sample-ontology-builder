@@ -120,5 +120,7 @@ def test_an_edit_outlives_a_reanalysis(client, project_id, as_user):
     ]
     client.post(f"/projects/{project_id}/sources/{source['id']}/analyses", headers=as_user("alice"))
     knowledge = active(client, project_id, as_user)
-    assert knowledge["version"]["version"] == 3  # the re-analysis
+    # The re-analysis found the same, and the edit replayed over it: nothing changed,
+    # so it made no version, and the edit still stands.
+    assert knowledge["version"]["version"] == 2
     assert table(knowledge, "sales_txn")["label"] == "공통 매출"

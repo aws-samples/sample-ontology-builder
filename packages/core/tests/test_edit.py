@@ -16,6 +16,7 @@ from knoria_core.knowledge.edit import (
     ProposalAccept,
     ProposalReject,
     TableUpdate,
+    TermAdd,
     TermRemove,
     TermUpdate,
     apply_changes,
@@ -228,3 +229,18 @@ def test_a_persons_corrections_outlive_a_reanalysis():
     gone, skipped = replay(merged.model_copy(update={"tables": [COUNTRY]}))
     assert gone.tables == [COUNTRY]
     assert skipped and "없는 테이블" in skipped[0]
+
+
+def test_a_taught_word_is_added_or_replaces_the_same_word():
+    word = TermKnowledge(
+        term="term_01",
+        meaning="게임",
+        refers=[],
+        source="conversation:c1",
+        added_by="alice",
+        added_at=datetime.now(UTC),
+    )
+    added = apply_changes(snapshot(), [TermAdd(term=word)])
+    again = apply_changes(added, [TermAdd(term=word.model_copy(update={"meaning": "게임 이름"}))])
+    assert [(t.term, t.meaning) for t in added.terms] == [("term_01", "게임")]
+    assert [(t.term, t.meaning) for t in again.terms] == [("term_01", "게임 이름")]

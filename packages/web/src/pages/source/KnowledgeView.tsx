@@ -208,7 +208,7 @@ export function KnowledgeView({
       : go({ focus: { kind: 'list', list }, drill: view.drill });
 
   return (
-    <DraftProvider canApply={canEdit}>
+    <DraftProvider projectId={projectId} canApply={canEdit}>
       <div className="knowledge-view">
         <div className="knowledge-summary">
           {CHIPS[mode].map((list) => {
