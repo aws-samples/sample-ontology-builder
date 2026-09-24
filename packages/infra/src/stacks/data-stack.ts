@@ -10,6 +10,8 @@ export class DataStack extends Stack {
   readonly artifacts: Bucket;
   /** Uploaded CSV files and the Parquet tables made from them. */
   readonly datalake: Bucket;
+  /** Uploaded documents and everything analysis made of them, deleted with them. */
+  readonly documents: Bucket;
 
   constructor(scope: Construct, id: string, props?: StackProps) {
     super(scope, id, props);
@@ -53,6 +55,22 @@ export class DataStack extends Stack {
       ],
       // Uploads are staging: once imported, the Parquet table is what remains.
       lifecycleRules: [{ prefix: 'uploads/', expiration: Duration.days(7) }],
+    });
+    this.documents = new Bucket(this, 'Documents', {
+      blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
+      encryption: BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      // Not versioned: a deleted document must be gone, not kept as an old version.
+      removalPolicy: RemovalPolicy.RETAIN,
+      cors: [
+        {
+          // Browsers PUT uploads and GET originals and page images with presigned URLs.
+          allowedMethods: [HttpMethods.PUT, HttpMethods.GET],
+          allowedOrigins: ['*'],
+          allowedHeaders: ['*'],
+          maxAge: 3600,
+        },
+      ],
     });
   }
 }

@@ -40,6 +40,7 @@ new AppStack(app, 'Knoria-App', {
   table: data.table,
   artifacts: data.artifacts,
   datalake: data.datalake,
+  documents: data.documents,
   dbAccessRoleName: 'text2sql-api-role',
   llmModelId: 'global.anthropic.claude-sonnet-5',
   graph: {

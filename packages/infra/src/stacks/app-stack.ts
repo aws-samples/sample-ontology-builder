@@ -43,6 +43,7 @@ export interface AppStackProps extends StackProps {
   table: ITableV2;
   artifacts: IBucket;
   datalake: IBucket;
+  documents: IBucket;
   /**
    * Existing IAM role the API runs as. Customer roles trust it by name, so it lives
    * outside every stack; CDK only attaches policies to it.
@@ -416,6 +417,65 @@ export class AppStack extends Stack {
       ],
     });
 
+    // Documents: prepare, extract batches in parallel, publish. Extraction waits on the
+    // model; a throttled call retries with backoff (document_pipeline.py).
+    props.documents.grantReadWrite(apiRole);
+    props.documents.grantDelete(apiRole);
+    const documentIds = {
+      'project_id.$': '$$.Execution.Input.project_id',
+      'document_id.$': '$$.Execution.Input.document_id',
+    };
+    const extractBatches = new MapState(this, 'ExtractBatches', {
+      itemsPath: JsonPath.stringAt('$.batches'),
+      itemSelector: {
+        'project_id.$': '$.project_id',
+        'document_id.$': '$.document_id',
+        'version.$': '$.version',
+        'number.$': '$$.Map.Item.Value.number',
+        'segments.$': '$$.Map.Item.Value.segments',
+      },
+      maxConcurrency: 8,
+      resultPath: '$.extracted',
+    }).itemProcessor(
+      stage('DocumentExtract', 'document_extract', {
+        'project_id.$': '$.project_id',
+        'document_id.$': '$.document_id',
+        'version.$': '$.version',
+        'number.$': '$.number',
+        'segments.$': '$.segments',
+      }),
+    );
+    const documentPipeline = new Parallel(this, 'DocumentPipeline', { outputPath: '$[0]' })
+      .branch(
+        stage('DocumentPrepare', 'document_prepare', documentIds)
+          .next(extractBatches)
+          .next(
+            stage('DocumentPublish', 'document_publish', {
+              ...documentIds,
+              'version.$': '$.version',
+              'batches.$': '$.batches',
+            }),
+          ),
+      )
+      .addCatch(
+        stage('DocumentRecordFailure', 'document_fail', { ...documentIds, 'error.$': '$' }).next(
+          new Fail(this, 'DocumentAnalysisFailed'),
+        ),
+      );
+    const documentAnalysis = new StateMachine(this, 'DocumentAnalysis', {
+      definitionBody: DefinitionBody.fromChainable(documentPipeline),
+      timeout: Duration.hours(2),
+    });
+    new Policy(this, 'StartDocumentAnalysis', {
+      roles: [apiRole],
+      statements: [
+        new PolicyStatement({
+          actions: ['states:StartExecution'],
+          resources: [documentAnalysis.stateMachineArn],
+        }),
+      ],
+    });
+
     const httpApi = new HttpApi(this, 'HttpApi', {
       defaultIntegration: new HttpLambdaIntegration('Api', apiFunction),
     });
@@ -467,6 +527,7 @@ export class AppStack extends Stack {
       KNORIA_TABLE_NAME: props.table.tableName,
       KNORIA_ARTIFACT_BUCKET: props.artifacts.bucketName,
       KNORIA_DATALAKE_BUCKET: props.datalake.bucketName,
+      KNORIA_DOCUMENT_BUCKET: props.documents.bucketName,
       KNORIA_CSV_WORKGROUP: csvWorkgroupName,
       KNORIA_CSV_QUERY_OUTPUT: csvQueryOutput,
       KNORIA_LLM_MODEL_ID: props.llmModelId,
@@ -479,6 +540,10 @@ export class AppStack extends Stack {
     graphLoader.addEnvironment('KNORIA_GRAPH_ENDPOINT', props.graph.endpoint);
     apiFunction.addEnvironment('KNORIA_CSV_IMPORT_STATE_MACHINE_ARN', csvImport.stateMachineArn);
     apiFunction.addEnvironment('KNORIA_QUESTION_FUNCTION_NAME', worker.functionName);
+    apiFunction.addEnvironment(
+      'KNORIA_DOCUMENT_STATE_MACHINE_ARN',
+      documentAnalysis.stateMachineArn,
+    );
     // A term learned in a conversation is loaded into the graph as soon as it is published.
     worker.addEnvironment('KNORIA_GRAPH_LOADER_FUNCTION_NAME', graphLoader.functionName);
     apiFunction.addEnvironment('KNORIA_GRAPH_LOADER_FUNCTION_NAME', graphLoader.functionName);

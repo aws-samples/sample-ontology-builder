@@ -132,7 +132,9 @@ def derive_concepts(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
         )
     for (name, _, _), binding in measured.items():
         bindings[name].append(binding)
-    joined_columns = {(table, c) for _, table, columns in measured for c in columns}
+    # A column in a measured reference to one concept can still name another on its own
+    # (a product's game_id is the game's too): only the same concept's claim is replaced.
+    joined_columns = {(name, table, c) for name, table, columns in measured for c in columns}
 
     # References the analysis stated: each claimed column on its own, unless a measured
     # join already says what it points at. In the concept's own identity table, another
@@ -142,7 +144,7 @@ def derive_concepts(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
         if own and own[0] == name:
             continue
         for column in columns:
-            if (table_id, column) in joined_columns:
+            if (name, table_id, column) in joined_columns:
                 continue
             bindings[name].append(ConceptBinding(table=table_id, columns=[column]))
 

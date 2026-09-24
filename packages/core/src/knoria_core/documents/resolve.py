@@ -19,9 +19,12 @@ Two or more matches are not guessed between: they are candidates, left unlinked.
 import re
 import unicodedata
 from collections import defaultdict
+from collections.abc import Callable
 from urllib.parse import quote
 
+from knoria_core.analysis.athena import QueryResult
 from knoria_core.documents.extract import Validated
+from knoria_core.documents.lookup import Lookup, lookups, matches, words
 from knoria_core.documents.model import (
     ClassProposal,
     DocumentEntity,
@@ -118,7 +121,7 @@ def instance_names(snapshot: KnowledgeSnapshot) -> dict[str, dict[str, set[tuple
             column = next((c for c in table.columns if c.name == binding.columns[0]), None)
             if column is None:
                 continue
-            where = f"{table.label or table.name}.{column.label or column.name}"
+            where = f"{table.name}.{column.name}"
             for value in column.values:
                 found[concept.name][normalized(value)].add((value, f"key:{where} 값 {value}"))
             domain = domains.get(column.code_domain or "")
@@ -139,14 +142,21 @@ def instance_names(snapshot: KnowledgeSnapshot) -> dict[str, dict[str, set[tuple
 
 def link(entity: DocumentEntity, project_id: str, names) -> EntityLink:
     known = names.get(entity.concept, {})
-    words = [entity.name, *entity.aliases, *(a.value for a in entity.attributes)]
-    matches: dict[str, str] = {}
-    for word in words:
+    said = [*words(entity), *(a.value for a in entity.attributes)]
+    found: dict[str, str] = {}
+    for word in said:
         for value, why in known.get(normalized(word), set()):
-            matches.setdefault(value, why)
+            found.setdefault(value, why)
+    matches = found
     if len(matches) == 1:
         [(value, why)] = matches.items()
         by, reason = why.split(":", 1)
+        text = normalized(" ".join(m.quote for m in entity.mentions))
+        if not any(
+            normalized(w) in text and (value, why) in known.get(normalized(w), set()) for w in said
+        ):
+            # The words that matched are the model's, not the document's.
+            reason = f"모델이 알려진 이름으로 읽음 · {reason}"
         return EntityLink(
             iri=entity_template(project_id, entity.concept, []) + quote(value, safe=""),
             by=by,  # type: ignore[arg-type]
@@ -166,14 +176,31 @@ def link(entity: DocumentEntity, project_id: str, names) -> EntityLink:
 
 
 def resolve(
-    parts: list[Validated], snapshot: KnowledgeSnapshot | None, project_id: str
+    parts: list[Validated],
+    snapshot: KnowledgeSnapshot | None,
+    project_id: str,
+    run: Callable[[Lookup], QueryResult] | None = None,
 ) -> Validated:
+    """`run` answers a lookup in the database; without it only the knowledge is used."""
     merged = merge_within(parts)
     names = instance_names(snapshot) if snapshot else {}
+    problems = []
+    for asked in lookups(snapshot, merged.entities) if snapshot and run else []:
+        try:
+            found = matches(asked, run(asked))
+        except Exception as error:  # one concept's lookup failing leaves the rest
+            problems.append(f"{asked.table.id}에서 {asked.concept} 찾기 실패: {error}"[:300])
+            continue
+        for word, keys in found.items():
+            for value, why in keys.items():
+                names.setdefault(asked.concept, defaultdict(set))[normalized(word)].add(
+                    (value, why)
+                )
     return merged.model_copy(
         update={
             "entities": [
                 e.model_copy(update={"link": link(e, project_id, names)}) for e in merged.entities
-            ]
+            ],
+            "rejected": [*merged.rejected, *problems],
         }
     )

@@ -264,3 +264,62 @@ def test_the_documents_graph_types_instances_and_keeps_the_words():
 def test_segments_keep_their_text_for_the_viewer():
     segment = Segment(index=0, kind="page", page=1, text="x")
     assert Segment.model_validate_json(segment.model_dump_json()) == segment
+
+
+def test_a_name_found_in_the_concepts_table_is_that_row():
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.documents.lookup import lookups
+
+    countries = TableKnowledge(
+        id="meta.country",
+        source_id="s",
+        database="meta",
+        name="country",
+        label="국가기준",
+        key_columns=["cd"],
+        key_verified=True,
+        columns=[
+            ColumnKnowledge(name="cd", type="string", role="code"),
+            ColumnKnowledge(name="kr_nm", type="string", role="attribute", label="국가 한글명"),
+            ColumnKnowledge(name="pop", type="bigint", role="measure"),
+        ],
+    )
+    known = snapshot().model_copy(
+        update={
+            "tables": [countries],
+            "concepts": [
+                Concept(
+                    name="country",
+                    label="국가",
+                    bindings=[ConceptBinding(table="meta.country", columns=["cd"], identity=True)],
+                )
+            ],
+        }
+    )
+    part = validate(
+        Extraction(
+            summary="",
+            entities=[
+                ExtractedEntity(
+                    ref="e1",
+                    name="한국",
+                    aliases=["한국(KR)"],
+                    concept="country",
+                    mentions=[Quote(segment=0, quote="한국(KR)")],
+                )
+            ],
+        ),
+        [Segment(index=0, kind="section", text="대상 국가는 한국(KR)이다.")],
+        {"country"},
+        set(),
+        "b1-",
+    )
+    [asked] = lookups(known, part.entities)
+    assert 'lower(trim(CAST("kr_nm" AS varchar))) IN (' in asked.sql and "'kr'" in asked.sql
+    assert "pop" not in asked.sql
+    resolved = resolve(
+        [part], known, "p", lambda _: QueryResult(["cd", "kr_nm"], [["KR", "한국"]], 0)
+    )
+    [country] = resolved.entities
+    assert (country.link.iri, country.link.by) == ("urn:knoria:p:entity/country/KR", "key")
+    assert country.link.reason in {"country.kr_nm = 한국", "country.cd = KR"}

@@ -110,8 +110,9 @@ Rules:
 - Use the ontology first. An entity's `concept` is one of `concepts` when one fits,
   even loosely by its label or synonyms; a new concept only for a kind of thing none
   of them covers (a team, a policy, an event), given once in `new_concept`.
-- A known instance (`known_names`) is written with that name, the document's own
-  words going to `aliases`.
+- An entity's `name` is the document's own name for it. When it is a known instance
+  (`known_names`: names and codes the database holds), add that exact name or code to
+  `aliases`; do not guess between two known instances.
 - Relations use `relation_types` when one fits (its domain and range must match the
   entities' concepts); otherwise propose one in `new_relation`. Only relations the
   text states, not ones you infer.

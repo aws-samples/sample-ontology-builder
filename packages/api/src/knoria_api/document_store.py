@@ -1,4 +1,8 @@
-"""Documents: their records, their files, the segments they are cut into, their analyses."""
+"""Documents: their records, their files, the segments they are cut into, their analyses.
+
+Everything of a document lives in the documents bucket under its prefix (not in the
+knowledge's artifacts, which are never deleted), so deleting a document deletes it.
+"""
 
 from typing import Any, Protocol
 
@@ -139,7 +143,11 @@ class DynamoDocumentRepository:
 
 
 class DocumentFiles(Protocol):
-    """The originals and page images: bytes, not JSON, and links a browser can use."""
+    """A document's files: the original, page images, segments and analyses as JSON,
+    and links a browser can use."""
+
+    def put_json(self, key: str, body: str) -> None: ...
+    def get_json(self, key: str) -> str: ...
 
     def upload_url(self, key: str, media_type: str, expires_s: int) -> str: ...
     def view_url(self, key: str, expires_s: int) -> str: ...
@@ -152,6 +160,12 @@ class DocumentFiles(Protocol):
 class InMemoryDocumentFiles:
     def __init__(self) -> None:
         self.items: dict[str, bytes] = {}
+
+    def put_json(self, key: str, body: str) -> None:
+        self.items[key] = body.encode()
+
+    def get_json(self, key: str) -> str:
+        return self.items[key].decode()
 
     def upload_url(self, key: str, media_type: str, expires_s: int) -> str:
         return f"memory://upload/{key}"
@@ -177,6 +191,12 @@ class S3DocumentFiles:
     def __init__(self, bucket: str) -> None:
         self._bucket = bucket
         self._s3 = boto3.client("s3")
+
+    def put_json(self, key: str, body: str) -> None:
+        self.write(key, body.encode(), "application/json")
+
+    def get_json(self, key: str) -> str:
+        return self.read(key).decode()
 
     def upload_url(self, key: str, media_type: str, expires_s: int) -> str:
         return self._s3.generate_presigned_url(

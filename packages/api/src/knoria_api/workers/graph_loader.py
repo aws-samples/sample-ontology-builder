@@ -66,7 +66,8 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         if event.get("key") is None:
             _update(endpoint, f"DROP SILENT GRAPH <{graph}>")
             return {"dropped": graph}
-        return {"loaded": True, "triples": load(endpoint, graph, artifacts.get_json(event["key"]))}
+        turtle = S3ArtifactStore(settings.document_bucket).get_json(event["key"])
+        return {"loaded": True, "triples": load(endpoint, graph, turtle)}
     version = next(v for v in repo.list(project_id) if v.version == event["version"])
     counts = {}
     try:

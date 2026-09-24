@@ -21,7 +21,6 @@ from knoria_api.document_store import (
     page_key,
 )
 from knoria_api.projects import Repository as ProjectRepo
-from knoria_api.sources import Artifacts
 from knoria_core.documents.model import Document, DocumentAnalysis, Segment
 
 MAX_FILES = 20
@@ -239,7 +238,7 @@ def list_segments(
     principal: CurrentPrincipal,
     projects: ProjectRepo,
     documents: Documents,
-    artifacts: Artifacts,
+    files: Files,
     start: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=MAX_SEGMENTS_PER_PAGE)] = 20,
 ) -> SegmentPage:
@@ -247,7 +246,7 @@ def list_segments(
     document = document_or_404(documents, project_id, document_id)
     end = min(start + limit, document.segments)
     return SegmentPage(
-        segments=[load_segment(artifacts, project_id, document_id, i) for i in range(start, end)],
+        segments=[load_segment(files, project_id, document_id, i) for i in range(start, end)],
         total=document.segments,
     )
 
@@ -277,7 +276,7 @@ def get_analysis(
     principal: CurrentPrincipal,
     projects: ProjectRepo,
     documents: Documents,
-    artifacts: Artifacts,
+    files: Files,
     version: int | None = None,
 ) -> DocumentAnalysis:
     require(projects, project_id, principal.sub, Role.VIEWER)
@@ -286,7 +285,7 @@ def get_analysis(
     if wanted is None:
         raise HTTPException(404, "아직 분석 결과가 없습니다.")
     try:
-        return load_analysis(artifacts, project_id, document_id, wanted)
+        return load_analysis(files, project_id, document_id, wanted)
     except (KeyError, ClientError) as error:
         raise HTTPException(404, f"분석 버전 {wanted}이(가) 없습니다.") from error
 

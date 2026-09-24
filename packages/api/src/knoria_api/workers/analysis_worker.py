@@ -58,12 +58,13 @@ def _documents() -> DocumentPipeline:
     settings = get_settings()
     return DocumentPipeline(
         documents=DynamoDocumentRepository(settings.table_name),
-        files=S3DocumentFiles(settings.artifact_bucket),
+        files=S3DocumentFiles(settings.document_bucket),
         artifacts=S3ArtifactStore(settings.artifact_bucket),
         knowledge=DynamoKnowledgeRepository(settings.table_name),
         changes=DynamoChangeRepository(settings.table_name),
         model_id=settings.llm_model_id,
         graph_loader=lambda_graph_loader(settings.graph_loader_function_name),
+        sources=DynamoSourceRepository(settings.table_name),
     )
 
 

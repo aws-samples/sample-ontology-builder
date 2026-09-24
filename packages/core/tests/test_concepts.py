@@ -138,6 +138,18 @@ def test_measured_joins_carry_a_concept_to_the_tables_that_name_it():
     product = bindings(derived, "product")
     assert ("sales", ("game_id", "product_id"), False, True, True) in product
     assert ("sales", ("product_id",), False, False, False) not in product
+    # The product's game_id still names the game on its own.
+    assert ("sales", ("game_id",), False, False, True) in bindings(
+        derive_concepts(
+            snapshot(
+                concepts=[
+                    *snapshot().concepts[:5],
+                    concept("game", "products.game_id", "sales.game_id"),
+                ]
+            )
+        ),
+        "game",
+    )
     # A join into one group of a code table is a code, not a concept.
     assert all(b[0] != "users" for b in bindings(derived, "code"))
 

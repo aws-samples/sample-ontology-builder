@@ -18,6 +18,7 @@ from typing import Any, Protocol
 import boto3
 from botocore.config import Config
 
+from knoria_api.analysis import QueryFactory, source_query
 from knoria_api.artifacts import ArtifactStore
 from knoria_api.change_store import ChangeRepository, new_change_set
 from knoria_api.document_store import (
@@ -31,6 +32,8 @@ from knoria_api.document_store import (
     save_segment,
 )
 from knoria_api.knowledge_store import KnowledgeRepository, load_snapshot
+from knoria_api.source_store import SourceRepository
+from knoria_core.analysis.athena import QueryResult
 from knoria_core.documents.extract import (
     PROMPT_VERSION,
     Validated,
@@ -39,6 +42,7 @@ from knoria_core.documents.extract import (
     ontology_context,
     validate,
 )
+from knoria_core.documents.lookup import Lookup
 from knoria_core.documents.model import Document, DocumentAnalysis, Segment
 from knoria_core.documents.prepare import UnsupportedDocument, prepare
 from knoria_core.documents.rdf import document_graph
@@ -129,10 +133,12 @@ def batches(segments: list[Segment]) -> list[list[int]]:
     return found
 
 
+def _work_prefix(document: Document, version: int) -> str:
+    return f"{document_prefix(document.project_id, document.id)}/work/v{version:04d}"
+
+
 def _part_key(document: Document, version: int, number: int) -> str:
-    return (
-        f"{document_prefix(document.project_id, document.id)}/work/v{version:04d}/{number:04d}.json"
-    )
+    return f"{_work_prefix(document, version)}/{number:04d}.json"
 
 
 def graph_key(document: Document, version: int) -> str:
@@ -143,6 +149,7 @@ def graph_key(document: Document, version: int) -> str:
 class DocumentPipeline:
     documents: DocumentRepository
     files: DocumentFiles
+    # The knowledge's artifacts, to read the active snapshot.
     artifacts: ArtifactStore
     knowledge: KnowledgeRepository
     changes: ChangeRepository
@@ -150,6 +157,9 @@ class DocumentPipeline:
     read_fn: ReadFn | None = None
     invoke: Callable[[dict[str, Any]], dict[str, Any]] | None = None
     graph_loader: GraphLoader | None = None
+    # Where the knowledge's tables live, to look a document's names up in them.
+    sources: SourceRepository | None = None
+    query_factory: QueryFactory = source_query
 
     def _document(self, event: dict[str, Any]) -> Document:
         document = self.documents.get(event["project_id"], event["document_id"])
@@ -179,7 +189,7 @@ class DocumentPipeline:
                 key = page_key(document.project_id, document.id, segment.index)
                 self.files.write(key, prepared.images[segment.index], "image/png")
                 segment = segment.model_copy(update={"image_key": key})
-            save_segment(self.artifacts, document.project_id, document.id, segment)
+            save_segment(self.files, document.project_id, document.id, segment)
         version = (document.analysis_version or 0) + 1
         self.documents.put(
             document.model_copy(
@@ -199,15 +209,14 @@ class DocumentPipeline:
         document = self._document(event)
         snapshot = self._snapshot(document.project_id)
         segments = [
-            load_segment(self.artifacts, document.project_id, document.id, i)
-            for i in event["segments"]
+            load_segment(self.files, document.project_id, document.id, i) for i in event["segments"]
         ]
         invoke = self.invoke or bedrock_invoke(_bedrock(), self.model_id)
         extraction = extract(segments, ontology_context(snapshot), invoke)
         known = {c.name for c in snapshot.concepts} if snapshot else set()
         approved = {r.name for r in snapshot.relation_types} if snapshot else set()
         part = validate(extraction, segments, known, approved, f"b{event['number']}-")
-        self.artifacts.put_json(
+        self.files.put_json(
             _part_key(document, event["version"], event["number"]), part.model_dump_json()
         )
         self.documents.add_extracted(document.project_id, document.id, len(segments))
@@ -219,12 +228,14 @@ class DocumentPipeline:
         self.documents.put(document.model_copy(update={"stage": "resolve"}))
         parts = [
             Validated.model_validate_json(
-                self.artifacts.get_json(_part_key(document, version, b["number"]))
+                self.files.get_json(_part_key(document, version, b["number"]))
             )
             for b in event["batches"]
         ]
+        # A run's per-batch results are read once, here.
+        self.files.delete_prefix(_work_prefix(document, version))
         snapshot = self._snapshot(document.project_id)
-        resolved = resolve(parts, snapshot, document.project_id)
+        resolved = resolve(parts, snapshot, document.project_id, self._lookup(snapshot))
         analysis = DocumentAnalysis(
             project_id=document.project_id,
             document_id=document.id,
@@ -235,10 +246,10 @@ class DocumentPipeline:
             knowledge_version=snapshot.version if snapshot else None,
             **resolved.model_dump(),
         )
-        save_analysis(self.artifacts, analysis)
+        save_analysis(self.files, analysis)
         approved = {r.name for r in snapshot.relation_types} if snapshot else set()
         turtle = document_graph(document, analysis, approved).serialize(format="turtle")
-        self.artifacts.put_json(graph_key(document, version), turtle)
+        self.files.put_json(graph_key(document, version), turtle)
         if self.graph_loader:
             self.graph_loader(document.project_id, document.id, graph_key(document, version))
         change = self._propose(document, analysis, snapshot)
@@ -259,6 +270,19 @@ class DocumentPipeline:
             "statements": len(analysis.statements),
             "change": change,
         }
+
+    def _lookup(self, snapshot: KnowledgeSnapshot | None) -> Callable[[Lookup], QueryResult] | None:
+        if snapshot is None or self.sources is None:
+            return None
+        sources = self.sources
+
+        def run(asked: Lookup) -> QueryResult:
+            source = sources.get(snapshot.project_id, asked.table.source_id)
+            if source is None:
+                raise LookupError(f"소스 {asked.table.source_id}가 없습니다.")
+            return self.query_factory(source, lambda _: None)(asked.sql)
+
+        return run
 
     def _propose(
         self, document: Document, analysis: DocumentAnalysis, snapshot: KnowledgeSnapshot | None

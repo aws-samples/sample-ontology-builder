@@ -165,8 +165,8 @@ def create_app(
     )
 
     app.state.document_files = (
-        S3DocumentFiles(settings.artifact_bucket)
-        if settings.artifact_bucket
+        S3DocumentFiles(settings.document_bucket)
+        if settings.document_bucket
         else InMemoryDocumentFiles()
     )
     app.state.document_graph_loader = lambda_graph_loader(settings.graph_loader_function_name)
@@ -184,6 +184,7 @@ def create_app(
                 app.state.knowledge_changes,
                 settings.llm_model_id,
                 graph_loader=app.state.document_graph_loader,
+                sources=app.state.sources,
             )
         )
 

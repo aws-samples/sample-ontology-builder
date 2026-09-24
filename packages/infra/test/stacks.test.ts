@@ -29,6 +29,7 @@ beforeAll(() => {
     table: dataStack.table,
     artifacts: dataStack.artifacts,
     datalake: dataStack.datalake,
+    documents: dataStack.documents,
     dbAccessRoleName: 'text2sql-api-role',
     llmModelId: 'global.anthropic.claude-sonnet-5',
     graph: {
@@ -53,6 +54,18 @@ describe('data', () => {
     });
   });
 
+  test('documents live in a bucket of their own that forgets what is deleted', () => {
+    data.hasResource('AWS::S3::Bucket', {
+      DeletionPolicy: 'Retain',
+      Properties: Match.objectLike({
+        VersioningConfiguration: Match.absent(),
+        CorsConfiguration: {
+          CorsRules: [Match.objectLike({ AllowedMethods: ['PUT', 'GET'] })],
+        },
+      }),
+    });
+  });
+
   test('the table is protected and has the user index', () => {
     data.hasResource('AWS::DynamoDB::GlobalTable', {
       DeletionPolicy: 'Retain',
@@ -70,6 +83,16 @@ describe('data', () => {
 });
 
 describe('app', () => {
+  test('a document is prepared, its batches extracted in parallel, then published', () => {
+    const machines = app.findResources('AWS::StepFunctions::StateMachine');
+    const definitions = Object.values(machines).map((m) => JSON.stringify(m.Properties));
+    const documents = definitions.find((d) => d.includes('document_prepare'));
+    expect(documents).toBeDefined();
+    for (const action of ['document_extract', 'document_publish', 'document_fail']) {
+      expect(documents).toContain(action);
+    }
+  });
+
   test('users are created by administrators and sign in with a username or email', () => {
     app.hasResourceProperties('AWS::Cognito::UserPool', {
       AdminCreateUserConfig: { AllowAdminCreateUserOnly: true },
