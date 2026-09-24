@@ -8,6 +8,7 @@
     uv run python scripts/knoria_ops.py term <project_id> "<term>" --meaning "<meaning>"
     uv run python scripts/knoria_ops.py live-env   # env for a local API over deployed data
     uv run python scripts/knoria_ops.py evaluate <project_id> <cases.jsonl> [--out results.json]
+    uv run python scripts/knoria_ops.py document <project_id> <file> [--by <sub>]
 
 An evaluation case is one JSON line: {"id", "question", "gold_sql", "tags"}.
 
@@ -77,6 +78,10 @@ def main() -> None:
     term.add_argument("project_id")
     term.add_argument("term")
     term.add_argument("--meaning", required=True)
+    document = commands.add_parser("document")
+    document.add_argument("project_id")
+    document.add_argument("file")
+    document.add_argument("--by", default="ops")
     commands.add_parser("live-env")
     evaluate = commands.add_parser("evaluate")
     evaluate.add_argument("project_id")
@@ -186,6 +191,53 @@ def main() -> None:
         learned = runner.learn(snapshot, corrected)
         print(f"term {args.term!r} corrected in knowledge v{learned.version}")
         return
+
+    if args.command == "document":
+        # Upload and analyze a document through the deployed state machine, as the API does.
+        import uuid
+        from datetime import UTC, datetime
+        from pathlib import Path
+
+        from knoria_api.document_pipeline import StepFunctionsDocumentStarter
+        from knoria_api.document_store import (
+            DynamoDocumentRepository,
+            S3DocumentFiles,
+            original_key,
+        )
+        from knoria_api.documents import media_type_of
+        from knoria_core.documents.model import Document
+
+        documents = DynamoDocumentRepository(settings.table_name)
+        path = Path(args.file)
+        now = datetime.now(UTC)
+        body = path.read_bytes()
+        record = Document(
+            id=f"document-{now:%Y%m%d%H%M%S%f}-{uuid.uuid4().hex[:6]}",
+            project_id=args.project_id,
+            name=path.name,
+            media_type=media_type_of(path.name),
+            size=len(body),
+            uploaded_by=args.by,
+            uploaded_at=now,
+            status="processing",
+            stage="prepare",
+        )
+        S3DocumentFiles(settings.document_bucket).write(
+            original_key(record), body, record.media_type
+        )
+        documents.put(record)
+        StepFunctionsDocumentStarter(settings.document_state_machine_arn).start(record)
+        started = time.monotonic()
+        while True:
+            time.sleep(5)
+            current = documents.get(args.project_id, record.id)
+            print(
+                f"{time.monotonic() - started:5.0f}s {current.status} {current.stage}"
+                f" {current.extracted}/{current.segments}"
+            )
+            if current.status in {"analyzed", "failed"}:
+                print(record.id, current.error)
+                return
 
     if args.command == "sources":
         table = boto3.resource("dynamodb").Table(settings.table_name)

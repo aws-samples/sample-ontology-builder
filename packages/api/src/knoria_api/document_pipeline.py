@@ -314,6 +314,7 @@ class DocumentPipeline:
         seen = set()
         for statement in analysis.statements:
             word = statement.term.strip()
+            # What a word means, as the document defines it.
             if statement.kind not in {"definition", "metric"} or not word or word in terms | seen:
                 continue
             seen.add(word)
