@@ -17,6 +17,7 @@ import {
   documentsApi,
   type DocumentRecord,
 } from '../../lib/documents';
+import { usePendingChanges } from '../source/KnowledgeEditor';
 import { DocumentDetail } from './DocumentDetail';
 import './documents.css';
 
@@ -107,11 +108,14 @@ function DocumentRow({
   doc,
   onOpen,
   earlier,
+  proposals = 0,
   current = false,
 }: {
   doc: DocumentRecord;
   onOpen: (id: string) => void;
   earlier?: number;
+  /** Changes it proposed that still wait for a person. */
+  proposals?: number;
   /** Open beside the list. */
   current?: boolean;
 }) {
@@ -129,6 +133,7 @@ function DocumentRow({
           {documentKind(doc)} · {size(doc.size)} · {uploadedAt.format(new Date(doc.uploaded_at))}
           {earlier ? ` · 이전 기록 ${earlier}` : ''}
         </small>
+        {proposals > 0 && <small className="document-proposals">검토할 제안 {proposals}</small>}
         {doc.status === 'failed' && doc.error && (
           <small className="document-error">{doc.error.split('\n')[0].slice(0, 90)}</small>
         )}
@@ -164,6 +169,12 @@ export function DocumentsView({
   onOpenedChange?: (open: boolean) => void;
 }) {
   const documents = useDocuments(projectId);
+  const pending = usePendingChanges(projectId);
+  // What each document proposed that no one has decided yet, counted by change.
+  const proposals = (id: string) =>
+    (pending.data ?? [])
+      .filter((c) => c.origin === `document:${id}`)
+      .reduce((n, c) => n + c.changes.length, 0);
   const queryClient = useQueryClient();
   const [opened, setOpened] = useState<string | null>(initial);
   useEffect(() => onOpenedChange?.(opened !== null), [opened, onOpenedChange]);
@@ -266,6 +277,7 @@ export function DocumentsView({
                   doc={current}
                   onOpen={setOpened}
                   earlier={earlier.length}
+                  proposals={proposals(current.id)}
                   current={opened === current.id}
                 />
                 {earlier.length > 0 && (
@@ -290,7 +302,12 @@ export function DocumentsView({
                       <ul className="document-earlier">
                         {earlier.map((doc) => (
                           <li key={doc.id}>
-                            <DocumentRow doc={doc} onOpen={setOpened} current={opened === doc.id} />
+                            <DocumentRow
+                              doc={doc}
+                              onOpen={setOpened}
+                              proposals={proposals(doc.id)}
+                              current={opened === doc.id}
+                            />
                           </li>
                         ))}
                       </ul>

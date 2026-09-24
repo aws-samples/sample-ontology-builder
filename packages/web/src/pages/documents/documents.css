@@ -117,6 +117,17 @@
   color: var(--danger-ink);
 }
 
+.document-row-name .document-proposals {
+  justify-self: start;
+  margin-top: 2px;
+  padding: 1px 8px;
+  border: 1px solid rgb(246 199 111 / 35%);
+  border-radius: 999px;
+  background: rgb(246 199 111 / 10%);
+  color: var(--warning-ink);
+  font-size: 11px;
+}
+
 .document-status {
   display: inline-flex;
   align-items: center;
