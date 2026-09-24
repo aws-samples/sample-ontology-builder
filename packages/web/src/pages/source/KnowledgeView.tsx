@@ -21,6 +21,7 @@ import { KnowledgeInspector } from './KnowledgeInspector';
 import { listCount } from './KnowledgeLists';
 import { KnowledgeMap } from './KnowledgeMap';
 import { useDocumentSources } from '../documents/useDocumentSources';
+import { foundCount, foundNodes, foundTables, searchKnowledge } from './knowledge-search';
 
 export function useKnowledge(projectId: string) {
   return useQuery({
@@ -154,31 +155,9 @@ export function KnowledgeView({
     return <p className="sources-empty-copy">{t('view.noTables')}</p>;
   }
   const words = search.trim().toLocaleLowerCase(locale());
-  const highlight = words
-    ? new Set(
-        scope.tables
-          .filter((t) =>
-            [t.label, t.name, t.description, ...t.columns.map((c) => `${c.label} ${c.name}`)]
-              .join(' ')
-              .toLocaleLowerCase(locale())
-              .includes(words),
-          )
-          .map((t) => t.id),
-      )
-    : null;
-  const graphHighlight = words
-    ? new Set([
-        ...[...(highlight ?? [])].map((id) => `t:${id}`),
-        ...scope.concepts.concepts
-          .filter((c) =>
-            [c.concept.label, c.concept.name, ...c.concept.synonyms]
-              .join(' ')
-              .toLocaleLowerCase(locale())
-              .includes(words),
-          )
-          .map((c) => `c:${c.concept.name}`),
-      ])
-    : null;
+  const found = searchKnowledge(scope, search);
+  const graphHighlight = found ? foundNodes(found) : null;
+  const highlight = found ? foundTables(found) : null;
   const { version } = knowledge.data;
   const view = history[history.length - 1];
   const drilledTable =
@@ -271,9 +250,7 @@ export function KnowledgeView({
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
-          {mode === 'graph'
-            ? graphHighlight && <small>{t('view.found', { count: graphHighlight.size })}</small>
-            : highlight && <small>{t('view.found', { count: highlight.size })}</small>}
+          {found && <small>{t('view.found', { count: foundCount(found) })}</small>}
         </label>
         <label className="knowledge-version">
           <span className="visually-hidden">{t('view.versionPick')}</span>
@@ -388,6 +365,7 @@ export function KnowledgeView({
             onFocus={focusOn}
             onDrill={drillInto}
             onOpenDocument={onOpenDocument}
+            search={found && !view.focus ? { words: search.trim(), found } : null}
           />
         </aside>
       </div>

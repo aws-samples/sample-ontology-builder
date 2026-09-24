@@ -176,4 +176,16 @@ export default {
     proposed: '提案',
     description: '提案の説明: {{description}}',
   },
+  search: {
+    kind: '検索',
+    title: '「{{words}}」の検索結果 {{count}}',
+    none: 'ナレッジに一致するものはありません。',
+    concepts: '概念',
+    terms: '学習した用語',
+    metrics: '指標',
+    tables: 'テーブル',
+    columns: 'カラム',
+    codes: 'コード値',
+    more: 'ほか {{count}} 件 · 検索語を絞り込んでください',
+  },
 } satisfies Messages<typeof ko>;

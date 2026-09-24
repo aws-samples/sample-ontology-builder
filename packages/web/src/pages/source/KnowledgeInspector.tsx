@@ -12,6 +12,8 @@ import { ConceptDetail } from './ConceptDetail';
 import type { DocumentSource } from '../../lib/concept-graph';
 import type { Drill, Focus, KnowledgeScope } from './knowledge-focus';
 import { KnowledgeList, conceptsToReview, listCount } from './KnowledgeLists';
+import type { Found } from './knowledge-search';
+import { SearchResults } from './SearchResults';
 import { TableDetail } from './TableDetail';
 import { DraftButton } from './KnowledgeEditor';
 
@@ -26,9 +28,12 @@ export function KnowledgeInspector({
   onFocus,
   onDrill,
   onOpenDocument,
+  search,
 }: {
   mode: 'graph' | 'tables';
   scope: KnowledgeScope;
+  /** A search in progress: with nothing opened, what it found is shown. */
+  search?: { words: string; found: Found } | null;
   focus: Focus | null;
   /** What the map is drilled into. */
   drill: Drill | null;
@@ -42,7 +47,11 @@ export function KnowledgeInspector({
   const { snapshot } = scope;
   const tables = new Map(snapshot.tables.map((t) => [t.id, t]));
   const drilledTable = drill?.kind === 'table' ? drill.id : null;
-  let body = <Start mode={mode} scope={scope} onFocus={onFocus} />;
+  let body = search ? (
+    <SearchResults words={search.words} found={search.found} onFocus={onFocus} />
+  ) : (
+    <Start mode={mode} scope={scope} onFocus={onFocus} />
+  );
   if (focus?.kind === 'list') {
     body = <KnowledgeList list={focus.list} words={focus.words} scope={scope} onFocus={onFocus} />;
   } else if (focus?.kind === 'join') {

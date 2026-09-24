@@ -170,4 +170,16 @@ export default {
     proposed: '제안',
     description: '제안의 설명: {{description}}',
   },
+  search: {
+    kind: '찾기',
+    title: "'{{words}}' 찾은 것 {{count}}",
+    none: '지식에서 찾은 것이 없습니다.',
+    concepts: '개념',
+    terms: '배운 용어',
+    metrics: '지표',
+    tables: '테이블',
+    columns: '컬럼',
+    codes: '코드 값',
+    more: '{{count}}개 더 · 더 구체적으로 찾아 보세요',
+  },
 } as const;

@@ -190,4 +190,16 @@ export default {
     proposed: 'Proposed',
     description: 'Proposal’s description: {{description}}',
   },
+  search: {
+    kind: 'Search',
+    title: "'{{words}}': {{count}} found",
+    none: 'Nothing in the knowledge matches.',
+    concepts: 'Concepts',
+    terms: 'Learned terms',
+    metrics: 'Metrics',
+    tables: 'Tables',
+    columns: 'Columns',
+    codes: 'Code values',
+    more: '{{count}} more · narrow the search',
+  },
 } satisfies Messages<typeof ko>;

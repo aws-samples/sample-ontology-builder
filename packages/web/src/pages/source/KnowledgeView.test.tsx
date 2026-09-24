@@ -270,3 +270,24 @@ test('an earlier version is looked back at, read only, and the current one is a 
   await user.click(within(inspector()).getAllByRole('button', { name: /매출내역/ })[0]);
   expect(screen.getByRole('button', { name: '매출내역 편집' })).toBeInTheDocument();
 });
+
+test('a search finds terms, metrics, tables and columns, and each opens where it lives', async () => {
+  const user = userEvent.setup();
+  renderView('graph');
+  const box = await screen.findByRole('searchbox');
+  await user.type(box, 'term_01');
+  expect(
+    within(inspector()).getByRole('heading', { name: "'term_01' 찾은 것 1" }),
+  ).toBeInTheDocument();
+  expect(within(inspector()).getByRole('button', { name: /#term_01/ })).toBeInTheDocument();
+
+  await user.clear(box);
+  await user.type(box, '매출');
+  const results = within(inspector());
+  expect(results.getByRole('heading', { name: /지표/ })).toBeInTheDocument();
+  expect(results.getByRole('heading', { name: /테이블/ })).toBeInTheDocument();
+  const metrics = results.getByRole('heading', { name: /지표/ }).closest('section')!;
+  await user.click(within(metrics as HTMLElement).getByRole('button'));
+  // The metric opens on its table.
+  expect(within(inspector()).getByRole('heading', { name: /매출내역/ })).toBeInTheDocument();
+});
