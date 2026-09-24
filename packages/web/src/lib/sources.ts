@@ -12,6 +12,7 @@ export type AthenaGlueAccess = {
 };
 
 export type AthenaGlueConfig = AthenaGlueAccess & {
+  connection?: Exclude<Connection, 'csv'>;
   databases: string[];
   workgroup: string;
   output_location: string;
@@ -52,6 +53,15 @@ type SourceBase = {
 export type Source =
   | (SourceBase & { kind: 'athena_glue'; config: AthenaGlueConfig })
   | (SourceBase & { kind: 'csv_upload'; config: CsvConfig });
+
+/** How a source is connected: the way chosen in the connect dialog. */
+export type Connection = 'glue' | 's3tables' | 'jdbc' | 'connector' | 'csv';
+
+export function connectionOf(source: Source): Connection {
+  if (source.kind === 'csv_upload') return 'csv';
+  const { connection, table_bucket, catalog } = source.config;
+  return connection ?? (table_bucket ? 's3tables' : catalog ? 'jdbc' : 'glue');
+}
 
 function catalogLabel(config: AthenaGlueConfig): string {
   if (config.table_bucket) return `S3 Tables ${config.table_bucket} · `;

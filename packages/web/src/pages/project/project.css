@@ -557,6 +557,24 @@
   min-width: 0;
 }
 
+.database-row-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.database-kind {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border: 1px solid rgb(var(--teal-rgb) / 45%);
+  border-radius: 7px;
+  color: var(--link);
+  font-size: 11px;
+  font-style: normal;
+  white-space: nowrap;
+}
+
 .database-row strong {
   overflow: hidden;
   color: var(--ink);

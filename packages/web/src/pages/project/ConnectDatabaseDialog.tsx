@@ -1,19 +1,11 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import {
-  ArrowLeft,
-  Blocks,
-  ChevronDown,
-  Database,
-  FileSpreadsheet,
-  Plug,
-  Table2,
-  type LucideIcon,
-} from 'lucide-react';
+import { ArrowLeft, ChevronDown } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { sourcesApi, type AthenaGlueAccess } from '../../lib/sources';
+import { CONNECTION_ICON } from './connection-icon';
 
 const EMPTY_ACCESS: AthenaGlueAccess = {
   role_arn: '',
@@ -30,13 +22,10 @@ const EMPTY_ACCESS: AthenaGlueAccess = {
  */
 type Catalog = 'glue' | 's3tables' | 'jdbc' | 'connector';
 
-const METHODS: { id: Catalog | 'csv'; icon: LucideIcon }[] = [
-  { id: 'glue', icon: Database },
-  { id: 's3tables', icon: Table2 },
-  { id: 'jdbc', icon: Plug },
-  { id: 'connector', icon: Blocks },
-  { id: 'csv', icon: FileSpreadsheet },
-];
+const METHODS = (['glue', 's3tables', 'jdbc', 'connector', 'csv'] as const).map((id) => ({
+  id,
+  icon: CONNECTION_ICON[id],
+}));
 
 /**
  * First how to connect; then, for a catalog, two steps: prove access (role → databases),
@@ -78,6 +67,7 @@ export function ConnectDatabaseDialog({
         databases: selected,
         workgroup: workgroup.trim(),
         output_location: output.trim(),
+        connection: catalog ?? undefined,
       }),
     onSuccess: async (source) => {
       await queryClient.invalidateQueries({ queryKey: ['sources', projectId] });
@@ -133,6 +123,7 @@ export function ConnectDatabaseDialog({
   const databases = test.data?.databases;
   const tables = catalog === 's3tables';
   const named = catalog === 'jdbc' || catalog === 'connector';
+  const Intro = CONNECTION_ICON[catalog ?? 'glue'];
   // Namespaces are the databases of a table bucket.
   const unit = tables ? t('connect.namespace') : t('connect.database');
   const toggle = (database: string) =>
@@ -167,11 +158,7 @@ export function ConnectDatabaseDialog({
             {t('connect.back')}
           </button>
           <p className="connect-intro">
-            {tables ? (
-              <Table2 size={16} aria-hidden="true" />
-            ) : (
-              <Database size={16} aria-hidden="true" />
-            )}
+            <Intro size={16} aria-hidden="true" />
             {t(`connect.intro.${catalog}`)} {t('connect.introCommon')}
           </p>
 

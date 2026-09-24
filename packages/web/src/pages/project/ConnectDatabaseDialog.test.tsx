@@ -74,6 +74,7 @@ test('tests access, captures the chosen databases and opens the source', async (
       databases: ['dw', 'meta'],
       workgroup: 'primary',
       output_location: 's3://results/',
+      connection: 'glue',
     },
   });
 });

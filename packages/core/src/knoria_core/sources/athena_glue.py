@@ -11,7 +11,7 @@ metadata API, which lists every kind of catalog the same way.
 
 import re
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
@@ -103,6 +103,9 @@ class AthenaGlueAccess(BaseModel):
 
 
 class AthenaGlueConfig(AthenaGlueAccess):
+    # How the person chose to connect; a JDBC database and a connector are both a catalog
+    # made in Athena, and only this tells them apart on the screen.
+    connection: Literal["glue", "s3tables", "jdbc", "connector"] | None = None
     databases: list[str] = Field(min_length=1)
     workgroup: str = "primary"
     output_location: str

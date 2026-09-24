@@ -1,20 +1,26 @@
-import { ArrowLeft, ArrowRight, Database, FileSpreadsheet, Plus } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Plus } from 'lucide-react';
 import { useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { runProgress } from '../../lib/analyses';
-import { sourceSummary, type Source } from '../../lib/sources';
+import { connectionOf, sourceSummary, type Connection, type Source } from '../../lib/sources';
 import { useLatestAnalysis } from '../source/AnalysisProgress';
 import { DocumentsView } from '../documents/DocumentsView';
 import { KnowledgeView } from '../source/KnowledgeView';
 import { SourceDetail } from '../source/SourceDetail';
 import type { View } from '../source/knowledge-focus';
+import { CONNECTION_ICON } from './connection-icon';
 import { displayValue, type SourceKind, type SourceSummary } from './KnowledgePanel';
 
 const COMING: Partial<Record<SourceKind, 'modal.comingApis'>> = {
   apis: 'modal.comingApis',
 };
+
+function ConnectionIcon({ connection }: { connection: Connection }) {
+  const Icon = CONNECTION_ICON[connection];
+  return <Icon size={20} aria-hidden="true" />;
+}
 
 function SourceStatus({ projectId, sourceId }: { projectId: string; sourceId: string }) {
   const { t } = useTranslation('sources');
@@ -55,13 +61,14 @@ function DatabaseView({
         <ul className="database-rows">
           {sources.map((source) => (
             <li key={source.id} className="database-row">
-              {source.kind === 'csv_upload' ? (
-                <FileSpreadsheet size={20} aria-hidden="true" />
-              ) : (
-                <Database size={20} aria-hidden="true" />
-              )}
+              <ConnectionIcon connection={connectionOf(source)} />
               <span>
-                <strong>{source.name}</strong>
+                <span className="database-row-title">
+                  <strong>{source.name}</strong>
+                  <em className="database-kind">
+                    {t(`connect.method.${connectionOf(source)}.title`)}
+                  </em>
+                </span>
                 <small>{sourceSummary(source)}</small>
                 <SourceStatus projectId={projectId} sourceId={source.id} />
               </span>
