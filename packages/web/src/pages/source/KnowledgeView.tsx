@@ -33,7 +33,7 @@ export type KnowledgeMode = 'graph' | 'tables';
 
 /** The concept graph counts concepts first; a database's map counts its tables and joins. */
 const CHIPS: Record<KnowledgeMode, ListKind[]> = {
-  graph: ['concepts', 'tables', 'metrics', 'terms', 'proposals'],
+  graph: ['concepts', 'tables', 'metrics', 'terms', 'reviews', 'proposals'],
   tables: ['tables', 'joins', 'metrics', 'codes', 'terms', 'proposals'],
 };
 
@@ -214,7 +214,7 @@ export function KnowledgeView({
           {CHIPS[mode].map((list) => {
             const count =
               listCount(list, scope) + (list === 'proposals' ? (pending.data?.length ?? 0) : 0);
-            if (list === 'proposals' && !count) return null;
+            if ((list === 'proposals' || list === 'reviews') && !count) return null;
             return (
               <button
                 key={list}

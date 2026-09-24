@@ -1,6 +1,7 @@
 import { ArrowLeft, ArrowRight, ChevronRight, Network } from 'lucide-react';
 import type { ConceptGraph, ConceptInfo } from '../../lib/concept-graph';
 import { describeMetric, tableTitle, type TableKnowledge } from '../../lib/knowledge';
+import { ConceptBindButton, ConceptEdit, DraftButton } from './KnowledgeEditor';
 import type { ConceptTab, Drill, Focus } from './knowledge-focus';
 
 type Go = (focus: Focus, replace?: boolean) => void;
@@ -50,7 +51,14 @@ export function ConceptDetail({
         <p className="inspector-kind" data-kind="concept">
           개념 · <code>{concept.name}</code>
         </p>
-        <h3>{concept.label}</h3>
+        <div className="inspector-title">
+          <h3>{concept.label}</h3>
+          <ConceptEdit
+            key={`${concept.name}:${concept.label}:${concept.synonyms.join()}`}
+            concept={concept}
+            concepts={graph.concepts.map((c) => c.concept)}
+          />
+        </div>
         <p className="inspector-lead">
           테이블 {info.tables.length}개에 나옵니다.
           {info.records.length > 0
@@ -221,53 +229,85 @@ export function ConceptDetail({
           ))}
 
         {tab === 'tables' && (
-          <ul className="item-list">
-            {info.tables.map((id) => (
-              <li key={id} className="item">
-                <button
-                  type="button"
-                  className="item-head"
-                  onClick={() => onFocus({ kind: 'table', id })}
-                >
-                  <span>
-                    <strong>{title(id)}</strong>
-                    <code>{id}</code>
-                  </span>
-                  <span className="item-tags">
-                    {info.records.includes(id) ? (
-                      <span className="tag key">한 행이 한 개체</span>
-                    ) : (
-                      <span className="tag">가리킴</span>
-                    )}
-                    {info.bindings.some((b) => b.table === id && b.join) && (
-                      <span className="tag">측정된 조인</span>
-                    )}
-                    {info.bindings.some((b) => b.table === id && !b.aligned) && (
-                      <span className="tag warning">키 모양 다름</span>
-                    )}
-                  </span>
-                  <ChevronRight size={14} className="item-chevron" aria-hidden="true" />
-                </button>
-                <div className="item-body item-refs">
-                  {info.identifiers
-                    .filter((i) => i.table === id)
-                    .map((i) => (
-                      <button
-                        key={i.column}
-                        type="button"
-                        onClick={() =>
-                          onFocus({ kind: 'table', id, tab: 'columns', item: i.column })
-                        }
-                      >
-                        {tables.get(id)?.columns.find((c) => c.name === i.column)?.label ||
-                          i.column}
-                        <code>{i.column}</code>
-                      </button>
-                    ))}
-                </div>
-              </li>
-            ))}
-          </ul>
+          <>
+            <div className="item-list-tools">
+              <ConceptBindButton concept={concept} tables={[...tables.values()]} />
+            </div>
+            <ul className="item-list">
+              {info.tables.map((id) => (
+                <li key={id} className="item">
+                  <button
+                    type="button"
+                    className="item-head"
+                    onClick={() => onFocus({ kind: 'table', id })}
+                  >
+                    <span>
+                      <strong>{title(id)}</strong>
+                      <code>{id}</code>
+                    </span>
+                    <span className="item-tags">
+                      {info.records.includes(id) ? (
+                        <span className="tag key">한 행이 한 개체</span>
+                      ) : (
+                        <span className="tag">가리킴</span>
+                      )}
+                      {info.bindings.some((b) => b.table === id && b.join) && (
+                        <span className="tag">측정된 조인</span>
+                      )}
+                      {info.bindings.some((b) => b.table === id && !b.aligned) && (
+                        <span className="tag warning">키 모양 다름</span>
+                      )}
+                    </span>
+                    <ChevronRight size={14} className="item-chevron" aria-hidden="true" />
+                  </button>
+                  <div className="item-body">
+                    {info.bindings
+                      .filter((b) => b.table === id)
+                      .map((b) => (
+                        <div key={b.columns.join('+')} className="concept-binding">
+                          <span className="item-refs">
+                            {b.columns.map((column) => (
+                              <button
+                                key={column}
+                                type="button"
+                                onClick={() =>
+                                  onFocus({ kind: 'table', id, tab: 'columns', item: column })
+                                }
+                              >
+                                {tables.get(id)?.columns.find((c) => c.name === column)?.label ||
+                                  column}
+                                <code>{column}</code>
+                              </button>
+                            ))}
+                          </span>
+                          {b.join ? (
+                            <button
+                              type="button"
+                              className="concept-binding-why"
+                              onClick={() => onFocus({ kind: 'join', id: b.join! })}
+                            >
+                              측정된 조인으로 이어짐 · 조인 보기
+                            </button>
+                          ) : (
+                            <DraftButton
+                              change={{
+                                kind: 'concept.unbind',
+                                concept: concept.name,
+                                table: id,
+                                columns: b.columns,
+                              }}
+                              tone="reject"
+                            >
+                              연결 끊기
+                            </DraftButton>
+                          )}
+                        </div>
+                      ))}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </>
         )}
       </div>
     </div>

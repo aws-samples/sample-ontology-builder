@@ -21,7 +21,7 @@ import {
   matches,
 } from './inspector-parts';
 import { LIST_TITLE, type Focus, type KnowledgeScope, type ListKind } from './knowledge-focus';
-import { DraftButton, PendingChanges, TermEdit } from './KnowledgeEditor';
+import { ConceptAddButton, DraftButton, PendingChanges, TermEdit } from './KnowledgeEditor';
 
 type Go = (focus: Focus, replace?: boolean) => void;
 
@@ -41,12 +41,33 @@ export function listCount(list: ListKind, scope: KnowledgeScope): number {
       return scope.snapshot.terms?.length ?? 0;
     case 'proposals':
       return proposalsOf(scope.tables, scope.metrics).length;
+    case 'reviews':
+      return conceptsToReview(scope).length;
   }
 }
 
 function codeDomains(scope: KnowledgeScope) {
   const ids = new Set(scope.tables.map((t) => t.id));
   return scope.snapshot.code_domains.filter((d) => ids.has(d.table));
+}
+
+/** Concepts a person should look at: what the checks doubted, and what nothing connects. */
+export function conceptsToReview(scope: KnowledgeScope) {
+  return scope.concepts.concepts
+    .map((info) => {
+      const misaligned = info.bindings.filter((b) => !b.aligned).length;
+      return {
+        info,
+        reasons: [
+          ...info.concept.problems,
+          ...(info.isolated ? ['다른 개념과 이어지지 않았습니다.'] : []),
+          ...(misaligned
+            ? [`키 모양이 다른 테이블 ${misaligned}곳에서 가리킵니다 (개체가 합쳐지지 않음).`]
+            : []),
+        ],
+      };
+    })
+    .filter((r) => r.reasons.length);
 }
 
 const PLACEHOLDER: Partial<Record<ListKind, string>> = {
@@ -82,6 +103,43 @@ export function KnowledgeList({
         </h3>
       </header>
       {placeholder && <Filter value={words} placeholder={placeholder} onChange={setWords} />}
+      {list === 'concepts' && (
+        <div className="item-list-tools">
+          <ConceptAddButton concepts={scope.snapshot.concepts ?? []} tables={scope.tables} />
+        </div>
+      )}
+      {list === 'reviews' && (
+        <>
+          <p className="inspector-note">
+            측정이 분석의 판단과 맞지 않았거나, 다른 개념과 이어지지 않은 개념입니다. 개념을 열어
+            이름을 고치거나, 다른 개념과 합치거나, 식별 컬럼을 잇거나 끊으세요.
+          </p>
+          <ul className="item-list">
+            {conceptsToReview(scope).map(({ info, reasons }) => (
+              <li key={info.concept.name} className="item proposal">
+                <button
+                  type="button"
+                  className="item-head"
+                  onClick={() => onFocus({ kind: 'concept', id: info.concept.name })}
+                >
+                  <span>
+                    <strong>{info.concept.label}</strong>
+                    <small>
+                      테이블 {info.tables.length} · 지표 {info.metrics.length}
+                    </small>
+                  </span>
+                  <ChevronRight size={14} className="item-chevron" aria-hidden="true" />
+                </button>
+                <ul className="concept-problems review-reasons">
+                  {reasons.map((r) => (
+                    <li key={r}>{r}</li>
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       {list === 'concepts' && (
         <ul className="item-list">
           {[...scope.concepts.concepts]

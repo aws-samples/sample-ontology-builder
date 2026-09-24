@@ -16,7 +16,7 @@ export type KnowledgeScope = {
 };
 
 export type ListKind =
-  'concepts' | 'tables' | 'joins' | 'metrics' | 'codes' | 'terms' | 'proposals';
+  'concepts' | 'tables' | 'joins' | 'metrics' | 'codes' | 'terms' | 'proposals' | 'reviews';
 export type TableTab = 'overview' | 'metrics' | 'joins' | 'columns';
 export type ConceptTab = 'overview' | 'metrics' | 'tables';
 
@@ -41,4 +41,5 @@ export const LIST_TITLE: Record<ListKind, string> = {
   codes: '코드 목록',
   terms: '배운 용어',
   proposals: '검토할 변경 제안',
+  reviews: '확인할 개념',
 };

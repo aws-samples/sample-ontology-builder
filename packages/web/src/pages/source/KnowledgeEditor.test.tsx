@@ -3,7 +3,14 @@ import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, vi } from 'vitest';
 import type { KnowledgeSnapshot, TableKnowledge } from '../../lib/knowledge';
-import { DraftBar, DraftProvider, PendingChanges, TableEdit } from './KnowledgeEditor';
+import {
+  ConceptBindButton,
+  ConceptEdit,
+  DraftBar,
+  DraftProvider,
+  PendingChanges,
+  TableEdit,
+} from './KnowledgeEditor';
 
 const table = {
   id: 'dw.sales',
@@ -124,4 +131,55 @@ test('words waiting for review are chosen and applied together as one version', 
   await userEvent.click(screen.getByLabelText('대화에서 배운 용어: 보류 반영에 포함'));
   await userEvent.click(screen.getByRole('button', { name: '선택한 2건 반영 (v8)' }));
   await vi.waitFor(() => expect(sent).toEqual([{ ids: ['c-1', 'c-2'] }]));
+});
+
+test('a concept is renamed, merged into another, or tied to the columns that name it', async () => {
+  const payment = {
+    name: 'payment',
+    label: '결제',
+    synonyms: ['구매'],
+    identifiers: [],
+    bindings: [],
+    key_size: 2,
+    problems: [],
+  };
+  const order = { ...payment, name: 'order', label: '주문', synonyms: [] };
+  const sales = {
+    ...table,
+    columns: [
+      { name: 'txn_id', label: '거래ID' },
+      { name: 'line_id', label: '상세ID' },
+    ],
+  } as unknown as TableKnowledge;
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DraftProvider projectId="p1" canApply>
+        <ConceptEdit concept={payment} concepts={[payment, order]} />
+        <ConceptBindButton concept={payment} tables={[sales]} />
+        <DraftBar projectId="p1" snapshot={snapshot} />
+      </DraftProvider>
+    </QueryClientProvider>,
+  );
+  await userEvent.click(screen.getByRole('button', { name: '결제 편집' }));
+  await userEvent.clear(screen.getByLabelText('이름'));
+  await userEvent.type(screen.getByLabelText('이름'), '결제 건');
+  await userEvent.selectOptions(
+    screen.getByLabelText('같은 것을 가리키는 다른 개념과 합치기'),
+    'order',
+  );
+  await userEvent.click(screen.getByRole('button', { name: '변경에 담기' }));
+
+  await userEvent.click(screen.getByRole('button', { name: '식별 컬럼 잇기' }));
+  await userEvent.selectOptions(screen.getByLabelText('테이블'), 'dw.sales');
+  expect(screen.getByText(/컬럼 2개가 함께 하나를 가리킵니다/)).toBeInTheDocument();
+  await userEvent.click(screen.getByLabelText(/거래ID/));
+  await userEvent.click(screen.getByLabelText(/상세ID/));
+  await userEvent.click(screen.getByRole('button', { name: '변경에 담기' }));
+
+  expect(JSON.parse(localStorage.getItem('knoria:draft:p1')!)).toEqual([
+    { kind: 'concept.update', concept: 'payment', label: '결제 건', synonyms: ['구매'] },
+    { kind: 'concept.merge', concept: 'payment', into: 'order' },
+    { kind: 'concept.bind', concept: 'payment', table: 'dw.sales', columns: ['txn_id', 'line_id'] },
+  ]);
+  expect(screen.getByText('변경 3개')).toBeInTheDocument();
 });

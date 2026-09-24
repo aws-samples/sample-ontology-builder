@@ -8,6 +8,7 @@ import {
   knowledgeApi,
   tableTitle,
   type Change,
+  type ConceptKnowledge,
   type KnowledgeSnapshot,
   type MetricFilter,
   type MetricKnowledge,
@@ -558,6 +559,239 @@ export function TermEdit({ term }: { term: TermKnowledge }) {
         <Field label="같은 뜻의 다른 말 (쉼표로 구분)">
           <input value={synonyms} onChange={(e) => setSynonyms(e.target.value)} />
         </Field>
+      </EditDialog>
+    </>
+  );
+}
+
+/** A concept's name, other names, or that it is the same thing as another concept. */
+export function ConceptEdit({
+  concept,
+  concepts,
+}: {
+  concept: ConceptKnowledge;
+  concepts: ConceptKnowledge[];
+}) {
+  const draft = useDraft();
+  const [open, setOpen] = useState(false);
+  const [label, setLabel] = useState(concept.label);
+  const [synonyms, setSynonyms] = useState(concept.synonyms.join(', '));
+  const [into, setInto] = useState('');
+  if (!draft) return null;
+  return (
+    <>
+      <EditButton label={`${concept.label} 편집`} onClick={() => setOpen(true)} />
+      <EditDialog
+        title={`개념 · ${concept.name}`}
+        open={open}
+        onClose={() => setOpen(false)}
+        danger={{
+          label: '개념 삭제',
+          onClick: () => draft.add({ kind: 'concept.remove', concept: concept.name }),
+        }}
+        onSave={() => {
+          const named = words(synonyms);
+          if (label !== concept.label || named.join() !== concept.synonyms.join()) {
+            draft.add({
+              kind: 'concept.update',
+              concept: concept.name,
+              ...(label !== concept.label && { label }),
+              synonyms: named,
+            });
+          }
+          if (into) draft.add({ kind: 'concept.merge', concept: concept.name, into });
+        }}
+      >
+        <Field label="이름">
+          <input value={label} onChange={(e) => setLabel(e.target.value)} />
+        </Field>
+        <Field label="같은 뜻의 다른 말 (쉼표로 구분)">
+          <input value={synonyms} onChange={(e) => setSynonyms(e.target.value)} />
+        </Field>
+        <Field label="같은 것을 가리키는 다른 개념과 합치기">
+          <select value={into} onChange={(e) => setInto(e.target.value)}>
+            <option value="">합치지 않음</option>
+            {concepts
+              .filter((c) => c.name !== concept.name)
+              .map((c) => (
+                <option key={c.name} value={c.name}>
+                  {c.label} ({c.name})로 합치기
+                </option>
+              ))}
+          </select>
+        </Field>
+      </EditDialog>
+    </>
+  );
+}
+
+/** Choose a table and the columns that, together, name one instance of the concept. */
+function ColumnsOfTable({
+  tables,
+  table,
+  columns,
+  keySize,
+  onTable,
+  onColumns,
+}: {
+  tables: TableKnowledge[];
+  table: string;
+  columns: string[];
+  keySize: number;
+  onTable: (table: string) => void;
+  onColumns: (columns: string[]) => void;
+}) {
+  const chosen = tables.find((t) => t.id === table);
+  return (
+    <>
+      <Field label="테이블">
+        <select
+          value={table}
+          onChange={(e) => {
+            onTable(e.target.value);
+            onColumns([]);
+          }}
+        >
+          <option value="">테이블 고르기</option>
+          {tables.map((t) => (
+            <option key={t.id} value={t.id}>
+              {tableTitle(t)} ({t.name})
+            </option>
+          ))}
+        </select>
+      </Field>
+      {chosen && (
+        <fieldset className="edit-columns">
+          <legend>
+            컬럼{keySize > 1 ? ` — 이 개념은 컬럼 ${keySize}개가 함께 하나를 가리킵니다` : ''}
+          </legend>
+          {chosen.columns.map((c) => (
+            <label key={c.name}>
+              <input
+                type="checkbox"
+                checked={columns.includes(c.name)}
+                onChange={() =>
+                  onColumns(
+                    columns.includes(c.name)
+                      ? columns.filter((n) => n !== c.name)
+                      : [...columns, c.name],
+                  )
+                }
+              />
+              {c.label || c.name} <code>{c.name}</code>
+            </label>
+          ))}
+        </fieldset>
+      )}
+    </>
+  );
+}
+
+/** "These columns point at a 유저": ties a table's columns to the concept. */
+export function ConceptBindButton({
+  concept,
+  tables,
+}: {
+  concept: ConceptKnowledge;
+  tables: TableKnowledge[];
+}) {
+  const draft = useDraft();
+  const [open, setOpen] = useState(false);
+  const [table, setTable] = useState('');
+  const [columns, setColumns] = useState<string[]>([]);
+  if (!draft) return null;
+  return (
+    <>
+      <button type="button" className="edit-button" onClick={() => setOpen(true)}>
+        <Plus size={13} aria-hidden="true" />
+        식별 컬럼 잇기
+      </button>
+      <EditDialog
+        title={`${concept.label} · 식별 컬럼 잇기`}
+        open={open}
+        onClose={() => setOpen(false)}
+        onSave={() => {
+          if (table && columns.length) {
+            draft.add({ kind: 'concept.bind', concept: concept.name, table, columns });
+          }
+        }}
+      >
+        <p className="edit-note">
+          고른 컬럼의 값이 {concept.label} 하나를 가리킨다고 알려 줍니다. 반영하면 그 테이블도 이
+          개념으로 이어지고, 같은 값은 어느 테이블에서든 같은 개체가 됩니다.
+        </p>
+        <ColumnsOfTable
+          tables={tables}
+          table={table}
+          columns={columns}
+          keySize={concept.key_size}
+          onTable={setTable}
+          onColumns={setColumns}
+        />
+      </EditDialog>
+    </>
+  );
+}
+
+/** A concept the analysis did not find, with the first columns that name it. */
+export function ConceptAddButton({
+  concepts,
+  tables,
+}: {
+  concepts: ConceptKnowledge[];
+  tables: TableKnowledge[];
+}) {
+  const draft = useDraft();
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [label, setLabel] = useState('');
+  const [synonyms, setSynonyms] = useState('');
+  const [table, setTable] = useState('');
+  const [columns, setColumns] = useState<string[]>([]);
+  if (!draft) return null;
+  const taken = concepts.some((c) => c.name === name);
+  const valid = /^[a-z][a-z0-9_]{1,62}$/.test(name) && !taken && label.trim() !== '';
+  return (
+    <>
+      <button type="button" className="edit-button" onClick={() => setOpen(true)}>
+        <Plus size={13} aria-hidden="true" />
+        개념 추가
+      </button>
+      <EditDialog
+        title="개념 추가"
+        open={open}
+        onClose={() => setOpen(false)}
+        onSave={() => {
+          if (!valid) return;
+          draft.add({ kind: 'concept.add', name, label: label.trim(), synonyms: words(synonyms) });
+          if (table && columns.length) {
+            draft.add({ kind: 'concept.bind', concept: name, table, columns });
+          }
+        }}
+      >
+        <Field label="이름">
+          <input value={label} placeholder="예: 길드" onChange={(e) => setLabel(e.target.value)} />
+        </Field>
+        <Field label="영문 식별자 (소문자·숫자·_)">
+          <input
+            value={name}
+            placeholder="예: guild"
+            aria-invalid={Boolean(name) && !valid}
+            onChange={(e) => setName(e.target.value.trim())}
+          />
+        </Field>
+        {taken && <p className="form-error">이미 있는 개념입니다.</p>}
+        <Field label="같은 뜻의 다른 말 (쉼표로 구분)">
+          <input value={synonyms} onChange={(e) => setSynonyms(e.target.value)} />
+        </Field>
+        <ColumnsOfTable
+          tables={tables}
+          table={table}
+          columns={columns}
+          keySize={1}
+          onTable={setTable}
+          onColumns={setColumns}
+        />
       </EditDialog>
     </>
   );

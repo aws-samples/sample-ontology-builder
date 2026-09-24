@@ -10,7 +10,7 @@ import { LANES } from '../../lib/knowledge-map';
 import { Coverage } from './inspector-parts';
 import { ConceptDetail } from './ConceptDetail';
 import type { Drill, Focus, KnowledgeScope } from './knowledge-focus';
-import { KnowledgeList } from './KnowledgeLists';
+import { KnowledgeList, conceptsToReview } from './KnowledgeLists';
 import { TableDetail } from './TableDetail';
 import { DraftButton } from './KnowledgeEditor';
 
@@ -113,6 +113,7 @@ function Start({
   onFocus: (focus: Focus) => void;
 }) {
   const proposals = proposalsOf(scope.tables, scope.metrics);
+  const reviews = conceptsToReview(scope).length;
   const terms = scope.snapshot.terms ?? [];
   return (
     <div className="inspector">
@@ -129,6 +130,19 @@ function Start({
           <span>
             <strong>검토할 변경 제안 {proposals.length}</strong>
             <small>다시 분석한 결과가 지금 지식과 다른 곳입니다.</small>
+          </span>
+          <ChevronRight size={16} aria-hidden="true" />
+        </button>
+      )}
+      {mode === 'graph' && reviews > 0 && (
+        <button
+          type="button"
+          className="inspector-callout attention"
+          onClick={() => onFocus({ kind: 'list', list: 'reviews' })}
+        >
+          <span>
+            <strong>확인할 개념 {reviews}</strong>
+            <small>측정이 분석과 맞지 않았거나, 다른 개념과 이어지지 않은 개념입니다.</small>
           </span>
           <ChevronRight size={16} aria-hidden="true" />
         </button>
