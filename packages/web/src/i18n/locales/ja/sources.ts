@@ -173,10 +173,15 @@ export default {
     learnedTerms: '会話で学習した用語',
   },
   csv: {
+    files: 'ファイル {{count}} 件 · 取り込み準備完了 {{ready}} 件',
+    columnCount: 'カラム {{count}}',
+    showColumns: 'カラムを見る',
+    hideColumns: 'カラムを閉じる',
+    tableNameOf: '{{file}} のテーブル名',
     title: 'CSV アップロード',
     intro:
       'ファイル1つが1つのテーブルになります。1行目は列名である必要があり、UTF-8 と CP949（韓国語 Excel）のファイルを読み込めます。',
-    choose: 'ファイルを選択（複数可）',
+    choose: 'CSV ファイルをドロップするか、クリックして選んでください(複数可)',
     remove: '{{file}}を外す',
     upload: '{{file}}をアップロード中',
     sourceName: 'ソース名',

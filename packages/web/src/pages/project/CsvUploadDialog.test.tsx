@@ -1,0 +1,53 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { vi } from 'vitest';
+import type { CsvPreview } from '../../lib/sources';
+import { CsvUploadDialog } from './CsvUploadDialog';
+
+vi.mock('../../lib/sources', async (original) => {
+  const actual = await original<typeof import('../../lib/sources')>();
+  const preview = (file: File): CsvPreview => ({
+    upload_id: `u-${file.name}`,
+    file_name: file.name,
+    size: file.size,
+    encoding: 'utf-8',
+    delimiter: ',',
+    spec: {
+      table_name: file.name.replace('.csv', ''),
+      columns: [
+        { name: 'id', type: 'bigint', source_name: 'id' },
+        { name: 'name', type: 'string', source_name: 'name' },
+        { name: 'day', type: 'date', source_name: 'day' },
+      ],
+    },
+    rows: [['1', 'a', '2026-09-01']],
+  });
+  return {
+    ...actual,
+    csvApi: { ...actual.csvApi, upload: vi.fn(async (_p: string, file: File) => preview(file)) },
+  };
+});
+
+test('files dropped fold to one line each, their columns open only when asked', async () => {
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <CsvUploadDialog projectId="p1" open onClose={() => {}} />
+    </QueryClientProvider>,
+  );
+  const drop = screen.getByText('CSV 파일을 끌어 놓거나 눌러서 고르세요 (여러 개 가능)');
+  const files = ['ad_campaigns.csv', 'events.csv'].map((n) => new File(['id\n1'], n));
+  fireEvent.drop(drop, { dataTransfer: { files } });
+
+  expect(await screen.findByText('파일 2개 · 가져올 준비 2개')).toBeInTheDocument();
+  const row = screen.getByRole('listitem', { name: 'ad_campaigns.csv' });
+  expect(within(row).getByText(/컬럼 3 · 문자열 1 · 정수 1 · 날짜 1/)).toBeInTheDocument();
+  expect(within(row).getByLabelText('ad_campaigns.csv의 테이블 이름')).toHaveValue('ad_campaigns');
+  // Folded: no column table until opened.
+  expect(within(row).queryByRole('table')).toBeNull();
+  await user.click(within(row).getByRole('button', { name: /컬럼 보기/ }));
+  expect(within(row).getByRole('table')).toBeInTheDocument();
+  expect(within(row).getByLabelText('day 타입')).toHaveValue('date');
+  expect(screen.getByRole('button', { name: '테이블 2개 가져오기' })).toBeDisabled();
+});

@@ -166,10 +166,15 @@ export default {
     learnedTerms: '대화에서 배운 용어',
   },
   csv: {
+    files: '파일 {{count}}개 · 가져올 준비 {{ready}}개',
+    columnCount: '컬럼 {{count}}',
+    showColumns: '컬럼 보기',
+    hideColumns: '컬럼 접기',
+    tableNameOf: '{{file}}의 테이블 이름',
     title: 'CSV 업로드',
     intro:
       '파일 하나가 테이블 하나가 됩니다. 첫 줄은 컬럼 이름이어야 하며, UTF-8과 CP949(엑셀 한글) 파일을 읽을 수 있습니다.',
-    choose: '파일 선택 (여러 개 가능)',
+    choose: 'CSV 파일을 끌어 놓거나 눌러서 고르세요 (여러 개 가능)',
     remove: '{{file}} 빼기',
     upload: '{{file}} 업로드',
     sourceName: '소스 이름',

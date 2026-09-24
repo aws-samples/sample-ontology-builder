@@ -178,10 +178,17 @@ export default {
     learnedTerms: 'Terms learned in conversation',
   },
   csv: {
+    files: '{{count}} files · {{ready}} ready to import',
+    files_one: '{{count}} file · {{ready}} ready to import',
+    columnCount: '{{count}} columns',
+    columnCount_one: '{{count}} column',
+    showColumns: 'Columns',
+    hideColumns: 'Fold columns',
+    tableNameOf: 'Table name of {{file}}',
     title: 'Upload CSV',
     intro:
       'Each file becomes one table. The first line must hold the column names; UTF-8 and CP949 (Korean Excel) files can be read.',
-    choose: 'Choose files (several at once)',
+    choose: 'Drop CSV files here or click to choose (several at once)',
     remove: 'Remove {{file}}',
     upload: 'Uploading {{file}}',
     sourceName: 'Source name',

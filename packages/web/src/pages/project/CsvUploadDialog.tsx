@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { FileSpreadsheet, Upload, X } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { ChevronDown, FileSpreadsheet, Upload, X } from 'lucide-react';
+import { useState, type DragEvent, type FormEvent } from 'react';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
@@ -47,6 +48,16 @@ export function CsvUploadDialog({
   const queryClient = useQueryClient();
   const [items, setItems] = useState<Item[]>([]);
   const [name, setName] = useState('');
+  const [dragging, setDragging] = useState(false);
+  // Files fold to one line each; their columns open only to check or change types.
+  const [unfolded, setUnfolded] = useState<Set<string>>(new Set());
+  const toggle = (key: string) =>
+    setUnfolded((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
 
   const update = (key: string, change: Partial<Item>) =>
     setItems((current) =>
@@ -96,6 +107,8 @@ export function CsvUploadDialog({
   function close() {
     setItems([]);
     setName('');
+    setUnfolded(new Set());
+    setDragging(false);
     submit.reset();
     onClose();
   }
@@ -117,7 +130,20 @@ export function CsvUploadDialog({
           {t('csv.intro')}
         </p>
 
-        <label className="csv-drop">
+        <label
+          className="csv-drop"
+          data-dragging={dragging}
+          onDragOver={(event: DragEvent) => {
+            event.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(event: DragEvent) => {
+            event.preventDefault();
+            setDragging(false);
+            void addFiles(event.dataTransfer.files);
+          }}
+        >
           <Upload size={20} aria-hidden="true" />
           <span>{t('csv.choose')}</span>
           <input
@@ -132,38 +158,82 @@ export function CsvUploadDialog({
           />
         </label>
 
-        {items.map((item) => (
-          <section key={item.key} className="csv-file" aria-label={item.file.name}>
-            <header>
-              <strong>{item.file.name}</strong>
-              <button
-                type="button"
-                className="csv-remove"
-                aria-label={t('csv.remove', { file: item.file.name })}
-                onClick={() => setItems((current) => current.filter((i) => i.key !== item.key))}
-              >
-                <X size={15} aria-hidden="true" />
-              </button>
-            </header>
-            {item.error ? (
-              <p className="form-error" role="alert">
-                {item.error}
-              </p>
-            ) : !item.preview || !item.spec ? (
-              <progress
-                value={item.progress}
-                max={1}
-                aria-label={t('csv.upload', { file: item.file.name })}
-              />
-            ) : (
-              <TableEditor
-                preview={item.preview}
-                spec={item.spec}
-                onChange={(spec) => setSpec(item.key, spec)}
-              />
-            )}
-          </section>
-        ))}
+        {items.length > 0 && (
+          <p className="csv-files-head">
+            {t('csv.files', { count: items.length, ready: ready.length })}
+          </p>
+        )}
+        <ul className="csv-files">
+          {items.map((item) => {
+            const open = unfolded.has(item.key);
+            return (
+              <li key={item.key} className="csv-file" aria-label={item.file.name}>
+                <div className="csv-file-row">
+                  <FileSpreadsheet size={16} aria-hidden="true" />
+                  <span className="csv-file-name">
+                    <strong>{item.file.name}</strong>
+                    {item.spec && item.preview && (
+                      <small>
+                        {columnSummary(item.spec, t)} ·{' '}
+                        {item.preview.encoding === 'cp949' ? 'CP949' : 'UTF-8'}
+                      </small>
+                    )}
+                  </span>
+                  {item.spec && (
+                    <input
+                      className="csv-table-name"
+                      aria-label={t('csv.tableNameOf', { file: item.file.name })}
+                      value={item.spec.table_name}
+                      pattern="[a-z_][a-z0-9_]*"
+                      title={t('csv.tableNamePattern')}
+                      onChange={(event) =>
+                        setSpec(item.key, { ...item.spec!, table_name: event.target.value })
+                      }
+                    />
+                  )}
+                  {item.spec && (
+                    <button
+                      type="button"
+                      className="csv-toggle"
+                      aria-expanded={open}
+                      onClick={() => toggle(item.key)}
+                    >
+                      {open ? t('csv.hideColumns') : t('csv.showColumns')}
+                      <ChevronDown size={13} aria-hidden="true" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="csv-remove"
+                    aria-label={t('csv.remove', { file: item.file.name })}
+                    onClick={() => setItems((current) => current.filter((i) => i.key !== item.key))}
+                  >
+                    <X size={15} aria-hidden="true" />
+                  </button>
+                </div>
+                {item.error ? (
+                  <p className="form-error" role="alert">
+                    {item.error}
+                  </p>
+                ) : !item.preview || !item.spec ? (
+                  <progress
+                    value={item.progress}
+                    max={1}
+                    aria-label={t('csv.upload', { file: item.file.name })}
+                  />
+                ) : (
+                  open && (
+                    <TableEditor
+                      preview={item.preview}
+                      spec={item.spec}
+                      onChange={(spec) => setSpec(item.key, spec)}
+                    />
+                  )
+                )}
+              </li>
+            );
+          })}
+        </ul>
 
         {!source && (
           <label className="field">
@@ -217,23 +287,11 @@ function TableEditor({
     });
   return (
     <div className="csv-table-editor">
-      <div className="csv-meta">
-        <label className="field">
-          {t('csv.tableName')}
-          <input
-            value={spec.table_name}
-            pattern="[a-z_][a-z0-9_]*"
-            title={t('csv.tableNamePattern')}
-            onChange={(event) => onChange({ ...spec, table_name: event.target.value })}
-          />
-        </label>
-        <span className="field-hint">
-          {preview.encoding === 'cp949' ? 'CP949' : 'UTF-8'} ·{' '}
-          {t('csv.delimiter', {
-            delimiter: preview.delimiter === '\t' ? t('csv.tab') : `"${preview.delimiter}"`,
-          })}
-        </span>
-      </div>
+      <p className="field-hint">
+        {t('csv.delimiter', {
+          delimiter: preview.delimiter === '\t' ? t('csv.tab') : `"${preview.delimiter}"`,
+        })}
+      </p>
       <table className="csv-columns">
         <thead>
           <tr>
@@ -276,4 +334,14 @@ function TableEditor({
       </table>
     </div>
   );
+}
+
+/** "6 columns · integer 2 · text 2 · date 1": what a file's columns became, at a glance. */
+function columnSummary(spec: CsvTableSpec, t: TFunction<'sources'>): string {
+  const counts = new Map<ColumnType, number>();
+  for (const c of spec.columns) counts.set(c.type, (counts.get(c.type) ?? 0) + 1);
+  const types = TYPES.filter((type) => counts.has(type)).map(
+    (type) => `${t(`csv.type.${type}`)} ${counts.get(type)}`,
+  );
+  return [t('csv.columnCount', { count: spec.columns.length }), ...types].join(' · ');
 }
