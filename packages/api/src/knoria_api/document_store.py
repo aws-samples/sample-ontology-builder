@@ -60,6 +60,10 @@ def load_analysis(
     )
 
 
+def outline_key(project_id: str, document_id: str) -> str:
+    return f"{document_prefix(project_id, document_id)}/outline.json"
+
+
 class DocumentRepository(Protocol):
     def put(self, document: Document) -> None: ...
     def get(self, project_id: str, document_id: str) -> Document | None: ...

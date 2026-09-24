@@ -13,6 +13,7 @@ from knoria_core.documents.extract import (
     NewConcept,
     NewRelation,
     Quote,
+    locate,
     ontology_context,
     validate,
 )
@@ -391,3 +392,26 @@ def test_a_pdf_page_knows_where_each_line_is():
     [block] = pdf_blocks(Page(), 600, 800)
     assert block.text == "환불 기한은 7일이다."
     assert (round(block.box.left, 2), round(block.box.top, 3)) == (0.1, 0.11)
+
+
+def test_what_only_a_figure_shows_can_be_quoted():
+    from knoria_core.documents.model import Figure, PageAnalysis
+    from knoria_core.documents.pages import with_analysis
+
+    page = with_analysis(
+        Segment(index=0, kind="page", text="3분기 매출 추이"),
+        PageAnalysis(
+            summary="분기 매출",
+            figures=[
+                Figure(
+                    kind="chart",
+                    title="월별 매출",
+                    description="7~9월 막대",
+                    facts=["8월 매출은 12억"],
+                )
+            ],
+        ),
+    )
+    assert page.text.startswith("3분기 매출 추이\n\n[그림: 월별 매출] 7~9월 막대")
+    evidence = locate(page, "8월 매출은 12억")
+    assert evidence is not None and evidence.box is None

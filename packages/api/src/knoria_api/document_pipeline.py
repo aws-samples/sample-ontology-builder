@@ -28,6 +28,7 @@ from knoria_api.document_store import (
     document_prefix,
     load_segment,
     original_key,
+    outline_key,
     page_key,
     save_analysis,
     save_segment,
@@ -45,7 +46,16 @@ from knoria_core.documents.extract import (
 )
 from knoria_core.documents.layout import align
 from knoria_core.documents.lookup import Lookup
-from knoria_core.documents.model import Box, Document, DocumentAnalysis, Segment
+from knoria_core.documents.model import (
+    Box,
+    Document,
+    DocumentAnalysis,
+    Outline,
+    OutlineItem,
+    PageAnalysis,
+    Segment,
+)
+from knoria_core.documents.pages import analyze_page, with_analysis
 from knoria_core.documents.prepare import UnsupportedDocument, prepare
 from knoria_core.documents.rdf import document_graph
 from knoria_core.documents.resolve import resolve
@@ -184,6 +194,8 @@ class DocumentPipeline:
     read_fn: ReadFn | None = None
     invoke: Callable[[dict[str, Any]], dict[str, Any]] | None = None
     graph_loader: GraphLoader | None = None
+    # Reads a whole page (its image, when there is one) into a summary and its figures.
+    page_fn: Callable[[Segment, bytes | None], PageAnalysis] | None = None
     # Finds the lines on a page image (by its key); without it a scan has no boxes.
     ocr_fn: OcrFn | None = None
     # Where the knowledge's tables live, to look a document's names up in them.
@@ -248,6 +260,7 @@ class DocumentPipeline:
         segments = [
             load_segment(self.files, document.project_id, document.id, i) for i in event["segments"]
         ]
+        segments = self._read_pages(document, segments)
         invoke = self.invoke or bedrock_invoke(_bedrock(), self.model_id)
         extraction = extract(segments, ontology_context(snapshot), invoke)
         known = {c.name for c in snapshot.concepts} if snapshot else set()
@@ -258,6 +271,23 @@ class DocumentPipeline:
         )
         self.documents.add_extracted(document.project_id, document.id, len(segments))
         return {"number": event["number"], "entities": len(part.entities)}
+
+    def _read_pages(self, document: Document, segments: list[Segment]) -> list[Segment]:
+        """Each page read as a whole, its pictures included; kept with the segment."""
+        read = self.page_fn or (
+            lambda segment, image: analyze_page(segment, image, _bedrock().converse, self.model_id)
+        )
+
+        def one(segment: Segment) -> Segment:
+            if segment.analysis is not None:
+                return segment  # a retried batch
+            image = self.files.read(segment.image_key) if segment.image_key else None
+            analyzed = with_analysis(segment, read(segment, image))
+            save_segment(self.files, document.project_id, document.id, analyzed)
+            return analyzed
+
+        with ThreadPoolExecutor(max_workers=BATCH_SEGMENTS) as pool:
+            return list(pool.map(one, segments))
 
     def publish(self, event: dict[str, Any]) -> dict[str, Any]:
         document = self._document(event)
@@ -284,6 +314,7 @@ class DocumentPipeline:
             **resolved.model_dump(),
         )
         save_analysis(self.files, analysis)
+        self._save_outline(document, analysis)
         approved = {r.name for r in snapshot.relation_types} if snapshot else set()
         turtle = document_graph(document, analysis, approved).serialize(format="turtle")
         self.files.put_json(graph_key(document, version), turtle)
@@ -322,6 +353,37 @@ class DocumentPipeline:
             return self.query_factory(source, lambda _: None)(asked.sql)
 
         return run
+
+    def _save_outline(self, document: Document, analysis: DocumentAnalysis) -> None:
+        count = Counter(
+            e.segment
+            for e in [
+                *(m for entity in analysis.entities for m in entity.mentions),
+                *(r.evidence for r in analysis.relations),
+                *(s.evidence for s in analysis.statements),
+            ]
+        )
+        latest = self.documents.get(document.project_id, document.id) or document
+        items = []
+        for index in range(latest.segments):
+            segment = load_segment(self.files, document.project_id, document.id, index)
+            items.append(
+                OutlineItem(
+                    index=index,
+                    kind=segment.kind,
+                    page=segment.page,
+                    start_s=segment.start_s,
+                    end_s=segment.end_s,
+                    title=segment.title,
+                    has_image=segment.image_key is not None,
+                    summary=(segment.analysis.summary if segment.analysis else "")[:300],
+                    evidence=count[index],
+                )
+            )
+        outline = Outline(document_id=document.id, analysis_version=analysis.version, items=items)
+        self.files.put_json(
+            outline_key(document.project_id, document.id), outline.model_dump_json()
+        )
 
     def _propose(
         self, document: Document, analysis: DocumentAnalysis, snapshot: KnowledgeSnapshot | None

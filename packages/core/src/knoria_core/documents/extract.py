@@ -31,7 +31,7 @@ from knoria_core.documents.model import (
 )
 from knoria_core.knowledge.model import KnowledgeSnapshot
 
-PROMPT_VERSION = "documents-extract-2"
+PROMPT_VERSION = "documents-extract-3"
 MAX_KNOWN_NAMES = 40
 
 
@@ -136,6 +136,9 @@ Rules:
 - Extract what a knowledge graph of this company should hold: named things (products,
   games, teams, people, systems, policies, events, places), their properties and the
   relations between them. Skip generic words ("사용자", "데이터") that name no one thing.
+- A segment's text may end with its figures as a reader described them ("[그림: …]"
+  and its facts). What only a figure shows is as much the document's as its text;
+  quote the figure's lines for it.
 - Write labels, descriptions and statement texts in Korean.
 """
 
@@ -218,6 +221,11 @@ def payload(segments: list[Segment], context: dict[str, Any]) -> dict[str, Any]:
                 "index": s.index,
                 **({"page": s.page} if s.page is not None else {}),
                 **({"title": s.title} if s.title else {}),
+                **(
+                    {"page_summary": s.analysis.summary}
+                    if s.analysis and s.analysis.summary
+                    else {}
+                ),
                 "text": s.text,
             }
             for s in segments

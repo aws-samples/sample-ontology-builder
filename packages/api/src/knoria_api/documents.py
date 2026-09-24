@@ -18,10 +18,11 @@ from knoria_api.document_store import (
     load_analysis,
     load_segment,
     original_key,
+    outline_key,
     page_key,
 )
 from knoria_api.projects import Repository as ProjectRepo
-from knoria_core.documents.model import Document, DocumentAnalysis, Segment
+from knoria_core.documents.model import Document, DocumentAnalysis, Outline, Segment
 
 MAX_FILES = 20
 URL_TTL_S = 3600
@@ -249,6 +250,24 @@ def list_segments(
         segments=[load_segment(files, project_id, document_id, i) for i in range(start, end)],
         total=document.segments,
     )
+
+
+@router.get("/{document_id}/outline")
+def get_outline(
+    project_id: str,
+    document_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    documents: Documents,
+    files: Files,
+) -> Outline:
+    """Every segment in a line: to page through a long document and find its evidence."""
+    require(projects, project_id, principal.sub, Role.VIEWER)
+    document_or_404(documents, project_id, document_id)
+    try:
+        return Outline.model_validate_json(files.get_json(outline_key(project_id, document_id)))
+    except (KeyError, ClientError) as error:
+        raise HTTPException(404, "아직 분석 결과가 없습니다.") from error
 
 
 @router.get("/{document_id}/pages/{index}")

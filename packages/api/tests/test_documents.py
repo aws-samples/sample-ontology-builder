@@ -3,6 +3,7 @@ import pytest
 from knoria_api.access import Role
 from knoria_api.document_pipeline import DocumentPipeline, InlineDocumentStarter
 from knoria_api.document_store import original_key
+from knoria_core.documents.model import PageAnalysis
 
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
@@ -79,6 +80,7 @@ def documents_app(app):
             "test-model",
             read_fn=lambda png: "",
             invoke=fake_invoke,
+            page_fn=lambda segment, image: PageAnalysis(summary=f"{segment.index}쪽 요약"),
         )
     )
     return app
@@ -121,6 +123,13 @@ def test_a_document_is_analyzed_into_assertions_with_their_words(app, client, pr
     base = f"/projects/{project_id}/documents/{document_id}"
     segments = client.get(f"{base}/segments", headers=as_user("vera")).json()
     assert segments["total"] == 2 and segments["segments"][1]["title"] == "용어"
+    assert segments["segments"][1]["analysis"]["summary"] == "1쪽 요약"
+    outline = client.get(f"{base}/outline", headers=as_user("vera")).json()
+    assert [(i["index"], i["title"], i["summary"]) for i in outline["items"]] == [
+        (0, "운영 정책", "0쪽 요약"),
+        (1, "용어", "1쪽 요약"),
+    ]
+    assert outline["items"][0]["evidence"] == 3 and outline["items"][1]["evidence"] == 1
     analysis = client.get(f"{base}/analysis", headers=as_user("vera")).json()
     game = next(e for e in analysis["entities"] if e["name"] == "game_01_ko 나이트메어")
     mention = game["mentions"][0]

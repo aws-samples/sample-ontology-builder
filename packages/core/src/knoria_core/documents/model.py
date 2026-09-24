@@ -49,6 +49,27 @@ class Block(BaseModel):
     box: Box | None = None
 
 
+FigureKind = Literal["chart", "table", "diagram", "photo", "screenshot", "other"]
+
+
+class Figure(BaseModel):
+    """A picture on the page, as the model reads it: what it shows and what it says."""
+
+    kind: FigureKind
+    title: str = ""
+    description: str
+    # What can be read off it: "7월 매출은 12억", "로그인 → 결제 → 완료".
+    facts: list[str] = []
+
+
+class PageAnalysis(BaseModel):
+    """What the page is about, read from its image and text together."""
+
+    summary: str
+    figures: list[Figure] = []
+    model: str = ""
+
+
 class Segment(BaseModel):
     index: int
     kind: SegmentKind
@@ -60,6 +81,7 @@ class Segment(BaseModel):
     text: str
     blocks: list[Block] = []
     image_key: str | None = None
+    analysis: PageAnalysis | None = None
 
 
 class Evidence(BaseModel):
@@ -162,3 +184,24 @@ class DocumentAnalysis(BaseModel):
     relation_proposals: list[RelationProposal] = []
     # Assertions dropped because their quote is not in the document, with why.
     rejected: list[str] = []
+
+
+class OutlineItem(BaseModel):
+    """One segment, light: enough to list pages, pick one, and see where evidence is."""
+
+    index: int
+    kind: SegmentKind
+    page: int | None = None
+    start_s: float | None = None
+    end_s: float | None = None
+    title: str = ""
+    has_image: bool = False
+    summary: str = ""
+    # How many mentions, relations and statements of the analysis rest on it.
+    evidence: int = 0
+
+
+class Outline(BaseModel):
+    document_id: str
+    analysis_version: int | None = None
+    items: list[OutlineItem]
