@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Search } from 'lucide-react';
+import { History, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import i18n, { locale } from '../../i18n';
@@ -95,7 +95,22 @@ export function KnowledgeView({
   initial?: View;
 }) {
   const { t } = useTranslation('concepts');
-  const knowledge = useKnowledge(projectId);
+  const active = useKnowledge(projectId);
+  // An earlier version, looked back at: read only, without what waits for the active one.
+  const [at, setAt] = useState<number | null>(null);
+  const versions = useQuery({
+    queryKey: ['knowledge-versions', projectId],
+    queryFn: () => knowledgeApi.versions(projectId),
+    select: (data) => data.versions,
+  });
+  const earlier = useQuery({
+    queryKey: ['knowledge', projectId, 'version', at],
+    queryFn: () => knowledgeApi.version(projectId, at!),
+    enabled: at !== null,
+    staleTime: Infinity,
+  });
+  const past = at !== null && at !== active.data?.version.version;
+  const knowledge = past ? earlier : active;
   const documents = useDocumentSources(projectId, mode === 'graph');
   const pending = usePendingChanges(projectId);
   const [history, setHistory] = useState<View[]>([initial ?? { focus: null, drill: null }]);
@@ -127,8 +142,9 @@ export function KnowledgeView({
       metrics,
       concepts: conceptGraph(snapshot, tables, documents),
       documents,
+      pending: past ? [] : (pending.data ?? []),
     };
-  }, [knowledge.data, sourceId, documents]);
+  }, [knowledge.data, sourceId, documents, past, pending.data]);
 
   if (knowledge.isPending) return <p className="page-status">{t('view.loading')}</p>;
   if (knowledge.isError || !scope) {
@@ -226,123 +242,163 @@ export function KnowledgeView({
       ? go({ focus: null, drill: view.drill })
       : go({ focus: { kind: 'list', list }, drill: view.drill });
 
-  return (
-    <DraftProvider projectId={projectId} canApply={canEdit}>
-      <div className="knowledge-view">
-        <div className="knowledge-summary">
-          {CHIPS[mode].map((list) => {
-            const count =
-              listCount(list, scope) + (list === 'proposals' ? (pending.data?.length ?? 0) : 0);
-            if ((list === 'proposals' || list === 'reviews') && !count) return null;
-            return (
-              <button
-                key={list}
-                type="button"
-                className="summary-chip"
-                data-list={list}
-                data-some={count > 0}
-                aria-pressed={view.focus?.kind === 'list' && view.focus.list === list}
-                onClick={() => openList(list)}
-              >
-                {LIST_TITLE[list]} <strong>{count}</strong>
-              </button>
-            );
-          })}
-          <label className="map-search">
-            <Search size={15} aria-hidden="true" />
-            <input
-              type="search"
-              aria-label={mode === 'graph' ? t('view.searchGraph') : t('view.searchMap')}
-              placeholder={mode === 'graph' ? t('view.findGraph') : t('view.findMap')}
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-            {mode === 'graph'
-              ? graphHighlight && <small>{t('view.found', { count: graphHighlight.size })}</small>
-              : highlight && <small>{t('view.found', { count: highlight.size })}</small>}
-          </label>
-          <span className="knowledge-version">
-            {t('view.version', {
+  const body = (
+    <div className="knowledge-view">
+      <div className="knowledge-summary">
+        {CHIPS[mode].map((list) => {
+          const count = listCount(list, scope);
+          if ((list === 'proposals' || list === 'reviews') && !count) return null;
+          return (
+            <button
+              key={list}
+              type="button"
+              className="summary-chip"
+              data-list={list}
+              data-some={count > 0}
+              aria-pressed={view.focus?.kind === 'list' && view.focus.list === list}
+              onClick={() => openList(list)}
+            >
+              {LIST_TITLE[list]} <strong>{count}</strong>
+            </button>
+          );
+        })}
+        <label className="map-search">
+          <Search size={15} aria-hidden="true" />
+          <input
+            type="search"
+            aria-label={mode === 'graph' ? t('view.searchGraph') : t('view.searchMap')}
+            placeholder={mode === 'graph' ? t('view.findGraph') : t('view.findMap')}
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+          {mode === 'graph'
+            ? graphHighlight && <small>{t('view.found', { count: graphHighlight.size })}</small>
+            : highlight && <small>{t('view.found', { count: highlight.size })}</small>}
+        </label>
+        <label className="knowledge-version">
+          <span className="visually-hidden">{t('view.versionPick')}</span>
+          <select
+            aria-label={t('view.versionPick')}
+            value={version.version}
+            onChange={(event) => {
+              const picked = Number(event.target.value);
+              setAt(picked === active.data?.version.version ? null : picked);
+              setHistory([{ focus: null, drill: null }]);
+            }}
+          >
+            {(versions.data ?? [version]).map((v) => (
+              <option key={v.version} value={v.version}>
+                {t('view.version', {
+                  version: v.version,
+                  applied: v.applied === 'automatic' ? t('view.automatic') : t('view.approved'),
+                  date: new Intl.DateTimeFormat(locale(), {
+                    dateStyle: 'medium',
+                    timeStyle: 'short',
+                  }).format(new Date(v.created_at)),
+                })}
+                {v.version === active.data?.version.version ? ` · ${t('view.current')}` : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {past && active.data ? (
+        <div className="knowledge-past" role="status">
+          <History size={15} aria-hidden="true" />
+          <span>
+            {t('view.pastNote', {
               version: version.version,
-              applied: version.applied === 'automatic' ? t('view.automatic') : t('view.approved'),
-              date: new Intl.DateTimeFormat(locale(), {
-                dateStyle: 'medium',
-                timeStyle: 'short',
-              }).format(new Date(version.created_at)),
+              current: active.data.version.version,
+              tables: version.tables,
+              metrics: version.valid_metrics,
+              currentTables: active.data.version.tables,
+              currentMetrics: active.data.version.valid_metrics,
             })}
           </span>
+          <button type="button" onClick={() => setAt(null)}>
+            {t('view.backToCurrent')}
+          </button>
         </div>
+      ) : (
         <DraftBar projectId={projectId} snapshot={scope.snapshot} />
-        <div className="knowledge-body">
-          <div className="knowledge-canvas">
-            {drilledTable ? (
-              <FocusMap
-                key={drilledTable.id}
-                table={drilledTable}
-                tables={scope.tables}
-                joins={scope.joins}
-                focus={view.focus}
-                words={words}
-                overview={mode === 'graph' ? t('view.graph') : t('view.map')}
-                onFocus={focusOn}
-                onDrill={(id) => drillInto({ kind: 'table', id })}
-                onOverview={overview}
-                onBackground={clear}
-              />
-            ) : drilledConcept ? (
-              <ConceptFocusMap
-                key={drilledConcept.concept.name}
-                info={drilledConcept}
-                tables={scope.tables}
-                focus={view.focus}
-                onFocus={focusOn}
-                onDrill={drillInto}
-                onOverview={overview}
-                onBackground={clear}
-              />
-            ) : mode === 'graph' ? (
-              <ConceptMap
-                graph={scope.concepts}
-                tables={scope.tables}
-                documents={scope.documents}
-                onOpenDocument={onOpenDocument}
-                focus={view.focus}
-                highlight={graphHighlight}
-                onFocus={focusOn}
-                onDrill={drillInto}
-                onBackground={clear}
-              />
-            ) : (
-              <KnowledgeMap
-                tables={scope.tables}
-                joins={scope.joins}
-                metrics={scope.metrics}
-                terms={scope.snapshot.terms ?? []}
-                focus={view.focus}
-                highlight={highlight}
-                onFocus={focusOn}
-                onDrill={(id, focus) => drillInto({ kind: 'table', id }, focus)}
-                onBackground={clear}
-              />
-            )}
-          </div>
-          <aside ref={inspector} className="knowledge-inspector" aria-label={t('view.selected')}>
-            <KnowledgeInspector
-              mode={mode}
-              scope={scope}
+      )}
+      <div className="knowledge-body">
+        <div className="knowledge-canvas">
+          {drilledTable ? (
+            <FocusMap
+              key={drilledTable.id}
+              table={drilledTable}
+              tables={scope.tables}
+              joins={scope.joins}
               focus={view.focus}
-              drill={view.drill}
-              back={
-                history.length > 1 ? describe(history[history.length - 2], view, scope, mode) : null
-              }
-              onBack={() => setHistory((steps) => steps.slice(0, -1))}
+              words={words}
+              overview={mode === 'graph' ? t('view.graph') : t('view.map')}
+              onFocus={focusOn}
+              onDrill={(id) => drillInto({ kind: 'table', id })}
+              onOverview={overview}
+              onBackground={clear}
+            />
+          ) : drilledConcept ? (
+            <ConceptFocusMap
+              key={drilledConcept.concept.name}
+              info={drilledConcept}
+              tables={scope.tables}
+              focus={view.focus}
               onFocus={focusOn}
               onDrill={drillInto}
-              onOpenDocument={onOpenDocument}
+              onOverview={overview}
+              onBackground={clear}
             />
-          </aside>
+          ) : mode === 'graph' ? (
+            <ConceptMap
+              graph={scope.concepts}
+              tables={scope.tables}
+              documents={scope.documents}
+              onOpenDocument={onOpenDocument}
+              focus={view.focus}
+              highlight={graphHighlight}
+              onFocus={focusOn}
+              onDrill={drillInto}
+              onBackground={clear}
+            />
+          ) : (
+            <KnowledgeMap
+              tables={scope.tables}
+              joins={scope.joins}
+              metrics={scope.metrics}
+              terms={scope.snapshot.terms ?? []}
+              focus={view.focus}
+              highlight={highlight}
+              onFocus={focusOn}
+              onDrill={(id, focus) => drillInto({ kind: 'table', id }, focus)}
+              onBackground={clear}
+            />
+          )}
         </div>
+        <aside ref={inspector} className="knowledge-inspector" aria-label={t('view.selected')}>
+          <KnowledgeInspector
+            mode={mode}
+            scope={scope}
+            focus={view.focus}
+            drill={view.drill}
+            back={
+              history.length > 1 ? describe(history[history.length - 2], view, scope, mode) : null
+            }
+            onBack={() => setHistory((steps) => steps.slice(0, -1))}
+            onFocus={focusOn}
+            onDrill={drillInto}
+            onOpenDocument={onOpenDocument}
+          />
+        </aside>
       </div>
+    </div>
+  );
+  // Nothing of an earlier version is edited: without a draft, no editing shows.
+  return past ? (
+    body
+  ) : (
+    <DraftProvider projectId={projectId} canApply={canEdit}>
+      {body}
     </DraftProvider>
   );
 }

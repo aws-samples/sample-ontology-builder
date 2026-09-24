@@ -217,3 +217,56 @@ test('the knowledge graph opens a concept, then where it lives, then a table of 
   await user.click(screen.getByRole('button', { name: '지식 그래프' }));
   expect(screen.getByRole('group', { name: '지식 그래프: 개념과 그 관계' })).toBeInTheDocument();
 });
+
+test('an earlier version is looked back at, read only, and the current one is a click away', async () => {
+  const user = userEvent.setup();
+  const v = (version: number, tables: number) => ({
+    version,
+    applied: 'automatic',
+    created_at: '2026-09-24T00:00:00Z',
+    tables,
+    joins: 1,
+    metrics: 1,
+    valid_metrics: 1,
+  });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url.endsWith('/documents')) return Response.json({ documents: [] });
+      if (url.endsWith('/knowledge/changes')) return Response.json({ changes: [] });
+      if (url.endsWith('/knowledge/versions'))
+        return Response.json({ versions: [v(4, 2), v(3, 1)] });
+      if (url.endsWith('/knowledge/versions/3')) {
+        return Response.json({
+          version: v(3, 1),
+          snapshot: { ...snapshot, version: 3, tables: [sales], joins: [], terms: [] },
+        });
+      }
+      return Response.json({ version: v(4, 2), snapshot });
+    }),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <KnowledgeView projectId="p1" mode="tables" canEdit />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByRole('button', { name: '테이블 2' })).toBeInTheDocument();
+  const picker = await screen.findByRole('combobox', { name: '버전 고르기' });
+  await screen.findByRole('option', { name: /지식 v3/ });
+
+  await user.selectOptions(picker, '3');
+  expect(await screen.findByRole('button', { name: '테이블 1' })).toBeInTheDocument();
+  expect(screen.getByRole('status')).toHaveTextContent('지식 v3을 보고 있습니다');
+  // Nothing of an earlier version is edited.
+  await user.click(screen.getByRole('button', { name: '테이블 1' }));
+  await user.click(within(inspector()).getAllByRole('button', { name: /매출내역/ })[0]);
+  expect(within(inspector()).getByRole('heading', { name: /매출내역/ })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '매출내역 편집' })).toBeNull();
+
+  await user.click(screen.getByRole('button', { name: '지금 버전으로' }));
+  expect(await screen.findByRole('button', { name: '테이블 2' })).toBeInTheDocument();
+  expect(screen.queryByRole('status')).toBeNull();
+  await user.click(screen.getByRole('button', { name: '테이블 2' }));
+  await user.click(within(inspector()).getAllByRole('button', { name: /매출내역/ })[0]);
+  expect(screen.getByRole('button', { name: '매출내역 편집' })).toBeInTheDocument();
+});

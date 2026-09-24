@@ -39,6 +39,11 @@ export default {
     findGraph: 'Find concepts, tables, columns (e.g. user, guid)',
     findMap: 'Find tables, columns (e.g. country, guid)',
     found: '{{count}} found',
+    versionPick: 'Choose a version',
+    current: 'current',
+    pastNote:
+      'You are looking at knowledge v{{version}} ({{tables}} tables, {{metrics}} checked metrics). The current one is v{{current}} ({{currentTables}} tables, {{currentMetrics}} checked metrics). Earlier versions are read only.',
+    backToCurrent: 'Back to the current version',
     version: 'Knowledge v{{version}} · {{applied}} · {{date}}',
     automatic: 'applied automatically',
     approved: 'applied on approval',
@@ -48,7 +53,8 @@ export default {
     kind: 'Knowledge summary',
     title: 'What was learned',
     proposals: 'Proposed changes to review {{count}}',
-    proposalsHint: 'Where a new analysis differs from the current knowledge.',
+    proposalsHint:
+      'Where a new analysis differs from the current knowledge, and changes waiting to be applied.',
     reviews: 'Concepts to check {{count}}',
     reviewsHint:
       'Concepts whose measurements disagreed with the analysis, or that connect to no other concept.',

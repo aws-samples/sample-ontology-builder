@@ -57,3 +57,23 @@ def list_versions(
     return VersionList(
         versions=sorted(knowledge.list(project_id), key=lambda v: v.version, reverse=True)
     )
+
+
+@router.get("/versions/{number}")
+def knowledge_version(
+    project_id: str,
+    number: int,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    knowledge: Knowledge,
+    artifacts: Artifacts,
+) -> ActiveKnowledge:
+    """An earlier version as it was published, to look back at; it cannot be edited."""
+    require(projects, project_id, principal.sub, Role.VIEWER)
+    version = next((v for v in knowledge.list(project_id) if v.version == number), None)
+    if version is None:
+        raise HTTPException(404, "그 버전의 지식이 없습니다.")
+    snapshot = load_snapshot(artifacts, version)
+    return ActiveKnowledge(
+        version=version, snapshot=visible(snapshot, projects.scope_of(project_id, principal.sub))
+    )

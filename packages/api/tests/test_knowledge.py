@@ -104,3 +104,24 @@ def test_the_pointer_only_moves_from_the_version_it_replaces():
     with pytest.raises(VersionConflict):
         repo.activate(version(3), 1)  # someone already moved it to 2
     assert repo.active("p").version == 2
+
+
+def test_an_earlier_version_is_there_to_look_back_at(client, project_id, as_user, connector):
+    connect(client, project_id, as_user, "A")
+    connector.tables = ["refund_txn"]
+    connect(client, project_id, as_user, "B")
+    assert active(client, project_id, as_user).json()["version"]["version"] == 2
+
+    first = client.get(
+        f"/projects/{project_id}/knowledge/versions/1", headers=as_user("alice")
+    ).json()
+    assert first["version"]["version"] == 1
+    assert sorted(t["name"] for t in first["snapshot"]["tables"]) == ["sales_txn", "user_mst"]
+    missing = client.get(f"/projects/{project_id}/knowledge/versions/9", headers=as_user("alice"))
+    assert missing.status_code == 404
+    assert (
+        client.get(
+            f"/projects/{project_id}/knowledge/versions/1", headers=as_user("bob")
+        ).status_code
+        == 404
+    )

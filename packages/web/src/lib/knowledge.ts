@@ -252,6 +252,11 @@ export const knowledgeApi = {
     ),
   versions: (projectId: string) =>
     request<{ versions: KnowledgeVersion[] }>(`${project(projectId)}/knowledge/versions`),
+  /** An earlier version as it was published. */
+  version: (projectId: string, version: number) =>
+    request<{ version: KnowledgeVersion; snapshot: KnowledgeSnapshot }>(
+      `${project(projectId)}/knowledge/versions/${version}`,
+    ),
   changes: (projectId: string) =>
     request<{ changes: ChangeSet[] }>(`${project(projectId)}/knowledge/changes`),
   propose: (projectId: string, body: { title: string; changes: Change[]; apply: boolean }) =>

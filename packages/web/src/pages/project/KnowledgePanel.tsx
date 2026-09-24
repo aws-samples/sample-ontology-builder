@@ -4,8 +4,14 @@ import { useTranslation } from 'react-i18next';
 import i18n, { locale } from '../../i18n';
 import { runProgress, type AnalysisRun } from '../../lib/analyses';
 import { conceptGraph } from '../../lib/concept-graph';
-import type { ChangeSet, KnowledgeSnapshot, KnowledgeVersion } from '../../lib/knowledge';
+import {
+  proposalsOf,
+  type ChangeSet,
+  type KnowledgeSnapshot,
+  type KnowledgeVersion,
+} from '../../lib/knowledge';
 import type { View } from '../source/knowledge-focus';
+import { conceptsToReview } from '../source/KnowledgeLists';
 import { MiniGraph } from './MiniGraph';
 
 /** The kinds of source: where the knowledge comes from. */
@@ -109,8 +115,20 @@ export function KnowledgePanel({
   const { t } = useTranslation('project');
   const graph = snapshot ? conceptGraph(snapshot, snapshot.tables) : undefined;
   const pending = changes.filter((c) => c.status === 'pending').length;
-  const proposals = snapshot?.metrics.filter((m) => m.proposed).length ?? 0;
-  const doubted = snapshot?.concepts?.filter((c) => c.problems?.length).length ?? 0;
+  // Counted as the knowledge graph counts them, so the numbers agree where both show.
+  const proposals = snapshot ? proposalsOf(snapshot.tables, snapshot.metrics).length : 0;
+  const doubted =
+    snapshot && graph
+      ? conceptsToReview({
+          snapshot,
+          tables: snapshot.tables,
+          joins: snapshot.joins,
+          metrics: snapshot.metrics,
+          concepts: graph,
+          documents: [],
+          pending: [],
+        }).length
+      : 0;
   const review = [
     { label: t('panel.pendingChanges'), count: pending, list: 'proposals' as const },
     { label: t('panel.changedMetrics'), count: proposals, list: 'proposals' as const },

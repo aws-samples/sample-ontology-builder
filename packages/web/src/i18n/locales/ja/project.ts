@@ -108,7 +108,7 @@ export default {
     growth: 'ナレッジの推移',
     growthLast: 'v{{version}} · 検証済み指標 {{count}}',
     pendingChanges: 'レビュー待ちの変更',
-    changedMetrics: '再分析で変わった指標',
+    changedMetrics: '分析が提案した変更',
     doubtedConcepts: '確認が必要な概念',
     knowledge: 'ナレッジ',
     knowledgeCaption: 'このプロジェクトが学んだこと',

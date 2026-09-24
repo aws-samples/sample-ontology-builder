@@ -116,7 +116,7 @@ export default {
     growthLast: 'v{{version}} · {{count}} checked metrics',
     growthLast_one: 'v{{version}} · {{count}} checked metric',
     pendingChanges: 'Changes awaiting review',
-    changedMetrics: 'Metrics a re-analysis changed',
+    changedMetrics: 'Proposed by the analysis',
     doubtedConcepts: 'Concepts to check',
     knowledge: 'Knowledge',
     knowledgeCaption: 'What this project has learned',

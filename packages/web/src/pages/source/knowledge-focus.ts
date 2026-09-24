@@ -1,6 +1,7 @@
 import i18n from '../../i18n';
 import type { ConceptGraph, DocumentSource } from '../../lib/concept-graph';
 import type {
+  ChangeSet,
   JoinKnowledge,
   KnowledgeSnapshot,
   MetricKnowledge,
@@ -16,6 +17,8 @@ export type KnowledgeScope = {
   concepts: ConceptGraph;
   /** Analysed documents, by the concepts they speak of (the knowledge graph only). */
   documents: DocumentSource[];
+  /** Changes waiting to be applied to the active knowledge; none for an earlier version. */
+  pending: ChangeSet[];
 };
 
 export type ListKind =

@@ -42,7 +42,8 @@ export function listCount(list: ListKind, scope: KnowledgeScope): number {
     case 'terms':
       return scope.snapshot.terms?.length ?? 0;
     case 'proposals':
-      return proposalsOf(scope.tables, scope.metrics).length;
+      // What the analysis proposes and what people's changes wait for: one count everywhere.
+      return proposalsOf(scope.tables, scope.metrics).length + scope.pending.length;
     case 'reviews':
       return conceptsToReview(scope).length;
   }
@@ -259,7 +260,9 @@ export function KnowledgeList({
       )}
       {list === 'proposals' && (
         <>
-          <PendingChanges projectId={scope.snapshot.project_id} snapshot={scope.snapshot} />
+          {scope.pending.length > 0 && (
+            <PendingChanges projectId={scope.snapshot.project_id} snapshot={scope.snapshot} />
+          )}
           <Proposals
             projectId={scope.snapshot.project_id}
             proposals={proposalsOf(scope.tables, scope.metrics)}

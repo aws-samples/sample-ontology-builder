@@ -105,7 +105,7 @@ export default {
     growth: '지식의 흐름',
     growthLast: 'v{{version}} · 검증된 지표 {{count}}',
     pendingChanges: '검토 대기 변경',
-    changedMetrics: '재분석이 바꾼 지표',
+    changedMetrics: '분석이 제안한 변경',
     doubtedConcepts: '확인 필요한 개념',
     knowledge: '지식',
     knowledgeCaption: '이 프로젝트가 알게 된 것',

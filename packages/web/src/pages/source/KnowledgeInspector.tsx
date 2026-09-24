@@ -2,7 +2,6 @@ import { ArrowLeft, ArrowRight, ChevronRight, FileText, Network } from 'lucide-r
 import { Trans, useTranslation } from 'react-i18next';
 import {
   columnName,
-  proposalsOf,
   tableTitle,
   type JoinKnowledge,
   type TableKnowledge,
@@ -12,7 +11,7 @@ import { Coverage } from './inspector-parts';
 import { ConceptDetail } from './ConceptDetail';
 import type { DocumentSource } from '../../lib/concept-graph';
 import type { Drill, Focus, KnowledgeScope } from './knowledge-focus';
-import { KnowledgeList, conceptsToReview } from './KnowledgeLists';
+import { KnowledgeList, conceptsToReview, listCount } from './KnowledgeLists';
 import { TableDetail } from './TableDetail';
 import { DraftButton } from './KnowledgeEditor';
 
@@ -123,7 +122,7 @@ function Start({
   onFocus: (focus: Focus) => void;
 }) {
   const { t } = useTranslation('concepts');
-  const proposals = proposalsOf(scope.tables, scope.metrics);
+  const proposals = listCount('proposals', scope);
   const reviews = conceptsToReview(scope).length;
   const terms = scope.snapshot.terms ?? [];
   return (
@@ -132,14 +131,14 @@ function Start({
         <p className="inspector-kind">{t('start.kind')}</p>
         <h3>{t('start.title')}</h3>
       </header>
-      {proposals.length > 0 && (
+      {proposals > 0 && (
         <button
           type="button"
           className="inspector-callout attention"
           onClick={() => onFocus({ kind: 'list', list: 'proposals' })}
         >
           <span>
-            <strong>{t('start.proposals', { count: proposals.length })}</strong>
+            <strong>{t('start.proposals', { count: proposals })}</strong>
             <small>{t('start.proposalsHint')}</small>
           </span>
           <ChevronRight size={16} aria-hidden="true" />
