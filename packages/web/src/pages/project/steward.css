@@ -1,0 +1,292 @@
+/* The knowledge steward: a conversation beside the answers */
+.steward-panel {
+  position: fixed;
+  z-index: 40;
+  top: calc(var(--header-height) + 12px);
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  width: min(480px, calc(100vw - 32px));
+  border: 1px solid rgb(var(--shine-rgb) / 14%);
+  border-radius: 22px;
+  background:
+    radial-gradient(ellipse at 100% 0%, rgb(var(--teal-rgb) / 14%), transparent 55%),
+    rgb(var(--surface-rgb) / 92%);
+  box-shadow: 0 30px 80px rgb(var(--shadow-rgb) / 40%);
+  backdrop-filter: blur(30px) saturate(140%);
+  animation: steward-in 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes steward-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+
+.steward-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 18px 10px;
+}
+
+.steward-head span:nth-child(2) {
+  display: grid;
+  gap: 2px;
+}
+
+.steward-head strong {
+  font-size: 15px;
+}
+
+.steward-head small {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.steward-mark {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  background: rgb(var(--teal-rgb) / 24%);
+  color: var(--brand);
+}
+
+.steward-about {
+  margin: 0 18px 6px;
+  padding: 8px 12px;
+  border-radius: 11px;
+  background: rgb(var(--shine-rgb) / 5%);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.steward-about strong {
+  color: var(--ink);
+}
+
+.steward-thread {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  padding: 8px 18px 12px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.steward-empty {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.steward-message {
+  display: grid;
+  gap: 8px;
+  max-width: 94%;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.steward-message > p {
+  white-space: pre-wrap;
+}
+
+.steward-message[data-role='user'] {
+  align-self: flex-end;
+  padding: 9px 14px;
+  border-radius: 16px 16px 4px;
+  background: var(--primary);
+}
+
+.steward-message[data-role='assistant'] {
+  align-self: flex-start;
+}
+
+.steward-check {
+  border: 1px solid rgb(var(--shine-rgb) / 10%);
+  border-radius: 11px;
+  background: rgb(var(--shine-rgb) / 3%);
+  font-size: 12px;
+}
+
+.steward-check > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  color: var(--link);
+  cursor: pointer;
+}
+
+.steward-check > summary em {
+  margin-left: auto;
+  color: var(--muted);
+  font-style: normal;
+}
+
+.steward-check > summary em[data-failed] {
+  color: var(--warning-ink);
+}
+
+.steward-check table {
+  width: calc(100% - 20px);
+  margin: 0 10px 8px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.steward-check th,
+.steward-check td {
+  padding: 3px 6px;
+  border-bottom: 1px solid rgb(var(--shine-rgb) / 7%);
+  text-align: left;
+}
+
+.steward-check th {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.steward-check-error {
+  margin: 0 10px 8px;
+  color: var(--warning-ink);
+}
+
+.steward-sql {
+  margin: 0 10px 8px;
+}
+
+.steward-sql summary {
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.steward-sql pre {
+  max-height: 180px;
+  margin: 6px 0 0;
+  overflow: auto;
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+
+.steward-proposal {
+  display: grid;
+  gap: 8px;
+  padding: 11px 13px;
+  border: 1px solid color-mix(in srgb, var(--warning-border) 70%, transparent);
+  border-radius: 13px;
+  background: var(--warning-soft);
+}
+
+.steward-proposal-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--warning-ink);
+  font-weight: 600;
+}
+
+.steward-proposal ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+}
+
+.steward-proposal > .draft-button {
+  justify-self: end;
+}
+
+.steward-proposal-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--success-ink);
+  font-size: 12px;
+}
+
+.steward-proposal-state .draft-button {
+  margin-left: auto;
+}
+
+.steward-thinking {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--link);
+  font-size: 12.5px;
+}
+
+.steward-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin: 0 14px 14px;
+  padding: 8px 8px 8px 12px;
+  border: 1px solid rgb(var(--shine-rgb) / 16%);
+  border-radius: 16px;
+  background: rgb(var(--surface-rgb) / 90%);
+}
+
+.steward-composer textarea {
+  flex: 1;
+  min-height: 44px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  resize: none;
+}
+
+.steward-composer button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.steward-composer button:disabled {
+  opacity: 0.45;
+}
+
+.answer-discuss {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: start;
+  padding: 5px 11px;
+  border: 1px solid rgb(var(--teal-rgb) / 50%);
+  border-radius: 10px;
+  color: var(--link);
+  font-size: 12px;
+}
+
+.answer-discuss:hover {
+  background: rgb(var(--teal-rgb) / 16%);
+  color: var(--ink);
+}
+
+.answer-assumed-actions {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+.answer-assumed .answer-assumed-other {
+  border-color: rgb(var(--teal-rgb) / 50%);
+  color: var(--link);
+}

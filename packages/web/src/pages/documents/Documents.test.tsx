@@ -3,6 +3,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, vi } from 'vitest';
 import type { DocumentAnalysis, DocumentRecord, Segment } from '../../lib/documents';
+import { DocumentViewer } from './DocumentViewer';
 import { DocumentsView } from './DocumentsView';
 
 const text = 'game_01_ko 나이트메어 운영은 라이브운영팀이 맡는다.';
@@ -181,4 +182,51 @@ test('a document reads beside its analysis: a claim lights its words, a proposal
   await user.click(within(analysisPanel).getByRole('tab', { name: /제안/ }));
   expect(await within(analysisPanel).findByText('이 문서에서 온 대기 변경 1')).toBeInTheDocument();
   expect(within(analysisPanel).getByText('개념 추가: 팀')).toBeInTheDocument();
+});
+
+test('on a page image every mention is a box in place, the chosen one lit', async () => {
+  const page: Segment = {
+    ...segment,
+    kind: 'page',
+    page: 1,
+    image_key: 'pages/00000.png',
+    blocks: [{ text, box: { left: 0.1, top: 0.2, width: 0.8, height: 0.05 } }],
+  };
+  const box = { left: 0.1, top: 0.2, width: 0.3, height: 0.05 };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ url: 'https://example.com/page.png' })),
+  );
+  const picked: string[] = [];
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DocumentViewer
+        projectId="p1"
+        documentId="d1"
+        segments={[page]}
+        marks={[
+          {
+            evidence: { ...evidence('game_01_ko 나이트메어'), box },
+            id: 'entity:e1',
+            active: true,
+          },
+          {
+            evidence: { ...evidence('라이브운영팀'), box: { ...box, left: 0.5 } },
+            id: 'entity:e2',
+            active: false,
+          },
+        ]}
+        onPick={(id) => picked.push(id)}
+      />
+    </QueryClientProvider>,
+  );
+  const lit = await screen.findByRole('button', { name: 'game_01_ko 나이트메어' });
+  expect(lit).toHaveAttribute('data-active', 'true');
+  expect(lit).toHaveStyle({ left: '10%', width: '30%' });
+  await userEvent.click(screen.getByRole('button', { name: '라이브운영팀' }));
+  expect(picked).toEqual(['entity:e2']);
+  // The lines read on the page are drawn on request.
+  expect(document.querySelector('.segment-line')).toBeNull();
+  await userEvent.click(screen.getByLabelText('판독한 줄 보기'));
+  expect(document.querySelector('.segment-line')).not.toBeNull();
 });

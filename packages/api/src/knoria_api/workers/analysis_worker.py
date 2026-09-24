@@ -9,11 +9,13 @@ from knoria_api.analysis import Pipeline
 from knoria_api.analysis_store import DynamoAnalysisRepository
 from knoria_api.artifacts import S3ArtifactStore
 from knoria_api.change_store import DynamoChangeRepository
+from knoria_api.chat_store import DynamoChatRepository
 from knoria_api.csv_import import CsvImportPipeline, DynamoUploadRepository
 from knoria_api.csv_warehouse import AwsCsvWarehouse
 from knoria_api.document_pipeline import DocumentPipeline, lambda_graph_loader, lambda_ocr
 from knoria_api.document_store import DynamoDocumentRepository, S3DocumentFiles
 from knoria_api.evaluation import EvalCase, evaluate
+from knoria_api.knowledge_chat import ChatRunner
 from knoria_api.knowledge_store import DynamoKnowledgeRepository
 from knoria_api.ontop_engine import ontop_engine
 from knoria_api.question_store import DynamoQuestionRepository, OntopRun
@@ -50,6 +52,16 @@ def _csv_import() -> CsvImportPipeline:
         artifacts=S3ArtifactStore(settings.artifact_bucket),
         runs=DynamoAnalysisRepository(settings.table_name),
         budget_bytes=settings.analysis_budget_bytes,
+    )
+
+
+@cache
+def _steward() -> ChatRunner:
+    settings = get_settings()
+    return ChatRunner(
+        chats=DynamoChatRepository(settings.table_name),
+        artifacts=S3ArtifactStore(settings.artifact_bucket),
+        questions=_questions(),
     )
 
 
@@ -155,6 +167,7 @@ ACTIONS = {
     "document_publish": lambda: _documents().publish,
     "document_fail": lambda: _documents().fail,
     "ask": lambda: _questions().run,
+    "steward": lambda: _steward().run,
     "compare": lambda: _compare,
     "evaluate": lambda: _evaluate,
 }

@@ -331,9 +331,51 @@
 
 .segment-box {
   position: absolute;
+  padding: 0;
+  border: 1px solid rgb(var(--metal-rgb) / 70%);
+  border-radius: 3px;
+  background: rgb(var(--metal-rgb) / 12%);
+  cursor: pointer;
+}
+
+.segment-box:hover {
+  background: rgb(var(--metal-rgb) / 26%);
+}
+
+.segment-box[data-active='true'] {
   border: 2px solid var(--warning-ink);
-  border-radius: 4px;
-  background: rgb(246 199 111 / 18%);
+  background: rgb(246 199 111 / 24%);
+  box-shadow: 0 0 0 3px rgb(246 199 111 / 20%);
+}
+
+.segment-line {
+  position: absolute;
+  border: 1px dashed rgb(80 120 140 / 55%);
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+.segment-lines-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: end;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.segment-lines-toggle input {
+  accent-color: var(--brand);
+}
+
+.segment-read summary {
+  color: var(--muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.segment-read[open] summary {
+  margin-bottom: 6px;
 }
 
 .document-analysis .inspector-tabs {

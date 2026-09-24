@@ -1,4 +1,4 @@
-import { AlertTriangle, BookPlus, Info, ListTree, Loader2 } from 'lucide-react';
+import { AlertTriangle, BookPlus, Info, ListTree, Loader2, Sparkles } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Dialog } from '../../components/Dialog';
 import { formatBytes } from '../../lib/analyses';
@@ -399,6 +399,15 @@ function Waiting({ since, label }: { since: string; label?: string }) {
   );
 }
 
+function DiscussButton({ onDiscuss }: { onDiscuss: (seed?: string) => void }) {
+  return (
+    <button type="button" className="answer-discuss" onClick={() => onDiscuss()}>
+      <Sparkles size={13} aria-hidden="true" />
+      지식 담당과 이야기하기
+    </button>
+  );
+}
+
 export function AnswerCard({
   question,
   canReply = false,
@@ -407,6 +416,7 @@ export function AnswerCard({
   onRemember,
   onCompare,
   onOpenKnowledge,
+  onDiscuss,
 }: {
   question: Question;
   canReply?: boolean;
@@ -415,6 +425,8 @@ export function AnswerCard({
   onRemember?: (assumption: number) => void;
   onCompare?: () => void;
   onOpenKnowledge?: () => void;
+  /** Opens the knowledge steward on this answer, with words to start from. */
+  onDiscuss?: (seed?: string) => void;
 }) {
   const assumed = question.answer?.spec?.assumed_terms ?? [];
   const answer = question.answer;
@@ -477,11 +489,22 @@ export function AnswerCard({
                       {done ? (
                         <small>지식에 저장됨</small>
                       ) : (
-                        canReply && (
-                          <button type="button" onClick={() => onRemember?.(index)}>
-                            맞아요, 기억하기
-                          </button>
-                        )
+                        <span className="answer-assumed-actions">
+                          {canReply && (
+                            <button type="button" onClick={() => onRemember?.(index)}>
+                              맞아요, 기억하기
+                            </button>
+                          )}
+                          {onDiscuss && (
+                            <button
+                              type="button"
+                              className="answer-assumed-other"
+                              onClick={() => onDiscuss(`'${item.term}'은(는) 이렇게 봐야 해요: `)}
+                            >
+                              다르게 봐야 해요
+                            </button>
+                          )}
+                        </span>
                       )}
                     </li>
                   );
@@ -489,6 +512,7 @@ export function AnswerCard({
               </ul>
             )}
             <Evidence question={question} onCompare={onCompare} />
+            {onDiscuss && <DiscussButton onDiscuss={onDiscuss} />}
           </>
         ) : (
           <p className="answer-problem">
@@ -498,6 +522,10 @@ export function AnswerCard({
               : `답을 만들지 못했습니다. ${question.error}`}
           </p>
         )}
+        {onDiscuss &&
+          question.status !== 'answered' &&
+          !asking &&
+          question.status !== 'running' && <DiscussButton onDiscuss={onDiscuss} />}
       </div>
     </article>
   );

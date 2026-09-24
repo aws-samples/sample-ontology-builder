@@ -11,6 +11,7 @@ import { sourcesApi } from '../../lib/sources';
 import { currentDocuments, useDocuments } from '../documents/DocumentsView';
 import { useKnowledge } from '../source/KnowledgeView';
 import { AnswerCard } from './AnswerCard';
+import { StewardChat, type StewardStart } from './StewardChat';
 import { ConnectDatabaseDialog } from './ConnectDatabaseDialog';
 import { ConversationMenu } from './ConversationMenu';
 import { CsvUploadDialog } from './CsvUploadDialog';
@@ -57,6 +58,7 @@ function Questions({
   const knowledge = useKnowledge(projectId);
   const [text, setText] = useState('');
   const [current, setCurrent] = useState<string | null>(null);
+  const [steward, setSteward] = useState<StewardStart | null>(null);
   const end = useRef<HTMLDivElement>(null);
   const conversations = useQuery({
     queryKey: ['conversations', projectId],
@@ -153,6 +155,9 @@ function Questions({
                 onRemember={(index) => remember.mutate({ id: question.id, index })}
                 onCompare={() => compare.mutate(question.id)}
                 onOpenKnowledge={onOpenKnowledge}
+                onDiscuss={(seed) =>
+                  setSteward({ questionId: question.id, question: question.question, seed })
+                }
               />
             ))}
             <div ref={end} />
@@ -220,6 +225,15 @@ function Questions({
           setText('');
         }}
       />
+      {steward && (
+        <StewardChat
+          key={`${steward.questionId}:${steward.seed}`}
+          projectId={projectId}
+          start={steward}
+          canEdit={canEdit}
+          onClose={() => setSteward(null)}
+        />
+      )}
     </>
   );
 }

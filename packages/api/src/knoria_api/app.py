@@ -6,6 +6,7 @@ from knoria_api import (
     documents,
     knowledge,
     knowledge_changes,
+    knowledge_chat,
     projects,
     questions,
     sources,
@@ -15,6 +16,7 @@ from knoria_api.analysis_store import DynamoAnalysisRepository, InMemoryAnalysis
 from knoria_api.artifacts import InMemoryArtifactStore, S3ArtifactStore
 from knoria_api.auth import Authenticator, build_authenticator
 from knoria_api.change_store import DynamoChangeRepository, InMemoryChangeRepository
+from knoria_api.chat_store import DynamoChatRepository, InMemoryChatRepository
 from knoria_api.csv_import import (
     CsvImportPipeline,
     DynamoUploadRepository,
@@ -75,6 +77,7 @@ def create_app(
         app.state.questions = DynamoQuestionRepository(settings.table_name)
         app.state.conversations = DynamoConversationRepository(settings.table_name)
         app.state.knowledge_changes = DynamoChangeRepository(settings.table_name)
+        app.state.knowledge_chats = DynamoChatRepository(settings.table_name)
         app.state.documents = DynamoDocumentRepository(settings.table_name)
     else:
         app.state.projects = project_repository or InMemoryProjectRepository()
@@ -85,6 +88,7 @@ def create_app(
         app.state.questions = InMemoryQuestionRepository()
         app.state.conversations = InMemoryConversationRepository()
         app.state.knowledge_changes = InMemoryChangeRepository()
+        app.state.knowledge_chats = InMemoryChatRepository()
         app.state.documents = InMemoryDocumentRepository()
     app.state.artifacts = (
         S3ArtifactStore(settings.artifact_bucket)
@@ -163,6 +167,14 @@ def create_app(
         if settings.question_function_name
         else questions.InlineQuestionStarter(runner)
     )
+    # The steward answers in the same worker as questions.
+    app.state.chat_starter = (
+        knowledge_chat.LambdaChatStarter(settings.question_function_name)
+        if settings.question_function_name
+        else knowledge_chat.InlineChatStarter(
+            knowledge_chat.ChatRunner(app.state.knowledge_chats, app.state.artifacts, runner)
+        )
+    )
 
     app.state.document_files = (
         S3DocumentFiles(settings.document_bucket)
@@ -199,5 +211,6 @@ def create_app(
     app.include_router(knowledge.router)
     app.include_router(questions.router)
     app.include_router(knowledge_changes.router)
+    app.include_router(knowledge_chat.router)
     app.include_router(documents.router)
     return app

@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { documentsApi, type Evidence, type Segment } from '../../lib/documents';
+import { documentsApi, type Box, type Evidence, type Segment } from '../../lib/documents';
 
 /** A span of a segment's text to mark, and what picking it opens. */
 export type Mark = { evidence: Evidence; id: string; active: boolean };
@@ -52,16 +52,32 @@ function where(segment: Segment): string {
   return `조각 ${segment.index + 1}`;
 }
 
+const place = (box: Box) => ({
+  left: `${box.left * 100}%`,
+  top: `${box.top * 100}%`,
+  width: `${box.width * 100}%`,
+  height: `${box.height * 100}%`,
+});
+
+/**
+ * The page as an image, with what was read on it drawn in place: every mention as a
+ * faint box, the chosen claim's words lit; optionally every line the reading found.
+ */
 function PageImage({
   projectId,
   documentId,
   segment,
   marks,
+  lines,
+  onPick,
 }: {
   projectId: string;
   documentId: string;
   segment: Segment;
   marks: Mark[];
+  /** Draw every line read on the page, as OCR tools do. */
+  lines: boolean;
+  onPick: (id: string) => void;
 }) {
   const [broken, setBroken] = useState(false);
   const page = useQuery({
@@ -73,23 +89,32 @@ function PageImage({
     return <p className="segment-image-missing">이 쪽의 원본 이미지를 불러오지 못했습니다.</p>;
   }
   if (!page.data) return <div className="segment-image loading" aria-hidden="true" />;
+  const boxed = marks.filter((m) => m.evidence.box);
+  const ordered = [...boxed.filter((m) => !m.active), ...boxed.filter((m) => m.active)];
+  const firstLit = ordered.findIndex((m) => m.active);
   return (
     <div className="segment-image">
       <img src={page.data.url} alt={`${where(segment)} 원본`} onError={() => setBroken(true)} />
-      {marks
-        .filter((m) => m.evidence.box && m.active)
-        .map((m, i) => (
-          <span
-            key={i}
-            className="segment-box"
-            style={{
-              left: `${m.evidence.box!.left * 100}%`,
-              top: `${m.evidence.box!.top * 100}%`,
-              width: `${m.evidence.box!.width * 100}%`,
-              height: `${m.evidence.box!.height * 100}%`,
-            }}
-          />
-        ))}
+      {lines &&
+        segment.blocks
+          .filter((b) => b.box)
+          .map((b, i) => (
+            <span key={`line-${i}`} className="segment-line" style={place(b.box!)} title={b.text} />
+          ))}
+      {/* The lit ones last, so they sit on top. */}
+      {ordered.map((m, i) => (
+        <button
+          key={i}
+          type="button"
+          className="segment-box"
+          data-active={m.active}
+          data-first={i === firstLit || undefined}
+          style={place(m.evidence.box!)}
+          aria-label={m.evidence.quote}
+          title={m.evidence.quote}
+          onClick={() => onPick(m.id)}
+        />
+      ))}
     </div>
   );
 }
@@ -113,32 +138,54 @@ export function DocumentViewer({
   onPick: (id: string) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
+  const [lines, setLines] = useState(false);
   const active = marks.find((m) => m.active);
   const target = active ? `${active.evidence.segment}:${active.evidence.start}` : '';
   useEffect(() => {
     if (!target) return;
-    const found = root.current?.querySelector('mark[data-first="true"]');
+    // On a page image the lit box shows where it is; in text, the lit words.
+    const found =
+      root.current?.querySelector('.segment-box[data-first="true"]') ??
+      root.current?.querySelector('mark[data-first="true"]');
     found?.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }, [target]);
+  const read = segments.some((s) => s.image_key && s.blocks.some((b) => b.box));
   return (
     <div ref={root} className="document-viewer">
+      {read && (
+        <label className="segment-lines-toggle">
+          <input type="checkbox" checked={lines} onChange={(e) => setLines(e.target.checked)} />
+          판독한 줄 보기
+        </label>
+      )}
       {segments.map((segment) => {
         const own = marks.filter((m) => m.evidence.segment === segment.index);
+        const text = <p className="segment-text">{marked(segment.text, own, onPick)}</p>;
         return (
           <section key={segment.index} className="segment" aria-label={where(segment)}>
             <header>
               <span>{where(segment)}</span>
               {segment.title && <strong>{segment.title}</strong>}
             </header>
-            {segment.image_key && (
-              <PageImage
-                projectId={projectId}
-                documentId={documentId}
-                segment={segment}
-                marks={own}
-              />
+            {segment.image_key ? (
+              <>
+                <PageImage
+                  projectId={projectId}
+                  documentId={documentId}
+                  segment={segment}
+                  marks={own}
+                  lines={lines}
+                  onPick={onPick}
+                />
+                {/* The page is the source; the words read from it are there to check. */}
+                <details className="segment-read" open={!own.some((m) => m.evidence.box)}>
+                  <summary>판독한 글자</summary>
+                  {text}
+                </details>
+              </>
+            ) : (
+              text
             )}
-            <p className="segment-text">{marked(segment.text, own, onPick)}</p>
           </section>
         );
       })}
