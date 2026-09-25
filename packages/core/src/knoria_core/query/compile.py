@@ -404,6 +404,11 @@ def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
             "이름만 다르고 계산이 같은 측정값이 있습니다. 조건은 질문 전체에 걸리니, 대상을 "
             "나눠 비교하려면 측정값이 아니라 기준(dimension)으로 나누세요."
         )
+    if spec.over is not None:
+        # A query over another: the inner one first, its rows aggregated again.
+        from knoria_core.query.compose import compile_over
+
+        return compile_over(snapshot, spec)
     from knoria_core.query.post import compile_post, needs_post
 
     if needs_post(spec):

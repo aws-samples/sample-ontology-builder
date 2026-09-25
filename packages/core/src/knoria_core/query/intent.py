@@ -51,6 +51,12 @@ Rules:
   measure with `between` and an aggregation (median, avg, p90): `table` is the table
   with one row per subject, each date a column it joins to or one picked from another
   table (`pick`). Subjects without the second date are left out; say so in `reason`.
+- A figure over figures computed per subject first (the median of each subject's total,
+  how many subjects fall in each range of their count, the share of subjects whose count
+  passes a line) is a query `over` another: the inner query computes one row per subject
+  (its dimensions name the subject, and what the outer one breaks down by); the outer
+  query aggregates those rows, its columns naming the inner outputs d0, d1… and m0, m1…
+  (table "over"), with bins and filters on them as on any column.
 - A figure made from the others after they are aggregated is a measure with `derive`
   (no metric, no aggregation) over the aggregated measures' positions: a difference,
   a share of the total (`within` a dimension for a share inside each group), a running

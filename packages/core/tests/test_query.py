@@ -1868,3 +1868,56 @@ def test_a_share_within_the_only_breakdown_is_sent_back_and_a_cut_answer_says_so
         today=date(2026, 9, 24),
     )
     assert any("2행에서 잘렸습니다" in n for n in result.notes)
+
+
+def test_a_query_over_another_aggregates_the_rows_the_inner_one_made():
+    from knoria_core.query.spec import InnerQuery
+
+    per_user = InnerQuery(
+        measures=[Measure(metric="dw.sales.revenue", label="대상별 매출")],
+        dimensions=[
+            Dimension(table="dw.sales", column="guid", label="대상"),
+            Dimension(table="dw.sales", column="country_cd", label="국가"),
+        ],
+        period=JULY,
+    )
+    spec = QuerySpec(
+        answerable=True,
+        over=per_user,
+        measures=[Measure(aggregation="median", table="over", column="m0", label="중앙값")],
+        dimensions=[Dimension(table="over", column="d1", label="국가")],
+    )
+    compiled = compile_spec(SNAPSHOT, spec)
+    sql = _parses(compiled.sql)
+    assert sql.startswith(
+        'SELECT q."d1" AS "d0", q."d1_name" AS "d0_name", approx_percentile(q."m0", 0.5)'
+    )
+    assert ") q GROUP BY 1, 2 ORDER BY 3 DESC NULLS LAST LIMIT 100" in sql
+    # The inner query keeps the knowledge's rules: the metric's filter, the period.
+    assert "expt_yn" in sql and "2026-07-31" in sql
+    assert compiled.name_columns == {"d0": "col_06"}
+    assert compiled.notes[0].startswith("먼저 대상, 국가마다 대상별 매출을(를) 구한 뒤")
+
+    # How many subjects fall in each range of their totals, kept to those above a line.
+    ranges = spec.model_copy(
+        update={
+            "measures": [Measure(aggregation="count", table="over", label="대상 수")],
+            "dimensions": [Dimension(table="over", column="m0", label="매출 구간", bins=[10, 100])],
+            "filters": [Condition(table="over", column="m0", op=">", value="0")],
+        }
+    )
+    sql = _parses(compile_spec(SNAPSHOT, ranges).sql)
+    assert 'CASE WHEN q."m0" IS NULL THEN NULL WHEN q."m0" < 10 THEN \'< 10\'' in sql
+    assert 'WHERE q."m0" > 0 GROUP BY 1 ORDER BY min(q."m0")' in sql
+
+    with pytest.raises(CompileError, match="안쪽 결과에 없는 컬럼"):
+        compile_spec(
+            SNAPSHOT,
+            spec.model_copy(
+                update={"dimensions": [Dimension(table="over", column="d7", label="x")]}
+            ),
+        )
+    with pytest.raises(CompileError, match="아직 지원하지 않습니다"):
+        compile_spec(
+            SNAPSHOT, spec.model_copy(update={"top_per_group": TopPerGroup(dimension=0, n=1)})
+        )

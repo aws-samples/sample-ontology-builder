@@ -237,6 +237,20 @@ class MeasureCompare(BaseModel):
     value: float | None = Field(default=None, description="숫자와 비교할 때 그 숫자")
 
 
+class InnerQuery(BaseModel):
+    """A query computed first, per subject (each player's total), whose rows the outer
+    query aggregates again (the median of those totals by country)."""
+
+    measures: list[Measure] = Field(description="파생(derive) 없이 집계만")
+    dimensions: list[Dimension] = Field(
+        description="대상마다 한 행이 되게 나누는 기준 (예: 대상 id)"
+    )
+    filters: list[Condition] = []
+    period: Period | None = None
+    windows: list[Window] = []
+    memberships: list[Membership] = []
+
+
 class QuerySpec(BaseModel):
     answerable: bool = Field(description="지식으로 답할 수 있으면 true")
     reason: str = Field(default="", description="답할 수 없거나 가정한 것이 있으면 한국어로")
@@ -245,6 +259,12 @@ class QuerySpec(BaseModel):
         description="이 스펙의 필드로는 표현할 수 없는 계산이라 답할 수 없을 때, 그 계산 모양의 "
         "이름: 서너 단어, 테이블·컬럼·업무 용어 없이 (예: '집계 후 재집계', '행마다 첫 번째 "
         "고르기'). 데이터가 없어서라면 비움",
+    )
+    over: InnerQuery | None = Field(
+        default=None,
+        description="먼저 계산할 안쪽 질의. 있으면 이 질의의 measures·dimensions·filters는 안쪽 "
+        "결과의 컬럼을 column에 쓴다: 안쪽 dimensions는 d0, d1…, measures는 m0, m1… "
+        "(table은 'over'). 집계한 값을 다시 집계할 때 (예: 대상별 합계의 중앙값, 분포)",
     )
     measures: list[Measure] = []
     dimensions: list[Dimension] = []
