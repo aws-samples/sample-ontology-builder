@@ -12,6 +12,7 @@ from typing import Any
 from pydantic import BaseModel, Field, ValidationError
 
 from knoria_core.query.spec import QuerySpec
+from knoria_core.query.tooluse import decoded
 
 SYSTEM = """You check whether a computed answer answers a business question.
 Answer only through the `record_review` tool.
@@ -102,7 +103,7 @@ def review(
     blocks = response.get("output", {}).get("message", {}).get("content", [])
     tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
     try:
-        found = Review.model_validate(tool["input"] if tool else {})
+        found = Review.model_validate(decoded(tool["input"]) if tool else {})
     except ValidationError:
         return Review(answers=True), tokens
     if not found.answers and not found.problem.strip():

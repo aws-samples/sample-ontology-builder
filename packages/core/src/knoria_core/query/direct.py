@@ -27,6 +27,7 @@ from knoria_core.knowledge.sql import (
 )
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.path import PathAnswer
+from knoria_core.query.tooluse import decoded
 
 SYSTEM = """You write one Trino (Athena) SELECT that answers a business question.
 Answer only through the `record_sql` tool.
@@ -193,7 +194,7 @@ def write_sql(
     if tool is None:
         raise DirectError("모델이 SQL을 쓰지 않았습니다.")
     try:
-        return WrittenSql.model_validate(tool["input"]), tokens
+        return WrittenSql.model_validate(decoded(tool["input"])), tokens
     except ValidationError as error:
         raise DirectError(f"SQL 답이 형식에 맞지 않습니다: {error}") from error
 
