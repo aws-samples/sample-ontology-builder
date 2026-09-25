@@ -33,14 +33,13 @@ export interface OntopStackProps extends StackProps {
   clientSecurityGroup: ISecurityGroup;
   table: ITableV2;
   artifacts: IBucket;
-  /** The project whose active knowledge Ontop serves. Ontop holds one mapping per process. */
-  projectId: string;
 }
 
 /**
- * Ontop as a SPARQL-to-SQL translator, beside the main QuerySpec compiler for comparison.
- * It reads the active knowledge version's mapping and never reaches a database: the SQL
- * it writes runs through the same executor as every other answer.
+ * Ontop as a SPARQL-to-SQL translator, the path after the QuerySpec. For every project it
+ * reads the active knowledge version's mapping (one Ontop process per project, started on
+ * demand) and never reaches a database: the SQL it writes runs through the same executor
+ * as every other answer.
  */
 export class OntopStack extends Stack {
   readonly translator: PythonFunction;
@@ -76,7 +75,8 @@ export class OntopStack extends Stack {
     const cluster = new Cluster(this, 'Cluster', { vpc: props.vpc });
     const task = new FargateTaskDefinition(this, 'Task', {
       cpu: 1024,
-      memoryLimitMiB: 2048,
+      // A few projects' Ontop processes at once, 640 MB of heap each.
+      memoryLimitMiB: 4096,
       runtimePlatform: {
         cpuArchitecture: CpuArchitecture.ARM64,
         operatingSystemFamily: OperatingSystemFamily.LINUX,
@@ -95,13 +95,13 @@ export class OntopStack extends Stack {
       logging: new AwsLogDriver({ logGroup: logs, streamPrefix: 'ontop' }),
       portMappings: [{ containerPort: 8080 }],
       environment: {
-        KNORIA_PROJECT_ID: props.projectId,
         KNORIA_TABLE_NAME: props.table.tableName,
         KNORIA_ARTIFACT_BUCKET: props.artifacts.bucketName,
         AWS_DEFAULT_REGION: this.region,
         // Reformulation (SPARQL in, SQL out) is served only in development mode.
         ONTOP_DEV_MODE: 'true',
-        JAVA_TOOL_OPTIONS: '-XX:MaxRAMPercentage=75',
+        KNORIA_ONTOP_PROCESSES: '4',
+        KNORIA_ONTOP_HEAP: '640m',
       },
     });
     const ontopSecurityGroup = new SecurityGroup(this, 'Ontop', {

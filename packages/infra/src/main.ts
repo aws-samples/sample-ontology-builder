@@ -21,9 +21,10 @@ const env = { account, region };
 const app = new App();
 const data = new DataStack(app, 'Knoria-Data', { env });
 const graph = new GraphStack(app, 'Knoria-Graph', { env });
-// Ontop (SPARQL to SQL, for comparison) serves one project; set it in local.env.
-const ontopProject = process.env.KNORIA_ONTOP_PROJECT;
-const ontop = ontopProject
+// Ontop (SPARQL to SQL, the path after the QuerySpec) serves every project; it is deployed
+// when local.env turns it on (KNORIA_ONTOP, or the older KNORIA_ONTOP_PROJECT).
+const ontopOn = Boolean(process.env.KNORIA_ONTOP ?? process.env.KNORIA_ONTOP_PROJECT);
+const ontop = ontopOn
   ? new OntopStack(app, 'Knoria-Ontop', {
       env,
       repoRoot,
@@ -31,7 +32,6 @@ const ontop = ontopProject
       clientSecurityGroup: graph.clientSecurityGroup,
       table: data.table,
       artifacts: data.artifacts,
-      projectId: ontopProject,
     })
   : undefined;
 new AppStack(app, 'Knoria-App', {
@@ -50,7 +50,6 @@ new AppStack(app, 'Knoria-App', {
     clusterResourceId: graph.cluster.attrClusterResourceId,
   },
   ontopTranslator: ontop?.translator,
-  ontopProject,
   webAssetPath,
   localOrigins: ['http://localhost:4400'],
 });

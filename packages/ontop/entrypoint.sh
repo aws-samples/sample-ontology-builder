@@ -1,18 +1,10 @@
 #!/usr/bin/env bash
-# Serves one knowledge version from /knowledge. With KNORIA_PROJECT_ID set, that is the
-# project's active version, read from the pointer in DynamoDB and copied from S3;
-# otherwise whatever is mounted there (local runs). A new version needs a restart.
+# Deployed (KNORIA_TABLE_NAME set): the router serves every project, one Ontop process
+# per project's active knowledge version, started on demand (router.py). Local runs:
+# one version mounted at /knowledge.
 set -euo pipefail
-mkdir -p /knowledge
-if [[ -n "${KNORIA_PROJECT_ID:-}" ]]; then
-  version=$(aws dynamodb get-item --table-name "$KNORIA_TABLE_NAME" \
-    --key "{\"PK\":{\"S\":\"PROJECT#$KNORIA_PROJECT_ID\"},\"SK\":{\"S\":\"KNOWLEDGE#active\"}}" \
-    --query Item.version.N --output text)
-  prefix="s3://$KNORIA_ARTIFACT_BUCKET/projects/$KNORIA_PROJECT_ID/knowledge/v$(printf %04d "$version")"
-  echo "serving knowledge version $version from $prefix"
-  for file in mapping.ttl ontology.ttl ontop-metadata.json; do
-    aws s3 cp --only-show-errors "$prefix/$file" "/knowledge/$file"
-  done
+if [[ -n "${KNORIA_TABLE_NAME:-}" ]]; then
+  exec python3 /opt/ontop/router.py
 fi
 # Athena engine 3 is Trino. The driver never connects; the factories make the SQL Athena's.
 cat > /knowledge/ontop.properties <<PROPERTIES

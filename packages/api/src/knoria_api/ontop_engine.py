@@ -9,6 +9,7 @@ from knoria_api.questions import LOCAL_ZONE, QuestionRunner
 
 def ontop_engine(runner: QuestionRunner, project_id: str, translator: str) -> Engine:
     return sparql_path(
+        project_id=project_id,
         client=runner.model_client(),
         model_id=runner.model_id,
         today=datetime.now(LOCAL_ZONE).date(),

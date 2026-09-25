@@ -1,4 +1,5 @@
-"""VPC Lambda: SPARQL in, SQL out, through the Ontop service. It never runs the SQL."""
+"""VPC Lambda: a project's SPARQL in, SQL out, through the Ontop service (which keeps a
+process per project's active knowledge). It never runs the SQL."""
 
 import os
 from typing import Any
@@ -12,7 +13,7 @@ from knoria_core.query.sparql import TranslationError, native_sql
 def handler(event: dict[str, Any], context: Any) -> dict[str, str]:
     request = Request(
         os.environ["KNORIA_ONTOP_URL"] + "/ontop/reformulate",
-        data=urlencode({"query": event["sparql"]}).encode(),
+        data=urlencode({"query": event["sparql"], "project": event["project_id"]}).encode(),
         headers={"Content-Type": "application/x-www-form-urlencoded; charset=UTF-8"},
     )
     try:

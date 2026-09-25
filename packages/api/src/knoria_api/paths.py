@@ -17,16 +17,17 @@ from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.path import PathAnswer
 from knoria_core.query.sparql import to_sparql
 
-# SPARQL -> {"sql": ...} or {"error": ...}
-Translate = Callable[[str], dict[str, Any]]
+# (project, SPARQL) -> {"sql": ...} or {"error": ...}
+Translate = Callable[[str, str], dict[str, Any]]
 
 
 def lambda_translator(function_name: str) -> Translate:
     functions = boto3.client("lambda")
 
-    def translate(sparql: str) -> dict[str, Any]:
+    def translate(project_id: str, sparql: str) -> dict[str, Any]:
+        payload = {"project_id": project_id, "sparql": sparql}
         response = functions.invoke(
-            FunctionName=function_name, Payload=json.dumps({"sparql": sparql}).encode()
+            FunctionName=function_name, Payload=json.dumps(payload).encode()
         )
         return json.loads(response["Payload"].read())
 
@@ -35,6 +36,7 @@ def lambda_translator(function_name: str) -> Translate:
 
 def sparql_path(
     *,
+    project_id: str,
     client: Any,
     model_id: str,
     today: date,
@@ -47,7 +49,7 @@ def sparql_path(
         written, tokens = to_sparql(question, snapshot, client, model_id, today)
         if not written.answerable:
             return PathAnswer(status="not_answerable", message=written.reason, tokens=tokens)
-        translated = translate(written.sparql)
+        translated = translate(project_id, written.sparql)
         if "sql" not in translated:
             message = translated.get("error", str(translated))
             return PathAnswer(

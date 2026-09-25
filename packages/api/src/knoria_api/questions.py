@@ -103,8 +103,6 @@ class QuestionRunner:
     scopes: Callable[[str, str], DataScope] = lambda _project, _user: EVERYTHING
     # SPARQL -> SQL through Ontop, where it is deployed: the path after the QuerySpec.
     translate: Translate | None = None
-    # The project Ontop serves (one mapping per process); "" for any.
-    translate_project: str = ""
     # Questions answered and confirmed, with their SQL: examples for SQL the model writes.
     verified: VerifiedRepository = field(default_factory=InMemoryVerifiedRepository)
     # Whether a question the earlier paths cannot answer goes on to SQL the model writes.
@@ -315,9 +313,6 @@ class QuestionRunner:
             check=self.review,
         )
 
-    def ontop_serves(self, project_id: str) -> bool:
-        return self.translate is not None and self.translate_project in {"", project_id}
-
     def later(
         self, project_id: str, scope: DataScope, history: list[dict[str, str]] | None = None
     ) -> list[Path]:
@@ -329,8 +324,9 @@ class QuestionRunner:
             return self.sql_runner(project_id, snapshot, scope)
 
         paths = []
-        if self.ontop_serves(project_id):
+        if self.translate is not None:
             ontop = sparql_path(
+                project_id=project_id,
                 client=self.model_client(),
                 model_id=self.model_id,
                 today=today,

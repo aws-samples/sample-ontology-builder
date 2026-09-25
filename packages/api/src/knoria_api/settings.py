@@ -37,8 +37,6 @@ class Settings(BaseSettings):
     question_function_name: str = ""
     # The Ontop translator, when the Ontop comparison is deployed.
     ontop_function_name: str = ""
-    # The one project whose mapping Ontop serves; its questions alone go through Ontop.
-    ontop_project_id: str = ""
     # Loads a published version into the graph; empty when there is no graph (locally).
     graph_loader_function_name: str = ""
     # Uploaded documents and everything made from them; empty means in memory.

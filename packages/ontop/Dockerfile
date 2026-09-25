@@ -1,5 +1,6 @@
-# Ontop as a SPARQL-to-SQL translator for Athena. It reads the published mapping,
-# ontology and database metadata of one knowledge version; it never connects to the
+# Ontop as a SPARQL-to-SQL translator for Athena. For each project it reads the published
+# mapping, ontology and database metadata of the active knowledge version (router.py
+# keeps one Ontop process per project); it never connects to the
 # database: it is asked only to reformulate. The Trino driver stands in for Athena's,
 # because it opens connections without contacting a server (Athena's driver calls AWS
 # on connect); the SQL is written with Ontop's Athena factories (see entrypoint.sh).
@@ -19,6 +20,6 @@ RUN curl -fsSL -o ontop.zip \
  && curl -fsSL -o jdbc/trino-jdbc.jar \
       "https://repo1.maven.org/maven2/io/trino/trino-jdbc/${TRINO_JDBC_VERSION}/trino-jdbc-${TRINO_JDBC_VERSION}.jar"
 
-COPY entrypoint.sh /opt/ontop/entrypoint.sh
+COPY entrypoint.sh router.py /opt/ontop/
 EXPOSE 8080
 ENTRYPOINT ["/opt/ontop/entrypoint.sh"]

@@ -69,10 +69,9 @@ export interface AppStackProps extends StackProps {
     endpoint: string;
     clusterResourceId: string;
   };
-  /** Carries SPARQL to Ontop, when the Ontop comparison is deployed. */
+  /** Carries SPARQL to Ontop, when it is deployed. */
   ontopTranslator?: IFunction;
-  /** The one project whose mapping Ontop serves. */
-  ontopProject?: string;
+
   /** Built web app (packages/web/dist). */
   webAssetPath: string;
   /** Extra OAuth callback origins, e.g. the local dev server. */
@@ -628,7 +627,6 @@ export class AppStack extends Stack {
     });
     if (props.ontopTranslator) {
       worker.addEnvironment('KNORIA_ONTOP_FUNCTION_NAME', props.ontopTranslator.functionName);
-      worker.addEnvironment('KNORIA_ONTOP_PROJECT_ID', props.ontopProject ?? '');
       new Policy(this, 'TranslateSparql', {
         roles: [apiRole],
         statements: [

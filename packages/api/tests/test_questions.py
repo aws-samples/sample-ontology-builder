@@ -620,3 +620,32 @@ def test_an_answer_an_editor_confirms_becomes_an_example_for_questions_alike(
     assert client.get(f"/projects/{project_id}/verified", headers=as_user("alice")).json() == {
         "verified": []
     }
+
+
+def test_ontop_is_asked_about_the_questions_own_project(
+    app, client, project_id, as_user, model, source_queries
+):
+    from knoria_core.analysis.athena import QueryResult
+
+    connected(client, project_id, as_user)
+    table = ROWS_METRIC.rsplit(".", 1)[0]
+    asked = []
+
+    def translate(project, sparql):
+        asked.append((project, sparql))
+        return {"sql": f'SELECT count(*) AS "건수" FROM {table}'}
+
+    app.state.question_runner.translate = translate
+    by_tool(
+        model,
+        record_query={"answerable": False, "reason": "못 함", "unsupported": "재집계"},
+        record_sparql={"answerable": True, "sparql": "SELECT ?x WHERE { ?x a ?c }"},
+        record_sql={"answerable": True, "sql": "SELECT 1"},
+    )
+    source_queries.result = QueryResult(["건수"], [["3"]], 0)
+    answered = ask(client, project_id, as_user("alice")).json()
+    assert asked == [(project_id, "SELECT ?x WHERE { ?x a ?c }")]
+    assert (answered["answer"]["engine"], answered["answer"]["source"]) == (
+        "ontop",
+        "SELECT ?x WHERE { ?x a ?c }",
+    )
