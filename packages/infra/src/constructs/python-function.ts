@@ -8,9 +8,13 @@ import type { Construct } from 'constructs';
 
 const RUNTIME = Runtime.PYTHON_3_14;
 
+// How the bundle is made; changing it makes every bundle again. Bumped when bundles built
+// from a stale wheel were stored under the hash of newer sources.
+const BUNDLING = 'uv-no-cache-2';
+
 /** Files that determine the bundle: the lockfile and the Python sources. */
 function sourceHash(repoRoot: string, packages: string[]): string {
-  const hash = createHash('sha256');
+  const hash = createHash('sha256').update(BUNDLING);
   const add = (file: string) => hash.update(file).update(readFileSync(file));
   add(path.join(repoRoot, 'uv.lock'));
   const walk = (dir: string) => {
