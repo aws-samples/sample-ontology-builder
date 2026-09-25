@@ -2278,3 +2278,9 @@ button.sources-panel-preview:hover .mini-graph circle {
   align-items: center;
   color: var(--success-ink);
 }
+
+/* Confirming an answer another path gave: under its evidence, above Knoria AI */
+.answer-verify-line {
+  display: flex;
+  margin: 0;
+}

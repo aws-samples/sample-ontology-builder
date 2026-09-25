@@ -480,15 +480,7 @@ function Waiting({
 }
 
 /** Which path answered, when it was not the QuerySpec: SQL the model wrote is said as such. */
-function AnsweredBy({
-  answer,
-  verified,
-  onVerify,
-}: {
-  answer: Answer;
-  verified: boolean;
-  onVerify?: () => void;
-}) {
+function AnsweredBy({ answer }: { answer: Answer }) {
   const { t } = useTranslation('project');
   const doubt = answer.fallthrough?.find((f) => f.kind === 'doubted');
   if (!answer.engine || answer.engine === 'queryspec') {
@@ -509,18 +501,41 @@ function AnsweredBy({
         <Route size={14} aria-hidden="true" />
       )}
       <span>{direct ? t('paths.byDirect') : t('paths.byOntop')}</span>
-      {verified ? (
+    </p>
+  );
+}
+
+/**
+ * An answer another path gave, confirmed by its person as an example to learn from:
+ * asked after its evidence is read, so it sits under the evidence.
+ */
+function VerifyAnswer({
+  answer,
+  verified,
+  onVerify,
+}: {
+  answer: Answer;
+  verified: boolean;
+  onVerify?: () => void;
+}) {
+  const { t } = useTranslation('project');
+  if (!answer.engine || answer.engine === 'queryspec') return null;
+  if (verified) {
+    return (
+      <p className="answer-verify-line">
         <small className="answer-verified">
           <Check size={13} aria-hidden="true" />
           {t('paths.verified')}
         </small>
-      ) : (
-        onVerify && (
-          <button type="button" className="answer-verify" onClick={onVerify}>
-            {t('paths.verify')}
-          </button>
-        )
-      )}
+      </p>
+    );
+  }
+  if (!onVerify) return null;
+  return (
+    <p className="answer-verify-line">
+      <button type="button" className="answer-verify" onClick={onVerify}>
+        {t('paths.verify')}
+      </button>
     </p>
   );
 }
@@ -627,11 +642,7 @@ export function AnswerCard({
           />
         ) : question.status === 'answered' && answer ? (
           <>
-            <AnsweredBy
-              answer={answer}
-              verified={Boolean(question.verified_id)}
-              onVerify={onVerify}
-            />
+            <AnsweredBy answer={answer} />
             <Result answer={answer} />
             {assumptions.length > 0 && (
               <ul className="answer-notes">
@@ -685,6 +696,11 @@ export function AnswerCard({
               </ul>
             )}
             <Evidence question={question} onCompare={onCompare} />
+            <VerifyAnswer
+              answer={answer}
+              verified={Boolean(question.verified_id)}
+              onVerify={onVerify}
+            />
             {onDiscuss && <DiscussButton onDiscuss={onDiscuss} />}
           </>
         ) : (
