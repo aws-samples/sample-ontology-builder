@@ -33,7 +33,7 @@ from knoria_core.knowledge.sql import (
     inherited_exclusions,
     typed_literal,
 )
-from knoria_core.query.spec import Measure, Membership, QuerySpec, Window
+from knoria_core.query.spec import Between, Condition, Measure, Membership, QuerySpec, Window
 
 _AGG = {
     "sum": "sum({})",
@@ -177,6 +177,16 @@ def _as_day(table: TableKnowledge, column: str, ref: str) -> str:
     if re.fullmatch(r"\d{8}", table.latest_partition.get(column, "")):
         return f"CAST(date_parse({ref}, '%Y%m%d') AS DATE)"
     return f"date(substr(CAST({ref} AS VARCHAR), 1, 10))"
+
+
+def _as_time(table: TableKnowledge, column: str, ref: str) -> str:
+    """A date or time column as a TIMESTAMP, for differences in hours or minutes."""
+    kind = column_type(table, column).lower()
+    if kind.startswith("timestamp"):
+        return ref
+    if kind.startswith("date"):
+        return f"CAST({ref} AS TIMESTAMP)"
+    return f"CAST(CAST({ref} AS VARCHAR) AS TIMESTAMP)"
 
 
 def _grain_sql(table: TableKnowledge, ref: str, column: str, grain: str) -> str:
@@ -482,25 +492,32 @@ def compile_single(
             return False
         return True
 
-    def anchor_sql(window: Window) -> tuple[str, str]:
-        """The date a window counts from, and how the answer says it: a column the row
+    def point_sql(
+        table_id: str,
+        column: str,
+        pick: str | None,
+        filters: list[Condition],
+        per: str | None,
+        convert: Callable[[TableKnowledge, str, str], str],
+        default_pick: str,
+    ) -> tuple[str, str]:
+        """A date of each counted row, and how the answer says it: a column the row
         joins to, or one picked from the rows of its subject in another table."""
-        anchor = window.anchor
-        table = snapshot.table(anchor.table)
-        said = _labelled(snapshot, anchor.table, anchor.column)
-        if reaches(anchor.table) and not window.anchor_pick and not window.anchor_filters:
-            return _as_day(table, anchor.column, column_of(anchor.table, anchor.column)), said
-        pick = window.anchor_pick or "latest"
+        table = snapshot.table(table_id)
+        said = _labelled(snapshot, table_id, column)
+        if reaches(table_id) and not pick and not filters:
+            return convert(table, column, column_of(table_id, column)), said
+        pick = pick or default_pick
         alias = f"a{len(anchors)}"
         anchors.append(alias)
-        found = _subject_key(snapshot, base_id, table.id, window.per, counted, "기준 날짜를 고를")
+        found = _subject_key(snapshot, base_id, table.id, per, counted, "날짜를 고를")
         conditions = []
         whose = "전체"
         if found:
             child, subject, key = found
             conditions.append(f"{alias}.{ident(child)} = {column_of(subject, key)}")
             whose = f"{_table_label(snapshot, subject)}마다"
-        for condition in window.anchor_filters:
+        for condition in filters:
             if condition.table != table.id:
                 raise CompileError(
                     f"{_table_label(snapshot, table.id)}의 조건은 그 테이블의 컬럼이어야 합니다."
@@ -514,15 +531,42 @@ def compile_single(
                     ref=f"{alias}.{ident(condition.column)}",
                 )
             )
-        day = _as_day(table, anchor.column, f"{alias}.{ident(anchor.column)}")
+        value = convert(table, column, f"{alias}.{ident(column)}")
         where_sql = f" WHERE {' AND '.join(conditions)}" if conditions else ""
         picked = "max" if pick == "latest" else "min"
         sql = (
-            f"(SELECT {picked}({day}) FROM {ident(table.database)}.{ident(table.name)} "
+            f"(SELECT {picked}({value}) FROM {ident(table.database)}.{ident(table.name)} "
             f"{alias}{where_sql})"
         )
         order = "가장 늦은" if pick == "latest" else "가장 이른"
         return sql, f"{whose} {order} {_table_label(snapshot, table.id)}의 {said}"
+
+    def anchor_sql(window: Window) -> tuple[str, str]:
+        """The date a window counts from."""
+        anchor = window.anchor
+        return point_sql(
+            anchor.table,
+            anchor.column,
+            window.anchor_pick,
+            window.anchor_filters,
+            window.per,
+            _as_day,
+            "latest",
+        )
+
+    def between_sql(between: Between) -> tuple[str, str]:
+        """The time from one date of each row to another, in its unit."""
+        convert = _as_day if between.unit == "day" else _as_time
+        points = [
+            point_sql(p.table, p.column, p.pick, p.filters, p.per, convert, "earliest")
+            for p in (between.start, between.end)
+        ]
+        (start, said_start), (end, said_end) = points
+        unit = {"day": "일", "hour": "시간", "minute": "분"}[between.unit]
+        return (
+            f"date_diff('{between.unit}', {start}, {end})",
+            f"{said_start}부터 {said_end}까지 {unit} 수",
+        )
 
     anchors: list[str] = []
 
@@ -593,6 +637,9 @@ def compile_single(
             if measure.aggregation is None:
                 raise CompileError("임시 집계에는 집계 방법이 필요합니다.")
             target = column_of(base_id, measure.column) if measure.column else "*"
+            if measure.between:
+                target, said = between_sql(measure.between)
+                notes.append(f"{measure.label}: {said}를 행마다 계산했습니다.")
             if own:
                 value = target if target != "*" else "1"
                 target = f"CASE WHEN {' AND '.join(own)} THEN {value} END"

@@ -1555,3 +1555,95 @@ def test_before_and_after_a_date_picked_from_another_table_of_the_same_subject()
         ).sql
     )
     assert "a0.\"version\" = '7.0'" in sql
+
+
+def test_the_time_from_one_date_of_each_subject_to_another_is_aggregated():
+    from knoria_core.query.spec import Between, DatePoint
+
+    players = TableKnowledge(
+        id="g.players",
+        source_id="s",
+        database="g",
+        name="players",
+        role="dimension",
+        key_columns=["player_id"],
+        columns=[
+            ColumnKnowledge(name="player_id", type="bigint", role="identifier"),
+            ColumnKnowledge(name="country", type="string", role="dimension"),
+            ColumnKnowledge(name="signup_date", type="date", role="time"),
+        ],
+    )
+    purchases = TableKnowledge(
+        id="g.purchases",
+        source_id="s",
+        database="g",
+        name="purchases",
+        role="event",
+        columns=[
+            ColumnKnowledge(name="player_id", type="bigint", role="identifier"),
+            ColumnKnowledge(name="purchase_date", type="date", role="time"),
+            ColumnKnowledge(name="paid_at", type="timestamp", role="time"),
+        ],
+    )
+    snapshot = SNAPSHOT.model_copy(
+        update={
+            "tables": [players, purchases],
+            "joins": [
+                JoinKnowledge(
+                    id="p",
+                    child_table="g.purchases",
+                    parent_table="g.players",
+                    pairs=[("player_id", "player_id")],
+                    cardinality="N:1",
+                    inner_safe=True,
+                )
+            ],
+            "code_domains": [],
+            "metrics": [],
+        }
+    )
+    to_first_purchase = Between(
+        start=DatePoint(table="g.players", column="signup_date"),
+        end=DatePoint(table="g.purchases", column="purchase_date", pick="earliest"),
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                aggregation="median",
+                table="g.players",
+                label="첫 결제까지 소요일",
+                between=to_first_purchase,
+            )
+        ],
+        dimensions=[Dimension(table="g.players", column="country", label="국가")],
+    )
+    compiled = compile_spec(snapshot, spec)
+    sql = _parses(compiled.sql)
+    first = (
+        '(SELECT min(a0."purchase_date") FROM "g"."purchases" a0 '
+        'WHERE a0."player_id" = t0."player_id")'
+    )
+    assert f"approx_percentile(date_diff('day', t0.\"signup_date\", {first}), 0.5)" in sql
+    assert (
+        "첫 결제까지 소요일: signup_date부터 players마다 가장 이른 purchases의 purchase_date까지 "
+        "일 수를 행마다 계산했습니다."
+    ) in compiled.notes
+
+    hours = to_first_purchase.model_copy(
+        update={
+            "unit": "hour",
+            "end": DatePoint(table="g.purchases", column="paid_at", pick="earliest"),
+        }
+    )
+    sql = _parses(
+        compile_spec(
+            snapshot,
+            spec.model_copy(
+                update={"measures": [spec.measures[0].model_copy(update={"between": hours})]}
+            ),
+        ).sql
+    )
+    assert (
+        'date_diff(\'hour\', CAST(t0."signup_date" AS TIMESTAMP), (SELECT min(a0."paid_at")' in sql
+    )

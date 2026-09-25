@@ -46,6 +46,11 @@ Rules:
   change) or "earliest" (a first purchase), `anchor_filters` for a named one (a
   version), `per` for whose rows when several subjects tie them. "최신", "가장 최근",
   "첫" are this pick, never a value to ask for.
+- The time from one date to another for each subject ("가입에서 첫 결제까지 소요일",
+  "첫 구매 후 재구매까지 걸린 시간") is a measure with `between` and an aggregation
+  (median, avg, p90): `table` is the table with one row per subject (the players), each
+  date a column it joins to or one picked from another table (`pick` "earliest" for a
+  first purchase). Subjects without the second date are left out; say so in `reason`.
 - Before and after a date ("패치 전 7일 대비 후 7일") are two measures, each with its own
   `window` (start_days -7, end_days 0; then 0 and 7), and a `derive` between them.
 - A figure made from the others after they are aggregated is a measure with `derive`

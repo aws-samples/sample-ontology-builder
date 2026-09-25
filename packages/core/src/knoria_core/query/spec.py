@@ -62,6 +62,31 @@ class Window(BaseModel):
     )
 
 
+class DatePoint(BaseModel):
+    """A date of each counted row: a column it joins to, or one picked among the rows of
+    its subject in another table (the player's first purchase)."""
+
+    table: str = Field(description="database.table")
+    column: str = Field(description="날짜·시간 컬럼")
+    pick: Literal["latest", "earliest"] | None = Field(
+        default=None,
+        description="그 테이블의 여러 행 중 고를 때: earliest(첫 결제), latest(마지막 접속). "
+        "조인으로 닿는 한 행이면 비움",
+    )
+    filters: list[Condition] = Field(default=[], description="고를 행의 조건 (그 테이블 컬럼)")
+    per: str | None = Field(
+        default=None, description="고를 때 누구의 행인지: 대상 테이블. 비우면 세는 행의 대상"
+    )
+
+
+class Between(BaseModel):
+    """The time from one date of each row to another: days from signup to first purchase."""
+
+    start: DatePoint
+    end: DatePoint
+    unit: Literal["day", "hour", "minute"] = "day"
+
+
 class Derived(BaseModel):
     """A figure made from the other measures after they are aggregated."""
 
@@ -103,6 +128,12 @@ class Measure(BaseModel):
         default=None,
         description="다른 측정값들로 만든 값(차이·비중·누적·증감률 등). "
         "이때 metric·aggregation은 비운다",
+    )
+    between: Between | None = Field(
+        default=None,
+        description="행마다 두 날짜 사이의 시간을 값으로 삼아 aggregation으로 집계 "
+        "(예: 가입→첫 결제 소요일의 중앙값). table은 대상마다 한 행인 테이블(플레이어), "
+        "column은 비움",
     )
     window: Window | None = Field(
         default=None,
