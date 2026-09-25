@@ -2,6 +2,7 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/common';
 
 export default {
+  toEnd: '最新へ',
   language: { label: '表示言語' },
   loading: '読み込み中',
   close: '閉じる',

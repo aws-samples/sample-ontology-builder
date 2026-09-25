@@ -2,6 +2,7 @@ import type { Messages } from '../../messages';
 import type ko from '../ko/common';
 
 export default {
+  toEnd: 'Jump to the newest',
   language: { label: 'Display language' },
   loading: 'Loading',
   close: 'Close',

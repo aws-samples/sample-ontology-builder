@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUp, Check, Database, GitPullRequestArrow, Minus, Sparkles, X } from 'lucide-react';
-import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { useState, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -15,6 +15,7 @@ import {
   type ChatQuestion,
   type KnowledgeChat,
 } from '../../lib/knowledgeChat';
+import { ToEndButton, useStickToBottom } from '../../components/StickToBottom';
 import { ImpactView } from '../source/ImpactView';
 import { usePendingChanges } from '../source/KnowledgeEditor';
 import { useKnowledge } from '../source/KnowledgeView';
@@ -305,7 +306,6 @@ export function StewardChat({
   const pending = usePendingChanges(projectId);
   const [text, setText] = useState(start.seed ?? '');
   const [live, setLive] = useState<Live | null>(null);
-  const thread = useRef<HTMLDivElement>(null);
   const earlier = useQuery({
     queryKey: ['knowledge-chats', projectId],
     queryFn: () => chatApi.list(projectId),
@@ -335,6 +335,7 @@ export function StewardChat({
     mutationFn: async (message: string) => {
       // What was said shows and the box empties at once; a runtime waking up takes a while.
       setText('');
+      toEnd();
       setLive({ said: message, heard: false, text: '', tools: [], checks: [] });
       await talk({ projectId, message, chatId, about: chatId ? null : start.about }, (event) => {
         if (event.type === 'chat' || event.type === 'done') {
@@ -369,11 +370,18 @@ export function StewardChat({
   });
   const messages: ChatMessage[] = chat.data?.messages ?? [];
   const thinking = live !== null || chat.data?.status === 'thinking';
-  useEffect(() => {
-    // Only the thread scrolls: scrolling into view would move the dialog around the dock too.
-    const box = thread.current;
-    if (box) box.scrollTop = box.scrollHeight;
-  }, [messages.length, live?.said, live?.text, live?.tools.length]);
+  // Followed while the reader is at the end; scrolled up, even while it streams, it stays.
+  const {
+    attach: followThread,
+    atEnd,
+    toEnd,
+  } = useStickToBottom<HTMLDivElement>([
+    messages.length,
+    live?.said,
+    live?.text,
+    live?.tools.length,
+    live?.checks.length,
+  ]);
   const snapshot = knowledge.data?.snapshot;
   const about = chat.data?.about ?? (chatId ? null : start.about);
 
@@ -422,7 +430,7 @@ export function StewardChat({
           {t(`steward.about.${about.kind}`)} · <strong>{about.title}</strong>
         </p>
       )}
-      <div ref={thread} className="steward-thread">
+      <div ref={followThread} className="steward-thread">
         {messages.length === 0 && !thinking && (
           <p className="steward-empty">{t('steward.empty')}</p>
         )}
@@ -498,6 +506,7 @@ export function StewardChat({
             {(send.error ?? decide.error)?.message}
           </p>
         )}
+        <ToEndButton shown={!atEnd} onClick={toEnd} />
       </div>
       <form
         className="steward-composer"

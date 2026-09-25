@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUp } from 'lucide-react';
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router';
 import i18n from '../../i18n';
@@ -14,6 +14,7 @@ import type { View } from '../source/knowledge-focus';
 import { useKnowledge } from '../source/KnowledgeView';
 import { AnswerCard } from './AnswerCard';
 import { StewardDock, useSteward } from './StewardDock';
+import { ToEndButton, useStickToBottom } from '../../components/StickToBottom';
 import { ConnectDatabaseDialog } from './ConnectDatabaseDialog';
 import { ConversationMenu } from './ConversationMenu';
 import { CsvUploadDialog } from './CsvUploadDialog';
@@ -60,7 +61,6 @@ function Questions({
   const [text, setText] = useState('');
   const [current, setCurrent] = useState<string | null>(null);
   const openSteward = useSteward();
-  const end = useRef<HTMLDivElement>(null);
   const conversations = useQuery({
     queryKey: ['conversations', projectId],
     queryFn: () => questionsApi.conversations(projectId),
@@ -116,12 +116,18 @@ function Questions({
   useEffect(() => {
     if (learned) void queryClient.invalidateQueries({ queryKey: ['knowledge', projectId] });
   }, [learned, projectId, queryClient]);
-  useEffect(() => {
-    end.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [thread.length, last?.status]);
+  // Followed while the reader is at the end; scrolled up, it stays where they read.
+  const {
+    attach: followThread,
+    atEnd,
+    toEnd,
+  } = useStickToBottom<HTMLDivElement>([thread.length, last?.status, last?.answer]);
   const ready = enabled && knowledge.isSuccess;
   const send = (question: string) => {
-    if (question.trim() && !ask.isPending) ask.mutate(question.trim());
+    if (question.trim() && !ask.isPending) {
+      toEnd();
+      ask.mutate(question.trim());
+    }
   };
 
   return (
@@ -145,7 +151,7 @@ function Questions({
             )}
           </div>
         ) : (
-          <div className="question-thread" aria-live="polite">
+          <div ref={followThread} className="question-thread" aria-live="polite">
             {thread.map((question) => (
               <AnswerCard
                 key={question.id}
@@ -164,7 +170,7 @@ function Questions({
                 }
               />
             ))}
-            <div ref={end} />
+            <ToEndButton shown={!atEnd} onClick={toEnd} />
           </div>
         )}
         <form

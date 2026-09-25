@@ -158,3 +158,36 @@
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+
+/* Back to the newest of a conversation, over its end */
+.to-end {
+  position: sticky;
+  z-index: 3;
+  bottom: 10px;
+  display: grid;
+  place-items: center;
+  align-self: center;
+  justify-self: center;
+  width: 34px;
+  height: 34px;
+  margin: -44px auto 0;
+  padding: 0;
+  border: 1px solid var(--glass-border);
+  border-radius: 50%;
+  background: rgb(var(--surface-rgb) / 92%);
+  color: var(--ink);
+  box-shadow: 0 10px 24px rgb(var(--shadow-rgb) / 40%);
+  backdrop-filter: blur(14px);
+  animation: to-end-in 160ms ease both;
+}
+
+.to-end:hover {
+  background: var(--hover);
+}
+
+@keyframes to-end-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}

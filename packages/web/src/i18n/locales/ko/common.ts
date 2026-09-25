@@ -1,4 +1,5 @@
 export default {
+  toEnd: '맨 아래로',
   language: { label: '화면 언어' },
   loading: '불러오는 중',
   close: '닫기',
