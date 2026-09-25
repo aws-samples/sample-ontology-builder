@@ -38,23 +38,22 @@ class Window(BaseModel):
     purchase).
     """
 
-    column: ColumnRef = Field(description="세는 행의 시간 컬럼 (예: 결제일)")
+    column: ColumnRef = Field(description="세는 행의 시간 컬럼")
     anchor: ColumnRef = Field(
-        description="기준이 되는 시간 컬럼 (예: 가입일, 패치 출시일). 조인으로 닿지 않는 "
+        description="기준이 되는 시간 컬럼. 조인으로 닿지 않는 "
         "테이블이면 같은 대상의 행 중에서 anchor_pick으로 고른다"
     )
     anchor_pick: Literal["latest", "earliest"] | None = Field(
         default=None,
-        description="기준 테이블의 여러 행 중 고르는 것: latest(가장 최근 패치), "
-        "earliest(첫 구매). 조인으로 닿는 한 행이면 비움",
+        description="기준 테이블의 여러 행 중 고르는 것: latest(가장 최근), "
+        "earliest(처음). 조인으로 닿는 한 행이면 비움",
     )
     anchor_filters: list[Condition] = Field(
-        default=[], description="고를 기준 행의 조건 (기준 테이블 컬럼, 예: 특정 버전)"
+        default=[], description="고를 기준 행의 조건 (기준 테이블 컬럼)"
     )
     per: str | None = Field(
         default=None,
-        description="고를 때 누구의 행인지: 대상 테이블 (예: 플레이어마다 첫 구매). "
-        "비우면 세는 행과 이어지는 대상",
+        description="고를 때 누구의 행인지: 대상 테이블. 비우면 세는 행과 이어지는 대상",
     )
     start_days: int = Field(default=0, description="기준일로부터 시작 (포함). 이전 7일이면 -7")
     end_days: int = Field(
@@ -70,7 +69,7 @@ class DatePoint(BaseModel):
     column: str = Field(description="날짜·시간 컬럼")
     pick: Literal["latest", "earliest"] | None = Field(
         default=None,
-        description="그 테이블의 여러 행 중 고를 때: earliest(첫 결제), latest(마지막 접속). "
+        description="그 테이블의 여러 행 중 고를 때: earliest(처음), latest(가장 최근). "
         "조인으로 닿는 한 행이면 비움",
     )
     filters: list[Condition] = Field(default=[], description="고를 행의 조건 (그 테이블 컬럼)")
@@ -132,12 +131,12 @@ class Measure(BaseModel):
     between: Between | None = Field(
         default=None,
         description="행마다 두 날짜 사이의 시간을 값으로 삼아 aggregation으로 집계 "
-        "(예: 가입→첫 결제 소요일의 중앙값). table은 대상마다 한 행인 테이블(플레이어), "
+        "(예: 두 날짜 사이 일수의 중앙값). table은 대상마다 한 행인 테이블, "
         "column은 비움",
     )
     window: Window | None = Field(
         default=None,
-        description="이 측정값만의 상대 기간 (예: 패치 전 7일과 후 7일을 두 측정값으로)",
+        description="이 측정값만의 상대 기간 (예: 어떤 날짜 전 N일과 후 N일을 두 측정값으로)",
     )
     period_shift: Literal["previous", "year_ago"] | None = Field(
         default=None,
@@ -147,7 +146,7 @@ class Measure(BaseModel):
     divide_by: str | None = Field(
         default=None,
         description="비율일 때 분모 지표 id. 다른 테이블의 지표도 된다 "
-        "(예: ARPPU = 매출 / 결제 유저 수, ROAS = 매출 / 광고비)",
+        "(분자 지표를 분모 지표로 나눈 값)",
     )
 
 
@@ -172,7 +171,7 @@ class Period(BaseModel):
 
 class Option(BaseModel):
     label: str = Field(
-        description="짧은 선택지 이름: 사람이 읽는 이름과 데이터의 값(예: '모바일 (MOBILE)')"
+        description="짧은 선택지 이름: 사람이 읽는 이름과 데이터의 값('이름 (값)' 꼴)"
     )
     description: str = Field(default="", description="이 선택이 무엇을 뜻하는지 한 줄")
     meaning: str = Field(default="", description="이 선택일 때 용어의 뜻, 한국어 한 문장")
@@ -198,7 +197,7 @@ class AssumedTerm(BaseModel):
     term: str = Field(description="질문 속의 말 그대로")
     meaning: str = Field(
         description="그 말을 무엇으로 읽었는지, 한국어 한 문장"
-        "(예: 매출을 광고비로 나눈 비율로 읽었다)"
+        "(예: 한 지표를 다른 지표로 나눈 비율로 읽었다)"
     )
     refers: list[TermRef] = Field(default=[], description="카탈로그의 테이블·컬럼·값만")
 
@@ -212,8 +211,7 @@ class Membership(BaseModel):
     present: bool = Field(default=True, description="true: 있는 대상만, false: 없는 대상만")
     subject: str | None = Field(
         default=None,
-        description="있는지 볼 대상의 테이블 (database.table, 예: 플레이어 테이블). "
-        "비우면 세는 컬럼이 가리키는 대상",
+        description="있는지 볼 대상의 테이블 (database.table). 비우면 세는 컬럼이 가리키는 대상",
     )
 
 
@@ -257,21 +255,19 @@ class QuerySpec(BaseModel):
     windows: list[Window] = Field(
         default=[],
         description="행마다 다른 상대 기간: 행의 날짜가 기준 날짜로부터 며칠 사이인 것만 "
-        "(예: 가입 후 90일 이내 결제, 첫 구매 후 30일 이내 재구매). 코호트는 기준 날짜를 "
+        "(예: 기준 날짜부터 N일 이내). 코호트는 기준 날짜를 "
         "time_grain으로 묶은 차원",
     )
     memberships: list[Membership] = Field(
         default=[],
         description="같은 대상이 다른 테이블에 행이 있는지(없는지)로 거르기 "
-        "(예: 세션은 있는데 결제는 없는 플레이어)",
+        "(예: 한 테이블에는 행이 있고 다른 테이블에는 없는 대상)",
     )
-    top_per_group: TopPerGroup | None = Field(
-        default=None, description="그룹마다 상위 n개만 (예: 게임별 매출 상위 3개 아이템)"
-    )
+    top_per_group: TopPerGroup | None = Field(default=None, description="그룹마다 상위 n개만")
     compare: list[MeasureCompare] = Field(
         default=[],
         description="집계한 뒤 그룹을 거르는 조건. 두 수치가 다르거나 기준을 넘는 그룹만 "
-        "(예: 저장된 인원 수 != 실제 센 인원 수, 광고비 > 1000)",
+        "(예: 저장된 수 != 실제로 센 수, 어떤 값 > 기준 숫자)",
     )
     order: Literal["desc", "asc", "none"] = "desc"
     limit: int = Field(default=100, ge=1, le=1000)
