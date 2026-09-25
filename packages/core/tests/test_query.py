@@ -1111,7 +1111,7 @@ def test_a_cohort_counts_each_players_purchases_within_days_of_their_own_signup(
     sqlglot.parse_one(compiled.sql, dialect="trino")
     assert "date_trunc('month', t1.\"signup_date\")" in compiled.sql
     assert (
-        'date(substr(CAST(t0."purchase_date" AS VARCHAR), 1, 10)) >= '
+        'try(date(substr(CAST(t0."purchase_date" AS VARCHAR), 1, 10))) >= '
         "date_add('day', 0, t1.\"signup_date\")"
     ) in compiled.sql
     assert "< date_add('day', 90, t1.\"signup_date\")" in compiled.sql
@@ -2274,3 +2274,32 @@ def test_a_list_the_model_wrote_as_json_text_is_read_as_the_list():
 
     wrapped = {"probes": json.dumps({"probes": [{"shape": "total", "question": "국가별 건수"}]})}
     assert write_probes({}, FakeModel(wrapped), "m") == {"total": "국가별 건수"}
+
+
+def test_a_list_of_which_ones_and_rows_matched_on_an_identifier_named_alike():
+    refunds = TableKnowledge(
+        id="dw.refunds",
+        source_id="s",
+        database="dw",
+        name="refunds",
+        role="event",
+        columns=[ColumnKnowledge(name="guid", type="string", role="identifier")],
+    )
+    snapshot = SNAPSHOT.model_copy(update={"tables": [*SNAPSHOT.tables, refunds]})
+    # Which ones: the breakdown's values, listed, kept to those with no refund.
+    spec = QuerySpec(
+        answerable=True,
+        dimensions=[Dimension(table="dw.sales", column="guid", label="대상")],
+        memberships=[Membership(table="dw.refunds", present=False)],
+    )
+    compiled = compile_spec(snapshot, spec)
+    sql = _parses(compiled.sql)
+    assert sql.startswith('SELECT t0."guid" AS "d0" FROM "dw"."sales" t0')
+    # No join between sales and refunds: the guid both name.
+    assert 'NOT EXISTS (SELECT 1 FROM "dw"."refunds" e0 WHERE e0."guid" = t0."guid")' in sql
+    assert sql.endswith("GROUP BY 1 ORDER BY 1 ASC LIMIT 100")
+
+    # A date written as text that is no date ("_") reads as none, not as a failed query.
+    from knoria_core.query.compile import _as_day
+
+    assert _as_day(SALES, "payment_time", "x") == "try(date(substr(CAST(x AS VARCHAR), 1, 10)))"

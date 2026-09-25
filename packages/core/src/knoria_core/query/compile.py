@@ -172,9 +172,10 @@ def _as_day(table: TableKnowledge, column: str, ref: str) -> str:
         return ref
     if kind.startswith("timestamp"):
         return f"CAST({ref} AS DATE)"
+    # Written as text: a value that is no date (a "_" for none) reads as no date.
     if re.fullmatch(r"\d{8}", table.latest_partition.get(column, "")):
-        return f"CAST(date_parse({ref}, '%Y%m%d') AS DATE)"
-    return f"date(substr(CAST({ref} AS VARCHAR), 1, 10))"
+        return f"try(CAST(date_parse({ref}, '%Y%m%d') AS DATE))"
+    return f"try(date(substr(CAST({ref} AS VARCHAR), 1, 10)))"
 
 
 def _as_time(table: TableKnowledge, column: str, ref: str) -> str:
@@ -184,7 +185,7 @@ def _as_time(table: TableKnowledge, column: str, ref: str) -> str:
         return ref
     if kind.startswith("date"):
         return f"CAST({ref} AS TIMESTAMP)"
-    return f"CAST(CAST({ref} AS VARCHAR) AS TIMESTAMP)"
+    return f"try(CAST(CAST({ref} AS VARCHAR) AS TIMESTAMP))"
 
 
 def _grain_sql(table: TableKnowledge, ref: str, column: str, grain: str) -> str:
@@ -252,6 +253,18 @@ def _subject_key(
     if not subject and named:
         candidates = [c for c in candidates if c[2] in named] or candidates
     if not candidates:
+        # No join between them: an identifier both tables name alike (guid and guid).
+        other = snapshot.table(other_id)
+        base = snapshot.table(base_id)
+        mine = {c.name for c in base.columns if c.role == "identifier" and not c.partition_key}
+        alike = sorted(
+            c.name
+            for c in other.columns
+            if c.role == "identifier" and c.name in mine and not c.partition_key
+        )
+        preferred = [c for c in alike if c in counted] or alike
+        if not subject and len(preferred) == 1:
+            return preferred[0], base_id, preferred[0]
         return None
     nearest = min(c[0] for c in candidates)
     entities = sorted({c[2] for c in candidates if c[0] == nearest})
@@ -475,8 +488,13 @@ def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
 
 
 def _compile(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
-    if not spec.answerable or not spec.measures:
+    if not spec.answerable or not (spec.measures or spec.dimensions):
         raise CompileError(spec.reason or "무엇을 계산할지 정하지 못했습니다.")
+    if not spec.measures:
+        # Which ones, not how many: the breakdown's own values, listed.
+        if spec.over is not None:
+            raise CompileError("안쪽 질의 위에서는 목록만 뽑는 것을 아직 지원하지 않습니다.")
+        return compile_single(snapshot, spec, spec.dimensions[0].table)
     computed = [m.model_dump(exclude={"label"}) for m in spec.measures]
     if any(m in computed[:i] for i, m in enumerate(computed)):
         raise CompileError(
@@ -911,6 +929,8 @@ def compile_single(
         sql += f" ORDER BY {time_positions[0]} ASC"
     elif bin_order:
         sql += f" ORDER BY {bin_order} ASC"
+    elif not spec.measures:
+        sql += " ORDER BY 1 ASC"
     elif spec.order != "none" and spec.dimensions:
         # Rank by the first measure, which follows every dimension and name column.
         sql += f" ORDER BY {len(group) + 1} {spec.order.upper()}"
