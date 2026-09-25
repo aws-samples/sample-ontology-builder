@@ -86,9 +86,19 @@ export function setStewardRuntime(arn: string | undefined) {
     : '/steward/invocations';
 }
 
-/** AgentCore keeps a conversation on one session; its id must be 33 characters or more. */
-const session = (chatId: string | null | undefined) =>
-  chatId ? `knoria-steward-${chatId}` : `knoria-steward-${crypto.randomUUID()}`;
+/**
+ * The AgentCore session a turn runs in. A new session starts a new runtime, which takes a
+ * while to wake; one session per browser and project keeps it warm across conversations
+ * (the conversation itself is named in the payload). It must be 33 characters or more.
+ */
+function session(projectId: string): string {
+  let browser = localStorage.getItem('knoria-steward-browser');
+  if (!browser) {
+    browser = crypto.randomUUID();
+    localStorage.setItem('knoria-steward-browser', browser);
+  }
+  return `knoria-steward-${projectId}-${browser}`;
+}
 
 /**
  * The events of a streamed turn. AgentCore sends each as an SSE `data:` line; a line may
@@ -100,7 +110,7 @@ export async function talk(input: TurnInput, onEvent: (event: TurnEvent) => void
     headers: {
       'content-type': 'application/json',
       accept: 'text/event-stream',
-      'X-Amzn-Bedrock-AgentCore-Runtime-Session-Id': session(input.chatId),
+      'X-Amzn-Bedrock-AgentCore-Runtime-Session-Id': session(input.projectId),
       ...authorization(),
     },
     body: JSON.stringify({

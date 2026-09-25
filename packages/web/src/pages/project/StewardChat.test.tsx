@@ -258,3 +258,35 @@ test('the steward folds to its mark and opens again with the conversation kept',
   await userEvent.click(screen.getByRole('button', { name: '지식 담당 펼치기' }));
   expect(screen.getByLabelText('지식 담당에게')).toHaveValue('이 문서 쓰던 말');
 });
+
+test('what the person says shows at once and the box empties, before the steward answers', async () => {
+  let answer: (response: Response) => void = () => {};
+  const heard = chat('thinking', [{ ...said, text: '이 문서 왜 이러는 건데' }]);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      const side = sideKnowledge(url);
+      if (side) return side;
+      if (url === '/steward/invocations') return new Promise<Response>((r) => (answer = r));
+      if (url.endsWith('/knowledge/chats/chat-1')) return Response.json(heard);
+      return Response.json({ chats: [], changes: [] });
+    }),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <StewardDock projectId="p1" canEdit>
+        <Opener />
+      </StewardDock>
+    </QueryClientProvider>,
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'open' }));
+  const box = screen.getByLabelText('지식 담당에게');
+  await userEvent.type(box, '왜 이러는 건데{Enter}');
+  expect(box).toHaveValue('');
+  expect(screen.getByText('이 문서 왜 이러는 건데')).toBeInTheDocument();
+  expect(screen.getByRole('status')).toHaveTextContent('지식 담당에게 전하는 중');
+  answer(streamed([{ type: 'chat', chat: heard }]));
+  // Heard: the recorded conversation shows it, once, and no longer the words sent.
+  await vi.waitFor(() => expect(screen.queryByText('지식 담당에게 전하는 중')).toBeNull());
+  expect(screen.getAllByText('이 문서 왜 이러는 건데')).toHaveLength(1);
+});

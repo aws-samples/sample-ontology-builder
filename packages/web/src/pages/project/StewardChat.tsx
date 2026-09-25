@@ -36,7 +36,15 @@ const isTool = (name: string): name is (typeof TOOLS)[number] =>
   (TOOLS as readonly string[]).includes(name);
 
 /** A turn as it happens, before it is recorded. */
-type Live = { text: string; tools: string[]; checks: ChatCheck[] };
+type Live = {
+  /** What the person said, shown at once, before the steward records it. */
+  said: string;
+  /** The steward has the message: the conversation it is in has come back. */
+  heard: boolean;
+  text: string;
+  tools: string[];
+  checks: ChatCheck[];
+};
 
 function CheckView({ check }: { check: ChatCheck }) {
   const { t } = useTranslation('project');
@@ -325,11 +333,13 @@ export function StewardChat({
   };
   const send = useMutation({
     mutationFn: async (message: string) => {
-      setLive({ text: '', tools: [], checks: [] });
+      // What was said shows and the box empties at once; a runtime waking up takes a while.
+      setText('');
+      setLive({ said: message, heard: false, text: '', tools: [], checks: [] });
       await talk({ projectId, message, chatId, about: chatId ? null : start.about }, (event) => {
         if (event.type === 'chat' || event.type === 'done') {
           put(event.chat);
-          if (event.type === 'chat') setText('');
+          setLive((l) => l && { ...l, heard: true });
         } else if (event.type === 'text') {
           setLive((l) => l && { ...l, text: l.text + event.text });
         } else if (event.type === 'tool') {
@@ -338,6 +348,10 @@ export function StewardChat({
           setLive((l) => l && { ...l, checks: [...l.checks, event.check] });
         }
       });
+    },
+    onError: (_error, message) => {
+      // Not heard: the words go back into the box, to send again.
+      if (!live?.heard) setText((current) => current || message);
     },
     onSettled: () => {
       setLive(null);
@@ -359,7 +373,7 @@ export function StewardChat({
     // Only the thread scrolls: scrolling into view would move the dialog around the dock too.
     const box = thread.current;
     if (box) box.scrollTop = box.scrollHeight;
-  }, [messages.length, live?.text, live?.tools.length]);
+  }, [messages.length, live?.said, live?.text, live?.tools.length]);
   const snapshot = knowledge.data?.snapshot;
   const about = chat.data?.about ?? (chatId ? null : start.about);
 
@@ -440,6 +454,11 @@ export function StewardChat({
             )}
           </div>
         ))}
+        {live && !live.heard && (
+          <div className="steward-message" data-role="user">
+            <p>{live.said}</p>
+          </div>
+        )}
         {live && (
           <div className="steward-message" data-role="assistant" aria-live="polite">
             {live.tools.length > 0 && (
@@ -455,10 +474,18 @@ export function StewardChat({
             {live.text && <Said text={live.text} />}
           </div>
         )}
-        {thinking && !live?.text && (
+        {thinking && (
           <p className="steward-thinking" role="status">
             <span className="activity-dot" aria-hidden="true" />
-            {t('steward.thinking')}
+            {live && !live.heard
+              ? t('steward.connecting')
+              : live?.tools.length && isTool(live.tools[live.tools.length - 1])
+                ? t('steward.working', {
+                    tool: t(
+                      `steward.tools.${live.tools[live.tools.length - 1] as (typeof TOOLS)[number]}`,
+                    ),
+                  })
+                : t('steward.thinking')}
           </p>
         )}
         {chat.data?.status === 'failed' && (

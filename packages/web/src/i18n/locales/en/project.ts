@@ -99,6 +99,8 @@ export default {
     newChat: 'New conversation',
     empty:
       'Say what you would like to add or fix. The steward matches it against the current knowledge, what other documents said and the changes awaiting review, counts it in the data, then proposes what to combine or fix. Nothing is applied until you confirm.',
+    connecting: 'Reaching the knowledge steward',
+    working: '{{tool}}…',
     thinking: 'Looking through the knowledge, documents and pending changes',
     failed: 'Could not answer. {{error}}',
     to: 'To the knowledge steward',
