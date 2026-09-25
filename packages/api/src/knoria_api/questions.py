@@ -8,9 +8,11 @@ conversation is a pending change for everyone else, applied with others as one
 version by an editor.
 """
 
+import contextlib
 import json
 import uuid
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Annotated, Any, Protocol
@@ -51,10 +53,12 @@ from knoria_api.verified_store import (
     similar,
 )
 from knoria_core.analysis.athena import QueryResult
+from knoria_core.analysis.profile import ident
 from knoria_core.knowledge.edit import TermAdd, apply_changes
-from knoria_core.knowledge.model import KnowledgeSnapshot, TermKnowledge
+from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge, TermKnowledge
 from knoria_core.knowledge.steward import Check, MeasureInput, measure
 from knoria_core.query.answer import Answer, answer
+from knoria_core.query.compile import _as_day
 from knoria_core.query.direct import answer_directly
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.firewall import EVERYTHING, DataScope, guard_sql, visible
@@ -299,6 +303,7 @@ class QuestionRunner:
         later: Sequence[Path] = (),
         on_path: Callable[[str], None] | None = None,
     ) -> Answer:
+        snapshot = self.with_newest(project_id, snapshot)
         return answer(
             text,
             snapshot,
@@ -312,6 +317,49 @@ class QuestionRunner:
             on_path=on_path,
             check=self.review,
         )
+
+    def with_newest(self, project_id: str, snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
+        """`snapshot` with the newest day of each table that has no dated partition, measured
+        once per knowledge version (a max over its time column) and kept beside it."""
+        key = f"projects/{project_id}/knowledge/v{snapshot.version:04d}/newest-dates.json"
+        try:
+            newest: dict[str, str] = json.loads(self.artifacts.get_json(key))
+        except Exception:  # not measured yet for this version
+            newest = self._measure_newest(project_id)
+            with contextlib.suppress(Exception):  # measured again next time
+                self.artifacts.put_json(key, json.dumps(newest))
+        if not newest:
+            return snapshot
+        tables = [
+            t.model_copy(update={"newest_date": newest[t.id]}) if t.id in newest else t
+            for t in snapshot.tables
+        ]
+        return snapshot.model_copy(update={"tables": tables})
+
+    def _measure_newest(self, project_id: str) -> dict[str, str]:
+        whole = self.snapshot(project_id)
+        run = self.sql_runner(project_id, whole)
+        timed = {
+            m.table: m.time_column for m in whole.metrics if m.time_column and m.status == "valid"
+        }
+
+        def newest(table: TableKnowledge) -> tuple[str, str | None]:
+            column = timed.get(table.id) or next(
+                (c.name for c in table.columns if c.role == "time"), None
+            )
+            if table.latest_partition or column is None:
+                return table.id, None
+            day = _as_day(table, column, ident(column))
+            source = f"{ident(table.database)}.{ident(table.name)}"
+            sql = f"SELECT CAST(max({day}) AS VARCHAR) AS newest FROM {source}"
+            try:
+                found = run(table.id, sql).rows
+            except Exception:  # a table that cannot be read says nothing
+                return table.id, None
+            return table.id, (found[0][0] if found and found[0] else None)
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            return {t: d for t, d in pool.map(newest, whole.tables) if d}
 
     def later(
         self, project_id: str, scope: DataScope, history: list[dict[str, str]] | None = None

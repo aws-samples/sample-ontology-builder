@@ -212,7 +212,7 @@ def _compare(event: dict[str, Any]) -> dict[str, Any]:
 def _probe(event: dict[str, Any]) -> dict[str, Any]:
     """Operators only (scripts/knoria_ops.py probe): the report is also kept in S3."""
     project_id = event["project_id"]
-    report = probe(_questions(), project_id)
+    report = probe(_questions(), project_id, questions=event.get("questions"))
     key = f"projects/{project_id}/probes/{report.started_at:%Y%m%dT%H%M%S}.json"
     _questions().artifacts.put_json(key, report.model_dump_json())
     return {

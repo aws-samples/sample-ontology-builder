@@ -77,7 +77,8 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                 "table": f"{table.database}.{table.name}",
                 "label": table.label,
                 "role": table.role,
-                "newest_data": table.latest_partition or None,
+                "newest_data": table.latest_partition
+                or ({"date": table.newest_date} if table.newest_date else None),
                 "columns": [
                     {
                         "name": c.name,

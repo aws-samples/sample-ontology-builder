@@ -39,10 +39,18 @@ class ProbeReport(BaseModel):
         return sum(s.outcome != "none" for s in self.shapes)
 
 
-def probe(runner: QuestionRunner, project_id: str, *, workers: int = 4) -> ProbeReport:
+def probe(
+    runner: QuestionRunner,
+    project_id: str,
+    *,
+    workers: int = 4,
+    questions: dict[str, str] | None = None,
+) -> ProbeReport:
+    """`questions` (shape -> question): asked again as they were, to see what changed."""
     snapshot = runner.snapshot(project_id)
     started = datetime.now(UTC)
-    questions = write_probes(catalog(snapshot), runner.model_client(), runner.model_id)
+    if questions is None:
+        questions = write_probes(catalog(snapshot), runner.model_client(), runner.model_id)
 
     def one(shape: str, means: str) -> ShapeResult:
         question = questions.get(shape, "")
