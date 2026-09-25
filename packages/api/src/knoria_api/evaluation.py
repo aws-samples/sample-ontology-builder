@@ -14,7 +14,7 @@ from knoria_api.questions import QuestionRunner
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables, same_result
-from knoria_core.query.path import PathAnswer
+from knoria_core.query.path import Fallthrough, PathAnswer
 
 SAMPLE_ROWS = 5
 
@@ -27,7 +27,8 @@ class EvalCase(BaseModel):
 
 
 class EngineResult(BaseModel):
-    """How the Ontop path did on the same case."""
+    """How a path after the QuerySpec (Ontop, SQL the model writes) did on the same case,
+    taken on its own."""
 
     status: str  # answered | not_answerable | failed
     match: bool = False
@@ -56,6 +57,13 @@ class CaseResult(BaseModel):
     answer_sample: list[list[str | None]] = []
     elapsed_ms: dict[str, int] = {}
     ontop: EngineResult | None = None
+    direct: EngineResult | None = None
+    # Why the QuerySpec passed the question on, when it did.
+    fallthrough: list[Fallthrough] = []
+    # The paths in turn, as a question is answered: the one that answered, and whether
+    # its result is the gold one.
+    cascade_engine: str = ""
+    cascade_match: bool = False
 
 
 class EvaluationReport(BaseModel):
@@ -72,6 +80,14 @@ class EvaluationReport(BaseModel):
     def ontop_matched(self) -> int:
         return sum(bool(c.ontop and c.ontop.match) for c in self.cases)
 
+    @property
+    def direct_matched(self) -> int:
+        return sum(bool(c.direct and c.direct.match) for c in self.cases)
+
+    @property
+    def cascade_matched(self) -> int:
+        return sum(c.cascade_match for c in self.cases)
+
 
 def evaluate(
     runner: QuestionRunner,
@@ -80,11 +96,15 @@ def evaluate(
     *,
     workers: int = 4,
     ontop: Engine | None = None,
+    direct: Engine | None = None,
 ) -> EvaluationReport:
+    """Each path scored on its own, and the cascade from them: the QuerySpec's answer,
+    or when it passed the question on, the first later path that answered."""
     snapshot = runner.snapshot(project_id)
     started = datetime.now(UTC)
+    later = [p for p in (("ontop", ontop), ("direct", direct)) if p[1] is not None]
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        results = list(pool.map(lambda c: _case(runner, project_id, snapshot, c, ontop), cases))
+        results = list(pool.map(lambda c: _case(runner, project_id, snapshot, c, later), cases))
     return EvaluationReport(
         project_id=project_id,
         knowledge_version=snapshot.version,
@@ -98,7 +118,7 @@ def _case(
     project_id: str,
     snapshot: KnowledgeSnapshot,
     case: EvalCase,
-    ontop: Engine | None,
+    later: list[tuple[str, Engine]],
 ) -> CaseResult:
     result = CaseResult(
         id=case.id, question=case.question, tags=case.tags, status="failed", match=False
@@ -114,13 +134,23 @@ def _case(
     except Exception as error:  # a throttled model call fails this case, not the run
         return result.model_copy(update={"message": f"{type(error).__name__}: {error}"[:500]})
     rows = answer.rows if answer.status == "answered" else []
-    if ontop is not None:
-        result.ontop = _ontop_case(ontop, case, snapshot, gold)
+    matched = answer.status == "answered" and same_result(
+        gold, QueryResult(answer.columns, rows, 0)
+    )
+    engines = {name: _engine_case(engine, case, snapshot, gold) for name, engine in later}
+    cascade, cascade_match = "queryspec", matched
+    if answer.fallthrough:
+        answered = [(n, e) for n, e in engines.items() if e.status == "answered" and e.answer_rows]
+        cascade, cascade_match = (answered[0][0], answered[0][1].match) if answered else ("", False)
     return result.model_copy(
         update={
+            "ontop": engines.get("ontop"),
+            "direct": engines.get("direct"),
+            "fallthrough": answer.fallthrough,
+            "cascade_engine": cascade,
+            "cascade_match": cascade_match,
             "status": answer.status,
-            "match": answer.status == "answered"
-            and same_result(gold, QueryResult(answer.columns, rows, 0)),
+            "match": matched,
             "sql": answer.sql,
             "message": answer.message,
             "gold_rows": len(gold.rows),
@@ -132,7 +162,7 @@ def _case(
     )
 
 
-def _ontop_case(
+def _engine_case(
     engine: Engine, case: EvalCase, snapshot: KnowledgeSnapshot, gold: QueryResult
 ) -> EngineResult:
     try:

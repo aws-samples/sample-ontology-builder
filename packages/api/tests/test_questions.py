@@ -520,3 +520,28 @@ def test_a_question_the_spec_cannot_say_is_answered_by_sql_the_model_writes_with
     refused = ask(client, project_id, as_user("vera")).json()
     assert refused["status"] != "answered" and source_queries.sql == []
     assert [f["engine"] for f in refused["answer"]["fallthrough"]] == ["queryspec", "direct"]
+
+
+def test_an_evaluation_scores_each_path_and_the_cascade_from_them(
+    app, client, project_id, as_user, model, source_queries
+):
+    from knoria_api.evaluation import EvalCase, evaluate
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.query.path import PathAnswer
+
+    connected(client, project_id, as_user)
+    model.spec = {"answerable": False, "reason": "표현 못 함", "unsupported": "재집계"}
+    source_queries.result = QueryResult(["n"], [["3"]], 0)
+    report = evaluate(
+        app.state.question_starter._runner,
+        project_id,
+        [EvalCase(id="c", question="재집계", gold_sql="SELECT count(*) FROM game_dw.sales_txn")],
+        workers=1,
+        ontop=lambda *_: PathAnswer(status="failed", message="번역 실패"),
+        direct=lambda *_: PathAnswer(status="answered", columns=["건수"], rows=[["3"]]),
+    )
+    [case] = report.cases
+    assert (case.match, case.ontop.match, case.direct.match) == (False, False, True)
+    assert (case.cascade_engine, case.cascade_match) == ("direct", True)
+    assert case.fallthrough[0].shape == "재집계"
+    assert (report.matched, report.direct_matched, report.cascade_matched) == (0, 1, 1)

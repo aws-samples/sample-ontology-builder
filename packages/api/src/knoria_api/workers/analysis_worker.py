@@ -33,6 +33,7 @@ from knoria_api.source_store import DynamoSourceRepository
 from knoria_core.analysis.athena import AthenaTarget, QueryResult
 from knoria_core.knowledge.steward import MeasureInput
 from knoria_core.query.evaluate import same_result
+from knoria_core.query.firewall import EVERYTHING
 
 
 @cache
@@ -109,13 +110,17 @@ def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
         if settings.ontop_function_name
         else None
     )
-    report = evaluate(_questions(), project_id, cases, ontop=ontop)
+    runner = _questions()
+    [direct] = [p.run for p in runner.later(project_id, EVERYTHING) if p.engine == "direct"]
+    report = evaluate(runner, project_id, cases, ontop=ontop, direct=direct)
     key = f"projects/{project_id}/evaluations/{report.started_at:%Y%m%dT%H%M%S}.json"
     _questions().artifacts.put_json(key, report.model_dump_json())
     return {
         "key": key,
         "matched": report.matched,
         "ontop_matched": report.ontop_matched if ontop else None,
+        "direct_matched": report.direct_matched,
+        "cascade_matched": report.cascade_matched,
         **report.model_dump(mode="json"),
     }
 

@@ -122,14 +122,28 @@ def main() -> None:
         if args.out:
             with open(args.out, "w", encoding="utf-8") as out:
                 json.dump(report, out, ensure_ascii=False, indent=1)
+
+        # Columns: QuerySpec, Ontop, direct SQL, each on its own; then the cascade.
+        def mark(found):
+            return ("O" if found["match"] else "X") if found else " "
+
+        print("S O D | cascade      id")
         for case in report["cases"]:
-            mark = "O" if case["match"] else "X"
-            ontop = case.get("ontop")
-            other = ("O" if ontop["match"] else "X") if ontop else " "
-            print(f"{mark}{other} {case['id']:<26} {case['status']:<15} {case['message'][:80]}")
+            engines = mark(case), mark(case.get("ontop")), mark(case.get("direct"))
+            engine = case.get("cascade_engine") or "-"
+            cascade = f"{'O' if case.get('cascade_match') else 'X'} {engine:<10}"
+            fell = case.get("fallthrough") or []
+            why = f"{fell[0]['kind']}: {fell[0].get('shape') or fell[0]['reason']}" if fell else ""
+            print(
+                f"{' '.join(engines)} | {cascade} {case['id']:<26} {case['status']:<15} {why[:70]}"
+            )
         total = len(report["cases"])
         if report.get("ontop_matched") is not None:
             print(f"Ontop EX {report['ontop_matched']}/{total}")
+        if report.get("direct_matched") is not None:
+            print(f"Direct EX {report['direct_matched']}/{total}")
+        if report.get("cascade_matched") is not None:
+            print(f"Cascade EX {report['cascade_matched']}/{total}")
         print(f"EX {report['matched']}/{total} = {report['matched'] / total:.1%}", end=" ")
         print(f"(knowledge v{report['knowledge_version']}, {report['key']})")
         return
