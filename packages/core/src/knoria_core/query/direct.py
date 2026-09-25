@@ -44,6 +44,8 @@ Rules:
 - Join only on the listed keys. A join to a table with one row per key (N:1) does not
   multiply the rows; any other join can: aggregate each side first, then join.
 - Resolve relative dates against the newest data date of the table, not today.
+- A median or percentile is approx_percentile(x, 1, p, 0.0001): Athena's default
+  accuracy drifts between runs.
 - Name every output column in Korean for a reader (AS "국가", AS "매출").
 - ORDER BY what the question ranks by and LIMIT to at most 1000 rows.
 - `examples`, when given, are questions of this project answered and confirmed before,

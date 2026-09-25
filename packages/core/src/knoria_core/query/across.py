@@ -61,6 +61,13 @@ def _read_as(
     other column of a shared axis it reaches."""
     if _reaches(snapshot, part, table):
         return table, column
+    # A key pointing at a parent is the parent's own axis (a purchase's game is the game):
+    # a table reaching that parent reads it there.
+    for join in snapshot.joins:
+        pairs = dict(join.pairs)
+        one_key = len(join.pairs) == 1 and column in pairs
+        if join.child_table == table and one_key and _reaches(snapshot, part, join.parent_table):
+            return join.parent_table, pairs[column]
     # The likeliest reading first: the same column name, then the most values in common.
     found = [
         (axis, other)

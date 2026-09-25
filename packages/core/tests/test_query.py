@@ -1626,7 +1626,9 @@ def test_the_time_from_one_date_of_each_subject_to_another_is_aggregated():
         '(SELECT min(a0."purchase_date") FROM "g"."purchases" a0 '
         'WHERE a0."player_id" = t0."player_id")'
     )
-    assert f"approx_percentile(date_diff('day', t0.\"signup_date\", {first}), 0.5)" in sql
+    assert (
+        f"approx_percentile(date_diff('day', t0.\"signup_date\", {first}), 1, 0.5, 0.0001)" in sql
+    )
     assert (
         "첫 결제까지 소요일: signup_date부터 players마다 가장 이른 purchases의 purchase_date까지 "
         "일 수를 행마다 계산했습니다."
@@ -1890,7 +1892,7 @@ def test_a_query_over_another_aggregates_the_rows_the_inner_one_made():
     compiled = compile_spec(SNAPSHOT, spec)
     sql = _parses(compiled.sql)
     assert sql.startswith(
-        'SELECT q."d1" AS "d0", q."d1_name" AS "d0_name", approx_percentile(q."m0", 0.5)'
+        'SELECT q."d1" AS "d0", q."d1_name" AS "d0_name", approx_percentile(q."m0", 1, 0.5, 0.0001)'
     )
     assert ") q GROUP BY 1, 2 ORDER BY 3 DESC NULLS LAST LIMIT 100" in sql
     # The inner query keeps the knowledge's rules: the metric's filter, the period.
@@ -1921,3 +1923,67 @@ def test_a_query_over_another_aggregates_the_rows_the_inner_one_made():
         compile_spec(
             SNAPSHOT, spec.model_copy(update={"top_per_group": TopPerGroup(dimension=0, n=1)})
         )
+
+
+def test_a_key_pointing_at_a_parent_is_that_parents_axis_for_another_table():
+    def t(name, columns):
+        return TableKnowledge(
+            id=f"g.{name}",
+            source_id="s",
+            database="g",
+            name=name,
+            role="event",
+            columns=[ColumnKnowledge(name=c, type=ty, role="measure") for c, ty in columns],
+        )
+
+    def join(child):
+        return JoinKnowledge(
+            id=child,
+            child_table=f"g.{child}",
+            parent_table="g.games",
+            pairs=[("game_id", "game_id")],
+            cardinality="N:1",
+            inner_safe=True,
+        )
+
+    snapshot = SNAPSHOT.model_copy(
+        update={
+            "tables": [
+                t("games", [("game_id", "bigint")]),
+                t("purchases", [("game_id", "bigint"), ("amount", "double")]),
+                t("campaigns", [("game_id", "bigint"), ("spend", "double")]),
+            ],
+            "joins": [join("purchases"), join("campaigns")],
+            "code_domains": [],
+            "metrics": [],
+        }
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(aggregation="sum", table="g.purchases", column="amount", label="매출"),
+            Measure(aggregation="sum", table="g.campaigns", column="spend", label="광고비"),
+        ],
+        dimensions=[Dimension(table="g.purchases", column="game_id", label="게임")],
+    )
+    sql = _parses(compile_spec(snapshot, spec).sql)
+    # The campaigns read their game through their own join, not the purchases' column.
+    assert 'SELECT t1."game_id" AS "d0", sum(t0."spend")' in sql
+
+
+def test_figures_all_empty_are_read_once_more_before_another_path_tries():
+    empty = QueryResult(
+        columns=["d0", "d0_name", "m0"], rows=[["KR", "대한민국", None]], scanned_bytes=0
+    )
+    ran = []
+
+    def run(*_):
+        ran.append(1)
+        return empty if len(ran) == 1 else result_rows()
+
+    model = FakeModel(by_country().model_dump(mode="json"))
+    result = answer(
+        "국가별 매출", SNAPSHOT, client=model, model_id="m", run_sql=run, today=date(2026, 9, 24)
+    )
+    assert result.status == "answered" and result.fallthrough == [] and len(model.calls) == 2
+    assert "수치가 모두 비었습니다" in model.calls[1]["messages"][-1]["content"][0]["text"]

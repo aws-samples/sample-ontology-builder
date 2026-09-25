@@ -81,6 +81,8 @@ Rules:
 - Filters also take between (two values, low and high), like / not like (`%` patterns),
   is null / is not null (no value). Aggregations include median and p90/p95/p99.
 - A filter on a code column uses the code, not the name. Look it up in the code list.
+- Never filter on an id or code you have not seen in the catalog (its values, its code
+  lists): filter on the name the question says, where it is written.
 - A column with `values` holds those values (most frequent first, from a sample). Map the
   question's words to them: a name to the value written for it.
 - A ratio of two metrics is one measure with `metric` as the numerator and `divide_by`

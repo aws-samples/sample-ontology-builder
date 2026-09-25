@@ -118,6 +118,11 @@ def _by_spec(
             failed = (spec, f"쿼리 실행 실패: {error}")
             continue
         result.elapsed_ms["query"] = int((time.monotonic() - started) * 1000)
+        if not attempt and rows.rows and _all_empty(rows.rows, len(spec.measures)):
+            # Conditions that miss each other (an id guessed beside a name) leave nothing:
+            # read once more before another path tries.
+            failed = (spec, _EMPTY)
+            continue
         if attempt:
             result.notes.append(
                 f"첫 해석이 실패해 다시 해석했습니다: {failed[1] if failed else ''}"
@@ -163,6 +168,12 @@ def _by_spec(
     if rendered and _all_empty(rendered, len(spec.measures)):
         return found, _fell("empty", "행은 있지만 수치가 모두 비어 있습니다.", sql=result.sql)
     return found, None
+
+
+_EMPTY = (
+    "행은 나왔지만 수치가 모두 비었습니다. 조건끼리 어긋나지 않았는지, 카탈로그에서 보지 못한 "
+    "id나 값을 추측해 걸지 않았는지 확인하고 다시 답하세요."
+)
 
 
 def _fell(kind: str, reason: str, *, shape: str = "", sql: str = "") -> Fallthrough:

@@ -26,6 +26,7 @@ from knoria_core.knowledge.model import (
     TableKnowledge,
 )
 from knoria_core.knowledge.sql import (
+    AGGREGATES,
     column_type,
     condition_sql,
     exclusion_sql,
@@ -35,19 +36,7 @@ from knoria_core.knowledge.sql import (
 )
 from knoria_core.query.spec import Between, Condition, Measure, Membership, QuerySpec, Window
 
-_AGG = {
-    "sum": "sum({})",
-    "avg": "avg({})",
-    "min": "min({})",
-    "max": "max({})",
-    "count": "count({})",
-    "count_distinct": "count(DISTINCT {})",
-    # Medians and percentiles: Athena's approximate ones (within about 1%).
-    "median": "approx_percentile({}, 0.5)",
-    "p90": "approx_percentile({}, 0.9)",
-    "p95": "approx_percentile({}, 0.95)",
-    "p99": "approx_percentile({}, 0.99)",
-}
+_AGG = AGGREGATES
 
 
 class CompileError(ValueError):

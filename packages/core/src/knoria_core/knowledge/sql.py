@@ -43,18 +43,19 @@ def column_type(table: TableKnowledge, column: str) -> str:
     return next((c.type for c in table.columns if c.name == column), "string")
 
 
-_AGGREGATES = {
+AGGREGATES = {
     "sum": "sum({})",
     "avg": "avg({})",
     "min": "min({})",
     "max": "max({})",
     "count": "count({})",
     "count_distinct": "count(DISTINCT {})",
-    # Medians and percentiles: Athena's approximate ones (within about 1%).
-    "median": "approx_percentile({}, 0.5)",
-    "p90": "approx_percentile({}, 0.9)",
-    "p95": "approx_percentile({}, 0.95)",
-    "p99": "approx_percentile({}, 0.99)",
+    # Medians and percentiles. Athena's default accuracy drifts between runs and can be
+    # far off on skewed values; at 0.0001 (weight 1 each) it gives the rank's own value.
+    "median": "approx_percentile({}, 1, 0.5, 0.0001)",
+    "p90": "approx_percentile({}, 1, 0.9, 0.0001)",
+    "p95": "approx_percentile({}, 1, 0.95, 0.0001)",
+    "p99": "approx_percentile({}, 1, 0.99, 0.0001)",
 }
 
 
@@ -181,10 +182,10 @@ def _aggregate(table: TableKnowledge, metric: MetricKnowledge) -> str:
     keeps its own."""
     target = ident(metric.target_column) if metric.target_column else "*"
     if not metric.filters:
-        return _AGGREGATES[metric.aggregation].format(target)
+        return AGGREGATES[metric.aggregation].format(target)
     conditions = " AND ".join(condition_sql(table, f.column, f.op, f.value) for f in metric.filters)
     value = target if target != "*" else "1"
-    return _AGGREGATES[metric.aggregation].format(f"CASE WHEN {conditions} THEN {value} END")
+    return AGGREGATES[metric.aggregation].format(f"CASE WHEN {conditions} THEN {value} END")
 
 
 def metric_sql(snapshot: KnowledgeSnapshot, metric: MetricKnowledge) -> str:
@@ -205,7 +206,7 @@ def metric_sql(snapshot: KnowledgeSnapshot, metric: MetricKnowledge) -> str:
         where = []
     else:
         target = ident(metric.target_column) if metric.target_column else "*"
-        expression = _AGGREGATES[metric.aggregation].format(target)
+        expression = AGGREGATES[metric.aggregation].format(target)
         where = [condition_sql(table, f.column, f.op, f.value) for f in metric.filters]
     where += [*exclusion_sql(table), *partition_sql(table)]
     inherited = inherited_exclusion_sql(snapshot, table, "t0")
