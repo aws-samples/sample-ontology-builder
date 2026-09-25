@@ -8,7 +8,7 @@
 
 .glass-workspace {
   display: grid;
-  grid-template-columns: clamp(220px, 20vw, 280px) minmax(0, 1fr) clamp(220px, 20vw, 280px);
+  grid-template-columns: clamp(220px, 18vw, 280px) minmax(0, 1fr) clamp(300px, 24vw, 400px);
   gap: clamp(24px, 2.5vw, 48px);
   max-width: 1600px;
   min-height: calc(100dvh - var(--header-height) - 24px);

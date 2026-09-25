@@ -229,4 +229,38 @@ export default {
     new: 'New conversation',
     empty: 'Your conversations appear here once you ask.',
   },
+  desk: {
+    title: 'Answer desk',
+    shelf: 'Results of this conversation',
+    empty:
+      'Once the conversation has answers, sort and filter their data here, take it away, and see what to ask next and what they rest on.',
+    tab: { data: 'Data', next: 'Next', basis: 'Basis' },
+    filter: 'Find a value',
+    rows: '{{shown}} / {{count}} rows',
+    sortBy: 'Sort by {{column}}',
+    csv: 'Download CSV (Excel)',
+    copySql: 'Copy SQL',
+    copied: 'Copied',
+    nextNote: 'What to ask next from this answer, by what the knowledge has.',
+    noNext: 'The knowledge has no breakdown to follow this answer with.',
+    next: {
+      by: 'Break it down by {{label}}',
+      monthly: 'Show it month by month',
+      previous: 'Compare with the period before',
+      top: 'Only the top 5',
+    },
+    basis: {
+      measures: 'Metrics',
+      dimensions: 'Breakdown',
+      filters: 'Conditions',
+      period: 'Period',
+      tables: 'Tables',
+      terms: 'Terms used',
+      assumed: 'assumed',
+      rules: 'Left out',
+      noSpec:
+        'Another path answered this without a QuerySpec; its basis is the SQL on the answer card.',
+      openGraph: 'Open in the knowledge graph',
+    },
+  },
 } satisfies Messages<typeof ko>;

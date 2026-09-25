@@ -1,0 +1,299 @@
+/* The answer desk: one answer worked on, beside the conversation */
+.answer-desk {
+  display: flex;
+  flex-direction: column;
+  grid-column: 3;
+  align-self: start;
+  gap: 12px;
+  max-height: calc(100dvh - var(--header-height) - 48px);
+  margin-top: 24px;
+  padding: 18px;
+  overflow: hidden;
+  border: 1px solid rgb(var(--shine-rgb) / 10%);
+  border-radius: 24px;
+  background:
+    radial-gradient(ellipse at 100% 0%, rgb(var(--teal-rgb) / 12%), transparent 55%),
+    rgb(var(--surface-rgb) / 55%);
+  box-shadow: 0 26px 60px -30px rgb(var(--shadow-rgb) / 70%);
+  backdrop-filter: blur(26px);
+  position: sticky;
+  top: 24px;
+}
+
+.desk-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.desk-shelf {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.desk-shelf button {
+  flex-shrink: 0;
+  max-width: 160px;
+  overflow: hidden;
+  padding: 4px 10px;
+  border: 1px solid rgb(var(--shine-rgb) / 12%);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.desk-shelf button[aria-selected='true'] {
+  border-color: rgb(var(--teal-rgb) / 60%);
+  background: rgb(var(--teal-rgb) / 14%);
+  color: var(--ink);
+}
+
+.desk-head small {
+  color: var(--link);
+  font-size: 11px;
+}
+
+.desk-head h3 {
+  display: -webkit-box;
+  margin: 2px 0 0;
+  overflow: hidden;
+  font-size: 14.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.desk-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 12px;
+  background: rgb(var(--shine-rgb) / 5%);
+}
+
+.desk-tabs button {
+  flex: 1;
+  padding: 6px 0;
+  border-radius: 9px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.desk-tabs button[aria-selected='true'] {
+  background: rgb(var(--shine-rgb) / 10%);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.desk-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.desk-data {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.desk-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.desk-tools small {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.desk-filter {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid rgb(var(--shine-rgb) / 12%);
+  border-radius: 10px;
+  color: var(--muted);
+}
+
+.desk-filter input {
+  width: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.desk-table {
+  max-height: 46vh;
+  overflow: auto;
+  border: 1px solid rgb(var(--shine-rgb) / 8%);
+  border-radius: 12px;
+}
+
+.desk-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.desk-table th {
+  position: sticky;
+  top: 0;
+  background: rgb(var(--surface-rgb) / 96%);
+}
+
+.desk-table th button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 10px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.desk-table th button svg {
+  opacity: 0.4;
+}
+
+.desk-table th button svg[data-on] {
+  opacity: 1;
+  color: var(--link);
+}
+
+.desk-table td {
+  padding: 6px 10px;
+  border-top: 1px solid rgb(var(--shine-rgb) / 6%);
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.desk-table [data-numeric] {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.desk-table th[data-numeric] button {
+  flex-direction: row-reverse;
+}
+
+.desk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.desk-actions button,
+.desk-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border: 1px solid rgb(var(--shine-rgb) / 12%);
+  border-radius: 10px;
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.desk-actions button:hover,
+.desk-link:hover,
+.desk-next button:hover {
+  background: var(--hover);
+}
+
+.desk-next {
+  display: grid;
+  gap: 6px;
+}
+
+.desk-next p {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.desk-next button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border: 1px solid rgb(var(--teal-rgb) / 30%);
+  border-radius: 12px;
+  background: rgb(var(--teal-rgb) / 6%);
+  color: var(--ink);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.desk-next button svg {
+  flex-shrink: 0;
+  color: var(--link);
+}
+
+.desk-basis {
+  display: grid;
+  gap: 12px;
+}
+
+.desk-basis dl {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+
+.desk-basis dt {
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.desk-basis dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+}
+
+.desk-basis dd span {
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: rgb(var(--shine-rgb) / 6%);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.desk-link {
+  justify-self: start;
+}
+
+/* The answer on the desk, in the conversation */
+.answer-slot {
+  border-radius: 26px;
+  transition: box-shadow 180ms ease;
+}
+
+.answer-slot[data-picked] > * {
+  box-shadow: 0 0 0 1px rgb(var(--teal-rgb) / 45%);
+}
+
+@media (max-width: 1100px) {
+  .answer-desk {
+    display: none;
+  }
+}

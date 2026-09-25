@@ -14,6 +14,7 @@ import { currentDocuments, useDocuments } from '../documents/DocumentsView';
 import type { View } from '../source/knowledge-focus';
 import { useKnowledge } from '../source/KnowledgeView';
 import { AnswerCard } from './AnswerCard';
+import { AnswerDesk } from './AnswerDesk';
 import { StewardDock, useSteward } from './StewardDock';
 import { ToEndButton, useStickToBottom } from '../../components/StickToBottom';
 import { ConnectDatabaseDialog } from './ConnectDatabaseDialog';
@@ -128,6 +129,10 @@ function Questions({
   });
   const thread = current ? (questions.data?.questions ?? []) : [];
   const last = thread.at(-1);
+  // One answer on the desk beside the thread: the one picked, else the newest.
+  const [picked, setPicked] = useState<string | null>(null);
+  const answered = thread.filter((q) => q.status === 'answered' && q.answer);
+  const onDesk = answered.find((q) => q.id === picked) ?? answered.at(-1);
   // A reply's new knowledge version arrives when the repeated question finishes.
   const learned = thread.filter((q) => q.knowledge_added).length;
   useEffect(() => {
@@ -170,24 +175,35 @@ function Questions({
         ) : (
           <div ref={followThread} className="question-thread" aria-live="polite">
             {thread.map((question) => (
-              <AnswerCard
+              <div
                 key={question.id}
-                question={question}
-                canReply
-                replying={reply.isPending}
-                replyFailed={reply.isError && reply.variables?.id === question.id}
-                onReply={(answer) => reply.mutate({ id: question.id, answer })}
-                onRemember={(index) => remember.mutate({ id: question.id, index })}
-                onCompare={() => compare.mutate(question.id)}
-                onVerify={canEdit ? () => verify.mutate(question.id) : undefined}
-                onOpenKnowledge={onOpenKnowledge}
-                onDiscuss={(seed) =>
-                  openSteward({
-                    about: { kind: 'question', id: question.id, title: question.question },
-                    seed,
-                  })
-                }
-              />
+                className="answer-slot"
+                data-picked={question.id === onDesk?.id || undefined}
+                onClick={(event) => {
+                  // A click on the card, not on what it holds, puts it on the desk.
+                  const target = event.target as HTMLElement;
+                  if (target.closest('button, a, input, textarea, select, summary, label')) return;
+                  if (question.answer && question.status === 'answered') setPicked(question.id);
+                }}
+              >
+                <AnswerCard
+                  question={question}
+                  canReply
+                  replying={reply.isPending}
+                  replyFailed={reply.isError && reply.variables?.id === question.id}
+                  onReply={(answer) => reply.mutate({ id: question.id, answer })}
+                  onRemember={(index) => remember.mutate({ id: question.id, index })}
+                  onCompare={() => compare.mutate(question.id)}
+                  onVerify={canEdit ? () => verify.mutate(question.id) : undefined}
+                  onOpenKnowledge={onOpenKnowledge}
+                  onDiscuss={(seed) =>
+                    openSteward({
+                      about: { kind: 'question', id: question.id, title: question.question },
+                      seed,
+                    })
+                  }
+                />
+              </div>
             ))}
             <ToEndButton shown={!atEnd} onClick={toEnd} />
           </div>
@@ -256,6 +272,16 @@ function Questions({
           </div>
         </form>
       </main>
+      {current && (
+        <AnswerDesk
+          answered={answered}
+          picked={onDesk}
+          snapshot={knowledge.data?.snapshot}
+          onPick={setPicked}
+          onAsk={send}
+          onOpenKnowledge={onOpenKnowledge}
+        />
+      )}
       <ConversationMenu
         conversations={conversations.data?.conversations ?? []}
         current={current}

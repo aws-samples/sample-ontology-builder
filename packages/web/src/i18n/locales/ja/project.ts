@@ -218,4 +218,38 @@ export default {
     new: '新しい会話',
     empty: '質問すると会話がここに残ります。',
   },
+  desk: {
+    title: '回答ワークデスク',
+    shelf: 'この会話の結果',
+    empty:
+      '会話で回答が出ると、ここでデータを並べ替え・絞り込み、持ち出し、次に聞けることと根拠を見られます。',
+    tab: { data: 'データ', next: '続けて', basis: '根拠' },
+    filter: '値で探す',
+    rows: '{{shown}} / {{count}} 行',
+    sortBy: '{{column}} で並べ替え',
+    csv: 'CSV をダウンロード (Excel)',
+    copySql: 'SQL をコピー',
+    copied: 'コピーしました',
+    nextNote: 'ナレッジにある基準で、この回答から続けて聞けることです。',
+    noNext: 'この回答から続けて聞く基準がナレッジに見つかりませんでした。',
+    next: {
+      by: '{{label}}別に分けて見せて',
+      monthly: '月別の推移で見せて',
+      previous: '直前の同じ期間と比べて',
+      top: '上位5件だけ見せて',
+    },
+    basis: {
+      measures: '指標',
+      dimensions: '基準',
+      filters: '条件',
+      period: '期間',
+      tables: 'テーブル',
+      terms: '使った用語',
+      assumed: '仮定',
+      rules: '除外したもの',
+      noSpec:
+        'この回答は QuerySpec を使わず別の経路で答えました。根拠は回答カードの SQL にあります。',
+      openGraph: 'ナレッジグラフで見る',
+    },
+  },
 } satisfies Messages<typeof ko>;
