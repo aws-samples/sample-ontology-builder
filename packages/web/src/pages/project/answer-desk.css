@@ -291,13 +291,16 @@
 }
 
 /* The answer on the desk, in the conversation */
-.answer-slot {
-  border-radius: 26px;
-  transition: box-shadow 180ms ease;
+/* The answer on the desk: its card is ringed, not the whole turn */
+.answer-slot .qa-answer {
+  transition:
+    border-color 180ms ease,
+    box-shadow 180ms ease;
 }
 
-.answer-slot[data-picked] > * {
-  box-shadow: 0 0 0 1px rgb(var(--teal-rgb) / 45%);
+.answer-slot[data-picked] .qa-answer {
+  border-color: rgb(var(--teal-rgb) / 55%);
+  box-shadow: 0 0 0 3px rgb(var(--teal-rgb) / 10%);
 }
 
 @media (max-width: 1100px) {
