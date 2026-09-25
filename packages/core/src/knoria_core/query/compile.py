@@ -306,6 +306,40 @@ def _membership_sql(
     return sql, parent_table
 
 
+def _membership_group(
+    snapshot: KnowledgeSnapshot,
+    base_id: str,
+    membership: Membership,
+    column_of: Callable[[str, str], str],
+    counted: set[str],
+    joins_sql: list[str],
+    index: int,
+) -> str:
+    """'있음' or '없음' for each row: whether its subject has rows in another table."""
+    other = snapshot.table(membership.table)
+    found = _subject_key(snapshot, base_id, other.id, membership.subject, counted, "행이 있는지 볼")
+    if found is None:
+        raise CompileError(
+            f"{_table_label(snapshot, other.id)}의 행을 세는 대상과 이을 키가 없습니다."
+        )
+    child, parent_table, parent = found
+    key = column_of(parent_table, parent)
+    alias = f"g{index}"
+    conditions = [f"{ident(child)} IS NOT NULL"]
+    for condition in membership.filters:
+        if condition.table != other.id:
+            raise CompileError(
+                f"{_table_label(snapshot, other.id)}의 조건은 그 테이블의 컬럼이어야 합니다."
+            )
+        conditions.append(condition_sql(other, condition.column, condition.op, condition.value))
+    joins_sql.append(
+        f"LEFT JOIN (SELECT DISTINCT {ident(child)} AS k FROM "
+        f"{ident(other.database)}.{ident(other.name)} WHERE {' AND '.join(conditions)}) "
+        f"{alias} ON {alias}.k = {key}"
+    )
+    return f"CASE WHEN {alias}.k IS NOT NULL THEN '있음' ELSE '없음' END"
+
+
 def _labelled(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> str:
     found = next((c for c in snapshot.table(table_id).columns if c.name == column), None)
     return found.label if found and found.label else column
@@ -364,6 +398,12 @@ def _newest_day(table: TableKnowledge) -> date | None:
 def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
     if not spec.answerable or not spec.measures:
         raise CompileError(spec.reason or "무엇을 계산할지 정하지 못했습니다.")
+    computed = [m.model_dump(exclude={"label"}) for m in spec.measures]
+    if any(m in computed[:i] for i, m in enumerate(computed)):
+        raise CompileError(
+            "이름만 다르고 계산이 같은 측정값이 있습니다. 조건은 질문 전체에 걸리니, 대상을 "
+            "나눠 비교하려면 측정값이 아니라 기준(dimension)으로 나누세요."
+        )
     from knoria_core.query.post import compile_post, needs_post
 
     if needs_post(spec):
@@ -432,12 +472,41 @@ def compile_single(
             path = join_path(snapshot, base_id, table_id)
         return f"{via(path)}.{ident(column)}"
 
+    # The columns the figures count: what "players with no purchase" is about.
+    counted = {
+        column
+        for measure in spec.measures
+        if (
+            column := (
+                measure.column
+                if measure.metric is None
+                else (m.target_column if (m := _metric(snapshot, measure)) else None)
+            )
+        )
+    }
+
     select, group = [], []
     code_columns: dict[str, str] = {}
     name_columns: dict[str, str] = {}
     positions: list[int] = []  # SELECT position of each dimension (name columns interleave)
     bin_order = ""
     for index, dimension in enumerate(spec.dimensions):
+        if dimension.membership:
+            # Two groups, those with rows in the other table and those without: its
+            # subjects' keys joined beside the rows, not a subquery in the grouping.
+            grouped = _membership_group(
+                snapshot, base_id, dimension.membership, column_of, counted, joins_sql, index
+            )
+            select.append(f"{grouped} AS {ident(f'd{index}')}")
+            group.append(str(len(group) + 1))
+            positions.append(len(group))
+            notes.append(
+                f"{dimension.label}: {_table_label(snapshot, dimension.membership.table)}에 "
+                "행이 있는 대상과 없는 대상으로 나눴습니다."
+            )
+            continue
+        if not dimension.column:
+            raise CompileError(f"{dimension.label}: 나눌 컬럼이 없습니다.")
         ref = column_of(dimension.table, dimension.column)
         if dimension.bins:
             # Ranges read in their own order, not by the label's letters.
@@ -471,19 +540,6 @@ def compile_single(
 
     where: list[str] = []
     metric_time: str | None = None
-
-    # The columns the figures count: what "players with no purchase" is about.
-    counted = {
-        column
-        for measure in spec.measures
-        if (
-            column := (
-                measure.column
-                if measure.metric is None
-                else (m.target_column if (m := _metric(snapshot, measure)) else None)
-            )
-        )
-    }
 
     def reaches(table_id: str) -> bool:
         try:
@@ -668,6 +724,12 @@ def compile_single(
         ref = column_of(condition.table, condition.column)
         where.append(condition_sql(table, condition.column, condition.op, condition.value, ref=ref))
 
+    kept = {(m.table, m.subject, repr(m.filters), m.present) for m in spec.memberships}
+    if any((t, sub, f, not p) in kept for t, sub, f, p in kept):
+        raise CompileError(
+            "같은 대상에 행이 있음과 없음을 함께 걸면 남는 행이 없습니다. 둘을 비교하려면 "
+            "그 테이블의 membership으로 나누는 기준(dimension)을 쓰세요."
+        )
     for membership in spec.memberships:
         if membership.table == base_id and membership.present and not membership.filters:
             continue  # every counted row has its own

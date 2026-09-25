@@ -150,10 +150,28 @@ class Measure(BaseModel):
     )
 
 
+class Membership(BaseModel):
+    """Rows whose entity has (or has not) a row in another table: players with a session
+    but no purchase."""
+
+    table: str = Field(description="행이 있는지 볼 테이블 (database.table)")
+    filters: list[Condition] = Field(default=[], description="그 테이블의 행 조건 (그 테이블 컬럼)")
+    present: bool = Field(default=True, description="true: 있는 대상만, false: 없는 대상만")
+    subject: str | None = Field(
+        default=None,
+        description="있는지 볼 대상의 테이블 (database.table). 비우면 세는 컬럼이 가리키는 대상",
+    )
+
+
 class Dimension(BaseModel):
     table: str
-    column: str
+    column: str = Field(default="", description="나눌 컬럼. membership으로 나눌 때는 비움")
     label: str
+    membership: Membership | None = Field(
+        default=None,
+        description="다른 테이블에 행이 있는 대상과 없는 대상으로 나눌 때 (있음/없음 두 그룹). "
+        "table은 그 테이블. 한 쪽만 셀 때는 QuerySpec.memberships",
+    )
     bins: list[float] | None = Field(
         default=None,
         description="숫자 컬럼을 구간으로 나눌 때 경계값들(오름차순). 예: [10, 50, 100] -> "
@@ -200,19 +218,6 @@ class AssumedTerm(BaseModel):
         "(예: 한 지표를 다른 지표로 나눈 비율로 읽었다)"
     )
     refers: list[TermRef] = Field(default=[], description="카탈로그의 테이블·컬럼·값만")
-
-
-class Membership(BaseModel):
-    """Rows whose entity has (or has not) a row in another table: players with a session
-    but no purchase."""
-
-    table: str = Field(description="행이 있는지 볼 테이블 (database.table)")
-    filters: list[Condition] = Field(default=[], description="그 테이블의 행 조건 (그 테이블 컬럼)")
-    present: bool = Field(default=True, description="true: 있는 대상만, false: 없는 대상만")
-    subject: str | None = Field(
-        default=None,
-        description="있는지 볼 대상의 테이블 (database.table). 비우면 세는 컬럼이 가리키는 대상",
-    )
 
 
 class TopPerGroup(BaseModel):

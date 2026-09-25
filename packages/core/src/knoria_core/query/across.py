@@ -125,6 +125,9 @@ def compile_across(
     for part, measures in parts.items():
         dimensions: list[Dimension] = []
         for dimension in spec.dimensions:
+            if dimension.membership:
+                dimensions.append(dimension)  # each part finds its own subject's rows
+                continue
             found = _read_as(snapshot, part, dimension.table, dimension.column, notes)
             if found is None and dimension.time_grain:
                 # A trend over time reads each table along its own time.

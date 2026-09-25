@@ -66,7 +66,10 @@ Rules:
 - Rows whose subject has (or has not) rows in another table are `memberships` on that
   table, with its own filters and present=false for "has not". `subject` is the table
   of whom it is asked when the two tables share more than one; the table being counted
-  needs no membership of its own.
+  needs no membership of its own. Filters and memberships hold for every measure.
+- Those with rows in another table against those without, side by side, is a dimension
+  with `membership` (two groups, 있음 and 없음) over the measures once, never one
+  measure per group.
 - Filters also take between (two values, low and high), like / not like (`%` patterns),
   is null / is not null (no value). Aggregations include median and p90/p95/p99.
 - A filter on a code column uses the code, not the name. Look it up in the code list.
@@ -183,7 +186,30 @@ def tool_spec() -> dict[str, Any]:
 
 
 class IntentError(ValueError):
-    pass
+    """`raw`: what the model answered, when it answered out of shape, to send back."""
+
+    def __init__(self, message: str, raw: str = "") -> None:
+        super().__init__(message)
+        self.raw = raw
+
+
+def _unwrapped(found: Any, depth: int = 0) -> Any:
+    """The QuerySpec in a tool input: as given, or wrapped in another object or written
+    as JSON text inside one (a model sometimes nests it under a parameter name)."""
+    if isinstance(found, str) and depth:
+        try:
+            found = json.loads(found)
+        except ValueError:
+            return None
+    if not isinstance(found, dict):
+        return None
+    if "answerable" in found or depth > 3:
+        return found if "answerable" in found else None
+    for value in found.values():
+        inner = _unwrapped(value, depth + 1)
+        if inner is not None:
+            return inner
+    return found if depth == 0 else None
 
 
 def to_spec(
@@ -193,7 +219,7 @@ def to_spec(
     model_id: str,
     today: date,
     history: list[dict[str, str]] | None = None,
-    failed: tuple[QuerySpec, str] | None = None,
+    failed: tuple[QuerySpec | None, str] | None = None,
     answered: list[dict[str, str]] | None = None,
 ) -> tuple[QuerySpec, dict[str, int]]:
     """`failed`: a previous spec for this question and why it could not run.
@@ -216,11 +242,19 @@ def to_spec(
     )
     if failed:
         spec, error = failed
-        messages.append({"role": "assistant", "content": [{"text": spec.model_dump_json()}]})
-        retry = (
-            f"이 spec은 실행하지 못했습니다: {error}\n"
-            "카탈로그에 있는 지표 id와 컬럼만 써서 다시 답하세요."
-        )
+        if spec is None:
+            # The answer did not hold a QuerySpec at all.
+            messages.append({"role": "assistant", "content": [{"text": error}]})
+            retry = (
+                "이 답은 QuerySpec 형식이 아니었습니다. record_query 도구의 입력으로 "
+                "QuerySpec의 필드(answerable부터)를 그대로 채워 다시 답하세요."
+            )
+        else:
+            messages.append({"role": "assistant", "content": [{"text": spec.model_dump_json()}]})
+            retry = (
+                f"이 spec은 실행하지 못했습니다: {error}\n"
+                "카탈로그에 있는 지표 id와 컬럼만 써서 다시 답하세요."
+            )
         messages.append({"role": "user", "content": [{"text": retry}]})
     response = client.converse(
         modelId=model_id,
@@ -239,12 +273,9 @@ def to_spec(
     tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
     if tool is None:
         raise IntentError("모델이 질문을 해석하지 못했습니다.")
-    answer = tool["input"]
-    if isinstance(answer, dict) and len(answer) == 1:
-        [(_, inner)] = answer.items()
-        if isinstance(inner, dict) and "answerable" in inner:
-            answer = inner
+    answer = _unwrapped(tool["input"])
     try:
         return QuerySpec.model_validate(answer), tokens
     except ValidationError as error:
-        raise IntentError(f"해석 결과가 형식에 맞지 않습니다: {error}") from error
+        raw = json.dumps(tool["input"], ensure_ascii=False, default=str)[:4000]
+        raise IntentError(f"해석 결과가 형식에 맞지 않습니다: {error}", raw=raw) from error

@@ -56,7 +56,7 @@ def answer(
     """`run_sql(base_table, sql)` runs where the base table's source lives. `answered`:
     what the user already said about this question's words when it asked back."""
     result = Answer(question=question, status="failed", knowledge_version=snapshot.version)
-    failed: tuple[QuerySpec, str] | None = None
+    failed: tuple[QuerySpec | None, str] | None = None
     # A spec that does not compile or run is sent back once with the reason: the
     # model names a metric that does not exist more often than it misreads a question.
     for attempt in range(2):
@@ -73,7 +73,11 @@ def answer(
                 answered=answered,
             )
         except IntentError as error:
-            return result.model_copy(update={"message": str(error)})
+            if attempt or not error.raw:
+                return result.model_copy(update={"message": str(error)})
+            # An answer out of shape is sent back once, as a spec that does not compile is.
+            failed = (None, error.raw)
+            continue
         result.spec = spec
         result.tokens = {k: result.tokens.get(k, 0) + v for k, v in tokens.items()}
         result.elapsed_ms["intent"] = result.elapsed_ms.get("intent", 0) + int(

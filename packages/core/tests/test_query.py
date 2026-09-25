@@ -1647,3 +1647,73 @@ def test_the_time_from_one_date_of_each_subject_to_another_is_aggregated():
     assert (
         'date_diff(\'hour\', CAST(t0."signup_date" AS TIMESTAMP), (SELECT min(a0."paid_at")' in sql
     )
+
+
+def test_those_with_rows_elsewhere_against_those_without_are_two_groups_never_two_filters():
+    refunds = TableKnowledge(
+        id="dw.refunds",
+        source_id="s",
+        database="dw",
+        name="refunds",
+        role="event",
+        columns=[ColumnKnowledge(name="guid", type="string", role="identifier")],
+    )
+    joins = [
+        JoinKnowledge(
+            id=name,
+            child_table=child,
+            parent_table="dw.users",
+            pairs=[("guid", "guid")],
+            cardinality="N:1",
+            inner_safe=True,
+        )
+        for name, child in (("r", "dw.refunds"), ("s", "dw.sales"))
+    ]
+    snapshot = SNAPSHOT.model_copy(
+        update={"tables": [*SNAPSHOT.tables, refunds], "joins": [*SNAPSHOT.joins, *joins]}
+    )
+    refunded = Membership(table="dw.refunds")
+    grouped = compile_spec(
+        snapshot,
+        by_country(dimensions=[Dimension(table="dw.refunds", label="환불", membership=refunded)]),
+    ).sql
+    assert 'LEFT JOIN (SELECT DISTINCT "guid" AS k FROM "dw"."refunds"' in _parses(grouped)
+    assert "CASE WHEN g0.k IS NOT NULL THEN '있음' ELSE '없음' END AS \"d0\"" in grouped
+
+    # With and without at once leaves nothing: said, not run.
+    with pytest.raises(CompileError, match="남는 행이 없습니다"):
+        compile_spec(
+            snapshot,
+            by_country(memberships=[refunded, refunded.model_copy(update={"present": False})]),
+        )
+    # Two measures computed alike under two names read as two groups: said, not run.
+    revenue = Measure(metric="dw.sales.revenue", label="있음")
+    with pytest.raises(CompileError, match="계산이 같은"):
+        compile_spec(
+            snapshot, by_country(measures=[revenue, revenue.model_copy(update={"label": "없음"})])
+        )
+
+
+def test_a_spec_wrapped_or_out_of_shape_is_unwrapped_or_sent_back_once():
+    from knoria_core.query.intent import _unwrapped
+
+    good = by_country().model_dump(mode="json")
+    assert _unwrapped({"$PARAMETER_NAME": "query", "$PARAMETER_VALUE": good}) == good
+    assert _unwrapped({"query": json.dumps(good)}) == good
+
+    class Model(FakeModel):
+        def converse(self, **request):
+            self.spec = {"$PARAMETER_NAME": "query"} if not self.calls else good
+            return super().converse(**request)
+
+    model = Model(good)
+    result = answer(
+        "국가별 매출",
+        SNAPSHOT,
+        client=model,
+        model_id="m",
+        run_sql=lambda *_: result_rows(),
+        today=date(2026, 9, 24),
+    )
+    assert result.status == "answered"
+    assert "QuerySpec 형식이 아니었습니다" in model.calls[1]["messages"][-1]["content"][0]["text"]
