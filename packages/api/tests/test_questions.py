@@ -663,3 +663,29 @@ def test_a_greeting_is_replied_to_not_failed(client, project_id, as_user, model)
         "안녕하세요. 이 프로젝트의 데이터에 대해 물어보세요.",
     )
     assert replied["answer"]["fallthrough"] == []
+
+
+def test_a_probe_asks_a_question_for_each_shape_and_says_which_held(
+    app, client, project_id, as_user, model
+):
+    from knoria_api.probe import probe
+    from knoria_core.query.shapes import SHAPES
+
+    connected(client, project_id, as_user)
+    by_tool(
+        model,
+        record_probes={
+            "probes": [
+                {"shape": "total", "question": "결제 건수"},
+                {"shape": "funnel", "question": "단계별 전환"},
+                {"shape": "no_such_shape", "question": "무시"},
+            ]
+        },
+        record_query={"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "건수"}]},
+    )
+    report = probe(app.state.question_runner, project_id, workers=1)
+    by_shape = {s.shape: s for s in report.shapes}
+    assert len(report.shapes) == len(SHAPES) and "no_such_shape" not in by_shape
+    assert (by_shape["total"].outcome, by_shape["total"].question) == ("held", "결제 건수")
+    assert by_shape["retention"].outcome == "none"
+    assert report.asked == 2

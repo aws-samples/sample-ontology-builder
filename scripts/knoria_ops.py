@@ -82,6 +82,9 @@ def main() -> None:
     evaluate.add_argument("project_id")
     evaluate.add_argument("cases")
     evaluate.add_argument("--out")
+    probing = commands.add_parser("probe")
+    probing.add_argument("project_id")
+    probing.add_argument("--out")
     passed = commands.add_parser("fallthroughs")
     passed.add_argument("project_id")
     passed.add_argument("--merge", action="store_true", help="gather shape names with the model")
@@ -188,6 +191,22 @@ def main() -> None:
             )
             answered = questions.get(args.project_id, question.id)
             print(json.dumps(answered.model_dump(mode="json"), ensure_ascii=False, indent=1))
+        return
+
+    if args.command == "probe":
+        # A question of this project's data for each shape of analysis, through the QuerySpec.
+        report = invoke(
+            deployed_function("AnalysisWorker"), {"action": "probe", "project_id": args.project_id}
+        )
+        if args.out:
+            with open(args.out, "w", encoding="utf-8") as out:
+                json.dump(report, out, ensure_ascii=False, indent=1)
+        marks = {"held": "O", "passed": "X", "none": "-"}
+        for shape in report["shapes"]:
+            why = f"{shape['kind']}: {shape['reason']}" if shape["outcome"] == "passed" else ""
+            asked = shape["question"][:48]
+            print(f"{marks[shape['outcome']]} {shape['shape']:<24} {asked:<48} {why[:70]}")
+        print(f"held {report['held']}/{report['asked']} asked ({report['key']})")
         return
 
     if args.command == "fallthroughs":

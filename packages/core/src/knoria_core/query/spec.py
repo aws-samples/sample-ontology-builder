@@ -86,6 +86,21 @@ class Between(BaseModel):
     unit: Literal["day", "hour", "minute"] = "day"
 
 
+class During(BaseModel):
+    """Rows counted while a row of another table lasts (sales during a game's events),
+    read with that row's columns: the other table's rows are periods, from a start date to
+    an end date, of the same subject as the counted rows."""
+
+    column: ColumnRef = Field(description="세는 행의 날짜·시간 컬럼")
+    table: str = Field(description="기간을 가진 테이블 (database.table)")
+    start: str = Field(description="그 테이블의 시작 날짜 컬럼")
+    end: str = Field(description="그 테이블의 끝 날짜 컬럼 (포함)")
+    per: str | None = Field(
+        default=None, description="같은 대상끼리만 잇는 대상 테이블. 비우면 이어지는 대상"
+    )
+    filters: list[Condition] = Field(default=[], description="고를 기간 행의 조건 (그 테이블 컬럼)")
+
+
 class Derived(BaseModel):
     """A figure made from the other measures after they are aggregated."""
 
@@ -119,7 +134,14 @@ class Measure(BaseModel):
     metric: str | None = Field(
         default=None, description="지표 id. 등록된 지표가 맞으면 이것을 쓴다"
     )
-    aggregation: Aggregation | None = Field(default=None, description="지표가 없을 때만")
+    aggregation: Aggregation | Literal["first", "last"] | None = Field(
+        default=None,
+        description="지표가 없을 때만. first·last: 대상마다 by 컬럼 순으로 첫·마지막 행의 "
+        "column 값 (예: 첫 결제의 유형)",
+    )
+    by: str | None = Field(
+        default=None, description="first·last의 순서 컬럼 (같은 테이블의 시간 컬럼)"
+    )
     table: str | None = Field(default=None, description="지표가 없을 때만: database.table")
     column: str | None = Field(default=None, description="지표가 없을 때만. count(*)면 null")
     label: str = Field(description="결과 컬럼 이름(한국어)")
@@ -287,6 +309,12 @@ class QuerySpec(BaseModel):
     )
     clarify: Clarification | None = Field(
         default=None, description="모르는 말이 있어 되물어야 할 때. 이때 answerable=false"
+    )
+    during: During | None = Field(
+        default=None,
+        description="다른 테이블 행의 기간(시작~끝) 안에 든 행만, 그 행의 컬럼과 함께 "
+        "(예: 이벤트 기간 중 매출을 이벤트 종류별로). dimensions·filters는 그 테이블 "
+        "컬럼을 쓸 수 있다",
     )
     windows: list[Window] = Field(
         default=[],
