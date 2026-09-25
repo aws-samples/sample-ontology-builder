@@ -85,6 +85,7 @@ def main() -> None:
     probing = commands.add_parser("probe")
     probing.add_argument("project_id")
     probing.add_argument("--out")
+    probing.add_argument("--reuse", help="a report whose questions are asked again")
     passed = commands.add_parser("fallthroughs")
     passed.add_argument("project_id")
     passed.add_argument("--merge", action="store_true", help="gather shape names with the model")
@@ -195,9 +196,12 @@ def main() -> None:
 
     if args.command == "probe":
         # A question of this project's data for each shape of analysis, through the QuerySpec.
-        report = invoke(
-            deployed_function("AnalysisWorker"), {"action": "probe", "project_id": args.project_id}
-        )
+        event = {"action": "probe", "project_id": args.project_id}
+        if args.reuse:
+            with open(args.reuse, encoding="utf-8") as before:
+                shapes = json.load(before)["shapes"]
+            event["questions"] = {s["shape"]: s["question"] for s in shapes if s["question"]}
+        report = invoke(deployed_function("AnalysisWorker"), event)
         if args.out:
             with open(args.out, "w", encoding="utf-8") as out:
                 json.dump(report, out, ensure_ascii=False, indent=1)

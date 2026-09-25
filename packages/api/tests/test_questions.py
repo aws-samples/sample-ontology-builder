@@ -689,3 +689,33 @@ def test_a_probe_asks_a_question_for_each_shape_and_says_which_held(
     assert (by_shape["total"].outcome, by_shape["total"].question) == ("held", "결제 건수")
     assert by_shape["retention"].outcome == "none"
     assert report.asked == 2
+
+
+def test_a_table_with_no_dated_partition_is_read_with_its_newest_day_measured_once(
+    app, client, project_id, as_user, model, source_queries
+):
+    from knoria_core.analysis.athena import QueryResult
+
+    connected(client, project_id, as_user)
+    runner = app.state.question_runner
+    snapshot = runner.snapshot(project_id)
+    table = snapshot.tables[0]
+    undated = table.model_copy(
+        update={
+            "latest_partition": {},
+            "columns": [
+                *table.columns,
+                type(table.columns[0])(name="paid_on", type="date", role="time"),
+            ],
+        }
+    )
+    # The measured days are kept beside the version: asked once.
+    runner.snapshot = lambda *_a, **_k: snapshot.model_copy(update={"tables": [undated]})
+    source_queries.result = QueryResult(["newest"], [["2024-11-26"]], 0)
+    source_queries.sql.clear()
+    read = runner.with_newest(project_id, runner.snapshot(project_id))
+    assert read.tables[0].newest_date == "2024-11-26"
+    assert any("max(" in sql for sql in source_queries.sql)
+    source_queries.sql.clear()
+    assert runner.with_newest(project_id, runner.snapshot(project_id)).tables[0].newest_date
+    assert source_queries.sql == []

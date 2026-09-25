@@ -89,6 +89,8 @@ Rules:
   table, with its own filters and present=false for "has not". `subject` is the table
   of whom it is asked when the two tables share more than one; the table being counted
   needs no membership of its own. Filters and memberships hold for every measure.
+  Two tables with no listed join are still tied for this by an identifier column both
+  name alike (the same subject's id): a membership on them is answerable.
 - Those with rows in another table against those without, side by side, is a dimension
   with `membership` (two groups, 있음 and 없음) over the measures once, never one
   measure per group.
@@ -161,7 +163,8 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                 "label": table.label,
                 "role": table.role,
                 "grain": table.grain,
-                "newest_data": table.latest_partition or None,
+                "newest_data": table.latest_partition
+                or ({"date": table.newest_date} if table.newest_date else None),
                 "columns": columns,
             }
         )

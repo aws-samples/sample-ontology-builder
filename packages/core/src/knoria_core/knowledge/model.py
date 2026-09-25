@@ -56,6 +56,9 @@ class TableKnowledge(BaseModel):
     latest_partition: dict[str, str] = {}
     # Rows in the newest partition (or the table), as profiled.
     rows: int | None = None
+    # A table with no dated partition: its time column's newest day, measured when its
+    # questions are read (not kept in the knowledge), for "last month" to mean its own.
+    newest_date: str | None = None
     columns: list[ColumnKnowledge]
     # What identifies one row: the grain plus the temporal partition keys. It names the
     # row in RDF, so it must be unique; `key_verified` says it was counted to be.

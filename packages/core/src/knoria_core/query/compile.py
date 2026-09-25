@@ -469,13 +469,15 @@ def _own_name(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> str | 
 
 
 def _newest_day(table: TableKnowledge) -> date | None:
-    """The newest day the table holds, when its partition key is a date."""
+    """The newest day the table holds: its dated partition's, or its time column's."""
     for key in table.temporal_partition_keys:
         value = table.latest_partition.get(key, "")
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
             return date.fromisoformat(value)
         if re.fullmatch(r"\d{8}", value):
             return date(int(value[:4]), int(value[4:6]), int(value[6:]))
+    if table.newest_date and re.fullmatch(r"\d{4}-\d{2}-\d{2}", table.newest_date[:10]):
+        return date.fromisoformat(table.newest_date[:10])
     return None
 
 
