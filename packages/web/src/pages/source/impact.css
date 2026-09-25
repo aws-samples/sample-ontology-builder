@@ -144,7 +144,7 @@
 /* What a version changed, and going back to it */
 .version-changes {
   display: grid;
-  gap: 8px;
+  gap: 7px;
   margin: 0 0 10px;
   padding: 10px 12px;
   border: 1px solid rgb(var(--shine-rgb) / 12%);
@@ -191,27 +191,87 @@
   color: var(--link);
 }
 
-.version-origin {
-  margin: 0;
+.version-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.version-summary > span:not(.version-actions) {
   color: var(--muted);
 }
 
-.version-named {
+.version-total::before {
+  margin-right: 8px;
+  content: '·';
+}
+
+.version-actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.version-actions .impact-run {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.version-sources {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.version-groups {
   display: grid;
-  gap: 2px;
+  gap: 3px;
   margin: 0;
-  padding-left: 16px;
 }
 
-.version-named em {
-  font-style: normal;
+.version-groups > div {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+}
+
+.version-groups dt {
   color: var(--muted);
+  white-space: nowrap;
 }
 
-.version-named li[data-how='added'] em {
+.version-groups dt em {
+  font-style: normal;
+}
+
+.version-groups div[data-how='added'] dt em {
   color: var(--success-ink);
 }
 
-.version-named li[data-how='removed'] em {
+.version-groups div[data-how='changed'] dt em {
+  color: var(--warning-ink);
+}
+
+.version-groups div[data-how='removed'] dt em {
   color: var(--danger-ink);
+}
+
+.version-groups dd {
+  overflow: hidden;
+  margin: 0;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.version-groups dd small {
+  color: var(--muted);
+}
+
+.version-detail {
+  max-height: 160px;
+  overflow-y: auto;
 }

@@ -7,7 +7,8 @@ import './impact.css';
 
 const ORDER: Reached['how'][] = ['added', 'changed', 'removed', 'depends'];
 // What people name first; columns, joins and code lists are the detail under them.
-const NAMED: Reached['kind'][] = ['concept', 'relation_type', 'relation', 'metric', 'term'];
+const NAMED: Reached['kind'][] = ['concept', 'relation_type', 'metric', 'term'];
+const NAMES = 8;
 
 /** "새로 지표 6 · 바뀐 컬럼 30": how many of each kind, each way. */
 function tally(
@@ -61,103 +62,121 @@ export function VersionChanges({
     },
   });
   const data = changes.data;
+  const origin = !data
+    ? ''
+    : data.version.origin.startsWith('restore:')
+      ? t('versions.origin.restore', { version: data.version.origin.slice(8) })
+      : data.sources.length > 0
+        ? t('versions.origin.changes', { count: data.sources.length })
+        : data.previous === null
+          ? t('versions.first')
+          : t('versions.origin.analysis');
+  // Named things, a line per kind and way: "새 개념 14 · 광고 캠페인 · 이벤트 … 외 4".
+  const groups = data
+    ? tally(data.reached)
+        .filter((g) => NAMED.includes(g.kind) && g.how !== 'depends')
+        .map((g) => ({
+          ...g,
+          names: data.reached
+            .filter((r) => r.kind === g.kind && r.how === g.how)
+            .map((r) => r.label),
+        }))
+    : [];
   return (
     <section className="version-changes" aria-label={t('versions.changes')}>
-      {changes.isPending && <span className="activity-dot" aria-hidden="true" />}
-      {data && (
-        <>
-          {data.previous === null && <p className="inspector-note">{t('versions.first')}</p>}
-          {data.sources.length > 0 && (
-            <div className="version-sources">
-              <small>{t('versions.from')}</small>
-              <ul>
-                {data.sources.map((s) => (
-                  <li key={s.id}>
-                    {s.title} <small>· {s.author}</small>
-                  </li>
-                ))}
-              </ul>
-            </div>
+      <header className="version-summary">
+        <strong>v{version}</strong>
+        {changes.isPending ? (
+          <span className="activity-dot" aria-hidden="true" />
+        ) : (
+          <span>{origin}</span>
+        )}
+        {data && data.reached.length > 0 && (
+          <span className="version-total">
+            {t('versions.total', { count: data.reached.length })}
+          </span>
+        )}
+        <span className="version-actions">
+          {data && data.reached.length > 0 && (
+            <button
+              type="button"
+              className="impact-run"
+              aria-expanded={detail}
+              onClick={() => setDetail((open) => !open)}
+            >
+              {detail ? t('versions.lessDetail') : t('versions.moreDetail')}
+            </button>
           )}
-          <p className="version-origin">
-            {data.version.origin.startsWith('restore:')
-              ? t('versions.origin.restore', { version: data.version.origin.slice(8) })
-              : data.sources.length > 0
-                ? t('versions.origin.changes', { count: data.sources.length })
-                : t('versions.origin.analysis')}
-          </p>
-          {data.reached.length === 0 ? (
-            <p className="inspector-note">{t('versions.none')}</p>
-          ) : (
-            <>
-              <ul className="impact-reach">
-                {tally(data.reached).map((g) => (
-                  <li key={`${g.how}:${g.kind}`} data-how={g.how}>
-                    <em>{t(`impact.how.${g.how}`)}</em>
-                    {t(`impact.kind.${g.kind}`)} {g.count}
-                  </li>
-                ))}
-              </ul>
-              <ul className="version-named">
-                {data.reached
-                  .filter((r) => NAMED.includes(r.kind) && r.how !== 'depends')
-                  .slice(0, 12)
-                  .map((r) => (
-                    <li key={`${r.kind}:${r.id}`} data-how={r.how}>
-                      <em>{t(`impact.how.${r.how}`)}</em> {t(`impact.kind.${r.kind}`)} {r.label}
-                    </li>
-                  ))}
-              </ul>
-              <button
-                type="button"
-                className="impact-run"
-                aria-expanded={detail}
-                onClick={() => setDetail((open) => !open)}
-              >
-                {detail
-                  ? t('versions.lessDetail')
-                  : t('versions.moreDetail', { count: data.reached.length })}
-              </button>
-              {detail && (
-                <ul className="impact-reach">
-                  {[...data.reached]
-                    .sort((a, b) => ORDER.indexOf(a.how) - ORDER.indexOf(b.how))
-                    .map((r) => (
-                      <li key={`${r.kind}:${r.id}`} data-how={r.how}>
-                        <em>{t(`impact.how.${r.how}`)}</em>
-                        {t(`impact.kind.${r.kind}`)} {r.label}
-                      </li>
-                    ))}
-                </ul>
-              )}
-            </>
-          )}
-        </>
-      )}
-      {canEdit && version !== current && (
-        <div className="version-restore">
-          {confirming ? (
-            <>
-              <p>{t('versions.restoreConfirm', { version, current })}</p>
-              <button
-                type="button"
-                className="draft-button accept"
-                disabled={restore.isPending}
-                onClick={() => restore.mutate()}
-              >
-                {t('versions.restoreYes')}
-              </button>
-              <button type="button" className="draft-button" onClick={() => setConfirming(false)}>
-                {t('versions.cancel')}
-              </button>
-            </>
-          ) : (
-            <button type="button" className="draft-button" onClick={() => setConfirming(true)}>
-              <RotateCcw size={13} aria-hidden="true" />
+          {canEdit && version !== current && !confirming && (
+            <button type="button" className="impact-run" onClick={() => setConfirming(true)}>
+              <RotateCcw size={12} aria-hidden="true" />
               {t('versions.restore', { version })}
             </button>
           )}
+        </span>
+      </header>
+      {confirming && (
+        <div className="version-restore">
+          <p>{t('versions.restoreConfirm', { version, current })}</p>
+          <button
+            type="button"
+            className="draft-button accept"
+            disabled={restore.isPending}
+            onClick={() => restore.mutate()}
+          >
+            {t('versions.restoreYes')}
+          </button>
+          <button type="button" className="draft-button" onClick={() => setConfirming(false)}>
+            {t('versions.cancel')}
+          </button>
         </div>
+      )}
+      {data && data.sources.length > 0 && (
+        <p className="version-sources">
+          {data.sources.map((s) => `${s.title} (${s.author})`).join(' · ')}
+        </p>
+      )}
+      {data && data.reached.length === 0 && <p className="inspector-note">{t('versions.none')}</p>}
+      {data && data.reached.length > 0 && (
+        <>
+          <ul className="impact-reach">
+            {tally(data.reached).map((g) => (
+              <li key={`${g.how}:${g.kind}`} data-how={g.how}>
+                <em>{t(`impact.how.${g.how}`)}</em>
+                {t(`impact.kind.${g.kind}`)} {g.count}
+              </li>
+            ))}
+          </ul>
+          {groups.length > 0 && (
+            <dl className="version-groups">
+              {groups.map((g) => (
+                <div key={`${g.how}:${g.kind}`} data-how={g.how}>
+                  <dt>
+                    <em>{t(`impact.how.${g.how}`)}</em> {t(`impact.kind.${g.kind}`)}
+                  </dt>
+                  <dd>
+                    {g.names.slice(0, NAMES).join(' · ')}
+                    {g.names.length > NAMES && (
+                      <small> {t('versions.others', { count: g.names.length - NAMES })}</small>
+                    )}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
+          {detail && (
+            <ul className="impact-reach version-detail">
+              {[...data.reached]
+                .sort((a, b) => ORDER.indexOf(a.how) - ORDER.indexOf(b.how))
+                .map((r) => (
+                  <li key={`${r.kind}:${r.id}`} data-how={r.how}>
+                    <em>{t(`impact.how.${r.how}`)}</em>
+                    {t(`impact.kind.${r.kind}`)} {r.label}
+                  </li>
+                ))}
+            </ul>
+          )}
+        </>
       )}
       {restore.isError && (
         <p className="form-error" role="alert">

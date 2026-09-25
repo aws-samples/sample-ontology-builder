@@ -210,13 +210,15 @@ export default {
     unsafe: '확인된 질문의 답이 달라집니다 · 의도한 변화이면 체크하세요',
   },
   versions: {
+    total: '{{count}}건이 바뀌었습니다',
+    others: '외 {{count}}',
     origin: {
       analysis: '데이터 분석이 만든 버전입니다',
       changes: '검토한 변경 {{count}}건을 반영한 버전입니다',
       restore: 'v{{version}}로 되돌린 버전입니다',
     },
-    moreDetail: '전체 {{count}}건 자세히',
-    lessDetail: '자세히 닫기',
+    moreDetail: '전체 보기',
+    lessDetail: '접기',
     changes: '이 버전에서 바뀐 것',
     hideChanges: '바뀐 것 닫기',
     from: '반영한 변경',

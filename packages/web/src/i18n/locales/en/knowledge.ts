@@ -218,13 +218,15 @@ export default {
     unsafe: 'A confirmed question would answer differently · check if this is intended',
   },
   versions: {
+    total: '{{count}} changes',
+    others: '+{{count}} more',
     origin: {
       analysis: 'Made by analysing the data',
       changes: 'Applied {{count}} reviewed change sets',
       restore: 'Went back to v{{version}}',
     },
-    moreDetail: 'All {{count}} in detail',
-    lessDetail: 'Hide detail',
+    moreDetail: 'Show all',
+    lessDetail: 'Hide',
     changes: 'What this version changed',
     hideChanges: 'Hide changes',
     from: 'Changes it applied',

@@ -79,7 +79,7 @@ test('a version tells what it changed, and an editor goes back to it after confi
       <VersionChanges projectId="p1" version={5} current={8} canEdit onRestored={restored} />
     </QueryClientProvider>,
   );
-  expect(await screen.findByText("문서 'memo.md'에서 제안")).toBeInTheDocument();
+  expect(await screen.findByText(/문서 'memo.md'에서 제안/)).toBeInTheDocument();
   expect(screen.getByText(/NPU/)).toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: /v5로 되돌리기/ }));
   expect(posted).toEqual([]);

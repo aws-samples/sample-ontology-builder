@@ -214,13 +214,15 @@ export default {
     unsafe: '確認済みの質問の答えが変わります · 意図した変化ならチェックしてください',
   },
   versions: {
+    total: '{{count}} 件が変わりました',
+    others: 'ほか {{count}}',
     origin: {
       analysis: 'データ分析で作られたバージョンです',
       changes: 'レビューした変更 {{count}} 件を反映したバージョンです',
       restore: 'v{{version}} に戻したバージョンです',
     },
-    moreDetail: '全 {{count}} 件を詳しく',
-    lessDetail: '詳細を閉じる',
+    moreDetail: 'すべて表示',
+    lessDetail: '閉じる',
     changes: 'このバージョンで変わったこと',
     hideChanges: '変更を閉じる',
     from: '反映した変更',
