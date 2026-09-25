@@ -649,3 +649,17 @@ def test_ontop_is_asked_about_the_questions_own_project(
         "ontop",
         "SELECT ?x WHERE { ?x a ?c }",
     )
+
+
+def test_a_greeting_is_replied_to_not_failed(client, project_id, as_user, model):
+    connected(client, project_id, as_user)
+    model.spec = {
+        "answerable": False,
+        "chat": "안녕하세요. 이 프로젝트의 데이터에 대해 물어보세요.",
+    }
+    replied = ask(client, project_id, as_user("alice"), "안녕").json()
+    assert (replied["status"], replied["answer"]["message"]) == (
+        "chat",
+        "안녕하세요. 이 프로젝트의 데이터에 대해 물어보세요.",
+    )
+    assert replied["answer"]["fallthrough"] == []

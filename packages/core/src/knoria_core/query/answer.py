@@ -20,7 +20,7 @@ from knoria_core.query.terms import grounded_options
 
 class Answer(BaseModel):
     question: str
-    status: str  # answered | needs_clarification | not_answerable | failed
+    status: str  # answered | needs_clarification | not_answerable | failed | chat
     spec: QuerySpec | None = None
     # The path that wrote the SQL: the model's QuerySpec, compiled to SQL (an AST) here.
     engine: str = "queryspec"
@@ -90,6 +90,9 @@ def _by_spec(
         result.elapsed_ms["intent"] = result.elapsed_ms.get("intent", 0) + int(
             (time.monotonic() - started) * 1000
         )
+        if not spec.answerable and spec.chat.strip() and not spec.clarify:
+            # Not a question about the data (a greeting): replied to, no path after tries.
+            return result.model_copy(update={"status": "chat", "message": spec.chat.strip()}), None
         if not spec.answerable and spec.clarify:
             asked = result.model_copy(
                 update={

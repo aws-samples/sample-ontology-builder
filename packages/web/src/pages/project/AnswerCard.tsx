@@ -17,6 +17,7 @@ import { formatBytes } from '../../lib/analyses';
 import { compactKo, fullKo, toNumber } from '../../lib/format';
 import type { Answer, ClarifyReply, Fallthrough, Question } from '../../lib/questions';
 import { ClarifyCard } from './ClarifyCard';
+import './answer-chat.css';
 
 type ColumnKind = 'time' | 'label' | 'measure';
 
@@ -583,6 +584,8 @@ export function AnswerCard({
   onVerify,
   onOpenKnowledge,
   onDiscuss,
+  suggestions = [],
+  onAsk,
 }: {
   question: Question;
   canReply?: boolean;
@@ -597,6 +600,10 @@ export function AnswerCard({
   onOpenKnowledge?: () => void;
   /** Opens the knowledge steward on this answer, with words to start from. */
   onDiscuss?: (seed?: string) => void;
+  /** Questions the knowledge can answer, offered under a reply to a greeting. */
+  suggestions?: string[];
+  /** Asks one of them. */
+  onAsk?: (question: string) => void;
 }) {
   const { t } = useTranslation('project');
   const assumed = question.answer?.spec?.assumed_terms ?? [];
@@ -710,6 +717,20 @@ export function AnswerCard({
             />
             {onDiscuss && <DiscussButton onDiscuss={onDiscuss} />}
           </>
+        ) : question.status === 'chat' ? (
+          // Not a question about the data: a reply, and what it could ask instead.
+          <div className="answer-chat">
+            <p>{answer?.message}</p>
+            {suggestions.length > 0 && onAsk && (
+              <div className="answer-suggestions">
+                {suggestions.map((suggestion) => (
+                  <button key={suggestion} type="button" onClick={() => onAsk(suggestion)}>
+                    {suggestion}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         ) : (
           <>
             <p className="answer-problem">
@@ -725,6 +746,7 @@ export function AnswerCard({
         )}
         {onDiscuss &&
           question.status !== 'answered' &&
+          question.status !== 'chat' &&
           !asking &&
           question.status !== 'running' && <DiscussButton onDiscuss={onDiscuss} />}
       </div>

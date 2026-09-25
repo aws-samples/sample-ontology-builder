@@ -9,8 +9,9 @@ from pydantic import BaseModel
 
 from knoria_core.query.answer import Answer
 
+# chat: not a question about the data (a greeting), replied to in words.
 QuestionStatus = Literal[
-    "running", "answered", "needs_clarification", "clarified", "not_answerable", "failed"
+    "running", "answered", "needs_clarification", "clarified", "not_answerable", "failed", "chat"
 ]
 
 
