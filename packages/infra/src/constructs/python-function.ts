@@ -57,11 +57,15 @@ function bundle(repoRoot: string, pkg: string, outputDir: string) {
     '3.14',
   ];
   uv(['pip', 'install', ...target, '--only-binary', ':all:', '--requirements', requirements]);
+  // Built from the sources as they are now: uv would reuse the wheel it built last time
+  // for a local package whose version and pyproject did not change, shipping the code of
+  // the deploy before.
   uv([
     'pip',
     'install',
     ...target,
     '--no-deps',
+    '--no-cache',
     'packages/core',
     `packages/${pkg.replace('knoria-', '')}`,
   ]);
