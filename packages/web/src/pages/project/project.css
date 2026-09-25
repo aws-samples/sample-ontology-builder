@@ -1919,9 +1919,10 @@ button.sources-panel-preview:hover .mini-graph circle {
 }
 
 /* What the knowledge gained lately */
-.mini-graph [data-recent] {
-  stroke: var(--warning-ink);
+.mini-graph [data-recent='added'] {
+  stroke: var(--brand);
   stroke-width: 3;
+  filter: drop-shadow(0 0 5px rgb(var(--teal-rgb) / 80%));
 }
 
 .knowledge-recent {
@@ -1930,21 +1931,21 @@ button.sources-panel-preview:hover .mini-graph circle {
   gap: 7px;
   padding: 6px 10px;
   border-radius: 10px;
-  color: var(--warning-ink);
+  color: var(--brand);
   font-size: 12px;
   text-align: left;
 }
 
 .knowledge-recent:hover {
-  background: rgb(246 199 111 / 10%);
+  background: rgb(var(--teal-rgb) / 10%);
 }
 
 .knowledge-recent-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--warning-ink);
-  box-shadow: 0 0 0 4px rgb(246 199 111 / 18%);
+  background: var(--brand);
+  box-shadow: 0 0 0 4px rgb(var(--teal-rgb) / 20%);
 }
 
 /* Each version on the growth line opens what it changed */

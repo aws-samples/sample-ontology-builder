@@ -5,7 +5,7 @@ export default {
     profile: '프로파일',
     link: '관계 발견',
     interpret: '의미 해석',
-    publish: '검증·반영',
+    publish: '검증·적용',
   },
   summary: {
     catalog: '카탈로그 {{name}}',
@@ -62,7 +62,7 @@ export default {
       profile: '테이블마다 표본을 읽어 값의 분포를 잽니다',
       link: '값을 서로 비교해 실제로 이어지는 컬럼을 찾습니다',
       interpret: '테이블·컬럼의 의미와 계산할 지표를 정합니다',
-      publish: '지표를 실제로 실행해 보고 새 지식 버전으로 반영합니다',
+      publish: '지표를 실제로 실행해 보고 새 지식 버전으로 적용합니다',
     },
     tableStatus: {
       profiled: '완료',
@@ -77,7 +77,7 @@ export default {
       links: '조인 {{joins}}개 · 공유 값 {{shared}}개',
       interpreted: '{{count}}개 해석 · 지표 {{metrics}}개',
       interpreting: '{{done}}/{{total}}개 해석',
-      published: '지식 v{{version}} 반영',
+      published: '지식 v{{version}} 적용',
     },
     explain: {
       partialColumn: '일부 파일에서 {{column}} 컬럼을 읽지 못해 이 컬럼만 빼고 분석했습니다.',
@@ -165,8 +165,8 @@ export default {
     alsoAsked: '이렇게도 묻습니다',
     unknowns: '확정하지 못한 것: {{list}}',
     unused: '사용 안 함: {{list}}',
-    acceptProposal: '제안대로 바꾸기',
-    keepDefinition: '지금 정의 유지',
+    acceptProposal: '새 정의로 바꾸기',
+    keepDefinition: '기존 정의 그대로 두기',
     noJoins: '측정으로 확인된 연결이 없습니다.',
     pointsTo: '이 표가 가리키는 표',
     pointsToCaption: '이 표의 여러 행이 저 표의 한 행을 가리킵니다 (이름·기준정보를 가져옴).',

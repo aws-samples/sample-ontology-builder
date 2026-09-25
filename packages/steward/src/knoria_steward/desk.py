@@ -189,7 +189,7 @@ class Desk:
         except EditError as error:
             return {"error": str(error)[:2000]}
         self.proposal = proposal
-        return {"ok": "제안을 기록했습니다. 사람이 반영하거나 검토로 보내면 적용됩니다."}
+        return {"ok": "제안을 기록했습니다. 사람이 적용하거나 검토로 보내면 들어갑니다."}
 
     def ask(self, questions: list[Question]) -> dict[str, Any]:
         self.questions = questions

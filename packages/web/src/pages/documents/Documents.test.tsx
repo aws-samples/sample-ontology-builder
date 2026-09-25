@@ -212,7 +212,9 @@ test('a document reads beside its analysis: a claim lights its words, a proposal
   expect(document.querySelector('mark[data-active="true"]')).toHaveTextContent('운영은');
 
   await user.click(within(analysisPanel).getByRole('tab', { name: /제안/ }));
-  expect(await within(analysisPanel).findByText('이 문서에서 온 대기 변경 1')).toBeInTheDocument();
+  expect(
+    await within(analysisPanel).findByText('이 문서에서 온 검토 대기 제안 1'),
+  ).toBeInTheDocument();
   expect(within(analysisPanel).getByText('개념 추가: 팀')).toBeInTheDocument();
 });
 

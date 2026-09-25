@@ -2083,15 +2083,33 @@
   opacity: 1;
 }
 
-/* New lately: a warm ring, whatever else is lit */
-.graph-concept[data-recent] .graph-concept-body,
-.graph-table[data-recent] rect {
-  stroke: var(--warning-ink);
-  stroke-dasharray: 3 2;
+/* New lately, apart from any warning: a bright ring and glow when new, a faint ring when changed */
+.graph-concept[data-recent='added'] .graph-concept-body {
+  stroke: var(--brand);
+  stroke-width: 2.4;
+  filter: drop-shadow(0 0 8px rgb(var(--teal-rgb) / 70%));
 }
 
-.graph-term[data-recent] text {
-  fill: var(--warning-ink);
+.graph-concept[data-recent='changed'] .graph-concept-body {
+  stroke: rgb(var(--teal-rgb) / 100%);
+  stroke-width: 1.8;
+}
+
+.graph-table[data-recent='added'] rect {
+  stroke: var(--brand);
+  stroke-width: 2;
+  filter: drop-shadow(0 0 6px rgb(var(--teal-rgb) / 60%));
+}
+
+.graph-term[data-recent='added'] text {
+  fill: var(--brand);
+}
+
+.legend-concept.recent {
+  fill: rgb(var(--teal-rgb) / 22%);
+  stroke: var(--brand);
+  stroke-width: 2.4;
+  filter: drop-shadow(0 0 5px rgb(var(--teal-rgb) / 70%));
 }
 
 .graph-concept-body {

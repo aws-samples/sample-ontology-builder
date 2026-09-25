@@ -179,7 +179,7 @@ class QuestionRunner:
         words they taught that wait for review."""
         version = self.knowledge.active(project_id)
         if version is None:
-            raise LookupError("아직 반영된 지식이 없습니다.")
+            raise LookupError("아직 적용된 지식이 없습니다.")
         snapshot = load_snapshot(self.artifacts, version)
         if user is None:
             return snapshot
@@ -404,7 +404,7 @@ def ask(
 ) -> Question:
     require(projects, project_id, principal.sub, Role.VIEWER)
     if knowledge.active(project_id) is None:
-        raise HTTPException(409, "아직 반영된 지식이 없습니다. 소스 분석이 끝난 뒤 질문하세요.")
+        raise HTTPException(409, "아직 적용된 지식이 없습니다. 소스 분석이 끝난 뒤 질문하세요.")
     now = datetime.now(UTC)
     if body.conversation_id:
         conversation = _conversation_or_404(

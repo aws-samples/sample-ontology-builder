@@ -85,7 +85,7 @@ function renderPage(
               version: { version: 3, applied: 'automatic', created_at: '2026-09-24T00:00:00Z' },
               snapshot,
             })
-          : Response.json({ detail: '아직 반영된 지식이 없습니다.' }, { status: 404 });
+          : Response.json({ detail: '아직 적용된 지식이 없습니다.' }, { status: 404 });
       }
       if (url.endsWith('/reply')) {
         replies.push(JSON.parse(String(init?.body)));

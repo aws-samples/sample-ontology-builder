@@ -272,6 +272,13 @@ function GraphLegend({ scope }: { scope: KnowledgeScope }) {
           <strong>{t('graphLegend.isolated')}</strong>
           <span>{t('graphLegend.isolatedHint')}</span>
         </li>
+        <li className="legend-shape">
+          <svg width="34" height="22" aria-hidden="true">
+            <circle cx="17" cy="11" r="8" className="legend-concept recent" />
+          </svg>
+          <strong>{t('graphLegend.recent')}</strong>
+          <span>{t('graphLegend.recentHint')}</span>
+        </li>
         {LANES.map(({ lane, title }) => (
           <li key={lane} data-lane={lane} className="legend-shape">
             <svg width="34" height="14" aria-hidden="true">

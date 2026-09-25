@@ -148,7 +148,7 @@ export default {
     fromConversation: '会話から',
     fromDocument: 'ドキュメントから',
     proposal: '提案',
-    withdraw: '取り下げる',
+    withdraw: '取り消す',
     applyChosen: '選択した {{count}} 件を反映（v{{version}}）',
   },
   lists: {

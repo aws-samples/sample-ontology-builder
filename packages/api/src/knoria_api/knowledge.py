@@ -51,7 +51,7 @@ def active_knowledge(
     require(projects, project_id, principal.sub, Role.VIEWER)
     version = knowledge.active(project_id)
     if version is None:
-        raise HTTPException(404, "아직 반영된 지식이 없습니다.")
+        raise HTTPException(404, "아직 적용된 지식이 없습니다.")
     snapshot = load_snapshot(artifacts, version)
     return ActiveKnowledge(
         version=version, snapshot=visible(snapshot, projects.scope_of(project_id, principal.sub))
@@ -183,7 +183,7 @@ def restore_version(
     require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
     active = knowledge.active(project_id)
     if active is None:
-        raise HTTPException(409, "아직 반영된 지식이 없습니다.")
+        raise HTTPException(409, "아직 적용된 지식이 없습니다.")
     if number == active.version:
         raise HTTPException(409, "이미 지금 버전입니다.")
     earlier = load_snapshot(artifacts, _version(knowledge, project_id, number))

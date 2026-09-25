@@ -79,7 +79,7 @@ def _withdrawn(
     for change_id in proposal.replaces:
         change = pending_set(changes, chat.project_id, change_id)
         if change.author != user and not role.allows(Role.EDITOR):
-            raise HTTPException(403, "다른 사람의 제안은 편집 권한이 있어야 거둘 수 있습니다.")
+            raise HTTPException(403, "다른 사람의 제안은 편집 권한이 있어야 취소할 수 있습니다.")
         withdrawn.append(
             change.model_copy(
                 update={"status": "discarded", "decided_by": user, "decided_at": datetime.now(UTC)}
@@ -94,7 +94,7 @@ def _new_set(chat: KnowledgeChat, proposal: ChatProposal, user: str) -> ChangeSe
     return new_change_set(
         chat.project_id,
         proposal.changes,
-        title=f"지식 담당과의 대화: {proposal.summary}"[:120],
+        title=f"Knoria AI와의 대화: {proposal.summary}"[:120],
         author=user,
         base_version=chat.knowledge_version or 0,
         origin=f"chat:{chat.id}",

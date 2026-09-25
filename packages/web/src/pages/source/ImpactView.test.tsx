@@ -47,7 +47,7 @@ test('a confirmed question that would answer differently holds applying until it
     </QueryClientProvider>,
   );
   expect(await screen.findByText('어제 결제 건수')).toBeInTheDocument();
-  expect(screen.getByText('반영하면 (v8)')).toBeInTheDocument();
+  expect(screen.getByText('적용하면 (v8)')).toBeInTheDocument();
   expect(sent[0]).toEqual({ changes: [], applies: ['change-1'], run: false });
   expect(allowed).toHaveBeenLastCalledWith(false);
   await userEvent.click(screen.getByRole('checkbox'));

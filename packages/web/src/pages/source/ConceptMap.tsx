@@ -61,7 +61,7 @@ export function ConceptMap({
   /** Node ids (`c:…`, `t:…`) matching a search; the rest are dimmed. */
   highlight: Set<string> | null;
   /** Node ids new lately: ringed, apart from what is lit. */
-  recent?: Set<string>;
+  recent?: Map<string, 'added' | 'changed'>;
   onFocus: (focus: Focus) => void;
   onDrill: (drill: Drill) => void;
   onBackground: () => void;
@@ -165,7 +165,7 @@ export function ConceptMap({
           role: 'button',
           tabIndex: 0,
           'aria-pressed': selected === node.id,
-          'data-recent': recent?.has(node.id) || undefined,
+          'data-recent': recent?.get(node.id),
           onClick: () => pick(node),
           onKeyDown: press(() => pick(node)),
         };

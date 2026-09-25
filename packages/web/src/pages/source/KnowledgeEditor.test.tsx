@@ -59,9 +59,9 @@ test('an edit waits in the draft until it is reviewed and applied', async () => 
 
   expect(screen.getByText('변경 1개')).toBeInTheDocument();
   expect(sent).toEqual([]);
-  await userEvent.click(screen.getByRole('button', { name: '검토하고 반영' }));
+  await userEvent.click(screen.getByRole('button', { name: '검토하고 적용' }));
   expect(screen.getByText('매출: 이름 → 공통 매출')).toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: '반영하기 (v8)' }));
+  await userEvent.click(screen.getByRole('button', { name: '적용하기 (v8)' }));
   await vi.waitFor(() =>
     expect(sent).toEqual([
       {
@@ -131,10 +131,10 @@ test('words waiting for review are chosen and applied together as one version', 
       </DraftProvider>
     </QueryClientProvider>,
   );
-  expect(await screen.findByText('반영을 기다리는 변경 3')).toBeInTheDocument();
+  expect(await screen.findByText('검토 대기 제안 3')).toBeInTheDocument();
   expect(screen.getByText('용어 term_01: 게임')).toBeInTheDocument();
-  await userEvent.click(screen.getByLabelText('대화에서 배운 용어: 보류 반영에 포함'));
-  await userEvent.click(screen.getByRole('button', { name: '선택한 2건 반영 (v8)' }));
+  await userEvent.click(screen.getByLabelText('대화에서 배운 용어: 보류 적용에 포함'));
+  await userEvent.click(screen.getByRole('button', { name: '선택한 2건 적용 (v8)' }));
   await vi.waitFor(() => expect(sent).toEqual([{ ids: ['c-1', 'c-2'] }]));
 });
 

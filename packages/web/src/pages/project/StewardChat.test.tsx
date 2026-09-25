@@ -153,7 +153,7 @@ test('a conversation about a document streams, and an editor applies what it pro
   await userEvent.click(screen.getByRole('button', { name: 'open' }));
 
   expect(screen.getByText('memo.md')).toBeInTheDocument();
-  const box = screen.getByLabelText('지식 담당에게');
+  const box = screen.getByLabelText('Knoria AI에게');
   await userEvent.type(box, '제안 정리해 줘{Enter}');
 
   expect(await screen.findByText('겹치는 대기 변경을 묶었습니다. 반영할까요?')).toBeInTheDocument();
@@ -170,8 +170,8 @@ test('a conversation about a document streams, and an editor applies what it pro
   expect(await screen.findByText("문서 'memo.md'에서 제안")).toBeInTheDocument();
   expect(screen.getByText('중복')).toBeInTheDocument();
 
-  await userEvent.click(screen.getByRole('button', { name: '반영하기 (v15)' }));
-  expect(await screen.findByText('지식 v15로 반영했습니다')).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '적용하기 (v15)' }));
+  expect(await screen.findByText('지식 v15로 적용했습니다')).toBeInTheDocument();
   expect(sent[1].url).toBe('/api/projects/p1/knowledge/chats/chat-1/messages/1/apply');
 });
 
@@ -225,7 +225,7 @@ test("the steward asks with choices; a pick, or the person's own words, is the a
     </QueryClientProvider>,
   );
   await userEvent.click(screen.getByRole('button', { name: 'open' }));
-  await userEvent.type(screen.getByLabelText('지식 담당에게'), '캐릭터{Enter}');
+  await userEvent.type(screen.getByLabelText('Knoria AI에게'), '캐릭터{Enter}');
 
   // Markdown is drawn, not shown as asterisks.
   expect(await screen.findByText('두 문서', { selector: 'strong' })).toBeInTheDocument();
@@ -251,12 +251,12 @@ test('the steward folds to its mark and opens again with the conversation kept',
     </QueryClientProvider>,
   );
   await userEvent.click(screen.getByRole('button', { name: 'open' }));
-  const box = screen.getByLabelText('지식 담당에게');
+  const box = screen.getByLabelText('Knoria AI에게');
   await userEvent.type(box, '쓰던 말');
   await userEvent.click(screen.getByRole('button', { name: '접기' }));
-  expect(screen.queryByLabelText('지식 담당에게')).not.toBeVisible();
-  await userEvent.click(screen.getByRole('button', { name: '지식 담당 펼치기' }));
-  expect(screen.getByLabelText('지식 담당에게')).toHaveValue('이 문서 쓰던 말');
+  expect(screen.queryByLabelText('Knoria AI에게')).not.toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: 'Knoria AI 펼치기' }));
+  expect(screen.getByLabelText('Knoria AI에게')).toHaveValue('이 문서 쓰던 말');
 });
 
 test('what the person says shows at once and the box empties, before the steward answers', async () => {
@@ -280,13 +280,13 @@ test('what the person says shows at once and the box empties, before the steward
     </QueryClientProvider>,
   );
   await userEvent.click(screen.getByRole('button', { name: 'open' }));
-  const box = screen.getByLabelText('지식 담당에게');
+  const box = screen.getByLabelText('Knoria AI에게');
   await userEvent.type(box, '왜 이러는 건데{Enter}');
   expect(box).toHaveValue('');
   expect(screen.getByText('이 문서 왜 이러는 건데')).toBeInTheDocument();
-  expect(screen.getByRole('status')).toHaveTextContent('지식 담당에게 전하는 중');
+  expect(screen.getByRole('status')).toHaveTextContent('Knoria AI에게 전하는 중');
   answer(streamed([{ type: 'chat', chat: heard }]));
   // Heard: the recorded conversation shows it, once, and no longer the words sent.
-  await vi.waitFor(() => expect(screen.queryByText('지식 담당에게 전하는 중')).toBeNull());
+  await vi.waitFor(() => expect(screen.queryByText('Knoria AI에게 전하는 중')).toBeNull());
   expect(screen.getAllByText('이 문서 왜 이러는 건데')).toHaveLength(1);
 });

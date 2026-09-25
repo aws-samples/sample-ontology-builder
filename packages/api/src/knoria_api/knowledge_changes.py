@@ -49,7 +49,7 @@ router = APIRouter(prefix="/projects/{project_id}/knowledge/changes", tags=["kno
 def _active(knowledge, artifacts, project_id: str):
     version = knowledge.active(project_id)
     if version is None:
-        raise HTTPException(409, "아직 반영된 지식이 없습니다.")
+        raise HTTPException(409, "아직 적용된 지식이 없습니다.")
     return load_snapshot(artifacts, version)
 
 
@@ -111,7 +111,7 @@ def propose(
     _, role = require(projects, project_id, principal.sub, Role.VIEWER)
     if body.apply and not role.allows(Role.EDITOR):
         raise HTTPException(
-            403, "지식을 바로 반영하려면 편집 권한이 필요합니다. 제안으로 보내세요."
+            403, "지식을 바로 적용하려면 편집 권한이 필요합니다. 제안으로 보내세요."
         )
     snapshot = _active(knowledge, artifacts, project_id)
     try:
@@ -197,7 +197,7 @@ def discard(
     _, role = require(projects, project_id, principal.sub, Role.VIEWER)
     change = pending_set(changes, project_id, change_id)
     if change.author != principal.sub and not role.allows(Role.EDITOR):
-        raise HTTPException(403, "다른 사람의 제안은 편집 권한이 있어야 거둘 수 있습니다.")
+        raise HTTPException(403, "다른 사람의 제안은 편집 권한이 있어야 취소할 수 있습니다.")
     discarded = change.model_copy(
         update={"status": "discarded", "decided_by": principal.sub, "decided_at": datetime.now(UTC)}
     )

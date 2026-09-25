@@ -95,6 +95,8 @@ export default {
       'A faint arrow is a relation the analysis judged (not a join measured by comparing values)',
     isolated: 'Dashed circle',
     isolatedHint: 'A concept connected to no other concept',
+    recent: 'Glowing circle',
+    recentHint: 'A concept new this week; one that changed has a slightly brighter edge.',
     table: '{{title}} table',
     tableHint: 'A table that records the concept',
     term: 'Learned term',
@@ -124,7 +126,7 @@ export default {
     codeGroupHint: 'Only the codes of this group in the shared code table are joined.',
   },
   concept: {
-    widen: 'Widen this concept with the steward',
+    widen: 'Widen this concept with Knoria AI',
     widenSeed:
       'Find relations, terms or metrics about {{label}} that documents and waiting changes suggest. ',
     kind: 'Concept',

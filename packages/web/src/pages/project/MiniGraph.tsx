@@ -10,7 +10,7 @@ export function MiniGraph({
 }: {
   snapshot: KnowledgeSnapshot;
   /** Nodes that are new lately, lit. */
-  recent?: Set<string>;
+  recent?: Map<string, 'added' | 'changed'>;
 }) {
   const layout = useMemo(
     () => layoutGraph(conceptGraph(snapshot, snapshot.tables), snapshot.tables),
@@ -37,7 +37,7 @@ export function MiniGraph({
             cx={node.x}
             cy={node.y}
             r={node.r}
-            data-recent={recent?.has(node.id) || undefined}
+            data-recent={recent?.get(node.id)}
           />
         ) : node.kind === 'table' ? (
           <rect
@@ -48,7 +48,7 @@ export function MiniGraph({
             height={18}
             rx={5}
             data-lane={laneOf(tables.get(node.ref)!)}
-            data-recent={recent?.has(node.id) || undefined}
+            data-recent={recent?.get(node.id)}
           />
         ) : (
           <circle
@@ -57,7 +57,7 @@ export function MiniGraph({
             cy={node.y}
             r={7}
             data-kind="term"
-            data-recent={recent?.has(node.id) || undefined}
+            data-recent={recent?.get(node.id)}
           />
         ),
       )}

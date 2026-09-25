@@ -158,7 +158,7 @@ export function KnowledgePanel({
         }).length
       : 0;
   const repeated = overlapping(changes.filter((c) => c.status === 'pending')).length;
-  const lit = snapshot ? reachedNodes(recent, snapshot) : new Set<string>();
+  const lit = snapshot ? reachedNodes(recent, snapshot) : undefined;
   const gained = (['concept', 'relation_type', 'metric', 'term'] as const)
     .map((kind) => ({
       kind,

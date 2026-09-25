@@ -299,21 +299,31 @@ export type VersionChanges = {
   reached: Reached[];
 };
 
-/** The graph nodes a reached record lights: its concept, term or table. */
-export function reachedNodes(reached: Reached[], snapshot: KnowledgeSnapshot): Set<string> {
-  const nodes = new Set<string>();
+/**
+ * The graph nodes a reached record lights (its concept, term or table), each as new or as
+ * changed; a node both new and changed is new.
+ */
+export function reachedNodes(
+  reached: Reached[],
+  snapshot: KnowledgeSnapshot,
+): Map<string, 'added' | 'changed'> {
+  const nodes = new Map<string, 'added' | 'changed'>();
+  const light = (node: string, how: Reached['how']) => {
+    if (how === 'added') nodes.set(node, 'added');
+    else if (!nodes.has(node)) nodes.set(node, 'changed');
+  };
   for (const r of reached) {
-    if (r.kind === 'concept') nodes.add(`c:${r.id}`);
-    else if (r.kind === 'term') nodes.add(`w:${r.id}`);
+    if (r.kind === 'concept') light(`c:${r.id}`, r.how);
+    else if (r.kind === 'term') light(`w:${r.id}`, r.how);
     else if (r.kind === 'metric') {
       const metric = snapshot.metrics.find((m) => m.id === r.id);
-      if (metric) nodes.add(`t:${metric.table}`);
+      if (metric) light(`t:${metric.table}`, 'changed');
     } else if (r.kind === 'relation') {
       const relation = snapshot.concept_relations?.find((c) => c.id === r.id);
-      if (relation) [relation.subject, relation.object].forEach((c) => nodes.add(`c:${c}`));
+      if (relation) [relation.subject, relation.object].forEach((c) => light(`c:${c}`, 'changed'));
     } else if (r.kind === 'relation_type') {
       const kind = snapshot.relation_types?.find((k) => k.name === r.id);
-      if (kind) [kind.domain, kind.range].forEach((c) => nodes.add(`c:${c}`));
+      if (kind) [kind.domain, kind.range].forEach((c) => light(`c:${c}`, 'changed'));
     }
   }
   return nodes;

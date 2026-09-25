@@ -115,7 +115,7 @@ export default {
     noRelations: 'この文書から読み取った関係はありません。',
     proposalsIntro:
       'この文書には、ナレッジにない概念・関係が含まれています。反映すると、他の文書でも同じ概念として読み取ります。各提案の根拠をクリックして原文で確認してください。',
-    discussTitle: 'ナレッジ担当と確認する',
+    discussTitle: 'Knoria AIと確認する',
     discussNote:
       '既存のナレッジ・他の文書・保留中の変更と照らし合わせ、まとめたり修正したりして反映します',
     newConcept: '新しい概念',

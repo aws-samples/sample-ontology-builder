@@ -131,7 +131,7 @@ def impact(
     require_whole_data(projects, project_id, principal.sub)
     version = knowledge.active(project_id)
     if version is None:
-        raise HTTPException(409, "아직 반영된 지식이 없습니다.")
+        raise HTTPException(409, "아직 적용된 지식이 없습니다.")
     before = load_snapshot(artifacts, version)
     together = [c for i in body.applies for c in pending_set(changes, project_id, i).changes]
     try:

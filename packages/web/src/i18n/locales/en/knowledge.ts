@@ -149,7 +149,7 @@ export default {
     fromConversation: 'From a conversation',
     fromDocument: 'From a document',
     proposal: 'Proposal',
-    withdraw: 'Withdraw',
+    withdraw: 'Cancel',
     applyChosen: 'Apply {{count}} selected (v{{version}})',
   },
   lists: {

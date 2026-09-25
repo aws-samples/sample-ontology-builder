@@ -80,6 +80,8 @@ export default {
     stated: '薄い矢印は分析が判断した関係です (値を比較して測定した結合ではありません)',
     isolated: '点線の円',
     isolatedHint: '他の概念とつながっていない概念',
+    recent: '光る円',
+    recentHint: 'この7日間に新しくできた概念です。変わった概念は縁が少し明るくなります。',
     table: '{{title}}テーブル',
     tableHint: 'その概念を記録するテーブル',
     term: '学習した用語',
@@ -108,7 +110,7 @@ export default {
     codeGroupHint: '共通コード表のうち、このグループのコードだけを結合します。',
   },
   concept: {
-    widen: 'ナレッジ担当とこの概念を広げる',
+    widen: 'Knoria AIとこの概念を広げる',
     widenSeed: '{{label}} について、文書と保留中の変更から追加できる関係・用語・指標を探して。 ',
     kind: '概念',
     tabOverview: '概要',

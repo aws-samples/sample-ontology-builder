@@ -121,7 +121,7 @@ export default {
     noRelations: 'No relations were read in this document.',
     proposalsIntro:
       'This document mentions concepts and relations the knowledge does not have. Once applied, other documents are read with them too. Open the evidence of each proposal to check it in the source.',
-    discussTitle: 'Review with the knowledge steward',
+    discussTitle: 'Review with Knoria AI',
     discussNote:
       'Compares them with existing knowledge, other documents and pending changes, then merges or fixes them before applying',
     newConcept: 'New concept',
