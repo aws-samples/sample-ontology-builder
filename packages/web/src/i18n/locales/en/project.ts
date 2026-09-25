@@ -230,6 +230,13 @@ export default {
     empty: 'Your conversations appear here once you ask.',
   },
   desk: {
+    waiting: {
+      idle: 'The answer opens here when it comes',
+      making: 'Making the answer',
+      data: 'Sort and filter the result, take it as CSV, or copy its SQL',
+      next: 'What to ask next, from what the knowledge has',
+      basis: 'The metrics, tables and terms it used, lit on the knowledge graph',
+    },
     title: 'Answer desk',
     shelf: 'Results of this conversation',
     empty:
@@ -260,7 +267,30 @@ export default {
       rules: 'Left out',
       noSpec:
         'Another path answered this without a QuerySpec; its basis is the SQL on the answer card.',
+      openFlow: 'See how it was made',
       openGraph: 'Open in the knowledge graph',
     },
+  },
+  basis: {
+    title: 'How this answer was made',
+    engine: {
+      queryspec: 'Checked path · QuerySpec',
+      ontop: 'Ontop (SPARQL)',
+      direct: 'SQL the model wrote',
+    },
+    terms: 'Words read',
+    measures: 'Counted',
+    adHoc: 'A figure made for this question',
+    bySql: 'Counted by the SQL itself',
+    tables: 'Tables read',
+    noTables: 'No table of the knowledge was found',
+    shape: 'Broken down and filtered',
+    breakdown: 'breakdown',
+    condition: 'condition',
+    leftOut: 'always left out',
+    result: 'Result',
+    rows: '{{count}} rows',
+    scanned: '{{size}} read',
+    version: 'answered on knowledge v{{version}}',
   },
 } satisfies Messages<typeof ko>;

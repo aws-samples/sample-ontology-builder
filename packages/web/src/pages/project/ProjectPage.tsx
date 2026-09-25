@@ -274,16 +274,15 @@ function Questions({
           </div>
         </form>
       </main>
-      {current && (
-        <AnswerDesk
-          answered={answered}
-          picked={onDesk}
-          snapshot={knowledge.data?.snapshot}
-          onPick={setPicked}
-          onAsk={send}
-          onOpenKnowledge={onOpenKnowledge}
-        />
-      )}
+      <AnswerDesk
+        answered={answered}
+        picked={onDesk}
+        snapshot={knowledge.data?.snapshot}
+        onPick={setPicked}
+        onAsk={send}
+        onOpenKnowledge={onOpenKnowledge}
+        waiting={ask.isPending || last?.status === 'running'}
+      />
       <ConversationMenu
         conversations={conversations.data?.conversations ?? []}
         current={current}

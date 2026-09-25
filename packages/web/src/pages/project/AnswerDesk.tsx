@@ -1,9 +1,20 @@
-import { ArrowDownUp, Check, Copy, Download, GitBranch, Search, Sparkles } from 'lucide-react';
+import {
+  ArrowDownUp,
+  Check,
+  Copy,
+  Download,
+  GitBranch,
+  Search,
+  Sparkles,
+  Table2,
+} from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { KnowledgeSnapshot, TableKnowledge } from '../../lib/knowledge';
 import type { Answer, Question } from '../../lib/questions';
+import { answerTables } from '../../lib/answer-basis';
 import type { AnswerTrace } from '../source/knowledge-search';
+import { AnswerBasisDialog } from './AnswerBasisDialog';
 import './answer-desk.css';
 
 type Tab = 'data' | 'next' | 'basis';
@@ -34,19 +45,7 @@ function download(name: string, text: string) {
 }
 
 /** The table a metric id (`database.table.metric`) is counted on. */
-const tableOfMetric = (id: string) => id.split('.').slice(0, -1).join('.');
-
-/** The tables the answer counted on: its metrics', breakdowns' and conditions'. */
-function tablesOf(answer: Answer, snapshot: KnowledgeSnapshot | undefined): TableKnowledge[] {
-  if (!snapshot || !answer.spec) return [];
-  const ids = new Set(
-    answer.spec.measures.flatMap((m) => (m.metric ? [tableOfMetric(m.metric)] : [])),
-  );
-  answer.spec.dimensions.forEach((d) => ids.add(d.table));
-  // An aggregate made for the question names no metric; its conditions name the table.
-  (answer.spec.filters ?? []).forEach((f) => ids.add(f.table));
-  return snapshot.tables.filter((t) => ids.has(t.id));
-}
+const tablesOf = answerTables;
 
 /**
  * What to ask next, from the knowledge: the ways its table (and the tables it points at)
@@ -191,15 +190,18 @@ function DataTab({ answer }: { answer: Answer }) {
 }
 
 function BasisTab({
+  question,
   answer,
   snapshot,
   onOpenKnowledge,
 }: {
+  question: Question;
   answer: Answer;
   snapshot: KnowledgeSnapshot | undefined;
   onOpenKnowledge: (trace: AnswerTrace) => void;
 }) {
   const { t } = useTranslation('project');
+  const [flow, setFlow] = useState(false);
   const spec = answer.spec;
   const tables = tablesOf(answer, snapshot);
   const rules = tables.flatMap((table) =>
@@ -249,21 +251,75 @@ function BasisTab({
             ))}
         </dl>
       )}
-      <button
-        type="button"
-        className="desk-link"
-        onClick={() =>
-          onOpenKnowledge({
-            title:
-              answer.question.length > 40 ? `${answer.question.slice(0, 40)}…` : answer.question,
-            tables: tables.map((table) => table.id),
-            terms: [...(spec?.used_terms ?? []), ...(spec?.assumed_terms ?? []).map((a) => a.term)],
-          })
-        }
-      >
-        <GitBranch size={13} aria-hidden="true" />
-        {t('desk.basis.openGraph')}
+      <button type="button" className="desk-flow" onClick={() => setFlow(true)}>
+        <GitBranch size={14} aria-hidden="true" />
+        {t('desk.basis.openFlow')}
       </button>
+      {flow && (
+        <AnswerBasisDialog
+          question={question}
+          snapshot={snapshot}
+          onClose={() => setFlow(false)}
+          onOpenGraph={(tableIds, terms) => {
+            setFlow(false);
+            onOpenKnowledge({
+              title:
+                answer.question.length > 40 ? `${answer.question.slice(0, 40)}…` : answer.question,
+              tables: tableIds,
+              terms,
+            });
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * The desk before an answer: a faint desk of its own shape, shimmering, and what it
+ * will hold coming up one by one; faster while an answer is being made.
+ */
+function DeskWaiting({ waiting }: { waiting: boolean }) {
+  const { t } = useTranslation('project');
+  const features = [
+    { icon: Table2, key: 'data' },
+    { icon: Sparkles, key: 'next' },
+    { icon: GitBranch, key: 'basis' },
+  ] as const;
+  return (
+    <div className="desk-waiting" data-waiting={waiting || undefined}>
+      <div className="desk-waiting-mark" aria-hidden="true">
+        <span className="desk-waiting-ring" />
+        <span className="desk-waiting-ring second" />
+        <img src="/brand-mark.svg" alt="" />
+      </div>
+      <p className="desk-waiting-title">
+        {waiting ? t('desk.waiting.making') : t('desk.waiting.idle')}
+      </p>
+      <div className="desk-ghost" aria-hidden="true">
+        <div className="desk-ghost-tabs">
+          <span />
+          <span />
+          <span />
+        </div>
+        {[72, 54, 88, 40, 64].map((width, i) => (
+          <div key={i} className="desk-ghost-row" style={{ animationDelay: `${i * 90}ms` }}>
+            <span style={{ width: `${width}%` }} />
+            <span />
+          </div>
+        ))}
+      </div>
+      <ul className="desk-waiting-features">
+        {features.map(({ icon: Icon, key }, i) => (
+          <li key={key} style={{ animationDelay: `${300 + i * 180}ms` }}>
+            <Icon size={15} aria-hidden="true" />
+            <span>
+              <strong>{t(`desk.tab.${key}`)}</strong>
+              <small>{t(`desk.waiting.${key}`)}</small>
+            </span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -280,7 +336,10 @@ export function AnswerDesk({
   onPick,
   onAsk,
   onOpenKnowledge,
+  waiting = false,
 }: {
+  /** A question of the conversation is being answered. */
+  waiting?: boolean;
   /** The conversation's answered questions, oldest first. */
   answered: Question[];
   picked: Question | undefined;
@@ -295,7 +354,7 @@ export function AnswerDesk({
   if (!picked || !answer) {
     return (
       <aside className="answer-desk" aria-label={t('desk.title')}>
-        <p className="desk-empty">{t('desk.empty')}</p>
+        <DeskWaiting waiting={waiting} />
       </aside>
     );
   }
@@ -352,7 +411,12 @@ export function AnswerDesk({
             <p className="desk-empty">{t('desk.noNext')}</p>
           ))}
         {tab === 'basis' && (
-          <BasisTab answer={answer} snapshot={snapshot} onOpenKnowledge={onOpenKnowledge} />
+          <BasisTab
+            question={picked}
+            answer={answer}
+            snapshot={snapshot}
+            onOpenKnowledge={onOpenKnowledge}
+          />
         )}
       </div>
     </aside>

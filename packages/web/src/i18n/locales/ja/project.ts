@@ -219,6 +219,13 @@ export default {
     empty: '質問すると会話がここに残ります。',
   },
   desk: {
+    waiting: {
+      idle: '回答が出るとここに広がります',
+      making: '回答を作っています',
+      data: '結果を並べ替え・絞り込み、CSV で持ち出すか SQL をコピーします',
+      next: 'ナレッジにある基準で、続けて聞けることを提案します',
+      basis: '使った指標・テーブル・用語を見て、ナレッジグラフで照らします',
+    },
     title: '回答ワークデスク',
     shelf: 'この会話の結果',
     empty:
@@ -249,7 +256,30 @@ export default {
       rules: '除外したもの',
       noSpec:
         'この回答は QuerySpec を使わず別の経路で答えました。根拠は回答カードの SQL にあります。',
+      openFlow: '根拠の流れを見る',
       openGraph: 'ナレッジグラフで見る',
     },
+  },
+  basis: {
+    title: 'この回答はこうして出ました',
+    engine: {
+      queryspec: '検証済みの経路 · QuerySpec',
+      ontop: 'Ontop (SPARQL)',
+      direct: 'モデルが直接書いた SQL',
+    },
+    terms: '読んだ言葉',
+    measures: '数えたもの',
+    adHoc: 'この質問のために作った計算',
+    bySql: 'SQL が直接計算',
+    tables: '読んだテーブル',
+    noTables: 'ナレッジのテーブルが見つかりませんでした',
+    shape: '分けて絞り込んだもの',
+    breakdown: '基準',
+    condition: '条件',
+    leftOut: '常に除外して数えるもの',
+    result: '結果',
+    rows: '{{count}} 行',
+    scanned: '{{size}} 読み込み',
+    version: 'ナレッジ v{{version}} で回答',
   },
 } satisfies Messages<typeof ko>;
