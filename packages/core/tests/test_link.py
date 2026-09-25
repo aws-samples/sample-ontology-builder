@@ -388,3 +388,43 @@ def test_a_time_does_not_name_codes():
         rows=3,
     )
     assert label_column(dictionary, "code", set()) == "name"
+
+
+def test_integer_keys_counted_from_one_join_only_where_their_names_point():
+    n = 60
+    players = table("players", [column("player_id", [str(i) for i in range(1, n + 1)])], rows=n)
+    games = table(
+        "games", [column("game_id", ["1", "2", "3", "4"]), column("name", list("abcd"))], rows=4
+    )
+    events = table(
+        "events",
+        [
+            column("event_id", [str(i) for i in range(1, 3 * n + 1)]),
+            column("player_id", [str(i % n + 1) for i in range(40)], counts=[3] * 40),
+            column("game_id", ["1", "2", "3", "4"], counts=[45, 45, 45, 45]),
+            column("playtime_min", [str(i) for i in range(1, 41)], counts=[4] * 40),
+        ],
+        rows=3 * n,
+    )
+    for profile in (players, games, events):
+        for c in profile.columns:
+            c.type = "bigint"
+    found = {
+        (r.child_table, r.pairs[0].child, r.parent_table, r.pairs[0].parent)
+        for r in discover([players, games, events], {}, no_query, measure=False).relationships
+    }
+    # The references their names make, and nothing that overlaps by count alone.
+    assert found == {
+        ("db.events", "player_id", "db.players", "player_id"),
+        ("db.events", "game_id", "db.games", "game_id"),
+    }
+
+    from knoria_core.analysis.link import names_agree
+
+    def col(name, table_name):
+        return type("C", (), {"name": name, "table": table_name})()
+
+    assert names_agree(col("buyer_player_id", "t"), col("player_id", "players"))
+    assert names_agree(col("guild_member_id", "t"), col("id", "guild_members"))
+    assert not names_agree(col("id", "guild_members"), col("id", "player_daily"))
+    assert not names_agree(col("playtime_min", "t"), col("player_id", "players"))

@@ -278,6 +278,49 @@ class Relationship(BaseModel):
 Candidate = tuple[Column, Column, Evidence]
 
 
+def _singular(name: str) -> str:
+    if name.endswith("ies"):
+        return name[:-3] + "y"
+    if name.endswith(("sses", "ches", "shes", "xes")):
+        return name[:-2]
+    return name[:-1] if name.endswith("s") and not name.endswith("ss") else name
+
+
+def names_agree(child: Column, parent: Column) -> bool:
+    """Whether the child column's name points at the parent column: the same name
+    (player_id -> player_id), a role before it (buyer_player_id -> player_id), or the
+    parent table's name before `id` (guild_member_id -> guild_members.id). Two columns
+    both called `id` are each their own table's row number, not a reference."""
+    c, p = child.name.lower(), parent.name.lower()
+    if p != "id" and (c == p or c.endswith(f"_{p}")):
+        return True
+    stem = _singular(parent.table.lower())
+    names = {stem, stem.rsplit("_", 1)[-1]}
+    return p in {"id", f"{stem}_id"} and any(c in {f"{n}_id", f"{n}id"} for n in names)
+
+
+def _integer_pair(child: Column, parent: Column) -> bool:
+    return _integer(child) and _integer(parent)
+
+
+def _name_candidates(columns: list[Column], known: set[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Integer keys whose names point at a parent key, compared on every value they
+    hold: a small key (a game id of 1 to 4) holds values found everywhere, which the
+    comparison by value set aside as widespread."""
+    found = []
+    for i, child in enumerate(columns):
+        for j, parent in enumerate(columns):
+            if (
+                (i, j) not in known
+                and child.table_id != parent.table_id
+                and _integer_pair(child, parent)
+                and parent.unique
+                and names_agree(child, parent)
+            ):
+                found.append((i, j))
+    return found
+
+
 def find_candidates(columns: list[Column]) -> tuple[list[Candidate], list[Candidate]]:
     """Child -> parent pairs across tables whose child values are contained in the parent.
 
@@ -296,9 +339,18 @@ def find_candidates(columns: list[Column]) -> tuple[list[Candidate], list[Candid
                     pairs.add((i, j))
     keyed: list[Candidate] = []
     partial: list[Candidate] = []
-    for i, j in sorted(pairs):
+    named = set(_name_candidates(columns, pairs))
+    for i, j in sorted(pairs | named):
         child, parent = columns[i], columns[j]
-        shared, share = compare(child, parent)
+        # Integer keys counted from 1 contain one another by value alone (player 1..4000
+        # within event 1..40000): between integers, only a name pointing at the key is
+        # evidence, and the measurement then decides.
+        if _integer_pair(child, parent) and not names_agree(child, parent):
+            continue
+        if (i, j) in named:
+            shared, share = _compare_all(child, parent)
+        else:
+            shared, share = compare(child, parent)
         if share < MIN_CONTAINMENT or shared < MIN_SHARED:
             continue
         evidence = Evidence(
@@ -357,6 +409,16 @@ def composites(
                 )
             )
     return relationships
+
+
+def _compare_all(child: Column, parent: Column) -> tuple[int, float]:
+    """compare() over every value the profiles hold, widespread ones included."""
+    a = {v.value for v in child.profile.values} - SENTINELS
+    b = {v.value for v in parent.profile.values} - SENTINELS
+    if not a:
+        return 0, 0.0
+    shared = len(a & b)
+    return shared, shared / len(a)
 
 
 def _integer(column: Column) -> bool:
