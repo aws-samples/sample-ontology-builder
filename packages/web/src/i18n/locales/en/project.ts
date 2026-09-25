@@ -220,8 +220,8 @@ export default {
     rememberHint:
       'Once reviewed and applied, everyone’s questions use it. Left unticked, only this question does.',
     needsEdit: 'Adding knowledge needs edit access.',
-    saving: 'Asking',
-    answerAndAsk: 'Ask again with this answer',
+    saving: 'Answering',
+    answerAndAsk: 'Answer',
   },
   conversations: {
     history: 'Conversations',

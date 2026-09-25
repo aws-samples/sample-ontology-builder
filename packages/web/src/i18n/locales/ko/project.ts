@@ -206,8 +206,8 @@ export default {
     rememberHint:
       '검토를 거쳐 적용되면 다음 질문부터 모두가 씁니다. 두지 않으면 이 질문에만 씁니다.',
     needsEdit: '지식을 더하려면 편집 권한이 필요합니다.',
-    saving: '묻는 중',
-    answerAndAsk: '이 답으로 다시 묻기',
+    saving: '답하는 중',
+    answerAndAsk: '답하기',
   },
   conversations: {
     history: '대화 이력',

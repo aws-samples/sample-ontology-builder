@@ -209,8 +209,8 @@ export default {
     rememberHint:
       'レビューを経て反映されると、次の質問から全員が使います。チェックしなければこの質問だけに使います。',
     needsEdit: 'ナレッジを追加するには編集権限が必要です。',
-    saving: '質問中',
-    answerAndAsk: 'この回答でもう一度聞く',
+    saving: '回答中',
+    answerAndAsk: '回答する',
   },
   conversations: {
     history: '会話履歴',

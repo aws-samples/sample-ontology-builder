@@ -270,7 +270,7 @@ test('an unknown word is asked back; the answer serves the question, kept only w
   const keep = screen.getByRole('checkbox', { name: /"term_01"의 뜻을 지식에 기억하기/ });
   expect(keep).not.toBeChecked();
   await userEvent.click(keep);
-  await userEvent.click(screen.getByRole('button', { name: '이 답으로 다시 묻기' }));
+  await userEvent.click(screen.getByRole('button', { name: '답하기' }));
   await vi.waitFor(() => expect(replies).toEqual([{ option: 0, remember: true }]));
 });
 
@@ -301,6 +301,6 @@ test('a value the question left open is chosen for that question alone', async (
   expect(screen.queryByRole('checkbox')).toBeNull();
   // A viewer answers their own question too.
   await userEvent.click(screen.getAllByRole('radio')[0]);
-  await userEvent.click(screen.getByRole('button', { name: '이 답으로 다시 묻기' }));
+  await userEvent.click(screen.getByRole('button', { name: '답하기' }));
   await vi.waitFor(() => expect(replies).toEqual([{ option: 0, remember: false }]));
 });
