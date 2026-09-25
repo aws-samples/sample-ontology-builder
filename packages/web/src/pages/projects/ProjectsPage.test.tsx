@@ -119,7 +119,7 @@ test('an owner renames a project and deletes one only after typing its name', as
   const calls: { method: string; body: unknown }[] = [];
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (url: string, init?: RequestInit) => {
+    vi.fn(async (_url: string, init?: RequestInit) => {
       const method = init?.method ?? 'GET';
       if (method !== 'GET') calls.push({ method, body: JSON.parse(String(init?.body)) });
       if (method === 'PATCH') {
