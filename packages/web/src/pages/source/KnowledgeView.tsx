@@ -28,6 +28,8 @@ import {
   foundTables,
   listNodes,
   searchKnowledge,
+  traceNodes,
+  type AnswerTrace,
 } from './knowledge-search';
 
 export function useKnowledge(projectId: string) {
@@ -92,6 +94,7 @@ export function KnowledgeView({
   onOpenDocument,
   initial,
   initialVersion,
+  trace,
 }: {
   projectId: string;
   sourceId?: string;
@@ -104,12 +107,15 @@ export function KnowledgeView({
   initial?: View;
   /** Opened on this version, with what it changed (a point on the growth line). */
   initialVersion?: number;
+  /** Opened on what an answer was counted from, lit on the map. */
+  trace?: AnswerTrace;
 }) {
   const { t } = useTranslation('concepts');
   const active = useKnowledge(projectId);
   // An earlier version, looked back at: read only, without what waits for the active one.
   const [at, setAt] = useState<number | null>(initialVersion ?? null);
   const [told, setTold] = useState(initialVersion !== undefined);
+  const [shownTrace, setShownTrace] = useState<AnswerTrace | null>(trace ?? null);
   const versions = useQuery({
     queryKey: ['knowledge-versions', projectId],
     queryFn: () => knowledgeApi.versions(projectId),
@@ -181,7 +187,8 @@ export function KnowledgeView({
   const found = searchKnowledge(scope, search);
   // A list opened lights what it lists on the map; a search lights what it found.
   const listed = current?.kind === 'list' ? current.list : null;
-  const lit = listed ? listNodes(listed, scope) : null;
+  const traced = !listed && shownTrace ? traceNodes(shownTrace, scope) : null;
+  const lit = listed ? listNodes(listed, scope) : traced;
   const graphHighlight = found ? foundNodes(found) : (lit?.nodes ?? null);
   const highlight = found ? foundTables(found) : (lit?.tables ?? null);
   const { version } = knowledge.data;
@@ -351,6 +358,19 @@ export function KnowledgeView({
       )}
       <div className="knowledge-body">
         <div className="knowledge-canvas">
+          {traced && shownTrace && !found && !view.drill && (
+            <p className="knowledge-lit" role="status">
+              <span className="knowledge-lit-dot" aria-hidden="true" />
+              {t('view.litAnswer', { count: traced.count, title: shownTrace.title })}
+              <button
+                type="button"
+                aria-label={t('view.litClear')}
+                onClick={() => setShownTrace(null)}
+              >
+                <X size={13} aria-hidden="true" />
+              </button>
+            </p>
+          )}
           {listed && lit && !found && !view.drill && (
             <p className="knowledge-lit" role="status">
               <span className="knowledge-lit-dot" aria-hidden="true" />
