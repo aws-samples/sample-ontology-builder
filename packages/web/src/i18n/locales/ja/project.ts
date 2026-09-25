@@ -186,6 +186,7 @@ export default {
     welcomeCaption: 'わからない言葉は聞き返して学び、学んだことはナレッジとして蓄積されます。',
     question: '質問',
     notReady: '質問はデータベースの分析が終わってから使えます。',
+    answering: '回答を作っています。回答が出たら続けて聞いてください。',
     followUp: '続けて質問する（例: では国別では？）',
     placeholder: '例: 7月の国別売上トップ5',
     knowledgeVersion: 'ナレッジ v{{version}}',

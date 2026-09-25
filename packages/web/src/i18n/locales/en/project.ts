@@ -195,6 +195,7 @@ export default {
       'Unknown words are asked back and learned; what is learned builds the knowledge.',
     question: 'Question',
     notReady: 'Questions become available once the database analysis finishes.',
+    answering: 'Making the answer; ask next once it comes.',
     followUp: 'Ask a follow-up (e.g. and by country?)',
     placeholder: 'e.g. Top 5 countries by revenue in July',
     knowledgeVersion: 'Knowledge v{{version}}',

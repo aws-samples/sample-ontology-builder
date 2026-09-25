@@ -147,8 +147,10 @@ function Questions({
     toEnd,
   } = useStickToBottom<HTMLDivElement>([thread.length, last?.status, last?.answer]);
   const ready = enabled && knowledge.isSuccess;
+  // One question at a time: the next waits for this one's answer.
+  const answering = ask.isPending || thread.some((q) => q.status === 'running');
   const send = (question: string) => {
-    if (question.trim() && !ask.isPending) {
+    if (question.trim() && !answering) {
       toEnd();
       ask.mutate(question.trim());
     }
@@ -234,7 +236,13 @@ function Questions({
               }
             }}
             placeholder={
-              !ready ? t('page.notReady') : current ? t('page.followUp') : t('page.placeholder')
+              !ready
+                ? t('page.notReady')
+                : answering
+                  ? t('page.answering')
+                  : current
+                    ? t('page.followUp')
+                    : t('page.placeholder')
             }
           />
           {(ask.isError || reply.isError) && (
@@ -262,10 +270,10 @@ function Questions({
               type="submit"
               className="send-button"
               aria-label={t('page.send')}
-              data-busy={ask.isPending || undefined}
-              disabled={!ready || !text.trim() || ask.isPending}
+              data-busy={answering || undefined}
+              disabled={!ready || !text.trim() || answering}
             >
-              {ask.isPending ? (
+              {answering ? (
                 <span className="send-spinner" aria-hidden="true" />
               ) : (
                 <ArrowUp size={18} aria-hidden="true" />
@@ -281,7 +289,7 @@ function Questions({
         onPick={setPicked}
         onAsk={send}
         onOpenKnowledge={onOpenKnowledge}
-        waiting={ask.isPending || last?.status === 'running'}
+        waiting={answering}
       />
       <ConversationMenu
         conversations={conversations.data?.conversations ?? []}

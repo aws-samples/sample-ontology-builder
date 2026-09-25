@@ -183,6 +183,7 @@ export default {
     welcomeCaption: '모르는 말은 되물어 배우고, 배운 것은 지식으로 쌓입니다.',
     question: '질문',
     notReady: '질문은 데이터베이스 분석이 끝난 뒤 사용할 수 있습니다.',
+    answering: '답을 만드는 중입니다. 답이 오면 이어서 물어보세요.',
     followUp: '이어서 질문하기 (예: 그럼 국가별로는?)',
     placeholder: '예: 7월 국가별 매출 상위 5개',
     knowledgeVersion: '지식 v{{version}}',
