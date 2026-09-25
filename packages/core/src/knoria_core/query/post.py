@@ -41,27 +41,26 @@ def _month_end(day: date) -> date:
     return (day.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
 
 
-def _months_back(day: date, months: int) -> date:
-    index = day.year * 12 + day.month - 1 - months
-    return date(index // 12, index % 12 + 1, 1)
+def _months_later(day: date, months: int) -> date:
+    """The same day `months` later (earlier when negative), kept within its month; a
+    month's last day stays the last."""
+    index = day.year * 12 + day.month - 1 + months
+    first = date(index // 12, index % 12 + 1, 1)
+    last = _month_end(first)
+    return last if day == _month_end(day) else first.replace(day=min(day.day, last.day))
 
 
 def _shifted(period: Period, shift: str) -> Period:
-    """The period before the question's: a year before, the months before a run of whole
-    months (June for July), otherwise as many days just before."""
+    """The period before the question's: a year before; for a period from a month's
+    first day, the same days of the months before it (a month so far against the same
+    days of the last, a whole month against the whole last); otherwise as many days just
+    before."""
     start, end = period.start, period.end
     if shift == "year_ago":
-
-        def back(day: date) -> date:
-            try:
-                return day.replace(year=day.year - 1)
-            except ValueError:  # 29 February
-                return day.replace(year=day.year - 1, day=28)
-
-        return Period(start=back(start), end=back(end))
-    if start.day == 1 and end == _month_end(end):
+        return Period(start=_months_later(start, -12), end=_months_later(end, -12))
+    if start.day == 1:
         months = (end.year - start.year) * 12 + end.month - start.month + 1
-        return Period(start=_months_back(start, months), end=start - timedelta(days=1))
+        return Period(start=_months_later(start, -months), end=_months_later(end, -months))
     return Period(start=start - (end - start) - timedelta(days=1), end=start - timedelta(days=1))
 
 

@@ -142,6 +142,11 @@ class Measure(BaseModel):
     by: str | None = Field(
         default=None, description="first·last의 순서 컬럼 (같은 테이블의 시간 컬럼)"
     )
+    filters: list[Condition] = Field(
+        default=[],
+        description="이 측정값에만 걸리는 조건: 조건을 만족하는 행만 세거나 더할 때 "
+        "(예: 비율의 분자). 질문 전체에 걸 조건은 QuerySpec.filters",
+    )
     table: str | None = Field(default=None, description="지표가 없을 때만: database.table")
     column: str | None = Field(default=None, description="지표가 없을 때만. count(*)면 null")
     label: str = Field(description="결과 컬럼 이름(한국어)")

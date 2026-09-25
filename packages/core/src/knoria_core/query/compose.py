@@ -120,25 +120,6 @@ def compile_over(snapshot: KnowledgeSnapshot, spec: QuerySpec, *, part: bool = F
             code_columns[f"d{index}"] = inner.code_columns[inner_name]
         if over.dimensions[source].time_grain and not order:
             order = f"{len(select) - (1 if inner_name in inner.name_columns else 0)} ASC"
-    for index, measure in enumerate(spec.measures):
-        if measure.metric or measure.aggregation is None:
-            raise CompileError(
-                f"{measure.label}: 안쪽 결과를 다시 집계할 방법(aggregation)이 필요합니다."
-            )
-        target = "*"
-        if measure.column:
-            output(measure.column, measure.label)
-            target = f"q.{ident(measure.column)}"
-        if measure.aggregation in {"first", "last"}:
-            if not measure.column or not measure.by:
-                raise CompileError(f"{measure.label}: first·last에는 column과 by가 필요합니다.")
-            output(measure.by, measure.label)
-            picked = "min_by" if measure.aggregation == "first" else "max_by"
-            value = f"{picked}({target}, q.{ident(measure.by)})"
-        else:
-            value = _AGG[measure.aggregation].format(target)
-        select.append(f"{value} AS {ident(f'm{index}')}")
-
     rows = TableKnowledge(
         id="over",
         source_id="",
@@ -155,6 +136,44 @@ def compile_over(snapshot: KnowledgeSnapshot, spec: QuerySpec, *, part: bool = F
             ),
         ],
     )
+    for index, measure in enumerate(spec.measures):
+        if measure.metric or measure.aggregation is None:
+            raise CompileError(
+                f"{measure.label}: 안쪽 결과를 다시 집계할 방법(aggregation)이 필요합니다."
+            )
+        target = "*"
+        if measure.column:
+            output(measure.column, measure.label)
+            target = f"q.{ident(measure.column)}"
+        if measure.filters:
+            # Only the rows this measure keeps (those above a line: the numerator of a share).
+            kept = []
+            for condition in measure.filters:
+                output(condition.column, measure.label)
+                try:
+                    kept.append(
+                        condition_sql(
+                            rows,
+                            condition.column,
+                            condition.op,
+                            condition.value,
+                            ref=f"q.{ident(condition.column)}",
+                        )
+                    )
+                except LiteralError as error:
+                    raise CompileError(f"조건 값이 컬럼에 맞지 않습니다: {error}") from error
+            value = target if target != "*" else "1"
+            target = f"CASE WHEN {' AND '.join(kept)} THEN {value} END"
+        if measure.aggregation in {"first", "last"}:
+            if not measure.column or not measure.by:
+                raise CompileError(f"{measure.label}: first·last에는 column과 by가 필요합니다.")
+            output(measure.by, measure.label)
+            picked = "min_by" if measure.aggregation == "first" else "max_by"
+            value = f"{picked}({target}, q.{ident(measure.by)})"
+        else:
+            value = _AGG[measure.aggregation].format(target)
+        select.append(f"{value} AS {ident(f'm{index}')}")
+
     where = []
     for condition in spec.filters:
         output(condition.column, condition.column)

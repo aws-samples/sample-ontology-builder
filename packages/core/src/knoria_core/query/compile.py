@@ -262,10 +262,19 @@ def _subject_key(
             for c in other.columns
             if c.role == "identifier" and c.name in mine and not c.partition_key
         )
-        preferred = [c for c in alike if c in counted] or alike
-        if not subject and len(preferred) == 1:
-            return preferred[0], base_id, preferred[0]
-        return None
+        # The one the figures count, else the one the knowledge knows as an entity's key
+        # (it joins the counted rows to a table of that entity).
+        keyed = {c for j in snapshot.joins if j.child_table == base_id for c, _ in j.pairs}
+        preferred = [c for c in alike if c in counted] or [c for c in alike if c in keyed] or alike
+        if subject or not preferred:
+            return None
+        if len(preferred) > 1:
+            raise CompileError(
+                f"{_table_label(snapshot, other_id)}와(과) 이을 식별자가 여럿입니다("
+                + ", ".join(preferred)
+                + "). 세는 컬럼이나 나누는 기준으로 어느 대상인지 정해 주세요."
+            )
+        return preferred[0], base_id, preferred[0]
     nearest = min(c[0] for c in candidates)
     entities = sorted({c[2] for c in candidates if c[0] == nearest})
     if len(entities) > 1:
@@ -581,7 +590,7 @@ def compile_single(
         return f"{via(path)}.{ident(column)}"
 
     # The columns the figures count: what "players with no purchase" is about.
-    counted = {
+    counted = {d.column for d in spec.dimensions if d.table == base_id and d.column} | {
         column
         for measure in spec.measures
         if (
@@ -798,7 +807,16 @@ def compile_single(
 
     for index, measure in enumerate(spec.measures):
         metric = _metric(snapshot, measure)
-        own: list[str] = []
+        own: list[str] = [
+            condition_sql(
+                snapshot.table(c.table),
+                c.column,
+                c.op,
+                c.value,
+                ref=column_of(c.table, c.column),
+            )
+            for c in measure.filters
+        ]
         if measure.window:
             condition, said = window_sql(measure.window)
             own.append(condition)
