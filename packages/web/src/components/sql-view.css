@@ -1,0 +1,46 @@
+/* SQL to read: one clause to a line, words coloured by what they are */
+.sql-view {
+  max-height: 60dvh;
+  margin: 0;
+  padding: 16px 18px;
+  overflow: auto;
+  border: 1px solid rgb(var(--shine-rgb) / 10%);
+  border-radius: 12px;
+  background: rgb(var(--shine-rgb) / 4%);
+  color: var(--ink);
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.7;
+  tab-size: 2;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sql-view .hljs-keyword {
+  color: rgb(var(--teal-rgb));
+  font-weight: 600;
+}
+
+.sql-view .hljs-built_in,
+.sql-view .hljs-type {
+  color: rgb(var(--blue-rgb));
+}
+
+.sql-view .hljs-string {
+  color: #e8c48a;
+}
+
+.sql-view .hljs-number,
+.sql-view .hljs-literal {
+  color: #c9a3e6;
+}
+
+.sql-view .hljs-comment {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.sql-view .hljs-operator,
+.sql-view .hljs-punctuation {
+  color: var(--muted);
+}

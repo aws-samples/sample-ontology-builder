@@ -205,19 +205,6 @@
   padding: 0 20px 20px;
 }
 
-.basis-sql pre {
-  max-height: 60dvh;
-  margin: 0;
-  padding: 14px 16px;
-  overflow: auto;
-  border: 1px solid rgb(var(--shine-rgb) / 10%);
-  border-radius: 12px;
-  background: rgb(var(--shine-rgb) / 4%);
-  color: var(--ink);
-  font-size: 12.5px;
-  line-height: 1.65;
-}
-
 .basis-sql > button {
   justify-self: end;
 }
