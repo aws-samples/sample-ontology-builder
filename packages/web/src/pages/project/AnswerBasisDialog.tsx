@@ -1,6 +1,7 @@
 import {
   BookOpenText,
   Check,
+  Code2,
   Copy,
   Database,
   Filter,
@@ -17,6 +18,13 @@ import { answerBasis } from '../../lib/answer-basis';
 import { tableTitle, type KnowledgeSnapshot } from '../../lib/knowledge';
 import type { Question } from '../../lib/questions';
 import './answer-basis.css';
+
+const bytes = (n: number) =>
+  n >= 1024 ** 3
+    ? `${(n / 1024 ** 3).toFixed(1)} GB`
+    : n >= 1024 ** 2
+      ? `${(n / 1024 ** 2).toFixed(1)} MB`
+      : `${Math.max(1, Math.round(n / 1024))} KB`;
 
 function Lane({
   icon: Icon,
@@ -70,6 +78,7 @@ export function AnswerBasisDialog({
 }) {
   const { t } = useTranslation('project');
   const [copied, setCopied] = useState(false);
+  const [showSql, setShowSql] = useState(false);
   const answer = question.answer!;
   const basis = answerBasis(answer, snapshot);
   const engine = answer.engine ?? 'queryspec';
@@ -162,51 +171,54 @@ export function AnswerBasisDialog({
             />
             {answer.scanned_bytes > 0 && (
               <Card
-                title={t('basis.scanned', {
-                  size: `${(answer.scanned_bytes / 1024 / 1024).toFixed(1)} MB`,
-                })}
+                title={t('basis.scanned', { size: bytes(answer.scanned_bytes) })}
                 detail={t('basis.version', { version: answer.knowledge_version })}
               />
             )}
           </Lane>
         </div>
-        {sql && (
-          <details className="basis-sql">
-            <summary>
-              SQL
+        <div className="basis-footer">
+          {sql && (
+            <button type="button" onClick={() => setShowSql(true)}>
+              <Code2 size={13} aria-hidden="true" />
+              {t('basis.showSql')}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() =>
+              onOpenGraph(
+                basis.tables.map((x) => x.id),
+                basis.terms.map((w) => w.term),
+              )
+            }
+          >
+            <GitBranch size={13} aria-hidden="true" />
+            {t('desk.basis.openGraph')}
+          </button>
+        </div>
+        {showSql && (
+          <Dialog open title="SQL" onClose={() => setShowSql(false)} className="basis-sql-dialog">
+            <div className="basis-sql">
+              <pre>{sql}</pre>
               <button
                 type="button"
-                onClick={(event) => {
-                  event.preventDefault();
+                onClick={() => {
                   void navigator.clipboard?.writeText(sql);
                   setCopied(true);
                   setTimeout(() => setCopied(false), 1500);
                 }}
               >
                 {copied ? (
-                  <Check size={12} aria-hidden="true" />
+                  <Check size={13} aria-hidden="true" />
                 ) : (
-                  <Copy size={12} aria-hidden="true" />
+                  <Copy size={13} aria-hidden="true" />
                 )}
                 {copied ? t('desk.copied') : t('desk.copySql')}
               </button>
-            </summary>
-            <pre>{sql}</pre>
-          </details>
+            </div>
+          </Dialog>
         )}
-        <button
-          type="button"
-          className="basis-graph"
-          onClick={() =>
-            onOpenGraph(
-              basis.tables.map((x) => x.id),
-              basis.terms.map((w) => w.term),
-            )
-          }
-        >
-          <GitBranch size={13} aria-hidden="true" />
-          {t('desk.basis.openGraph')}
-        </button>
       </div>
     </Dialog>
   );

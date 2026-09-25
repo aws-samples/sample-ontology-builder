@@ -1,13 +1,4 @@
-import {
-  ArrowDownUp,
-  Check,
-  Copy,
-  Download,
-  GitBranch,
-  Search,
-  Sparkles,
-  Table2,
-} from 'lucide-react';
+import { ArrowDownUp, Check, Copy, Download, GitBranch, Search, Sparkles } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { KnowledgeSnapshot, TableKnowledge } from '../../lib/knowledge';
@@ -275,51 +266,18 @@ function BasisTab({
   );
 }
 
-/**
- * The desk before an answer: a faint desk of its own shape, shimmering, and what it
- * will hold coming up one by one; faster while an answer is being made.
- */
-function DeskWaiting({ waiting }: { waiting: boolean }) {
+/** An answer being made, and nothing yet on the desk: a line and a shimmer, no more. */
+function DeskWaiting() {
   const { t } = useTranslation('project');
-  const features = [
-    { icon: Table2, key: 'data' },
-    { icon: Sparkles, key: 'next' },
-    { icon: GitBranch, key: 'basis' },
-  ] as const;
   return (
-    <div className="desk-waiting" data-waiting={waiting || undefined}>
-      <div className="desk-waiting-mark" aria-hidden="true">
-        <span className="desk-waiting-ring" />
-        <span className="desk-waiting-ring second" />
-        <img src="/brand-mark.svg" alt="" />
-      </div>
-      <p className="desk-waiting-title">
-        {waiting ? t('desk.waiting.making') : t('desk.waiting.idle')}
+    <div className="desk-waiting" role="status">
+      <p>
+        <span className="activity-dot" aria-hidden="true" />
+        {t('desk.waiting.making')}
       </p>
-      <div className="desk-ghost" aria-hidden="true">
-        <div className="desk-ghost-tabs">
-          <span />
-          <span />
-          <span />
-        </div>
-        {[72, 54, 88, 40, 64].map((width, i) => (
-          <div key={i} className="desk-ghost-row" style={{ animationDelay: `${i * 90}ms` }}>
-            <span style={{ width: `${width}%` }} />
-            <span />
-          </div>
-        ))}
-      </div>
-      <ul className="desk-waiting-features">
-        {features.map(({ icon: Icon, key }, i) => (
-          <li key={key} style={{ animationDelay: `${300 + i * 180}ms` }}>
-            <Icon size={15} aria-hidden="true" />
-            <span>
-              <strong>{t(`desk.tab.${key}`)}</strong>
-              <small>{t(`desk.waiting.${key}`)}</small>
-            </span>
-          </li>
-        ))}
-      </ul>
+      <span className="desk-waiting-bar" aria-hidden="true" />
+      <span className="desk-waiting-bar short" aria-hidden="true" />
+      <span className="desk-waiting-bar" aria-hidden="true" />
     </div>
   );
 }
@@ -351,16 +309,23 @@ export function AnswerDesk({
   const { t } = useTranslation('project');
   const [tab, setTab] = useState<Tab>('data');
   const answer = picked?.answer;
+  // Nothing to work on: the desk is not there, until an answer is being made.
   if (!picked || !answer) {
-    return (
+    return waiting ? (
       <aside className="answer-desk" aria-label={t('desk.title')}>
-        <DeskWaiting waiting={waiting} />
+        <DeskWaiting />
       </aside>
-    );
+    ) : null;
   }
   const next = nextQuestions(answer, snapshot, (key, options) => t(key as never, options));
   return (
     <aside className="answer-desk" aria-label={t('desk.title')}>
+      {waiting && (
+        <p className="desk-making" role="status">
+          <span className="activity-dot" aria-hidden="true" />
+          {t('desk.waiting.next')}
+        </p>
+      )}
       {answered.length > 1 && (
         <div className="desk-shelf" role="tablist" aria-label={t('desk.shelf')}>
           {answered.map((q) => (
