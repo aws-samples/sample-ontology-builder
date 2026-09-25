@@ -2303,3 +2303,84 @@ def test_a_list_of_which_ones_and_rows_matched_on_an_identifier_named_alike():
     from knoria_core.query.compile import _as_day
 
     assert _as_day(SALES, "payment_time", "x") == "try(date(substr(CAST(x AS VARCHAR), 1, 10)))"
+
+
+def test_the_share_of_subjects_past_a_line_counts_them_on_the_numerator_alone():
+    from knoria_core.query.spec import InnerQuery
+
+    per_user = InnerQuery(
+        measures=[Measure(metric="dw.sales.revenue", label="대상별 매출")],
+        dimensions=[Dimension(table="dw.sales", column="guid", label="대상")],
+    )
+    spec = QuerySpec(
+        answerable=True,
+        over=per_user,
+        measures=[
+            Measure(
+                aggregation="count",
+                table="over",
+                label="100 넘는 대상",
+                filters=[Condition(table="over", column="m0", op=">", value="100")],
+            ),
+            Measure(aggregation="count", table="over", label="전체 대상"),
+            Measure(label="비율", derive=Derived(op="ratio", of=0, other=1)),
+        ],
+    )
+    sql = _parses(compile_spec(SNAPSHOT, spec).sql)
+    assert 'count(CASE WHEN q."m0" > 100 THEN 1 END) AS "m0", count(*) AS "m1"' in sql
+    assert 'CAST("b0" AS DOUBLE) / nullif("b1", 0) AS "m2"' in sql
+
+
+def test_of_several_identifiers_named_alike_the_one_keying_an_entity_ties_the_tables():
+    refunds = TableKnowledge(
+        id="dw.refunds",
+        source_id="s",
+        database="dw",
+        name="refunds",
+        role="event",
+        columns=[
+            ColumnKnowledge(name="guid", type="string", role="identifier"),
+            ColumnKnowledge(name="order_id", type="string", role="identifier"),
+        ],
+    )
+    sales = SALES.model_copy(
+        update={
+            "columns": [
+                *SALES.columns,
+                ColumnKnowledge(name="order_id", type="string", role="identifier"),
+            ]
+        }
+    )
+    to_users = JoinKnowledge(
+        id="u",
+        child_table="dw.sales",
+        parent_table="dw.users",
+        pairs=[("guid", "guid")],
+        cardinality="N:1",
+        inner_safe=True,
+    )
+    snapshot = SNAPSHOT.model_copy(
+        update={
+            "tables": [sales, *SNAPSHOT.tables[1:], refunds],
+            "joins": [*SNAPSHOT.joins, to_users],
+        }
+    )
+    kept = by_country(memberships=[Membership(table="dw.refunds", present=False)])
+    sql = compile_spec(snapshot, kept).sql
+    assert 'e0."guid" = t0."guid"' in sql  # the users' key, not the order's
+    # With nothing to tell them apart, it asks.
+    alone = snapshot.model_copy(update={"joins": SNAPSHOT.joins})
+    with pytest.raises(CompileError, match="식별자가 여럿"):
+        compile_spec(alone, kept)
+
+
+def test_a_month_so_far_is_set_against_the_same_days_of_the_month_before():
+    spec = by_country(
+        measures=[
+            Measure(metric="dw.sales.revenue", label="이번 달"),
+            Measure(metric="dw.sales.revenue", label="지난달", period_shift="previous"),
+        ],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 20)),
+    )
+    sql = compile_spec(SNAPSHOT, spec).sql
+    assert "BETWEEN '2026-06-01' AND '2026-06-20'" in sql
