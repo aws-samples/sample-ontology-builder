@@ -27,6 +27,7 @@ from knoria_core.knowledge.model import (
 )
 from knoria_core.knowledge.sql import (
     AGGREGATES,
+    LiteralError,
     column_type,
     condition_sql,
     exclusion_sql,
@@ -405,6 +406,14 @@ def _newest_day(table: TableKnowledge) -> date | None:
 
 
 def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
+    try:
+        return _compile(snapshot, spec)
+    except LiteralError as error:
+        # A value that does not fit its column (a word for a number): sent back, not run.
+        raise CompileError(f"조건 값이 컬럼의 타입에 맞지 않습니다: {error}") from error
+
+
+def _compile(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
     if not spec.answerable or not spec.measures:
         raise CompileError(spec.reason or "무엇을 계산할지 정하지 못했습니다.")
     computed = [m.model_dump(exclude={"label"}) for m in spec.measures]

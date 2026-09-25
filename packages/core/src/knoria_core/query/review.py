@@ -27,8 +27,10 @@ another period, another figure (a count or total where a ratio, share or rate wa
 asked, or the reverse; a count where a sum was asked), a breakdown missing or extra.
 An answer whose notes say the reader must still compute the figure asked from it does
 not answer. Rows the knowledge's own rules leave out (excluded rows) are not a
-difference. Do not judge the data's values, naming, rounding, ordering or style; a
-reasonable reading of an open question answers it. When unsure, it answers.
+difference, and a measure that names a published metric computes it as the project
+defined it: do not doubt the column or filters it uses. Do not judge the data's values,
+naming, rounding, ordering or style; a reasonable reading of an open question answers
+it. When unsure, it answers.
 """
 
 

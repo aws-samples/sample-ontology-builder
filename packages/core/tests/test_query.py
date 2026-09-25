@@ -2133,3 +2133,11 @@ def test_a_later_paths_answer_is_read_too_and_a_doubted_one_stands_only_for_want
     kept = ask_with([doubt], PathAnswer(status="not_answerable", message="모름"))
     assert (kept.status, kept.engine, kept.rows) == ("answered", "ontop", [["3"]])
     assert ("ontop", "doubted") in [(f.engine, f.kind) for f in kept.fallthrough]
+
+
+def test_a_value_that_does_not_fit_its_column_is_sent_back_not_raised():
+    from knoria_core.query.spec import Condition as Filter_
+
+    spec = by_country(filters=[Filter_(table="dw.sales", column="amt", op="=", value="<UNKNOWN>")])
+    with pytest.raises(CompileError, match="타입에 맞지 않습니다"):
+        compile_spec(SNAPSHOT, spec)

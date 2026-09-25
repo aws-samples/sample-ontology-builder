@@ -92,6 +92,8 @@ Rules:
 - Periods: resolve relative dates (yesterday, last month, the last N days) against the
   newest data date of the measure's table, not today, and say so in `reason`. No
   period in the question means period = null.
+- A period the data does not wholly cover yet (a month still under way) is answered over
+  the part it covers, said in `reason`; it is never a reason not to answer.
 - A breakdown over time (daily, monthly) is a dimension on the time column with
   time_grain.
 - When one table answers the question as asked (a total over every value of a column
