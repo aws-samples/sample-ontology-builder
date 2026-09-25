@@ -25,8 +25,24 @@ from knoria_core.sources.catalog import Table
 
 TableRole = Literal["event", "snapshot", "dimension", "dictionary", "other"]
 ColumnRole = Literal["identifier", "code", "dimension", "measure", "time", "attribute", "other"]
-Aggregation = Literal["sum", "count", "count_distinct", "avg", "min", "max"]
-FilterOp = Literal["=", "!=", "in", "not in", ">", ">=", "<", "<="]
+Aggregation = Literal[
+    "sum", "count", "count_distinct", "avg", "min", "max", "median", "p90", "p95", "p99"
+]
+FilterOp = Literal[
+    "=",
+    "!=",
+    "in",
+    "not in",
+    ">",
+    ">=",
+    "<",
+    "<=",
+    "between",
+    "like",
+    "not like",
+    "is null",
+    "is not null",
+]
 
 
 class ColumnMeaning(BaseModel):

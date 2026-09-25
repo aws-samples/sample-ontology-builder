@@ -58,6 +58,10 @@ export default {
     max: 'Maximum',
     count: 'Row count',
     count_distinct: 'Distinct count',
+    median: 'Median',
+    p90: '90th percentile',
+    p95: '95th percentile',
+    p99: '99th percentile',
   },
   difference: {
     aggregation: 'Computation',

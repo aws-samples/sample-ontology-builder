@@ -55,6 +55,10 @@ export default {
     max: '최댓값',
     count: '행 수',
     count_distinct: '고유 개수',
+    median: '중앙값',
+    p90: '90번째 백분위',
+    p95: '95번째 백분위',
+    p99: '99번째 백분위',
   },
   difference: {
     aggregation: '계산',

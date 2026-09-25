@@ -68,7 +68,8 @@ export type MetricKnowledge = {
   description: string;
   synonyms: string[];
   table: string;
-  aggregation: 'sum' | 'avg' | 'min' | 'max' | 'count' | 'count_distinct';
+  aggregation:
+    'sum' | 'avg' | 'min' | 'max' | 'count' | 'count_distinct' | 'median' | 'p90' | 'p95' | 'p99';
   target_column: string | null;
   filters: MetricFilter[];
   time_column: string | null;
@@ -593,7 +594,7 @@ export const COLUMN_ROLE: Record<ColumnRole, string> = translated(
 );
 
 export const AGGREGATION: Record<MetricKnowledge['aggregation'], string> = translated(
-  ['sum', 'avg', 'min', 'max', 'count', 'count_distinct'],
+  ['sum', 'avg', 'min', 'max', 'count', 'count_distinct', 'median', 'p90', 'p95', 'p99'],
   'knowledge:aggregation',
 );
 

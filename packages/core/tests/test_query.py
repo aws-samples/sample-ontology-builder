@@ -13,10 +13,20 @@ from knoria_core.knowledge.model import (
     MetricKnowledge,
     TableKnowledge,
 )
+from knoria_core.knowledge.sql import LiteralError, condition_sql
 from knoria_core.query.answer import answer
 from knoria_core.query.compile import CompileError, compile_spec
 from knoria_core.query.intent import to_spec
-from knoria_core.query.spec import Dimension, Measure, Period, QuerySpec
+from knoria_core.query.spec import (
+    Condition,
+    Derived,
+    Dimension,
+    Measure,
+    Membership,
+    Period,
+    QuerySpec,
+    TopPerGroup,
+)
 
 SALES = TableKnowledge(
     id="dw.sales",
@@ -1009,8 +1019,8 @@ def test_groups_whose_figures_disagree_are_kept_after_aggregating():
     )
     compiled = compile_spec(snapshot, spec)
     sqlglot.parse_one(compiled.sql, dialect="trino")
-    assert compiled.sql.startswith("SELECT * FROM (WITH p0 AS (")
-    assert 'WHERE q."m0" IS DISTINCT FROM q."m1"' in compiled.sql
+    assert "(WITH p0 AS (" in compiled.sql
+    assert 'WHERE "m0" IS DISTINCT FROM "m1"' in compiled.sql
     assert compiled.sql.endswith("ORDER BY 2 DESC NULLS LAST LIMIT 100")
     assert "저장된 인원 != 실제 인원인 경우만 남겼습니다." in compiled.notes
 
@@ -1024,7 +1034,7 @@ def test_groups_whose_figures_disagree_are_kept_after_aggregating():
         compare=[MeasureCompare(measure=0, op=">", value=50)],
     )
     single = compile_spec(snapshot, over).sql
-    assert 'WHERE q."m0" > 50.0' in single and "LIMIT 100) q" not in single
+    assert 'WHERE "m0" > 50.0' in single and single.count("LIMIT") == 1
     with pytest.raises(CompileError, match="없는 측정값"):
         compile_spec(
             snapshot,
@@ -1104,3 +1114,283 @@ def test_a_cohort_counts_each_players_purchases_within_days_of_their_own_signup(
     ) in compiled.sql
     assert "< date_add('day', 90, t1.\"signup_date\")" in compiled.sql
     assert any("결제일이(가) 가입일부터 0일 이상 90일 미만" in n for n in compiled.notes)
+
+
+def _parses(sql: str) -> str:
+    import sqlglot
+
+    sqlglot.parse_one(sql, dialect="trino")
+    return sql
+
+
+def test_figures_made_after_aggregating_read_along_time_or_the_whole():
+    revenue = Measure(metric="dw.sales.revenue", label="매출")
+    monthly = Dimension(table="dw.sales", column="payment_time", label="월", time_grain="month")
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            revenue,
+            Measure(label="누적 매출", derive=Derived(op="running_total", of=0)),
+            Measure(label="전월 대비", derive=Derived(op="change_rate", of=0)),
+            Measure(label="3개월 평균", derive=Derived(op="moving_average", of=0, periods=3)),
+        ],
+        dimensions=[monthly],
+        period=JULY,
+    )
+    sql = _parses(compile_spec(SNAPSHOT, spec).sql)
+    assert 'sum("b0") OVER (ORDER BY "d0" ROWS UNBOUNDED PRECEDING) AS "m1"' in sql
+    assert 'lag("b0") OVER (ORDER BY "d0")' in sql
+    assert 'avg("b0") OVER (ORDER BY "d0" ROWS BETWEEN 2 PRECEDING AND CURRENT ROW)' in sql
+    assert sql.endswith("ORDER BY 1 ASC LIMIT 100")
+
+    share = compile_spec(
+        SNAPSHOT,
+        by_country(
+            measures=[revenue, Measure(label="비중", derive=Derived(op="share", of=0))],
+            period=JULY,
+        ),
+    )
+    assert 'CAST("b0" AS DOUBLE) / nullif(sum("b0") OVER (), 0) AS "m1"' in _parses(share.sql)
+
+    with pytest.raises(CompileError, match="시간 기준"):
+        compile_spec(
+            SNAPSHOT,
+            by_country(
+                measures=[revenue, Measure(label="누적", derive=Derived(op="running_total", of=0))]
+            ),
+        )
+    with pytest.raises(CompileError, match="집계한 측정값에서만"):
+        compile_spec(
+            SNAPSHOT,
+            by_country(
+                measures=[
+                    revenue,
+                    Measure(label="x", derive=Derived(op="difference", of=0, other=1)),
+                ]
+            ),
+        )
+
+
+def test_a_measure_moved_in_time_is_read_over_the_period_before_and_met_on_the_breakdown():
+    spec = by_country(
+        measures=[
+            Measure(metric="dw.sales.revenue", label="이번 달"),
+            Measure(metric="dw.sales.revenue", label="지난 달", period_shift="previous"),
+            Measure(label="증감률", derive=Derived(op="change_rate", of=0, other=1)),
+        ],
+        period=JULY,
+    )
+    compiled = compile_spec(SNAPSHOT, spec)
+    sql = _parses(compiled.sql)
+    assert "FULL OUTER JOIN" in sql
+    assert "BETWEEN '2026-06-01' AND '2026-06-30'" in sql
+    assert "coalesce(coalesce(" not in sql
+    assert '("b0" AS DOUBLE) - "b1") / nullif("b1", 0) AS "m2"' in sql
+    assert any("직전 기간" in n for n in compiled.notes)
+    year = compile_spec(
+        SNAPSHOT,
+        by_country(
+            measures=[
+                Measure(metric="dw.sales.revenue", label="올해"),
+                Measure(metric="dw.sales.revenue", label="작년", period_shift="year_ago"),
+            ],
+            period=JULY,
+        ),
+    )
+    assert "2025-07-01" in _parses(year.sql) or "20250701" in year.sql
+    with pytest.raises(CompileError, match="기간이 필요"):
+        compile_spec(
+            SNAPSHOT,
+            by_country(
+                measures=[Measure(metric="dw.sales.revenue", label="x", period_shift="previous")]
+            ),
+        )
+
+
+def test_the_first_n_of_each_group_and_rows_after_an_offset():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.sales.revenue", label="매출")],
+        dimensions=[
+            Dimension(table="dw.sales", column="country_cd", label="국가"),
+            Dimension(table="dw.sales", column="game_id", label="게임"),
+        ],
+        top_per_group=TopPerGroup(dimension=0, n=3),
+        offset=20,
+    )
+    compiled = compile_spec(SNAPSHOT, spec)
+    sql = _parses(compiled.sql)
+    assert 'row_number() OVER (PARTITION BY "d0" ORDER BY "m0" DESC NULLS LAST) AS rn' in sql
+    assert "WHERE rn <= 3" in sql
+    assert sql.endswith("OFFSET 20 LIMIT 100")
+    assert '"rn"' not in sql.split(" FROM ")[0]
+
+
+def test_numbers_fall_in_ranges_and_rows_are_kept_by_whether_another_table_has_theirs():
+    binned = compile_spec(
+        SNAPSHOT,
+        QuerySpec(
+            answerable=True,
+            measures=[Measure(aggregation="count", table="dw.sales", label="건수")],
+            dimensions=[Dimension(table="dw.sales", column="amt", label="금액대", bins=[10, 100])],
+        ),
+    )
+    sql = _parses(binned.sql)
+    assert "WHEN t0.\"amt\" < 10 THEN '< 10'" in sql and "ELSE '≥ 100'" in sql
+    assert "'10~100'" in sql
+
+    refunds = TableKnowledge(
+        id="dw.refunds",
+        source_id="s",
+        database="dw",
+        name="refunds",
+        role="event",
+        columns=[
+            ColumnKnowledge(name="guid", type="string", role="identifier"),
+            ColumnKnowledge(name="reason", type="string", role="code"),
+        ],
+    )
+    snapshot = SNAPSHOT.model_copy(
+        update={
+            "tables": [*SNAPSHOT.tables, refunds],
+            "joins": [
+                *SNAPSHOT.joins,
+                JoinKnowledge(
+                    id="r",
+                    child_table="dw.refunds",
+                    parent_table="dw.users",
+                    pairs=[("guid", "guid")],
+                    cardinality="N:1",
+                    inner_safe=True,
+                ),
+                JoinKnowledge(
+                    id="s",
+                    child_table="dw.sales",
+                    parent_table="dw.users",
+                    pairs=[("guid", "guid")],
+                    cardinality="N:1",
+                    inner_safe=True,
+                ),
+            ],
+        }
+    )
+    compiled = compile_spec(
+        snapshot,
+        by_country(
+            memberships=[
+                Membership(
+                    table="dw.refunds",
+                    present=False,
+                    filters=[
+                        Condition(table="dw.refunds", column="reason", op="like", value="%fraud%")
+                    ],
+                )
+            ]
+        ),
+    )
+    sql = _parses(compiled.sql)
+    assert 'NOT EXISTS (SELECT 1 FROM "dw"."refunds" e0 WHERE e0."guid" = ' in sql
+    assert "CAST(e0.\"reason\" AS VARCHAR) LIKE '%fraud%'" in sql
+    assert any("없는 대상만" in n for n in compiled.notes)
+
+
+def test_ranges_patterns_and_missing_values_are_conditions():
+    table = SALES
+    assert condition_sql(table, "amt", "between", ["10", "20"]) == '"amt" BETWEEN 10 AND 20'
+    assert condition_sql(table, "guid", "is null", "") == '"guid" IS NULL'
+    assert (
+        condition_sql(table, "guid", "not like", "x%") == "CAST(\"guid\" AS VARCHAR) NOT LIKE 'x%'"
+    )
+    with pytest.raises(LiteralError):
+        condition_sql(table, "amt", "between", ["10"])
+
+
+def test_a_cohorts_size_stays_whole_while_its_figures_keep_to_their_window():
+    from knoria_core.query.spec import ColumnRef, Window
+
+    players = TableKnowledge(
+        id="g.players",
+        source_id="s",
+        database="g",
+        name="players",
+        role="dimension",
+        columns=[
+            ColumnKnowledge(name="player_id", type="bigint", role="identifier"),
+            ColumnKnowledge(name="signup_date", type="date", role="time"),
+        ],
+    )
+    purchases = TableKnowledge(
+        id="g.purchases",
+        source_id="s",
+        database="g",
+        name="purchases",
+        role="event",
+        columns=[
+            ColumnKnowledge(name="player_id", type="bigint", role="identifier"),
+            ColumnKnowledge(name="amount", type="double", role="measure"),
+            ColumnKnowledge(name="purchase_date", type="date", role="time"),
+        ],
+    )
+    snapshot = SNAPSHOT.model_copy(
+        update={
+            "tables": [players, purchases],
+            "joins": [
+                JoinKnowledge(
+                    id="p",
+                    child_table="g.purchases",
+                    parent_table="g.players",
+                    pairs=[("player_id", "player_id")],
+                    cardinality="N:1",
+                    inner_safe=True,
+                )
+            ],
+            "code_domains": [],
+            "metrics": [],
+        }
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(aggregation="count", table="g.players", label="가입자"),
+            Measure(aggregation="sum", table="g.purchases", column="amount", label="90일 결제"),
+            Measure(label="1인당", derive=Derived(op="ratio", of=1, other=0)),
+        ],
+        dimensions=[
+            Dimension(table="g.players", column="signup_date", label="가입 월", time_grain="month")
+        ],
+        windows=[
+            Window(
+                column=ColumnRef(table="g.purchases", column="purchase_date"),
+                anchor=ColumnRef(table="g.players", column="signup_date"),
+                end_days=90,
+            )
+        ],
+    )
+    sql = _parses(compile_spec(snapshot, spec).sql)
+    players_part, purchases_part = sql.split(" SELECT coalesce(")[0].split("), p1 AS (")
+    assert "date_add" not in players_part
+    assert "date_add('day', 90" in purchases_part
+    assert 'CAST("b1" AS DOUBLE) / nullif("b0", 0) AS "m2"' in sql
+
+
+def test_figures_made_after_aggregating_pass_the_firewall_of_a_person_kept_from_a_column():
+    from knoria_core.query.firewall import DataScope, guard_sql
+
+    scope = DataScope(denied_columns=frozenset({"dw.sales.guid"}))
+    revenue = Measure(metric="dw.sales.revenue", label="매출")
+    for spec in [
+        by_country(measures=[revenue, Measure(label="비중", derive=Derived(op="share", of=0))]),
+        by_country(top_per_group=TopPerGroup(dimension=0, n=2), offset=5),
+        by_country(
+            measures=[
+                revenue,
+                Measure(metric="dw.sales.revenue", label="전", period_shift="previous"),
+            ],
+            period=JULY,
+        ),
+    ]:
+        sql = compile_spec(SNAPSHOT, spec).sql
+        assert guard_sql(sql, [t.id for t in SNAPSHOT.tables], scope) == {
+            "dw.sales",
+            "meta.country",
+        }

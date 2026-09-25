@@ -41,6 +41,23 @@ Rules:
   end_days of an anchor time column their table joins to. A cohort ("가입 월 코호트")
   is a dimension on that anchor with a time_grain. Say in `reason` that recent cohorts
   have not lived the whole window yet.
+- A figure made from the others after they are aggregated is a measure with `derive`
+  (no metric, no aggregation) over the aggregated measures' positions: a difference,
+  a share of the total (`within` a dimension for a share inside each group), a running
+  total, a moving average, the previous row, a change rate. Along time ("누적", "이동
+  평균", "전월 대비" in a monthly trend) needs a dimension with time_grain.
+- Against another period ("지난달 대비", "전년 동기 대비") without a trend: the same
+  measure twice, one with `period_shift` ("previous" for the period just before,
+  "year_ago"), and a change_rate `derive` between them. It needs `period`.
+- The first n within each group ("게임별 상위 3개 아이템") is `top_per_group` on the
+  group's dimension; rows after the first n ("다음 20개") are `offset`.
+- A number broken into ranges ("금액대별", "레벨 구간별") is a dimension on that column
+  with `bins`, the edges between ranges.
+- Rows whose subject has (or has not) rows in another table ("세션은 있는데 결제가 없는
+  플레이어", "환불한 적 없는 구매") are `memberships` on that table, with its own
+  filters and present=false for "없는".
+- Filters also take between (two values, low and high), like / not like (`%` patterns),
+  is null / is not null (no value). Aggregations include median and p90/p95/p99.
 - A filter on a code column uses the code, not the name. Look it up in the code list.
 - A column with `values` holds those values (most frequent first, from a sample). Map the
   question's words to them: "모바일" -> MOBILE, a product's name -> its code.

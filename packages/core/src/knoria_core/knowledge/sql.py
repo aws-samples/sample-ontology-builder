@@ -50,6 +50,11 @@ _AGGREGATES = {
     "max": "max({})",
     "count": "count({})",
     "count_distinct": "count(DISTINCT {})",
+    # Medians and percentiles: Athena's approximate ones (within about 1%).
+    "median": "approx_percentile({}, 0.5)",
+    "p90": "approx_percentile({}, 0.9)",
+    "p95": "approx_percentile({}, 0.95)",
+    "p99": "approx_percentile({}, 0.99)",
 }
 
 
@@ -59,6 +64,17 @@ def condition_sql(
     """`ref` is how the query names the column (e.g. `t0."guid"`); default its bare name."""
     kind = column_type(table, column)
     target = ref or ident(column)
+    if op in {"is null", "is not null"}:
+        return f"{target} {op.upper()}"
+    if op == "between":
+        values = value if isinstance(value, list) else [value]
+        if len(values) != 2:
+            raise LiteralError("between needs two values, low and high")
+        low, high = (typed_literal(kind, v) for v in values)
+        return f"{target} BETWEEN {low} AND {high}"
+    if op in {"like", "not like"}:
+        single = value[0] if isinstance(value, list) else value
+        return f"CAST({target} AS VARCHAR) {op.upper()} {literal(single)}"
     if op in {"in", "not in"}:
         values = value if isinstance(value, list) else [value]
         rendered = ", ".join(typed_literal(kind, v) for v in values)

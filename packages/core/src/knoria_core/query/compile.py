@@ -12,6 +12,7 @@
 
 import re
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -32,7 +33,7 @@ from knoria_core.knowledge.sql import (
     inherited_exclusions,
     typed_literal,
 )
-from knoria_core.query.spec import Measure, QuerySpec
+from knoria_core.query.spec import Measure, Membership, QuerySpec
 
 _AGG = {
     "sum": "sum({})",
@@ -41,6 +42,11 @@ _AGG = {
     "max": "max({})",
     "count": "count({})",
     "count_distinct": "count(DISTINCT {})",
+    # Medians and percentiles: Athena's approximate ones (within about 1%).
+    "median": "approx_percentile({}, 0.5)",
+    "p90": "approx_percentile({}, 0.9)",
+    "p95": "approx_percentile({}, 0.95)",
+    "p99": "approx_percentile({}, 0.99)",
 }
 
 
@@ -88,6 +94,8 @@ def measure_tables(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[str]:
     """The tables the measures are computed on, a ratio's denominator included, in order."""
     tables: list[str] = []
     for measure in spec.measures:
+        if measure.derive is not None:
+            continue  # made from the others after they are aggregated
         metric = _metric(snapshot, measure)
         table = metric.table if metric else measure.table
         if not table:
@@ -180,6 +188,72 @@ def _grain_sql(table: TableKnowledge, ref: str, column: str, grain: str) -> str:
 _NAME_SUFFIXES = ("kr_nm", "ko_nm", "_nm", "_name", "name")
 
 
+def _bins_sql(ref: str, edges: list[float]) -> str:
+    """A number as the range it falls in: '< 10', '10~50', '≥ 100'."""
+    edges = sorted(set(edges))
+    show = [f"{e:g}" for e in edges]
+    cases = [f"WHEN {ref} < {show[0]} THEN '< {show[0]}'"]
+    cases += [
+        f"WHEN {ref} < {show[i + 1]} THEN '{show[i]}~{show[i + 1]}'" for i in range(len(edges) - 1)
+    ]
+    return f"CASE WHEN {ref} IS NULL THEN NULL {' '.join(cases)} ELSE '≥ {show[-1]}' END"
+
+
+def _table_label(snapshot: KnowledgeSnapshot, table_id: str) -> str:
+    table = snapshot.table(table_id)
+    return table.label if table.label and len(table.label) <= 24 else table.name
+
+
+def _membership_sql(
+    snapshot: KnowledgeSnapshot,
+    base_id: str,
+    membership: Membership,
+    column_of: Callable[[str, str], str],
+) -> str:
+    """EXISTS (or NOT EXISTS) over another table, matched on the entity both refer to:
+    a key the other table joins to that the counted rows reach (or are)."""
+    other = snapshot.table(membership.table)
+    candidates = []
+    for join in snapshot.joins:
+        if join.child_table != other.id or len(join.pairs) != 1 or join.parent_conditions:
+            continue
+        child, parent = join.pairs[0]
+        if join.parent_table == base_id:
+            candidates.append((0, child, join.parent_table, parent))
+            continue
+        try:
+            path = join_path(snapshot, base_id, join.parent_table)
+        except CompileError:
+            continue
+        candidates.append((len(path), child, join.parent_table, parent))
+    if not candidates:
+        raise CompileError(
+            f"{_table_label(snapshot, other.id)}의 행을 세는 대상과 이을 키가 없습니다."
+        )
+    _, child, parent_table, parent = min(candidates)
+    alias = "e0"
+    on = [f"{alias}.{ident(child)} = {column_of(parent_table, parent)}"]
+    for condition in membership.filters:
+        if condition.table != other.id:
+            raise CompileError(
+                f"{_table_label(snapshot, other.id)}의 조건은 그 테이블의 컬럼이어야 합니다."
+            )
+        on.append(
+            condition_sql(
+                other,
+                condition.column,
+                condition.op,
+                condition.value,
+                ref=f"{alias}.{ident(condition.column)}",
+            )
+        )
+    exists = "EXISTS" if membership.present else "NOT EXISTS"
+    return (
+        f"{exists} (SELECT 1 FROM {ident(other.database)}.{ident(other.name)} {alias} "
+        f"WHERE {' AND '.join(on)})"
+    )
+
+
 def _labelled(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> str:
     found = next((c for c in snapshot.table(table_id).columns if c.name == column), None)
     return found.label if found and found.label else column
@@ -238,68 +312,18 @@ def _newest_day(table: TableKnowledge) -> date | None:
 def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
     if not spec.answerable or not spec.measures:
         raise CompileError(spec.reason or "무엇을 계산할지 정하지 못했습니다.")
+    from knoria_core.query.post import compile_post, needs_post
+
+    if needs_post(spec):
+        # Figures made after aggregating: derived, moved in time, compared, n per group.
+        return compile_post(snapshot, spec)
     tables = measure_tables(snapshot, spec)
-    if spec.compare:
-        return _compared(snapshot, spec, tables)
     if len(tables) > 1:
         # Figures kept in different tables meet on their breakdown (drill-across).
         from knoria_core.query.across import compile_across
 
         return compile_across(snapshot, spec, tables)
     return compile_single(snapshot, spec, tables[0])
-
-
-_COMPARE = {"=": "IS NOT DISTINCT FROM", "!=": "IS DISTINCT FROM"}
-
-
-def _compared(snapshot: KnowledgeSnapshot, spec: QuerySpec, tables: list[str]) -> Compiled:
-    """The groups whose figures compare as asked (a stored count against the rows
-    counted): the query without its ranking, filtered on its measures, then ranked."""
-    count = len(spec.measures)
-    for c in spec.compare:
-        if not 0 <= c.measure < count or (c.other is not None and not 0 <= c.other < count):
-            raise CompileError("비교 조건이 없는 측정값을 가리킵니다.")
-        if (c.other is None) == (c.value is None):
-            raise CompileError("비교 조건에는 다른 측정값이나 숫자 하나가 필요합니다.")
-    inner_spec = spec.model_copy(update={"compare": []})
-    if len(tables) > 1:
-        from knoria_core.query.across import compile_across
-
-        inner = compile_across(snapshot, inner_spec, tables, whole=False)
-    else:
-        inner = compile_single(snapshot, inner_spec, tables[0], part=True)
-    conditions = []
-    for c in spec.compare:
-        left = f"q.{ident(f'm{c.measure}')}"
-        right = f"q.{ident(f'm{c.other}')}" if c.other is not None else repr(c.value)
-        conditions.append(f"{left} {_COMPARE.get(c.op, c.op)} {right}")
-    sql = f"SELECT * FROM ({inner.sql}) q WHERE {' AND '.join(conditions)}"
-    shown = len(spec.dimensions) + len(inner.name_columns)
-    time_at = [i for i, d in enumerate(spec.dimensions) if d.time_grain]
-    if time_at:
-        position = (
-            1 + time_at[0] + sum(1 for i in range(time_at[0]) if f"d{i}" in inner.name_columns)
-        )
-        sql += f" ORDER BY {position} ASC"
-    elif spec.order != "none" and spec.dimensions:
-        sql += f" ORDER BY {shown + 1} {spec.order.upper()} NULLS LAST"
-    sql += f" LIMIT {spec.limit}"
-    try:
-        sqlglot.parse_one(sql, dialect="trino")
-    except sqlglot.errors.ParseError as error:
-        raise CompileError(f"만든 SQL의 문법이 올바르지 않습니다: {error}") from error
-    said = ", ".join(
-        f"{spec.measures[c.measure].label} {c.op} "
-        + (spec.measures[c.other].label if c.other is not None else f"{c.value:g}")
-        for c in spec.compare
-    )
-    return Compiled(
-        sql=sql,
-        base_table=inner.base_table,
-        notes=[*inner.notes, f"{said}인 경우만 남겼습니다."],
-        code_columns=inner.code_columns,
-        name_columns=inner.name_columns,
-    )
 
 
 def compile_single(
@@ -360,8 +384,13 @@ def compile_single(
     code_columns: dict[str, str] = {}
     name_columns: dict[str, str] = {}
     positions: list[int] = []  # SELECT position of each dimension (name columns interleave)
+    bin_order = ""
     for index, dimension in enumerate(spec.dimensions):
         ref = column_of(dimension.table, dimension.column)
+        if dimension.bins:
+            # Ranges read in their own order, not by the label's letters.
+            bin_order = bin_order or f"min({ref})"
+            ref = _bins_sql(ref, dimension.bins)
         if dimension.time_grain:
             ref = _grain_sql(
                 snapshot.table(dimension.table), ref, dimension.column, dimension.time_grain
@@ -373,7 +402,7 @@ def compile_single(
         column = next(
             c for c in snapshot.table(dimension.table).columns if c.name == dimension.column
         )
-        if dimension.time_grain:
+        if dimension.time_grain or dimension.bins:
             continue
         if column.code_domain:
             code_columns[name] = column.code_domain
@@ -457,6 +486,11 @@ def compile_single(
         ref = column_of(condition.table, condition.column)
         where.append(condition_sql(table, condition.column, condition.op, condition.value, ref=ref))
 
+    for membership in spec.memberships:
+        where.append(_membership_sql(snapshot, base_id, membership, column_of))
+        state = "있는" if membership.present else "없는"
+        notes.append(f"{_table_label(snapshot, membership.table)}에 행이 {state} 대상만 셌습니다.")
+
     for window in spec.windows:
         # Each row's own period: its date from its anchor's date (a purchase from signup).
         own, anchor = window.column, window.anchor
@@ -522,6 +556,8 @@ def compile_single(
     elif time_positions:
         # A time series always reads in time order.
         sql += f" ORDER BY {time_positions[0]} ASC"
+    elif bin_order:
+        sql += f" ORDER BY {bin_order} ASC"
     elif spec.order != "none" and spec.dimensions:
         # Rank by the first measure, which follows every dimension and name column.
         sql += f" ORDER BY {len(group) + 1} {spec.order.upper()}"

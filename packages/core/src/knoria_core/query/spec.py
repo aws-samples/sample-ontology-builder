@@ -12,8 +12,35 @@ from knoria_core.analysis.interpret import Aggregation, FilterOp
 from knoria_core.knowledge.model import TermRef
 
 
+class Derived(BaseModel):
+    """A figure made from the other measures after they are aggregated."""
+
+    op: Literal[
+        "difference",
+        "sum",
+        "ratio",
+        "change_rate",
+        "share",
+        "running_total",
+        "moving_average",
+        "previous",
+    ] = Field(
+        description="difference: of - other · sum: of + other · ratio: of / other · "
+        "change_rate: (of - other) / other, other가 없으면 시간 기준의 직전 행 대비 · "
+        "share: 전체(또는 within 그룹) 합계 중 비중 · running_total: 시간 순 누적 합계 · "
+        "moving_average: 시간 순 이동 평균(periods개) · previous: 시간 순 직전 행의 값"
+    )
+    of: int = Field(description="measures의 순서(0부터), 파생이 아닌 측정값")
+    other: int | None = Field(default=None, description="두 측정값 계산일 때 다른 하나의 순서")
+    within: int | None = Field(
+        default=None, description="share를 이 dimensions 순서의 그룹 안에서 셀 때"
+    )
+    periods: int | None = Field(default=None, description="moving_average의 행 수")
+
+
 class Measure(BaseModel):
-    """A published metric, or an ad-hoc aggregate over one mapped column."""
+    """A published metric, an ad-hoc aggregate over one mapped column, or a figure
+    derived from the other measures."""
 
     metric: str | None = Field(
         default=None, description="지표 id. 등록된 지표가 맞으면 이것을 쓴다"
@@ -22,6 +49,16 @@ class Measure(BaseModel):
     table: str | None = Field(default=None, description="지표가 없을 때만: database.table")
     column: str | None = Field(default=None, description="지표가 없을 때만. count(*)면 null")
     label: str = Field(description="결과 컬럼 이름(한국어)")
+    derive: Derived | None = Field(
+        default=None,
+        description="다른 측정값들로 만든 값(차이·비중·누적·증감률 등). "
+        "이때 metric·aggregation은 비운다",
+    )
+    period_shift: Literal["previous", "year_ago"] | None = Field(
+        default=None,
+        description="같은 측정을 직전 같은 길이의 기간(previous) 또는 1년 전(year_ago)으로 옮겨 "
+        "계산. period가 있어야 하고 시간 단위 차원과는 함께 쓰지 않는다",
+    )
     divide_by: str | None = Field(
         default=None,
         description="비율일 때 분모 지표 id. 다른 테이블의 지표도 된다 "
@@ -33,6 +70,11 @@ class Dimension(BaseModel):
     table: str
     column: str
     label: str
+    bins: list[float] | None = Field(
+        default=None,
+        description="숫자 컬럼을 구간으로 나눌 때 경계값들(오름차순). 예: [10, 50, 100] -> "
+        "10 미만, 10~50, 50~100, 100 이상",
+    )
     time_grain: Literal["day", "week", "month", "year"] | None = Field(
         default=None, description="시간 컬럼을 일·주·월·연 단위로 묶을 때"
     )
@@ -42,7 +84,11 @@ class Condition(BaseModel):
     table: str
     column: str
     op: FilterOp
-    value: str | list[str] = Field(description="코드 컬럼이면 이름이 아니라 코드 값")
+    value: str | list[str] = Field(
+        default="",
+        description="코드 컬럼이면 이름이 아니라 코드 값. between은 [낮은 값, 높은 값], "
+        "like는 %를 쓴 패턴, is null·is not null은 비움",
+    )
 
 
 class Period(BaseModel):
@@ -98,6 +144,23 @@ class Window(BaseModel):
     end_days: int = Field(description="기준일로부터 끝 (포함하지 않음). 90일 이내면 90")
 
 
+class Membership(BaseModel):
+    """Rows whose entity has (or has not) a row in another table: players with a session
+    but no purchase."""
+
+    table: str = Field(description="행이 있는지 볼 테이블 (database.table)")
+    filters: list[Condition] = Field(default=[], description="그 테이블의 행 조건 (그 테이블 컬럼)")
+    present: bool = Field(default=True, description="true: 있는 대상만, false: 없는 대상만")
+
+
+class TopPerGroup(BaseModel):
+    """The first n groups within each value of one dimension (top 3 items per game)."""
+
+    dimension: int = Field(description="이 dimensions 순서의 값마다")
+    n: int = Field(ge=1, le=100)
+    measure: int = Field(default=0, description="이 measures 순서의 값으로 순위")
+
+
 class MeasureCompare(BaseModel):
     """Keep only the groups where a measure compares so with another measure or a number."""
 
@@ -133,6 +196,14 @@ class QuerySpec(BaseModel):
         "(예: 가입 후 90일 이내 결제, 첫 구매 후 30일 이내 재구매). 코호트는 기준 날짜를 "
         "time_grain으로 묶은 차원",
     )
+    memberships: list[Membership] = Field(
+        default=[],
+        description="같은 대상이 다른 테이블에 행이 있는지(없는지)로 거르기 "
+        "(예: 세션은 있는데 결제는 없는 플레이어)",
+    )
+    top_per_group: TopPerGroup | None = Field(
+        default=None, description="그룹마다 상위 n개만 (예: 게임별 매출 상위 3개 아이템)"
+    )
     compare: list[MeasureCompare] = Field(
         default=[],
         description="집계한 뒤 그룹을 거르는 조건. 두 수치가 다르거나 기준을 넘는 그룹만 "
@@ -140,3 +211,6 @@ class QuerySpec(BaseModel):
     )
     order: Literal["desc", "asc", "none"] = "desc"
     limit: int = Field(default=100, ge=1, le=1000)
+    offset: int = Field(
+        default=0, ge=0, le=1000, description="앞에서 건너뛸 행 수 (두 번째로 높은 = 1)"
+    )

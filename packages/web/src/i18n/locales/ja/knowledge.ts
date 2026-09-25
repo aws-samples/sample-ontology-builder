@@ -58,6 +58,10 @@ export default {
     max: '最大値',
     count: '行数',
     count_distinct: 'ユニーク数',
+    median: '中央値',
+    p90: '90パーセンタイル',
+    p95: '95パーセンタイル',
+    p99: '99パーセンタイル',
   },
   difference: {
     aggregation: '計算',
