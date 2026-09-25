@@ -2766,3 +2766,10 @@
   justify-content: space-between;
   gap: 12px;
 }
+
+/* What a list lights on the map: its tables stand out, not only brighter */
+.graph-table.lit.named rect {
+  stroke: var(--brand);
+  stroke-width: 1.8;
+  filter: drop-shadow(0 0 6px rgb(var(--teal-rgb) / 70%));
+}

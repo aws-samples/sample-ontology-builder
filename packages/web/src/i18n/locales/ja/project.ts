@@ -211,6 +211,7 @@ export default {
     needsEdit: 'ナレッジを追加するには編集権限が必要です。',
     saving: '回答中',
     answerAndAsk: '回答する',
+    working: '回答を探しています',
   },
   conversations: {
     history: '会話履歴',

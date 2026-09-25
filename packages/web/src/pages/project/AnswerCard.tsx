@@ -576,6 +576,7 @@ export function AnswerCard({
   question,
   canReply = false,
   replying = false,
+  replyFailed = false,
   onReply,
   onRemember,
   onCompare,
@@ -585,6 +586,8 @@ export function AnswerCard({
 }: {
   question: Question;
   canReply?: boolean;
+  /** The last reply to this question failed. */
+  replyFailed?: boolean;
   replying?: boolean;
   onReply?: (reply: ClarifyReply) => void;
   onRemember?: (assumption: number) => void;
@@ -641,6 +644,7 @@ export function AnswerCard({
             question={question}
             canReply={canReply}
             busy={replying}
+            failed={replyFailed}
             onReply={(reply) => onReply?.(reply)}
           />
         ) : question.status === 'answered' && answer ? (

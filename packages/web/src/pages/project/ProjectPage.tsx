@@ -175,6 +175,7 @@ function Questions({
                 question={question}
                 canReply
                 replying={reply.isPending}
+                replyFailed={reply.isError && reply.variables?.id === question.id}
                 onReply={(answer) => reply.mutate({ id: question.id, answer })}
                 onRemember={(index) => remember.mutate({ id: question.id, index })}
                 onCompare={() => compare.mutate(question.id)}

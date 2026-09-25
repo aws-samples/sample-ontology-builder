@@ -2291,3 +2291,12 @@ button.sources-panel-preview:hover .mini-graph circle {
   padding: 4px 20px 20px;
   scrollbar-width: thin;
 }
+
+.clarify-working {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 10px;
+  color: var(--link);
+  font-weight: 500;
+}

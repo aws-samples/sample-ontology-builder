@@ -222,6 +222,7 @@ export default {
     needsEdit: 'Adding knowledge needs edit access.',
     saving: 'Answering',
     answerAndAsk: 'Answer',
+    working: 'Finding the answer',
   },
   conversations: {
     history: 'Conversations',

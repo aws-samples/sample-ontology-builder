@@ -271,6 +271,9 @@ test('an unknown word is asked back; the answer serves the question, kept only w
   expect(keep).not.toBeChecked();
   await userEvent.click(keep);
   await userEvent.click(screen.getByRole('button', { name: '답하기' }));
+  // Answered at once: the button goes, and the card says it is finding the answer.
+  expect(screen.queryByRole('button', { name: '답하기' })).toBeNull();
+  expect(screen.getByText('답을 찾는 중')).toBeInTheDocument();
   await vi.waitFor(() => expect(replies).toEqual([{ option: 0, remember: true }]));
 });
 

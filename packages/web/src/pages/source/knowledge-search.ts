@@ -91,7 +91,14 @@ const tableOfMetric = (id: string) => id.slice(0, id.lastIndexOf('.'));
 
 export function listNodes(list: ListKind, scope: KnowledgeScope): Lit | null {
   const concepts = (names: string[]) => names.map((n) => `c:${n}`);
-  const tables = (ids: Iterable<string>) => [...new Set(ids)].map((id) => `t:${id}`);
+  // A table lights with the concepts that hold it: a lone square is too small to be seen.
+  const tables = (ids: Iterable<string>) => {
+    const lit = new Set(ids);
+    const holding = scope.concepts.concepts
+      .filter((c) => c.tables.some((t) => lit.has(t)))
+      .map((c) => `c:${c.concept.name}`);
+    return [...[...lit].map((id) => `t:${id}`), ...holding];
+  };
   let nodes: string[];
   let count: number;
   switch (list) {
@@ -135,8 +142,17 @@ export function listNodes(list: ListKind, scope: KnowledgeScope): Lit | null {
         ...proposalsOf(scope.tables, scope.metrics).flatMap((p) => (p.table ? [p.table.id] : [])),
         ...scope.pending.flatMap((set) =>
           set.changes.flatMap((change) => {
-            const c = change as { table?: string; metric?: string };
-            return c.table ? [c.table] : c.metric ? [tableOfMetric(c.metric)] : [];
+            const c = change as {
+              table?: string;
+              metric?: string;
+              term?: { refers?: { table?: string | null }[] };
+            };
+            if (c.table) return [c.table];
+            if (c.metric) return [tableOfMetric(c.metric)];
+            // A word taught waits on the tables it points at.
+            return (typeof c.term === 'object' ? (c.term.refers ?? []) : []).flatMap((r) =>
+              r.table ? [r.table] : [],
+            );
           }),
         ),
       ];
@@ -145,6 +161,9 @@ export function listNodes(list: ListKind, scope: KnowledgeScope): Lit | null {
       break;
     }
   }
+  // What a table list counts is its tables, not the concepts lit with them.
+  const litTables = nodes.filter((id) => id.startsWith('t:')).length;
+  if (['tables', 'joins', 'codes', 'metrics', 'proposals'].includes(list)) count = litTables;
   return {
     nodes: new Set(nodes),
     tables: new Set(nodes.filter((id) => id.startsWith('t:')).map((id) => id.slice(2))),

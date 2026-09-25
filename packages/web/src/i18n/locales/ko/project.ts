@@ -208,6 +208,7 @@ export default {
     needsEdit: '지식을 더하려면 편집 권한이 필요합니다.',
     saving: '답하는 중',
     answerAndAsk: '답하기',
+    working: '답을 찾는 중',
   },
   conversations: {
     history: '대화 이력',

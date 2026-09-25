@@ -12,11 +12,14 @@ export function ClarifyCard({
   question,
   canReply,
   busy,
+  failed = false,
   onReply,
 }: {
   question: Question;
   canReply: boolean;
   busy: boolean;
+  /** The reply to this question failed: its choice is given back. */
+  failed?: boolean;
   onReply: (reply: ClarifyReply) => void;
 }) {
   const { t } = useTranslation('project');
@@ -26,14 +29,23 @@ export function ClarifyCard({
   );
   const [text, setText] = useState('');
   const [remember, setRemember] = useState(false);
+  // Sent: the card says so at once, not once the thread is fetched again; a failure
+  // gives the choice back.
+  const [sent, setSent] = useState(false);
+  const [failedBefore, setFailedBefore] = useState(failed);
+  if (failed !== failedBefore) {
+    setFailedBefore(failed);
+    if (failed) setSent(false);
+  }
   if (!clarification) return null;
   // A value the question left open is this question's; only an unknown word is kept.
   const keepable = clarification.kind !== 'choice';
-  const answered = question.status === 'clarified';
+  const answered = question.status === 'clarified' || sent;
   const ready = choice === 'text' ? text.trim().length > 0 : choice !== null;
   const send = () => {
     if (!ready || busy) return;
     const kept = keepable && remember;
+    setSent(true);
     onReply(
       choice === 'text'
         ? { text: text.trim(), remember: kept }
@@ -140,6 +152,12 @@ export function ClarifyCard({
         <p className="clarify-done">
           <Check size={14} aria-hidden="true" />
           {t('clarify.answered')}
+          {question.status !== 'clarified' && (
+            <span className="clarify-working">
+              <span className="activity-dot" aria-hidden="true" />
+              {t('clarify.working')}
+            </span>
+          )}
         </p>
       ) : (
         <div className="clarify-actions">
