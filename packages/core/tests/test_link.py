@@ -428,3 +428,30 @@ def test_integer_keys_counted_from_one_join_only_where_their_names_point():
     assert names_agree(col("guild_member_id", "t"), col("id", "guild_members"))
     assert not names_agree(col("id", "guild_members"), col("id", "player_daily"))
     assert not names_agree(col("playtime_min", "t"), col("player_id", "players"))
+
+
+def test_columns_of_two_tables_holding_the_same_values_are_one_breakdown():
+    channels = ["google_ads", "meta_ads", "influencer", "organic"]
+    campaigns = table(
+        "ad_campaigns",
+        [
+            column("campaign_id", [f"c{i}" for i in range(20)]),
+            column("channel", channels[:3], counts=[8, 6, 6]),
+            column("status", ["on", "off"], counts=[10, 10]),
+        ],
+        rows=20,
+    )
+    players = table(
+        "players",
+        [
+            column("player_id", [f"p{i}" for i in range(50)]),
+            column("acquisition_channel", channels, counts=[20, 10, 10, 10]),
+            column("platform", ["pc", "ios"], counts=[25, 25]),
+        ],
+        rows=50,
+    )
+    axes = discover([campaigns, players], {}, no_query, measure=False).shared_axes
+    # The same values under a shared word; the same few values under unrelated names are not.
+    assert [(a.column, a.other_column, a.shared) for a in axes] == [
+        ("channel", "acquisition_channel", 3)
+    ]

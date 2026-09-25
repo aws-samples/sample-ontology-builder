@@ -20,8 +20,14 @@ Rules:
   what is asked, use an ad-hoc measure (aggregation + table + column): the absence of
   a metric is never a reason to refuse. Do not take a metric whose filter the question
   did not ask for: "유저 수" is all users, not active users (AU).
-- All measures must come from one table. Dimensions and filters may come from
-  tables that table joins to (listed under joins).
+- Measures come from the table that holds each figure. When the question sets figures
+  of different tables side by side or divides one by the other (revenue in purchases,
+  spend in campaigns: ROAS), give each measure from its own table and a ratio as
+  `divide_by` on the other table's metric: each table is computed apart and they meet
+  on the dimensions. Every dimension and filter must then reach every measure's table,
+  through joins (listed under joins) or a `shared_axes` pair (two columns holding the
+  same values: a breakdown by one reads as the other). Name the dimension by one of its
+  columns; the pair is found for you. With no such way, say so instead of guessing.
 - A filter on a code column uses the code, not the name. Look it up in the code list.
 - A column with `values` holds those values (most frequent first, from a sample). Map the
   question's words to them: "모바일" -> MOBILE, a product's name -> its code.
@@ -104,11 +110,15 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
         }
         for t in snapshot.terms
     ]
+    axes = [
+        f"{a.table}.{a.column} = {a.other_table}.{a.other_column}" for a in snapshot.shared_axes
+    ]
     return {
         "terms": terms,
         "metrics": metrics,
         "tables": tables,
         "joins": joins,
+        **({"shared_axes": axes} if axes else {}),
         "code_lists": codes,
     }
 

@@ -84,24 +84,21 @@ def _denominator(measure: Measure, metric: MetricKnowledge | None) -> str | None
     return measure.divide_by or (metric.divide_by if metric else None)
 
 
-def _base_table(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> str:
-    tables = set()
+def measure_tables(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[str]:
+    """The tables the measures are computed on, a ratio's denominator included, in order."""
+    tables: list[str] = []
     for measure in spec.measures:
         metric = _metric(snapshot, measure)
         table = metric.table if metric else measure.table
         if not table:
             raise CompileError("지표도 테이블도 없는 측정값")
-        tables.add(table)
+        tables.append(table)
         denominator = _denominator(measure, metric)
         if denominator:
             if metric is None:
                 raise CompileError("비율은 등록된 지표끼리만 계산합니다.")
-            tables.add(_metric_by_id(snapshot, denominator).table)
-    if len(tables) != 1:
-        raise CompileError(
-            "서로 다른 테이블의 측정값을 한 번에 계산하는 것은 아직 지원하지 않습니다."
-        )
-    return tables.pop()
+            tables.append(_metric_by_id(snapshot, denominator).table)
+    return list(dict.fromkeys(tables))
 
 
 def join_path(snapshot: KnowledgeSnapshot, start: str, goal: str) -> list[JoinKnowledge]:
@@ -224,7 +221,20 @@ def _newest_day(table: TableKnowledge) -> date | None:
 def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
     if not spec.answerable or not spec.measures:
         raise CompileError(spec.reason or "무엇을 계산할지 정하지 못했습니다.")
-    base_id = _base_table(snapshot, spec)
+    tables = measure_tables(snapshot, spec)
+    if len(tables) > 1:
+        # Figures kept in different tables meet on their breakdown (drill-across).
+        from knoria_core.query.across import compile_across
+
+        return compile_across(snapshot, spec, tables)
+    return compile_single(snapshot, spec, tables[0])
+
+
+def compile_single(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, base_id: str, *, part: bool = False
+) -> Compiled:
+    """Every measure over one table. `part`: one side of a drill-across, left unordered
+    and unlimited, the whole query ranks and limits what they make together."""
     base = snapshot.table(base_id)
     notes: list[str] = []
 
@@ -308,7 +318,15 @@ def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
 
     where: list[str] = []
     metric_time: str | None = None
-    single = len(spec.measures) == 1 and not _denominator(
+
+    def denominator_of(measure: Measure, metric: MetricKnowledge | None) -> str | None:
+        # A side of a drill-across leaves a denominator of another table to the whole.
+        found = _denominator(measure, metric)
+        if found and part and _metric_by_id(snapshot, found).table != base_id:
+            return None
+        return found
+
+    single = len(spec.measures) == 1 and not denominator_of(
         spec.measures[0], _metric(snapshot, spec.measures[0])
     )
 
@@ -334,7 +352,7 @@ def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
         metric = _metric(snapshot, measure)
         if metric:
             expression = metric_expression(metric)
-            denominator_id = _denominator(measure, metric)
+            denominator_id = denominator_of(measure, metric)
             if denominator_id:
                 denominator = metric_expression(_metric_by_id(snapshot, denominator_id))
                 expression = f"CAST({expression} AS DOUBLE) / nullif({denominator}, 0)"
@@ -409,13 +427,16 @@ def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
     if group:
         sql += " GROUP BY " + ", ".join(group)
     time_positions = [positions[i] for i, d in enumerate(spec.dimensions) if d.time_grain]
-    if time_positions:
+    if part:
+        pass
+    elif time_positions:
         # A time series always reads in time order.
         sql += f" ORDER BY {time_positions[0]} ASC"
     elif spec.order != "none" and spec.dimensions:
         # Rank by the first measure, which follows every dimension and name column.
         sql += f" ORDER BY {len(group) + 1} {spec.order.upper()}"
-    sql += f" LIMIT {spec.limit}"
+    if not part:
+        sql += f" LIMIT {spec.limit}"
     try:
         sqlglot.parse_one(sql, dialect="trino")
     except sqlglot.errors.ParseError as error:

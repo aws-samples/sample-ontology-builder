@@ -5,7 +5,13 @@ from collections import defaultdict
 from datetime import UTC, datetime
 
 from knoria_core.analysis.interpret import InterpretationResult
-from knoria_core.analysis.link import DATE_SHARE, SENTINELS, Relationship, dated_share
+from knoria_core.analysis.link import (
+    DATE_SHARE,
+    SENTINELS,
+    Axis,
+    Relationship,
+    dated_share,
+)
 from knoria_core.analysis.profile import TableProfile
 from knoria_core.knowledge.model import (
     CodeDomain,
@@ -14,6 +20,7 @@ from knoria_core.knowledge.model import (
     JoinKnowledge,
     KnowledgeSnapshot,
     MetricKnowledge,
+    SharedAxis,
     TableKnowledge,
 )
 from knoria_core.sources.catalog import Catalog
@@ -71,6 +78,7 @@ def assemble(
     relationships: list[Relationship],
     interpretations: dict[str, InterpretationResult],
     dictionary_rows: dict[str, list[list[str | None]]] | None = None,
+    shared_axes: list[Axis] | None = None,
 ) -> KnowledgeSnapshot:
     dictionary_rows = dictionary_rows or {}
     tables: list[TableKnowledge] = []
@@ -207,6 +215,13 @@ def assemble(
         analysis_runs=[run_id],
         tables=tables,
         joins=joins,
+        shared_axes=[
+            SharedAxis(
+                id=f"{a.table}.{a.column}~{a.other_table}.{a.other_column}",
+                **a.model_dump(),
+            )
+            for a in shared_axes or []
+        ],
         code_domains=list(code_domains.values()),
         concepts=sorted(concepts.values(), key=lambda c: c.name),
         metrics=metrics,

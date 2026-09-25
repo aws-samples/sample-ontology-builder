@@ -38,7 +38,7 @@ from knoria_api.source_access import session_for, target_for
 from knoria_api.source_store import Source, SourceRepository, load_catalog
 from knoria_core.analysis.athena import QueryResult, run_query
 from knoria_core.analysis.interpret import InterpretationResult, bedrock_invoke, interpret
-from knoria_core.analysis.link import Relationship, discover
+from knoria_core.analysis.link import Axis, Relationship, discover
 from knoria_core.analysis.profile import ScanMeter, TableProfile, partition_filter, profile_table
 from knoria_core.knowledge.assemble import assemble
 from knoria_core.knowledge.edit import replay
@@ -174,6 +174,7 @@ class Pipeline:
             json.dumps(
                 {
                     "relationships": [r.model_dump() for r in result.relationships],
+                    "shared_axes": [a.model_dump() for a in result.shared_axes],
                     "widespread_values": result.widespread_values,
                     "errors": result.errors,
                     "dictionary_rows": result.dictionary_rows,
@@ -266,6 +267,7 @@ class Pipeline:
             relationships=[Relationship.model_validate(r) for r in linked["relationships"]],
             interpretations=interpretations,
             dictionary_rows=linked.get("dictionary_rows", {}),
+            shared_axes=[Axis.model_validate(a) for a in linked.get("shared_axes", [])],
         )
         consume = lambda n: self.runs.add_scanned(run.project_id, run.id, n)  # noqa: E731
         query = self.query_factory(source, consume)

@@ -209,8 +209,10 @@ def test_beside_other_measures_a_metric_keeps_its_filters_to_itself():
                     Measure(metric="dw.sales.revenue", label="매출"),
                     Measure(aggregation="count", table="dw.users", label="유저"),
                 ],
+                # Users reach no country: their count cannot be broken down by it.
+                dimensions=[Dimension(table="meta.country", column="col_06", label="국가")],
             ),
-            "서로 다른 테이블",
+            "나눌 방법이 없습니다",
         ),
         (
             # users has no join to sales: a dimension there cannot be reached.
@@ -801,3 +803,149 @@ def test_a_person_sees_the_knowledge_without_what_their_scope_keeps_from_them():
     spec = QuerySpec(answerable=True, measures=[Measure(metric="dw.sales.revenue", label="매출")])
     with pytest.raises(CompileError):
         compile_spec(seen, spec)
+
+
+def test_figures_of_two_tables_meet_on_their_breakdown():
+    import sqlglot
+
+    from knoria_core.knowledge.model import SharedAxis
+
+    def t(name, columns, role="event"):
+        return TableKnowledge(
+            id=f"g.{name}",
+            source_id="s",
+            database="g",
+            name=name,
+            role=role,
+            columns=[ColumnKnowledge(name=c, type=ty, role=r) for c, ty, r in columns],
+        )
+
+    games = t(
+        "games",
+        [("game_id", "bigint", "identifier"), ("game_name", "string", "attribute")],
+        "dimension",
+    )
+    players = t(
+        "players",
+        [("player_id", "bigint", "identifier"), ("acquisition_channel", "string", "dimension")],
+        "dimension",
+    )
+    purchases = t(
+        "purchases",
+        [
+            ("player_id", "bigint", "identifier"),
+            ("game_id", "bigint", "identifier"),
+            ("amount_usd", "double", "measure"),
+            ("purchase_date", "date", "time"),
+        ],
+    )
+    campaigns = t(
+        "ad_campaigns",
+        [
+            ("game_id", "bigint", "identifier"),
+            ("channel", "string", "dimension"),
+            ("spend_usd", "double", "measure"),
+            ("start_date", "date", "time"),
+        ],
+        "dimension",
+    )
+
+    def join(child, parent, column):
+        return JoinKnowledge(
+            id=f"{child}->{parent}",
+            child_table=f"g.{child}",
+            parent_table=f"g.{parent}",
+            pairs=[(column, column)],
+            cardinality="N:1",
+            inner_safe=True,
+        )
+
+    def m(table, name, column, time):
+        return MetricKnowledge(
+            id=f"g.{table}.{name}",
+            name=name,
+            label=name,
+            table=f"g.{table}",
+            aggregation="sum",
+            target_column=column,
+            time_column=time,
+        )
+
+    snapshot = SNAPSHOT.model_copy(
+        update={
+            "tables": [games, players, purchases, campaigns],
+            "joins": [
+                join("purchases", "games", "game_id"),
+                join("purchases", "players", "player_id"),
+                join("ad_campaigns", "games", "game_id"),
+            ],
+            "shared_axes": [
+                SharedAxis(
+                    id="axis",
+                    table="g.ad_campaigns",
+                    column="channel",
+                    other_table="g.players",
+                    other_column="acquisition_channel",
+                    shared=4,
+                    overlap=0.8,
+                )
+            ],
+            "code_domains": [],
+            "metrics": [
+                m("purchases", "revenue", "amount_usd", "purchase_date"),
+                m("ad_campaigns", "spend", "spend_usd", "start_date"),
+            ],
+        }
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(metric="g.purchases.revenue", label="ROAS", divide_by="g.ad_campaigns.spend"),
+            Measure(metric="g.purchases.revenue", label="매출"),
+            Measure(metric="g.ad_campaigns.spend", label="광고비"),
+        ],
+        dimensions=[
+            Dimension(table="g.games", column="game_name", label="게임"),
+            Dimension(table="g.ad_campaigns", column="channel", label="채널"),
+        ],
+    )
+    compiled = compile_spec(snapshot, spec)
+    sql = compiled.sql
+    sqlglot.parse_one(sql, dialect="trino")
+    # Each side over its own table: revenue by the buyer's channel, spend by the campaign's.
+    part_revenue, part_spend = sql.split(" SELECT coalesce(")[0].split("), p1 AS (")
+    assert '"acquisition_channel"' in part_revenue and '"amount_usd"' in part_revenue
+    assert '"channel"' in part_spend and '"spend_usd"' in part_spend
+    assert "FULL OUTER JOIN p1 ON" in sql
+    assert 'CAST(p0."m0" AS DOUBLE) / nullif(p1."m0", 0) AS "m0"' in sql
+    assert 'p0."m1" AS "m1"' in sql and 'p1."m1" AS "m2"' in sql
+    assert any("같은 기준으로 맞췄습니다" in n for n in compiled.notes)
+    assert compiled.notes[0].startswith("purchases, ad_campaigns의 수치를 각각 집계해 게임, 채널")
+
+    # Without the shared axis, a campaign's channel is nowhere in purchases: said, not guessed.
+    alone = snapshot.model_copy(update={"shared_axes": []})
+    with pytest.raises(CompileError, match="나눌 방법이 없습니다"):
+        compile_spec(alone, spec)
+
+
+def test_a_ratio_of_two_tables_is_checked_as_each_read_on_its_own():
+    import sqlglot
+
+    from knoria_core.knowledge.sql import metric_sql
+
+    spend = MetricKnowledge(
+        id="dw.users.signups",
+        name="signups",
+        label="가입",
+        table="dw.users",
+        aggregation="count",
+        target_column=None,
+        time_column=None,
+    )
+    revenue = next(m for m in SNAPSHOT.metrics if m.name == "revenue")
+    per_signup = revenue.model_copy(update={"id": "dw.sales.per_signup", "divide_by": spend.id})
+    snapshot = SNAPSHOT.model_copy(update={"metrics": [*SNAPSHOT.metrics, spend, per_signup]})
+    sql = metric_sql(snapshot, per_signup)
+    assert sql.startswith("SELECT CAST((SELECT sum(")
+    assert 'FROM "dw"."users"' in sql and 'FROM "dw"."sales"' in sql
+    sqlglot.parse_one(sql, dialect="trino")

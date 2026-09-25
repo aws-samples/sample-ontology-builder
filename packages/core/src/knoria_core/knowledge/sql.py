@@ -173,8 +173,15 @@ def _aggregate(table: TableKnowledge, metric: MetricKnowledge) -> str:
 
 def metric_sql(snapshot: KnowledgeSnapshot, metric: MetricKnowledge) -> str:
     table = snapshot.table(metric.table)
-    if metric.divide_by:
-        denominator = next(m for m in snapshot.metrics if m.id == metric.divide_by)
+    denominator = (
+        next(m for m in snapshot.metrics if m.id == metric.divide_by) if metric.divide_by else None
+    )
+    if denominator and denominator.table != metric.table:
+        # A ratio of two tables' figures (revenue over ad spend): each read on its own.
+        above = metric_sql(snapshot, metric.model_copy(update={"divide_by": None}))
+        below = metric_sql(snapshot, denominator)
+        return f"SELECT CAST(({above}) AS DOUBLE) / nullif(({below}), 0) AS value"
+    if denominator:
         expression = (
             f"CAST({_aggregate(table, metric)} AS DOUBLE)"
             f" / nullif({_aggregate(table, denominator)}, 0)"

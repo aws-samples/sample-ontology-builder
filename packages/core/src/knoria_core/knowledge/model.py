@@ -66,6 +66,28 @@ class TableKnowledge(BaseModel):
     unique_sets: list[list[str]] = []
 
 
+class SharedAxis(BaseModel):
+    """Two columns of different tables holding the same values with no key between them
+    (a campaign's channel, a player's acquisition channel): where the figures of the two
+    tables meet, a breakdown by one reads as the other. Measured on their values."""
+
+    id: str
+    table: str  # database.table
+    column: str
+    other_table: str
+    other_column: str
+    shared: int  # values both hold
+    overlap: float  # shared / the smaller side's values
+
+    def side(self, table: str, column: str) -> tuple[str, str] | None:
+        """The other column, when (table, column) is one of the two."""
+        if (self.table, self.column) == (table, column):
+            return self.other_table, self.other_column
+        if (self.other_table, self.other_column) == (table, column):
+            return self.table, self.column
+        return None
+
+
 class JoinKnowledge(BaseModel):
     id: str
     child_table: str
@@ -222,6 +244,7 @@ class KnowledgeSnapshot(BaseModel):
     analysis_runs: list[str]
     tables: list[TableKnowledge]
     joins: list[JoinKnowledge]
+    shared_axes: list[SharedAxis] = []
     code_domains: list[CodeDomain]
     concepts: list[Concept]
     concept_relations: list[ConceptRelation] = []
