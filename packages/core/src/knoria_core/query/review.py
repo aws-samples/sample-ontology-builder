@@ -1,7 +1,8 @@
-"""A second reading of an answer the QuerySpec gave: does what the SQL computes answer
-the question? A spec can be filled so that it compiles and runs and yet computes another
-thing (each purchase's amount where each player's total was asked); such an answer looks
-answered and would never reach a later path. The reader names what differs, or lets it
+"""A second reading of an answer, whichever path gave it: does what the SQL computes
+answer the question? A spec can be filled so that it compiles and runs and yet computes
+another thing (each purchase's amount where each player's total was asked), and a later
+path can answer with counts where a ratio was asked; such an answer looks answered and
+would never reach the path after it. The reader names what differs, or lets it
 be: when unsure, it answers. It never blocks an answer by failing itself.
 """
 
@@ -15,8 +16,9 @@ from knoria_core.query.spec import QuerySpec
 SYSTEM = """You check whether a computed answer answers a business question.
 Answer only through the `record_review` tool.
 
-You get the question, how it was read (the measures and how each is computed, the
-breakdown, the conditions, the period), the SQL that ran and the first rows it returned.
+You get the question, how it was read (a QuerySpec's measures, breakdown, conditions and
+period, or the SPARQL it was written as, or nothing when the SQL was written directly),
+the SQL that ran and the first rows it returned.
 
 Say it does not answer only when you can name what the SQL computes that differs from
 what the question asks: another grain (per row where per subject was asked, or the
@@ -49,9 +51,18 @@ def _tool() -> dict[str, Any]:
     }
 
 
+def read_of(spec: QuerySpec) -> dict[str, Any]:
+    """How a QuerySpec read the question, for the reader."""
+    return spec.model_dump(
+        mode="json",
+        exclude_defaults=True,
+        exclude={"answerable", "used_terms", "assumed_terms", "clarify", "unsupported"},
+    )
+
+
 def review(
     question: str,
-    spec: QuerySpec,
+    read: dict[str, Any],
     sql: str,
     notes: list[str],
     columns: list[str],
@@ -60,11 +71,6 @@ def review(
     client: Any,
     model_id: str,
 ) -> tuple[Review, dict[str, int]]:
-    read = spec.model_dump(
-        mode="json",
-        exclude_defaults=True,
-        exclude={"answerable", "used_terms", "assumed_terms", "clarify", "unsupported"},
-    )
     payload = {
         "question": question,
         "read_as": read,

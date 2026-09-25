@@ -27,29 +27,31 @@ export function FallthroughDialog({
   const report = found.data;
   return (
     <Dialog open={open} title={t('passedOn.title')} onClose={onClose} className="passed-on-dialog">
-      {found.isPending ? (
-        <p className="answer-waiting">
-          <Loader2 size={15} className="spin" aria-hidden="true" />
-          {t('passedOn.loading')}
-        </p>
-      ) : found.isError ? (
-        <p className="form-error" role="alert">
-          {found.error.message}
-        </p>
-      ) : report && report.groups.length > 0 ? (
-        <div className="passed-on">
-          <p className="field-hint">
-            {t('passedOn.summary', { asked: report.asked, passed: report.passed_on })}
+      <div className="passed-on">
+        {found.isPending ? (
+          <p className="answer-waiting">
+            <Loader2 size={15} className="spin" aria-hidden="true" />
+            {t('passedOn.loading')}
           </p>
-          <ol className="passed-on-groups">
-            {report.groups.map((group) => (
-              <GroupRow key={`${group.kind}:${group.name}`} group={group} />
-            ))}
-          </ol>
-        </div>
-      ) : (
-        <p className="field-hint">{t('passedOn.empty')}</p>
-      )}
+        ) : found.isError ? (
+          <p className="form-error" role="alert">
+            {found.error.message}
+          </p>
+        ) : report && report.groups.length > 0 ? (
+          <>
+            <p className="field-hint">
+              {t('passedOn.summary', { asked: report.asked, passed: report.passed_on })}
+            </p>
+            <ol className="passed-on-groups">
+              {report.groups.map((group) => (
+                <GroupRow key={`${group.kind}:${group.name}`} group={group} />
+              ))}
+            </ol>
+          </>
+        ) : (
+          <p className="field-hint">{t('passedOn.empty')}</p>
+        )}
+      </div>
     </Dialog>
   );
 }

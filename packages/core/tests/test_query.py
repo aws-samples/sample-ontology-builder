@@ -2058,8 +2058,11 @@ def test_an_answer_found_to_compute_another_thing_goes_on_and_an_unsure_reader_l
 
         def converse(self, **request):
             if request["toolConfig"]["tools"][0]["toolSpec"]["name"] == "record_review":
+                # The first answer read is the QuerySpec's; the ones after are let be.
+                reviewed = sum("record_review" in str(c.get("toolConfig")) for c in self.calls)
                 self.calls.append(request)
-                return {"output": {"message": {"content": [{"toolUse": {"input": self.verdict}}]}}}
+                verdict = self.verdict if not reviewed else {"answers": True}
+                return {"output": {"message": {"content": [{"toolUse": {"input": verdict}}]}}}
             return super().converse(**request)
 
     later = [Path("direct", lambda *_: PathAnswer(status="answered", columns=["v"], rows=[["9"]]))]
@@ -2086,3 +2089,47 @@ def test_an_answer_found_to_compute_another_thing_goes_on_and_an_unsure_reader_l
     for verdict in ({"answers": False, "problem": ""}, {"nonsense": 1}, {"answers": True}):
         kept = ask_with(verdict)
         assert (kept.engine, kept.fallthrough) == ("queryspec", [])
+
+
+def test_a_later_paths_answer_is_read_too_and_a_doubted_one_stands_only_for_want_of_another():
+    shape = {"answerable": False, "reason": "못 함", "unsupported": "재집계"}
+
+    class Model(FakeModel):
+        def __init__(self, verdicts):
+            super().__init__(shape)
+            self.verdicts = list(verdicts)
+
+        def converse(self, **request):
+            if request["toolConfig"]["tools"][0]["toolSpec"]["name"] == "record_review":
+                self.calls.append(request)
+                verdict = self.verdicts.pop(0)
+                return {"output": {"message": {"content": [{"toolUse": {"input": verdict}}]}}}
+            return super().converse(**request)
+
+    counts = PathAnswer(status="answered", source="SELECT ?x", columns=["n"], rows=[["3"]])
+    ratio = PathAnswer(status="answered", columns=["r"], rows=[["0.5"]])
+    doubt = {"answers": False, "problem": "비율이 아니라 건수입니다"}
+
+    def ask_with(verdicts, direct):
+        return answer(
+            "비율",
+            SNAPSHOT,
+            client=Model(verdicts),
+            model_id="m",
+            run_sql=lambda *_: result_rows(),
+            today=date(2026, 9, 24),
+            later=[Path("ontop", lambda *_: counts), Path("direct", lambda *_: direct)],
+            check=True,
+        )
+
+    # Ontop's counts are doubted: the next path's ratio answers.
+    moved = ask_with([doubt, {"answers": True}], ratio)
+    assert (moved.engine, moved.rows) == ("direct", [["0.5"]])
+    assert [(f.engine, f.kind) for f in moved.fallthrough] == [
+        ("queryspec", "shape"),
+        ("ontop", "doubted"),
+    ]
+    # No path after answers: the doubted one stands, its doubt said.
+    kept = ask_with([doubt], PathAnswer(status="not_answerable", message="모름"))
+    assert (kept.status, kept.engine, kept.rows) == ("answered", "ontop", [["3"]])
+    assert ("ontop", "doubted") in [(f.engine, f.kind) for f in kept.fallthrough]

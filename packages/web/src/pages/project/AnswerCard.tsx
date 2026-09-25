@@ -482,26 +482,29 @@ function Waiting({
 /** Which path answered, when it was not the QuerySpec: SQL the model wrote is said as such. */
 function AnsweredBy({ answer }: { answer: Answer }) {
   const { t } = useTranslation('project');
-  const doubt = answer.fallthrough?.find((f) => f.kind === 'doubted');
-  if (!answer.engine || answer.engine === 'queryspec') {
-    // Kept though its reading doubted it: no other path answered.
-    return doubt ? (
-      <p className="answer-engine" data-engine="direct">
-        <AlertTriangle size={14} aria-hidden="true" />
-        <span>{t('paths.doubtedKept', { problem: doubt.reason })}</span>
-      </p>
-    ) : null;
-  }
-  const direct = answer.engine === 'direct';
-  return (
-    <p className="answer-engine" data-engine={answer.engine}>
-      {direct ? (
-        <AlertTriangle size={14} aria-hidden="true" />
-      ) : (
-        <Route size={14} aria-hidden="true" />
-      )}
-      <span>{direct ? t('paths.byDirect') : t('paths.byOntop')}</span>
+  const engine = answer.engine ?? 'queryspec';
+  // The answer shown was itself doubted by its reading: it stands for want of another.
+  const doubt = answer.fallthrough?.find((f) => f.kind === 'doubted' && f.engine === engine);
+  const doubted = doubt && (
+    <p className="answer-engine" data-engine="direct">
+      <AlertTriangle size={14} aria-hidden="true" />
+      <span>{t('paths.doubtedKept', { problem: doubt.reason })}</span>
     </p>
+  );
+  if (engine === 'queryspec') return doubted || null;
+  const direct = engine === 'direct';
+  return (
+    <>
+      <p className="answer-engine" data-engine={engine}>
+        {direct ? (
+          <AlertTriangle size={14} aria-hidden="true" />
+        ) : (
+          <Route size={14} aria-hidden="true" />
+        )}
+        <span>{direct ? t('paths.byDirect') : t('paths.byOntop')}</span>
+      </p>
+      {doubted}
+    </>
   );
 }
 

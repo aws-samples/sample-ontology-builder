@@ -13,7 +13,7 @@ from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.compile import CompileError, compile_spec
 from knoria_core.query.intent import IntentError, to_spec
 from knoria_core.query.path import Fallthrough, Path, PathAnswer
-from knoria_core.query.review import review
+from knoria_core.query.review import read_of, review
 from knoria_core.query.spec import Clarification, QuerySpec
 from knoria_core.query.terms import grounded_options
 
@@ -174,7 +174,7 @@ def _by_spec(
         started = time.monotonic()
         verdict, used = review(
             question,
-            spec,
+            read_of(spec),
             result.sql,
             result.notes,
             columns,
@@ -246,6 +246,29 @@ def answer(
     passed = [fell]
     tokens = dict(first.tokens)
     elapsed = dict(first.elapsed_ms)
+    kept: tuple[Path, PathAnswer] | None = None
+
+    def by(path: Path, got: PathAnswer) -> Answer:
+        """The answer a later path gave, with why each before it did not answer."""
+        return first.model_copy(
+            update={
+                "status": "answered",
+                "engine": path.engine,
+                "sql": got.sql,
+                "sql_pretty": got.sql,
+                "source": got.source,
+                "columns": got.columns,
+                "rows": got.rows,
+                "notes": got.notes,
+                "message": "",
+                "clarification": None,
+                "fallthrough": passed,
+                "tokens": tokens,
+                "elapsed_ms": elapsed,
+                "scanned_bytes": got.scanned_bytes,
+            }
+        )
+
     for path in later:
         if on_path:
             on_path(path.engine)
@@ -257,25 +280,33 @@ def answer(
         elapsed[path.engine] = int((time.monotonic() - started) * 1000)
         tokens = {k: tokens.get(k, 0) + got.tokens.get(k, 0) for k in {*tokens, *got.tokens}}
         if got.status == "answered" and got.rows and not _all_empty(got.rows, 1):
-            return first.model_copy(
-                update={
-                    "status": "answered",
-                    "engine": path.engine,
-                    "sql": got.sql,
-                    "sql_pretty": got.sql,
-                    "source": got.source,
-                    "columns": got.columns,
-                    "rows": got.rows,
-                    "notes": got.notes,
-                    "message": "",
-                    "clarification": None,
-                    "fallthrough": passed,
-                    "tokens": tokens,
-                    "elapsed_ms": elapsed,
-                    "scanned_bytes": got.scanned_bytes,
-                }
-            )
+            doubt = None
+            if check:
+                verdict, used = review(
+                    question,
+                    {"path": path.engine, **({"sparql": got.source} if got.source else {})},
+                    got.sql,
+                    got.notes,
+                    got.columns,
+                    got.rows,
+                    client=client,
+                    model_id=model_id,
+                )
+                tokens = {k: tokens.get(k, 0) + used.get(k, 0) for k in {*tokens, *used}}
+                if not verdict.answers:
+                    doubt = Fallthrough(
+                        engine=path.engine, kind="doubted", reason=verdict.problem, sql=got.sql
+                    )
+            if doubt is None:
+                return by(path, got)
+            passed.append(doubt)
+            # Kept for want of a better one: better than none when no path after answers.
+            kept = kept or (path, got)
+            continue
         kind = {"not_answerable": "not_answerable", "answered": "empty"}.get(got.status, "failed")
         reason = got.message or ("결과가 비어 있습니다." if got.status == "answered" else "")
         passed.append(Fallthrough(engine=path.engine, kind=kind, reason=reason, sql=got.sql))
+    if first.status != "answered" and kept is not None:
+        # Doubted, yet the only answer: it stands, with every reason, its own doubt too.
+        return by(*kept)
     return first.model_copy(update={"fallthrough": passed, "tokens": tokens, "elapsed_ms": elapsed})
