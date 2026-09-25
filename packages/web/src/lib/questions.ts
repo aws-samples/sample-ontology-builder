@@ -27,7 +27,8 @@ export type ClarifyReply = { option?: number; text?: string; remember?: boolean 
 
 export type Answer = {
   question: string;
-  status: 'answered' | 'needs_clarification' | 'not_answerable' | 'failed';
+  /** chat: not a question about the data (a greeting), replied to in words. */
+  status: 'answered' | 'needs_clarification' | 'not_answerable' | 'failed' | 'chat';
   spec: {
     measures: Measure[];
     dimensions: Dimension[];
@@ -74,7 +75,13 @@ export type Question = {
   asked_at: string;
   finished_at: string | null;
   status:
-    'running' | 'answered' | 'needs_clarification' | 'clarified' | 'not_answerable' | 'failed';
+    | 'running'
+    | 'answered'
+    | 'needs_clarification'
+    | 'clarified'
+    | 'not_answerable'
+    | 'failed'
+    | 'chat';
   /** While it runs: the path now trying. */
   stage?: Engine | '';
   answer: Answer | null;

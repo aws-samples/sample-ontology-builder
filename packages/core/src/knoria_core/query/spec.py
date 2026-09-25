@@ -254,6 +254,11 @@ class InnerQuery(BaseModel):
 class QuerySpec(BaseModel):
     answerable: bool = Field(description="지식으로 답할 수 있으면 true")
     reason: str = Field(default="", description="답할 수 없거나 가정한 것이 있으면 한국어로")
+    chat: str = Field(
+        default="",
+        description="데이터에 대한 질문이 아닐 때(인사, 잡담, 사용법·도움 요청) 그 말에 대한 짧고 "
+        "친근한 답, 그 말과 같은 언어로. 이때 answerable=false, 되묻지 않는다",
+    )
     unsupported: str = Field(
         default="",
         description="이 스펙의 필드로는 표현할 수 없는 계산이라 답할 수 없을 때, 그 계산 모양의 "

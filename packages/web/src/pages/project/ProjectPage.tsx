@@ -200,6 +200,8 @@ function Questions({
                   onCompare={() => compare.mutate(question.id)}
                   onVerify={canEdit ? () => verify.mutate(question.id) : undefined}
                   onOpenKnowledge={onOpenKnowledge}
+                  suggestions={examples(knowledge.data?.snapshot)}
+                  onAsk={send}
                   onDiscuss={(seed) =>
                     openSteward({
                       about: { kind: 'question', id: question.id, title: question.question },

@@ -2141,3 +2141,19 @@ def test_a_value_that_does_not_fit_its_column_is_sent_back_not_raised():
     spec = by_country(filters=[Filter_(table="dw.sales", column="amt", op="=", value="<UNKNOWN>")])
     with pytest.raises(CompileError, match="타입에 맞지 않습니다"):
         compile_spec(SNAPSHOT, spec)
+
+
+def test_a_message_that_is_not_about_the_data_is_replied_to_and_goes_no_further():
+    called = []
+    result = answer(
+        "안녕",
+        SNAPSHOT,
+        client=FakeModel({"answerable": False, "chat": "안녕하세요. 데이터에 대해 물어보세요."}),
+        model_id="m",
+        run_sql=lambda *_: result_rows(),
+        today=date(2026, 9, 24),
+        later=[Path("direct", lambda *_: called.append(1) or PathAnswer(status="failed"))],
+        check=True,
+    )
+    assert (result.status, result.message) == ("chat", "안녕하세요. 데이터에 대해 물어보세요.")
+    assert (result.fallthrough, called) == ([], [])

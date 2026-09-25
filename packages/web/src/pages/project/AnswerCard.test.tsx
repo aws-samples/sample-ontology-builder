@@ -72,3 +72,28 @@ test('a question no path answered lists each path and why', () => {
   expect(screen.getByText('번역 실패')).toBeInTheDocument();
   expect(screen.getByText('데이터 없음')).toBeInTheDocument();
 });
+
+test('a reply to a greeting is a plain bubble whose suggestions ask', async () => {
+  const { default: userEvent } = await import('@testing-library/user-event');
+  const asked: string[] = [];
+  render(
+    <AnswerCard
+      question={question({
+        status: 'chat',
+        answer: {
+          ...answer,
+          status: 'chat',
+          engine: 'queryspec',
+          fallthrough: [],
+          message: '안녕하세요',
+        },
+      })}
+      suggestions={['지난달 매출']}
+      onAsk={(text) => asked.push(text)}
+    />,
+  );
+  expect(screen.getByText('안녕하세요')).toBeInTheDocument();
+  expect(screen.queryByText(/답하지 못했습니다|답할 수 없/)).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '지난달 매출' }));
+  expect(asked).toEqual(['지난달 매출']);
+});
