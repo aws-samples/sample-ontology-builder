@@ -28,6 +28,8 @@ Rules:
   through joins (listed under joins) or a `shared_axes` pair (two columns holding the
   same values: a breakdown by one reads as the other). Name the dimension by one of its
   columns; the pair is found for you. With no such way, say so instead of guessing.
+- A measure's `label` names what it computes: a ratio is labelled as the ratio (ROAS,
+  전환율), not as its numerator.
 - A filter on a code column uses the code, not the name. Look it up in the code list.
 - A column with `values` holds those values (most frequent first, from a sample). Map the
   question's words to them: "모바일" -> MOBILE, a product's name -> its code.

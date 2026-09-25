@@ -38,9 +38,14 @@ def _reaches(snapshot: KnowledgeSnapshot, start: str, table: str) -> bool:
     return True
 
 
+# A label longer than this is a description written as a label: the table's name reads better.
+_SHORT_LABEL = 24
+
+
 def _label(snapshot: KnowledgeSnapshot, table_id: str) -> str:
     table = snapshot.table(table_id)
-    return table.label or table.name
+    short = table.label and len(table.label) <= _SHORT_LABEL
+    return table.label if short else table.name
 
 
 def _column_label(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> str:
