@@ -2629,3 +2629,17 @@ def test_a_table_with_no_way_to_the_counted_rows_names_the_tables_it_ties_to():
     snapshot = SNAPSHOT.model_copy(update={"tables": [*SNAPSHOT.tables, refunds, members]})
     with pytest.raises(CompileError, match=r"이을 수 있는 테이블: dw\.members\(member_no\)"):
         compile_spec(snapshot, by_country(memberships=[Membership(table="dw.refunds")]))
+
+
+def test_a_column_written_as_text_is_read_as_that_column_and_the_data_newest_day_is_said():
+    from knoria_core.query.intent import _newest_data
+    from knoria_core.query.spec import ColumnRef, During
+
+    during = During.model_validate(
+        {"column": "dw.sales.payment_time", "table": "dw.events", "start": "s", "end": "e"}
+    )
+    assert during.column == ColumnRef(table="dw.sales", column="payment_time")
+    assert _newest_data(SNAPSHOT) == "2026-07-29"
+    model = FakeModel(by_country().model_dump(mode="json"))
+    to_spec("국가별 매출", SNAPSHOT, model, "m", date(2026, 9, 24))
+    assert '"data_until": "2026-07-29"' in model.calls[0]["messages"][-1]["content"][0]["text"]
