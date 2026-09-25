@@ -7,6 +7,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
+from knoria_core.query.tooluse import decoded
+
 SYSTEM = """You gather names of calculation shapes a query language could not express.
 Answer only through the `record_groups` tool.
 
@@ -52,7 +54,7 @@ def merge_shapes(shapes: list[str], client: Any, model_id: str) -> dict[str, str
     blocks = response["output"]["message"]["content"]
     tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
     try:
-        groups = ShapeGroups.model_validate(tool["input"] if tool else {}).groups
+        groups = ShapeGroups.model_validate(decoded(tool["input"]) if tool else {}).groups
     except ValidationError:
         groups = []
     named = {member: group.name for group in groups for member in group.members}
@@ -139,7 +141,7 @@ def write_probes(catalog: dict[str, Any], client: Any, model_id: str) -> dict[st
     blocks = response["output"]["message"]["content"]
     tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
     try:
-        found = Probes.model_validate(tool["input"] if tool else {}).probes
+        found = Probes.model_validate(decoded(tool["input"]) if tool else {}).probes
     except ValidationError:
         return {}
     known = {k for k, _ in SHAPES}

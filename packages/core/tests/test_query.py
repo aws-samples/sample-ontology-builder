@@ -2267,3 +2267,10 @@ def test_rows_during_another_tables_periods_are_counted_with_that_periods_column
     ) in sql
     assert sql.startswith('SELECT p0."kind" AS "d0", sum(t0."amount") AS "m0"')
     assert any("기간마다 한 번씩" in n for n in compiled.notes)
+
+
+def test_a_list_the_model_wrote_as_json_text_is_read_as_the_list():
+    from knoria_core.query.shapes import write_probes
+
+    wrapped = {"probes": json.dumps({"probes": [{"shape": "total", "question": "국가별 건수"}]})}
+    assert write_probes({}, FakeModel(wrapped), "m") == {"total": "국가별 건수"}
