@@ -39,6 +39,12 @@ from knoria_api.document_store import (
     S3DocumentFiles,
 )
 from knoria_api.knowledge_store import DynamoKnowledgeRepository, InMemoryKnowledgeRepository
+from knoria_api.project_deletion import (
+    InlineEraseStarter,
+    InMemoryRecords,
+    LambdaEraseStarter,
+    ProjectEraser,
+)
 from knoria_api.question_store import (
     DynamoConversationRepository,
     DynamoQuestionRepository,
@@ -193,6 +199,20 @@ def create_app(
                 sources=app.state.sources,
             )
         )
+
+    # A deleted project is erased in the worker, which reaches every store it wrote to.
+    app.state.project_eraser = (
+        LambdaEraseStarter(settings.question_function_name)
+        if settings.question_function_name
+        else InlineEraseStarter(
+            ProjectEraser(
+                sources=app.state.sources,
+                documents=app.state.documents,
+                records=InMemoryRecords(app.state.projects),
+                files=[(app.state.document_files, lambda p: f"projects/{p}/")],
+            )
+        )
+    )
 
     @app.get("/health")
     def health() -> dict[str, str]:

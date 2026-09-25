@@ -375,6 +375,8 @@ export class AppStack extends Stack {
             'glue:GetDatabase',
             'glue:CreateTable',
             'glue:DeleteTable',
+            // A deleted project's CSV databases go with it.
+            'glue:DeleteDatabase',
             'glue:GetTable',
             'glue:GetTables',
             'glue:GetPartitions',

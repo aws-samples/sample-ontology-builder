@@ -1,9 +1,10 @@
-import { ArrowRight, CalendarDays } from 'lucide-react';
-import type { PointerEvent } from 'react';
+import { ArrowRight, CalendarDays, Pencil, Trash2 } from 'lucide-react';
+import { useState, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { locale } from '../../i18n';
 import type { Project } from '../../lib/projects';
+import { DeleteProjectDialog, EditProjectDialog } from './ProjectDialogs';
 
 /** The glow follows the pointer; touch input has no hover, so it is skipped. */
 function trackGlow(event: PointerEvent<HTMLElement>) {
@@ -18,8 +19,37 @@ export function ProjectCard({ project }: { project: Project }) {
   const { t } = useTranslation('projects');
   const lang = locale();
   const mark = Array.from(project.name.trim()).slice(0, 2).join('').toLocaleUpperCase(lang);
+  const [dialog, setDialog] = useState<'edit' | 'delete' | null>(null);
+  const canEdit = project.role !== 'viewer';
   return (
     <article className="project-card" onPointerMove={trackGlow}>
+      {canEdit && (
+        <div className="project-card-actions">
+          <button
+            type="button"
+            aria-label={t('card.edit', { name: project.name })}
+            title={t('card.editShort')}
+            onClick={() => setDialog('edit')}
+          >
+            <Pencil size={14} aria-hidden="true" />
+          </button>
+          {project.role === 'owner' && (
+            <button
+              type="button"
+              className="danger"
+              aria-label={t('card.delete', { name: project.name })}
+              title={t('card.deleteShort')}
+              onClick={() => setDialog('delete')}
+            >
+              <Trash2 size={14} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      )}
+      {dialog === 'edit' && <EditProjectDialog project={project} onClose={() => setDialog(null)} />}
+      {dialog === 'delete' && (
+        <DeleteProjectDialog project={project} onClose={() => setDialog(null)} />
+      )}
       <Link
         className="project-card-link"
         to={`/projects/${encodeURIComponent(project.id)}`}

@@ -54,9 +54,32 @@ export default {
     create: 'Create your first project',
   },
   card: {
+    edit: 'Edit {{name}}',
+    editShort: 'Edit',
+    delete: 'Delete {{name}}',
+    deleteShort: 'Delete',
     open: 'Open project {{name}}',
     openShort: 'Open',
     noDescription: 'No description yet.',
     updated: 'Updated',
+  },
+  edit: {
+    title: 'Edit project',
+    submit: 'Save',
+    saving: 'Saving',
+  },
+  remove: {
+    title: 'Delete project',
+    warning: "Deletes the project '{{name}}'. This cannot be undone.",
+    what: {
+      knowledge: 'Every knowledge version, the knowledge graph and the proposals awaiting review',
+      sources:
+        'Connections and analyses, uploaded CSV and imported tables, documents and their analyses',
+      questions: 'Questions and answers, and conversations with Knoria AI',
+    },
+    kept: 'Data in the connected databases (Glue, S3 Tables, JDBC) was only read and stays as it is.',
+    type: "Type the project name '{{name}}' to delete it",
+    submit: 'Delete for good',
+    deleting: 'Deleting',
   },
 } satisfies Messages<typeof ko>;

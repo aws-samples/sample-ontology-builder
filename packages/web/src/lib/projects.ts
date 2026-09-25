@@ -18,4 +18,15 @@ export const projectsApi = {
   get: (id: string) => request<Project>(`/projects/${encodeURIComponent(id)}`),
   create: (input: ProjectInput) =>
     request<Project>('/projects', { method: 'POST', body: JSON.stringify(input) }),
+  rename: (id: string, input: ProjectInput) =>
+    request<Project>(`/projects/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }),
+  /** Deletes the project with everything it made; `confirm` is its name, typed again. */
+  remove: (id: string, confirm: string) =>
+    request<{ id: string; status: 'deleting' }>(`/projects/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      body: JSON.stringify({ confirm }),
+    }),
 };

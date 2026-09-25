@@ -17,6 +17,57 @@ const NEXT: { key: 'connect' | 'documents' | 'ask'; icon: LucideIcon }[] = [
   { key: 'ask', icon: MessageSquareText },
 ];
 
+/** A project's name and description, as it is made and as it is edited. */
+export function ProjectFields({
+  name,
+  description,
+  onName,
+  onDescription,
+}: {
+  name: string;
+  description: string;
+  onName: (name: string) => void;
+  onDescription: (description: string) => void;
+}) {
+  const { t } = useTranslation('projects');
+  return (
+    <>
+      <label className="field">
+        <span className="create-project-label">
+          {t('create.name')}
+          <small>
+            {name.length}/{NAME_MAX}
+          </small>
+        </span>
+        <input
+          required
+          autoFocus
+          maxLength={NAME_MAX}
+          placeholder={t('create.namePlaceholder')}
+          value={name}
+          onChange={(event) => onName(event.target.value)}
+        />
+        <span className="field-hint">{t('create.nameHint')}</span>
+      </label>
+      <label className="field">
+        <span className="create-project-label">
+          {t('create.description')}
+          <small>
+            {description.length}/{DESCRIPTION_MAX}
+          </small>
+        </span>
+        <textarea
+          maxLength={DESCRIPTION_MAX}
+          placeholder={t('create.descriptionPlaceholder')}
+          value={description}
+          onChange={(event) => onDescription(event.target.value)}
+        />
+        <span className="field-hint">{t('create.descriptionHint')}</span>
+      </label>
+    </>
+  );
+}
+
 /** A new project, and what it is for; once made, it opens. */
 export function CreateProjectDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t } = useTranslation('projects');
@@ -54,38 +105,12 @@ export function CreateProjectDialog({ open, onClose }: { open: boolean; onClose:
           </span>
           {t('create.intro')}
         </p>
-        <label className="field">
-          <span className="create-project-label">
-            {t('create.name')}
-            <small>
-              {name.length}/{NAME_MAX}
-            </small>
-          </span>
-          <input
-            required
-            autoFocus
-            maxLength={NAME_MAX}
-            placeholder={t('create.namePlaceholder')}
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
-          <span className="field-hint">{t('create.nameHint')}</span>
-        </label>
-        <label className="field">
-          <span className="create-project-label">
-            {t('create.description')}
-            <small>
-              {description.length}/{DESCRIPTION_MAX}
-            </small>
-          </span>
-          <textarea
-            maxLength={DESCRIPTION_MAX}
-            placeholder={t('create.descriptionPlaceholder')}
-            value={description}
-            onChange={(event) => setDescription(event.target.value)}
-          />
-          <span className="field-hint">{t('create.descriptionHint')}</span>
-        </label>
+        <ProjectFields
+          name={name}
+          description={description}
+          onName={setName}
+          onDescription={setDescription}
+        />
         <section className="create-project-next" aria-label={t('create.nextTitle')}>
           <h3>{t('create.nextTitle')}</h3>
           <ol>

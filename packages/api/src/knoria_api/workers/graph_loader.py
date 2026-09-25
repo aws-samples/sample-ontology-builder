@@ -60,6 +60,12 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     repo = DynamoKnowledgeRepository(settings.table_name)
     artifacts = S3ArtifactStore(settings.artifact_bucket)
     project_id = event["project_id"]
+    if "drop" in event:
+        # The project is deleted: every graph of it, its documents' too.
+        names = ["ontology", "mapping", *(f"document/{d}" for d in event["drop"])]
+        for name in names:
+            _update(endpoint, f"DROP SILENT GRAPH <{graph_iri(project_id, name)}>")
+        return {"dropped": len(names)}
     if "document_id" in event:
         # A document's own graph: replaced by its latest analysis, dropped with it.
         graph = graph_iri(project_id, f"document/{event['document_id']}")

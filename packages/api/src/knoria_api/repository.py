@@ -1,8 +1,8 @@
 """Project storage. One interface; in-memory for local runs and tests, DynamoDB when deployed."""
 
 import time
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 import boto3
@@ -35,7 +35,16 @@ class ProjectRepository(Protocol):
 
     def get(self, project_id: str) -> Project | None: ...
 
+    def rename(self, project_id: str, name: str, description: str, at: datetime) -> Project | None:
+        """The project with its new name and description; None when it does not exist."""
+
     def add_member(self, project_id: str, sub: str, role: Role) -> None: ...
+
+    def close(self, project_id: str) -> None:
+        """No one is a member any longer: the project leaves every list, before it is erased."""
+
+    def forget(self, project_id: str) -> None:
+        """The project's own record, gone."""
 
     def role_of(self, project_id: str, sub: str) -> Role | None: ...
 
@@ -65,8 +74,25 @@ class InMemoryProjectRepository:
     def get(self, project_id: str) -> Project | None:
         return self._projects.get(project_id)
 
+    def rename(self, project_id: str, name: str, description: str, at: datetime) -> Project | None:
+        project = self._projects.get(project_id)
+        if project is None:
+            return None
+        renamed = replace(project, name=name, description=description, updated_at=at)
+        self._projects[project_id] = renamed
+        return renamed
+
     def add_member(self, project_id: str, sub: str, role: Role) -> None:
         self._roles[(project_id, sub)] = role
+
+    def close(self, project_id: str) -> None:
+        for key in [k for k in self._roles if k[0] == project_id]:
+            self._roles.pop(key)
+            self._scopes.pop(key, None)
+
+    def forget(self, project_id: str) -> None:
+        self.close(project_id)
+        self._projects.pop(project_id, None)
 
     def role_of(self, project_id: str, sub: str) -> Role | None:
         return self._roles.get((project_id, sub))
@@ -170,8 +196,39 @@ class DynamoProjectRepository:
         item = self._table.get_item(Key=_project_key(project_id)).get("Item")
         return _to_project(item) if item else None
 
+    def rename(self, project_id: str, name: str, description: str, at: datetime) -> Project | None:
+        try:
+            item = self._table.update_item(
+                Key=_project_key(project_id),
+                UpdateExpression="SET #name = :name, description = :description, updated_at = :at",
+                ExpressionAttributeNames={"#name": "name"},
+                ExpressionAttributeValues={
+                    ":name": name,
+                    ":description": description,
+                    ":at": at.isoformat(),
+                },
+                ConditionExpression="attribute_exists(PK)",
+                ReturnValues="ALL_NEW",
+            )["Attributes"]
+        except self._client.exceptions.ConditionalCheckFailedException:
+            return None
+        return _to_project(item)
+
     def add_member(self, project_id: str, sub: str, role: Role) -> None:
         self._table.put_item(Item=_member_item(project_id, sub, role))
+
+    def close(self, project_id: str) -> None:
+        with self._table.batch_writer() as batch:
+            for member in self.members(project_id):
+                batch.delete_item(Key=_member_key(project_id, member.sub))
+        self._table.update_item(
+            Key=_project_key(project_id),
+            UpdateExpression="SET deleting_at = :at",
+            ExpressionAttributeValues={":at": datetime.now(UTC).isoformat()},
+        )
+
+    def forget(self, project_id: str) -> None:
+        self._table.delete_item(Key=_project_key(project_id))
 
     def role_of(self, project_id: str, sub: str) -> Role | None:
         item = self._table.get_item(Key=_member_key(project_id, sub)).get("Item")

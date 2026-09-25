@@ -105,3 +105,13 @@ def test_a_members_scope_is_kept_on_their_membership(repo):
         ("alice", Role.OWNER, EVERYTHING),
         ("vera", Role.VIEWER, wide),
     }
+
+
+def test_rename_keeps_everything_else_and_misses_an_unknown_project(repo):
+    repo.create(project(1), "alice")
+    later = datetime(2026, 9, 25, tzinfo=UTC)
+    renamed = repo.rename("project-001", "새 이름", "설명", later)
+    assert (renamed.name, renamed.description, renamed.updated_at) == ("새 이름", "설명", later)
+    assert renamed.created_at == project(1).created_at
+    assert repo.get("project-001") == renamed
+    assert repo.rename("project-missing", "x", "", later) is None

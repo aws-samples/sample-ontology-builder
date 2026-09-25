@@ -16,6 +16,13 @@ from knoria_api.document_store import DynamoDocumentRepository, S3DocumentFiles
 from knoria_api.evaluation import EvalCase, evaluate
 from knoria_api.knowledge_store import DynamoKnowledgeRepository
 from knoria_api.ontop_engine import ontop_engine
+from knoria_api.project_deletion import (
+    DynamoRecords,
+    ProjectEraser,
+    S3Prefixes,
+    glue_dropper,
+    graph_dropper,
+)
 from knoria_api.question_store import DynamoQuestionRepository, OntopRun
 from knoria_api.questions import QuestionRunner
 from knoria_api.repository import DynamoProjectRepository
@@ -106,6 +113,33 @@ def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+@cache
+def _eraser() -> ProjectEraser:
+    settings = get_settings()
+    return ProjectEraser(
+        sources=DynamoSourceRepository(settings.table_name),
+        documents=DynamoDocumentRepository(settings.table_name),
+        records=DynamoRecords(settings.table_name),
+        files=[
+            (S3Prefixes(settings.artifact_bucket), lambda p: f"projects/{p}/"),
+            (S3Prefixes(settings.document_bucket), lambda p: f"projects/{p}/"),
+            (S3Prefixes(settings.datalake_bucket), lambda p: f"uploads/{p}/"),
+            (S3Prefixes(settings.datalake_bucket), lambda p: f"csv/{p}/"),
+        ],
+        drop_database=glue_dropper(),
+        drop_graphs=(
+            graph_dropper(settings.graph_loader_function_name)
+            if settings.graph_loader_function_name
+            else None
+        ),
+    )
+
+
+def _delete_project(event: dict[str, Any]) -> dict[str, Any]:
+    """A project its owner deleted: erased everywhere. Safe to run again if it stops."""
+    return {"erased": _eraser().erase(event["project_id"])}
+
+
 def _measure(event: dict[str, Any]) -> dict[str, Any]:
     """A measurement the steward asked for, run where the customer's data is reachable."""
     check = _questions().measure(
@@ -167,6 +201,7 @@ ACTIONS = {
     "document_fail": lambda: _documents().fail,
     "ask": lambda: _questions().run,
     "measure": lambda: _measure,
+    "delete_project": lambda: _delete_project,
     "compare": lambda: _compare,
     "evaluate": lambda: _evaluate,
 }

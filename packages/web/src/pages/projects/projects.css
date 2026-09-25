@@ -553,3 +553,59 @@
     animation: none;
   }
 }
+
+/* Changing or deleting a project, from its card */
+.project-card-actions {
+  position: absolute;
+  z-index: 2;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  gap: 6px;
+  opacity: 0;
+  transition: opacity 140ms;
+}
+
+.project-card:hover .project-card-actions,
+.project-card:focus-within .project-card-actions {
+  opacity: 1;
+}
+
+.project-card-actions button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--glass-border);
+  border-radius: 9px;
+  background: rgb(var(--surface-rgb) / 80%);
+  color: var(--muted);
+  backdrop-filter: blur(12px);
+}
+
+.project-card-actions button:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+
+.project-card-actions button.danger:hover {
+  color: var(--danger-ink);
+  border-color: color-mix(in srgb, var(--danger-ink) 50%, transparent);
+}
+
+.delete-project-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  color: var(--danger-ink);
+  font-weight: 600;
+}
+
+.delete-project-what {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.7;
+}

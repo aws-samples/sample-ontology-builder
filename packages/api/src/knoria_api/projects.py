@@ -9,6 +9,7 @@ from pydantic import BaseModel, StringConstraints
 
 from knoria_api.access import Role, require
 from knoria_api.auth import CurrentPrincipal
+from knoria_api.project_deletion import busy_with
 from knoria_api.repository import Member, Project, ProjectRepository
 from knoria_core.query.firewall import DataScope
 
@@ -100,6 +101,50 @@ def create_project(body: ProjectInput, principal: CurrentPrincipal, repo: Reposi
 @router.get("/{project_id}")
 def get_project(project_id: str, principal: CurrentPrincipal, repo: Repository) -> ProjectOut:
     return ProjectOut.of(*require(repo, project_id, principal.sub, Role.VIEWER))
+
+
+@router.patch("/{project_id}")
+def rename_project(
+    project_id: str, body: ProjectInput, principal: CurrentPrincipal, repo: Repository
+) -> ProjectOut:
+    """A new name and description; editors and owners may give them."""
+    _, role = require(repo, project_id, principal.sub, Role.EDITOR)
+    project = repo.rename(project_id, body.name, body.description, datetime.now(UTC))
+    if project is None:
+        raise HTTPException(404, "프로젝트를 찾을 수 없습니다.")
+    return ProjectOut.of(project, role)
+
+
+class DeleteInput(BaseModel):
+    # The project's name, typed again: deleting cannot be undone.
+    confirm: str
+
+
+class Deleting(BaseModel):
+    id: str
+    status: str = "deleting"
+
+
+@router.delete("/{project_id}", status_code=202)
+def delete_project(
+    project_id: str,
+    body: DeleteInput,
+    request: Request,
+    principal: CurrentPrincipal,
+    repo: Repository,
+) -> Deleting:
+    """The owner deletes the project with everything it made; it leaves every list now,
+    and what it made is erased in the worker."""
+    project, _ = require(repo, project_id, principal.sub, Role.OWNER)
+    if body.confirm.strip() != project.name:
+        raise HTTPException(422, "프로젝트 이름이 맞지 않습니다.")
+    state = request.app.state
+    busy = busy_with(project_id, state.sources, state.analyses, state.documents)
+    if busy:
+        raise HTTPException(409, f"{busy} 끝난 뒤에 지워 주세요.")
+    repo.close(project_id)
+    state.project_eraser.start(project_id)
+    return Deleting(id=project_id)
 
 
 @router.get("/{project_id}/members")

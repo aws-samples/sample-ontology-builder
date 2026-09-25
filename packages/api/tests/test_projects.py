@@ -38,3 +38,23 @@ def test_blank_name_is_rejected(client, as_user):
 
 def test_unknown_project_is_404(client, as_user):
     assert client.get("/projects/project-missing", headers=as_user("alice")).status_code == 404
+
+
+def test_an_editor_renames_a_project_and_a_viewer_cannot(client, as_user):
+    from knoria_api.access import Role
+
+    project = client.post("/projects", json={"name": "a"}, headers=as_user("alice")).json()
+    client.app.state.projects.add_member(project["id"], "bob", Role.VIEWER)
+    renamed = client.patch(
+        f"/projects/{project['id']}",
+        json={"name": " 게임 분석 ", "description": "customer_02 DW"},
+        headers=as_user("alice"),
+    ).json()
+    assert (renamed["name"], renamed["description"], renamed["role"]) == (
+        "게임 분석",
+        "customer_02 DW",
+        "owner",
+    )
+    assert client.get("/projects", headers=as_user("alice")).json()["projects"] == [renamed]
+    refused = client.patch(f"/projects/{project['id']}", json={"name": "b"}, headers=as_user("bob"))
+    assert refused.status_code == 403

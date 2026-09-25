@@ -50,9 +50,31 @@ export default {
     create: '첫 프로젝트 만들기',
   },
   card: {
+    edit: '{{name}} 수정',
+    editShort: '수정',
+    delete: '{{name}} 삭제',
+    deleteShort: '삭제',
     open: '{{name}} 프로젝트 열기',
     openShort: '열기',
     noDescription: '아직 설명이 없습니다.',
     updated: '업데이트',
+  },
+  edit: {
+    title: '프로젝트 수정',
+    submit: '저장',
+    saving: '저장하는 중',
+  },
+  remove: {
+    title: '프로젝트 삭제',
+    warning: "'{{name}}' 프로젝트를 지웁니다. 되돌릴 수 없습니다.",
+    what: {
+      knowledge: '지식의 모든 버전과 지식 그래프, 검토 대기 제안',
+      sources: '연결 정보와 분석 결과, 올린 CSV와 가져온 테이블, 문서와 그 분석',
+      questions: '질문과 답, Knoria AI와의 대화',
+    },
+    kept: '연결한 데이터베이스(Glue·S3 Tables·JDBC)의 데이터는 읽기만 했으므로 그대로 남습니다.',
+    type: "지우려면 프로젝트 이름 '{{name}}'을(를) 입력하세요",
+    submit: '영구 삭제',
+    deleting: '지우는 중',
   },
 } as const;

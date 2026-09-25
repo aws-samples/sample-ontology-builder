@@ -1,7 +1,7 @@
 import type { ButtonHTMLAttributes } from 'react';
 import './ui.css';
 
-type Variant = 'primary' | 'secondary' | 'ghost';
+type Variant = 'primary' | 'secondary' | 'ghost' | 'danger';
 
 export function Button({
   variant = 'primary',

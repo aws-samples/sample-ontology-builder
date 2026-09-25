@@ -53,9 +53,31 @@ export default {
     create: '最初のプロジェクトを作成',
   },
   card: {
+    edit: '{{name}} を編集',
+    editShort: '編集',
+    delete: '{{name}} を削除',
+    deleteShort: '削除',
     open: 'プロジェクト {{name}} を開く',
     openShort: '開く',
     noDescription: 'まだ説明がありません。',
     updated: '更新',
+  },
+  edit: {
+    title: 'プロジェクトを編集',
+    submit: '保存',
+    saving: '保存しています',
+  },
+  remove: {
+    title: 'プロジェクトを削除',
+    warning: 'プロジェクト「{{name}}」を削除します。元に戻せません。',
+    what: {
+      knowledge: 'ナレッジのすべてのバージョン、ナレッジグラフ、レビュー待ちの提案',
+      sources: '接続情報と分析結果、アップロードしたCSVと取り込んだテーブル、文書とその分析',
+      questions: '質問と回答、Knoria AI との会話',
+    },
+    kept: '接続したデータベース（Glue・S3 Tables・JDBC）のデータは読み取っただけなので、そのまま残ります。',
+    type: '削除するにはプロジェクト名「{{name}}」を入力してください',
+    submit: '完全に削除',
+    deleting: '削除しています',
   },
 } satisfies Messages<typeof ko>;

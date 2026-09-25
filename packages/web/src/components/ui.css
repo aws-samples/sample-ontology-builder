@@ -44,6 +44,17 @@
   background: var(--hover);
 }
 
+/* What cannot be undone */
+.button-danger {
+  border-color: color-mix(in srgb, var(--danger-ink) 55%, transparent);
+  background: color-mix(in srgb, var(--danger-ink) 16%, transparent);
+  color: var(--danger-ink);
+}
+
+.button-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger-ink) 26%, transparent);
+}
+
 .dialog {
   width: min(520px, calc(100vw - 32px));
   padding: 0;

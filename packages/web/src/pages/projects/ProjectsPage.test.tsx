@@ -113,3 +113,48 @@ test('a new project says what it is for, and opens once made', async () => {
   expect(await screen.findByText('opened')).toBeInTheDocument();
   expect(router.state.location.pathname).toBe('/projects/project-new');
 });
+
+test('an owner renames a project and deletes one only after typing its name', async () => {
+  let projects = [project('project-a', '알파', '2026-09-01T00:00:00Z')];
+  const calls: { method: string; body: unknown }[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      if (method !== 'GET') calls.push({ method, body: JSON.parse(String(init?.body)) });
+      if (method === 'PATCH') {
+        projects = [{ ...projects[0], name: '알파 분석', description: '게임 DW' }];
+        return Response.json(projects[0]);
+      }
+      if (method === 'DELETE') {
+        projects = [];
+        return Response.json({ id: 'project-a', status: 'deleting' }, { status: 202 });
+      }
+      return Response.json({ projects });
+    }),
+  );
+  renderPage();
+  await screen.findByRole('heading', { name: '알파' });
+
+  await userEvent.click(screen.getByRole('button', { name: '알파 수정' }));
+  const edit = screen.getByRole('dialog', { name: '프로젝트 수정' });
+  const [name, description] = within(edit).getAllByRole('textbox');
+  await userEvent.clear(name);
+  await userEvent.type(name, '알파 분석');
+  await userEvent.type(description, '게임 DW');
+  await userEvent.click(within(edit).getByRole('button', { name: '저장' }));
+  expect(await screen.findByRole('heading', { name: '알파 분석' })).toBeInTheDocument();
+  expect(calls[0]).toEqual({
+    method: 'PATCH',
+    body: { name: '알파 분석', description: '게임 DW' },
+  });
+
+  await userEvent.click(screen.getByRole('button', { name: '알파 분석 삭제' }));
+  const remove = screen.getByRole('dialog', { name: '프로젝트 삭제' });
+  const confirm = within(remove).getByRole('button', { name: '영구 삭제' });
+  expect(confirm).toBeDisabled();
+  await userEvent.type(within(remove).getByRole('textbox'), '알파 분석');
+  await userEvent.click(confirm);
+  await vi.waitFor(() => expect(screen.queryByRole('heading', { name: '알파 분석' })).toBeNull());
+  expect(calls[1]).toEqual({ method: 'DELETE', body: { confirm: '알파 분석' } });
+});
