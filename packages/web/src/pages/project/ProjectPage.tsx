@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUp } from 'lucide-react';
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router';
 import i18n from '../../i18n';
@@ -59,6 +59,14 @@ function Questions({
   const queryClient = useQueryClient();
   const knowledge = useKnowledge(projectId);
   const [text, setText] = useState('');
+  // The box grows with what is written, up to a few lines, then scrolls.
+  const grow = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const box = grow.current;
+    if (!box) return;
+    box.style.height = 'auto';
+    box.style.height = `${Math.min(box.scrollHeight, 168)}px`;
+  }, [text]);
   const [current, setCurrent] = useState<string | null>(null);
   const openSteward = useSteward();
   const conversations = useQuery({
@@ -185,7 +193,8 @@ function Questions({
           </label>
           <textarea
             id="question"
-            rows={2}
+            rows={1}
+            ref={grow}
             disabled={!ready}
             value={text}
             onChange={(event) => setText(event.target.value)}
@@ -205,20 +214,33 @@ function Questions({
             </p>
           )}
           <div className="composer-footer">
-            <span>
-              {name}
-              {knowledge.data &&
-                t('page.knowledgeVersion', { version: knowledge.data.version.version })}
-              {(knowledge.data?.snapshot.terms?.length ?? 0) > 0 &&
-                t('page.learnedTerms', { count: knowledge.data?.snapshot.terms?.length ?? 0 })}
+            <span className="composer-context">
+              <img src="/brand-mark.svg" alt="" aria-hidden="true" />
+              <span className="composer-project">{name}</span>
+              {knowledge.data && (
+                <span className="composer-chip">
+                  {t('page.knowledgeVersion', { version: knowledge.data.version.version })}
+                </span>
+              )}
+              {(knowledge.data?.snapshot.terms?.length ?? 0) > 0 && (
+                <span className="composer-chip">
+                  {t('page.learnedTerms', { count: knowledge.data?.snapshot.terms?.length ?? 0 })}
+                </span>
+              )}
             </span>
+            <span className="composer-hint">{t('page.sendHint')}</span>
             <button
               type="submit"
               className="send-button"
               aria-label={t('page.send')}
+              data-busy={ask.isPending || undefined}
               disabled={!ready || !text.trim() || ask.isPending}
             >
-              <ArrowUp size={17} aria-hidden="true" />
+              {ask.isPending ? (
+                <span className="send-spinner" aria-hidden="true" />
+              ) : (
+                <ArrowUp size={18} aria-hidden="true" />
+              )}
             </button>
           </div>
         </form>

@@ -353,31 +353,76 @@
 }
 
 .question-composer {
+  position: relative;
   flex-shrink: 0;
-  overflow: hidden;
-  border: 1px solid rgb(var(--shine-rgb) / 19.61%);
-  border-radius: 21px;
+  border: 1px solid rgb(var(--shine-rgb) / 16%);
+  border-radius: 24px;
   background:
-    linear-gradient(145deg, rgb(var(--shine-rgb) / 8.24%), transparent 58%),
-    color-mix(in srgb, var(--surface) 57%, transparent);
+    radial-gradient(120% 140% at 0% 0%, rgb(var(--teal-rgb) / 10%), transparent 55%),
+    linear-gradient(160deg, rgb(var(--shine-rgb) / 7%), transparent 60%),
+    color-mix(in srgb, var(--surface) 62%, transparent);
   box-shadow:
-    0 26px 55px -22px rgb(var(--shadow-rgb) / 66.67%),
-    inset 0 1px 0 rgb(var(--shine-rgb) / 14.9%);
-  backdrop-filter: blur(26px);
+    0 28px 60px -26px rgb(var(--shadow-rgb) / 70%),
+    inset 0 1px 0 rgb(var(--shine-rgb) / 14%);
+  backdrop-filter: blur(28px) saturate(140%);
+  transition:
+    border-color 180ms ease,
+    box-shadow 220ms ease;
+}
+
+/* A glowing edge while writing: teal into blue, drawn as the border's own ring */
+.question-composer::before {
+  position: absolute;
+  inset: -1px;
+  padding: 1px;
+  border-radius: inherit;
+  background: linear-gradient(
+    120deg,
+    rgb(var(--teal-rgb) / 90%),
+    rgb(var(--blue-rgb) / 70%) 45%,
+    rgb(var(--teal-rgb) / 20%) 80%
+  );
+  content: '';
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms ease;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+.question-composer:focus-within {
+  border-color: transparent;
+  box-shadow:
+    0 28px 60px -26px rgb(var(--shadow-rgb) / 70%),
+    0 0 0 6px rgb(var(--teal-rgb) / 8%),
+    0 0 36px -8px rgb(var(--teal-rgb) / 35%),
+    inset 0 1px 0 rgb(var(--shine-rgb) / 16%);
+}
+
+.question-composer:focus-within::before {
+  opacity: 1;
 }
 
 .question-composer textarea {
   display: block;
   width: 100%;
-  min-height: 48px;
-  padding: 16px 18px 8px;
+  min-height: 56px;
+  max-height: 168px;
+  padding: 18px 20px 6px;
+  overflow-y: auto;
   border: 0;
   outline: 0;
   resize: none;
   background: transparent;
   color: var(--ink);
-  font-size: 14px;
-  line-height: 1.65;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.question-composer textarea::placeholder {
+  color: color-mix(in srgb, var(--muted) 80%, transparent);
 }
 
 .question-composer textarea:disabled {
@@ -387,20 +432,106 @@
 .composer-footer {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 4px 15px 14px;
+  gap: 12px;
+  padding: 6px 12px 12px 18px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: 11.5px;
+}
+
+.composer-context {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.composer-context img {
+  width: 16px;
+  height: 16px;
+  opacity: 0.85;
+}
+
+.composer-project {
+  overflow: hidden;
+  max-width: 180px;
+  color: var(--ink);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-chip {
+  padding: 2px 9px;
+  border: 1px solid rgb(var(--shine-rgb) / 12%);
+  border-radius: 999px;
+  background: rgb(var(--shine-rgb) / 5%);
+  white-space: nowrap;
+}
+
+.composer-hint {
+  color: color-mix(in srgb, var(--muted) 75%, transparent);
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+
+.question-composer:focus-within .composer-hint {
+  opacity: 1;
 }
 
 .send-button {
   display: grid;
+  flex-shrink: 0;
   place-items: center;
-  width: 35px;
-  height: 35px;
-  border-radius: 12px;
-  background: var(--primary);
-  box-shadow: 0 3px 14px rgb(var(--metal-rgb) / 14.9%);
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, rgb(var(--teal-rgb)), var(--primary));
+  color: var(--on-primary, #fff);
+  box-shadow:
+    0 8px 22px -6px rgb(var(--teal-rgb) / 55%),
+    inset 0 1px 0 rgb(255 255 255 / 25%);
+  transition:
+    transform 160ms ease,
+    box-shadow 160ms ease,
+    opacity 160ms ease;
+}
+
+.send-button:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow:
+    0 12px 26px -6px rgb(var(--teal-rgb) / 70%),
+    inset 0 1px 0 rgb(255 255 255 / 30%);
+}
+
+.send-button:disabled:not([data-busy]) {
+  background: rgb(var(--shine-rgb) / 10%);
+  box-shadow: none;
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+.send-spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid rgb(255 255 255 / 35%);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: send-spin 700ms linear infinite;
+}
+
+@keyframes send-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 720px) {
+  .composer-hint {
+    display: none;
+  }
 }
 
 /* Sources modal */
