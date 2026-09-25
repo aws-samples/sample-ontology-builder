@@ -2559,3 +2559,73 @@ def test_a_funnels_steps_may_lie_in_different_tables():
     assert 'min(t2."refunded_at") AS s FROM "dw"."refunds" t2' in sql
     paid = 'min(try(CAST(CAST(t1."payment_time" AS VARCHAR) AS TIMESTAMP))) AS s FROM "dw"."sales" t1'
     assert paid in sql
+
+
+def test_distinct_subjects_so_far_count_each_subject_once_on_its_first_day():
+    from knoria_core.query.spec import InnerQuery
+
+    first_day = InnerQuery(
+        measures=[
+            Measure(aggregation="min", table="dw.sales", column="payment_time", label="첫 결제일")
+        ],
+        dimensions=[Dimension(table="dw.sales", column="guid", label="대상")],
+    )
+    spec = QuerySpec(
+        answerable=True,
+        over=first_day,
+        measures=[
+            Measure(aggregation="count", table="over", label="새 대상"),
+            Measure(label="누적 대상", derive=Derived(op="running_total", of=0)),
+        ],
+        dimensions=[Dimension(table="over", column="m0", label="일", time_grain="day")],
+    )
+    sql = _parses(compile_spec(SNAPSHOT, spec).sql)
+    assert 'date_trunc(\'day\', try(date(substr(CAST(q."m0" AS VARCHAR), 1, 10)))) AS "d0"' in sql
+    assert 'min(t0."payment_time") AS "m0"' in sql
+    assert 'sum("b0") OVER (ORDER BY "d0" ROWS UNBOUNDED PRECEDING) AS "m1"' in sql
+
+
+def test_a_retention_whose_next_period_the_data_does_not_hold_yet_is_sent_back():
+    from knoria_core.query.spec import ColumnRef, Presence
+
+    subjects = Measure(aggregation="count_distinct", table="dw.sales", column="guid", label="활동")
+    back = subjects.model_copy(
+        update={
+            "label": "다음 달에도",
+            "presence": [
+                Presence(
+                    table="dw.sales",
+                    date="payment_time",
+                    of=ColumnRef(table="dw.sales", column="payment_time"),
+                )
+            ],
+        }
+    )
+    # The sales hold July 29th at the newest: August has no rows yet.
+    spec = QuerySpec(answerable=True, measures=[subjects, back], period=JULY)
+    with pytest.raises(CompileError, match="아직 없습니다"):
+        compile_spec(SNAPSHOT, spec)
+    june = Period(start=date(2026, 6, 1), end=date(2026, 6, 30))
+    assert "h0" in compile_spec(SNAPSHOT, spec.model_copy(update={"period": june})).sql
+
+
+def test_a_table_with_no_way_to_the_counted_rows_names_the_tables_it_ties_to():
+    refunds = TableKnowledge(
+        id="dw.refunds",
+        source_id="s",
+        database="dw",
+        name="refunds",
+        role="event",
+        columns=[ColumnKnowledge(name="member_no", type="string", role="identifier")],
+    )
+    members = TableKnowledge(
+        id="dw.members",
+        source_id="s",
+        database="dw",
+        name="members",
+        role="dimension",
+        columns=[ColumnKnowledge(name="member_no", type="string", role="identifier")],
+    )
+    snapshot = SNAPSHOT.model_copy(update={"tables": [*SNAPSHOT.tables, refunds, members]})
+    with pytest.raises(CompileError, match=r"이을 수 있는 테이블: dw\.members\(member_no\)"):
+        compile_spec(snapshot, by_country(memberships=[Membership(table="dw.refunds")]))

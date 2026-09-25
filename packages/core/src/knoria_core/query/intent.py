@@ -56,6 +56,12 @@ Rules:
 - The value on each subject's first or last row (the kind of a first purchase, the
   latest status) is a measure with aggregation "first" or "last", `column` the value and
   `by` its time column, inside a query `over` which the outer one groups by it (m0).
+- How many distinct subjects have appeared so far, along time (cumulative users), is a
+  query `over` each subject's first day (aggregation "min" of its time column): the
+  outer query groups by that day (m0) with a time_grain, counts, and a running_total
+  `derive` accumulates; never a running total of per-period distinct counts.
+- Retention is two measures (the period's subjects, and those with `presence` a period
+  later) and a ratio `derive` between them, the presence on the second alone.
 - A trend whose empty periods should show as zero (every day of a range, days with no
   rows included) sets `fill` on its time dimension.
 - The time between each subject's consecutive rows (days between purchases) is a
@@ -126,6 +132,11 @@ Rules:
 - When one table answers the question as asked (a total over every value of a column
   the question does not narrow), answer from it and state the assumption in `reason`;
   ask back only when the choice would change the number and nothing favors one table.
+  Tables of one kind kept per product (one per game, per service) beside a common table
+  across them: a question naming no product is answered from the common table, not
+  asked which product.
+- A figure over subjects who have rows in another table must be counted on a table that
+  ties to it (the error names them): read the question again from one of those.
 - `terms` are this project's own words, defined by its users: use them before anything
   else, as their `refers` say, and list the ones you used in `used_terms`.
 - A word you cannot tie to the catalog or the terms (a nickname, a grouping of values,
