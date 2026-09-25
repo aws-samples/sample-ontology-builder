@@ -84,6 +84,11 @@ def compile_over(snapshot: KnowledgeSnapshot, spec: QuerySpec, *, part: bool = F
     def kind(column: str) -> str:
         prefix, index = output(column, column)
         if prefix == "m":
+            measure = over.measures[index]
+            if measure.aggregation in {"first", "last"} and measure.table and measure.column:
+                # A row's own value, not a figure: typed as its column.
+                table = snapshot.table(measure.table)
+                return next((c.type for c in table.columns if c.name == measure.column), "string")
             return "double"
         inner_dimension = over.dimensions[index]
         if inner_dimension.time_grain:
@@ -124,7 +129,15 @@ def compile_over(snapshot: KnowledgeSnapshot, spec: QuerySpec, *, part: bool = F
         if measure.column:
             output(measure.column, measure.label)
             target = f"q.{ident(measure.column)}"
-        select.append(f"{_AGG[measure.aggregation].format(target)} AS {ident(f'm{index}')}")
+        if measure.aggregation in {"first", "last"}:
+            if not measure.column or not measure.by:
+                raise CompileError(f"{measure.label}: first·last에는 column과 by가 필요합니다.")
+            output(measure.by, measure.label)
+            picked = "min_by" if measure.aggregation == "first" else "max_by"
+            value = f"{picked}({target}, q.{ident(measure.by)})"
+        else:
+            value = _AGG[measure.aggregation].format(target)
+        select.append(f"{value} AS {ident(f'm{index}')}")
 
     rows = TableKnowledge(
         id="over",
@@ -137,7 +150,7 @@ def compile_over(snapshot: KnowledgeSnapshot, spec: QuerySpec, *, part: bool = F
                 for i in range(len(over.dimensions))
             ),
             *(
-                ColumnKnowledge(name=f"m{i}", type="double", role="measure")
+                ColumnKnowledge(name=f"m{i}", type=kind(f"m{i}"), role="measure")
                 for i in range(len(over.measures))
             ),
         ],

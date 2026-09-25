@@ -48,6 +48,12 @@ Rules:
   rows of the same subject: `anchor_pick` "latest" or "earliest", `anchor_filters` for
   a named row, `per` for whose rows when several subjects tie them. Words for the most
   recent or the first of something are this pick, never a value to ask for.
+- Rows counted while a row of another table lasts (within that row's start and end
+  dates: during a campaign, an event, a season) are `during`, for the same subject; that
+  table's columns then break down and filter as any other.
+- The value on each subject's first or last row (the kind of a first purchase, the
+  latest status) is a measure with aggregation "first" or "last", `column` the value and
+  `by` its time column, inside a query `over` which the outer one groups by it (m0).
 - Before and after a date (N days before it against N days after) are two measures,
   each with its own `window` (start_days -N, end_days 0; then 0 and N), and a `derive`
   between them.

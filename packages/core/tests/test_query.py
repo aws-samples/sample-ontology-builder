@@ -2157,3 +2157,113 @@ def test_a_message_that_is_not_about_the_data_is_replied_to_and_goes_no_further(
     )
     assert (result.status, result.message) == ("chat", "안녕하세요. 데이터에 대해 물어보세요.")
     assert (result.fallthrough, called) == ([], [])
+
+
+def test_the_first_row_of_each_subject_is_read_for_its_value_and_grouped_on():
+    from knoria_core.query.spec import InnerQuery
+
+    first_country = InnerQuery(
+        measures=[
+            Measure(
+                aggregation="first",
+                table="dw.sales",
+                column="country_cd",
+                by="payment_time",
+                label="첫 결제 국가",
+            )
+        ],
+        dimensions=[Dimension(table="dw.sales", column="guid", label="대상")],
+    )
+    spec = QuerySpec(
+        answerable=True,
+        over=first_country,
+        measures=[Measure(aggregation="count", table="over", label="대상 수")],
+        dimensions=[Dimension(table="over", column="m0", label="첫 결제 국가")],
+    )
+    sql = _parses(compile_spec(SNAPSHOT, spec).sql)
+    assert 'min_by(t0."country_cd", t0."payment_time") AS "m0"' in sql
+    assert sql.startswith('SELECT q."m0" AS "d0", count(*) AS "m0" FROM (')
+    # A string, not a number: a condition on it is written as text.
+    kept = spec.model_copy(
+        update={"filters": [Condition(table="over", column="m0", op="=", value="KR")]}
+    )
+    assert "q.\"m0\" = 'KR'" in compile_spec(SNAPSHOT, kept).sql
+    with pytest.raises(CompileError, match="column과 by"):
+        compile_spec(
+            SNAPSHOT,
+            spec.model_copy(
+                update={
+                    "over": first_country.model_copy(
+                        update={
+                            "measures": [first_country.measures[0].model_copy(update={"by": None})]
+                        }
+                    )
+                }
+            ),
+        )
+
+
+def test_rows_during_another_tables_periods_are_counted_with_that_periods_columns():
+    from knoria_core.query.spec import ColumnRef, During
+
+    def t(name, columns, key=None):
+        return TableKnowledge(
+            id=f"g.{name}",
+            source_id="s",
+            database="g",
+            name=name,
+            role="event",
+            key_columns=key or [],
+            columns=[ColumnKnowledge(name=c, type=ty, role="dimension") for c, ty in columns],
+        )
+
+    def join(child):
+        return JoinKnowledge(
+            id=child,
+            child_table=f"g.{child}",
+            parent_table="g.games",
+            pairs=[("game_id", "game_id")],
+            cardinality="N:1",
+            inner_safe=True,
+        )
+
+    snapshot = SNAPSHOT.model_copy(
+        update={
+            "tables": [
+                t("games", [("game_id", "bigint")], ["game_id"]),
+                t("purchases", [("game_id", "bigint"), ("paid_on", "date"), ("amount", "double")]),
+                t(
+                    "events",
+                    [
+                        ("game_id", "bigint"),
+                        ("kind", "string"),
+                        ("starts", "date"),
+                        ("ends", "date"),
+                    ],
+                ),
+            ],
+            "joins": [join("purchases"), join("events")],
+            "code_domains": [],
+            "metrics": [],
+        }
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(aggregation="sum", table="g.purchases", column="amount", label="매출")],
+        dimensions=[Dimension(table="g.events", column="kind", label="이벤트 종류")],
+        during=During(
+            column=ColumnRef(table="g.purchases", column="paid_on"),
+            table="g.events",
+            start="starts",
+            end="ends",
+            filters=[Condition(table="g.events", column="kind", op="!=", value="test")],
+        ),
+    )
+    compiled = compile_spec(snapshot, spec)
+    sql = _parses(compiled.sql)
+    assert (
+        'JOIN "g"."events" p0 ON p0."game_id" = t1."game_id" AND t0."paid_on" >= p0."starts" '
+        'AND t0."paid_on" <= p0."ends" AND p0."kind" != \'test\''
+    ) in sql
+    assert sql.startswith('SELECT p0."kind" AS "d0", sum(t0."amount") AS "m0"')
+    assert any("기간마다 한 번씩" in n for n in compiled.notes)

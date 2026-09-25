@@ -1,0 +1,82 @@
+"""A probe of what the QuerySpec can say about a project, before its users ask: a
+question of the project's own data for each shape of analysis, each answered through the
+QuerySpec alone (read once more against its question), and whether it held."""
+
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+
+from pydantic import BaseModel
+
+from knoria_api.questions import QuestionRunner
+from knoria_core.query.intent import catalog
+from knoria_core.query.shapes import SHAPES, write_probes
+
+
+class ShapeResult(BaseModel):
+    shape: str
+    means: str
+    question: str = ""
+    # held: answered and not doubted; passed: sent on (why in `kind`); none: no question.
+    outcome: str
+    kind: str = ""
+    reason: str = ""
+    sql: str = ""
+    rows: int = 0
+
+
+class ProbeReport(BaseModel):
+    project_id: str
+    knowledge_version: int
+    started_at: datetime
+    shapes: list[ShapeResult]
+
+    @property
+    def held(self) -> int:
+        return sum(s.outcome == "held" for s in self.shapes)
+
+    @property
+    def asked(self) -> int:
+        return sum(s.outcome != "none" for s in self.shapes)
+
+
+def probe(runner: QuestionRunner, project_id: str, *, workers: int = 4) -> ProbeReport:
+    snapshot = runner.snapshot(project_id)
+    started = datetime.now(UTC)
+    questions = write_probes(catalog(snapshot), runner.model_client(), runner.model_id)
+
+    def one(shape: str, means: str) -> ShapeResult:
+        question = questions.get(shape, "")
+        if not question:
+            return ShapeResult(shape=shape, means=means, outcome="none")
+        try:
+            found = runner.ask(project_id, question, snapshot)
+        except Exception as error:  # a throttled model call fails this shape, not the probe
+            return ShapeResult(
+                shape=shape,
+                means=means,
+                question=question,
+                outcome="passed",
+                kind="failed",
+                reason=f"{type(error).__name__}: {error}"[:300],
+            )
+        fell = found.fallthrough[0] if found.fallthrough else None
+        held = found.status == "answered" and fell is None
+        return ShapeResult(
+            shape=shape,
+            means=means,
+            question=question,
+            outcome="held" if held else "passed",
+            kind=fell.kind if fell else ("" if held else found.status),
+            reason=(fell.shape or fell.reason) if fell else ("" if held else found.message),
+            sql=found.sql,
+            rows=len(found.rows),
+        )
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(lambda s: one(*s), SHAPES))
+    return ProbeReport(
+        project_id=project_id,
+        knowledge_version=snapshot.version,
+        started_at=started,
+        shapes=results,
+    )

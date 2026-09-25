@@ -35,7 +35,15 @@ from knoria_core.knowledge.sql import (
     inherited_exclusions,
     typed_literal,
 )
-from knoria_core.query.spec import Between, Condition, Measure, Membership, QuerySpec, Window
+from knoria_core.query.spec import (
+    Between,
+    Condition,
+    During,
+    Measure,
+    Membership,
+    QuerySpec,
+    Window,
+)
 
 _AGG = AGGREGATES
 
@@ -330,6 +338,59 @@ def _membership_group(
     return f"CASE WHEN {alias}.k IS NOT NULL THEN '있음' ELSE '없음' END"
 
 
+_DURING = "p0"
+
+
+def _during_sql(
+    snapshot: KnowledgeSnapshot,
+    base_id: str,
+    during: During,
+    column_of: Callable[[str, str], str],
+    counted: set[str],
+) -> tuple[str, str]:
+    """The join to the periods each counted row falls in, and how the answer says it."""
+    periods = snapshot.table(during.table)
+    for column in (during.start, during.end):
+        if not any(c.name == column for c in periods.columns):
+            raise CompileError(f"{during.table}에 없는 컬럼 {column}")
+    alias = _DURING
+    own = during.column
+    day = _as_day(snapshot.table(own.table), own.column, column_of(own.table, own.column))
+    on = []
+    found = _subject_key(snapshot, base_id, periods.id, during.per, counted, "기간을 이을")
+    if found:
+        child, subject, key = found
+        on.append(f"{alias}.{ident(child)} = {column_of(subject, key)}")
+    on += [
+        f"{day} >= {_as_day(periods, during.start, f'{alias}.{ident(during.start)}')}",
+        f"{day} <= {_as_day(periods, during.end, f'{alias}.{ident(during.end)}')}",
+    ]
+    for condition in during.filters:
+        if condition.table != periods.id:
+            raise CompileError(
+                f"{_table_label(snapshot, periods.id)}의 조건은 그 테이블의 컬럼이어야 합니다."
+            )
+        on.append(
+            condition_sql(
+                periods,
+                condition.column,
+                condition.op,
+                condition.value,
+                ref=f"{alias}.{ident(condition.column)}",
+            )
+        )
+    whose = f"같은 {_table_label(snapshot, found[1])}의 " if found else ""
+    said = (
+        f"{_labelled(snapshot, own.table, own.column)}이(가) {whose}"
+        f"{_table_label(snapshot, periods.id)} 기간({during.start}~{during.end}) 안에 든 행만 "
+        "셌습니다. 기간이 겹치면 기간마다 한 번씩 셉니다."
+    )
+    return (
+        f"JOIN {ident(periods.database)}.{ident(periods.name)} {alias} ON {' AND '.join(on)}",
+        said,
+    )
+
+
 def _labelled(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> str:
     found = next((c for c in snapshot.table(table_id).columns if c.name == column), None)
     return found.label if found and found.label else column
@@ -492,6 +553,9 @@ def compile_single(
         table = snapshot.table(table_id)
         if not any(c.name == column for c in table.columns):
             raise CompileError(f"{table_id}에 없는 컬럼 {column}")
+        if spec.during and table_id == spec.during.table and table_id != base_id and not path:
+            # The period each row falls in, joined beside it.
+            return f"{_DURING}.{ident(column)}"
         if path is None:
             path = join_path(snapshot, base_id, table_id)
         return f"{via(path)}.{ident(column)}"
@@ -508,6 +572,11 @@ def compile_single(
             )
         )
     }
+
+    if spec.during:
+        joined, said = _during_sql(snapshot, base_id, spec.during, column_of, counted)
+        joins_sql.append(joined)
+        notes.append(said)
 
     select, group = [], []
     code_columns: dict[str, str] = {}
@@ -730,7 +799,15 @@ def compile_single(
             if own:
                 value = target if target != "*" else "1"
                 target = f"CASE WHEN {' AND '.join(own)} THEN {value} END"
-            expression = _AGG[measure.aggregation].format(target)
+            if measure.aggregation in {"first", "last"}:
+                # The value on the earliest (latest) row of each group: its first purchase's type.
+                if not measure.column or not measure.by:
+                    raise CompileError(f"{measure.label}: first·last에는 column과 by가 필요합니다.")
+                order = column_of(base_id, measure.by)
+                picked = "min_by" if measure.aggregation == "first" else "max_by"
+                expression = f"{picked}({target}, {order})"
+            else:
+                expression = _AGG[measure.aggregation].format(target)
         select.append(f"{expression} AS {ident(f'm{index}')}")
 
     # A table-wide rule, not a choice per question: every figure leaves these rows out.

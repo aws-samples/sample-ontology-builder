@@ -18,6 +18,7 @@ from knoria_api.evaluation import EvalCase, evaluate
 from knoria_api.knowledge_store import DynamoKnowledgeRepository
 from knoria_api.ontop_engine import ontop_engine
 from knoria_api.paths import lambda_translator, sparql_path
+from knoria_api.probe import probe
 from knoria_api.project_deletion import (
     DynamoRecords,
     ProjectEraser,
@@ -208,6 +209,20 @@ def _compare(event: dict[str, Any]) -> dict[str, Any]:
     return {"status": run.status}
 
 
+def _probe(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (scripts/knoria_ops.py probe): the report is also kept in S3."""
+    project_id = event["project_id"]
+    report = probe(_questions(), project_id)
+    key = f"projects/{project_id}/probes/{report.started_at:%Y%m%dT%H%M%S}.json"
+    _questions().artifacts.put_json(key, report.model_dump_json())
+    return {
+        "key": key,
+        "held": report.held,
+        "asked": report.asked,
+        **report.model_dump(mode="json"),
+    }
+
+
 ACTIONS = {
     "prepare": lambda: _analysis().prepare,
     "profile": lambda: _analysis().profile,
@@ -229,6 +244,7 @@ ACTIONS = {
     "delete_project": lambda: _delete_project,
     "compare": lambda: _compare,
     "evaluate": lambda: _evaluate,
+    "probe": lambda: _probe,
 }
 
 
