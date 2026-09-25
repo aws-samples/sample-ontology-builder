@@ -109,6 +109,8 @@ class QuestionRunner:
     verified: VerifiedRepository = field(default_factory=InMemoryVerifiedRepository)
     # Whether a question the earlier paths cannot answer goes on to SQL the model writes.
     direct: bool = True
+    # Whether an answer the QuerySpec gave is read once more against its question.
+    review: bool = True
 
     def run(self, event: dict[str, Any]) -> dict[str, Any]:
         question = self.questions.get(event["project_id"], event["question_id"])
@@ -310,6 +312,7 @@ class QuestionRunner:
             answered=answered,
             later=later,
             on_path=on_path,
+            check=self.review,
         )
 
     def ontop_serves(self, project_id: str) -> bool:

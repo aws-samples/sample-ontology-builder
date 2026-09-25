@@ -222,7 +222,7 @@ def settings() -> Settings:
 
 @pytest.fixture
 def app(settings, connector, profiler, warehouse, source_queries, model):
-    return create_app(
+    built = create_app(
         settings=settings,
         authenticator=HeaderAuthenticator(),
         athena_glue=connector,
@@ -232,6 +232,9 @@ def app(settings, connector, profiler, warehouse, source_queries, model):
         csv_warehouse=warehouse,
         model_client=lambda: model,
     )
+    # The fake model answers every call with one spec; the review is tested in core.
+    built.state.question_runner.review = False
+    return built
 
 
 @pytest.fixture

@@ -13,6 +13,7 @@ from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.compile import CompileError, compile_spec
 from knoria_core.query.intent import IntentError, to_spec
 from knoria_core.query.path import Fallthrough, Path, PathAnswer
+from knoria_core.query.review import review
 from knoria_core.query.spec import Clarification, QuerySpec
 from knoria_core.query.terms import grounded_options
 
@@ -57,6 +58,7 @@ def _by_spec(
     today: date,
     history: list[dict[str, str]] | None,
     answered: list[dict[str, str]] | None,
+    check: bool,
 ) -> tuple[Answer, Fallthrough | None]:
     """The QuerySpec path, and why a later path should try when it did not answer."""
     result = Answer(question=question, status="failed", knowledge_version=snapshot.version)
@@ -167,6 +169,23 @@ def _by_spec(
     found = result.model_copy(update={"status": "answered", "columns": columns, "rows": rendered})
     if rendered and _all_empty(rendered, len(spec.measures)):
         return found, _fell("empty", "행은 있지만 수치가 모두 비어 있습니다.", sql=result.sql)
+    if check:
+        # Compiled and run is not yet answered: read what the SQL computes against the question.
+        started = time.monotonic()
+        verdict, used = review(
+            question,
+            spec,
+            result.sql,
+            result.notes,
+            columns,
+            rendered,
+            client=client,
+            model_id=model_id,
+        )
+        found.elapsed_ms["review"] = int((time.monotonic() - started) * 1000)
+        found.tokens = {k: found.tokens.get(k, 0) + used.get(k, 0) for k in {*found.tokens, *used}}
+        if not verdict.answers:
+            return found, _fell("doubted", verdict.problem, sql=result.sql)
     return found, None
 
 
@@ -197,6 +216,7 @@ def answer(
     answered: list[dict[str, str]] | None = None,
     later: Sequence[Path] = (),
     on_path: Callable[[str], None] | None = None,
+    check: bool = False,
 ) -> Answer:
     """`run_sql(base_table, sql)` runs where the base table's source lives. `answered`:
     what the user already said about this question's words when it asked back.
@@ -205,7 +225,8 @@ def answer(
     it, or its figures come back empty, each of the `later` paths tries in turn (Ontop,
     then SQL the model writes), over the same knowledge and the same firewall; the
     answer says which path gave it and why the ones before did not. `on_path` hears each
-    path as it starts.
+    path as it starts. `check`: an answer the QuerySpec gave is read once more against
+    the question, and one found to compute another thing goes on like the others.
     """
     if on_path:
         on_path("queryspec")
@@ -218,6 +239,7 @@ def answer(
         today=today,
         history=history,
         answered=answered,
+        check=check,
     )
     if fell is None or not later:
         return first.model_copy(update={"fallthrough": [fell] if fell else []})

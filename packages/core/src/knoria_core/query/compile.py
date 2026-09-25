@@ -373,6 +373,26 @@ def _name_lookup(
     return None
 
 
+def _own_name(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> str | None:
+    """The name column of what `column` identifies, when it is the table's own key (a
+    guild's id and its name on the same row)."""
+    table = snapshot.table(table_id)
+    keyed = column in table.key_columns or any(
+        j.parent_table == table_id and column in dict(j.pairs).values() for j in snapshot.joins
+    )
+    if not keyed:
+        return None
+    stem = column.split("_")[0]
+    ranked = sorted(
+        (rank, c.name)
+        for c in table.columns
+        if c.name != column and c.name.startswith(stem)
+        for rank, suffix in enumerate(_NAME_SUFFIXES)
+        if c.name.endswith(suffix)
+    )
+    return ranked[0][1] if ranked else None
+
+
 def _newest_day(table: TableKnowledge) -> date | None:
     """The newest day the table holds, when its partition key is a date."""
     for key in table.temporal_partition_keys:
@@ -531,6 +551,13 @@ def compile_single(
             select.append(f"{ref} AS {ident(name + '_name')}")
             group.append(str(len(group) + 1))
             name_columns[name] = name_column
+            continue
+        # A breakdown by a table's own key shows the name that table holds beside it.
+        own = _own_name(snapshot, dimension.table, dimension.column)
+        if own:
+            select.append(f"{column_of(dimension.table, own)} AS {ident(name + '_name')}")
+            group.append(str(len(group) + 1))
+            name_columns[name] = own
 
     where: list[str] = []
     metric_time: str | None = None

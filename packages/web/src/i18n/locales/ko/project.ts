@@ -61,6 +61,8 @@ export default {
     result: 'Ontop 결과',
   },
   paths: {
+    doubtedKept:
+      '검토에서 질문과 다른 계산일 수 있다고 봤지만 다른 경로도 답하지 못했습니다: {{problem}}',
     verify: '이 답이 맞아요 · 예시로 남기기',
     verified: '예시로 남김: 비슷한 질문에 참고합니다',
     tryingOntop: 'QuerySpec로 표현되지 않아 Ontop으로 다시 풀어보는 중',
@@ -80,6 +82,7 @@ export default {
       not_answerable: '답할 수 없다고 판단',
       compile: 'SQL로 만들지 못함',
       run: '실행 실패',
+      doubted: '검토에서 질문과 다른 계산으로 봄',
       empty: '수치가 모두 비어 있음',
       intent: '해석 실패',
       failed: '실패',

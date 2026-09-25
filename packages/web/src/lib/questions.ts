@@ -61,7 +61,7 @@ export type Engine = 'queryspec' | 'ontop' | 'direct';
 
 export type Fallthrough = {
   engine: Engine;
-  kind: 'shape' | 'not_answerable' | 'compile' | 'run' | 'empty' | 'intent' | 'failed';
+  kind: 'shape' | 'not_answerable' | 'compile' | 'run' | 'empty' | 'doubted' | 'intent' | 'failed';
   reason: string;
   shape?: string;
   sql?: string;

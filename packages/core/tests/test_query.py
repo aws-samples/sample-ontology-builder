@@ -1987,3 +1987,75 @@ def test_figures_all_empty_are_read_once_more_before_another_path_tries():
     )
     assert result.status == "answered" and result.fallthrough == [] and len(model.calls) == 2
     assert "수치가 모두 비었습니다" in model.calls[1]["messages"][-1]["content"][0]["text"]
+
+
+def test_a_breakdown_by_a_tables_own_key_shows_the_name_it_holds_beside_it():
+    guilds = TableKnowledge(
+        id="g.guilds",
+        source_id="s",
+        database="g",
+        name="guilds",
+        role="dimension",
+        key_columns=["guild_id"],
+        columns=[
+            ColumnKnowledge(name="guild_id", type="bigint", role="identifier"),
+            ColumnKnowledge(name="guild_name", type="string", role="attribute"),
+            ColumnKnowledge(name="member_count", type="bigint", role="measure"),
+        ],
+    )
+    snapshot = SNAPSHOT.model_copy(
+        update={"tables": [guilds], "joins": [], "code_domains": [], "metrics": []}
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(aggregation="max", table="g.guilds", column="member_count", label="인원")
+        ],
+        dimensions=[Dimension(table="g.guilds", column="guild_id", label="길드")],
+    )
+    compiled = compile_spec(snapshot, spec)
+    assert 't0."guild_name" AS "d0_name"' in _parses(compiled.sql)
+    assert compiled.name_columns == {"d0": "guild_name"}
+    # By the name itself: nothing beside it.
+    by_name = spec.model_copy(
+        update={"dimensions": [Dimension(table="g.guilds", column="guild_name", label="길드")]}
+    )
+    assert "d0_name" not in compile_spec(snapshot, by_name).sql
+
+
+def test_an_answer_found_to_compute_another_thing_goes_on_and_an_unsure_reader_lets_it_be():
+    class Model(FakeModel):
+        def __init__(self, verdict):
+            super().__init__(by_country().model_dump(mode="json"))
+            self.verdict = verdict
+
+        def converse(self, **request):
+            if request["toolConfig"]["tools"][0]["toolSpec"]["name"] == "record_review":
+                self.calls.append(request)
+                return {"output": {"message": {"content": [{"toolUse": {"input": self.verdict}}]}}}
+            return super().converse(**request)
+
+    later = [Path("direct", lambda *_: PathAnswer(status="answered", columns=["v"], rows=[["9"]]))]
+
+    def ask_with(verdict):
+        return answer(
+            "국가별 매출",
+            SNAPSHOT,
+            client=Model(verdict),
+            model_id="m",
+            run_sql=lambda *_: result_rows(),
+            today=date(2026, 9, 24),
+            later=later,
+            check=True,
+        )
+
+    doubted = ask_with(
+        {"answers": False, "problem": "건별 금액의 중앙값이지 대상별 합계가 아닙니다"}
+    )
+    assert doubted.engine == "direct"
+    [fell] = doubted.fallthrough
+    assert (fell.kind, fell.reason) == ("doubted", "건별 금액의 중앙값이지 대상별 합계가 아닙니다")
+    # A doubt that names nothing, or a reply out of shape, lets the answer be.
+    for verdict in ({"answers": False, "problem": ""}, {"nonsense": 1}, {"answers": True}):
+        kept = ask_with(verdict)
+        assert (kept.engine, kept.fallthrough) == ("queryspec", [])

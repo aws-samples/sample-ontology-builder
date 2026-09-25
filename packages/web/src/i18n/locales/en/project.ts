@@ -69,6 +69,8 @@ export default {
     result: 'Ontop result',
   },
   paths: {
+    doubtedKept:
+      'The review read this as possibly another calculation than asked, and no other path answered: {{problem}}',
     verify: 'This is right · keep as an example',
     verified: 'Kept as an example for questions alike',
     tryingOntop: 'The QuerySpec cannot express this; trying again through Ontop',
@@ -88,6 +90,7 @@ export default {
       not_answerable: 'Judged unanswerable',
       compile: 'Could not build the SQL',
       run: 'Failed to run',
+      doubted: 'The review read it as another calculation',
       empty: 'Every figure came back empty',
       intent: 'Could not interpret',
       failed: 'Failed',
