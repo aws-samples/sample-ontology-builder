@@ -4,9 +4,9 @@ The model writes only this; the compiler decides tables, joins and SQL.
 """
 
 from datetime import date
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from knoria_core.analysis.interpret import Aggregation, FilterOp
 from knoria_core.knowledge.model import TermRef
@@ -26,6 +26,15 @@ class Condition(BaseModel):
 class ColumnRef(BaseModel):
     table: str = Field(description="database.table")
     column: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def _written_as_text(cls, value: Any) -> Any:
+        """A column written as "database.table.column" is read as that column."""
+        if isinstance(value, str) and value.count(".") >= 2:
+            table, column = value.rsplit(".", 1)
+            return {"table": table, "column": column}
+        return value
 
 
 class Window(BaseModel):

@@ -122,8 +122,9 @@ Rules:
   question's words to them: a name to the value written for it.
 - A ratio of two metrics is one measure with `metric` as the numerator and `divide_by`
   as the denominator metric.
-- Periods: resolve relative dates (yesterday, last month, the last N days) against the
-  newest data date of the measure's table, not today, and say so in `reason`. No
+- Periods: resolve relative dates (yesterday, this year, last month, the last N days)
+  against the newest data date of the measure's table (`data_until` in the request is
+  the latest any table holds), never against today, and say so in `reason`. No
   period in the question means period = null.
 - A period the data does not wholly cover yet (a month still under way) is answered over
   the part it covers, said in `reason`; it is never a reason not to answer.
@@ -163,6 +164,18 @@ Rules:
   are the ones the spec learns next. Never force a question into fields that do not
   mean it. Do not guess tables or columns.
 """
+
+
+def _newest_data(snapshot: KnowledgeSnapshot) -> str:
+    """The latest day any table holds, as far as the knowledge says."""
+    days = [
+        value[:10]
+        for table in snapshot.tables
+        for value in [table.newest_date or "", *table.latest_partition.values()]
+        if len(value) >= 8 and value[:4].isdigit()
+    ]
+    normal = [d if "-" in d else f"{d[:4]}-{d[4:6]}-{d[6:8]}" for d in days]
+    return max(normal) if normal else ""
 
 
 def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
@@ -287,6 +300,10 @@ def to_spec(
         {"cachePoint": {"type": "default"}},
     ]
     payload: dict[str, Any] = {"today": today.isoformat(), "question": question}
+    newest = _newest_data(snapshot)
+    if newest:
+        # Relative dates ("this year", "last month") count from here, not from today.
+        payload["data_until"] = newest
     if answered:
         payload["answered"] = answered
     messages = []
