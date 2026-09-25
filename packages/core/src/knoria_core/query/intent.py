@@ -55,7 +55,8 @@ Rules:
   with `bins`, the edges between ranges.
 - Rows whose subject has (or has not) rows in another table ("세션은 있는데 결제가 없는
   플레이어", "환불한 적 없는 구매") are `memberships` on that table, with its own
-  filters and present=false for "없는".
+  filters and present=false for "없는". `subject` is the table of whom it is asked
+  (the players, not their games); the table being counted needs no membership of its own.
 - Filters also take between (two values, low and high), like / not like (`%` patterns),
   is null / is not null (no value). Aggregations include median and p90/p95/p99.
 - A filter on a code column uses the code, not the name. Look it up in the code list.

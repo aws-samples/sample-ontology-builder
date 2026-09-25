@@ -1291,7 +1291,7 @@ def test_numbers_fall_in_ranges_and_rows_are_kept_by_whether_another_table_has_t
     sql = _parses(compiled.sql)
     assert 'NOT EXISTS (SELECT 1 FROM "dw"."refunds" e0 WHERE e0."guid" = ' in sql
     assert "CAST(e0.\"reason\" AS VARCHAR) LIKE '%fraud%'" in sql
-    assert any("없는 대상만" in n for n in compiled.notes)
+    assert "refunds에 행이 없는 users만 셌습니다." in compiled.notes
 
 
 def test_ranges_patterns_and_missing_values_are_conditions():
@@ -1394,3 +1394,67 @@ def test_figures_made_after_aggregating_pass_the_firewall_of_a_person_kept_from_
             "dw.sales",
             "meta.country",
         }
+
+
+def test_rows_kept_by_another_table_are_matched_on_the_entity_the_figure_counts():
+    def t(name, columns, role="event", key=None):
+        return TableKnowledge(
+            id=f"g.{name}",
+            source_id="s",
+            database="g",
+            name=name,
+            role=role,
+            key_columns=key or [],
+            columns=[ColumnKnowledge(name=c, type="bigint", role="identifier") for c in columns],
+        )
+
+    def join(child, parent, column):
+        return JoinKnowledge(
+            id=f"{child}->{parent}",
+            child_table=f"g.{child}",
+            parent_table=f"g.{parent}",
+            pairs=[(column, column)],
+            cardinality="N:1",
+            inner_safe=True,
+        )
+
+    snapshot = SNAPSHOT.model_copy(
+        update={
+            "tables": [
+                t("players", ["player_id"], "dimension", ["player_id"]),
+                t("games", ["game_id"], "dimension", ["game_id"]),
+                t("sessions", ["player_id", "game_id"]),
+                t("purchases", ["player_id", "game_id"]),
+            ],
+            "joins": [
+                join(child, parent, f"{parent[:-1]}_id")
+                for child in ("sessions", "purchases")
+                for parent in ("players", "games")
+            ],
+            "code_domains": [],
+            "metrics": [],
+        }
+    )
+    no_purchase = Membership(table="g.purchases", present=False)
+
+    def spec(measure, *memberships):
+        return QuerySpec(answerable=True, measures=[measure], memberships=list(memberships))
+
+    players = Measure(
+        aggregation="count_distinct", table="g.sessions", column="player_id", label="플레이어"
+    )
+    # A count of distinct players with a session: players who never purchased, not games.
+    compiled = compile_spec(snapshot, spec(players, Membership(table="g.sessions"), no_purchase))
+    sql = _parses(compiled.sql)
+    assert sql.count("EXISTS") == 1  # a session's own table always has it
+    assert 'NOT EXISTS (SELECT 1 FROM "g"."purchases" e0 WHERE e0."player_id" = ' in sql
+    assert "purchases에 행이 없는 players만 셌습니다." in compiled.notes
+
+    # Rows counted, nothing saying whose: asked, not chosen by name.
+    rows = Measure(aggregation="count", table="g.sessions", label="세션")
+    with pytest.raises(CompileError, match="대상이 여럿"):
+        compile_spec(snapshot, spec(rows, no_purchase))
+    games = compile_spec(
+        snapshot, spec(rows, no_purchase.model_copy(update={"subject": "g.games"}))
+    ).sql
+    assert 'e0."game_id" = ' in games

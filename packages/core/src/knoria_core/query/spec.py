@@ -151,6 +151,11 @@ class Membership(BaseModel):
     table: str = Field(description="행이 있는지 볼 테이블 (database.table)")
     filters: list[Condition] = Field(default=[], description="그 테이블의 행 조건 (그 테이블 컬럼)")
     present: bool = Field(default=True, description="true: 있는 대상만, false: 없는 대상만")
+    subject: str | None = Field(
+        default=None,
+        description="있는지 볼 대상의 테이블 (database.table, 예: 플레이어 테이블). "
+        "비우면 세는 컬럼이 가리키는 대상",
+    )
 
 
 class TopPerGroup(BaseModel):

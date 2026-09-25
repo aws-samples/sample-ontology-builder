@@ -209,13 +209,29 @@ def _membership_sql(
     base_id: str,
     membership: Membership,
     column_of: Callable[[str, str], str],
-) -> str:
+    counted: set[str],
+) -> tuple[str, str]:
     """EXISTS (or NOT EXISTS) over another table, matched on the entity both refer to:
-    a key the other table joins to that the counted rows reach (or are)."""
+    a key the other table joins to that the counted rows reach (or are).
+
+    The entity is the one asked for (`subject`), else the one the counted column names
+    (a count of distinct players: the player). Two entities left equally near (a player
+    and a game both join the two tables) are not chosen between: it says so.
+    """
     other = snapshot.table(membership.table)
+    # The entities the counted columns name: the tables their joins from the base reach.
+    named = {
+        join.parent_table
+        for join in snapshot.joins
+        if join.child_table == base_id and any(c in counted for c, _ in join.pairs)
+    }
+    if set(snapshot.table(base_id).key_columns) & counted:
+        named.add(base_id)
     candidates = []
     for join in snapshot.joins:
         if join.child_table != other.id or len(join.pairs) != 1 or join.parent_conditions:
+            continue
+        if membership.subject and join.parent_table != membership.subject:
             continue
         child, parent = join.pairs[0]
         if join.parent_table == base_id:
@@ -226,11 +242,21 @@ def _membership_sql(
         except CompileError:
             continue
         candidates.append((len(path), child, join.parent_table, parent))
+    if not membership.subject and named:
+        candidates = [c for c in candidates if c[2] in named] or candidates
     if not candidates:
         raise CompileError(
             f"{_table_label(snapshot, other.id)}의 행을 세는 대상과 이을 키가 없습니다."
         )
-    _, child, parent_table, parent = min(candidates)
+    nearest = min(c[0] for c in candidates)
+    entities = sorted({c[2] for c in candidates if c[0] == nearest})
+    if len(entities) > 1:
+        raise CompileError(
+            f"{_table_label(snapshot, other.id)}에 행이 있는지 볼 대상이 여럿입니다("
+            + ", ".join(_table_label(snapshot, e) for e in entities)
+            + "). 어느 대상 기준인지 정해 주세요."
+        )
+    _, child, parent_table, parent = min(c for c in candidates if c[0] == nearest)
     alias = "e0"
     on = [f"{alias}.{ident(child)} = {column_of(parent_table, parent)}"]
     for condition in membership.filters:
@@ -248,10 +274,11 @@ def _membership_sql(
             )
         )
     exists = "EXISTS" if membership.present else "NOT EXISTS"
-    return (
+    sql = (
         f"{exists} (SELECT 1 FROM {ident(other.database)}.{ident(other.name)} {alias} "
         f"WHERE {' AND '.join(on)})"
     )
+    return sql, parent_table
 
 
 def _labelled(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> str:
@@ -486,10 +513,28 @@ def compile_single(
         ref = column_of(condition.table, condition.column)
         where.append(condition_sql(table, condition.column, condition.op, condition.value, ref=ref))
 
+    # The columns the figures count: what "players with no purchase" is about.
+    counted = {
+        column
+        for measure in spec.measures
+        if (
+            column := (
+                measure.column
+                if measure.metric is None
+                else (m.target_column if (m := _metric(snapshot, measure)) else None)
+            )
+        )
+    }
     for membership in spec.memberships:
-        where.append(_membership_sql(snapshot, base_id, membership, column_of))
+        if membership.table == base_id and membership.present and not membership.filters:
+            continue  # every counted row has its own
+        sql, entity = _membership_sql(snapshot, base_id, membership, column_of, counted)
+        where.append(sql)
         state = "있는" if membership.present else "없는"
-        notes.append(f"{_table_label(snapshot, membership.table)}에 행이 {state} 대상만 셌습니다.")
+        notes.append(
+            f"{_table_label(snapshot, membership.table)}에 행이 {state} "
+            f"{_table_label(snapshot, entity)}만 셌습니다."
+        )
 
     for window in spec.windows:
         # Each row's own period: its date from its anchor's date (a purchase from signup).
