@@ -82,6 +82,9 @@ def main() -> None:
     evaluate.add_argument("project_id")
     evaluate.add_argument("cases")
     evaluate.add_argument("--out")
+    passed = commands.add_parser("fallthroughs")
+    passed.add_argument("project_id")
+    passed.add_argument("--merge", action="store_true", help="gather shape names with the model")
     args = parser.parse_args()
 
     if args.command == "republish":
@@ -185,6 +188,27 @@ def main() -> None:
             )
             answered = questions.get(args.project_id, question.id)
             print(json.dumps(answered.model_dump(mode="json"), ensure_ascii=False, indent=1))
+        return
+
+    if args.command == "fallthroughs":
+        # The questions the QuerySpec passed on, gathered by why: what it should learn next.
+        from knoria_api.fallthroughs import report
+        from knoria_api.question_store import DynamoQuestionRepository
+        from knoria_core.query.shapes import merge_shapes
+
+        def merge(shapes):
+            return merge_shapes(shapes, boto3.client("bedrock-runtime"), settings.llm_model_id)
+
+        found = report(
+            DynamoQuestionRepository(settings.table_name).list(args.project_id, 500),
+            merge=merge if args.merge else None,
+        )
+        print(f"{found.passed_on} of the last {found.asked} questions were passed on")
+        for group in found.groups:
+            answered = ", ".join(f"{k or 'none'} {v}" for k, v in group.answered_by.items())
+            print(f"{group.count:>4}  {group.kind:<14} {group.name or '-'}  ({answered})")
+            for example in group.examples[:3]:
+                print(f"        {example.question}")
         return
 
     if args.command == "document":

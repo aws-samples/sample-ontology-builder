@@ -29,6 +29,7 @@ from knoria_api.change_store import (
     InMemoryChangeRepository,
     new_change_set,
 )
+from knoria_api.fallthroughs import FallthroughReport, report
 from knoria_api.knowledge import Knowledge
 from knoria_api.knowledge_store import KnowledgeRepository, load_snapshot
 from knoria_api.paths import Translate, sparql_path
@@ -51,6 +52,7 @@ from knoria_core.query.answer import Answer, answer
 from knoria_core.query.direct import answer_directly
 from knoria_core.query.firewall import EVERYTHING, DataScope, guard_sql, visible
 from knoria_core.query.path import Path, PathAnswer
+from knoria_core.query.shapes import merge_shapes
 from knoria_core.query.terms import (
     term_from_assumption,
     term_from_option,
@@ -94,6 +96,8 @@ class QuestionRunner:
     scopes: Callable[[str, str], DataScope] = lambda _project, _user: EVERYTHING
     # SPARQL -> SQL through Ontop, where it is deployed: the path after the QuerySpec.
     translate: Translate | None = None
+    # The project Ontop serves (one mapping per process); "" for any.
+    translate_project: str = ""
     # Whether a question the earlier paths cannot answer goes on to SQL the model writes.
     direct: bool = True
 
@@ -299,6 +303,9 @@ class QuestionRunner:
             on_path=on_path,
         )
 
+    def ontop_serves(self, project_id: str) -> bool:
+        return self.translate is not None and self.translate_project in {"", project_id}
+
     def later(
         self, project_id: str, scope: DataScope, history: list[dict[str, str]] | None = None
     ) -> list[Path]:
@@ -310,7 +317,7 @@ class QuestionRunner:
             return self.sql_runner(project_id, snapshot, scope)
 
         paths = []
-        if self.translate is not None:
+        if self.ontop_serves(project_id):
             ontop = sparql_path(
                 client=self.model_client(),
                 model_id=self.model_id,
@@ -665,6 +672,30 @@ def compare(
     questions.put(running)
     starter.compare(running)
     return questions.get(project_id, question_id) or running
+
+
+# The newest questions a report of the ones passed on reads.
+_REPORTED = 500
+
+
+@router.get("/fallthroughs")
+def fallthroughs(
+    project_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    questions: Questions,
+    runner: Annotated[QuestionRunner, Depends(_runner)],
+    merge: bool = False,
+) -> FallthroughReport:
+    """The questions the QuerySpec passed on, gathered by why. Editors: it shows other
+    members' questions. `merge`: shape names that mean one shape gathered by the model."""
+    require(projects, project_id, principal.sub, Role.EDITOR)
+    return report(
+        questions.list(project_id, _REPORTED),
+        merge=(lambda shapes: merge_shapes(shapes, runner.model_client(), runner.model_id))
+        if merge
+        else None,
+    )
 
 
 @router.get("/questions/{question_id}")

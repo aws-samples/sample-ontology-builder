@@ -86,6 +86,15 @@ export default {
       failed: '失敗',
     },
   },
+  passedOn: {
+    title: 'QuerySpecで扱えなかった質問',
+    loading: '引き継がれた質問を形ごとにまとめています',
+    summary:
+      '最近の質問{{asked}}件のうち{{passed}}件を、QuerySpecが次の経路に引き継ぎました。多く集まった形からQuerySpecに加えてください。',
+    empty: 'QuerySpecが引き継いだ質問はまだありません。',
+    count: '{{count}}件',
+    unanswered: '未回答',
+  },
   steward: {
     tools: {
       look_up: 'ナレッジを確認',
@@ -137,6 +146,7 @@ export default {
     apisCaption: '登録された呼び出し契約',
   },
   panel: {
+    passedOn: 'QuerySpecで扱えなかった質問',
     growth: 'ナレッジの推移',
     growthLast: 'v{{version}} · 検証済み指標 {{count}}',
     growthPoint: 'v{{version}} · 検証済み指標 {{count}} · 変更を見る',

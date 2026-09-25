@@ -83,6 +83,15 @@ export default {
       failed: '실패',
     },
   },
+  passedOn: {
+    title: 'QuerySpec이 못 한 질문',
+    loading: '넘어간 질문을 모양별로 묶는 중',
+    summary:
+      '최근 질문 {{asked}}개 중 {{passed}}개를 QuerySpec이 다음 경로로 넘겼습니다. 많이 모인 모양부터 QuerySpec에 더하면 됩니다.',
+    empty: 'QuerySpec이 넘긴 질문이 아직 없습니다.',
+    count: '{{count}}개',
+    unanswered: '못 답함',
+  },
   steward: {
     tools: {
       look_up: '지식 살펴보기',
@@ -134,6 +143,7 @@ export default {
     apisCaption: '등록된 호출 계약',
   },
   panel: {
+    passedOn: 'QuerySpec이 못 한 질문',
     growth: '지식의 흐름',
     growthLast: 'v{{version}} · 검증된 지표 {{count}}',
     growthPoint: 'v{{version}} · 검증된 지표 {{count}} · 바뀐 것 보기',

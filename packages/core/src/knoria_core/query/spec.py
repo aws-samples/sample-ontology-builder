@@ -243,8 +243,8 @@ class QuerySpec(BaseModel):
     unsupported: str = Field(
         default="",
         description="이 스펙의 필드로는 표현할 수 없는 계산이라 답할 수 없을 때, 그 계산 모양의 "
-        "짧은 이름 (예: '집계한 값을 다시 집계', '행마다 다른 기준으로 비교'). "
-        "데이터가 없어서라면 비움",
+        "이름: 서너 단어, 테이블·컬럼·업무 용어 없이 (예: '집계 후 재집계', '행마다 첫 번째 "
+        "고르기'). 데이터가 없어서라면 비움",
     )
     measures: list[Measure] = []
     dimensions: list[Dimension] = []

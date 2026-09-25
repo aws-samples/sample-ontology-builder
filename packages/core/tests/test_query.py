@@ -1840,3 +1840,31 @@ def test_sql_that_reads_a_table_but_not_its_rule_says_so():
         today=PATH_DAY,
     )
     assert any("test_yn" in n or "규칙" in n for n in got.notes)
+
+
+def test_a_share_within_the_only_breakdown_is_sent_back_and_a_cut_answer_says_so():
+    revenue = Measure(metric="dw.sales.revenue", label="매출")
+    with pytest.raises(CompileError, match="모두 100%"):
+        compile_spec(
+            SNAPSHOT,
+            by_country(
+                measures=[
+                    revenue,
+                    Measure(label="비중", derive=Derived(op="share", of=0, within=0)),
+                ]
+            ),
+        )
+    many = QueryResult(
+        columns=["d0", "d0_name", "m0"],
+        rows=[["KR", "대한민국", "1"]] * 2,
+        scanned_bytes=0,
+    )
+    result = answer(
+        "국가별 매출",
+        SNAPSHOT,
+        client=FakeModel(by_country(limit=2).model_dump(mode="json")),
+        model_id="m",
+        run_sql=lambda *_: many,
+        today=date(2026, 9, 24),
+    )
+    assert any("2행에서 잘렸습니다" in n for n in result.notes)

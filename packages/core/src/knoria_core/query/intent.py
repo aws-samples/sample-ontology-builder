@@ -59,6 +59,8 @@ Rules:
 - Against another period without a trend (this period against the one before, or a
   year before): the same measure twice, one with `period_shift`, and a change_rate
   `derive` between them. It needs `period`.
+- `limit` is the n the question asks for; a question listing every group that passes
+  a condition, or every row of a breakdown, sets it to 1000.
 - The first n within each group is `top_per_group` on the group's dimension; rows after
   the first n are `offset`.
 - A number broken into ranges is a dimension on that column with `bins`, the edges
@@ -106,8 +108,8 @@ Rules:
   once, and it becomes a term.
 - If the question cannot be answered from this catalog for another reason, set
   answerable=false and explain in Korean what is missing. When the data is there but
-  these fields cannot say the calculation, name its shape in `unsupported`, short and
-  without the data's own words: another path answers it, and the shapes named most
+  these fields cannot say the calculation, name its shape in `unsupported` in a few
+  general words, without the data's own words: another path answers it, and the shapes named most
   are the ones the spec learns next. Never force a question into fields that do not
   mean it. Do not guess tables or columns.
 """

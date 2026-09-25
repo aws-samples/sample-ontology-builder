@@ -128,6 +128,10 @@ def _by_spec(
         kind = "run" if message.startswith("쿼리 실행 실패") else "compile"
         return result.model_copy(update={"message": message}), _fell(kind, message, sql=result.sql)
     result.scanned_bytes = rows.scanned_bytes
+    if len(rows.rows) >= spec.limit:
+        result.notes.append(
+            f"결과가 {spec.limit}행에서 잘렸습니다. 모두 보려면 전부 보여 달라고 물어 주세요."
+        )
 
     domains = {d.id: d.values for d in snapshot.code_domains}
     # The SQL returns each dimension, then its name column when one was joined,

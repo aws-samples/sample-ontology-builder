@@ -50,6 +50,7 @@ new AppStack(app, 'Knoria-App', {
     clusterResourceId: graph.cluster.attrClusterResourceId,
   },
   ontopTranslator: ontop?.translator,
+  ontopProject,
   webAssetPath,
   localOrigins: ['http://localhost:4400'],
 });

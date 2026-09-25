@@ -97,6 +97,7 @@ def _questions() -> QuestionRunner:
             if settings.ontop_function_name
             else None
         ),
+        translate_project=settings.ontop_project_id,
     )
 
 
@@ -107,7 +108,7 @@ def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
     settings = get_settings()
     ontop = (
         ontop_engine(_questions(), project_id, settings.ontop_function_name)
-        if settings.ontop_function_name
+        if _questions().ontop_serves(project_id)
         else None
     )
     runner = _questions()
@@ -169,8 +170,8 @@ def _compare(event: dict[str, Any]) -> dict[str, Any]:
     question = runner.questions.get(event["project_id"], event["question_id"])
     started = time.monotonic()
     try:
-        if runner.translate is None:
-            raise LookupError("Ontop이 배포되지 않았습니다.")
+        if not runner.ontop_serves(question.project_id):
+            raise LookupError("Ontop은 이 프로젝트를 맡고 있지 않습니다 (한 번에 한 프로젝트).")
         scope = runner.scopes(question.project_id, question.asked_by)
         snapshot = runner.snapshot(question.project_id, question.asked_by)
         engine = sparql_path(

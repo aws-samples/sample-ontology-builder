@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router';
 import i18n from '../../i18n';
 import { useProjectActivity } from '../../lib/activity';
+import { fallthroughsApi } from '../../lib/fallthroughs';
 import { knowledgeApi, type KnowledgeSnapshot } from '../../lib/knowledge';
 import { projectsApi } from '../../lib/projects';
 import { questionsApi, type ClarifyReply } from '../../lib/questions';
@@ -18,6 +19,7 @@ import { ToEndButton, useStickToBottom } from '../../components/StickToBottom';
 import { ConnectDatabaseDialog } from './ConnectDatabaseDialog';
 import { ConversationMenu } from './ConversationMenu';
 import { CsvUploadDialog } from './CsvUploadDialog';
+import { FallthroughDialog } from './FallthroughDialog';
 import { KnowledgePanel, summaries } from './KnowledgePanel';
 import { SourcesModal, type ModalView } from './SourcesModal';
 import './project.css';
@@ -283,6 +285,14 @@ export function ProjectPage() {
   });
   const knowledge = useKnowledge(projectId);
   const documents = useDocuments(projectId);
+  const canImprove = project.data !== undefined && project.data.role !== 'viewer';
+  // Questions the QuerySpec passed on: editors see what it should learn next.
+  const passedOn = useQuery({
+    queryKey: ['fallthroughs', projectId],
+    queryFn: () => fallthroughsApi.report(projectId),
+    enabled: canImprove,
+  });
+  const [passedOnOpen, setPassedOnOpen] = useState(false);
   const changes = useQuery({
     queryKey: ['knowledge-changes', projectId],
     queryFn: () => knowledgeApi.changes(projectId),
@@ -334,6 +344,8 @@ export function ProjectPage() {
             recent={recent.data?.reached}
             onOpenKnowledge={openKnowledge}
             onOpenSources={(selected, rect) => setModal({ selected, origin: originOf(rect) })}
+            passedOn={passedOn.data?.passed_on ?? 0}
+            onOpenPassedOn={() => setPassedOnOpen(true)}
           />
           <Questions
             projectId={projectId}
@@ -373,6 +385,11 @@ export function ProjectPage() {
             </button>
           </div>
         )}
+        <FallthroughDialog
+          projectId={projectId}
+          open={passedOnOpen}
+          onClose={() => setPassedOnOpen(false)}
+        />
         <CsvUploadDialog
           projectId={projectId}
           open={uploading}

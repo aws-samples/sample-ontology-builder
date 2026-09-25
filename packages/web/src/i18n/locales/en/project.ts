@@ -91,6 +91,15 @@ export default {
       failed: 'Failed',
     },
   },
+  passedOn: {
+    title: 'Questions the QuerySpec could not do',
+    loading: 'Gathering the questions passed on by shape',
+    summary:
+      'Of the last {{asked}} questions, the QuerySpec passed {{passed}} on to a later path. The shapes gathered most are what to add to the QuerySpec first.',
+    empty: 'The QuerySpec has passed no question on yet.',
+    count: '{{count}}',
+    unanswered: 'Unanswered',
+  },
   steward: {
     tools: {
       look_up: 'Looking through the knowledge',
@@ -144,6 +153,7 @@ export default {
     apisCaption: 'Registered call contracts',
   },
   panel: {
+    passedOn: 'Questions the QuerySpec could not do',
     growth: 'How the knowledge grew',
     growthLast: 'v{{version}} · {{count}} checked metrics',
     growthPoint: 'v{{version}} · {{count}} checked metrics · see what changed',

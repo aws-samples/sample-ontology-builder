@@ -206,6 +206,12 @@ def compile_post(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
         elif d.op == "share":
             if d.within is not None and not 0 <= d.within < count:
                 raise CompileError(f"{m.label}: 비중을 셀 그룹이 없는 기준입니다.")
+            if d.within is not None and count < 2:
+                # Each group of the only breakdown holds one row: every share is 100%.
+                raise CompileError(
+                    f"{m.label}: 유일한 기준 안에서 비중을 세면 모두 100%입니다. 전체 대비 "
+                    "비중이면 within을 비우세요."
+                )
             value = f"CAST({of} AS DOUBLE) / nullif(sum({of}) {window(within=d.within)}, 0)"
         elif d.op == "running_total":
             value = f"sum({of}) {window('time')} ROWS UNBOUNDED PRECEDING)"

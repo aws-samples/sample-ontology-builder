@@ -479,7 +479,7 @@ def test_answers_about_one_word_add_up_and_are_not_asked_again(client, project_i
 
 def by_tool(model, **answers):
     """The fake model answering each tool (record_query, record_sql) its own way."""
-    plain = model.converse
+    plain = type(model).converse.__get__(model)
 
     def converse(**request):
         model.spec = answers[request["toolConfig"]["tools"][0]["toolSpec"]["name"]]
@@ -545,3 +545,36 @@ def test_an_evaluation_scores_each_path_and_the_cascade_from_them(
     assert (case.cascade_engine, case.cascade_match) == ("direct", True)
     assert case.fallthrough[0].shape == "재집계"
     assert (report.matched, report.direct_matched, report.cascade_matched) == (0, 1, 1)
+
+
+def test_the_questions_passed_on_are_gathered_by_the_shape_the_spec_could_not_say(
+    app, client, project_id, as_user, model, source_queries
+):
+    from knoria_core.analysis.athena import QueryResult
+
+    connected(client, project_id, as_user)
+    table = ROWS_METRIC.rsplit(".", 1)[0]
+    source_queries.result = QueryResult(["건수"], [["3"]], 0)
+    for shape in ("재집계", "재집계", "첫 번째 고르기"):
+        by_tool(
+            model,
+            record_query={"answerable": False, "reason": "못 함", "unsupported": shape},
+            record_sql={"answerable": True, "sql": f'SELECT count(*) AS "건수" FROM {table}'},
+        )
+        ask(client, project_id, as_user("alice"), f"{shape} 질문")
+    model.converse = type(model).converse.__get__(model)
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "건수"}]}
+    ask(client, project_id, as_user("alice"))
+
+    found = client.get(f"/projects/{project_id}/fallthroughs", headers=as_user("alice")).json()
+    assert (found["asked"], found["passed_on"]) == (4, 3)
+    first, second = found["groups"]
+    assert (first["name"], first["count"], first["answered_by"]) == ("재집계", 2, {"direct": 2})
+    assert second["name"] == "첫 번째 고르기"
+    assert first["examples"][0]["question"] == "재집계 질문"
+
+    app.state.projects.add_member(project_id, "vera", Role.VIEWER)
+    assert (
+        client.get(f"/projects/{project_id}/fallthroughs", headers=as_user("vera")).status_code
+        == 403
+    )

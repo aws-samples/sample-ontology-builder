@@ -125,6 +125,8 @@ export function KnowledgePanel({
   recent = [],
   onOpenKnowledge,
   onOpenSources,
+  passedOn = 0,
+  onOpenPassedOn,
 }: {
   snapshot: KnowledgeSnapshot | undefined;
   changes: ChangeSet[];
@@ -138,6 +140,9 @@ export function KnowledgePanel({
   onOpenKnowledge: (initial?: View, version?: number) => void;
   /** Opens the sources, on one kind when given. */
   onOpenSources: (kind: SourceKind | undefined, origin: DOMRect) => void;
+  /** Questions the QuerySpec passed on to a later path, for those who improve it. */
+  passedOn?: number;
+  onOpenPassedOn?: () => void;
 }) {
   const { t } = useTranslation('project');
   const openSteward = useSteward();
@@ -248,7 +253,7 @@ export function KnowledgePanel({
           ))}
         </span>
       </button>
-      {(review.length > 0 || repeated > 0) && (
+      {(review.length > 0 || repeated > 0 || passedOn > 0) && (
         <section className="knowledge-review" aria-label={t('panel.toCheck')}>
           <div className="knowledge-section-title">
             <span>{t('panel.toCheck')}</span>
@@ -261,6 +266,12 @@ export function KnowledgePanel({
             >
               <span>{t('panel.repeated')}</span>
               <strong>{repeated}</strong>
+            </button>
+          )}
+          {passedOn > 0 && onOpenPassedOn && (
+            <button type="button" className="knowledge-review-row" onClick={onOpenPassedOn}>
+              <span>{t('panel.passedOn')}</span>
+              <strong>{passedOn}</strong>
             </button>
           )}
           {review.map((r) => (

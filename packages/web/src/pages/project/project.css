@@ -2192,3 +2192,66 @@ button.sources-panel-preview:hover .mini-graph circle {
   grid-column: 2;
   overflow-wrap: anywhere;
 }
+
+/* Questions the QuerySpec passed on, gathered by shape. */
+.passed-on-groups {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.passed-on-group {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.passed-on-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.passed-on-count {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.passed-on-by {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.passed-on-by span {
+  padding: 1px 7px;
+  border: 1px solid var(--info-border);
+  border-radius: 999px;
+  color: var(--info-ink);
+}
+
+.passed-on-by span[data-engine='none'] {
+  border-color: var(--warning-border);
+  color: var(--warning-ink);
+}
+
+.passed-on-examples {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.passed-on-examples small {
+  display: block;
+  color: var(--muted);
+}
