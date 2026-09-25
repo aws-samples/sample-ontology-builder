@@ -61,6 +61,8 @@ export default {
     result: 'Ontop 결과',
   },
   paths: {
+    verify: '이 답이 맞아요 · 예시로 남기기',
+    verified: '예시로 남김: 비슷한 질문에 참고합니다',
     tryingOntop: 'QuerySpec로 표현되지 않아 Ontop으로 다시 풀어보는 중',
     tryingDirect: '앞선 경로로 답하지 못해 모델이 SQL을 직접 쓰는 중',
     byOntop: 'QuerySpec로 표현되지 않아 Ontop 경로로 답했습니다',

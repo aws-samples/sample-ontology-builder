@@ -50,11 +50,14 @@ function Questions({
   projectId,
   name,
   enabled,
+  canEdit,
   onOpenKnowledge,
 }: {
   projectId: string;
   name: string;
   enabled: boolean;
+  /** Editors confirm answers into examples. */
+  canEdit: boolean;
   onOpenKnowledge: () => void;
 }) {
   const { t } = useTranslation('project');
@@ -89,6 +92,10 @@ function Questions({
   });
   const compare = useMutation({
     mutationFn: (id: string) => questionsApi.compare(projectId, id),
+    onSuccess: (question) => refresh(question.conversation_id),
+  });
+  const verify = useMutation({
+    mutationFn: (id: string) => questionsApi.verify(projectId, id),
     onSuccess: (question) => refresh(question.conversation_id),
   });
   const refresh = (conversationId: string) => {
@@ -171,6 +178,7 @@ function Questions({
                 onReply={(answer) => reply.mutate({ id: question.id, answer })}
                 onRemember={(index) => remember.mutate({ id: question.id, index })}
                 onCompare={() => compare.mutate(question.id)}
+                onVerify={canEdit ? () => verify.mutate(question.id) : undefined}
                 onOpenKnowledge={onOpenKnowledge}
                 onDiscuss={(seed) =>
                   openSteward({
@@ -351,6 +359,7 @@ export function ProjectPage() {
             projectId={projectId}
             name={project.data.name}
             enabled={(sources.data?.sources.length ?? 0) > 0}
+            canEdit={canImprove}
             onOpenKnowledge={() => openKnowledge()}
           />
         </div>

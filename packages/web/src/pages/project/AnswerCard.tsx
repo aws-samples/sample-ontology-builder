@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   BookPlus,
+  Check,
   Info,
   ListTree,
   Loader2,
@@ -479,7 +480,15 @@ function Waiting({
 }
 
 /** Which path answered, when it was not the QuerySpec: SQL the model wrote is said as such. */
-function AnsweredBy({ answer }: { answer: Answer }) {
+function AnsweredBy({
+  answer,
+  verified,
+  onVerify,
+}: {
+  answer: Answer;
+  verified: boolean;
+  onVerify?: () => void;
+}) {
   const { t } = useTranslation('project');
   if (!answer.engine || answer.engine === 'queryspec') return null;
   const direct = answer.engine === 'direct';
@@ -491,6 +500,18 @@ function AnsweredBy({ answer }: { answer: Answer }) {
         <Route size={14} aria-hidden="true" />
       )}
       <span>{direct ? t('paths.byDirect') : t('paths.byOntop')}</span>
+      {verified ? (
+        <small className="answer-verified">
+          <Check size={13} aria-hidden="true" />
+          {t('paths.verified')}
+        </small>
+      ) : (
+        onVerify && (
+          <button type="button" className="answer-verify" onClick={onVerify}>
+            {t('paths.verify')}
+          </button>
+        )
+      )}
     </p>
   );
 }
@@ -531,6 +552,7 @@ export function AnswerCard({
   onReply,
   onRemember,
   onCompare,
+  onVerify,
   onOpenKnowledge,
   onDiscuss,
 }: {
@@ -540,6 +562,8 @@ export function AnswerCard({
   onReply?: (reply: ClarifyReply) => void;
   onRemember?: (assumption: number) => void;
   onCompare?: () => void;
+  /** An editor confirms an answer a later path gave: it becomes an example. */
+  onVerify?: () => void;
   onOpenKnowledge?: () => void;
   /** Opens the knowledge steward on this answer, with words to start from. */
   onDiscuss?: (seed?: string) => void;
@@ -594,7 +618,11 @@ export function AnswerCard({
           />
         ) : question.status === 'answered' && answer ? (
           <>
-            <AnsweredBy answer={answer} />
+            <AnsweredBy
+              answer={answer}
+              verified={Boolean(question.verified_id)}
+              onVerify={onVerify}
+            />
             <Result answer={answer} />
             {assumptions.length > 0 && (
               <ul className="answer-notes">

@@ -80,6 +80,8 @@ class Question(BaseModel):
     # Assumptions of the answer (by index) the user confirmed into terms.
     remembered: list[int] = []
     ontop: OntopRun | None = None
+    # Confirmed right by an editor: the example it became.
+    verified_id: str = ""
 
 
 class QuestionRepository(Protocol):

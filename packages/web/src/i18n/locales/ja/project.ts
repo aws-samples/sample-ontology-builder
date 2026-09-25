@@ -64,6 +64,8 @@ export default {
     result: 'Ontop の結果',
   },
   paths: {
+    verify: 'この答えで正しい · 例として残す',
+    verified: '例として残しました: 似た質問の参考にします',
     tryingOntop: 'QuerySpecで表せないため、Ontopで解き直しています',
     tryingDirect: '先の経路で答えられないため、モデルがSQLを直接書いています',
     byOntop: 'QuerySpecで表せないため、Ontopの経路で答えました',

@@ -99,6 +99,8 @@ export type Question = {
   } | null;
   remembered?: number[];
   ontop?: OntopRun | null;
+  /** Confirmed right by an editor: the example it became for questions alike. */
+  verified_id?: string;
 };
 
 export type OntopRun = {
@@ -136,6 +138,10 @@ export const questionsApi = {
     request<Question>(`${base(projectId)}/questions/${encodeURIComponent(questionId)}/remember`, {
       method: 'POST',
       body: JSON.stringify({ assumption }),
+    }),
+  verify: (projectId: string, questionId: string) =>
+    request<Question>(`${base(projectId)}/questions/${encodeURIComponent(questionId)}/verify`, {
+      method: 'POST',
     }),
   reply: (projectId: string, questionId: string, reply: ClarifyReply) =>
     request<Question>(`${base(projectId)}/questions/${encodeURIComponent(questionId)}/reply`, {

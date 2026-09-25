@@ -578,3 +578,45 @@ def test_the_questions_passed_on_are_gathered_by_the_shape_the_spec_could_not_sa
         client.get(f"/projects/{project_id}/fallthroughs", headers=as_user("vera")).status_code
         == 403
     )
+
+
+def test_an_answer_an_editor_confirms_becomes_an_example_for_questions_alike(
+    app, client, project_id, as_user, model, source_queries
+):
+    from knoria_core.analysis.athena import QueryResult
+
+    connected(client, project_id, as_user)
+    table = ROWS_METRIC.rsplit(".", 1)[0]
+    sql = f'SELECT count(*) AS "건수" FROM {table}'
+    by_tool(
+        model,
+        record_query={"answerable": False, "reason": "못 함", "unsupported": "재집계"},
+        record_sql={"answerable": True, "sql": sql},
+    )
+    source_queries.result = QueryResult(["건수"], [["3"]], 0)
+    first = ask(client, project_id, as_user("alice"), "게임별 재구매 플레이어 비율").json()
+    verify = f"/projects/{project_id}/questions/{first['id']}/verify"
+
+    app.state.projects.add_member(project_id, "vera", Role.VIEWER)
+    assert client.post(verify, headers=as_user("vera")).status_code == 403
+    confirmed = client.post(verify, headers=as_user("alice")).json()
+    assert confirmed["verified_id"]
+    [kept] = client.get(f"/projects/{project_id}/verified", headers=as_user("alice")).json()[
+        "verified"
+    ]
+    assert (kept["question"], kept["tables"], kept["engine"]) == (
+        "게임별 재구매 플레이어 비율",
+        [table],
+        "direct",
+    )
+
+    # A question alike is written with it as an example; one unlike is not.
+    ask(client, project_id, as_user("alice"), "게임별 재구매 플레이어 비율 알려줘")
+    assert '"examples"' in model.questions[-1] and "재구매" in model.questions[-1]
+    ask(client, project_id, as_user("alice"), "전혀 다른 물음")
+    assert '"examples"' not in model.questions[-1]
+
+    client.delete(f"/projects/{project_id}/verified/{kept['id']}", headers=as_user("alice"))
+    assert client.get(f"/projects/{project_id}/verified", headers=as_user("alice")).json() == {
+        "verified": []
+    }

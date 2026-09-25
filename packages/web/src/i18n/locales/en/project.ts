@@ -69,6 +69,8 @@ export default {
     result: 'Ontop result',
   },
   paths: {
+    verify: 'This is right · keep as an example',
+    verified: 'Kept as an example for questions alike',
     tryingOntop: 'The QuerySpec cannot express this; trying again through Ontop',
     tryingDirect: 'The earlier paths could not answer; the model is writing the SQL',
     byOntop: 'Answered through Ontop, as the QuerySpec could not express this',

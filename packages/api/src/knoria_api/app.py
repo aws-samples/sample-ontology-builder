@@ -58,6 +58,7 @@ from knoria_api.repository import (
 )
 from knoria_api.settings import Settings, get_settings
 from knoria_api.source_store import DynamoSourceRepository, InMemorySourceRepository
+from knoria_api.verified_store import DynamoVerifiedRepository, InMemoryVerifiedRepository
 from knoria_core.analysis.athena import AthenaTarget
 
 
@@ -86,6 +87,7 @@ def create_app(
         app.state.knowledge_changes = DynamoChangeRepository(settings.table_name)
         app.state.knowledge_chats = DynamoChatRepository(settings.table_name)
         app.state.documents = DynamoDocumentRepository(settings.table_name)
+        app.state.verified = DynamoVerifiedRepository(settings.table_name)
     else:
         app.state.projects = project_repository or InMemoryProjectRepository()
         app.state.sources = InMemorySourceRepository()
@@ -97,6 +99,7 @@ def create_app(
         app.state.knowledge_changes = InMemoryChangeRepository()
         app.state.knowledge_chats = InMemoryChatRepository()
         app.state.documents = InMemoryDocumentRepository()
+        app.state.verified = InMemoryVerifiedRepository()
     app.state.artifacts = (
         S3ArtifactStore(settings.artifact_bucket)
         if settings.artifact_bucket
@@ -168,6 +171,7 @@ def create_app(
     if query_factory:
         runner.query_factory = query_factory
     runner.scopes = app.state.projects.scope_of
+    runner.verified = app.state.verified
     # The API learns a confirmed term itself; questions are answered in the worker.
     app.state.question_runner = runner
     app.state.question_starter = (

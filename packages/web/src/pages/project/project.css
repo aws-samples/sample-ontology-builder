@@ -2255,3 +2255,26 @@ button.sources-panel-preview:hover .mini-graph circle {
   display: block;
   color: var(--muted);
 }
+
+.answer-engine span {
+  flex: 1;
+}
+
+.answer-verify {
+  flex-shrink: 0;
+  padding: 1px 9px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  background: none;
+  color: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.answer-verified {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 4px;
+  align-items: center;
+  color: var(--success-ink);
+}

@@ -44,12 +44,19 @@ from knoria_api.question_store import (
     TermAnswer,
 )
 from knoria_api.source_store import SourceRepository
+from knoria_api.verified_store import (
+    InMemoryVerifiedRepository,
+    VerifiedQuery,
+    VerifiedRepository,
+    similar,
+)
 from knoria_core.analysis.athena import QueryResult
 from knoria_core.knowledge.edit import TermAdd, apply_changes
 from knoria_core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from knoria_core.knowledge.steward import Check, MeasureInput, measure
 from knoria_core.query.answer import Answer, answer
 from knoria_core.query.direct import answer_directly
+from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.firewall import EVERYTHING, DataScope, guard_sql, visible
 from knoria_core.query.path import Path, PathAnswer
 from knoria_core.query.shapes import merge_shapes
@@ -98,6 +105,8 @@ class QuestionRunner:
     translate: Translate | None = None
     # The project Ontop serves (one mapping per process); "" for any.
     translate_project: str = ""
+    # Questions answered and confirmed, with their SQL: examples for SQL the model writes.
+    verified: VerifiedRepository = field(default_factory=InMemoryVerifiedRepository)
     # Whether a question the earlier paths cannot answer goes on to SQL the model writes.
     direct: bool = True
 
@@ -329,6 +338,8 @@ class QuestionRunner:
         if self.direct:
 
             def direct(text: str, snapshot: KnowledgeSnapshot) -> PathAnswer:
+                seen = {f"{t.database}.{t.name}" for t in snapshot.tables}
+                examples = similar(self.verified.list(project_id), text, seen)
                 return answer_directly(
                     text,
                     snapshot,
@@ -337,6 +348,7 @@ class QuestionRunner:
                     run_sql=run_sql(snapshot),
                     today=today,
                     history=history,
+                    examples=examples,
                 )
 
             paths.append(Path("direct", direct))
@@ -672,6 +684,78 @@ def compare(
     questions.put(running)
     starter.compare(running)
     return questions.get(project_id, question_id) or running
+
+
+@router.post("/questions/{question_id}/verify")
+def verify(
+    project_id: str,
+    question_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    questions: Questions,
+    runner: Annotated[QuestionRunner, Depends(_runner)],
+) -> Question:
+    """An editor confirms an answer is right: its question and SQL become an example that
+    questions alike are answered with, when the model writes their SQL."""
+    require(projects, project_id, principal.sub, Role.EDITOR)
+    question = questions.get(project_id, question_id)
+    if question is None:
+        raise HTTPException(404, "질문을 찾을 수 없습니다.")
+    found = question.answer
+    if question.status != "answered" or found is None or not found.sql:
+        raise HTTPException(409, "SQL로 답한 질문만 예시로 남깁니다.")
+    if question.verified_id:
+        return question
+    try:
+        tables = sorted(read_only_tables(found.sql))
+    except NotReadOnly as error:
+        raise HTTPException(409, f"예시로 남길 수 없는 SQL입니다: {error}") from error
+    kept = VerifiedQuery(
+        id=_new_id("verified"),
+        project_id=project_id,
+        question=question.question,
+        sql=found.sql,
+        tables=tables,
+        engine=found.engine,
+        question_id=question.id,
+        confirmed_by=principal.sub,
+        confirmed_at=datetime.now(UTC),
+        knowledge_version=found.knowledge_version,
+    )
+    runner.verified.put(kept)
+    confirmed = question.model_copy(update={"verified_id": kept.id})
+    questions.put(confirmed)
+    return confirmed
+
+
+class VerifiedList(BaseModel):
+    verified: list[VerifiedQuery]
+
+
+@router.get("/verified")
+def list_verified(
+    project_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    runner: Annotated[QuestionRunner, Depends(_runner)],
+) -> VerifiedList:
+    require(projects, project_id, principal.sub, Role.EDITOR)
+    return VerifiedList(verified=runner.verified.list(project_id))
+
+
+@router.delete("/verified/{verified_id}", status_code=204)
+def delete_verified(
+    project_id: str,
+    verified_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    runner: Annotated[QuestionRunner, Depends(_runner)],
+) -> None:
+    """An example that no longer holds (the knowledge changed under it) is taken away."""
+    require(projects, project_id, principal.sub, Role.EDITOR)
+    if runner.verified.get(project_id, verified_id) is None:
+        raise HTTPException(404, "예시를 찾을 수 없습니다.")
+    runner.verified.delete(project_id, verified_id)
 
 
 # The newest questions a report of the ones passed on reads.

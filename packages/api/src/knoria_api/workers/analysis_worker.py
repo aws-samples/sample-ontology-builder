@@ -30,6 +30,7 @@ from knoria_api.questions import LOCAL_ZONE, QuestionRunner
 from knoria_api.repository import DynamoProjectRepository
 from knoria_api.settings import get_settings
 from knoria_api.source_store import DynamoSourceRepository
+from knoria_api.verified_store import DynamoVerifiedRepository
 from knoria_core.analysis.athena import AthenaTarget, QueryResult
 from knoria_core.knowledge.steward import MeasureInput
 from knoria_core.query.evaluate import same_result
@@ -98,6 +99,7 @@ def _questions() -> QuestionRunner:
             else None
         ),
         translate_project=settings.ontop_project_id,
+        verified=DynamoVerifiedRepository(settings.table_name),
     )
 
 
