@@ -50,7 +50,7 @@ class Period(BaseModel):
 
 class Option(BaseModel):
     label: str = Field(
-        description="짧은 선택지 이름(예: 'game_01_ko 나이트메어 (code_04)')"
+        description="짧은 선택지 이름: 사람이 읽는 이름과 데이터의 값(예: '모바일 (MOBILE)')"
     )
     description: str = Field(default="", description="이 선택이 무엇을 뜻하는지 한 줄")
     meaning: str = Field(default="", description="이 선택일 때 용어의 뜻, 한국어 한 문장")
@@ -58,7 +58,14 @@ class Option(BaseModel):
 
 
 class Clarification(BaseModel):
-    term: str = Field(description="질문 속의 모르는 말 그대로(예: 'term_01')")
+    kind: Literal["term", "choice"] = Field(
+        default="term",
+        description=(
+            "term: 카탈로그·용어로 뜻을 알 수 없는 말(이 프로젝트만의 이름·묶음·정의). "
+            "choice: 뜻은 알지만 질문이 값을 정하지 않은 것(어느 대상·어느 기간·어느 항목)"
+        ),
+    )
+    term: str = Field(description="질문 속의 그 말 그대로")
     question: str = Field(description="사용자에게 되물을 한국어 질문")
     options: list[Option] = Field(
         default=[], description="카탈로그에 근거한 후보 2~4개. 근거가 없으면 비운다"

@@ -185,14 +185,20 @@ def build_server(api: KnoriaApi, *, wait_s: float = ANSWER_WAIT_S) -> MCPServer:
 
     @server.tool()
     def reply(
-        project_id: str, question_id: str, option: int | None = None, text: str | None = None
+        project_id: str,
+        question_id: str,
+        option: int | None = None,
+        text: str | None = None,
+        remember: bool = False,
     ) -> dict[str, Any]:
         """Answer what Knoria asked back: one of its options by number, or the person's own
-        words. The answer is remembered as a term for review, and the question is
-        answered again with it."""
+        words; the question is answered again with it. The answer serves that question
+        alone; with `remember`, only when the person asks for it, an unknown word's
+        meaning is also kept as a term of the knowledge, for review."""
         if (option is None) == (text is None):
             raise ToolError("give either option or text")
-        body = {"option": option} if option is not None else {"text": text}
+        body: dict[str, Any] = {"option": option} if option is not None else {"text": text}
+        body["remember"] = remember
         asked = api.post(f"/projects/{project_id}/questions/{question_id}/reply", body)
         return wait(project_id, asked)
 

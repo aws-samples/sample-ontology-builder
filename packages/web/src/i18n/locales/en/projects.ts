@@ -20,11 +20,10 @@ export default {
     intro:
       'A project is one area of work. Connect its databases and documents, and their concepts and relations are woven into one body of knowledge; ask questions on it and get answers with their evidence.',
     name: 'Name',
-    namePlaceholder: 'e.g. Game revenue and players',
+    namePlaceholder: 'e.g. Revenue and customers',
     nameHint: 'A name the people you work with will recognise.',
     description: 'Description',
-    descriptionPlaceholder:
-      'e.g. Ask about revenue, paying players and currency flows across our games.',
+    descriptionPlaceholder: 'e.g. Ask about revenue, paying customers and stock flows by product.',
     descriptionHint:
       'Say what you want to learn, so colleagues see what this project is for. You can change it later.',
     nextTitle: 'Once it is made',

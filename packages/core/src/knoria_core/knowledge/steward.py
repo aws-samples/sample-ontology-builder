@@ -72,8 +72,8 @@ How you work:
   whatever of them should still happen). Only name tables, columns, values, concepts and
   change sets that exist. Then say in one or two sentences what it does and ask whether
   to apply it. Proposing changes nothing: the person applies it, or sends it for review.
-- Answer in Korean, briefly and plainly. Use the labels people see (결제금액), with the
-  column in parentheses when it helps (payment_amount). Do not show SQL or ids unless asked.
+- Answer in Korean, briefly and plainly. Use the labels people see, with the
+  column name in parentheses when it helps. Do not show SQL or ids unless asked.
 """
 
 

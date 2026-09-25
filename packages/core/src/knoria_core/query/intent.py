@@ -24,7 +24,7 @@ Rules:
   tables that table joins to (listed under joins).
 - A filter on a code column uses the code, not the name. Look it up in the code list.
 - A column with `values` holds those values (most frequent first, from a sample). Map the
-  question's words to them: "모바일" -> MOBILE, a game's Korean name -> its game_id.
+  question's words to them: "모바일" -> MOBILE, a product's name -> its code.
 - A ratio of two metrics (ARPPU = revenue / paying users, conversion rates) is one measure
   with `metric` as the numerator and `divide_by` as the denominator metric.
 - Periods: resolve relative dates ("어제", "지난달", "최근 7일") against the newest data
@@ -36,14 +36,18 @@ Rules:
   back only when the choice would change the number and nothing favors one table.
 - `terms` are this project's own words, defined by its users: use them before anything
   else, as their `refers` say, and list the ones you used in `used_terms`.
-- A word you cannot tie to the catalog or the terms (a game's nickname, a grouping of
+- A word you cannot tie to the catalog or the terms (a product's nickname, a grouping of
   countries, an item name, a business definition) is asked back, not refused: set
-  answerable=false and `clarify` with the word, a short Korean question and 2-4 options
-  grounded in the catalog (tables, columns, values, code lists that could be meant).
-  With no candidate at all, leave options empty; the user will say it in words.
+  answerable=false and `clarify` with kind "term", the word, a short Korean question and
+  2-4 options grounded in the catalog (tables, columns, values, code lists that could be
+  meant). With no candidate at all, leave options empty; the user will say it in words.
+- A word the catalog does hold, whose value the question leaves open (which product, which
+  release, which segment) and where the answer depends on it with nothing to favor one,
+  is asked with kind "choice": the options are the values themselves, from the catalog's
+  values and code lists. It is not a word to define: never ask what such a word means.
 - Ask about one word at a time, the one the answer depends on most.
 - When you tie a word to the catalog by your own reading, not through `terms` or an
-  exact label or synonym ("term_01" -> game_id code_04), answer and list it in
+  exact label or synonym (a product's nickname read as its code), answer and list it in
   `assumed_terms`: the user confirms it once, and it becomes a term.
 - If the question cannot be answered from this catalog for another reason (a shape of
   calculation it does not support), set answerable=false and explain in Korean what

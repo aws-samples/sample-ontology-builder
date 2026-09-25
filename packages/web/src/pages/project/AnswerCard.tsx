@@ -1,11 +1,19 @@
-import { AlertTriangle, BookPlus, Info, ListTree, Loader2, Sparkles } from 'lucide-react';
+import {
+  AlertTriangle,
+  BookPlus,
+  Info,
+  ListTree,
+  Loader2,
+  MessageSquareReply,
+  Sparkles,
+} from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import i18n from '../../i18n';
 import { Dialog } from '../../components/Dialog';
 import { formatBytes } from '../../lib/analyses';
 import { compactKo, fullKo, toNumber } from '../../lib/format';
-import type { Answer, Question } from '../../lib/questions';
+import type { Answer, ClarifyReply, Question } from '../../lib/questions';
 import { ClarifyCard } from './ClarifyCard';
 
 type ColumnKind = 'time' | 'label' | 'measure';
@@ -439,7 +447,7 @@ export function AnswerCard({
   question: Question;
   canReply?: boolean;
   replying?: boolean;
-  onReply?: (reply: { option?: number; text?: string }) => void;
+  onReply?: (reply: ClarifyReply) => void;
   onRemember?: (assumption: number) => void;
   onCompare?: () => void;
   onOpenKnowledge?: () => void;
@@ -469,6 +477,16 @@ export function AnswerCard({
               : t('answer.addedVersion', { version: question.knowledge_added.version ?? '' })}
           </small>
         </button>
+      )}
+      {question.applied_answer && (
+        <p className="knowledge-added applied-answer">
+          <MessageSquareReply size={15} aria-hidden="true" />
+          <span>
+            {t('answer.appliedAnswer')} · <strong>{question.applied_answer.term}</strong>{' '}
+            {question.applied_answer.meaning}
+          </span>
+          <small>{t('answer.appliedAnswerNote')}</small>
+        </p>
       )}
       <div className="qa-answer" data-status={question.status}>
         {question.status === 'running' ? (

@@ -29,6 +29,9 @@ class TermAnswer(BaseModel):
     question_id: str
     option: int | None = None
     text: str | None = None
+    # Kept as a term of the knowledge (waiting for review) only when the user says so;
+    # otherwise the answer serves this question alone.
+    remember: bool = False
 
 
 class KnowledgeAdded(BaseModel):
@@ -70,6 +73,8 @@ class Question(BaseModel):
     # term of the knowledge, then the question is answered with it.
     term_answer: TermAnswer | None = None
     knowledge_added: KnowledgeAdded | None = None
+    # The answer to a clarification this question was answered with, kept nowhere else.
+    applied_answer: KnowledgeAdded | None = None
     # Assumptions of the answer (by index) the user confirmed into terms.
     remembered: list[int] = []
     ontop: OntopRun | None = None

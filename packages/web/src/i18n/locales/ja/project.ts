@@ -3,6 +3,8 @@ import type ko from '../ko/project';
 
 export default {
   answer: {
+    appliedAnswer: 'この質問だけに使った回答',
+    appliedAnswerNote: 'ナレッジには残していません',
     month: '{{y}}年{{m}}月',
     year: '{{y}}年',
     day: '{{m}}月{{d}}日',
@@ -154,16 +156,20 @@ export default {
     dismiss: '通知を閉じる',
   },
   clarify: {
-    unknownTerm: 'わからない言葉 <0>{{term}}</0>',
+    unknownTerm: '不明な言葉 <0>{{term}}</0>',
+    openChoice: '決まっていない値 <0>{{term}}</0>',
     ownWords: '直接入力',
-    ownWordsHint: '意味を文章で教えてください。例: カゼナはカオスゼロナイトメア (game_02) のこと',
-    meaningOf: '{{term}}の意味',
-    answered: '回答しました。下でこの回答をナレッジに追加して再回答します。',
-    savedForAll:
-      '選んだ回答はこのプロジェクトのナレッジ（用語）として保存され、次の質問から全員が使います。',
+    ownWordsHint: '意味を文章で教えてください。例:「新規顧客」は登録から 30 日未満の顧客のこと',
+    ownChoiceHint: '使う値を教えてください。例: いちばん新しいもの',
+    meaningOf: '{{term}} の意味',
+    answered: '回答しました。下でこの回答をもとに答え直します。',
+    forThisQuestion: '選んだ回答はこの質問だけに使います。',
+    remember: '「{{term}}」の意味をナレッジに記憶する',
+    rememberHint:
+      'レビューを経て反映されると、次の質問から全員が使います。チェックしなければこの質問だけに使います。',
     needsEdit: 'ナレッジを追加するには編集権限が必要です。',
-    saving: '保存中',
-    addAndAsk: 'ナレッジに追加して再質問',
+    saving: '質問中',
+    answerAndAsk: 'この回答でもう一度聞く',
   },
   conversations: {
     history: '会話履歴',

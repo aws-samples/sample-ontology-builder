@@ -17,10 +17,10 @@ export default {
     intro:
       '프로젝트는 하나의 업무 영역입니다. 데이터베이스와 문서를 연결하면 그 안의 개념과 관계가 하나의 지식으로 엮이고, 그 지식 위에서 질문하고 근거 있는 답을 받습니다.',
     name: '이름',
-    namePlaceholder: '예: 게임 매출·유저 분석',
+    namePlaceholder: '예: 매출·고객 분석',
     nameHint: '함께 쓰는 사람들이 알아보기 쉬운 이름으로 지어 주세요.',
     description: '설명',
-    descriptionPlaceholder: '예: term_01·game_04_ko의 매출, 결제 유저, 재화 흐름을 묻고 답합니다.',
+    descriptionPlaceholder: '예: 제품별 매출, 결제 고객, 재고 흐름을 묻고 답합니다.',
     descriptionHint:
       '무엇을 알고 싶은지 적어 두면, 동료가 이 프로젝트를 이해하기 쉽습니다. 나중에 바꿀 수 있습니다.',
     nextTitle: '만든 뒤에는',

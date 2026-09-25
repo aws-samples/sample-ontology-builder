@@ -25,7 +25,7 @@ and metric definitions (aggregation, column, filters) that say what business ter
 
 Rules:
 - `terms` are this project's own words, defined by its users: read the question with
-  them first ("term_01" -> the property and value it refers to).
+  them first (a term's `refers` name the property and value it means).
 - Use the IRIs exactly as given, in full <...> form, and no PREFIX declarations (the
   IRIs contain "/", which prefixed names cannot). Every row of a table is an instance
   of its class; `?row <column property> ?value` reads a column.

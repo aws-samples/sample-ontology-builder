@@ -3,6 +3,8 @@ import type ko from '../ko/project';
 
 export default {
   answer: {
+    appliedAnswer: 'Answer used for this question',
+    appliedAnswerNote: 'Not kept in the knowledge',
     month: '{{y}}/{{m}}',
     year: '{{y}}',
     day: '{{m}}/{{d}}',
@@ -165,16 +167,20 @@ export default {
   },
   clarify: {
     unknownTerm: 'Unknown word <0>{{term}}</0>',
+    openChoice: 'Value left open <0>{{term}}</0>',
     ownWords: 'In my own words',
-    ownWordsHint: 'Say what it means in a sentence, e.g. Kazena is game_01 Nightmare (game_02)',
-    meaningOf: 'What {{term}} means',
-    answered:
-      'Answered. Below, the answer is added to the knowledge and the question answered again.',
-    savedForAll:
-      'The chosen answer is saved as this project’s knowledge (a term) and used in everyone’s questions from now on.',
-    needsEdit: 'Adding to the knowledge needs edit permission.',
-    saving: 'Saving',
-    addAndAsk: 'Add to the knowledge and ask again',
+    ownWordsHint:
+      'Say what it means in a sentence, e.g. "new customers" are those who joined less than 30 days ago',
+    ownChoiceHint: 'Say which value to use, e.g. the most recent one',
+    meaningOf: 'Meaning of {{term}}',
+    answered: 'Answered. The question is answered again below with it.',
+    forThisQuestion: 'The answer is used for this question only.',
+    remember: 'Keep what "{{term}}" means in the knowledge',
+    rememberHint:
+      'Once reviewed and applied, everyone’s questions use it. Left unticked, only this question does.',
+    needsEdit: 'Adding knowledge needs edit access.',
+    saving: 'Asking',
+    answerAndAsk: 'Ask again with this answer',
   },
   conversations: {
     history: 'Conversations',

@@ -153,7 +153,7 @@ def test_an_unknown_word_is_asked_back_with_grounded_options(client, project_id,
     assert clarification["options"][1]["refers"] == []
 
 
-def test_the_reply_becomes_a_term_its_teacher_uses_now_and_others_after_review(
+def test_a_reply_kept_becomes_a_term_its_teacher_uses_now_and_others_after_review(
     client, project_id, as_user, model
 ):
     connected(client, project_id, as_user)
@@ -164,7 +164,7 @@ def test_the_reply_becomes_a_term_its_teacher_uses_now_and_others_after_review(
 
     again = client.post(
         f"/projects/{project_id}/questions/{asked['id']}/reply",
-        json={"option": 0},
+        json={"option": 0, "remember": True},
         headers=as_user("alice"),
     )
     assert again.status_code == 202
@@ -414,3 +414,25 @@ def test_a_member_kept_to_part_of_the_data_sees_only_that_knowledge_and_no_raw_s
     changes = f"/projects/{project_id}/knowledge/changes"
     assert client.get(changes, headers=as_user("vera")).status_code == 403
     assert client.get(changes, headers=as_user("alice")).status_code == 200
+
+
+def test_a_reply_answers_its_question_alone_unless_it_is_kept(client, project_id, as_user, model):
+    connected(client, project_id, as_user)
+    model.spec = CLARIFY
+    asked = ask(client, project_id, as_user("alice"), "term_01 결제 건수").json()
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
+
+    answered = client.post(
+        f"/projects/{project_id}/questions/{asked['id']}/reply",
+        json={"option": 0},
+        headers=as_user("alice"),
+    ).json()
+    assert answered["status"] == "answered"
+    # Read with the answer, and nothing kept: no term, no change waiting for review.
+    assert "term_01는 sales_txn" in str(model.calls[-1])
+    assert answered["knowledge_added"] is None
+    assert answered["applied_answer"]["term"] == "term_01"
+    changes = client.get(f"/projects/{project_id}/knowledge/changes", headers=as_user("alice"))
+    assert changes.json()["changes"] == []
+    ask(client, project_id, as_user("alice"), "term_01 결제 건수")
+    assert "term_01는 sales_txn" not in str(model.calls[-1])

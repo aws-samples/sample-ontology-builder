@@ -43,7 +43,7 @@ Work in three steps, in order:
    - key_information: what someone would search this page for. Every name, date,
      amount, identifier, reference number, term with its meaning, condition and
      decision, each as a short Korean line keeping the page's own words and numbers
-     ("환불 기한: 결제 후 7일", "담당: 라이브운영팀 김서연").
+     ("환불 기한: 결제 후 7일", "담당: 운영팀").
 
 3. ANALYZE. `document_type` (a specific kind: 운영 계획서, 매출 보고서, 환불 정책, 회의록,
    계약서, 기획서 …) and `purpose` (what this page conveys). `summary`: what the page

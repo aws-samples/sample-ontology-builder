@@ -7,7 +7,7 @@ import i18n from '../../i18n';
 import { useProjectActivity } from '../../lib/activity';
 import { knowledgeApi, type KnowledgeSnapshot } from '../../lib/knowledge';
 import { projectsApi } from '../../lib/projects';
-import { questionsApi } from '../../lib/questions';
+import { questionsApi, type ClarifyReply } from '../../lib/questions';
 import { sourcesApi } from '../../lib/sources';
 import { currentDocuments, useDocuments } from '../documents/DocumentsView';
 import type { View } from '../source/knowledge-focus';
@@ -47,13 +47,11 @@ function Questions({
   projectId,
   name,
   enabled,
-  canEdit,
   onOpenKnowledge,
 }: {
   projectId: string;
   name: string;
   enabled: boolean;
-  canEdit: boolean;
   onOpenKnowledge: () => void;
 }) {
   const { t } = useTranslation('project');
@@ -96,7 +94,7 @@ function Questions({
     },
   });
   const reply = useMutation({
-    mutationFn: ({ id, answer }: { id: string; answer: { option?: number; text?: string } }) =>
+    mutationFn: ({ id, answer }: { id: string; answer: ClarifyReply }) =>
       questionsApi.reply(projectId, id, answer),
     onSuccess: (asked) => {
       refresh(asked.conversation_id);
@@ -152,7 +150,7 @@ function Questions({
               <AnswerCard
                 key={question.id}
                 question={question}
-                canReply={canEdit}
+                canReply
                 replying={reply.isPending}
                 onReply={(answer) => reply.mutate({ id: question.id, answer })}
                 onRemember={(index) => remember.mutate({ id: question.id, index })}
@@ -313,7 +311,6 @@ export function ProjectPage() {
             projectId={projectId}
             name={project.data.name}
             enabled={(sources.data?.sources.length ?? 0) > 0}
-            canEdit={project.data.role !== 'viewer'}
             onOpenKnowledge={() => openKnowledge()}
           />
         </div>

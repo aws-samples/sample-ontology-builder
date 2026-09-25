@@ -5,8 +5,8 @@ entity: same concept, and a name or alias in common. Then each is tied to an
 instance of the ontology, deterministically:
 
 - key / code: its name, an alias or an attribute value is a key value the database
-  holds for that concept, or a code's name in its code list ("game_01_ko 나이트메어"
-  is the name of code code_04). It gets the database instance's IRI.
+  holds for that concept, or a code's name in its code list (a product's name is the
+  name of its product code). It gets the database instance's IRI.
 - term: a term of the project names it, and the term points at that value.
 - document: nothing matched. The instance is named by its concept and normalized
   name, so the same thing named the same way in two documents is one instance; any

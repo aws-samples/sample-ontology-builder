@@ -11,7 +11,19 @@ export type ClarifyOption = {
   refers: TermRef[];
 };
 
-export type Clarification = { term: string; question: string; options: ClarifyOption[] };
+/**
+ * `term`: a word the knowledge does not know, worth keeping once answered;
+ * `choice`: a value the question left open, answered for that question alone.
+ */
+export type Clarification = {
+  kind?: 'term' | 'choice';
+  term: string;
+  question: string;
+  options: ClarifyOption[];
+};
+
+/** How a clarification is answered; `remember` keeps it as a term, for review. */
+export type ClarifyReply = { option?: number; text?: string; remember?: boolean };
 
 export type Answer = {
   question: string;
@@ -50,7 +62,14 @@ export type Question = {
     'running' | 'answered' | 'needs_clarification' | 'clarified' | 'not_answerable' | 'failed';
   answer: Answer | null;
   error: string;
-  term_answer: { question_id: string; option: number | null; text: string | null } | null;
+  term_answer: {
+    question_id: string;
+    option: number | null;
+    text: string | null;
+    remember?: boolean;
+  } | null;
+  /** The answer to a clarification this question was answered with, kept nowhere else. */
+  applied_answer?: { term: string; meaning: string } | null;
   /**
    * A word the question taught. `change_id`: it waits for review as a pending change;
    * `version`: taught before words waited, the version it went into.
@@ -101,7 +120,7 @@ export const questionsApi = {
       method: 'POST',
       body: JSON.stringify({ assumption }),
     }),
-  reply: (projectId: string, questionId: string, reply: { option?: number; text?: string }) =>
+  reply: (projectId: string, questionId: string, reply: ClarifyReply) =>
     request<Question>(`${base(projectId)}/questions/${encodeURIComponent(questionId)}/reply`, {
       method: 'POST',
       body: JSON.stringify(reply),

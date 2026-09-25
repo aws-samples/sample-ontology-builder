@@ -102,9 +102,13 @@ class QuestionRunner:
 
     def _answer(self, question: Question) -> Question:
         snapshot = self.snapshot(question.project_id, question.asked_by)
-        added = None
+        added = applied = None
         if question.term_answer:
-            snapshot, added = self._learn(question, snapshot)
+            snapshot, found = self._learn(question, snapshot)
+            if question.term_answer.remember:
+                added = self.learn(snapshot, found)
+            else:
+                applied = KnowledgeAdded(term=found.term, meaning=found.meaning)
         earlier = [
             {"question": q.question, "summary": _summary(q)}
             for q in self.questions.in_conversation(question.project_id, question.conversation_id)
@@ -123,13 +127,15 @@ class QuestionRunner:
                 "answer": result,
                 "error": result.message,
                 "knowledge_added": added,
+                "applied_answer": applied,
             }
         )
 
     def _learn(
         self, question: Question, snapshot: KnowledgeSnapshot
-    ) -> tuple[KnowledgeSnapshot, KnowledgeAdded]:
-        """The user's answer to a clarification becomes a term, waiting for review."""
+    ) -> tuple[KnowledgeSnapshot, TermKnowledge]:
+        """The user's answer to a clarification, read as a term: the knowledge this
+        question is answered with. Whether it is kept is the caller's to decide."""
         reply = question.term_answer
         asked = self.questions.get(question.project_id, reply.question_id)
         clarification = asked.answer.clarification if asked and asked.answer else None
@@ -153,8 +159,7 @@ class QuestionRunner:
                 source=source,
                 added_by=question.asked_by,
             )
-        added = self.learn(snapshot, term)
-        return apply_changes(snapshot, [TermAdd(term=term)]), added
+        return apply_changes(snapshot, [TermAdd(term=term)]), term
 
     def learn(self, snapshot: KnowledgeSnapshot, term: TermKnowledge) -> KnowledgeAdded:
         """`term` as a pending change: its teacher uses it now, everyone once it is applied."""
@@ -303,6 +308,8 @@ class ClarificationReply(BaseModel):
 
     option: int | None = None
     text: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] | None = None
+    # Keep the answer as a term of the knowledge (waiting for review), for everyone.
+    remember: bool = False
 
 
 class QuestionList(BaseModel):
@@ -465,7 +472,9 @@ def reply(
         asked_by=principal.sub,
         asked_at=now,
         status="running",
-        term_answer=TermAnswer(question_id=asked.id, option=body.option, text=body.text),
+        term_answer=TermAnswer(
+            question_id=asked.id, option=body.option, text=body.text, remember=body.remember
+        ),
     )
     return _start(questions, starter, again)
 

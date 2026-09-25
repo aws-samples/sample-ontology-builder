@@ -241,7 +241,7 @@ test('an analysis in progress shows where it is, without opening anything', asyn
   ).toBeInTheDocument();
 });
 
-test('an unknown word is asked back, and the chosen meaning is sent to be learned', async () => {
+test('an unknown word is asked back; the answer serves the question, kept only when asked', async () => {
   const clarifying = {
     id: 'q1',
     conversation_id: 'c1',
@@ -267,6 +267,40 @@ test('an unknown word is asked back, and the chosen meaning is sent to be learne
   await userEvent.click(await screen.findByRole('menuitem', { name: /term_01 매출/ }));
   expect(await screen.findByText("'term_01'는 어떤 게임인가요?")).toBeInTheDocument();
   await userEvent.click(screen.getAllByRole('radio')[0]);
-  await userEvent.click(screen.getByRole('button', { name: '지식에 더하고 다시 묻기' }));
-  await vi.waitFor(() => expect(replies).toEqual([{ option: 0 }]));
+  const keep = screen.getByRole('checkbox', { name: /"term_01"의 뜻을 지식에 기억하기/ });
+  expect(keep).not.toBeChecked();
+  await userEvent.click(keep);
+  await userEvent.click(screen.getByRole('button', { name: '이 답으로 다시 묻기' }));
+  await vi.waitFor(() => expect(replies).toEqual([{ option: 0, remember: true }]));
+});
+
+test('a value the question left open is chosen for that question alone', async () => {
+  const choosing = {
+    id: 'q2',
+    conversation_id: 'c1',
+    question: '패치 전후 7일 평균 플레이타임',
+    asked_at: new Date().toISOString(),
+    status: 'needs_clarification',
+    error: '',
+    answer: {
+      status: 'needs_clarification',
+      clarification: {
+        kind: 'choice',
+        term: '패치',
+        question: '어느 패치를 기준으로 비교할까요?',
+        options: [{ label: '3.0 (2024-05-15)', description: '', meaning: '', refers: [] }],
+      },
+    },
+  };
+  renderPage([source], 'viewer', [choosing]);
+
+  await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
+  await userEvent.click(await screen.findByRole('menuitem', { name: /패치 전후/ }));
+  expect(await screen.findByText('어느 패치를 기준으로 비교할까요?')).toBeInTheDocument();
+  expect(screen.getByText('고른 답은 이 질문에만 씁니다.')).toBeInTheDocument();
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  // A viewer answers their own question too.
+  await userEvent.click(screen.getAllByRole('radio')[0]);
+  await userEvent.click(screen.getByRole('button', { name: '이 답으로 다시 묻기' }));
+  await vi.waitFor(() => expect(replies).toEqual([{ option: 0, remember: false }]));
 });

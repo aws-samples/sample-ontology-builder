@@ -1,11 +1,12 @@
 import { Check, HelpCircle, PenLine } from 'lucide-react';
 import { useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
-import type { Question } from '../../lib/questions';
+import type { ClarifyReply, Question } from '../../lib/questions';
 
 /**
- * The system asks back instead of refusing: the options come from the knowledge, and
- * whatever the user picks or writes becomes a term of it.
+ * The system asks back instead of refusing: the options come from the knowledge. The
+ * answer serves this question; a word the knowledge did not know may also be kept as a
+ * term of it, for review, when the user says so.
  */
 export function ClarifyCard({
   question,
@@ -16,7 +17,7 @@ export function ClarifyCard({
   question: Question;
   canReply: boolean;
   busy: boolean;
-  onReply: (reply: { option?: number; text?: string }) => void;
+  onReply: (reply: ClarifyReply) => void;
 }) {
   const { t } = useTranslation('project');
   const clarification = question.answer?.clarification;
@@ -24,12 +25,20 @@ export function ClarifyCard({
     clarification && clarification.options.length === 0 ? 'text' : null,
   );
   const [text, setText] = useState('');
+  const [remember, setRemember] = useState(false);
   if (!clarification) return null;
+  // A value the question left open is this question's; only an unknown word is kept.
+  const keepable = clarification.kind !== 'choice';
   const answered = question.status === 'clarified';
   const ready = choice === 'text' ? text.trim().length > 0 : choice !== null;
   const send = () => {
     if (!ready || busy) return;
-    onReply(choice === 'text' ? { text: text.trim() } : { option: choice as number });
+    const kept = keepable && remember;
+    onReply(
+      choice === 'text'
+        ? { text: text.trim(), remember: kept }
+        : { option: choice as number, remember: kept },
+    );
   };
 
   return (
@@ -47,12 +56,21 @@ export function ClarifyCard({
         {clarification.question}
       </p>
       <p className="clarify-term">
-        <Trans
-          t={t}
-          i18nKey="clarify.unknownTerm"
-          values={{ term: clarification.term }}
-          components={[<strong key="term" />]}
-        />
+        {keepable ? (
+          <Trans
+            t={t}
+            i18nKey="clarify.unknownTerm"
+            values={{ term: clarification.term }}
+            components={[<strong key="term" />]}
+          />
+        ) : (
+          <Trans
+            t={t}
+            i18nKey="clarify.openChoice"
+            values={{ term: clarification.term }}
+            components={[<strong key="term" />]}
+          />
+        )}
       </p>
       <div className="clarify-options" role="radiogroup" aria-label={clarification.question}>
         {clarification.options.map((option, index) => (
@@ -97,7 +115,7 @@ export function ClarifyCard({
           </span>
           <span className="clarify-body">
             <strong>{t('clarify.ownWords')}</strong>
-            <small>{t('clarify.ownWordsHint')}</small>
+            <small>{keepable ? t('clarify.ownWordsHint') : t('clarify.ownChoiceHint')}</small>
           </span>
         </button>
       </div>
@@ -125,14 +143,29 @@ export function ClarifyCard({
         </p>
       ) : (
         <div className="clarify-actions">
-          <span>{canReply ? t('clarify.savedForAll') : t('clarify.needsEdit')}</span>
+          {keepable ? (
+            <label className="clarify-remember">
+              <input
+                type="checkbox"
+                checked={remember}
+                disabled={!canReply}
+                onChange={(event) => setRemember(event.target.checked)}
+              />
+              <span>
+                <strong>{t('clarify.remember', { term: clarification.term })}</strong>
+                <small>{t('clarify.rememberHint')}</small>
+              </span>
+            </label>
+          ) : (
+            <span>{t('clarify.forThisQuestion')}</span>
+          )}
           <button
             type="button"
             className="button button-primary"
             disabled={!ready || busy || !canReply}
             onClick={send}
           >
-            {busy ? t('clarify.saving') : t('clarify.addAndAsk')}
+            {busy ? t('clarify.saving') : t('clarify.answerAndAsk')}
           </button>
         </div>
       )}

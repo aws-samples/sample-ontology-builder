@@ -20,10 +20,10 @@ export default {
     intro:
       'プロジェクトはひとつの業務領域です。データベースと文書を接続すると、その中の概念と関係がひとつのナレッジにまとまり、そのナレッジの上で質問して根拠のある答えを得られます。',
     name: '名前',
-    namePlaceholder: '例: ゲーム売上・ユーザー分析',
+    namePlaceholder: '例: 売上・顧客分析',
     nameHint: '一緒に使う人がわかりやすい名前にしてください。',
     description: '説明',
-    descriptionPlaceholder: '例: 各ゲームの売上、課金ユーザー、通貨の流れについて質問します。',
+    descriptionPlaceholder: '例: 製品ごとの売上、購入顧客、在庫の流れについて質問します。',
     descriptionHint:
       '何を知りたいかを書いておくと、同僚がこのプロジェクトを理解しやすくなります。あとで変更できます。',
     nextTitle: '作成したあとは',

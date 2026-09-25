@@ -1,5 +1,7 @@
 export default {
   answer: {
+    appliedAnswer: '이 질문에만 쓴 답',
+    appliedAnswerNote: '지식에는 남기지 않았습니다',
     month: '{{y}}년 {{m}}월',
     year: '{{y}}년',
     day: '{{m}}월 {{d}}일',
@@ -152,14 +154,19 @@ export default {
   },
   clarify: {
     unknownTerm: '모르는 말 <0>{{term}}</0>',
+    openChoice: '정해지지 않은 값 <0>{{term}}</0>',
     ownWords: '직접 입력',
-    ownWordsHint: '뜻을 문장으로 알려주세요. 예: term_01는 game_01_ko 나이트메어(game_02)야',
+    ownWordsHint: '뜻을 문장으로 알려주세요. 예: "신규 고객"은 가입 후 30일이 안 된 고객이야',
+    ownChoiceHint: '고를 값을 알려주세요. 예: 가장 최근 것으로',
     meaningOf: '{{term}}의 뜻',
-    answered: '답했습니다. 아래에서 이 답을 지식에 더해 다시 답합니다.',
-    savedForAll: '고른 답은 이 프로젝트의 지식(용어)으로 저장되어, 다음 질문부터 모두가 씁니다.',
+    answered: '답했습니다. 아래에서 이 답으로 다시 답합니다.',
+    forThisQuestion: '고른 답은 이 질문에만 씁니다.',
+    remember: '"{{term}}"의 뜻을 지식에 기억하기',
+    rememberHint:
+      '검토를 거쳐 반영되면 다음 질문부터 모두가 씁니다. 두지 않으면 이 질문에만 씁니다.',
     needsEdit: '지식을 더하려면 편집 권한이 필요합니다.',
-    saving: '저장 중',
-    addAndAsk: '지식에 더하고 다시 묻기',
+    saving: '묻는 중',
+    answerAndAsk: '이 답으로 다시 묻기',
   },
   conversations: {
     history: '대화 이력',

@@ -1973,3 +1973,36 @@ button.sources-panel-preview:hover .mini-graph circle {
 .knowledge-growth-point:hover {
   background: var(--brand);
 }
+
+.clarify-remember {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  max-width: 62ch;
+  cursor: pointer;
+}
+
+.clarify-remember input {
+  margin-top: 3px;
+  accent-color: var(--brand);
+}
+
+.clarify-remember span {
+  display: grid;
+  gap: 2px;
+}
+
+.clarify-remember strong {
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 550;
+}
+
+.clarify-remember small {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.knowledge-added.applied-answer {
+  cursor: default;
+}

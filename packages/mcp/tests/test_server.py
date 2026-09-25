@@ -145,7 +145,7 @@ def test_asked_back_the_options_come_back_and_a_choice_is_a_reply():
     assert (seen[-2][0], seen[-2][1], json.loads(seen[-2][2])) == (
         "POST",
         "/projects/p1/questions/q1/reply",
-        {"option": 0},
+        {"option": 0, "remember": False},
     )
 
 
