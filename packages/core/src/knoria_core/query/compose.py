@@ -85,8 +85,12 @@ def compile_over(snapshot: KnowledgeSnapshot, spec: QuerySpec, *, part: bool = F
         prefix, index = output(column, column)
         if prefix == "m":
             measure = over.measures[index]
-            if measure.aggregation in {"first", "last"} and measure.table and measure.column:
-                # A row's own value, not a figure: typed as its column.
+            if (
+                measure.aggregation in {"first", "last", "min", "max"}
+                and measure.table
+                and measure.column
+            ):
+                # A row's own value (a first purchase's kind, a first day), typed as its column.
                 table = snapshot.table(measure.table)
                 return next((c.type for c in table.columns if c.name == measure.column), "string")
             return "double"
@@ -107,9 +111,15 @@ def compile_over(snapshot: KnowledgeSnapshot, spec: QuerySpec, *, part: bool = F
         if dimension.bins:
             order = order or f"min({ref})"
             ref = _bins_sql(ref, dimension.bins)
+        if dimension.time_grain:
+            # An inner figure that is a day (each subject's first day), by day, week, month.
+            day = f"try(date(substr(CAST({ref} AS VARCHAR), 1, 10)))"
+            ref = f"date_trunc('{dimension.time_grain}', {day})"
         select.append(f"{ref} AS {ident(f'd{index}')}")
         group.append(str(len(select)))
-        if prefix == "m" or dimension.bins:
+        if dimension.time_grain and not order:
+            order = f"{len(select)} ASC"
+        if prefix == "m" or dimension.bins or dimension.time_grain:
             continue
         inner_name = f"d{source}"
         if inner_name in inner.name_columns:

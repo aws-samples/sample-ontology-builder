@@ -14,7 +14,7 @@ import re
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 
 import sqlglot
 
@@ -42,6 +42,7 @@ from knoria_core.query.spec import (
     Gap,
     Measure,
     Membership,
+    Period,
     Presence,
     QuerySpec,
     Window,
@@ -218,6 +219,28 @@ def _table_label(snapshot: KnowledgeSnapshot, table_id: str) -> str:
     return table.label if table.label and len(table.label) <= 24 else table.name
 
 
+def _tie_hint(snapshot: KnowledgeSnapshot, other_id: str) -> str:
+    """The tables of the same source the other table can be tied to (by a join, or by an
+    identifier both name alike), for the question to be read again from one of them."""
+    other = snapshot.table(other_id)
+    mine = {c.name for c in other.columns if c.role == "identifier" and not c.partition_key}
+    ties = []
+    for table in snapshot.tables:
+        if table.id == other_id or table.source_id != other.source_id:
+            continue
+        alike = sorted(
+            c.name
+            for c in table.columns
+            if c.name in mine and c.role == "identifier" and not c.partition_key
+        )
+        joined = any(
+            {j.child_table, j.parent_table} == {table.id, other_id} for j in snapshot.joins
+        )
+        if alike or joined:
+            ties.append(f"{table.id}({', '.join(alike) or '조인'})")
+    return f" 이을 수 있는 테이블: {', '.join(ties[:6])}." if ties else ""
+
+
 def _subject_key(
     snapshot: KnowledgeSnapshot,
     base_id: str,
@@ -319,6 +342,7 @@ def _membership_sql(
     if found is None:
         raise CompileError(
             f"{_table_label(snapshot, other.id)}의 행을 세는 대상과 이을 키가 없습니다."
+            + _tie_hint(snapshot, other.id)
         )
     child, parent_table, parent = found
     alias = "e0"
@@ -360,6 +384,7 @@ def _membership_group(
     if found is None:
         raise CompileError(
             f"{_table_label(snapshot, other.id)}의 행을 세는 대상과 이을 키가 없습니다."
+            + _tie_hint(snapshot, other.id)
         )
     child, parent_table, parent = found
     key = column_of(parent_table, parent)
@@ -379,6 +404,20 @@ def _membership_group(
     return f"CASE WHEN {alias}.k IS NOT NULL THEN '있음' ELSE '없음' END"
 
 
+_GRAIN_WORD = {"day": "일", "week": "주", "month": "달"}
+
+
+def _grain_start(day: date, grain: str, after: int) -> date:
+    """The first day of the period `after` grains past the one `day` is in."""
+    if grain == "day":
+        return day + timedelta(days=after)
+    if grain == "week":
+        monday = day - timedelta(days=day.weekday())
+        return monday + timedelta(days=7 * after)
+    index = day.year * 12 + day.month - 1 + after
+    return date(index // 12, index % 12 + 1, 1)
+
+
 def _presence_sql(
     snapshot: KnowledgeSnapshot,
     base_id: str,
@@ -386,14 +425,26 @@ def _presence_sql(
     column_of: Callable[[str, str], str],
     counted: set[str],
     index: int,
+    period: Period | None = None,
 ) -> tuple[str, str, str]:
     """The join to the subjects (and periods) a table holds rows for, the condition a
     measure keeps its rows by, and how the answer says it."""
     other = snapshot.table(presence.table)
+    newest = _newest_day(other)
+    if presence.date and period and newest:
+        # The period after the question's has no rows yet: nothing could come back.
+        after = _grain_start(period.start, presence.grain, presence.after)
+        if after > newest:
+            raise CompileError(
+                f"{_table_label(snapshot, other.id)}의 데이터가 {newest}까지라, {period.start}~"
+                f"{period.end}의 {presence.after}{_GRAIN_WORD[presence.grain]} 뒤({after}~)는 "
+                "아직 없습니다. 끝난 기간으로 답하고 그렇다고 말하세요."
+            )
     found = _subject_key(snapshot, base_id, other.id, presence.subject, counted, "행이 있는지 볼")
     if found is None:
         raise CompileError(
             f"{_table_label(snapshot, other.id)}의 행을 세는 대상과 이을 키가 없습니다."
+            + _tie_hint(snapshot, other.id)
         )
     child, subject, key = found
     alias = f"h{index}"
@@ -894,7 +945,7 @@ def compile_single(
         ]
         for presence in measure.presence:
             joined, condition, said = _presence_sql(
-                snapshot, base_id, presence, column_of, counted, len(joins_sql)
+                snapshot, base_id, presence, column_of, counted, len(joins_sql), spec.period
             )
             joins_sql.append(joined)
             own.append(condition)
