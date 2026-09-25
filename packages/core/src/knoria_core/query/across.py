@@ -148,11 +148,7 @@ def compile_across(
             filters.append(condition.model_copy(update={"table": found[0], "column": found[1]}))
         # A period relative to each row (within 90 days of signup) bounds the rows of the
         # tables that hold its date; a cohort's size, counted elsewhere, stays whole.
-        windows = [
-            w
-            for w in spec.windows
-            if _reaches(snapshot, part, w.column.table) and _reaches(snapshot, part, w.anchor.table)
-        ]
+        windows = [w for w in spec.windows if _reaches(snapshot, part, w.column.table)]
         side = spec.model_copy(
             update={
                 "measures": measures,

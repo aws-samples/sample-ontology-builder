@@ -1113,7 +1113,7 @@ def test_a_cohort_counts_each_players_purchases_within_days_of_their_own_signup(
         "date_add('day', 0, t1.\"signup_date\")"
     ) in compiled.sql
     assert "< date_add('day', 90, t1.\"signup_date\")" in compiled.sql
-    assert any("결제일이(가) 가입일부터 0일 이상 90일 미만" in n for n in compiled.notes)
+    assert any("결제일이(가) 가입일부터 90일 이내인 행만" in n for n in compiled.notes)
 
 
 def _parses(sql: str) -> str:
@@ -1458,3 +1458,100 @@ def test_rows_kept_by_another_table_are_matched_on_the_entity_the_figure_counts(
         snapshot, spec(rows, no_purchase.model_copy(update={"subject": "g.games"}))
     ).sql
     assert 'e0."game_id" = ' in games
+
+
+def test_before_and_after_a_date_picked_from_another_table_of_the_same_subject():
+    from knoria_core.query.spec import ColumnRef, Window
+
+    def t(name, columns, role="event", key=None):
+        return TableKnowledge(
+            id=f"g.{name}",
+            source_id="s",
+            database="g",
+            name=name,
+            role=role,
+            key_columns=key or [],
+            columns=[ColumnKnowledge(name=c, type=ty, role="identifier") for c, ty in columns],
+        )
+
+    def join(child, parent, column):
+        return JoinKnowledge(
+            id=f"{child}->{parent}",
+            child_table=f"g.{child}",
+            parent_table=f"g.{parent}",
+            pairs=[(column, column)],
+            cardinality="N:1",
+            inner_safe=True,
+        )
+
+    snapshot = SNAPSHOT.model_copy(
+        update={
+            "tables": [
+                t("games", [("game_id", "bigint")], "dimension", ["game_id"]),
+                t(
+                    "sessions",
+                    [("game_id", "bigint"), ("session_date", "date"), ("minutes", "double")],
+                ),
+                t(
+                    "patches",
+                    [("game_id", "bigint"), ("version", "string"), ("release_date", "date")],
+                ),
+            ],
+            "joins": [join("sessions", "games", "game_id"), join("patches", "games", "game_id")],
+            "code_domains": [],
+            "metrics": [],
+        }
+    )
+
+    def around(start, end, **extra):
+        return Window(
+            column=ColumnRef(table="g.sessions", column="session_date"),
+            anchor=ColumnRef(table="g.patches", column="release_date"),
+            anchor_pick="latest",
+            start_days=start,
+            end_days=end,
+            **extra,
+        )
+
+    def playtime(label, window):
+        return Measure(
+            aggregation="avg", table="g.sessions", column="minutes", label=label, window=window
+        )
+
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            playtime("패치 전 7일", around(-7, 0)),
+            playtime("패치 후 7일", around(0, 7)),
+            Measure(label="변화율", derive=Derived(op="change_rate", of=1, other=0)),
+        ],
+        filters=[Condition(table="g.sessions", column="game_id", op="=", value="1")],
+    )
+    compiled = compile_spec(snapshot, spec)
+    sql = _parses(compiled.sql)
+    # The latest patch of each session's own game, picked beside the rows, not joined.
+    picked = 'FROM "g"."patches" a0 WHERE a0."game_id" = t1."game_id")'
+    assert f'(SELECT max(a0."release_date") {picked}' in sql
+    assert "date_add('day', -7, (SELECT max(" in sql
+    assert 'avg(CASE WHEN t0."session_date" >= ' in sql
+    assert '(CAST("b1" AS DOUBLE) - "b0") / nullif("b0", 0) AS "m2"' in sql
+    assert (
+        "패치 전 7일: session_date이(가) games마다 가장 늦은 patches의 release_date 전 7일인 "
+        "행만 셌습니다." in compiled.notes
+    )
+
+    # A version named: that patch's date.
+    named = around(
+        0, 7, anchor_filters=[Condition(table="g.patches", column="version", op="=", value="7.0")]
+    )
+    sql = _parses(
+        compile_spec(
+            snapshot,
+            spec.model_copy(
+                update={
+                    "measures": [playtime("7.0 이후", named)],
+                }
+            ),
+        ).sql
+    )
+    assert "a0.\"version\" = '7.0'" in sql

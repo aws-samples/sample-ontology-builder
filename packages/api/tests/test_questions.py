@@ -436,3 +436,42 @@ def test_a_reply_answers_its_question_alone_unless_it_is_kept(client, project_id
     assert changes.json()["changes"] == []
     ask(client, project_id, as_user("alice"), "term_01 결제 건수")
     assert "term_01는 sales_txn" not in str(model.calls[-1])
+
+
+def test_answers_about_one_word_add_up_and_are_not_asked_again(client, project_id, as_user, model):
+    connected(client, project_id, as_user)
+    model.spec = CLARIFY
+    first = ask(client, project_id, as_user("alice"), "term_01 결제 건수").json()
+    # Asked back once more about the same word, narrowing it.
+    model.spec = {
+        "answerable": False,
+        "clarify": {
+            "term": "term_01",
+            "kind": "choice",
+            "question": "어느 기록 기준인가요?",
+            "options": [
+                {"label": "가장 최근", "meaning": "가장 최근 기록 기준", "refers": []},
+                {"label": "처음", "meaning": "처음 기록 기준", "refers": []},
+            ],
+        },
+    }
+    second = client.post(
+        f"/projects/{project_id}/questions/{first['id']}/reply",
+        json={"option": 0},
+        headers=as_user("alice"),
+    ).json()
+    assert second["status"] == "needs_clarification"
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
+    third = client.post(
+        f"/projects/{project_id}/questions/{second['id']}/reply",
+        json={"option": 0},
+        headers=as_user("alice"),
+    ).json()
+
+    assert third["status"] == "answered"
+    # Read with both answers, and told they were given: the first is not lost to the second.
+    request = str(model.calls[-1])
+    assert "term_01는 sales_txn 테이블의 게임이다. · 가장 최근 기록 기준" in request
+    assert '"answered"' in request
+    # What this reply itself said is what it shows.
+    assert third["applied_answer"]["meaning"] == "가장 최근 기록 기준"

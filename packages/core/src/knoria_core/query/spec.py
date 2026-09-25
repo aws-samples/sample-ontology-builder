@@ -12,6 +12,56 @@ from knoria_core.analysis.interpret import Aggregation, FilterOp
 from knoria_core.knowledge.model import TermRef
 
 
+class Condition(BaseModel):
+    table: str
+    column: str
+    op: FilterOp
+    value: str | list[str] = Field(
+        default="",
+        description="코드 컬럼이면 이름이 아니라 코드 값. between은 [낮은 값, 높은 값], "
+        "like는 %를 쓴 패턴, is null·is not null은 비움",
+    )
+
+
+class ColumnRef(BaseModel):
+    table: str = Field(description="database.table")
+    column: str
+
+
+class Window(BaseModel):
+    """A period relative to each row: its own date within days of another date (a
+    purchase within 90 days of its player's signup, sessions in the 7 days before its
+    game's latest patch).
+
+    The other date is a column the row joins to, or one picked from another table's rows
+    of the same subject (the latest patch of the session's game, a player's first
+    purchase).
+    """
+
+    column: ColumnRef = Field(description="세는 행의 시간 컬럼 (예: 결제일)")
+    anchor: ColumnRef = Field(
+        description="기준이 되는 시간 컬럼 (예: 가입일, 패치 출시일). 조인으로 닿지 않는 "
+        "테이블이면 같은 대상의 행 중에서 anchor_pick으로 고른다"
+    )
+    anchor_pick: Literal["latest", "earliest"] | None = Field(
+        default=None,
+        description="기준 테이블의 여러 행 중 고르는 것: latest(가장 최근 패치), "
+        "earliest(첫 구매). 조인으로 닿는 한 행이면 비움",
+    )
+    anchor_filters: list[Condition] = Field(
+        default=[], description="고를 기준 행의 조건 (기준 테이블 컬럼, 예: 특정 버전)"
+    )
+    per: str | None = Field(
+        default=None,
+        description="고를 때 누구의 행인지: 대상 테이블 (예: 플레이어마다 첫 구매). "
+        "비우면 세는 행과 이어지는 대상",
+    )
+    start_days: int = Field(default=0, description="기준일로부터 시작 (포함). 이전 7일이면 -7")
+    end_days: int = Field(
+        description="기준일로부터 끝 (포함하지 않음). 90일 이내면 90, 이전 7일이면 0"
+    )
+
+
 class Derived(BaseModel):
     """A figure made from the other measures after they are aggregated."""
 
@@ -54,6 +104,10 @@ class Measure(BaseModel):
         description="다른 측정값들로 만든 값(차이·비중·누적·증감률 등). "
         "이때 metric·aggregation은 비운다",
     )
+    window: Window | None = Field(
+        default=None,
+        description="이 측정값만의 상대 기간 (예: 패치 전 7일과 후 7일을 두 측정값으로)",
+    )
     period_shift: Literal["previous", "year_ago"] | None = Field(
         default=None,
         description="같은 측정을 직전 같은 길이의 기간(previous) 또는 1년 전(year_ago)으로 옮겨 "
@@ -77,17 +131,6 @@ class Dimension(BaseModel):
     )
     time_grain: Literal["day", "week", "month", "year"] | None = Field(
         default=None, description="시간 컬럼을 일·주·월·연 단위로 묶을 때"
-    )
-
-
-class Condition(BaseModel):
-    table: str
-    column: str
-    op: FilterOp
-    value: str | list[str] = Field(
-        default="",
-        description="코드 컬럼이면 이름이 아니라 코드 값. between은 [낮은 값, 높은 값], "
-        "like는 %를 쓴 패턴, is null·is not null은 비움",
     )
 
 
@@ -127,21 +170,6 @@ class AssumedTerm(BaseModel):
         "(예: 매출을 광고비로 나눈 비율로 읽었다)"
     )
     refers: list[TermRef] = Field(default=[], description="카탈로그의 테이블·컬럼·값만")
-
-
-class ColumnRef(BaseModel):
-    table: str = Field(description="database.table")
-    column: str
-
-
-class Window(BaseModel):
-    """A period relative to each row: its own date within days of another date of its own
-    (a purchase within 90 days of its player's signup)."""
-
-    column: ColumnRef = Field(description="세는 행의 시간 컬럼 (예: 결제일)")
-    anchor: ColumnRef = Field(description="기준이 되는 시간 컬럼, 조인으로 닿는 것 (예: 가입일)")
-    start_days: int = Field(default=0, description="기준일로부터 시작 (포함)")
-    end_days: int = Field(description="기준일로부터 끝 (포함하지 않음). 90일 이내면 90")
 
 
 class Membership(BaseModel):

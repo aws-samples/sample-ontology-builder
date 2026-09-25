@@ -51,8 +51,10 @@ def answer(
     run_sql: Callable[[str, str], QueryResult],
     today: date,
     history: list[dict[str, str]] | None = None,
+    answered: list[dict[str, str]] | None = None,
 ) -> Answer:
-    """`run_sql(base_table, sql)` runs where the base table's source lives."""
+    """`run_sql(base_table, sql)` runs where the base table's source lives. `answered`:
+    what the user already said about this question's words when it asked back."""
     result = Answer(question=question, status="failed", knowledge_version=snapshot.version)
     failed: tuple[QuerySpec, str] | None = None
     # A spec that does not compile or run is sent back once with the reason: the
@@ -61,7 +63,14 @@ def answer(
         started = time.monotonic()
         try:
             spec, tokens = to_spec(
-                question, snapshot, client, model_id, today, history=history, failed=failed
+                question,
+                snapshot,
+                client,
+                model_id,
+                today,
+                history=history,
+                failed=failed,
+                answered=answered,
             )
         except IntentError as error:
             return result.model_copy(update={"message": str(error)})

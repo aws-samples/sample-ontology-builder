@@ -33,7 +33,7 @@ from knoria_core.knowledge.sql import (
     inherited_exclusions,
     typed_literal,
 )
-from knoria_core.query.spec import Measure, Membership, QuerySpec
+from knoria_core.query.spec import Measure, Membership, QuerySpec, Window
 
 _AGG = {
     "sum": "sum({})",
@@ -204,22 +204,21 @@ def _table_label(snapshot: KnowledgeSnapshot, table_id: str) -> str:
     return table.label if table.label and len(table.label) <= 24 else table.name
 
 
-def _membership_sql(
+def _subject_key(
     snapshot: KnowledgeSnapshot,
     base_id: str,
-    membership: Membership,
-    column_of: Callable[[str, str], str],
+    other_id: str,
+    subject: str | None,
     counted: set[str],
-) -> tuple[str, str]:
-    """EXISTS (or NOT EXISTS) over another table, matched on the entity both refer to:
-    a key the other table joins to that the counted rows reach (or are).
+    purpose: str,
+) -> tuple[str, str, str] | None:
+    """How rows of another table belong to the counted rows' subject: (the other
+    table's column, the subject table, its column). None when nothing ties them.
 
-    The entity is the one asked for (`subject`), else the one the counted column names
-    (a count of distinct players: the player). Two entities left equally near (a player
-    and a game both join the two tables) are not chosen between: it says so.
+    The subject is the one asked for, else the one the counted columns name (a count of
+    distinct players: the player), else the nearest. Two left equally near (a player and
+    a game both tie the two tables) are not chosen between: it says so.
     """
-    other = snapshot.table(membership.table)
-    # The entities the counted columns name: the tables their joins from the base reach.
     named = {
         join.parent_table
         for join in snapshot.joins
@@ -229,9 +228,9 @@ def _membership_sql(
         named.add(base_id)
     candidates = []
     for join in snapshot.joins:
-        if join.child_table != other.id or len(join.pairs) != 1 or join.parent_conditions:
+        if join.child_table != other_id or len(join.pairs) != 1 or join.parent_conditions:
             continue
-        if membership.subject and join.parent_table != membership.subject:
+        if subject and join.parent_table != subject:
             continue
         child, parent = join.pairs[0]
         if join.parent_table == base_id:
@@ -242,21 +241,37 @@ def _membership_sql(
         except CompileError:
             continue
         candidates.append((len(path), child, join.parent_table, parent))
-    if not membership.subject and named:
+    if not subject and named:
         candidates = [c for c in candidates if c[2] in named] or candidates
     if not candidates:
-        raise CompileError(
-            f"{_table_label(snapshot, other.id)}의 행을 세는 대상과 이을 키가 없습니다."
-        )
+        return None
     nearest = min(c[0] for c in candidates)
     entities = sorted({c[2] for c in candidates if c[0] == nearest})
     if len(entities) > 1:
         raise CompileError(
-            f"{_table_label(snapshot, other.id)}에 행이 있는지 볼 대상이 여럿입니다("
+            f"{_table_label(snapshot, other_id)}의 {purpose} 대상이 여럿입니다("
             + ", ".join(_table_label(snapshot, e) for e in entities)
             + "). 어느 대상 기준인지 정해 주세요."
         )
     _, child, parent_table, parent = min(c for c in candidates if c[0] == nearest)
+    return child, parent_table, parent
+
+
+def _membership_sql(
+    snapshot: KnowledgeSnapshot,
+    base_id: str,
+    membership: Membership,
+    column_of: Callable[[str, str], str],
+    counted: set[str],
+) -> tuple[str, str]:
+    """EXISTS (or NOT EXISTS) over another table, matched on the subject both refer to."""
+    other = snapshot.table(membership.table)
+    found = _subject_key(snapshot, base_id, other.id, membership.subject, counted, "행이 있는지 볼")
+    if found is None:
+        raise CompileError(
+            f"{_table_label(snapshot, other.id)}의 행을 세는 대상과 이을 키가 없습니다."
+        )
+    child, parent_table, parent = found
     alias = "e0"
     on = [f"{alias}.{ident(child)} = {column_of(parent_table, parent)}"]
     for condition in membership.filters:
@@ -447,6 +462,88 @@ def compile_single(
     where: list[str] = []
     metric_time: str | None = None
 
+    # The columns the figures count: what "players with no purchase" is about.
+    counted = {
+        column
+        for measure in spec.measures
+        if (
+            column := (
+                measure.column
+                if measure.metric is None
+                else (m.target_column if (m := _metric(snapshot, measure)) else None)
+            )
+        )
+    }
+
+    def reaches(table_id: str) -> bool:
+        try:
+            join_path(snapshot, base_id, table_id)
+        except CompileError:
+            return False
+        return True
+
+    def anchor_sql(window: Window) -> tuple[str, str]:
+        """The date a window counts from, and how the answer says it: a column the row
+        joins to, or one picked from the rows of its subject in another table."""
+        anchor = window.anchor
+        table = snapshot.table(anchor.table)
+        said = _labelled(snapshot, anchor.table, anchor.column)
+        if reaches(anchor.table) and not window.anchor_pick and not window.anchor_filters:
+            return _as_day(table, anchor.column, column_of(anchor.table, anchor.column)), said
+        pick = window.anchor_pick or "latest"
+        alias = f"a{len(anchors)}"
+        anchors.append(alias)
+        found = _subject_key(snapshot, base_id, table.id, window.per, counted, "기준 날짜를 고를")
+        conditions = []
+        whose = "전체"
+        if found:
+            child, subject, key = found
+            conditions.append(f"{alias}.{ident(child)} = {column_of(subject, key)}")
+            whose = f"{_table_label(snapshot, subject)}마다"
+        for condition in window.anchor_filters:
+            if condition.table != table.id:
+                raise CompileError(
+                    f"{_table_label(snapshot, table.id)}의 조건은 그 테이블의 컬럼이어야 합니다."
+                )
+            conditions.append(
+                condition_sql(
+                    table,
+                    condition.column,
+                    condition.op,
+                    condition.value,
+                    ref=f"{alias}.{ident(condition.column)}",
+                )
+            )
+        day = _as_day(table, anchor.column, f"{alias}.{ident(anchor.column)}")
+        where_sql = f" WHERE {' AND '.join(conditions)}" if conditions else ""
+        picked = "max" if pick == "latest" else "min"
+        sql = (
+            f"(SELECT {picked}({day}) FROM {ident(table.database)}.{ident(table.name)} "
+            f"{alias}{where_sql})"
+        )
+        order = "가장 늦은" if pick == "latest" else "가장 이른"
+        return sql, f"{whose} {order} {_table_label(snapshot, table.id)}의 {said}"
+
+    anchors: list[str] = []
+
+    def window_sql(window: Window) -> tuple[str, str]:
+        """Rows whose own date falls within the window's days of its anchor."""
+        own = window.column
+        day = _as_day(snapshot.table(own.table), own.column, column_of(own.table, own.column))
+        start, anchor = anchor_sql(window)
+        condition = (
+            f"{day} >= date_add('day', {window.start_days}, {start}) "
+            f"AND {day} < date_add('day', {window.end_days}, {start})"
+        )
+        low, high = window.start_days, window.end_days
+        if high <= 0:
+            span = f"{anchor} 전 {-low}일" + ("" if high == 0 else f"~{-high}일")
+        elif low == 0:
+            span = f"{anchor}부터 {high}일 이내"
+        else:
+            span = f"{anchor} 기준 {low}일 이상 {high}일 미만"
+        return condition, f"{_labelled(snapshot, own.table, own.column)}이(가) {span}"
+
     def denominator_of(measure: Measure, metric: MetricKnowledge | None) -> str | None:
         # A side of a drill-across leaves a denominator of another table to the whole.
         found = _denominator(measure, metric)
@@ -458,7 +555,7 @@ def compile_single(
         spec.measures[0], _metric(snapshot, spec.measures[0])
     )
 
-    def metric_expression(metric: MetricKnowledge) -> str:
+    def metric_expression(metric: MetricKnowledge, own: list[str]) -> str:
         nonlocal metric_time
         target = column_of(base_id, metric.target_column) if metric.target_column else "*"
         conditions = [
@@ -467,7 +564,10 @@ def compile_single(
         ]
         metric_time = metric_time or metric.time_column
         notes.extend(f"{metric.label}: {u}" for u in metric.unknowns)
-        if single or not conditions:
+        if own:
+            # A measure's own window stays inside its aggregate, beside the others.
+            conditions += own
+        elif single or not conditions:
             where.extend(conditions)
             return _AGG[metric.aggregation].format(target)
         # Beside other metrics, a metric keeps its filters to itself.
@@ -478,16 +578,24 @@ def compile_single(
 
     for index, measure in enumerate(spec.measures):
         metric = _metric(snapshot, measure)
+        own: list[str] = []
+        if measure.window:
+            condition, said = window_sql(measure.window)
+            own.append(condition)
+            notes.append(f"{measure.label}: {said}인 행만 셌습니다.")
         if metric:
-            expression = metric_expression(metric)
+            expression = metric_expression(metric, own)
             denominator_id = denominator_of(measure, metric)
             if denominator_id:
-                denominator = metric_expression(_metric_by_id(snapshot, denominator_id))
+                denominator = metric_expression(_metric_by_id(snapshot, denominator_id), own)
                 expression = f"CAST({expression} AS DOUBLE) / nullif({denominator}, 0)"
         else:
             if measure.aggregation is None:
                 raise CompileError("임시 집계에는 집계 방법이 필요합니다.")
             target = column_of(base_id, measure.column) if measure.column else "*"
+            if own:
+                value = target if target != "*" else "1"
+                target = f"CASE WHEN {' AND '.join(own)} THEN {value} END"
             expression = _AGG[measure.aggregation].format(target)
         select.append(f"{expression} AS {ident(f'm{index}')}")
 
@@ -513,18 +621,6 @@ def compile_single(
         ref = column_of(condition.table, condition.column)
         where.append(condition_sql(table, condition.column, condition.op, condition.value, ref=ref))
 
-    # The columns the figures count: what "players with no purchase" is about.
-    counted = {
-        column
-        for measure in spec.measures
-        if (
-            column := (
-                measure.column
-                if measure.metric is None
-                else (m.target_column if (m := _metric(snapshot, measure)) else None)
-            )
-        )
-    }
     for membership in spec.memberships:
         if membership.table == base_id and membership.present and not membership.filters:
             continue  # every counted row has its own
@@ -538,20 +634,15 @@ def compile_single(
 
     for window in spec.windows:
         # Each row's own period: its date from its anchor's date (a purchase from signup).
-        own, anchor = window.column, window.anchor
-        day = _as_day(snapshot.table(own.table), own.column, column_of(own.table, own.column))
-        start = _as_day(
-            snapshot.table(anchor.table), anchor.column, column_of(anchor.table, anchor.column)
-        )
-        where.append(
-            f"{day} >= date_add('day', {window.start_days}, {start}) "
-            f"AND {day} < date_add('day', {window.end_days}, {start})"
-        )
+        condition, said = window_sql(window)
+        where.append(condition)
         notes.append(
-            f"{_labelled(snapshot, own.table, own.column)}이(가) "
-            f"{_labelled(snapshot, anchor.table, anchor.column)}부터 "
-            f"{window.start_days}일 이상 {window.end_days}일 미만인 행만 셌습니다. "
-            f"그 기간이 아직 다 지나지 않은 대상은 지난 만큼만 들어갑니다."
+            f"{said}인 행만 셌습니다."
+            + (
+                " 그 기간이 아직 다 지나지 않은 대상은 지난 만큼만 들어갑니다."
+                if window.end_days > 0
+                else ""
+            )
         )
 
     time_column = metric_time or _time_column(base, None)

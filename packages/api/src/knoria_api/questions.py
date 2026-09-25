@@ -54,6 +54,9 @@ from knoria_core.query.terms import (
     term_from_text,
 )
 
+# How many answers to one question's clarifications are followed back.
+_MOST_REPLIES = 6
+
 # Relative dates ("어제") are the users' days.
 LOCAL_ZONE = ZoneInfo("Asia/Seoul")
 
@@ -103,8 +106,9 @@ class QuestionRunner:
     def _answer(self, question: Question) -> Question:
         snapshot = self.snapshot(question.project_id, question.asked_by)
         added = applied = None
+        answered: list[TermKnowledge] = []
         if question.term_answer:
-            snapshot, found = self._learn(question, snapshot)
+            snapshot, found, answered = self._learn(question, snapshot)
             if question.term_answer.remember:
                 added = self.learn(snapshot, found)
             else:
@@ -120,6 +124,7 @@ class QuestionRunner:
             snapshot,
             earlier,
             self.scopes(question.project_id, question.asked_by),
+            answered=[{"term": t.term, "meaning": t.meaning} for t in answered],
         )
         return question.model_copy(
             update={
@@ -131,35 +136,91 @@ class QuestionRunner:
             }
         )
 
-    def _learn(
-        self, question: Question, snapshot: KnowledgeSnapshot
-    ) -> tuple[KnowledgeSnapshot, TermKnowledge]:
-        """The user's answer to a clarification, read as a term: the knowledge this
-        question is answered with. Whether it is kept is the caller's to decide."""
-        reply = question.term_answer
-        asked = self.questions.get(question.project_id, reply.question_id)
-        clarification = asked.answer.clarification if asked and asked.answer else None
-        if clarification is None:
-            raise LookupError("되물은 질문을 찾을 수 없습니다.")
-        source = f"conversation:{question.conversation_id}"
-        if reply.option is not None:
-            term = term_from_option(
+    def _replies(self, question: Question) -> list[tuple[Question, Question]]:
+        """The answers given to this question's clarifications, oldest first: each as
+        (the question asked again with it, the one that asked)."""
+        chain: list[tuple[Question, Question]] = []
+        current = question
+        while current.term_answer and len(chain) < _MOST_REPLIES:
+            asked = self.questions.get(current.project_id, current.term_answer.question_id)
+            if asked is None:
+                break
+            chain.append((current, asked))
+            current = asked
+        return chain[::-1]
+
+    def _term(
+        self, holder: Question, asked: Question, snapshot: KnowledgeSnapshot, *, now: bool
+    ) -> TermKnowledge | None:
+        """One answer read as a term. An earlier one read in words is taken as it was
+        read then, not read again."""
+        reply = holder.term_answer
+        clarification = asked.answer.clarification if asked.answer else None
+        if reply is None or clarification is None:
+            return None
+        source = f"conversation:{holder.conversation_id}"
+        if reply.option is not None and 0 <= reply.option < len(clarification.options):
+            return term_from_option(
                 clarification,
                 clarification.options[reply.option],
                 source=source,
-                added_by=question.asked_by,
+                added_by=holder.asked_by,
             )
-        else:
-            term = term_from_text(
+        if now:
+            return term_from_text(
                 clarification,
                 reply.text or "",
                 snapshot,
                 self.model_client(),
                 self.model_id,
                 source=source,
-                added_by=question.asked_by,
+                added_by=holder.asked_by,
             )
-        return apply_changes(snapshot, [TermAdd(term=term)]), term
+        kept = holder.applied_answer or holder.knowledge_added
+        if kept is None:
+            return None
+        return TermKnowledge(
+            term=kept.term,
+            meaning=kept.meaning,
+            source=source,
+            added_by=holder.asked_by,
+            added_at=holder.asked_at,
+        )
+
+    def _learn(
+        self, question: Question, snapshot: KnowledgeSnapshot
+    ) -> tuple[KnowledgeSnapshot, TermKnowledge, list[TermKnowledge]]:
+        """The user's answers to this question's clarifications, read as terms: the
+        knowledge this question is answered with. Answers about one word add up (the
+        game, then which of its patches). Whether the newest is kept is the caller's to
+        decide; it is returned alone, with every word as answered."""
+        terms: dict[str, TermKnowledge] = {}
+        found: TermKnowledge | None = None
+        for holder, asked in self._replies(question):
+            now = holder is question
+            term = self._term(holder, asked, snapshot, now=now)
+            if term is None:
+                if now:
+                    raise LookupError("되물은 질문을 찾을 수 없습니다.")
+                continue
+            if now:
+                found = term
+            before = terms.get(term.term)
+            if before:
+                term = term.model_copy(
+                    update={
+                        "meaning": f"{before.meaning} · {term.meaning}",
+                        "refers": [
+                            *before.refers,
+                            *(r for r in term.refers if r not in before.refers),
+                        ],
+                    }
+                )
+            terms[term.term] = term
+        if found is None:
+            raise LookupError("되물은 질문을 찾을 수 없습니다.")
+        answered = list(terms.values())
+        return apply_changes(snapshot, [TermAdd(term=t) for t in answered]), found, answered
 
     def learn(self, snapshot: KnowledgeSnapshot, term: TermKnowledge) -> KnowledgeAdded:
         """`term` as a pending change: its teacher uses it now, everyone once it is applied."""
@@ -206,6 +267,7 @@ class QuestionRunner:
         snapshot: KnowledgeSnapshot,
         history: list[dict[str, str]] | None = None,
         scope: DataScope = EVERYTHING,
+        answered: list[dict[str, str]] | None = None,
     ) -> Answer:
         return answer(
             text,
@@ -215,6 +277,7 @@ class QuestionRunner:
             run_sql=self.sql_runner(project_id, snapshot, scope),
             today=datetime.now(LOCAL_ZONE).date(),
             history=history,
+            answered=answered,
         )
 
     def sql_runner(

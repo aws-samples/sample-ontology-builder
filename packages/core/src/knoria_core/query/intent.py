@@ -41,6 +41,13 @@ Rules:
   end_days of an anchor time column their table joins to. A cohort ("가입 월 코호트")
   is a dimension on that anchor with a time_grain. Say in `reason` that recent cohorts
   have not lived the whole window yet.
+- The anchor may be a date in another table the rows do not join to, picked among the
+  rows of the same subject: `anchor_pick` "latest" (the latest release, the last
+  change) or "earliest" (a first purchase), `anchor_filters` for a named one (a
+  version), `per` for whose rows when several subjects tie them. "최신", "가장 최근",
+  "첫" are this pick, never a value to ask for.
+- Before and after a date ("패치 전 7일 대비 후 7일") are two measures, each with its own
+  `window` (start_days -7, end_days 0; then 0 and 7), and a `derive` between them.
 - A figure made from the others after they are aggregated is a measure with `derive`
   (no metric, no aggregation) over the aggregated measures' positions: a difference,
   a share of the total (`within` a dimension for a share inside each group), a running
@@ -83,6 +90,10 @@ Rules:
   is asked with kind "choice": the options are the values themselves, from the catalog's
   values and code lists. It is not a word to define: never ask what such a word means.
 - Ask about one word at a time, the one the answer depends on most.
+- `answered` in the request is what the user already said about this question's words
+  when you asked back. Take it as given, all of it together (a game, then which of its
+  releases), and never ask about those words again. With two or more answered, ask
+  nothing more: answer with your best reading and say it in `reason`.
 - When you tie a word to the catalog by your own reading, not through `terms` or an
   exact label or synonym (a product's nickname read as its code), answer and list it in
   `assumed_terms`: the user confirms it once, and it becomes a term.
@@ -179,15 +190,19 @@ def to_spec(
     today: date,
     history: list[dict[str, str]] | None = None,
     failed: tuple[QuerySpec, str] | None = None,
+    answered: list[dict[str, str]] | None = None,
 ) -> tuple[QuerySpec, dict[str, int]]:
-    """`failed`: a previous spec for this question and why it could not run."""
+    """`failed`: a previous spec for this question and why it could not run.
+    `answered`: the user's answers to what was asked back about it."""
     # The catalog is the same for every question on this version: cache it.
     system = [
         {"text": SYSTEM},
         {"text": "CATALOG " + json.dumps(catalog(snapshot), ensure_ascii=False)},
         {"cachePoint": {"type": "default"}},
     ]
-    payload = {"today": today.isoformat(), "question": question}
+    payload: dict[str, Any] = {"today": today.isoformat(), "question": question}
+    if answered:
+        payload["answered"] = answered
     messages = []
     for turn in history or []:
         messages.append({"role": "user", "content": [{"text": turn["question"]}]})
