@@ -158,6 +158,9 @@ def _by_spec(
             columns.append(_name_label(dimension.label))
             layout.append(("code", compiled.code_columns[f"d{index}"]))
     columns += [m.label for m in spec.measures]
+    if compiled.labels:
+        # A query of its own shape (a funnel's steps) names its columns itself.
+        columns, layout = list(compiled.labels), []
     rendered = []
     for row in rows.rows:
         out: list[str | None] = []

@@ -34,6 +34,7 @@ def needs_post(spec: QuerySpec) -> bool:
         or spec.top_per_group
         or spec.offset
         or any(m.derive or m.period_shift for m in spec.measures)
+        or any(d.fill for d in spec.dimensions)
     )
 
 
@@ -62,6 +63,28 @@ def _shifted(period: Period, shift: str) -> Period:
         months = (end.year - start.year) * 12 + end.month - start.month + 1
         return Period(start=_months_later(start, -months), end=_months_later(end, -months))
     return Period(start=start - (end - start) - timedelta(days=1), end=start - timedelta(days=1))
+
+
+_STEPS = {
+    "day": "INTERVAL '1' DAY",
+    "week": "INTERVAL '7' DAY",
+    "month": "INTERVAL '1' MONTH",
+    "year": "INTERVAL '1' YEAR",
+}
+
+
+def _calendar(grain: str, period: Period | None, rows: str) -> str:
+    """Every period of the grain from the question's start to its end, or from the rows'
+    first to their last: one row `d` (a DATE) each."""
+    step = _STEPS[grain]
+    if period:
+        low = f"CAST(date_trunc('{grain}', DATE '{period.start}') AS DATE)"
+        high = f"CAST(date_trunc('{grain}', DATE '{period.end}') AS DATE)"
+        return f"SELECT u.d FROM UNNEST(sequence({low}, {high}, {step})) AS u(d)"
+    return (
+        "SELECT u.d FROM (SELECT min(CAST(r0.d0 AS DATE)) AS low, max(CAST(r0.d0 AS DATE)) AS high "
+        f"FROM ({rows}) r0) b CROSS JOIN UNNEST(sequence(b.low, b.high, {step})) AS u(d)"
+    )
 
 
 def _inner(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
@@ -155,6 +178,17 @@ def compile_post(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
         return f"coalesce({values})" if len(among) > 1 else values
 
     source = f"({first.sql}) {aliases[0]}"
+    filled = any(d.fill for d in spec.dimensions)
+    if filled:
+        # Every period between the first and the last, those without rows as zero.
+        only = spec.dimensions[0]
+        if count != 1 or not only.time_grain or len(parts) != 1:
+            raise CompileError("빈 구간 채우기는 시간 기준 하나로만 나눌 때 합니다.")
+        rows = aliases[0]
+        source = (
+            f"({_calendar(only.time_grain, spec.period, first.sql)}) c "
+            f"LEFT JOIN ({first.sql}) {rows} ON CAST({rows}.{ident('d0')} AS DATE) = c.d"
+        )
     for k in range(1, len(parts)):
         before = aliases[:k]
         if count:
@@ -173,9 +207,16 @@ def compile_post(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
         if f"d{i}" in name_columns:
             dims.append(f"d{i}_name")
     level1 = [f"{merged(d, aliases)} AS {ident(d)}" for d in dims]
+    if filled:
+        level1 = [f"c.d AS {ident('d0')}"]
     for k, (_, indices, _) in enumerate(parts):
         level1 += [
-            f"{aliases[k]}.{ident(f'm{j}')} AS {ident(f'b{i}')}" for j, i in enumerate(indices)
+            (
+                f"coalesce({aliases[k]}.{ident(f'm{j}')}, 0) AS {ident(f'b{i}')}"
+                if filled
+                else f"{aliases[k]}.{ident(f'm{j}')} AS {ident(f'b{i}')}"
+            )
+            for j, i in enumerate(indices)
         ]
 
     def window(extra: str = "", within: int | None = None) -> str:

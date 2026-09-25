@@ -182,7 +182,7 @@ def test_a_time_series_reads_in_time_order():
         period=JULY,
     )
     sql = compile_spec(SNAPSHOT, spec).sql
-    assert "date_trunc('day', date(substr(t0.\"payment_time\", 1, 10)))" in sql
+    assert "date_trunc('day', try(date(substr(t0.\"payment_time\", 1, 10))))" in sql
     assert "ORDER BY 1 ASC" in sql
 
 
@@ -2384,3 +2384,144 @@ def test_a_month_so_far_is_set_against_the_same_days_of_the_month_before():
     )
     sql = compile_spec(SNAPSHOT, spec).sql
     assert "BETWEEN '2026-06-01' AND '2026-06-20'" in sql
+
+
+def test_periods_without_rows_are_filled_with_zero_and_carried_by_running_totals():
+    daily = Dimension(table="dw.sales", column="payment_time", label="일", time_grain="day", fill=True)
+    revenue = Measure(metric="dw.sales.revenue", label="매출")
+    spec = QuerySpec(
+        answerable=True,
+        measures=[revenue, Measure(label="누적", derive=Derived(op="running_total", of=0))],
+        dimensions=[daily],
+        period=JULY,
+    )
+    sql = _parses(compile_spec(SNAPSHOT, spec).sql)
+    assert (
+        "FROM UNNEST(sequence(CAST(date_trunc('day', DATE '2026-07-01') AS DATE), "
+        "CAST(date_trunc('day', DATE '2026-07-31') AS DATE), INTERVAL '1' DAY)) AS u(d)) c "
+        "LEFT JOIN ("
+    ) in sql
+    assert 'coalesce(s0."m0", 0) AS "b0"' in sql and 'c.d AS "d0"' in sql
+    assert 'sum("b0") OVER (ORDER BY "d0" ROWS UNBOUNDED PRECEDING)' in sql
+    # With no period, from the first period the rows hold to the last.
+    open_ended = compile_spec(SNAPSHOT, spec.model_copy(update={"period": None})).sql
+    assert "min(CAST(r0.d0 AS DATE)) AS low" in _parses(open_ended)
+    with pytest.raises(CompileError, match="시간 기준 하나로만"):
+        compile_spec(
+            SNAPSHOT,
+            spec.model_copy(
+                update={
+                    "dimensions": [
+                        daily,
+                        Dimension(table="dw.sales", column="country_cd", label="국가"),
+                    ]
+                }
+            ),
+        )
+
+
+def test_the_time_between_each_subjects_consecutive_rows_is_aggregated():
+    from knoria_core.query.spec import Gap
+
+    spec = by_country(
+        measures=[
+            Measure(
+                aggregation="avg",
+                table="dw.sales",
+                label="결제 간 평균 일수",
+                gap=Gap(by="payment_time", per="guid"),
+            )
+        ]
+    )
+    compiled = compile_spec(SNAPSHOT, spec)
+    sql = _parses(compiled.sql)
+    moment = 'try(date(substr(CAST(g."payment_time" AS VARCHAR), 1, 10)))'
+    assert (
+        f"FROM (SELECT g.*, date_diff('day', lag({moment}) OVER (PARTITION BY g.\"guid\" "
+        f'ORDER BY {moment}), {moment}) AS "gap0" FROM "dw"."sales" g) t0'
+    ) in sql
+    assert 'avg(t0."gap0") AS "m0"' in sql
+    assert any("직전 행부터" in n for n in compiled.notes)
+
+
+def test_of_each_months_subjects_those_back_the_month_after_are_counted():
+    from knoria_core.query.spec import ColumnRef, Presence
+
+    subjects = Measure(aggregation="count_distinct", table="dw.sales", column="guid", label="활동")
+    back = subjects.model_copy(
+        update={
+            "label": "다음 달에도",
+            "presence": [
+                Presence(
+                    table="dw.sales",
+                    date="payment_time",
+                    of=ColumnRef(table="dw.sales", column="payment_time"),
+                )
+            ],
+        }
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            subjects,
+            back,
+            Measure(label="유지율", derive=Derived(op="ratio", of=1, other=0)),
+        ],
+        dimensions=[
+            Dimension(table="dw.sales", column="payment_time", label="월", time_grain="month")
+        ],
+    )
+    compiled = compile_spec(SNAPSHOT, spec)
+    sql = _parses(compiled.sql)
+    day = 'try(date(substr(CAST("payment_time" AS VARCHAR), 1, 10)))'
+    assert (
+        f"LEFT JOIN (SELECT DISTINCT \"guid\" AS k, date_trunc('month', {day}) AS p "
+        'FROM "dw"."sales" WHERE "guid" IS NOT NULL) h0 ON h0.k = t0."guid" AND h0.p = '
+        "date_add('month', 1, date_trunc('month', "
+    ) in sql
+    assert 'count(DISTINCT CASE WHEN h0.k IS NOT NULL THEN t0."guid" END) AS "m1"' in sql
+    assert any("1달 뒤에 행이 있는 대상만" in n for n in compiled.notes)
+
+
+def test_a_funnel_counts_the_subjects_reaching_each_step_after_the_one_before():
+    from knoria_core.query.spec import Funnel, Step
+
+    def step(label, value):
+        return Step(
+            label=label,
+            filters=[Condition(table="dw.sales", column="user_type_cd", op="=", value=value)],
+        )
+
+    spec = QuerySpec(
+        answerable=True,
+        funnel=Funnel(
+            table="dw.sales",
+            subject="guid",
+            time="payment_time",
+            steps=[step("신규", "NEW"), step("복귀", "RET"), step("유지", "KEEP")],
+        ),
+        period=JULY,
+    )
+    compiled = compile_spec(SNAPSHOT, spec)
+    sql = _parses(compiled.sql)
+    assert 'min(CASE WHEN t0."user_type_cd" = \'NEW\' THEN t0."payment_time" END) AS s1' in sql
+    assert (
+        "WHEN 3 THEN s1 IS NOT NULL AND s2 IS NOT NULL AND s3 IS NOT NULL AND s2 >= s1 AND s3 >= s2"
+        in sql
+    )
+    assert "CROSS JOIN (VALUES (1, '신규'), (2, '복귀'), (3, '유지')) AS u(i, label)" in sql
+    assert compiled.labels == ["순서", "단계", "도달한 대상", "첫 단계 대비"]
+
+    # The answer shows the funnel's own columns, not a breakdown's.
+    rows = QueryResult(
+        columns=["i", "label", "n", "r"], rows=[["1", "신규", "10", "1.0"]], scanned_bytes=0
+    )
+    result = answer(
+        "퍼널",
+        SNAPSHOT,
+        client=FakeModel(spec.model_dump(mode="json")),
+        model_id="m",
+        run_sql=lambda *_: rows,
+        today=date(2026, 9, 24),
+    )
+    assert (result.columns, result.rows) == (compiled.labels, [["1", "신규", "10", "1.0"]])
