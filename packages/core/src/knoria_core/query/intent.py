@@ -32,6 +32,8 @@ Rules:
   pair (two columns holding the same values: a breakdown by one reads as the other).
   Name the dimension by one of its columns; the pair is found for you. With no such
   way, say so instead of guessing.
+- A question asking which ones, not how many (who, which items, list them) is the
+  dimensions naming them and no measures, with filters and memberships as usual.
 - A measure's `label` names what it computes: a ratio is labelled as the ratio, not as
   its numerator.
 - A question about the groups where figures disagree or pass a line (a count stored in a
