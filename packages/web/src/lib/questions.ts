@@ -39,7 +39,12 @@ export type Answer = {
     used_terms?: string[];
     assumed_terms?: { term: string; meaning: string; refers: TermRef[] }[];
   } | null;
-  engine?: string;
+  /** The path that answered: the QuerySpec, Ontop, or SQL the model wrote. */
+  engine?: Engine;
+  /** What a path wrote before its SQL when that is not the SQL (Ontop's SPARQL). */
+  source?: string;
+  /** The paths that did not answer before the one that did, and why. */
+  fallthrough?: Fallthrough[];
   sql: string;
   sql_pretty?: string;
   columns: string[];
@@ -52,6 +57,16 @@ export type Answer = {
   scanned_bytes: number;
 };
 
+export type Engine = 'queryspec' | 'ontop' | 'direct';
+
+export type Fallthrough = {
+  engine: Engine;
+  kind: 'shape' | 'not_answerable' | 'compile' | 'run' | 'empty' | 'intent' | 'failed';
+  reason: string;
+  shape?: string;
+  sql?: string;
+};
+
 export type Question = {
   id: string;
   conversation_id: string;
@@ -60,6 +75,8 @@ export type Question = {
   finished_at: string | null;
   status:
     'running' | 'answered' | 'needs_clarification' | 'clarified' | 'not_answerable' | 'failed';
+  /** While it runs: the path now trying. */
+  stage?: Engine | '';
   answer: Answer | null;
   error: string;
   term_answer: {

@@ -2138,3 +2138,57 @@ button.sources-panel-preview:hover .mini-graph circle {
 .knowledge-added.applied-answer {
   cursor: default;
 }
+
+/* Which path answered, when it was not the QuerySpec. */
+.answer-engine {
+  display: flex;
+  gap: 7px;
+  align-items: flex-start;
+  margin: 0 0 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--info-border);
+  border-radius: 8px;
+  background: var(--info-soft);
+  color: var(--info-ink);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.answer-engine[data-engine='direct'] {
+  border-color: var(--warning-border);
+  background: color-mix(in srgb, var(--warning-soft) 80%, transparent);
+  color: var(--warning-ink);
+}
+
+.answer-engine svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+
+/* The paths that did not answer, and why. */
+.answer-fallthrough {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.answer-fallthrough li {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  column-gap: 8px;
+  color: var(--muted);
+}
+
+.answer-fallthrough strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.answer-fallthrough small {
+  grid-column: 2;
+  overflow-wrap: anywhere;
+}

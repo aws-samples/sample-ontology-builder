@@ -68,6 +68,29 @@ export default {
     sql: 'SQL written by Ontop',
     result: 'Ontop result',
   },
+  paths: {
+    tryingOntop: 'The QuerySpec cannot express this; trying again through Ontop',
+    tryingDirect: 'The earlier paths could not answer; the model is writing the SQL',
+    byOntop: 'Answered through Ontop, as the QuerySpec could not express this',
+    byDirect:
+      'Answered with SQL the model wrote. This is not the verified path (QuerySpec): check the SQL in the evidence',
+    summaryOntop: 'SPARQL → Ontop → SQL · knowledge v{{version}}',
+    summaryDirect: 'SQL written by the model · knowledge v{{version}}',
+    before: 'Earlier paths',
+    beforeNote: 'Tried first, did not answer, and why',
+    directSql: 'SQL the model wrote',
+    directNote: 'Written over the same knowledge and rules, run through the same access checks',
+    engine: { queryspec: 'QuerySpec', ontop: 'Ontop', direct: 'Model-written SQL' },
+    kind: {
+      shape: 'A calculation it cannot express',
+      not_answerable: 'Judged unanswerable',
+      compile: 'Could not build the SQL',
+      run: 'Failed to run',
+      empty: 'Every figure came back empty',
+      intent: 'Could not interpret',
+      failed: 'Failed',
+    },
+  },
   steward: {
     tools: {
       look_up: 'Looking through the knowledge',

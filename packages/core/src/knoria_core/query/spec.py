@@ -240,6 +240,12 @@ class MeasureCompare(BaseModel):
 class QuerySpec(BaseModel):
     answerable: bool = Field(description="지식으로 답할 수 있으면 true")
     reason: str = Field(default="", description="답할 수 없거나 가정한 것이 있으면 한국어로")
+    unsupported: str = Field(
+        default="",
+        description="이 스펙의 필드로는 표현할 수 없는 계산이라 답할 수 없을 때, 그 계산 모양의 "
+        "짧은 이름 (예: '집계한 값을 다시 집계', '행마다 다른 기준으로 비교'). "
+        "데이터가 없어서라면 비움",
+    )
     measures: list[Measure] = []
     dimensions: list[Dimension] = []
     filters: list[Condition] = []

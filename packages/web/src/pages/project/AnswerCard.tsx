@@ -5,6 +5,7 @@ import {
   ListTree,
   Loader2,
   MessageSquareReply,
+  Route,
   Sparkles,
 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -13,7 +14,7 @@ import i18n from '../../i18n';
 import { Dialog } from '../../components/Dialog';
 import { formatBytes } from '../../lib/analyses';
 import { compactKo, fullKo, toNumber } from '../../lib/format';
-import type { Answer, ClarifyReply, Question } from '../../lib/questions';
+import type { Answer, ClarifyReply, Fallthrough, Question } from '../../lib/questions';
 import { ClarifyCard } from './ClarifyCard';
 
 type ColumnKind = 'time' | 'label' | 'measure';
@@ -218,16 +219,22 @@ function Evidence({ question, onCompare }: { question: Question; onCompare?: () 
   const seconds = (ms: number | undefined) =>
     ms ? t('answer.seconds', { value: (ms / 1000).toFixed(1) }) : '';
   const spec = answer.spec;
+  // Answered by a path after the QuerySpec: its own evidence, not the spec that failed.
+  const byOther = Boolean(answer.engine && answer.engine !== 'queryspec');
   return (
     <div className="answer-evidence">
       <button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
         <ListTree size={14} aria-hidden="true" />
         {t('evidence.button')}
         <span>
-          {t('evidence.summary', {
-            version: answer.knowledge_version,
-            seconds: seconds(answer.elapsed_ms.intent),
-          })}
+          {byOther
+            ? t(answer.engine === 'direct' ? 'paths.summaryDirect' : 'paths.summaryOntop', {
+                version: answer.knowledge_version,
+              })
+            : t('evidence.summary', {
+                version: answer.knowledge_version,
+                seconds: seconds(answer.elapsed_ms.intent),
+              })}
           {answer.elapsed_ms.query
             ? t('evidence.ran', { seconds: seconds(answer.elapsed_ms.query) })
             : ''}
@@ -237,106 +244,141 @@ function Evidence({ question, onCompare }: { question: Question; onCompare?: () 
         </span>
       </button>
       <Dialog
-        open={open && Boolean(spec)}
+        open={open && (Boolean(spec) || byOther)}
         title={t('evidence.title')}
         onClose={() => setOpen(false)}
         className="evidence-dialog"
       >
-        {spec && (
+        {byOther ? (
           <div className="evidence-body">
             <p className="evidence-question">{question.question}</p>
             <ol className="pipeline">
-              <Step n={1} title={t('evidence.intent')} note={t('evidence.intentNote')}>
-                <dl className="intent">
-                  <dt>{t('evidence.measures')}</dt>
-                  <dd>
-                    {spec.measures.map((m) => (
-                      <span key={m.label} className="intent-chip">
-                        {m.label}
-                        {m.metric && <code>{m.metric.split('.').slice(-1)[0]}</code>}
-                        {m.divide_by && <code>÷ {m.divide_by.split('.').slice(-1)[0]}</code>}
-                      </span>
-                    ))}
-                  </dd>
-                  {spec.dimensions.length > 0 && (
-                    <>
-                      <dt>{t('evidence.dimensions')}</dt>
-                      <dd>
-                        {spec.dimensions.map((d) => (
-                          <span key={d.label} className="intent-chip">
-                            {d.label}
-                            <code>
-                              {d.column}
-                              {d.time_grain ? ` · ${d.time_grain}` : ''}
-                            </code>
-                          </span>
-                        ))}
-                      </dd>
-                    </>
-                  )}
-                  {(spec.filters ?? []).length > 0 && (
-                    <>
-                      <dt>{t('evidence.filters')}</dt>
-                      <dd>
-                        {spec.filters!.map((f) => (
-                          <span key={`${f.column}${f.op}`} className="intent-chip">
-                            <code>
-                              {f.column} {f.op} {value(f.value)}
-                            </code>
-                          </span>
-                        ))}
-                      </dd>
-                    </>
-                  )}
-                  {spec.period && (
-                    <>
-                      <dt>{t('evidence.period')}</dt>
-                      <dd>
-                        {spec.period.start} ~ {spec.period.end}
-                      </dd>
-                    </>
-                  )}
-                  {(spec.used_terms ?? []).length > 0 && (
-                    <>
-                      <dt>{t('evidence.usedTerms')}</dt>
-                      <dd>
-                        {spec.used_terms!.map((term) => (
-                          <span key={term} className="intent-term">
-                            #{term}
-                          </span>
-                        ))}
-                      </dd>
-                    </>
-                  )}
-                  {spec.reason && (
-                    <>
-                      <dt>{t('evidence.assumption')}</dt>
-                      <dd>{spec.reason}</dd>
-                    </>
-                  )}
-                </dl>
+              <Step n={1} title={t('paths.before')} note={t('paths.beforeNote')}>
+                <Fallthroughs passed={answer.fallthrough ?? []} />
               </Step>
-              <Step n={2} title="QuerySpec" note={t('evidence.specNote')}>
-                <details className="pipeline-json">
-                  <summary>{t('evidence.json')}</summary>
-                  <pre>{JSON.stringify(spec, null, 2)}</pre>
-                </details>
-              </Step>
-              <Step n={3} title={t('evidence.compile')} note={t('evidence.compileNote')}>
+              {answer.source && (
+                <Step n={2} title="SPARQL" note={t('ontop.note')}>
+                  <pre>{answer.source}</pre>
+                </Step>
+              )}
+              <Step
+                n={answer.source ? 3 : 2}
+                title={answer.engine === 'direct' ? t('paths.directSql') : t('ontop.sql')}
+                note={answer.engine === 'direct' ? t('paths.directNote') : undefined}
+              >
                 <pre>{answer.sql_pretty || answer.sql}</pre>
               </Step>
-              <Step n={4} title={t('evidence.run')} note={t('evidence.runNote')}>
+              <Step
+                n={answer.source ? 4 : 3}
+                title={t('evidence.run')}
+                note={t('evidence.runNote')}
+              >
                 <p className="pipeline-run">
-                  {t('evidence.rows', { count: answer.rows.length })} ·{' '}
-                  {seconds(answer.elapsed_ms.query)}
+                  {t('evidence.rows', { count: answer.rows.length })}
                   {answer.scanned_bytes
                     ? t('evidence.read', { bytes: formatBytes(answer.scanned_bytes) })
                     : ''}
                 </p>
               </Step>
-              <OntopStep question={question} onCompare={onCompare} />
             </ol>
           </div>
+        ) : (
+          spec && (
+            <div className="evidence-body">
+              <p className="evidence-question">{question.question}</p>
+              <ol className="pipeline">
+                <Step n={1} title={t('evidence.intent')} note={t('evidence.intentNote')}>
+                  <dl className="intent">
+                    <dt>{t('evidence.measures')}</dt>
+                    <dd>
+                      {spec.measures.map((m) => (
+                        <span key={m.label} className="intent-chip">
+                          {m.label}
+                          {m.metric && <code>{m.metric.split('.').slice(-1)[0]}</code>}
+                          {m.divide_by && <code>÷ {m.divide_by.split('.').slice(-1)[0]}</code>}
+                        </span>
+                      ))}
+                    </dd>
+                    {spec.dimensions.length > 0 && (
+                      <>
+                        <dt>{t('evidence.dimensions')}</dt>
+                        <dd>
+                          {spec.dimensions.map((d) => (
+                            <span key={d.label} className="intent-chip">
+                              {d.label}
+                              <code>
+                                {d.column}
+                                {d.time_grain ? ` · ${d.time_grain}` : ''}
+                              </code>
+                            </span>
+                          ))}
+                        </dd>
+                      </>
+                    )}
+                    {(spec.filters ?? []).length > 0 && (
+                      <>
+                        <dt>{t('evidence.filters')}</dt>
+                        <dd>
+                          {spec.filters!.map((f) => (
+                            <span key={`${f.column}${f.op}`} className="intent-chip">
+                              <code>
+                                {f.column} {f.op} {value(f.value)}
+                              </code>
+                            </span>
+                          ))}
+                        </dd>
+                      </>
+                    )}
+                    {spec.period && (
+                      <>
+                        <dt>{t('evidence.period')}</dt>
+                        <dd>
+                          {spec.period.start} ~ {spec.period.end}
+                        </dd>
+                      </>
+                    )}
+                    {(spec.used_terms ?? []).length > 0 && (
+                      <>
+                        <dt>{t('evidence.usedTerms')}</dt>
+                        <dd>
+                          {spec.used_terms!.map((term) => (
+                            <span key={term} className="intent-term">
+                              #{term}
+                            </span>
+                          ))}
+                        </dd>
+                      </>
+                    )}
+                    {spec.reason && (
+                      <>
+                        <dt>{t('evidence.assumption')}</dt>
+                        <dd>{spec.reason}</dd>
+                      </>
+                    )}
+                  </dl>
+                </Step>
+                <Step n={2} title="QuerySpec" note={t('evidence.specNote')}>
+                  <details className="pipeline-json">
+                    <summary>{t('evidence.json')}</summary>
+                    <pre>{JSON.stringify(spec, null, 2)}</pre>
+                  </details>
+                </Step>
+                <Step n={3} title={t('evidence.compile')} note={t('evidence.compileNote')}>
+                  <pre>{answer.sql_pretty || answer.sql}</pre>
+                </Step>
+                <Step n={4} title={t('evidence.run')} note={t('evidence.runNote')}>
+                  <p className="pipeline-run">
+                    {t('evidence.rows', { count: answer.rows.length })} ·{' '}
+                    {seconds(answer.elapsed_ms.query)}
+                    {answer.scanned_bytes
+                      ? t('evidence.read', { bytes: formatBytes(answer.scanned_bytes) })
+                      : ''}
+                  </p>
+                </Step>
+                <OntopStep question={question} onCompare={onCompare} />
+              </ol>
+            </div>
+          )
         )}
       </Dialog>
     </div>
@@ -407,7 +449,15 @@ function OntopStep({ question, onCompare }: { question: Question; onCompare?: ()
   );
 }
 
-function Waiting({ since, label }: { since: string; label?: string }) {
+function Waiting({
+  since,
+  label,
+  stage,
+}: {
+  since: string;
+  label?: string;
+  stage?: Question['stage'];
+}) {
   const { t } = useTranslation('project');
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -418,9 +468,49 @@ function Waiting({ since, label }: { since: string; label?: string }) {
   return (
     <p className="answer-waiting">
       <Loader2 size={15} className="spin" aria-hidden="true" />
-      {label ?? (elapsed < 6 ? t('answer.interpreting') : t('answer.querying'))} ·{' '}
-      {t('answer.seconds', { value: elapsed })}
+      {stage === 'ontop'
+        ? t('paths.tryingOntop')
+        : stage === 'direct'
+          ? t('paths.tryingDirect')
+          : (label ?? (elapsed < 6 ? t('answer.interpreting') : t('answer.querying')))}{' '}
+      · {t('answer.seconds', { value: elapsed })}
     </p>
+  );
+}
+
+/** Which path answered, when it was not the QuerySpec: SQL the model wrote is said as such. */
+function AnsweredBy({ answer }: { answer: Answer }) {
+  const { t } = useTranslation('project');
+  if (!answer.engine || answer.engine === 'queryspec') return null;
+  const direct = answer.engine === 'direct';
+  return (
+    <p className="answer-engine" data-engine={answer.engine}>
+      {direct ? (
+        <AlertTriangle size={14} aria-hidden="true" />
+      ) : (
+        <Route size={14} aria-hidden="true" />
+      )}
+      <span>{direct ? t('paths.byDirect') : t('paths.byOntop')}</span>
+    </p>
+  );
+}
+
+/** The paths that did not answer, and why. */
+function Fallthroughs({ passed }: { passed: Fallthrough[] }) {
+  const { t } = useTranslation('project');
+  return (
+    <ul className="answer-fallthrough">
+      {passed.map((f) => (
+        <li key={f.engine}>
+          <strong>{t(`paths.engine.${f.engine}`)}</strong>
+          <span>
+            {t(`paths.kind.${f.kind}`, { defaultValue: f.kind })}
+            {f.shape ? ` · ${f.shape}` : ''}
+          </span>
+          {f.reason && <small>{f.reason}</small>}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -493,6 +583,7 @@ export function AnswerCard({
           <Waiting
             since={question.asked_at}
             label={repeated ? t('answer.relearning') : undefined}
+            stage={question.stage}
           />
         ) : asking ? (
           <ClarifyCard
@@ -503,6 +594,7 @@ export function AnswerCard({
           />
         ) : question.status === 'answered' && answer ? (
           <>
+            <AnsweredBy answer={answer} />
             <Result answer={answer} />
             {assumptions.length > 0 && (
               <ul className="answer-notes">
@@ -559,12 +651,17 @@ export function AnswerCard({
             {onDiscuss && <DiscussButton onDiscuss={onDiscuss} />}
           </>
         ) : (
-          <p className="answer-problem">
-            <AlertTriangle size={15} aria-hidden="true" />
-            {question.status === 'not_answerable'
-              ? question.error || t('answer.cannotAnswer')
-              : t('answer.failed', { error: question.error })}
-          </p>
+          <>
+            <p className="answer-problem">
+              <AlertTriangle size={15} aria-hidden="true" />
+              {question.status === 'not_answerable'
+                ? question.error || t('answer.cannotAnswer')
+                : t('answer.failed', { error: question.error })}
+            </p>
+            {(answer?.fallthrough ?? []).length > 1 && (
+              <Fallthroughs passed={answer!.fallthrough!} />
+            )}
+          </>
         )}
         {onDiscuss &&
           question.status !== 'answered' &&

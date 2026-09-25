@@ -3,7 +3,7 @@ from datetime import UTC, date, datetime
 
 import pytest
 
-from knoria_core.analysis.athena import QueryResult
+from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.analysis.interpret import Filter
 from knoria_core.knowledge.model import (
     CodeDomain,
@@ -16,7 +16,9 @@ from knoria_core.knowledge.model import (
 from knoria_core.knowledge.sql import LiteralError, condition_sql
 from knoria_core.query.answer import answer
 from knoria_core.query.compile import CompileError, compile_spec
+from knoria_core.query.direct import answer_directly, catalog
 from knoria_core.query.intent import to_spec
+from knoria_core.query.path import Path, PathAnswer
 from knoria_core.query.spec import (
     Condition,
     Derived,
@@ -1717,3 +1719,124 @@ def test_a_spec_wrapped_or_out_of_shape_is_unwrapped_or_sent_back_once():
     )
     assert result.status == "answered"
     assert "QuerySpec 형식이 아니었습니다" in model.calls[1]["messages"][-1]["content"][0]["text"]
+
+
+PATH_DAY = date(2026, 9, 24)
+SHAPE = {"answerable": False, "reason": "표현할 수 없음", "unsupported": "집계한 값을 다시 집계"}
+
+
+def ask(model, run_sql, later=(), heard=None):
+    return answer(
+        "질문",
+        SNAPSHOT,
+        client=model,
+        model_id="m",
+        run_sql=run_sql,
+        today=PATH_DAY,
+        later=later,
+        on_path=heard.append if heard is not None else None,
+    )
+
+
+def test_a_question_the_spec_cannot_say_goes_to_each_later_path_in_turn():
+    tried = []
+
+    def ontop(question, snapshot):
+        tried.append("ontop")
+        return PathAnswer(status="failed", message="Ontop이 번역하지 못함", source="SELECT ?x")
+
+    def direct(question, snapshot):
+        tried.append("direct")
+        return PathAnswer(
+            status="answered", sql="SELECT 1", columns=["값"], rows=[["1"]], notes=["가정"]
+        )
+
+    heard: list[str] = []
+    result = ask(
+        FakeModel(SHAPE),
+        lambda *_: result_rows(),
+        [Path("ontop", ontop), Path("direct", direct)],
+        heard,
+    )
+    assert (result.status, result.engine, result.rows) == ("answered", "direct", [["1"]])
+    assert tried == ["ontop", "direct"] and heard == ["queryspec", "ontop", "direct"]
+    [spec, by_ontop] = result.fallthrough
+    assert (spec.engine, spec.kind, spec.shape) == ("queryspec", "shape", "집계한 값을 다시 집계")
+    assert (by_ontop.engine, by_ontop.kind) == ("ontop", "failed")
+    assert "가정" in result.notes
+
+
+def test_an_answer_the_spec_gives_goes_no_further():
+    called = []
+    result = ask(
+        FakeModel(by_country().model_dump(mode="json")),
+        lambda *_: result_rows(),
+        [Path("direct", lambda *_: called.append(1) or PathAnswer(status="failed"))],
+    )
+    assert (result.engine, result.fallthrough, called) == ("queryspec", [], [])
+
+
+def test_figures_all_empty_fall_through_and_when_no_path_answers_the_first_answer_stays():
+    empty = QueryResult(
+        columns=["d0", "d0_name", "m0"], rows=[["KR", "대한민국", None]], scanned_bytes=0
+    )
+
+    def refuses(question, snapshot):
+        return PathAnswer(status="not_answerable", message="모름")
+
+    result = ask(
+        FakeModel(by_country().model_dump(mode="json")),
+        lambda *_: empty,
+        [Path("direct", refuses)],
+    )
+    assert result.engine == "queryspec" and result.rows == [["KR", "대한민국", None]]
+    assert [(f.engine, f.kind) for f in result.fallthrough] == [
+        ("queryspec", "empty"),
+        ("direct", "not_answerable"),
+    ]
+
+
+def test_sql_the_model_writes_is_run_through_the_runner_and_written_again_once():
+    sql = 'SELECT country_cd AS "국가", sum(amt) AS "매출" FROM dw.sales GROUP BY 1'
+    model = FakeModel({"answerable": True, "sql": sql, "reason": ""})
+    ran = []
+
+    def run(table, text):
+        ran.append((table, text))
+        if len(ran) == 1:
+            raise QueryFailed("column not found")
+        return QueryResult(columns=["국가", "매출"], rows=[["KR", "10"]], scanned_bytes=7)
+
+    got = answer_directly(
+        "국가별 매출", SNAPSHOT, client=model, model_id="m", run_sql=run, today=PATH_DAY
+    )
+    assert got.status == "answered" and got.rows == [["KR", "10"]] and ran[0][0] == "dw.sales"
+    assert "column not found" in model.calls[1]["messages"][-1]["content"][0]["text"]
+    # The published metrics reach the model as the SQL that computes them.
+    assert any("sum(" in m["sql"] for m in catalog(SNAPSHOT)["metrics"])
+
+
+def test_sql_that_reads_a_table_but_not_its_rule_says_so():
+    from knoria_core.knowledge.model import ColumnKnowledge
+
+    sales = SNAPSHOT.tables[0].model_copy(
+        update={
+            "columns": [
+                *SNAPSHOT.tables[0].columns,
+                ColumnKnowledge(name="test_yn", type="string", role="code", excludes_rows_when="Y"),
+            ]
+        }
+    )
+    snapshot = SNAPSHOT.model_copy(update={"tables": [sales, *SNAPSHOT.tables[1:]]})
+    [rule] = catalog(snapshot)["tables"][0]["rules"]
+    assert 't."test_yn"' in rule
+    model = FakeModel({"answerable": True, "sql": 'SELECT sum(amt) AS "매출" FROM dw.sales'})
+    got = answer_directly(
+        "매출",
+        snapshot,
+        client=model,
+        model_id="m",
+        run_sql=lambda *_: QueryResult(columns=["매출"], rows=[["1"]], scanned_bytes=0),
+        today=PATH_DAY,
+    )
+    assert any("test_yn" in n or "규칙" in n for n in got.notes)

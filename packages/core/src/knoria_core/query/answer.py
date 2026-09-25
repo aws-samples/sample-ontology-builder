@@ -1,7 +1,7 @@
 """Answer a question: spec, SQL, execution, and results with code names."""
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import date
 from typing import Any
 
@@ -12,6 +12,7 @@ from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.compile import CompileError, compile_spec
 from knoria_core.query.intent import IntentError, to_spec
+from knoria_core.query.path import Fallthrough, Path, PathAnswer
 from knoria_core.query.spec import Clarification, QuerySpec
 from knoria_core.query.terms import grounded_options
 
@@ -35,6 +36,10 @@ class Answer(BaseModel):
     elapsed_ms: dict[str, int] = {}
     tokens: dict[str, int] = {}
     scanned_bytes: int = 0
+    # What a path wrote before its SQL when that is not the SQL (Ontop's SPARQL).
+    source: str = ""
+    # The paths that did not answer, and why, before the one that did.
+    fallthrough: list[Fallthrough] = []
 
 
 def _name_label(label: str) -> str:
@@ -42,7 +47,7 @@ def _name_label(label: str) -> str:
     return f"{label.removesuffix('코드').strip() or label} 이름"
 
 
-def answer(
+def _by_spec(
     question: str,
     snapshot: KnowledgeSnapshot,
     *,
@@ -50,11 +55,10 @@ def answer(
     model_id: str,
     run_sql: Callable[[str, str], QueryResult],
     today: date,
-    history: list[dict[str, str]] | None = None,
-    answered: list[dict[str, str]] | None = None,
-) -> Answer:
-    """`run_sql(base_table, sql)` runs where the base table's source lives. `answered`:
-    what the user already said about this question's words when it asked back."""
+    history: list[dict[str, str]] | None,
+    answered: list[dict[str, str]] | None,
+) -> tuple[Answer, Fallthrough | None]:
+    """The QuerySpec path, and why a later path should try when it did not answer."""
     result = Answer(question=question, status="failed", knowledge_version=snapshot.version)
     failed: tuple[QuerySpec | None, str] | None = None
     # A spec that does not compile or run is sent back once with the reason: the
@@ -74,7 +78,8 @@ def answer(
             )
         except IntentError as error:
             if attempt or not error.raw:
-                return result.model_copy(update={"message": str(error)})
+                message = str(error)
+                return result.model_copy(update={"message": message}), _fell("intent", message)
             # An answer out of shape is sent back once, as a spec that does not compile is.
             failed = (None, error.raw)
             continue
@@ -84,15 +89,18 @@ def answer(
             (time.monotonic() - started) * 1000
         )
         if not spec.answerable and spec.clarify:
-            return result.model_copy(
+            asked = result.model_copy(
                 update={
                     "status": "needs_clarification",
                     "clarification": grounded_options(spec.clarify, snapshot),
                     "message": spec.clarify.question,
                 }
             )
+            return asked, None
         if not spec.answerable:
-            return result.model_copy(update={"status": "not_answerable", "message": spec.reason})
+            kind = "shape" if spec.unsupported else "not_answerable"
+            refused = result.model_copy(update={"status": "not_answerable", "message": spec.reason})
+            return refused, _fell(kind, spec.reason, shape=spec.unsupported)
         try:
             compiled = compile_spec(snapshot, spec)
         except CompileError as error:
@@ -116,7 +124,9 @@ def answer(
             )
         break
     else:
-        return result.model_copy(update={"message": failed[1] if failed else ""})
+        message = failed[1] if failed else ""
+        kind = "run" if message.startswith("쿼리 실행 실패") else "compile"
+        return result.model_copy(update={"message": message}), _fell(kind, message, sql=result.sql)
     result.scanned_bytes = rows.scanned_bytes
 
     domains = {d.id: d.values for d in snapshot.code_domains}
@@ -145,4 +155,90 @@ def answer(
                 out.append(next(values))
         out += list(values)
         rendered.append(out)
-    return result.model_copy(update={"status": "answered", "columns": columns, "rows": rendered})
+    found = result.model_copy(update={"status": "answered", "columns": columns, "rows": rendered})
+    if rendered and _all_empty(rendered, len(spec.measures)):
+        return found, _fell("empty", "행은 있지만 수치가 모두 비어 있습니다.", sql=result.sql)
+    return found, None
+
+
+def _fell(kind: str, reason: str, *, shape: str = "", sql: str = "") -> Fallthrough:
+    return Fallthrough(engine="queryspec", kind=kind, reason=reason, shape=shape, sql=sql)
+
+
+def _all_empty(rows: list[list[str | None]], measures: int) -> bool:
+    """Every figure of every row is empty: what was kept and dropped left nothing."""
+    return bool(measures) and all(all(v is None for v in row[-measures:]) for row in rows)
+
+
+def answer(
+    question: str,
+    snapshot: KnowledgeSnapshot,
+    *,
+    client: Any,
+    model_id: str,
+    run_sql: Callable[[str, str], QueryResult],
+    today: date,
+    history: list[dict[str, str]] | None = None,
+    answered: list[dict[str, str]] | None = None,
+    later: Sequence[Path] = (),
+    on_path: Callable[[str], None] | None = None,
+) -> Answer:
+    """`run_sql(base_table, sql)` runs where the base table's source lives. `answered`:
+    what the user already said about this question's words when it asked back.
+
+    The QuerySpec answers first. When it cannot say the question, cannot compile or run
+    it, or its figures come back empty, each of the `later` paths tries in turn (Ontop,
+    then SQL the model writes), over the same knowledge and the same firewall; the
+    answer says which path gave it and why the ones before did not. `on_path` hears each
+    path as it starts.
+    """
+    if on_path:
+        on_path("queryspec")
+    first, fell = _by_spec(
+        question,
+        snapshot,
+        client=client,
+        model_id=model_id,
+        run_sql=run_sql,
+        today=today,
+        history=history,
+        answered=answered,
+    )
+    if fell is None or not later:
+        return first.model_copy(update={"fallthrough": [fell] if fell else []})
+    passed = [fell]
+    tokens = dict(first.tokens)
+    elapsed = dict(first.elapsed_ms)
+    for path in later:
+        if on_path:
+            on_path(path.engine)
+        started = time.monotonic()
+        try:
+            got = path.run(question, snapshot)
+        except Exception as error:  # a later path failing is reported, not raised
+            got = PathAnswer(status="failed", message=f"{type(error).__name__}: {error}"[:500])
+        elapsed[path.engine] = int((time.monotonic() - started) * 1000)
+        tokens = {k: tokens.get(k, 0) + got.tokens.get(k, 0) for k in {*tokens, *got.tokens}}
+        if got.status == "answered" and got.rows and not _all_empty(got.rows, 1):
+            return first.model_copy(
+                update={
+                    "status": "answered",
+                    "engine": path.engine,
+                    "sql": got.sql,
+                    "sql_pretty": got.sql,
+                    "source": got.source,
+                    "columns": got.columns,
+                    "rows": got.rows,
+                    "notes": got.notes,
+                    "message": "",
+                    "clarification": None,
+                    "fallthrough": passed,
+                    "tokens": tokens,
+                    "elapsed_ms": elapsed,
+                    "scanned_bytes": got.scanned_bytes,
+                }
+            )
+        kind = {"not_answerable": "not_answerable", "answered": "empty"}.get(got.status, "failed")
+        reason = got.message or ("결과가 비어 있습니다." if got.status == "answered" else "")
+        passed.append(Fallthrough(engine=path.engine, kind=kind, reason=reason, sql=got.sql))
+    return first.model_copy(update={"fallthrough": passed, "tokens": tokens, "elapsed_ms": elapsed})

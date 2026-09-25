@@ -475,3 +475,48 @@ def test_answers_about_one_word_add_up_and_are_not_asked_again(client, project_i
     assert '"answered"' in request
     # What this reply itself said is what it shows.
     assert third["applied_answer"]["meaning"] == "가장 최근 기록 기준"
+
+
+def by_tool(model, **answers):
+    """The fake model answering each tool (record_query, record_sql) its own way."""
+    plain = model.converse
+
+    def converse(**request):
+        model.spec = answers[request["toolConfig"]["tools"][0]["toolSpec"]["name"]]
+        return plain(**request)
+
+    model.converse = converse
+
+
+def test_a_question_the_spec_cannot_say_is_answered_by_sql_the_model_writes_within_scope(
+    app, client, project_id, as_user, model, source_queries
+):
+    from knoria_core.analysis.athena import QueryResult
+
+    connected(client, project_id, as_user)
+    table = ROWS_METRIC.rsplit(".", 1)[0]
+    by_tool(
+        model,
+        record_query={"answerable": False, "reason": "표현 못 함", "unsupported": "재집계"},
+        record_sql={"answerable": True, "sql": f'SELECT count(*) AS "건수" FROM {table}'},
+    )
+    source_queries.result = QueryResult(["건수"], [["3"]], 0)
+    answered = ask(client, project_id, as_user("alice")).json()
+
+    assert answered["status"] == "answered"
+    assert (answered["answer"]["engine"], answered["answer"]["rows"]) == ("direct", [["3"]])
+    [fell] = answered["answer"]["fallthrough"]
+    assert (fell["engine"], fell["kind"], fell["shape"]) == ("queryspec", "shape", "재집계")
+
+    # A member kept from that table: the SQL the model writes is refused before it runs.
+    app.state.projects.add_member(project_id, "vera", Role.VIEWER)
+    other = next(t for t in app.state.question_runner.snapshot(project_id).tables if t.id != table)
+    client.put(
+        f"/projects/{project_id}/members/vera/scope",
+        json={"tables": [other.id]},
+        headers=as_user("alice"),
+    )
+    source_queries.sql.clear()
+    refused = ask(client, project_id, as_user("vera")).json()
+    assert refused["status"] != "answered" and source_queries.sql == []
+    assert [f["engine"] for f in refused["answer"]["fallthrough"]] == ["queryspec", "direct"]

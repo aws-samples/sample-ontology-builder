@@ -66,6 +66,8 @@ class Question(BaseModel):
     asked_by: str
     asked_at: datetime
     status: QuestionStatus
+    # While it runs: the path now trying (queryspec, ontop, direct).
+    stage: str = ""
     finished_at: datetime | None = None
     answer: Answer | None = None
     error: str = ""

@@ -1,0 +1,275 @@
+"""The last path for a question: the model writes the SQL itself.
+
+Taken only when the QuerySpec cannot say the question and Ontop could not answer it.
+The model sees the same knowledge (and only what its person may see): the tables and
+their columns, the joins with their keys, each metric as the SQL that computes it, and
+each table's rules no figure breaks (rows left out, the newest partition of a daily
+snapshot). What it writes runs through the same firewall as every other path; it is
+marked as written by the model, not compiled from a spec, and a table's rule the SQL
+seems to leave out is said.
+"""
+
+import json
+from collections.abc import Callable
+from datetime import date
+from typing import Any
+
+import sqlglot
+from pydantic import BaseModel, Field, ValidationError
+
+from knoria_core.analysis.athena import QueryFailed, QueryResult
+from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.knowledge.sql import (
+    exclusion_sql,
+    inherited_exclusion_sql,
+    metric_sql,
+    partition_sql,
+)
+from knoria_core.query.evaluate import NotReadOnly, read_only_tables
+from knoria_core.query.path import PathAnswer
+
+SYSTEM = """You write one Trino (Athena) SELECT that answers a business question.
+Answer only through the `record_sql` tool.
+
+You get a catalog: tables (database.table) with their columns and types, the joins
+between them with their keys, metrics with the SQL that computes each, code lists, and
+for some tables `rules` every query on them must keep.
+
+Rules:
+- Read only the catalog's tables and columns, named exactly, with database.table.
+- A table's `rules` hold in every query that reads it: put each in that table's WHERE
+  (or its join's ON), with the table's alias in place of the bare column.
+- A published metric means what its SQL says: compute it the same way (its aggregate,
+  its filters). A ratio metric divides its two figures after aggregating.
+- Join only on the listed keys. A join to a table with one row per key (N:1) does not
+  multiply the rows; any other join can: aggregate each side first, then join.
+- Resolve relative dates against the newest data date of the table, not today.
+- Name every output column in Korean for a reader (AS "국가", AS "매출").
+- ORDER BY what the question ranks by and LIMIT to at most 1000 rows.
+- `examples`, when given, are questions of this project answered and confirmed before,
+  with their SQL: follow them where the question is alike.
+- If the catalog cannot answer the question, set answerable=false and say why in Korean.
+"""
+
+
+class WrittenSql(BaseModel):
+    answerable: bool = Field(description="카탈로그로 답할 수 있으면 true")
+    sql: str = Field(default="", description="Trino SELECT 한 문장")
+    reason: str = Field(default="", description="가정한 것이나 답할 수 없는 이유 (한국어)")
+
+
+class DirectError(ValueError):
+    pass
+
+
+def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
+    """What the model writes SQL over: every table it may read, and their rules."""
+    tables = []
+    for table in snapshot.tables:
+        rules = [*exclusion_sql(table, "t"), *inherited_exclusion_sql(snapshot, table, "t")]
+        if table.role == "snapshot":
+            rules += [f"t.{r}" for r in partition_sql(table)]
+        tables.append(
+            {
+                "table": f"{table.database}.{table.name}",
+                "label": table.label,
+                "role": table.role,
+                "newest_data": table.latest_partition or None,
+                "columns": [
+                    {
+                        "name": c.name,
+                        "type": c.type,
+                        "label": c.label,
+                        **({"code_list": c.code_domain} if c.code_domain else {}),
+                        **({"values": c.values[:12]} if c.values and not c.code_domain else {}),
+                    }
+                    for c in table.columns
+                ],
+                # Written for an alias `t` of this table.
+                **({"rules": rules} if rules else {}),
+            }
+        )
+    by_id = {t.id: t for t in snapshot.tables}
+
+    def named(table_id: str) -> str:
+        found = by_id[table_id]
+        return f"{found.database}.{found.name}"
+
+    joins = [
+        {
+            "from": named(j.child_table),
+            "to": named(j.parent_table),
+            "on": [f"{c} = {p}" for c, p in j.pairs],
+            "cardinality": j.cardinality,
+        }
+        for j in snapshot.joins
+        if j.child_table in by_id and j.parent_table in by_id
+    ]
+    metrics = []
+    for metric in snapshot.metrics:
+        if metric.status != "valid":
+            continue
+        try:
+            sql = metric_sql(snapshot, metric)
+        except KeyError, StopIteration, ValueError:
+            continue
+        metrics.append({"label": metric.label, "synonyms": metric.synonyms, "sql": sql})
+    return {
+        "tables": tables,
+        "joins": joins,
+        "metrics": metrics,
+        "code_lists": {d.id: d.values for d in snapshot.code_domains if d.values},
+        "terms": [{"term": t.term, "meaning": t.meaning} for t in snapshot.terms],
+    }
+
+
+def tool_spec() -> dict[str, Any]:
+    schema = WrittenSql.model_json_schema()
+    schema.pop("title", None)
+    return {
+        "toolSpec": {
+            "name": "record_sql",
+            "description": "Record the SQL: answerable, sql and reason at the top level.",
+            "inputSchema": {"json": schema},
+        }
+    }
+
+
+def write_sql(
+    question: str,
+    snapshot: KnowledgeSnapshot,
+    client: Any,
+    model_id: str,
+    today: date,
+    *,
+    history: list[dict[str, str]] | None = None,
+    examples: list[dict[str, str]] | None = None,
+    failed: tuple[str, str] | None = None,
+) -> tuple[WrittenSql, dict[str, int]]:
+    """`failed`: SQL written before for this question, and why it did not run."""
+    system = [
+        {"text": SYSTEM},
+        {"text": "CATALOG " + json.dumps(catalog(snapshot), ensure_ascii=False)},
+        {"cachePoint": {"type": "default"}},
+    ]
+    payload: dict[str, Any] = {"today": today.isoformat(), "question": question}
+    if examples:
+        payload["examples"] = examples
+    messages = []
+    for turn in history or []:
+        messages.append({"role": "user", "content": [{"text": turn["question"]}]})
+        messages.append({"role": "assistant", "content": [{"text": turn["summary"]}]})
+    messages.append(
+        {"role": "user", "content": [{"text": json.dumps(payload, ensure_ascii=False)}]}
+    )
+    if failed:
+        sql, error = failed
+        messages.append({"role": "assistant", "content": [{"text": sql}]})
+        messages.append(
+            {
+                "role": "user",
+                "content": [
+                    {"text": f"이 SQL은 실행하지 못했습니다: {error}\n고쳐서 다시 답하세요."}
+                ],
+            }
+        )
+    response = client.converse(
+        modelId=model_id,
+        system=system,
+        messages=messages,
+        toolConfig={"tools": [tool_spec()], "toolChoice": {"tool": {"name": "record_sql"}}},
+        inferenceConfig={"maxTokens": 4000},
+    )
+    usage = response.get("usage", {})
+    tokens = {
+        "input": usage.get("inputTokens", 0),
+        "cached": usage.get("cacheReadInputTokens", 0),
+        "output": usage.get("outputTokens", 0),
+    }
+    blocks = response["output"]["message"]["content"]
+    tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
+    if tool is None:
+        raise DirectError("모델이 SQL을 쓰지 않았습니다.")
+    try:
+        return WrittenSql.model_validate(tool["input"]), tokens
+    except ValidationError as error:
+        raise DirectError(f"SQL 답이 형식에 맞지 않습니다: {error}") from error
+
+
+def unkept_rules(snapshot: KnowledgeSnapshot, sql: str, tables: set[str]) -> list[str]:
+    """Tables the SQL reads whose rule it seems to leave out: the rule's column is nowhere
+    in it. A hint for the reader, not a proof either way."""
+    lowered = sql.lower()
+    said = []
+    for table in snapshot.tables:
+        if f"{table.database}.{table.name}" not in tables:
+            continue
+        for column in table.columns:
+            if column.excludes_rows_when is not None and column.name.lower() not in lowered:
+                said.append(
+                    f"{table.label or table.name}의 규칙({column.label or column.name} = "
+                    f"{column.excludes_rows_when}인 행 제외)이 SQL에 보이지 않습니다."
+                )
+    return said
+
+
+def answer_directly(
+    question: str,
+    snapshot: KnowledgeSnapshot,
+    *,
+    client: Any,
+    model_id: str,
+    run_sql: Callable[[str, str], QueryResult],
+    today: date,
+    history: list[dict[str, str]] | None = None,
+    examples: list[dict[str, str]] | None = None,
+) -> PathAnswer:
+    """SQL the model writes, run once and, when it fails, written again once."""
+    known = {f"{t.database}.{t.name}": t.id for t in snapshot.tables}
+    tokens: dict[str, int] = {}
+    failed: tuple[str, str] | None = None
+    last_error = ""
+    for _ in range(2):
+        try:
+            written, used = write_sql(
+                question,
+                snapshot,
+                client,
+                model_id,
+                today,
+                history=history,
+                examples=examples,
+                failed=failed,
+            )
+        except DirectError as error:
+            return PathAnswer(status="failed", message=str(error), tokens=tokens)
+        tokens = {k: tokens.get(k, 0) + v for k, v in used.items()}
+        if not written.answerable:
+            return PathAnswer(status="not_answerable", message=written.reason, tokens=tokens)
+        sql = written.sql.strip().rstrip(";")
+        try:
+            tables = read_only_tables(sql)
+            base = next(known[t] for t in sorted(tables) if t in known)
+            found = run_sql(base, sql)
+        except (NotReadOnly, StopIteration) as error:
+            last_error = f"읽기 전용 SELECT 한 문장이 아니거나 아는 테이블이 없습니다: {error}"
+        except QueryFailed as error:
+            last_error = f"실행 실패: {error}"
+        else:
+            pretty = sqlglot.parse_one(sql, dialect="trino").sql(dialect="trino", pretty=True)
+            return PathAnswer(
+                status="answered",
+                sql=pretty,
+                columns=found.columns,
+                rows=found.rows,
+                notes=[
+                    *([written.reason] if written.reason else []),
+                    *unkept_rules(snapshot, sql, tables),
+                ],
+                tokens=tokens,
+                scanned_bytes=found.scanned_bytes,
+            )
+        failed = (sql, last_error)
+    return PathAnswer(
+        status="failed", sql=failed[0] if failed else "", message=last_error, tokens=tokens
+    )

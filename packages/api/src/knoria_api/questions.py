@@ -10,7 +10,7 @@ version by an editor.
 
 import json
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Annotated, Any, Protocol
@@ -31,6 +31,7 @@ from knoria_api.change_store import (
 )
 from knoria_api.knowledge import Knowledge
 from knoria_api.knowledge_store import KnowledgeRepository, load_snapshot
+from knoria_api.paths import Translate, sparql_path
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.question_store import (
     Conversation,
@@ -47,7 +48,9 @@ from knoria_core.knowledge.edit import TermAdd, apply_changes
 from knoria_core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from knoria_core.knowledge.steward import Check, MeasureInput, measure
 from knoria_core.query.answer import Answer, answer
+from knoria_core.query.direct import answer_directly
 from knoria_core.query.firewall import EVERYTHING, DataScope, guard_sql, visible
+from knoria_core.query.path import Path, PathAnswer
 from knoria_core.query.terms import (
     term_from_assumption,
     term_from_option,
@@ -89,6 +92,10 @@ class QuestionRunner:
     changes: ChangeRepository = field(default_factory=InMemoryChangeRepository)
     # What of the data each member may read: (project, user) -> scope.
     scopes: Callable[[str, str], DataScope] = lambda _project, _user: EVERYTHING
+    # SPARQL -> SQL through Ontop, where it is deployed: the path after the QuerySpec.
+    translate: Translate | None = None
+    # Whether a question the earlier paths cannot answer goes on to SQL the model writes.
+    direct: bool = True
 
     def run(self, event: dict[str, Any]) -> dict[str, Any]:
         question = self.questions.get(event["project_id"], event["question_id"])
@@ -118,13 +125,21 @@ class QuestionRunner:
             for q in self.questions.in_conversation(question.project_id, question.conversation_id)
             if q.asked_at < question.asked_at and q.status in {"answered", "clarified"}
         ][-4:]
+        scope = self.scopes(question.project_id, question.asked_by)
+
+        def on_path(engine: str) -> None:
+            # The path now trying, for the person watching the question run.
+            self.questions.put(question.model_copy(update={"stage": engine}))
+
         result = self.ask(
             question.project_id,
             question.question,
             snapshot,
             earlier,
-            self.scopes(question.project_id, question.asked_by),
+            scope,
             answered=[{"term": t.term, "meaning": t.meaning} for t in answered],
+            later=self.later(question.project_id, scope, earlier),
+            on_path=on_path,
         )
         return question.model_copy(
             update={
@@ -268,6 +283,8 @@ class QuestionRunner:
         history: list[dict[str, str]] | None = None,
         scope: DataScope = EVERYTHING,
         answered: list[dict[str, str]] | None = None,
+        later: Sequence[Path] = (),
+        on_path: Callable[[str], None] | None = None,
     ) -> Answer:
         return answer(
             text,
@@ -278,7 +295,45 @@ class QuestionRunner:
             today=datetime.now(LOCAL_ZONE).date(),
             history=history,
             answered=answered,
+            later=later,
+            on_path=on_path,
         )
+
+    def later(
+        self, project_id: str, scope: DataScope, history: list[dict[str, str]] | None = None
+    ) -> list[Path]:
+        """The paths after the QuerySpec, each over the person's scope: Ontop where it is
+        deployed, then SQL the model writes."""
+        today = datetime.now(LOCAL_ZONE).date()
+
+        def run_sql(snapshot: KnowledgeSnapshot) -> Callable[[str, str], QueryResult]:
+            return self.sql_runner(project_id, snapshot, scope)
+
+        paths = []
+        if self.translate is not None:
+            ontop = sparql_path(
+                client=self.model_client(),
+                model_id=self.model_id,
+                today=today,
+                translate=self.translate,
+                run_sql=run_sql,
+            )
+            paths.append(Path("ontop", ontop))
+        if self.direct:
+
+            def direct(text: str, snapshot: KnowledgeSnapshot) -> PathAnswer:
+                return answer_directly(
+                    text,
+                    snapshot,
+                    client=self.model_client(),
+                    model_id=self.model_id,
+                    run_sql=run_sql(snapshot),
+                    today=today,
+                    history=history,
+                )
+
+            paths.append(Path("direct", direct))
+        return paths
 
     def sql_runner(
         self, project_id: str, snapshot: KnowledgeSnapshot, scope: DataScope = EVERYTHING

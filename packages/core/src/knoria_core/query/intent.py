@@ -104,9 +104,12 @@ Rules:
 - When you tie a word to the catalog by your own reading, not through `terms` or an
   exact label or synonym, answer and list it in `assumed_terms`: the user confirms it
   once, and it becomes a term.
-- If the question cannot be answered from this catalog for another reason (a shape of
-  calculation it does not support), set answerable=false and explain in Korean what
-  is missing. Do not guess tables or columns.
+- If the question cannot be answered from this catalog for another reason, set
+  answerable=false and explain in Korean what is missing. When the data is there but
+  these fields cannot say the calculation, name its shape in `unsupported`, short and
+  without the data's own words: another path answers it, and the shapes named most
+  are the ones the spec learns next. Never force a question into fields that do not
+  mean it. Do not guess tables or columns.
 """
 
 

@@ -1,0 +1,74 @@
+import { render, screen } from '@testing-library/react';
+import type { Answer, Question } from '../../lib/questions';
+import { AnswerCard } from './AnswerCard';
+
+const answer: Answer = {
+  question: '대상별 소요일 중앙값',
+  status: 'answered',
+  spec: null,
+  engine: 'direct',
+  fallthrough: [
+    {
+      engine: 'queryspec',
+      kind: 'shape',
+      reason: '표현할 수 없음',
+      shape: '집계한 값을 다시 집계',
+    },
+    { engine: 'ontop', kind: 'failed', reason: '번역 실패' },
+  ],
+  sql: 'SELECT 1',
+  columns: ['값'],
+  rows: [['1']],
+  notes: [],
+  message: '',
+  clarification: null,
+  knowledge_version: 3,
+  elapsed_ms: {},
+  scanned_bytes: 0,
+};
+
+const question = (over: Partial<Question>): Question => ({
+  id: 'q1',
+  conversation_id: 'c1',
+  question: '대상별 소요일 중앙값',
+  asked_at: '2026-09-25T00:00:00Z',
+  finished_at: '2026-09-25T00:00:09Z',
+  status: 'answered',
+  answer,
+  error: '',
+  term_answer: null,
+  knowledge_added: null,
+  remembered: [],
+  ...over,
+});
+
+test('an answer the model wrote the SQL for says so, and a running question says which path it tries', () => {
+  const { rerender } = render(<AnswerCard question={question({})} />);
+  expect(screen.getByText(/모델이 직접 쓴 SQL로 답했습니다/)).toBeInTheDocument();
+
+  rerender(<AnswerCard question={question({ status: 'running', stage: 'ontop', answer: null })} />);
+  expect(screen.getByText(/Ontop으로 다시 풀어보는 중/)).toBeInTheDocument();
+});
+
+test('a question no path answered lists each path and why', () => {
+  render(
+    <AnswerCard
+      question={question({
+        status: 'not_answerable',
+        error: '답할 수 없습니다',
+        answer: {
+          ...answer,
+          status: 'not_answerable',
+          engine: 'queryspec',
+          fallthrough: [
+            ...answer.fallthrough!,
+            { engine: 'direct', kind: 'not_answerable', reason: '데이터 없음' },
+          ],
+        },
+      })}
+    />,
+  );
+  expect(screen.getByText('집계한 값을 다시 집계', { exact: false })).toBeInTheDocument();
+  expect(screen.getByText('번역 실패')).toBeInTheDocument();
+  expect(screen.getByText('데이터 없음')).toBeInTheDocument();
+});

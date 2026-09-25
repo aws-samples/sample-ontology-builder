@@ -63,6 +63,29 @@ export default {
     sql: 'Ontop が作成した SQL',
     result: 'Ontop の結果',
   },
+  paths: {
+    tryingOntop: 'QuerySpecで表せないため、Ontopで解き直しています',
+    tryingDirect: '先の経路で答えられないため、モデルがSQLを直接書いています',
+    byOntop: 'QuerySpecで表せないため、Ontopの経路で答えました',
+    byDirect:
+      'モデルが直接書いたSQLで答えました。検証済みの経路(QuerySpec)ではないため、根拠のSQLを確認してください',
+    summaryOntop: 'SPARQL → Ontop → SQL · 知識 v{{version}}',
+    summaryDirect: 'モデルが直接書いたSQL · 知識 v{{version}}',
+    before: '先の経路',
+    beforeNote: '先に試して答えられなかった経路とその理由',
+    directSql: 'モデルが書いたSQL',
+    directNote: '同じ知識と規則を見て書き、同じ権限チェックを通して実行しました',
+    engine: { queryspec: 'QuerySpec', ontop: 'Ontop', direct: '直接書いたSQL' },
+    kind: {
+      shape: '表せない計算',
+      not_answerable: '答えられないと判断',
+      compile: 'SQLにできなかった',
+      run: '実行に失敗',
+      empty: '数値がすべて空',
+      intent: '解釈に失敗',
+      failed: '失敗',
+    },
+  },
   steward: {
     tools: {
       look_up: 'ナレッジを確認',

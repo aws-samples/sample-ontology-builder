@@ -14,6 +14,7 @@ from knoria_api.questions import QuestionRunner
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables, same_result
+from knoria_core.query.path import PathAnswer
 
 SAMPLE_ROWS = 5
 
@@ -37,8 +38,8 @@ class EngineResult(BaseModel):
     answer_sample: list[list[str | None]] = []
 
 
-# (question, snapshot) -> (status, sparql, sql, result or None, message)
-OntopEngine = Callable[[str, KnowledgeSnapshot], tuple[str, str, str, QueryResult | None, str]]
+# A path after the QuerySpec, scored on its own: (question, snapshot) -> its answer.
+Engine = Callable[[str, KnowledgeSnapshot], PathAnswer]
 
 
 class CaseResult(BaseModel):
@@ -78,7 +79,7 @@ def evaluate(
     cases: list[EvalCase],
     *,
     workers: int = 4,
-    ontop: OntopEngine | None = None,
+    ontop: Engine | None = None,
 ) -> EvaluationReport:
     snapshot = runner.snapshot(project_id)
     started = datetime.now(UTC)
@@ -97,7 +98,7 @@ def _case(
     project_id: str,
     snapshot: KnowledgeSnapshot,
     case: EvalCase,
-    ontop: OntopEngine | None,
+    ontop: Engine | None,
 ) -> CaseResult:
     result = CaseResult(
         id=case.id, question=case.question, tags=case.tags, status="failed", match=False
@@ -132,19 +133,19 @@ def _case(
 
 
 def _ontop_case(
-    engine: OntopEngine, case: EvalCase, snapshot: KnowledgeSnapshot, gold: QueryResult
+    engine: Engine, case: EvalCase, snapshot: KnowledgeSnapshot, gold: QueryResult
 ) -> EngineResult:
     try:
-        status, sparql, sql, found, message = engine(case.question, snapshot)
+        got = engine(case.question, snapshot)
     except Exception as error:
         return EngineResult(status="failed", message=f"{type(error).__name__}: {error}"[:500])
-    rows = found.rows if found else []
+    answered = got.status == "answered"
     return EngineResult(
-        status=status,
-        match=found is not None and same_result(gold, found),
-        sparql=sparql,
-        sql=sql,
-        message=message[:500],
-        answer_rows=len(rows),
-        answer_sample=rows[:SAMPLE_ROWS],
+        status=got.status,
+        match=answered and same_result(gold, QueryResult(got.columns, got.rows, 0)),
+        sparql=got.source,
+        sql=got.sql,
+        message=got.message[:500],
+        answer_rows=len(got.rows),
+        answer_sample=got.rows[:SAMPLE_ROWS],
     )

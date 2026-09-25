@@ -60,6 +60,29 @@ export default {
     sql: 'Ontop이 만든 SQL',
     result: 'Ontop 결과',
   },
+  paths: {
+    tryingOntop: 'QuerySpec로 표현되지 않아 Ontop으로 다시 풀어보는 중',
+    tryingDirect: '앞선 경로로 답하지 못해 모델이 SQL을 직접 쓰는 중',
+    byOntop: 'QuerySpec로 표현되지 않아 Ontop 경로로 답했습니다',
+    byDirect:
+      '모델이 직접 쓴 SQL로 답했습니다. 검증된 경로(QuerySpec)가 아니니 근거의 SQL을 확인하세요',
+    summaryOntop: 'SPARQL → Ontop → SQL · 지식 v{{version}}',
+    summaryDirect: '모델이 직접 쓴 SQL · 지식 v{{version}}',
+    before: '앞선 경로',
+    beforeNote: '먼저 시도했지만 답하지 못한 경로와 그 이유',
+    directSql: '모델이 쓴 SQL',
+    directNote: '같은 지식과 규칙을 보고 썼고, 같은 권한 검사를 거쳐 실행했습니다',
+    engine: { queryspec: 'QuerySpec', ontop: 'Ontop', direct: '직접 쓴 SQL' },
+    kind: {
+      shape: '표현할 수 없는 계산',
+      not_answerable: '답할 수 없다고 판단',
+      compile: 'SQL로 만들지 못함',
+      run: '실행 실패',
+      empty: '수치가 모두 비어 있음',
+      intent: '해석 실패',
+      failed: '실패',
+    },
+  },
   steward: {
     tools: {
       look_up: '지식 살펴보기',

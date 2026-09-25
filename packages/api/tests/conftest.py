@@ -148,11 +148,12 @@ class FakeSourceQueries:
 
     def __init__(self):
         self.sql: list[str] = []
+        self.result = QueryResult([], [], 0)
 
     def __call__(self, source, consume):
         def query(sql):
             self.sql.append(sql)
-            return QueryResult([], [], 0)
+            return self.result
 
         return query
 

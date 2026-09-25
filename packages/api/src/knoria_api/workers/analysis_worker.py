@@ -2,6 +2,7 @@
 or answers a question."""
 
 import time
+from datetime import datetime
 from functools import cache
 from typing import Any
 
@@ -16,6 +17,7 @@ from knoria_api.document_store import DynamoDocumentRepository, S3DocumentFiles
 from knoria_api.evaluation import EvalCase, evaluate
 from knoria_api.knowledge_store import DynamoKnowledgeRepository
 from knoria_api.ontop_engine import ontop_engine
+from knoria_api.paths import lambda_translator, sparql_path
 from knoria_api.project_deletion import (
     DynamoRecords,
     ProjectEraser,
@@ -24,7 +26,7 @@ from knoria_api.project_deletion import (
     graph_dropper,
 )
 from knoria_api.question_store import DynamoQuestionRepository, OntopRun
-from knoria_api.questions import QuestionRunner
+from knoria_api.questions import LOCAL_ZONE, QuestionRunner
 from knoria_api.repository import DynamoProjectRepository
 from knoria_api.settings import get_settings
 from knoria_api.source_store import DynamoSourceRepository
@@ -89,6 +91,11 @@ def _questions() -> QuestionRunner:
         model_id=settings.llm_model_id,
         changes=DynamoChangeRepository(settings.table_name),
         scopes=DynamoProjectRepository(settings.table_name).scope_of,
+        translate=(
+            lambda_translator(settings.ontop_function_name)
+            if settings.ontop_function_name
+            else None
+        ),
     )
 
 
@@ -149,30 +156,40 @@ def _measure(event: dict[str, Any]) -> dict[str, Any]:
 
 
 def _compare(event: dict[str, Any]) -> dict[str, Any]:
-    """Answer a question through Ontop too, and say whether it agrees with the answer."""
+    """Answer a question through Ontop too, and say whether it agrees with the answer.
+
+    Over what its person may see, as the answer itself was: their knowledge, their scope.
+    """
     runner = _questions()
     question = runner.questions.get(event["project_id"], event["question_id"])
-    settings = get_settings()
     started = time.monotonic()
     try:
-        if not settings.ontop_function_name:
+        if runner.translate is None:
             raise LookupError("Ontop이 배포되지 않았습니다.")
-        snapshot = runner.snapshot(question.project_id)
-        engine = ontop_engine(runner, question.project_id, settings.ontop_function_name)
-        status, sparql, sql, found, message = engine(question.question, snapshot)
+        scope = runner.scopes(question.project_id, question.asked_by)
+        snapshot = runner.snapshot(question.project_id, question.asked_by)
+        engine = sparql_path(
+            client=runner.model_client(),
+            model_id=runner.model_id,
+            today=datetime.now(LOCAL_ZONE).date(),
+            translate=runner.translate,
+            run_sql=lambda known: runner.sql_runner(question.project_id, known, scope),
+        )
+        got = engine(question.question, snapshot)
         answer = question.answer
+        found = QueryResult(got.columns, got.rows, 0) if got.status == "answered" else None
         same = (
             same_result(found, QueryResult(answer.columns, answer.rows, 0))
             if found is not None and answer is not None
             else None
         )
         run = OntopRun(
-            status=status,
-            sparql=sparql,
-            sql=sql,
-            columns=found.columns if found else [],
-            rows=found.rows[:200] if found else [],
-            message=message,
+            status=got.status,
+            sparql=got.source,
+            sql=got.sql,
+            columns=got.columns,
+            rows=got.rows[:200],
+            message=got.message or " ".join(got.notes),
             same_as_answer=same,
         )
     except Exception as error:
