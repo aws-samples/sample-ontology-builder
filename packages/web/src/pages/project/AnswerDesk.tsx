@@ -266,18 +266,23 @@ function BasisTab({
   );
 }
 
-/** An answer being made, and nothing yet on the desk: a line and a shimmer, no more. */
+/** The Knoria mark, turning its ring while an answer is made. */
+function MarkLoading({ size = 'large' }: { size?: 'large' | 'small' }) {
+  return (
+    <span className="desk-mark-loading" data-size={size} aria-hidden="true">
+      <span className="desk-mark-ring" />
+      <img src="/brand-mark.svg" alt="" />
+    </span>
+  );
+}
+
+/** An answer being made, and nothing yet on the desk: the mark and a line. */
 function DeskWaiting() {
   const { t } = useTranslation('project');
   return (
     <div className="desk-waiting" role="status">
-      <p>
-        <span className="activity-dot" aria-hidden="true" />
-        {t('desk.waiting.making')}
-      </p>
-      <span className="desk-waiting-bar" aria-hidden="true" />
-      <span className="desk-waiting-bar short" aria-hidden="true" />
-      <span className="desk-waiting-bar" aria-hidden="true" />
+      <MarkLoading />
+      <p>{t('desk.waiting.making')}</p>
     </div>
   );
 }
@@ -311,8 +316,9 @@ export function AnswerDesk({
   const answer = picked?.answer;
   // Nothing to work on: the desk is not there, until an answer is being made.
   if (!picked || !answer) {
+    // Shown only if the answer takes a while: a greeting's reply comes before it would.
     return waiting ? (
-      <aside className="answer-desk" aria-label={t('desk.title')}>
+      <aside className="answer-desk desk-only-waiting" aria-label={t('desk.title')}>
         <DeskWaiting />
       </aside>
     ) : null;
@@ -322,7 +328,7 @@ export function AnswerDesk({
     <aside className="answer-desk" aria-label={t('desk.title')}>
       {waiting && (
         <p className="desk-making" role="status">
-          <span className="activity-dot" aria-hidden="true" />
+          <MarkLoading size="small" />
           {t('desk.waiting.next')}
         </p>
       )}
