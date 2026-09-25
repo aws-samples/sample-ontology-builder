@@ -31,7 +31,10 @@ not answer. Rows the knowledge's own rules leave out (excluded rows) are not a
 difference, and a measure that names a published metric computes it as the project
 defined it: do not doubt the column or filters it uses. Do not judge the data's values,
 naming, rounding, ordering or style; a reasonable reading of an open question answers
-it. When unsure, it answers.
+it. Output names like d0, d1, m0 are only positions (d for the breakdown, m for the
+figures) and are named again from an inner query to the one over it: a renamed alias is
+no mistake. When your own reading finds the result computes what was asked, it answers;
+when unsure, it answers.
 """
 
 

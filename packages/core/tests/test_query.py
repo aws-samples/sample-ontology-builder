@@ -2504,7 +2504,8 @@ def test_a_funnel_counts_the_subjects_reaching_each_step_after_the_one_before():
     )
     compiled = compile_spec(SNAPSHOT, spec)
     sql = _parses(compiled.sql)
-    assert 'min(CASE WHEN t0."user_type_cd" = \'NEW\' THEN t0."payment_time" END) AS s1' in sql
+    assert 'WHERE t1."guid" IS NOT NULL AND t1."user_type_cd" = \'NEW\'' in sql
+    assert 'LEFT JOIN (SELECT t2."guid" AS k, min(' in sql and "f2 ON f2.k = f1.k" in sql
     assert (
         "WHEN 3 THEN s1 IS NOT NULL AND s2 IS NOT NULL AND s3 IS NOT NULL AND s2 >= s1 AND s3 >= s2"
         in sql
@@ -2525,3 +2526,36 @@ def test_a_funnel_counts_the_subjects_reaching_each_step_after_the_one_before():
         today=date(2026, 9, 24),
     )
     assert (result.columns, result.rows) == (compiled.labels, [["1", "신규", "10", "1.0"]])
+
+
+def test_a_funnels_steps_may_lie_in_different_tables():
+    from knoria_core.query.spec import Funnel, Step
+
+    refunds = TableKnowledge(
+        id="dw.refunds",
+        source_id="s",
+        database="dw",
+        name="refunds",
+        role="event",
+        columns=[
+            ColumnKnowledge(name="guid", type="string", role="identifier"),
+            ColumnKnowledge(name="refunded_at", type="timestamp", role="time"),
+        ],
+    )
+    snapshot = SNAPSHOT.model_copy(update={"tables": [*SNAPSHOT.tables, refunds]})
+    spec = QuerySpec(
+        answerable=True,
+        funnel=Funnel(
+            table="dw.sales",
+            subject="guid",
+            time="payment_time",
+            steps=[
+                Step(label="결제"),
+                Step(label="환불", table="dw.refunds", time="refunded_at"),
+            ],
+        ),
+    )
+    sql = _parses(compile_spec(snapshot, spec).sql)
+    assert 'min(t2."refunded_at") AS s FROM "dw"."refunds" t2' in sql
+    paid = 'min(try(CAST(CAST(t1."payment_time" AS VARCHAR) AS TIMESTAMP))) AS s FROM "dw"."sales" t1'
+    assert paid in sql

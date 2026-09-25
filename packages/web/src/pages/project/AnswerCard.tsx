@@ -13,6 +13,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import i18n from '../../i18n';
 import { Dialog } from '../../components/Dialog';
+import { SqlView } from '../../components/SqlView';
 import { formatBytes } from '../../lib/analyses';
 import { compactKo, fullKo, toNumber } from '../../lib/format';
 import type { Answer, ClarifyReply, Fallthrough, Question } from '../../lib/questions';
@@ -268,7 +269,7 @@ function Evidence({ question, onCompare }: { question: Question; onCompare?: () 
                 title={answer.engine === 'direct' ? t('paths.directSql') : t('ontop.sql')}
                 note={answer.engine === 'direct' ? t('paths.directNote') : undefined}
               >
-                <pre>{answer.sql_pretty || answer.sql}</pre>
+                <SqlView sql={answer.sql} />
               </Step>
               <Step
                 n={answer.source ? 4 : 3}
@@ -366,7 +367,7 @@ function Evidence({ question, onCompare }: { question: Question; onCompare?: () 
                   </details>
                 </Step>
                 <Step n={3} title={t('evidence.compile')} note={t('evidence.compileNote')}>
-                  <pre>{answer.sql_pretty || answer.sql}</pre>
+                  <SqlView sql={answer.sql} />
                 </Step>
                 <Step n={4} title={t('evidence.run')} note={t('evidence.runNote')}>
                   <p className="pipeline-run">
