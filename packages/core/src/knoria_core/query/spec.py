@@ -101,6 +101,50 @@ class During(BaseModel):
     filters: list[Condition] = Field(default=[], description="고를 기간 행의 조건 (그 테이블 컬럼)")
 
 
+class Gap(BaseModel):
+    """The time from each row to the one before it of the same subject (days between a
+    player's purchases), on the measure's own table."""
+
+    by: str = Field(description="행의 시간 컬럼 (측정값 테이블)")
+    per: str = Field(description="같은 대상을 가리키는 컬럼 (측정값 테이블, 예: 대상 id)")
+    unit: Literal["day", "hour", "minute"] = "day"
+
+
+class Presence(BaseModel):
+    """Whether the counted row's subject has rows in a table, the same one or another, for
+    one measure: those active again, a period later (of this month's players, those who
+    come back the next)."""
+
+    table: str = Field(description="행이 있는지 볼 테이블 (database.table, 세는 테이블이어도 된다)")
+    filters: list[Condition] = Field(default=[], description="그 테이블의 행 조건")
+    present: bool = Field(default=True, description="true: 있는 대상만, false: 없는 대상만")
+    subject: str | None = Field(
+        default=None, description="대상 테이블. 비우면 세는 컬럼이 가리키는 대상"
+    )
+    date: str | None = Field(
+        default=None,
+        description="그 테이블의 날짜 컬럼: 이 행의 기간으로부터 after 기간 뒤에 행이 있는지 볼 때",
+    )
+    of: ColumnRef | None = Field(default=None, description="이 행의 날짜 컬럼 (date와 함께)")
+    grain: Literal["day", "week", "month"] = "month"
+    after: int = Field(default=1, description="몇 기간 뒤 (다음 달이면 1)")
+
+
+class Step(BaseModel):
+    label: str = Field(description="단계 이름 (예: 가입, 첫 로그인, 첫 결제)")
+    filters: list[Condition] = Field(description="이 단계의 행을 가리키는 조건 (퍼널 테이블 컬럼)")
+
+
+class Funnel(BaseModel):
+    """How many subjects reach each step of an ordered sequence of rows, each step after
+    the one before it."""
+
+    table: str = Field(description="단계의 행들이 있는 테이블 (database.table)")
+    subject: str = Field(description="대상을 가리키는 컬럼 (예: 대상 id)")
+    time: str = Field(description="행의 시간 컬럼")
+    steps: list[Step] = Field(min_length=2, max_length=10)
+
+
 class Derived(BaseModel):
     """A figure made from the other measures after they are aggregated."""
 
@@ -142,6 +186,11 @@ class Measure(BaseModel):
     by: str | None = Field(
         default=None, description="first·last의 순서 컬럼 (같은 테이블의 시간 컬럼)"
     )
+    presence: list[Presence] = Field(
+        default=[],
+        description="이 측정값에만 걸리는 존재 조건: 같은 대상이 어떤 테이블에 (다음 기간에) "
+        "행이 있는 경우만 (예: 리텐션의 분자)",
+    )
     filters: list[Condition] = Field(
         default=[],
         description="이 측정값에만 걸리는 조건: 조건을 만족하는 행만 세거나 더할 때 "
@@ -154,6 +203,11 @@ class Measure(BaseModel):
         default=None,
         description="다른 측정값들로 만든 값(차이·비중·누적·증감률 등). "
         "이때 metric·aggregation은 비운다",
+    )
+    gap: Gap | None = Field(
+        default=None,
+        description="행마다 같은 대상의 직전 행까지의 시간을 값으로 삼아 aggregation으로 집계 "
+        "(예: 결제 간 평균 간격). table은 그 행들의 테이블, column은 비움",
     )
     between: Between | None = Field(
         default=None,
@@ -206,6 +260,11 @@ class Dimension(BaseModel):
     )
     time_grain: Literal["day", "week", "month", "year"] | None = Field(
         default=None, description="시간 컬럼을 일·주·월·연 단위로 묶을 때"
+    )
+    fill: bool = Field(
+        default=False,
+        description="time_grain 기준에서 행이 없는 구간도 0으로 채워 보일 때 "
+        "(시간 기준 하나일 때만)",
     )
 
 
@@ -314,6 +373,11 @@ class QuerySpec(BaseModel):
     )
     clarify: Clarification | None = Field(
         default=None, description="모르는 말이 있어 되물어야 할 때. 이때 answerable=false"
+    )
+    funnel: Funnel | None = Field(
+        default=None,
+        description="순서 있는 단계마다 도달한 대상 수 (앞 단계 뒤에 도달한 대상만). 있으면 "
+        "measures·dimensions는 비운다",
     )
     during: During | None = Field(
         default=None,

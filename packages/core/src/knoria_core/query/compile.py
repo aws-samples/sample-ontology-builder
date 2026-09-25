@@ -39,8 +39,10 @@ from knoria_core.query.spec import (
     Between,
     Condition,
     During,
+    Gap,
     Measure,
     Membership,
+    Presence,
     QuerySpec,
     Window,
 )
@@ -61,6 +63,9 @@ class Compiled:
     code_columns: dict[str, str] = field(default_factory=dict)
     # Output column -> name column selected beside it (as `<column>_name`).
     name_columns: dict[str, str] = field(default_factory=dict)
+    # The columns' names, for a query whose rows are not the spec's breakdown and
+    # measures (a funnel's steps): the answer shows them as they are.
+    labels: list[str] = field(default_factory=list)
 
 
 def _alias(index: int) -> str:
@@ -190,7 +195,7 @@ def _as_time(table: TableKnowledge, column: str, ref: str) -> str:
 
 def _grain_sql(table: TableKnowledge, ref: str, column: str, grain: str) -> str:
     kind = column_type(table, column).lower()
-    value = ref if kind.startswith(("date", "timestamp")) else f"date(substr({ref}, 1, 10))"
+    value = ref if kind.startswith(("date", "timestamp")) else f"try(date(substr({ref}, 1, 10)))"
     return f"date_trunc('{grain}', {value})"
 
 
@@ -228,6 +233,27 @@ def _subject_key(
     distinct players: the player), else the nearest. Two left equally near (a player and
     a game both tie the two tables) are not chosen between: it says so.
     """
+    base = snapshot.table(base_id)
+    other = snapshot.table(other_id)
+
+    def identifiers(table: TableKnowledge) -> set[str]:
+        return {c.name for c in table.columns if c.role == "identifier" and not c.partition_key}
+
+    # The counted rows' own subject, named alike in the other table (a player's id in both):
+    # tied on it directly, whatever else the two join through.
+    direct = sorted(identifiers(base) & identifiers(other) & counted)
+    if not subject and len(direct) == 1:
+        [column] = direct
+        # Named, when the knowledge knows its entity, as that entity (the players).
+        entity = next(
+            (
+                (j.parent_table, dict(j.pairs)[column])
+                for j in snapshot.joins
+                if j.child_table == base_id and len(j.pairs) == 1 and column in dict(j.pairs)
+            ),
+            (base_id, column),
+        )
+        return column, *entity
     named = {
         join.parent_table
         for join in snapshot.joins
@@ -254,14 +280,7 @@ def _subject_key(
         candidates = [c for c in candidates if c[2] in named] or candidates
     if not candidates:
         # No join between them: an identifier both tables name alike (guid and guid).
-        other = snapshot.table(other_id)
-        base = snapshot.table(base_id)
-        mine = {c.name for c in base.columns if c.role == "identifier" and not c.partition_key}
-        alike = sorted(
-            c.name
-            for c in other.columns
-            if c.role == "identifier" and c.name in mine and not c.partition_key
-        )
+        alike = sorted(identifiers(base) & identifiers(other))
         # The one the figures count, else the one the knowledge knows as an entity's key
         # (it joins the counted rows to a table of that entity).
         keyed = {c for j in snapshot.joins if j.child_table == base_id for c, _ in j.pairs}
@@ -358,6 +377,57 @@ def _membership_group(
         f"{alias} ON {alias}.k = {key}"
     )
     return f"CASE WHEN {alias}.k IS NOT NULL THEN '있음' ELSE '없음' END"
+
+
+def _presence_sql(
+    snapshot: KnowledgeSnapshot,
+    base_id: str,
+    presence: Presence,
+    column_of: Callable[[str, str], str],
+    counted: set[str],
+    index: int,
+) -> tuple[str, str, str]:
+    """The join to the subjects (and periods) a table holds rows for, the condition a
+    measure keeps its rows by, and how the answer says it."""
+    other = snapshot.table(presence.table)
+    found = _subject_key(snapshot, base_id, other.id, presence.subject, counted, "행이 있는지 볼")
+    if found is None:
+        raise CompileError(
+            f"{_table_label(snapshot, other.id)}의 행을 세는 대상과 이을 키가 없습니다."
+        )
+    child, subject, key = found
+    alias = f"h{index}"
+    keys = [f"{ident(child)} AS k"]
+    on = [f"{alias}.k = {column_of(subject, key)}"]
+    later = ""
+    if presence.date:
+        if presence.of is None:
+            raise CompileError("다음 기간을 보려면 이 행의 날짜(of)가 필요합니다.")
+        grain = presence.grain
+        theirs = _as_day(other, presence.date, ident(presence.date))
+        keys.append(f"date_trunc('{grain}', {theirs}) AS p")
+        own = presence.of
+        mine = _as_day(snapshot.table(own.table), own.column, column_of(own.table, own.column))
+        on.append(
+            f"{alias}.p = date_add('{grain}', {presence.after}, date_trunc('{grain}', {mine}))"
+        )
+        unit = {"day": "일", "week": "주", "month": "달"}[grain]
+        later = f" {presence.after}{unit} 뒤에"
+    kept = [f"{ident(child)} IS NOT NULL"] + [
+        condition_sql(other, c.column, c.op, c.value) for c in presence.filters
+    ]
+    joined = (
+        f"LEFT JOIN (SELECT DISTINCT {', '.join(keys)} FROM "
+        f"{ident(other.database)}.{ident(other.name)} WHERE {' AND '.join(kept)}) {alias} "
+        f"ON {' AND '.join(on)}"
+    )
+    state = "있는" if presence.present else "없는"
+    condition = f"{alias}.k IS {'NOT ' if presence.present else ''}NULL"
+    return (
+        joined,
+        condition,
+        f"{_table_label(snapshot, other.id)}에{later} 행이 {state} 대상만 셌습니다.",
+    )
 
 
 _DURING = "p0"
@@ -499,6 +569,10 @@ def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
 
 
 def _compile(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
+    if spec.answerable and spec.funnel is not None:
+        from knoria_core.query.funnel import compile_funnel
+
+        return compile_funnel(snapshot, spec)
     if not spec.answerable or not (spec.measures or spec.dimensions):
         raise CompileError(spec.reason or "무엇을 계산할지 정하지 못했습니다.")
     if not spec.measures:
@@ -607,6 +681,7 @@ def compile_single(
         joins_sql.append(joined)
         notes.append(said)
 
+    gaps: list[tuple[str, Gap]] = []
     select, group = [], []
     code_columns: dict[str, str] = {}
     name_columns: dict[str, str] = {}
@@ -817,6 +892,13 @@ def compile_single(
             )
             for c in measure.filters
         ]
+        for presence in measure.presence:
+            joined, condition, said = _presence_sql(
+                snapshot, base_id, presence, column_of, counted, len(joins_sql)
+            )
+            joins_sql.append(joined)
+            own.append(condition)
+            notes.append(f"{measure.label}: {said}")
         if measure.window:
             condition, said = window_sql(measure.window)
             own.append(condition)
@@ -831,6 +913,20 @@ def compile_single(
             if measure.aggregation is None:
                 raise CompileError("임시 집계에는 집계 방법이 필요합니다.")
             target = column_of(base_id, measure.column) if measure.column else "*"
+            if measure.gap:
+                # Read from the rows below, each carrying its time since the one before.
+                if measure.table != base_id:
+                    raise CompileError(
+                        f"{measure.label}: 간격은 측정값 테이블의 행 사이에서 셉니다."
+                    )
+                name = f"gap{len(gaps)}"
+                gaps.append((name, measure.gap))
+                target = f"{base_alias}.{ident(name)}"
+                unit = {"day": "일", "hour": "시간", "minute": "분"}[measure.gap.unit]
+                notes.append(
+                    f"{measure.label}: 같은 {measure.gap.per}의 직전 행부터 이 행까지 {unit} 수를 "
+                    "행마다 계산했습니다 (대상의 첫 행은 빼고)."
+                )
             if measure.between:
                 target, said = between_sql(measure.between)
                 notes.append(f"{measure.label}: {said}를 행마다 계산했습니다.")
@@ -934,7 +1030,22 @@ def compile_single(
         latest = ", ".join(f"{k}={v}" for k, v in base.latest_partition.items())
         notes.append(f"기간을 지정하지 않아 최신 데이터({latest}) 기준입니다.")
 
-    sql = f"SELECT {', '.join(select)} FROM {ident(base.database)}.{ident(base.name)} {alias}"
+    source = f"{ident(base.database)}.{ident(base.name)}"
+    if gaps:
+        # The table's rows, each with the time since its subject's row before.
+        between = []
+        for name, gap in gaps:
+            for column in (gap.by, gap.per):
+                if not any(c.name == column for c in base.columns):
+                    raise CompileError(f"{base_id}에 없는 컬럼 {column}")
+            convert = _as_day if gap.unit == "day" else _as_time
+            moment = convert(base, gap.by, f"g.{ident(gap.by)}")
+            between.append(
+                f"date_diff('{gap.unit}', lag({moment}) OVER (PARTITION BY g.{ident(gap.per)} "
+                f"ORDER BY {moment}), {moment}) AS {ident(name)}"
+            )
+        source = f"(SELECT g.*, {', '.join(between)} FROM {source} g)"
+    sql = f"SELECT {', '.join(select)} FROM {source} {alias}"
     if joins_sql:
         sql += " " + " ".join(joins_sql)
     if where:

@@ -56,6 +56,17 @@ Rules:
 - The value on each subject's first or last row (the kind of a first purchase, the
   latest status) is a measure with aggregation "first" or "last", `column` the value and
   `by` its time column, inside a query `over` which the outer one groups by it (m0).
+- A trend whose empty periods should show as zero (every day of a range, days with no
+  rows included) sets `fill` on its time dimension.
+- The time between each subject's consecutive rows (days between purchases) is a
+  measure with `gap` (its time column and the column naming the subject) and an
+  aggregation.
+- Of the subjects of a period, those with rows again a period later (retention) are a
+  measure with `presence`: the table, its date column, the row's own date as `of`,
+  `grain` and `after`; the share of them is a ratio `derive` over the count of all.
+- How many subjects reach each step of an ordered sequence (a funnel) is `funnel`: the
+  table, its subject and time columns, and each step's conditions; no measures or
+  dimensions then.
 - Before and after a date (N days before it against N days after) are two measures,
   each with its own `window` (start_days -N, end_days 0; then 0 and N), and a `derive`
   between them.
