@@ -14,6 +14,7 @@ import { currentDocuments, useDocuments } from '../documents/DocumentsView';
 import type { View } from '../source/knowledge-focus';
 import { useKnowledge } from '../source/KnowledgeView';
 import { AnswerCard } from './AnswerCard';
+import type { AnswerTrace } from '../source/knowledge-search';
 import { AnswerDesk } from './AnswerDesk';
 import { StewardDock, useSteward } from './StewardDock';
 import { ToEndButton, useStickToBottom } from '../../components/StickToBottom';
@@ -59,7 +60,8 @@ function Questions({
   enabled: boolean;
   /** Editors confirm answers into examples. */
   canEdit: boolean;
-  onOpenKnowledge: () => void;
+  /** Opens the knowledge graph, lit with what an answer was counted from when given. */
+  onOpenKnowledge: (trace?: AnswerTrace) => void;
 }) {
   const { t } = useTranslation('project');
   const queryClient = useQueryClient();
@@ -300,6 +302,7 @@ type Modal = {
   sourceId?: string;
   knowledgeAt?: View;
   knowledgeVersion?: number;
+  knowledgeTrace?: AnswerTrace;
   origin: CSSProperties;
 };
 
@@ -361,8 +364,12 @@ export function ProjectPage() {
     sources.data?.sources.length,
     documents.data ? currentDocuments(documents.data).length : undefined,
   );
-  const openKnowledge = (knowledgeAt?: View, knowledgeVersion?: number) =>
-    setModal({ selected: 'knowledge', knowledgeAt, knowledgeVersion, origin: {} });
+  const openKnowledge = (
+    knowledgeAt?: View,
+    knowledgeVersion?: number,
+    knowledgeTrace?: AnswerTrace,
+  ) =>
+    setModal({ selected: 'knowledge', knowledgeAt, knowledgeVersion, knowledgeTrace, origin: {} });
   // A saved source opens in the sources window, where its analysis shows progress.
   const openSource = (sourceId: string) =>
     setModal({ selected: 'databases', sourceId, origin: {} });
@@ -387,7 +394,7 @@ export function ProjectPage() {
             name={project.data.name}
             enabled={(sources.data?.sources.length ?? 0) > 0}
             canEdit={canImprove}
-            onOpenKnowledge={() => openKnowledge()}
+            onOpenKnowledge={(trace) => openKnowledge(undefined, undefined, trace)}
           />
         </div>
 
@@ -397,6 +404,7 @@ export function ProjectPage() {
           selected={modal?.selected}
           knowledgeAt={modal?.knowledgeAt}
           knowledgeVersion={modal?.knowledgeVersion}
+          knowledgeTrace={modal?.knowledgeTrace}
           sourceId={modal?.sourceId}
           origin={modal?.origin ?? {}}
           items={items}

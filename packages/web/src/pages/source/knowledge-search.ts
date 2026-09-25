@@ -89,6 +89,23 @@ export type Lit = { nodes: Set<string>; tables: Set<string>; count: number };
 
 const tableOfMetric = (id: string) => id.slice(0, id.lastIndexOf('.'));
 
+/** What one answer was counted from, to light on the map: its tables and its terms. */
+export type AnswerTrace = { title: string; tables: string[]; terms: string[] };
+
+/** The answer's tables, the concepts holding them, and its terms, lit together. */
+export function traceNodes(trace: AnswerTrace, scope: KnowledgeScope): Lit {
+  const tables = new Set(trace.tables);
+  const terms = new Set(trace.terms);
+  const nodes = [
+    ...[...tables].map((id) => `t:${id}`),
+    ...scope.concepts.concepts
+      .filter((c) => c.tables.some((t) => tables.has(t)) || c.terms.some((w) => terms.has(w.term)))
+      .map((c) => `c:${c.concept.name}`),
+    ...[...terms].map((term) => `w:${term}`),
+  ];
+  return { nodes: new Set(nodes), tables, count: tables.size + terms.size };
+}
+
 export function listNodes(list: ListKind, scope: KnowledgeScope): Lit | null {
   const concepts = (names: string[]) => names.map((n) => `c:${n}`);
   // A table lights with the concepts that hold it: a lone square is too small to be seen.

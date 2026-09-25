@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { KnowledgeSnapshot, TableKnowledge } from '../../lib/knowledge';
 import type { Answer, Question } from '../../lib/questions';
+import type { AnswerTrace } from '../source/knowledge-search';
 import './answer-desk.css';
 
 type Tab = 'data' | 'next' | 'basis';
@@ -196,7 +197,7 @@ function BasisTab({
 }: {
   answer: Answer;
   snapshot: KnowledgeSnapshot | undefined;
-  onOpenKnowledge: () => void;
+  onOpenKnowledge: (trace: AnswerTrace) => void;
 }) {
   const { t } = useTranslation('project');
   const spec = answer.spec;
@@ -248,7 +249,18 @@ function BasisTab({
             ))}
         </dl>
       )}
-      <button type="button" className="desk-link" onClick={onOpenKnowledge}>
+      <button
+        type="button"
+        className="desk-link"
+        onClick={() =>
+          onOpenKnowledge({
+            title:
+              answer.question.length > 40 ? `${answer.question.slice(0, 40)}…` : answer.question,
+            tables: tables.map((table) => table.id),
+            terms: [...(spec?.used_terms ?? []), ...(spec?.assumed_terms ?? []).map((a) => a.term)],
+          })
+        }
+      >
         <GitBranch size={13} aria-hidden="true" />
         {t('desk.basis.openGraph')}
       </button>
@@ -275,7 +287,7 @@ export function AnswerDesk({
   snapshot: KnowledgeSnapshot | undefined;
   onPick: (id: string) => void;
   onAsk: (text: string) => void;
-  onOpenKnowledge: () => void;
+  onOpenKnowledge: (trace: AnswerTrace) => void;
 }) {
   const { t } = useTranslation('project');
   const [tab, setTab] = useState<Tab>('data');

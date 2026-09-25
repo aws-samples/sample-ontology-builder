@@ -7,6 +7,7 @@ import { runProgress } from '../../lib/analyses';
 import { connectionOf, sourceSummary, type Connection, type Source } from '../../lib/sources';
 import { useLatestAnalysis } from '../source/AnalysisProgress';
 import { DocumentsView } from '../documents/DocumentsView';
+import type { AnswerTrace } from '../source/knowledge-search';
 import { KnowledgeView } from '../source/KnowledgeView';
 import { SourceDetail } from '../source/SourceDetail';
 import type { View } from '../source/knowledge-focus';
@@ -101,6 +102,7 @@ export function SourcesModal({
   selected,
   knowledgeAt,
   knowledgeVersion,
+  knowledgeTrace,
   sourceId,
   origin,
   items,
@@ -118,6 +120,8 @@ export function SourcesModal({
   knowledgeAt?: View;
   /** The knowledge opens on this version, with what it changed. */
   knowledgeVersion?: number;
+  /** The knowledge opens lit with what an answer was counted from. */
+  knowledgeTrace?: AnswerTrace;
   /** A source opened from the database list. */
   sourceId: string | undefined;
   origin: CSSProperties;
@@ -173,6 +177,7 @@ export function SourcesModal({
             canEdit={canEdit}
             initial={knowledgeAt}
             initialVersion={knowledgeVersion}
+            trace={knowledgeTrace}
             onOpenDocument={(id) => {
               setDocument(id);
               onSelect('documents');

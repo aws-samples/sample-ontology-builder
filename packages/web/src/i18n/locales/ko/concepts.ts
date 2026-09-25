@@ -40,6 +40,7 @@ export default {
       reviews: '확인할 개념 {{count}}개를 밝혔습니다',
       proposals: '검토할 변경이 걸린 테이블 {{count}}개를 밝혔습니다',
     },
+    litAnswer: "이 답이 쓴 지식 {{count}}개를 밝혔습니다 · '{{title}}'",
     litClear: '밝힌 것 지우기',
     versionPick: '버전 고르기',
     current: '지금',

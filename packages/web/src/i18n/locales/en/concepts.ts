@@ -55,6 +55,7 @@ export default {
       proposals: '{{count}} tables with changes to review lit',
       proposals_one: '{{count}} table with changes to review lit',
     },
+    litAnswer: "Lit {{count}} things this answer was counted from · '{{title}}'",
     litClear: 'Clear the highlight',
     versionPick: 'Choose a version',
     current: 'current',

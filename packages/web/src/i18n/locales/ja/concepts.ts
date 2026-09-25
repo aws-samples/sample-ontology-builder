@@ -43,6 +43,7 @@ export default {
       reviews: '確認が必要な概念 {{count}} 件を強調しています',
       proposals: 'レビュー待ちの変更があるテーブル {{count}} 件を強調しています',
     },
+    litAnswer: '回答が使ったナレッジ {{count}} 件を照らしました ·「{{title}}」',
     litClear: '強調を解除',
     versionPick: 'バージョンを選ぶ',
     current: '現在',
