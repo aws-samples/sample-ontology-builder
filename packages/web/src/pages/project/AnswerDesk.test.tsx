@@ -82,3 +82,18 @@ test('an answer on the desk sorts, suggests what to ask next from the knowledge,
   expect(screen.getByText('구매')).toBeInTheDocument();
   expect(screen.getByText('테스트 여부 = Y')).toBeInTheDocument();
 });
+
+test('the desk is not there until an answer is being made, and then says only that', () => {
+  const props = {
+    answered: [],
+    picked: undefined,
+    snapshot,
+    onPick: () => {},
+    onAsk: () => {},
+    onOpenKnowledge: () => {},
+  };
+  const { rerender } = render(<AnswerDesk {...props} />);
+  expect(screen.queryByRole('complementary')).toBeNull();
+  rerender(<AnswerDesk {...props} waiting />);
+  expect(screen.getByRole('status')).toHaveTextContent('답을 만드는 중');
+});

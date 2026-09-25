@@ -231,11 +231,8 @@ export default {
   },
   desk: {
     waiting: {
-      idle: 'The answer opens here when it comes',
       making: 'Making the answer',
-      data: 'Sort and filter the result, take it as CSV, or copy its SQL',
-      next: 'What to ask next, from what the knowledge has',
-      basis: 'The metrics, tables and terms it used, lit on the knowledge graph',
+      next: 'Making the next answer',
     },
     title: 'Answer desk',
     shelf: 'Results of this conversation',
@@ -273,6 +270,7 @@ export default {
   },
   basis: {
     title: 'How this answer was made',
+    showSql: 'See the SQL',
     engine: {
       queryspec: 'Checked path · QuerySpec',
       ontop: 'Ontop (SPARQL)',

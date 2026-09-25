@@ -220,11 +220,8 @@ export default {
   },
   desk: {
     waiting: {
-      idle: '回答が出るとここに広がります',
       making: '回答を作っています',
-      data: '結果を並べ替え・絞り込み、CSV で持ち出すか SQL をコピーします',
-      next: 'ナレッジにある基準で、続けて聞けることを提案します',
-      basis: '使った指標・テーブル・用語を見て、ナレッジグラフで照らします',
+      next: '次の回答を作っています',
     },
     title: '回答ワークデスク',
     shelf: 'この会話の結果',
@@ -262,6 +259,7 @@ export default {
   },
   basis: {
     title: 'この回答はこうして出ました',
+    showSql: 'SQL を見る',
     engine: {
       queryspec: '検証済みの経路 · QuerySpec',
       ontop: 'Ontop (SPARQL)',

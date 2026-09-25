@@ -217,11 +217,8 @@ export default {
   },
   desk: {
     waiting: {
-      idle: '답이 나오면 여기에 펼쳐집니다',
       making: '답을 만드는 중',
-      data: '결과를 정렬·필터하고 CSV로 받거나 SQL을 복사합니다',
-      next: '지식에 있는 기준으로 이어서 물을 것을 제안합니다',
-      basis: '쓴 지표·테이블·용어를 보고 지식 그래프에서 밝혀 봅니다',
+      next: '새 답을 만드는 중',
     },
     title: '답 작업대',
     shelf: '이 대화의 결과',
@@ -258,6 +255,7 @@ export default {
   },
   basis: {
     title: '이 답은 이렇게 나왔습니다',
+    showSql: 'SQL 보기',
     engine: {
       queryspec: '검증된 경로 · QuerySpec',
       ontop: 'Ontop (SPARQL)',
