@@ -14,6 +14,7 @@ import {
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Dialog } from '../../components/Dialog';
+import { formatSql, SqlView } from '../../components/SqlView';
 import { answerBasis } from '../../lib/answer-basis';
 import { tableTitle, type KnowledgeSnapshot } from '../../lib/knowledge';
 import type { Question } from '../../lib/questions';
@@ -82,7 +83,7 @@ export function AnswerBasisDialog({
   const answer = question.answer!;
   const basis = answerBasis(answer, snapshot);
   const engine = answer.engine ?? 'queryspec';
-  const sql = answer.sql_pretty || answer.sql;
+  const sql = answer.sql || answer.sql_pretty || '';
   const tableName = (id: string) => {
     const table = basis.tables.find((x) => x.id === id);
     return table ? tableTitle(table) : id;
@@ -200,11 +201,11 @@ export function AnswerBasisDialog({
         {showSql && (
           <Dialog open title="SQL" onClose={() => setShowSql(false)} className="basis-sql-dialog">
             <div className="basis-sql">
-              <pre>{sql}</pre>
+              <SqlView sql={sql} />
               <button
                 type="button"
                 onClick={() => {
-                  void navigator.clipboard?.writeText(sql);
+                  void navigator.clipboard?.writeText(formatSql(sql));
                   setCopied(true);
                   setTimeout(() => setCopied(false), 1500);
                 }}

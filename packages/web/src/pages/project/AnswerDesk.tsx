@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { KnowledgeSnapshot, TableKnowledge } from '../../lib/knowledge';
 import type { Answer, Question } from '../../lib/questions';
+import { formatSql } from '../../components/SqlView';
 import { answerTables } from '../../lib/answer-basis';
 import type { AnswerTrace } from '../source/knowledge-search';
 import { AnswerBasisDialog } from './AnswerBasisDialog';
@@ -162,7 +163,7 @@ function DataTab({ answer }: { answer: Answer }) {
           <button
             type="button"
             onClick={() => {
-              void navigator.clipboard?.writeText(sql);
+              void navigator.clipboard?.writeText(formatSql(sql));
               setCopied(true);
               setTimeout(() => setCopied(false), 1500);
             }}
