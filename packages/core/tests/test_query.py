@@ -1919,9 +1919,36 @@ def test_a_query_over_another_aggregates_the_rows_the_inner_one_made():
                 update={"dimensions": [Dimension(table="over", column="d7", label="x")]}
             ),
         )
-    with pytest.raises(CompileError, match="아직 지원하지 않습니다"):
+    # Over it, figures derived after: each range's share of subjects within its country.
+    share = spec.model_copy(
+        update={
+            "measures": [
+                Measure(aggregation="count", table="over", label="대상 수"),
+                Measure(label="비중", derive=Derived(op="share", of=0, within=0)),
+            ],
+            "dimensions": [
+                Dimension(table="over", column="d1", label="국가"),
+                Dimension(table="over", column="m0", label="매출 구간", bins=[100]),
+            ],
+        }
+    )
+    sql = _parses(compile_spec(SNAPSHOT, share).sql)
+    assert 'nullif(sum("b0") OVER (PARTITION BY "d0"), 0) AS "m1"' in sql
+    assert ") q GROUP BY 1, 2, 3) s0" in sql  # the composed rows, unranked, as a part
+    with pytest.raises(CompileError, match="기간을 옮겨"):
         compile_spec(
-            SNAPSHOT, spec.model_copy(update={"top_per_group": TopPerGroup(dimension=0, n=1)})
+            SNAPSHOT,
+            share.model_copy(
+                update={
+                    "period": JULY,
+                    "measures": [
+                        Measure(aggregation="count", table="over", label="n"),
+                        Measure(
+                            aggregation="count", table="over", label="전", period_shift="previous"
+                        ),
+                    ],
+                }
+            ),
         )
 
 

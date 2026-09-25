@@ -21,9 +21,12 @@ breakdown, the conditions, the period), the SQL that ran and the first rows it r
 Say it does not answer only when you can name what the SQL computes that differs from
 what the question asks: another grain (per row where per subject was asked, or the
 reverse), a condition the question states that the SQL does not hold (or one it adds),
-another period, another figure (a count where a sum was asked), a breakdown missing or
-extra. Do not judge the data's values, naming, rounding, ordering or style; a reasonable
-reading of an open question answers it. When unsure, it answers.
+another period, another figure (a count or total where a ratio, share or rate was
+asked, or the reverse; a count where a sum was asked), a breakdown missing or extra.
+An answer whose notes say the reader must still compute the figure asked from it does
+not answer. Rows the knowledge's own rules leave out (excluded rows) are not a
+difference. Do not judge the data's values, naming, rounding, ordering or style; a
+reasonable reading of an open question answers it. When unsure, it answers.
 """
 
 

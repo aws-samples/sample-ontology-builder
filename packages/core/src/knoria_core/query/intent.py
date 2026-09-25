@@ -56,7 +56,9 @@ Rules:
   passes a line) is a query `over` another: the inner query computes one row per subject
   (its dimensions name the subject, and what the outer one breaks down by); the outer
   query aggregates those rows, its columns naming the inner outputs d0, d1… and m0, m1…
-  (table "over"), with bins and filters on them as on any column.
+  (table "over"), with bins and filters on them as on any column. The share of subjects
+  that pass a line, within each group, is a count over ranges of the inner figure and a
+  share `derive` within the group, on the outer query.
 - A figure made from the others after they are aggregated is a measure with `derive`
   (no metric, no aggregation) over the aggregated measures' positions: a difference,
   a share of the total (`within` a dimension for a share inside each group), a running

@@ -66,6 +66,11 @@ def _shifted(period: Period, shift: str) -> Period:
 
 
 def _inner(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
+    if spec.over is not None:
+        # Over a query computed first: its rows aggregated again, then derived from.
+        from knoria_core.query.compose import compile_over
+
+        return compile_over(snapshot, spec, part=True)
     tables = measure_tables(snapshot, spec)
     if len(tables) > 1:
         from knoria_core.query.across import compile_across
@@ -102,6 +107,8 @@ def compile_post(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
             f"{along[0].label}: 누적·이동 평균·직전 값은 일·주·월 같은 시간 기준이 있어야 합니다."
         )
     shifts = sorted({measures[i].period_shift for i in base if measures[i].period_shift})
+    if shifts and spec.over is not None:
+        raise CompileError("안쪽 질의 위에서는 기간을 옮겨 비교하는 것을 아직 지원하지 않습니다.")
     if shifts and spec.period is None:
         raise CompileError("이전 기간과 비교하려면 질문의 기간이 필요합니다.")
     if shifts and time_at is not None:

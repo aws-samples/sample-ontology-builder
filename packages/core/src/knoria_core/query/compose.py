@@ -27,7 +27,9 @@ from knoria_core.query.spec import QuerySpec
 _OUTPUT = re.compile(r"^(d|m)(\d+)$")
 
 
-def compile_over(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
+def compile_over(snapshot: KnowledgeSnapshot, spec: QuerySpec, *, part: bool = False) -> Compiled:
+    """`part`: figures derived from these after (a share, a difference) rank and limit
+    the whole; left unordered and unlimited here."""
     over = spec.over
     assert over is not None
     if any(m.derive for m in over.measures):
@@ -38,11 +40,9 @@ def compile_over(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
         name
         for name, used in (
             (
-                "파생 값",
+                "행 단위 계산",
                 any(m.derive or m.period_shift or m.window or m.between for m in spec.measures),
             ),
-            ("그룹별 상위", spec.top_per_group is not None),
-            ("비교 조건", bool(spec.compare)),
             (
                 "다른 테이블 유무",
                 bool(spec.memberships) or any(d.membership for d in spec.dimensions),
@@ -163,13 +163,16 @@ def compile_over(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
         sql += f" WHERE {' AND '.join(where)}"
     if group:
         sql += f" GROUP BY {', '.join(group)}"
-    if order:
+    if part:
+        pass
+    elif order:
         sql += f" ORDER BY {order}"
     elif spec.order != "none" and spec.dimensions:
         sql += f" ORDER BY {len(select) - len(spec.measures) + 1} {spec.order.upper()} NULLS LAST"
-    if spec.offset:
+    if spec.offset and not part:
         sql += f" OFFSET {spec.offset}"
-    sql += f" LIMIT {spec.limit}"
+    if not part:
+        sql += f" LIMIT {spec.limit}"
     try:
         sqlglot.parse_one(sql, dialect="trino")
     except sqlglot.errors.ParseError as error:
