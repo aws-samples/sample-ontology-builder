@@ -22,7 +22,7 @@ export default {
     added: 'ナレッジに追加済み',
     awaitingReview: 'レビュー待ち · この会話ではすぐに使い、反映後は全員の質問で使われます',
     addedVersion: 'ナレッジ v{{version}} · マップで見る',
-    assumedRead: '<0>{{term}}</0>を{{meaning}}と解釈しました。',
+    assumedRead: '<0>{{term}}</0> · {{meaning}}',
     saved: 'ナレッジに保存済み',
     remember: 'その通り、覚える',
     seeDifferently: '別の意味です',

@@ -949,3 +949,84 @@ def test_a_ratio_of_two_tables_is_checked_as_each_read_on_its_own():
     assert sql.startswith("SELECT CAST((SELECT sum(")
     assert 'FROM "dw"."users"' in sql and 'FROM "dw"."sales"' in sql
     sqlglot.parse_one(sql, dialect="trino")
+
+
+def test_groups_whose_figures_disagree_are_kept_after_aggregating():
+    import sqlglot
+
+    from knoria_core.query.spec import MeasureCompare
+
+    guilds = TableKnowledge(
+        id="g.guilds",
+        source_id="s",
+        database="g",
+        name="guilds",
+        role="dimension",
+        columns=[
+            ColumnKnowledge(name="guild_id", type="bigint", role="identifier"),
+            ColumnKnowledge(name="guild_name", type="string", role="attribute"),
+            ColumnKnowledge(name="member_count", type="bigint", role="measure"),
+        ],
+    )
+    members = TableKnowledge(
+        id="g.guild_members",
+        source_id="s",
+        database="g",
+        name="guild_members",
+        role="event",
+        columns=[
+            ColumnKnowledge(name="id", type="bigint", role="identifier"),
+            ColumnKnowledge(name="guild_id", type="bigint", role="identifier"),
+        ],
+    )
+    snapshot = SNAPSHOT.model_copy(
+        update={
+            "tables": [guilds, members],
+            "joins": [
+                JoinKnowledge(
+                    id="m->g",
+                    child_table="g.guild_members",
+                    parent_table="g.guilds",
+                    pairs=[("guild_id", "guild_id")],
+                    cardinality="N:1",
+                    inner_safe=True,
+                )
+            ],
+            "code_domains": [],
+            "metrics": [],
+        }
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                aggregation="max", table="g.guilds", column="member_count", label="저장된 인원"
+            ),
+            Measure(aggregation="count", table="g.guild_members", label="실제 인원"),
+        ],
+        dimensions=[Dimension(table="g.guilds", column="guild_name", label="길드")],
+        compare=[MeasureCompare(measure=0, op="!=", other=1)],
+    )
+    compiled = compile_spec(snapshot, spec)
+    sqlglot.parse_one(compiled.sql, dialect="trino")
+    assert compiled.sql.startswith("SELECT * FROM (WITH p0 AS (")
+    assert 'WHERE q."m0" IS DISTINCT FROM q."m1"' in compiled.sql
+    assert compiled.sql.endswith("ORDER BY 2 DESC NULLS LAST LIMIT 100")
+    assert "저장된 인원 != 실제 인원인 경우만 남겼습니다." in compiled.notes
+
+    # On one table, against a number.
+    over = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(aggregation="max", table="g.guilds", column="member_count", label="인원")
+        ],
+        dimensions=[Dimension(table="g.guilds", column="guild_name", label="길드")],
+        compare=[MeasureCompare(measure=0, op=">", value=50)],
+    )
+    single = compile_spec(snapshot, over).sql
+    assert 'WHERE q."m0" > 50.0' in single and "LIMIT 100) q" not in single
+    with pytest.raises(CompileError, match="없는 측정값"):
+        compile_spec(
+            snapshot,
+            over.model_copy(update={"compare": [MeasureCompare(measure=3, op=">", value=1)]}),
+        )

@@ -19,7 +19,7 @@ export default {
     added: '지식에 추가됨',
     awaitingReview: '검토 대기 · 이 대화에서는 바로 쓰고, 적용되면 모두의 질문에 쓰입니다',
     addedVersion: '지식 v{{version}} · 지도에서 보기',
-    assumedRead: '<0>{{term}}</0>을(를) {{meaning}}(으)로 읽었습니다.',
+    assumedRead: '<0>{{term}}</0> · {{meaning}}',
     saved: '지식에 저장됨',
     remember: '맞아요, 기억하기',
     seeDifferently: '다르게 봐야 해요',

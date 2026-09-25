@@ -76,8 +76,19 @@ class Clarification(BaseModel):
 
 class AssumedTerm(BaseModel):
     term: str = Field(description="질문 속의 말 그대로")
-    meaning: str = Field(description="그 말을 무엇으로 읽었는지, 한국어 한 문장")
+    meaning: str = Field(
+        description="그 말을 무엇으로 읽었는지, 한국어 한 문장(예: 매출을 광고비로 나눈 비율로 읽었다)"
+    )
     refers: list[TermRef] = Field(default=[], description="카탈로그의 테이블·컬럼·값만")
+
+
+class MeasureCompare(BaseModel):
+    """Keep only the groups where a measure compares so with another measure or a number."""
+
+    measure: int = Field(description="measures의 순서(0부터)")
+    op: Literal["=", "!=", ">", ">=", "<", "<="]
+    other: int | None = Field(default=None, description="비교할 다른 measure의 순서(0부터)")
+    value: float | None = Field(default=None, description="숫자와 비교할 때 그 숫자")
 
 
 class QuerySpec(BaseModel):
@@ -99,6 +110,11 @@ class QuerySpec(BaseModel):
     )
     clarify: Clarification | None = Field(
         default=None, description="모르는 말이 있어 되물어야 할 때. 이때 answerable=false"
+    )
+    compare: list[MeasureCompare] = Field(
+        default=[],
+        description="집계한 뒤 그룹을 거르는 조건. 두 수치가 다르거나 기준을 넘는 그룹만 "
+        "(예: 저장된 인원 수 != 실제 센 인원 수, 광고비 > 1000)",
     )
     order: Literal["desc", "asc", "none"] = "desc"
     limit: int = Field(default=100, ge=1, le=1000)

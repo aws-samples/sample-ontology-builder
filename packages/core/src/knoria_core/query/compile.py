@@ -222,12 +222,67 @@ def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
     if not spec.answerable or not spec.measures:
         raise CompileError(spec.reason or "무엇을 계산할지 정하지 못했습니다.")
     tables = measure_tables(snapshot, spec)
+    if spec.compare:
+        return _compared(snapshot, spec, tables)
     if len(tables) > 1:
         # Figures kept in different tables meet on their breakdown (drill-across).
         from knoria_core.query.across import compile_across
 
         return compile_across(snapshot, spec, tables)
     return compile_single(snapshot, spec, tables[0])
+
+
+_COMPARE = {"=": "IS NOT DISTINCT FROM", "!=": "IS DISTINCT FROM"}
+
+
+def _compared(snapshot: KnowledgeSnapshot, spec: QuerySpec, tables: list[str]) -> Compiled:
+    """The groups whose figures compare as asked (a stored count against the rows
+    counted): the query without its ranking, filtered on its measures, then ranked."""
+    count = len(spec.measures)
+    for c in spec.compare:
+        if not 0 <= c.measure < count or (c.other is not None and not 0 <= c.other < count):
+            raise CompileError("비교 조건이 없는 측정값을 가리킵니다.")
+        if (c.other is None) == (c.value is None):
+            raise CompileError("비교 조건에는 다른 측정값이나 숫자 하나가 필요합니다.")
+    inner_spec = spec.model_copy(update={"compare": []})
+    if len(tables) > 1:
+        from knoria_core.query.across import compile_across
+
+        inner = compile_across(snapshot, inner_spec, tables, whole=False)
+    else:
+        inner = compile_single(snapshot, inner_spec, tables[0], part=True)
+    conditions = []
+    for c in spec.compare:
+        left = f"q.{ident(f'm{c.measure}')}"
+        right = f"q.{ident(f'm{c.other}')}" if c.other is not None else repr(c.value)
+        conditions.append(f"{left} {_COMPARE.get(c.op, c.op)} {right}")
+    sql = f"SELECT * FROM ({inner.sql}) q WHERE {' AND '.join(conditions)}"
+    shown = len(spec.dimensions) + len(inner.name_columns)
+    time_at = [i for i, d in enumerate(spec.dimensions) if d.time_grain]
+    if time_at:
+        position = (
+            1 + time_at[0] + sum(1 for i in range(time_at[0]) if f"d{i}" in inner.name_columns)
+        )
+        sql += f" ORDER BY {position} ASC"
+    elif spec.order != "none" and spec.dimensions:
+        sql += f" ORDER BY {shown + 1} {spec.order.upper()} NULLS LAST"
+    sql += f" LIMIT {spec.limit}"
+    try:
+        sqlglot.parse_one(sql, dialect="trino")
+    except sqlglot.errors.ParseError as error:
+        raise CompileError(f"만든 SQL의 문법이 올바르지 않습니다: {error}") from error
+    said = ", ".join(
+        f"{spec.measures[c.measure].label} {c.op} "
+        + (spec.measures[c.other].label if c.other is not None else f"{c.value:g}")
+        for c in spec.compare
+    )
+    return Compiled(
+        sql=sql,
+        base_table=inner.base_table,
+        notes=[*inner.notes, f"{said}인 경우만 남겼습니다."],
+        code_columns=inner.code_columns,
+        name_columns=inner.name_columns,
+    )
 
 
 def compile_single(

@@ -24,7 +24,7 @@ export default {
     awaitingReview:
       'Awaiting review · used in this conversation now, and in everyone’s questions once applied',
     addedVersion: 'Knowledge v{{version}} · view on the map',
-    assumedRead: 'Read <0>{{term}}</0> as {{meaning}}.',
+    assumedRead: '<0>{{term}}</0> · {{meaning}}',
     saved: 'Saved to the knowledge',
     remember: 'Right, remember it',
     seeDifferently: 'It means something else',

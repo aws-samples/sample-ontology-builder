@@ -85,7 +85,10 @@ def _part_time(snapshot: KnowledgeSnapshot, part: str, measures: list[Measure]) 
     return _time_column(snapshot.table(part), metric)
 
 
-def compile_across(snapshot: KnowledgeSnapshot, spec: QuerySpec, tables: list[str]) -> Compiled:
+def compile_across(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, tables: list[str], *, whole: bool = True
+) -> Compiled:
+    """`whole`: ranked and limited; otherwise left for a comparison around it to do."""
     if len({snapshot.table(t).source_id for t in tables}) > 1:
         raise CompileError("서로 다른 소스의 테이블은 한 질문에서 함께 계산하지 않습니다.")
     notes: list[str] = []
@@ -205,12 +208,15 @@ def compile_across(snapshot: KnowledgeSnapshot, spec: QuerySpec, tables: list[st
     ctes = ", ".join(f"{names[p]} AS ({compiled[p].sql})" for p in order)
     sql = f"WITH {ctes} SELECT {', '.join(select)} FROM {source}"
     time_at = [i for i, d in enumerate(spec.dimensions) if d.time_grain]
-    if time_at:
+    if not whole:
+        pass
+    elif time_at:
         position = 1 + sum(2 if f"d{i}" in name_columns else 1 for i in range(time_at[0]))
         sql += f" ORDER BY {position} ASC"
     elif spec.order != "none" and count:
         sql += f" ORDER BY {dimension_columns + 1} {spec.order.upper()} NULLS LAST"
-    sql += f" LIMIT {spec.limit}"
+    if whole:
+        sql += f" LIMIT {spec.limit}"
     try:
         parse_one(sql, dialect="trino")
     except sqlglot_errors.ParseError as error:

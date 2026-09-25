@@ -30,6 +30,12 @@ Rules:
   columns; the pair is found for you. With no such way, say so instead of guessing.
 - A measure's `label` names what it computes: a ratio is labelled as the ratio (ROAS,
   전환율), not as its numerator.
+- A question about the groups where figures disagree or pass a line (a count stored in a
+  column against the rows counted in another table, spend above a number) is those
+  figures as measures, grouped by what they describe, and `compare` between them. It is
+  answerable: the comparison is the question's shape, not a word to ask about.
+- A column with role "measure" and no published metric is still there to aggregate as
+  an ad-hoc measure.
 - A filter on a code column uses the code, not the name. Look it up in the code list.
 - A column with `values` holds those values (most frequent first, from a sample). Map the
   question's words to them: "모바일" -> MOBILE, a product's name -> its code.
@@ -77,7 +83,7 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                 **({"values": c.values} if c.values and not c.code_domain else {}),
             }
             for c in table.columns
-            if c.role in {"dimension", "code", "time", "identifier", "attribute"}
+            if c.role in {"dimension", "code", "time", "identifier", "attribute", "measure"}
         ]
         tables.append(
             {
