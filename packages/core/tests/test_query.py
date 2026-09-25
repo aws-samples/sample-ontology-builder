@@ -1030,3 +1030,77 @@ def test_groups_whose_figures_disagree_are_kept_after_aggregating():
             snapshot,
             over.model_copy(update={"compare": [MeasureCompare(measure=3, op=">", value=1)]}),
         )
+
+
+def test_a_cohort_counts_each_players_purchases_within_days_of_their_own_signup():
+    import sqlglot
+
+    from knoria_core.query.spec import ColumnRef, Window
+
+    players = TableKnowledge(
+        id="g.players",
+        source_id="s",
+        database="g",
+        name="players",
+        role="dimension",
+        columns=[
+            ColumnKnowledge(name="player_id", type="bigint", role="identifier"),
+            ColumnKnowledge(name="signup_date", type="date", role="time", label="가입일"),
+        ],
+    )
+    purchases = TableKnowledge(
+        id="g.purchases",
+        source_id="s",
+        database="g",
+        name="purchases",
+        role="event",
+        columns=[
+            ColumnKnowledge(name="player_id", type="bigint", role="identifier"),
+            ColumnKnowledge(name="amount_usd", type="double", role="measure"),
+            ColumnKnowledge(name="purchase_date", type="string", role="time", label="결제일"),
+        ],
+    )
+    snapshot = SNAPSHOT.model_copy(
+        update={
+            "tables": [players, purchases],
+            "joins": [
+                JoinKnowledge(
+                    id="p->pl",
+                    child_table="g.purchases",
+                    parent_table="g.players",
+                    pairs=[("player_id", "player_id")],
+                    cardinality="N:1",
+                    inner_safe=True,
+                )
+            ],
+            "code_domains": [],
+            "metrics": [],
+        }
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                aggregation="sum", table="g.purchases", column="amount_usd", label="90일 결제액"
+            )
+        ],
+        dimensions=[
+            Dimension(table="g.players", column="signup_date", label="가입 월", time_grain="month")
+        ],
+        windows=[
+            Window(
+                column=ColumnRef(table="g.purchases", column="purchase_date"),
+                anchor=ColumnRef(table="g.players", column="signup_date"),
+                end_days=90,
+            )
+        ],
+    )
+    compiled = compile_spec(snapshot, spec)
+    sqlglot.parse_one(compiled.sql, dialect="trino")
+    assert "date_trunc('month', t1.\"signup_date\")" in compiled.sql
+    assert (
+        'date(substr(CAST(t0."purchase_date" AS VARCHAR), 1, 10)) >= '
+        "date_add('day', 0, t1.\"signup_date\")"
+    ) in compiled.sql
+    assert "< date_add('day', 90, t1.\"signup_date\")" in compiled.sql
+    assert any("결제일이(가) 가입일부터 0일 이상 90일 미만" in n for n in compiled.notes)

@@ -77,9 +77,25 @@ class Clarification(BaseModel):
 class AssumedTerm(BaseModel):
     term: str = Field(description="질문 속의 말 그대로")
     meaning: str = Field(
-        description="그 말을 무엇으로 읽었는지, 한국어 한 문장(예: 매출을 광고비로 나눈 비율로 읽었다)"
+        description="그 말을 무엇으로 읽었는지, 한국어 한 문장"
+        "(예: 매출을 광고비로 나눈 비율로 읽었다)"
     )
     refers: list[TermRef] = Field(default=[], description="카탈로그의 테이블·컬럼·값만")
+
+
+class ColumnRef(BaseModel):
+    table: str = Field(description="database.table")
+    column: str
+
+
+class Window(BaseModel):
+    """A period relative to each row: its own date within days of another date of its own
+    (a purchase within 90 days of its player's signup)."""
+
+    column: ColumnRef = Field(description="세는 행의 시간 컬럼 (예: 결제일)")
+    anchor: ColumnRef = Field(description="기준이 되는 시간 컬럼, 조인으로 닿는 것 (예: 가입일)")
+    start_days: int = Field(default=0, description="기준일로부터 시작 (포함)")
+    end_days: int = Field(description="기준일로부터 끝 (포함하지 않음). 90일 이내면 90")
 
 
 class MeasureCompare(BaseModel):
@@ -110,6 +126,12 @@ class QuerySpec(BaseModel):
     )
     clarify: Clarification | None = Field(
         default=None, description="모르는 말이 있어 되물어야 할 때. 이때 answerable=false"
+    )
+    windows: list[Window] = Field(
+        default=[],
+        description="행마다 다른 상대 기간: 행의 날짜가 기준 날짜로부터 며칠 사이인 것만 "
+        "(예: 가입 후 90일 이내 결제, 첫 구매 후 30일 이내 재구매). 코호트는 기준 날짜를 "
+        "time_grain으로 묶은 차원",
     )
     compare: list[MeasureCompare] = Field(
         default=[],

@@ -159,6 +159,18 @@ def _period_sql(table: TableKnowledge, alias: str, column: str, start: date, end
     return f"substr({ref}, 1, 10) BETWEEN '{start}' AND '{end}'"
 
 
+def _as_day(table: TableKnowledge, column: str, ref: str) -> str:
+    """A date or time column as a DATE, whatever it is written as."""
+    kind = column_type(table, column).lower()
+    if kind.startswith("date"):
+        return ref
+    if kind.startswith("timestamp"):
+        return f"CAST({ref} AS DATE)"
+    if re.fullmatch(r"\d{8}", table.latest_partition.get(column, "")):
+        return f"CAST(date_parse({ref}, '%Y%m%d') AS DATE)"
+    return f"date(substr(CAST({ref} AS VARCHAR), 1, 10))"
+
+
 def _grain_sql(table: TableKnowledge, ref: str, column: str, grain: str) -> str:
     kind = column_type(table, column).lower()
     value = ref if kind.startswith(("date", "timestamp")) else f"date(substr({ref}, 1, 10))"
@@ -166,6 +178,11 @@ def _grain_sql(table: TableKnowledge, ref: str, column: str, grain: str) -> str:
 
 
 _NAME_SUFFIXES = ("kr_nm", "ko_nm", "_nm", "_name", "name")
+
+
+def _labelled(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> str:
+    found = next((c for c in snapshot.table(table_id).columns if c.name == column), None)
+    return found.label if found and found.label else column
 
 
 def _name_lookup(
@@ -439,6 +456,24 @@ def compile_single(
         table = snapshot.table(condition.table)
         ref = column_of(condition.table, condition.column)
         where.append(condition_sql(table, condition.column, condition.op, condition.value, ref=ref))
+
+    for window in spec.windows:
+        # Each row's own period: its date from its anchor's date (a purchase from signup).
+        own, anchor = window.column, window.anchor
+        day = _as_day(snapshot.table(own.table), own.column, column_of(own.table, own.column))
+        start = _as_day(
+            snapshot.table(anchor.table), anchor.column, column_of(anchor.table, anchor.column)
+        )
+        where.append(
+            f"{day} >= date_add('day', {window.start_days}, {start}) "
+            f"AND {day} < date_add('day', {window.end_days}, {start})"
+        )
+        notes.append(
+            f"{_labelled(snapshot, own.table, own.column)}이(가) "
+            f"{_labelled(snapshot, anchor.table, anchor.column)}부터 "
+            f"{window.start_days}일 이상 {window.end_days}일 미만인 행만 셌습니다. "
+            f"그 기간이 아직 다 지나지 않은 대상은 지난 만큼만 들어갑니다."
+        )
 
     time_column = metric_time or _time_column(base, None)
     alias = base_alias

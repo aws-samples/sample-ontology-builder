@@ -36,6 +36,11 @@ Rules:
   answerable: the comparison is the question's shape, not a word to ask about.
 - A column with role "measure" and no published metric is still there to aggregate as
   an ad-hoc measure.
+- A period relative to each row (within 90 days of signup, the week after a first
+  purchase) is a `window`: the counted rows' time column within start_days and
+  end_days of an anchor time column their table joins to. A cohort ("가입 월 코호트")
+  is a dimension on that anchor with a time_grain. Say in `reason` that recent cohorts
+  have not lived the whole window yet.
 - A filter on a code column uses the code, not the name. Look it up in the code list.
 - A column with `values` holds those values (most frequent first, from a sample). Map the
   question's words to them: "모바일" -> MOBILE, a product's name -> its code.
