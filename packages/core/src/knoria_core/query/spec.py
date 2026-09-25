@@ -132,7 +132,20 @@ class Presence(BaseModel):
 
 class Step(BaseModel):
     label: str = Field(description="단계 이름 (예: 가입, 첫 로그인, 첫 결제)")
-    filters: list[Condition] = Field(description="이 단계의 행을 가리키는 조건 (퍼널 테이블 컬럼)")
+    filters: list[Condition] = Field(
+        default=[],
+        description="이 단계의 행을 가리키는 조건 (그 단계 테이블 컬럼). "
+        "비우면 그 테이블의 모든 행",
+    )
+    table: str | None = Field(
+        default=None,
+        description="이 단계의 행이 다른 테이블에 있을 때 그 테이블. 비우면 퍼널 테이블",
+    )
+    time: str | None = Field(default=None, description="그 테이블의 시간 컬럼 (table과 함께)")
+    subject: str | None = Field(
+        default=None,
+        description="그 테이블에서 대상을 가리키는 컬럼. 비우면 퍼널의 subject와 같은 이름",
+    )
 
 
 class Funnel(BaseModel):
