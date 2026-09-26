@@ -48,7 +48,7 @@ def over_query(
             ),
             (
                 "다른 테이블 유무",
-                bool(spec.memberships) or any(d.membership for d in spec.dimensions),
+                bool(spec.rows_in) or any(d.rows_in for d in spec.dimensions),
             ),
             ("상대 기간", bool(spec.windows)),
         )
@@ -63,8 +63,7 @@ def over_query(
         filters=over.filters,
         period=over.period,
         windows=over.windows,
-        memberships=over.memberships,
-        order="none",
+        rows_in=over.rows_in,
     )
     rows_query, said = inner(inner_spec)
 
@@ -190,7 +189,7 @@ def over_query(
     if not part:
         if order is not None:
             query = query.order_by(order)
-        elif spec.order != "none" and spec.dimensions:
+        elif spec.dimensions:
             position = len(select) - len(spec.measures) + 1
             query = query.order_by(
                 exp.Ordered(this=number(position), desc=spec.order == "desc", nulls_first=False)

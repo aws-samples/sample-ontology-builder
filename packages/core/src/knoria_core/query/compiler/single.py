@@ -14,7 +14,6 @@ read at its newest partition (a state, not a sum over days); an event table at i
 newest partition as well, and the answer says so.
 """
 
-import dataclasses
 from collections.abc import Callable
 
 from sqlglot import exp
@@ -35,11 +34,7 @@ from knoria_core.query.compiler.dates import (
     partitions_within,
     within,
 )
-from knoria_core.query.compiler.elsewhere import (
-    Elsewhere,
-    join_elsewhere,
-    two_groups,
-)
+from knoria_core.query.compiler.elsewhere import join_elsewhere, two_groups
 from knoria_core.query.compiler.knowledge import (
     denominator,
     has_column,
@@ -299,15 +294,13 @@ class OneTable:
     def dimensions(self) -> None:
         for index, dimension in enumerate(self.spec.dimensions):
             name = f"d{index}"
-            if dimension.membership:
+            if dimension.rows_in:
                 # Two groups, those with rows in the other table and those without.
-                elsewhere = dataclasses.replace(
-                    Elsewhere.of_membership(dimension.membership), present=True
-                )
-                found = join_elsewhere(self.rows, elsewhere, self.counted)
+                both = dimension.rows_in.model_copy(update={"present": True})
+                found = join_elsewhere(self.rows, both, self.counted)
                 self._output(two_groups(found), name)
                 self.positions.append(len(self.group))
-                other = table_label(self.snapshot, dimension.membership.table)
+                other = table_label(self.snapshot, dimension.rows_in.table)
                 self.notes.append(note("groups.elsewhere", label=dimension.label, other=other))
                 continue
             if not dimension.column:
@@ -404,10 +397,8 @@ class OneTable:
                 )
                 for c in measure.filters
             ]
-            for presence in measure.presence:
-                found = join_elsewhere(
-                    self.rows, Elsewhere.of_presence(presence), self.counted, spec.period
-                )
+            for presence in measure.rows_in:
+                found = join_elsewhere(self.rows, presence, self.counted, spec.period)
                 own.append(found.has)
                 self.notes.append(
                     note(
@@ -501,21 +492,22 @@ class OneTable:
             self.where.append(
                 condition(self.snapshot.table(c.table), c.column, c.op, c.value, ref=ref)
             )
-        kept = {(m.table, m.subject, repr(m.filters), m.present) for m in spec.memberships}
+        kept = {(m.table, m.subject, repr(m.filters), m.present) for m in spec.rows_in}
         if any((t, sub, f, not p) in kept for t, sub, f, p in kept):
             raise CompileError(
                 "같은 대상에 행이 있음과 없음을 함께 걸면 남는 행이 없습니다. 둘을 비교하려면 "
-                "그 테이블의 membership으로 나누는 기준(dimension)을 쓰세요."
+                "그 테이블의 rows_in으로 나누는 기준(dimension)을 쓰세요."
             )
-        for membership in spec.memberships:
-            if membership.table == self.base.id and membership.present and not membership.filters:
+        for rows_in in spec.rows_in:
+            mine = rows_in.table == self.base.id and not rows_in.filters and not rows_in.date
+            if mine and rows_in.present:
                 continue  # every counted row has its own
-            found = join_elsewhere(self.rows, Elsewhere.of_membership(membership), self.counted)
+            found = join_elsewhere(self.rows, rows_in, self.counted, spec.period)
             self.where.append(found.has)
-            other = table_label(self.snapshot, membership.table)
+            other = table_label(self.snapshot, rows_in.table)
             subject = table_label(self.snapshot, found.subject)
-            code = "membership.has" if membership.present else "membership.lacks"
-            self.notes.append(note(code, other=other, subject=subject))
+            code = "membership.has" if rows_in.present else "membership.lacks"
+            self.notes.append(note(code, other=other, subject=subject, later=found.later))
         for window in spec.windows:
             # Each row's own period: its date from its anchor's date (a purchase from signup).
             kept_rows, said = self.window(window)
@@ -601,7 +593,7 @@ class OneTable:
             query = query.order_by(exp.Ordered(this=self.bin_order))
         elif not spec.measures:
             query = query.order_by(exp.Ordered(this=number(1)))
-        elif spec.order != "none" and spec.dimensions:
+        elif spec.dimensions:
             # Rank by the first measure, which follows every dimension and name column.
             query = query.order_by(
                 exp.Ordered(this=number(len(self.group) + 1), desc=spec.order == "desc")

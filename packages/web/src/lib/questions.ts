@@ -35,8 +35,8 @@ export type Answer = {
     dimensions: Dimension[];
     filters?: { table: string; column: string; op: string; value: string | string[] }[];
     period: { start: string; end: string } | null;
-    order?: string;
-    limit?: number;
+    /** The first or last n, when the question asked for them. */
+    top?: { n: number; lowest: boolean } | null;
     reason: string;
     used_terms?: string[];
     assumed_terms?: { term: string; meaning: string; refers: TermRef[] }[];

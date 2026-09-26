@@ -54,8 +54,8 @@ _KO = {
     "measure.between": "{measure}: {between}를 행마다 계산했습니다.",
     "rows.excluded": "{column} = {value}인 행은 집계에서 뺐습니다.",
     "rows.inherited": "{table}에서 {rule}인 대상의 행은 집계에서 뺐습니다.",
-    "membership.has": "{other}에 행이 있는 {subject}만 셌습니다.",
-    "membership.lacks": "{other}에 행이 없는 {subject}만 셌습니다.",
+    "membership.has": "{other}에{later} 행이 있는 {subject}만 셌습니다.",
+    "membership.lacks": "{other}에{later} 행이 없는 {subject}만 셌습니다.",
     "window.rows": "{window}인 행만 셌습니다.",
     "window.rows_partial": (
         "{window}인 행만 셌습니다. 그 기간이 아직 다 지나지 않은 대상은 지난 만큼만 들어갑니다."

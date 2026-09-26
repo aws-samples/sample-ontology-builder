@@ -25,9 +25,10 @@ from knoria_core.query.spec import (
     Derived,
     Dimension,
     Measure,
-    Membership,
     Period,
     QuerySpec,
+    RowsIn,
+    Top,
     TopPerGroup,
 )
 
@@ -152,7 +153,7 @@ def by_country(**extra) -> QuerySpec:
 
 
 def test_a_code_that_joins_a_reference_table_shows_its_own_name_and_ranks_by_the_measure():
-    compiled = compile_spec(SNAPSHOT, by_country(period=JULY, limit=5))
+    compiled = compile_spec(SNAPSHOT, by_country(period=JULY, top=Top(n=5)))
     # The period restricts the time column and prunes the partition key.
     assert compiled.name_columns == {"d0": "col_06"}
 
@@ -1208,8 +1209,8 @@ def test_numbers_fall_in_ranges_and_rows_are_kept_by_whether_another_table_has_t
     compiled = compile_spec(
         snapshot,
         by_country(
-            memberships=[
-                Membership(
+            rows_in=[
+                RowsIn(
                     table="dw.refunds",
                     present=False,
                     filters=[
@@ -1355,16 +1356,16 @@ def test_rows_kept_by_another_table_are_matched_on_the_entity_the_figure_counts(
             "metrics": [],
         }
     )
-    no_purchase = Membership(table="g.purchases", present=False)
+    no_purchase = RowsIn(table="g.purchases", present=False)
 
     def spec(measure, *memberships):
-        return QuerySpec(answerable=True, measures=[measure], memberships=list(memberships))
+        return QuerySpec(answerable=True, measures=[measure], rows_in=list(memberships))
 
     players = Measure(
         aggregation="count_distinct", table="g.sessions", column="player_id", label="플레이어"
     )
     # A count of distinct players with a session: players who never purchased, not games.
-    compiled = compile_spec(snapshot, spec(players, Membership(table="g.sessions"), no_purchase))
+    compiled = compile_spec(snapshot, spec(players, RowsIn(table="g.sessions"), no_purchase))
 
     assert "purchases에 행이 없는 players만 셌습니다." in texts(compiled.notes)
 
@@ -1575,17 +1576,17 @@ def test_those_with_rows_elsewhere_against_those_without_are_two_groups_never_tw
     snapshot = SNAPSHOT.model_copy(
         update={"tables": [*SNAPSHOT.tables, refunds], "joins": [*SNAPSHOT.joins, *joins]}
     )
-    refunded = Membership(table="dw.refunds")
+    refunded = RowsIn(table="dw.refunds")
     compile_spec(
         snapshot,
-        by_country(dimensions=[Dimension(table="dw.refunds", label="환불", membership=refunded)]),
+        by_country(dimensions=[Dimension(table="dw.refunds", label="환불", rows_in=refunded)]),
     )
 
     # With and without at once leaves nothing: said, not run.
     with pytest.raises(CompileError, match="남는 행이 없습니다"):
         compile_spec(
             snapshot,
-            by_country(memberships=[refunded, refunded.model_copy(update={"present": False})]),
+            by_country(rows_in=[refunded, refunded.model_copy(update={"present": False})]),
         )
     # Two measures computed alike under two names read as two groups: said, not run.
     revenue = Measure(metric="dw.sales.revenue", label="있음")
@@ -1761,7 +1762,7 @@ def test_a_share_within_the_only_breakdown_is_sent_back_and_a_cut_answer_says_so
     result = answer(
         "국가별 매출",
         SNAPSHOT,
-        client=FakeModel(by_country(limit=2).model_dump(mode="json")),
+        client=FakeModel(by_country(top=Top(n=2)).model_dump(mode="json")),
         model_id="m",
         run_sql=lambda *_: many,
         today=date(2026, 9, 24),
@@ -2211,7 +2212,7 @@ def test_a_list_of_which_ones_and_rows_matched_on_an_identifier_named_alike():
     spec = QuerySpec(
         answerable=True,
         dimensions=[Dimension(table="dw.sales", column="guid", label="대상")],
-        memberships=[Membership(table="dw.refunds", present=False)],
+        rows_in=[RowsIn(table="dw.refunds", present=False)],
     )
     compile_spec(snapshot, spec)
 
@@ -2283,7 +2284,7 @@ def test_of_several_identifiers_named_alike_the_one_keying_an_entity_ties_the_ta
             "joins": [*SNAPSHOT.joins, to_users],
         }
     )
-    kept = by_country(memberships=[Membership(table="dw.refunds", present=False)])
+    kept = by_country(rows_in=[RowsIn(table="dw.refunds", present=False)])
     compile_spec(snapshot, kept)
     # With nothing to tell them apart, it asks.
     alone = snapshot.model_copy(update={"joins": SNAPSHOT.joins})
@@ -2348,14 +2349,14 @@ def test_the_time_between_each_subjects_consecutive_rows_is_aggregated():
 
 
 def test_of_each_months_subjects_those_back_the_month_after_are_counted():
-    from knoria_core.query.spec import ColumnRef, Presence
+    from knoria_core.query.spec import ColumnRef, RowsIn
 
     subjects = Measure(aggregation="count_distinct", table="dw.sales", column="guid", label="활동")
     back = subjects.model_copy(
         update={
             "label": "다음 달에도",
-            "presence": [
-                Presence(
+            "rows_in": [
+                RowsIn(
                     table="dw.sales",
                     date="payment_time",
                     of=ColumnRef(table="dw.sales", column="payment_time"),
@@ -2470,14 +2471,14 @@ def test_distinct_subjects_so_far_count_each_subject_once_on_its_first_day():
 
 
 def test_a_retention_whose_next_period_the_data_does_not_hold_yet_is_sent_back():
-    from knoria_core.query.spec import ColumnRef, Presence
+    from knoria_core.query.spec import ColumnRef, RowsIn
 
     subjects = Measure(aggregation="count_distinct", table="dw.sales", column="guid", label="활동")
     back = subjects.model_copy(
         update={
             "label": "다음 달에도",
-            "presence": [
-                Presence(
+            "rows_in": [
+                RowsIn(
                     table="dw.sales",
                     date="payment_time",
                     of=ColumnRef(table="dw.sales", column="payment_time"),
@@ -2511,7 +2512,7 @@ def test_a_table_with_no_way_to_the_counted_rows_names_the_tables_it_ties_to():
     )
     snapshot = SNAPSHOT.model_copy(update={"tables": [*SNAPSHOT.tables, refunds, members]})
     with pytest.raises(CompileError, match=r"이을 수 있는 테이블: dw\.members\(member_no\)"):
-        compile_spec(snapshot, by_country(memberships=[Membership(table="dw.refunds")]))
+        compile_spec(snapshot, by_country(rows_in=[RowsIn(table="dw.refunds")]))
 
 
 def test_a_column_written_as_text_is_read_as_that_column_and_the_data_newest_day_is_said():
@@ -2583,3 +2584,23 @@ def test_one_figure_defined_on_several_tables_is_listed_alike_with_each_tables_r
     assert found["dw.user_daily.payers"]["table_role"] == "snapshot"
     assert found["dw.sales.payers"]["table_role"] == "event"
     assert "alike" not in found["dw.sales.revenue"]
+
+
+def test_an_aggregate_that_is_a_published_metric_is_read_as_that_metric():
+    from knoria_core.query.settle import settle
+
+    ad_hoc = Measure(aggregation="count_distinct", table="dw.sales", column="guid", label="결제자")
+    spec = by_country(measures=[ad_hoc])
+    [settled] = settle(SNAPSHOT, spec).measures
+    assert (settled.metric, settled.label, settled.aggregation) == (
+        "dw.sales.payers",
+        "결제자",
+        None,
+    )
+    # One with a condition of its own, or matching a metric that has filters, stays as it is.
+    kept = ad_hoc.model_copy(
+        update={"filters": [Condition(table="dw.sales", column="country_cd", op="=", value="KR")]}
+    )
+    assert settle(SNAPSHOT, by_country(measures=[kept])).measures == [kept]
+    total = Measure(aggregation="sum", table="dw.sales", column="amt", label="합계")
+    assert settle(SNAPSHOT, by_country(measures=[total])).measures == [total]

@@ -136,7 +136,6 @@ def post_query(
                 "compare": [],
                 "top_per_group": None,
                 "offset": 0,
-                "order": "none",
             }
         )
         query, said = inner(side)
@@ -308,7 +307,7 @@ def post_query(
             exp.Ordered(this=number(dims.index(f"d{top.dimension}") + 1)),
             exp.Ordered(this=number(len(dims) + top.measure + 1), desc=True, nulls_first=False),
         )
-    elif spec.order != "none" and count:
+    elif count:
         query = query.order_by(
             exp.Ordered(this=number(len(dims) + 1), desc=spec.order == "desc", nulls_first=False)
         )

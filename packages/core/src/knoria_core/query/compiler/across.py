@@ -114,7 +114,7 @@ def across_query(
     for part, measures in parts.items():
         dimensions: list[Dimension] = []
         for dimension in spec.dimensions:
-            if dimension.membership:
+            if dimension.rows_in:
                 dimensions.append(dimension)  # each part finds its own subject's rows
                 continue
             found = _read_as(snapshot, part, dimension.table, dimension.column, notes)
@@ -186,7 +186,7 @@ def across_query(
     if whole and time_at:
         position = 1 + sum(2 if f"d{i}" in name_columns else 1 for i in range(time_at[0]))
         query = query.order_by(exp.Ordered(this=number(position)))
-    elif whole and spec.order != "none" and count:
+    elif whole and count:
         query = query.order_by(
             exp.Ordered(
                 this=number(dimension_columns + 1), desc=spec.order == "desc", nulls_first=False

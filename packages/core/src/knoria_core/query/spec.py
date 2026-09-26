@@ -119,16 +119,22 @@ class Gap(BaseModel):
     unit: Literal["day", "hour", "minute"] = "day"
 
 
-class Presence(BaseModel):
-    """Whether the counted row's subject has rows in a table, the same one or another, for
-    one measure: those active again, a period later (of this month's players, those who
-    come back the next)."""
+class RowsIn(BaseModel):
+    """Whether the counted row's subject has rows in a table (another, or the same one a
+    period later): one shape wherever it is used. On the question it keeps the rows
+    (players with a purchase), on a dimension it breaks them into those with and those
+    without, on a measure it keeps that measure's rows (of this month's players, those
+    back the next)."""
 
     table: str = Field(description="행이 있는지 볼 테이블 (database.table, 세는 테이블이어도 된다)")
-    filters: list[Condition] = Field(default=[], description="그 테이블의 행 조건")
-    present: bool = Field(default=True, description="true: 있는 대상만, false: 없는 대상만")
+    filters: list[Condition] = Field(default=[], description="그 테이블의 행 조건 (그 테이블 컬럼)")
+    present: bool = Field(
+        default=True,
+        description="true: 있는 대상만, false: 없는 대상만 (차원으로 나눌 때는 쓰지 않는다)",
+    )
     subject: str | None = Field(
-        default=None, description="대상 테이블. 비우면 세는 컬럼이 가리키는 대상"
+        default=None,
+        description="있는지 볼 대상의 테이블 (database.table). 비우면 세는 컬럼이 가리키는 대상",
     )
     date: str | None = Field(
         default=None,
@@ -208,9 +214,9 @@ class Measure(BaseModel):
     by: str | None = Field(
         default=None, description="first·last의 순서 컬럼 (같은 테이블의 시간 컬럼)"
     )
-    presence: list[Presence] = Field(
+    rows_in: list[RowsIn] = Field(
         default=[],
-        description="이 측정값에만 걸리는 존재 조건: 같은 대상이 어떤 테이블에 (다음 기간에) "
+        description="이 측정값에만 걸리는 rows_in: 같은 대상이 어떤 테이블에 (다음 기간에) "
         "행이 있는 경우만 (예: 리텐션의 분자)",
     )
     filters: list[Condition] = Field(
@@ -253,27 +259,14 @@ class Measure(BaseModel):
     )
 
 
-class Membership(BaseModel):
-    """Rows whose entity has (or has not) a row in another table: players with a session
-    but no purchase."""
-
-    table: str = Field(description="행이 있는지 볼 테이블 (database.table)")
-    filters: list[Condition] = Field(default=[], description="그 테이블의 행 조건 (그 테이블 컬럼)")
-    present: bool = Field(default=True, description="true: 있는 대상만, false: 없는 대상만")
-    subject: str | None = Field(
-        default=None,
-        description="있는지 볼 대상의 테이블 (database.table). 비우면 세는 컬럼이 가리키는 대상",
-    )
-
-
 class Dimension(BaseModel):
     table: str
-    column: str = Field(default="", description="나눌 컬럼. membership으로 나눌 때는 비움")
+    column: str = Field(default="", description="나눌 컬럼. rows_in으로 나눌 때는 비움")
     label: str
-    membership: Membership | None = Field(
+    rows_in: RowsIn | None = Field(
         default=None,
         description="다른 테이블에 행이 있는 대상과 없는 대상으로 나눌 때 (있음/없음 두 그룹). "
-        "table은 그 테이블. 한 쪽만 셀 때는 QuerySpec.memberships",
+        "table은 그 테이블. 한 쪽만 셀 때는 QuerySpec.rows_in",
     )
     bins: list[float] | None = Field(
         default=None,
@@ -356,7 +349,18 @@ class InnerQuery(BaseModel):
     filters: list[Condition] = []
     period: Period | None = None
     windows: list[Window] = []
-    memberships: list[Membership] = []
+    rows_in: list[RowsIn] = []
+
+
+# Rows an answer shows when the question asks for no top n: every group, up to this.
+ROWS_SHOWN = 1000
+
+
+class Top(BaseModel):
+    """The first n rows by the first measure: the highest, or the lowest."""
+
+    n: int = Field(ge=1, le=ROWS_SHOWN, description="질문이 말한 개수 (상위 5 → 5)")
+    lowest: bool = Field(default=False, description="true: 가장 낮은 n개 (하위 n)")
 
 
 class QuerySpec(BaseModel):
@@ -413,9 +417,9 @@ class QuerySpec(BaseModel):
         "(예: 기준 날짜부터 N일 이내). 코호트는 기준 날짜를 "
         "time_grain으로 묶은 차원",
     )
-    memberships: list[Membership] = Field(
+    rows_in: list[RowsIn] = Field(
         default=[],
-        description="같은 대상이 다른 테이블에 행이 있는지(없는지)로 거르기 "
+        description="같은 대상이 다른 테이블에 행이 있는지(없는지)로 모든 측정값의 행을 거르기 "
         "(예: 한 테이블에는 행이 있고 다른 테이블에는 없는 대상)",
     )
     top_per_group: TopPerGroup | None = Field(default=None, description="그룹마다 상위 n개만")
@@ -424,8 +428,21 @@ class QuerySpec(BaseModel):
         description="집계한 뒤 그룹을 거르는 조건. 두 수치가 다르거나 기준을 넘는 그룹만 "
         "(예: 저장된 수 != 실제로 센 수, 어떤 값 > 기준 숫자)",
     )
-    order: Literal["desc", "asc", "none"] = "desc"
-    limit: int = Field(default=100, ge=1, le=1000)
-    offset: int = Field(
-        default=0, ge=0, le=1000, description="앞에서 건너뛸 행 수 (두 번째로 높은 = 1)"
+    top: Top | None = Field(
+        default=None,
+        description="질문이 상위·하위 n개를 물을 때만. 없으면 모든 그룹을 보여 준다 "
+        "(순서는 정해져 있다: 시간 기준이면 시간 순, 아니면 첫 측정값이 큰 순)",
     )
+    offset: int = Field(
+        default=0, ge=0, le=ROWS_SHOWN, description="앞에서 건너뛸 행 수 (두 번째로 높은 = 1)"
+    )
+
+    @property
+    def limit(self) -> int:
+        """The rows kept: the top n asked, else every group up to ROWS_SHOWN."""
+        return self.top.n if self.top else ROWS_SHOWN
+
+    @property
+    def order(self) -> Literal["desc", "asc"]:
+        """The first measure's direction the rows are ranked in."""
+        return "asc" if self.top and self.top.lowest else "desc"

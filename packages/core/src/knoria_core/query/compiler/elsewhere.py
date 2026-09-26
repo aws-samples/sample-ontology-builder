@@ -1,4 +1,5 @@
-"""Whether a counted row's subject has rows in another table: one notion, three uses.
+"""Whether a counted row's subject has rows in another table (spec.RowsIn): one notion,
+three uses.
 
 A question keeps only such rows (players with a purchase), breaks the rows down by it
 (those with one against those without), or counts one figure over them alone (of this
@@ -21,47 +22,12 @@ from knoria_core.query.compiler.knowledge import (
 from knoria_core.query.compiler.result import CompileError
 from knoria_core.query.compiler.rows import Rows
 from knoria_core.query.notes import Note, note
-from knoria_core.query.spec import ColumnRef, Condition, Membership, Period, Presence
+from knoria_core.query.spec import Period, RowsIn
 from knoria_core.sqltree import all_of, fragment, number, select, string, subquery
 from knoria_core.sqltree import column as col
 from knoria_core.sqltree import table as table_ref
 
 _GRAIN_WORD = {"day": "일", "week": "주", "month": "달"}
-
-
-@dataclass(frozen=True)
-class Elsewhere:
-    table: str
-    filters: list[Condition]
-    present: bool = True
-    subject: str | None = None
-    # A period later: the other table's date column, the counted row's date, the grain.
-    date: str | None = None
-    of: ColumnRef | None = None
-    grain: str = "month"
-    after: int = 1
-
-    @classmethod
-    def of_membership(cls, membership: Membership) -> Elsewhere:
-        return cls(
-            table=membership.table,
-            filters=membership.filters,
-            present=membership.present,
-            subject=membership.subject,
-        )
-
-    @classmethod
-    def of_presence(cls, presence: Presence) -> Elsewhere:
-        return cls(
-            table=presence.table,
-            filters=presence.filters,
-            present=presence.present,
-            subject=presence.subject,
-            date=presence.date,
-            of=presence.of,
-            grain=presence.grain,
-            after=presence.after,
-        )
 
 
 @dataclass(frozen=True)
@@ -75,7 +41,7 @@ class Found:
 
 
 def join_elsewhere(
-    rows: Rows, elsewhere: Elsewhere, counted: set[str], period: Period | None = None
+    rows: Rows, elsewhere: RowsIn, counted: set[str], period: Period | None = None
 ) -> Found:
     """Join the other table's subjects beside the counted rows; `has` tells them apart."""
     snapshot = rows.snapshot

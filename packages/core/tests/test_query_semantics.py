@@ -164,7 +164,6 @@ def test_a_breakdown_through_a_parent_counts_each_row_once():
         answerable=True,
         measures=[Measure(metric="dw.sales.revenue", label="매출")],
         dimensions=[Dimension(table="meta.country", column="continent_nm", label="대륙")],
-        order="desc",
     )
     # The newest partition only, the excluded row out, the row with no country kept apart.
     assert run(SHOP, spec, SHOP_ROWS) == [("아시아", 21.0), ("북미", 3.0), (None, 2.0)]
@@ -179,7 +178,6 @@ def test_distinct_subjects_and_shares_add_up():
             Measure(label="비중", derive=Derived(op="share", of=1)),
         ],
         dimensions=[Dimension(table="dw.sales", column="country_cd", label="국가")],
-        order="desc",
     )
     # Each row: the country code, its continent read beside it from the reference table,
     # then the figures.
@@ -348,9 +346,7 @@ def during(**extra):
 
 
 def test_rows_during_periods_count_once_for_each_period_they_fall_in_by_that_period():
-    by_kind = during(
-        dimensions=[Dimension(table="e.events", column="kind", label="이벤트")], order="desc"
-    )
+    by_kind = during(dimensions=[Dimension(table="e.events", column="kind", label="이벤트")])
     assert run(FESTIVAL, by_kind, FESTIVAL_ROWS) == [("summer", 30.0), ("weekend", 10.0)]
 
 
@@ -447,6 +443,5 @@ def test_the_first_n_of_each_group_are_ranked_within_it():
         ],
         filters=[Condition(table="f.actions", column="action", op="=", value="pay")],
         top_per_group=TopPerGroup(dimension=0, n=1),
-        order="desc",
     )
     assert sorted(run(PLAY, spec, PLAY_ROWS)) == [("a", "sword", 9.0), ("b", "bow", 7.0)]

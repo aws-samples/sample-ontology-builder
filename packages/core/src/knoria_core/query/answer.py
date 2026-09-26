@@ -17,6 +17,7 @@ from knoria_core.query.intent import IntentError
 from knoria_core.query.notes import Note, note, texts
 from knoria_core.query.path import Fallthrough, Path, PathAnswer
 from knoria_core.query.review import read_of, review
+from knoria_core.query.settle import settle
 from knoria_core.query.spec import Clarification, QuerySpec
 from knoria_core.query.terms import grounded_options
 
@@ -97,7 +98,7 @@ def _by_spec(
             # An answer out of shape is sent back once, as a spec that does not compile is.
             failed = (None, error.raw)
             continue
-        spec = authored.spec
+        spec = settle(snapshot, authored.spec)
         result.spec = spec
         result.tokens = _added(result.tokens, authored.tokens)
         result.elapsed_ms["intent"] = result.elapsed_ms.get("intent", 0) + int(

@@ -24,7 +24,8 @@ def outcome(snapshot: KnowledgeSnapshot, spec: QuerySpec, db) -> dict:
         return {"compile_error": str(error)[:300]}
     return {
         "base_table": compiled.base_table,
-        "notes": compiled.notes,
+        # Notes as the Korean they say: what the answer told its reader.
+        "notes": [n.text for n in compiled.notes],
         "code_columns": compiled.code_columns,
         "name_columns": compiled.name_columns,
         "labels": compiled.labels,
