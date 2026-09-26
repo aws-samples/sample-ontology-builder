@@ -4,6 +4,7 @@ members = ["packages/core", "packages/api", "packages/steward", "packages/mcp"]
 [dependency-groups]
 dev = [
     "duckdb>=1.5.5",
+    "hypothesis>=6.168.1",
     "pytest>=9.1.1",
     "ruff>=0.16.8",
 ]

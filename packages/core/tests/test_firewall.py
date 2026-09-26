@@ -96,8 +96,10 @@ def test_an_alias_reused_in_a_subquery_does_not_hide_the_outer_table():
 def test_a_table_is_read_only_through_the_source_and_its_known_columns():
     with pytest.raises(Refused, match="카탈로그"):
         guard_sql("SELECT guid FROM othercat.dw.sales", TABLES)
-    with pytest.raises(Refused, match="지식에 없는 컬럼"):
+    with pytest.raises(Refused, match="숨은 컬럼"):
         guard_sql('SELECT s."$path" FROM dw.sales s', TABLES)
+    with pytest.raises(Refused, match="지식에 없는 컬럼"):
+        guard_sql("SELECT s.secret FROM dw.sales s", TABLES)
     no_email = DataScope(denied_columns=frozenset({"dw.users.email"}))
     with pytest.raises(Refused, match="행 전체"):
         guard_sql("SELECT u FROM dw.users u", TABLES, no_email)
@@ -106,3 +108,61 @@ def test_a_table_is_read_only_through_the_source_and_its_known_columns():
     assert guard_sql(nested, TABLES) == {"dw.sales"}
     with pytest.raises(Refused, match=re.escape("dw.users.email")):
         guard_sql("WITH e AS (SELECT email FROM dw.users) SELECT count(*) FROM e", TABLES, no_email)
+
+
+ROWS = {"dw.users": {"guid", "amt", "email", "profile"}, "dw.sales": {"guid", "amt", "base_dt"}}
+NO_PROFILE = DataScope(denied_columns=frozenset({"dw.users.email", "dw.users.profile"}))
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # A field of a row column is that column (sqlglot reads profile.phone as a
+        # column of a table named profile).
+        "SELECT profile.phone FROM dw.users",
+        "SELECT u.profile.phone FROM dw.users u",
+        # A table named by database and name, read as a value, is its whole row.
+        "SELECT dw.users FROM dw.users",
+        "SELECT dw.users.email FROM dw.users",
+        # A column read only inside HAVING is read all the same.
+        "SELECT count(*) AS n FROM dw.users HAVING max(email) LIKE 'a%'",
+        "SELECT guid FROM dw.users GROUP BY guid HAVING count(email) > 0",
+        # A column joined on by name.
+        "SELECT s.amt FROM dw.sales s JOIN dw.users u USING (email)",
+        "SELECT count(*) FROM dw.sales NATURAL JOIN dw.users",
+    ],
+)
+def test_a_denied_column_is_refused_however_the_query_names_it(sql):
+    with pytest.raises(Refused):
+        guard_sql(sql, ROWS, NO_PROFILE)
+
+
+@pytest.mark.parametrize(
+    "sql", ['SELECT "$path" FROM dw.sales', 'SELECT count(DISTINCT "$file_size") FROM dw.sales']
+)
+def test_a_hidden_column_of_the_files_is_never_read(sql):
+    with pytest.raises(Refused):
+        guard_sql(sql, ROWS)
+
+
+def test_a_name_no_table_or_query_level_holds_is_refused():
+    with pytest.raises(Refused):
+        guard_sql("SELECT nowhere.amt FROM dw.sales", ROWS)
+    with pytest.raises(Refused):
+        guard_sql("SELECT sum(secret) FROM dw.sales", ROWS)
+
+
+def test_what_a_query_names_itself_stays_readable():
+    for sql in [
+        # An output alias ordered by, a derived table's columns, an UNNEST's columns, a
+        # lambda's parameter, a CTE's columns read unqualified.
+        "SELECT guid AS g, sum(amt) AS m FROM dw.sales GROUP BY 1 ORDER BY m DESC",
+        "SELECT x.total FROM (SELECT sum(amt) AS total FROM dw.sales) x",
+        "SELECT total FROM (SELECT sum(amt) AS total FROM dw.sales)",
+        "SELECT u.d FROM UNNEST(sequence(1, 3)) AS u(d)",
+        "SELECT c.d, s.amt FROM (SELECT 1 AS d) c LEFT JOIN dw.sales s ON s.amt = c.d",
+        "SELECT transform(ARRAY[amt], x -> x + 1) FROM dw.sales",
+        "WITH t AS (SELECT guid, amt FROM dw.sales) SELECT guid, sum(amt) FROM t GROUP BY guid",
+        "SELECT s.guid FROM dw.sales s JOIN dw.users u USING (guid)",
+    ]:
+        guard_sql(sql, ROWS, NO_PROFILE)
