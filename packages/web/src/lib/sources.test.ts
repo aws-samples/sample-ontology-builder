@@ -16,7 +16,6 @@ const glue = (config: Partial<Extract<Source, { kind: 'athena_glue' }>['config']
   config: {
     role_arn: '',
     region: 'ap-northeast-2',
-    external_id: '',
     table_bucket: '',
     catalog: '',
     databases: ['dw'],

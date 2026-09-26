@@ -260,9 +260,9 @@ export default {
     catalogPlaceholder: '예: game_postgres',
     tableBucket: 'S3 테이블 버킷',
     tableBucketPlaceholder: '버킷 이름 또는 arn:aws:s3tables:…:bucket/이름',
-    advanced: '고급 설정',
-    externalId: 'External ID (선택)',
-    externalIdHint: '역할의 신뢰 정책이 External ID를 요구할 때만 입력합니다.',
+    externalId: 'External ID',
+    externalIdHint:
+      '고객 역할의 신뢰 정책 Condition에 "sts:ExternalId"로 이 값을 넣어 주세요. 그러면 이 프로젝트만 그 역할로 접속합니다.',
     testing: '확인 중',
     retest: '다시 확인',
     test: '연결 테스트',

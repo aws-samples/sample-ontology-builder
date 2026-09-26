@@ -4,13 +4,11 @@ model writes SPARQL over the mapping, Ontop writes the SQL) and SQL the model wr
 Each runs its SQL through `run_sql`, the runner's firewall over the person's scope.
 """
 
-import json
 from collections.abc import Callable
 from datetime import date
 from typing import Any
 
-import boto3
-
+from knoria_api import lambdas
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
@@ -22,14 +20,8 @@ Translate = Callable[[str, str], dict[str, Any]]
 
 
 def lambda_translator(function_name: str) -> Translate:
-    functions = boto3.client("lambda")
-
     def translate(project_id: str, sparql: str) -> dict[str, Any]:
-        payload = {"project_id": project_id, "sparql": sparql}
-        response = functions.invoke(
-            FunctionName=function_name, Payload=json.dumps(payload).encode()
-        )
-        return json.loads(response["Payload"].read())
+        return lambdas.call(function_name, {"project_id": project_id, "sparql": sparql})
 
     return translate
 

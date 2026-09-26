@@ -160,27 +160,42 @@ describe('app', () => {
     expect(JSON.stringify(props.RoleArn)).not.toContain('text2sql-api-role');
   });
 
-  test('the API runs as the existing DB access role and CDK never creates an IAM role for it', () => {
-    const [fn] = Object.values(
-      app.findResources('AWS::Lambda::Function', {
-        Properties: { Handler: 'knoria_api.lambda_handler.handler' },
-      }),
+  test('only the worker runs as the role customers trust; CDK never creates that role', () => {
+    const roleOf = (handler: string) => {
+      const [fn] = Object.values(
+        app.findResources('AWS::Lambda::Function', { Properties: { Handler: handler } }),
+      );
+      return JSON.stringify(fn.Properties.Role);
+    };
+    expect(roleOf('knoria_api.workers.analysis_worker.handler')).toContain(
+      'role/text2sql-api-role',
     );
-    expect(JSON.stringify(fn.Properties.Role)).toContain('role/text2sql-api-role');
+    // The internet-facing API and the graph loader run as roles of their own.
+    for (const handler of [
+      'knoria_api.lambda_handler.handler',
+      'knoria_api.workers.graph_loader.handler',
+    ]) {
+      expect(roleOf(handler)).not.toContain('text2sql-api-role');
+    }
     const roles = Object.values(app.findResources('AWS::IAM::Role'));
     expect(roles.some((r) => r.Properties.RoleName === 'text2sql-api-role')).toBe(false);
   });
 
-  test('the DB access role may assume customer roles only as text2sql-* sessions', () => {
-    app.hasResourceProperties('AWS::IAM::Policy', {
-      Roles: ['text2sql-api-role'],
-      PolicyDocument: {
-        Statement: Match.arrayWith([
-          Match.objectLike({
-            Action: 'sts:AssumeRole',
-            Condition: { StringLike: { 'sts:RoleSessionName': 'text2sql-*' } },
-          }),
-        ]),
+  test('customer accounts and the graph are out of the API role reach', () => {
+    const policies = Object.values(app.findResources('AWS::IAM::Policy'));
+    const api = JSON.stringify(
+      policies
+        .filter((p) => JSON.stringify(p.Properties.Roles).includes('ApiFunctionServiceRole'))
+        .flatMap((p) => p.Properties.PolicyDocument.Statement),
+    );
+    expect(api).toContain('states:StartExecution');
+    expect(api).not.toContain('sts:AssumeRole');
+    expect(api).not.toContain('neptune-db');
+    expect(api).not.toContain('glue:DeleteDatabase');
+    app.hasResourceProperties('AWS::Lambda::Function', {
+      Handler: 'knoria_api.lambda_handler.handler',
+      Environment: {
+        Variables: Match.objectLike({ KNORIA_SOURCE_FUNCTION_NAME: Match.anyValue() }),
       },
     });
   });
@@ -253,7 +268,7 @@ describe('app', () => {
 
   test('the API can start analyses', () => {
     app.hasResourceProperties('AWS::IAM::Policy', {
-      Roles: ['text2sql-api-role'],
+      Roles: [Match.objectLike({ Ref: Match.stringLikeRegexp('ApiFunctionServiceRole') })],
       PolicyDocument: {
         Statement: Match.arrayWith([Match.objectLike({ Action: 'states:StartExecution' })]),
       },

@@ -4,7 +4,6 @@ import { putFile, request } from './api';
 export type AthenaGlueAccess = {
   role_arn: string;
   region: string;
-  external_id: string;
   /** An S3 table bucket; empty: the account's Glue Data Catalog. */
   table_bucket: string;
   /** A catalog made in Athena (a JDBC data source, a connector); empty: the Glue catalog. */
@@ -99,6 +98,8 @@ export const sourcesApi = {
     request<Source>(`${base(projectId)}/${encodeURIComponent(sourceId)}`),
   catalog: (projectId: string, sourceId: string) =>
     request<Catalog>(`${base(projectId)}/${encodeURIComponent(sourceId)}/catalog`),
+  trust: (projectId: string) =>
+    request<{ external_id: string }>(`${base(projectId)}/athena-glue/trust`),
   listDatabases: (projectId: string, access: AthenaGlueAccess) =>
     request<{ databases: string[] }>(`${base(projectId)}/athena-glue/databases`, {
       method: 'POST',

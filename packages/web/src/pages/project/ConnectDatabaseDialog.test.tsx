@@ -12,6 +12,10 @@ function serve(routes: Record<string, Handler>) {
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       const path = url.replace(/^\/api/, '');
+      if (path.endsWith('/athena-glue/trust')) {
+        // Asked when the dialog opens; not one of the calls a test follows.
+        return new Response(JSON.stringify({ external_id: 'knoria-p1' }), { status: 200 });
+      }
       const body = init?.body ? JSON.parse(String(init.body)) : undefined;
       calls.push({ path, body });
       const [status, payload] = routes[path](body);
@@ -53,6 +57,8 @@ test('tests access, captures the chosen databases and opens the source', async (
   });
   const { saved, chosen } = renderDialog();
   await chosen;
+  // The External ID is Knoria's, for the customer's trust to name; nobody types it.
+  expect(await screen.findByText('knoria-p1')).toBeInTheDocument();
 
   await userEvent.type(screen.getByLabelText('IAM 역할 ARN'), ROLE);
   await userEvent.click(screen.getByRole('button', { name: '연결 테스트' }));
@@ -68,7 +74,6 @@ test('tests access, captures the chosen databases and opens the source', async (
     config: {
       role_arn: ROLE,
       region: 'ap-northeast-2',
-      external_id: '',
       table_bucket: '',
       catalog: '',
       databases: ['dw', 'meta'],

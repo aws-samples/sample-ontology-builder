@@ -276,9 +276,9 @@ export default {
     catalogPlaceholder: 'e.g. game_postgres',
     tableBucket: 'S3 table bucket',
     tableBucketPlaceholder: 'Bucket name or arn:aws:s3tables:…:bucket/name',
-    advanced: 'Advanced settings',
-    externalId: 'External ID (optional)',
-    externalIdHint: "Only when the role's trust policy requires an External ID.",
+    externalId: 'External ID',
+    externalIdHint:
+      'Put this value in the customer role\'s trust policy as the "sts:ExternalId" condition, so that only this project can use the role.',
     testing: 'Checking',
     retest: 'Check again',
     test: 'Test connection',

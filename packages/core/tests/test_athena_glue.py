@@ -1,5 +1,6 @@
 import boto3
 import pytest
+from botocore.exceptions import ClientError
 from moto import mock_aws
 from pydantic import ValidationError
 
@@ -10,8 +11,10 @@ from knoria_core.sources.athena_glue import (
     assume,
     capture_catalog,
     capture_catalog_metadata,
+    external_id,
     list_catalog_databases,
     list_databases,
+    require_bound,
 )
 
 ROLE = "arn:aws:iam::123456789012:role/CustomerDataAccess"
@@ -99,11 +102,41 @@ def test_session_name_satisfies_the_customer_trust(aws, monkeypatch):
         return client
 
     monkeypatch.setattr(boto3, "client", spy)
-    assume(ACCESS.model_copy(update={"external_id": "ext-1"}), "project-" + "x" * 80)
+    assume(ACCESS, "project-" + "x" * 80)
 
     assert seen["RoleSessionName"].startswith("text2sql-")
     assert len(seen["RoleSessionName"]) <= 64
-    assert seen["ExternalId"] == "ext-1"
+    # Knoria names the External ID, from the project: nobody connecting chooses it.
+    assert seen["ExternalId"] == external_id("project-" + "x" * 80)
+
+
+class _Sts:
+    def __init__(self, checks_external_id: bool):
+        self.checks = checks_external_id
+        self.asked: list[dict] = []
+
+    def assume_role(self, **request):
+        self.asked.append(request)
+        if self.checks:
+            raise ClientError({"Error": {"Code": "AccessDenied", "Message": "no"}}, "AssumeRole")
+        return {"Credentials": {}}
+
+
+def test_a_role_any_project_could_reach_is_refused(monkeypatch):
+    open_trust = _Sts(checks_external_id=False)
+    monkeypatch.setattr(boto3, "client", lambda *_a, **_k: open_trust)
+    with pytest.raises(SourceUnreachable, match=external_id("project-1")):
+        require_bound(ACCESS, "project-1")
+    [asked] = open_trust.asked
+    assert asked["ExternalId"] != external_id("project-1")
+    assert asked["RoleSessionName"].startswith("text2sql-")
+    # A role the deployment admits as it is (connected before the check) is not asked.
+    require_bound(ACCESS, "project-1", trusted={ROLE})
+    assert len(open_trust.asked) == 1
+
+    checked = _Sts(checks_external_id=True)
+    monkeypatch.setattr(boto3, "client", lambda *_a, **_k: checked)
+    require_bound(ACCESS, "project-1")
 
 
 @pytest.mark.parametrize(

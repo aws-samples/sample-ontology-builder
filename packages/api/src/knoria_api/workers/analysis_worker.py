@@ -6,7 +6,7 @@ from datetime import datetime
 from functools import cache
 from typing import Any
 
-from knoria_api.analysis import Pipeline
+from knoria_api.analysis import Pipeline, source_query
 from knoria_api.analysis_store import DynamoAnalysisRepository
 from knoria_api.artifacts import S3ArtifactStore
 from knoria_api.change_store import DynamoChangeRepository
@@ -31,11 +31,12 @@ from knoria_api.questions import LOCAL_ZONE, QuestionRunner
 from knoria_api.repository import DynamoProjectRepository
 from knoria_api.settings import get_settings
 from knoria_api.source_store import DynamoSourceRepository
+from knoria_api.sources import BotoAthenaGlueConnector, connect
 from knoria_api.verified_store import DynamoVerifiedRepository
-from knoria_core.analysis.athena import AthenaTarget, QueryResult
+from knoria_core.analysis.athena import AthenaTarget, QueryFailed, QueryResult
 from knoria_core.knowledge.steward import MeasureInput
 from knoria_core.query.evaluate import same_result
-from knoria_core.query.firewall import EVERYTHING
+from knoria_core.query.firewall import EVERYTHING, guard_sql, source_columns
 
 
 @cache
@@ -223,6 +224,29 @@ def _probe(event: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _athena_glue(event: dict[str, Any]) -> dict[str, Any]:
+    """A connection test or a catalog capture the API asked for: only the worker's role
+    reaches customer accounts."""
+    return connect(BotoAthenaGlueConnector(get_settings().trusted_role_arns), event)
+
+
+def _source_query(event: dict[str, Any]) -> dict[str, Any]:
+    """A query the API asked for (an edit's effect measured before it is applied). The API
+    guarded it over its person's scope; here it must still read only that source's
+    tables and columns the active knowledge holds."""
+    runner = _questions()
+    project_id, source_id = event["project_id"], event["source_id"]
+    source = runner.sources.get(project_id, source_id)
+    if source is None:
+        return {"failed": f"소스 {source_id}가 없습니다."}
+    try:
+        guard_sql(event["sql"], source_columns(runner.snapshot(project_id), source_id))
+        result = source_query(source, lambda _: None)(event["sql"])
+    except QueryFailed as error:
+        return {"failed": str(error)[:1000]}
+    return {"columns": result.columns, "rows": result.rows, "scanned_bytes": result.scanned_bytes}
+
+
 ACTIONS = {
     "prepare": lambda: _analysis().prepare,
     "profile": lambda: _analysis().profile,
@@ -245,6 +269,8 @@ ACTIONS = {
     "compare": lambda: _compare,
     "evaluate": lambda: _evaluate,
     "probe": lambda: _probe,
+    "athena_glue": lambda: _athena_glue,
+    "source_query": lambda: _source_query,
 }
 
 

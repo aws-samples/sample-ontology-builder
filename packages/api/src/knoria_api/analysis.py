@@ -17,6 +17,7 @@ from typing import Any, Protocol
 import boto3
 from botocore.config import Config
 
+from knoria_api import lambdas
 from knoria_api.analysis_store import (
     AnalysisRepository,
     AnalysisRun,
@@ -36,7 +37,7 @@ from knoria_api.knowledge_store import (
 from knoria_api.settings import get_settings
 from knoria_api.source_access import session_for, target_for
 from knoria_api.source_store import Source, SourceRepository, load_catalog
-from knoria_core.analysis.athena import QueryResult, run_query
+from knoria_core.analysis.athena import QueryFailed, QueryResult, run_query
 from knoria_core.analysis.interpret import InterpretationResult, bedrock_invoke, interpret
 from knoria_core.analysis.link import Axis, Relationship, discover
 from knoria_core.analysis.profile import ScanMeter, TableProfile, partition_filter, profile_table
@@ -99,6 +100,32 @@ def source_query(source: Source, consume: Callable[[int], None]) -> Callable[[st
         return result
 
     return query
+
+
+def worker_query(function_name: str) -> QueryFactory:
+    """source_query, run in the worker: the API's own role cannot reach customer accounts."""
+
+    def factory(source: Source, consume: Callable[[int], None]) -> Callable[[str], QueryResult]:
+        def query(sql: str) -> QueryResult:
+            body = lambdas.call(
+                function_name,
+                {
+                    "action": "source_query",
+                    "project_id": source.project_id,
+                    "source_id": source.id,
+                    "sql": sql,
+                },
+                read_timeout=300,
+            )
+            if "failed" in body:
+                raise QueryFailed(body["failed"])
+            result = QueryResult(body["columns"], body["rows"], body["scanned_bytes"])
+            consume(result.scanned_bytes)
+            return result
+
+        return query
+
+    return factory
 
 
 @dataclass

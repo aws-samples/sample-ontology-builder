@@ -22,6 +22,7 @@ import boto3
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, StringConstraints
 
+from knoria_api import lambdas
 from knoria_api.access import Role, require
 from knoria_api.analysis import QueryFactory, source_query
 from knoria_api.artifacts import ArtifactStore
@@ -429,11 +430,7 @@ def graph_loader(function_name: str) -> Callable[[str, int], None]:
 
     def load(project_id: str, version: int) -> None:
         if function_name:
-            boto3.client("lambda").invoke(
-                FunctionName=function_name,
-                InvocationType="Event",
-                Payload=json.dumps({"project_id": project_id, "version": version}).encode(),
-            )
+            lambdas.start(function_name, {"project_id": project_id, "version": version})
 
     return load
 

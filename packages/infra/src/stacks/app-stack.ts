@@ -57,10 +57,13 @@ export interface AppStackProps extends StackProps {
   datalake: IBucket;
   documents: IBucket;
   /**
-   * Existing IAM role the API runs as. Customer roles trust it by name, so it lives
-   * outside every stack; CDK only attaches policies to it.
+   * Existing IAM role the worker runs as: the one function that reaches customer accounts.
+   * Customer roles trust it by name, so it lives outside every stack; CDK only attaches
+   * policies to it. Everything else runs as a role of its own.
    */
   dbAccessRoleName: string;
+  /** Customer roles admitted although their trust does not check the External ID. */
+  trustedRoleArns?: string[];
   /** Bedrock model (inference profile) used by analysis. */
   llmModelId: string;
   graph: {
@@ -124,10 +127,14 @@ export class AppStack extends Stack {
       code: FunctionCode.fromInline(STEWARD_REWRITE),
     });
 
-    // API: FastAPI on Lambda behind an HTTP API, reached through CloudFront at /api/*.
-    const apiRole = Role.fromRoleName(this, 'DbAccessRole', props.dbAccessRoleName, {
+    // The worker's role: the one customer accounts trust. Only the worker runs as it; the
+    // internet-facing API asks the worker for what reaches a customer account.
+    const workerRole = Role.fromRoleName(this, 'DbAccessRole', props.dbAccessRoleName, {
       mutable: true,
     });
+
+    // API: FastAPI on Lambda behind an HTTP API, reached through CloudFront at /api/*.
+    // It runs as a role of its own, without access to customer accounts or the graph.
     const apiLogs = new LogGroup(this, 'ApiLogs', {
       retention: RetentionDays.ONE_MONTH,
       removalPolicy: RemovalPolicy.DESTROY,
@@ -136,14 +143,14 @@ export class AppStack extends Stack {
       repoRoot: props.repoRoot,
       uvPackage: 'knoria-api',
       handler: 'knoria_api.lambda_handler.handler',
-      role: apiRole,
       logGroup: apiLogs,
     });
-    // An imported role cannot take AWS managed policies, so grant logging directly.
-    apiLogs.grantWrite(apiRole);
-    props.table.grantReadWriteData(apiRole);
-    props.artifacts.grantReadWrite(apiRole);
-    apiRole.addToPrincipalPolicy(
+    const apiRole = apiFunction.role!;
+    for (const role of [apiRole, workerRole]) {
+      props.table.grantReadWriteData(role);
+      props.artifacts.grantReadWrite(role);
+    }
+    workerRole.addToPrincipalPolicy(
       new PolicyStatement({
         effect: Effect.ALLOW,
         actions: ['sts:AssumeRole'],
@@ -158,12 +165,13 @@ export class AppStack extends Stack {
       retention: RetentionDays.ONE_MONTH,
       removalPolicy: RemovalPolicy.DESTROY,
     });
-    workerLogs.grantWrite(apiRole);
+    // An imported role cannot take AWS managed policies, so grant logging directly.
+    workerLogs.grantWrite(workerRole);
     const worker = new PythonFunction(this, 'AnalysisWorker', {
       repoRoot: props.repoRoot,
       uvPackage: 'knoria-api',
       handler: 'knoria_api.workers.analysis_worker.handler',
-      role: apiRole,
+      role: workerRole,
       logGroup: workerLogs,
       timeout: Duration.minutes(15),
       // Room to convert a large CSV to UTF-8 before uploading it again.
@@ -223,12 +231,10 @@ export class AppStack extends Stack {
       retention: RetentionDays.ONE_MONTH,
       removalPolicy: RemovalPolicy.DESTROY,
     });
-    graphLogs.grantWrite(apiRole);
     const graphLoader = new PythonFunction(this, 'GraphLoader', {
       repoRoot: props.repoRoot,
       uvPackage: 'knoria-api',
       handler: 'knoria_api.workers.graph_loader.handler',
-      role: apiRole,
       logGroup: graphLogs,
       timeout: Duration.minutes(10),
       memorySize: 2048,
@@ -236,33 +242,25 @@ export class AppStack extends Stack {
       vpcSubnets: { subnetType: SubnetType.PRIVATE_ISOLATED },
       securityGroups: [props.graph.clientSecurityGroup],
     });
-    new Policy(this, 'GraphAccess', {
-      roles: [apiRole],
-      statements: [
-        new PolicyStatement({
-          actions: [
-            'neptune-db:connect',
-            'neptune-db:ReadDataViaQuery',
-            'neptune-db:WriteDataViaQuery',
-            'neptune-db:DeleteDataViaQuery',
-          ],
-          resources: [
-            `arn:aws:neptune-db:${this.region}:${this.account}:${props.graph.clusterResourceId}/*`,
-          ],
-        }),
-        // A Lambda in a VPC needs these; an imported role cannot take the managed policy.
-        new PolicyStatement({
-          actions: [
-            'ec2:CreateNetworkInterface',
-            'ec2:DescribeNetworkInterfaces',
-            'ec2:DeleteNetworkInterface',
-            'ec2:AssignPrivateIpAddresses',
-            'ec2:UnassignPrivateIpAddresses',
-          ],
-          resources: ['*'],
-        }),
-      ],
-    });
+    // Its own role: the graph's only writer. It reads the published Turtle and records
+    // whether the version loaded.
+    const graphLoaderRole = graphLoader.role!;
+    props.table.grantReadWriteData(graphLoaderRole);
+    props.artifacts.grantRead(graphLoaderRole);
+    props.documents.grantRead(graphLoaderRole);
+    graphLoaderRole.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: [
+          'neptune-db:connect',
+          'neptune-db:ReadDataViaQuery',
+          'neptune-db:WriteDataViaQuery',
+          'neptune-db:DeleteDataViaQuery',
+        ],
+        resources: [
+          `arn:aws:neptune-db:${this.region}:${this.account}:${props.graph.clusterResourceId}/*`,
+        ],
+      }),
+    );
     const loadGraph = new LambdaInvoke(this, 'LoadGraph', {
       lambdaFunction: graphLoader,
       payload: TaskInput.fromObject({
@@ -304,7 +302,7 @@ export class AppStack extends Stack {
     // A policy of its own: in the role's shared policy it would make the worker (which
     // needs that policy) and the state machine (which needs the worker) a cycle.
     new Policy(this, 'InvokeModel', {
-      roles: [apiRole],
+      roles: [apiRole, workerRole],
       statements: [
         new PolicyStatement({
           actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
@@ -355,8 +353,9 @@ export class AppStack extends Stack {
       },
     });
     props.datalake.grantReadWrite(apiRole);
+    props.datalake.grantReadWrite(workerRole);
     new Policy(this, 'CsvCatalog', {
-      roles: [apiRole],
+      roles: [apiRole, workerRole],
       statements: [
         new PolicyStatement({
           actions: [
@@ -376,13 +375,26 @@ export class AppStack extends Stack {
             'glue:GetDatabase',
             'glue:CreateTable',
             'glue:DeleteTable',
-            // A deleted project's CSV databases go with it.
-            'glue:DeleteDatabase',
             'glue:GetTable',
             'glue:GetTables',
             'glue:GetPartitions',
             'glue:BatchCreatePartition',
           ],
+          resources: [
+            `arn:aws:glue:${this.region}:${this.account}:catalog`,
+            `arn:aws:glue:${this.region}:${this.account}:database/knoria_*`,
+            `arn:aws:glue:${this.region}:${this.account}:table/knoria_*/*`,
+          ],
+        }),
+      ],
+    });
+
+    // A deleted project's CSV databases go with it; projects are erased in the worker.
+    new Policy(this, 'EraseCsvDatabases', {
+      roles: [workerRole],
+      statements: [
+        new PolicyStatement({
+          actions: ['glue:DeleteDatabase', 'glue:DeleteTable', 'glue:GetTables'],
           resources: [
             `arn:aws:glue:${this.region}:${this.account}:catalog`,
             `arn:aws:glue:${this.region}:${this.account}:database/knoria_*`,
@@ -452,20 +464,20 @@ export class AppStack extends Stack {
       retention: RetentionDays.ONE_MONTH,
       removalPolicy: RemovalPolicy.DESTROY,
     });
-    ocrLogs.grantWrite(apiRole);
     const ocr = new DockerImageFunction(this, 'DocumentOcr', {
       code: DockerImageCode.fromImageAsset(path.join(props.repoRoot, 'packages/ocr'), {
         platform: Platform.LINUX_ARM64,
       }),
       architecture: Architecture.ARM_64,
-      role: apiRole,
       logGroup: ocrLogs,
       memorySize: 3008,
       timeout: Duration.minutes(2),
       environment: { KNORIA_DOCUMENT_BUCKET: props.documents.bucketName },
     });
+    // Its own role: it reads page images and nothing else.
+    props.documents.grantRead(ocr);
     new Policy(this, 'ReadPageLines', {
-      roles: [apiRole],
+      roles: [workerRole],
       statements: [
         new PolicyStatement({ actions: ['lambda:InvokeFunction'], resources: [ocr.functionArn] }),
       ],
@@ -474,8 +486,10 @@ export class AppStack extends Stack {
 
     // Documents: prepare, extract batches in parallel, publish. Extraction waits on the
     // model; a throttled call retries with backoff (document_pipeline.py).
-    props.documents.grantReadWrite(apiRole);
-    props.documents.grantDelete(apiRole);
+    for (const role of [apiRole, workerRole]) {
+      props.documents.grantReadWrite(role);
+      props.documents.grantDelete(role);
+    }
     const documentIds = {
       'project_id.$': '$$.Execution.Input.project_id',
       'document_id.$': '$$.Execution.Input.document_id',
@@ -609,6 +623,10 @@ export class AppStack extends Stack {
     graphLoader.addEnvironment('KNORIA_GRAPH_ENDPOINT', props.graph.endpoint);
     apiFunction.addEnvironment('KNORIA_CSV_IMPORT_STATE_MACHINE_ARN', csvImport.stateMachineArn);
     apiFunction.addEnvironment('KNORIA_QUESTION_FUNCTION_NAME', worker.functionName);
+    // Connection tests, catalog captures and measured edits reach customer accounts
+    // through the worker.
+    apiFunction.addEnvironment('KNORIA_SOURCE_FUNCTION_NAME', worker.functionName);
+    worker.addEnvironment('KNORIA_TRUSTED_ROLE_ARNS', (props.trustedRoleArns ?? []).join(','));
     apiFunction.addEnvironment(
       'KNORIA_DOCUMENT_STATE_MACHINE_ARN',
       documentAnalysis.stateMachineArn,
@@ -617,7 +635,7 @@ export class AppStack extends Stack {
     worker.addEnvironment('KNORIA_GRAPH_LOADER_FUNCTION_NAME', graphLoader.functionName);
     apiFunction.addEnvironment('KNORIA_GRAPH_LOADER_FUNCTION_NAME', graphLoader.functionName);
     new Policy(this, 'LoadLearnedKnowledge', {
-      roles: [apiRole],
+      roles: [apiRole, workerRole],
       statements: [
         new PolicyStatement({
           actions: ['lambda:InvokeFunction'],
@@ -628,7 +646,7 @@ export class AppStack extends Stack {
     if (props.ontopTranslator) {
       worker.addEnvironment('KNORIA_ONTOP_FUNCTION_NAME', props.ontopTranslator.functionName);
       new Policy(this, 'TranslateSparql', {
-        roles: [apiRole],
+        roles: [workerRole],
         statements: [
           new PolicyStatement({
             actions: ['lambda:InvokeFunction'],

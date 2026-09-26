@@ -148,3 +148,35 @@ def test_a_catalog_made_in_athena_is_where_its_source_queries(
     )
     source = Source.model_validate(response.json())
     assert target_for(source, settings).catalog == "game_postgres"
+
+
+def test_the_external_id_is_the_projects_and_editors_see_it(app, client, project_id, as_user):
+    response = client.get(
+        f"/projects/{project_id}/sources/athena-glue/trust", headers=as_user("alice")
+    )
+    assert response.json() == {"external_id": f"knoria-{project_id}"}
+    app.state.projects.add_member(project_id, "bob", Role.VIEWER)
+    viewer = client.get(f"/projects/{project_id}/sources/athena-glue/trust", headers=as_user("bob"))
+    assert viewer.status_code == 403
+
+
+def test_the_worker_reaches_the_customer_for_the_api(monkeypatch, connector):
+    from knoria_api import lambdas, sources
+
+    calls = []
+
+    def call(name, payload, **_):
+        calls.append(payload)
+        return sources.connect(connector, payload)
+
+    monkeypatch.setattr(lambdas, "call", call)
+    remote = sources.WorkerAthenaGlueConnector("worker")
+    access = sources.AthenaGlueAccess(role_arn=CONFIG["role_arn"], region="ap-northeast-2")
+    assert remote.list_databases(access, "p1") == ["game_dw", "game_meta"]
+    config = sources.AthenaGlueConfig(**CONFIG)
+    assert [t.name for t in remote.capture(config, "p1").tables] == ["sales_txn", "user_mst"]
+    assert [c["op"] for c in calls] == ["list_databases", "capture"]
+
+    connector.fail = True
+    with pytest.raises(sources.SourceUnreachable, match="AccessDenied"):
+        remote.list_databases(access, "p1")

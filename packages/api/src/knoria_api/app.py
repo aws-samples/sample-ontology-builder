@@ -12,7 +12,13 @@ from knoria_api import (
     questions,
     sources,
 )
-from knoria_api.analysis import InlineStarter, Pipeline, Starter, StepFunctionsStarter
+from knoria_api.analysis import (
+    InlineStarter,
+    Pipeline,
+    Starter,
+    StepFunctionsStarter,
+    worker_query,
+)
 from knoria_api.analysis_store import DynamoAnalysisRepository, InMemoryAnalysisRepository
 from knoria_api.artifacts import InMemoryArtifactStore, S3ArtifactStore
 from knoria_api.auth import Authenticator, build_authenticator
@@ -105,7 +111,13 @@ def create_app(
         if settings.artifact_bucket
         else InMemoryArtifactStore()
     )
-    app.state.athena_glue = athena_glue or sources.BotoAthenaGlueConnector()
+    # Customer accounts are reached from the worker, whose role they trust; the API's own
+    # role holds no such access. Locally and in tests this process reaches them itself.
+    app.state.athena_glue = athena_glue or (
+        sources.WorkerAthenaGlueConnector(settings.source_function_name)
+        if settings.source_function_name
+        else sources.BotoAthenaGlueConnector(settings.trusted_role_arns)
+    )
     app.state.analysis_budget_bytes = settings.analysis_budget_bytes
     starter: Starter
     if settings.analysis_state_machine_arn:
@@ -170,6 +182,8 @@ def create_app(
         runner.model_client = model_client
     if query_factory:
         runner.query_factory = query_factory
+    elif settings.source_function_name:
+        runner.query_factory = worker_query(settings.source_function_name)
     runner.scopes = app.state.projects.scope_of
     runner.verified = app.state.verified
     # The API learns a confirmed term itself; questions are answered in the worker.
