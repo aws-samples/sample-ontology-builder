@@ -8,6 +8,7 @@
     "preview": "vite preview",
     "typecheck": "tsc",
     "test": "vitest run",
+    "e2e": "playwright test",
     "lint": "eslint . && prettier --check src"
   },
   "dependencies": {
