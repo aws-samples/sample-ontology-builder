@@ -182,7 +182,7 @@ def test_a_time_series_reads_in_time_order():
         period=JULY,
     )
     sql = compile_spec(SNAPSHOT, spec).sql
-    assert "date_trunc('day', try(date(substr(t0.\"payment_time\", 1, 10))))" in sql
+    assert "date_trunc('day', try(date(substr(CAST(t0.\"payment_time\" AS VARCHAR), 1, 10))))" in sql
     assert "ORDER BY 1 ASC" in sql
 
 

@@ -1,0 +1,452 @@
+"""What the compiled SQL computes, run on rows: the SQL is written for Athena (Trino),
+read into DuckDB by sqlglot and run over small tables whose answers are known.
+
+The other query tests read the SQL; these read its results, where fan-out, NULL groups,
+time buckets and the meeting of two tables' figures show.
+"""
+
+from datetime import UTC, date, datetime
+from decimal import Decimal
+
+import duckdb
+import pytest
+import sqlglot
+
+from knoria_core.analysis.interpret import Filter
+from knoria_core.knowledge.model import (
+    ColumnKnowledge,
+    JoinKnowledge,
+    KnowledgeSnapshot,
+    MetricKnowledge,
+    SharedAxis,
+    TableKnowledge,
+)
+from knoria_core.query.compile import compile_spec
+from knoria_core.query.spec import (
+    ColumnRef,
+    Condition,
+    Derived,
+    Dimension,
+    During,
+    Measure,
+    Period,
+    QuerySpec,
+)
+
+_TYPES = {"string": "VARCHAR", "double": "DOUBLE", "bigint": "BIGINT", "date": "DATE"}
+
+
+def run(snapshot: KnowledgeSnapshot, spec: QuerySpec, rows: dict[str, list[tuple]]) -> list:
+    """The spec's answer over `rows` (table id -> rows in column order), as DuckDB gives it."""
+    db = duckdb.connect()
+    for table in snapshot.tables:
+        db.execute(f'CREATE SCHEMA IF NOT EXISTS "{table.database}"')
+        columns = ", ".join(
+            f'"{c.name}" {_TYPES.get(c.type, c.type.upper())}' for c in table.columns
+        )
+        db.execute(f'CREATE TABLE "{table.database}"."{table.name}" ({columns})')
+        for row in rows.get(table.id, []):
+            marks = ", ".join("?" for _ in row)
+            db.execute(f'INSERT INTO "{table.database}"."{table.name}" VALUES ({marks})', row)
+    sql = compile_spec(snapshot, spec).sql
+    [duck] = sqlglot.transpile(sql, read="trino", write="duckdb")
+    return [tuple(_plain(v) for v in row) for row in db.sql(duck).fetchall()]
+
+
+def _plain(value):
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, datetime) and value.time() == datetime.min.time():
+        return value.date()
+    if isinstance(value, float):
+        return round(value, 6)
+    return value
+
+
+def column(name, type_, role, **extra):
+    return ColumnKnowledge(name=name, type=type_, role=role, **extra)
+
+
+def table(id_, columns, role="event", **extra):
+    database, name = id_.split(".")
+    return TableKnowledge(
+        id=id_, source_id="s", database=database, name=name, role=role, columns=columns, **extra
+    )
+
+
+def join(child, parent, *pairs):
+    return JoinKnowledge(
+        id=f"{child}->{parent}",
+        child_table=child,
+        parent_table=parent,
+        pairs=list(pairs),
+        cardinality="N:1",
+        inner_safe=True,
+    )
+
+
+def snapshot(tables, joins=(), metrics=(), **extra):
+    return KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=datetime.now(UTC),
+        analysis_runs=[],
+        tables=list(tables),
+        joins=list(joins),
+        code_domains=[],
+        concepts=[],
+        metrics=list(metrics),
+        **extra,
+    )
+
+
+# Sales by day, each tied to its country: the newest partition is 2026-07-29.
+SALES = table(
+    "dw.sales",
+    [
+        column("base_dt", "string", "time", partition_key=True),
+        column("country_cd", "string", "code"),
+        column("guid", "string", "identifier"),
+        column("expt_yn", "string", "code"),
+        column("amt", "double", "measure"),
+    ],
+    temporal_partition_keys=["base_dt"],
+    latest_partition={"base_dt": "2026-07-29"},
+)
+COUNTRY = table(
+    "meta.country",
+    [
+        column("country_cd", "string", "identifier"),
+        column("continent_nm", "string", "attribute"),
+    ],
+    role="dimension",
+)
+REVENUE = MetricKnowledge(
+    id="dw.sales.revenue",
+    name="revenue",
+    label="매출",
+    table="dw.sales",
+    aggregation="sum",
+    target_column="amt",
+    time_column="base_dt",
+    filters=[Filter(column="expt_yn", op="=", value="N")],
+)
+PAYERS = MetricKnowledge(
+    id="dw.sales.payers",
+    name="payers",
+    label="결제자",
+    table="dw.sales",
+    aggregation="count_distinct",
+    target_column="guid",
+    time_column="base_dt",
+)
+SHOP = snapshot(
+    [SALES, COUNTRY],
+    [join("dw.sales", "meta.country", ("country_cd", "country_cd"))],
+    [REVENUE, PAYERS],
+)
+SHOP_ROWS = {
+    "dw.sales": [
+        ("2026-07-29", "KR", "u1", "N", 10.0),
+        ("2026-07-29", "KR", "u1", "N", 4.0),
+        ("2026-07-29", "KR", "u2", "Y", 100.0),  # an excluded row: not revenue
+        ("2026-07-29", "JP", "u3", "N", 7.0),
+        ("2026-07-29", "US", "u4", "N", 3.0),
+        ("2026-07-29", None, "u5", "N", 2.0),  # no country: its own group
+        ("2026-07-28", "KR", "u1", "N", 50.0),  # an older partition: not the newest
+    ],
+    "meta.country": [("KR", "아시아"), ("JP", "아시아"), ("US", "북미")],
+}
+
+
+def test_a_breakdown_through_a_parent_counts_each_row_once():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.sales.revenue", label="매출")],
+        dimensions=[Dimension(table="meta.country", column="continent_nm", label="대륙")],
+        order="desc",
+    )
+    # The newest partition only, the excluded row out, the row with no country kept apart.
+    assert run(SHOP, spec, SHOP_ROWS) == [("아시아", 21.0), ("북미", 3.0), (None, 2.0)]
+
+
+def test_distinct_subjects_and_shares_add_up():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(metric="dw.sales.payers", label="결제자"),
+            Measure(metric="dw.sales.revenue", label="매출"),
+            Measure(label="비중", derive=Derived(op="share", of=1)),
+        ],
+        dimensions=[Dimension(table="dw.sales", column="country_cd", label="국가")],
+        order="desc",
+    )
+    # Each row: the country code, its continent read beside it from the reference table,
+    # then the figures.
+    found = {row[0]: row[2:] for row in run(SHOP, spec, SHOP_ROWS)}
+    # u1 paid twice in KR and counts once; u2's excluded row still makes u2 a payer (the
+    # metric has no filter of its own).
+    assert found["KR"][:2] == (2, 14.0)
+    assert sum(share for _, _, share in found.values()) == pytest.approx(1.0)
+
+
+def test_a_period_reads_the_partitions_it_names():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.sales.revenue", label="매출")],
+        period=Period(start=date(2026, 7, 28), end=date(2026, 7, 29)),
+    )
+    assert run(SHOP, spec, SHOP_ROWS) == [(76.0,)]
+
+
+# Two tables whose times are written differently: a DATE and a TIMESTAMP.
+PURCHASES = table(
+    "g.purchases",
+    [
+        column("channel", "string", "dimension"),
+        column("paid_on", "date", "time"),
+        column("amount", "double", "measure"),
+    ],
+)
+CAMPAIGNS = table(
+    "g.campaigns",
+    [
+        column("channel", "string", "dimension"),
+        column("started_at", "timestamp", "time"),
+        column("spend", "double", "measure"),
+    ],
+)
+MARKET = snapshot(
+    [PURCHASES, CAMPAIGNS],
+    metrics=[
+        MetricKnowledge(
+            id="g.purchases.revenue",
+            name="revenue",
+            label="매출",
+            table="g.purchases",
+            aggregation="sum",
+            target_column="amount",
+            time_column="paid_on",
+        ),
+        MetricKnowledge(
+            id="g.campaigns.spend",
+            name="spend",
+            label="광고비",
+            table="g.campaigns",
+            aggregation="sum",
+            target_column="spend",
+            time_column="started_at",
+        ),
+    ],
+    shared_axes=[
+        SharedAxis(
+            id="axis",
+            table="g.campaigns",
+            column="channel",
+            other_table="g.purchases",
+            other_column="channel",
+            shared=2,
+            overlap=1.0,
+        )
+    ],
+)
+MARKET_ROWS = {
+    "g.purchases": [
+        ("ads", date(2026, 7, 3), 30.0),
+        ("ads", date(2026, 7, 20), 10.0),
+        ("ads", date(2026, 8, 2), 5.0),
+    ],
+    "g.campaigns": [
+        ("ads", datetime(2026, 7, 1, 9, 30), 20.0),
+        ("ads", datetime(2026, 8, 1, 0, 0), 10.0),
+    ],
+}
+
+
+def test_figures_of_two_tables_meet_on_the_same_month_whatever_their_times_are_written_as():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(metric="g.purchases.revenue", label="매출", divide_by="g.campaigns.spend"),
+        ],
+        dimensions=[
+            Dimension(table="g.purchases", column="paid_on", label="월", time_grain="month")
+        ],
+    )
+    # Trino truncates a DATE to a DATE and a TIMESTAMP to a TIMESTAMP, whose text differ
+    # ("2026-07-01" and "2026-07-01 00:00:00.000"); DuckDB truncates both to a TIMESTAMP,
+    # so the SQL is read for that and the rows for the figures.
+    sql = compile_spec(MARKET, spec).sql
+    assert "date_trunc('month', CAST(t0.\"started_at\" AS DATE))" in sql
+    found = [(month[:10], ratio) for month, ratio in run(MARKET, spec, MARKET_ROWS)]
+    assert found == [("2026-07-01", 2.0), ("2026-08-01", 0.5)]
+
+
+def test_a_time_bucket_is_a_day_whatever_the_column_is_written_as():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="g.campaigns.spend", label="광고비")],
+        dimensions=[
+            Dimension(table="g.campaigns", column="started_at", label="일", time_grain="day")
+        ],
+    )
+    assert run(MARKET, spec, MARKET_ROWS) == [(date(2026, 7, 1), 20.0), (date(2026, 8, 1), 10.0)]
+
+
+# Sales during events of their game; two events of one game overlap.
+GAMES = table("e.games", [column("game_id", "bigint", "identifier")], "dimension")
+GAME_SALES = table(
+    "e.sales",
+    [
+        column("game_id", "bigint", "identifier"),
+        column("paid_on", "date", "time"),
+        column("amount", "double", "measure"),
+    ],
+)
+EVENTS = table(
+    "e.events",
+    [
+        column("game_id", "bigint", "identifier"),
+        column("kind", "string", "dimension"),
+        column("starts", "date", "time"),
+        column("ends", "date", "time"),
+    ],
+)
+FESTIVAL = snapshot(
+    [GAMES, GAME_SALES, EVENTS],
+    [
+        join("e.sales", "e.games", ("game_id", "game_id")),
+        join("e.events", "e.games", ("game_id", "game_id")),
+    ],
+)
+FESTIVAL_ROWS = {
+    "e.games": [(1,)],
+    "e.sales": [
+        (1, date(2026, 7, 5), 10.0),  # in both events
+        (1, date(2026, 7, 15), 20.0),  # in the summer event only
+        (1, date(2026, 8, 30), 40.0),  # in none
+    ],
+    "e.events": [
+        (1, "summer", date(2026, 7, 1), date(2026, 7, 31)),
+        (1, "weekend", date(2026, 7, 4), date(2026, 7, 6)),
+    ],
+}
+
+
+def during(**extra):
+    return QuerySpec(
+        answerable=True,
+        measures=[Measure(aggregation="sum", table="e.sales", column="amount", label="매출")],
+        during=During(
+            column=ColumnRef(table="e.sales", column="paid_on"),
+            table="e.events",
+            start="starts",
+            end="ends",
+        ),
+        **extra,
+    )
+
+
+def test_rows_during_periods_count_once_for_each_period_they_fall_in_by_that_period():
+    by_kind = during(
+        dimensions=[Dimension(table="e.events", column="kind", label="이벤트")], order="desc"
+    )
+    assert run(FESTIVAL, by_kind, FESTIVAL_ROWS) == [("summer", 30.0), ("weekend", 10.0)]
+
+
+def test_rows_during_any_period_count_once_when_the_periods_are_not_the_breakdown():
+    # Sales during events, not per event: the sale in two overlapping events is one sale.
+    assert run(FESTIVAL, during(), FESTIVAL_ROWS) == [(30.0,)]
+
+
+def test_a_condition_on_the_counted_table_keeps_to_its_rows():
+    spec = during(
+        filters=[Condition(table="e.sales", column="amount", op=">", value="15")],
+    )
+    assert run(FESTIVAL, spec, FESTIVAL_ROWS) == [(20.0,)]
+
+
+# Players' actions, for funnels and per-group rankings.
+ACTIONS = table(
+    "f.actions",
+    [
+        column("player_id", "bigint", "identifier"),
+        column("action", "string", "code"),
+        column("done_on", "date", "time"),
+        column("game", "string", "dimension"),
+        column("item", "string", "dimension"),
+        column("amount", "double", "measure"),
+    ],
+)
+PLAY = snapshot([ACTIONS])
+PLAY_ROWS = {
+    "f.actions": [
+        (1, "signup", date(2026, 7, 1), "a", "x", 0.0),
+        (1, "login", date(2026, 7, 2), "a", "x", 0.0),
+        (1, "pay", date(2026, 7, 3), "a", "sword", 9.0),
+        (2, "signup", date(2026, 7, 1), "a", "x", 0.0),
+        (2, "pay", date(2026, 7, 2), "a", "shield", 5.0),  # paid before logging in
+        (2, "login", date(2026, 7, 4), "a", "x", 0.0),
+        (3, "signup", date(2026, 7, 5), "b", "x", 0.0),
+        (3, "pay", date(2026, 7, 6), "b", "bow", 7.0),
+        (3, "pay", date(2026, 7, 6), "b", "arrow", 1.0),
+    ]
+}
+
+
+def test_a_funnel_counts_a_step_only_after_the_one_before_it():
+    from knoria_core.query.spec import Funnel, Step
+
+    def step(label, action):
+        return Step(
+            label=label,
+            filters=[Condition(table="f.actions", column="action", op="=", value=action)],
+        )
+
+    spec = QuerySpec(
+        answerable=True,
+        funnel=Funnel(
+            table="f.actions",
+            subject="player_id",
+            time="done_on",
+            steps=[step("가입", "signup"), step("로그인", "login"), step("결제", "pay")],
+        ),
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+    )
+    # 3 signed up, 2 logged in after, and of those only player 1 paid after logging in.
+    assert run(PLAY, spec, PLAY_ROWS) == [
+        (1, "가입", 3, 1.0),
+        (2, "로그인", 2, 0.666667),
+        (3, "결제", 1, 0.333333),
+    ]
+
+
+def test_days_without_rows_are_zero_when_filled():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(aggregation="sum", table="f.actions", column="amount", label="매출")],
+        dimensions=[
+            Dimension(table="f.actions", column="done_on", label="일", time_grain="day", fill=True)
+        ],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 7)),
+    )
+    found = run(PLAY, spec, PLAY_ROWS)
+    assert [row[0] for row in found] == [date(2026, 7, d) for d in range(1, 8)]
+    assert [row[1] for row in found] == [0.0, 5.0, 9.0, 0.0, 0.0, 8.0, 0.0]
+
+
+def test_the_first_n_of_each_group_are_ranked_within_it():
+    from knoria_core.query.spec import TopPerGroup
+
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(aggregation="sum", table="f.actions", column="amount", label="매출")],
+        dimensions=[
+            Dimension(table="f.actions", column="game", label="게임"),
+            Dimension(table="f.actions", column="item", label="아이템"),
+        ],
+        filters=[Condition(table="f.actions", column="action", op="=", value="pay")],
+        top_per_group=TopPerGroup(dimension=0, n=1),
+        order="desc",
+    )
+    assert sorted(run(PLAY, spec, PLAY_ROWS)) == [("a", "sword", 9.0), ("b", "bow", 7.0)]
