@@ -62,8 +62,8 @@ export default {
     inherited: '{{table}}에서 {{rule}}인 대상의 행은 집계에서 뺐습니다.',
   },
   membership: {
-    has: '{{other}}에 행이 있는 {{subject}}만 셌습니다.',
-    lacks: '{{other}}에 행이 없는 {{subject}}만 셌습니다.',
+    has: '{{other}}에{{later}} 행이 있는 {{subject}}만 셌습니다.',
+    lacks: '{{other}}에{{later}} 행이 없는 {{subject}}만 셌습니다.',
   },
   period: {
     snapshot: '스냅샷 테이블을 기간으로 읽어 기준일마다 중복될 수 있습니다.',

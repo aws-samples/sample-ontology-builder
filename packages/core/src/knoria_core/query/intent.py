@@ -40,7 +40,7 @@ Rules:
   Name the dimension by one of its columns; the pair is found for you. With no such
   way, say so instead of guessing.
 - A question asking which ones, not how many (who, which items, list them) is the
-  dimensions naming them and no measures, with filters and memberships as usual.
+  dimensions naming them and no measures, with filters and rows_in as usual.
 - A measure's `label` names what it computes: a ratio is labelled as the ratio, not as
   its numerator.
 - A question about the groups where figures disagree or pass a line (a count stored in a
@@ -67,15 +67,15 @@ Rules:
   query `over` each subject's first day (aggregation "min" of its time column): the
   outer query groups by that day (m0) with a time_grain, counts, and a running_total
   `derive` accumulates; never a running total of per-period distinct counts.
-- Retention is two measures (the period's subjects, and those with `presence` a period
-  later) and a ratio `derive` between them, the presence on the second alone.
+- Retention is two measures (the period's subjects, and those with `rows_in` a period
+  later) and a ratio `derive` between them, the rows_in on the second alone.
 - A trend whose empty periods should show as zero (every day of a range, days with no
   rows included) sets `fill` on its time dimension.
 - The time between each subject's consecutive rows (days between purchases) is a
   measure with `gap` (its time column and the column naming the subject) and an
   aggregation.
 - Of the subjects of a period, those with rows again a period later (retention) are a
-  measure with `presence`: the table, its date column, the row's own date as `of`,
+  measure with `rows_in`: the table, its date column, the row's own date as `of`,
   `grain` and `after`; the share of them is a ratio `derive` over the count of all.
 - How many subjects reach each step of an ordered sequence (a funnel) is `funnel`: the
   table, its subject and time columns, and each step's conditions; no measures or
@@ -105,21 +105,21 @@ Rules:
 - Against another period without a trend (this period against the one before, or a
   year before): the same measure twice, one with `period_shift`, and a change_rate
   `derive` between them. It needs `period`.
-- `limit` is the n the question asks for; a question listing every group that passes
-  a condition, or every row of a breakdown, sets it to 1000.
+- `top` only when the question asks for the first or last n (the top 5, the 3 lowest).
+  Otherwise leave it out: every group is shown, in a fixed order (along time, else the
+  first measure highest first). There is no other ordering or row count to choose.
 - The first n within each group is `top_per_group` on the group's dimension; rows after
   the first n are `offset`.
 - A number broken into ranges is a dimension on that column with `bins`, the edges
   between ranges.
-- Rows whose subject has (or has not) rows in another table are `memberships` on that
-  table, with its own filters and present=false for "has not". `subject` is the table
-  of whom it is asked when the two tables share more than one; the table being counted
-  needs no membership of its own. Filters and memberships hold for every measure.
-  Two tables with no listed join are still tied for this by an identifier column both
-  name alike (the same subject's id): a membership on them is answerable.
-- Those with rows in another table against those without, side by side, is a dimension
-  with `membership` (two groups, 있음 and 없음) over the measures once, never one
-  measure per group.
+- Whether a subject has (or has not) rows in another table is `rows_in`, one shape in
+  three places: on the question it keeps every measure's rows (players with a purchase;
+  present=false for "has not"); on a dimension it splits the rows into those with and
+  those without (two groups, 있음 and 없음, over the measures once, never one measure per
+  group); on one measure it keeps that measure's rows alone. Its filters are the other
+  table's; `subject` is the table of whom it is asked when the two share more than one;
+  the table being counted needs none of its own. Two tables with no listed join are
+  still tied by an identifier column both name alike (the same subject's id).
 - Filters also take between (two values, low and high), like / not like (`%` patterns),
   is null / is not null (no value). Aggregations include median and p90/p95/p99.
 - A filter on a code column uses the code, not the name. Look it up in the code list.

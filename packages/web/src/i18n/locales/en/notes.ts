@@ -45,8 +45,8 @@ export default {
     inherited: 'Rows of subjects {{table}} marks {{rule}} are left out of every figure.',
   },
   membership: {
-    has: 'Counted only {{subject}} with rows in {{other}}.',
-    lacks: 'Counted only {{subject}} without rows in {{other}}.',
+    has: 'Counted only {{subject}} with rows in {{other}}{{later}}.',
+    lacks: 'Counted only {{subject}} without rows in {{other}}{{later}}.',
   },
   period: {
     snapshot: 'A snapshot table read over a period may repeat each subject once per day.',

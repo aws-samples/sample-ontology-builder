@@ -45,8 +45,8 @@ export default {
     inherited: '{{table}}で{{rule}}の対象の行は集計から除きました。',
   },
   membership: {
-    has: '{{other}}に行がある{{subject}}だけを数えました。',
-    lacks: '{{other}}に行がない{{subject}}だけを数えました。',
+    has: '{{other}}に{{later}}行がある{{subject}}だけを数えました。',
+    lacks: '{{other}}に{{later}}行がない{{subject}}だけを数えました。',
   },
   period: {
     snapshot: 'スナップショットのテーブルを期間で読んだため、基準日ごとに重複することがあります。',
