@@ -1638,6 +1638,7 @@ def ask(model, run_sql, later=(), heard=None):
         today=PATH_DAY,
         later=later,
         on_path=heard.append if heard is not None else None,
+        on_step=heard.append if heard is not None else None,
     )
 
 
@@ -1662,7 +1663,9 @@ def test_a_question_the_spec_cannot_say_goes_to_each_later_path_in_turn():
         heard,
     )
     assert (result.status, result.engine, result.rows) == ("answered", "direct", [["1"]])
-    assert tried == ["ontop", "direct"] and heard == ["queryspec", "ontop", "direct"]
+    # The spec is read once (a shape it cannot say is not read again), then each path tries.
+    assert tried == ["ontop", "direct"]
+    assert heard == ["queryspec", "interpret", "ontop", "direct"]
     [spec, by_ontop] = result.fallthrough
     assert (spec.engine, spec.kind, spec.shape) == ("queryspec", "shape", "집계한 값을 다시 집계")
     assert (by_ontop.engine, by_ontop.kind) == ("ontop", "failed")
@@ -1677,6 +1680,28 @@ def test_an_answer_the_spec_gives_goes_no_further():
         [Path("direct", lambda *_: called.append(1) or PathAnswer(status="failed"))],
     )
     assert (result.engine, result.fallthrough, called) == ("queryspec", [], [])
+
+
+def test_a_spec_answer_is_heard_step_by_step_and_a_spec_that_does_not_compile_is_read_again():
+    heard: list[str] = []
+    ask(FakeModel(by_country().model_dump(mode="json")), lambda *_: result_rows(), heard=heard)
+    assert heard == ["queryspec", "interpret", "query"]
+
+    heard.clear()
+    wrong = by_country(measures=[Measure(metric="dw.sales.nothing", label="없는 지표")])
+    right = by_country()
+    model = FakeModel(wrong.model_dump(mode="json"))
+    first = model.converse
+
+    def then_right(**request):
+        # The first reading names a metric that does not exist; the second is right.
+        if model.calls:
+            model.spec = right.model_dump(mode="json")
+        return first(**request)
+
+    model.converse = then_right
+    ask(model, lambda *_: result_rows(), heard=heard)
+    assert heard == ["queryspec", "interpret", "retry", "query"]
 
 
 def test_figures_all_empty_fall_through_and_when_no_path_answers_the_first_answer_stays():

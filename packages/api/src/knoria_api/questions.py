@@ -164,9 +164,16 @@ class QuestionRunner:
         ][-4:]
         scope = self.scopes(question.project_id, question.asked_by)
 
+        # The path now trying and its step, for the person watching the question run.
+        live = {"stage": "", "step": ""}
+
         def on_path(engine: str) -> None:
-            # The path now trying, for the person watching the question run.
-            self.questions.put(question.model_copy(update={"stage": engine}))
+            live.update(stage=engine, step="")
+            self.questions.put(question.model_copy(update=live))
+
+        def on_step(step: str) -> None:
+            live["step"] = step
+            self.questions.put(question.model_copy(update=live))
 
         result = self.ask(
             question.project_id,
@@ -177,6 +184,7 @@ class QuestionRunner:
             answered=[{"term": t.term, "meaning": t.meaning} for t in answered],
             later=self.later(question.project_id, scope, earlier),
             on_path=on_path,
+            on_step=on_step,
         )
         # The question as the spec read it (its words, the instances it picked), whichever
         # path wrote the SQL: what the documents say is most wanted where the paths differ.
@@ -328,6 +336,7 @@ class QuestionRunner:
         answered: list[dict[str, str]] | None = None,
         later: Sequence[Path] = (),
         on_path: Callable[[str], None] | None = None,
+        on_step: Callable[[str], None] | None = None,
         today: date | None = None,
     ) -> Answer:
         """`today`: the day relative dates count from; None: today where the users are."""
@@ -345,6 +354,7 @@ class QuestionRunner:
             answered=answered,
             later=later,
             on_path=on_path,
+            on_step=on_step,
             check=self.review,
         )
 

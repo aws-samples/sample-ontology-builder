@@ -64,6 +64,33 @@ def test_a_question_is_answered_with_sql_on_the_active_knowledge(
     assert [q["id"] for q in listed["questions"]] == [question["id"]]
 
 
+def test_a_running_question_says_which_path_and_step_it_is_on(
+    client, project_id, as_user, model, source_queries
+):
+    client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "DW", "config": CONFIG},
+        headers=as_user("alice"),
+    )
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
+    questions = client.app.state.questions
+    put = questions.put
+    seen: list[tuple[str, str]] = []
+
+    def watched(question):
+        if question.status == "running":
+            seen.append((question.stage, question.step))
+        return put(question)
+
+    questions.put = watched
+    try:
+        assert ask(client, project_id, as_user("alice")).status_code == 202
+    finally:
+        questions.put = put
+    # Asked (nothing yet), the QuerySpec path, then its steps (no review in these tests).
+    assert seen == [("", ""), ("queryspec", ""), ("queryspec", "interpret"), ("queryspec", "query")]
+
+
 def test_an_unanswerable_question_runs_no_sql(client, project_id, as_user, source_queries):
     client.post(
         f"/projects/{project_id}/sources",
