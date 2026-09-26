@@ -464,14 +464,19 @@ function OntopStep({ question, onCompare }: { question: Question; onCompare?: ()
   );
 }
 
+/** A step held this long is said with what makes it long. */
+const SLOW_STEP_SECONDS = 15;
+
 function Waiting({
   since,
   label,
   stage,
+  step,
 }: {
   since: string;
   label?: string;
   stage?: Question['stage'];
+  step?: Question['step'];
 }) {
   const { t } = useTranslation('project');
   const [now, setNow] = useState(() => Date.now());
@@ -479,18 +484,36 @@ function Waiting({
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
+  // When the step now said began, as this screen saw it change.
+  const current = `${stage ?? ''}/${step ?? ''}`;
+  const [seen, setSeen] = useState({ step: current, at: now });
+  if (seen.step !== current) setSeen({ step: current, at: now });
   const elapsed = Math.max(0, Math.round((now - new Date(since).getTime()) / 1000));
+  const slow = (now - seen.at) / 1000 >= SLOW_STEP_SECONDS;
   return (
-    <p className="answer-waiting">
+    <p className="answer-waiting" role="status">
       <Loader2 size={15} className="spin" aria-hidden="true" />
-      {stage === 'ontop'
-        ? t('paths.tryingOntop')
-        : stage === 'direct'
-          ? t('paths.tryingDirect')
-          : (label ?? (elapsed < 6 ? t('answer.interpreting') : t('answer.querying')))}{' '}
-      · {t('answer.seconds', { value: elapsed })}
+      {sayStep(t, stage, step, slow, label)} · {t('answer.seconds', { value: elapsed })}
     </p>
   );
+}
+
+/** What the question is doing now, from the path and step the answer reported. */
+function sayStep(
+  t: (key: never) => string,
+  stage: Question['stage'],
+  step: Question['step'],
+  slow: boolean,
+  label: string | undefined,
+): string {
+  const say = (key: string) => t(key as never);
+  if (step === 'review') return say('answer.step.review');
+  if (stage === 'ontop') return say('paths.tryingOntop');
+  if (stage === 'direct') return say('paths.tryingDirect');
+  if (step === 'query') return say(slow ? 'answer.step.querySlow' : 'answer.step.query');
+  if (step === 'retry') return say('answer.step.retry');
+  // Asked, or reading the question: the tables and figures it needs are being chosen.
+  return label ?? say(slow ? 'answer.step.interpretSlow' : 'answer.step.interpret');
 }
 
 /** Which path answered, when it was not the QuerySpec: SQL the model wrote is said as such. */
@@ -691,6 +714,7 @@ export function AnswerCard({
             since={question.asked_at}
             label={repeated ? t('answer.relearning') : undefined}
             stage={question.stage}
+            step={question.step}
           />
         ) : asking ? (
           <ClarifyCard

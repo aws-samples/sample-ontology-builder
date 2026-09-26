@@ -14,8 +14,15 @@ export default {
     collapseTable: '표 접기',
     showTable: '표로 보기 ({{count}}행)',
     seconds: '{{value}}초',
-    interpreting: '질문을 해석하는 중',
-    querying: '데이터를 조회하는 중',
+    // What the question is doing now, as the answer reports it.
+    step: {
+      interpret: '질문을 해석하는 중',
+      interpretSlow: '질문에 맞는 테이블과 지표를 고르는 중',
+      retry: '해석을 고쳐 다시 읽는 중',
+      query: '데이터를 조회하는 중',
+      querySlow: '읽을 데이터가 많아 조회가 길어지는 중',
+      review: '결과가 질문에 맞는지 확인하는 중',
+    },
     relearning: '지식에 더하고 다시 답하는 중',
     discuss: 'Knoria AI',
     learnedTerm: '배운 용어',
@@ -221,8 +228,8 @@ export default {
   },
   desk: {
     waiting: {
-      making: '답을 만드는 중',
-      next: '새 답을 만드는 중',
+      making: '답을 가져오는 중',
+      next: '새 답을 가져오는 중',
     },
     title: '답 작업대',
     shelf: '이 대화의 결과',

@@ -83,7 +83,7 @@ test('an answer on the desk sorts, suggests what to ask next from the knowledge,
   expect(screen.getByText('테스트 여부 = Y')).toBeInTheDocument();
 });
 
-test('the desk is not there until an answer is being made, and then says only that', () => {
+test("the desk is not there until an answer's data is on its way, and then says only that", () => {
   const props = {
     answered: [],
     picked: undefined,
@@ -95,5 +95,20 @@ test('the desk is not there until an answer is being made, and then says only th
   const { rerender } = render(<AnswerDesk {...props} />);
   expect(screen.queryByRole('complementary')).toBeNull();
   rerender(<AnswerDesk {...props} waiting />);
-  expect(screen.getByRole('status')).toHaveTextContent('답을 만드는 중');
+  expect(screen.getByRole('status')).toHaveTextContent('답을 가져오는 중');
+});
+
+test('the answer just asked for comes onto the desk by its data, marked as just come', async () => {
+  const props = { snapshot, onPick: () => {}, onAsk: () => {}, onOpenKnowledge: () => {} };
+  const next = { ...question, id: 'q2', question: '국가별 매출' } as Question;
+  const { rerender } = render(<AnswerDesk {...props} answered={[question]} picked={question} />);
+  await userEvent.click(screen.getByRole('tab', { name: '이어서' }));
+
+  rerender(<AnswerDesk {...props} answered={[question, next]} picked={next} arrived />);
+  const desk = screen.getByRole('complementary');
+  expect(desk).toHaveAttribute('data-arrived');
+  expect(within(desk).getByRole('tab', { name: '데이터' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
 });

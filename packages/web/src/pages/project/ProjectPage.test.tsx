@@ -108,6 +108,7 @@ function renderPage(
       }
       if (url.endsWith('/conversations/c1/questions')) return Response.json({ questions });
       if (url.endsWith('/questions') && init?.method === 'POST') {
+        if (holdAsk) await holdAsk;
         const asked = JSON.parse(String(init.body)).question;
         questions.unshift({
           id: 'q1',
@@ -136,10 +137,13 @@ function renderPage(
 }
 
 const replies: unknown[] = [];
+// A question sent waits here before the API takes it, when set.
+let holdAsk: Promise<void> | null = null;
 
 afterEach(() => {
   vi.unstubAllGlobals();
   replies.length = 0;
+  holdAsk = null;
 });
 
 test('the sources open from the knowledge panel, and a source on what its analysis learned', async () => {
@@ -175,6 +179,32 @@ test('a question is asked once knowledge is active, and waits for its answer', a
 
   expect(await screen.findByRole('article', { name: '7월 매출' })).toBeInTheDocument();
   expect(await screen.findByText(/질문을 해석하는 중/)).toBeInTheDocument();
+});
+
+test('a question shows the moment it is sent, and the desk waits until data is on its way', async () => {
+  let release = () => {};
+  holdAsk = new Promise((done) => (release = done));
+  renderPage([source]);
+
+  const box = await screen.findByLabelText('질문');
+  await vi.waitFor(() => expect(box).toBeEnabled());
+  await userEvent.type(box, '7월 매출{Enter}');
+
+  // The API has not answered the send yet: the question is on the screen all the same.
+  const card = screen.getByRole('article', { name: '7월 매출' });
+  expect(box).toHaveValue('');
+  expect(screen.getByText(/질문을 해석하는 중/)).toBeInTheDocument();
+  // Only the question is being read: nothing is coming to the desk yet.
+  expect(screen.queryByRole('complementary', { name: '답 작업대' })).toBeNull();
+
+  release();
+  // Read back from the conversation, it is the same card: its seconds go on counting.
+  await vi.waitFor(() =>
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith('/c1/questions'))).toBe(
+      true,
+    ),
+  );
+  await vi.waitFor(() => expect(screen.getByRole('article', { name: '7월 매출' })).toBe(card));
 });
 
 test('without knowledge the question box explains why it is closed', async () => {

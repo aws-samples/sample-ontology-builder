@@ -18,8 +18,15 @@ export default {
     showTable: 'Show as table ({{count}} rows)',
     showTable_one: 'Show as table ({{count}} row)',
     seconds: '{{value}}s',
-    interpreting: 'Reading the question',
-    querying: 'Querying the data',
+    // What the question is doing now, as the answer reports it.
+    step: {
+      interpret: 'Reading the question',
+      interpretSlow: 'Choosing the tables and figures it needs',
+      retry: 'Reading the question again after a failed attempt',
+      query: 'Querying the data',
+      querySlow: 'Much data to read; the query is taking a while',
+      review: 'Checking the result against the question',
+    },
     relearning: 'Adding it to the knowledge and answering again',
     discuss: 'Knoria AI',
     learnedTerm: 'Learned term',
@@ -235,8 +242,8 @@ export default {
   },
   desk: {
     waiting: {
-      making: 'Making the answer',
-      next: 'Making the next answer',
+      making: 'Fetching the answer',
+      next: 'Fetching the new answer',
     },
     title: 'Answer desk',
     shelf: 'Results of this conversation',
