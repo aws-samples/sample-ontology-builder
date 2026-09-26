@@ -60,6 +60,7 @@ export default {
   rows: {
     excluded: '{{column}} = {{value}}인 행은 집계에서 뺐습니다.',
     inherited: '{{table}}에서 {{rule}}인 대상의 행은 집계에서 뺐습니다.',
+    hidden_rule: '볼 권한이 없는 기준으로 정해진 행도 규칙대로 집계에서 뺐습니다.',
   },
   membership: {
     has: '{{other}}에{{later}} 행이 있는 {{subject}}만 셌습니다.',

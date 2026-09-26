@@ -24,8 +24,8 @@ from knoria_core.knowledge.sql import (
     condition,
     exclusions,
     inherited_exclusion_conditions,
-    inherited_exclusions,
     newest_partition,
+    row_rules,
 )
 from knoria_core.query.compiler.dates import (
     as_day,
@@ -466,21 +466,27 @@ class OneTable:
     def rules(self) -> None:
         """A table-wide rule, not a choice per question: every figure leaves these rows out."""
         base = self.base
-        self.where += exclusions(base, self.rows.alias)
+        rules = row_rules(self.snapshot, base)
+        self.where += exclusions(self.snapshot, base, self.rows.alias)
         self.notes += [
             note("rows.excluded", column=c.label or c.name, value=c.excludes_rows_when)
-            for c in base.columns
-            if c.excludes_rows_when is not None
+            for c, hidden in rules.own
+            if not hidden
         ]
         self.where += inherited_exclusion_conditions(self.snapshot, base, self.rows.alias)
-        for join in inherited_exclusions(self.snapshot, base):
-            parent = self.snapshot.table(join.parent_table)
+        for inherited in rules.inherited:
+            if inherited.hidden:
+                continue
+            parent = inherited.parent
             rule = ", ".join(
                 f"{c.label or c.name} = {c.excludes_rows_when}"
                 for c in parent.columns
                 if c.excludes_rows_when is not None
             )
             self.notes.append(note("rows.inherited", table=parent.label or parent.name, rule=rule))
+        if rules.hidden:
+            # Applied all the same: what the person may not see is not named.
+            self.notes.append(note("rows.hidden_rule"))
 
     def conditions(self) -> None:
         spec = self.spec

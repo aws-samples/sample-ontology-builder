@@ -14,7 +14,7 @@ from dataclasses import replace
 from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.knowledge.sql import LiteralError
+from knoria_core.knowledge.sql import LiteralError, row_rules, without_hidden_rules
 from knoria_core.query.compiler.across import across_query
 from knoria_core.query.compiler.funnel import compile_funnel
 from knoria_core.query.compiler.knowledge import join_path, measure_tables
@@ -30,7 +30,13 @@ __all__ = ["CompileError", "Compiled", "compile_spec", "join_path", "measure_tab
 
 def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
     try:
-        return _compile(snapshot, spec, Names())
+        compiled = _compile(snapshot, spec, Names())
+        if any(row_rules(snapshot, t).hidden for t in snapshot.tables):
+            # Everything the spec asks for, checked against the person's scope: the same
+            # query without the rules only the compiler writes.
+            checked = _compile(without_hidden_rules(snapshot), spec, Names())
+            compiled = replace(compiled, checked_sql=checked.sql)
+        return compiled
     except LiteralError as error:
         # A value that does not fit its column (a word for a number): sent back, not run.
         raise CompileError(f"조건 값이 컬럼의 타입에 맞지 않습니다: {error}") from error

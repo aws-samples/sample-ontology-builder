@@ -43,6 +43,7 @@ export default {
   rows: {
     excluded: '{{column}} = {{value}}の行は集計から除きました。',
     inherited: '{{table}}で{{rule}}の対象の行は集計から除きました。',
+    hidden_rule: '閲覧権限のない基準で決まる行も、ルールどおり集計から除きました。',
   },
   membership: {
     has: '{{other}}に{{later}}行がある{{subject}}だけを数えました。',

@@ -45,7 +45,7 @@ def compile_funnel(snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names) -
         alias = names("t")
         where: list[exp.Expression] = [
             exp.not_(exp.Is(this=col(alias, subject), expression=exp.Null())),
-            *exclusions(table, alias),
+            *exclusions(snapshot, table, alias),
             *inherited_exclusion_conditions(snapshot, table, alias),
         ]
         for c in step.filters + [f for f in spec.filters if f.table == table.id]:

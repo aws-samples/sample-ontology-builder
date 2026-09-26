@@ -59,6 +59,7 @@ from knoria_api.verified_store import (
 from knoria_core.analysis.athena import QueryResult
 from knoria_core.knowledge.edit import TermAdd, apply_changes
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge, TermKnowledge
+from knoria_core.knowledge.sql import hidden_rule_reads
 from knoria_core.knowledge.steward import Check, MeasureInput, measure
 from knoria_core.query.answer import Answer, answer
 from knoria_core.query.compiler.dates import as_day
@@ -451,15 +452,40 @@ class QuestionRunner:
         """`run(table, sql)` runs `sql` where the source of `table` lives, if it only
         reads that source's tables and what `scope` lets the person see."""
 
-        def run(table: str, sql: str) -> QueryResult:
+        def run(table: str, sql: str, checked: str | None = None) -> QueryResult:
             source_id = snapshot.table(table).source_id
             source = self.sources.get(project_id, source_id)
             if source is None:
                 raise LookupError(f"{table}의 소스 {source_id}가 없습니다.")
-            guard_sql(sql, source_columns(snapshot, source_id), scope)
+            columns = source_columns(snapshot, source_id)
+            guard_sql(checked or sql, columns, scope)
+            if checked is not None:
+                # `checked` is `sql` without the row rules the person may not see: what
+                # they asked is theirs to read; the rules may read those columns too.
+                guard_sql(sql, *_with_rules(snapshot, source_id, columns, scope))
             return self.query_factory(source, lambda _: None)(sql)
 
         return run
+
+
+def _with_rules(
+    snapshot: KnowledgeSnapshot,
+    source_id: str,
+    columns: dict[str, set[str]],
+    scope: DataScope,
+) -> tuple[dict[str, set[str]], DataScope]:
+    """What a compiled query may read beyond the person's scope: the columns and tables
+    its row rules read, on its own source, and nothing else."""
+    reads = {t: cs for t, (s, cs) in hidden_rule_reads(snapshot).items() if s == source_id}
+    widened = {t: set(cs) for t, cs in columns.items()}
+    for table, read in reads.items():
+        widened.setdefault(table, set()).update(read)
+    allowed = {f"{t}.{c}" for t, cs in reads.items() for c in cs}
+    return widened, DataScope(
+        tables=None if scope.tables is None else scope.tables | set(reads),
+        denied_columns=frozenset(c for c in scope.denied_columns if c not in allowed),
+        no_star=frozenset(reads),
+    )
 
 
 def graph_loader(function_name: str) -> Callable[[str, int], None]:
