@@ -67,6 +67,19 @@ def label_column(
     return best[1] if best else None
 
 
+def name_column(profile: TableProfile, key: str, condition_columns: set[str]) -> str | None:
+    """The column naming each value of a key: what label_column picks among the columns
+    about as varied as the key (a name per key: not a grouping of them, nor free text
+    more varied than they are)."""
+    keys = next((c.distinct for c in profile.columns if c.name == key), 0)
+    if not keys:
+        return None
+    fitting = [
+        c for c in profile.columns if c.name == key or 0.8 * keys <= c.distinct <= 1.05 * keys
+    ]
+    return label_column(profile.model_copy(update={"columns": fitting}), key, condition_columns)
+
+
 def assemble(
     *,
     project_id: str,
@@ -130,6 +143,29 @@ def assemble(
                 )
             code_of[(rel.child_table, rel.pairs[0].child)] = domain_id
 
+    # The keys the other tables join to, each with the columns that join beside it (a
+    # server code's game id): their names are measured on the table's own profile.
+    keyed: dict[str, dict[str, set[str]]] = defaultdict(dict)
+    for rel in relationships:
+        if rel.status != "join":
+            continue
+        beside = {p.parent for p in rel.pairs} | {c.column for c in rel.parent_conditions}
+        for pair in rel.pairs:
+            keyed[rel.parent_table][pair.parent] = beside - {pair.parent}
+    shared_domains = [
+        SharedAxis(
+            id=f"{rel.child_table}.{rel.pairs[0].child}~{rel.parent_table}.{rel.pairs[0].parent}",
+            table=rel.child_table,
+            column=rel.pairs[0].child,
+            other_table=rel.parent_table,
+            other_column=rel.pairs[0].parent,
+            shared=max(e.shared for e in rel.evidence),
+            overlap=max(e.containment for e in rel.evidence),
+        )
+        for rel in relationships
+        if rel.status == "shared_domain" and len(rel.pairs) == 1 and rel.evidence
+    ]
+
     for source_table in catalog.tables:
         table_id = f"{source_table.database}.{source_table.name}"
         profile = profiles.get(table_id)
@@ -172,6 +208,7 @@ def assemble(
                 latest_partition=pin.values if pin else {},
                 rows=profile.partition_rows if profile else None,
                 columns=columns,
+                names=_names(profile, keyed.get(table_id, {}), columns, meaning),
             )
         )
         if not meaning:
@@ -215,6 +252,7 @@ def assemble(
         analysis_runs=[run_id],
         tables=tables,
         joins=joins,
+        shared_domains=shared_domains,
         shared_axes=[
             SharedAxis(
                 id=f"{a.table}.{a.column}~{a.other_table}.{a.other_column}",
@@ -226,6 +264,24 @@ def assemble(
         concepts=sorted(concepts.values(), key=lambda c: c.name),
         metrics=metrics,
     )
+
+
+def _names(
+    profile: TableProfile | None,
+    keyed: dict[str, set[str]],
+    columns: list[ColumnKnowledge],
+    meaning: object | None,
+) -> dict[str, str]:
+    """Each key's name column: the keys joined to, and a reference table's identifiers."""
+    if profile is None:
+        return {}
+    keys = dict(keyed)
+    if getattr(meaning, "role", None) in {"dimension", "dictionary"}:
+        for c in columns:
+            if c.role == "identifier" and not c.partition_key:
+                keys.setdefault(c.name, set())
+    found = {key: name_column(profile, key, beside) for key, beside in keys.items()}
+    return {key: name for key, name in found.items() if name and name != key}
 
 
 def _domain_values(

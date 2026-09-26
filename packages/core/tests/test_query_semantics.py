@@ -179,9 +179,7 @@ def test_distinct_subjects_and_shares_add_up():
         ],
         dimensions=[Dimension(table="dw.sales", column="country_cd", label="국가")],
     )
-    # Each row: the country code, its continent read beside it from the reference table,
-    # then the figures.
-    found = {row[0]: row[2:] for row in run(SHOP, spec, SHOP_ROWS)}
+    found = {row[0]: row[1:] for row in run(SHOP, spec, SHOP_ROWS)}
     # u1 paid twice in KR and counts once; u2's excluded row still makes u2 a payer (the
     # metric has no filter of its own).
     assert found["KR"][:2] == (2, 14.0)

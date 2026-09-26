@@ -152,25 +152,45 @@ def own_conditions(
 
 
 def tie_hint(snapshot: KnowledgeSnapshot, other_id: str) -> str:
-    """The tables of the same source the other table can be tied to (by a join, or by an
-    identifier both name alike), for the question to be read again from one of them."""
+    """The tables of the same source the other table is tied to (by a join, or by values
+    measured to be the same subject's), for the question to be read again from one."""
     other = snapshot.table(other_id)
-    mine = _identifiers(other)
     ties = []
     for table in snapshot.tables:
         if table.id == other_id or table.source_id != other.source_id:
             continue
-        alike = sorted(_identifiers(table) & mine)
+        same = sorted(mine for mine, _ in _same_subject(snapshot, table.id, other_id))
         joined = any(
             {j.child_table, j.parent_table} == {table.id, other_id} for j in snapshot.joins
         )
-        if alike or joined:
-            ties.append(f"{table.id}({', '.join(alike) or '조인'})")
+        if same or joined:
+            ties.append(f"{table.id}({', '.join(same) or '조인'})")
     return f" 이을 수 있는 테이블: {', '.join(ties[:6])}." if ties else ""
 
 
 def _identifiers(table: TableKnowledge) -> set[str]:
     return {c.name for c in table.columns if c.role == "identifier" and not c.partition_key}
+
+
+def _same_subject(snapshot: KnowledgeSnapshot, base_id: str, other_id: str) -> set[tuple[str, str]]:
+    """(base column, other column) pairs measured to hold the same subject: both joining
+    one parent key, or holding the same values with no join between them."""
+
+    def keys(table_id: str) -> dict[tuple[str, str], str]:
+        return {
+            (j.parent_table, j.pairs[0][1]): j.pairs[0][0]
+            for j in snapshot.joins
+            if j.child_table == table_id and len(j.pairs) == 1 and not j.parent_conditions
+        }
+
+    mine, theirs = keys(base_id), keys(other_id)
+    found = {(mine[k], theirs[k]) for k in mine.keys() & theirs.keys()}
+    for d in snapshot.shared_domains:
+        if (d.table, d.other_table) == (base_id, other_id):
+            found.add((d.column, d.other_column))
+        elif (d.table, d.other_table) == (other_id, base_id):
+            found.add((d.other_column, d.column))
+    return found
 
 
 def tie(
@@ -186,15 +206,16 @@ def tie(
 
     The subject is the one asked for, else the one the counted columns name (a count of
     distinct players: the player), else the nearest. Two left equally near (a player and
-    a game both tie the two tables) are not chosen between: it says so.
+    a game both tie the two tables) are not chosen between: it says so. Only what was
+    measured ties two tables: a join, or values found to be the same subject's.
     """
     base = snapshot.table(base_id)
-    other = snapshot.table(other_id)
-    # The counted rows' own subject, named alike in the other table (a player's id in both):
+    same = _same_subject(snapshot, base_id, other_id)
+    # The counted rows' own subject, held by the other table too (a player's id in both):
     # tied on it directly, whatever else the two join through.
-    direct = sorted(_identifiers(base) & _identifiers(other) & counted)
+    direct = sorted((mine, theirs) for mine, theirs in same if mine in counted)
     if not subject and len(direct) == 1:
-        [column] = direct
+        [(column, theirs)] = direct
         # Named, when the knowledge knows its entity, as that entity (the players).
         entity = next(
             (
@@ -204,7 +225,7 @@ def tie(
             ),
             (base_id, column),
         )
-        return column, *entity
+        return theirs, *entity
     named = {
         join.parent_table
         for join in snapshot.joins
@@ -230,21 +251,22 @@ def tie(
     if not subject and named:
         candidates = [c for c in candidates if c[2] in named] or candidates
     if not candidates:
-        # No join between them: an identifier both tables name alike (guid and guid).
-        alike = sorted(_identifiers(base) & _identifiers(other))
-        # The one the figures count, else the one the knowledge knows as an entity's key
-        # (it joins the counted rows to a table of that entity).
+        # No join from the other table: values measured to be the same subject's.
         keyed = {c for j in snapshot.joins if j.child_table == base_id for c, _ in j.pairs}
-        preferred = [c for c in alike if c in counted] or [c for c in alike if c in keyed] or alike
+        pairs = sorted(same)
+        preferred = (
+            [p for p in pairs if p[0] in counted] or [p for p in pairs if p[0] in keyed] or pairs
+        )
         if subject or not preferred:
             return None
         if len(preferred) > 1:
             raise CompileError(
                 f"{table_label(snapshot, other_id)}와(과) 이을 식별자가 여럿입니다("
-                + ", ".join(preferred)
+                + ", ".join(mine for mine, _ in preferred)
                 + "). 세는 컬럼이나 나누는 기준으로 어느 대상인지 정해 주세요."
             )
-        return preferred[0], base_id, preferred[0]
+        [(mine, theirs)] = preferred
+        return theirs, base_id, mine
     nearest = min(c[0] for c in candidates)
     entities = sorted({c[2] for c in candidates if c[0] == nearest})
     if len(entities) > 1:
@@ -274,13 +296,11 @@ def tie_or_refuse(
     return found
 
 
-_NAME_SUFFIXES = ("kr_nm", "ko_nm", "_nm", "_name", "name")
-
-
 def name_lookup(
     snapshot: KnowledgeSnapshot, table_id: str, column: str
 ) -> tuple[JoinKnowledge, str] | None:
-    """(the join, the parent's name column) when `column` joins a reference table's key."""
+    """(the join, the parent's name column) when `column` joins a reference table's key
+    whose names the analysis measured."""
     for join in snapshot.joins:
         if join.child_table != table_id or join.parent_conditions:
             continue
@@ -290,27 +310,9 @@ def name_lookup(
         parent = snapshot.table(join.parent_table)
         if parent.role not in {"dictionary", "dimension"}:
             continue
-        key = keys[column]
-        # The name of what the key identifies shares its leading word:
-        # col_04 -> col_06, not col_03.
-        stem = key.split("_")[0]
-        if len(join.pairs) > 1:
-            # In a composite key (server_cd, game_id) only a column named for exactly
-            # this key names it: server_nm for server_cd, nothing for game_id.
-            exact = re.compile(rf"{re.escape(stem)}(_kr|_ko)?_(nm|name)")
-            names = [c.name for c in parent.columns if exact.fullmatch(c.name)]
-            if names:
-                return join, sorted(names, key=lambda n: ("_kr_" not in n, n))[0]
-            continue
-        ranked = sorted(
-            (not candidate.name.startswith(stem), rank, candidate.name)
-            for candidate in parent.columns
-            if candidate.name != key
-            for rank, suffix in enumerate(_NAME_SUFFIXES)
-            if candidate.name.endswith(suffix)
-        )
-        if ranked:
-            return join, ranked[0][2]
+        name = parent.names.get(keys[column])
+        if name:
+            return join, name
     return None
 
 
@@ -321,14 +323,4 @@ def own_name(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> str | N
     keyed = column in table.key_columns or any(
         j.parent_table == table_id and column in dict(j.pairs).values() for j in snapshot.joins
     )
-    if not keyed:
-        return None
-    stem = column.split("_")[0]
-    ranked = sorted(
-        (rank, c.name)
-        for c in table.columns
-        if c.name != column and c.name.startswith(stem)
-        for rank, suffix in enumerate(_NAME_SUFFIXES)
-        if c.name.endswith(suffix)
-    )
-    return ranked[0][1] if ranked else None
+    return table.names.get(column) if keyed else None

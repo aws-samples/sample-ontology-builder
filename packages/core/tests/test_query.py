@@ -58,6 +58,8 @@ COUNTRY = TableKnowledge(
     database="meta",
     name="country",
     role="dimension",
+    # Measured by the analysis: the text as varied as the codes.
+    names={"col_04": "col_06"},
     columns=[
         ColumnKnowledge(name="col_04", type="string", role="identifier"),
         ColumnKnowledge(name="col_03", type="string", role="attribute"),
@@ -70,6 +72,7 @@ SERVER = TableKnowledge(
     database="meta",
     name="server",
     role="dimension",
+    names={"server_cd": "server_nm"},
     columns=[
         ColumnKnowledge(name="game_id", type="string", role="identifier"),
         ColumnKnowledge(name="server_cd", type="string", role="identifier"),
@@ -1911,6 +1914,7 @@ def test_a_breakdown_by_a_tables_own_key_shows_the_name_it_holds_beside_it():
         name="guilds",
         role="dimension",
         key_columns=["guild_id"],
+        names={"guild_id": "guild_name"},
         columns=[
             ColumnKnowledge(name="guild_id", type="bigint", role="identifier"),
             ColumnKnowledge(name="guild_name", type="string", role="attribute"),
@@ -2198,7 +2202,22 @@ def test_a_list_the_model_wrote_as_json_text_is_read_as_the_list():
     assert write_probes({}, FakeModel(wrapped), "m") == {"total": "국가별 건수"}
 
 
-def test_a_list_of_which_ones_and_rows_matched_on_an_identifier_named_alike():
+def alike(table, column, other_table, other_column):
+    """Values the analysis measured to be the same subject's in two tables."""
+    from knoria_core.knowledge.model import SharedAxis
+
+    return SharedAxis(
+        id=f"{table}.{column}~{other_table}.{other_column}",
+        table=table,
+        column=column,
+        other_table=other_table,
+        other_column=other_column,
+        shared=40,
+        overlap=0.9,
+    )
+
+
+def test_a_list_of_which_ones_and_rows_matched_on_values_measured_the_same():
     refunds = TableKnowledge(
         id="dw.refunds",
         source_id="s",
@@ -2207,7 +2226,12 @@ def test_a_list_of_which_ones_and_rows_matched_on_an_identifier_named_alike():
         role="event",
         columns=[ColumnKnowledge(name="guid", type="string", role="identifier")],
     )
-    snapshot = SNAPSHOT.model_copy(update={"tables": [*SNAPSHOT.tables, refunds]})
+    snapshot = SNAPSHOT.model_copy(
+        update={
+            "tables": [*SNAPSHOT.tables, refunds],
+            "shared_domains": [alike("dw.refunds", "guid", "dw.sales", "guid")],
+        }
+    )
     # Which ones: the breakdown's values, listed, kept to those with no refund.
     spec = QuerySpec(
         answerable=True,
@@ -2216,7 +2240,11 @@ def test_a_list_of_which_ones_and_rows_matched_on_an_identifier_named_alike():
     )
     compile_spec(snapshot, spec)
 
-    # No join between sales and refunds: the guid both name.
+    # No join between sales and refunds: the guid measured the same subject's. Named
+    # alike alone, nothing ties them.
+    unmeasured = snapshot.model_copy(update={"shared_domains": []})
+    with pytest.raises(CompileError, match="이을 키가 없습니다"):
+        compile_spec(unmeasured, spec)
 
     # A date written as text that is no date ("_") reads as none, not as a failed query.
     from knoria_core.query.compiler.dates import as_day
@@ -2250,7 +2278,7 @@ def test_the_share_of_subjects_past_a_line_counts_them_on_the_numerator_alone():
     compile_spec(SNAPSHOT, spec)
 
 
-def test_of_several_identifiers_named_alike_the_one_keying_an_entity_ties_the_tables():
+def test_of_several_identifiers_measured_alike_the_one_keying_an_entity_ties_the_tables():
     refunds = TableKnowledge(
         id="dw.refunds",
         source_id="s",
@@ -2282,6 +2310,10 @@ def test_of_several_identifiers_named_alike_the_one_keying_an_entity_ties_the_ta
         update={
             "tables": [sales, *SNAPSHOT.tables[1:], refunds],
             "joins": [*SNAPSHOT.joins, to_users],
+            "shared_domains": [
+                alike("dw.refunds", "guid", "dw.sales", "guid"),
+                alike("dw.refunds", "order_id", "dw.sales", "order_id"),
+            ],
         }
     )
     kept = by_country(rows_in=[RowsIn(table="dw.refunds", present=False)])
@@ -2510,7 +2542,12 @@ def test_a_table_with_no_way_to_the_counted_rows_names_the_tables_it_ties_to():
         role="dimension",
         columns=[ColumnKnowledge(name="member_no", type="string", role="identifier")],
     )
-    snapshot = SNAPSHOT.model_copy(update={"tables": [*SNAPSHOT.tables, refunds, members]})
+    snapshot = SNAPSHOT.model_copy(
+        update={
+            "tables": [*SNAPSHOT.tables, refunds, members],
+            "shared_domains": [alike("dw.refunds", "member_no", "dw.members", "member_no")],
+        }
+    )
     with pytest.raises(CompileError, match=r"이을 수 있는 테이블: dw\.members\(member_no\)"):
         compile_spec(snapshot, by_country(rows_in=[RowsIn(table="dw.refunds")]))
 
