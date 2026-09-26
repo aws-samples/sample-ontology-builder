@@ -12,7 +12,8 @@ Names follow conventions only some warehouses keep (`col_04` joins
    hash sketch read over the whole partition: the values whose hash falls below
    a threshold. The threshold is the same in every table, so one domain yields
    the same subset wherever it appears (row samples of different tables would
-   not overlap);
+   not overlap). A small domain beside a large key keeps almost none of its values
+   at the key's level: its values are looked up in the key instead, exactly;
 5. a composite key is formed only when the single best column is not unique on
    the parent side, and only from columns of the same parent table;
 6. every relationship is measured: matched rows and fan-out in both directions.
@@ -49,6 +50,16 @@ INNER_SAFE = 0.95
 # products) still joins when many distinct keys match: coincidence does not reach that.
 PARTIAL_CONTAINMENT = 0.3
 PARTIAL_PARENT_KEYS = 50
+# A small column compared at a large key's sketch level keeps too few of its values to
+# show anything (a day's 20,000 payers against 30 million users keep none): below this
+# many kept, its values are looked up in the key instead.
+LOOKUP_MIN_KEPT = 16
+# Values sent in one lookup: an IN list Athena reads without strain.
+LOOKUP_BATCH = 2000
+# A column pointing at a large key names many of its entities: its values vary as its
+# rows do (a day's payments by 2,653 players over 5,000 rows). A code repeated over its
+# rows (a market, a currency) points at a code table, not at millions of users.
+LOOKUP_MIN_VARIETY = 0.1
 CHILD_MEASURE_ROWS = 1_000_000
 # Days a date-aligned join is checked over, newest first, and how close its day-by-day
 # match must stay to the match on the newest day alone.
@@ -235,6 +246,8 @@ class Evidence(BaseModel):
     shared: int
     containment: float
     sketch_level: int
+    # The child's values were looked up in the parent, not compared on sketches.
+    looked_up: bool = False
 
 
 class Measurement(BaseModel):
@@ -362,6 +375,101 @@ def find_candidates(columns: list[Column]) -> tuple[list[Candidate], list[Candid
         )
         (keyed if parent.unique else partial).append((child, parent, evidence))
     return keyed, partial
+
+
+def _form(value: str) -> tuple[int, frozenset[str]]:
+    """A value's form: its length and the kinds of characters in it (digits, letters,
+    each other character as itself). A key's values share one form."""
+    return len(value), frozenset("9" if c.isdigit() else "a" if c.isalpha() else c for c in value)
+
+
+def _alike(child: Column, parent: Column) -> bool:
+    """Most of the child's values have a form the parent's sampled values have: numbers of
+    8 digits hold 1 to 60 too, somewhere, and are no key for a level."""
+    forms = {_form(v.value) for v in parent.profile.values if v.value not in SENTINELS}
+    held = sum(_form(v) in forms for v in child.values)
+    return held >= MIN_CONTAINMENT * len(child.values)
+
+
+def lookups(columns: list[Column], known: set[tuple[str, str]]) -> dict[int, list[int]]:
+    """Large unique columns (by index), each with the smaller columns (by index) whose
+    values a comparison at its sketch level would all but lose, when their values have
+    the key's form."""
+    found: dict[int, list[int]] = defaultdict(list)
+    for j, parent in enumerate(columns):
+        if parent.complete or not parent.unique:
+            continue
+        for i, child in enumerate(columns):
+            if child.table_id == parent.table_id or (str(child), str(parent)) in known:
+                continue
+            if child.shift >= parent.shift or len(child.values) < MIN_SHARED:
+                continue
+            if child.profile.distinct < LOOKUP_MIN_VARIETY * child.profile.non_null:
+                continue
+            if len(child.values) / 2 ** (parent.shift - child.shift) >= LOOKUP_MIN_KEPT:
+                continue
+            if _integer_pair(child, parent) and not names_agree(child, parent):
+                continue
+            if not _alike(child, parent):
+                continue
+            found[j].append(i)
+    return found
+
+
+def lookup_sql(parent: Column, where: str, values: list[str]) -> str:
+    """Which of `values` the parent column holds, in the partition it is read in."""
+    held = f"CAST({ident(parent.name)} AS VARCHAR) IN ({', '.join(literal(v) for v in values)})"
+    where = f"{where} AND {held}" if where else f" WHERE {held}"
+    return (
+        f"SELECT DISTINCT CAST({ident(parent.name)} AS VARCHAR) "
+        f"FROM {ident(parent.database)}.{ident(parent.table)}{where}"
+    )
+
+
+def looked_up(
+    columns: list[Column],
+    known: set[tuple[str, str]],
+    filters: dict[str, str],
+    query: Callable[[str], QueryResult],
+) -> tuple[list[Candidate], list[str]]:
+    """Candidates of small columns found in large unique keys by looking their values
+    up: one query per key (in batches), for all the columns it is looked up for."""
+    pairs = lookups(columns, known)
+    found: list[Candidate] = []
+    errors: list[str] = []
+
+    def read(j: int) -> None:
+        parent = columns[j]
+        wanted = sorted({v for i in pairs[j] for v in columns[i].values})
+        held: set[str] = set()
+        for start in range(0, len(wanted), LOOKUP_BATCH):
+            batch = wanted[start : start + LOOKUP_BATCH]
+            try:
+                result = query(lookup_sql(parent, filters.get(parent.table_id, ""), batch))
+            except QueryFailed as error:
+                errors.append(f"{parent}: {error}")
+                return
+            held |= {row[0] for row in result.rows}
+        for i in pairs[j]:
+            child = columns[i]
+            shared = len(child.values & held)
+            share = shared / len(child.values)
+            if share < MIN_CONTAINMENT or shared < MIN_SHARED:
+                continue
+            evidence = Evidence(
+                child=str(child),
+                parent=str(parent),
+                shared=shared,
+                containment=round(share, 4),
+                sketch_level=child.shift,
+                looked_up=True,
+            )
+            found.append((child, parent, evidence))
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(read, pairs))
+    found.sort(key=lambda c: (str(c[0]), str(c[1])))
+    return found, errors
 
 
 def composites(
@@ -875,6 +983,11 @@ def discover(
     widespread = drop_widespread(columns)
     dictionary_rows: dict[str, list[list[str | None]]] = {}
     keyed, partial = find_candidates(columns)
+    if measure:
+        compared = {(str(c), str(p)) for c, p, _ in [*keyed, *partial]}
+        found, failed = looked_up(columns, compared, filters, query)
+        keyed += found
+        errors += failed
     reference = {f"{p.database}.{p.table}" for p in profiles if is_reference(p)}
     relationships = best_per_child(keyed) + composites(partial, keyed, reference)
     if measure:
