@@ -101,12 +101,13 @@ SELECT ?doc ?name ?kind ?text ?quote ?segment ?of ?label WHERE {{
 
 
 def read_evidence(bindings: list[dict[str, Any]]) -> list[DocumentEvidence]:
-    """SPARQL JSON results as evidence: one per statement, definitions first."""
+    """SPARQL JSON results as evidence, definitions first: one per passage, however many
+    documents (or analyses of one) quote it."""
     found: dict[tuple[str, str], DocumentEvidence] = {}
     for row in bindings:
         value = {k: v["value"] for k, v in row.items()}
         document_id = unquote(value["doc"].rsplit(":document/", 1)[-1])
-        key = (document_id, value["text"])
+        key = (value["kind"], " ".join(value["quote"].split()))
         if key in found:
             continue
         of = value.get("of", "")
