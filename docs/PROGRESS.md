@@ -520,3 +520,49 @@
     바뀌는 해석 편차(예: 국가별 금액 중앙값을 결제 건 기준/플레이어 합계 기준으로 번갈아 읽음)이고, 같은 이름 지표와는 무관.
 - 남음: 관측성(알람·트레이싱), 컴파일러 구조(f-string·긴 함수·spec 필드 충돌), 이름 휴리스틱(`_kr_nm`, 이름 같은 식별자
   조인, SQL 안의 한글 라벨), 웹(모달 대신 라우트, API 타입 생성, 한글 문구 파싱, e2e), 해석 편차(같은 질문의 다른 읽기).
+
+### 컴파일러 리팩토링 6단계와 남은 항목 (2026-09-26)
+- 했음 (단계마다 골든·평가로 회귀 확인):
+  1. 테스트 먼저: 컴파일러가 내는 SQL을 생성한 행 위에서 DuckDB로 실행해 결과를 비교하는 골든 코퍼스
+     (`packages/core/tests/golden/`). 제외·다른 테이블 행·기간 안 조건을 일부러 깨면 7·15·31건이 실패한다.
+     실제 질문에서 뽑은 로컬 코퍼스는 `knoria_ops.py golden-capture`(docs/local, 커밋 안 함).
+  2. "다른 테이블에 행이 있는/없는" 세 기능(Membership, Dimension.membership, Measure.presence)을 `RowsIn` 하나로.
+     필드 이름은 세 자리 모두 `rows_in`, 조인은 `compiler/elsewhere.py` 한 곳.
+  3. SQL을 문자열이 아니라 sqlglot 트리로 만든다(`knoria_core/sqltree.py`, `knowledge/sql.py`). 값·이름은 노드로만
+     들어가고 Trino로 한 번 렌더한다.
+  4. `compile_single`을 단계(기간 조건·지점·창·사이·기준·측정값·지표·규칙·조건·기간·소스)로 나누고, 도우미를
+     `query/compiler/` 모듈(knowledge·dates·rows·elsewhere·single·meet·across·post·over·funnel)로 공개.
+  5. 답의 설명(notes)은 코드와 값(`query/notes.py`), 화면은 웹의 `notes` 로케일(ko·en·ja)로 말한다. 한국어 문장은
+     모델이 다시 읽는 용도로 계산 필드에만 남는다.
+  6. QuerySpec 다듬기: order+limit → `top{n, lowest}`, 보여 주는 행은 `ROWS_SHOWN=1000`, `settle()`이 지표와 같은 즉석
+     집계를 지표로 바꾸고 무시되는 필드를 비운다. 제품을 말하지 않은 질문은 제품 전체 테이블의 지표를 쓴다.
+- 했음 (남은 항목):
+  - 관측성: API·워커의 JSON 로그(`knoria_api/logs.py`), 알람+SNS(`KNORIA_ALARM_EMAIL`), X-Ray 트레이싱,
+    Step Functions 오류 로그(`constructs/monitoring.ts`).
+  - 이름 휴리스틱: 키 옆의 이름 컬럼(`TableKnowledge.names`)과 테이블 사이의 같은 대상(`shared_domains`)을 분석이 잰
+    값으로 정한다. 이름은 다른 테이블이 조인하는 키와 테이블 자체 키에만, 복합 키는 가장 다양한 부분 옆에 한 번,
+    그 키의 모든 부분으로 묶을 때만 보인다. customer_01 v22·CSV v6로 다시 반영.
+  - 웹: 문서 링크가 "모델이 읽음"인지는 한글 사유 파싱 대신 `EntityLink.model_read` 필드(기존 23건 이관).
+    API 타입은 스키마에서 생성(`mise run api-types`)하고 손으로 쓴 52개 타입과 어긋나면 빌드가 실패한다.
+    프로젝트 창은 주소에 있다(`?open=&source=&version=`, 새로고침·링크로 열림). 브라우저 스모크 테스트
+    (`mise run e2e`, 자체 메모리 API).
+  - 해석 편차: 같은 질문을 두 번 물어 spec이 같은 비율 — 평가 customer_01 20→28/30, CSV 23→26/32, 점검 customer_01
+    12→15/26, CSV 9→12/26.
+- 확인 (정답은 내가 쓴 것, customer_01-v3·csv-game-v2):
+  - 평가 EX, 두 번씩 실행(기준선 → 최종 eaac18e 배포): customer_01 v22 28·28 → 28·28/30(QuerySpec 경로 28·28), CSV v6
+    30·30 → 30·31/32. 수정 직전에는 CSV 32·32였다. 틀린 CSV 문항(국가별 중앙값을 플레이어 합계로 읽음, 패치 전후에
+    game_id=1 조건)은 해석 편차이고 rows_in을 쓰지 않는다. Ontop 22·23, 10·11, 직접 SQL 20·23, 25·26.
+  - 점검(--reuse probe-*-3.json): customer_01 20·22 → 18·18/26, CSV 24·24 → 23·24/26. customer_01의 줄어든 몫은
+    실행마다 바뀐다(분포·전기 대비·누적 대상·리텐션의 형식 오류). 기준선부터 계속 막히는 것: 환불과 결제 유저 잇기 2개
+    (환불 테이블과 잰 같은 대상이 없음), 가입 코호트(스캔 한도·해석), 이벤트 전후, 게임별 매출 대비 환불, 이동 평균 앞부분.
+  - 회귀 하나를 찾아 고쳤다(eaac18e): d1e6f6f부터 같은 테이블의 한 달 뒤 행(리텐션)을 이을 키를 찾지 못해 거부했다.
+    골든 코퍼스를 d1e6f6f 뒤에 다시 기록하면서 틀린 답("다음 달에 남은 사람 0")을 정답으로 저장해 이를 놓쳤다. 다시 기록한
+    값은 같은 행에 손으로 쓴 쿼리와 맞는다. 교훈: 골든을 다시 기록할 때는 바뀐 행을 하나씩 확인한다.
+- 남음·한계:
+  - 분석 쪽 SQL(`profile.py`, `link.py`)은 아직 f-string. `post.py`의 INTERVAL 상수 템플릿 2개도.
+  - 결과 값의 '있음'/'없음'은 아직 한국어 데이터 값.
+  - QuerySpec 스키마 크기는 거의 그대로(약 32K자, 설명 117개).
+  - 링크 단계의 shared_axes는 아직 이름 단어 조건을 쓴다.
+  - 저장된 질문 기록의 옛 spec 필드는 읽을 때 무시만 한다(이관 안 함).
+  - 20GB 스캔 한도가 점검의 코호트 질문 하나를 막는다.
+  - 이동 평균 창은 기간 앞의 행을 가져오지 않아 첫 몇 행이 짧은 창이다.
