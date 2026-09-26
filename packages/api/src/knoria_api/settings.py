@@ -4,6 +4,8 @@ from typing import Annotated, Literal
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from knoria_core.query.engines import DEFAULT_ENGINE, ENGINES
+
 
 class Settings(BaseSettings):
     """Read from KNORIA_* environment variables.
@@ -27,6 +29,8 @@ class Settings(BaseSettings):
     analysis_state_machine_arn: str = ""
     analysis_budget_bytes: int = 100 * 1024**3
     llm_model_id: str = "global.anthropic.claude-sonnet-5"
+    # Who writes the QuerySpec from a question (knoria_core.query.engines).
+    spec_engine: str = DEFAULT_ENGINE
     # Uploaded CSV files and the Parquet tables made from them (our own account).
     datalake_bucket: str = ""
     csv_workgroup: str = "knoria"
@@ -57,6 +61,13 @@ class Settings(BaseSettings):
     def _comma_separated(cls, value: object) -> object:
         if isinstance(value, str):
             return [arn.strip() for arn in value.split(",") if arn.strip()]
+        return value
+
+    @field_validator("spec_engine")
+    @classmethod
+    def _known_engine(cls, value: str) -> str:
+        if value not in ENGINES:
+            raise ValueError(f"unknown spec engine {value!r}; known: {', '.join(sorted(ENGINES))}")
         return value
 
     @model_validator(mode="after")

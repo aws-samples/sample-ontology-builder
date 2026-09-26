@@ -37,7 +37,7 @@ export default {
     read: ' · {{bytes}} 読み取り',
     title: 'この回答ができるまで',
     intent: '解釈 (Intent)',
-    intentNote: 'モデルが質問をナレッジの言葉に置き換えたもの',
+    intentNote: 'QuerySpec エンジン（{{engine}}）が質問をナレッジの言葉に置き換えたもの',
     measures: '計算',
     dimensions: '軸',
     filters: '条件',

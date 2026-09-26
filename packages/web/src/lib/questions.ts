@@ -42,6 +42,8 @@ export type Answer = {
   } | null;
   /** The path that answered: the QuerySpec, Ontop, or SQL the model wrote. */
   engine?: Engine;
+  /** The spec engine that wrote the QuerySpec (KNORIA_SPEC_ENGINE), e.g. "llm". */
+  spec_engine?: string;
   /** What a path wrote before its SQL when that is not the SQL (Ontop's SPARQL). */
   source?: string;
   /** The paths that did not answer before the one that did, and why. */

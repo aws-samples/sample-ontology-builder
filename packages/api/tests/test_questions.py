@@ -545,6 +545,40 @@ def test_an_evaluation_scores_each_path_and_the_cascade_from_them(
     assert (case.cascade_engine, case.cascade_match) == ("direct", True)
     assert case.fallthrough[0].shape == "재집계"
     assert (report.matched, report.direct_matched, report.cascade_matched) == (0, 1, 1)
+    assert report.by_path == {"direct": {"answered": 1, "matched": 1}}
+
+
+def test_an_evaluation_lists_questions_without_gold_and_says_whose_gold_it_scores(
+    app, client, project_id, as_user, model, source_queries
+):
+    from knoria_api.evaluation import EvalCase, evaluate
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.query.path import PathAnswer
+
+    connected(client, project_id, as_user)
+    model.spec = {"answerable": False, "reason": "환불 사유 컬럼이 없습니다."}
+    source_queries.result = QueryResult(["n"], [["3"]], 0)
+    gold = "SELECT count(*) FROM game_dw.sales_txn"
+    report = evaluate(
+        app.state.question_starter._runner,
+        project_id,
+        [
+            EvalCase(id="a", question="환불 사유별 건수", gold_sql=gold, gold_by="customer"),
+            EvalCase(id="b", question="아직 정답이 없는 질문"),
+        ],
+        workers=1,
+        direct=lambda *_: PathAnswer(status="answered", columns=["n"], rows=[["3"]]),
+    )
+    answered, pending = report.cases
+    assert pending.status == "no_gold" and report.scored == 1
+    assert report.gold_by == {"customer": 1}
+    # What the knowledge does not hold goes to no later path, in the cascade as it is asked.
+    assert (answered.status, answered.cascade_engine, answered.cascade_match) == (
+        "not_answerable",
+        "queryspec",
+        False,
+    )
+    assert report.by_path == {"queryspec": {"answered": 0, "matched": 0}}
 
 
 def test_the_questions_passed_on_are_gathered_by_the_shape_the_spec_could_not_say(

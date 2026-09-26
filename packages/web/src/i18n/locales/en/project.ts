@@ -39,7 +39,7 @@ export default {
     read: ' · {{bytes}} scanned',
     title: 'How this answer was made',
     intent: 'Reading (Intent)',
-    intentNote: 'The model put the question in the knowledge’s terms',
+    intentNote: 'The QuerySpec engine ({{engine}}) put the question in the knowledge’s terms',
     measures: 'Measures',
     dimensions: 'By',
     filters: 'Filters',

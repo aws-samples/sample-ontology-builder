@@ -48,6 +48,7 @@ new AppStack(app, 'Knoria-App', {
     .map((arn) => arn.trim())
     .filter(Boolean),
   llmModelId: 'global.anthropic.claude-sonnet-5',
+  specEngine: process.env.KNORIA_SPEC_ENGINE || undefined,
   graph: {
     vpc: graph.vpc,
     clientSecurityGroup: graph.clientSecurityGroup,
