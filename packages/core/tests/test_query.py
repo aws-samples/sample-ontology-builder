@@ -18,6 +18,7 @@ from knoria_core.query.answer import answer
 from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.direct import answer_directly, catalog
 from knoria_core.query.intent import to_spec
+from knoria_core.query.notes import texts
 from knoria_core.query.path import Path, PathAnswer
 from knoria_core.query.spec import (
     Condition,
@@ -179,7 +180,7 @@ def test_a_time_series_reads_in_time_order():
 
 def test_without_a_period_the_newest_partition_is_read_and_the_answer_says_so():
     compiled = compile_spec(SNAPSHOT, by_country())
-    assert any("2026-07-29" in note for note in compiled.notes)
+    assert any("2026-07-29" in note for note in texts(compiled.notes))
 
 
 def test_beside_other_measures_a_metric_keeps_its_filters_to_itself():
@@ -364,7 +365,7 @@ def test_a_trend_without_a_period_reads_every_partition():
         ],
     )
     compiled = compile_spec(SNAPSHOT, spec)
-    assert compiled.notes == ["기간을 지정하지 않아 전체 기간을 읽었습니다."]
+    assert texts(compiled.notes) == ["기간을 지정하지 않아 전체 기간을 읽었습니다."]
 
 
 def test_a_ratio_divides_two_metrics_each_with_its_own_filters():
@@ -424,7 +425,7 @@ def test_a_spec_that_does_not_compile_is_sent_back_once():
     retry = model.calls[1]["messages"][-1]["content"][0]["text"]
     assert "없는 지표 dw.sales.ghost" in retry
     assert result.tokens["cached"] == 1800
-    assert any("다시 해석" in n for n in result.notes)
+    assert any("다시 해석" in n for n in texts(result.notes))
 
 
 def result_rows():
@@ -492,7 +493,7 @@ def test_rows_a_table_marks_as_excluded_leave_every_figure():
     )
     for spec in [by_country(), adhoc]:
         compiled = compile_spec(snapshot, spec)
-        assert "expt_yn = Y인 행은 집계에서 뺐습니다." in compiled.notes
+        assert "expt_yn = Y인 행은 집계에서 뺐습니다." in texts(compiled.notes)
     next(m for m in snapshot.metrics if m.name == "payers")
 
 
@@ -568,7 +569,7 @@ def test_an_exclusion_is_only_applied_where_it_looks_like_a_flag_for_exceptions(
 
 def test_a_period_after_the_newest_data_says_so():
     spec = by_country(period=Period(start=date(2026, 9, 14), end=date(2026, 9, 20)))
-    notes = compile_spec(SNAPSHOT, spec).notes
+    notes = texts(compile_spec(SNAPSHOT, spec).notes)
     assert (
         "요청 기간(2026-09-14~2026-09-20)에는 데이터가 없습니다. "
         "최신 데이터는 2026-07-29까지입니다." in notes
@@ -689,7 +690,7 @@ def test_rows_of_what_another_table_excludes_leave_a_table_that_marks_none():
         )
 
     compiled = compile_spec(snapshot(join), spec)
-    assert "유저에서 col_07 = Y인 대상의 행은 집계에서 뺐습니다." in compiled.notes
+    assert "유저에서 col_07 = Y인 대상의 행은 집계에서 뺐습니다." in texts(compiled.notes)
     # Aligned by date: the user as of the sale's own day.
     aligned = compile_spec(
         snapshot(join.model_copy(update={"aligned_on": ("base_dt", "base_dt")})), spec
@@ -893,8 +894,10 @@ def test_figures_of_two_tables_meet_on_their_breakdown():
     sqlglot.parse_one(sql, dialect="trino")
     # Each side over its own table: revenue by the buyer's channel, spend by the campaign's.
 
-    assert any("같은 기준으로 맞췄습니다" in n for n in compiled.notes)
-    assert compiled.notes[0].startswith("purchases, ad_campaigns의 수치를 각각 집계해 게임, 채널")
+    assert any("같은 기준으로 맞췄습니다" in n for n in texts(compiled.notes))
+    assert texts(compiled.notes)[0].startswith(
+        "purchases, ad_campaigns의 수치를 각각 집계해 게임, 채널"
+    )
 
     # Without the shared axis, a campaign's channel is nowhere in purchases: said, not guessed.
     alone = snapshot.model_copy(update={"shared_axes": []})
@@ -981,7 +984,7 @@ def test_groups_whose_figures_disagree_are_kept_after_aggregating():
     )
     compiled = compile_spec(snapshot, spec)
     sqlglot.parse_one(compiled.sql, dialect="trino")
-    assert "저장된 인원 != 실제 인원인 경우만 남겼습니다." in compiled.notes
+    assert "저장된 인원 != 실제 인원인 경우만 남겼습니다." in texts(compiled.notes)
 
     # On one table, against a number.
     over = QuerySpec(
@@ -1066,7 +1069,7 @@ def test_a_cohort_counts_each_players_purchases_within_days_of_their_own_signup(
     )
     compiled = compile_spec(snapshot, spec)
     sqlglot.parse_one(compiled.sql, dialect="trino")
-    assert any("결제일이(가) 가입일부터 90일 이내인 행만" in n for n in compiled.notes)
+    assert any("결제일이(가) 가입일부터 90일 이내인 행만" in n for n in texts(compiled.notes))
 
 
 def test_figures_made_after_aggregating_read_along_time_or_the_whole():
@@ -1123,7 +1126,7 @@ def test_a_measure_moved_in_time_is_read_over_the_period_before_and_met_on_the_b
     )
     compiled = compile_spec(SNAPSHOT, spec)
 
-    assert any("직전 기간" in n for n in compiled.notes)
+    assert any("직전 기간" in n for n in texts(compiled.notes))
     compile_spec(
         SNAPSHOT,
         by_country(
@@ -1217,7 +1220,7 @@ def test_numbers_fall_in_ranges_and_rows_are_kept_by_whether_another_table_has_t
         ),
     )
 
-    assert "refunds에 행이 없는 users만 셌습니다." in compiled.notes
+    assert "refunds에 행이 없는 users만 셌습니다." in texts(compiled.notes)
 
 
 def test_ranges_patterns_and_missing_values_are_conditions():
@@ -1363,7 +1366,7 @@ def test_rows_kept_by_another_table_are_matched_on_the_entity_the_figure_counts(
     # A count of distinct players with a session: players who never purchased, not games.
     compiled = compile_spec(snapshot, spec(players, Membership(table="g.sessions"), no_purchase))
 
-    assert "purchases에 행이 없는 players만 셌습니다." in compiled.notes
+    assert "purchases에 행이 없는 players만 셌습니다." in texts(compiled.notes)
 
     # Rows counted, nothing saying whose: asked, not chosen by name.
     rows = Measure(aggregation="count", table="g.sessions", label="세션")
@@ -1446,7 +1449,7 @@ def test_before_and_after_a_date_picked_from_another_table_of_the_same_subject()
     'FROM "g"."patches" a0 WHERE a0."game_id" = t1."game_id")'
     assert (
         "패치 전 7일: session_date이(가) games마다 가장 늦은 patches의 release_date 전 7일인 "
-        "행만 셌습니다." in compiled.notes
+        "행만 셌습니다." in texts(compiled.notes)
     )
 
     # A version named: that patch's date.
@@ -1533,7 +1536,7 @@ def test_the_time_from_one_date_of_each_subject_to_another_is_aggregated():
     assert (
         "첫 결제까지 소요일: signup_date부터 players마다 가장 이른 purchases의 purchase_date까지 "
         "일 수를 행마다 계산했습니다."
-    ) in compiled.notes
+    ) in texts(compiled.notes)
 
     hours = to_first_purchase.model_copy(
         update={
@@ -1659,7 +1662,7 @@ def test_a_question_the_spec_cannot_say_goes_to_each_later_path_in_turn():
     [spec, by_ontop] = result.fallthrough
     assert (spec.engine, spec.kind, spec.shape) == ("queryspec", "shape", "집계한 값을 다시 집계")
     assert (by_ontop.engine, by_ontop.kind) == ("ontop", "failed")
-    assert "가정" in result.notes
+    assert "가정" in texts(result.notes)
 
 
 def test_an_answer_the_spec_gives_goes_no_further():
@@ -1763,7 +1766,7 @@ def test_a_share_within_the_only_breakdown_is_sent_back_and_a_cut_answer_says_so
         run_sql=lambda *_: many,
         today=date(2026, 9, 24),
     )
-    assert any("2행에서 잘렸습니다" in n for n in result.notes)
+    assert any("2행에서 잘렸습니다" in n for n in texts(result.notes))
 
 
 def test_a_query_over_another_aggregates_the_rows_the_inner_one_made():
@@ -1786,7 +1789,7 @@ def test_a_query_over_another_aggregates_the_rows_the_inner_one_made():
     compiled = compile_spec(SNAPSHOT, spec)
     # The inner query keeps the knowledge's rules: the metric's filter, the period.
     assert compiled.name_columns == {"d0": "col_06"}
-    assert compiled.notes[0].startswith("먼저 대상, 국가마다 대상별 매출을(를) 구한 뒤")
+    assert texts(compiled.notes)[0].startswith("먼저 대상, 국가마다 대상별 매출을(를) 구한 뒤")
 
     # How many subjects fall in each range of their totals, kept to those above a line.
     ranges = spec.model_copy(
@@ -2184,7 +2187,7 @@ def test_rows_during_another_tables_periods_are_counted_with_that_periods_column
     )
     compiled = compile_spec(snapshot, spec)
 
-    assert any("기간마다 한 번씩" in n for n in compiled.notes)
+    assert any("기간마다 한 번씩" in n for n in texts(compiled.notes))
 
 
 def test_a_list_the_model_wrote_as_json_text_is_read_as_the_list():
@@ -2341,7 +2344,7 @@ def test_the_time_between_each_subjects_consecutive_rows_is_aggregated():
     compiled = compile_spec(SNAPSHOT, spec)
 
     'try(date(substr(CAST(g."payment_time" AS VARCHAR), 1, 10)))'
-    assert any("직전 행부터" in n for n in compiled.notes)
+    assert any("직전 행부터" in n for n in texts(compiled.notes))
 
 
 def test_of_each_months_subjects_those_back_the_month_after_are_counted():
@@ -2374,7 +2377,7 @@ def test_of_each_months_subjects_those_back_the_month_after_are_counted():
     compiled = compile_spec(SNAPSHOT, spec)
 
     'try(date(substr(CAST("payment_time" AS VARCHAR), 1, 10)))'
-    assert any("1달 뒤에 행이 있는 대상만" in n for n in compiled.notes)
+    assert any("1달 뒤에 행이 있는 대상만" in n for n in texts(compiled.notes))
 
 
 def test_a_funnel_counts_the_subjects_reaching_each_step_after_the_one_before():

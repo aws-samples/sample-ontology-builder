@@ -61,7 +61,8 @@ def test_the_compiler_returns_what_it_returned(corpus, case_id, case):
     got = run(_db(corpus, snapshot_key, snapshot), compiled.sql)
     assert "error" not in got, got["error"]
     assert _sorted(got["rows"]) == _sorted(expect["rows"])
-    assert compiled.notes == expect["notes"]
+    # Each note says in Korean what the recorded one said.
+    assert [n.text for n in compiled.notes] == expect["notes"]
     assert compiled.code_columns == expect["code_columns"]
     assert compiled.name_columns == expect["name_columns"]
     assert compiled.labels == expect["labels"]

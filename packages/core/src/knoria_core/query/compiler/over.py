@@ -17,6 +17,7 @@ from knoria_core.knowledge.sql import LiteralError, aggregate, condition
 from knoria_core.query.compiler.dates import bucket
 from knoria_core.query.compiler.result import Compiled, CompileError
 from knoria_core.query.compiler.single import bins, kept_by
+from knoria_core.query.notes import note
 from knoria_core.query.spec import QuerySpec
 from knoria_core.sqltree import Names, aliased, all_of, fragment, number, subquery
 from knoria_core.sqltree import column as col
@@ -197,12 +198,15 @@ def over_query(
         if spec.offset:
             query = query.offset(spec.offset)
         query = query.limit(spec.limit)
-    measured = ", ".join(m.label for m in over.measures)
-    by = ", ".join(d.label for d in over.dimensions) or "전체"
+    twice = note(
+        "over.twice",
+        by=", ".join(d.label for d in over.dimensions) or note("all"),
+        measures=", ".join(m.label for m in over.measures),
+    )
     return query, Compiled(
         sql="",
         base_table=said.base_table,
-        notes=[f"먼저 {by}마다 {measured}을(를) 구한 뒤, 그 값을 다시 집계했습니다.", *said.notes],
+        notes=[twice, *said.notes],
         code_columns=code_columns,
         name_columns=name_columns,
     )

@@ -14,6 +14,7 @@ from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.compiler import Compiled, CompileError, compile_spec
 from knoria_core.query.engines import ModelSpecEngine, SpecEngine, SpecRequest
 from knoria_core.query.intent import IntentError
+from knoria_core.query.notes import Note, note, texts
 from knoria_core.query.path import Fallthrough, Path, PathAnswer
 from knoria_core.query.review import read_of, review
 from knoria_core.query.spec import Clarification, QuerySpec
@@ -33,7 +34,8 @@ class Answer(BaseModel):
     sql_pretty: str = ""
     columns: list[str] = []
     rows: list[list[str | None]] = []
-    notes: list[str] = []
+    # How it was computed, each a code with its values (notes.py); the screen says them.
+    notes: list[Note] = []
     message: str = ""
     knowledge_version: int
     # Asked back: a word the knowledge does not know, with candidates to choose from.
@@ -126,7 +128,10 @@ def _by_spec(
         result.sql_pretty = sqlglot.parse_one(compiled.sql, dialect="trino").sql(
             dialect="trino", pretty=True
         )
-        result.notes = [*([spec.reason] if spec.reason else []), *compiled.notes]
+        result.notes = [
+            *([Note.model_validate(spec.reason)] if spec.reason else []),
+            *compiled.notes,
+        ]
         started = time.monotonic()
         try:
             rows = run_sql(compiled.base_table, compiled.sql)
@@ -140,11 +145,9 @@ def _by_spec(
             failed = (spec, _EMPTY)
             continue
         if attempt and failed:
-            result.notes.append(f"첫 해석이 실패해 다시 해석했습니다: {failed[1]}")
+            result.notes.append(note("answer.retried", reason=failed[1]))
         if len(rows.rows) >= spec.limit:
-            result.notes.append(
-                f"결과가 {spec.limit}행에서 잘렸습니다. 모두 보려면 전부 보여 달라고 물어 주세요."
-            )
+            result.notes.append(note("answer.truncated", limit=spec.limit))
         columns, rendered = _render(spec, compiled, rows, snapshot)
         found = result.model_copy(
             update={
@@ -164,7 +167,7 @@ def _by_spec(
             question,
             read_of(spec, snapshot),
             result.sql,
-            result.notes,
+            texts(result.notes),
             columns,
             rendered,
             client=client,
@@ -320,7 +323,7 @@ def answer(
                 "source": got.source,
                 "columns": got.columns,
                 "rows": got.rows,
-                "notes": got.notes,
+                "notes": [Note.model_validate(n) for n in got.notes],
                 "message": "",
                 "clarification": None,
                 "fallthrough": passed,

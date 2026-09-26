@@ -17,6 +17,7 @@ import { Dialog } from '../../components/Dialog';
 import { SqlView } from '../../components/SqlView';
 import { formatBytes } from '../../lib/analyses';
 import { compactKo, fullKo, toNumber } from '../../lib/format';
+import { sayNote } from '../../lib/notes';
 import type {
   Answer,
   ClarifyReply,
@@ -649,9 +650,11 @@ export function AnswerCard({
   onAsk?: (question: string) => void;
 }) {
   const { t } = useTranslation('project');
+  const { t: tn } = useTranslation('notes');
   const assumed = question.answer?.spec?.assumed_terms ?? [];
   const answer = question.answer;
-  const assumptions = answer?.notes ?? [];
+  // Each note said in the reader's language.
+  const assumptions = (answer?.notes ?? []).map((note) => sayNote(tn, note));
   const asking = question.status === 'needs_clarification' || question.status === 'clarified';
   // A question asked again after a reply shows once: the reply above already holds it.
   const repeated = Boolean(question.term_answer);

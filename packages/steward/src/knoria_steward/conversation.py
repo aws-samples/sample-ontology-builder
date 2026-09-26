@@ -38,6 +38,7 @@ from knoria_api.repository import ProjectRepository
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.knowledge.steward import Check, MeasureInput
 from knoria_core.query.firewall import EVERYTHING
+from knoria_core.query.notes import texts
 from knoria_steward.agent import steward_agent
 from knoria_steward.desk import Desk
 
@@ -89,7 +90,7 @@ def _question_context(question: Question) -> str:
     if spec:
         parts.append("해석(QuerySpec): " + spec.model_dump_json(exclude_defaults=True))
     if answer.notes:
-        parts.append("답에 붙은 설명: " + " / ".join(answer.notes))
+        parts.append("답에 붙은 설명: " + " / ".join(texts(answer.notes)))
     if answer.columns:
         rows = answer.rows[:5]
         parts.append(f"결과: {json.dumps([answer.columns, *rows], ensure_ascii=False)}")

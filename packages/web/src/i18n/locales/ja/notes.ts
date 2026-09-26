@@ -1,0 +1,76 @@
+import type { Messages } from '../../messages';
+import type ko from '../ko/notes';
+
+export default {
+  text: '{{text}}',
+  unit: { day: '日', hour: '時間', minute: '分' },
+  all: '全体',
+  whose: { same: '同じ{{subject}}の', each: '{{subject}}ごと' },
+  point: {
+    column: '{{column}}',
+    latest: '{{whose}}で最も遅い{{table}}の{{column}}',
+    earliest: '{{whose}}で最も早い{{table}}の{{column}}',
+  },
+  span: {
+    before: '{{anchor}}の{{low}}日前まで',
+    before_range: '{{anchor}}の{{low}}日前〜{{high}}日前',
+    within: '{{anchor}}から{{high}}日以内',
+    range: '{{anchor}}から{{low}}日以上{{high}}日未満',
+  },
+  window: {
+    phrase: '{{column}}が{{span}}',
+    rows: '{{window}}の行だけを数えました。',
+    rows_partial:
+      '{{window}}の行だけを数えました。期間がまだ終わっていない対象は経過した分だけ入ります。',
+  },
+  between: '{{start}}から{{end}}までの{{unit}}数',
+  later: { day: '{{n}}日後に', week: '{{n}}週後に', month: '{{n}}か月後に' },
+  during: {
+    each: '{{column}}が{{whose}}{{periods}}の期間（{{start}}〜{{end}}）に入る行だけを数えました。期間が重なると期間ごとに1回ずつ数えます。',
+    once: '{{column}}が{{whose}}{{periods}}の期間（{{start}}〜{{end}}）に入る行だけを数えました。複数の期間に入る行も1回だけ数えます。',
+  },
+  groups: { elsewhere: '{{label}}: {{other}}に行がある対象とない対象に分けました。' },
+  metric: { caveat: '{{metric}}: {{text}}' },
+  presence: {
+    has: '{{measure}}: {{other}}に{{later}}行がある対象だけを数えました。',
+    lacks: '{{measure}}: {{other}}に{{later}}行がない対象だけを数えました。',
+  },
+  measure: {
+    window: '{{measure}}: {{window}}の行だけを数えました。',
+    gap: '{{measure}}: 同じ{{per}}の直前の行からこの行までの{{unit}}数を行ごとに計算しました（対象の最初の行は除く）。',
+    between: '{{measure}}: {{between}}を行ごとに計算しました。',
+  },
+  rows: {
+    excluded: '{{column}} = {{value}}の行は集計から除きました。',
+    inherited: '{{table}}で{{rule}}の対象の行は集計から除きました。',
+  },
+  membership: {
+    has: '{{other}}に行がある{{subject}}だけを数えました。',
+    lacks: '{{other}}に行がない{{subject}}だけを数えました。',
+  },
+  period: {
+    snapshot: 'スナップショットのテーブルを期間で読んだため、基準日ごとに重複することがあります。',
+    no_data: '指定期間（{{start}}〜{{end}}）のデータはありません。最新データは{{newest}}までです。',
+    whole: '期間の指定がないため全期間を読みました。',
+    latest: '期間の指定がないため最新データ（{{latest}}）基準です。',
+  },
+  across: {
+    axis: '{{a}}と{{b}}を同じ基準として揃えました（共通する値{{n}}個）。',
+    met: '{{tables}}の数値をそれぞれ集計し、{{breakdown}}基準で揃えました。片方にしかない値は空欄です。',
+  },
+  shift: {
+    previous: '直前の期間は{{start}}〜{{end}}で計算しました。',
+    year_ago: '1年前は{{start}}〜{{end}}で計算しました。',
+  },
+  top: { per_group: '{{dimension}}ごとに{{measure}}の上位{{n}}件だけを残しました。' },
+  compare: { kept: '{{measure}} {{op}} {{other}}の場合だけを残しました。' },
+  over: { twice: 'まず{{by}}ごとに{{measures}}を求め、その値を再び集計しました。' },
+  funnel: {
+    steps:
+      '{{tables}}で対象ごとに各ステップを最初に行った時を見て、前のステップの後に行ったものだけを到達として数えました。',
+  },
+  answer: {
+    retried: '最初の解釈が失敗したため、解釈し直しました: {{reason}}',
+    truncated: '結果が{{limit}}行で切れました。すべて見るには全部見せてと聞いてください。',
+  },
+} satisfies Messages<typeof ko>;

@@ -38,7 +38,6 @@ from knoria_core.query.compiler.dates import (
 from knoria_core.query.compiler.elsewhere import (
     Elsewhere,
     join_elsewhere,
-    state,
     two_groups,
 )
 from knoria_core.query.compiler.knowledge import (
@@ -59,6 +58,7 @@ from knoria_core.query.compiler.knowledge import (
 )
 from knoria_core.query.compiler.result import Compiled, CompileError
 from knoria_core.query.compiler.rows import Rows
+from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Between, Condition, Gap, Measure, QuerySpec, Window
 from knoria_core.sqltree import (
     Names,
@@ -73,8 +73,6 @@ from knoria_core.sqltree import (
 )
 from knoria_core.sqltree import column as col
 from knoria_core.sqltree import table as table_ref
-
-_UNIT = {"day": "일", "hour": "시간", "minute": "분"}
 
 
 def bins(ref: exp.Expression, edges: list[float]) -> exp.Expression:
@@ -127,7 +125,7 @@ class OneTable:
         self.part = part
         self.names = names
         self.rows = Rows(snapshot, self.base, names)
-        self.notes: list[str] = []
+        self.notes: list[Note] = []
         self.select: list[exp.Expression] = []
         self.group: list[int] = []
         self.where: list[exp.Expression] = []
@@ -182,11 +180,12 @@ class OneTable:
             ),
         ]
         on += own_conditions(self.snapshot, periods.id, during.filters, alias)
-        whose = f"같은 {table_label(self.snapshot, found[1])}의 " if found else ""
-        said = (
-            f"{labelled(self.snapshot, own.table, own.column)}이(가) {whose}"
-            f"{table_label(self.snapshot, periods.id)} 기간({during.start}~{during.end}) 안에 든 "
-            "행만 셌습니다."
+        said = dict(
+            column=labelled(self.snapshot, own.table, own.column),
+            whose=note("whose.same", subject=table_label(self.snapshot, found[1])) if found else "",
+            periods=table_label(self.snapshot, periods.id),
+            start=during.start,
+            end=during.end,
         )
         source = table_ref(periods.database, periods.name, alias)
         read = any(d.table == during.table for d in self.spec.dimensions) or any(
@@ -195,7 +194,7 @@ class OneTable:
         if read:
             self.rows.beside[periods.id] = alias
             self.rows.join(source, on)
-            self.notes.append(f"{said} 기간이 겹치면 기간마다 한 번씩 셉니다.")
+            self.notes.append(note("during.each", **said))
             return
         # Its conditions on the periods go inside the EXISTS with the rest.
         on += [
@@ -204,7 +203,7 @@ class OneTable:
             if c.table == during.table
         ]
         self.where.append(exp.Exists(this=exp.select("1").from_(source).where(all_of(on))))
-        self.notes.append(f"{said} 여러 기간에 든 행도 한 번만 셉니다.")
+        self.notes.append(note("during.once", **said))
 
     def point(
         self,
@@ -215,36 +214,39 @@ class OneTable:
         per: str | None,
         convert: Callable[[TableKnowledge, str, exp.Expression], exp.Expression],
         default_pick: str,
-    ) -> tuple[exp.Expression, str]:
+    ) -> tuple[exp.Expression, Note]:
         """A date of each counted row, and how the answer says it: a column the row joins
         to, or one picked from the rows of its subject in another table."""
         table = self.snapshot.table(table_id)
         said = labelled(self.snapshot, table_id, column)
         if reaches(self.snapshot, self.base.id, table_id) and not pick and not filters:
-            return convert(table, column, self.rows.column(table_id, column)), said
+            value = convert(table, column, self.rows.column(table_id, column))
+            return value, note("point.column", column=said)
         pick = pick or default_pick
         alias = self.names("a")
         found = tie(self.snapshot, self.base.id, table.id, per, self.counted, "날짜를 고를")
         conditions: list[exp.Expression] = []
-        whose = "전체"
+        whose = note("all")
         if found:
             child, subject, key = found
             conditions.append(
                 exp.EQ(this=col(alias, child), expression=self.rows.column(subject, key))
             )
-            whose = f"{table_label(self.snapshot, subject)}마다"
+            whose = note("whose.each", subject=table_label(self.snapshot, subject))
         conditions += own_conditions(self.snapshot, table.id, filters, alias)
         value = convert(table, column, col(alias, column))
         picked = fragment("max(:v)" if pick == "latest" else "min(:v)", v=value)
         query = exp.select(picked).from_(table_ref(table.database, table.name, alias))
         kept = all_of(conditions)
         query = query.where(kept) if kept is not None else query
-        order = "가장 늦은" if pick == "latest" else "가장 이른"
-        return query.subquery(), (
-            f"{whose} {order} {table_label(self.snapshot, table.id)}의 {said}"
+        return query.subquery(), note(
+            f"point.{pick}",
+            whose=whose,
+            table=table_label(self.snapshot, table.id),
+            column=said,
         )
 
-    def window(self, window: Window) -> tuple[exp.Expression, str]:
+    def window(self, window: Window) -> tuple[exp.Expression, Note]:
         """Rows whose own date falls within the window's days of its anchor."""
         own = window.column
         day = as_day(
@@ -268,15 +270,19 @@ class OneTable:
             s=start,
         )
         low, high = window.start_days, window.end_days
-        if high <= 0:
-            span = f"{said} 전 {-low}일" + ("" if high == 0 else f"~{-high}일")
+        if high == 0:
+            span = note("span.before", anchor=said, low=-low)
+        elif high < 0:
+            span = note("span.before_range", anchor=said, low=-low, high=-high)
         elif low == 0:
-            span = f"{said}부터 {high}일 이내"
+            span = note("span.within", anchor=said, high=high)
         else:
-            span = f"{said} 기준 {low}일 이상 {high}일 미만"
-        return kept, f"{labelled(self.snapshot, own.table, own.column)}이(가) {span}"
+            span = note("span.range", anchor=said, low=low, high=high)
+        return kept, note(
+            "window.phrase", column=labelled(self.snapshot, own.table, own.column), span=span
+        )
 
-    def between(self, between: Between) -> tuple[exp.Expression, str]:
+    def between(self, between: Between) -> tuple[exp.Expression, Note]:
         """The time from one date of each row to another, in its unit."""
         convert = as_day if between.unit == "day" else as_time
         (start, said_start), (end, said_end) = (
@@ -285,7 +291,7 @@ class OneTable:
         )
         return (
             fragment("date_diff(:u, :s, :e)", u=string(between.unit), s=start, e=end),
-            f"{said_start}부터 {said_end}까지 {_UNIT[between.unit]} 수",
+            note("between", start=said_start, end=said_end, unit=note(f"unit.{between.unit}")),
         )
 
     # 2. breakdown ---------------------------------------------------------------------
@@ -302,9 +308,7 @@ class OneTable:
                 self._output(two_groups(found), name)
                 self.positions.append(len(self.group))
                 other = table_label(self.snapshot, dimension.membership.table)
-                self.notes.append(
-                    f"{dimension.label}: {other}에 행이 있는 대상과 없는 대상으로 나눴습니다."
-                )
+                self.notes.append(note("groups.elsewhere", label=dimension.label, other=other))
                 continue
             if not dimension.column:
                 raise CompileError(f"{dimension.label}: 나눌 컬럼이 없습니다.")
@@ -371,7 +375,9 @@ class OneTable:
             for f in metric.filters
         ]
         self.metric_time = self.metric_time or metric.time_column
-        self.notes.extend(f"{metric.label}: {u}" for u in metric.unknowns)
+        self.notes.extend(
+            note("metric.caveat", metric=metric.label, text=u) for u in metric.unknowns
+        )
         if own:
             # A measure's own conditions stay inside its aggregate, beside the others.
             conditions += own
@@ -404,13 +410,17 @@ class OneTable:
                 )
                 own.append(found.has)
                 self.notes.append(
-                    f"{measure.label}: {table_label(self.snapshot, presence.table)}에{found.later} "
-                    f"행이 {state(presence.present)} 대상만 셌습니다."
+                    note(
+                        "presence.has" if presence.present else "presence.lacks",
+                        measure=measure.label,
+                        other=table_label(self.snapshot, presence.table),
+                        later=found.later,
+                    )
                 )
             if measure.window:
                 kept, said = self.window(measure.window)
                 own.append(kept)
-                self.notes.append(f"{measure.label}: {said}인 행만 셌습니다.")
+                self.notes.append(note("measure.window", measure=measure.label, window=said))
             if metric:
                 value = self.metric_value(metric, own, alone)
                 below = self._denominator(measure, metric)
@@ -436,12 +446,16 @@ class OneTable:
             self.gaps.append((name, measure.gap))
             target = col(self.rows.alias, name)
             self.notes.append(
-                f"{measure.label}: 같은 {measure.gap.per}의 직전 행부터 이 행까지 "
-                f"{_UNIT[measure.gap.unit]} 수를 행마다 계산했습니다 (대상의 첫 행은 빼고)."
+                note(
+                    "measure.gap",
+                    measure=measure.label,
+                    per=measure.gap.per,
+                    unit=note(f"unit.{measure.gap.unit}"),
+                )
             )
         if measure.between:
             target, said = self.between(measure.between)
-            self.notes.append(f"{measure.label}: {said}를 행마다 계산했습니다.")
+            self.notes.append(note("measure.between", measure=measure.label, between=said))
         if own:
             target = kept_by(own, target)
         if measure.aggregation in {"first", "last"}:
@@ -460,7 +474,7 @@ class OneTable:
         base = self.base
         self.where += exclusions(base, self.rows.alias)
         self.notes += [
-            f"{c.label or c.name} = {c.excludes_rows_when}인 행은 집계에서 뺐습니다."
+            note("rows.excluded", column=c.label or c.name, value=c.excludes_rows_when)
             for c in base.columns
             if c.excludes_rows_when is not None
         ]
@@ -472,9 +486,7 @@ class OneTable:
                 for c in parent.columns
                 if c.excludes_rows_when is not None
             )
-            self.notes.append(
-                f"{parent.label or parent.name}에서 {rule}인 대상의 행은 집계에서 뺐습니다."
-            )
+            self.notes.append(note("rows.inherited", table=parent.label or parent.name, rule=rule))
 
     def conditions(self) -> None:
         spec = self.spec
@@ -502,18 +514,15 @@ class OneTable:
             self.where.append(found.has)
             other = table_label(self.snapshot, membership.table)
             subject = table_label(self.snapshot, found.subject)
-            self.notes.append(f"{other}에 행이 {state(membership.present)} {subject}만 셌습니다.")
+            code = "membership.has" if membership.present else "membership.lacks"
+            self.notes.append(note(code, other=other, subject=subject))
         for window in spec.windows:
             # Each row's own period: its date from its anchor's date (a purchase from signup).
             kept_rows, said = self.window(window)
             self.where.append(kept_rows)
+            partial = window.end_days > 0
             self.notes.append(
-                f"{said}인 행만 셌습니다."
-                + (
-                    " 그 기간이 아직 다 지나지 않은 대상은 지난 만큼만 들어갑니다."
-                    if window.end_days > 0
-                    else ""
-                )
+                note("window.rows_partial" if partial else "window.rows", window=said)
             )
 
     def period(self) -> None:
@@ -527,22 +536,21 @@ class OneTable:
                 if key != time:
                     self.where.append(partitions_within(base, alias, key, start, end))
             if base.role == "snapshot":
-                self.notes.append("스냅샷 테이블을 기간으로 읽어 기준일마다 중복될 수 있습니다.")
+                self.notes.append(note("period.snapshot"))
             newest = newest_day(base)
             if newest and start > newest:
                 self.notes.append(
-                    f"요청 기간({start}~{end})에는 데이터가 없습니다. "
-                    f"최신 데이터는 {newest}까지입니다."
+                    note("period.no_data", start=str(start), end=str(end), newest=str(newest))
                 )
         elif base.latest_partition and any(
             d.time_grain and d.table == base.id for d in spec.dimensions
         ):
             # A trend without a period is a trend over everything there is.
-            self.notes.append("기간을 지정하지 않아 전체 기간을 읽었습니다.")
+            self.notes.append(note("period.whole"))
         elif base.latest_partition:
             self.where += newest_partition(base, alias)
             latest = ", ".join(f"{k}={v}" for k, v in base.latest_partition.items())
-            self.notes.append(f"기간을 지정하지 않아 최신 데이터({latest}) 기준입니다.")
+            self.notes.append(note("period.latest", latest=latest))
 
     # 5. the query --------------------------------------------------------------------
 

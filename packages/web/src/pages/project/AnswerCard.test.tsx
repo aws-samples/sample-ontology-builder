@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import type { Answer, Question } from '../../lib/questions';
+import i18n from '../../i18n';
 import { AnswerCard } from './AnswerCard';
 
 const answer: Answer = {
@@ -125,4 +126,29 @@ test('what the documents say about an answer is quoted with the document it is f
   expect(said).toHaveTextContent('정의');
   expect(said).toHaveTextContent('NPU는 첫 결제일이 기준일인 유저다.');
   expect(said).toHaveTextContent('운영 정책.pdf · 2번째 조각');
+});
+
+test('how an answer was computed is said in the reader language, from its code', async () => {
+  const note = {
+    code: 'period.latest',
+    params: { latest: 'base_dt=2026-07-29' },
+    text: '기간을 지정하지 않아 최신 데이터(base_dt=2026-07-29) 기준입니다.',
+  };
+  const unknown = { code: 'from.a.newer.server', params: {}, text: '이 화면이 모르는 설명' };
+  const asked = question({
+    answer: { ...answer, engine: 'queryspec', fallthrough: [], notes: [note, unknown] },
+  });
+  const { rerender } = render(<AnswerCard question={asked} />);
+  expect(
+    screen.getByText('기간을 지정하지 않아 최신 데이터(base_dt=2026-07-29) 기준입니다.'),
+  ).toBeInTheDocument();
+  // A code the screen does not know is said as the note's own Korean.
+  expect(screen.getByText('이 화면이 모르는 설명')).toBeInTheDocument();
+
+  await i18n.changeLanguage('en');
+  rerender(<AnswerCard question={asked} />);
+  expect(
+    screen.getByText('No period was given: this is the newest data (base_dt=2026-07-29).'),
+  ).toBeInTheDocument();
+  await i18n.changeLanguage('ko');
 });

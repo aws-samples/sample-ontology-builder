@@ -1,3 +1,4 @@
+import type { Note } from './notes';
 import { request } from './api';
 
 export type Dimension = { table: string; column: string; label: string; time_grain: string | null };
@@ -54,7 +55,7 @@ export type Answer = {
   sql_pretty?: string;
   columns: string[];
   rows: (string | null)[][];
-  notes: string[];
+  notes: Note[];
   message: string;
   clarification: Clarification | null;
   knowledge_version: number;

@@ -1,0 +1,76 @@
+import type { Messages } from '../../messages';
+import type ko from '../ko/notes';
+
+export default {
+  text: '{{text}}',
+  unit: { day: 'days', hour: 'hours', minute: 'minutes' },
+  all: 'overall',
+  whose: { same: 'of the same {{subject}} ', each: 'per {{subject}}' },
+  point: {
+    column: '{{column}}',
+    latest: 'the latest {{column}} of {{table}} ({{whose}})',
+    earliest: 'the earliest {{column}} of {{table}} ({{whose}})',
+  },
+  span: {
+    before: 'within {{low}} days before {{anchor}}',
+    before_range: '{{low}} to {{high}} days before {{anchor}}',
+    within: 'within {{high}} days from {{anchor}}',
+    range: 'from {{low}} up to {{high}} days after {{anchor}}',
+  },
+  window: {
+    phrase: '{{column}} {{span}}',
+    rows: 'Counted only rows where {{window}}.',
+    rows_partial:
+      'Counted only rows where {{window}}. Subjects whose window has not fully passed count only what has.',
+  },
+  between: '{{unit}} from {{start}} to {{end}}',
+  later: { day: ' {{n}} days later', week: ' {{n}} weeks later', month: ' {{n}} months later' },
+  during: {
+    each: 'Counted only rows whose {{column}} falls within a {{whose}}{{periods}} period ({{start}}–{{end}}). A row in overlapping periods counts once for each.',
+    once: 'Counted only rows whose {{column}} falls within a {{whose}}{{periods}} period ({{start}}–{{end}}). A row in several periods counts once.',
+  },
+  groups: { elsewhere: '{{label}}: split into subjects with rows in {{other}} and those without.' },
+  metric: { caveat: '{{metric}}: {{text}}' },
+  presence: {
+    has: '{{measure}}: counted only subjects with rows in {{other}}{{later}}.',
+    lacks: '{{measure}}: counted only subjects without rows in {{other}}{{later}}.',
+  },
+  measure: {
+    window: '{{measure}}: counted only rows where {{window}}.',
+    gap: '{{measure}}: {{unit}} since the previous row of the same {{per}}, for each row (a subject’s first row left out).',
+    between: '{{measure}}: {{between}}, for each row.',
+  },
+  rows: {
+    excluded: 'Rows where {{column}} = {{value}} are left out of every figure.',
+    inherited: 'Rows of subjects {{table}} marks {{rule}} are left out of every figure.',
+  },
+  membership: {
+    has: 'Counted only {{subject}} with rows in {{other}}.',
+    lacks: 'Counted only {{subject}} without rows in {{other}}.',
+  },
+  period: {
+    snapshot: 'A snapshot table read over a period may repeat each subject once per day.',
+    no_data: 'There is no data for {{start}}–{{end}}. The newest data is from {{newest}}.',
+    whole: 'No period was given, so every period there is was read.',
+    latest: 'No period was given: this is the newest data ({{latest}}).',
+  },
+  across: {
+    axis: '{{a}} and {{b}} were taken as the same breakdown ({{n}} values in common).',
+    met: 'The figures of {{tables}} were aggregated apart and met on {{breakdown}}. A value only one side has is left empty.',
+  },
+  shift: {
+    previous: 'The period before is {{start}}–{{end}}.',
+    year_ago: 'A year before is {{start}}–{{end}}.',
+  },
+  top: { per_group: 'Kept the top {{n}} by {{measure}} within each {{dimension}}.' },
+  compare: { kept: 'Kept only the groups where {{measure}} {{op}} {{other}}.' },
+  over: { twice: 'First {{measures}} for each {{by}}, then those values aggregated again.' },
+  funnel: {
+    steps:
+      'In {{tables}}, each subject’s first time at each step was taken; a step counts only when reached after the one before it.',
+  },
+  answer: {
+    retried: 'The first reading failed and the question was read again: {{reason}}',
+    truncated: 'The result was cut at {{limit}} rows. Ask for all of them to see every row.',
+  },
+} satisfies Messages<typeof ko>;
