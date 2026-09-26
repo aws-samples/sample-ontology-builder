@@ -26,7 +26,9 @@ Rules:
   question asks, and say which table in `reason`: a total or a ratio over a period from
   the table whose `table_role` is event (its rows are the events themselves); a count of
   subjects from the table whose rows are those subjects; a per-product table only for a
-  question naming that product.
+  question naming that product. A question naming no product takes the one on a table
+  across products when there is one, and says so in `reason`; it asks which product only
+  when no such table holds the figure.
 - Prefer a published metric whose label or synonyms match. When none means exactly
   what is asked, use an ad-hoc measure (aggregation + table + column): the absence of
   a metric is never a reason to refuse. Do not take a metric whose filter the question
