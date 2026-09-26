@@ -1,57 +1,57 @@
 """Load a knowledge version's RDF, or a document's graph, into Neptune (graph VPC).
 
-Neptune is a derived view: every graph can be rebuilt from the version's Turtle in
-S3. Each graph is replaced whole (drop, then insert in chunks) inside its own
-named graph per project, so versions never mix.
+Neptune is a derived view: every graph can be rebuilt from the Turtle in S3. Each
+version is a named graph of its own (`graph/ontology/v0012`, `graph/document/d/v0003`),
+loaded whole before the ones it replaces are dropped, so a reader never sees a graph
+half written or two versions mixed.
 """
 
 import json
 import os
-import urllib.parse
-import urllib.request
 from typing import Any
 
-import boto3
-from botocore.auth import SigV4Auth
-from botocore.awsrequest import AWSRequest
 from rdflib import Graph
 
+from knoria_api import graph
 from knoria_api.artifacts import S3ArtifactStore
 from knoria_api.knowledge_store import DynamoKnowledgeRepository
 from knoria_api.settings import get_settings
+from knoria_core.documents.evidence import document_graph_name, graph_name
 
 CHUNK = 2000
 
 
-def _update(endpoint: str, sparql: str) -> None:
-    url = f"https://{endpoint}:8182/sparql"
-    body = urllib.parse.urlencode({"update": sparql}).encode()
-    request = AWSRequest(
-        method="POST",
-        url=url,
-        data=body,
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
-    )
-    session = boto3.Session()
-    SigV4Auth(session.get_credentials(), "neptune-db", session.region_name).add_auth(request)
-    prepared = urllib.request.Request(url, data=body, headers=dict(request.headers), method="POST")
-    with urllib.request.urlopen(prepared, timeout=120) as response:
-        response.read()
-
-
-def graph_iri(project_id: str, name: str) -> str:
-    return f"urn:knoria:{project_id}:graph/{name}"
-
-
-def load(endpoint: str, graph: str, turtle: str) -> int:
+def load(endpoint: str, name: str, turtle: str) -> int:
     parsed = Graph()
     parsed.parse(data=turtle, format="turtle")
-    _update(endpoint, f"DROP SILENT GRAPH <{graph}>")
+    graph.update(endpoint, f"DROP SILENT GRAPH <{name}>")
     lines = parsed.serialize(format="nt").splitlines()
     for start in range(0, len(lines), CHUNK):
         chunk = "\n".join(lines[start : start + CHUNK])
-        _update(endpoint, f"INSERT DATA {{ GRAPH <{graph}> {{ {chunk} }} }}")
+        graph.update(endpoint, f"INSERT DATA {{ GRAPH <{name}> {{ {chunk} }} }}")
     return len(lines)
+
+
+def graphs_of(endpoint: str, prefix: str) -> list[str]:
+    """The named graph `prefix` and those under it (`prefix/...`): a document's own, not
+    another's whose id begins alike."""
+    under = prefix.rstrip("/") + "/"
+    rows = graph.select(
+        endpoint,
+        f"SELECT DISTINCT ?g WHERE {{ GRAPH ?g {{ ?s ?p ?o }} "
+        f'FILTER(STRSTARTS(STR(?g), "{prefix}")) }}',
+        timeout=120,
+    )
+    found = [row["g"]["value"] for row in rows]
+    return [g for g in found if g == prefix or g.startswith(under)]
+
+
+def drop_others(endpoint: str, prefix: str, kept: set[str]) -> list[str]:
+    """Drop the graphs under `prefix` but `kept`: the versions a new one replaced."""
+    dropped = [g for g in graphs_of(endpoint, prefix) if g not in kept]
+    for name in dropped:
+        graph.update(endpoint, f"DROP SILENT GRAPH <{name}>")
+    return dropped
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
@@ -62,23 +62,26 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     project_id = event["project_id"]
     if "drop" in event:
         # The project is deleted: every graph of it, its documents' too.
-        names = ["ontology", "mapping", *(f"document/{d}" for d in event["drop"])]
-        for name in names:
-            _update(endpoint, f"DROP SILENT GRAPH <{graph_iri(project_id, name)}>")
-        return {"dropped": len(names)}
+        dropped = drop_others(endpoint, graph_name(project_id, ""), set())
+        return {"dropped": len(dropped)}
     if "document_id" in event:
-        # A document's own graph: replaced by its latest analysis, dropped with it.
-        graph = graph_iri(project_id, f"document/{event['document_id']}")
+        # A document's graph: its latest analysis replaces the ones before; none drops it.
+        document = event["document_id"]
+        prefix = graph_name(project_id, f"document/{document}")
         if event.get("key") is None:
-            _update(endpoint, f"DROP SILENT GRAPH <{graph}>")
-            return {"dropped": graph}
+            return {"dropped": drop_others(endpoint, prefix, set())}
+        name = document_graph_name(project_id, document, int(event["version"]))
         turtle = S3ArtifactStore(settings.document_bucket).get_json(event["key"])
-        return {"loaded": True, "triples": load(endpoint, graph, turtle)}
+        triples = load(endpoint, name, turtle)
+        drop_others(endpoint, prefix, {name})
+        return {"loaded": True, "graph": name, "triples": triples}
     version = next(v for v in repo.list(project_id) if v.version == event["version"])
     counts = {}
     try:
-        for name, key in (("ontology", version.ontology_key), ("mapping", version.mapping_key)):
-            counts[name] = load(endpoint, graph_iri(project_id, name), artifacts.get_json(key))
+        for kind, key in (("ontology", version.ontology_key), ("mapping", version.mapping_key)):
+            name = graph_name(project_id, f"{kind}/v{version.version:04d}")
+            counts[kind] = load(endpoint, name, artifacts.get_json(key))
+            drop_others(endpoint, graph_name(project_id, kind), {name})
         repo.put_version(version.model_copy(update={"graph_loaded": True, "graph_error": ""}))
     except Exception as error:
         repo.put_version(version.model_copy(update={"graph_error": str(error)[:1000]}))

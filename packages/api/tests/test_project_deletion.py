@@ -124,16 +124,50 @@ def test_the_graph_loader_drops_every_graph_of_a_deleted_project(monkeypatch):
     from knoria_api.workers import graph_loader
 
     sent: list[str] = []
+    graphs = [
+        "urn:knoria:p1:graph/ontology/v0003",
+        "urn:knoria:p1:graph/mapping/v0003",
+        "urn:knoria:p1:graph/document/d1/v0002",
+    ]
     monkeypatch.setenv("KNORIA_GRAPH_ENDPOINT", "https://graph")
     monkeypatch.setenv("KNORIA_AUTH_MODE", "dev")
-    monkeypatch.setattr(graph_loader, "_update", lambda endpoint, update: sent.append(update))
+    monkeypatch.setattr(graph_loader.graph, "update", lambda endpoint, update: sent.append(update))
+    monkeypatch.setattr(
+        graph_loader.graph,
+        "select",
+        lambda endpoint, query, timeout=20: [{"g": {"value": g}} for g in graphs],
+    )
     monkeypatch.setattr(graph_loader, "DynamoKnowledgeRepository", lambda table: None)
     monkeypatch.setattr(graph_loader, "S3ArtifactStore", lambda bucket: None)
     graph_loader.get_settings.cache_clear()
     found = graph_loader.handler({"project_id": "p1", "drop": ["d1"]}, None)
     assert found == {"dropped": 3}
-    assert sent == [
-        "DROP SILENT GRAPH <urn:knoria:p1:graph/ontology>",
-        "DROP SILENT GRAPH <urn:knoria:p1:graph/mapping>",
-        "DROP SILENT GRAPH <urn:knoria:p1:graph/document/d1>",
-    ]
+    assert sent == [f"DROP SILENT GRAPH <{g}>" for g in graphs]
+
+
+def test_a_new_version_is_loaded_whole_before_the_ones_it_replaces_are_dropped(monkeypatch):
+    from knoria_api.workers import graph_loader
+
+    sent: list[str] = []
+    monkeypatch.setattr(graph_loader.graph, "update", lambda endpoint, update: sent.append(update))
+    monkeypatch.setattr(
+        graph_loader.graph,
+        "select",
+        lambda endpoint, query, timeout=20: [
+            {"g": {"value": g}}
+            for g in (
+                "urn:knoria:p1:graph/document/d1",  # loaded before graphs had versions
+                "urn:knoria:p1:graph/document/d1/v0001",
+                "urn:knoria:p1:graph/document/d1/v0002",
+                "urn:knoria:p1:graph/document/d10/v0001",  # another document
+            )
+        ],
+    )
+    turtle = "<urn:knoria:p1:document/d1> a <urn:knoria:vocab#Document> ."
+    name = "urn:knoria:p1:graph/document/d1/v0002"
+    assert graph_loader.load("graph", name, turtle) == 1
+    dropped = graph_loader.drop_others("graph", "urn:knoria:p1:graph/document/d1", {name})
+    assert dropped == ["urn:knoria:p1:graph/document/d1", "urn:knoria:p1:graph/document/d1/v0001"]
+    inserted = next(i for i, u in enumerate(sent) if u.startswith("INSERT DATA"))
+    first_old_drop = sent.index("DROP SILENT GRAPH <urn:knoria:p1:graph/document/d1>")
+    assert inserted < first_old_drop

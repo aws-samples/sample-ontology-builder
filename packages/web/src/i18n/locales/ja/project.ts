@@ -3,6 +3,9 @@ import type ko from '../ko/project';
 
 export default {
   answer: {
+    documentsSay: 'ドキュメントより',
+    statementKind: { definition: '定義', rule: 'ルール', metric: '指標', fact: '事実' },
+    documentAt: '{{document}} · {{segment}}番目の断片',
     appliedAnswer: 'この質問だけに使った回答',
     appliedAnswerNote: 'ナレッジには残していません',
     month: '{{y}}年{{m}}月',

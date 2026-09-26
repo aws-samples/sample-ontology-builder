@@ -15,6 +15,7 @@ from knoria_api.csv_warehouse import AwsCsvWarehouse
 from knoria_api.document_pipeline import DocumentPipeline, lambda_graph_loader, lambda_ocr
 from knoria_api.document_store import DynamoDocumentRepository, S3DocumentFiles
 from knoria_api.evaluation import EvalCase, evaluate
+from knoria_api.evidence import graph_evidence, with_evidence
 from knoria_api.knowledge_store import DynamoKnowledgeRepository
 from knoria_api.ontop_engine import ontop_engine
 from knoria_api.paths import lambda_translator, sparql_path
@@ -102,6 +103,14 @@ def _questions() -> QuestionRunner:
         ),
         verified=DynamoVerifiedRepository(settings.table_name),
         spec_engine=settings.spec_engine,
+        evidence=with_evidence(
+            graph_evidence(
+                settings.graph_reader_function_name,
+                DynamoDocumentRepository(settings.table_name),
+            )
+            if settings.graph_reader_function_name
+            else None
+        ),
     )
 
 

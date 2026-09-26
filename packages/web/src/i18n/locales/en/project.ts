@@ -3,6 +3,9 @@ import type ko from '../ko/project';
 
 export default {
   answer: {
+    documentsSay: 'From the documents',
+    statementKind: { definition: 'Definition', rule: 'Rule', metric: 'Metric', fact: 'Fact' },
+    documentAt: '{{document}} · part {{segment}}',
     appliedAnswer: 'Answer used for this question',
     appliedAnswerNote: 'Not kept in the knowledge',
     month: '{{y}}/{{m}}',

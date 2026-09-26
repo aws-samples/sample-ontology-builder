@@ -9,6 +9,7 @@ import sqlglot
 from pydantic import BaseModel
 
 from knoria_core.analysis.athena import QueryFailed, QueryResult
+from knoria_core.documents.evidence import DocumentEvidence
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.compile import Compiled, CompileError, compile_spec
 from knoria_core.query.engines import ModelSpecEngine, SpecEngine, SpecRequest
@@ -44,6 +45,8 @@ class Answer(BaseModel):
     source: str = ""
     # The paths that did not answer, and why, before the one that did.
     fallthrough: list[Fallthrough] = []
+    # What the project's documents say about what the answer is about (from the graph).
+    evidence: list[DocumentEvidence] = []
 
 
 def _name_label(label: str) -> str:

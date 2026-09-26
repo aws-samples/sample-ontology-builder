@@ -266,6 +266,26 @@ describe('app', () => {
     expect(JSON.stringify(statements)).toContain('neptune-db:WriteDataViaQuery');
   });
 
+  test('answers read the graph through a reader that may only read it', () => {
+    app.hasResourceProperties('AWS::Lambda::Function', {
+      Handler: 'knoria_api.workers.graph_reader.handler',
+      VpcConfig: Match.objectLike({ SecurityGroupIds: Match.anyValue() }),
+    });
+    const reader = Object.values(app.findResources('AWS::IAM::Policy')).filter((p) =>
+      JSON.stringify(p.Properties.Roles).includes('GraphReaderServiceRole'),
+    );
+    const actions = JSON.stringify(reader.flatMap((p) => p.Properties.PolicyDocument.Statement));
+    expect(actions).toContain('neptune-db:ReadDataViaQuery');
+    expect(actions).not.toContain('WriteDataViaQuery');
+    expect(actions).not.toContain('DeleteDataViaQuery');
+    app.hasResourceProperties('AWS::Lambda::Function', {
+      Handler: 'knoria_api.workers.analysis_worker.handler',
+      Environment: {
+        Variables: Match.objectLike({ KNORIA_GRAPH_READER_FUNCTION_NAME: Match.anyValue() }),
+      },
+    });
+  });
+
   test('the API can start analyses', () => {
     app.hasResourceProperties('AWS::IAM::Policy', {
       Roles: [Match.objectLike({ Ref: Match.stringLikeRegexp('ApiFunctionServiceRole') })],

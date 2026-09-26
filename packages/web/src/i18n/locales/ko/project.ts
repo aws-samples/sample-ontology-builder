@@ -1,5 +1,8 @@
 export default {
   answer: {
+    documentsSay: '문서에서',
+    statementKind: { definition: '정의', rule: '규칙', metric: '지표', fact: '사실' },
+    documentAt: '{{document}} · {{segment}}번째 조각',
     appliedAnswer: '이 질문에만 쓴 답',
     appliedAnswerNote: '지식에는 남기지 않았습니다',
     month: '{{y}}년 {{m}}월',
