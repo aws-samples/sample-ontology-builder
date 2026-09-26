@@ -24,6 +24,7 @@ import { CsvUploadDialog } from './CsvUploadDialog';
 import { FallthroughDialog } from './FallthroughDialog';
 import { KnowledgePanel, summaries } from './KnowledgePanel';
 import { SourcesModal, type ModalView } from './SourcesModal';
+import { useWindowInUrl } from './window-url';
 import './project.css';
 
 /** The modal grows out of whatever was clicked. */
@@ -315,10 +316,13 @@ type Modal = {
   origin: CSSProperties;
 };
 
+const MODAL_VIEWS = ['databases', 'documents', 'apis', 'knowledge'] as const;
+const blankModal = () => ({ origin: {} });
+
 export function ProjectPage() {
   const { t } = useTranslation('project');
   const { projectId = '' } = useParams();
-  const [modal, setModal] = useState<Modal | null>(null);
+  const [modal, setModal] = useWindowInUrl<Modal>(MODAL_VIEWS, blankModal);
   const [connecting, setConnecting] = useState(false);
   const [uploading, setUploading] = useState(false);
   const project = useQuery({
