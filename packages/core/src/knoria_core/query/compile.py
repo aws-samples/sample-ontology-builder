@@ -195,9 +195,10 @@ def _as_time(table: TableKnowledge, column: str, ref: str) -> str:
 
 
 def _grain_sql(table: TableKnowledge, ref: str, column: str, grain: str) -> str:
-    kind = column_type(table, column).lower()
-    value = ref if kind.startswith(("date", "timestamp")) else f"try(date(substr({ref}, 1, 10)))"
-    return f"date_trunc('{grain}', {value})"
+    """The day, week, month or year a row falls in, as a DATE whatever the column is
+    written as: a bucket of a TIMESTAMP and one of a DATE are then the same value, as two
+    tables' figures meet on it."""
+    return f"date_trunc('{grain}', {_as_day(table, column, ref)})"
 
 
 _NAME_SUFFIXES = ("kr_nm", "ko_nm", "_nm", "_name", "name")
@@ -490,8 +491,9 @@ def _during_sql(
     during: During,
     column_of: Callable[[str, str], str],
     counted: set[str],
-) -> tuple[str, str]:
-    """The join to the periods each counted row falls in, and how the answer says it."""
+) -> tuple[str, list[str], str]:
+    """The periods table, the conditions a counted row falls in one of its periods on, and
+    how the answer says it."""
     periods = snapshot.table(during.table)
     for column in (during.start, during.end):
         if not any(c.name == column for c in periods.columns):
@@ -526,12 +528,9 @@ def _during_sql(
     said = (
         f"{_labelled(snapshot, own.table, own.column)}이(가) {whose}"
         f"{_table_label(snapshot, periods.id)} 기간({during.start}~{during.end}) 안에 든 행만 "
-        "셌습니다. 기간이 겹치면 기간마다 한 번씩 셉니다."
+        "셌습니다."
     )
-    return (
-        f"JOIN {ident(periods.database)}.{ident(periods.name)} {alias} ON {' AND '.join(on)}",
-        said,
-    )
+    return f"{ident(periods.database)}.{ident(periods.name)}", on, said
 
 
 def _labelled(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> str:
@@ -727,10 +726,31 @@ def compile_single(
         )
     }
 
+    # Rows during another table's periods: joined to each period they fall in when the
+    # answer reads the periods (by event), kept once each when it does not (a row in two
+    # overlapping periods is one row).
+    during_exists: str | None = None
     if spec.during:
-        joined, said = _during_sql(snapshot, base_id, spec.during, column_of, counted)
-        joins_sql.append(joined)
-        notes.append(said)
+        periods, on, said = _during_sql(snapshot, base_id, spec.during, column_of, counted)
+        if any(d.table == spec.during.table for d in spec.dimensions) or any(
+            m.table == spec.during.table for m in spec.measures
+        ):
+            joins_sql.append(f"JOIN {periods} {_DURING} ON {' AND '.join(on)}")
+            notes.append(f"{said} 기간이 겹치면 기간마다 한 번씩 셉니다.")
+        else:
+            on += [
+                condition_sql(
+                    snapshot.table(c.table),
+                    c.column,
+                    c.op,
+                    c.value,
+                    ref=column_of(c.table, c.column),
+                )
+                for c in spec.filters
+                if c.table == spec.during.table
+            ]
+            during_exists = f"EXISTS (SELECT 1 FROM {periods} {_DURING} WHERE {' AND '.join(on)})"
+            notes.append(f"{said} 여러 기간에 든 행도 한 번만 셉니다.")
 
     gaps: list[tuple[str, Gap]] = []
     select, group = [], []
@@ -793,7 +813,7 @@ def compile_single(
             group.append(str(len(group) + 1))
             name_columns[name] = own
 
-    where: list[str] = []
+    where: list[str] = [during_exists] if during_exists else []
     metric_time: str | None = None
 
     def reaches(table_id: str) -> bool:
@@ -1013,6 +1033,8 @@ def compile_single(
         notes.append(f"{parent.label or parent.name}에서 {rule}인 대상의 행은 집계에서 뺐습니다.")
 
     for condition in spec.filters:
+        if during_exists and spec.during and condition.table == spec.during.table:
+            continue  # a condition on the periods, inside their EXISTS
         table = snapshot.table(condition.table)
         ref = column_of(condition.table, condition.column)
         where.append(condition_sql(table, condition.column, condition.op, condition.value, ref=ref))
