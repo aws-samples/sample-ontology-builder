@@ -31,3 +31,19 @@ def test_a_keys_name_is_the_text_as_varied_as_the_keys_whatever_it_is_called():
     assert name_column(COUNTRY, "cd", set()) == "country_title"
     only_groups = COUNTRY.model_copy(update={"columns": COUNTRY.columns[:2]})
     assert name_column(only_groups, "cd", set()) is None
+
+
+def test_a_key_within_a_composite_one_is_named_as_varied_as_the_whole():
+    servers = TableProfile(
+        database="meta",
+        table="server",
+        status="profiled",
+        columns=[
+            column("game_id", ["a", "b"]),
+            column("server_cd", ["1", "2", "3"]),
+            column("server_nm", ["아스라", "벨루스", "카인", "루페온", "실리안", "아만"]),
+        ],
+    )
+    # Six servers over three codes and two games: the name of the pair, not of the code.
+    assert name_column(servers, "server_cd", {"game_id"}) == "server_nm"
+    assert name_column(servers, "server_cd", set()) is None
