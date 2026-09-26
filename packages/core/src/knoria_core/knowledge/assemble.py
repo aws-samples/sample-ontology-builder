@@ -150,13 +150,17 @@ def assemble(
 
     # The keys the other tables join to, each with the columns that join beside it (a
     # server code's game id): their names are measured on the table's own profile.
+    # A composite key is named once, beside its most varied part (a server within a game):
+    # its other parts are what that part is within.
     keyed: dict[str, dict[str, set[str]]] = defaultdict(dict)
     for rel in relationships:
         if rel.status != "join":
             continue
+        parent = profiles.get(rel.parent_table)
+        distinct = {c.name: c.distinct for c in parent.columns} if parent else {}
+        part = max((p.parent for p in rel.pairs), key=lambda c: (distinct.get(c, 0), c))
         beside = {p.parent for p in rel.pairs} | {c.column for c in rel.parent_conditions}
-        for pair in rel.pairs:
-            keyed[rel.parent_table][pair.parent] = beside - {pair.parent}
+        keyed[rel.parent_table][part] = beside - {part}
     shared_domains = [
         SharedAxis(
             id=f"{rel.child_table}.{rel.pairs[0].child}~{rel.parent_table}.{rel.pairs[0].parent}",
