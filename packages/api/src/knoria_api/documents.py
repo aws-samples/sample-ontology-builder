@@ -9,7 +9,7 @@ from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, StringConstraints
 
-from knoria_api.access import Role, require
+from knoria_api.access import Role, require_whole_data
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.document_store import (
     DocumentFiles,
@@ -131,7 +131,7 @@ def create_uploads(
     files: Files,
 ) -> DocumentUploads:
     """One document per file, each with a link to put the file to; `complete` analyzes it."""
-    require(projects, project_id, principal.sub, Role.EDITOR)
+    require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
     uploads = []
     for name in body.files:
         media_type = media_type_of(name)
@@ -160,7 +160,7 @@ def complete_upload(
     files: Files,
     starter: Starter,
 ) -> Document:
-    require(projects, project_id, principal.sub, Role.EDITOR)
+    require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
     document = document_or_404(documents, project_id, document_id)
     if document.status != "uploaded":
         raise HTTPException(409, "이미 분석을 시작한 문서입니다.")
@@ -180,7 +180,7 @@ def reanalyze(
     starter: Starter,
 ) -> Document:
     """Analyze again with the knowledge as it is now; the earlier analysis stays viewable."""
-    require(projects, project_id, principal.sub, Role.EDITOR)
+    require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
     document = document_or_404(documents, project_id, document_id)
     if document.status == "processing":
         raise HTTPException(409, "분석 중인 문서입니다.")
@@ -200,7 +200,7 @@ def _start(documents: DocumentRepository, starter: DocumentAnalysisStarter, docu
 def list_documents(
     project_id: str, principal: CurrentPrincipal, projects: ProjectRepo, documents: Documents
 ) -> DocumentList:
-    require(projects, project_id, principal.sub, Role.VIEWER)
+    require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
     return DocumentList(documents=documents.list(project_id))
 
 
@@ -212,7 +212,7 @@ def get_document(
     projects: ProjectRepo,
     documents: Documents,
 ) -> Document:
-    require(projects, project_id, principal.sub, Role.VIEWER)
+    require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
     return document_or_404(documents, project_id, document_id)
 
 
@@ -225,7 +225,7 @@ def get_file(
     documents: Documents,
     files: Files,
 ) -> FileLink:
-    require(projects, project_id, principal.sub, Role.VIEWER)
+    require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
     document = document_or_404(documents, project_id, document_id)
     return FileLink(
         url=files.view_url(original_key(document), URL_TTL_S), media_type=document.media_type
@@ -243,7 +243,7 @@ def list_segments(
     start: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=MAX_SEGMENTS_PER_PAGE)] = 20,
 ) -> SegmentPage:
-    require(projects, project_id, principal.sub, Role.VIEWER)
+    require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
     document = document_or_404(documents, project_id, document_id)
     end = min(start + limit, document.segments)
     return SegmentPage(
@@ -262,7 +262,7 @@ def get_outline(
     files: Files,
 ) -> Outline:
     """Every segment in a line: to page through a long document and find its evidence."""
-    require(projects, project_id, principal.sub, Role.VIEWER)
+    require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
     document_or_404(documents, project_id, document_id)
     try:
         return Outline.model_validate_json(files.get_json(outline_key(project_id, document_id)))
@@ -280,7 +280,7 @@ def get_page_image(
     documents: Documents,
     files: Files,
 ) -> FileLink:
-    require(projects, project_id, principal.sub, Role.VIEWER)
+    require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
     document_or_404(documents, project_id, document_id)
     key = page_key(project_id, document_id, index)
     if files.size_of(key) is None:
@@ -298,7 +298,7 @@ def get_analysis(
     files: Files,
     version: int | None = None,
 ) -> DocumentAnalysis:
-    require(projects, project_id, principal.sub, Role.VIEWER)
+    require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
     document = document_or_404(documents, project_id, document_id)
     wanted = version or document.analysis_version
     if wanted is None:
@@ -320,7 +320,7 @@ def delete_document(
     files: Files,
 ) -> None:
     """The original, its segments, analyses, pages and its graph go."""
-    require(projects, project_id, principal.sub, Role.EDITOR)
+    require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
     document = document_or_404(documents, project_id, document_id)
     if document.status == "processing":
         raise HTTPException(409, "분석 중인 문서는 지울 수 없습니다.")

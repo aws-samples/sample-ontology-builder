@@ -235,3 +235,13 @@ def test_a_scanned_page_gets_its_words_read_and_its_lines_placed(app, client, pr
     analysis = client.get(f"{base}/analysis", headers=as_user("vera")).json()
     team = next(e for e in analysis["entities"] if e["name"] == "라이브운영팀")
     assert team["mentions"][0]["box"]["top"] == 0.2
+
+
+def test_a_member_kept_to_part_of_the_data_reads_no_documents(app, client, project_id, as_user):
+    from knoria_core.query.firewall import DataScope
+
+    app.state.projects.add_member(project_id, "vera", Role.VIEWER)
+    base = f"/projects/{project_id}/documents"
+    assert client.get(base, headers=as_user("vera")).status_code == 200
+    app.state.projects.set_scope(project_id, "vera", DataScope(tables=frozenset({"dw.sales"})))
+    assert client.get(base, headers=as_user("vera")).status_code == 403
