@@ -162,7 +162,7 @@ def _by_spec(
         started = time.monotonic()
         verdict, used = review(
             question,
-            read_of(spec),
+            read_of(spec, snapshot),
             result.sql,
             result.notes,
             columns,

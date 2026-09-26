@@ -18,7 +18,9 @@ from knoria_core.knowledge.concepts import entity_iri
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.spec import QuerySpec
 
-MOST = 12
+MOST = 8
+# What is said about an answer's instances in other words: a few, after the rest.
+ASIDE = 3
 # An IRI we made: nothing in it that could close the <...> it is written in.
 _IRI = re.compile(r"^urn:knoria:[^\s<>\"{}|\\^`]+$")
 
@@ -100,25 +102,37 @@ SELECT ?doc ?name ?kind ?text ?quote ?segment ?of ?label WHERE {{
 }} LIMIT {MOST * 4}"""
 
 
-def read_evidence(bindings: list[dict[str, Any]]) -> list[DocumentEvidence]:
-    """SPARQL JSON results as evidence, definitions first: one per passage, however many
-    documents (or analyses of one) quote it."""
-    found: dict[tuple[str, str], DocumentEvidence] = {}
+def read_evidence(
+    bindings: list[dict[str, Any]], words: list[str] | None = None
+) -> list[DocumentEvidence]:
+    """SPARQL JSON results as evidence, one per passage however many documents (or
+    analyses of one) quote it. What defines the answer's words comes first, then what is
+    said about its instances in those words, then a few other things said about them."""
+    words = [w.lower() for w in words or [] if w.strip()]
+    found: dict[tuple[str, str], tuple[int, DocumentEvidence]] = {}
     for row in bindings:
         value = {k: v["value"] for k, v in row.items()}
-        document_id = unquote(value["doc"].rsplit(":document/", 1)[-1])
         key = (value["kind"], " ".join(value["quote"].split()))
-        if key in found:
-            continue
         of = value.get("of", "")
-        found[key] = DocumentEvidence(
-            document_id=document_id,
-            document=value["name"],
-            kind=value["kind"],
-            text=value["text"],
-            quote=value["quote"],
-            segment=int(value["segment"]),
-            about=value.get("label") or (of if not of.startswith("urn:") else ""),
+        by_word = not of.startswith("urn:")
+        text = value["text"].lower()
+        rank = 0 if by_word else (1 if any(w in text for w in words) else 2)
+        if key in found and found[key][0] <= rank:
+            continue
+        found[key] = (
+            rank,
+            DocumentEvidence(
+                document_id=unquote(value["doc"].rsplit(":document/", 1)[-1]),
+                document=value["name"],
+                kind=value["kind"],
+                text=value["text"],
+                quote=value["quote"],
+                segment=int(value["segment"]),
+                about=value.get("label") or (of if by_word else ""),
+            ),
         )
     order = {"definition": 0, "metric": 1, "rule": 2, "fact": 3}
-    return sorted(found.values(), key=lambda e: order.get(e.kind, 9))[:MOST]
+    ranked = sorted(found.values(), key=lambda r: (r[0], order.get(r[1].kind, 9)))
+    shown = [e for rank, e in ranked if rank < 2]
+    shown += [e for rank, e in ranked if rank == 2][:ASIDE]
+    return shown[:MOST]

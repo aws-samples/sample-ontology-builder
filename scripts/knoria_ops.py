@@ -8,6 +8,7 @@
     uv run python scripts/knoria_ops.py live-env   # env for a local API over deployed data
     uv run python scripts/knoria_ops.py evaluate <project_id> <cases.jsonl> [--out results.json]
     uv run python scripts/knoria_ops.py gold-sheet <questions.json|jsonl> --out <cases.jsonl>
+    uv run python scripts/knoria_ops.py accept-proposal <project_id> <metric_id> [--by <who>]
     uv run python scripts/knoria_ops.py document <project_id> <file> [--by <sub>]
 
 An evaluation case is one JSON line: {"id", "question", "gold_sql", "gold_by", "as_of",
@@ -91,6 +92,10 @@ def main() -> None:
     probing.add_argument("project_id")
     probing.add_argument("--out")
     probing.add_argument("--reuse", help="a report whose questions are asked again")
+    accept = commands.add_parser("accept-proposal")
+    accept.add_argument("project_id")
+    accept.add_argument("metric")
+    accept.add_argument("--by", default="ops")
     passed = commands.add_parser("fallthroughs")
     passed.add_argument("project_id")
     passed.add_argument("--merge", action="store_true", help="gather shape names with the model")
@@ -254,6 +259,44 @@ def main() -> None:
             asked = shape["question"][:48]
             print(f"{marks[shape['outcome']]} {shape['shape']:<24} {asked:<48} {why[:70]}")
         print(f"held {report['held']}/{report['asked']} asked ({report['key']})")
+        return
+
+    if args.command == "accept-proposal":
+        # Take the definition an analysis proposed for a metric, as an editor's change set
+        # applied through the same code as the API: a new version, loaded into the graph.
+        from knoria_api.artifacts import S3ArtifactStore
+        from knoria_api.change_store import DynamoChangeRepository, new_change_set
+        from knoria_api.knowledge_changes import apply_sets
+        from knoria_api.knowledge_store import DynamoKnowledgeRepository, load_snapshot
+        from knoria_api.questions import graph_loader
+        from knoria_core.knowledge.edit import ProposalAccept
+
+        knowledge = DynamoKnowledgeRepository(settings.table_name)
+        artifacts = S3ArtifactStore(settings.artifact_bucket)
+        changes = DynamoChangeRepository(settings.table_name)
+        active = knowledge.active(args.project_id)
+        snapshot = load_snapshot(artifacts, active)
+        metric = next(m for m in snapshot.metrics if m.id == args.metric)
+        if metric.proposed is None:
+            sys.exit(f"{args.metric} has no proposal waiting")
+        change = new_change_set(
+            args.project_id,
+            [ProposalAccept(metric=args.metric)],
+            title=f"분석 제안 반영: {metric.label}",
+            author=args.by,
+            base_version=snapshot.version,
+            origin="ops",
+        )
+        changes.put(change)
+        [applied] = apply_sets(
+            graph_loader(settings.graph_loader_function_name),
+            knowledge,
+            artifacts,
+            [change],
+            args.by,
+        )
+        changes.put(applied)
+        print(f"{args.metric}: v{snapshot.version} -> v{applied.applied_version} ({applied.id})")
         return
 
     if args.command == "fallthroughs":

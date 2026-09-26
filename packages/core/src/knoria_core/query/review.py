@@ -11,6 +11,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
+from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.spec import QuerySpec
 from knoria_core.query.tooluse import decoded
 
@@ -18,8 +19,10 @@ SYSTEM = """You check whether a computed answer answers a business question.
 Answer only through the `record_review` tool.
 
 You get the question, how it was read (a QuerySpec's measures, breakdown, conditions and
-period, or the SPARQL it was written as, or nothing when the SQL was written directly),
-the SQL that ran and the first rows it returned.
+period, with the definition of each published metric it names; or the SPARQL it was
+written as; or nothing when the SQL was written directly), the SQL that ran and the first
+rows it returned. A metric's id is a name, not a column: what it computes is its
+definition.
 
 Say it does not answer only when you can name what the SQL computes that differs from
 what the question asks: another grain (per row where per subject was asked, or the
@@ -57,13 +60,41 @@ def _tool() -> dict[str, Any]:
     }
 
 
-def read_of(spec: QuerySpec) -> dict[str, Any]:
-    """How a QuerySpec read the question, for the reader."""
-    return spec.model_dump(
+def read_of(spec: QuerySpec, snapshot: KnowledgeSnapshot) -> dict[str, Any]:
+    """How a QuerySpec read the question, for the reader, with the definitions of the
+    published metrics it names: a metric id is not a column, and what it sums is the
+    project's own definition."""
+    read = spec.model_dump(
         mode="json",
         exclude_defaults=True,
         exclude={"answerable", "used_terms", "assumed_terms", "clarify", "unsupported"},
     )
+    metrics = {m.id: m for m in snapshot.metrics}
+    named = [
+        metrics[i]
+        for i in dict.fromkeys(
+            [m.metric for m in spec.measures if m.metric]
+            + [m.divide_by for m in spec.measures if m.divide_by]
+        )
+        if i in metrics
+    ]
+    if named:
+        read["metric_definitions"] = [
+            {
+                "id": m.id,
+                "label": m.label,
+                "computes": f"{m.aggregation}({m.target_column or '*'})",
+                **(
+                    {"conditions": [f"{f.column} {f.op} {f.value}" for f in m.filters]}
+                    if m.filters
+                    else {}
+                ),
+                **({"divided_by": m.divide_by} if m.divide_by else {}),
+                **({"description": m.description[:200]} if m.description else {}),
+            }
+            for m in named
+        ]
+    return read
 
 
 def review(
