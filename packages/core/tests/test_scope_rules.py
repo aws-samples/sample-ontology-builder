@@ -96,3 +96,11 @@ def test_sql_a_model_writes_for_a_member_is_not_offered_a_table_whose_rule_is_hi
     assert all("sales" not in str(t) for t in vocabulary(seen)["tables"])
     # Everyone's catalog offers it, with its rule.
     assert "dw.sales" in {t["table"] for t in catalog(WHOLE)["tables"]}
+
+
+def test_a_table_whose_partition_key_is_denied_is_kept_out_whole():
+    scope = DataScope(denied_columns=frozenset({"dw.daily_users.base_dt"}))
+    seen = visible(WHOLE, scope)
+    assert "dw.daily_users" not in {t.id for t in seen.tables}
+    # Revenue still leaves out what the user table excludes.
+    assert compile_spec(seen, REVENUE).sql == compile_spec(WHOLE, REVENUE).sql

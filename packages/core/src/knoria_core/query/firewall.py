@@ -286,7 +286,15 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
     no answer is written over what they cannot read; guard_sql still checks the SQL."""
     if scope == EVERYTHING:
         return snapshot
-    shown = {t.id for t in snapshot.tables if scope.allows(t.id)}
+    # A table whose partition key is denied is kept out whole: its newest data is found
+    # by that key (a scope is refused this when set; one set before is read so).
+    shown = {
+        t.id
+        for t in snapshot.tables
+        if scope.allows(t.id)
+        and not scope.denied_in(t.id)
+        & {*t.temporal_partition_keys, *(c.name for c in t.columns if c.partition_key)}
+    }
 
     def ok(table: str | None, *columns: str | None) -> bool:
         if table is None:

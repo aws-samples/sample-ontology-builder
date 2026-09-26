@@ -9,6 +9,7 @@ from pydantic import BaseModel, StringConstraints
 
 from knoria_api.access import Role, require
 from knoria_api.auth import CurrentPrincipal
+from knoria_api.knowledge_store import load_snapshot
 from knoria_api.project_deletion import busy_with
 from knoria_api.repository import Member, Project, ProjectRepository
 from knoria_core.query.firewall import DataScope
@@ -153,9 +154,56 @@ def list_members(project_id: str, principal: CurrentPrincipal, repo: Repository)
     return MemberList(members=[MemberOut.of(m) for m in repo.members(project_id)])
 
 
+def _checked_scope(request: Request, project_id: str, body: ScopeInput) -> DataScope:
+    """The scope as the knowledge names it: each table and column its own name (Athena
+    reads them without regard to case), none unknown, and no partition key denied (a
+    table is kept out whole instead: its newest data is found by that key)."""
+    names = [*(body.tables or []), *body.denied_columns]
+    version = request.app.state.knowledge.active(project_id)
+    if version is None:
+        if names:
+            raise HTTPException(409, "지식이 적용된 뒤에 테이블과 컬럼을 골라 정합니다.")
+        return DataScope(tables=frozenset() if body.tables is not None else None)
+    snapshot = load_snapshot(request.app.state.artifacts, version)
+    tables = {t.id.lower(): t for t in snapshot.tables}
+    unknown = [n for n in body.tables or [] if n.lower() not in tables]
+    denied: set[str] = set()
+    for name in body.denied_columns:
+        table_id, column = name.lower().rsplit(".", 1)
+        table = tables.get(table_id)
+        found = (
+            next((c for c in table.columns if c.name.lower() == column), None) if table else None
+        )
+        if found is None:
+            unknown.append(name)
+            continue
+        if found.partition_key or found.name in table.temporal_partition_keys:
+            raise HTTPException(
+                422,
+                f"{table.id}.{found.name}은(는) 파티션 컬럼이라 숨길 수 없습니다: 최신 데이터를 이 "
+                "컬럼으로 찾습니다. 숨기려면 테이블을 범위에서 빼 주세요.",
+            )
+        denied.add(f"{table.id}.{found.name}")
+    if unknown:
+        raise HTTPException(422, f"지식에 없는 이름입니다: {', '.join(sorted(unknown))}")
+    return DataScope(
+        tables=(
+            frozenset(tables[n.lower()].id for n in body.tables)
+            if body.tables is not None
+            else None
+        ),
+        denied_columns=frozenset(denied),
+    )
+
+
 @router.put("/{project_id}/members/{sub}/scope")
 def set_member_scope(
-    project_id: str, sub: str, body: ScopeInput, principal: CurrentPrincipal, repo: Repository
+    project_id: str,
+    sub: str,
+    body: ScopeInput,
+    principal: CurrentPrincipal,
+    repo: Repository,
+    request: Request,
 ) -> MemberOut:
     """Owners decide what of the data each member reads; an owner reads everything."""
     require(repo, project_id, principal.sub, Role.OWNER)
@@ -166,9 +214,6 @@ def set_member_scope(
         raise HTTPException(
             400, "데이터 범위는 뷰어에게만 정합니다. 편집자와 소유자는 모든 데이터를 봅니다."
         )
-    scope = DataScope(
-        tables=frozenset(body.tables) if body.tables is not None else None,
-        denied_columns=frozenset(body.denied_columns),
-    )
+    scope = _checked_scope(request, project_id, body)
     repo.set_scope(project_id, sub, scope)
     return MemberOut.of(Member(sub, role, scope))
