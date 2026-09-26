@@ -61,7 +61,13 @@ from knoria_core.query.answer import Answer, answer
 from knoria_core.query.compile import _as_day
 from knoria_core.query.direct import answer_directly
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
-from knoria_core.query.firewall import EVERYTHING, DataScope, guard_sql, visible
+from knoria_core.query.firewall import (
+    EVERYTHING,
+    DataScope,
+    guard_sql,
+    source_columns,
+    visible,
+)
 from knoria_core.query.path import Path, PathAnswer
 from knoria_core.query.shapes import merge_shapes
 from knoria_core.query.terms import (
@@ -412,7 +418,7 @@ class QuestionRunner:
             source = self.sources.get(project_id, source_id)
             if source is None:
                 raise LookupError(f"{table}의 소스 {source_id}가 없습니다.")
-            guard_sql(sql, [t.id for t in snapshot.tables if t.source_id == source_id], scope)
+            guard_sql(sql, source_columns(snapshot, source_id), scope)
             return self.query_factory(source, lambda _: None)(sql)
 
         return run

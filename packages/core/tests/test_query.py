@@ -1376,7 +1376,7 @@ def test_a_cohorts_size_stays_whole_while_its_figures_keep_to_their_window():
 
 
 def test_figures_made_after_aggregating_pass_the_firewall_of_a_person_kept_from_a_column():
-    from knoria_core.query.firewall import DataScope, guard_sql
+    from knoria_core.query.firewall import DataScope, guard_sql, source_columns
 
     scope = DataScope(denied_columns=frozenset({"dw.sales.guid"}))
     revenue = Measure(metric="dw.sales.revenue", label="매출")
@@ -1392,7 +1392,7 @@ def test_figures_made_after_aggregating_pass_the_firewall_of_a_person_kept_from_
         ),
     ]:
         sql = compile_spec(SNAPSHOT, spec).sql
-        assert guard_sql(sql, [t.id for t in SNAPSHOT.tables], scope) == {
+        assert guard_sql(sql, source_columns(SNAPSHOT), scope) == {
             "dw.sales",
             "meta.country",
         }
