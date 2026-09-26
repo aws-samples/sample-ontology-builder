@@ -42,11 +42,9 @@ new AppStack(app, 'Knoria-App', {
   datalake: data.datalake,
   documents: data.documents,
   dbAccessRoleName: 'text2sql-api-role',
-  // Customer roles connected before the External ID check (local.env, comma-separated).
-  trustedRoleArns: (process.env.KNORIA_TRUSTED_ROLE_ARNS ?? '')
-    .split(',')
-    .map((arn) => arn.trim())
-    .filter(Boolean),
+  // Customer roles connected before the External ID check, each for its one project
+  // (local.env: role-arn=project-id, comma-separated).
+  trustedRoles: trustedRoles(process.env.KNORIA_TRUSTED_ROLES ?? ''),
   llmModelId: 'global.anthropic.claude-sonnet-5',
   specEngine: process.env.KNORIA_SPEC_ENGINE || undefined,
   alarmEmail: process.env.KNORIA_ALARM_EMAIL || undefined,
@@ -60,3 +58,19 @@ new AppStack(app, 'Knoria-App', {
   webAssetPath,
   localOrigins: ['http://localhost:4400'],
 });
+
+function trustedRoles(value: string): Record<string, string> {
+  const roles: Record<string, string> = {};
+  for (const pair of value
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean)) {
+    const at = pair.lastIndexOf('=');
+    const [role, project] = [pair.slice(0, at).trim(), pair.slice(at + 1).trim()];
+    if (at < 0 || !role || !project) {
+      throw new Error(`KNORIA_TRUSTED_ROLES: write role-arn=project-id, not ${pair}`);
+    }
+    roles[role] = project;
+  }
+  return roles;
+}

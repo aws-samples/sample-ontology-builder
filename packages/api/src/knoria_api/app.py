@@ -126,7 +126,7 @@ def create_app(
     app.state.athena_glue = athena_glue or (
         sources.WorkerAthenaGlueConnector(settings.source_function_name)
         if settings.source_function_name
-        else sources.BotoAthenaGlueConnector(settings.trusted_role_arns)
+        else sources.BotoAthenaGlueConnector(settings.trusted_roles)
     )
     app.state.analysis_budget_bytes = settings.analysis_budget_bytes
     starter: Starter

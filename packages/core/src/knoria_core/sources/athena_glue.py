@@ -11,7 +11,7 @@ metadata API, which lists every kind of catalog the same way.
 
 import re
 import uuid
-from collections.abc import Collection
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -157,15 +157,18 @@ def assume(access: AthenaGlueAccess, project_id: str) -> boto3.Session:
     )
 
 
-def require_bound(access: AthenaGlueAccess, project_id: str, trusted: Collection[str] = ()) -> None:
+def require_bound(
+    access: AthenaGlueAccess, project_id: str, trusted: Mapping[str, str] | None = None
+) -> None:
     """Refuse a role every project could reach: one whose trust does not check the
     External ID, so that another person's project naming it would read this data too.
 
     Asked of AWS itself: a session with an External ID no project has is refused only by
-    a trust that checks it. `trusted`: roles the deployment admits without the check
-    (connected before it existed).
+    a trust that checks it. `trusted`: role -> the one project the deployment admits it
+    for without the check (connected before it existed); named by any other project, it
+    is asked like any role.
     """
-    if access.role_arn in trusted:
+    if (trusted or {}).get(access.role_arn) == project_id:
         return
     try:
         boto3.client("sts", region_name=access.region).assume_role(
