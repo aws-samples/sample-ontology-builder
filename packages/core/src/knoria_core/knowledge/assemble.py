@@ -70,12 +70,17 @@ def label_column(
 def name_column(profile: TableProfile, key: str, condition_columns: set[str]) -> str | None:
     """The column naming each value of a key: what label_column picks among the columns
     about as varied as the key (a name per key: not a grouping of them, nor free text
-    more varied than they are)."""
-    keys = next((c.distinct for c in profile.columns if c.name == key), 0)
+    more varied than they are). A key that is part of a composite one (a server within a
+    game) is named as varied as the whole key can be."""
+    distinct = {c.name: c.distinct for c in profile.columns}
+    keys = distinct.get(key, 0)
     if not keys:
         return None
+    whole = keys
+    for other in condition_columns:
+        whole *= max(distinct.get(other, 1), 1)
     fitting = [
-        c for c in profile.columns if c.name == key or 0.8 * keys <= c.distinct <= 1.05 * keys
+        c for c in profile.columns if c.name == key or 0.8 * keys <= c.distinct <= 1.05 * whole
     ]
     return label_column(profile.model_copy(update={"columns": fitting}), key, condition_columns)
 
@@ -272,14 +277,14 @@ def _names(
     columns: list[ColumnKnowledge],
     meaning: object | None,
 ) -> dict[str, str]:
-    """Each key's name column: the keys joined to, and a reference table's identifiers."""
+    """Each key's name column: the keys other tables join to, and the table's own key
+    when it is one column."""
     if profile is None:
         return {}
     keys = dict(keyed)
-    if getattr(meaning, "role", None) in {"dimension", "dictionary"}:
-        for c in columns:
-            if c.role == "identifier" and not c.partition_key:
-                keys.setdefault(c.name, set())
+    grain = getattr(meaning, "grain_columns", None) or []
+    if len(grain) == 1:
+        keys.setdefault(grain[0], set())
     found = {key: name_column(profile, key, beside) for key, beside in keys.items()}
     return {key: name for key, name in found.items() if name and name != key}
 
