@@ -1,4 +1,5 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
 from knoria_api import (
     analyses,
@@ -44,7 +45,11 @@ from knoria_api.document_store import (
     InMemoryDocumentRepository,
     S3DocumentFiles,
 )
-from knoria_api.knowledge_store import DynamoKnowledgeRepository, InMemoryKnowledgeRepository
+from knoria_api.knowledge_store import (
+    DynamoKnowledgeRepository,
+    InMemoryKnowledgeRepository,
+    VersionConflict,
+)
 from knoria_api.project_deletion import (
     InlineEraseStarter,
     InMemoryRecords,
@@ -232,6 +237,14 @@ def create_app(
             )
         )
     )
+
+    @app.exception_handler(VersionConflict)
+    def _conflict(_request: Request, _error: VersionConflict) -> JSONResponse:
+        # Another change became the active knowledge first; this one was not written.
+        return JSONResponse(
+            {"detail": "지식이 방금 다른 변경으로 바뀌었습니다. 새 지식에서 다시 시도하세요."},
+            status_code=409,
+        )
 
     @app.get("/health")
     def health() -> dict[str, str]:

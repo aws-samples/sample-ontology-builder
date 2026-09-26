@@ -1,8 +1,9 @@
 """Knowledge versions of a project and the pointer to the active one.
 
-Each version is immutable (a snapshot and its RDF in S3). Publishing moves the
-pointer with a condition on the version it replaces, so two analyses finishing
-together cannot overwrite each other.
+Each version is immutable (a snapshot and its RDF in S3). Publishing first claims its
+number, with a condition that no version holds it, then writes its files, then moves
+the pointer with a condition on the version it replaces: two publishes at once cannot
+write over each other's files, and neither moves the pointer from under the other.
 """
 
 import json
@@ -44,7 +45,15 @@ class VersionConflict(Exception):
 
 class KnowledgeRepository(Protocol):
     def active(self, project_id: str) -> KnowledgeVersion | None: ...
-    def put_version(self, version: KnowledgeVersion) -> None: ...
+    def claim(self, version: KnowledgeVersion) -> None:
+        """Record `version` if no version holds its number yet, or VersionConflict."""
+
+    def release(self, version: KnowledgeVersion) -> None:
+        """Forget a claimed version whose files could not be written."""
+
+    def put_version(self, version: KnowledgeVersion) -> None:
+        """Record what became of a version (loaded into the graph); its number is its own."""
+
     def activate(self, version: KnowledgeVersion, replaces: int | None) -> None:
         """Point at `version` if the active version is still `replaces`."""
 
@@ -67,6 +76,14 @@ class InMemoryKnowledgeRepository:
     def active(self, project_id: str) -> KnowledgeVersion | None:
         number = self._active.get(project_id)
         return self._versions[(project_id, number)] if number else None
+
+    def claim(self, version: KnowledgeVersion) -> None:
+        if (version.project_id, version.version) in self._versions:
+            raise VersionConflict(version.project_id)
+        self.put_version(version)
+
+    def release(self, version: KnowledgeVersion) -> None:
+        self._versions.pop((version.project_id, version.version), None)
 
     def put_version(self, version: KnowledgeVersion) -> None:
         self._versions[(version.project_id, version.version)] = version
@@ -99,14 +116,28 @@ class DynamoKnowledgeRepository:
         item = self._get(project_id, f"KNOWLEDGE#v{int(pointer['version']):06d}")
         return KnowledgeVersion.model_validate_json(item["knowledge"]) if item else None
 
-    def put_version(self, version: KnowledgeVersion) -> None:
-        self._table.put_item(
-            Item={
-                "PK": f"PROJECT#{version.project_id}",
-                "SK": f"KNOWLEDGE#v{version.version:06d}",
-                "knowledge": version.model_dump_json(),
-            }
+    def _item(self, version: KnowledgeVersion) -> dict[str, Any]:
+        return {
+            "PK": f"PROJECT#{version.project_id}",
+            "SK": f"KNOWLEDGE#v{version.version:06d}",
+            "knowledge": version.model_dump_json(),
+        }
+
+    def claim(self, version: KnowledgeVersion) -> None:
+        try:
+            self._table.put_item(
+                Item=self._item(version), ConditionExpression="attribute_not_exists(PK)"
+            )
+        except self._table.meta.client.exceptions.ConditionalCheckFailedException as error:
+            raise VersionConflict(version.project_id) from error
+
+    def release(self, version: KnowledgeVersion) -> None:
+        self._table.delete_item(
+            Key={"PK": f"PROJECT#{version.project_id}", "SK": f"KNOWLEDGE#v{version.version:06d}"}
         )
+
+    def put_version(self, version: KnowledgeVersion) -> None:
+        self._table.put_item(Item=self._item(version))
 
     def activate(self, version: KnowledgeVersion, replaces: int | None) -> None:
         condition = "attribute_not_exists(PK)" if replaces is None else "version = :replaces"
@@ -177,13 +208,21 @@ def publish_version(
         metrics=len(snapshot.metrics),
         valid_metrics=sum(m.status == "valid" for m in snapshot.metrics),
     )
-    artifacts.put_json(version.snapshot_key, snapshot.model_dump_json())
-    artifacts.put_json(version.ontology_key, ontology_graph(snapshot).serialize(format="turtle"))
-    artifacts.put_json(version.mapping_key, mapping_graph(snapshot).serialize(format="turtle"))
-    # Beside the mapping: what Ontop needs to translate without reading the database.
-    artifacts.put_json(
-        f"{prefix}/ontop-metadata.json", json.dumps(db_metadata(snapshot), ensure_ascii=False)
-    )
-    knowledge.put_version(version)
-    knowledge.activate(version, replaces)
+    # The number first: another publish of the same number stops here, before any file.
+    knowledge.claim(version)
+    try:
+        artifacts.put_json(version.snapshot_key, snapshot.model_dump_json())
+        artifacts.put_json(
+            version.ontology_key, ontology_graph(snapshot).serialize(format="turtle")
+        )
+        artifacts.put_json(version.mapping_key, mapping_graph(snapshot).serialize(format="turtle"))
+        # Beside the mapping: what Ontop needs to translate without reading the database.
+        artifacts.put_json(
+            f"{prefix}/ontop-metadata.json", json.dumps(db_metadata(snapshot), ensure_ascii=False)
+        )
+        knowledge.activate(version, replaces)
+    except BaseException:
+        # Not active: the number is free again for the next publish.
+        knowledge.release(version)
+        raise
     return version
