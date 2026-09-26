@@ -15,6 +15,7 @@ from knoria_core.knowledge.sql import condition, exclusions, inherited_exclusion
 from knoria_core.query.compiler.dates import as_time, within
 from knoria_core.query.compiler.knowledge import has_column, table_label
 from knoria_core.query.compiler.result import Compiled, CompileError
+from knoria_core.query.notes import note
 from knoria_core.query.spec import QuerySpec
 from knoria_core.sqltree import Names, aliased, all_of, fragment, number, render, string, subquery
 from knoria_core.sqltree import column as col
@@ -124,9 +125,6 @@ def compile_funnel(snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names) -
     return Compiled(
         sql=render(query),
         base_table=funnel.table,
-        notes=[
-            f"{tables}에서 대상마다 단계별로 처음 한 때를 보고, "
-            "앞 단계 뒤에 한 단계만 도달로 셌습니다."
-        ],
+        notes=[note("funnel.steps", tables=tables)],
         labels=["순서", "단계", counted, "첫 단계 대비"],
     )

@@ -1,0 +1,61 @@
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from knoria_core.query.notes import _KO, Note, note
+
+WEB_KO = Path(__file__).parents[2] / "web/src/i18n/locales/ko/notes.ts"
+
+
+def _web_messages(text: str) -> dict[str, str]:
+    """code -> message of the web's Korean notes (a TS object of nested keys)."""
+    found: dict[str, str] = {}
+    path: list[str] = []
+    pending: str | None = None
+    for line in text.splitlines():
+        line = line.strip()
+        if pending is not None:
+            found[".".join([*path, pending])] = _string(line.rstrip(","))
+            pending = None
+            continue
+        if opened := re.fullmatch(r"(\w+): \{", line):
+            path.append(opened[1])
+        elif line in {"},", "}"} and path:
+            path.pop()
+        elif leaf := re.fullmatch(r"(\w+): (['\"].*['\"]),?", line):
+            found[".".join([*path, leaf[1]])] = _string(leaf[2])
+        elif alone := re.fullmatch(r"(\w+):", line):
+            pending = alone[1]
+        elif inline := re.fullmatch(r"(\w+): \{ (.*) \},?", line):
+            for key, value in re.findall(
+                r"(\w+): ('(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")", inline[2]
+            ):
+                found[".".join([*path, inline[1], key])] = _string(value)
+    return found
+
+
+def _string(literal: str) -> str:
+    if literal.startswith("'"):
+        literal = '"' + literal[1:-1].replace('\\"', '"').replace('"', '\\"') + '"'
+    return json.loads(literal)
+
+
+def test_the_web_says_every_note_the_core_says_in_the_same_korean():
+    web = _web_messages(WEB_KO.read_text(encoding="utf-8"))
+    ours = {code: re.sub(r"\{(\w+)\}", r"{{\1}}", text) for code, text in _KO.items()}
+    assert web == ours
+
+
+def test_a_note_is_its_code_and_values_and_says_itself_in_korean():
+    later = note("later.month", n=1)
+    said = note("presence.has", measure="재방문", other="sessions", later=later)
+    assert said.text == "재방문: sessions에 1달 뒤에 행이 있는 대상만 셌습니다."
+    # Stored and read back as it was: phrases stay notes.
+    again = Note.model_validate(json.loads(said.model_dump_json()))
+    assert again == said and isinstance(again.params["later"], Note)
+    # Words as they were written are a text note.
+    assert Note.model_validate("모델이 쓴 가정") == note("text", text="모델이 쓴 가정")
+    with pytest.raises(ValueError, match="unknown note"):
+        note("no.such.code")

@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass, field
 
+from knoria_core.query.notes import Note
+
 
 class CompileError(ValueError):
     """The spec cannot be compiled; the message says why, for the user."""
@@ -11,7 +13,7 @@ class CompileError(ValueError):
 class Compiled:
     sql: str
     base_table: str
-    notes: list[str] = field(default_factory=list)
+    notes: list[Note] = field(default_factory=list)
     # Output column -> code domain id, so results can carry names next to codes.
     code_columns: dict[str, str] = field(default_factory=dict)
     # Output column -> name column selected beside it (as `<column>_name`).

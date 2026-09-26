@@ -1,0 +1,122 @@
+"""What an answer says about how it was computed: a code and its values, not a sentence.
+
+The screen says each note in its reader's language from the code (the web's `notes`
+locale); the Korean here is what the model reads back (a retry, the review) and what a
+screen without the code shows. A note's value may itself be a phrase (a unit, a date
+picked among a subject's rows): a note of its own, said inside the one that holds it.
+Words written by a model or a person (a spec's reason, an analysis's caveat) are the
+`text` note, said as they are.
+"""
+
+from typing import Any
+
+from pydantic import BaseModel, computed_field, model_validator
+
+_KO = {
+    "text": "{text}",
+    # Phrases said inside other notes.
+    "unit.day": "일",
+    "unit.hour": "시간",
+    "unit.minute": "분",
+    "all": "전체",
+    "whose.same": "같은 {subject}의 ",
+    "whose.each": "{subject}마다",
+    "point.column": "{column}",
+    "point.latest": "{whose} 가장 늦은 {table}의 {column}",
+    "point.earliest": "{whose} 가장 이른 {table}의 {column}",
+    "span.before": "{anchor} 전 {low}일",
+    "span.before_range": "{anchor} 전 {low}일~{high}일",
+    "span.within": "{anchor}부터 {high}일 이내",
+    "span.range": "{anchor} 기준 {low}일 이상 {high}일 미만",
+    "window.phrase": "{column}이(가) {span}",
+    "between": "{start}부터 {end}까지 {unit} 수",
+    "later.day": " {n}일 뒤에",
+    "later.week": " {n}주 뒤에",
+    "later.month": " {n}달 뒤에",
+    # Notes.
+    "during.each": (
+        "{column}이(가) {whose}{periods} 기간({start}~{end}) 안에 든 행만 셌습니다. "
+        "기간이 겹치면 기간마다 한 번씩 셉니다."
+    ),
+    "during.once": (
+        "{column}이(가) {whose}{periods} 기간({start}~{end}) 안에 든 행만 셌습니다. "
+        "여러 기간에 든 행도 한 번만 셉니다."
+    ),
+    "groups.elsewhere": "{label}: {other}에 행이 있는 대상과 없는 대상으로 나눴습니다.",
+    "metric.caveat": "{metric}: {text}",
+    "presence.has": "{measure}: {other}에{later} 행이 있는 대상만 셌습니다.",
+    "presence.lacks": "{measure}: {other}에{later} 행이 없는 대상만 셌습니다.",
+    "measure.window": "{measure}: {window}인 행만 셌습니다.",
+    "measure.gap": (
+        "{measure}: 같은 {per}의 직전 행부터 이 행까지 {unit} 수를 행마다 계산했습니다 "
+        "(대상의 첫 행은 빼고)."
+    ),
+    "measure.between": "{measure}: {between}를 행마다 계산했습니다.",
+    "rows.excluded": "{column} = {value}인 행은 집계에서 뺐습니다.",
+    "rows.inherited": "{table}에서 {rule}인 대상의 행은 집계에서 뺐습니다.",
+    "membership.has": "{other}에 행이 있는 {subject}만 셌습니다.",
+    "membership.lacks": "{other}에 행이 없는 {subject}만 셌습니다.",
+    "window.rows": "{window}인 행만 셌습니다.",
+    "window.rows_partial": (
+        "{window}인 행만 셌습니다. 그 기간이 아직 다 지나지 않은 대상은 지난 만큼만 들어갑니다."
+    ),
+    "period.snapshot": "스냅샷 테이블을 기간으로 읽어 기준일마다 중복될 수 있습니다.",
+    "period.no_data": (
+        "요청 기간({start}~{end})에는 데이터가 없습니다. 최신 데이터는 {newest}까지입니다."
+    ),
+    "period.whole": "기간을 지정하지 않아 전체 기간을 읽었습니다.",
+    "period.latest": "기간을 지정하지 않아 최신 데이터({latest}) 기준입니다.",
+    "across.axis": "{a}와(과) {b}을(를) 같은 기준으로 맞췄습니다(값 {n}개가 같음).",
+    "across.met": (
+        "{tables}의 수치를 각각 집계해 {breakdown} 기준으로 맞췄습니다. "
+        "한쪽에만 있는 값은 빈칸입니다."
+    ),
+    "shift.previous": "직전 기간은 {start}~{end}로 계산했습니다.",
+    "shift.year_ago": "1년 전은 {start}~{end}로 계산했습니다.",
+    "top.per_group": "{dimension}마다 {measure} 상위 {n}개만 남겼습니다.",
+    "compare.kept": "{measure} {op} {other}인 경우만 남겼습니다.",
+    "over.twice": "먼저 {by}마다 {measures}을(를) 구한 뒤, 그 값을 다시 집계했습니다.",
+    "funnel.steps": (
+        "{tables}에서 대상마다 단계별로 처음 한 때를 보고, 앞 단계 뒤에 한 단계만 도달로 셌습니다."
+    ),
+    "answer.retried": "첫 해석이 실패해 다시 해석했습니다: {reason}",
+    "answer.truncated": (
+        "결과가 {limit}행에서 잘렸습니다. 모두 보려면 전부 보여 달라고 물어 주세요."
+    ),
+}
+
+CODES = frozenset(_KO)
+
+
+class Note(BaseModel):
+    code: str
+    params: dict[str, Note | str | int | float] = {}
+
+    @model_validator(mode="before")
+    @classmethod
+    def _words(cls, value: Any) -> Any:
+        """Words written as they are (a path's or a model's note) are a text note."""
+        if isinstance(value, str):
+            return {"code": "text", "params": {"text": value}}
+        return value
+
+    @model_validator(mode="after")
+    def _known(self) -> Note:
+        if self.code not in _KO:
+            raise ValueError(f"unknown note {self.code!r}")
+        return self
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def text(self) -> str:
+        """The note in Korean."""
+        said = {k: v.text if isinstance(v, Note) else v for k, v in self.params.items()}
+        return _KO[self.code].format(**said)
+
+
+def note(code: str, **params: Note | str | int | float) -> Note:
+    return Note(code=code, params=params)
+
+
+def texts(notes: list[Note]) -> list[str]:
+    return [n.text for n in notes]

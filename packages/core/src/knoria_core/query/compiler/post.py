@@ -17,6 +17,7 @@ from knoria_core.query.compiler.dates import shifted
 from knoria_core.query.compiler.meet import meet, merged
 from knoria_core.query.compiler.result import Compiled, CompileError
 from knoria_core.query.compiler.single import ratio
+from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Period, QuerySpec
 from knoria_core.sqltree import Names, aliased, cast, fragment, number, string, subquery
 from knoria_core.sqltree import column as col
@@ -118,7 +119,7 @@ def post_query(
             "시간 기준으로 나눈 추이에서는 기간을 옮기지 않고 직전 값(previous)으로 비교합니다."
         )
 
-    notes: list[str] = []
+    notes: list[Note] = []
     # One aggregation per period: the question's, and each shifted one.
     parts: list[tuple[str | None, list[int], exp.Select, Compiled]] = []
     for shift in [None, *shifts]:
@@ -142,8 +143,7 @@ def post_query(
         parts.append((shift, indices, query, said))
         notes.extend(n for n in said.notes if n not in notes)
         if shift and period:
-            name = "직전 기간" if shift == "previous" else "1년 전"
-            notes.append(f"{name}은 {period.start}~{period.end}로 계산했습니다.")
+            notes.append(note(f"shift.{shift}", start=str(period.start), end=str(period.end)))
 
     count = len(spec.dimensions)
     aliases = [names("s") for _ in parts]
@@ -270,8 +270,12 @@ def post_query(
         )
         level3.append(aliased(rank, "rn"))
         notes.append(
-            f"{spec.dimensions[top.dimension].label}마다 {measures[top.measure].label} "
-            f"상위 {top.n}개만 남겼습니다."
+            note(
+                "top.per_group",
+                dimension=spec.dimensions[top.dimension].label,
+                measure=measures[top.measure].label,
+                n=top.n,
+            )
         )
     conditions: list[exp.Expression] = (
         [exp.LTE(this=col(None, "rn"), expression=number(top.n))] if top else []
@@ -286,7 +290,7 @@ def post_query(
         right = col(None, f"m{c.other}") if c.other is not None else number(c.value)
         conditions.append(_COMPARE[c.op](this=col(None, f"m{c.measure}"), expression=right))
         said = measures[c.other].label if c.other is not None else f"{c.value:g}"
-        notes.append(f"{measures[c.measure].label} {c.op} {said}인 경우만 남겼습니다.")
+        notes.append(note("compare.kept", measure=measures[c.measure].label, op=c.op, other=said))
 
     level1_query = source.select(*level1)
     level2_query = exp.Select(expressions=level2).from_(subquery(level1_query, "b"))

@@ -20,6 +20,7 @@ from knoria_core.query.compiler.knowledge import (
 )
 from knoria_core.query.compiler.result import CompileError
 from knoria_core.query.compiler.rows import Rows
+from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import ColumnRef, Condition, Membership, Period, Presence
 from knoria_core.sqltree import all_of, fragment, number, select, string, subquery
 from knoria_core.sqltree import column as col
@@ -70,7 +71,7 @@ class Found:
     has: exp.Expression
     # The subject's table, and "N periods later" when it was asked.
     subject: str
-    later: str
+    later: Note | str
 
 
 def join_elsewhere(
@@ -95,7 +96,7 @@ def join_elsewhere(
     alias = rows.names("h")
     keys: list[exp.Expression] = [exp.alias_(col(None, child), "k")]
     on: list[exp.Expression] = [exp.EQ(this=col(alias, "k"), expression=rows.column(subject, key))]
-    later = ""
+    later: Note | str = ""
     if elsewhere.date:
         if elsewhere.of is None:
             raise CompileError("다음 기간을 보려면 이 행의 날짜(of)가 필요합니다.")
@@ -116,7 +117,7 @@ def join_elsewhere(
                 ),
             )
         )
-        later = f" {elsewhere.after}{_GRAIN_WORD[grain]} 뒤에"
+        later = note(f"later.{grain}", n=elsewhere.after)
     kept = [
         exp.not_(exp.Is(this=col(None, child), expression=exp.Null())),
         *own_conditions(snapshot, other.id, elsewhere.filters, None),
@@ -131,10 +132,6 @@ def join_elsewhere(
         subject=subject,
         later=later,
     )
-
-
-def state(present: bool) -> str:
-    return "있는" if present else "없는"
 
 
 def two_groups(found: Found) -> exp.Expression:

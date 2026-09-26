@@ -24,13 +24,14 @@ from knoria_core.query.compiler.knowledge import (
 from knoria_core.query.compiler.meet import meet, merged
 from knoria_core.query.compiler.result import Compiled, CompileError
 from knoria_core.query.compiler.single import OneTable, ratio
+from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Condition, Dimension, Measure, QuerySpec
 from knoria_core.sqltree import Names, aliased, number
 from knoria_core.sqltree import column as col
 
 
 def _read_as(
-    snapshot: KnowledgeSnapshot, part: str, table: str, column: str, notes: list[str]
+    snapshot: KnowledgeSnapshot, part: str, table: str, column: str, notes: list[Note]
 ) -> tuple[str, str] | None:
     """Where the part's table finds (table, column): itself through its joins, or the
     other column of a shared axis it reaches."""
@@ -53,9 +54,12 @@ def _read_as(
         return None
     axis, other = max(found, key=lambda f: (f[1][1] == column, f[0].overlap, f[0].shared))
     notes.append(
-        f"{column_label(snapshot, table, column)}와(과) "
-        f"{column_label(snapshot, *other)}을(를) 같은 기준으로 맞췄습니다"
-        f"(값 {axis.shared}개가 같음)."
+        note(
+            "across.axis",
+            a=column_label(snapshot, table, column),
+            b=column_label(snapshot, *other),
+            n=axis.shared,
+        )
     )
     return other
 
@@ -79,7 +83,7 @@ def across_query(
     and limited; otherwise left for a comparison around it to do."""
     if len({snapshot.table(t).source_id for t in tables}) > 1:
         raise CompileError("서로 다른 소스의 테이블은 한 질문에서 함께 계산하지 않습니다.")
-    notes: list[str] = []
+    notes: list[Note] = []
 
     # Each measure goes to its table; a ratio across tables is split into its two sides.
     parts: dict[str, list[Measure]] = {table: [] for table in tables}
@@ -190,11 +194,13 @@ def across_query(
         )
     if whole:
         query = query.limit(spec.limit)
-    breakdown = ", ".join(d.label for d in spec.dimensions) or "전체"
     notes.insert(
         0,
-        f"{', '.join(table_label(snapshot, p) for p in order)}의 수치를 각각 집계해 "
-        f"{breakdown} 기준으로 맞췄습니다. 한쪽에만 있는 값은 빈칸입니다.",
+        note(
+            "across.met",
+            tables=", ".join(table_label(snapshot, p) for p in order),
+            breakdown=", ".join(d.label for d in spec.dimensions) or note("all"),
+        ),
     )
     return query, Compiled(
         sql="",
