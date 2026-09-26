@@ -9,6 +9,7 @@
     uv run python scripts/knoria_ops.py evaluate <project_id> <cases.jsonl> [--out results.json]
     uv run python scripts/knoria_ops.py gold-sheet <questions.json|jsonl> --out <cases.jsonl>
     uv run python scripts/knoria_ops.py accept-proposal <project_id> <metric_id> [--by <who>]
+    uv run python scripts/knoria_ops.py golden-capture <project_id>... --out <capture.jsonl>
     uv run python scripts/knoria_ops.py document <project_id> <file> [--by <sub>]
 
 An evaluation case is one JSON line: {"id", "question", "gold_sql", "gold_by", "as_of",
@@ -92,6 +93,9 @@ def main() -> None:
     probing.add_argument("project_id")
     probing.add_argument("--out")
     probing.add_argument("--reuse", help="a report whose questions are asked again")
+    golden = commands.add_parser("golden-capture")
+    golden.add_argument("projects", nargs="+")
+    golden.add_argument("--out", required=True)
     accept = commands.add_parser("accept-proposal")
     accept.add_argument("project_id")
     accept.add_argument("metric")
@@ -259,6 +263,52 @@ def main() -> None:
             asked = shape["question"][:48]
             print(f"{marks[shape['outcome']]} {shape['shape']:<24} {asked:<48} {why[:70]}")
         print(f"held {report['held']}/{report['asked']} asked ({report['key']})")
+        return
+
+    if args.command == "golden-capture":
+        # The specs real questions were read as, each with the knowledge it ran on: a corpus
+        # for packages/core/tests/golden/build.py. It names the customer's tables: keep it
+        # under docs/local.
+        from knoria_api.artifacts import S3ArtifactStore
+        from knoria_api.knowledge_store import DynamoKnowledgeRepository, load_snapshot
+        from knoria_api.question_store import DynamoQuestionRepository
+
+        knowledge = DynamoKnowledgeRepository(settings.table_name)
+        artifacts = S3ArtifactStore(settings.artifact_bucket)
+        questions = DynamoQuestionRepository(settings.table_name)
+        written = 0
+        with open(args.out, "w", encoding="utf-8") as out:
+            for project in args.projects:
+                versions = {v.version: v for v in knowledge.list(project)}
+                snapshots: dict[int, dict] = {}
+
+                found = [
+                    (q.answer.knowledge_version, q.answer.spec)
+                    for q in questions.list(project, 5000)
+                    if q.answer and q.answer.spec and q.answer.spec.answerable
+                ]
+                prefixes = [f"projects/{project}/evaluations/", f"projects/{project}/probes/"]
+                pages = boto3.client("s3").get_paginator("list_objects_v2")
+                for prefix in prefixes:
+                    listed = pages.paginate(Bucket=settings.artifact_bucket, Prefix=prefix)
+                    for key in (o["Key"] for page in listed for o in page.get("Contents", [])):
+                        report = json.loads(artifacts.get_json(key))
+                        for item in report.get("cases") or report.get("shapes") or []:
+                            if item.get("spec") and item["spec"].get("answerable"):
+                                found.append((report["knowledge_version"], item["spec"]))
+                for version, spec in found:
+                    if version not in versions:
+                        continue
+                    if version not in snapshots:
+                        loaded = load_snapshot(artifacts, versions[version])
+                        snapshots[version] = loaded.model_dump(mode="json")
+                    snapshot = snapshots[version]
+                    body = spec if isinstance(spec, dict) else spec.model_dump(mode="json")
+                    out.write(
+                        json.dumps({"snapshot": snapshot, "spec": body}, ensure_ascii=False) + "\n"
+                    )
+                    written += 1
+        print(f"{written} specs -> {args.out}")
         return
 
     if args.command == "accept-proposal":
