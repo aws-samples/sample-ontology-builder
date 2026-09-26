@@ -482,6 +482,10 @@ def test_what_documents_say_about_an_answer_is_read_from_their_graphs():
     ]
     assert found[0].about == "NPU" and found[1].about == "game_01_ko 나이트메어"
     assert found[1].quote == "game_01_ko 나이트메어(game_02)"
+    # The same passage quoted by another document (the memo uploaded twice) is said once.
+    rows = [{k: {"value": str(v)} for k, v in row.asdict().items()} for row in graphs.query(query)]
+    again = [r | {"doc": {"value": "urn:knoria:p:document/d2"}} for r in rows]
+    assert len(read_evidence(rows + again)) == 2
     # Another version's graph is not read, and nothing but our IRIs is written in.
     assert not list(
         graphs.query(evidence_sparql([document_graph_name("p", "d1", 1)], entities, words))
