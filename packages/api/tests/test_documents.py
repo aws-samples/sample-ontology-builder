@@ -245,3 +245,13 @@ def test_a_member_kept_to_part_of_the_data_reads_no_documents(app, client, proje
     assert client.get(base, headers=as_user("vera")).status_code == 200
     app.state.projects.set_scope(project_id, "vera", DataScope(tables=frozenset({"dw.sales"})))
     assert client.get(base, headers=as_user("vera")).status_code == 403
+
+
+def test_a_document_too_large_to_analyze_is_refused_and_not_kept(app, client, project_id, as_user):
+    app.state.document_max_bytes = 10
+    document_id = upload(app, client, project_id, as_user)
+    refused = client.post(
+        f"/projects/{project_id}/documents/{document_id}/complete", headers=as_user("alice")
+    )
+    assert refused.status_code == 413 and "최대" in refused.json()["detail"]
+    assert app.state.documents.get(project_id, document_id) is None

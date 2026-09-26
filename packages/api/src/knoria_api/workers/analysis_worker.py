@@ -6,7 +6,7 @@ from datetime import datetime
 from functools import cache
 from typing import Any
 
-from knoria_api.analysis import Pipeline, source_query
+from knoria_api.analysis import Pipeline, capped_query, source_query
 from knoria_api.analysis_store import DynamoAnalysisRepository
 from knoria_api.artifacts import S3ArtifactStore
 from knoria_api.change_store import DynamoChangeRepository
@@ -103,6 +103,7 @@ def _questions() -> QuestionRunner:
         ),
         verified=DynamoVerifiedRepository(settings.table_name),
         spec_engine=settings.spec_engine,
+        query_factory=capped_query(settings.question_scan_limit_bytes),
         evidence=with_evidence(
             graph_evidence(
                 settings.graph_reader_function_name,
@@ -254,7 +255,7 @@ def _source_query(event: dict[str, Any]) -> dict[str, Any]:
         return {"failed": f"소스 {source_id}가 없습니다."}
     try:
         guard_sql(event["sql"], source_columns(runner.snapshot(project_id), source_id))
-        result = source_query(source, lambda _: None)(event["sql"])
+        result = source_query(source, lambda _: None, event.get("max_scanned_bytes"))(event["sql"])
     except QueryFailed as error:
         return {"failed": str(error)[:1000]}
     return {"columns": result.columns, "rows": result.rows, "scanned_bytes": result.scanned_bytes}

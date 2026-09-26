@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { CfnOutput, Duration, RemovalPolicy, Size, Stack, type StackProps } from 'aws-cdk-lib';
-import { HttpApi } from 'aws-cdk-lib/aws-apigatewayv2';
+import { CfnStage, HttpApi } from 'aws-cdk-lib/aws-apigatewayv2';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import {
   AllowedMethods,
@@ -576,6 +576,10 @@ export class AppStack extends Stack {
     const httpApi = new HttpApi(this, 'HttpApi', {
       defaultIntegration: new HttpLambdaIntegration('Api', apiFunction),
     });
+    // A ceiling for the whole API: screens poll every few seconds, so this is far above
+    // what people make, and below what a runaway client (or a caller past CloudFront) could.
+    const defaultStage = httpApi.defaultStage?.node.defaultChild as CfnStage;
+    defaultStage.defaultRouteSettings = { throttlingRateLimit: 50, throttlingBurstLimit: 100 };
 
     const distribution = new Distribution(this, 'Distribution', {
       defaultRootObject: 'index.html',

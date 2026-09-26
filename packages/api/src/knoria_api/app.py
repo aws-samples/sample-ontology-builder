@@ -144,6 +144,7 @@ def create_app(
     app.state.analysis_starter = starter
 
     app.state.csv_max_file_bytes = settings.csv_max_file_bytes
+    app.state.document_max_bytes = settings.document_max_bytes
     app.state.csv_warehouse = csv_warehouse or (
         AwsCsvWarehouse(
             settings.datalake_bucket,
@@ -189,7 +190,9 @@ def create_app(
     if query_factory:
         runner.query_factory = query_factory
     elif settings.source_function_name:
-        runner.query_factory = worker_query(settings.source_function_name)
+        runner.query_factory = worker_query(
+            settings.source_function_name, settings.question_scan_limit_bytes
+        )
     runner.scopes = app.state.projects.scope_of
     runner.verified = app.state.verified
     # The API learns a confirmed term itself; questions are answered in the worker.

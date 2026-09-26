@@ -33,7 +33,10 @@ def run_query(
     max_rows: int = 5000,
     timeout_s: float = 240,
     poll_s: float = 1.0,
+    max_scanned_bytes: int | None = None,
 ) -> QueryResult:
+    """`max_scanned_bytes`: a query that scans more is stopped while it runs (the
+    customer's workgroup may set no cutoff of its own)."""
     athena = session.client("athena")
     try:
         execution_id = athena.start_query_execution(
@@ -54,6 +57,13 @@ def run_query(
         if time.monotonic() > deadline:
             athena.stop_query_execution(QueryExecutionId=execution_id)
             raise QueryFailed(f"query timed out after {timeout_s:.0f}s")
+        so_far = int(execution.get("Statistics", {}).get("DataScannedInBytes", 0))
+        if max_scanned_bytes is not None and so_far > max_scanned_bytes:
+            athena.stop_query_execution(QueryExecutionId=execution_id)
+            raise QueryFailed(
+                f"쿼리가 스캔 상한({max_scanned_bytes / 1024**3:.0f}GB)을 넘어 멈췄습니다. "
+                "기간이나 조건을 좁혀 주세요."
+            )
         time.sleep(poll_s)
 
     scanned = int(execution.get("Statistics", {}).get("DataScannedInBytes", 0))

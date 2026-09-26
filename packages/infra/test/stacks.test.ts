@@ -295,6 +295,12 @@ describe('app', () => {
     });
   });
 
+  test('the API has a request ceiling', () => {
+    app.hasResourceProperties('AWS::ApiGatewayV2::Stage', {
+      DefaultRouteSettings: { ThrottlingRateLimit: 50, ThrottlingBurstLimit: 100 },
+    });
+  });
+
   test('the local dev server is an allowed OAuth callback', () => {
     app.hasResourceProperties('AWS::Cognito::UserPoolClient', {
       CallbackURLs: Match.arrayWith(['http://localhost:4400/']),

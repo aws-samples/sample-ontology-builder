@@ -90,19 +90,29 @@ def _bedrock() -> Any:
     )
 
 
-def source_query(source: Source, consume: Callable[[int], None]) -> Callable[[str], QueryResult]:
+def source_query(
+    source: Source, consume: Callable[[int], None], max_scanned_bytes: int | None = None
+) -> Callable[[str], QueryResult]:
     session = session_for(source)
     target = target_for(source, get_settings())
 
     def query(sql: str) -> QueryResult:
-        result = run_query(session, target, sql, max_rows=50_000)
+        result = run_query(
+            session, target, sql, max_rows=50_000, max_scanned_bytes=max_scanned_bytes
+        )
         consume(result.scanned_bytes)
         return result
 
     return query
 
 
-def worker_query(function_name: str) -> QueryFactory:
+def capped_query(max_scanned_bytes: int) -> QueryFactory:
+    """source_query that stops a query scanning past `max_scanned_bytes`: for the SQL
+    written at question time (an answer, SQL the model wrote, a measurement)."""
+    return lambda source, consume: source_query(source, consume, max_scanned_bytes)
+
+
+def worker_query(function_name: str, max_scanned_bytes: int | None = None) -> QueryFactory:
     """source_query, run in the worker: the API's own role cannot reach customer accounts."""
 
     def factory(source: Source, consume: Callable[[int], None]) -> Callable[[str], QueryResult]:
@@ -114,6 +124,7 @@ def worker_query(function_name: str) -> QueryFactory:
                     "project_id": source.project_id,
                     "source_id": source.id,
                     "sql": sql,
+                    "max_scanned_bytes": max_scanned_bytes,
                 },
                 read_timeout=300,
             )

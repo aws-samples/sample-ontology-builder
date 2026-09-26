@@ -152,6 +152,7 @@ def create_uploads(
 
 @router.post("/{document_id}/complete")
 def complete_upload(
+    request: Request,
     project_id: str,
     document_id: str,
     principal: CurrentPrincipal,
@@ -167,6 +168,14 @@ def complete_upload(
     size = files.size_of(original_key(document))
     if size is None:
         raise HTTPException(422, "업로드한 파일이 없습니다. 파일을 먼저 올려 주세요.")
+    limit = request.app.state.document_max_bytes
+    if size > limit:
+        # Not kept: a file too large to analyze would sit in the bucket unread.
+        files.delete_prefix(document_prefix(project_id, document_id))
+        documents.delete(project_id, document_id)
+        raise HTTPException(
+            413, f"파일이 너무 큽니다. 최대 {limit // 1024**2}MB까지 올릴 수 있습니다."
+        )
     return _start(documents, starter, document.model_copy(update={"size": size}))
 
 
