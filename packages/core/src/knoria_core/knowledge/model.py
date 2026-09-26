@@ -67,6 +67,9 @@ class TableKnowledge(BaseModel):
     # Other column sets counted unique within the newest partition: the columns the
     # analysis said identify a concept, when they are not the key (knowledge/concepts.py).
     unique_sets: list[list[str]] = []
+    # A key column -> the column naming each of its values (a country code -> the country's
+    # name), measured on the profile: text as varied as the keys (assemble.label_column).
+    names: dict[str, str] = {}
 
 
 class SharedAxis(BaseModel):
@@ -248,6 +251,9 @@ class KnowledgeSnapshot(BaseModel):
     tables: list[TableKnowledge]
     joins: list[JoinKnowledge]
     shared_axes: list[SharedAxis] = []
+    # Identifier columns of two tables with no join between them that hold the same
+    # values, measured (the link stage's shared domains): the same subject, named in both.
+    shared_domains: list[SharedAxis] = []
     code_domains: list[CodeDomain]
     concepts: list[Concept]
     concept_relations: list[ConceptRelation] = []

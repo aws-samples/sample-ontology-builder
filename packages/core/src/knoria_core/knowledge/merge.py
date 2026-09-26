@@ -102,6 +102,10 @@ def replace_source(
                 a for a in active.shared_axes if keeps(a.table) and keeps(a.other_table)
             ]
             + fresh.shared_axes,
+            "shared_domains": [
+                d for d in active.shared_domains if keeps(d.table) and keeps(d.other_table)
+            ]
+            + fresh.shared_domains,
             "code_domains": [d for d in active.code_domains if keeps(d.table)] + fresh.code_domains,
             "concepts": sorted(concepts.values(), key=lambda c: c.name),
             "metrics": metrics,
