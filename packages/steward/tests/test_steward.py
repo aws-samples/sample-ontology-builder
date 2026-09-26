@@ -319,3 +319,16 @@ def test_a_member_kept_to_part_of_the_data_is_shown_no_documents_or_waiting_chan
     services.model = Scripted(("find_documents", {}, "t1"), "볼 수 있는 문서가 없습니다.")
     events = talk(services, {"project_id": "p", "message": "문서 보여 줘"}, user="vera")
     assert events[-1]["type"] == "done"
+
+
+def test_a_member_kept_to_part_of_the_data_opens_no_conversation_about_a_document(services):
+    from knoria_api.access import Role
+    from knoria_core.query.firewall import DataScope
+
+    services.projects.add_member("p", "vera", Role.VIEWER)
+    services.projects.set_scope("p", "vera", DataScope(tables=frozenset({"dw.sales"})))
+    services.model = Scripted("무엇을 도와드릴까요?")
+    payload = {"project_id": "p", "message": "이 문서", "about": {"kind": "document", "id": "d1"}}
+    [refused] = talk(services, payload, user="vera")
+    assert (refused["type"], refused["status"]) == ("error", 403)
+    assert "d1" not in str(refused) and not services.chats.list("p", "vera")

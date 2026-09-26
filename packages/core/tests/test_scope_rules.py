@@ -104,3 +104,101 @@ def test_a_table_whose_partition_key_is_denied_is_kept_out_whole():
     assert "dw.daily_users" not in {t.id for t in seen.tables}
     # Revenue still leaves out what the user table excludes.
     assert compile_spec(seen, REVENUE).sql == compile_spec(WHOLE, REVENUE).sql
+
+
+def test_nothing_of_what_a_member_may_not_see_is_passed_through():
+    from datetime import UTC, datetime
+
+    from knoria_core.knowledge.model import (
+        KnowledgeSnapshot,
+        MetricKnowledge,
+        RelationType,
+        SharedAxis,
+    )
+
+    def column(name, kind="varchar"):
+        return ColumnKnowledge(name=name, type=kind)
+
+    sales = TableKnowledge(
+        id="dw.sales",
+        source_id="s",
+        database="dw",
+        name="sales",
+        columns=[column("user_id"), column("amt", "bigint"), column("dt")],
+        names={"user_id": "amt"},
+    )
+    salaries = TableKnowledge(
+        id="hr.salaries",
+        source_id="s",
+        database="hr",
+        name="salaries",
+        columns=[column("employee_id"), column("salary", "bigint")],
+    )
+    revenue = MetricKnowledge(
+        id="dw.sales.rev",
+        name="rev",
+        label="매출",
+        table="dw.sales",
+        aggregation="sum",
+        target_column="amt",
+        time_column=None,
+    )
+    rows = MetricKnowledge(
+        id="dw.sales.cnt",
+        name="cnt",
+        label="건수",
+        table="dw.sales",
+        aggregation="count",
+        target_column=None,
+        time_column=None,
+        proposed=revenue,
+        proposed_by="analysis",
+    )
+    whole = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=datetime.now(UTC),
+        analysis_runs=[],
+        tables=[sales, salaries],
+        joins=[],
+        shared_axes=[
+            SharedAxis(
+                id="a",
+                table="dw.sales",
+                column="user_id",
+                other_table="hr.salaries",
+                other_column="employee_id",
+                shared=10,
+                overlap=0.9,
+            )
+        ],
+        shared_domains=[
+            SharedAxis(
+                id="d",
+                table="hr.salaries",
+                column="salary",
+                other_table="dw.sales",
+                other_column="amt",
+                shared=3,
+                overlap=1.0,
+            )
+        ],
+        code_domains=[],
+        concepts=[],
+        metrics=[rows],
+        relation_types=[RelationType(name="paid", label="지급", domain="employee", range="pay")],
+        edits=[{"kind": "table.update", "table": "hr.salaries", "description": "CEO 연봉"}],
+    )
+    scope = DataScope(tables=frozenset({"dw.sales"}), denied_columns=frozenset({"dw.sales.amt"}))
+    seen = visible(whole, scope)
+    assert [t.id for t in seen.tables] == ["dw.sales"]
+    assert (seen.shared_axes, seen.shared_domains, seen.relation_types, seen.edits) == (
+        [],
+        [],
+        [],
+        [],
+    )
+    [kept] = seen.metrics
+    assert (kept.proposed, kept.proposed_by) == (None, None)
+    assert seen.tables[0].names == {}
+    assert "salar" not in seen.model_dump_json() and "CEO" not in seen.model_dump_json()

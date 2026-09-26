@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from knoria_api.access import Role, require, require_whole_data
+from knoria_api.artifacts import ArtifactStore
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.change_store import ChangeRepository
 from knoria_api.knowledge_store import (
@@ -20,7 +21,7 @@ from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.sources import Artifacts
 from knoria_core.knowledge.impact import Reached, reached
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.firewall import visible
+from knoria_core.query.firewall import EVERYTHING, DataScope, visible
 
 
 class ActiveKnowledge(BaseModel):
@@ -40,6 +41,25 @@ Knowledge = Annotated[KnowledgeRepository, Depends(_knowledge)]
 router = APIRouter(prefix="/projects/{project_id}/knowledge", tags=["knowledge"])
 
 
+def _as_seen(version: KnowledgeVersion, seen: KnowledgeSnapshot) -> KnowledgeVersion:
+    """A version's counts as its reader sees the knowledge, not of what they may not."""
+    return version.model_copy(
+        update={
+            "tables": len(seen.tables),
+            "joins": len(seen.joins),
+            "metrics": len(seen.metrics),
+            "valid_metrics": sum(m.status == "valid" for m in seen.metrics),
+        }
+    )
+
+
+def _seen(
+    artifacts: ArtifactStore, version: KnowledgeVersion, scope: DataScope
+) -> tuple[KnowledgeVersion, KnowledgeSnapshot]:
+    seen = visible(load_snapshot(artifacts, version), scope)
+    return (version if scope == EVERYTHING else _as_seen(version, seen)), seen
+
+
 @router.get("")
 def active_knowledge(
     project_id: str,
@@ -52,20 +72,24 @@ def active_knowledge(
     version = knowledge.active(project_id)
     if version is None:
         raise HTTPException(404, "아직 적용된 지식이 없습니다.")
-    snapshot = load_snapshot(artifacts, version)
-    return ActiveKnowledge(
-        version=version, snapshot=visible(snapshot, projects.scope_of(project_id, principal.sub))
-    )
+    version, seen = _seen(artifacts, version, projects.scope_of(project_id, principal.sub))
+    return ActiveKnowledge(version=version, snapshot=seen)
 
 
 @router.get("/versions")
 def list_versions(
-    project_id: str, principal: CurrentPrincipal, projects: ProjectRepo, knowledge: Knowledge
+    project_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    knowledge: Knowledge,
+    artifacts: Artifacts,
 ) -> VersionList:
     require(projects, project_id, principal.sub, Role.VIEWER)
-    return VersionList(
-        versions=sorted(knowledge.list(project_id), key=lambda v: v.version, reverse=True)
-    )
+    scope = projects.scope_of(project_id, principal.sub)
+    versions = sorted(knowledge.list(project_id), key=lambda v: v.version, reverse=True)
+    if scope != EVERYTHING:
+        versions = [_seen(artifacts, v, scope)[0] for v in versions]
+    return VersionList(versions=versions)
 
 
 @router.get("/versions/{number}")
@@ -82,10 +106,8 @@ def knowledge_version(
     version = next((v for v in knowledge.list(project_id) if v.version == number), None)
     if version is None:
         raise HTTPException(404, "그 버전의 지식이 없습니다.")
-    snapshot = load_snapshot(artifacts, version)
-    return ActiveKnowledge(
-        version=version, snapshot=visible(snapshot, projects.scope_of(project_id, principal.sub))
-    )
+    version, seen = _seen(artifacts, version, projects.scope_of(project_id, principal.sub))
+    return ActiveKnowledge(version=version, snapshot=seen)
 
 
 def _version(knowledge: KnowledgeRepository, project_id: str, number: int) -> KnowledgeVersion:
@@ -153,7 +175,10 @@ def version_changes(
         )
     )
     sources = []
-    for part in version.origin.split(","):
+    # A change's title is words of its own: a member kept to part of the data is told
+    # what changed in what they see, not what the change was called.
+    whole = scope == EVERYTHING
+    for part in version.origin.split(",") if whole else []:
         if part.startswith("change:") and (change := changes.get(project_id, part[7:])):
             sources.append(
                 ChangeSource(
@@ -161,7 +186,7 @@ def version_changes(
                 )
             )
     return VersionChanges(
-        version=version,
+        version=version if whole else _as_seen(version, after),
         previous=previous.version if previous else None,
         sources=sources,
         reached=reached(before, after),
