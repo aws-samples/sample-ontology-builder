@@ -124,3 +124,19 @@ def test_an_edit_outlives_a_reanalysis(client, project_id, as_user):
     # so it made no version, and the edit still stands.
     assert knowledge["version"]["version"] == 2
     assert table(knowledge, "sales_txn")["label"] == "공통 매출"
+
+
+def test_a_change_applied_after_another_moved_the_knowledge_is_a_409(app, client, as_user):
+    from fastapi import APIRouter
+
+    from knoria_api.knowledge_store import VersionConflict
+
+    router = APIRouter()
+
+    @router.get("/conflict")
+    def conflict():
+        raise VersionConflict("p")
+
+    app.include_router(router)
+    response = client.get("/conflict", headers=as_user("alice"))
+    assert response.status_code == 409 and "다시 시도" in response.json()["detail"]

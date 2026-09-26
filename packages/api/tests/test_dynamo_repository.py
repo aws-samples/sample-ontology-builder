@@ -115,3 +115,36 @@ def test_rename_keeps_everything_else_and_misses_an_unknown_project(repo):
     assert renamed.created_at == project(1).created_at
     assert repo.get("project-001") == renamed
     assert repo.rename("project-missing", "x", "", later) is None
+
+
+def test_a_knowledge_version_number_is_claimed_once(repo):
+    from datetime import UTC, datetime
+
+    from knoria_api.knowledge_store import (
+        DynamoKnowledgeRepository,
+        KnowledgeVersion,
+        VersionConflict,
+    )
+
+    knowledge = DynamoKnowledgeRepository(TABLE)
+    version = KnowledgeVersion(
+        project_id="p",
+        version=2,
+        created_at=datetime.now(UTC),
+        origin="x",
+        applied="automatic",
+        snapshot_key="s",
+        ontology_key="o",
+        mapping_key="m",
+        tables=0,
+        joins=0,
+        metrics=0,
+        valid_metrics=0,
+    )
+    knowledge.claim(version)
+    with pytest.raises(VersionConflict):
+        knowledge.claim(version.model_copy(update={"origin": "another"}))
+    assert [v.origin for v in knowledge.list("p")] == ["x"]
+    knowledge.release(version)
+    knowledge.claim(version.model_copy(update={"origin": "another"}))
+    assert [v.origin for v in knowledge.list("p")] == ["another"]
