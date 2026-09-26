@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field, ValidationError
 from knoria_core.analysis.link import SENTINELS, Relationship
 from knoria_core.analysis.profile import ColumnProfile, TableProfile
 from knoria_core.sources.catalog import Table
+from knoria_core.untrusted import BLOCK
 
 TableRole = Literal["event", "snapshot", "dimension", "dictionary", "other"]
 ColumnRole = Literal["identifier", "code", "dimension", "measure", "time", "attribute", "other"]
@@ -336,7 +337,7 @@ def bedrock_invoke(client: Any, model_id: str) -> Invoke:
     def invoke(payload: dict[str, Any]) -> dict[str, Any]:
         return client.converse(
             modelId=model_id,
-            system=[{"text": SYSTEM}],
+            system=[{"text": SYSTEM}, BLOCK],
             messages=[
                 {"role": "user", "content": [{"text": json.dumps(payload, ensure_ascii=False)}]}
             ],

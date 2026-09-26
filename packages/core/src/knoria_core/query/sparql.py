@@ -15,6 +15,7 @@ from rdflib.plugins.sparql import prepareQuery
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.knowledge.rdf import column_property, join_property, table_class
+from knoria_core.untrusted import BLOCK
 
 SYSTEM = """You translate a business question into one SPARQL 1.1 SELECT query over a
 virtual knowledge graph of a data warehouse. Answer only through the `record_sparql` tool.
@@ -191,6 +192,7 @@ def _write(
         modelId=model_id,
         system=[
             {"text": SYSTEM},
+            BLOCK,
             {"text": "VOCABULARY " + json.dumps(vocabulary(snapshot), ensure_ascii=False)},
             {"cachePoint": {"type": "default"}},
         ],

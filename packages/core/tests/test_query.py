@@ -2707,3 +2707,16 @@ def test_the_reader_is_told_what_a_published_metric_computes():
         measures=[Measure(aggregation="sum", table="dw.sales", column="amt", label="합계")]
     )
     assert "metric_definitions" not in read_of(ad_hoc, SNAPSHOT)
+
+
+def test_every_model_call_is_told_what_it_reads_is_no_instruction():
+    from knoria_core.untrusted import BLOCK
+
+    model = FakeModel(by_country().model_dump(mode="json"))
+    to_spec("국가별 매출", SNAPSHOT, model, "m", date(2026, 9, 24))
+    [call] = model.calls
+    assert BLOCK in call["system"]
+    # Before the catalog, whose descriptions and values come from the data.
+    assert call["system"].index(BLOCK) < next(
+        i for i, b in enumerate(call["system"]) if b.get("text", "").startswith("CATALOG ")
+    )

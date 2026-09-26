@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from knoria_core.knowledge.model import KnowledgeSnapshot, TermKnowledge, TermRef
 from knoria_core.query.intent import catalog
 from knoria_core.query.spec import AssumedTerm, Clarification, Option
+from knoria_core.untrusted import BLOCK
 
 
 def ground(refs: list[TermRef], snapshot: KnowledgeSnapshot) -> list[TermRef]:
@@ -87,6 +88,7 @@ def term_from_text(
         modelId=model_id,
         system=[
             {"text": SYSTEM},
+            BLOCK,
             {"text": "CATALOG " + json.dumps(catalog(snapshot), ensure_ascii=False)},
             {"cachePoint": {"type": "default"}},
         ],

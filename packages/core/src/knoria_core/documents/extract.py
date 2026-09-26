@@ -30,6 +30,7 @@ from knoria_core.documents.model import (
     StatementKind,
 )
 from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.untrusted import BLOCK
 
 PROMPT_VERSION = "documents-extract-5"
 MAX_KNOWN_NAMES = 40
@@ -257,7 +258,7 @@ def bedrock_invoke(client: Any, model_id: str) -> Invoke:
     def invoke(body: dict[str, Any]) -> dict[str, Any]:
         return client.converse(
             modelId=model_id,
-            system=[{"text": SYSTEM}],
+            system=[{"text": SYSTEM}, BLOCK],
             messages=[
                 {"role": "user", "content": [{"text": json.dumps(body, ensure_ascii=False)}]}
             ],

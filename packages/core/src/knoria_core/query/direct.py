@@ -28,6 +28,7 @@ from knoria_core.knowledge.sql import (
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.path import PathAnswer
 from knoria_core.query.tooluse import decoded
+from knoria_core.untrusted import BLOCK
 
 SYSTEM = """You write one Trino (Athena) SELECT that answers a business question.
 Answer only through the `record_sql` tool.
@@ -153,6 +154,7 @@ def write_sql(
     """`failed`: SQL written before for this question, and why it did not run."""
     system = [
         {"text": SYSTEM},
+        BLOCK,
         {"text": "CATALOG " + json.dumps(catalog(snapshot), ensure_ascii=False)},
         {"cachePoint": {"type": "default"}},
     ]
