@@ -19,7 +19,7 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.compile import CompileError, compile_spec
+from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.spec import QuerySpec
 
 RecordKind = Literal[

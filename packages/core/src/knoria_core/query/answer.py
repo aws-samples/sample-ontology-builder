@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.documents.evidence import DocumentEvidence
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.compile import Compiled, CompileError, compile_spec
+from knoria_core.query.compiler import Compiled, CompileError, compile_spec
 from knoria_core.query.engines import ModelSpecEngine, SpecEngine, SpecRequest
 from knoria_core.query.intent import IntentError
 from knoria_core.query.path import Fallthrough, Path, PathAnswer

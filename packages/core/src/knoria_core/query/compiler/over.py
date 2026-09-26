@@ -8,26 +8,28 @@ m0, m1… for its measures.
 """
 
 import re
+from collections.abc import Callable
 
-import sqlglot
+from sqlglot import exp
 
-from knoria_core.analysis.profile import ident
 from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
-from knoria_core.knowledge.sql import LiteralError, condition_sql
-from knoria_core.query.compile import (
-    _AGG,
-    Compiled,
-    CompileError,
-    _bins_sql,
-    compile_single,
-    measure_tables,
-)
+from knoria_core.knowledge.sql import LiteralError, aggregate, condition
+from knoria_core.query.compiler.dates import bucket
+from knoria_core.query.compiler.result import Compiled, CompileError
+from knoria_core.query.compiler.single import bins, kept_by
 from knoria_core.query.spec import QuerySpec
+from knoria_core.sqltree import Names, aliased, all_of, fragment, number, subquery
+from knoria_core.sqltree import column as col
 
 _OUTPUT = re.compile(r"^(d|m)(\d+)$")
 
+# The inner spec -> its query and what it says.
+Inner = Callable[[QuerySpec], tuple[exp.Select, Compiled]]
 
-def compile_over(snapshot: KnowledgeSnapshot, spec: QuerySpec, *, part: bool = False) -> Compiled:
+
+def over_query(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names, inner: Inner, *, part: bool = False
+) -> tuple[exp.Select, Compiled]:
     """`part`: figures derived from these after (a share, a difference) rank and limit
     the whole; left unordered and unlimited here."""
     over = spec.over
@@ -37,8 +39,8 @@ def compile_over(snapshot: KnowledgeSnapshot, spec: QuerySpec, *, part: bool = F
     if not over.measures:
         raise CompileError("안쪽 질의에 집계할 측정값이 없습니다.")
     unsupported = [
-        name
-        for name, used in (
+        what
+        for what, used in (
             (
                 "행 단위 계산",
                 any(m.derive or m.period_shift or m.window or m.between for m in spec.measures),
@@ -63,13 +65,7 @@ def compile_over(snapshot: KnowledgeSnapshot, spec: QuerySpec, *, part: bool = F
         memberships=over.memberships,
         order="none",
     )
-    tables = measure_tables(snapshot, inner_spec)
-    if len(tables) > 1:
-        from knoria_core.query.across import compile_across
-
-        inner = compile_across(snapshot, inner_spec, tables, whole=False)
-    else:
-        inner = compile_single(snapshot, inner_spec, tables[0], part=True)
+    rows_query, said = inner(inner_spec)
 
     def output(column: str, what: str) -> tuple[str, int]:
         found = _OUTPUT.match(column or "")
@@ -100,36 +96,38 @@ def compile_over(snapshot: KnowledgeSnapshot, spec: QuerySpec, *, part: bool = F
         table = snapshot.table(inner_dimension.table)
         return next((c.type for c in table.columns if c.name == inner_dimension.column), "string")
 
-    select: list[str] = []
-    group: list[str] = []
+    alias = names("q")
+    select: list[exp.Expression] = []
+    group: list[int] = []
     name_columns: dict[str, str] = {}
     code_columns: dict[str, str] = {}
-    order = ""
+    order: exp.Ordered | None = None
     for index, dimension in enumerate(spec.dimensions):
         prefix, source = output(dimension.column, dimension.label)
-        ref = f"q.{ident(dimension.column)}"
+        ref: exp.Expression = col(alias, dimension.column)
         if dimension.bins:
-            order = order or f"min({ref})"
-            ref = _bins_sql(ref, dimension.bins)
+            order = order or exp.Ordered(this=fragment("min(:r)", r=ref))
+            ref = bins(ref, dimension.bins)
         if dimension.time_grain:
             # An inner figure that is a day (each subject's first day), by day, week, month.
-            day = f"try(date(substr(CAST({ref} AS VARCHAR), 1, 10)))"
-            ref = f"date_trunc('{dimension.time_grain}', {day})"
-        select.append(f"{ref} AS {ident(f'd{index}')}")
-        group.append(str(len(select)))
-        if dimension.time_grain and not order:
-            order = f"{len(select)} ASC"
+            day = fragment("try(date(substr(CAST(:r AS VARCHAR), 1, 10)))", r=ref)
+            ref = bucket(dimension.time_grain, day)
+        select.append(aliased(ref, f"d{index}"))
+        group.append(len(select))
+        if dimension.time_grain and order is None:
+            order = exp.Ordered(this=number(len(select)))
         if prefix == "m" or dimension.bins or dimension.time_grain:
             continue
         inner_name = f"d{source}"
-        if inner_name in inner.name_columns:
-            select.append(f"q.{ident(inner_name + '_name')} AS {ident(f'd{index}_name')}")
-            group.append(str(len(select)))
-            name_columns[f"d{index}"] = inner.name_columns[inner_name]
-        elif inner_name in inner.code_columns:
-            code_columns[f"d{index}"] = inner.code_columns[inner_name]
-        if over.dimensions[source].time_grain and not order:
-            order = f"{len(select) - (1 if inner_name in inner.name_columns else 0)} ASC"
+        if inner_name in said.name_columns:
+            select.append(aliased(col(alias, f"{inner_name}_name"), f"d{index}_name"))
+            group.append(len(select))
+            name_columns[f"d{index}"] = said.name_columns[inner_name]
+        elif inner_name in said.code_columns:
+            code_columns[f"d{index}"] = said.code_columns[inner_name]
+        if over.dimensions[source].time_grain and order is None:
+            position = len(select) - (1 if inner_name in said.name_columns else 0)
+            order = exp.Ordered(this=number(position))
     rows = TableKnowledge(
         id="over",
         source_id="",
@@ -146,85 +144,65 @@ def compile_over(snapshot: KnowledgeSnapshot, spec: QuerySpec, *, part: bool = F
             ),
         ],
     )
+
+    def typed_condition(c) -> exp.Expression:
+        try:
+            return condition(rows, c.column, c.op, c.value, ref=col(alias, c.column))
+        except LiteralError as error:
+            raise CompileError(f"조건 값이 컬럼에 맞지 않습니다: {error}") from error
+
     for index, measure in enumerate(spec.measures):
         if measure.metric or measure.aggregation is None:
             raise CompileError(
                 f"{measure.label}: 안쪽 결과를 다시 집계할 방법(aggregation)이 필요합니다."
             )
-        target = "*"
+        target: exp.Expression | None = None
         if measure.column:
             output(measure.column, measure.label)
-            target = f"q.{ident(measure.column)}"
+            target = col(alias, measure.column)
         if measure.filters:
             # Only the rows this measure keeps (those above a line: the numerator of a share).
-            kept = []
-            for condition in measure.filters:
-                output(condition.column, measure.label)
-                try:
-                    kept.append(
-                        condition_sql(
-                            rows,
-                            condition.column,
-                            condition.op,
-                            condition.value,
-                            ref=f"q.{ident(condition.column)}",
-                        )
-                    )
-                except LiteralError as error:
-                    raise CompileError(f"조건 값이 컬럼에 맞지 않습니다: {error}") from error
-            value = target if target != "*" else "1"
-            target = f"CASE WHEN {' AND '.join(kept)} THEN {value} END"
+            for c in measure.filters:
+                output(c.column, measure.label)
+            target = kept_by([typed_condition(c) for c in measure.filters], target)
         if measure.aggregation in {"first", "last"}:
             if not measure.column or not measure.by:
                 raise CompileError(f"{measure.label}: first·last에는 column과 by가 필요합니다.")
             output(measure.by, measure.label)
-            picked = "min_by" if measure.aggregation == "first" else "max_by"
-            value = f"{picked}({target}, q.{ident(measure.by)})"
+            picked = "min_by(:v, :o)" if measure.aggregation == "first" else "max_by(:v, :o)"
+            value = fragment(picked, v=target, o=col(alias, measure.by))
         else:
-            value = _AGG[measure.aggregation].format(target)
-        select.append(f"{value} AS {ident(f'm{index}')}")
+            value = aggregate(measure.aggregation, target)
+        select.append(aliased(value, f"m{index}"))
 
     where = []
-    for condition in spec.filters:
-        output(condition.column, condition.column)
-        try:
-            where.append(
-                condition_sql(
-                    rows,
-                    condition.column,
-                    condition.op,
-                    condition.value,
-                    ref=f"q.{ident(condition.column)}",
-                )
-            )
-        except LiteralError as error:
-            raise CompileError(f"조건 값이 컬럼에 맞지 않습니다: {error}") from error
+    for c in spec.filters:
+        output(c.column, c.column)
+        where.append(typed_condition(c))
 
-    sql = f"SELECT {', '.join(select)} FROM ({inner.sql}) q"
-    if where:
-        sql += f" WHERE {' AND '.join(where)}"
+    query = exp.Select(expressions=select).from_(subquery(rows_query, alias))
+    kept = all_of(where)
+    if kept is not None:
+        query = query.where(kept)
     if group:
-        sql += f" GROUP BY {', '.join(group)}"
-    if part:
-        pass
-    elif order:
-        sql += f" ORDER BY {order}"
-    elif spec.order != "none" and spec.dimensions:
-        sql += f" ORDER BY {len(select) - len(spec.measures) + 1} {spec.order.upper()} NULLS LAST"
-    if spec.offset and not part:
-        sql += f" OFFSET {spec.offset}"
+        query = query.group_by(*(number(p) for p in group))
     if not part:
-        sql += f" LIMIT {spec.limit}"
-    try:
-        sqlglot.parse_one(sql, dialect="trino")
-    except sqlglot.errors.ParseError as error:
-        raise CompileError(f"만든 SQL의 문법이 올바르지 않습니다: {error}") from error
-    said = ", ".join(m.label for m in over.measures)
+        if order is not None:
+            query = query.order_by(order)
+        elif spec.order != "none" and spec.dimensions:
+            position = len(select) - len(spec.measures) + 1
+            query = query.order_by(
+                exp.Ordered(this=number(position), desc=spec.order == "desc", nulls_first=False)
+            )
+        if spec.offset:
+            query = query.offset(spec.offset)
+        query = query.limit(spec.limit)
+    measured = ", ".join(m.label for m in over.measures)
     by = ", ".join(d.label for d in over.dimensions) or "전체"
-    return Compiled(
-        sql=sql,
-        base_table=inner.base_table,
-        notes=[f"먼저 {by}마다 {said}을(를) 구한 뒤, 그 값을 다시 집계했습니다.", *inner.notes],
+    return query, Compiled(
+        sql="",
+        base_table=said.base_table,
+        notes=[f"먼저 {by}마다 {measured}을(를) 구한 뒤, 그 값을 다시 집계했습니다.", *said.notes],
         code_columns=code_columns,
         name_columns=name_columns,
     )

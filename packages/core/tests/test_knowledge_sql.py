@@ -3,7 +3,8 @@ import sqlglot
 
 from knoria_core.analysis.interpret import Filter
 from knoria_core.knowledge.model import ColumnKnowledge, TableKnowledge
-from knoria_core.knowledge.sql import LiteralError, condition_sql, typed_literal
+from knoria_core.knowledge.sql import LiteralError, condition, typed
+from knoria_core.sqltree import render
 
 TABLE = TableKnowledge(
     id="dw.user",
@@ -19,20 +20,24 @@ TABLE = TableKnowledge(
 
 
 def test_literals_follow_the_column_type():
-    assert condition_sql(TABLE, "active_flag", "=", "1") == '"active_flag" = 1'
-    assert condition_sql(TABLE, "yn", "in", ["Y", "N"]) == "\"yn\" IN ('Y', 'N')"
-    assert condition_sql(TABLE, "dt", ">=", "2026-09-01") == "\"dt\" >= DATE '2026-09-01'"
+    assert render(condition(TABLE, "active_flag", "=", "1")) == '"active_flag" = 1'
+    assert render(condition(TABLE, "yn", "in", ["Y", "N"])) == "\"yn\" IN ('Y', 'N')"
+    assert render(condition(TABLE, "dt", ">=", "2026-09-01")) == (
+        "\"dt\" >= CAST('2026-09-01' AS DATE)"
+    )
+    # A value is a literal whatever it holds: a quote cannot end it.
+    assert render(condition(TABLE, "yn", "=", "Y' OR 1=1 --")) == "\"yn\" = 'Y'' OR 1=1 --'"
     sqlglot.parse_one(
-        f"SELECT 1 FROM t WHERE {condition_sql(TABLE, 'active_flag', 'in', ['1', '2'])}",
+        f"SELECT 1 FROM t WHERE {render(condition(TABLE, 'active_flag', 'in', ['1', '2']))}",
         dialect="trino",
     )
 
 
 def test_values_that_do_not_fit_are_refused_not_coerced():
     with pytest.raises(LiteralError):
-        typed_literal("bigint", "Y")
+        typed("bigint", "Y")
     with pytest.raises(LiteralError):
-        typed_literal("boolean", "1")
+        typed("boolean", "1")
     assert Filter(column="active_flag", op="=", value="1")  # a filter is still representable
 
 
@@ -65,13 +70,9 @@ def test_metric_sql_types_filters_and_pins_the_newest_partition():
         filters=[Filter(column="active_flag", op="=", value="1")],
     )
 
-    sql = metric_sql(snapshot, metric)
-
-    assert sql == (
-        'SELECT count(*) AS value FROM "dw"."user" '
-        'WHERE "active_flag" = 1 AND "dt" = DATE \'2026-07-29\''
-    )
-    sqlglot.parse_one(sql, dialect="trino")
+    rows = [(1, "Y", "2026-07-29"), (0, "Y", "2026-07-29"), (1, "N", "2026-07-28")]
+    # Its filter, at its column's type, and the newest partition only.
+    assert run(metric_sql(snapshot, metric), rows) == 1
 
 
 def test_row_keys_are_counted_and_only_counted_keys_reach_ontop():
@@ -114,7 +115,7 @@ def test_row_keys_are_counted_and_only_counted_keys_reach_ontop():
     events_k, users_k = verified.tables
     assert (events_k.key_columns, events_k.key_verified) == (["dt", "active_flag"], True)
     assert (users_k.key_columns, users_k.key_verified) == (["yn"], False)
-    assert any("\"dt\" = DATE '2026-07-29'" in sql for sql in asked)
+    assert any("2026-07-29" in sql and '"dt"' in sql for sql in asked)
     relations = db_metadata(verified)["relations"]
     assert relations[0]["uniqueConstraints"][0]["determinants"] == ['"dt"', '"active_flag"']
     assert relations[1]["uniqueConstraints"] == []
@@ -187,5 +188,18 @@ def test_a_ratio_metric_divides_two_metrics_each_with_its_own_filters():
         concepts=[],
         metrics=[revenue, payers, arppu],
     )
-    sql = metric_sql(snapshot, arppu)
-    assert "CAST(count(CASE WHEN" in sql and "/ nullif(count(*), 0)" in sql
+    rows = [(1, "Y", "2026-07-29"), (0, "Y", "2026-07-29"), (1, "N", "2026-07-29")]
+    # Rows with yn = Y over every row: each side keeps its own filter.
+    assert run(metric_sql(snapshot, arppu), rows) == pytest.approx(2 / 3)
+
+
+def run(sql: str, rows: list[tuple]) -> float:
+    """The metric's SQL on TABLE's rows, in DuckDB."""
+    import duckdb
+
+    db = duckdb.connect()
+    db.execute('CREATE SCHEMA "dw"')
+    db.execute('CREATE TABLE "dw"."user" ("active_flag" BIGINT, "yn" VARCHAR, "dt" DATE)')
+    db.executemany('INSERT INTO "dw"."user" VALUES (?, ?, ?)', rows)
+    [duck] = sqlglot.transpile(sql, read="trino", write="duckdb")
+    return db.sql(duck).fetchone()[0]

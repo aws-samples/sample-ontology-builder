@@ -317,7 +317,7 @@ def test_a_name_found_in_the_concepts_table_is_that_row():
         "b1-",
     )
     [asked] = lookups(known, part.entities)
-    assert 'lower(trim(CAST("kr_nm" AS varchar))) IN (' in asked.sql and "'kr'" in asked.sql
+    assert 'lower(trim(cast("kr_nm" as varchar))) in (' in asked.sql.lower() and "'kr'" in asked.sql
     assert "pop" not in asked.sql
     resolved = resolve(
         [part], known, "p", lambda _: QueryResult(["cd", "kr_nm"], [["KR", "한국"]], 0)

@@ -14,14 +14,22 @@ import re
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
+from sqlglot import exp
+
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.analysis.link import key_sql
-from knoria_core.analysis.profile import ident
 from knoria_core.knowledge.concepts import uniqueness_candidates
 from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
-from knoria_core.knowledge.sql import LiteralError, condition_sql, metric_sql, partition_sql
+from knoria_core.knowledge.sql import LiteralError, condition, metric_sql, newest_partition
+from knoria_core.sqltree import all_of, render
+from knoria_core.sqltree import table as table_ref
 
 _UNSEEN = re.compile(r"^(?P<column>\w+)에 없는 값 '(?P<value>.*)'$")
+
+
+def _count(table: TableKnowledge, where: list[exp.Expression]) -> str:
+    query = exp.select("count(*)").from_(table_ref(table.database, table.name))
+    return render(query.where(all_of(where)))
 
 
 def _verify(
@@ -35,15 +43,11 @@ def _verify(
             continue
         table = snapshot.table(metric.table)
         try:
-            where = [condition_sql(table, unseen["column"], "=", unseen["value"])]
+            where = [condition(table, unseen["column"], "=", unseen["value"])]
         except LiteralError as error:
             problems.append(f"필터 값이 컬럼 타입과 맞지 않음: {error}")
             continue
-        where += partition_sql(table)
-        sql = (
-            f"SELECT count(*) FROM {ident(table.database)}.{ident(table.name)} "
-            f"WHERE {' AND '.join(where)}"
-        )
+        sql = _count(table, [*where, *newest_partition(table)])
         try:
             found = int(query(sql).rows[0][0] or 0)
         except QueryFailed as error:
@@ -75,12 +79,11 @@ MAX_KEY_TRIES = 5
 
 
 def _unique(table: TableKnowledge, key: list[str], query: Callable[[str], QueryResult]) -> bool:
-    where = partition_sql(table)
-    sql = (
-        f"SELECT count(*), count(DISTINCT {key_sql(key)}) "
-        f"FROM {ident(table.database)}.{ident(table.name)}"
-        + (f" WHERE {' AND '.join(where)}" if where else "")
+    where = all_of(newest_partition(table))
+    counting = exp.select("count(*)", f"count(DISTINCT {key_sql(key)})").from_(
+        table_ref(table.database, table.name)
     )
+    sql = render(counting.where(where) if where is not None else counting)
     try:
         rows, distinct = (int(v or 0) for v in query(sql).rows[0])
     except QueryFailed:
@@ -103,11 +106,7 @@ def _verify_key(table: TableKnowledge, query: Callable[[str], QueryResult]) -> T
 
 def _excluded_rows(table: TableKnowledge, column: str, value: str, query) -> int | None:
     try:
-        where = [condition_sql(table, column, "=", value), *partition_sql(table)]
-        sql = (
-            f"SELECT count(*) FROM {ident(table.database)}.{ident(table.name)} "
-            f"WHERE {' AND '.join(where)}"
-        )
+        sql = _count(table, [condition(table, column, "=", value), *newest_partition(table)])
         return int(query(sql).rows[0][0] or 0)
     except QueryFailed, LiteralError:
         return None

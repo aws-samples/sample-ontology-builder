@@ -1,0 +1,100 @@
+"""Compile a QuerySpec to one SQL statement, deterministically, as a sqlglot tree.
+
+- The base table is the table of the measures (single.py); measures of different tables
+  are each computed on their own and met on the breakdown (across.py).
+- Figures made after aggregating (derived, moved in time, compared, n per group, filled
+  in) wrap the aggregated query (post.py); a query over another aggregates the rows the
+  inner one made (over.py); a funnel counts subjects step by step (funnel.py).
+- Whether a subject has rows in another table is one notion, used as a condition, a
+  breakdown or a figure's own condition (elsewhere.py).
+"""
+
+from dataclasses import replace
+
+from sqlglot import exp
+
+from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.knowledge.sql import LiteralError
+from knoria_core.query.compiler.across import across_query
+from knoria_core.query.compiler.funnel import compile_funnel
+from knoria_core.query.compiler.knowledge import join_path, measure_tables
+from knoria_core.query.compiler.over import over_query
+from knoria_core.query.compiler.post import needs_post, post_query
+from knoria_core.query.compiler.result import Compiled, CompileError
+from knoria_core.query.compiler.single import OneTable
+from knoria_core.query.spec import QuerySpec
+from knoria_core.sqltree import Names, render
+
+__all__ = ["CompileError", "Compiled", "compile_spec", "join_path", "measure_tables"]
+
+
+def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
+    try:
+        return _compile(snapshot, spec, Names())
+    except LiteralError as error:
+        # A value that does not fit its column (a word for a number): sent back, not run.
+        raise CompileError(f"조건 값이 컬럼의 타입에 맞지 않습니다: {error}") from error
+
+
+def _finished(built: tuple[exp.Select, Compiled]) -> Compiled:
+    query, said = built
+    return replace(said, sql=render(query))
+
+
+def _aggregated(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names
+) -> tuple[exp.Select, Compiled]:
+    """The measures aggregated by the breakdown, unordered and unlimited: a part of a
+    query around it."""
+    tables = measure_tables(snapshot, spec)
+    if len(tables) > 1:
+        return across_query(snapshot, spec, tables, names, whole=False)
+    table = OneTable(snapshot, spec, tables[0], names, part=True)
+    query = table.build()
+    return query, table.compiled(query)
+
+
+def _parts(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names
+) -> tuple[exp.Select, Compiled]:
+    """What figures made after aggregating are made from."""
+    if spec.over is not None:
+        return over_query(
+            snapshot, spec, names, lambda inner: _aggregated(snapshot, inner, names), part=True
+        )
+    return _aggregated(snapshot, spec, names)
+
+
+def _compile(snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names) -> Compiled:
+    if spec.answerable and spec.funnel is not None:
+        return compile_funnel(snapshot, spec, names)
+    if not spec.answerable or not (spec.measures or spec.dimensions):
+        raise CompileError(spec.reason or "무엇을 계산할지 정하지 못했습니다.")
+    if not spec.measures:
+        # Which ones, not how many: the breakdown's own values, listed.
+        if spec.over is not None:
+            raise CompileError("안쪽 질의 위에서는 목록만 뽑는 것을 아직 지원하지 않습니다.")
+        table = OneTable(snapshot, spec, spec.dimensions[0].table, names)
+        return table.compiled(table.build())
+    computed = [m.model_dump(exclude={"label"}) for m in spec.measures]
+    if any(m in computed[:i] for i, m in enumerate(computed)):
+        raise CompileError(
+            "이름만 다르고 계산이 같은 측정값이 있습니다. 조건은 질문 전체에 걸리니, 대상을 "
+            "나눠 비교하려면 측정값이 아니라 기준(dimension)으로 나누세요."
+        )
+    if needs_post(spec):
+        # Figures made after aggregating: derived, moved in time, compared, n per group.
+        return _finished(
+            post_query(snapshot, spec, names, lambda side: _parts(snapshot, side, names))
+        )
+    if spec.over is not None:
+        # A query over another: the inner one first, its rows aggregated again.
+        return _finished(
+            over_query(snapshot, spec, names, lambda inner: _aggregated(snapshot, inner, names))
+        )
+    tables = measure_tables(snapshot, spec)
+    if len(tables) > 1:
+        # Figures kept in different tables meet on their breakdown (drill-across).
+        return _finished(across_query(snapshot, spec, tables, names))
+    table = OneTable(snapshot, spec, tables[0], names)
+    return table.compiled(table.build())

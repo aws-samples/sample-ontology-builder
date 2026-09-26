@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.compile import CompileError, compile_spec
+from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.spec import QuerySpec
 
 HERE = Path(__file__).parent
