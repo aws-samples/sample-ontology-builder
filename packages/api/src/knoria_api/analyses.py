@@ -65,7 +65,8 @@ def list_analyses(
     sources: Sources,
     runs: Runs,
 ) -> AnalysisList:
-    require(projects, project_id, principal.sub, Role.VIEWER)
+    # A run names, counts and describes every table of the source: raw source information.
+    require_whole_data(projects, project_id, principal.sub)
     source_or_404(sources, project_id, source_id)
     ordered = sorted(runs.list(project_id, source_id), key=lambda r: r.started_at, reverse=True)
     return AnalysisList(analyses=ordered)
@@ -89,7 +90,7 @@ def get_analysis(
     projects: ProjectRepo,
     runs: Runs,
 ) -> AnalysisRun:
-    require(projects, project_id, principal.sub, Role.VIEWER)
+    require_whole_data(projects, project_id, principal.sub)
     return _run_or_404(runs, project_id, source_id, run_id)
 
 

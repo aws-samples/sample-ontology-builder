@@ -281,9 +281,13 @@ def _resolve(parts, chain, aliases, columns, column_of, whole_row) -> None:
 
 def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
     """The knowledge as one person may see it: without the tables and columns their
-    scope keeps them from, and everything built on them (joins, metrics, dictionaries,
-    concept bindings, what terms point at). What they are asked is planned on this, so
-    no answer is written over what they cannot read; guard_sql still checks the SQL."""
+    scope keeps them from, and everything built on them (joins, metrics and what was
+    proposed or declined for them, dictionaries, names beside keys, shared breakdowns
+    and subjects, concept bindings and the relations between what is left, what terms
+    point at). Every field is decided here, none passed through: the log of edits,
+    which describes any table in words of its own, is not shown. What they are asked
+    is planned on this, so no answer is written over what they cannot read; guard_sql
+    still checks the SQL."""
     if scope == EVERYTHING:
         return snapshot
     # A table whose partition key is denied is kept out whole: its newest data is found
@@ -329,6 +333,9 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
                     "key_columns": table.key_columns if keyed else [],
                     "key_verified": table.key_verified and keyed,
                     "unique_sets": [s for s in table.unique_sets if not denied & set(s)],
+                    "names": {
+                        k: n for k, n in table.names.items() if k not in denied and n not in denied
+                    },
                 }
             )
         )
@@ -338,19 +345,34 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
         if ok(j.child_table, *(c for c, _ in j.pairs), *(j.aligned_on or ()))
         and ok(j.parent_table, *(p for _, p in j.pairs), *(c for c, _ in j.parent_conditions))
     ]
-    metrics = [
-        m
-        for m in snapshot.metrics
-        if ok(m.table, m.target_column, m.time_column, *(f.column for f in m.filters))
-    ]
+
+    def computes(m) -> bool:
+        return ok(m.table, m.target_column, m.time_column, *(f.column for f in m.filters))
+
+    metrics = [m for m in snapshot.metrics if computes(m)]
     metric_ids = {m.id for m in metrics}
-    metrics = [m for m in metrics if m.divide_by is None or m.divide_by in metric_ids]
+    metrics = [
+        m.model_copy(
+            update={
+                "proposed": m.proposed if m.proposed and computes(m.proposed) else None,
+                "proposed_by": m.proposed_by if m.proposed and computes(m.proposed) else None,
+                "declined": [
+                    d
+                    for d in m.declined
+                    if ok(m.table, d.target_column, d.time_column, *(f.column for f in d.filters))
+                ],
+            }
+        )
+        for m in metrics
+        if m.divide_by is None or m.divide_by in metric_ids
+    ]
     concepts = []
     for concept in snapshot.concepts:
         bindings = [b for b in concept.bindings if ok(b.table, *b.columns)]
         if concept.bindings and not bindings:
             continue
-        concepts.append(concept.model_copy(update={"bindings": bindings}))
+        # What was found wrong with it is said of every binding it had.
+        concepts.append(concept.model_copy(update={"bindings": bindings, "problems": []}))
     names = {c.name for c in concepts}
     relations = [
         r
@@ -363,15 +385,25 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
         if term.refers and not refers:
             continue
         terms.append(term.model_copy(update={"refers": refers}))
+
+    def both(axis) -> bool:
+        return ok(axis.table, axis.column) and ok(axis.other_table, axis.other_column)
+
     seen = snapshot.model_copy(
         update={
             "tables": tables,
             "joins": joins,
+            "shared_axes": [a for a in snapshot.shared_axes if both(a)],
+            "shared_domains": [a for a in snapshot.shared_domains if both(a)],
             "code_domains": domains,
             "concepts": concepts,
             "concept_relations": relations,
+            "relation_types": [
+                r for r in snapshot.relation_types if r.domain in names and r.range in names
+            ],
             "metrics": metrics,
             "terms": terms,
+            "edits": [],
         }
     )
     seen._row_rules = _rules_seen(snapshot, {t.id: t for t in tables})

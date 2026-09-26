@@ -15,6 +15,7 @@ from knoria_api.access import Role, require, require_whole_data
 from knoria_api.analysis import start_run
 from knoria_api.artifacts import ArtifactStore
 from knoria_api.auth import CurrentPrincipal
+from knoria_api.knowledge_store import load_snapshot
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.source_store import (
     CaptureSummary,
@@ -24,6 +25,7 @@ from knoria_api.source_store import (
     load_catalog,
     save_catalog,
 )
+from knoria_core.query.firewall import EVERYTHING, DataScope, visible
 from knoria_core.sources import athena_glue
 from knoria_core.sources.athena_glue import AthenaGlueAccess, AthenaGlueConfig, SourceUnreachable
 from knoria_core.sources.catalog import Catalog
@@ -218,12 +220,66 @@ def create_source(
     return source
 
 
+def _seen_tables(request: Request, project_id: str, scope: DataScope) -> set[str] | None:
+    """The tables a member kept to part of the data sees; None: they see all."""
+    if scope == EVERYTHING:
+        return None
+    version = request.app.state.knowledge.active(project_id)
+    if version is None:
+        return set()
+    snapshot = visible(load_snapshot(request.app.state.artifacts, version), scope)
+    return {f"{t.source_id}/{t.id}" for t in snapshot.tables}
+
+
+def _as_seen(source: Source, role: Role, seen: set[str] | None) -> Source:
+    """A source as its reader may see it. How it is reached (the role, the results'
+    place, the workgroup) is for those who edit it; a member kept to part of the data
+    sees its databases, files and tables only as far as their tables go, and not its
+    last error, which may name any table."""
+    if role.allows(Role.EDITOR):
+        return source
+    ours = (
+        None
+        if seen is None
+        else {t.split("/", 1)[1] for t in seen if t.startswith(f"{source.id}/")}
+    )
+    config = source.config
+    if isinstance(config, AthenaGlueConfig):
+        fields = config.model_dump()
+        fields.update(role_arn="", region="", output_location="", workgroup="")
+        if ours is not None:
+            fields["databases"] = [
+                d for d in config.databases if any(t.startswith(f"{d}.") for t in ours)
+            ]
+        config = AthenaGlueConfig.model_construct(**fields)
+    elif ours is not None:
+        config = config.model_copy(
+            update={
+                "tables": [
+                    t for t in config.tables if f"{config.glue_database}.{t.table_name}" in ours
+                ]
+            }
+        )
+    update: dict[str, Any] = {"config": config}
+    if ours is not None:
+        update["last_error"] = ""
+        if source.capture:
+            update["capture"] = source.capture.model_copy(update={"table_count": len(ours)})
+    return source.model_copy(update=update)
+
+
 @router.get("")
 def list_sources(
-    project_id: str, principal: CurrentPrincipal, projects: ProjectRepo, sources: Sources
+    project_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    sources: Sources,
+    request: Request,
 ) -> SourceList:
-    require(projects, project_id, principal.sub, Role.VIEWER)
-    return SourceList(sources=sorted(sources.list(project_id), key=lambda s: s.created_at))
+    _, role = require(projects, project_id, principal.sub, Role.VIEWER)
+    seen = _seen_tables(request, project_id, projects.scope_of(project_id, principal.sub))
+    listed = sorted(sources.list(project_id), key=lambda s: s.created_at)
+    return SourceList(sources=[_as_seen(s, role, seen) for s in listed])
 
 
 def source_or_404(sources: SourceRepository, project_id: str, source_id: str) -> Source:
@@ -240,9 +296,11 @@ def get_source(
     principal: CurrentPrincipal,
     projects: ProjectRepo,
     sources: Sources,
+    request: Request,
 ) -> Source:
-    require(projects, project_id, principal.sub, Role.VIEWER)
-    return source_or_404(sources, project_id, source_id)
+    _, role = require(projects, project_id, principal.sub, Role.VIEWER)
+    seen = _seen_tables(request, project_id, projects.scope_of(project_id, principal.sub))
+    return _as_seen(source_or_404(sources, project_id, source_id), role, seen)
 
 
 @router.get("/{source_id}/catalog")

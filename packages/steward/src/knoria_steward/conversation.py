@@ -111,6 +111,10 @@ def _about(services: Services, project_id: str, user: str, about: TurnAbout) -> 
         if concept is None:
             raise HTTPException(404, "개념을 찾을 수 없습니다.")
         return ChatAbout(kind="concept", id=concept.name, title=concept.label)
+    # Documents describe every table: a member kept to part of the data is not shown
+    # one, nor its name, as the API refuses them (require_whole_data).
+    if services.projects.scope_of(project_id, user) != EVERYTHING:
+        raise HTTPException(403, "데이터 일부만 볼 수 있는 멤버는 문서를 볼 수 없습니다.")
     document = services.documents.get(project_id, about.id)
     if document is None:
         raise HTTPException(404, "문서를 찾을 수 없습니다.")
