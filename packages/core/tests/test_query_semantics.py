@@ -443,3 +443,49 @@ def test_the_first_n_of_each_group_are_ranked_within_it():
         top_per_group=TopPerGroup(dimension=0, n=1),
     )
     assert sorted(run(PLAY, spec, PLAY_ROWS)) == [("a", "sword", 9.0), ("b", "bow", 7.0)]
+
+
+def test_a_name_through_a_composite_key_never_splits_one_code_into_groups():
+    sales = table(
+        "m.sales",
+        [
+            column("market_cd", "string", "code"),
+            column("game_id", "string", "code"),
+            column("amt", "double", "measure"),
+        ],
+    )
+    codes = table(
+        "m.codes",
+        [
+            column("cd", "string", "identifier"),
+            column("service", "string", "identifier"),
+            column("name", "string", "attribute"),
+        ],
+        role="dictionary",
+        names={"cd": "name"},
+    )
+    shop = snapshot(
+        [sales, codes],
+        [join("m.sales", "m.codes", ("market_cd", "cd"), ("game_id", "service"))],
+    )
+    rows = {
+        "m.sales": [("PC", "a", 1.0), ("PC", "b", 2.0)],
+        # Named for one game only: its name depends on the game as well as the code.
+        "m.codes": [("PC", "a", "PC 마켓")],
+    }
+    by_market = QuerySpec(
+        answerable=True,
+        measures=[Measure(aggregation="sum", table="m.sales", column="amt", label="매출")],
+        dimensions=[Dimension(table="m.sales", column="market_cd", label="마켓")],
+    )
+    assert run(shop, by_market, rows) == [("PC", 3.0)]
+    # Grouped by the game too, the name is the pair's: shown beside it.
+    both = by_market.model_copy(
+        update={
+            "dimensions": [
+                *by_market.dimensions,
+                Dimension(table="m.sales", column="game_id", label="게임"),
+            ]
+        }
+    )
+    assert set(run(shop, both, rows)) == {("PC", None, "b", 2.0), ("PC", "PC 마켓", "a", 1.0)}
