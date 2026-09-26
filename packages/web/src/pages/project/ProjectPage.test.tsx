@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, vi } from 'vitest';
@@ -69,6 +69,7 @@ function renderPage(
   role = 'owner',
   questions: Question[] = [],
   analyses: unknown[] = [],
+  entry = '/projects/p1',
 ) {
   vi.stubGlobal(
     'fetch',
@@ -124,7 +125,7 @@ function renderPage(
     }),
   );
   const router = createMemoryRouter([{ path: '/projects/:projectId', element: <WithHeader /> }], {
-    initialEntries: ['/projects/p1'],
+    initialEntries: [entry],
   });
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -306,4 +307,21 @@ test('a value the question left open is chosen for that question alone', async (
   await userEvent.click(screen.getAllByRole('radio')[0]);
   await userEvent.click(screen.getByRole('button', { name: '답하기' }));
   await vi.waitFor(() => expect(replies).toEqual([{ option: 0, remember: false }]));
+});
+
+test('a window is part of the address: a link opens it, back closes it', async () => {
+  const linked = renderPage([], 'owner', [], [], '/projects/p1?open=documents');
+  expect(await screen.findByRole('dialog', { name: '문서' })).toBeInTheDocument();
+  linked.dispose();
+  cleanup();
+
+  const router = renderPage([]);
+  await userEvent.click(await screen.findByRole('button', { name: '소스 보기' }));
+  expect(router.state.location.search).toBe('?open=directory');
+  // Moving inside the window keeps one entry: back closes it.
+  await userEvent.click(screen.getByRole('button', { name: '문서 보기' }));
+  expect(router.state.location.search).toBe('?open=documents');
+  await act(() => router.navigate(-1));
+  expect(router.state.location.search).toBe('');
+  await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 });
