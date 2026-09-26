@@ -16,6 +16,7 @@ from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.answer import goes_on
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables, same_result
 from knoria_core.query.path import Fallthrough, PathAnswer
+from knoria_core.query.spec import QuerySpec
 
 SAMPLE_ROWS = 5
 
@@ -59,6 +60,8 @@ class CaseResult(BaseModel):
     status: str  # the answer's status, or "gold_failed" / "no_gold"
     match: bool
     sql: str = ""
+    # The QuerySpec the question was read as.
+    spec: QuerySpec | None = None
     message: str = ""
     gold_rows: int = 0
     answer_rows: int = 0
@@ -201,6 +204,7 @@ def _case(
             "status": answer.status,
             "match": matched,
             "sql": answer.sql,
+            "spec": answer.spec,
             "message": answer.message,
             "gold_rows": len(gold.rows),
             "answer_rows": len(rows),

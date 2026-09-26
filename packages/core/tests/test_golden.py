@@ -1,0 +1,68 @@
+"""What the compiler returns, against the results recorded for each spec (golden/).
+
+The committed corpus holds every spec the tests compile, over the tests' own knowledge.
+A local corpus of real questions (docs/local/golden/live.json, not committed: it names
+a customer's tables) is read too when it is there. A case matches when the compiler
+refuses what it refused, or returns the same rows (in any order), notes, name and code
+columns.
+"""
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.query.compile import CompileError, compile_spec
+from knoria_core.query.spec import QuerySpec
+
+HERE = Path(__file__).parent
+sys.path.insert(0, str(HERE / "golden"))
+from harness import load, run  # noqa: E402
+
+CORPORA = [HERE / "golden" / "compiler.json", HERE.parents[2] / "docs/local/golden/live.json"]
+
+
+def _cases():
+    for path in CORPORA:
+        if not path.exists():
+            continue
+        corpus = json.loads(path.read_text(encoding="utf-8"))
+        for case_id, case in corpus["cases"].items():
+            yield pytest.param(corpus, case_id, case, id=f"{path.stem}:{case_id}")
+
+
+_DBS: dict[tuple[int, str], object] = {}
+
+
+def _db(corpus, snapshot_key: str, snapshot: KnowledgeSnapshot):
+    found = _DBS.get((id(corpus), snapshot_key))
+    if found is None:
+        found = _DBS[(id(corpus), snapshot_key)] = load(corpus["data"][snapshot_key], snapshot)
+    return found
+
+
+def _sorted(rows):
+    return sorted(json.dumps(r, default=str) for r in rows)
+
+
+@pytest.mark.parametrize("corpus, case_id, case", list(_cases()))
+def test_the_compiler_returns_what_it_returned(corpus, case_id, case):
+    snapshot_key = case_id.split(":")[0]
+    snapshot = KnowledgeSnapshot.model_validate(corpus["snapshots"][snapshot_key])
+    spec = QuerySpec.model_validate(case["spec"])
+    expect = case["expect"]
+    if "compile_error" in expect:
+        with pytest.raises(CompileError):
+            compile_spec(snapshot, spec)
+        return
+    compiled = compile_spec(snapshot, spec)
+    got = run(_db(corpus, snapshot_key, snapshot), compiled.sql)
+    assert "error" not in got, got["error"]
+    assert _sorted(got["rows"]) == _sorted(expect["rows"])
+    assert compiled.notes == expect["notes"]
+    assert compiled.code_columns == expect["code_columns"]
+    assert compiled.name_columns == expect["name_columns"]
+    assert compiled.labels == expect["labels"]
+    assert compiled.base_table == expect["base_table"]
