@@ -1,3 +1,6 @@
+import logging
+import time
+
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
@@ -71,6 +74,8 @@ from knoria_api.settings import Settings, get_settings
 from knoria_api.source_store import DynamoSourceRepository, InMemorySourceRepository
 from knoria_api.verified_store import DynamoVerifiedRepository, InMemoryVerifiedRepository
 from knoria_core.analysis.athena import AthenaTarget
+
+log = logging.getLogger(__name__)
 
 
 def create_app(
@@ -240,6 +245,24 @@ def create_app(
             )
         )
     )
+
+    @app.middleware("http")
+    async def _logged(request: Request, call_next):
+        """One line per request: the route (its template, not the ids in it), how it went."""
+        started = time.monotonic()
+        response = await call_next(request)
+        route = request.scope.get("route")
+        log.info(
+            "request",
+            extra={
+                "method": request.method,
+                "route": getattr(route, "path", request.url.path),
+                "status": response.status_code,
+                "ms": int((time.monotonic() - started) * 1000),
+                "project": request.path_params.get("project_id", ""),
+            },
+        )
+        return response
 
     @app.exception_handler(VersionConflict)
     def _conflict(_request: Request, _error: VersionConflict) -> JSONResponse:

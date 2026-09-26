@@ -301,6 +301,26 @@ describe('app', () => {
     });
   });
 
+  test('failures are alarmed, functions traced and runs logged', () => {
+    const alarms = Object.values(app.findResources('AWS::CloudWatch::Alarm'));
+    // Errors and throttles of five functions, three kinds of run, the API's 5xx.
+    expect(alarms).toHaveLength(5 * 2 + 3 + 1);
+    expect(alarms.every((a) => JSON.stringify(a.Properties.AlarmActions).includes('Alarms'))).toBe(
+      true,
+    );
+    const functions = Object.values(app.findResources('AWS::Lambda::Function')).filter((f) =>
+      String(f.Properties.Handler ?? '').startsWith('knoria_api'),
+    );
+    expect(functions.every((f) => f.Properties.TracingConfig?.Mode === 'Active')).toBe(true);
+    const machines = Object.values(app.findResources('AWS::StepFunctions::StateMachine'));
+    expect(machines).toHaveLength(3);
+    for (const machine of machines) {
+      expect(machine.Properties.TracingConfiguration).toEqual({ Enabled: true });
+      expect(machine.Properties.LoggingConfiguration.Level).toBe('ERROR');
+      expect(machine.Properties.LoggingConfiguration.IncludeExecutionData).toBe(false);
+    }
+  });
+
   test('the local dev server is an allowed OAuth callback', () => {
     app.hasResourceProperties('AWS::Cognito::UserPoolClient', {
       CallbackURLs: Match.arrayWith(['http://localhost:4400/']),

@@ -11,6 +11,7 @@ ORC columns). One such column fails the whole query, so on failure the column
 set is bisected until the unreadable columns are isolated.
 """
 
+import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -21,6 +22,8 @@ from pydantic import BaseModel
 
 from knoria_core.analysis.athena import AthenaTarget, QueryFailed, run_query
 from knoria_core.sources.catalog import Column, Table
+
+log = logging.getLogger(__name__)
 
 SAMPLE_ROWS = 5000
 VALUES_PER_COLUMN = 250
@@ -229,6 +232,7 @@ def profile_table(
     try:
         result.partition = pin_partition(session, table)
     except Exception as error:
+        log.exception("profile_table failed")
         return result.model_copy(update={"status": "failed", "error": f"partitions: {error}"})
     where = partition_filter(table, result.partition)
     try:

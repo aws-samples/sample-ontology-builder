@@ -20,6 +20,7 @@ import {
   Architecture,
   DockerImageCode,
   DockerImageFunction,
+  Tracing,
   type IFunction,
 } from 'aws-cdk-lib/aws-lambda';
 import { Platform } from 'aws-cdk-lib/aws-ecr-assets';
@@ -30,6 +31,7 @@ import {
   DefinitionBody,
   Fail,
   JsonPath,
+  LogLevel,
   Map as MapState,
   Parallel,
   StateMachine,
@@ -48,6 +50,7 @@ import { SubnetType, type ISecurityGroup, type IVpc } from 'aws-cdk-lib/aws-ec2'
 import { BlockPublicAccess, Bucket, BucketEncryption, type IBucket } from 'aws-cdk-lib/aws-s3';
 import { BucketDeployment, Source } from 'aws-cdk-lib/aws-s3-deployment';
 import type { Construct } from 'constructs';
+import { Monitoring } from '../constructs/monitoring.js';
 import { PythonFunction } from '../constructs/python-function.js';
 
 export interface AppStackProps extends StackProps {
@@ -66,6 +69,8 @@ export interface AppStackProps extends StackProps {
   trustedRoleArns?: string[];
   /** Who writes the QuerySpec (knoria_core.query.engines); default "llm". */
   specEngine?: string;
+  /** Where alarms are emailed; none: they go to the topic only. */
+  alarmEmail?: string;
   /** Bedrock model (inference profile) used by analysis. */
   llmModelId: string;
   graph: {
@@ -114,6 +119,13 @@ export class AppStack extends Stack {
       cognitoDomain: { domainPrefix: `knoria-login-${this.account}` },
     });
 
+    // A run's failures, kept a month (execution data left out: it names customer tables).
+    const machineLogs = (name: string) =>
+      new LogGroup(this, `${name}RunLogs`, {
+        retention: RetentionDays.ONE_MONTH,
+        removalPolicy: RemovalPolicy.DESTROY,
+      });
+
     // Web: a private bucket served only through CloudFront.
     const site = new Bucket(this, 'Site', {
       blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
@@ -142,6 +154,7 @@ export class AppStack extends Stack {
       removalPolicy: RemovalPolicy.DESTROY,
     });
     const apiFunction = new PythonFunction(this, 'ApiFunction', {
+      tracing: Tracing.ACTIVE,
       repoRoot: props.repoRoot,
       uvPackage: 'knoria-api',
       handler: 'knoria_api.lambda_handler.handler',
@@ -170,6 +183,7 @@ export class AppStack extends Stack {
     // An imported role cannot take AWS managed policies, so grant logging directly.
     workerLogs.grantWrite(workerRole);
     const worker = new PythonFunction(this, 'AnalysisWorker', {
+      tracing: Tracing.ACTIVE,
       repoRoot: props.repoRoot,
       uvPackage: 'knoria-api',
       handler: 'knoria_api.workers.analysis_worker.handler',
@@ -234,6 +248,7 @@ export class AppStack extends Stack {
       removalPolicy: RemovalPolicy.DESTROY,
     });
     const graphLoader = new PythonFunction(this, 'GraphLoader', {
+      tracing: Tracing.ACTIVE,
       repoRoot: props.repoRoot,
       uvPackage: 'knoria-api',
       handler: 'knoria_api.workers.graph_loader.handler',
@@ -266,6 +281,7 @@ export class AppStack extends Stack {
     // The graph read at answer time: what the documents say about an answer. Its own
     // role reads the graph and nothing else.
     const graphReader = new PythonFunction(this, 'GraphReader', {
+      tracing: Tracing.ACTIVE,
       repoRoot: props.repoRoot,
       uvPackage: 'knoria-api',
       handler: 'knoria_api.workers.graph_reader.handler',
@@ -324,6 +340,12 @@ export class AppStack extends Stack {
         ),
       );
     const analysis = new StateMachine(this, 'Analysis', {
+      tracingEnabled: true,
+      logs: {
+        destination: machineLogs('Analysis'),
+        level: LogLevel.ERROR,
+        includeExecutionData: false,
+      },
       definitionBody: DefinitionBody.fromChainable(pipeline),
       timeout: Duration.hours(2),
     });
@@ -473,6 +495,12 @@ export class AppStack extends Stack {
         ),
       );
     const csvImport = new StateMachine(this, 'CsvImport', {
+      tracingEnabled: true,
+      logs: {
+        destination: machineLogs('CsvImport'),
+        level: LogLevel.ERROR,
+        includeExecutionData: false,
+      },
       definitionBody: DefinitionBody.fromChainable(csvPipeline),
       timeout: Duration.hours(2),
     });
@@ -493,6 +521,7 @@ export class AppStack extends Stack {
       removalPolicy: RemovalPolicy.DESTROY,
     });
     const ocr = new DockerImageFunction(this, 'DocumentOcr', {
+      tracing: Tracing.ACTIVE,
       code: DockerImageCode.fromImageAsset(path.join(props.repoRoot, 'packages/ocr'), {
         platform: Platform.LINUX_ARM64,
       }),
@@ -560,6 +589,12 @@ export class AppStack extends Stack {
         ),
       );
     const documentAnalysis = new StateMachine(this, 'DocumentAnalysis', {
+      tracingEnabled: true,
+      logs: {
+        destination: machineLogs('DocumentAnalysis'),
+        level: LogLevel.ERROR,
+        includeExecutionData: false,
+      },
       definitionBody: DefinitionBody.fromChainable(documentPipeline),
       timeout: Duration.hours(2),
     });
@@ -766,7 +801,19 @@ export class AppStack extends Stack {
       distributionPaths: ['/*'],
     });
 
+    const monitoring = new Monitoring(this, 'Monitoring', { email: props.alarmEmail });
+    monitoring.watchFunction('Api', apiFunction);
+    monitoring.watchFunction('Worker', worker);
+    monitoring.watchFunction('GraphLoader', graphLoader);
+    monitoring.watchFunction('GraphReader', graphReader);
+    monitoring.watchFunction('DocumentOcr', ocr);
+    monitoring.watchMachine('Analysis', analysis);
+    monitoring.watchMachine('CsvImport', csvImport);
+    monitoring.watchMachine('DocumentAnalysis', documentAnalysis);
+    monitoring.watchApi(httpApi);
+
     new CfnOutput(this, 'AppUrl', { value: appUrl });
+    new CfnOutput(this, 'AlarmTopicArn', { value: monitoring.topic.topicArn });
     new CfnOutput(this, 'UserPoolId', { value: userPool.userPoolId });
     new CfnOutput(this, 'ClientId', { value: client.userPoolClientId });
     new CfnOutput(this, 'StewardRuntimeArn', { value: steward.agentRuntimeArn });

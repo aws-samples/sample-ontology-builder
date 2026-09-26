@@ -8,6 +8,7 @@ their results compared, so a reviewer sees "12 read, 2 answer differently" with 
 numbers, and a confirmed question that would change is called out before it does.
 """
 
+import logging
 from concurrent.futures import ThreadPoolExecutor, wait
 from typing import Annotated
 
@@ -28,6 +29,8 @@ from knoria_core.analysis.athena import QueryResult
 from knoria_core.knowledge.edit import Change, EditError, apply_changes
 from knoria_core.knowledge.impact import Asked, Reached, Reread, reached, reread
 from knoria_core.query.evaluate import same_result
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/projects/{project_id}/knowledge/impact", tags=["knowledge"])
 
@@ -107,6 +110,7 @@ def _compare(run, reading: Reread) -> Compared:
         before = run(reading.table, reading.before_sql)
         after = run(reading.table, reading.after_sql)
     except Exception as error:
+        log.exception("_compare failed")
         return Compared(error=f"{type(error).__name__}: {error}"[:300])
     return Compared(
         columns=after.columns,

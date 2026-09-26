@@ -1,11 +1,13 @@
 """Worker Lambda. `action` selects a stage of analysis, CSV import or document analysis,
 or answers a question."""
 
+import logging
 import time
 from datetime import datetime
 from functools import cache
 from typing import Any
 
+from knoria_api import logs
 from knoria_api.analysis import Pipeline, capped_query, source_query
 from knoria_api.analysis_store import DynamoAnalysisRepository
 from knoria_api.artifacts import S3ArtifactStore
@@ -38,6 +40,9 @@ from knoria_core.analysis.athena import AthenaTarget, QueryFailed, QueryResult
 from knoria_core.knowledge.steward import MeasureInput
 from knoria_core.query.evaluate import same_result
 from knoria_core.query.firewall import EVERYTHING, guard_sql, source_columns
+
+log = logging.getLogger(__name__)
+logs.configure()
 
 
 @cache
@@ -217,6 +222,7 @@ def _compare(event: dict[str, Any]) -> dict[str, Any]:
             same_as_answer=same,
         )
     except Exception as error:
+        log.exception("_compare failed")
         run = OntopRun(status="failed", message=f"{type(error).__name__}: {error}"[:500])
     run.elapsed_ms = int((time.monotonic() - started) * 1000)
     latest = runner.questions.get(question.project_id, question.id) or question
@@ -292,4 +298,16 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     action = event.pop("action", None)
     if action not in ACTIONS:
         raise ValueError(f"unknown action: {action!r}")
-    return ACTIONS[action]()(event)
+    said = {"action": action, "project": event.get("project_id", "")}
+    started = time.monotonic()
+    try:
+        done = ACTIONS[action]()(event)
+    except Exception:
+        log.exception("action failed", extra=said | {"ms": _since(started), "outcome": "raised"})
+        raise
+    log.info("action", extra=said | {"ms": _since(started), "outcome": "done"})
+    return done
+
+
+def _since(started: float) -> int:
+    return int((time.monotonic() - started) * 1000)

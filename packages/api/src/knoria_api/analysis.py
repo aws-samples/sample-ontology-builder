@@ -7,6 +7,7 @@ records they write are the same.
 
 import contextlib
 import json
+import logging
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -51,6 +52,8 @@ from knoria_core.knowledge.verify import (
     verify_metrics,
 )
 from knoria_core.sources.catalog import Table
+
+log = logging.getLogger(__name__)
 
 ProfileFn = Callable[[Source, Table, ScanMeter], TableProfile]
 InterpretFn = Callable[
@@ -416,6 +419,7 @@ class InlineStarter:
                 }
             )
         except Exception as error:
+            log.exception("start failed")
             self._pipeline.fail(
                 {**ids, "error": {"Error": type(error).__name__, "Cause": str(error)}}
             )
@@ -447,6 +451,7 @@ def start_run(
     try:
         starter.start(run)
     except Exception as error:
+        log.exception("start_run failed")
         runs.put(
             run.model_copy(
                 update={

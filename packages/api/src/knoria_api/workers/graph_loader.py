@@ -7,18 +7,24 @@ half written or two versions mixed.
 """
 
 import json
+import logging
 import os
 from typing import Any
 
 from rdflib import Graph
 
-from knoria_api import graph
+from knoria_api import graph, logs
 from knoria_api.artifacts import S3ArtifactStore
 from knoria_api.knowledge_store import DynamoKnowledgeRepository
 from knoria_api.settings import get_settings
 from knoria_core.documents.evidence import document_graph_name, graph_name
 
+log = logging.getLogger(__name__)
+
 CHUNK = 2000
+
+
+logs.configure()
 
 
 def load(endpoint: str, name: str, turtle: str) -> int:
@@ -84,6 +90,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             drop_others(endpoint, graph_name(project_id, kind), {name})
         repo.put_version(version.model_copy(update={"graph_loaded": True, "graph_error": ""}))
     except Exception as error:
+        log.exception("handler failed")
         repo.put_version(version.model_copy(update={"graph_error": str(error)[:1000]}))
         return {"loaded": False, "error": str(error)[:500]}
     return {"loaded": True, "triples": json.dumps(counts)}

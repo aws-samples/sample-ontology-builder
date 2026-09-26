@@ -10,6 +10,7 @@ version by an editor.
 
 import contextlib
 import json
+import logging
 import uuid
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -82,6 +83,8 @@ from knoria_core.sqltree import column as col
 from knoria_core.sqltree import render
 from knoria_core.sqltree import table as table_ref
 
+log = logging.getLogger(__name__)
+
 # How many answers to one question's clarifications are followed back.
 _MOST_REPLIES = 6
 
@@ -137,6 +140,7 @@ class QuestionRunner:
         try:
             finished = self._answer(question)
         except Exception as error:
+            log.exception("run failed")
             # Recorded, not raised: a retried question would run its query twice.
             finished = question.model_copy(update={"status": "failed", "error": str(error)[:1000]})
         finished.finished_at = datetime.now(UTC)
@@ -558,6 +562,7 @@ def _start(questions: QuestionRepository, starter: QuestionStarter, question: Qu
     try:
         starter.start(question)
     except Exception as error:
+        log.exception("_start failed")
         questions.put(
             question.model_copy(
                 update={"status": "failed", "error": f"could not start: {error}"[:1000]}
