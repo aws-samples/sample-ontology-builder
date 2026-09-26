@@ -492,3 +492,32 @@ def test_what_documents_say_about_an_answer_is_read_from_their_graphs():
     )
     with pytest.raises(ValueError):
         evidence_sparql([name], ["urn:knoria:p:x> } DROP ALL {"], [])
+
+
+def test_evidence_in_the_answers_words_comes_before_other_things_said_about_its_instances():
+    from knoria_core.documents.evidence import read_evidence
+
+    game = "urn:knoria:p:entity/game/G"
+
+    def row(kind, text, of):
+        return {
+            "doc": {"value": "urn:knoria:p:document/d1"},
+            "name": {"value": "memo.md"},
+            "kind": {"value": kind},
+            "text": {"value": text},
+            "quote": {"value": text},
+            "segment": {"value": "0"},
+            "of": {"value": of},
+        }
+
+    rows = [row("fact", f"게임 소식 {i}", game) for i in range(5)] + [
+        row("fact", "8월 매출이 가장 높았다", game),
+        row("metric", "ARPPU는 매출을 결제 유저 수로 나눈 값", "ARPPU"),
+    ]
+    found = read_evidence(rows, ["ARPPU", "매출"])
+    assert [e.text for e in found[:2]] == [
+        "ARPPU는 매출을 결제 유저 수로 나눈 값",
+        "8월 매출이 가장 높았다",
+    ]
+    # Of what is said about the game in other words, a few.
+    assert len(found) == 2 + 3

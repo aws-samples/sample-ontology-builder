@@ -2690,3 +2690,20 @@ def test_a_column_written_as_text_is_read_as_that_column_and_the_data_newest_day
     model = FakeModel(by_country().model_dump(mode="json"))
     to_spec("국가별 매출", SNAPSHOT, model, "m", date(2026, 9, 24))
     assert '"data_until": "2026-07-29"' in model.calls[0]["messages"][-1]["content"][0]["text"]
+
+
+def test_the_reader_is_told_what_a_published_metric_computes():
+    from knoria_core.query.review import read_of
+
+    read = read_of(by_country(), SNAPSHOT)
+    [revenue] = read["metric_definitions"]
+    assert revenue == {
+        "id": "dw.sales.revenue",
+        "label": "revenue",
+        "computes": "sum(amt)",
+        "conditions": ["expt_yn = N"],
+    }
+    ad_hoc = by_country(
+        measures=[Measure(aggregation="sum", table="dw.sales", column="amt", label="합계")]
+    )
+    assert "metric_definitions" not in read_of(ad_hoc, SNAPSHOT)

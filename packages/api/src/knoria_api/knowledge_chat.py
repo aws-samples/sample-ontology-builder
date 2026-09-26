@@ -170,7 +170,11 @@ def apply_proposal(
     waiting = [pending_set(changes, project_id, i) for i in proposal.applies]
     change = _new_set(chat, proposal, principal.sub)
     sets = [*waiting, *([change] if change else [])]
-    applied = apply_sets(request, knowledge, artifacts, sets, principal.sub) if sets else []
+    applied = (
+        apply_sets(request.app.state.graph_loader, knowledge, artifacts, sets, principal.sub)
+        if sets
+        else []
+    )
     for decided in [*applied, *withdrawn]:
         changes.put(decided)
     return _recorded(

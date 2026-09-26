@@ -7,6 +7,7 @@ changes against the active version, so a proposal made against an older version 
 applied only if it still fits.
 """
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -54,9 +55,14 @@ def _active(knowledge, artifacts, project_id: str):
 
 
 def apply_sets(
-    request: Request, knowledge, artifacts, sets: list[ChangeSet], user: str
+    load_graph: Callable[[str, int], None],
+    knowledge,
+    artifacts,
+    sets: list[ChangeSet],
+    user: str,
 ) -> list[ChangeSet]:
-    """Apply `sets` in order as one new version; each is marked applied in it."""
+    """Apply `sets` in order as one new version, loaded into the graph by `load_graph`;
+    each is marked applied in it."""
     snapshot = _active(knowledge, artifacts, sets[0].project_id)
     edited = snapshot
     for change in sets:
@@ -75,7 +81,7 @@ def apply_sets(
         replaces=snapshot.version,
     )
     if version.version != snapshot.version:
-        _graph(request)(edited.project_id, version.version)
+        load_graph(edited.project_id, version.version)
     return [
         change.model_copy(
             update={
@@ -126,7 +132,7 @@ def propose(
         base_version=snapshot.version,
     )
     if body.apply:
-        [change] = apply_sets(request, knowledge, artifacts, [change], principal.sub)
+        [change] = apply_sets(_graph(request), knowledge, artifacts, [change], principal.sub)
     changes.put(change)
     return change
 
@@ -153,7 +159,11 @@ def apply(
 ) -> ChangeSet:
     require(projects, project_id, principal.sub, Role.EDITOR)
     [change] = apply_sets(
-        request, knowledge, artifacts, [pending_set(changes, project_id, change_id)], principal.sub
+        _graph(request),
+        knowledge,
+        artifacts,
+        [pending_set(changes, project_id, change_id)],
+        principal.sub,
     )
     changes.put(change)
     return change
@@ -180,7 +190,7 @@ def apply_together(
         (pending_set(changes, project_id, i) for i in dict.fromkeys(body.ids)),
         key=lambda c: c.created_at,
     )
-    applied = apply_sets(request, knowledge, artifacts, pending, principal.sub)
+    applied = apply_sets(_graph(request), knowledge, artifacts, pending, principal.sub)
     for change in applied:
         changes.put(change)
     return ChangeList(changes=applied)

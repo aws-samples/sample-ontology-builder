@@ -37,7 +37,7 @@ def graph_evidence(function_name: str, documents: DocumentRepository) -> Evidenc
             {"project_id": project_id, "graphs": graphs, "entities": entities, "words": words},
             read_timeout=30,
         )
-        return read_evidence(body["bindings"])
+        return read_evidence(body["bindings"], words)
 
     return read
 
