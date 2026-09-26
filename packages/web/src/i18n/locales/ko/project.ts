@@ -34,7 +34,7 @@ export default {
     read: ' · {{bytes}} 읽음',
     title: '이 답을 만든 과정',
     intent: '해석 (Intent)',
-    intentNote: '모델이 질문을 지식의 말로 옮긴 것',
+    intentNote: 'QuerySpec 엔진({{engine}})이 질문을 지식의 말로 옮긴 것',
     measures: '계산',
     dimensions: '기준',
     filters: '조건',

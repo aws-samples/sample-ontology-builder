@@ -2050,28 +2050,28 @@ def test_a_breakdown_by_a_tables_own_key_shows_the_name_it_holds_beside_it():
     assert "d0_name" not in compile_spec(snapshot, by_name).sql
 
 
-def test_an_answer_found_to_compute_another_thing_goes_on_and_an_unsure_reader_lets_it_be():
+def test_a_doubted_answer_is_read_again_by_the_spec_first_and_an_unsure_reader_lets_it_be():
     class Model(FakeModel):
-        def __init__(self, verdict):
+        def __init__(self, verdicts):
             super().__init__(by_country().model_dump(mode="json"))
-            self.verdict = verdict
+            self.verdicts = list(verdicts)
 
         def converse(self, **request):
             if request["toolConfig"]["tools"][0]["toolSpec"]["name"] == "record_review":
-                # The first answer read is the QuerySpec's; the ones after are let be.
-                reviewed = sum("record_review" in str(c.get("toolConfig")) for c in self.calls)
                 self.calls.append(request)
-                verdict = self.verdict if not reviewed else {"answers": True}
+                verdict = self.verdicts.pop(0) if self.verdicts else {"answers": True}
                 return {"output": {"message": {"content": [{"toolUse": {"input": verdict}}]}}}
             return super().converse(**request)
 
     later = [Path("direct", lambda *_: PathAnswer(status="answered", columns=["v"], rows=[["9"]]))]
+    doubt = {"answers": False, "problem": "건별 금액의 중앙값이지 대상별 합계가 아닙니다"}
 
-    def ask_with(verdict):
-        return answer(
+    def ask_with(verdicts):
+        model = Model(verdicts)
+        return model, answer(
             "국가별 매출",
             SNAPSHOT,
-            client=Model(verdict),
+            client=model,
             model_id="m",
             run_sql=lambda *_: result_rows(),
             today=date(2026, 9, 24),
@@ -2079,16 +2079,63 @@ def test_an_answer_found_to_compute_another_thing_goes_on_and_an_unsure_reader_l
             check=True,
         )
 
-    doubted = ask_with(
-        {"answers": False, "problem": "건별 금액의 중앙값이지 대상별 합계가 아닙니다"}
-    )
-    assert doubted.engine == "direct"
-    [fell] = doubted.fallthrough
+    # Doubted once: the spec engine reads the question again with the doubt, and its new
+    # reading holds; no later path is tried.
+    model, reread = ask_with([doubt])
+    assert (reread.engine, reread.spec_engine, reread.fallthrough) == ("queryspec", "llm", [])
+    retry = model.calls[2]["messages"][-1]["content"][0]["text"]
+    assert "건별 금액의 중앙값이지 대상별 합계가 아닙니다" in retry
+    # Doubted again: then it goes on like any other.
+    _, moved = ask_with([doubt, doubt])
+    assert moved.engine == "direct"
+    [fell] = moved.fallthrough
     assert (fell.kind, fell.reason) == ("doubted", "건별 금액의 중앙값이지 대상별 합계가 아닙니다")
     # A doubt that names nothing, or a reply out of shape, lets the answer be.
     for verdict in ({"answers": False, "problem": ""}, {"nonsense": 1}, {"answers": True}):
-        kept = ask_with(verdict)
+        _, kept = ask_with([verdict])
         assert (kept.engine, kept.fallthrough) == ("queryspec", [])
+
+
+def test_a_question_the_knowledge_does_not_hold_goes_to_no_later_path():
+    called = []
+    result = ask(
+        FakeModel({"answerable": False, "reason": "환불 사유를 담은 컬럼이 없습니다."}),
+        lambda *_: result_rows(),
+        [Path("direct", lambda *_: called.append(1) or PathAnswer(status="answered"))],
+    )
+    assert (result.status, result.message) == (
+        "not_answerable",
+        "환불 사유를 담은 컬럼이 없습니다.",
+    )
+    assert [f.kind for f in result.fallthrough] == ["not_answerable"] and called == []
+
+
+def test_the_spec_is_written_by_the_engine_the_deployment_chose():
+    from knoria_core.query.engines import ENGINES, Authored, spec_engine
+
+    class Fixed:
+        name = "fixed"
+
+        def author(self, request):
+            return Authored(by_country(), {"input": 1})
+
+    ENGINES["fixed"] = lambda client, model_id: Fixed()
+    try:
+        engine = spec_engine("fixed", client=None, model_id="m")
+        result = answer(
+            "국가별 매출",
+            SNAPSHOT,
+            client=None,
+            model_id="m",
+            run_sql=lambda *_: result_rows(),
+            today=date(2026, 9, 24),
+            engine=engine,
+        )
+    finally:
+        del ENGINES["fixed"]
+    assert (result.status, result.spec_engine, result.tokens) == ("answered", "fixed", {"input": 1})
+    with pytest.raises(ValueError, match="llm"):
+        spec_engine("nothing", client=None, model_id="m")
 
 
 def test_a_later_paths_answer_is_read_too_and_a_doubted_one_stands_only_for_want_of_another():

@@ -7,9 +7,11 @@
     uv run python scripts/knoria_ops.py ask <project_id> "<question>" ["<question>" ...]
     uv run python scripts/knoria_ops.py live-env   # env for a local API over deployed data
     uv run python scripts/knoria_ops.py evaluate <project_id> <cases.jsonl> [--out results.json]
+    uv run python scripts/knoria_ops.py gold-sheet <questions.json|jsonl> --out <cases.jsonl>
     uv run python scripts/knoria_ops.py document <project_id> <file> [--by <sub>]
 
-An evaluation case is one JSON line: {"id", "question", "gold_sql", "tags"}.
+An evaluation case is one JSON line: {"id", "question", "gold_sql", "gold_by", "as_of",
+"tags", "notes"} (docs/EVALUATION.md). A case without gold_sql is listed, not scored.
 
 Settings are read from the deployed API function's environment, so the script acts
 on exactly what the API sees. Runs with the operator's AWS credentials (AWS_PROFILE).
@@ -78,6 +80,9 @@ def main() -> None:
     document.add_argument("file")
     document.add_argument("--by", default="ops")
     commands.add_parser("live-env")
+    sheet = commands.add_parser("gold-sheet")
+    sheet.add_argument("questions")
+    sheet.add_argument("--out", required=True)
     evaluate = commands.add_parser("evaluate")
     evaluate.add_argument("project_id")
     evaluate.add_argument("cases")
@@ -100,6 +105,34 @@ def main() -> None:
             {"project_id": args.project_id, "version": published["version"]},
         )
         print("graph", graph)
+        return
+
+    if args.command == "gold-sheet":
+        # Questions for the customer's data team to write gold SQL for: one line each, the
+        # gold empty. Read from a list of cases, {"cases": [...]}, or JSON lines.
+        with open(args.questions, encoding="utf-8") as found:
+            text = found.read()
+        try:
+            loaded = json.loads(text)
+            cases = loaded["cases"] if isinstance(loaded, dict) else loaded
+        except ValueError:
+            cases = [json.loads(line) for line in text.splitlines() if line.strip()]
+        with open(args.out, "w", encoding="utf-8") as out:
+            for case in cases:
+                notes = " / ".join(
+                    str(case[k]) for k in ("expected", "review_focus", "notes") if case.get(k)
+                )
+                line = {
+                    "id": case["id"],
+                    "question": case["question"],
+                    "gold_sql": case.get("gold_sql", ""),
+                    "gold_by": case.get("gold_by", ""),
+                    "as_of": case.get("as_of"),
+                    "tags": case.get("tags", []),
+                    "notes": notes,
+                }
+                out.write(json.dumps(line, ensure_ascii=False) + "\n")
+        print(f"{len(cases)} questions -> {args.out}")
         return
 
     if args.command == "live-env":
@@ -144,7 +177,17 @@ def main() -> None:
             print(
                 f"{' '.join(engines)} | {cascade} {case['id']:<26} {case['status']:<15} {why[:70]}"
             )
-        total = len(report["cases"])
+        total = report.get("scored", len(report["cases"]))
+        unscored = len(report["cases"]) - total
+        if unscored:
+            print(f"{unscored} case(s) have no gold yet and are not scored")
+        gold_by = report.get("gold_by") or {}
+        print("Gold written by: " + ", ".join(f"{k} {v}" for k, v in gold_by.items()))
+        if set(gold_by) - {"customer"}:
+            print("  (gold not written by the customer is not independent of this system)")
+        for path, counts in (report.get("by_path") or {}).items():
+            answered, matched = counts["answered"], counts["matched"]
+            print(f"  cascade via {path:<10} answered {answered:>3}  matched {matched:>3}")
         if report.get("ontop_matched") is not None:
             print(f"Ontop EX {report['ontop_matched']}/{total}")
         if report.get("direct_matched") is not None:

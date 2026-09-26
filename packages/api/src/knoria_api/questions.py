@@ -14,7 +14,7 @@ import uuid
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated, Any, Protocol
 from zoneinfo import ZoneInfo
 
@@ -61,6 +61,7 @@ from knoria_core.knowledge.steward import Check, MeasureInput, measure
 from knoria_core.query.answer import Answer, answer
 from knoria_core.query.compile import _as_day
 from knoria_core.query.direct import answer_directly
+from knoria_core.query.engines import DEFAULT_ENGINE, spec_engine
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.firewall import (
     EVERYTHING,
@@ -120,6 +121,8 @@ class QuestionRunner:
     direct: bool = True
     # Whether an answer the QuerySpec gave is read once more against its question.
     review: bool = True
+    # Who writes the QuerySpec (knoria_core.query.engines).
+    spec_engine: str = DEFAULT_ENGINE
 
     def run(self, event: dict[str, Any]) -> dict[str, Any]:
         question = self.questions.get(event["project_id"], event["question_id"])
@@ -309,15 +312,19 @@ class QuestionRunner:
         answered: list[dict[str, str]] | None = None,
         later: Sequence[Path] = (),
         on_path: Callable[[str], None] | None = None,
+        today: date | None = None,
     ) -> Answer:
+        """`today`: the day relative dates count from; None: today where the users are."""
         snapshot = self.with_newest(project_id, snapshot)
+        client = self.model_client()
         return answer(
             text,
             snapshot,
-            client=self.model_client(),
+            client=client,
             model_id=self.model_id,
+            engine=spec_engine(self.spec_engine, client=client, model_id=self.model_id),
             run_sql=self.sql_runner(project_id, snapshot, scope),
-            today=datetime.now(LOCAL_ZONE).date(),
+            today=today or datetime.now(LOCAL_ZONE).date(),
             history=history,
             answered=answered,
             later=later,

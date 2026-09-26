@@ -325,7 +325,7 @@ def to_spec(
         else:
             messages.append({"role": "assistant", "content": [{"text": spec.model_dump_json()}]})
             retry = (
-                f"이 spec은 실행하지 못했습니다: {error}\n"
+                f"이 spec으로는 답하지 못했습니다: {error}\n"
                 "카탈로그에 있는 지표 id와 컬럼만 써서 다시 답하세요."
             )
         messages.append({"role": "user", "content": [{"text": retry}]})

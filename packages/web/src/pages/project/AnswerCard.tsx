@@ -290,7 +290,11 @@ function Evidence({ question, onCompare }: { question: Question; onCompare?: () 
             <div className="evidence-body">
               <p className="evidence-question">{question.question}</p>
               <ol className="pipeline">
-                <Step n={1} title={t('evidence.intent')} note={t('evidence.intentNote')}>
+                <Step
+                  n={1}
+                  title={t('evidence.intent')}
+                  note={t('evidence.intentNote', { engine: answer.spec_engine || 'llm' })}
+                >
                   <dl className="intent">
                     <dt>{t('evidence.measures')}</dt>
                     <dd>

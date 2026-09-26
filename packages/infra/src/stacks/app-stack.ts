@@ -64,6 +64,8 @@ export interface AppStackProps extends StackProps {
   dbAccessRoleName: string;
   /** Customer roles admitted although their trust does not check the External ID. */
   trustedRoleArns?: string[];
+  /** Who writes the QuerySpec (knoria_core.query.engines); default "llm". */
+  specEngine?: string;
   /** Bedrock model (inference profile) used by analysis. */
   llmModelId: string;
   graph: {
@@ -614,6 +616,7 @@ export class AppStack extends Stack {
       KNORIA_CSV_WORKGROUP: csvWorkgroupName,
       KNORIA_CSV_QUERY_OUTPUT: csvQueryOutput,
       KNORIA_LLM_MODEL_ID: props.llmModelId,
+      KNORIA_SPEC_ENGINE: props.specEngine ?? 'llm',
     };
     for (const fn of [apiFunction, worker, graphLoader]) {
       for (const [name, value] of Object.entries(environment)) fn.addEnvironment(name, value);

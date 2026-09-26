@@ -10,8 +10,9 @@ from pydantic import BaseModel
 
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.compile import CompileError, compile_spec
-from knoria_core.query.intent import IntentError, to_spec
+from knoria_core.query.compile import Compiled, CompileError, compile_spec
+from knoria_core.query.engines import ModelSpecEngine, SpecEngine, SpecRequest
+from knoria_core.query.intent import IntentError
 from knoria_core.query.path import Fallthrough, Path, PathAnswer
 from knoria_core.query.review import read_of, review
 from knoria_core.query.spec import Clarification, QuerySpec
@@ -22,8 +23,10 @@ class Answer(BaseModel):
     question: str
     status: str  # answered | needs_clarification | not_answerable | failed | chat
     spec: QuerySpec | None = None
-    # The path that wrote the SQL: the model's QuerySpec, compiled to SQL (an AST) here.
+    # The path that wrote the SQL: the QuerySpec, compiled to SQL here; or a later path.
     engine: str = "queryspec"
+    # The spec engine that wrote the QuerySpec (engines.py).
+    spec_engine: str = ""
     sql: str = ""
     # The same SQL laid out for reading.
     sql_pretty: str = ""
@@ -52,6 +55,7 @@ def _by_spec(
     question: str,
     snapshot: KnowledgeSnapshot,
     *,
+    engine: SpecEngine,
     client: Any,
     model_id: str,
     run_sql: Callable[[str, str], QueryResult],
@@ -61,32 +65,36 @@ def _by_spec(
     check: bool,
 ) -> tuple[Answer, Fallthrough | None]:
     """The QuerySpec path, and why a later path should try when it did not answer."""
-    result = Answer(question=question, status="failed", knowledge_version=snapshot.version)
+    result = Answer(
+        question=question,
+        status="failed",
+        knowledge_version=snapshot.version,
+        spec_engine=engine.name,
+    )
     failed: tuple[QuerySpec | None, str] | None = None
-    # A spec that does not compile or run is sent back once with the reason: the
-    # model names a metric that does not exist more often than it misreads a question.
+    # An answer read as computing another thing, kept while the engine reads once more.
+    doubted: tuple[Answer, Fallthrough] | None = None
+    # A spec that does not compile or run, or whose answer is doubted, is sent back once
+    # with the reason: the engine names a metric that does not exist more often than it
+    # misreads a question.
     for attempt in range(2):
         started = time.monotonic()
         try:
-            spec, tokens = to_spec(
-                question,
-                snapshot,
-                client,
-                model_id,
-                today,
-                history=history,
-                failed=failed,
-                answered=answered,
+            authored = engine.author(
+                SpecRequest(question, snapshot, today, history, answered, failed)
             )
         except IntentError as error:
             if attempt or not error.raw:
+                if doubted:
+                    return doubted
                 message = str(error)
                 return result.model_copy(update={"message": message}), _fell("intent", message)
             # An answer out of shape is sent back once, as a spec that does not compile is.
             failed = (None, error.raw)
             continue
+        spec = authored.spec
         result.spec = spec
-        result.tokens = {k: result.tokens.get(k, 0) + v for k, v in tokens.items()}
+        result.tokens = _added(result.tokens, authored.tokens)
         result.elapsed_ms["intent"] = result.elapsed_ms.get("intent", 0) + int(
             (time.monotonic() - started) * 1000
         )
@@ -128,24 +136,64 @@ def _by_spec(
             # read once more before another path tries.
             failed = (spec, _EMPTY)
             continue
-        if attempt:
+        if attempt and failed:
+            result.notes.append(f"첫 해석이 실패해 다시 해석했습니다: {failed[1]}")
+        if len(rows.rows) >= spec.limit:
             result.notes.append(
-                f"첫 해석이 실패해 다시 해석했습니다: {failed[1] if failed else ''}"
+                f"결과가 {spec.limit}행에서 잘렸습니다. 모두 보려면 전부 보여 달라고 물어 주세요."
             )
-        break
-    else:
-        message = failed[1] if failed else ""
-        kind = "run" if message.startswith("쿼리 실행 실패") else "compile"
-        return result.model_copy(update={"message": message}), _fell(kind, message, sql=result.sql)
-    result.scanned_bytes = rows.scanned_bytes
-    if len(rows.rows) >= spec.limit:
-        result.notes.append(
-            f"결과가 {spec.limit}행에서 잘렸습니다. 모두 보려면 전부 보여 달라고 물어 주세요."
+        columns, rendered = _render(spec, compiled, rows, snapshot)
+        found = result.model_copy(
+            update={
+                "status": "answered",
+                "columns": columns,
+                "rows": rendered,
+                "scanned_bytes": rows.scanned_bytes,
+            }
         )
+        if rendered and _all_empty(rendered, len(spec.measures)):
+            return found, _fell("empty", "행은 있지만 수치가 모두 비어 있습니다.", sql=result.sql)
+        if not check:
+            return found, None
+        # Compiled and run is not yet answered: read what the SQL computes against the question.
+        started = time.monotonic()
+        verdict, used = review(
+            question,
+            read_of(spec),
+            result.sql,
+            result.notes,
+            columns,
+            rendered,
+            client=client,
+            model_id=model_id,
+        )
+        result.elapsed_ms["review"] = result.elapsed_ms.get("review", 0) + int(
+            (time.monotonic() - started) * 1000
+        )
+        result.tokens = _added(result.tokens, used)
+        found = found.model_copy(update={"elapsed_ms": result.elapsed_ms, "tokens": result.tokens})
+        if verdict.answers:
+            return found, None
+        doubt = _fell("doubted", verdict.problem, sql=result.sql)
+        if attempt:
+            return found, doubt
+        # Doubted once: the engine reads the question again with the doubt before any other
+        # path is tried. The compiled answer stays unless another reading holds.
+        doubted = (found, doubt)
+        failed = (spec, _DOUBTED.format(problem=verdict.problem))
+    if doubted:
+        return doubted
+    message = failed[1] if failed else ""
+    kind = "run" if message.startswith("쿼리 실행 실패") else "compile"
+    return result.model_copy(update={"message": message}), _fell(kind, message, sql=result.sql)
 
+
+def _render(
+    spec: QuerySpec, compiled: Compiled, rows: QueryResult, snapshot: KnowledgeSnapshot
+) -> tuple[list[str], list[list[str | None]]]:
+    """The answer's columns and rows: the SQL returns each dimension, then its name column
+    when one was joined, then the measures. Code names from code lists are added here."""
     domains = {d.id: d.values for d in snapshot.code_domains}
-    # The SQL returns each dimension, then its name column when one was joined,
-    # then the measures. Code names from code lists are added here.
     columns: list[str] = []
     layout: list[tuple[str, str | None]] = []  # (kind, code domain)
     for index, dimension in enumerate(spec.dimensions):
@@ -172,27 +220,27 @@ def _by_spec(
                 out.append(next(values))
         out += list(values)
         rendered.append(out)
-    found = result.model_copy(update={"status": "answered", "columns": columns, "rows": rendered})
-    if rendered and _all_empty(rendered, len(spec.measures)):
-        return found, _fell("empty", "행은 있지만 수치가 모두 비어 있습니다.", sql=result.sql)
-    if check:
-        # Compiled and run is not yet answered: read what the SQL computes against the question.
-        started = time.monotonic()
-        verdict, used = review(
-            question,
-            read_of(spec),
-            result.sql,
-            result.notes,
-            columns,
-            rendered,
-            client=client,
-            model_id=model_id,
-        )
-        found.elapsed_ms["review"] = int((time.monotonic() - started) * 1000)
-        found.tokens = {k: found.tokens.get(k, 0) + used.get(k, 0) for k in {*found.tokens, *used}}
-        if not verdict.answers:
-            return found, _fell("doubted", verdict.problem, sql=result.sql)
-    return found, None
+    return columns, rendered
+
+
+def _added(tokens: dict[str, int], more: dict[str, int]) -> dict[str, int]:
+    return {k: tokens.get(k, 0) + more.get(k, 0) for k in {*tokens, *more}}
+
+
+_DOUBTED = (
+    "실행은 됐지만, 결과를 질문과 대조해 보니 질문과 다른 것을 계산했습니다: {problem} "
+    "질문이 묻는 계산으로 다시 답하세요."
+)
+
+# Why the QuerySpec did not answer that no later path answers better: the engine read the
+# knowledge and found the answer is not in it. A later path reads the same knowledge; it
+# would write SQL for what the knowledge does not hold.
+_FINAL = {"not_answerable"}
+
+
+def goes_on(fell: Fallthrough) -> bool:
+    """Whether a question the QuerySpec did not answer for this reason goes to a later path."""
+    return fell.kind not in _FINAL
 
 
 _EMPTY = (
@@ -223,22 +271,26 @@ def answer(
     later: Sequence[Path] = (),
     on_path: Callable[[str], None] | None = None,
     check: bool = False,
+    engine: SpecEngine | None = None,
 ) -> Answer:
     """`run_sql(base_table, sql)` runs where the base table's source lives. `answered`:
     what the user already said about this question's words when it asked back.
 
-    The QuerySpec answers first. When it cannot say the question, cannot compile or run
-    it, or its figures come back empty, each of the `later` paths tries in turn (Ontop,
-    then SQL the model writes), over the same knowledge and the same firewall; the
-    answer says which path gave it and why the ones before did not. `on_path` hears each
-    path as it starts. `check`: an answer the QuerySpec gave is read once more against
-    the question, and one found to compute another thing goes on like the others.
+    The QuerySpec answers first, its spec written by `engine` (the model by default).
+    When it cannot say the question, cannot compile or run it, or its figures come back
+    empty, each of the `later` paths tries in turn (Ontop, then SQL the model writes),
+    over the same knowledge and the same firewall; the answer says which path gave it and
+    why the ones before did not. A question the knowledge does not hold goes no further
+    (`goes_on`). `on_path` hears each path as it starts. `check`: an answer is read once
+    more against the question; a QuerySpec answer found to compute another thing is
+    written again once with that doubt, and goes on like the others only if doubted again.
     """
     if on_path:
         on_path("queryspec")
     first, fell = _by_spec(
         question,
         snapshot,
+        engine=engine or ModelSpecEngine(client, model_id),
         client=client,
         model_id=model_id,
         run_sql=run_sql,
@@ -247,7 +299,7 @@ def answer(
         answered=answered,
         check=check,
     )
-    if fell is None or not later:
+    if fell is None or not goes_on(fell) or not later:
         return first.model_copy(update={"fallthrough": [fell] if fell else []})
     passed = [fell]
     tokens = dict(first.tokens)

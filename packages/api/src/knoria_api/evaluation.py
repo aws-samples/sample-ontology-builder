@@ -6,13 +6,14 @@ compiler, Athena); its gold query runs where the gold query's tables live.
 
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from pydantic import BaseModel
 
 from knoria_api.questions import QuestionRunner
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.query.answer import goes_on
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables, same_result
 from knoria_core.query.path import Fallthrough, PathAnswer
 
@@ -22,8 +23,15 @@ SAMPLE_ROWS = 5
 class EvalCase(BaseModel):
     id: str
     question: str
-    gold_sql: str
+    # Empty: a question whose gold is still to be written (scripts/knoria_ops.py gold-sheet).
+    gold_sql: str = ""
+    # Who wrote the gold: the customer's data team, or whoever built the system. EX over
+    # gold the builder wrote is not independent; the report says whose gold it is.
+    gold_by: str = ""
+    # The day the question is asked on, so "어제" means what the gold means; None: today.
+    as_of: date | None = None
     tags: list[str] = []
+    notes: str = ""
 
 
 class EngineResult(BaseModel):
@@ -47,7 +55,8 @@ class CaseResult(BaseModel):
     id: str
     question: str
     tags: list[str]
-    status: str  # the answer's status, or "gold_failed"
+    gold_by: str = ""
+    status: str  # the answer's status, or "gold_failed" / "no_gold"
     match: bool
     sql: str = ""
     message: str = ""
@@ -64,6 +73,8 @@ class CaseResult(BaseModel):
     # its result is the gold one.
     cascade_engine: str = ""
     cascade_match: bool = False
+    # Whether that path answered (a refusal is the QuerySpec's last word, not an answer).
+    cascade_answered: bool = False
 
 
 class EvaluationReport(BaseModel):
@@ -71,6 +82,19 @@ class EvaluationReport(BaseModel):
     knowledge_version: int
     started_at: datetime
     cases: list[CaseResult]
+
+    @property
+    def scored(self) -> int:
+        """The cases with gold to compare with."""
+        return sum(c.status != "no_gold" for c in self.cases)
+
+    @property
+    def gold_by(self) -> dict[str, int]:
+        found: dict[str, int] = {}
+        for case in self.cases:
+            if case.status != "no_gold":
+                found[case.gold_by or "unknown"] = found.get(case.gold_by or "unknown", 0) + 1
+        return found
 
     @property
     def matched(self) -> int:
@@ -87,6 +111,19 @@ class EvaluationReport(BaseModel):
     @property
     def cascade_matched(self) -> int:
         return sum(c.cascade_match for c in self.cases)
+
+    @property
+    def by_path(self) -> dict[str, dict[str, int]]:
+        """The cascade taken apart: for each path, the cases it answered and matched.
+        An accuracy is only the compiler's when the QuerySpec gave the answers."""
+        paths: dict[str, dict[str, int]] = {}
+        for case in self.cases:
+            if case.status == "no_gold":
+                continue
+            path = paths.setdefault(case.cascade_engine or "none", {"answered": 0, "matched": 0})
+            path["answered"] += case.cascade_answered
+            path["matched"] += case.cascade_match
+        return paths
 
 
 def evaluate(
@@ -121,8 +158,15 @@ def _case(
     later: list[tuple[str, Engine]],
 ) -> CaseResult:
     result = CaseResult(
-        id=case.id, question=case.question, tags=case.tags, status="failed", match=False
+        id=case.id,
+        question=case.question,
+        tags=case.tags,
+        gold_by=case.gold_by,
+        status="failed",
+        match=False,
     )
+    if not case.gold_sql.strip():
+        return result.model_copy(update={"status": "no_gold"})
     run = runner.sql_runner(project_id, snapshot)
     try:
         tables = read_only_tables(case.gold_sql)
@@ -130,7 +174,7 @@ def _case(
     except (NotReadOnly, QueryFailed, StopIteration, LookupError) as error:
         return result.model_copy(update={"status": "gold_failed", "message": str(error)[:500]})
     try:
-        answer = runner.ask(project_id, case.question, snapshot)
+        answer = runner.ask(project_id, case.question, snapshot, today=case.as_of)
     except Exception as error:  # a throttled model call fails this case, not the run
         return result.model_copy(update={"message": f"{type(error).__name__}: {error}"[:500]})
     rows = answer.rows if answer.status == "answered" else []
@@ -138,10 +182,14 @@ def _case(
         gold, QueryResult(answer.columns, rows, 0)
     )
     engines = {name: _engine_case(engine, case, snapshot, gold) for name, engine in later}
-    cascade, cascade_match = "queryspec", matched
-    if answer.fallthrough:
+    cascade, cascade_match, cascade_answered = "queryspec", matched, answer.status == "answered"
+    if answer.fallthrough and goes_on(answer.fallthrough[0]):
         answered = [(n, e) for n, e in engines.items() if e.status == "answered" and e.answer_rows]
-        cascade, cascade_match = (answered[0][0], answered[0][1].match) if answered else ("", False)
+        if answered:
+            cascade, cascade_match, cascade_answered = answered[0][0], answered[0][1].match, True
+        elif answer.status != "answered":
+            cascade, cascade_match = "", False
+        # else: a doubted QuerySpec answer stands when no later path answers.
     return result.model_copy(
         update={
             "ontop": engines.get("ontop"),
@@ -149,6 +197,7 @@ def _case(
             "fallthrough": answer.fallthrough,
             "cascade_engine": cascade,
             "cascade_match": cascade_match,
+            "cascade_answered": cascade_answered,
             "status": answer.status,
             "match": matched,
             "sql": answer.sql,

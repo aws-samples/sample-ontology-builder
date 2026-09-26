@@ -101,6 +101,7 @@ def _questions() -> QuestionRunner:
             else None
         ),
         verified=DynamoVerifiedRepository(settings.table_name),
+        spec_engine=settings.spec_engine,
     )
 
 
@@ -125,6 +126,9 @@ def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
         "ontop_matched": report.ontop_matched if ontop else None,
         "direct_matched": report.direct_matched,
         "cascade_matched": report.cascade_matched,
+        "by_path": report.by_path,
+        "scored": report.scored,
+        "gold_by": report.gold_by,
         **report.model_dump(mode="json"),
     }
 
