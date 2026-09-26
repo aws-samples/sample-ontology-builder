@@ -10,7 +10,7 @@ import json
 import sys
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.compile import CompileError, compile_spec
+from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.spec import QuerySpec
 
 sys.path.insert(0, __file__.rsplit("/", 1)[0])

@@ -20,14 +20,15 @@ from pydantic import BaseModel, Field, ValidationError
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.knowledge.sql import (
-    exclusion_sql,
-    inherited_exclusion_sql,
+    exclusions,
+    inherited_exclusion_conditions,
     metric_sql,
-    partition_sql,
+    newest_partition,
 )
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.path import PathAnswer
 from knoria_core.query.tooluse import decoded
+from knoria_core.sqltree import render
 from knoria_core.untrusted import BLOCK
 
 SYSTEM = """You write one Trino (Athena) SELECT that answers a business question.
@@ -70,9 +71,10 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
     """What the model writes SQL over: every table it may read, and their rules."""
     tables = []
     for table in snapshot.tables:
-        rules = [*exclusion_sql(table, "t"), *inherited_exclusion_sql(snapshot, table, "t")]
+        kept = [*exclusions(table, "t"), *inherited_exclusion_conditions(snapshot, table, "t")]
         if table.role == "snapshot":
-            rules += [f"t.{r}" for r in partition_sql(table)]
+            kept += newest_partition(table, "t")
+        rules = [render(r) for r in kept]
         tables.append(
             {
                 "table": f"{table.database}.{table.name}",

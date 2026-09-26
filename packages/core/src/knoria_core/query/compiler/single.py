@@ -1,0 +1,632 @@
+"""Every measure of a spec over one table, in stages.
+
+1. rows: the table and what joins beside each row (parents, the periods it falls in,
+   the subjects another table holds);
+2. breakdown: the dimensions, each with the name or code shown beside it;
+3. figures: the measures, each keeping to its own conditions;
+4. rules and conditions: the rows no figure counts, the question's conditions, its
+   relative periods and its period (or the newest partition);
+5. the query: grouped, ordered, limited.
+
+A period restricts the measure's time column, and the temporal partition key too, so
+the engine reads only the partitions in range. Without a period a snapshot table is
+read at its newest partition (a state, not a sum over days); an event table at its
+newest partition as well, and the answer says so.
+"""
+
+import dataclasses
+from collections.abc import Callable
+
+from sqlglot import exp
+
+from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
+from knoria_core.knowledge.sql import (
+    aggregate,
+    condition,
+    exclusions,
+    inherited_exclusion_conditions,
+    inherited_exclusions,
+    newest_partition,
+)
+from knoria_core.query.compiler.dates import (
+    as_day,
+    as_time,
+    grain_of,
+    partitions_within,
+    within,
+)
+from knoria_core.query.compiler.elsewhere import (
+    Elsewhere,
+    join_elsewhere,
+    state,
+    two_groups,
+)
+from knoria_core.query.compiler.knowledge import (
+    denominator,
+    has_column,
+    join_path,
+    labelled,
+    metric_by_id,
+    metric_of,
+    name_lookup,
+    newest_day,
+    own_conditions,
+    own_name,
+    reaches,
+    table_label,
+    tie,
+    time_column,
+)
+from knoria_core.query.compiler.result import Compiled, CompileError
+from knoria_core.query.compiler.rows import Rows
+from knoria_core.query.spec import Between, Condition, Gap, Measure, QuerySpec, Window
+from knoria_core.sqltree import (
+    Names,
+    aliased,
+    all_of,
+    fragment,
+    number,
+    render,
+    select,
+    string,
+    subquery,
+)
+from knoria_core.sqltree import column as col
+from knoria_core.sqltree import table as table_ref
+
+_UNIT = {"day": "일", "hour": "시간", "minute": "분"}
+
+
+def bins(ref: exp.Expression, edges: list[float]) -> exp.Expression:
+    """A number as the range it falls in: '< 10', '10~50', '≥ 100'."""
+    edges = sorted(set(edges))
+    shown = [f"{e:g}" for e in edges]
+    ifs = [
+        exp.If(
+            this=exp.LT(this=ref.copy(), expression=number(shown[0])), true=string(f"< {shown[0]}")
+        )
+    ]
+    ifs += [
+        exp.If(
+            this=exp.LT(this=ref.copy(), expression=number(shown[i + 1])),
+            true=string(f"{shown[i]}~{shown[i + 1]}"),
+        )
+        for i in range(len(edges) - 1)
+    ]
+    return exp.Case(
+        ifs=[exp.If(this=exp.Is(this=ref.copy(), expression=exp.Null()), true=exp.Null()), *ifs],
+        default=string(f"≥ {shown[-1]}"),
+    )
+
+
+def kept_by(conditions: list[exp.Expression], value: exp.Expression | None) -> exp.Expression:
+    """`value` on the rows the conditions keep, NULL on the others (1 for a row count)."""
+    return exp.Case(ifs=[exp.If(this=all_of(conditions), true=(value or number(1)).copy())])
+
+
+def ratio(above: exp.Expression, below: exp.Expression) -> exp.Expression:
+    return fragment("CAST(:a AS DOUBLE) / nullif(:b, 0)", a=above, b=below)
+
+
+class OneTable:
+    """`part`: one side of a drill-across (or of figures made after aggregating), left
+    unordered and unlimited: the whole query ranks and limits what they make together."""
+
+    def __init__(
+        self,
+        snapshot: KnowledgeSnapshot,
+        spec: QuerySpec,
+        base_id: str,
+        names: Names,
+        *,
+        part: bool = False,
+    ) -> None:
+        self.snapshot = snapshot
+        self.spec = spec
+        self.base: TableKnowledge = snapshot.table(base_id)
+        self.part = part
+        self.names = names
+        self.rows = Rows(snapshot, self.base, names)
+        self.notes: list[str] = []
+        self.select: list[exp.Expression] = []
+        self.group: list[int] = []
+        self.where: list[exp.Expression] = []
+        self.code_columns: dict[str, str] = {}
+        self.name_columns: dict[str, str] = {}
+        # SELECT position of each dimension (name columns interleave).
+        self.positions: list[int] = []
+        self.bin_order: exp.Expression | None = None
+        self.metric_time: str | None = None
+        self.gaps: list[tuple[str, Gap]] = []
+        # The columns the figures count: what "players with no purchase" is about.
+        self.counted = {d.column for d in spec.dimensions if d.table == base_id and d.column} | {
+            column
+            for measure in spec.measures
+            if (
+                column := (
+                    measure.column
+                    if measure.metric is None
+                    else (m.target_column if (m := metric_of(snapshot, measure)) else None)
+                )
+            )
+        }
+
+    # 1. rows beside each counted row -------------------------------------------------
+
+    def during(self) -> None:
+        """Rows during another table's periods: joined to each period they fall in when
+        the answer reads the periods (by event), kept once each when it does not (a row
+        in two overlapping periods is one row)."""
+        during = self.spec.during
+        if during is None:
+            return
+        periods = self.snapshot.table(during.table)
+        for c in (during.start, during.end):
+            has_column(self.snapshot, periods.id, c)
+        alias = self.names("p")
+        own = during.column
+        day = as_day(
+            self.snapshot.table(own.table), own.column, self.rows.column(own.table, own.column)
+        )
+        on: list[exp.Expression] = []
+        found = tie(
+            self.snapshot, self.base.id, periods.id, during.per, self.counted, "기간을 이을"
+        )
+        if found:
+            child, subject, key = found
+            on.append(exp.EQ(this=col(alias, child), expression=self.rows.column(subject, key)))
+        on += [
+            exp.GTE(this=day, expression=as_day(periods, during.start, col(alias, during.start))),
+            exp.LTE(
+                this=day.copy(), expression=as_day(periods, during.end, col(alias, during.end))
+            ),
+        ]
+        on += own_conditions(self.snapshot, periods.id, during.filters, alias)
+        whose = f"같은 {table_label(self.snapshot, found[1])}의 " if found else ""
+        said = (
+            f"{labelled(self.snapshot, own.table, own.column)}이(가) {whose}"
+            f"{table_label(self.snapshot, periods.id)} 기간({during.start}~{during.end}) 안에 든 "
+            "행만 셌습니다."
+        )
+        source = table_ref(periods.database, periods.name, alias)
+        read = any(d.table == during.table for d in self.spec.dimensions) or any(
+            m.table == during.table for m in self.spec.measures
+        )
+        if read:
+            self.rows.beside[periods.id] = alias
+            self.rows.join(source, on)
+            self.notes.append(f"{said} 기간이 겹치면 기간마다 한 번씩 셉니다.")
+            return
+        # Its conditions on the periods go inside the EXISTS with the rest.
+        on += [
+            condition(periods, c.column, c.op, c.value, ref=col(alias, c.column))
+            for c in self.spec.filters
+            if c.table == during.table
+        ]
+        self.where.append(exp.Exists(this=exp.select("1").from_(source).where(all_of(on))))
+        self.notes.append(f"{said} 여러 기간에 든 행도 한 번만 셉니다.")
+
+    def point(
+        self,
+        table_id: str,
+        column: str,
+        pick: str | None,
+        filters: list[Condition],
+        per: str | None,
+        convert: Callable[[TableKnowledge, str, exp.Expression], exp.Expression],
+        default_pick: str,
+    ) -> tuple[exp.Expression, str]:
+        """A date of each counted row, and how the answer says it: a column the row joins
+        to, or one picked from the rows of its subject in another table."""
+        table = self.snapshot.table(table_id)
+        said = labelled(self.snapshot, table_id, column)
+        if reaches(self.snapshot, self.base.id, table_id) and not pick and not filters:
+            return convert(table, column, self.rows.column(table_id, column)), said
+        pick = pick or default_pick
+        alias = self.names("a")
+        found = tie(self.snapshot, self.base.id, table.id, per, self.counted, "날짜를 고를")
+        conditions: list[exp.Expression] = []
+        whose = "전체"
+        if found:
+            child, subject, key = found
+            conditions.append(
+                exp.EQ(this=col(alias, child), expression=self.rows.column(subject, key))
+            )
+            whose = f"{table_label(self.snapshot, subject)}마다"
+        conditions += own_conditions(self.snapshot, table.id, filters, alias)
+        value = convert(table, column, col(alias, column))
+        picked = fragment("max(:v)" if pick == "latest" else "min(:v)", v=value)
+        query = exp.select(picked).from_(table_ref(table.database, table.name, alias))
+        kept = all_of(conditions)
+        query = query.where(kept) if kept is not None else query
+        order = "가장 늦은" if pick == "latest" else "가장 이른"
+        return query.subquery(), (
+            f"{whose} {order} {table_label(self.snapshot, table.id)}의 {said}"
+        )
+
+    def window(self, window: Window) -> tuple[exp.Expression, str]:
+        """Rows whose own date falls within the window's days of its anchor."""
+        own = window.column
+        day = as_day(
+            self.snapshot.table(own.table), own.column, self.rows.column(own.table, own.column)
+        )
+        anchor = window.anchor
+        start, said = self.point(
+            anchor.table,
+            anchor.column,
+            window.anchor_pick,
+            window.anchor_filters,
+            window.per,
+            as_day,
+            "latest",
+        )
+        kept = fragment(
+            ":d >= date_add('day', :lo, :s) AND :d < date_add('day', :hi, :s)",
+            d=day,
+            lo=number(window.start_days),
+            hi=number(window.end_days),
+            s=start,
+        )
+        low, high = window.start_days, window.end_days
+        if high <= 0:
+            span = f"{said} 전 {-low}일" + ("" if high == 0 else f"~{-high}일")
+        elif low == 0:
+            span = f"{said}부터 {high}일 이내"
+        else:
+            span = f"{said} 기준 {low}일 이상 {high}일 미만"
+        return kept, f"{labelled(self.snapshot, own.table, own.column)}이(가) {span}"
+
+    def between(self, between: Between) -> tuple[exp.Expression, str]:
+        """The time from one date of each row to another, in its unit."""
+        convert = as_day if between.unit == "day" else as_time
+        (start, said_start), (end, said_end) = (
+            self.point(p.table, p.column, p.pick, p.filters, p.per, convert, "earliest")
+            for p in (between.start, between.end)
+        )
+        return (
+            fragment("date_diff(:u, :s, :e)", u=string(between.unit), s=start, e=end),
+            f"{said_start}부터 {said_end}까지 {_UNIT[between.unit]} 수",
+        )
+
+    # 2. breakdown ---------------------------------------------------------------------
+
+    def dimensions(self) -> None:
+        for index, dimension in enumerate(self.spec.dimensions):
+            name = f"d{index}"
+            if dimension.membership:
+                # Two groups, those with rows in the other table and those without.
+                elsewhere = dataclasses.replace(
+                    Elsewhere.of_membership(dimension.membership), present=True
+                )
+                found = join_elsewhere(self.rows, elsewhere, self.counted)
+                self._output(two_groups(found), name)
+                self.positions.append(len(self.group))
+                other = table_label(self.snapshot, dimension.membership.table)
+                self.notes.append(
+                    f"{dimension.label}: {other}에 행이 있는 대상과 없는 대상으로 나눴습니다."
+                )
+                continue
+            if not dimension.column:
+                raise CompileError(f"{dimension.label}: 나눌 컬럼이 없습니다.")
+            ref: exp.Expression = self.rows.column(dimension.table, dimension.column)
+            if dimension.bins:
+                # Ranges read in their own order, not by the label's letters.
+                self.bin_order = self.bin_order or fragment("min(:r)", r=ref)
+                ref = bins(ref, dimension.bins)
+            if dimension.time_grain:
+                ref = grain_of(
+                    self.snapshot.table(dimension.table),
+                    ref,
+                    dimension.column,
+                    dimension.time_grain,
+                )
+            self._output(ref, name)
+            self.positions.append(len(self.group))
+            column = next(
+                c
+                for c in self.snapshot.table(dimension.table).columns
+                if c.name == dimension.column
+            )
+            if dimension.time_grain or dimension.bins:
+                continue
+            if column.code_domain:
+                self.code_columns[name] = column.code_domain
+                continue
+            # A code that joins a reference table shows that table's name next to it.
+            named = name_lookup(self.snapshot, dimension.table, dimension.column)
+            if named:
+                join, name_column = named
+                path = [*join_path(self.snapshot, self.base.id, join.child_table), join]
+                self._output(self.rows.column(join.parent_table, name_column, path), f"{name}_name")
+                self.name_columns[name] = name_column
+                continue
+            # A breakdown by a table's own key shows the name that table holds beside it.
+            own = own_name(self.snapshot, dimension.table, dimension.column)
+            if own:
+                self._output(self.rows.column(dimension.table, own), f"{name}_name")
+                self.name_columns[name] = own
+
+    def _output(self, value: exp.Expression, name: str) -> None:
+        """A grouped output column."""
+        self.select.append(aliased(value, name))
+        self.group.append(len(self.select))
+
+    # 3. figures -----------------------------------------------------------------------
+
+    def _denominator(self, measure: Measure, metric: MetricKnowledge | None) -> str | None:
+        # A side of a drill-across leaves a denominator of another table to the whole.
+        found = denominator(measure, metric)
+        if found and self.part and metric_by_id(self.snapshot, found).table != self.base.id:
+            return None
+        return found
+
+    def metric_value(self, metric: MetricKnowledge, own: list[exp.Expression], alone: bool):
+        target = (
+            self.rows.column(self.base.id, metric.target_column) if metric.target_column else None
+        )
+        conditions = [
+            condition(
+                self.base, f.column, f.op, f.value, ref=self.rows.column(self.base.id, f.column)
+            )
+            for f in metric.filters
+        ]
+        self.metric_time = self.metric_time or metric.time_column
+        self.notes.extend(f"{metric.label}: {u}" for u in metric.unknowns)
+        if own:
+            # A measure's own conditions stay inside its aggregate, beside the others.
+            conditions += own
+        elif alone or not conditions:
+            self.where.extend(conditions)
+            return aggregate(metric.aggregation, target)
+        # Beside other metrics, a metric keeps its filters to itself.
+        return aggregate(metric.aggregation, kept_by(conditions, target))
+
+    def measures(self) -> None:
+        spec = self.spec
+        alone = len(spec.measures) == 1 and not self._denominator(
+            spec.measures[0], metric_of(self.snapshot, spec.measures[0])
+        )
+        for index, measure in enumerate(spec.measures):
+            metric = metric_of(self.snapshot, measure)
+            own: list[exp.Expression] = [
+                condition(
+                    self.snapshot.table(c.table),
+                    c.column,
+                    c.op,
+                    c.value,
+                    ref=self.rows.column(c.table, c.column),
+                )
+                for c in measure.filters
+            ]
+            for presence in measure.presence:
+                found = join_elsewhere(
+                    self.rows, Elsewhere.of_presence(presence), self.counted, spec.period
+                )
+                own.append(found.has)
+                self.notes.append(
+                    f"{measure.label}: {table_label(self.snapshot, presence.table)}에{found.later} "
+                    f"행이 {state(presence.present)} 대상만 셌습니다."
+                )
+            if measure.window:
+                kept, said = self.window(measure.window)
+                own.append(kept)
+                self.notes.append(f"{measure.label}: {said}인 행만 셌습니다.")
+            if metric:
+                value = self.metric_value(metric, own, alone)
+                below = self._denominator(measure, metric)
+                if below:
+                    value = ratio(
+                        value, self.metric_value(metric_by_id(self.snapshot, below), own, alone)
+                    )
+            else:
+                value = self.ad_hoc(measure, own)
+            self.select.append(aliased(value, f"m{index}"))
+
+    def ad_hoc(self, measure: Measure, own: list[exp.Expression]) -> exp.Expression:
+        if measure.aggregation is None:
+            raise CompileError("임시 집계에는 집계 방법이 필요합니다.")
+        target: exp.Expression | None = (
+            self.rows.column(self.base.id, measure.column) if measure.column else None
+        )
+        if measure.gap:
+            # Read from the rows below, each carrying its time since the one before.
+            if measure.table != self.base.id:
+                raise CompileError(f"{measure.label}: 간격은 측정값 테이블의 행 사이에서 셉니다.")
+            name = f"gap{len(self.gaps)}"
+            self.gaps.append((name, measure.gap))
+            target = col(self.rows.alias, name)
+            self.notes.append(
+                f"{measure.label}: 같은 {measure.gap.per}의 직전 행부터 이 행까지 "
+                f"{_UNIT[measure.gap.unit]} 수를 행마다 계산했습니다 (대상의 첫 행은 빼고)."
+            )
+        if measure.between:
+            target, said = self.between(measure.between)
+            self.notes.append(f"{measure.label}: {said}를 행마다 계산했습니다.")
+        if own:
+            target = kept_by(own, target)
+        if measure.aggregation in {"first", "last"}:
+            # The value on the earliest (latest) row of each group: its first purchase's type.
+            if not measure.column or not measure.by:
+                raise CompileError(f"{measure.label}: first·last에는 column과 by가 필요합니다.")
+            order = self.rows.column(self.base.id, measure.by)
+            picked = "min_by(:v, :o)" if measure.aggregation == "first" else "max_by(:v, :o)"
+            return fragment(picked, v=target, o=order)
+        return aggregate(measure.aggregation, target)
+
+    # 4. rules and conditions ---------------------------------------------------------
+
+    def rules(self) -> None:
+        """A table-wide rule, not a choice per question: every figure leaves these rows out."""
+        base = self.base
+        self.where += exclusions(base, self.rows.alias)
+        self.notes += [
+            f"{c.label or c.name} = {c.excludes_rows_when}인 행은 집계에서 뺐습니다."
+            for c in base.columns
+            if c.excludes_rows_when is not None
+        ]
+        self.where += inherited_exclusion_conditions(self.snapshot, base, self.rows.alias)
+        for join in inherited_exclusions(self.snapshot, base):
+            parent = self.snapshot.table(join.parent_table)
+            rule = ", ".join(
+                f"{c.label or c.name} = {c.excludes_rows_when}"
+                for c in parent.columns
+                if c.excludes_rows_when is not None
+            )
+            self.notes.append(
+                f"{parent.label or parent.name}에서 {rule}인 대상의 행은 집계에서 뺐습니다."
+            )
+
+    def conditions(self) -> None:
+        spec = self.spec
+        for c in spec.filters:
+            if (
+                spec.during
+                and c.table == spec.during.table
+                and spec.during.table not in self.rows.beside
+            ):
+                continue  # a condition on the periods, inside their EXISTS
+            ref = self.rows.column(c.table, c.column)
+            self.where.append(
+                condition(self.snapshot.table(c.table), c.column, c.op, c.value, ref=ref)
+            )
+        kept = {(m.table, m.subject, repr(m.filters), m.present) for m in spec.memberships}
+        if any((t, sub, f, not p) in kept for t, sub, f, p in kept):
+            raise CompileError(
+                "같은 대상에 행이 있음과 없음을 함께 걸면 남는 행이 없습니다. 둘을 비교하려면 "
+                "그 테이블의 membership으로 나누는 기준(dimension)을 쓰세요."
+            )
+        for membership in spec.memberships:
+            if membership.table == self.base.id and membership.present and not membership.filters:
+                continue  # every counted row has its own
+            found = join_elsewhere(self.rows, Elsewhere.of_membership(membership), self.counted)
+            self.where.append(found.has)
+            other = table_label(self.snapshot, membership.table)
+            subject = table_label(self.snapshot, found.subject)
+            self.notes.append(f"{other}에 행이 {state(membership.present)} {subject}만 셌습니다.")
+        for window in spec.windows:
+            # Each row's own period: its date from its anchor's date (a purchase from signup).
+            kept_rows, said = self.window(window)
+            self.where.append(kept_rows)
+            self.notes.append(
+                f"{said}인 행만 셌습니다."
+                + (
+                    " 그 기간이 아직 다 지나지 않은 대상은 지난 만큼만 들어갑니다."
+                    if window.end_days > 0
+                    else ""
+                )
+            )
+
+    def period(self) -> None:
+        spec, base, alias = self.spec, self.base, self.rows.alias
+        time = self.metric_time or time_column(base, None)
+        if spec.period:
+            start, end = spec.period.start, spec.period.end
+            if time:
+                self.where.append(within(base, alias, time, start, end))
+            for key in base.temporal_partition_keys:
+                if key != time:
+                    self.where.append(partitions_within(base, alias, key, start, end))
+            if base.role == "snapshot":
+                self.notes.append("스냅샷 테이블을 기간으로 읽어 기준일마다 중복될 수 있습니다.")
+            newest = newest_day(base)
+            if newest and start > newest:
+                self.notes.append(
+                    f"요청 기간({start}~{end})에는 데이터가 없습니다. "
+                    f"최신 데이터는 {newest}까지입니다."
+                )
+        elif base.latest_partition and any(
+            d.time_grain and d.table == base.id for d in spec.dimensions
+        ):
+            # A trend without a period is a trend over everything there is.
+            self.notes.append("기간을 지정하지 않아 전체 기간을 읽었습니다.")
+        elif base.latest_partition:
+            self.where += newest_partition(base, alias)
+            latest = ", ".join(f"{k}={v}" for k, v in base.latest_partition.items())
+            self.notes.append(f"기간을 지정하지 않아 최신 데이터({latest}) 기준입니다.")
+
+    # 5. the query --------------------------------------------------------------------
+
+    def source(self) -> exp.Expression:
+        """The table, or its rows each with the time since its subject's row before."""
+        base = self.base
+        if not self.gaps:
+            return self.rows.source()
+        between = []
+        for name, gap in self.gaps:
+            for c in (gap.by, gap.per):
+                has_column(self.snapshot, base.id, c)
+            convert = as_day if gap.unit == "day" else as_time
+            moment = convert(base, gap.by, col("g", gap.by))
+            between.append(
+                aliased(
+                    fragment(
+                        "date_diff(:u, lag(:m) OVER (PARTITION BY :p ORDER BY :m), :m)",
+                        u=string(gap.unit),
+                        m=moment,
+                        p=col("g", gap.per),
+                    ),
+                    name,
+                )
+            )
+        rows = select(exp.Column(this=exp.Star(), table=exp.to_identifier("g")), *between).from_(
+            table_ref(base.database, base.name, "g")
+        )
+        return subquery(rows, self.rows.alias)
+
+    def query(self) -> exp.Select:
+        spec = self.spec
+        query = select(*self.select).from_(self.source())
+        for join in self.rows.joins:
+            query = query.join(join.copy())
+        kept = all_of(self.where)
+        if kept is not None:
+            query = query.where(kept)
+        if self.group:
+            query = query.group_by(*(number(p) for p in self.group))
+        time_positions = [self.positions[i] for i, d in enumerate(spec.dimensions) if d.time_grain]
+        if self.part:
+            return query
+        if time_positions:
+            # A time series always reads in time order.
+            query = query.order_by(exp.Ordered(this=number(time_positions[0])))
+        elif self.bin_order is not None:
+            query = query.order_by(exp.Ordered(this=self.bin_order))
+        elif not spec.measures:
+            query = query.order_by(exp.Ordered(this=number(1)))
+        elif spec.order != "none" and spec.dimensions:
+            # Rank by the first measure, which follows every dimension and name column.
+            query = query.order_by(
+                exp.Ordered(this=number(len(self.group) + 1), desc=spec.order == "desc")
+            )
+        return query.limit(spec.limit)
+
+    def build(self) -> exp.Select:
+        """The stages in order; the query as a tree, for a query around it."""
+        self.during()
+        self.dimensions()
+        self.measures()
+        self.rules()
+        self.conditions()
+        self.period()
+        return self.query()
+
+    def compiled(self, query: exp.Expression) -> Compiled:
+        return Compiled(
+            sql=render(query),
+            base_table=self.base.id,
+            notes=self.notes,
+            code_columns=self.code_columns,
+            name_columns=self.name_columns,
+        )
+
+
+def compile_single(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    base_id: str,
+    names: Names,
+    *,
+    part: bool = False,
+) -> Compiled:
+    table = OneTable(snapshot, spec, base_id, names, part=part)
+    return table.compiled(table.build())

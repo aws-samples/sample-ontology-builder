@@ -50,7 +50,7 @@ def test_a_question_is_answered_with_sql_on_the_active_knowledge(
     assert question["answer"]["knowledge_version"] == 1
     assert question["answer"]["columns"] == ["결제 건수"]
     assert source_queries.sql == [question["answer"]["sql"]]
-    assert "count(*)" in question["answer"]["sql"]
+    assert "count(*)" in question["answer"]["sql"].lower()
     assert '"결제 건수"' in model.questions[0]
 
     [conversation] = client.get(
@@ -749,7 +749,7 @@ def test_a_table_with_no_dated_partition_is_read_with_its_newest_day_measured_on
     source_queries.sql.clear()
     read = runner.with_newest(project_id, runner.snapshot(project_id))
     assert read.tables[0].newest_date == "2024-11-26"
-    assert any("max(" in sql for sql in source_queries.sql)
+    assert any("max(" in sql.lower() for sql in source_queries.sql)
     source_queries.sql.clear()
     assert runner.with_newest(project_id, runner.snapshot(project_id)).tables[0].newest_date
     assert source_queries.sql == []

@@ -1,0 +1,320 @@
+"""After aggregating: figures made from the aggregated ones, and what is kept of them.
+
+The measures a question aggregates (on one table or several) are computed first, over
+the question's period and, for a measure moved in time, over the period before it or a
+year before; the groups meet on the breakdown. Over them come the derived figures
+(a difference, a share of the total, a running total, a moving average, the previous
+row, a change rate), then the groups compared as asked and the first n within each
+group, then the ranking and the rows kept.
+"""
+
+from collections.abc import Callable
+
+from sqlglot import exp
+
+from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.query.compiler.dates import shifted
+from knoria_core.query.compiler.meet import meet, merged
+from knoria_core.query.compiler.result import Compiled, CompileError
+from knoria_core.query.compiler.single import ratio
+from knoria_core.query.spec import Period, QuerySpec
+from knoria_core.sqltree import Names, aliased, cast, fragment, number, string, subquery
+from knoria_core.sqltree import column as col
+
+# Derived figures read along time: they need a dimension grained by day, week, month.
+_ALONG_TIME = {"running_total", "moving_average", "previous"}
+_STEPS = {
+    "day": "INTERVAL '1' DAY",
+    "week": "INTERVAL '7' DAY",
+    "month": "INTERVAL '1' MONTH",
+    "year": "INTERVAL '1' YEAR",
+}
+_COMPARE = {
+    "=": exp.NullSafeEQ,
+    "!=": exp.NullSafeNEQ,
+    ">": exp.GT,
+    ">=": exp.GTE,
+    "<": exp.LT,
+    "<=": exp.LTE,
+}
+
+# (spec, names) -> the aggregated query and what it says: the parts figures are made from.
+Inner = Callable[[QuerySpec], tuple[exp.Select, Compiled]]
+
+
+def needs_post(spec: QuerySpec) -> bool:
+    return bool(
+        spec.compare
+        or spec.top_per_group
+        or spec.offset
+        or any(m.derive or m.period_shift for m in spec.measures)
+        or any(d.fill for d in spec.dimensions)
+    )
+
+
+def _calendar(grain: str, period: Period | None, rows: exp.Select, names: Names) -> exp.Select:
+    """Every period of the grain from the question's start to its end, or from the rows'
+    first to their last: one row `d` (a DATE) each."""
+    step = _STEPS[grain]
+    if period:
+        first, last = (
+            fragment(
+                "CAST(date_trunc(:g, CAST(:d AS DATE)) AS DATE)",
+                g=string(grain),
+                d=string(str(day)),
+            )
+            for day in (period.start, period.end)
+        )
+        return fragment(
+            f"SELECT u.d FROM UNNEST(sequence(:lo, :hi, {step})) AS u(d)", lo=first, hi=last
+        )
+    alias = names("r")
+    bounds = exp.select(
+        exp.alias_(fragment("min(CAST(:d AS DATE))", d=col(alias, "d0")), "low"),
+        exp.alias_(fragment("max(CAST(:d AS DATE))", d=col(alias, "d0")), "high"),
+    ).from_(subquery(rows, alias))
+    days = fragment(f"SELECT u.d FROM b CROSS JOIN UNNEST(sequence(b.low, b.high, {step})) AS u(d)")
+    table = days.find(exp.Table)
+    table.replace(subquery(bounds, "b"))
+    return days
+
+
+def post_query(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names, inner: Inner
+) -> tuple[exp.Select, Compiled]:
+    measures = spec.measures
+    base = [i for i, m in enumerate(measures) if m.derive is None]
+    if not base:
+        raise CompileError("파생 값은 집계한 측정값에서 만듭니다: 집계할 측정값이 없습니다.")
+    for m in measures:
+        d = m.derive
+        if d is None:
+            continue
+        for ref in (d.of, d.other):
+            if ref is not None and (not 0 <= ref < len(measures) or measures[ref].derive):
+                raise CompileError(f"{m.label}: 파생 값은 집계한 측정값에서만 만듭니다.")
+        if d.op in {"difference", "sum", "ratio"} and d.other is None:
+            raise CompileError(f"{m.label}: 두 측정값이 필요합니다.")
+    time_at = next((i for i, d in enumerate(spec.dimensions) if d.time_grain), None)
+    along = [
+        m
+        for m in measures
+        if m.derive
+        and (
+            m.derive.op in _ALONG_TIME or (m.derive.op == "change_rate" and m.derive.other is None)
+        )
+    ]
+    if along and time_at is None:
+        raise CompileError(
+            f"{along[0].label}: 누적·이동 평균·직전 값은 일·주·월 같은 시간 기준이 있어야 합니다."
+        )
+    shifts = sorted({measures[i].period_shift for i in base if measures[i].period_shift})
+    if shifts and spec.over is not None:
+        raise CompileError("안쪽 질의 위에서는 기간을 옮겨 비교하는 것을 아직 지원하지 않습니다.")
+    if shifts and spec.period is None:
+        raise CompileError("이전 기간과 비교하려면 질문의 기간이 필요합니다.")
+    if shifts and time_at is not None:
+        raise CompileError(
+            "시간 기준으로 나눈 추이에서는 기간을 옮기지 않고 직전 값(previous)으로 비교합니다."
+        )
+
+    notes: list[str] = []
+    # One aggregation per period: the question's, and each shifted one.
+    parts: list[tuple[str | None, list[int], exp.Select, Compiled]] = []
+    for shift in [None, *shifts]:
+        indices = [i for i in base if measures[i].period_shift == shift]
+        if not indices:
+            continue
+        period = shifted(spec.period, shift) if shift and spec.period else spec.period
+        side = spec.model_copy(
+            update={
+                "measures": [
+                    measures[i].model_copy(update={"period_shift": None}) for i in indices
+                ],
+                "period": period,
+                "compare": [],
+                "top_per_group": None,
+                "offset": 0,
+                "order": "none",
+            }
+        )
+        query, said = inner(side)
+        parts.append((shift, indices, query, said))
+        notes.extend(n for n in said.notes if n not in notes)
+        if shift and period:
+            name = "직전 기간" if shift == "previous" else "1년 전"
+            notes.append(f"{name}은 {period.start}~{period.end}로 계산했습니다.")
+
+    count = len(spec.dimensions)
+    aliases = [names("s") for _ in parts]
+    first = parts[0]
+    name_columns = {d: c for *_, p in parts for d, c in p.name_columns.items()}
+    code_columns = {d: c for *_, p in reversed(parts) for d, c in p.code_columns.items()}
+
+    filled = any(d.fill for d in spec.dimensions)
+    if filled:
+        # Every period between the first and the last, those without rows as zero.
+        only = spec.dimensions[0]
+        if count != 1 or not only.time_grain or len(parts) != 1:
+            raise CompileError("빈 구간 채우기는 시간 기준 하나로만 나눌 때 합니다.")
+        rows = aliases[0]
+        calendar = _calendar(only.time_grain, spec.period, first[2], names)
+        source = (
+            exp.Select()
+            .from_(subquery(calendar, "c"))
+            .join(
+                subquery(first[2], rows),
+                on=exp.EQ(this=cast(col(rows, "d0"), "DATE"), expression=col("c", "d")),
+                join_type="LEFT",
+            )
+        )
+    else:
+        source = meet([(aliases[k], p[2]) for k, p in enumerate(parts)], count)
+
+    dims: list[str] = []
+    for i in range(count):
+        dims.append(f"d{i}")
+        if f"d{i}" in name_columns:
+            dims.append(f"d{i}_name")
+    level1: list[exp.Expression] = [aliased(merged(d, aliases, len(parts)), d) for d in dims]
+    if filled:
+        level1 = [aliased(col("c", "d"), "d0")]
+    for k, (_, indices, _, _) in enumerate(parts):
+        for j, i in enumerate(indices):
+            value: exp.Expression = col(aliases[k], f"m{j}")
+            if filled:
+                value = exp.Coalesce(this=value, expressions=[number(0)])
+            level1.append(aliased(value, f"b{i}"))
+
+    def b(i: int) -> exp.Column:
+        return col(None, f"b{i}")
+
+    def over(
+        along_time: bool = False, within: int | None = None, frame: exp.Expression | None = None
+    ):
+        """OVER the groups: along time for time-ordered figures, else the whole."""
+        if along_time:
+            others = [col(None, f"d{i}") for i in range(count) if i != time_at]
+            return {
+                "partition_by": others,
+                "order": exp.Order(expressions=[exp.Ordered(this=col(None, f"d{time_at}"))]),
+                **({"spec": frame} if frame is not None else {}),
+            }
+        if within is not None:
+            return {"partition_by": [col(None, f"d{within}")]}
+        return {}
+
+    def windowed(value: exp.Expression, **how) -> exp.Window:
+        return exp.Window(this=value, **how)
+
+    def rows_frame(start: exp.Expression | str, end: str) -> exp.WindowSpec:
+        return exp.WindowSpec(kind="ROWS", start=start, start_side="PRECEDING", end=end)
+
+    level2: list[exp.Expression] = [col(None, d) for d in dims]
+    for index, m in enumerate(measures):
+        d = m.derive
+        if d is None:
+            level2.append(aliased(b(index), f"m{index}"))
+            continue
+        of = b(d.of)
+        other = b(d.other) if d.other is not None else None
+        if d.op == "difference":
+            value = exp.Sub(this=of, expression=other)
+        elif d.op == "sum":
+            value = exp.Add(this=of, expression=other)
+        elif d.op == "ratio":
+            value = ratio(of, other)
+        elif d.op == "change_rate" and other is not None:
+            value = fragment("(CAST(:a AS DOUBLE) - :b) / nullif(:b, 0)", a=of, b=other)
+        elif d.op == "change_rate":
+            before = windowed(fragment("lag(:a)", a=of), **over(along_time=True))
+            value = fragment("(CAST(:a AS DOUBLE) - :b) / nullif(:b, 0)", a=of, b=before)
+        elif d.op == "share":
+            if d.within is not None and not 0 <= d.within < count:
+                raise CompileError(f"{m.label}: 비중을 셀 그룹이 없는 기준입니다.")
+            if d.within is not None and count < 2:
+                # Each group of the only breakdown holds one row: every share is 100%.
+                raise CompileError(
+                    f"{m.label}: 유일한 기준 안에서 비중을 세면 모두 100%입니다. 전체 대비 "
+                    "비중이면 within을 비우세요."
+                )
+            total = windowed(fragment("sum(:a)", a=of), **over(within=d.within))
+            value = ratio(of, total)
+        elif d.op == "running_total":
+            frame = rows_frame("UNBOUNDED", "CURRENT ROW")
+            value = windowed(fragment("sum(:a)", a=of), **over(along_time=True, frame=frame))
+        elif d.op == "moving_average":
+            if not d.periods or d.periods < 1:
+                raise CompileError(f"{m.label}: 이동 평균에는 행 수(periods)가 필요합니다.")
+            frame = rows_frame(number(d.periods - 1), "CURRENT ROW")
+            value = windowed(fragment("avg(:a)", a=of), **over(along_time=True, frame=frame))
+        else:  # previous
+            value = windowed(fragment("lag(:a)", a=of), **over(along_time=True))
+        level2.append(aliased(value, f"m{index}"))
+
+    outputs = [*dims, *(f"m{i}" for i in range(len(measures)))]
+    # Columns named, never *: a person kept from some columns is refused any *.
+    level3: list[exp.Expression] = [col(None, o) for o in outputs]
+    top = spec.top_per_group
+    if top:
+        if not 0 <= top.dimension < count or not 0 <= top.measure < len(measures):
+            raise CompileError("그룹별 상위 조건이 없는 기준이나 측정값을 가리킵니다.")
+        rank = exp.Window(
+            this=exp.RowNumber(),
+            partition_by=[col(None, f"d{top.dimension}")],
+            order=exp.Order(
+                expressions=[
+                    exp.Ordered(this=col(None, f"m{top.measure}"), desc=True, nulls_first=False)
+                ]
+            ),
+        )
+        level3.append(aliased(rank, "rn"))
+        notes.append(
+            f"{spec.dimensions[top.dimension].label}마다 {measures[top.measure].label} "
+            f"상위 {top.n}개만 남겼습니다."
+        )
+    conditions: list[exp.Expression] = (
+        [exp.LTE(this=col(None, "rn"), expression=number(top.n))] if top else []
+    )
+    for c in spec.compare:
+        if not 0 <= c.measure < len(measures) or (
+            c.other is not None and not 0 <= c.other < len(measures)
+        ):
+            raise CompileError("비교 조건이 없는 측정값을 가리킵니다.")
+        if (c.other is None) == (c.value is None):
+            raise CompileError("비교 조건에는 다른 측정값이나 숫자 하나가 필요합니다.")
+        right = col(None, f"m{c.other}") if c.other is not None else number(c.value)
+        conditions.append(_COMPARE[c.op](this=col(None, f"m{c.measure}"), expression=right))
+        said = measures[c.other].label if c.other is not None else f"{c.value:g}"
+        notes.append(f"{measures[c.measure].label} {c.op} {said}인 경우만 남겼습니다.")
+
+    level1_query = source.select(*level1)
+    level2_query = exp.Select(expressions=level2).from_(subquery(level1_query, "b"))
+    level3_query = exp.Select(expressions=level3).from_(subquery(level2_query, "v"))
+    query = exp.Select(expressions=[col(None, o) for o in outputs]).from_(
+        subquery(level3_query, "w")
+    )
+    if conditions:
+        query = query.where(exp.and_(*conditions))
+    if time_at is not None:
+        query = query.order_by(exp.Ordered(this=number(dims.index(f"d{time_at}") + 1)))
+    elif top:
+        # Each group's first n together, best first.
+        query = query.order_by(
+            exp.Ordered(this=number(dims.index(f"d{top.dimension}") + 1)),
+            exp.Ordered(this=number(len(dims) + top.measure + 1), desc=True, nulls_first=False),
+        )
+    elif spec.order != "none" and count:
+        query = query.order_by(
+            exp.Ordered(this=number(len(dims) + 1), desc=spec.order == "desc", nulls_first=False)
+        )
+    if spec.offset:
+        query = query.offset(spec.offset)
+    query = query.limit(spec.limit)
+    return query, Compiled(
+        sql="",
+        base_table=first[3].base_table,
+        notes=notes,
+        code_columns={d: c for d, c in code_columns.items() if d not in name_columns},
+        name_columns=name_columns,
+    )

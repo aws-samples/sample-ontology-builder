@@ -23,7 +23,7 @@ from knoria_core.knowledge.model import (
     TermKnowledge,
     TermRef,
 )
-from knoria_core.knowledge.sql import LiteralError, typed_literal
+from knoria_core.knowledge.sql import LiteralError, typed
 
 _NUMERIC = re.compile(r"^(tinyint|smallint|int|integer|bigint|float|real|double|decimal)")
 
@@ -307,7 +307,7 @@ def check_metric(metric: MetricKnowledge, table: TableKnowledge) -> None:
         known(f.column, "조건")
         for value in f.value if isinstance(f.value, list) else [f.value]:
             try:
-                typed_literal(types[f.column], value)
+                typed(types[f.column], value)
             except LiteralError as error:
                 raise EditError(f"조건 {f.column}: {error}") from error
 
@@ -340,7 +340,7 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
                 if kind is None:
                     raise EditError(f"{change.table}에 없는 컬럼 {change.column}")
                 try:
-                    typed_literal(kind, change.value)
+                    typed(kind, change.value)
                 except LiteralError as error:
                     raise EditError(f"제외 값: {error}") from error
             return _with_column(

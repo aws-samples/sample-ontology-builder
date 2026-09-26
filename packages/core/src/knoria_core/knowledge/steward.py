@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field, model_validator
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.edit import Change
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.compile import CompileError, compile_spec
+from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.intent import catalog
 from knoria_core.query.spec import Condition, Dimension, Measure, Period, QuerySpec
 from knoria_core.untrusted import BLOCK

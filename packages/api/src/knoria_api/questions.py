@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 import boto3
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, StringConstraints
+from sqlglot import exp
 
 from knoria_api import lambdas
 from knoria_api.access import Role, require
@@ -55,12 +56,11 @@ from knoria_api.verified_store import (
     similar,
 )
 from knoria_core.analysis.athena import QueryResult
-from knoria_core.analysis.profile import ident
 from knoria_core.knowledge.edit import TermAdd, apply_changes
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge, TermKnowledge
 from knoria_core.knowledge.steward import Check, MeasureInput, measure
 from knoria_core.query.answer import Answer, answer
-from knoria_core.query.compile import _as_day
+from knoria_core.query.compiler.dates import as_day
 from knoria_core.query.direct import answer_directly
 from knoria_core.query.engines import DEFAULT_ENGINE, spec_engine
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
@@ -78,6 +78,9 @@ from knoria_core.query.terms import (
     term_from_option,
     term_from_text,
 )
+from knoria_core.sqltree import column as col
+from knoria_core.sqltree import render
+from knoria_core.sqltree import table as table_ref
 
 # How many answers to one question's clarifications are followed back.
 _MOST_REPLIES = 6
@@ -372,9 +375,13 @@ class QuestionRunner:
             )
             if table.latest_partition or column is None:
                 return table.id, None
-            day = _as_day(table, column, ident(column))
-            source = f"{ident(table.database)}.{ident(table.name)}"
-            sql = f"SELECT CAST(max({day}) AS VARCHAR) AS newest FROM {source}"
+            day = as_day(table, column, col(None, column))
+            newest_day = exp.cast(exp.Max(this=day), "VARCHAR", dialect="trino")
+            sql = render(
+                exp.select(exp.alias_(newest_day, "newest")).from_(
+                    table_ref(table.database, table.name)
+                )
+            )
             try:
                 found = run(table.id, sql).rows
             except Exception:  # a table that cannot be read says nothing

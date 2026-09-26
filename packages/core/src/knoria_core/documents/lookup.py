@@ -9,12 +9,16 @@ evidence of which instance is meant; nothing is fuzzy.
 import re
 from dataclasses import dataclass
 
+from sqlglot import exp
+
 from knoria_core.analysis.athena import QueryResult
-from knoria_core.analysis.profile import ident
 from knoria_core.documents.model import DocumentEntity
 from knoria_core.knowledge.concepts import natural_key
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
-from knoria_core.knowledge.sql import partition_sql
+from knoria_core.knowledge.sql import newest_partition
+from knoria_core.sqltree import all_of, any_of, fragment, render, string
+from knoria_core.sqltree import column as col
+from knoria_core.sqltree import table as table_ref
 
 MAX_WORDS = 300
 MAX_TEXT_COLUMNS = 8
@@ -42,10 +46,6 @@ def words(entity: DocumentEntity) -> set[str]:
     return {w.strip().lower() for w in found if w.strip() and len(w.strip()) <= 100}
 
 
-def _literal(text: str) -> str:
-    return "'" + text.replace("'", "''") + "'"
-
-
 def lookups(snapshot: KnowledgeSnapshot, entities: list[DocumentEntity]) -> list[Lookup]:
     tables = {t.id: t for t in snapshot.tables}
     by_concept: dict[str, set[str]] = {}
@@ -70,16 +70,21 @@ def lookups(snapshot: KnowledgeSnapshot, entities: list[DocumentEntity]) -> list
             and _TEXT.match(c.type.lower())
         ][:MAX_TEXT_COLUMNS]
         columns = [key, *text]
-        listed = ", ".join(_literal(w) for w in asked)
-        where = " OR ".join(
-            f"lower(trim(CAST({ident(c)} AS varchar))) IN ({listed})" for c in columns
+        listed = [string(w) for w in asked]
+        said = any_of(
+            [
+                fragment("lower(trim(CAST(:c AS VARCHAR)))", c=col(None, c)).isin(*listed)
+                for c in columns
+            ]
         )
-        conditions = [f"({where})", *partition_sql(table)]
-        sql = (
-            f"SELECT DISTINCT {', '.join(ident(c) for c in columns)} "
-            f"FROM {ident(table.database)}.{ident(table.name)} "
-            f"WHERE {' AND '.join(conditions)} LIMIT {MAX_ROWS}"
+        query = (
+            exp.select(*(col(None, c) for c in columns))
+            .distinct()
+            .from_(table_ref(table.database, table.name))
+            .where(all_of([said, *newest_partition(table)]))
+            .limit(MAX_ROWS)
         )
+        sql = render(query)
         found.append(Lookup(concept.name, table, key, columns, sql))
     return found
 
