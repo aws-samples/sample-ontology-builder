@@ -7,8 +7,10 @@ document graphs to read and the instances and words to look for, nothing more.
 import os
 from typing import Any
 
-from knoria_api import graph
+from knoria_api import graph, logs
 from knoria_core.documents.evidence import evidence_sparql, graph_name
+
+logs.configure()
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:

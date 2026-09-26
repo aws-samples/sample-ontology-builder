@@ -1,5 +1,6 @@
 """Answer a question: spec, SQL, execution, and results with code names."""
 
+import logging
 import time
 from collections.abc import Callable, Sequence
 from datetime import date
@@ -20,6 +21,8 @@ from knoria_core.query.review import read_of, review
 from knoria_core.query.settle import settle
 from knoria_core.query.spec import Clarification, QuerySpec
 from knoria_core.query.terms import grounded_options
+
+log = logging.getLogger(__name__)
 
 
 class Answer(BaseModel):
@@ -341,6 +344,7 @@ def answer(
         try:
             got = path.run(question, snapshot)
         except Exception as error:  # a later path failing is reported, not raised
+            log.exception("answer failed")
             got = PathAnswer(status="failed", message=f"{type(error).__name__}: {error}"[:500])
         elapsed[path.engine] = int((time.monotonic() - started) * 1000)
         tokens = {k: tokens.get(k, 0) + got.tokens.get(k, 0) for k in {*tokens, *got.tokens}}

@@ -6,6 +6,7 @@ the source, so concurrent imports cannot overwrite each other's status.
 """
 
 import json
+import logging
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -29,6 +30,8 @@ from knoria_api.source_store import (
 )
 from knoria_core.analysis.athena import QueryFailed
 from knoria_core.sources.csv_files import ctas_sql, lossy_rows_sql, raw_table_ddl
+
+log = logging.getLogger(__name__)
 
 
 def glue_database_for(source_id: str) -> str:
@@ -283,6 +286,7 @@ class InlineCsvImportStarter:
             results = [self._pipeline.import_table(item) for item in items]
             started = self._pipeline.finalize({**ids, "results": results})["analysis"]
         except Exception as error:
+            log.exception("start failed")
             self._pipeline.fail({**ids, "error": {"Cause": str(error)}})
             return
         if started:

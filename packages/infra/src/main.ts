@@ -49,6 +49,7 @@ new AppStack(app, 'Knoria-App', {
     .filter(Boolean),
   llmModelId: 'global.anthropic.claude-sonnet-5',
   specEngine: process.env.KNORIA_SPEC_ENGINE || undefined,
+  alarmEmail: process.env.KNORIA_ALARM_EMAIL || undefined,
   graph: {
     vpc: graph.vpc,
     clientSecurityGroup: graph.clientSecurityGroup,

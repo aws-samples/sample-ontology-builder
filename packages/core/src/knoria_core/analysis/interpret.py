@@ -13,6 +13,7 @@ Problems are reported as issues on the result, never silently repaired.
 """
 
 import json
+import logging
 import re
 from collections.abc import Callable
 from typing import Any, Literal
@@ -23,6 +24,8 @@ from knoria_core.analysis.link import SENTINELS, Relationship
 from knoria_core.analysis.profile import ColumnProfile, TableProfile
 from knoria_core.sources.catalog import Table
 from knoria_core.untrusted import BLOCK
+
+log = logging.getLogger(__name__)
 
 TableRole = Literal["event", "snapshot", "dimension", "dictionary", "other"]
 ColumnRole = Literal["identifier", "code", "dimension", "measure", "time", "attribute", "other"]
@@ -383,6 +386,7 @@ def _attempt(
     try:
         response = invoke(prompt)
     except Exception as error:
+        log.exception("_attempt failed")
         return result.model_copy(update={"error": f"model call failed: {error}"[:1000]})
     usage = response.get("usage", {})
     result.input_tokens = usage.get("inputTokens", 0)

@@ -8,6 +8,7 @@ change set for review.
 
 import contextlib
 import json
+import logging
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -63,6 +64,8 @@ from knoria_core.documents.resolve import resolve
 from knoria_core.knowledge.edit import ConceptAdd, RelationTypeAdd, TermAdd
 from knoria_core.knowledge.model import KnowledgeSnapshot, RelationType, TermKnowledge
 from knoria_core.untrusted import BLOCK
+
+log = logging.getLogger(__name__)
 
 # A batch is what one extraction call reads: whole segments, up to this much text.
 BATCH_CHARS = 14_000
@@ -475,6 +478,7 @@ class DocumentPipeline:
                 list(pool.map(lambda b: self.extract({**prepared, **b}), prepared["batches"]))
             self.publish(prepared)
         except Exception as error:
+            log.exception("run failed")
             self.fail({**ids, "error": {"Cause": str(error)}})
 
 

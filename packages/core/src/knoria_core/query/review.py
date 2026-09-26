@@ -7,6 +7,7 @@ be: when unsure, it answers. It never blocks an answer by failing itself.
 """
 
 import json
+import logging
 from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
@@ -15,6 +16,8 @@ from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.spec import QuerySpec
 from knoria_core.query.tooluse import decoded
 from knoria_core.untrusted import BLOCK
+
+log = logging.getLogger(__name__)
 
 SYSTEM = """You check whether a computed answer answers a business question.
 Answer only through the `record_review` tool.
@@ -128,6 +131,7 @@ def review(
             inferenceConfig={"maxTokens": 600},
         )
     except Exception:  # a reader that fails lets the answer be
+        log.exception("review failed")
         return Review(answers=True), {}
     usage = response.get("usage", {})
     tokens = {
