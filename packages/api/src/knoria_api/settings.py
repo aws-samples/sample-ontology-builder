@@ -59,15 +59,22 @@ class Settings(BaseSettings):
     # access itself. Empty means this process reaches them (local development and tests).
     source_function_name: str = ""
     # Customer roles admitted although their trust does not check the External ID
-    # (connected before the check existed). Role ARNs, comma-separated.
-    trusted_role_arns: Annotated[list[str], NoDecode] = []
+    # (connected before the check existed), each for the one project it serves:
+    # `role-arn=project-id`, comma-separated.
+    trusted_roles: Annotated[dict[str, str], NoDecode] = {}
 
-    @field_validator("trusted_role_arns", mode="before")
+    @field_validator("trusted_roles", mode="before")
     @classmethod
-    def _comma_separated(cls, value: object) -> object:
-        if isinstance(value, str):
-            return [arn.strip() for arn in value.split(",") if arn.strip()]
-        return value
+    def _role_and_project(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        roles = {}
+        for pair in (p.strip() for p in value.split(",") if p.strip()):
+            role, _, project = pair.rpartition("=")
+            if not role or not project.strip():
+                raise ValueError(f"신뢰 역할은 역할=프로젝트로 적습니다: {pair}")
+            roles[role.strip()] = project.strip()
+        return roles
 
     @field_validator("spec_engine")
     @classmethod

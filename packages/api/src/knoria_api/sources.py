@@ -2,8 +2,8 @@
 
 import contextlib
 import uuid
-from collections.abc import Collection
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Annotated, Any, Protocol
 
@@ -41,7 +41,7 @@ class BotoAthenaGlueConnector:
     """Reaches the customer's catalog through their role, which must admit the project
     alone (athena_glue.require_bound) unless the deployment trusts it as it is."""
 
-    trusted_roles: Collection[str] = ()
+    trusted_roles: Mapping[str, str] = field(default_factory=dict)
 
     def list_databases(self, access: AthenaGlueAccess, project_id: str) -> list[str]:
         session = athena_glue.assume(access, project_id)

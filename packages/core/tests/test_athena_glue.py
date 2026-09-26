@@ -130,9 +130,14 @@ def test_a_role_any_project_could_reach_is_refused(monkeypatch):
     [asked] = open_trust.asked
     assert asked["ExternalId"] != external_id("project-1")
     assert asked["RoleSessionName"].startswith("text2sql-")
-    # A role the deployment admits as it is (connected before the check) is not asked.
-    require_bound(ACCESS, "project-1", trusted={ROLE})
+    # A role the deployment admits as it is (connected before the check) is not asked,
+    # for the one project it was admitted for.
+    require_bound(ACCESS, "project-1", trusted={ROLE: "project-1"})
     assert len(open_trust.asked) == 1
+    # Named by another project, it is asked as any role: and refused.
+    with pytest.raises(SourceUnreachable):
+        require_bound(ACCESS, "project-attacker", trusted={ROLE: "project-1"})
+    assert len(open_trust.asked) == 2
 
     checked = _Sts(checks_external_id=True)
     monkeypatch.setattr(boto3, "client", lambda *_a, **_k: checked)

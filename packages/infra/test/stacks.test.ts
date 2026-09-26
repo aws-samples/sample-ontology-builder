@@ -31,6 +31,7 @@ beforeAll(() => {
     datalake: dataStack.datalake,
     documents: dataStack.documents,
     dbAccessRoleName: 'text2sql-api-role',
+    trustedRoles: { 'arn:aws:iam::210987654321:role/Legacy': 'project-legacy' },
     llmModelId: 'global.anthropic.claude-sonnet-5',
     graph: {
       vpc: graphStack.vpc,
@@ -179,6 +180,16 @@ describe('app', () => {
     }
     const roles = Object.values(app.findResources('AWS::IAM::Role'));
     expect(roles.some((r) => r.Properties.RoleName === 'text2sql-api-role')).toBe(false);
+  });
+
+  test('a trusted role reaches the worker with the one project it serves', () => {
+    app.hasResourceProperties('AWS::Lambda::Function', {
+      Environment: {
+        Variables: Match.objectLike({
+          KNORIA_TRUSTED_ROLES: 'arn:aws:iam::210987654321:role/Legacy=project-legacy',
+        }),
+      },
+    });
   });
 
   test('customer accounts and the graph are out of the API role reach', () => {

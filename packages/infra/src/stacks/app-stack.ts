@@ -65,8 +65,11 @@ export interface AppStackProps extends StackProps {
    * policies to it. Everything else runs as a role of its own.
    */
   dbAccessRoleName: string;
-  /** Customer roles admitted although their trust does not check the External ID. */
-  trustedRoleArns?: string[];
+  /**
+   * Customer roles admitted although their trust does not check the External ID, each
+   * for the one project it serves (role ARN -> project id).
+   */
+  trustedRoles?: Record<string, string>;
   /** Who writes the QuerySpec (knoria_core.query.engines); default "llm". */
   specEngine?: string;
   /** Where alarms are emailed; none: they go to the topic only. */
@@ -694,7 +697,12 @@ export class AppStack extends Stack {
     // Connection tests, catalog captures and measured edits reach customer accounts
     // through the worker.
     apiFunction.addEnvironment('KNORIA_SOURCE_FUNCTION_NAME', worker.functionName);
-    worker.addEnvironment('KNORIA_TRUSTED_ROLE_ARNS', (props.trustedRoleArns ?? []).join(','));
+    worker.addEnvironment(
+      'KNORIA_TRUSTED_ROLES',
+      Object.entries(props.trustedRoles ?? {})
+        .map(([role, project]) => `${role}=${project}`)
+        .join(','),
+    );
     apiFunction.addEnvironment(
       'KNORIA_DOCUMENT_STATE_MACHINE_ARN',
       documentAnalysis.stateMachineArn,

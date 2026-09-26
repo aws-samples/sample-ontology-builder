@@ -17,7 +17,16 @@ def test_dev_mode_needs_no_cognito():
     assert Settings(auth_mode="dev").auth_mode == "dev"
 
 
-def test_trusted_roles_are_comma_separated(monkeypatch):
+def test_a_trusted_role_is_admitted_for_one_project(monkeypatch):
     monkeypatch.setenv("KNORIA_AUTH_MODE", "dev")
-    monkeypatch.setenv("KNORIA_TRUSTED_ROLE_ARNS", "arn:aws:iam::1:role/a, arn:aws:iam::2:role/b")
-    assert Settings().trusted_role_arns == ["arn:aws:iam::1:role/a", "arn:aws:iam::2:role/b"]
+    monkeypatch.setenv(
+        "KNORIA_TRUSTED_ROLES", "arn:aws:iam::1:role/a=project-a, arn:aws:iam::2:role/b=project-b"
+    )
+    assert Settings().trusted_roles == {
+        "arn:aws:iam::1:role/a": "project-a",
+        "arn:aws:iam::2:role/b": "project-b",
+    }
+    # A role named without its project admits none.
+    monkeypatch.setenv("KNORIA_TRUSTED_ROLES", "arn:aws:iam::1:role/a")
+    with pytest.raises(ValueError):
+        Settings()

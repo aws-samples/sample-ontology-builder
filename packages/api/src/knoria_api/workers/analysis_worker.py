@@ -247,7 +247,7 @@ def _probe(event: dict[str, Any]) -> dict[str, Any]:
 def _athena_glue(event: dict[str, Any]) -> dict[str, Any]:
     """A connection test or a catalog capture the API asked for: only the worker's role
     reaches customer accounts."""
-    return connect(BotoAthenaGlueConnector(get_settings().trusted_role_arns), event)
+    return connect(BotoAthenaGlueConnector(get_settings().trusted_roles), event)
 
 
 def _source_query(event: dict[str, Any]) -> dict[str, Any]:
