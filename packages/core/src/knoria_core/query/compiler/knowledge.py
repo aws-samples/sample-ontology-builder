@@ -297,15 +297,21 @@ def tie_or_refuse(
 
 
 def name_lookup(
-    snapshot: KnowledgeSnapshot, table_id: str, column: str
+    snapshot: KnowledgeSnapshot, table_id: str, column: str, grouped: set[str]
 ) -> tuple[JoinKnowledge, str] | None:
     """(the join, the parent's name column) when `column` joins a reference table's key
-    whose names the analysis measured."""
+    whose names the analysis measured.
+
+    A name through a composite key (a server within a game) is the name of the whole key:
+    beside the code alone it would split one code into as many groups as it has names.
+    It is shown only when the rows are grouped by every other part too (`grouped`: the
+    table's columns the rows are grouped by).
+    """
     for join in snapshot.joins:
         if join.child_table != table_id or join.parent_conditions:
             continue
         keys = dict(join.pairs)
-        if column not in keys:
+        if column not in keys or not set(keys) - {column} <= grouped:
             continue
         parent = snapshot.table(join.parent_table)
         if parent.role not in {"dictionary", "dimension"}:

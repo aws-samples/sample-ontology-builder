@@ -330,7 +330,10 @@ class OneTable:
                 self.code_columns[name] = column.code_domain
                 continue
             # A code that joins a reference table shows that table's name next to it.
-            named = name_lookup(self.snapshot, dimension.table, dimension.column)
+            grouped = {
+                d.column for d in self.spec.dimensions if d.table == dimension.table and d.column
+            }
+            named = name_lookup(self.snapshot, dimension.table, dimension.column, grouped)
             if named:
                 join, name_column = named
                 path = [*join_path(self.snapshot, self.base.id, join.child_table), join]
