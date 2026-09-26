@@ -37,6 +37,7 @@ from knoria_api.questions import LOCAL_ZONE
 from knoria_api.repository import ProjectRepository
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.knowledge.steward import Check, MeasureInput
+from knoria_core.query.firewall import EVERYTHING
 from knoria_steward.agent import steward_agent
 from knoria_steward.desk import Desk
 
@@ -233,6 +234,7 @@ async def turn(services: Services, user: str, payload: dict[str, Any]) -> AsyncI
             artifacts=services.artifacts,
             files=services.files,
             measurer=services.measurer(chat.project_id, user),
+            whole=services.projects.scope_of(chat.project_id, user) == EVERYTHING,
         )
         transcript = load_transcript(services.artifacts, chat)
         message = request.message

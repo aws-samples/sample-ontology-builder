@@ -283,3 +283,39 @@ def test_a_conversation_about_a_concept_starts_from_what_is_known_of_it(services
     assert chat["about"] == {"kind": "concept", "id": "character", "title": "캐릭터"}
     stored = services.chats.get("p", chat["id"])
     assert "개념 '캐릭터'" in load_transcript(services.artifacts, stored)[0]["content"][0]["text"]
+
+
+def test_a_member_kept_to_part_of_the_data_is_shown_no_documents_or_waiting_changes(services):
+    from knoria_api.access import Role
+    from knoria_core.query.firewall import DataScope
+    from knoria_steward.desk import Desk
+
+    waiting = new_change_set("p", [term("결제건")], title="문서", author="bob", base_version=3)
+    services.changes.put(waiting.model_copy(update={"origin": "document:d1"}))
+
+    def desk(whole):
+        return Desk(
+            project_id="p",
+            user="vera",
+            snapshot=SNAPSHOT,
+            changes=services.changes,
+            documents=services.documents,
+            artifacts=services.artifacts,
+            files=services.files,
+            measurer=services.measurer("p", "vera"),
+            whole=whole,
+        )
+
+    everything = desk(True)
+    assert everything.find_documents()["total"] == 1
+    assert len(everything.pending_changes()["pending"]) == 1
+    part = desk(False)
+    assert "error" in part.find_documents() and "error" in part._document("d1")
+    assert part.pending_changes() == {"pending": []}
+
+    # In a turn, the steward's desk is set by the member's scope.
+    services.projects.add_member("p", "vera", Role.VIEWER)
+    services.projects.set_scope("p", "vera", DataScope(tables=frozenset({"dw.sales"})))
+    services.model = Scripted(("find_documents", {}, "t1"), "볼 수 있는 문서가 없습니다.")
+    events = talk(services, {"project_id": "p", "message": "문서 보여 줘"}, user="vera")
+    assert events[-1]["type"] == "done"

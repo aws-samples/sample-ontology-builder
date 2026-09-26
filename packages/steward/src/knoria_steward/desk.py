@@ -82,6 +82,9 @@ def _waiting(change: ChangeSet) -> dict[str, Any]:
     }
 
 
+_PART = "데이터 일부만 볼 수 있는 멤버에게는 문서와 검토 대기 변경을 보여 주지 않습니다."
+
+
 @dataclass
 class Desk:
     project_id: str
@@ -93,13 +96,20 @@ class Desk:
     # Where documents and their analyses are kept.
     files: ArtifactStore
     measurer: Callable[[MeasureInput], Check]
+    # Whether the person reads all of the data. A member kept to part of it sees the
+    # knowledge as their scope shows it, and not the pending changes and documents,
+    # which name and describe every table (as the API refuses them: require_whole_data).
+    whole: bool = True
     # What the conversation made this turn, for the person to see.
     checks: list[Check] = field(default_factory=list)
     proposal: Proposal | None = None
     questions: list[Question] = field(default_factory=list)
 
     def pending(self) -> dict[str, ChangeSet]:
-        """Every change set waiting for review, oldest first."""
+        """Every change set waiting for review, oldest first; none for a member kept to
+        part of the data."""
+        if not self.whole:
+            return {}
         waiting = sorted(
             (c for c in self.changes.list(self.project_id) if c.status == "pending"),
             key=lambda c: c.created_at,
@@ -117,6 +127,8 @@ class Desk:
         return look_up(self.snapshot, request)
 
     def _document(self, document_id: str) -> dict[str, Any]:
+        if not self.whole:
+            return {"error": _PART}
         document = self.documents.get(self.project_id, document_id)
         if document is None:
             return {"error": f"없는 문서 {document_id}"}
@@ -142,6 +154,8 @@ class Desk:
 
     def find_documents(self, query: str = "") -> dict[str, Any]:
         """The documents, newest first, those whose name or summary mentions `query`."""
+        if not self.whole:
+            return {"error": _PART}
         waiting: dict[str, int] = {}
         for change in self.pending().values():
             waiting[change.origin] = waiting.get(change.origin, 0) + len(change.changes)

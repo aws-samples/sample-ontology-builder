@@ -46,8 +46,8 @@ def require_whole_data(
     repo: ProjectRepository, project_id: str, sub: str, minimum: Role = Role.VIEWER
 ) -> tuple[Project, Role]:
     """As require, and the caller reads all of the data: a member kept to part of it
-    sees the knowledge as their scope shows it, not the sources' catalogs, profiles
-    and pending changes, which name and sample every table."""
+    sees the knowledge as their scope shows it, not the sources' catalogs, profiles,
+    pending changes and documents, which name, sample and describe every table."""
     project, role = require(repo, project_id, sub, minimum)
     if repo.scope_of(project_id, sub) != EVERYTHING:
         raise HTTPException(403, "데이터 일부만 볼 수 있는 멤버는 원본 정보를 볼 수 없습니다.")
