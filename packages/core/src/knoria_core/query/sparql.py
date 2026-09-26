@@ -15,6 +15,7 @@ from rdflib.plugins.sparql import prepareQuery
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.knowledge.rdf import column_property, join_property, table_class
+from knoria_core.knowledge.sql import row_rules
 from knoria_core.untrusted import BLOCK
 
 SYSTEM = """You translate a business question into one SPARQL 1.1 SELECT query over a
@@ -59,6 +60,10 @@ class SparqlAnswer(BaseModel):
 def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
     tables = []
     for table in snapshot.tables:
+        if row_rules(snapshot, table).hidden:
+            # Its rule reads what this person may not see: a query written for them
+            # could not leave those rows out, so the table is not offered.
+            continue
         joins = [
             {
                 "property": str(join_property(snapshot, j.id)),

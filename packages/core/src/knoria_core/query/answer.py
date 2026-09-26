@@ -141,7 +141,9 @@ def _by_spec(
         on_step("query")
         started = time.monotonic()
         try:
-            rows = run_sql(compiled.base_table, compiled.sql)
+            # A query applying rules the person may not see comes with the one they may.
+            checked = [compiled.checked_sql] if compiled.checked_sql else []
+            rows = run_sql(compiled.base_table, compiled.sql, *checked)
         except QueryFailed as error:
             failed = (spec, f"쿼리 실행 실패: {error}")
             continue

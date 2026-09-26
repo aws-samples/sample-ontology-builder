@@ -24,6 +24,7 @@ from knoria_core.knowledge.sql import (
     inherited_exclusion_conditions,
     metric_sql,
     newest_partition,
+    row_rules,
 )
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.path import PathAnswer
@@ -71,7 +72,14 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
     """What the model writes SQL over: every table it may read, and their rules."""
     tables = []
     for table in snapshot.tables:
-        kept = [*exclusions(table, "t"), *inherited_exclusion_conditions(snapshot, table, "t")]
+        if row_rules(snapshot, table).hidden:
+            # Its rule reads what this person may not see: SQL written for them could
+            # not leave those rows out, so the table is not offered.
+            continue
+        kept = [
+            *exclusions(snapshot, table, "t"),
+            *inherited_exclusion_conditions(snapshot, table, "t"),
+        ]
         if table.role == "snapshot":
             kept += newest_partition(table, "t")
         rules = [render(r) for r in kept]

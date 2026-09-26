@@ -166,3 +166,16 @@ def test_what_a_query_names_itself_stays_readable():
         "SELECT s.guid FROM dw.sales s JOIN dw.users u USING (guid)",
     ]:
         guard_sql(sql, ROWS, NO_PROFILE)
+
+
+def test_a_column_is_not_made_readable_by_naming_its_output_after_itself():
+    for sql in [
+        "SELECT secret FROM dw.sales",
+        "SELECT secret AS secret FROM dw.sales",
+        "SELECT sum(secret) AS secret FROM dw.sales",
+        "SELECT amt AS secret FROM dw.sales ORDER BY secret, sum(hidden)",
+    ]:
+        with pytest.raises(Refused):
+            guard_sql(sql, ROWS)
+    # An output alias is read where it may be: ordering by it.
+    guard_sql("SELECT amt AS secret FROM dw.sales ORDER BY secret", ROWS)

@@ -14,7 +14,8 @@ from sqlglot.errors import OptimizeError
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
 from knoria_core.analysis.athena import QueryFailed
-from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
+from knoria_core.knowledge.sql import Inherited, TableRules, row_rules
 
 # Statements that change something, wherever they appear in the tree.
 _WRITES = (
@@ -40,6 +41,8 @@ class DataScope:
 
     tables: frozenset[str] | None = None  # database.table
     denied_columns: frozenset[str] = field(default_factory=frozenset)  # database.table.column
+    # Tables read by name, never by *: known here only in part (what a rule reads).
+    no_star: frozenset[str] = field(default_factory=frozenset)
 
     def allows(self, table: str) -> bool:
         return self.tables is None or table in self.tables
@@ -124,7 +127,8 @@ class _Level:
     tables: dict[str, str]  # alias -> knowledge table id
     by_name: dict[tuple[str, str], str]  # (database, table) -> knowledge table id
     derived: set[str]  # aliases of what is not a table: subqueries, CTEs, UNNEST
-    made: set[str]  # column names those produce, and this level's output aliases
+    made: set[str]  # column names those produce
+    outputs: set[str]  # this level's own aliases (AS), for its ORDER BY and HAVING
 
 
 def _level(at: Scope, known: dict[str, str]) -> _Level:
@@ -147,9 +151,20 @@ def _level(at: Scope, known: dict[str, str]) -> _Level:
         if alias.name and alias.name.lower() not in tables:
             derived.add(alias.name.lower())
         made |= {c.name.lower() for c in alias.columns}
-    if isinstance(at.expression, exp.Query):
-        made |= {n.lower() for n in at.expression.named_selects}
-    return _Level(tables, by_name, derived, made)
+    outputs: set[str] = set()
+    if isinstance(at.expression, exp.Select):
+        outputs = {p.alias.lower() for p in at.expression.expressions if isinstance(p, exp.Alias)}
+    elif isinstance(at.expression, exp.SetOperation):
+        outputs = {n.lower() for n in at.expression.named_selects}
+    return _Level(tables, by_name, derived, made, outputs)
+
+
+def _in_projection(node: exp.Expression, root: exp.Expression) -> bool:
+    """Whether `node` sits in `root`'s select list, where its own aliases do not reach."""
+    at = node
+    while at.parent is not None and at.parent is not root:
+        at = at.parent
+    return isinstance(root, exp.Select) and any(at is p for p in root.expressions)
 
 
 def _owned(node: exp.Expression, root: exp.Expression) -> bool:
@@ -188,7 +203,7 @@ def _check_columns(
             raise Refused(f"{table}.{name}을(를) 볼 권한이 없습니다.")
 
     def whole_row(table: str) -> None:
-        if denied[table]:
+        if denied[table] or table in scope.no_star:
             raise Refused(f"{table}의 행 전체는 읽지 않습니다.")
 
     for level in scopes:
@@ -210,7 +225,7 @@ def _check_columns(
                 tables = (
                     [here.tables[owner]] if owner in here.tables else list(here.tables.values())
                 )
-                if any(denied[t] for t in tables):
+                if any(denied[t] or t in scope.no_star for t in tables):
                     raise Refused("볼 수 없는 컬럼이 있는 테이블은 *로 읽지 않습니다.")
             for join in root.args.get("joins") or []:
                 if join.args.get("method", "").upper() == "NATURAL":
@@ -227,10 +242,11 @@ def _check_columns(
             parts = [p.name.lower() for p in column.parts]
             if any(p.startswith("$") for p in parts):
                 raise Refused("파일의 숨은 컬럼($path 등)은 읽지 않습니다.")
-            _resolve(parts, chain, columns, column_of, whole_row)
+            aliases = set() if _in_projection(column, root) else here.outputs
+            _resolve(parts, chain, aliases, columns, column_of, whole_row)
 
 
-def _resolve(parts, chain, columns, column_of, whole_row) -> None:
+def _resolve(parts, chain, aliases, columns, column_of, whole_row) -> None:
     """Checks what `parts` (a.b.c as written) names, the way Trino resolves it: a table
     by database and name, a table by alias, something the query made, else a column."""
     if len(parts) >= 2:
@@ -246,6 +262,12 @@ def _resolve(parts, chain, columns, column_of, whole_row) -> None:
                 return None  # a subquery's or CTE's column, checked where it was read
     # Unqualified (or a row column's field): the tables in reach holding the name.
     name = parts[0]
+    if (
+        len(parts) == 1
+        and name in aliases
+        and not any(name in columns[t] for t in chain[0].tables.values())
+    ):
+        return None  # this level's own output, ordered or filtered by
     for lv in chain:
         if len(parts) == 1 and name in lv.tables:
             return whole_row(lv.tables[name])
@@ -333,7 +355,7 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
         if term.refers and not refers:
             continue
         terms.append(term.model_copy(update={"refers": refers}))
-    return snapshot.model_copy(
+    seen = snapshot.model_copy(
         update={
             "tables": tables,
             "joins": joins,
@@ -344,3 +366,31 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
             "terms": terms,
         }
     )
+    seen._row_rules = _rules_seen(snapshot, {t.id: t for t in tables})
+    return seen
+
+
+def _rules_seen(whole: KnowledgeSnapshot, seen: dict[str, TableKnowledge]) -> dict[str, TableRules]:
+    """Each table's row rules, worked out on the whole knowledge: a rule stays a rule
+    for a person kept from its column or its parent table, and says it is hidden."""
+
+    def shows(table_id: str, *columns: str) -> bool:
+        table = seen.get(table_id)
+        return table is not None and set(columns) <= {c.name for c in table.columns}
+
+    found = {}
+    for table in whole.tables:
+        if table.id not in seen:
+            continue
+        rules = row_rules(whole, table)
+        own = tuple((c, not shows(table.id, c.name)) for c, _ in rules.own)
+        inherited = []
+        for i in rules.inherited:
+            marks = [c.name for c in i.parent.columns if c.excludes_rows_when is not None]
+            aligned = list(i.join.aligned_on or ())
+            child = [c for c, _ in i.join.pairs] + aligned[:1]
+            parent = [p for _, p in i.join.pairs] + aligned[1:]
+            hidden = not (shows(table.id, *child) and shows(i.parent.id, *parent, *marks))
+            inherited.append(Inherited(i.join, i.parent, hidden))
+        found[table.id] = TableRules(own, tuple(inherited))
+    return found

@@ -7,7 +7,7 @@ concepts, an R2RML mapping, metric definitions) for the graph and for Ontop.
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 from knoria_core.analysis.interpret import Aggregation, ColumnRole, Filter, TableRole
 
@@ -250,6 +250,10 @@ class KnowledgeSnapshot(BaseModel):
     analysis_runs: list[str]
     tables: list[TableKnowledge]
     joins: list[JoinKnowledge]
+    # The row rules of each table as worked out on the whole knowledge, kept on the
+    # knowledge one person sees (firewall.visible): figures leave those rows out even
+    # where the rule reads what the person may not see. Never stored or sent.
+    _row_rules: dict[str, Any] | None = PrivateAttr(default=None)
     shared_axes: list[SharedAxis] = []
     # Identifier columns of two tables with no join between them that hold the same
     # values, measured (the link stage's shared domains): the same subject, named in both.

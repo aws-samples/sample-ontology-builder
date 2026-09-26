@@ -18,6 +18,9 @@ class Compiled:
     code_columns: dict[str, str] = field(default_factory=dict)
     # Output column -> name column selected beside it (as `<column>_name`).
     name_columns: dict[str, str] = field(default_factory=dict)
+    # The same query without the row rules the person may not see (empty: none are):
+    # what their scope is checked against, the rules being the compiler's own.
+    checked_sql: str = ""
     # The columns' names, for a query whose rows are not the spec's breakdown and
     # measures (a funnel's steps): the answer shows them as they are.
     labels: list[str] = field(default_factory=list)

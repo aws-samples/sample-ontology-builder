@@ -7,10 +7,12 @@ these; the analysis runs the metric's SQL before publishing it.
 """
 
 import re
+from dataclasses import dataclass
 
 from sqlglot import exp
 
 from knoria_core.knowledge.model import (
+    ColumnKnowledge,
     JoinKnowledge,
     KnowledgeSnapshot,
     MetricKnowledge,
@@ -77,9 +79,11 @@ def condition(
     op: str,
     value: str | list[str],
     ref: exp.Expression | None = None,
+    known: ColumnKnowledge | None = None,
 ) -> exp.Expression:
-    """`ref` is how the query names the column (t0."guid"); default its bare name."""
-    kind = column_type(table, column)
+    """`ref` is how the query names the column (t0."guid"); default its bare name.
+    `known`: the column itself, when the table as the person sees it leaves it out."""
+    kind = known.type if known is not None else column_type(table, column)
     target = (ref or col(None, column)).copy()
     values = value if isinstance(value, list) else [value]
     if op == "is null":
@@ -111,14 +115,93 @@ def newest_partition(table: TableKnowledge, alias: str | None = None) -> list[ex
     ]
 
 
-def exclusions(table: TableKnowledge, alias: str | None = None) -> list[exp.Expression]:
+@dataclass(frozen=True)
+class Inherited:
+    """The rows of a table that belong to what its parent excludes (through `join`)."""
+
+    join: JoinKnowledge
+    parent: TableKnowledge
+    hidden: bool = False  # the parent, a key or its marking is kept from the person
+
+
+@dataclass(frozen=True)
+class TableRules:
+    """The rows no figure of a table counts: those it marks itself, and those belonging
+    to what a parent table excludes. `own`: (the marking column, hidden from the person).
+    """
+
+    own: tuple[tuple[ColumnKnowledge, bool], ...] = ()
+    inherited: tuple[Inherited, ...] = ()
+
+    @property
+    def hidden(self) -> bool:
+        return any(h for _, h in self.own) or any(i.hidden for i in self.inherited)
+
+    def shown(self) -> TableRules:
+        """Only what the person may see: what a query of theirs is checked against."""
+        return TableRules(
+            tuple(o for o in self.own if not o[1]), tuple(i for i in self.inherited if not i.hidden)
+        )
+
+
+def row_rules(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> TableRules:
+    """The table's row rules: as worked out on the whole knowledge when `snapshot` is one
+    person's view of it, else from `snapshot` itself."""
+    kept = snapshot._row_rules
+    if kept is not None and table.id in kept:
+        return kept[table.id]
+    own = tuple((c, False) for c in table.columns if c.excludes_rows_when is not None)
+    inherited = tuple(
+        Inherited(j, snapshot.table(j.parent_table)) for j in _inherited_joins(snapshot, table)
+    )
+    return TableRules(own, inherited)
+
+
+def hidden_rule_reads(snapshot: KnowledgeSnapshot) -> dict[str, tuple[str, set[str]]]:
+    """Table -> (its source, the columns the row rules read that the person may not see):
+    what a compiled query may read for its rules alone."""
+    reads: dict[str, tuple[str, set[str]]] = {}
+
+    def of(table: TableKnowledge) -> set[str]:
+        return reads.setdefault(table.id, (table.source_id, set()))[1]
+
+    for table in snapshot.tables:
+        rules = row_rules(snapshot, table)
+        for c, hidden in rules.own:
+            if hidden:
+                of(table).add(c.name)
+        for i in rules.inherited:
+            if not i.hidden:
+                continue
+            child = of(table)
+            child |= {c for c, _ in i.join.pairs}
+            parent = of(i.parent)
+            parent |= {p for _, p in i.join.pairs}
+            parent |= {c.name for c in i.parent.columns if c.excludes_rows_when is not None}
+            if i.join.aligned_on:
+                child.add(i.join.aligned_on[0])
+                parent.add(i.join.aligned_on[1])
+            else:
+                parent |= set(i.parent.latest_partition)
+    return reads
+
+
+def without_hidden_rules(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
+    """The same view with the rules the person cannot see left out: a query compiled on
+    it reads only what they may, which is what their scope is checked against."""
+    shown = snapshot.model_copy()
+    shown._row_rules = {t.id: row_rules(snapshot, t).shown() for t in snapshot.tables}
+    return shown
+
+
+def exclusions(
+    snapshot: KnowledgeSnapshot, table: TableKnowledge, alias: str | None = None
+) -> list[exp.Expression]:
     """The table's rule for rows that no figure counts. Unmarked (NULL) rows stay in."""
     found = []
-    for c in table.columns:
-        if c.excludes_rows_when is None:
-            continue
+    for c, _ in row_rules(snapshot, table).own:
         ref = col(alias, c.name)
-        kept = condition(table, c.name, "!=", c.excludes_rows_when, ref=ref)
+        kept = condition(table, c.name, "!=", c.excludes_rows_when, ref=ref, known=c)
         found.append(exp.paren(exp.or_(exp.Is(this=ref.copy(), expression=exp.Null()), kept)))
     return found
 
@@ -137,6 +220,11 @@ def _names_one_row(table: TableKnowledge, columns: list[str]) -> bool:
 
 
 def inherited_exclusions(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> list[JoinKnowledge]:
+    """Joins through which the table's rows belong to what another table excludes."""
+    return [i.join for i in row_rules(snapshot, table).inherited]
+
+
+def _inherited_joins(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> list[JoinKnowledge]:
     """Joins through which the table's rows belong to what another table excludes.
 
     A table that marks its own excluded rows has said which ones; one that does not
@@ -170,8 +258,8 @@ def inherited_exclusion_conditions(
     otherwise on its newest partition, as the join itself would be.
     """
     found = []
-    for index, join in enumerate(inherited_exclusions(snapshot, table)):
-        parent = snapshot.table(join.parent_table)
+    for index, rule in enumerate(row_rules(snapshot, table).inherited):
+        join, parent = rule.join, rule.parent
         inner = f"x{index}"
         on: list[exp.Expression] = [
             exp.EQ(this=col(inner, p), expression=col(alias, c)) for c, p in join.pairs
@@ -236,7 +324,7 @@ def metric_query(snapshot: KnowledgeSnapshot, metric: MetricKnowledge) -> exp.Qu
         target = col(None, metric.target_column) if metric.target_column else None
         value = aggregate(metric.aggregation, target)
         where = [condition(table, f.column, f.op, f.value) for f in metric.filters]
-    where += [*exclusions(table), *newest_partition(table)]
+    where += [*exclusions(snapshot, table), *newest_partition(table)]
     inherited = inherited_exclusion_conditions(snapshot, table, "t0")
     where += inherited
     # Named only when a subquery must tell the table's columns from its parent's.
