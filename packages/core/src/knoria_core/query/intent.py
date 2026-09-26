@@ -1,6 +1,7 @@
 """Turn a question into a QuerySpec with one model call over the knowledge catalog."""
 
 import json
+import re
 from datetime import date
 from typing import Any
 
@@ -21,6 +22,11 @@ Rules:
   to use this) is answered in `chat`: a sentence or two, friendly, in its own language,
   inviting a question about this project's data. Then answerable=false, with no clarify
   and no unsupported; nothing is refused.
+- Metrics listed as `alike` are one figure defined on several tables. Choose by what the
+  question asks, and say which table in `reason`: a total or a ratio over a period from
+  the table whose `table_role` is event (its rows are the events themselves); a count of
+  subjects from the table whose rows are those subjects; a per-product table only for a
+  question naming that product.
 - Prefer a published metric whose label or synonyms match. When none means exactly
   what is asked, use an ad-hoc measure (aggregation + table + column): the absence of
   a metric is never a reason to refuse. Do not take a metric whose filter the question
@@ -206,17 +212,29 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                 "columns": columns,
             }
         )
+    valid = [m for m in snapshot.metrics if m.status == "valid"]
+    roles = {t.id: t.role for t in snapshot.tables}
+    # One figure defined on several tables (a payer count on the payments and on a daily
+    # user table): the model is told which they are, to choose by the question.
+    named: dict[str, list[str]] = {}
+    for m in valid:
+        named.setdefault(re.sub(r"[^0-9a-z가-힣]", "", m.name.lower()), []).append(m.id)
     metrics = [
         {
             "id": m.id,
             "label": m.label,
             "synonyms": m.synonyms,
             "table": m.table,
+            "table_role": roles.get(m.table, ""),
             "description": m.description[:160],
             **({"divide_by": m.divide_by} if m.divide_by else {}),
+            **(
+                {"alike": [i for i in alike if i != m.id]}
+                if len(alike := named[re.sub(r"[^0-9a-z가-힣]", "", m.name.lower())]) > 1
+                else {}
+            ),
         }
-        for m in snapshot.metrics
-        if m.status == "valid"
+        for m in valid
     ]
     joins = sorted({f"{j.child_table} -> {j.parent_table}" for j in snapshot.joins})
     codes = {d.id: d.values for d in snapshot.code_domains if d.values}
