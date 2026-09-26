@@ -2604,3 +2604,7 @@ def test_an_aggregate_that_is_a_published_metric_is_read_as_that_metric():
     assert settle(SNAPSHOT, by_country(measures=[kept])).measures == [kept]
     total = Measure(aggregation="sum", table="dw.sales", column="amt", label="합계")
     assert settle(SNAPSHOT, by_country(measures=[total])).measures == [total]
+    # A metric with an aggregation written beside it: the metric, alone.
+    both = Measure(metric="dw.sales.revenue", aggregation="sum", table="dw.sales", label="매출")
+    [alone] = settle(SNAPSHOT, by_country(measures=[both])).measures
+    assert (alone.metric, alone.aggregation, alone.table) == ("dw.sales.revenue", None, None)

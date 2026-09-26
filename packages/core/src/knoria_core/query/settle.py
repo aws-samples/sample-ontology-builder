@@ -1,5 +1,6 @@
 """One reading of a spec that can be written two ways: before it is compiled, an ad-hoc
-aggregate that computes exactly a published metric is that metric.
+aggregate that computes exactly a published metric is that metric, and a metric carries
+no aggregation of its own beside it.
 
 A spec engine writes the revenue of a table as its published metric one time and as
 sum(amount) over the table the next; both say the same, yet the metric carries what the
@@ -27,6 +28,11 @@ def settle(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
     published = [m for m in snapshot.metrics if m.status == "valid"]
     measures = []
     for measure in spec.measures:
+        if measure.metric and (measure.aggregation or measure.table or measure.column):
+            # A metric computes itself: an aggregation written beside it says nothing.
+            measure = measure.model_copy(
+                update={"aggregation": None, "table": None, "column": None, "by": None}
+            )
         if _plain(measure):
             same = [
                 m
