@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.spec import QuerySpec
+from knoria_core.untrusted import BLOCK
 
 SYSTEM = """You translate a business question into a QuerySpec for a data warehouse.
 Answer only through the `record_query` tool.
@@ -296,6 +297,7 @@ def to_spec(
     # The catalog is the same for every question on this version: cache it.
     system = [
         {"text": SYSTEM},
+        BLOCK,
         {"text": "CATALOG " + json.dumps(catalog(snapshot), ensure_ascii=False)},
         {"cachePoint": {"type": "default"}},
     ]

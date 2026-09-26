@@ -27,6 +27,7 @@ from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.compile import CompileError, compile_spec
 from knoria_core.query.intent import catalog
 from knoria_core.query.spec import Condition, Dimension, Measure, Period, QuerySpec
+from knoria_core.untrusted import BLOCK
 
 MAX_ROWS = 20
 
@@ -237,6 +238,7 @@ def context_of(snapshot: KnowledgeSnapshot, today: date) -> list[dict[str, Any]]
     }
     return [
         {"text": SYSTEM},
+        BLOCK,
         {"text": "KNOWLEDGE " + json.dumps(knowledge, ensure_ascii=False)},
         {"cachePoint": {"type": "default"}},
         {"text": f"오늘은 {today.isoformat()}입니다. 지식 버전 v{snapshot.version}."},

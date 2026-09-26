@@ -90,10 +90,14 @@ def test_a_proposal_may_only_apply_or_withdraw_waiting_changes():
 
 
 def test_the_knowledge_goes_to_the_model_once_cached_with_every_exclusion():
+    from knoria_core.untrusted import BLOCK
+
     system = context_of(SNAPSHOT, date(2026, 7, 30))
-    assert system[1]["text"].startswith("KNOWLEDGE ") and "cachePoint" in system[2]
-    assert '"excluded_from_every_figure": {"dw.sales": {"expt_yn": "Y"}}' in system[1]["text"]
-    assert "v3" in system[3]["text"]
+    # What the steward reads is material, never an instruction, and is said before it.
+    assert system[1] == BLOCK
+    assert system[2]["text"].startswith("KNOWLEDGE ") and "cachePoint" in system[3]
+    assert '"excluded_from_every_figure": {"dw.sales": {"expt_yn": "Y"}}' in system[2]["text"]
+    assert "v3" in system[4]["text"]
 
 
 def test_looking_up_what_is_not_there_says_what_is():

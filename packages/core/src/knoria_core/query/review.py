@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field, ValidationError
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.spec import QuerySpec
 from knoria_core.query.tooluse import decoded
+from knoria_core.untrusted import BLOCK
 
 SYSTEM = """You check whether a computed answer answers a business question.
 Answer only through the `record_review` tool.
@@ -119,7 +120,7 @@ def review(
     try:
         response = client.converse(
             modelId=model_id,
-            system=[{"text": SYSTEM}],
+            system=[{"text": SYSTEM}, BLOCK],
             messages=[
                 {"role": "user", "content": [{"text": json.dumps(payload, ensure_ascii=False)}]}
             ],

@@ -8,6 +8,7 @@ from typing import Any
 from pydantic import BaseModel, Field, ValidationError
 
 from knoria_core.query.tooluse import decoded
+from knoria_core.untrusted import BLOCK
 
 SYSTEM = """You gather names of calculation shapes a query language could not express.
 Answer only through the `record_groups` tool.
@@ -35,7 +36,7 @@ def merge_shapes(shapes: list[str], client: Any, model_id: str) -> dict[str, str
     schema.pop("title", None)
     response = client.converse(
         modelId=model_id,
-        system=[{"text": SYSTEM}],
+        system=[{"text": SYSTEM}, BLOCK],
         messages=[{"role": "user", "content": [{"text": json.dumps(shapes, ensure_ascii=False)}]}],
         toolConfig={
             "tools": [
@@ -122,7 +123,7 @@ def write_probes(catalog: dict[str, Any], client: Any, model_id: str) -> dict[st
     payload = {"shapes": [{"shape": k, "means": d} for k, d in SHAPES], "catalog": catalog}
     response = client.converse(
         modelId=model_id,
-        system=[{"text": PROBE_SYSTEM}],
+        system=[{"text": PROBE_SYSTEM}, BLOCK],
         messages=[{"role": "user", "content": [{"text": json.dumps(payload, ensure_ascii=False)}]}],
         toolConfig={
             "tools": [
