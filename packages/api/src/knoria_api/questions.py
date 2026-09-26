@@ -171,8 +171,9 @@ class QuestionRunner:
             later=self.later(question.project_id, scope, earlier),
             on_path=on_path,
         )
-        answered = result.status == "answered" and result.engine == "queryspec"
-        if self.evidence and answered and result.spec is not None:
+        # The question as the spec read it (its words, the instances it picked), whichever
+        # path wrote the SQL: what the documents say is most wanted where the paths differ.
+        if self.evidence and result.status == "answered" and result.spec is not None:
             result.evidence = self.evidence(question.project_id, snapshot, result.spec)
         return question.model_copy(
             update={
