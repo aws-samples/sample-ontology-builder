@@ -10974,6 +10974,11 @@
       "title": "Stage",
       "default": ""
      },
+     "step": {
+      "type": "string",
+      "title": "Step",
+      "default": ""
+     },
      "finished_at": {
       "anyOf": [
        {

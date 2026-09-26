@@ -72,6 +72,7 @@ def _by_spec(
     history: list[dict[str, str]] | None,
     answered: list[dict[str, str]] | None,
     check: bool,
+    on_step: Callable[[str], None],
 ) -> tuple[Answer, Fallthrough | None]:
     """The QuerySpec path, and why a later path should try when it did not answer."""
     result = Answer(
@@ -87,6 +88,7 @@ def _by_spec(
     # with the reason: the engine names a metric that does not exist more often than it
     # misreads a question.
     for attempt in range(2):
+        on_step("retry" if attempt else "interpret")
         started = time.monotonic()
         try:
             authored = engine.author(
@@ -136,6 +138,7 @@ def _by_spec(
             *([Note.model_validate(spec.reason)] if spec.reason else []),
             *compiled.notes,
         ]
+        on_step("query")
         started = time.monotonic()
         try:
             rows = run_sql(compiled.base_table, compiled.sql)
@@ -166,6 +169,7 @@ def _by_spec(
         if not check:
             return found, None
         # Compiled and run is not yet answered: read what the SQL computes against the question.
+        on_step("review")
         started = time.monotonic()
         verdict, used = review(
             question,
@@ -280,6 +284,7 @@ def answer(
     answered: list[dict[str, str]] | None = None,
     later: Sequence[Path] = (),
     on_path: Callable[[str], None] | None = None,
+    on_step: Callable[[str], None] | None = None,
     check: bool = False,
     engine: SpecEngine | None = None,
 ) -> Answer:
@@ -291,10 +296,14 @@ def answer(
     empty, each of the `later` paths tries in turn (Ontop, then SQL the model writes),
     over the same knowledge and the same firewall; the answer says which path gave it and
     why the ones before did not. A question the knowledge does not hold goes no further
-    (`goes_on`). `on_path` hears each path as it starts. `check`: an answer is read once
-    more against the question; a QuerySpec answer found to compute another thing is
-    written again once with that doubt, and goes on like the others only if doubted again.
+    (`goes_on`). `on_path` hears each path as it starts, `on_step` each step within it:
+    the QuerySpec path's interpret, query, review (retry: reading the question again), a
+    later path's review (the path itself reads and runs in one step). `check`: an answer
+    is read once more against the question; a QuerySpec answer found to compute another
+    thing is written again once with that doubt, and goes on like the others only if
+    doubted again.
     """
+    step = on_step or (lambda _: None)
     if on_path:
         on_path("queryspec")
     first, fell = _by_spec(
@@ -308,6 +317,7 @@ def answer(
         history=history,
         answered=answered,
         check=check,
+        on_step=step,
     )
     if fell is None or not goes_on(fell) or not later:
         return first.model_copy(update={"fallthrough": [fell] if fell else []})
@@ -351,6 +361,7 @@ def answer(
         if got.status == "answered" and got.rows and not _all_empty(got.rows, 1):
             doubt = None
             if check:
+                step("review")
                 verdict, used = review(
                     question,
                     {"path": path.engine, **({"sparql": got.source} if got.source else {})},

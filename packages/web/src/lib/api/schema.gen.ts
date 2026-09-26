@@ -4467,6 +4467,11 @@ export interface components {
              * @default
              */
             stage: string;
+            /**
+             * Step
+             * @default
+             */
+            step: string;
             /** Finished At */
             finished_at?: string | null;
             answer?: components["schemas"]["Answer"] | null;
