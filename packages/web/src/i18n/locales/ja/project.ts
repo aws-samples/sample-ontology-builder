@@ -17,8 +17,15 @@ export default {
     collapseTable: '表を閉じる',
     showTable: '表で見る（{{count}}行）',
     seconds: '{{value}}秒',
-    interpreting: '質問を解釈しています',
-    querying: 'データを照会しています',
+    // What the question is doing now, as the answer reports it.
+    step: {
+      interpret: '質問を解釈しています',
+      interpretSlow: '質問に合うテーブルと指標を選んでいます',
+      retry: '解釈を直してもう一度読んでいます',
+      query: 'データを照会しています',
+      querySlow: '読むデータが多く、照会に時間がかかっています',
+      review: '結果が質問に合っているか確認しています',
+    },
     relearning: 'ナレッジに追加して再回答しています',
     discuss: 'Knoria AI',
     learnedTerm: '学んだ用語',
@@ -224,8 +231,8 @@ export default {
   },
   desk: {
     waiting: {
-      making: '回答を作っています',
-      next: '次の回答を作っています',
+      making: '回答を取得しています',
+      next: '新しい回答を取得しています',
     },
     title: '回答ワークデスク',
     shelf: 'この会話の結果',

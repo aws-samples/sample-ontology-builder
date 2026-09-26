@@ -98,8 +98,9 @@ export type Question = {
     | 'not_answerable'
     | 'failed'
     | 'chat';
-  /** While it runs: the path now trying. */
+  /** While it runs: the path now trying, and its step (empty while a later path runs). */
   stage?: Engine | '';
+  step?: Step | '';
   answer: Answer | null;
   error: string;
   term_answer: {
@@ -126,6 +127,9 @@ export type Question = {
   verified_id?: string;
 };
 
+/** A path's step: reading the question (again, after a failed reading), querying, reviewing. */
+export type Step = 'interpret' | 'retry' | 'query' | 'review';
+
 export type OntopRun = {
   status: 'running' | 'answered' | 'not_answerable' | 'failed';
   sparql: string;
@@ -138,6 +142,27 @@ export type OntopRun = {
 };
 
 export type Conversation = { id: string; title: string; created_at: string; updated_at: string };
+
+/**
+ * A question as the screen shows it the moment it is sent, before the API has it: running,
+ * in the conversation it was asked in ('' for a new one). The API's record replaces it.
+ */
+export function sending(question: string, conversationId: string | null): Question {
+  return {
+    id: `sending-${Date.now()}`,
+    conversation_id: conversationId ?? '',
+    question,
+    asked_at: new Date().toISOString(),
+    finished_at: null,
+    status: 'running',
+    stage: '',
+    step: '',
+    answer: null,
+    error: '',
+    term_answer: null,
+    knowledge_added: null,
+  };
+}
 
 const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
 

@@ -8,7 +8,7 @@ import { useProjectActivity } from '../../lib/activity';
 import { fallthroughsApi } from '../../lib/fallthroughs';
 import { knowledgeApi, type KnowledgeSnapshot } from '../../lib/knowledge';
 import { projectsApi } from '../../lib/projects';
-import { questionsApi, type ClarifyReply } from '../../lib/questions';
+import { questionsApi, sending, type ClarifyReply, type Question } from '../../lib/questions';
 import { sourcesApi } from '../../lib/sources';
 import { currentDocuments, useDocuments } from '../documents/DocumentsView';
 import type { View } from '../source/knowledge-focus';
@@ -106,12 +106,31 @@ function Questions({
     void queryClient.invalidateQueries({ queryKey: ['conversation', projectId, conversationId] });
     void queryClient.invalidateQueries({ queryKey: ['conversations', projectId] });
   };
+  // The question just sent, shown at once until the conversation read back holds it.
+  const [sent, setSent] = useState<Question | null>(null);
+  // The question just asked: its answer goes on the desk when it comes.
+  const [follow, setFollow] = useState<string | null>(null);
+  // A question sent keeps the card it was shown in once the API names it.
+  const [cards, setCards] = useState<Record<string, string>>({});
   const ask = useMutation({
     mutationFn: (question: string) => questionsApi.ask(projectId, question, current ?? undefined),
-    onSuccess: (asked) => {
+    onMutate: (question) => {
       setText('');
+      const shown = sending(question, current);
+      setSent(shown);
+      return shown.id;
+    },
+    onSuccess: (asked, _, shown) => {
+      if (shown) setCards((known) => ({ ...known, [asked.id]: shown }));
+      setSent(asked);
+      setFollow(asked.id);
       setCurrent(asked.conversation_id);
       refresh(asked.conversation_id);
+    },
+    onError: (_, question) => {
+      setSent(null);
+      // What was written comes back to be sent again, unless something new was begun.
+      setText((written) => written || question);
     },
   });
   const reply = useMutation({
@@ -130,12 +149,33 @@ function Questions({
       void queryClient.invalidateQueries({ queryKey: ['knowledge', projectId] });
     },
   });
-  const thread = current ? (questions.data?.questions ?? []) : [];
+  const fetched = current ? (questions.data?.questions ?? []) : [];
+  const pending =
+    sent && sent.conversation_id === (current ?? '') && !fetched.some((q) => q.id === sent.id)
+      ? sent
+      : null;
+  const thread = pending ? [...fetched, pending] : fetched;
   const last = thread.at(-1);
-  // One answer on the desk beside the thread: the one picked, else the newest.
+  // One answer on the desk beside the thread: the one just asked once answered, else the
+  // one picked, else the newest.
   const [picked, setPicked] = useState<string | null>(null);
   const answered = thread.filter((q) => q.status === 'answered' && q.answer);
-  const onDesk = answered.find((q) => q.id === picked) ?? answered.at(-1);
+  const arrived = answered.find((q) => q.id === follow);
+  const onDesk = arrived ?? answered.find((q) => q.id === picked) ?? answered.at(-1);
+  const pick = (id: string) => {
+    setPicked(id);
+    setFollow(null);
+  };
+  // Data is on its way once the question runs against it (or a later path reads it): a
+  // greeting or a question asked back never gets that far.
+  const running = thread.find((q) => q.status === 'running');
+  const fetching = Boolean(
+    running &&
+    (running.step === 'query' ||
+      running.step === 'review' ||
+      running.stage === 'ontop' ||
+      running.stage === 'direct'),
+  );
   // A reply's new knowledge version arrives when the repeated question finishes.
   const learned = thread.filter((q) => q.knowledge_added).length;
   useEffect(() => {
@@ -160,7 +200,7 @@ function Questions({
   return (
     <>
       <main className="question-main">
-        {current && questions.isPending ? (
+        {current && questions.isPending && !pending ? (
           <div className="question-thread" />
         ) : thread.length === 0 ? (
           <div className="question-welcome">
@@ -181,14 +221,14 @@ function Questions({
           <div ref={followThread} className="question-thread" aria-live="polite">
             {thread.map((question) => (
               <div
-                key={question.id}
+                key={cards[question.id] ?? question.id}
                 className="answer-slot"
                 data-picked={question.id === onDesk?.id || undefined}
                 onClick={(event) => {
                   // A click on the card, not on what it holds, puts it on the desk.
                   const target = event.target as HTMLElement;
                   if (target.closest('button, a, input, textarea, select, summary, label')) return;
-                  if (question.answer && question.status === 'answered') setPicked(question.id);
+                  if (question.answer && question.status === 'answered') pick(question.id);
                 }}
               >
                 <AnswerCard
@@ -289,10 +329,11 @@ function Questions({
         answered={answered}
         picked={onDesk}
         snapshot={knowledge.data?.snapshot}
-        onPick={setPicked}
+        onPick={pick}
         onAsk={send}
         onOpenKnowledge={onOpenKnowledge}
-        waiting={answering}
+        waiting={fetching}
+        arrived={Boolean(arrived) && arrived === onDesk}
       />
       <ConversationMenu
         conversations={conversations.data?.conversations ?? []}

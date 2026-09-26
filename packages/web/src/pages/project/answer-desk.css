@@ -375,7 +375,22 @@
   background: none;
   box-shadow: none;
   backdrop-filter: none;
-  animation: desk-fade 400ms ease 1.2s both;
+  animation: desk-fade 300ms ease both;
+}
+
+/* The answer just asked for, come in: the desk turns to it for a moment. */
+.answer-desk[data-arrived] {
+  animation:
+    desk-in 360ms cubic-bezier(0.16, 1, 0.3, 1) both,
+    desk-arrive 900ms ease-out;
+}
+
+@keyframes desk-arrive {
+  from {
+    box-shadow:
+      0 26px 60px -30px rgb(var(--shadow-rgb) / 70%),
+      0 0 0 2px rgb(var(--shine-rgb) / 35%);
+  }
 }
 
 .desk-only-waiting .desk-waiting {

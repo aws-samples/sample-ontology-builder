@@ -277,7 +277,7 @@ function MarkLoading({ size = 'large' }: { size?: 'large' | 'small' }) {
   );
 }
 
-/** An answer being made, and nothing yet on the desk: the mark and a line. */
+/** An answer's data on its way, and nothing yet on the desk: the mark and a line. */
 function DeskWaiting() {
   const { t } = useTranslation('project');
   return (
@@ -301,9 +301,12 @@ export function AnswerDesk({
   onAsk,
   onOpenKnowledge,
   waiting = false,
+  arrived = false,
 }: {
-  /** A question of the conversation is being answered. */
+  /** A question of the conversation is fetching its data (not merely being read). */
   waiting?: boolean;
+  /** The answer on the desk is the one just asked for, come in. */
+  arrived?: boolean;
   /** The conversation's answered questions, oldest first. */
   answered: Question[];
   picked: Question | undefined;
@@ -314,10 +317,15 @@ export function AnswerDesk({
 }) {
   const { t } = useTranslation('project');
   const [tab, setTab] = useState<Tab>('data');
+  // An answer just come in is shown by its data, whichever tab the one before was read by.
+  const [shown, setShown] = useState(picked?.id);
+  if (picked && picked.id !== shown) {
+    setShown(picked.id);
+    if (arrived) setTab('data');
+  }
   const answer = picked?.answer;
-  // Nothing to work on: the desk is not there, until an answer is being made.
+  // Nothing to work on: the desk is not there, until an answer's data is on its way.
   if (!picked || !answer) {
-    // Shown only if the answer takes a while: a greeting's reply comes before it would.
     return waiting ? (
       <aside className="answer-desk desk-only-waiting" aria-label={t('desk.title')}>
         <DeskWaiting />
@@ -326,7 +334,7 @@ export function AnswerDesk({
   }
   const next = nextQuestions(answer, snapshot, (key, options) => t(key as never, options));
   return (
-    <aside className="answer-desk" aria-label={t('desk.title')}>
+    <aside className="answer-desk" aria-label={t('desk.title')} data-arrived={arrived || undefined}>
       {waiting && (
         <p className="desk-making" role="status">
           <MarkLoading size="small" />
@@ -366,7 +374,7 @@ export function AnswerDesk({
           </button>
         ))}
       </div>
-      <div className="desk-body">
+      <div className="desk-body" key={picked.id}>
         {tab === 'data' && <DataTab key={picked.id} answer={answer} />}
         {tab === 'next' &&
           (next.length ? (
