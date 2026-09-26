@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     # Empty means stages run inline in the API process (local development).
     analysis_state_machine_arn: str = ""
     analysis_budget_bytes: int = 100 * 1024**3
+    # A query written at question time that scans more is stopped while it runs.
+    question_scan_limit_bytes: int = 20 * 1024**3
+    # A document larger than this is refused when its upload completes.
+    document_max_bytes: int = 200 * 1024**2
     llm_model_id: str = "global.anthropic.claude-sonnet-5"
     # Who writes the QuerySpec from a question (knoria_core.query.engines).
     spec_engine: str = DEFAULT_ENGINE
