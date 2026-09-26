@@ -5,11 +5,13 @@ if it is one query reading tables the knowledge holds, all of one source, none t
 person is kept from, and no column the person is kept from. A refusal names why.
 """
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
 import sqlglot
 from sqlglot import exp
+from sqlglot.errors import OptimizeError
+from sqlglot.optimizer.scope import Scope, traverse_scope
 
 from knoria_core.analysis.athena import QueryFailed
 from knoria_core.knowledge.model import KnowledgeSnapshot
@@ -63,61 +65,121 @@ def _parse(sql: str) -> exp.Query:
     return statement
 
 
+def source_columns(
+    snapshot: KnowledgeSnapshot, source_id: str | None = None
+) -> dict[str, set[str]]:
+    """The tables of one source (every source: None) and the columns the knowledge
+    holds for each: what guard_sql lets a query read."""
+    return {
+        t.id: {c.name for c in t.columns}
+        for t in snapshot.tables
+        if source_id is None or t.source_id == source_id
+    }
+
+
 def guard_sql(
     sql: str,
-    source_tables: Iterable[str],
+    source_tables: Mapping[str, Iterable[str]],
     scope: DataScope = EVERYTHING,
 ) -> set[str]:
     """The tables `sql` reads (database.table), or Refused.
 
-    `source_tables`: the tables of the source it runs on, as the knowledge holds them.
+    `source_tables`: the tables of the source it runs on and their columns, as the
+    knowledge holds them (`source_columns`). Names are compared the way Athena reads
+    them: without regard to case, quoted or not.
     """
     statement = _parse(sql)
-    known = set(source_tables)
-    ctes = {cte.alias_or_name for cte in statement.find_all(exp.CTE)}
-    aliases: dict[str, str] = {}
+    known = {t.lower(): t for t in source_tables}
+    columns = {t: {c.lower() for c in cs} for t, cs in source_tables.items()}
+    ctes = {cte.alias_or_name.lower() for cte in statement.find_all(exp.CTE)}
     read: set[str] = set()
     for table in statement.find_all(exp.Table):
-        if table.name in ctes and not table.db:
+        if table.name.lower() in ctes and not table.db:
             continue
-        if not table.db:
-            raise Refused(f"테이블 {table.name}에 데이터베이스가 없습니다.")
-        name = f"{table.db}.{table.name}"
-        if name not in known:
-            raise Refused(f"{name}은(는) 이 소스의 지식에 없는 테이블입니다.")
-        if not scope.allows(name):
-            raise Refused(f"{name}을(를) 볼 권한이 없습니다.")
-        read.add(name)
-        aliases[table.alias_or_name] = name
-    _check_columns(statement, read, aliases, scope)
+        read.add(_base(table, known, scope))
+    _check_columns(statement, known, columns, scope)
     return read
 
 
+def _base(table: exp.Table, known: dict[str, str], scope: DataScope) -> str:
+    """The knowledge's id of a table the query names, or Refused."""
+    if table.catalog:
+        # The source's catalog is where the query runs; naming another reads elsewhere.
+        raise Refused(f"카탈로그를 지정한 테이블({table.sql(dialect='trino')})은 읽지 않습니다.")
+    if not table.db:
+        raise Refused(f"테이블 {table.name}에 데이터베이스가 없습니다.")
+    name = known.get(f"{table.db}.{table.name}".lower())
+    if name is None:
+        raise Refused(f"{table.db}.{table.name}은(는) 이 소스의 지식에 없는 테이블입니다.")
+    if not scope.allows(name):
+        raise Refused(f"{name}을(를) 볼 권한이 없습니다.")
+    return name
+
+
 def _check_columns(
-    statement: exp.Query, read: set[str], aliases: dict[str, str], scope: DataScope
+    statement: exp.Query,
+    known: dict[str, str],
+    columns: dict[str, set[str]],
+    scope: DataScope,
 ) -> None:
-    denied = {table: scope.denied_in(table) for table in read}
-    if not any(denied.values()):
-        return
-    # A * in what is selected reads every column; count(*) reads none.
-    for select in statement.find_all(exp.Select):
-        for projection in select.expressions:
-            star = isinstance(projection, exp.Star) or (
-                isinstance(projection, exp.Column) and isinstance(projection.this, exp.Star)
+    """Every column read from a table is one the knowledge holds and the person may see.
+
+    A column belongs to the table its own query level names by that alias, or failing
+    that an enclosing level (a correlated subquery): an alias reused inside a subquery
+    does not stand for the outer table. A column read from a subquery or a CTE was
+    checked where that subquery read it.
+    """
+    denied = {t: {c.lower() for c in scope.denied_in(t)} for t in known.values()}
+    try:
+        scopes = list(traverse_scope(statement))
+    except OptimizeError as error:
+        raise Refused(f"SQL의 구조를 읽지 못했습니다: {error}") from error
+    for level in scopes:
+        chain = []
+        at: Scope | None = level
+        while at is not None:
+            chain.append(
+                {
+                    alias.lower(): known[f"{s.db}.{s.name}".lower()]
+                    for alias, s in at.sources.items()
+                    if isinstance(s, exp.Table) and f"{s.db}.{s.name}".lower() in known
+                }
             )
-            if not star:
+            at = at.parent
+        here = chain[0]
+        if isinstance(level.expression, exp.Select):
+            for projection in level.expression.expressions:
+                star = isinstance(projection, exp.Star) or (
+                    isinstance(projection, exp.Column) and isinstance(projection.this, exp.Star)
+                )
+                if not star:
+                    continue
+                owner = projection.table.lower() if isinstance(projection, exp.Column) else ""
+                tables = [here[owner]] if owner else list(here.values())
+                if any(denied[t] for t in tables):
+                    raise Refused("볼 수 없는 컬럼이 있는 테이블은 *로 읽지 않습니다.")
+        for column in level.columns:
+            if isinstance(column.this, exp.Star):
                 continue
-            owner = projection.table if isinstance(projection, exp.Column) else ""
-            tables = [aliases[owner]] if owner in aliases else list(read)
-            if any(denied[t] for t in tables):
-                raise Refused("볼 수 없는 컬럼이 있는 테이블은 *로 읽지 않습니다.")
-    for column in statement.find_all(exp.Column):
-        owner = column.table
-        # Unqualified: it could be any table the query reads.
-        tables = [aliases[owner]] if owner in aliases else list(read)
-        for table in tables:
-            if column.name in denied[table]:
-                raise Refused(f"{table}.{column.name}을(를) 볼 권한이 없습니다.")
+            name = column.name.lower()
+            owner = column.table.lower()
+            if owner:
+                table = next((t[owner] for t in chain if owner in t), None)
+                if table is None:
+                    continue  # a subquery's or CTE's column, checked where it was read
+                if name not in columns[table]:
+                    raise Refused(f"{table}.{name}은(는) 지식에 없는 컬럼입니다.")
+                if name in denied[table]:
+                    raise Refused(f"{table}.{name}을(를) 볼 권한이 없습니다.")
+                continue
+            # Unqualified: any table in reach that holds the name; a table's own alias
+            # read as a value is the whole row.
+            for tables in chain:
+                if name in tables and denied[tables[name]]:
+                    raise Refused(f"{tables[name]}의 행 전체는 읽지 않습니다.")
+                for table in tables.values():
+                    if name in denied[table]:
+                        raise Refused(f"{table}.{name}을(를) 볼 권한이 없습니다.")
 
 
 def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
