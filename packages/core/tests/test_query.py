@@ -2720,3 +2720,30 @@ def test_every_model_call_is_told_what_it_reads_is_no_instruction():
     assert call["system"].index(BLOCK) < next(
         i for i, b in enumerate(call["system"]) if b.get("text", "").startswith("CATALOG ")
     )
+
+
+def test_one_figure_defined_on_several_tables_is_listed_alike_with_each_tables_role():
+    from knoria_core.query.intent import catalog
+
+    daily = TableKnowledge(
+        id="dw.user_daily",
+        source_id="s",
+        database="dw",
+        name="user_daily",
+        role="snapshot",
+        columns=[ColumnKnowledge(name="guid", type="string", role="identifier")],
+    )
+    on_daily = metric("payers", "count_distinct", "guid").model_copy(
+        update={"id": "dw.user_daily.payers", "table": "dw.user_daily"}
+    )
+    snapshot = SNAPSHOT.model_copy(
+        update={
+            "tables": [*SNAPSHOT.tables, daily],
+            "metrics": [*SNAPSHOT.metrics, on_daily],
+        }
+    )
+    found = {m["id"]: m for m in catalog(snapshot)["metrics"]}
+    assert found["dw.sales.payers"]["alike"] == ["dw.user_daily.payers"]
+    assert found["dw.user_daily.payers"]["table_role"] == "snapshot"
+    assert found["dw.sales.payers"]["table_role"] == "event"
+    assert "alike" not in found["dw.sales.revenue"]
