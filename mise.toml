@@ -64,6 +64,13 @@ description = "Deploy all stacks to AWS_PROFILE, then create the initial user"
 depends = ["build"]
 run = ["pnpm --filter @knoria/infra run deploy", "scripts/seed-user.sh"]
 
+[tasks.api-types]
+description = "Make the web app's API types from the API's OpenAPI schema"
+run = [
+  "uv run python scripts/api_types.py",
+  "pnpm --filter @knoria/web exec openapi-typescript src/lib/api/openapi.json -o src/lib/api/schema.gen.ts",
+]
+
 [tasks.seed-user]
 description = "Create the initial login from local.env if it does not exist"
 run = "scripts/seed-user.sh"
