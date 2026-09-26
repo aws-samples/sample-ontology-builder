@@ -267,9 +267,9 @@ export default {
     catalogPlaceholder: '例: game_postgres',
     tableBucket: 'S3 テーブルバケット',
     tableBucketPlaceholder: 'バケット名または arn:aws:s3tables:…:bucket/名前',
-    advanced: '詳細設定',
-    externalId: 'External ID（任意）',
-    externalIdHint: 'ロールの信頼ポリシーが External ID を要求する場合のみ入力します。',
+    externalId: 'External ID',
+    externalIdHint:
+      '顧客ロールの信頼ポリシーの Condition に "sts:ExternalId" としてこの値を入れてください。このプロジェクトだけがそのロールに接続できます。',
     testing: '確認中',
     retest: '再確認',
     test: '接続テスト',

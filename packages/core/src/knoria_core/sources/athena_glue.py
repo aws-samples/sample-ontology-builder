@@ -10,6 +10,8 @@ metadata API, which lists every kind of catalog the same way.
 """
 
 import re
+import uuid
+from collections.abc import Collection
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -38,7 +40,6 @@ class AthenaGlueAccess(BaseModel):
 
     role_arn: str
     region: str
-    external_id: str = ""
     # An S3 table bucket in the role's account; empty: the account's Glue Data Catalog.
     table_bucket: str = ""
     # A catalog the customer made in Athena (a JDBC data source, a connector);
@@ -127,15 +128,21 @@ def _describe(error: ClientError | BotoCoreError) -> str:
     return str(error)
 
 
-def assume(access: AthenaGlueAccess, session_name: str) -> boto3.Session:
-    """A session in the customer account. Raises SourceUnreachable with a user-facing reason."""
+def external_id(project_id: str) -> str:
+    """The External ID every session of a project carries. Knoria makes it, never the
+    person connecting: a customer role whose trust requires it admits that project alone."""
+    return f"knoria-{project_id}"
+
+
+def assume(access: AthenaGlueAccess, project_id: str) -> boto3.Session:
+    """A session in the customer account for one project. Raises SourceUnreachable with a
+    user-facing reason."""
     request: dict[str, Any] = {
         "RoleArn": access.role_arn,
-        "RoleSessionName": (SESSION_PREFIX + session_name)[:64],
+        "RoleSessionName": (SESSION_PREFIX + project_id)[:64],
         "DurationSeconds": 3600,
+        "ExternalId": external_id(project_id),
     }
-    if access.external_id:
-        request["ExternalId"] = access.external_id
     try:
         credentials = boto3.client("sts", region_name=access.region).assume_role(**request)[
             "Credentials"
@@ -147,6 +154,36 @@ def assume(access: AthenaGlueAccess, session_name: str) -> boto3.Session:
         aws_secret_access_key=credentials["SecretAccessKey"],
         aws_session_token=credentials["SessionToken"],
         region_name=access.region,
+    )
+
+
+def require_bound(access: AthenaGlueAccess, project_id: str, trusted: Collection[str] = ()) -> None:
+    """Refuse a role every project could reach: one whose trust does not check the
+    External ID, so that another person's project naming it would read this data too.
+
+    Asked of AWS itself: a session with an External ID no project has is refused only by
+    a trust that checks it. `trusted`: roles the deployment admits without the check
+    (connected before it existed).
+    """
+    if access.role_arn in trusted:
+        return
+    try:
+        boto3.client("sts", region_name=access.region).assume_role(
+            RoleArn=access.role_arn,
+            RoleSessionName=f"{SESSION_PREFIX}check",
+            DurationSeconds=900,
+            ExternalId=f"knoria-check-{uuid.uuid4().hex}",
+        )
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") == "AccessDenied":
+            return
+        raise SourceUnreachable(f"고객 역할을 확인하지 못했습니다. {_describe(error)}") from error
+    except BotoCoreError as error:
+        raise SourceUnreachable(f"고객 역할을 확인하지 못했습니다. {_describe(error)}") from error
+    raise SourceUnreachable(
+        "이 역할의 신뢰 정책이 External ID를 확인하지 않아, 다른 프로젝트도 이 역할로 접속할 수 "
+        f'있습니다. 신뢰 정책의 Condition에 "sts:ExternalId": "{external_id(project_id)}"를 '
+        "넣은 뒤 다시 연결하세요."
     )
 
 

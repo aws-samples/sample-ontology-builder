@@ -1,8 +1,8 @@
 from functools import lru_cache
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import field_validator, model_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -45,6 +45,19 @@ class Settings(BaseSettings):
     ocr_function_name: str = ""
     # Empty means documents are analyzed inline in the API process (local development).
     document_state_machine_arn: str = ""
+    # The worker that reaches customer sources through their roles; the API holds no such
+    # access itself. Empty means this process reaches them (local development and tests).
+    source_function_name: str = ""
+    # Customer roles admitted although their trust does not check the External ID
+    # (connected before the check existed). Role ARNs, comma-separated.
+    trusted_role_arns: Annotated[list[str], NoDecode] = []
+
+    @field_validator("trusted_role_arns", mode="before")
+    @classmethod
+    def _comma_separated(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [arn.strip() for arn in value.split(",") if arn.strip()]
+        return value
 
     @model_validator(mode="after")
     def _cognito_is_configured(self) -> Settings:

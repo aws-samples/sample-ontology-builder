@@ -42,6 +42,11 @@ new AppStack(app, 'Knoria-App', {
   datalake: data.datalake,
   documents: data.documents,
   dbAccessRoleName: 'text2sql-api-role',
+  // Customer roles connected before the External ID check (local.env, comma-separated).
+  trustedRoleArns: (process.env.KNORIA_TRUSTED_ROLE_ARNS ?? '')
+    .split(',')
+    .map((arn) => arn.trim())
+    .filter(Boolean),
   llmModelId: 'global.anthropic.claude-sonnet-5',
   graph: {
     vpc: graph.vpc,

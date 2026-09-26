@@ -777,17 +777,13 @@
   gap: 10px;
 }
 
-.connect-advanced {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+.connect-external-id {
   justify-self: start;
-  color: var(--muted);
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgb(var(--surface-rgb) / 0.6);
   font-size: 12px;
-}
-
-.connect-advanced[aria-expanded='false'] svg {
-  transform: rotate(-90deg);
+  user-select: all;
 }
 
 .connect-databases {

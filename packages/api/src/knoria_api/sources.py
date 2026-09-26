@@ -2,12 +2,15 @@
 
 import contextlib
 import uuid
+from collections.abc import Collection
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Annotated, Protocol
+from typing import Annotated, Any, Protocol
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, StringConstraints
 
+from knoria_api import lambdas
 from knoria_api.access import Role, require, require_whole_data
 from knoria_api.analysis import start_run
 from knoria_api.artifacts import ArtifactStore
@@ -27,22 +30,69 @@ from knoria_core.sources.catalog import Catalog
 
 
 class AthenaGlueConnector(Protocol):
-    def list_databases(self, access: AthenaGlueAccess, session_name: str) -> list[str]: ...
-    def capture(self, config: AthenaGlueConfig, session_name: str) -> Catalog: ...
+    def list_databases(self, access: AthenaGlueAccess, project_id: str) -> list[str]: ...
+    def capture(self, config: AthenaGlueConfig, project_id: str) -> Catalog: ...
 
 
+@dataclass
 class BotoAthenaGlueConnector:
-    def list_databases(self, access: AthenaGlueAccess, session_name: str) -> list[str]:
-        session = athena_glue.assume(access, session_name)
+    """Reaches the customer's catalog through their role, which must admit the project
+    alone (athena_glue.require_bound) unless the deployment trusts it as it is."""
+
+    trusted_roles: Collection[str] = ()
+
+    def list_databases(self, access: AthenaGlueAccess, project_id: str) -> list[str]:
+        session = athena_glue.assume(access, project_id)
+        athena_glue.require_bound(access, project_id, self.trusted_roles)
         if access.catalog:
             return athena_glue.list_catalog_databases(session, access.catalog)
         return athena_glue.list_databases(session, access.glue_catalog_id)
 
-    def capture(self, config: AthenaGlueConfig, session_name: str) -> Catalog:
-        session = athena_glue.assume(config, session_name)
+    def capture(self, config: AthenaGlueConfig, project_id: str) -> Catalog:
+        session = athena_glue.assume(config, project_id)
+        athena_glue.require_bound(config, project_id, self.trusted_roles)
         if config.catalog:
             return athena_glue.capture_catalog_metadata(session, config.catalog, config.databases)
         return athena_glue.capture_catalog(session, config.databases, config.glue_catalog_id)
+
+
+class WorkerAthenaGlueConnector:
+    """The same, run in the worker: the API's own role cannot reach customer accounts."""
+
+    def __init__(self, function_name: str) -> None:
+        self._name = function_name
+
+    def _call(self, op: str, project_id: str, config: AthenaGlueAccess) -> Any:
+        body = lambdas.call(
+            self._name,
+            {
+                "action": "athena_glue",
+                "op": op,
+                "project_id": project_id,
+                "config": config.model_dump(mode="json"),
+            },
+        )
+        if "unreachable" in body:
+            raise SourceUnreachable(body["unreachable"])
+        return body["result"]
+
+    def list_databases(self, access: AthenaGlueAccess, project_id: str) -> list[str]:
+        return self._call("list_databases", project_id, access)
+
+    def capture(self, config: AthenaGlueConfig, project_id: str) -> Catalog:
+        return Catalog.model_validate(self._call("capture", project_id, config))
+
+
+def connect(connector: AthenaGlueConnector, event: dict[str, Any]) -> dict[str, Any]:
+    """The worker's side of WorkerAthenaGlueConnector."""
+    try:
+        if event["op"] == "list_databases":
+            access = AthenaGlueAccess.model_validate(event["config"])
+            return {"result": connector.list_databases(access, event["project_id"])}
+        config = AthenaGlueConfig.model_validate(event["config"])
+        return {"result": connector.capture(config, event["project_id"]).model_dump(mode="json")}
+    except SourceUnreachable as error:
+        return {"unreachable": str(error)}
 
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
@@ -97,6 +147,17 @@ def _capture(
     return CaptureSummary(
         captured_at=catalog.captured_at, table_count=len(catalog.tables), catalog_key=key
     )
+
+
+class Trust(BaseModel):
+    external_id: str
+
+
+@router.get("/athena-glue/trust")
+def trust(project_id: str, principal: CurrentPrincipal, projects: ProjectRepo) -> Trust:
+    """What the customer's role trust names so that only this project reaches it."""
+    require(projects, project_id, principal.sub, Role.EDITOR)
+    return Trust(external_id=athena_glue.external_id(project_id))
 
 
 @router.post("/athena-glue/databases")

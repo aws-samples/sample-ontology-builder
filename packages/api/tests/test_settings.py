@@ -15,3 +15,9 @@ def test_cognito_mode_requires_its_configuration(monkeypatch):
 
 def test_dev_mode_needs_no_cognito():
     assert Settings(auth_mode="dev").auth_mode == "dev"
+
+
+def test_trusted_roles_are_comma_separated(monkeypatch):
+    monkeypatch.setenv("KNORIA_AUTH_MODE", "dev")
+    monkeypatch.setenv("KNORIA_TRUSTED_ROLE_ARNS", "arn:aws:iam::1:role/a, arn:aws:iam::2:role/b")
+    assert Settings().trusted_role_arns == ["arn:aws:iam::1:role/a", "arn:aws:iam::2:role/b"]

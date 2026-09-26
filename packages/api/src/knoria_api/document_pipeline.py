@@ -19,6 +19,7 @@ from typing import Any, Protocol
 import boto3
 from botocore.config import Config
 
+from knoria_api import lambdas
 from knoria_api.analysis import QueryFactory, source_query
 from knoria_api.artifacts import ArtifactStore
 from knoria_api.change_store import ChangeRepository, new_change_set
@@ -124,12 +125,7 @@ def lambda_ocr(function_name: str) -> OcrFn | None:
         return None
 
     def detect(key: str) -> list[tuple[Box, str]]:
-        response = boto3.client("lambda", config=Config(read_timeout=120)).invoke(
-            FunctionName=function_name, Payload=json.dumps({"key": key}).encode()
-        )
-        body = json.loads(response["Payload"].read())
-        if "FunctionError" in response:
-            raise RuntimeError(f"OCR 실패: {body.get('errorMessage', body)}")
+        body = lambdas.call(function_name, {"key": key})
         return [
             (
                 Box(**dict(zip(("left", "top", "width", "height"), line["box"], strict=True))),
@@ -151,12 +147,8 @@ def lambda_graph_loader(function_name: str) -> GraphLoader | None:
         return None
 
     def load(project_id: str, document_id: str, key: str | None) -> None:
-        boto3.client("lambda").invoke(
-            FunctionName=function_name,
-            InvocationType="Event",
-            Payload=json.dumps(
-                {"project_id": project_id, "document_id": document_id, "key": key}
-            ).encode(),
+        lambdas.start(
+            function_name, {"project_id": project_id, "document_id": document_id, "key": key}
         )
 
     return load

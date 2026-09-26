@@ -11,7 +11,6 @@ its query results live in the customer's own location.
 """
 
 import contextlib
-import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -19,6 +18,7 @@ from typing import Any, Protocol
 import boto3
 from boto3.dynamodb.conditions import Key
 
+from knoria_api import lambdas
 from knoria_api.analysis_store import AnalysisRepository
 from knoria_api.csv_import import glue_database_for
 from knoria_api.document_store import DocumentRepository
@@ -139,15 +139,9 @@ def glue_dropper() -> Callable[[str], None]:
 
 def graph_dropper(function_name: str) -> Callable[[str, list[str]], None]:
     """The graph lives in its VPC: the graph loader drops the project's named graphs."""
-    client = boto3.client("lambda")
 
     def drop(project_id: str, documents: list[str]) -> None:
-        response = client.invoke(
-            FunctionName=function_name,
-            Payload=json.dumps({"project_id": project_id, "drop": documents}),
-        )
-        if response.get("FunctionError"):
-            raise RuntimeError(response["Payload"].read().decode()[:500])
+        lambdas.call(function_name, {"project_id": project_id, "drop": documents})
 
     return drop
 
@@ -162,11 +156,7 @@ class LambdaEraseStarter:
         self._lambda = boto3.client("lambda")
 
     def start(self, project_id: str) -> None:
-        self._lambda.invoke(
-            FunctionName=self._name,
-            InvocationType="Event",
-            Payload=json.dumps({"action": "delete_project", "project_id": project_id}),
-        )
+        lambdas.start(self._name, {"action": "delete_project", "project_id": project_id})
 
 
 class InlineEraseStarter:

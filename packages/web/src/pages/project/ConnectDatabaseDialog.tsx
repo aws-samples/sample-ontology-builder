@@ -1,5 +1,5 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ChevronDown } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowLeft } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
@@ -10,7 +10,6 @@ import { CONNECTION_ICON } from './connection-icon';
 const EMPTY_ACCESS: AthenaGlueAccess = {
   role_arn: '',
   region: 'ap-northeast-2',
-  external_id: '',
   table_bucket: '',
   catalog: '',
 };
@@ -51,11 +50,18 @@ export function ConnectDatabaseDialog({
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [name, setName] = useState('');
   const [access, setAccess] = useState(EMPTY_ACCESS);
-  const [advanced, setAdvanced] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [workgroup, setWorkgroup] = useState('primary');
   const [output, setOutput] = useState('');
 
+  // The External ID this project's sessions carry: Knoria makes it, the customer's role
+  // trust names it, so only this project reaches that role.
+  const trust = useQuery({
+    queryKey: ['sources', projectId, 'trust'],
+    queryFn: () => sourcesApi.trust(projectId),
+    enabled: open,
+    staleTime: Infinity,
+  });
   const test = useMutation({
     mutationFn: () => sourcesApi.listDatabases(projectId, access),
     onSuccess: ({ databases }) => setSelected(databases.length === 1 ? databases : []),
@@ -79,7 +85,6 @@ export function ConnectDatabaseDialog({
   function reset() {
     setName('');
     setAccess(EMPTY_ACCESS);
-    setAdvanced(false);
     setSelected([]);
     setWorkgroup('primary');
     setOutput('');
@@ -203,25 +208,11 @@ export function ConnectDatabaseDialog({
                 />
               </label>
             )}
-            <button
-              type="button"
-              className="connect-advanced"
-              aria-expanded={advanced}
-              onClick={() => setAdvanced((value) => !value)}
-            >
-              <ChevronDown size={14} aria-hidden="true" />
-              {t('connect.advanced')}
-            </button>
-            {advanced && (
-              <label className="field">
-                {t('connect.externalId')}
-                <input
-                  value={access.external_id}
-                  onChange={(event) => editAccess({ external_id: event.target.value })}
-                />
-                <span className="field-hint">{t('connect.externalIdHint')}</span>
-              </label>
-            )}
+            <div className="field">
+              {t('connect.externalId')}
+              <code className="connect-external-id">{trust.data?.external_id ?? '…'}</code>
+              <span className="field-hint">{t('connect.externalIdHint')}</span>
+            </div>
             {test.isError && (
               <p className="form-error" role="alert">
                 {test.error.message}
