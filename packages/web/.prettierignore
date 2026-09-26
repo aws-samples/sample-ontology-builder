@@ -1,0 +1,3 @@
+# Made by mise run api-types, not written by hand.
+src/lib/api/schema.gen.ts
+src/lib/api/openapi.json
