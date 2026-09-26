@@ -42,6 +42,10 @@ depends = ["frontend", "backend-live", "steward-live"]
 description = "Run all tests"
 run = ["uv run pytest -q", "pnpm -r test"]
 
+[tasks.e2e]
+description = "Run the browser smoke tests (own in-memory API and web server)"
+run = "pnpm --filter @knoria/web e2e"
+
 [tasks.lint]
 description = "Lint and format-check all packages"
 run = ["uv run ruff check .", "uv run ruff format --check .", "pnpm -r lint"]
