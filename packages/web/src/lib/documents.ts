@@ -97,6 +97,8 @@ export type EntityLink = {
   iri: string | null;
   by: 'key' | 'code' | 'term' | 'document' | 'none';
   reason: string;
+  /** The words that matched were the model's (a name it knew); the data confirmed it. */
+  model_read: boolean;
   candidates: string[];
 };
 
@@ -235,17 +237,7 @@ export function linkKind(link: EntityLink): 'data' | 'model' | 'term' | 'documen
   if (link.by === 'none') return 'none';
   if (link.by === 'document') return 'document';
   if (link.by === 'term') return 'term';
-  return MODEL_READ_MARK.test(link.reason) ? 'model' : 'data';
-}
-
-// The marker the API writes (in Korean) before a reason the model read: data, not a
-// word of the screen.
-const MODEL_READ_MARK = /^모델이 알려진 이름으로 읽음/;
-const MODEL_READ = /^모델이 알려진 이름으로 읽음\s*·\s*/;
-
-/** The link's reason without the "the model read it as a known name" marker. */
-export function linkReason(link: EntityLink): string {
-  return link.reason.replace(MODEL_READ, '');
+  return link.model_read ? 'model' : 'data';
 }
 
 /** `…:entity/game/code_04` → `entity/game/code_04`, readable. */

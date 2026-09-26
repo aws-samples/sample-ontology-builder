@@ -9,7 +9,6 @@ import {
   documentProgress,
   documentsApi,
   linkKind,
-  linkReason,
   shortIri,
   stageLabel,
   type DocumentAnalysis,
@@ -516,8 +515,8 @@ function Analysis({
                               <dt>{t('analysis.foundBy')}</dt>
                               <dd>
                                 {t(`link.${kind}.note`)}
-                                {linkReason(e.link) && (
-                                  <span className="inspector-note">{linkReason(e.link)}</span>
+                                {e.link.reason && (
+                                  <span className="inspector-note">{e.link.reason}</span>
                                 )}
                               </dd>
                             </div>

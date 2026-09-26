@@ -66,7 +66,8 @@ const analysis: DocumentAnalysis = {
       link: {
         iri: 'urn:knoria:p1:entity/game/code_04',
         by: 'key',
-        reason: '모델이 알려진 이름으로 읽음 · game_id 값 code_04',
+        reason: 'game_id 값 code_04',
+        model_read: true,
         candidates: [],
       },
     },
@@ -78,7 +79,7 @@ const analysis: DocumentAnalysis = {
       proposed_concept: true,
       attributes: [],
       mentions: [evidence('라이브운영팀')],
-      link: { iri: null, by: 'document', reason: '', candidates: [] },
+      link: { iri: null, by: 'document', reason: '', model_read: false, candidates: [] },
     },
   ],
   relations: [
