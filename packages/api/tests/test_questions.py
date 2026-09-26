@@ -817,3 +817,42 @@ def test_an_answer_carries_what_the_documents_say_and_stands_without_it(
     runner.evidence = with_evidence(broken)
     kept = ask(client, project_id, as_user("alice")).json()
     assert (kept["status"], kept["answer"]["evidence"]) == ("answered", [])
+
+
+def test_a_scope_is_set_in_the_knowledge_s_names_or_refused(app, client, project_id, as_user):
+    client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "DW", "config": CONFIG},
+        headers=as_user("alice"),
+    )
+    app.state.projects.add_member(project_id, "vera", Role.VIEWER)
+    scope = f"/projects/{project_id}/members/vera/scope"
+    table = ROWS_METRIC.rsplit(".", 1)[0]
+    column = next(
+        c.name
+        for c in app.state.question_runner.snapshot(project_id).table(table).columns
+        if not c.partition_key
+    )
+
+    def put(**body):
+        return client.put(scope, json=body, headers=as_user("alice"))
+
+    # Named in another case: stored as the knowledge names it, and so denied.
+    set_ = put(denied_columns=[f"{table.upper()}.{column.upper()}"])
+    assert set_.status_code == 200 and set_.json()["denied_columns"] == [f"{table}.{column}"]
+    assert column not in {
+        c.name for c in app.state.question_runner.snapshot(project_id, "vera").table(table).columns
+    }
+    # A name the knowledge does not hold is refused, not stored to deny nothing.
+    assert put(denied_columns=[f"{table}.no_such_column"]).status_code == 422
+    assert put(tables=["game_dw.no_such_table"]).status_code == 422
+
+
+def test_a_scope_naming_data_waits_for_the_knowledge(client, project_id, as_user, app):
+    app.state.projects.add_member(project_id, "vera", Role.VIEWER)
+    scope = f"/projects/{project_id}/members/vera/scope"
+    assert (
+        client.put(scope, json={"tables": ["game_dw.sales_txn"]}, headers=as_user("alice"))
+    ).status_code == 409
+    nothing = client.put(scope, json={"tables": []}, headers=as_user("alice"))
+    assert nothing.status_code == 200 and nothing.json()["tables"] == []

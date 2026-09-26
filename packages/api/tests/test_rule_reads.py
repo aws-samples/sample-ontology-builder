@@ -27,3 +27,21 @@ def test_the_rules_are_read_and_nothing_else_the_person_may_not_see(kept):
         guard_sql("SELECT * FROM dw.daily_users", *widened)
     with pytest.raises(Refused):
         guard_sql("SELECT secret FROM dw.daily_users", *widened)
+
+
+def test_a_partition_key_is_not_denied_the_table_is_kept_out_instead(monkeypatch):
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from knoria_api import projects
+
+    monkeypatch.setattr(projects, "load_snapshot", lambda *_: WHOLE)
+    state = SimpleNamespace(knowledge=SimpleNamespace(active=lambda _: object()), artifacts=None)
+    request = SimpleNamespace(app=SimpleNamespace(state=state))
+    body = projects.ScopeInput(denied_columns=["dw.daily_users.base_dt"])
+    with pytest.raises(HTTPException) as refused:
+        projects._checked_scope(request, "p", body)
+    assert refused.value.status_code == 422 and "파티션" in refused.value.detail
+    kept_out = projects.ScopeInput(tables=[t.id for t in WHOLE.tables if t.id != "dw.daily_users"])
+    assert "dw.daily_users" not in projects._checked_scope(request, "p", kept_out).tables
