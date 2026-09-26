@@ -32,6 +32,7 @@ from knoria_api.change_store import (
     InMemoryChangeRepository,
     new_change_set,
 )
+from knoria_api.evidence import Evidence
 from knoria_api.fallthroughs import FallthroughReport, report
 from knoria_api.knowledge import Knowledge
 from knoria_api.knowledge_store import KnowledgeRepository, load_snapshot
@@ -123,6 +124,8 @@ class QuestionRunner:
     review: bool = True
     # Who writes the QuerySpec (knoria_core.query.engines).
     spec_engine: str = DEFAULT_ENGINE
+    # What the documents say about an answer, from the graph; None: no graph here.
+    evidence: Evidence | None = None
 
     def run(self, event: dict[str, Any]) -> dict[str, Any]:
         question = self.questions.get(event["project_id"], event["question_id"])
@@ -168,6 +171,9 @@ class QuestionRunner:
             later=self.later(question.project_id, scope, earlier),
             on_path=on_path,
         )
+        answered = result.status == "answered" and result.engine == "queryspec"
+        if self.evidence and answered and result.spec is not None:
+            result.evidence = self.evidence(question.project_id, snapshot, result.spec)
         return question.model_copy(
             update={
                 "status": result.status,

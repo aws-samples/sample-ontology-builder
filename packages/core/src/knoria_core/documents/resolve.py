@@ -33,7 +33,7 @@ from knoria_core.documents.model import (
     EntityLink,
     RelationProposal,
 )
-from knoria_core.knowledge.concepts import entity_template
+from knoria_core.knowledge.concepts import entity_iri
 from knoria_core.knowledge.model import KnowledgeSnapshot
 
 
@@ -158,13 +158,11 @@ def link(entity: DocumentEntity, project_id: str, names) -> EntityLink:
             # The words that matched are the model's, not the document's.
             reason = f"모델이 알려진 이름으로 읽음 · {reason}"
         return EntityLink(
-            iri=entity_template(project_id, entity.concept, []) + quote(value, safe=""),
+            iri=entity_iri(project_id, entity.concept, [value]),
             by=by,  # type: ignore[arg-type]
             reason=reason,
         )
-    candidates = [
-        entity_template(project_id, entity.concept, []) + quote(v, safe="") for v in matches
-    ]
+    candidates = [entity_iri(project_id, entity.concept, [v]) for v in matches]
     return EntityLink(
         iri=document_entity_iri(project_id, entity.concept, entity.name),
         by="document",

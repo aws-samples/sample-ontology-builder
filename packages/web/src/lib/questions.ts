@@ -48,6 +48,8 @@ export type Answer = {
   source?: string;
   /** The paths that did not answer before the one that did, and why. */
   fallthrough?: Fallthrough[];
+  /** What the project's documents say about what the answer is about (from the graph). */
+  evidence?: DocumentEvidence[];
   sql: string;
   sql_pretty?: string;
   columns: string[];
@@ -61,6 +63,17 @@ export type Answer = {
 };
 
 export type Engine = 'queryspec' | 'ontop' | 'direct';
+
+export type DocumentEvidence = {
+  document_id: string;
+  document: string;
+  kind: 'definition' | 'rule' | 'metric' | 'fact';
+  text: string;
+  quote: string;
+  segment: number;
+  /** The word or the instance it is about, as the answer named it. */
+  about: string;
+};
 
 export type Fallthrough = {
   engine: Engine;

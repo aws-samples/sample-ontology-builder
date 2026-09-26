@@ -1,0 +1,123 @@
+"""What the documents say about an answer, read from the graph.
+
+An answer names instances (the game its condition picked, by the same IRI the
+documents' entities resolved to) and words (the metrics it computed, the terms it
+used). The documents' graphs hold statements about those instances and definitions of
+those words, each with its quote: across every document, they meet on the IRI. The
+query is fixed; only the IRIs and words it asks about are filled in.
+"""
+
+import re
+from typing import Any
+from urllib.parse import unquote
+
+from pydantic import BaseModel
+from rdflib import Literal
+
+from knoria_core.knowledge.concepts import entity_iri
+from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.query.spec import QuerySpec
+
+MOST = 12
+# An IRI we made: nothing in it that could close the <...> it is written in.
+_IRI = re.compile(r"^urn:knoria:[^\s<>\"{}|\\^`]+$")
+
+
+class DocumentEvidence(BaseModel):
+    document_id: str
+    document: str
+    # definition | rule | metric | fact
+    kind: str
+    text: str
+    quote: str
+    segment: int
+    # The word or the instance it is about, as the answer named it.
+    about: str = ""
+
+
+def graph_name(project_id: str, name: str) -> str:
+    return f"urn:knoria:{project_id}:graph/{name}"
+
+
+def document_graph_name(project_id: str, document_id: str, version: int) -> str:
+    return graph_name(project_id, f"document/{document_id}/v{version:04d}")
+
+
+def asked_about(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[list[str], list[str]]:
+    """(instance IRIs, words) an answer is about: the values its conditions pick on a
+    column that holds a concept's key, and the metrics and terms it used."""
+    keyed = {
+        (binding.table, binding.columns[0]): concept.name
+        for concept in snapshot.concepts
+        if concept.key_size == 1
+        for binding in concept.bindings
+        if binding.aligned and len(binding.columns) == 1
+    }
+    entities: list[str] = []
+    for condition in spec.filters:
+        concept = keyed.get((condition.table, condition.column))
+        if concept is None or condition.op not in {"=", "in"}:
+            continue
+        values = condition.value if isinstance(condition.value, list) else [condition.value]
+        entities += [entity_iri(snapshot.project_id, concept, [v]) for v in values if v]
+    metrics = {m.id: m for m in snapshot.metrics}
+    words: list[str] = []
+    for measure in spec.measures:
+        metric = metrics.get(measure.metric or "")
+        words += [measure.label, *([metric.label, *metric.synonyms] if metric else [])]
+    words += spec.used_terms
+    unique = list(dict.fromkeys(w.strip() for w in words if w and w.strip()))
+    return list(dict.fromkeys(entities)), unique
+
+
+def evidence_sparql(graphs: list[str], entities: list[str], words: list[str]) -> str:
+    """The statements of `graphs` about `entities` or defining `words`, with their quotes."""
+    for iri in [*graphs, *entities]:
+        if not _IRI.match(iri):
+            raise ValueError(f"not an IRI of ours: {iri!r}")
+    about = " ".join(f"<{e}>" for e in entities)
+    terms = " ".join(Literal(w).n3() for w in words)
+    ways = []
+    if about:
+        ways.append(
+            f"{{ ?node kn:about ?entity . VALUES ?entity {{ {about} }} BIND(?entity AS ?of) }}"
+        )
+    if terms:
+        ways.append(f"{{ ?node kn:term ?word . VALUES ?word {{ {terms} }} BIND(?word AS ?of) }}")
+    if not ways or not graphs:
+        return ""
+    return f"""PREFIX kn: <urn:knoria:vocab#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+SELECT ?doc ?name ?kind ?text ?quote ?segment ?of ?label WHERE {{
+  VALUES ?g {{ {" ".join(f"<{g}>" for g in graphs)} }}
+  GRAPH ?g {{
+    ?node a kn:Statement ; kn:kind ?kind ; rdfs:comment ?text ; kn:inDocument ?doc .
+    {" UNION ".join(ways)}
+    OPTIONAL {{ ?of rdfs:label ?label }}
+    ?doc rdfs:label ?name .
+    ?node kn:evidence ?at . ?at kn:quote ?quote ; kn:segment ?seg . ?seg kn:index ?segment .
+  }}
+}} LIMIT {MOST * 4}"""
+
+
+def read_evidence(bindings: list[dict[str, Any]]) -> list[DocumentEvidence]:
+    """SPARQL JSON results as evidence: one per statement, definitions first."""
+    found: dict[tuple[str, str], DocumentEvidence] = {}
+    for row in bindings:
+        value = {k: v["value"] for k, v in row.items()}
+        document_id = unquote(value["doc"].rsplit(":document/", 1)[-1])
+        key = (document_id, value["text"])
+        if key in found:
+            continue
+        of = value.get("of", "")
+        found[key] = DocumentEvidence(
+            document_id=document_id,
+            document=value["name"],
+            kind=value["kind"],
+            text=value["text"],
+            quote=value["quote"],
+            segment=int(value["segment"]),
+            about=value.get("label") or (of if not of.startswith("urn:") else ""),
+        )
+    order = {"definition": 0, "metric": 1, "rule": 2, "fact": 3}
+    return sorted(found.values(), key=lambda e: order.get(e.kind, 9))[:MOST]

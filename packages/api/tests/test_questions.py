@@ -753,3 +753,40 @@ def test_a_table_with_no_dated_partition_is_read_with_its_newest_day_measured_on
     source_queries.sql.clear()
     assert runner.with_newest(project_id, runner.snapshot(project_id)).tables[0].newest_date
     assert source_queries.sql == []
+
+
+def test_an_answer_carries_what_the_documents_say_and_stands_without_it(
+    app, client, project_id, as_user, model, source_queries
+):
+    from knoria_api.evidence import with_evidence
+    from knoria_core.documents.evidence import DocumentEvidence
+
+    connected(client, project_id, as_user)
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
+    said = DocumentEvidence(
+        document_id="d1",
+        document="운영 정책.pdf",
+        kind="definition",
+        text="결제 건수는 거래 ID 기준이다.",
+        quote="결제 건수는 거래 ID",
+        segment=2,
+        about="결제 건수",
+    )
+    asked = []
+
+    def read(project, snapshot, spec):
+        asked.append([m.label for m in spec.measures])
+        return [said]
+
+    runner = app.state.question_starter._runner
+    runner.evidence = with_evidence(read)
+    found = ask(client, project_id, as_user("alice")).json()
+    assert found["status"] == "answered" and asked == [["결제 건수"]]
+    assert found["answer"]["evidence"] == [said.model_dump()]
+
+    def broken(project, snapshot, spec):
+        raise TimeoutError("graph unreachable")
+
+    runner.evidence = with_evidence(broken)
+    kept = ask(client, project_id, as_user("alice")).json()
+    assert (kept["status"], kept["answer"]["evidence"]) == ("answered", [])

@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     ontop_function_name: str = ""
     # Loads a published version into the graph; empty when there is no graph (locally).
     graph_loader_function_name: str = ""
+    # Reads what the documents say about an answer from the graph; empty: answers go without.
+    graph_reader_function_name: str = ""
     # Uploaded documents and everything made from them; empty means in memory.
     document_bucket: str = ""
     # Finds the lines on scanned pages; empty means a scan's evidence has no page boxes.

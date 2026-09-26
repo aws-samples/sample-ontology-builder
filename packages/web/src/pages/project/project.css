@@ -1323,6 +1323,56 @@
   margin-top: 3px;
 }
 
+.answer-documents {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.answer-documents h4 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.answer-documents ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.answer-documents p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  line-height: 1.6;
+}
+
+.answer-documents-kind {
+  padding: 0 6px;
+  border-radius: 4px;
+  background: rgb(var(--surface-rgb) / 0.8);
+  color: var(--muted);
+}
+
+.answer-documents blockquote {
+  margin: 2px 0 0;
+  padding-left: 8px;
+  border-left: 2px solid rgb(var(--surface-rgb));
+  color: var(--muted);
+}
+
+.answer-documents small {
+  color: var(--muted);
+}
+
 .answer-evidence > button {
   display: flex;
   align-items: center;

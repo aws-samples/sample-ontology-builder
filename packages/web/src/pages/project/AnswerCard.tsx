@@ -8,6 +8,7 @@ import {
   MessageSquareReply,
   Route,
   Sparkles,
+  FileText,
 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
@@ -16,7 +17,13 @@ import { Dialog } from '../../components/Dialog';
 import { SqlView } from '../../components/SqlView';
 import { formatBytes } from '../../lib/analyses';
 import { compactKo, fullKo, toNumber } from '../../lib/format';
-import type { Answer, ClarifyReply, Fallthrough, Question } from '../../lib/questions';
+import type {
+  Answer,
+  ClarifyReply,
+  DocumentEvidence,
+  Fallthrough,
+  Question,
+} from '../../lib/questions';
 import { ClarifyCard } from './ClarifyCard';
 import './answer-chat.css';
 
@@ -578,6 +585,37 @@ function DiscussButton({ onDiscuss }: { onDiscuss: (seed?: string) => void }) {
   );
 }
 
+/** What the project's documents say about the answer's words and instances, quoted. */
+function DocumentsSay({ evidence }: { evidence: DocumentEvidence[] }) {
+  const { t } = useTranslation('project');
+  if (!evidence.length) return null;
+  return (
+    <section className="answer-documents" aria-label={t('answer.documentsSay')}>
+      <h4>
+        <FileText size={13} aria-hidden="true" />
+        {t('answer.documentsSay')}
+      </h4>
+      <ul>
+        {evidence.map((item) => (
+          <li key={`${item.document_id}:${item.text}`}>
+            <p>
+              <span className="answer-documents-kind">
+                {t(`answer.statementKind.${item.kind}`)}
+              </span>
+              {item.about && <strong>{item.about}</strong>}
+              {item.text}
+            </p>
+            <blockquote>{item.quote}</blockquote>
+            <small>
+              {t('answer.documentAt', { document: item.document, segment: item.segment + 1 })}
+            </small>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function AnswerCard({
   question,
   canReply = false,
@@ -714,6 +752,7 @@ export function AnswerCard({
                 })}
               </ul>
             )}
+            <DocumentsSay evidence={answer.evidence ?? []} />
             <Evidence question={question} onCompare={onCompare} />
             <VerifyAnswer
               answer={answer}

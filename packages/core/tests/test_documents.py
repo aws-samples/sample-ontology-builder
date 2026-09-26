@@ -415,3 +415,76 @@ def test_what_only_a_figure_shows_can_be_quoted():
     assert page.text.startswith("3분기 매출 추이\n\n[그림: 월별 매출] 7~9월 막대")
     evidence = locate(page, "8월 매출은 12억")
     assert evidence is not None and evidence.box is None
+
+
+def test_what_documents_say_about_an_answer_is_read_from_their_graphs():
+    from rdflib import Dataset
+
+    from knoria_core.documents.evidence import (
+        asked_about,
+        document_graph_name,
+        evidence_sparql,
+        read_evidence,
+    )
+    from knoria_core.documents.model import DocumentStatement, Evidence
+    from knoria_core.query.spec import Condition, Measure, QuerySpec
+
+    part = resolve([validate(extraction(), SEGMENTS, {"game"}, set(), "b1-")], snapshot(), "p")
+    game = next(e for e in part.entities if e.concept == "game")
+    rule = DocumentStatement(
+        id="s2",
+        kind="rule",
+        text="game_01_ko 나이트메어 매출은 테스트 계정을 뺀다.",
+        entities=[game.id],
+        evidence=Evidence(segment=0, quote="game_01_ko 나이트메어(game_02)", start=0, end=16),
+    )
+    analysis = DocumentAnalysis(
+        project_id="p",
+        document_id="d1",
+        version=2,
+        created_at=datetime.now(UTC),
+        model="m",
+        prompt_version="v",
+        **(part.model_dump() | {"statements": [*part.model_dump()["statements"], rule]}),
+    )
+    document = Document(
+        id="d1",
+        project_id="p",
+        name="memo.md",
+        media_type="text/markdown",
+        uploaded_by="u",
+        uploaded_at=datetime.now(UTC),
+    )
+    graphs = Dataset()
+    name = document_graph_name("p", "d1", 2)
+    for triple in document_graph(document, analysis, approved=set()):
+        graphs.graph(URIRef(name)).add(triple)
+
+    # A question about the game's NPU: its condition picks the game by the key the
+    # document's entity resolved to, and one of its words is the term the document defines.
+    known = snapshot()
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(aggregation="count_distinct", table="dw.user", column="guid", label="NPU")
+        ],
+        filters=[Condition(table="dw.sales", column="game_id", op="=", value="code_04")],
+    )
+    entities, words = asked_about(known, spec)
+    assert entities == ["urn:knoria:p:entity/game/code_04"] and "NPU" in words
+    query = evidence_sparql([name], entities, words)
+    found = read_evidence(
+        [{k: {"value": str(v)} for k, v in row.asdict().items()} for row in graphs.query(query)]
+    )
+    assert [(e.kind, e.document_id, e.document) for e in found] == [
+        ("definition", "d1", "memo.md"),
+        ("rule", "d1", "memo.md"),
+    ]
+    assert found[0].about == "NPU" and found[1].about == "game_01_ko 나이트메어"
+    assert found[1].quote == "game_01_ko 나이트메어(game_02)"
+    # Another version's graph is not read, and nothing but our IRIs is written in.
+    assert not list(
+        graphs.query(evidence_sparql([document_graph_name("p", "d1", 1)], entities, words))
+    )
+    with pytest.raises(ValueError):
+        evidence_sparql([name], ["urn:knoria:p:x> } DROP ALL {"], [])

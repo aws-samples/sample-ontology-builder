@@ -197,3 +197,8 @@ def entity_template(project_id: str, concept: str, columns: list[str]) -> str:
     """The IRI of one instance, the same from every table that holds its key."""
     parts = "/".join(f"{{{c}}}" for c in columns)
     return f"urn:knoria:{project_id}:entity/{quote(concept, safe='-_')}/{parts}"
+
+
+def entity_iri(project_id: str, concept: str, key: list[str]) -> str:
+    """The IRI `entity_template` makes for one instance's key values."""
+    return entity_template(project_id, concept, []) + "/".join(quote(v, safe="") for v in key)

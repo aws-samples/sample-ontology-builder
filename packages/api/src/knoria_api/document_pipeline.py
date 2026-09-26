@@ -138,17 +138,23 @@ def lambda_ocr(function_name: str) -> OcrFn | None:
 
 
 class GraphLoader(Protocol):
-    def __call__(self, project_id: str, document_id: str, key: str | None) -> None:
-        """Load the document's graph from `key` into the graph store; None drops it."""
+    def __call__(
+        self, project_id: str, document_id: str, key: str | None, version: int | None = None
+    ) -> None:
+        """Load the document's graph of analysis `version` from `key` into the graph
+        store, replacing the versions before; `key` None drops the document's graphs."""
 
 
 def lambda_graph_loader(function_name: str) -> GraphLoader | None:
     if not function_name:
         return None
 
-    def load(project_id: str, document_id: str, key: str | None) -> None:
+    def load(
+        project_id: str, document_id: str, key: str | None, version: int | None = None
+    ) -> None:
         lambdas.start(
-            function_name, {"project_id": project_id, "document_id": document_id, "key": key}
+            function_name,
+            {"project_id": project_id, "document_id": document_id, "key": key, "version": version},
         )
 
     return load
@@ -320,7 +326,9 @@ class DocumentPipeline:
         turtle = document_graph(document, analysis, approved).serialize(format="turtle")
         self.files.put_json(graph_key(document, version), turtle)
         if self.graph_loader:
-            self.graph_loader(document.project_id, document.id, graph_key(document, version))
+            self.graph_loader(
+                document.project_id, document.id, graph_key(document, version), version
+            )
         change = self._propose(document, analysis, snapshot)
         self.documents.put(
             self._document(event).model_copy(

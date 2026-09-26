@@ -263,6 +263,32 @@ export class AppStack extends Stack {
         ],
       }),
     );
+    // The graph read at answer time: what the documents say about an answer. Its own
+    // role reads the graph and nothing else.
+    const graphReader = new PythonFunction(this, 'GraphReader', {
+      repoRoot: props.repoRoot,
+      uvPackage: 'knoria-api',
+      handler: 'knoria_api.workers.graph_reader.handler',
+      logGroup: new LogGroup(this, 'GraphReaderLogs', {
+        retention: RetentionDays.ONE_MONTH,
+        removalPolicy: RemovalPolicy.DESTROY,
+      }),
+      timeout: Duration.seconds(30),
+      memorySize: 512,
+      vpc: props.graph.vpc,
+      vpcSubnets: { subnetType: SubnetType.PRIVATE_ISOLATED },
+      securityGroups: [props.graph.clientSecurityGroup],
+      environment: { KNORIA_GRAPH_ENDPOINT: props.graph.endpoint },
+    });
+    graphReader.role!.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['neptune-db:connect', 'neptune-db:ReadDataViaQuery'],
+        resources: [
+          `arn:aws:neptune-db:${this.region}:${this.account}:${props.graph.clusterResourceId}/*`,
+        ],
+      }),
+    );
+
     const loadGraph = new LambdaInvoke(this, 'LoadGraph', {
       lambdaFunction: graphLoader,
       payload: TaskInput.fromObject({
@@ -636,6 +662,16 @@ export class AppStack extends Stack {
     );
     // A term learned in a conversation is loaded into the graph as soon as it is published.
     worker.addEnvironment('KNORIA_GRAPH_LOADER_FUNCTION_NAME', graphLoader.functionName);
+    worker.addEnvironment('KNORIA_GRAPH_READER_FUNCTION_NAME', graphReader.functionName);
+    new Policy(this, 'ReadDocumentEvidence', {
+      roles: [workerRole],
+      statements: [
+        new PolicyStatement({
+          actions: ['lambda:InvokeFunction'],
+          resources: [graphReader.functionArn],
+        }),
+      ],
+    });
     apiFunction.addEnvironment('KNORIA_GRAPH_LOADER_FUNCTION_NAME', graphLoader.functionName);
     new Policy(this, 'LoadLearnedKnowledge', {
       roles: [apiRole, workerRole],

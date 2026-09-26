@@ -97,3 +97,32 @@ test('a reply to a greeting is a plain bubble whose suggestions ask', async () =
   await userEvent.click(screen.getByRole('button', { name: '지난달 매출' }));
   expect(asked).toEqual(['지난달 매출']);
 });
+
+test('what the documents say about an answer is quoted with the document it is from', () => {
+  render(
+    <AnswerCard
+      question={question({
+        answer: {
+          ...answer,
+          engine: 'queryspec',
+          fallthrough: [],
+          evidence: [
+            {
+              document_id: 'd1',
+              document: '운영 정책.pdf',
+              kind: 'definition',
+              text: 'NPU는 첫 결제일이 기준일인 유저다.',
+              quote: 'NPU는 첫 결제일이',
+              segment: 1,
+              about: 'NPU',
+            },
+          ],
+        },
+      })}
+    />,
+  );
+  const said = screen.getByRole('region', { name: '문서에서' });
+  expect(said).toHaveTextContent('정의');
+  expect(said).toHaveTextContent('NPU는 첫 결제일이 기준일인 유저다.');
+  expect(said).toHaveTextContent('운영 정책.pdf · 2번째 조각');
+});
