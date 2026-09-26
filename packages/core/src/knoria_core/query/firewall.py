@@ -116,70 +116,145 @@ def _base(table: exp.Table, known: dict[str, str], scope: DataScope) -> str:
     return name
 
 
+@dataclass
+class _Level:
+    """What one query level can name: its tables by alias, and what it made itself (a
+    derived table's, a CTE's, an UNNEST's columns, its own output aliases)."""
+
+    tables: dict[str, str]  # alias -> knowledge table id
+    by_name: dict[tuple[str, str], str]  # (database, table) -> knowledge table id
+    derived: set[str]  # aliases of what is not a table: subqueries, CTEs, UNNEST
+    made: set[str]  # column names those produce, and this level's output aliases
+
+
+def _level(at: Scope, known: dict[str, str]) -> _Level:
+    tables: dict[str, str] = {}
+    by_name: dict[tuple[str, str], str] = {}
+    derived: set[str] = set()
+    made: set[str] = set()
+    for alias, source in at.sources.items():
+        if isinstance(source, exp.Table):
+            name = known.get(f"{source.db}.{source.name}".lower())
+            if name is not None:
+                tables[alias.lower()] = name
+                by_name[(source.db.lower(), source.name.lower())] = name
+            continue
+        derived.add(alias.lower())
+        query = source.expression if isinstance(source, Scope) else None
+        if isinstance(query, exp.Query):
+            made |= {n.lower() for n in query.named_selects}
+    for alias in at.expression.find_all(exp.TableAlias):
+        if alias.name and alias.name.lower() not in tables:
+            derived.add(alias.name.lower())
+        made |= {c.name.lower() for c in alias.columns}
+    if isinstance(at.expression, exp.Query):
+        made |= {n.lower() for n in at.expression.named_selects}
+    return _Level(tables, by_name, derived, made)
+
+
+def _owned(node: exp.Expression, root: exp.Expression) -> bool:
+    """Whether `node` belongs to the query level `root` and not to one nested in it."""
+    at = node.parent
+    while at is not None and not isinstance(at, (exp.Select, exp.SetOperation)):
+        at = at.parent
+    return at is root
+
+
 def _check_columns(
     statement: exp.Query,
     known: dict[str, str],
     columns: dict[str, set[str]],
     scope: DataScope,
 ) -> None:
-    """Every column read from a table is one the knowledge holds and the person may see.
+    """Every column read from a table is one the knowledge holds and the person may see,
+    wherever in its query level it is named (the select list, WHERE, HAVING, a join's
+    ON or USING, ORDER BY), and a name that nothing in reach holds is refused.
 
     A column belongs to the table its own query level names by that alias, or failing
     that an enclosing level (a correlated subquery): an alias reused inside a subquery
     does not stand for the outer table. A column read from a subquery or a CTE was
-    checked where that subquery read it.
+    checked where that subquery read it. A field of a row column is that column.
     """
     denied = {t: {c.lower() for c in scope.denied_in(t)} for t in known.values()}
     try:
         scopes = list(traverse_scope(statement))
     except OptimizeError as error:
         raise Refused(f"SQL의 구조를 읽지 못했습니다: {error}") from error
+
+    def column_of(table: str, name: str) -> None:
+        if name not in columns[table]:
+            raise Refused(f"{table}.{name}은(는) 지식에 없는 컬럼입니다.")
+        if name in denied[table]:
+            raise Refused(f"{table}.{name}을(를) 볼 권한이 없습니다.")
+
+    def whole_row(table: str) -> None:
+        if denied[table]:
+            raise Refused(f"{table}의 행 전체는 읽지 않습니다.")
+
     for level in scopes:
-        chain = []
+        chain: list[_Level] = []
         at: Scope | None = level
         while at is not None:
-            chain.append(
-                {
-                    alias.lower(): known[f"{s.db}.{s.name}".lower()]
-                    for alias, s in at.sources.items()
-                    if isinstance(s, exp.Table) and f"{s.db}.{s.name}".lower() in known
-                }
-            )
+            chain.append(_level(at, known))
             at = at.parent
         here = chain[0]
-        if isinstance(level.expression, exp.Select):
-            for projection in level.expression.expressions:
+        root = level.expression
+        if isinstance(root, exp.Select):
+            for projection in root.expressions:
                 star = isinstance(projection, exp.Star) or (
                     isinstance(projection, exp.Column) and isinstance(projection.this, exp.Star)
                 )
                 if not star:
                     continue
                 owner = projection.table.lower() if isinstance(projection, exp.Column) else ""
-                tables = [here[owner]] if owner else list(here.values())
+                tables = (
+                    [here.tables[owner]] if owner in here.tables else list(here.tables.values())
+                )
                 if any(denied[t] for t in tables):
                     raise Refused("볼 수 없는 컬럼이 있는 테이블은 *로 읽지 않습니다.")
-        for column in level.columns:
-            if isinstance(column.this, exp.Star):
+            for join in root.args.get("joins") or []:
+                if join.args.get("method", "").upper() == "NATURAL":
+                    raise Refused("NATURAL JOIN은 읽지 않습니다: 어떤 컬럼으로 잇는지 적어 주세요.")
+                for name in (i.name.lower() for i in join.args.get("using") or []):
+                    holders = [t for t in here.tables.values() if name in columns[t]]
+                    if not holders:
+                        raise Refused(f"USING ({name})의 컬럼이 이 쿼리의 테이블에 없습니다.")
+                    for table in holders:
+                        column_of(table, name)
+        for column in root.find_all(exp.Column):
+            if isinstance(column.this, exp.Star) or not _owned(column, root):
                 continue
-            name = column.name.lower()
-            owner = column.table.lower()
-            if owner:
-                table = next((t[owner] for t in chain if owner in t), None)
-                if table is None:
-                    continue  # a subquery's or CTE's column, checked where it was read
-                if name not in columns[table]:
-                    raise Refused(f"{table}.{name}은(는) 지식에 없는 컬럼입니다.")
-                if name in denied[table]:
-                    raise Refused(f"{table}.{name}을(를) 볼 권한이 없습니다.")
-                continue
-            # Unqualified: any table in reach that holds the name; a table's own alias
-            # read as a value is the whole row.
-            for tables in chain:
-                if name in tables and denied[tables[name]]:
-                    raise Refused(f"{tables[name]}의 행 전체는 읽지 않습니다.")
-                for table in tables.values():
-                    if name in denied[table]:
-                        raise Refused(f"{table}.{name}을(를) 볼 권한이 없습니다.")
+            parts = [p.name.lower() for p in column.parts]
+            if any(p.startswith("$") for p in parts):
+                raise Refused("파일의 숨은 컬럼($path 등)은 읽지 않습니다.")
+            _resolve(parts, chain, columns, column_of, whole_row)
+
+
+def _resolve(parts, chain, columns, column_of, whole_row) -> None:
+    """Checks what `parts` (a.b.c as written) names, the way Trino resolves it: a table
+    by database and name, a table by alias, something the query made, else a column."""
+    if len(parts) >= 2:
+        for lv in chain:
+            table = lv.by_name.get((parts[0], parts[1]))
+            if table is not None:
+                # dw.users.email: that table's column; dw.users alone: its whole row.
+                return column_of(table, parts[2]) if len(parts) >= 3 else whole_row(table)
+        for lv in chain:
+            if parts[0] in lv.tables:
+                return column_of(lv.tables[parts[0]], parts[1])
+            if parts[0] in lv.derived:
+                return None  # a subquery's or CTE's column, checked where it was read
+    # Unqualified (or a row column's field): the tables in reach holding the name.
+    name = parts[0]
+    for lv in chain:
+        if len(parts) == 1 and name in lv.tables:
+            return whole_row(lv.tables[name])
+        holders = [t for t in lv.tables.values() if name in columns[t]]
+        for table in holders:
+            column_of(table, name)
+        if holders or name in lv.made:
+            return None
+    raise Refused(f"{'.'.join(parts)}이(가) 무엇인지 이 쿼리에서 찾지 못했습니다.")
 
 
 def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
