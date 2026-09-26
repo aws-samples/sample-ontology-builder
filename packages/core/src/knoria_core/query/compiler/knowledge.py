@@ -174,7 +174,10 @@ def _identifiers(table: TableKnowledge) -> set[str]:
 
 def _same_subject(snapshot: KnowledgeSnapshot, base_id: str, other_id: str) -> set[tuple[str, str]]:
     """(base column, other column) pairs measured to hold the same subject: both joining
-    one parent key, or holding the same values with no join between them."""
+    one parent key, or holding the same values with no join between them. A table's rows
+    elsewhere in itself (the same players a month later) hold it in the same column."""
+    if base_id == other_id:
+        return {(c, c) for c in _identifiers(snapshot.table(base_id))}
 
     def keys(table_id: str) -> dict[tuple[str, str], str]:
         return {

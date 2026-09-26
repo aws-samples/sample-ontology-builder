@@ -2525,6 +2525,44 @@ def test_a_retention_whose_next_period_the_data_does_not_hold_yet_is_sent_back()
     Period(start=date(2026, 6, 1), end=date(2026, 6, 30))
 
 
+def test_a_retention_on_a_table_joined_to_no_other_ties_its_rows_by_the_counted_subject():
+    from knoria_core.query.spec import ColumnRef, RowsIn
+
+    users = TableKnowledge(
+        id="dw.user_days",
+        source_id="s",
+        database="dw",
+        name="user_days",
+        role="snapshot",
+        newest_date="2026-07-29",
+        columns=[
+            ColumnKnowledge(name="guid", type="string", role="identifier"),
+            ColumnKnowledge(name="base_dt", type="string", role="time"),
+        ],
+    )
+    snapshot = SNAPSHOT.model_copy(update={"tables": [*SNAPSHOT.tables, users]})
+    active = Measure(
+        aggregation="count_distinct", table="dw.user_days", column="guid", label="활성"
+    )
+    back = active.model_copy(
+        update={
+            "label": "다음 달에도",
+            "rows_in": [
+                RowsIn(
+                    table="dw.user_days",
+                    date="base_dt",
+                    of=ColumnRef(table="dw.user_days", column="base_dt"),
+                )
+            ],
+        }
+    )
+    june = Period(start=date(2026, 6, 1), end=date(2026, 6, 30))
+    compiled = compile_spec(
+        snapshot, QuerySpec(answerable=True, measures=[active, back], period=june)
+    )
+    assert '"guid" AS k' in compiled.sql
+
+
 def test_a_table_with_no_way_to_the_counted_rows_names_the_tables_it_ties_to():
     refunds = TableKnowledge(
         id="dw.refunds",
