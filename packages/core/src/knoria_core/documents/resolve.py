@@ -152,15 +152,15 @@ def link(entity: DocumentEntity, project_id: str, names) -> EntityLink:
         [(value, why)] = matches.items()
         by, reason = why.split(":", 1)
         text = normalized(" ".join(m.quote for m in entity.mentions))
-        if not any(
+        # The words that matched may be the model's, not the document's.
+        read = not any(
             normalized(w) in text and (value, why) in known.get(normalized(w), set()) for w in said
-        ):
-            # The words that matched are the model's, not the document's.
-            reason = f"모델이 알려진 이름으로 읽음 · {reason}"
+        )
         return EntityLink(
             iri=entity_iri(project_id, entity.concept, [value]),
             by=by,  # type: ignore[arg-type]
             reason=reason,
+            model_read=read,
         )
     candidates = [entity_iri(project_id, entity.concept, [v]) for v in matches]
     return EntityLink(

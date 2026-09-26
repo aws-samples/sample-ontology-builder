@@ -120,6 +120,9 @@ class EntityLink(BaseModel):
     by: Resolution = "none"
     # What matched: "table_03 게임 코드 code_04", "용어 term_01".
     reason: str = ""
+    # The words that matched were the model's (it read a name it knew), not the
+    # document's; the data confirmed the value.
+    model_read: bool = False
     # Other instances it might be; a merge with one of them waits for review.
     candidates: list[str] = []
 
