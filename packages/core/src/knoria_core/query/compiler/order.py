@@ -59,18 +59,17 @@ def finished(
         shown = exp.select(exp.Star()).from_(subquery(cut, names("ranked")))
         return shown.order_by(exp.Ordered(this=number(time)))
     if time is not None:
-        # A series longer than an answer keeps its newest periods, read in time order: the
-        # rest of the breakdown breaks the ties of the oldest period kept. Read back in
-        # the very reverse, the row beyond those shown is the first.
+        # A series longer than an answer keeps its newest periods, read in time order, the
+        # rows of no date after them: the rest of the breakdown breaks the ties of the
+        # oldest period kept. Read back in the very reverse, the row beyond those shown is
+        # the first.
         others = [p for p in range(1, rank or 1) if p != time]
         newest = query.order_by(
-            exp.Ordered(this=number(time), desc=True, nulls_first=False),
-            *(exp.Ordered(this=number(p), desc=True, nulls_first=True) for p in others),
+            *(exp.Ordered(this=number(p), desc=True, nulls_first=True) for p in [time, *others])
         ).limit(READ)
         shown = exp.select(exp.Star()).from_(subquery(newest, names("newest")))
         shown = shown.order_by(
-            exp.Ordered(this=number(time), nulls_first=True),
-            *(exp.Ordered(this=number(p), nulls_first=False) for p in others),
+            *(exp.Ordered(this=number(p), nulls_first=False) for p in [time, *others])
         )
         shown.meta[_NEWEST] = True
         return shown

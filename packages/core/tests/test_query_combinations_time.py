@@ -461,6 +461,12 @@ def test_a_series_longer_than_an_answer_keeps_its_newest_periods():
     assert (len(said.rows), said.rows[-1]) == (ROWS_SHOWN, ["2026-01-01", "2.0", "0.0"])
 
 
+def test_a_series_reads_its_rows_of_no_date_last():
+    rows = {"x.sales": [sale(day, "KR", 1.0) for day in (date(2026, 1, 2), None, date(2026, 1, 1))]}
+    found = run(SHOPPED, spec([REV], [by("day")], period=None), rows)
+    assert [row[0] for row in found] == [date(2026, 1, 1), date(2026, 1, 2), None]
+
+
 def test_an_answer_of_as_many_rows_as_it_shows_is_not_cut():
     days = [date(2023, 1, 1) + timedelta(days=i) for i in range(ROWS_SHOWN)]
     series = answered(
