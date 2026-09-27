@@ -6,7 +6,7 @@ rows the rules keep), and funnels whose steps repeat or are written as days.
 """
 
 import sys
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
@@ -434,3 +434,102 @@ def test_a_date_picked_among_a_subject_s_rows_is_picked_among_the_rows_its_rules
     )
     # Within 7 days of the 7/1 signup: the 7/3 purchase; the QA signup on 6/1 is none.
     assert run(signed, spec, rows) == [(10.0,)]
+
+
+# Funnels whose steps repeat, and steps written as days after steps written as times.
+EVENTS = table(
+    "f.events",
+    [
+        column("at", "timestamp", "time"),
+        column("user_id", "string", "identifier"),
+        column("name", "string", "code"),
+    ],
+)
+
+
+def _steps(*names):
+    from knoria_core.query.spec import Funnel, Step
+
+    return QuerySpec(
+        answerable=True,
+        funnel=Funnel(
+            table="f.events",
+            subject="user_id",
+            time="at",
+            steps=[
+                Step(label=n, filters=[Condition(table="f.events", column="name", op="=", value=n)])
+                for n in names
+            ],
+        ),
+    )
+
+
+def _at(hour, user, name):
+    return (datetime(2026, 7, 1, hour), user, name)
+
+
+@pytest.mark.parametrize(
+    "rows, reached",
+    [
+        # u4's one view is at the moment of its signup: it cannot be its first view and
+        # its view after the signup too.
+        (
+            [
+                _at(9, "u1", "view"),
+                _at(10, "u1", "signup"),
+                _at(11, "u1", "view"),
+                _at(9, "u2", "view"),
+                _at(10, "u2", "signup"),
+                _at(10, "u3", "signup"),
+                _at(11, "u3", "view"),
+                _at(10, "u4", "view"),
+                _at(10, "u4", "signup"),
+            ],
+            [4, 3, 1],
+        ),
+        # Another view at the signup's moment is another row: reached.
+        ([_at(9, "u1", "view"), _at(10, "u1", "view"), _at(10, "u1", "signup")], [1, 1, 1]),
+    ],
+)
+def test_a_funnel_step_repeating_an_earlier_one_is_never_the_row_that_step_was(rows, reached):
+    got = run(snapshot([EVENTS]), _steps("view", "signup", "view"), {"f.events": rows})
+    assert [row[2] for row in got] == reached
+
+
+def test_a_step_written_as_a_day_is_reached_on_the_day_of_the_step_before_and_says_so():
+    from knoria_core.query.spec import Funnel, Step
+
+    accounts = table(
+        "f.accounts",
+        [column("signed_at", "timestamp", "time"), column("user_id", "string", "identifier")],
+    )
+    bought = table(
+        "f.bought",
+        [column("paid_on", "date", "time"), column("user_id", "string", "identifier")],
+    )
+    visits = table(
+        "f.visits",
+        [column("at", "timestamp", "time"), column("user_id", "string", "identifier")],
+    )
+    spec = QuerySpec(
+        answerable=True,
+        funnel=Funnel(
+            table="f.accounts",
+            subject="user_id",
+            time="signed_at",
+            steps=[
+                Step(label="가입"),
+                Step(label="구매", table="f.bought", time="paid_on"),
+                Step(label="방문", table="f.visits", time="at"),
+            ],
+        ),
+    )
+    rows = {
+        "f.accounts": [(datetime(2026, 7, 1, 10), "u1"), (datetime(2026, 7, 1, 10), "u2")],
+        "f.bought": [(date(2026, 7, 1), "u1"), (date(2026, 7, 1), "u2")],
+        # u1 visits after its signup; u2 only earlier that day, before it signed up.
+        "f.visits": [(datetime(2026, 7, 1, 12), "u1"), (datetime(2026, 7, 1, 8), "u2")],
+    }
+    shop = snapshot([accounts, bought, visits])
+    assert [row[2] for row in run(shop, spec, rows)] == [2, 2, 1]
+    assert any("구매" in n.text and "같은 날" in n.text for n in compile_spec(shop, spec).notes)

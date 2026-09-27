@@ -84,6 +84,8 @@ export default {
   funnel: {
     steps:
       'In {{tables}}, each subject’s first time at each step was taken; a step counts only when reached after the one before it.',
+    same_day:
+      '{{step}}: written as a day only, so a row on the day of the step before counts as after it.',
   },
   filter: {
     null_kept:
