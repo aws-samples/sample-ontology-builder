@@ -36,6 +36,7 @@ export default {
     lacks: '{{measure}}: counted only subjects without rows in {{other}}{{later}}.',
   },
   measure: {
+    period_on: '{{measure}}: the period is counted by {{column}}.',
     window: '{{measure}}: counted only rows where {{window}}.',
     gap: '{{measure}}: {{unit}} since the previous row of the same {{per}}, for each row (a subject’s first row left out).',
     between: '{{measure}}: {{between}}, for each row.',
@@ -50,6 +51,7 @@ export default {
     lacks: 'Counted only {{subject}} without rows in {{other}}{{later}}.',
   },
   period: {
+    on: 'The period is counted by {{column}}.',
     snapshot: 'A snapshot table read over a period may repeat each subject once per day.',
     no_data: 'There is no data for {{start}}–{{end}}. The newest data is from {{newest}}.',
     whole: 'No period was given, so every period there is was read.',

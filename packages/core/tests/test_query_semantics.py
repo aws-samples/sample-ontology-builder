@@ -559,3 +559,90 @@ def test_without_top_a_breakdown_reads_by_rank_and_a_series_by_time():
         period=JULY_FIRST_DAYS,
     )
     assert [row[0] for row in run(SHOP, series, DAYS)] == [date(2026, 7, d) for d in range(1, 5)]
+
+
+# Orders placed and shipped on different days: two figures, each counted by its own date.
+ORDERS = table(
+    "dw.orders",
+    [
+        column("order_id", "string", "identifier"),
+        column("ordered_on", "date", "time"),
+        column("shipped_on", "date", "time"),
+        column("amt", "double", "measure"),
+    ],
+)
+ORDERED = MetricKnowledge(
+    id="dw.orders.ordered",
+    name="ordered",
+    label="주문액",
+    table="dw.orders",
+    aggregation="sum",
+    target_column="amt",
+    time_column="ordered_on",
+)
+SHIPPED = MetricKnowledge(
+    id="dw.orders.shipped",
+    name="shipped",
+    label="출고 건수",
+    table="dw.orders",
+    aggregation="count",
+    target_column=None,
+    time_column="shipped_on",
+)
+TRADE = snapshot([ORDERS], metrics=[ORDERED, SHIPPED])
+TRADE_ROWS = {
+    "dw.orders": [
+        ("o1", date(2026, 6, 28), date(2026, 7, 2), 10.0),  # ordered in June, shipped in July
+        ("o2", date(2026, 7, 3), date(2026, 7, 5), 20.0),
+        ("o3", date(2026, 7, 30), date(2026, 8, 2), 40.0),  # ordered in July, shipped in August
+        ("o4", date(2026, 6, 20), date(2026, 7, 9), 80.0),  # ordered in June, shipped in July
+    ]
+}
+JULY = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+
+
+def test_two_figures_of_one_table_are_each_counted_by_their_own_date():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(metric="dw.orders.ordered", label="주문액"),
+            Measure(metric="dw.orders.shipped", label="출고 건수"),
+        ],
+        period=JULY,
+    )
+    # July's orders: o2 and o3 (60); July's shipments: o1, o2 and o4 (3).
+    assert run(TRADE, spec, TRADE_ROWS) == [(60.0, 3)]
+    alone = spec.model_copy(update={"measures": [spec.measures[1]]})
+    assert run(TRADE, alone, TRADE_ROWS) == [(3,)]
+
+
+def test_a_count_on_a_table_of_several_dates_is_asked_which_date_unless_it_is_said():
+    from knoria_core.query.compiler import CompileError
+    from knoria_core.query.spec import ColumnRef
+
+    count = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.orders", aggregation="count", label="건수")],
+        period=JULY,
+    )
+    with pytest.raises(CompileError, match="shipped_on"):
+        compile_spec(TRADE, count)
+    said = count.model_copy(
+        update={
+            "period": JULY.model_copy(
+                update={"column": ColumnRef(table="dw.orders", column="shipped_on")}
+            )
+        }
+    )
+    assert run(TRADE, said, TRADE_ROWS) == [(3,)]
+    # A breakdown by one of the dates says which.
+    by_day = count.model_copy(
+        update={
+            "dimensions": [
+                Dimension(
+                    table="dw.orders", column="ordered_on", label="주문일", time_grain="month"
+                )
+            ]
+        }
+    )
+    assert run(TRADE, by_day, TRADE_ROWS) == [(date(2026, 7, 1), 2)]

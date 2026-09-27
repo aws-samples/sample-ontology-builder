@@ -36,6 +36,7 @@ export default {
     lacks: '{{measure}}: {{other}}に{{later}}行がない対象だけを数えました。',
   },
   measure: {
+    period_on: '{{measure}}：期間は{{column}}基準で数えました。',
     window: '{{measure}}: {{window}}の行だけを数えました。',
     gap: '{{measure}}: 同じ{{per}}の直前の行からこの行までの{{unit}}数を行ごとに計算しました（対象の最初の行は除く）。',
     between: '{{measure}}: {{between}}を行ごとに計算しました。',
@@ -50,6 +51,7 @@ export default {
     lacks: '{{other}}に{{later}}行がない{{subject}}だけを数えました。',
   },
   period: {
+    on: '期間は{{column}}基準で数えました。',
     snapshot: 'スナップショットのテーブルを期間で読んだため、基準日ごとに重複することがあります。',
     no_data: '指定期間（{{start}}〜{{end}}）のデータはありません。最新データは{{newest}}までです。',
     whole: '期間の指定がないため全期間を読みました。',
