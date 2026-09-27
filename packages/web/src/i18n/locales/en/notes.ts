@@ -37,6 +37,7 @@ export default {
   },
   measure: {
     period_on: '{{measure}}: the period is counted by {{column}}.',
+    bucket_on: '{{measure}}: {{dimension}} is read by {{column}}, its own date.',
     window: '{{measure}}: counted only rows where {{window}}.',
     gap: '{{measure}}: {{unit}} since the previous row of the same {{per}}, for each row (a subject’s first row left out).',
     between: '{{measure}}: {{between}}, for each row.',

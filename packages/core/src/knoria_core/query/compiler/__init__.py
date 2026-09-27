@@ -15,7 +15,7 @@ from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.knowledge.sql import LiteralError, row_rules, without_hidden_rules
-from knoria_core.query.compiler.across import across_query
+from knoria_core.query.compiler.across import across_query, measure_parts
 from knoria_core.query.compiler.fields import refuse_left_out
 from knoria_core.query.compiler.funnel import compile_funnel
 from knoria_core.query.compiler.knowledge import join_path, measure_tables
@@ -54,10 +54,10 @@ def _aggregated(
 ) -> tuple[exp.Select, Compiled]:
     """The measures aggregated by the breakdown, unordered and unlimited: a part of a
     query around it."""
-    tables = measure_tables(snapshot, spec)
-    if len(tables) > 1:
-        return across_query(snapshot, spec, tables, names, whole=False)
-    table = OneTable(snapshot, spec, tables[0], names, part=True)
+    parts = measure_parts(snapshot, spec)
+    if len(parts) > 1 or parts[0][1]:
+        return across_query(snapshot, spec, parts, names, whole=False)
+    table = OneTable(snapshot, spec, parts[0][0], names, part=True)
     query = table.build()
     return query, table.compiled(query)
 
@@ -100,9 +100,10 @@ def _compile(snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names) -> Comp
         return _finished(
             over_query(snapshot, spec, names, lambda inner: _aggregated(snapshot, inner, names))
         )
-    tables = measure_tables(snapshot, spec)
-    if len(tables) > 1:
-        # Figures kept in different tables meet on their breakdown (drill-across).
-        return _finished(across_query(snapshot, spec, tables, names))
-    table = OneTable(snapshot, spec, tables[0], names)
+    parts = measure_parts(snapshot, spec)
+    if len(parts) > 1 or parts[0][1]:
+        # Figures kept in different tables, or bucketed by different dates of one, meet
+        # on their breakdown (drill-across).
+        return _finished(across_query(snapshot, spec, parts, names))
+    table = OneTable(snapshot, spec, parts[0][0], names)
     return table.compiled(table.build())

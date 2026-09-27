@@ -115,11 +115,14 @@ class OneTable:
         names: Names,
         *,
         part: bool = False,
+        divided: set[int] | None = None,
     ) -> None:
         self.snapshot = snapshot
         self.spec = spec
         self.base: TableKnowledge = snapshot.table(base_id)
         self.part = part
+        # The measures whose denominator a drill-across aggregates in another part.
+        self.divided = divided or set()
         self.names = names
         self.rows = Rows(snapshot, self.base, names)
         self.notes: list[Note] = []
@@ -371,9 +374,12 @@ class OneTable:
 
     # 3. figures -----------------------------------------------------------------------
 
-    def _denominator(self, measure: Measure, metric: MetricKnowledge | None) -> str | None:
-        # A side of a drill-across leaves a denominator of another table to the whole.
-        found = denominator(measure, metric)
+    def _denominator(self, index: int) -> str | None:
+        # A side of a drill-across leaves a denominator of another part to the whole.
+        if index in self.divided:
+            return None
+        measure = self.spec.measures[index]
+        found = denominator(measure, metric_of(self.snapshot, measure))
         if found and self.part and metric_by_id(self.snapshot, found).table != self.base.id:
             return None
         return found
@@ -459,9 +465,7 @@ class OneTable:
 
     def measures(self) -> None:
         spec = self.spec
-        alone = len(spec.measures) == 1 and not self._denominator(
-            spec.measures[0], metric_of(self.snapshot, spec.measures[0])
-        )
+        alone = len(spec.measures) == 1 and not self._denominator(0)
         times = (
             [
                 period_column(self.snapshot, self.base, metric_of(self.snapshot, m), spec)
@@ -530,7 +534,7 @@ class OneTable:
                 )
             if metric:
                 value = self.metric_value(metric, own, alone)
-                below = self._denominator(measure, metric)
+                below = self._denominator(index)
                 if below:
                     value = ratio(
                         value, self.metric_value(metric_by_id(self.snapshot, below), own, alone)
