@@ -14,7 +14,7 @@ from hypothesis import strategies as st
 from knoria_core.query.firewall import DataScope, Refused, guard_sql
 
 TABLES = {
-    "dw.users": {"guid", "email", "profile", "amt"},
+    "dw.users": {"guid", "email", "profile", "amt", "nick"},
     "dw.sales": {"guid", "amt", "base_dt"},
 }
 SCOPE = DataScope(denied_columns=frozenset({"dw.users.email", "dw.users.profile"}))
@@ -79,8 +79,9 @@ def test_a_denied_column_of_an_unaliased_table_is_refused_by_every_name(place, c
 @settings(max_examples=300, deadline=None)
 @given(st.sampled_from(PLACES), st.integers(0, 3))
 def test_an_allowed_column_is_read_wherever_and_however_it_is_named(place, way):
-    # The field of a scalar is not tried: `amt.inner_field` is no column Trino reads.
-    guard_sql(place.format(c=names("amt")[way]), TABLES, SCOPE)
+    # A column of the users table alone (a bare name both tables hold is ambiguous, and
+    # refused as the engine would); the field of a scalar is not tried.
+    guard_sql(place.format(c=names("nick")[way]), TABLES, SCOPE)
 
 
 def test_a_join_by_a_denied_name_is_refused_and_by_an_allowed_one_read():
@@ -99,22 +100,30 @@ DEEPER = [
 
 # CTEs the correlated level defines and does not select.
 UNSELECTED = ["WITH {a} AS (SELECT 1 AS z) ", "WITH c({c}) AS (SELECT 1) ", ""]
+# Relations the correlated level selects under the outer alias, without the column.
+SELECTED = [
+    "dw.sales s",
+    "dw.sales s JOIN (SELECT 1 AS z) u ON true",
+    "dw.sales s, (VALUES 1) AS u(z)",
+    "dw.sales s CROSS JOIN UNNEST(ARRAY[1]) AS u(z)",
+]
 
 
-@settings(max_examples=300, deadline=None)
+@settings(max_examples=400, deadline=None)
 @given(
     st.sampled_from(DEEPER),
     st.sampled_from(UNSELECTED),
+    st.sampled_from(SELECTED),
     st.sampled_from(["email", "profile"]),
     st.booleans(),
 )
 def test_a_denied_column_read_by_correlation_is_refused_whatever_is_named_deeper(
-    deeper, unselected, column, qualified
+    deeper, unselected, selected, column, qualified
 ):
     named = f"u.{column}" if qualified else column
     with_ = unselected.format(a="u", c=column)
     sql = (
-        f"SELECT count(*) FROM dw.users u WHERE EXISTS ({with_}SELECT 1 FROM dw.sales s "
+        f"SELECT count(*) FROM dw.users u WHERE EXISTS ({with_}SELECT 1 FROM {selected} "
         f"WHERE {named} IS NOT NULL AND EXISTS (SELECT 1 FROM {deeper.format(a='u', c=column)}))"
     )
     with pytest.raises(Refused):

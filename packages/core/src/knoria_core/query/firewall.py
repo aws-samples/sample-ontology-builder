@@ -10,7 +10,8 @@ from dataclasses import dataclass, field
 
 import sqlglot
 from sqlglot import exp
-from sqlglot.errors import OptimizeError
+from sqlglot.errors import OptimizeError, SqlglotError
+from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
 from knoria_core.analysis.athena import QueryFailed
@@ -101,6 +102,7 @@ def guard_sql(
             continue
         read.add(_base(table, known, scope))
     _check_columns(statement, known, columns, scope)
+    _check_bound(statement, known, columns, scope)
     return read
 
 
@@ -126,16 +128,17 @@ class _Level:
 
     tables: dict[str, str]  # alias -> knowledge table id
     by_name: dict[tuple[str, str], str]  # (database, table) -> knowledge table id
-    derived: set[str]  # aliases of what is not a table: subqueries, CTEs, UNNEST
+    # Alias -> the columns it makes, of what is not a table: subqueries, CTEs, UNNEST,
+    # VALUES. A column it does not make is not read through it.
+    derived: dict[str, set[str]]
     made: set[str]  # column names those produce
     outputs: set[str]  # this level's own aliases (AS), for its ORDER BY and HAVING
 
 
-def _level(at: Scope, known: dict[str, str]) -> _Level:
+def _level(at: Scope, known: dict[str, str], columns: dict[str, set[str]]) -> _Level:
     tables: dict[str, str] = {}
     by_name: dict[tuple[str, str], str] = {}
-    derived: set[str] = set()
-    made: set[str] = set()
+    derived: dict[str, set[str]] = {}
     # What the level selects: a CTE it defines and never names in its FROM is not one.
     for alias, (_, source) in at.selected_sources.items():
         if isinstance(source, exp.Table):
@@ -144,10 +147,7 @@ def _level(at: Scope, known: dict[str, str]) -> _Level:
                 tables[alias.lower()] = name
                 by_name[(source.db.lower(), source.name.lower())] = name
             continue
-        derived.add(alias.lower())
-        query = source.expression if isinstance(source, Scope) else None
-        if isinstance(query, exp.Query):
-            made |= {n.lower() for n in query.named_selects}
+        derived[alias.lower()] = _made_by(source, known, columns)
     # Only the relations this level selects (FROM, JOIN, LATERAL, UNNEST, VALUES), each
     # with its own column list: an alias a deeper level defines, or a CTE defined here
     # and never selected, stands for nothing here.
@@ -159,17 +159,58 @@ def _level(at: Scope, known: dict[str, str]) -> _Level:
     )
     for relation in (r.this for r in selected if r is not None):
         alias = relation.args.get("alias")
-        if not isinstance(alias, exp.TableAlias):
+        if not isinstance(alias, exp.TableAlias) or not alias.name:
             continue
-        if alias.name and alias.name.lower() not in tables:
-            derived.add(alias.name.lower())
-        made |= {c.name.lower() for c in alias.columns}
+        name = alias.name.lower()
+        if name in tables:
+            continue
+        # A column list written on the relation names what it makes.
+        listed = {c.name.lower() for c in alias.columns}
+        derived[name] = listed or derived.get(name, set())
+    made = set().union(*derived.values())
     outputs: set[str] = set()
     if isinstance(at.expression, exp.Select):
         outputs = {p.alias.lower() for p in at.expression.expressions if isinstance(p, exp.Alias)}
     elif isinstance(at.expression, exp.SetOperation):
         outputs = {n.lower() for n in at.expression.named_selects}
     return _Level(tables, by_name, derived, made, outputs)
+
+
+def _made_by(source: object, known: dict[str, str], columns: dict[str, set[str]]) -> set[str]:
+    """The columns a selected relation that is not a table makes: a CTE's column list, or
+    its query's output names, a * standing for the columns of what it selects; nothing
+    known, nothing made."""
+    query = source.expression if isinstance(source, Scope) else None
+    if query is None:
+        return set()
+    cte = query.parent
+    if isinstance(cte, exp.CTE) and isinstance(cte.args.get("alias"), exp.TableAlias):
+        listed = {c.name.lower() for c in cte.args["alias"].columns}
+        if listed:
+            return listed
+    if isinstance(query, exp.Select):
+        made: set[str] = set()
+        inner = {a.lower(): s for a, (_, s) in source.selected_sources.items()}
+
+        def of(relation: object) -> set[str]:
+            if isinstance(relation, exp.Table):
+                table = known.get(f"{relation.db}.{relation.name}".lower())
+                return set(columns[table]) if table else set()
+            return _made_by(relation, known, columns)
+
+        for projection in query.expressions:
+            if isinstance(projection, exp.Star):
+                made |= set().union(set(), *(of(r) for r in inner.values()))
+            elif isinstance(projection, exp.Column) and isinstance(projection.this, exp.Star):
+                relation = inner.get(projection.table.lower())
+                made |= of(relation) if relation is not None else set()
+            elif projection.alias_or_name:
+                made.add(projection.alias_or_name.lower())
+        return made
+    if isinstance(query, exp.Query):
+        return {n.lower() for n in query.named_selects}
+    alias = query.args.get("alias")
+    return {c.name.lower() for c in alias.columns} if isinstance(alias, exp.TableAlias) else set()
 
 
 def _in_projection(node: exp.Expression, root: exp.Expression) -> bool:
@@ -224,7 +265,7 @@ def _check_columns(
         chain: list[_Level] = []
         at: Scope | None = level
         while at is not None:
-            chain.append(_level(at, known))
+            chain.append(_level(at, known, columns))
             at = at.parent
         here = chain[0]
         root = level.expression
@@ -280,7 +321,10 @@ def _resolve(parts, chain, aliases, columns, column_of, whole_row) -> None:
             if parts[0] in lv.tables:
                 return column_of(lv.tables[parts[0]], parts[1])
             if parts[0] in lv.derived:
-                return None  # a subquery's or CTE's column, checked where it was read
+                if parts[1] in lv.derived[parts[0]]:
+                    return None  # a subquery's or CTE's column, checked where it was read
+                # Not one it makes: the engine would look further out for it.
+                raise Refused(f"{parts[0]}에는 {parts[1]} 컬럼이 없습니다.")
     # Unqualified (or a row column's field): the tables in reach holding the name.
     name = parts[0]
     if (
@@ -298,6 +342,43 @@ def _resolve(parts, chain, aliases, columns, column_of, whole_row) -> None:
         if holders or name in lv.made:
             return None
     raise Refused(f"{'.'.join(parts)}이(가) 무엇인지 이 쿼리에서 찾지 못했습니다.")
+
+
+def _check_bound(
+    statement: exp.Query,
+    known: dict[str, str],
+    columns: dict[str, set[str]],
+    scope: DataScope,
+) -> None:
+    """The same question asked a second way: sqlglot binds every column to the relation
+    it reads (qualify, over the knowledge's columns), and a denied one bound to a table
+    is refused, as is a name it cannot bind. Each check has caught what the other let
+    through; a query runs only when both find nothing."""
+    schema: dict[str, dict[str, dict[str, str]]] = {}
+    for table, names in columns.items():
+        database, name = table.split(".", 1)
+        schema.setdefault(database, {})[name] = {c: "VARCHAR" for c in names}
+    try:
+        bound = qualify(
+            statement.copy(),
+            schema=schema,
+            dialect="trino",
+            validate_qualify_columns=True,
+            expand_stars=True,
+            quote_identifiers=False,
+            identify=False,
+        )
+        levels = list(traverse_scope(bound))
+    except (SqlglotError, KeyError, ValueError) as error:
+        raise Refused(f"SQL의 이름을 모두 풀지 못했습니다: {str(error)[:200]}") from error
+    for level in levels:
+        for column in level.columns:
+            source = level.sources.get(column.table)
+            if not isinstance(source, exp.Table):
+                continue
+            table = known.get(f"{source.db}.{source.name}".lower())
+            if table and column.name.lower() in {c.lower() for c in scope.denied_in(table)}:
+                raise Refused(f"{table}.{column.name}을(를) 볼 권한이 없습니다.")
 
 
 def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:

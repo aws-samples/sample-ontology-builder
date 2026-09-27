@@ -201,6 +201,12 @@ NO_SECRET = DataScope(denied_columns=frozenset({"dw.users.secret"}))
         "(WITH u AS (SELECT 1 AS z) SELECT 1 FROM dw.orders o WHERE u.secret = 'bravo')",
         "SELECT u.name FROM dw.users u WHERE EXISTS "
         "(WITH c(secret) AS (SELECT 1) SELECT 1 FROM dw.orders o WHERE secret = 'bravo')",
+        # A selected relation under the outer alias that does not hold the column: the
+        # engine reads the outer table's.
+        "SELECT count(*) FROM dw.users u WHERE EXISTS "
+        "(SELECT 1 FROM (dw.orders o JOIN (SELECT 1 AS z) u ON true) WHERE u.secret = 'x')",
+        "SELECT count(*) FROM dw.users u WHERE EXISTS "
+        "(SELECT 1 FROM dw.orders o, (VALUES 1) AS u(z) WHERE u.secret = 'x')",
     ],
 )
 def test_a_name_made_deeper_does_not_hide_the_outer_table_s_column(sql):
@@ -216,3 +222,27 @@ def test_a_column_no_query_level_reads_is_refused():
             NESTED,
             NO_SECRET,
         )
+
+
+def test_the_columns_a_query_makes_itself_are_read_by_their_names():
+    for sql in [
+        "WITH c(v) AS (SELECT 1) SELECT v FROM c",
+        "WITH c(v) AS (SELECT 1) SELECT c.v FROM c",
+        "WITH c AS (SELECT amt AS v FROM dw.orders) SELECT c.v FROM c",
+        "SELECT d.v FROM (SELECT amt AS v FROM dw.orders) d",
+        "SELECT t.x FROM (VALUES 1) AS t(x)",
+        # A relation made of a table's columns and one more, as a gap is computed.
+        "SELECT avg(t.gap) FROM (SELECT g.*, 1 AS gap FROM dw.orders g) t WHERE t.amt > 0",
+    ]:
+        guard_sql(sql, NESTED, NO_SECRET)
+    # Through a * of another table, the users table's column is not made.
+    with pytest.raises(Refused):
+        guard_sql(
+            "SELECT count(*) FROM dw.users u WHERE EXISTS "
+            "(SELECT 1 FROM (SELECT o.* FROM dw.orders o) u WHERE u.secret = 'x')",
+            NESTED,
+            NO_SECRET,
+        )
+    # A column the relation does not make is no column of it.
+    with pytest.raises(Refused):
+        guard_sql("SELECT d.nothing FROM (SELECT amt AS v FROM dw.orders) d", NESTED, NO_SECRET)
