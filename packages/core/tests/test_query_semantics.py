@@ -743,3 +743,150 @@ def test_rows_elsewhere_are_counted_by_that_table_s_rules_and_the_question_s_per
     )
     # A refund is never a purchase; "ever" reads every period, the question's reads July.
     assert run(SHOPPING, spec, SHOPPING_ROWS) == [(buyers,)]
+
+
+# Two payers on two platforms; u1 pays on both, on the 1st and the 3rd.
+PAY = table(
+    "dw.pay",
+    [
+        column("paid_on", "date", "time"),
+        column("guid", "string", "identifier"),
+        column("platform", "string", "code"),
+        column("amt", "double", "measure"),
+    ],
+)
+PAY_METRICS = [
+    MetricKnowledge(
+        id="dw.pay.payers",
+        name="payers",
+        label="결제자",
+        table="dw.pay",
+        aggregation="count_distinct",
+        target_column="guid",
+        time_column="paid_on",
+    ),
+    MetricKnowledge(
+        id="dw.pay.revenue",
+        name="revenue",
+        label="매출",
+        table="dw.pay",
+        aggregation="sum",
+        target_column="amt",
+        time_column="paid_on",
+    ),
+    MetricKnowledge(
+        id="dw.pay.arppu",
+        name="arppu",
+        label="ARPPU",
+        table="dw.pay",
+        aggregation="sum",
+        target_column="amt",
+        time_column="paid_on",
+        divide_by="dw.pay.payers",
+    ),
+]
+PAYING = snapshot([PAY], metrics=PAY_METRICS)
+PAY_ROWS = {
+    "dw.pay": [
+        (date(2026, 7, 1), "u1", "aos", 100.0),
+        (date(2026, 7, 1), "u2", "ios", 100.0),
+        (date(2026, 7, 3), "u1", "ios", 100.0),
+    ]
+}
+PAY_DAYS = Period(start=date(2026, 7, 1), end=date(2026, 7, 3))
+PAY_BY_DAY = Dimension(table="dw.pay", column="paid_on", label="일", time_grain="day")
+PAY_BY_PLATFORM = Dimension(table="dw.pay", column="platform", label="플랫폼")
+
+
+def _pay(*measures, dimensions=(PAY_BY_DAY,)):
+    return QuerySpec(
+        answerable=True, measures=list(measures), dimensions=list(dimensions), period=PAY_DAYS
+    )
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        # Distinct payers day by day do not add up to the payers so far, nor share a total.
+        _pay(
+            Measure(metric="dw.pay.payers", label="결제자"),
+            Measure(label="누적", derive=Derived(op="running_total", of=0)),
+        ),
+        _pay(
+            Measure(table="dw.pay", column="guid", aggregation="count_distinct", label="결제자"),
+            Measure(label="비중", derive=Derived(op="share", of=0)),
+            dimensions=(PAY_BY_PLATFORM,),
+        ),
+        _pay(
+            Measure(metric="dw.pay.arppu", label="ARPPU"),
+            Measure(label="비중", derive=Derived(op="share", of=0)),
+            dimensions=(PAY_BY_PLATFORM,),
+        ),
+        # AOS payers and iOS payers: one person paying on both is not two.
+        _pay(
+            Measure(
+                metric="dw.pay.payers",
+                label="AOS",
+                filters=[Condition(table="dw.pay", column="platform", op="=", value="aos")],
+            ),
+            Measure(
+                metric="dw.pay.payers",
+                label="iOS",
+                filters=[Condition(table="dw.pay", column="platform", op="=", value="ios")],
+            ),
+            Measure(label="합", derive=Derived(op="sum", of=0, other=1)),
+        ),
+    ],
+)
+def test_a_figure_that_does_not_add_up_is_not_added_up_again(spec):
+    from knoria_core.query.compiler import CompileError
+
+    with pytest.raises(CompileError, match="더할 수 없는"):
+        compile_spec(PAYING, spec)
+
+
+def test_figures_that_add_up_are_shared_and_run_and_an_empty_day_is_zero_only_for_counts():
+    shares = _pay(
+        Measure(metric="dw.pay.revenue", label="매출"),
+        Measure(label="비중", derive=Derived(op="share", of=0)),
+        dimensions=(PAY_BY_PLATFORM,),
+    )
+    assert sorted(run(PAYING, shares, PAY_ROWS)) == [
+        ("aos", 100.0, 0.333333),
+        ("ios", 200.0, 0.666667),
+    ]
+    running = _pay(
+        Measure(metric="dw.pay.revenue", label="매출"),
+        Measure(label="누적", derive=Derived(op="running_total", of=0)),
+    )
+    assert [row[-1] for row in run(PAYING, running, PAY_ROWS)] == [200.0, 300.0]
+    filled = Dimension(table="dw.pay", column="paid_on", label="일", time_grain="day", fill=True)
+    payers = _pay(Measure(metric="dw.pay.payers", label="결제자"), dimensions=(filled,))
+    assert [row[1] for row in run(PAYING, payers, PAY_ROWS)] == [2, 0, 1]
+    average = _pay(
+        Measure(table="dw.pay", column="amt", aggregation="avg", label="평균"), dimensions=(filled,)
+    )
+    # A day with no payment has no average, not an average of 0.
+    assert [row[1] for row in run(PAYING, average, PAY_ROWS)] == [100.0, None, 100.0]
+
+
+def test_distinct_subjects_each_on_one_row_add_up_and_are_shared():
+    members = table(
+        "dw.members",
+        [column("player_id", "string", "identifier"), column("channel", "string", "code")],
+        role="dimension",
+        key_columns=["player_id"],
+        key_verified=True,
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                table="dw.members", column="player_id", aggregation="count_distinct", label="수"
+            ),
+            Measure(label="비중", derive=Derived(op="share", of=0)),
+        ],
+        dimensions=[Dimension(table="dw.members", column="channel", label="채널")],
+    )
+    rows = {"dw.members": [("u1", "ads"), ("u2", "ads"), ("u3", "organic"), ("u4", "ads")]}
+    assert sorted(run(snapshot([members]), spec, rows)) == [("ads", 3, 0.75), ("organic", 1, 0.25)]
