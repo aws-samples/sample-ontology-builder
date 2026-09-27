@@ -66,12 +66,13 @@ def measure_tables(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[str]:
 
 
 def named_period(snapshot: KnowledgeSnapshot, spec: QuerySpec, counted: list[str]) -> None:
-    """The date a question's period is named on: a date of the rows it counts (or of the
-    rows elsewhere it reads in the period). A period on a parent's date would leave the
-    counted rows' own time unbounded, and every reading of the period (the partitions
-    read, the period before, a snapshot's last day) is of their own: the parent's date is
-    a condition, read through the join. A metric counted by a date of its own is counted
-    by it: a period named on another date of its table is refused, not left unused."""
+    """The date a question's period is named on: a date of the rows it counts. A period on
+    a parent's date, or on the date of rows elsewhere only a rows_in reads, would leave
+    the counted rows' own time unbounded, and every reading of the period (the partitions
+    read, the period before, a snapshot's last day) is of their own: another table's date
+    is a condition, read through the join or inside the rows_in. A metric counted by a
+    date of its own is counted by it: a period named on another date of its table is
+    refused, not left unused."""
     named = spec.period.column if spec.period else None
     if named is None:
         return
@@ -91,19 +92,12 @@ def named_period(snapshot: KnowledgeSnapshot, spec: QuerySpec, counted: list[str
                     f"비우고, {asked}(으)로 거르려면 조건(filters)에 {asked} between을 적으세요"
                     f"(기간이 있으면 {its}의 기간도 함께 걸립니다)."
                 )
-    elsewhere = {
-        r.table
-        for r in [
-            *spec.rows_in,
-            *(r for m in spec.measures for r in m.rows_in),
-            *(d.rows_in for d in spec.dimensions if d.rows_in),
-        ]
-    }
-    if named.table not in counted and named.table not in elsewhere:
+    if named.table not in counted:
         raise CompileError(
             f"기간을 거는 날짜 {column_label(snapshot, named.table, named.column)}은(는) 세는 "
             f"행({', '.join(table_label(snapshot, t) for t in counted)})의 날짜가 아닙니다. 그 "
-            "날짜로 거르려면 period.column 대신 조건(filters)에 between으로 적으세요."
+            "날짜로 거르려면 period.column 대신 조건(filters)에, 다른 테이블에 행이 "
+            "있는지(rows_in)의 날짜면 그 rows_in의 filters에 between으로 적으세요."
         )
     has_column(snapshot, named.table, named.column)
     table = snapshot.table(named.table)
