@@ -27,8 +27,10 @@ from knoria_core.knowledge.model import (
     TableKnowledge,
 )
 from knoria_core.query.spec import (
+    Between,
     ColumnRef,
     Condition,
+    DatePoint,
     Derived,
     Dimension,
     Funnel,
@@ -42,6 +44,7 @@ from knoria_core.query.spec import (
     Step,
     Top,
     TopPerGroup,
+    Window,
 )
 
 T = TypeVar("T")
@@ -970,4 +973,93 @@ def over_example(c: Chooser) -> Example:
         ]
     if spec.get("dimensions") and c.chance(0.3):
         spec["top"] = Top(n=1)
+    return Example(w, QuerySpec(answerable=True, **spec), feats)
+
+
+SHAPES = ("bins", "first_last", "between", "window", "shift")
+
+
+def shaped_example(c: Chooser, kind: str) -> Example:
+    """A question of one of the other figure shapes (정의 표 dim.bins, agg.first_last,
+    between, window, shift.period), drawn apart from `example` so that the examples it
+    numbers stay as they were."""
+    w = world(c)
+    feats = set(w.features) | {f"shape.{kind}"}
+    spec: dict[str, Any] = {}
+    counted = c.pick([PAY, LOGINS]) if kind in ("window", "between", "shift") else PAY
+    base = _measure(c, w, counted, feats, allow_rows_in=False)
+    if kind == "bins":
+        edges = c.pick([[2.0, 5.0], [1.0, 10.0], [5.0]])
+        spec["measures"] = [Measure(table=PAY, aggregation="count", label="건수"), base]
+        spec["dimensions"] = [Dimension(table=PAY, column="amt", label="금액대", bins=edges)]
+        if c.chance(0.3):
+            spec["dimensions"].append(Dimension(table=PAY, column="platform", label="플랫폼"))
+    elif kind == "first_last":
+        # A text figure is never an order key; a count ranks the rows (D11).
+        spec["measures"] = [
+            Measure(table=PAY, aggregation="count", label="건수"),
+            Measure(
+                table=PAY,
+                aggregation=c.pick(["first", "last"]),
+                column=c.pick(["platform", "amt"]),
+                by=_time_column(w, PAY),
+                label="처음",
+            ),
+        ]
+        if c.chance(0.7):
+            spec["dimensions"] = [
+                Dimension(table=PAY, column=c.pick(["player_id", "platform"]), label="대상")
+            ]
+    elif kind == "between":
+        other = LOGINS if counted == PAY else PAY
+        end = DatePoint(
+            table=other,
+            column=_time_column(w, other),
+            pick=c.pick(["earliest", "latest"]),
+        )
+        start = DatePoint(table=PLAYERS, column="signup_on")
+        if c.chance(0.5):
+            start, end = end, start
+        spec["measures"] = [
+            Measure(
+                table=counted,
+                aggregation=c.pick(["avg", "min", "max", "count"]),
+                label="사이",
+                between=Between(start=start, end=end, unit="day"),
+            )
+        ]
+    elif kind == "window":
+        window = Window(
+            column=ColumnRef(table=counted, column=_time_column(w, counted)),
+            anchor=ColumnRef(table=PLAYERS, column="signup_on"),
+            start_days=c.pick([0, -7]),
+            end_days=c.pick([1, 7, 30]),
+        )
+        if c.chance(0.4):
+            other = LOGINS if counted == PAY else PAY
+            window = window.model_copy(
+                update={
+                    "anchor": ColumnRef(table=other, column=_time_column(w, other)),
+                    "anchor_pick": c.pick(["earliest", "latest"]),
+                }
+            )
+        if c.chance(0.5):
+            spec["windows"] = [window]
+            spec["measures"] = [base]
+        else:
+            spec["measures"] = [base, base.model_copy(update={"window": window, "label": "그중"})]
+    else:
+        shift = c.pick(["previous", "year_ago"])
+        moved = base.model_copy(update={"period_shift": shift, "label": "전"})
+        spec["measures"] = [base, moved]
+        if c.chance(0.4):
+            spec["measures"].append(
+                Measure(label="증감", derive=Derived(op="change_rate", of=0, other=1))
+            )
+        start, end = c.pick(PERIODS[:5])
+        spec["period"] = Period(start=start, end=end)
+    if kind != "shift" and c.chance(0.4):
+        spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    if kind in ("window", "between", "shift") and c.chance(0.4):
+        spec["dimensions"] = [Dimension(table=PLAYERS, column="country", label="국가")]
     return Example(w, QuerySpec(answerable=True, **spec), feats)

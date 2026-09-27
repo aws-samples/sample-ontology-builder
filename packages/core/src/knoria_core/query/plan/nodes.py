@@ -300,6 +300,8 @@ class GrainKey(Part):
     dimension: int
     # A breakdown into those whose subject has rows elsewhere and those without.
     presence: SemiJoin | None = None
+    # A number's range among these edges (정의 표 dim.bins).
+    bins: tuple[float, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -412,6 +414,8 @@ class SortKey:
     output: str
     desc: bool = False
     nulls_first: bool = False
+    # Ordered by these values' places, not by the value (a breakdown's ranges).
+    among: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

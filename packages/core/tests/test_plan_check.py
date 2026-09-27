@@ -375,6 +375,24 @@ def _funnel_refusals() -> set[str]:
     }
 
 
+def _shape_refusals() -> set[str]:
+    """Every refusal of the other figure shapes (first/last, bins), made once."""
+
+    def spec(*measures, **fields):
+        return QuerySpec(answerable=True, measures=list(measures), **fields)
+
+    first = Measure(table="dw.orders", aggregation="first", column="status", label="처음")
+    return {
+        _refusal(spec(first)),
+        _refusal(
+            spec(
+                amount(),
+                dimensions=[Dimension(table="dw.orders", column="status", label="x", bins=[1.0])],
+            )
+        ),
+    }
+
+
 def _over_refusals() -> set[str]:
     """Every refusal of a question over an inner one, made once."""
     inner = InnerQuery(
@@ -686,6 +704,7 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
         *_elsewhere_refusals(),
         *_over_refusals(),
         *_funnel_refusals(),
+        *_shape_refusals(),
         _refusal(
             spec(measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON})),
             scan_sizes={"dw.orders": 1024**3},

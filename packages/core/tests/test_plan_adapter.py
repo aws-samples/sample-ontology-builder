@@ -286,6 +286,7 @@ M3_SHAPES = frozenset(
         "combinations_rows::test_two_purchases_of_one_moment_are_not_a_purchase_and_one_again[0]",
         "combinations_rows::test_two_rows_of_one_moment_are_two_rows_whether_or_not_a_key_tells_them_apart[0]",
         "combinations_rows::test_two_rows_of_one_moment_are_two_rows_whether_or_not_a_key_tells_them_apart[1]",
+        "semantics::test_a_breakdown_both_binned_and_timed_is_refused[0]",
         "semantics::test_a_funnel_counts_a_step_only_after_the_one_before_it[0]",
         "semantics::test_a_funnel_over_days_written_without_dashes_counts_its_steps[0]",
         "semantics::test_a_funnel_refuses_what_it_would_leave_out[0]",

@@ -28,6 +28,7 @@ from knoria_core.knowledge.model import (
 )
 from knoria_core.query.plan.bound import (
     Additivity,
+    Aggregation,
     BoundColumn,
     BoundCompare,
     BoundDerived,
@@ -156,12 +157,6 @@ def _unplanned(spec: QuerySpec) -> None:
         for name in ("between", "window", "period_shift"):
             if getattr(m, name):
                 raise Unsupported("plan.unplanned", field=f"measures[{i}].{name}")
-        if m.aggregation in ("first", "last"):
-            raise Unsupported("plan.unplanned", field=f"measures[{i}].aggregation")
-    for i, d in enumerate(spec.dimensions):
-        for name in ("bins",):
-            if getattr(d, name):
-                raise Unsupported("plan.unplanned", field=f"dimensions[{i}].{name}")
 
 
 # ======================================================================================
@@ -573,6 +568,7 @@ def _measure(
     """`name`: its output's, when not m{index}; `divide`: False, its metric's denominator
     is another part's (read apart and divided after they meet)."""
     source = source or f"measures[{index}]"
+    agg: Aggregation
     metric = metric or (_metric(snapshot, m.metric) if m.metric else None)
     if metric is not None:
         table = _table(snapshot, metric.table)
@@ -589,8 +585,6 @@ def _measure(
             raise ResolveError("measure.incomplete", measure=m.label)
         table = _table(snapshot, m.table)
         aggregation = m.aggregation
-        if aggregation == "first" or aggregation == "last":
-            raise Unsupported("plan.unplanned", field=f"{source}.aggregation")
         agg, column, metric_time = aggregation, m.column, None
         conditions, below, caveats = list(m.filters), m.divide_by if divide else None, ()
         metric_conditions = []
@@ -606,6 +600,12 @@ def _measure(
             raise ResolveError("gap.column", measure=m.label)
         gap = BoundGap(bound_column(table, m.gap.by), bound_column(table, m.gap.per), m.gap.unit)
     target = bound_column(table, column) if column else None
+    by = None
+    if agg in ("first", "last"):
+        # The value on the row of the smallest (largest) `by` (정의 표 agg.first_last).
+        if not m.by or target is None:
+            raise ResolveError("measure.by", measure=m.label, aggregation=agg)
+        by = bound_column(table, m.by)
     filters = tuple(_condition(snapshot, table.id, c) for c in conditions)
     presences = tuple(
         rows_in(snapshot, spec, table.id, r, f"{source}.rows_in[{j}]", reading)
@@ -634,6 +634,7 @@ def _measure(
         if gap
         else additivity(table, agg, column, divided is not None),
         gap=gap,
+        by=by,
         source=source,
         metric=metric.id if metric else None,
         metric_filters=metric_filters,
@@ -713,6 +714,8 @@ def _dimension(
     known = next(c for c in table.columns if c.name == d.column)
     source = f"dimensions[{i}]"
     if d.time_grain:
+        if d.bins is not None:
+            raise ResolveError("dimension.bins", dimension=d.label)
         if not _is_time(known):
             raise ResolveError("time.not_time", column=column.label)
         return BoundDimension(
@@ -720,6 +723,12 @@ def _dimension(
         )
     if d.fill:
         raise ResolveError("fill.no_time", dimension=d.label)
+    if d.bins is not None:
+        # A number's range among the edges (정의 표 dim.bins).
+        if not d.bins or not _NUMERIC.match(known.type.lower()):
+            raise ResolveError("dimension.bins", dimension=d.label)
+        edges = tuple(sorted(set(d.bins)))
+        return BoundDimension(i, d.label, column, None, False, source, bins=edges)
     name = None
     if known.code_domain is None:
         grouped = {x.column for x in spec.dimensions if x.table == d.table and x.column}
