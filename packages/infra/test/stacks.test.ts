@@ -370,8 +370,10 @@ describe('app', () => {
   test('the content security policy is enforced and names what the app reaches', () => {
     const [policy] = Object.values(app.findResources('AWS::CloudFront::ResponseHeadersPolicy'));
     const config = policy.Properties.ResponseHeadersPolicyConfig;
-    // Enforced, not report-only: no custom header carries a second policy.
-    expect(config.CustomHeadersConfig).toBeUndefined();
+    // Enforced, not report-only: the one custom header names where reports go.
+    expect(config.CustomHeadersConfig).toEqual({
+      Items: [{ Header: 'Reporting-Endpoints', Value: 'csp="/api/csp-report"', Override: true }],
+    });
     const csp = JSON.stringify(config.SecurityHeadersConfig.ContentSecurityPolicy);
     for (const directive of [
       "script-src 'self';",
@@ -380,6 +382,8 @@ describe('app', () => {
       "object-src 'none';",
       'https://cognito-idp.ap-northeast-2.amazonaws.com ',
       '.auth.ap-northeast-2.amazoncognito.com',
+      // Violations go to the API: report-uri for older browsers, report-to for the rest.
+      "form-action 'self'; report-uri /api/csp-report; report-to csp",
     ]) {
       expect(csp).toContain(directive);
     }
@@ -465,5 +469,27 @@ describe('edge', () => {
     expect(common?.Statement.ManagedRuleGroupStatement.RuleActionOverrides).toEqual([
       { Name: 'SizeRestrictions_BODY', ActionToUse: { Count: {} } },
     ]);
+  });
+
+  test('CSP reports skip the common rule set, and only they do', () => {
+    const [acl] = Object.values(edge.findResources('AWS::WAFv2::WebACL'));
+    const rules = acl.Properties.Rules as Array<Record<string, any>>;
+    const common = rules.find((r) => r.Name === 'AWSManagedRulesCommonRuleSet');
+    expect(common?.Statement.ManagedRuleGroupStatement.ScopeDownStatement).toEqual({
+      NotStatement: {
+        Statement: {
+          ByteMatchStatement: {
+            FieldToMatch: { UriPath: {} },
+            PositionalConstraint: 'EXACTLY',
+            SearchString: '/api/csp-report',
+            TextTransformations: [{ Priority: 0, Type: 'NONE' }],
+          },
+        },
+      },
+    });
+    // Bad addresses, bursts and known bad inputs still apply to them.
+    for (const rule of rules.filter((r) => r.Name !== 'AWSManagedRulesCommonRuleSet')) {
+      expect(JSON.stringify(rule)).not.toContain('csp-report');
+    }
   });
 });
