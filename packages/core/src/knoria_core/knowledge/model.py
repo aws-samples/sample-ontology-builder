@@ -60,7 +60,17 @@ class ColumnKnowledge(Persisted):
     role: ColumnRole = "other"
     synonyms: list[str] = []
     unit: str | None = None
+    # The value written instead of NULL ("no value"), as a person confirmed it.
     no_value_marker: str | None = None
+    # One the analysis measured on the profile sample (analysis/profile.no_value_marker)
+    # and the share of sampled non-null values holding it: a proposal, applied only once
+    # a person confirms it (edit.ColumnUpdate.no_value_marker).
+    proposed_no_value_marker: str | None = None
+    proposed_no_value_share: float | None = None
+    # The analysis run that proposed it.
+    proposed_no_value_marker_by: str | None = None
+    # Markers a person declined: no later analysis proposes them again.
+    declined_no_value_markers: list[str] = []
     partition_key: bool = False
     # A code column: the values it holds and their names come from this domain.
     code_domain: str | None = None

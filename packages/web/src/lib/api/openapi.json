@@ -4774,6 +4774,47 @@
       ],
       "title": "No Value Marker"
      },
+     "proposed_no_value_marker": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Proposed No Value Marker"
+     },
+     "proposed_no_value_share": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Proposed No Value Share"
+     },
+     "proposed_no_value_marker_by": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Proposed No Value Marker By"
+     },
+     "declined_no_value_markers": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Declined No Value Markers",
+      "default": []
+     },
      "partition_key": {
       "type": "boolean",
       "title": "Partition Key",
@@ -4985,6 +5026,28 @@
        }
       ],
       "title": "Synonyms"
+     },
+     "no_value_marker": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "No Value Marker"
+     },
+     "declined_no_value_marker": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Declined No Value Marker"
      }
     },
     "type": "object",

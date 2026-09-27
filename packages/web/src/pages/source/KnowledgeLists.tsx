@@ -443,6 +443,67 @@ function Terms({
   );
 }
 
+/** A value the analysis measured to stand for "no value" in a column, to confirm or decline. */
+function NoValueProposal({
+  proposal,
+  onFocus,
+}: {
+  proposal: Extract<Proposal, { kind: 'no_value' }>;
+  onFocus: Go;
+}) {
+  const { t } = useTranslation('knowledge');
+  const { table, column } = proposal;
+  const value = column.proposed_no_value_marker ?? '';
+  const share = column.proposed_no_value_share;
+  return (
+    <li className="item proposal">
+      <button
+        type="button"
+        className="item-head"
+        onClick={() => onFocus({ kind: 'table', id: table.id, tab: 'columns', item: column.name })}
+      >
+        <span>
+          <small className="proposal-kind">
+            {t('lists.noValue', { table: tableTitle(table) })}
+          </small>
+          <strong>{t('lists.noValueMeans', { column: column.label || column.name, value })}</strong>
+          {typeof share === 'number' ? (
+            <small>{t('lists.noValueShare', { share: percent(share) })}</small>
+          ) : null}
+        </span>
+        <ChevronRight size={14} className="item-chevron" aria-hidden="true" />
+      </button>
+      <p className="inspector-note proposal-why">
+        {typeof share === 'number' ? t('lists.noValueWhy') : t('lists.noValueKept')}
+      </p>
+      <div className="proposal-actions">
+        <DraftButton
+          change={{
+            kind: 'column.update',
+            table: table.id,
+            column: column.name,
+            no_value_marker: value,
+          }}
+          tone="accept"
+        >
+          {t('lists.confirm')}
+        </DraftButton>
+        <DraftButton
+          change={{
+            kind: 'column.update',
+            table: table.id,
+            column: column.name,
+            declined_no_value_marker: value,
+          }}
+          tone="reject"
+        >
+          {t('lists.reject')}
+        </DraftButton>
+      </div>
+    </li>
+  );
+}
+
 /** What the latest analysis saw differently from the knowledge in use. */
 function Proposals({
   projectId,
@@ -507,6 +568,12 @@ function Proposals({
                 </DraftButton>
               </div>
             </li>
+          ) : p.kind === 'no_value' ? (
+            <NoValueProposal
+              key={`n:${p.table.id}:${p.column.name}`}
+              proposal={p}
+              onFocus={onFocus}
+            />
           ) : (
             <li key={`e:${p.table.id}:${p.column.name}`} className="item proposal">
               <button

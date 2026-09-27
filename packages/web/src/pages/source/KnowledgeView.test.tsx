@@ -132,7 +132,7 @@ const snapshot: KnowledgeSnapshot = {
 
 afterEach(() => vi.unstubAllGlobals());
 
-function renderView(mode: 'graph' | 'tables' = 'tables') {
+function renderView(mode: 'graph' | 'tables' = 'tables', shown: KnowledgeSnapshot = snapshot) {
   vi.stubGlobal(
     'fetch',
     vi.fn(
@@ -142,7 +142,7 @@ function renderView(mode: 'graph' | 'tables' = 'tables') {
           ? Response.json({ documents: [] })
           : Response.json({
               version: { version: 4, applied: 'approved', created_at: '2026-09-24T00:00:00Z' },
-              snapshot,
+              snapshot: shown,
             })),
     ),
   );
@@ -174,6 +174,27 @@ test('the counts open what they count: learned terms and changes to review', asy
   expect(
     within(inspector()).getByRole('heading', { name: /검토할 변경 제안/ }),
   ).toBeInTheDocument();
+});
+
+test('a measured no-value marker waits for a person: confirmed or declined as a column edit', async () => {
+  const user = userEvent.setup();
+  const marked = {
+    ...sales,
+    columns: [
+      ...sales.columns.filter((c) => c.name !== 'free_yn'),
+      {
+        ...column('memo_cd', '메모코드', 'code'),
+        proposed_no_value_marker: '_',
+        proposed_no_value_share: 0.25,
+      },
+    ],
+  };
+  renderView('tables', { ...snapshot, tables: [marked, country] });
+  await user.click(await screen.findByRole('button', { name: '검토할 변경 제안 1' }));
+  const item = within(inspector()).getByText('메모코드의 "_"는 값 없음').closest('li')!;
+  expect(within(item as HTMLElement).getByText('표본 값의 25%')).toBeInTheDocument();
+  expect(within(item as HTMLElement).getByRole('button', { name: /확인/ })).toBeInTheDocument();
+  expect(within(item as HTMLElement).getByRole('button', { name: /거절/ })).toBeInTheDocument();
 });
 
 test('a card opens its table, a second click drills into its columns and their joins', async () => {

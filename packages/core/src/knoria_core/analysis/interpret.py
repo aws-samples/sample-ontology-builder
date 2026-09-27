@@ -20,8 +20,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
-from knoria_core.analysis.link import SENTINELS, Relationship
-from knoria_core.analysis.profile import ColumnProfile, TableProfile
+from knoria_core.analysis.link import Relationship
+from knoria_core.analysis.profile import ColumnProfile, TableProfile, no_value_marker
 from knoria_core.sources.catalog import Table
 from knoria_core.untrusted import BLOCK
 
@@ -56,9 +56,6 @@ class ColumnMeaning(BaseModel):
     role: ColumnRole
     synonyms: list[str] = Field(default=[], description="사용자가 이 컬럼을 부를 만한 다른 말")
     unit: str | None = Field(default=None, description="금액 통화, 시간 단위 등. 모르면 null")
-    no_value_marker: str | None = Field(
-        default=None, description="값 없음을 뜻하는 표시값(예: '_')이 쓰이면 그 값"
-    )
     excludes_rows_when: str | None = Field(
         default=None,
         description="이 컬럼의 뜻이 '공식 집계에서 뺄 행'(제외 대상, 테스트·내부 계정)일 때만, "
@@ -153,7 +150,8 @@ Rules:
 - Write labels and descriptions in Korean. Keep the source's own abbreviations as they are.
 - Do not invent meaning. If a description or the values do not support something,
   leave it out or record it under `unknowns`. Prefer fewer, correct statements.
-- A column repeating one value like "_" marks "no value"; report it as no_value_marker.
+- A value a column's profile names as `no_value_marker` is written there instead of
+  NULL (measured, not a guess): it is not one of the column's values or codes.
 - A column whose meaning is "leave these rows out of official figures" (rows marked for
   exclusion, test or internal records) gets excludes_rows_when = the marking value, even when the
   sample holds none. It then applies to every figure from the table: do not repeat it
@@ -188,9 +186,10 @@ def _value_summary(profile: ColumnProfile, limit: int) -> dict[str, Any]:
         "all_values_seen": profile.values_complete,
         "frequent_values": values,
     }
-    sentinel = next((v for v in profile.values if v.value in SENTINELS), None)
-    if sentinel and profile.non_null:
-        summary["no_value_share"] = round(sentinel.count / profile.non_null, 3)
+    marker = no_value_marker(profile)
+    if marker and profile.non_null:
+        summary["no_value_marker"] = marker.value
+        summary["no_value_share"] = round(marker.count / profile.non_null, 3)
     return summary
 
 
