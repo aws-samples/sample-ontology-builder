@@ -30,6 +30,7 @@ from knoria_core.query.plan.nodes import (
     Each,
     EveryPartition,
     Filter,
+    Funnel,
     Gaps,
     GrainKey,
     InnerRows,
@@ -249,6 +250,16 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
     }
     for n in reversed(list(walk(plan))):
         if isinstance(n, Filter) and id(n) in elsewhere:
+            continue
+        if isinstance(n, Funnel):
+            tables = ", ".join(dict.fromkeys(t.table.label or t.table.name for t in n.tables))
+            said.add(n, note("funnel.steps", tables=tables))
+            timed = False
+            for step in n.steps:
+                by_day = step.time.type.lower().startswith("date")
+                if by_day and timed:
+                    said.add(n, note("funnel.same_day", step=step.label))
+                timed = timed or not by_day
             continue
         if isinstance(n, Gaps):
             m = next((x for x in spec.measures if x.gap == n.gap), None)

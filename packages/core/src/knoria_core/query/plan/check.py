@@ -40,6 +40,7 @@ from knoria_core.query.plan.nodes import (
     Each,
     EveryPartition,
     Filter,
+    Funnel,
     Gaps,
     GrainKey,
     InPeriod,
@@ -101,7 +102,8 @@ def check_i2(plan: Part, spec: BoundSpec) -> None:
 def _check_i2(plan: Part, grouped: Aggregate | None, spec: BoundSpec) -> None:
     timed = [m for m in grouped.measures if isinstance(m, TimedAgg)] if grouped else []
     times = {(m.time_dim.table.id, m.time_dim.name) for m in timed}
-    if not timed and spec.period is not None and spec.period.column is not None:
+    times |= {(s.time.table.id, s.time.name) for s in spec.steps}
+    if not timed and not spec.steps and spec.period is not None and spec.period.column is not None:
         times = {(spec.period.column.table.id, spec.period.column.name)}
     filtered: set[tuple[str, str]] = set()
     for f in walk_own(plan):
@@ -466,7 +468,7 @@ def changes_meaning(n: Part) -> bool:
         return isinstance(p, BoundPredicate) and keeps_null(p)
     if isinstance(n, GrainKey) and n.presence is not None:
         return True
-    if isinstance(n, Gaps):
+    if isinstance(n, Gaps | Funnel):
         return True
     if isinstance(n, TimedAgg | TimelessAgg) and n.presence:
         return True

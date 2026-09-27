@@ -332,6 +332,20 @@ BoundRule = OwnRule | ParentRule
 
 
 @dataclass(frozen=True)
+class BoundStep:
+    """A funnel step (D7): its table's rows by `subject` and `time`, those `filters` keep;
+    `again`: the steps before it of the same rows alike (a repeat: strictly later)."""
+
+    label: str
+    table: BoundTable
+    subject: BoundColumn
+    time: BoundColumn
+    filters: tuple[BoundPredicate, ...]
+    again: tuple[int, ...]
+    source: SpecPath
+
+
+@dataclass(frozen=True)
 class BoundSpec:
     tables: tuple[BoundTable, ...]  # the counted tables, in order
     measures: tuple[BoundMeasure, ...]
@@ -356,6 +370,8 @@ class BoundSpec:
     # A question over an inner one (정의 표 over.inner): the inner query, whose rows are
     # this one's table ("over", columns d0…, m0…).
     inner: BoundSpec | None = None
+    # A funnel (D7): its steps, in order.
+    steps: tuple[BoundStep, ...] = ()
     # A breakdown or a condition read on another table's column of the same values (a
     # shared axis the analysis measured): (the asked column, the column read, values).
     axes: tuple[tuple[str, str, int], ...] = ()
