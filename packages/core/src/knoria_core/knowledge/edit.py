@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from knoria_core.analysis.interpret import Aggregation, Filter
 from knoria_core.knowledge.model import (
+    STORED,
     ColumnKnowledge,
     Concept,
     KnowledgeSnapshot,
@@ -422,7 +423,8 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
             if metric.proposed is not None:
                 declined = [
                     *declined,
-                    MetricComputation.model_validate(metric.proposed.model_dump()),
+                    # The computation of the declined definition, not the metric around it.
+                    computation(metric.proposed),
                 ]
             return _with_metric(
                 snapshot,
@@ -439,7 +441,7 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
             if not terms:
                 raise EditError(f"없는 용어 {change.term}")
             fields = change.model_dump(exclude={"kind", "term"}, exclude_none=True)
-            edited = terms[0].model_validate(terms[0].model_dump() | fields)
+            edited = terms[0].model_validate(terms[0].model_dump() | fields, context=STORED)
             return snapshot.model_copy(
                 update={"terms": [edited if t.term == change.term else t for t in snapshot.terms]}
             )
@@ -603,6 +605,13 @@ def _as_decided(snapshot: KnowledgeSnapshot, change: Change) -> Change:
     )
 
 
+def computation(metric: MetricKnowledge) -> MetricComputation:
+    """What a metric computes, apart from what it is called and where it stands."""
+    return MetricComputation.model_validate(
+        metric.model_dump(include=set(MetricComputation.model_fields))
+    )
+
+
 def replay(snapshot: KnowledgeSnapshot) -> tuple[KnowledgeSnapshot, list[str]]:
     """Apply the snapshot's recorded edits again, over a new analysis.
 
@@ -612,7 +621,7 @@ def replay(snapshot: KnowledgeSnapshot) -> tuple[KnowledgeSnapshot, list[str]]:
     for raw in snapshot.edits:
         if raw.get("kind") not in _REPLAYED:
             continue
-        change = _Edit.model_validate({"change": raw}).change
+        change = _Edit.model_validate({"change": raw}, context=STORED).change
         if isinstance(change, ConceptMerge | ConceptRemove) and not any(
             c.name == change.concept for c in snapshot.concepts
         ):

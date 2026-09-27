@@ -1616,8 +1616,6 @@ export interface components {
             values: {
                 [key: string]: string;
             };
-        } & {
-            [key: string]: unknown;
         };
         /** Column */
         Column: {
@@ -1692,8 +1690,6 @@ export interface components {
              * @default []
              */
             values: string[];
-        } & {
-            [key: string]: unknown;
         };
         /** ColumnProfile */
         ColumnProfile: {
@@ -1804,8 +1800,6 @@ export interface components {
              * @default []
              */
             problems: string[];
-        } & {
-            [key: string]: unknown;
         };
         /** ConceptAdd */
         ConceptAdd: {
@@ -1874,8 +1868,6 @@ export interface components {
              * @default true
              */
             aligned: boolean;
-        } & {
-            [key: string]: unknown;
         };
         /**
          * ConceptMerge
@@ -1917,8 +1909,6 @@ export interface components {
             join?: string | null;
             /** Coverage */
             coverage?: number | null;
-        } & {
-            [key: string]: unknown;
         };
         /** ConceptRemove */
         ConceptRemove: {
@@ -2798,8 +2788,6 @@ export interface components {
             ] | null;
             /** Aligned Coverage */
             aligned_coverage?: number | null;
-        } & {
-            [key: string]: unknown;
         };
         /** JoinRemove */
         JoinRemove: {
@@ -2925,8 +2913,6 @@ export interface components {
             edits: {
                 [key: string]: unknown;
             }[];
-        } & {
-            [key: string]: unknown;
         };
         /** KnowledgeVersion */
         KnowledgeVersion: {
@@ -3117,8 +3103,6 @@ export interface components {
             time_column: string | null;
             /** Divide By */
             divide_by?: string | null;
-        } & {
-            [key: string]: unknown;
         };
         /** MetricDefinition */
         MetricDefinition: {
@@ -3211,8 +3195,6 @@ export interface components {
              * @default []
              */
             declined: components["schemas"]["MetricComputation"][];
-        } & {
-            [key: string]: unknown;
         };
         /** MetricRemove */
         MetricRemove: {
@@ -3733,8 +3715,6 @@ export interface components {
              * @default
              */
             source: string;
-        } & {
-            [key: string]: unknown;
         };
         /** RelationTypeAdd */
         RelationTypeAdd: {
@@ -3923,8 +3903,6 @@ export interface components {
             shared: number;
             /** Overlap */
             overlap: number;
-        } & {
-            [key: string]: unknown;
         };
         /** Source */
         Source: {
@@ -4115,8 +4093,6 @@ export interface components {
             names: {
                 [key: string]: string;
             };
-        } & {
-            [key: string]: unknown;
         };
         /** TableProfile */
         TableProfile: {
@@ -4266,8 +4242,6 @@ export interface components {
              * Format: date-time
              */
             added_at: string;
-        } & {
-            [key: string]: unknown;
         };
         /**
          * TermRef
@@ -4287,8 +4261,6 @@ export interface components {
              * @default []
              */
             values: string[];
-        } & {
-            [key: string]: unknown;
         };
         /** TermRemove */
         TermRemove: {

@@ -245,7 +245,11 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             "term": t.term,
             "meaning": t.meaning,
             **({"synonyms": t.synonyms} if t.synonyms else {}),
-            "refers": [r.model_dump(exclude_defaults=True) for r in t.refers],
+            # What this release knows of a reference, nothing a newer one kept beside it.
+            "refers": [
+                r.model_dump(exclude_defaults=True, include=set(type(r).model_fields))
+                for r in t.refers
+            ],
         }
         for t in snapshot.terms
     ]

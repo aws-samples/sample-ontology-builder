@@ -7,6 +7,7 @@ import boto3
 from boto3.dynamodb.conditions import Attr, Key
 from pydantic import BaseModel
 
+from knoria_core.knowledge.model import STORED
 from knoria_core.query.answer import Answer
 
 # chat: not a question about the data (a greeting), replied to in words.
@@ -164,7 +165,7 @@ class DynamoQuestionRepository:
         item = self._table.get_item(
             Key={"PK": f"PROJECT#{project_id}", "SK": f"QUESTION#{question_id}"}
         ).get("Item")
-        return Question.model_validate_json(item["question"]) if item else None
+        return Question.model_validate_json(item["question"], context=STORED) if item else None
 
     def list(self, project_id: str, limit: int) -> list[Question]:
         query: dict[str, Any] = {
@@ -174,7 +175,7 @@ class DynamoQuestionRepository:
             "Limit": limit,
         }
         items = self._table.query(**query)["Items"]
-        return [Question.model_validate_json(i["question"]) for i in items]
+        return [Question.model_validate_json(i["question"], context=STORED) for i in items]
 
     def in_conversation(self, project_id: str, conversation_id: str) -> list[Question]:
         query: dict[str, Any] = {
@@ -185,7 +186,9 @@ class DynamoQuestionRepository:
         questions: list[Question] = []
         while True:
             page = self._table.query(**query)
-            questions += [Question.model_validate_json(i["question"]) for i in page["Items"]]
+            questions += [
+                Question.model_validate_json(i["question"], context=STORED) for i in page["Items"]
+            ]
             if "LastEvaluatedKey" not in page:
                 return sorted(questions, key=lambda q: q.asked_at)
             query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
