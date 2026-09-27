@@ -181,13 +181,17 @@ def _spine_figures(
     until = period.covered_until if period is not None else None
     if period is not None and until is not None and until >= period.end:
         until = None  # the data covers every bucket asked
+    since = period.covered_from if period is not None else None
+    reads_from = days[0][0] if days else None
+    if since is not None and reads_from is not None and reads_from >= since:
+        since = None  # the data covers every bucket from the first read
     figures = []
     for m in spec.measures:
         snapshot_day = m.table.day_key is not None and axis.column.name == m.table.day_key
         coverage = (
             Coverage(taken=axis.column, days=days)
             if snapshot_day and not axis.column.via
-            else Coverage(until=until)
+            else Coverage(until=until, since=since)
         )
         figures.append(
             SpineFigure(

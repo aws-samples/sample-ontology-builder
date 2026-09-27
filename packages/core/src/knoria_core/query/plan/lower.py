@@ -48,6 +48,7 @@ from knoria_core.query.plan.nodes import (
     is_part,
     spine_of,
 )
+from knoria_core.query.plan.periods import bucket_start
 from knoria_core.sqltree import (
     Names,
     aliased,
@@ -345,6 +346,13 @@ def _empty_as_said(q: _Query, m: AggMeasure, figure: exp.Expr, kept: exp.Expr | 
             exp.LTE(
                 this=q.keys[empty.bucket].copy(),
                 expression=cast(string(str(empty.covered_until)), "DATE"),
+            )
+        )
+    if empty.bucket is not None and empty.covered_from is not None:
+        zero_when.append(
+            exp.GTE(
+                this=q.keys[empty.bucket].copy(),
+                expression=cast(string(str(empty.covered_from)), "DATE"),
             )
         )
     if empty.covered and not zero_when and agg != "sum":
@@ -812,7 +820,7 @@ def _spine(ctx: _Lowering, spine: TimeSpine) -> _Rel:
                 raise PlanBug("bug.node", node="TimeSpine", detail=f"{c} is no key and no figure")
             items.append(aliased(col(a, c), c))
             continue
-        covered = _covered(found, col(a, axis), taken)
+        covered = _covered(found, col(a, axis), taken, spine.grain)
         empty: exp.Expr = exp.Null()
         if found.adds:
             empty = (
@@ -826,7 +834,7 @@ def _spine(ctx: _Lowering, spine: TimeSpine) -> _Rel:
     flags = [
         aliased(
             number(1)
-            if (covered := _covered(f, col(a, axis), taken)) is None
+            if (covered := _covered(f, col(a, axis), taken, spine.grain)) is None
             else exp.Case(ifs=[exp.If(this=covered, true=number(1))], default=number(0)),
             covered_name(f.name),
         )
@@ -837,15 +845,21 @@ def _spine(ctx: _Lowering, spine: TimeSpine) -> _Rel:
     return _Rel(source.select(*items), columns)
 
 
-def _covered(f: SpineFigure, bucket_day: exp.Expr, taken: dict[str, str]) -> exp.Expr | None:
+def _covered(
+    f: SpineFigure, bucket_day: exp.Expr, taken: dict[str, str], grain: str
+) -> exp.Expr | None:
     """Whether the data covers the bucket (None: every bucket)."""
     coverage = f.coverage
     if coverage.taken is not None:
         alias = taken[coverage.taken.table.id]
         return exp.not_(exp.Is(this=col(alias, "d"), expression=exp.Null()))
+    kept: list[exp.Expr] = []
     if coverage.until is not None:
-        return exp.LTE(this=bucket_day.copy(), expression=_day_literal(coverage.until))
-    return None
+        kept.append(exp.LTE(this=bucket_day.copy(), expression=_day_literal(coverage.until)))
+    if coverage.since is not None:
+        first = bucket_start(coverage.since, grain)
+        kept.append(exp.GTE(this=bucket_day.copy(), expression=_day_literal(first)))
+    return all_of(kept)
 
 
 def _window(ctx: _Lowering, node: Window) -> _Rel:

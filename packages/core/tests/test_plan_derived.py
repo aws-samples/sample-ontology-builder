@@ -24,6 +24,7 @@ from knoria_core.query.plan.nodes import (
 )
 from knoria_core.query.spec import (
     ROWS_SHOWN,
+    Condition,
     Derived,
     Dimension,
     Measure,
@@ -402,3 +403,58 @@ def test_a_member_s_lookback_is_checked_without_the_rule_they_may_not_see_in_eve
         guard_sql(member.checked_sql, source_columns(seen), scope)
         with pytest.raises(Refused):
             guard_sql(member.sql, source_columns(seen), scope)
+
+
+# A table whose first partition is known: its data starts on 2026-02-10.
+DATED = table(
+    "x.dated",
+    [
+        column("base_dt", "string", "time", partition_key=True),
+        column("kind", "string", "code"),
+        column("amount", "double", "measure"),
+    ],
+    temporal_partition_keys=["base_dt"],
+    latest_partition={"base_dt": "2026-03-31"},
+    earliest_partition={"base_dt": "2026-02-10"},
+)
+FIRST = snapshot([DATED])
+DATED_TOTAL = Measure(table="x.dated", aggregation="sum", column="amount", label="합계")
+DATED_ROWS = {"x.dated": [("2026-03-03", "A", 30.0)]}
+
+
+def dated_month(fill: bool = False) -> Dimension:
+    return Dimension(table="x.dated", column="base_dt", label="월", time_grain="month", fill=fill)
+
+
+def test_a_bucket_before_the_data_s_first_partition_is_null_and_said():
+    jan_mar = Period(start=date(2026, 1, 1), end=date(2026, 3, 31))
+    asked = spec([DATED_TOTAL, derived("previous")], [dated_month(fill=True)], jan_mar)
+    rows, _ = answer(asked, DATED_ROWS, FIRST)
+    # January is before the data; February holds its first day (covered, of no rows: 0).
+    assert rows == [
+        (date(2026, 1, 1), None, None),
+        (date(2026, 2, 1), 0.0, None),
+        (date(2026, 3, 1), 30.0, 0.0),
+    ]
+    said = [n for n in compiled(asked, FIRST).notes if n.code == "empty.before_earliest"]
+    assert said and said[0].params["earliest"] == "2026-02-10"
+
+
+def test_a_total_of_a_period_ending_before_the_first_partition_is_null_not_0():
+    january = Period(start=date(2026, 1, 1), end=date(2026, 1, 31))
+    rows, _ = answer(spec([DATED_TOTAL], [], january), DATED_ROWS, FIRST)
+    assert rows == [(None,)]
+    by_kind = Dimension(table="x.dated", column="kind", label="종류")
+    counted = Measure(
+        table="x.dated",
+        aggregation="count",
+        label="A건수",
+        filters=[Condition(table="x.dated", column="kind", op="=", value="A")],
+    )
+    both = spec(
+        [DATED_TOTAL, counted], [by_kind], Period(start=date(2026, 1, 1), end=date(2026, 3, 31))
+    )
+    # A period reaching into the data: its groups are covered.
+    rows, _ = answer(both, {"x.dated": [("2026-03-03", "B", 5.0)]}, FIRST)
+    assert rows == [("B", 5.0, 0)]
+    assert "empty.before_earliest" in [n.code for n in compiled(both, FIRST).notes]
