@@ -50,6 +50,7 @@ from knoria_core.query.spec import (
     Derived,
     Dimension,
     Gap,
+    InnerQuery,
     Measure,
     MeasureCompare,
     Period,
@@ -334,6 +335,30 @@ def test_i5_a_figure_that_does_not_add_up_is_not_shared_run_or_summed():
     bug("bug.additive", check_i5, along)
 
 
+def _over_refusals() -> set[str]:
+    """Every refusal of a question over an inner one, made once."""
+    inner = InnerQuery(
+        measures=[amount()],
+        dimensions=[Dimension(table="dw.orders", column="user_id", label="대상")],
+    )
+    outer = Measure(table="over", column="m0", aggregation="avg", label="평균")
+
+    def spec(**fields):
+        return QuerySpec(answerable=True, **{"over": inner, "measures": [outer], **fields})
+
+    return {
+        _refusal(spec(over=inner.model_copy(update={"measures": []}))),
+        _refusal(spec(measures=[outer.model_copy(update={"aggregation": None})])),
+        _refusal(
+            spec(
+                over=inner.model_copy(update={"period": JULY}),
+                period=JULY.model_copy(update={"end": date(2026, 7, 15)}),
+            )
+        ),
+        _refusal(spec(measures=[outer.model_copy(update={"column": "m7"})])),
+    }
+
+
 def _elsewhere_refusals() -> set[str]:
     """Every refusal of rows elsewhere (rows_in), made once."""
     orders = "dw.orders"
@@ -584,6 +609,7 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
         _refusal(spec(measures=[amount(gap=Gap(by="ordered_on", per="user_id"))])),
         *_derived_refusals(),
         *_elsewhere_refusals(),
+        *_over_refusals(),
         _refusal(
             spec(measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON})),
             scan_sizes={"dw.orders": 1024**3},
