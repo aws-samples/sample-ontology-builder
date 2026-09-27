@@ -95,25 +95,62 @@ def test_a_ratio_of_two_figures_by_month_divides_the_figures_of_their_own_dates(
     assert monthly(TRADE, spec, TRADE_ROWS) == [("2026-07-01", 60.0, 3, 20.0)]
 
 
+PER_SHIPMENT = MetricKnowledge(
+    id="dw.orders.per_shipment",
+    name="per_shipment",
+    label="출고당 주문액",
+    table="dw.orders",
+    aggregation="sum",
+    target_column="amt",
+    time_column="ordered_on",
+    divide_by="dw.orders.shipped",
+)
+PER = Measure(metric="dw.orders.per_shipment", label="출고당 주문액")
+
+
 def test_a_metric_divided_by_one_of_another_date_divides_each_by_its_own_date():
-    per_shipment = MetricKnowledge(
-        id="dw.orders.per_shipment",
-        name="per_shipment",
-        label="출고당 주문액",
-        table="dw.orders",
-        aggregation="sum",
-        target_column="amt",
-        time_column="ordered_on",
-        divide_by="dw.orders.shipped",
-    )
-    snap = snapshot([ORDERS], metrics=[ORDERED, SHIPPED, per_shipment])
+    snap = snapshot([ORDERS], metrics=[ORDERED, SHIPPED, PER_SHIPMENT])
     spec = QuerySpec(
-        answerable=True,
-        measures=[Measure(metric="dw.orders.per_shipment", label="출고당 주문액")],
-        period=JULY,
-        dimensions=[by_month("ordered_on")],
+        answerable=True, measures=[PER], period=JULY, dimensions=[by_month("ordered_on")]
     )
     assert monthly(snap, spec, TRADE_ROWS) == [("2026-07-01", 20.0)]
+    # Without a trend: July's orders (o2 + o3 = 60) over July's shipments (o1, o2, o4).
+    alone = spec.model_copy(update={"dimensions": []})
+    assert run(snap, alone, TRADE_ROWS) == [(20.0,)]
+    beside = alone.model_copy(update={"measures": [PER, BOTH[1]]})
+    assert run(snap, beside, TRADE_ROWS) == [(20.0, 3)]
+
+
+def test_a_metric_divided_by_one_of_another_date_by_country_divides_each_by_its_own_date():
+    orders = table(
+        "dw.orders",
+        [
+            column("order_id", "string", "identifier"),
+            column("country_cd", "string", "code"),
+            column("ordered_on", "date", "time"),
+            column("shipped_on", "date", "time"),
+            column("amt", "double", "measure"),
+        ],
+    )
+    snap = snapshot([orders], metrics=[ORDERED, SHIPPED, PER_SHIPMENT])
+    rows = {
+        "dw.orders": [
+            ("o1", "KR", date(2026, 6, 28), date(2026, 7, 2), 10.0),
+            ("o2", "KR", date(2026, 7, 3), date(2026, 7, 5), 20.0),
+            ("o3", "JP", date(2026, 7, 30), date(2026, 8, 2), 40.0),
+            ("o4", "JP", date(2026, 6, 20), date(2026, 7, 9), 80.0),
+            ("o5", "JP", date(2026, 7, 15), date(2026, 8, 5), 60.0),
+        ]
+    }
+    spec = QuerySpec(
+        answerable=True,
+        measures=[PER],
+        period=JULY,
+        dimensions=[Dimension(table="dw.orders", column="country_cd", label="국가")],
+    )
+    # KR: ordered in July o2 = 20, shipped in July o1, o2 = 2 -> 10.
+    # JP: ordered in July o3 + o5 = 100, shipped in July o4 = 1 -> 100.
+    assert sorted(run(snap, spec, rows)) == [("JP", 100.0), ("KR", 10.0)]
 
 
 def test_the_month_before_of_a_figure_of_its_own_date_is_its_own_month_before():
