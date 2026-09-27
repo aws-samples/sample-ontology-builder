@@ -625,8 +625,79 @@ def test_two_rows_of_one_moment_are_two_rows_whether_or_not_a_key_tells_them_apa
         }
     )
     rows = {"f.seen": [(*_seen(9, "u1", "view"), "e1"), (*_seen(9, "u1", "view"), "e2")]}
-    got = run(snapshot([seen]), _funnel("f.seen", [VIEW], [VIEW], [VIEW]), rows)
+    # Three steps both rows hold for, none the same as another: the third finds no row
+    # the first two did not take.
+    steps = ([VIEW], [NOT_WEB], [_is("name", "!=", "signup")])
+    got = run(snapshot([seen]), _funnel("f.seen", *steps), rows)
     assert [row[2] for row in got] == [1, 1, 0]
+
+
+# A step whose conditions are an earlier step's, however written, is that step again: a
+# row after it, not another row of its moment (an order's items are rows of one moment,
+# and one order is one purchase).
+BUY = _is("name", "=", "buy")
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        ([BUY], [BUY]),
+        ([BUY], [_is("name", "in", ["buy"])]),
+        ([_is("name", "in", ["buy"])], [_is("name", "=", ["buy"])]),
+        ([BUY, NOT_WEB], [NOT_WEB, BUY, BUY]),
+        ([_is("name", "in", ["gift", "buy"])], [_is("name", "=", ["buy", "gift", "buy"])]),
+        (
+            [BUY, _is("platform", "!=", ["web", "ios"])],
+            [BUY, _is("platform", "not in", ["ios", "web"])],
+        ),
+    ],
+)
+def test_a_step_again_is_a_row_strictly_after_it_not_another_row_of_its_moment(steps):
+    rows = {
+        "f.seen": [
+            # u1's one order is three item rows at one moment: one purchase, no repeat.
+            _seen(10, "u1", "buy"),
+            _seen(10, "u1", "buy"),
+            _seen(10, "u1", "buy"),
+            # u2's first order is three rows too, and it buys again later.
+            _seen(10, "u2", "buy"),
+            _seen(10, "u2", "buy"),
+            _seen(10, "u2", "buy"),
+            _seen(12, "u2", "buy"),
+        ]
+    }
+    got = run(snapshot([SEEN]), _funnel("f.seen", *steps), rows)
+    assert [(row[2], row[3]) for row in got] == [(2, 1.0), (1, 0.5)]
+
+
+def test_two_purchases_of_one_moment_are_not_a_purchase_and_one_again():
+    rows = [
+        _at(10, "u1", "purchase"),
+        _at(10, "u1", "purchase"),
+        _at(10, "u2", "purchase"),
+        _at(11, "u2", "purchase"),
+    ]
+    got = run(snapshot([EVENTS]), _steps("purchase", "purchase"), {"f.events": rows})
+    assert [row[2] for row in got] == [2, 1]
+
+
+def test_a_step_again_after_another_step_is_after_the_first_time_too():
+    rows = {
+        "f.seen": [
+            # u1 views twice at 9 and signs up at 9: its second view is not a view again.
+            _seen(9, "u1", "view"),
+            _seen(9, "u1", "view"),
+            _seen(9, "u1", "signup"),
+            _seen(9, "u2", "view"),
+            _seen(9, "u2", "signup"),
+            _seen(10, "u2", "view"),
+        ]
+    }
+    again = _funnel("f.seen", [VIEW], [SIGNUP], [_is("name", "in", ["view"])])
+    assert [row[2] for row in run(snapshot([SEEN]), again, rows)] == [2, 2, 1]
+    # A different step at the moment is still reached: any row but the signup.
+    other = _funnel("f.seen", [VIEW], [SIGNUP], [_is("name", "!=", "signup")])
+    assert [row[2] for row in run(snapshot([SEEN]), other, rows)] == [2, 2, 2]
 
 
 def test_a_step_written_as_a_day_is_reached_on_the_day_of_the_step_before_and_says_so():
