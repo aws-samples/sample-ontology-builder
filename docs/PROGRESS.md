@@ -616,6 +616,11 @@
 | e561401 배포(cand-versions + deletion + CSP report-uri, 17:29–17:38Z). Edge, App, Data 순서 | 게이트 통과. App은 broadening 한 줄 때문에 한 번만 `--require-approval never`: `+ arn:aws:athena:ap-northeast-2:111122223333:workgroup/knoria Allow athena:BatchGetQueryExecution, athena:ListQueryExecutions → text2sql-api-role`(deletion 검토에서 본 IAM 그대로). Data는 data-diff-check "lifecycle rules only" | `mise run rollback-to <deployed-app> <tree>` |
 | 삭제된 프로젝트 2개의 남은 데이터 삭제(객체 버전 2, 삭제 마커 2, 6 B). 어느 프로젝트의 것인지 모르는 athena-results 2개(74 B)는 유지 | 직전 드라이런 매니페스트가 앞선 보고와 같음을 확인한 뒤 `delete-leftovers --confirm`. 로그는 docs/local/deletion-log-2026-09-28.jsonl | 없음(영구 삭제) |
 | 절차: `--require-approval never`를 쓰기 전에는 늘 그 보안 diff를 이 표에 붙인다 | 사람이 없는 동안의 예외는 기록이 곧 승인 | – |
+| e561401 1시간 점검 뒤 `deployed-app` = e561401(18:35Z) | N=3 customer_01 28/28/28, CSV 31/31/31. pins 자기 재생 "같은 spec, 다른 결과" 0/30, 0/32. Lambda 오류 0, ALARM 0, CSP 보고는 직접 넣은 프로브 1건 | 태그를 efdeeb4로 |
+| 로컬 실제 질문 골든 3건 다시 기록(1.2 병합 뒤) | 행을 하나씩 확인: During.per에 컬럼 이름 → 없는 테이블로 거절(S14), D7 리텐션의 옛 답 "모든 채널 0%"는 틀린 값 → 거절(S11), 환불 추이는 행이 같고 날짜 기준 노트 1개 추가. 원본은 docs/local/golden/live.before-1.2.json | 백업 파일로 되돌림 |
+| plan 부분집합 오라클 4건을 pending으로 게이트에 명시 | 4건 모두 earliest_partition을 지우면 인터프리터와 같아짐을 테스트가 매번 확인. plan 컴파일러는 라이브 경로에 없다. M3가 main을 병합할 때 resolve에 넣어 0으로 | test_plan_differential의 `_pending` 삭제 |
+| c521e91 배포(1.2 컴파일러 + 분석 + 확인 쿼리 상한 + 평가의 재질의 이유 + partition_bytes, 19:02Z). `deploy-app` 게이트 그대로(broadening 없음) | 루트 1418, lint, web 90, infra 31, e2e, rollback-check 17/17, model-smoke 12/12, 오라클 10k 옛 경로 6(가지치기 보류), plan 0(pending 4 제외) | `mise run rollback-to deployed-app <tree>` |
+| 재분석 후보를 승격한 뒤 되돌리는 명령(미리 적어 둠) | 승격은 바꾼 버전을 기록해, 그 버전을 다시 promote하면 된다 | `uv run python scripts/knoria_ops.py promote project-316b2e59f80a 22 --reason "rollback: candidate reverted"`, `... promote project-9546a7b3cec4 6 --reason "rollback: candidate reverted"`. 그 사이 다른 버전이 발행됐으면 `--force` 전에 diff-versions로 확인 |
 
 ### 하드코딩 점검 — 의미를 정하는 값·이름 목록
 특정 데이터베이스에 맞춘 값이나 이름으로 의미를 정하는 곳을 코드 전체에서 찾았다. 측정으로 정할 수 있는 것은
