@@ -42,20 +42,20 @@ def number(value: float | int | str) -> exp.Literal:
     return exp.Literal.number(value)
 
 
-def cast(value: exp.Expression, to: str) -> exp.Cast:
+def cast(value: exp.Expr, to: str) -> exp.Cast:
     return exp.cast(value.copy(), to, dialect=DIALECT)
 
 
 @cache
-def _parsed(template: str) -> exp.Expression:
+def _parsed(template: str) -> exp.Expr:
     return sqlglot.parse_one(template, dialect=DIALECT)
 
 
-def fragment(template: str, **nodes: exp.Expression) -> exp.Expression:
+def fragment(template: str, **nodes: exp.Expr) -> exp.Expr:
     """`template` (Trino) with each `:name` replaced by a copy of its node."""
     tree = _parsed(template).copy()
 
-    def fill(node: exp.Expression) -> exp.Expression:
+    def fill(node: exp.Expr) -> exp.Expr:
         if isinstance(node, exp.Placeholder) and node.name in nodes:
             return nodes[node.name].copy()
         return node
@@ -63,7 +63,24 @@ def fragment(template: str, **nodes: exp.Expression) -> exp.Expression:
     return tree.transform(fill, copy=False)
 
 
-def all_of(conditions: list[exp.Expression]) -> exp.Expression | None:
+def iso_day(ref: exp.Expr) -> exp.Expr:
+    """Text written as 2026-07-01 (a time after it or not) as a DATE; else NULL."""
+    return fragment("try(date(substr(CAST(:r AS VARCHAR), 1, 10)))", r=ref)
+
+
+def compact_day(ref: exp.Expr) -> exp.Expr:
+    """Text written as 20260701 (a time after it or not) as a DATE; else NULL."""
+    return fragment(
+        "try(CAST(date_parse(substr(CAST(:r AS VARCHAR), 1, 8), '%Y%m%d') AS DATE))", r=ref
+    )
+
+
+def text_day(ref: exp.Expr) -> exp.Expr:
+    """Text written either way as a DATE: its form not known."""
+    return fragment("coalesce(:a, :b)", a=iso_day(ref), b=compact_day(ref))
+
+
+def all_of(conditions: list[exp.Expr]) -> exp.Expr | None:
     """The conditions joined with AND, each wrapped so none binds into another."""
     kept = [c for c in conditions if c is not None]
     if not kept:
@@ -71,19 +88,19 @@ def all_of(conditions: list[exp.Expression]) -> exp.Expression | None:
     return exp.and_(*(exp.paren(c.copy(), copy=False) if _loose(c) else c.copy() for c in kept))
 
 
-def any_of(conditions: list[exp.Expression]) -> exp.Expression:
+def any_of(conditions: list[exp.Expr]) -> exp.Expr:
     return exp.or_(*(c.copy() for c in conditions))
 
 
-def _loose(condition: exp.Expression) -> bool:
+def _loose(condition: exp.Expr) -> bool:
     return isinstance(condition, exp.Or)
 
 
-def select(*items: exp.Expression) -> exp.Select:
+def select(*items: exp.Expr) -> exp.Select:
     return exp.Select(expressions=[i.copy() for i in items])
 
 
-def aliased(value: exp.Expression, text: str) -> exp.Alias:
+def aliased(value: exp.Expr, text: str) -> exp.Alias:
     return exp.alias_(value.copy(), name(text), copy=False)
 
 
@@ -93,7 +110,7 @@ def subquery(query: exp.Query, alias: str) -> exp.Subquery:
     )
 
 
-def render(tree: exp.Expression) -> str:
+def render(tree: exp.Expr) -> str:
     return tree.sql(dialect=DIALECT)
 
 

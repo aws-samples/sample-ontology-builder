@@ -8804,6 +8804,41 @@
     "title": "PageAnalysis",
     "description": "What the page is about, read from its image and text together."
    },
+   "PartitionLag": {
+    "properties": {
+     "min_days": {
+      "type": "integer",
+      "title": "Min Days"
+     },
+     "max_days": {
+      "type": "integer",
+      "title": "Max Days"
+     },
+     "first": {
+      "type": "string",
+      "title": "First"
+     },
+     "last": {
+      "type": "string",
+      "title": "Last"
+     },
+     "rows": {
+      "type": "integer",
+      "title": "Rows"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "min_days",
+     "max_days",
+     "first",
+     "last",
+     "rows"
+    ],
+    "title": "PartitionLag",
+    "description": "How far a date of a table's rows is from the dated partition they sit in:\ndate(column) - partition day, from `min_days` to `max_days`, measured exactly over\nthe partitions `first` to `last` (the newest ones, at analysis) on `rows` rows. A\nrow arriving later than that window can be further away; it is measured again at\nevery analysis. A period on the column reads the partitions it can be in."
+   },
    "PartitionPin": {
     "properties": {
      "values": {
@@ -8837,6 +8872,14 @@
       },
       "type": "array",
       "title": "Temporal Keys",
+      "default": []
+     },
+     "recent": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Recent",
       "default": []
      }
     },
@@ -10208,6 +10251,14 @@
       },
       "type": "object",
       "title": "Names",
+      "default": {}
+     },
+     "partition_lag": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/PartitionLag"
+      },
+      "type": "object",
+      "title": "Partition Lag",
       "default": {}
      }
     },

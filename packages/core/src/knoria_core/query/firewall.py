@@ -475,6 +475,9 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
                     "names": {
                         k: n for k, n in table.names.items() if k not in denied and n not in denied
                     },
+                    "partition_lag": {
+                        k: lag for k, lag in table.partition_lag.items() if k not in denied
+                    },
                 }
             )
         )
