@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from knoria_api.artifacts import ArtifactStore
 from knoria_core.knowledge.edit import Change
+from knoria_core.knowledge.model import STORED
 from knoria_core.knowledge.steward import Check, Question
 
 
@@ -109,7 +110,7 @@ class DynamoChatRepository:
         item = self._table.get_item(
             Key={"PK": f"PROJECT#{project_id}", "SK": f"CHAT#{chat_id}"}
         ).get("Item")
-        return KnowledgeChat.model_validate_json(item["chat"]) if item else None
+        return KnowledgeChat.model_validate_json(item["chat"], context=STORED) if item else None
 
     def list(self, project_id: str, user: str) -> list[KnowledgeChat]:
         query: dict[str, Any] = {
@@ -120,7 +121,9 @@ class DynamoChatRepository:
         found: list[KnowledgeChat] = []
         while True:
             page = self._table.query(**query)
-            found += [KnowledgeChat.model_validate_json(i["chat"]) for i in page["Items"]]
+            found += [
+                KnowledgeChat.model_validate_json(i["chat"], context=STORED) for i in page["Items"]
+            ]
             if "LastEvaluatedKey" not in page:
                 return sorted(found, key=lambda c: c.updated_at, reverse=True)
             query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
