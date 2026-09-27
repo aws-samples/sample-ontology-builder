@@ -128,7 +128,7 @@ def review(
                 {"role": "user", "content": [{"text": json.dumps(payload, ensure_ascii=False)}]}
             ],
             toolConfig={"tools": [_tool()], "toolChoice": {"tool": {"name": "record_review"}}},
-            inferenceConfig={"maxTokens": 600, "temperature": 0},
+            inferenceConfig={"maxTokens": 600},
         )
     except Exception:  # a reader that fails lets the answer be
         log.exception("review failed")
