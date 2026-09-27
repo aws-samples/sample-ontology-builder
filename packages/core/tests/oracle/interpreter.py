@@ -58,7 +58,8 @@ EMPTY_LIST_OPS = frozenset({"=", "!=", "in", "not in"})
 # (on whichever date: pruning partitions is an optimisation and never changes a value,
 # §2.3.3), a time bucket groups by the key, or (event tables) any time bucket groups
 # the table's rows: a series of events is read in full. A snapshot bucketed by another
-# date (a signup month) describes its newest day (1단계).
+# date (a signup month) describes its newest day (1단계). A table of a partition key and
+# one event date is counted by the event date; the key only prunes (§2.1, decided C3b).
 # D5 (§2.2 DaySelection, I8, §3) A snapshot measure whose time is the snapshot's day:
 #   count reads ONE day per bucket (the newest day the table has rows in bucket ∩ period,
 #   the same day for every group): a count is not added over days (I8). sum, avg, min,
@@ -74,12 +75,11 @@ LAST_DAY_AGGREGATIONS = frozenset({"count"})
 # holding one of its days (a partition). The knowledge has no first day: a bucket before
 # the data is covered (accepted limitation). A group of no time bucket (a country beside
 # another table's figure, a figure's own filter, a total) is read by the same rule, the
-# question's period its bucket (no period: covered); this module's extension of F2,
-# pending a decision (the compiler gives SQL's NULL for a sum, and for any figure of a
-# drill-across). Open, and the only loose cells: with no period, a bucket before the
-# first bucket with rows (outside the calendar) is BEFORE (0 or NULL), and a sum over
-# rows whose values are all NULL is NULL or 0. A derived figure over a loose cell is
-# computed both ways and either is accepted.
+# question's period its bucket (no period: covered), decided (§2.3 빈 값과 0). A sum over
+# rows whose values are all NULL is NULL on every path (decided, C5). Open, and the only
+# loose cells: with no period, a bucket before the first bucket with rows (outside the
+# calendar) is BEFORE (0 or NULL). A derived figure over a loose cell is computed both
+# ways and either is accepted.
 ADDING = frozenset({"sum", "count", "count_distinct"})
 # D7 = R1 (decided) A funnel step is reached by the first row, at or after (>=) the time
 # of the row that reached the step before, that no step before picked (row identity);
@@ -607,9 +607,19 @@ def resolve_time(
         return snapshot_day(t), []
     if gap_by:
         return gap_by, []
+    return meant_date(t)
+
+
+def meant_date(t: TableKnowledge) -> tuple[str | None, list[str]]:
+    """§2.1 (C3b): the table's one time column; a partition key and one event date mean
+    the event date (the partition key only prunes). Else no date, and the candidates."""
     times = time_columns(t)
     if len(times) == 1:
         return times[0], []
+    partitions = {*t.temporal_partition_keys, *(c.name for c in t.columns if c.partition_key)}
+    events = [c for c in times if c not in partitions]
+    if len(events) == 1:
+        return events[0], []
     return None, times
 
 
@@ -870,10 +880,9 @@ class Presence:
         t = data.table(other)
         on = snapshot_day(t)
         if on is None:
-            times = time_columns(t)
-            if len(times) != 1:
+            on, times = meant_date(t)
+            if on is None:
                 raise uncovered("rows_in.time", f"{other}: {times}")
-            on = times[0]
         return [r for r in pinned_rows(data, other, on) if ctx.period.holds(day(r.get(on)))]
 
     def of(self, row: dict) -> bool | None:

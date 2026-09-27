@@ -22,7 +22,6 @@ from knoria_core.query.compiler.dates import (
     as_day,
     bucket,
     grain_start,
-    partitions_within,
     within,
 )
 from knoria_core.query.compiler.knowledge import (
@@ -63,9 +62,15 @@ class Found:
 
 
 def join_elsewhere(
-    rows: Rows, elsewhere: RowsIn, counted: set[str], period: Period | None = None
+    rows: Rows,
+    elsewhere: RowsIn,
+    counted: set[str],
+    period: Period | None = None,
+    along: frozenset[str] = frozenset(),
 ) -> Found:
-    """Join the other table's subjects beside the counted rows; `has` tells them apart."""
+    """Join the other table's subjects beside the counted rows; `has` tells them apart.
+    `along`: the other table's columns the question's time buckets group by (a question
+    along its partition key reads every partition of it)."""
     snapshot = rows.snapshot
     other = snapshot.table(elsewhere.table)
     newest = newest_day(other)
@@ -134,13 +139,10 @@ def join_elsewhere(
             if period or (other.role == "snapshot" and other.latest_partition):
                 said = note("rows_in.ever", other=named)
         elif period:
+            # On the date the period means; a partition key of another date is not cut by
+            # it (a login late on the 31st lands in the next day's partition).
             day = date_of(snapshot, other, period)
             dated = [within(other, read, day, period.start, period.end)] if day else []
-            dated += [
-                partitions_within(other, read, key, period.start, period.end)
-                for key in other.temporal_partition_keys
-                if key != day
-            ]
             kept += dated
             said = (
                 note("rows_in.within", other=named, start=str(period.start), end=str(period.end))
