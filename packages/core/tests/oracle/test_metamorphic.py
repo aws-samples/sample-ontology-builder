@@ -160,7 +160,10 @@ CODES = [(PAY, "platform", "aos"), (PAY, "status", "PAID"), (PLAYERS, "country",
 )
 @recorded
 def test_m1_equals_and_not_equals_make_the_whole(data, code, period):
-    """M1 (§2.3): `= v` + `!= v` = everything, NULL rows included."""
+    """M1 (§2.3): `= v` + `!= v` = everything, NULL rows included.
+
+    Premises (COMPILER-DESIGN.md §2.3 정의 표): `pred.null`.
+    """
     w = world(DrawChooser(data.draw))
     table, column, value = code
     p = Period(start=period[0], end=period[1]) if period else None
@@ -195,7 +198,10 @@ def test_m2_an_additive_figure_by_a_breakdown_sums_to_its_total(data, dim, measu
 
     Counted by the same date: a time bucket of the figure's table is the date its period
     is on (§2.1, D12), so where the table has two (a partition key and an event date,
-    the total counted by the event date, C3b) the total names the bucket's date too."""
+    the total counted by the event date, C3b) the total names the bucket's date too.
+
+    Premises (COMPILER-DESIGN.md §2.3 정의 표): `time.own`, `add`.
+    """
     w = world(DrawChooser(data.draw))
     p = Period(start=date(2026, 6, 1), end=date(2026, 8, 31))
     if dim.time_grain and dim.table == measure.table:
@@ -213,7 +219,10 @@ def _keyed(rows, keys: int, column: int) -> dict:
 @given(st.data())
 @recorded
 def test_m3_adding_a_figure_changes_no_other(data):
-    """M3: a figure's values do not move when another figure is asked beside it."""
+    """M3: a figure's values do not move when another figure is asked beside it.
+
+    Premises (COMPILER-DESIGN.md §2.3 정의 표): `fig.own`, `time.own`, `empty.zero`.
+    """
     c = DrawChooser(data.draw)
     w = world(c)
     table = c.pick([PAY, LOGINS, DAILY])
@@ -231,7 +240,10 @@ def test_m3_adding_a_figure_changes_no_other(data):
 @given(st.data())
 @recorded
 def test_m4_the_order_of_the_figures_changes_only_the_columns(data):
-    """M4: measures in another order give the same values in other columns."""
+    """M4: measures in another order give the same values in other columns.
+
+    Premises (COMPILER-DESIGN.md §2.3 정의 표): `fig.own`.
+    """
     c = DrawChooser(data.draw)
     w = world(c)
     table = c.pick([PAY, LOGINS])
@@ -255,7 +267,10 @@ def test_m4_the_order_of_the_figures_changes_only_the_columns(data):
 @given(st.data())
 @recorded
 def test_m5_settling_twice_is_settling_once(data):
-    """M5: settle is idempotent."""
+    """M5: settle is idempotent.
+
+    Premises (COMPILER-DESIGN.md §2.3 정의 표): `settle.fixed`.
+    """
     ex = example(DrawChooser(data.draw))
     once = settle(ex.world.snapshot, ex.spec)
     assert settle(ex.world.snapshot, once) == once
@@ -268,7 +283,10 @@ def test_m5_settling_twice_is_settling_once(data):
 )
 @recorded
 def test_m6_two_halves_of_a_period_add_up_to_the_period(data, measure):
-    """M6: an additive figure over [a, m] plus (m, b] is the figure over [a, b]."""
+    """M6: an additive figure over [a, m] plus (m, b] is the figure over [a, b].
+
+    Premises (COMPILER-DESIGN.md §2.3 정의 표): `add`, `time.own`, `prune.read`.
+    """
     w = world(DrawChooser(data.draw))
     whole = answer(
         w, q(measures=[measure], period=Period(start=date(2026, 6, 1), end=date(2026, 8, 31)))
@@ -286,7 +304,10 @@ def test_m6_two_halves_of_a_period_add_up_to_the_period(data, measure):
 @given(st.data())
 @recorded
 def test_m7_a_snapshot_s_distinct_subjects_never_shrink_as_the_period_widens(data):
-    """M7: count_distinct over a snapshot's days grows with the period."""
+    """M7: count_distinct over a snapshot's days grows with the period.
+
+    Premises (COMPILER-DESIGN.md §2.3 정의 표): `snap.day`.
+    """
     w = world(DrawChooser(data.draw))
     m = Measure(table=DAILY, aggregation="count_distinct", column="player_id", label="유저")
     narrow = answer(w, q(measures=[m], period=Period(start=date(2026, 7, 1), end=date(2026, 7, 5))))
@@ -319,7 +340,10 @@ def _without_ruled_rows(w):
 @recorded
 def test_m8_deleting_the_rows_a_rule_leaves_out_changes_nothing(data):
     """M8 (k_gap class): gaps, funnels, rows_in and figures are the same without the rows
-    the rules exclude."""
+    the rules exclude.
+
+    Premises (COMPILER-DESIGN.md §2.3 정의 표): `rule.first`, `snap.day`, `rows_in.range`.
+    """
     ex = example(DrawChooser(data.draw))
     w = ex.world
     kept = type(w)(**{**w.__dict__, "rows": _without_ruled_rows(w)})
@@ -368,7 +392,10 @@ def m9_difference(full: list[tuple], reduced: list[tuple], spec) -> str | None:
 @recorded
 def test_m9_a_figure_read_back_along_time_leaves_every_other_value(data):
     """M9: adding previous or moving_average leaves every other value, share and rank
-    included, where it was, and adds no row (F3)."""
+    included, where it was, and adds no row (F3).
+
+    Premises (COMPILER-DESIGN.md §2.3 정의 표): `range.report`, `empty.zero`.
+    """
     c = DrawChooser(data.draw)
     w = world(c)
     spec = _lookback(c, w, set())
@@ -385,7 +412,10 @@ def test_m9_through_the_plan_a_figure_read_back_leaves_every_other_value(data, f
     """M9 on the plan compiler (M2), whichever compiler answers the rest: the lookback
     is computed at an inner level and cut to the question's buckets, so a share, a
     rank or a per-group top beside it is as it was without it, and no row is added;
-    with the calendar filled too."""
+    with the calendar filled too.
+
+    Premises (COMPILER-DESIGN.md §2.3 정의 표): `range.report`, `empty.zero`.
+    """
     c = DrawChooser(data.draw)
     w = world(c)
     spec = _lookback(c, w, set())
