@@ -71,6 +71,7 @@ from knoria_core.sqltree import (
     Names,
     aliased,
     all_of,
+    any_of,
     fragment,
     number,
     render,
@@ -607,6 +608,9 @@ class OneTable:
             self.period_time = period_column(self.snapshot, self.base, None, spec)
         elif times and not apart:
             self.period_time = times[0]
+        # The conditions of the rows each figure counts (None: every row the question
+        # keeps).
+        counted: list[list[exp.Expression] | None] = []
         for index, measure in enumerate(spec.measures):
             metric = metric_of(self.snapshot, measure)
             own: list[exp.Expression] = [
@@ -677,7 +681,13 @@ class OneTable:
                     )
             else:
                 value, kept = self.ad_hoc(measure, own), own
+            counted.append(None if metric and self._denominator(index) else kept)
             self.select.append(aliased(self.when_empty(index, value, kept), f"m{index}"))
+        if counted and all(counted):
+            # Every figure keeps to rows of its own: a group none of them counts is no group
+            # of the answer, whether one figure is asked or several (a metric asked alone
+            # keeps its filters' rows the same way).
+            self.where.append(exp.paren(any_of([all_of(k) for k in counted if k])))
 
     def ad_hoc(self, measure: Measure, own: list[exp.Expression]) -> exp.Expression:
         if measure.aggregation is None:
