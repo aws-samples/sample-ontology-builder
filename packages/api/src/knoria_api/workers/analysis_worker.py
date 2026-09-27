@@ -24,10 +24,15 @@ from knoria_api.paths import lambda_translator, sparql_path
 from knoria_api.probe import probe
 from knoria_api.project_deletion import (
     DynamoRecords,
+    Place,
     ProjectEraser,
     S3Prefixes,
+    SharedQueryResults,
+    athena_executions,
     glue_dropper,
     graph_dropper,
+    project_places,
+    split_s3,
 )
 from knoria_api.question_store import DynamoQuestionRepository, OntopRun
 from knoria_api.questions import LOCAL_ZONE, QuestionRunner
@@ -152,17 +157,27 @@ def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
 @cache
 def _eraser() -> ProjectEraser:
     settings = get_settings()
+    places = project_places(
+        settings.artifact_bucket,
+        settings.document_bucket,
+        settings.datalake_bucket,
+        settings.csv_query_output,
+    )
+    lake = S3Prefixes(settings.datalake_bucket)
     return ProjectEraser(
         sources=DynamoSourceRepository(settings.table_name),
         documents=DynamoDocumentRepository(settings.table_name),
         records=DynamoRecords(settings.table_name),
-        files=[
-            (S3Prefixes(settings.artifact_bucket), lambda p: f"projects/{p}/"),
-            (S3Prefixes(settings.document_bucket), lambda p: f"projects/{p}/"),
-            (S3Prefixes(settings.datalake_bucket), lambda p: f"uploads/{p}/"),
-            (S3Prefixes(settings.datalake_bucket), lambda p: f"csv/{p}/"),
-        ],
+        files=[(S3Prefixes(p.bucket), p.parent) for p in places],
         drop_database=glue_dropper(),
+        lake_sources=lambda p: lake.children(f"csv/{p}/"),
+        shared_results=SharedQueryResults(
+            Place(*split_s3(settings.csv_query_output)),
+            settings.datalake_bucket,
+            lambda: athena_executions(settings.csv_workgroup),
+        )
+        if settings.csv_query_output
+        else None,
         drop_graphs=(
             graph_dropper(settings.graph_loader_function_name)
             if settings.graph_loader_function_name
@@ -172,7 +187,8 @@ def _eraser() -> ProjectEraser:
 
 
 def _delete_project(event: dict[str, Any]) -> dict[str, Any]:
-    """A project its owner deleted: erased everywhere. Safe to run again if it stops."""
+    """A project its owner deleted: erased everywhere, every version of every file.
+    Safe to run again if it stops; an active project is refused."""
     return {"erased": _eraser().erase(event["project_id"])}
 
 

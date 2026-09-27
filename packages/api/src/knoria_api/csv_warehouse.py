@@ -2,6 +2,7 @@
 
 import codecs
 import contextlib
+import dataclasses
 import tempfile
 from datetime import datetime
 from typing import Protocol
@@ -33,6 +34,12 @@ class Upload(BaseModel):
     size: int = 0
 
 
+def project_output(output_root: str, project_id: str) -> str:
+    """Where a project's queries write their results: a folder of its own under the
+    workgroup's output, so the results go when the project does. None configured, none."""
+    return f"{output_root.rstrip('/')}/{project_id}/" if output_root else ""
+
+
 class CsvWarehouse(Protocol):
     def upload_url(self, key: str, expires_s: int) -> str: ...
     def size_of(self, key: str) -> int | None:
@@ -42,8 +49,8 @@ class CsvWarehouse(Protocol):
     def transcode(self, source_key: str, target_key: str, encoding: str) -> None:
         """Copy a file as UTF-8 without a byte order mark."""
 
-    def ensure_database(self, database: str) -> None: ...
-    def query(self, sql: str) -> QueryResult: ...
+    def ensure_database(self, database: str, project_id: str) -> None: ...
+    def query(self, sql: str, project_id: str) -> QueryResult: ...
     def drop_table(self, database: str, table: str) -> None: ...
     def delete_prefix(self, prefix: str) -> None: ...
     def capture(self, database: str) -> Catalog: ...
@@ -89,14 +96,22 @@ class AwsCsvWarehouse:
             out.seek(0)
             self._s3.upload_fileobj(out, self._bucket, target_key)
 
-    def ensure_database(self, database: str) -> None:
+    def ensure_database(self, database: str, project_id: str) -> None:
+        # The project it belongs to, read when deleted projects' leftovers are listed.
         with contextlib.suppress(self._glue.exceptions.AlreadyExistsException):
             self._glue.create_database(
-                DatabaseInput={"Name": database, "Description": "Knoria CSV source"}
+                DatabaseInput={
+                    "Name": database,
+                    "Description": "Knoria CSV source",
+                    "Parameters": {"knoria_project": project_id},
+                }
             )
 
-    def query(self, sql: str) -> QueryResult:
-        return run_query(self._session, self._target, sql)
+    def query(self, sql: str, project_id: str) -> QueryResult:
+        output = project_output(self._target.output_location, project_id)
+        return run_query(
+            self._session, dataclasses.replace(self._target, output_location=output), sql
+        )
 
     def drop_table(self, database: str, table: str) -> None:
         with contextlib.suppress(self._glue.exceptions.EntityNotFoundException):

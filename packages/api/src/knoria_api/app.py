@@ -242,7 +242,7 @@ def create_app(
                 sources=app.state.sources,
                 documents=app.state.documents,
                 records=InMemoryRecords(app.state.projects),
-                files=[(app.state.document_files, lambda p: f"projects/{p}/")],
+                files=[(app.state.document_files, "projects/")],
             )
         )
     )
