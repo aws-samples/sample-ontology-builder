@@ -1,0 +1,210 @@
+"""BoundSpec: a QuerySpec whose every name is a knowledge object (COMPILER-DESIGN.md §2.1).
+
+What resolve makes and plan reads. Everything is frozen; a knowledge model is carried
+beside the bound values for reading, never compared or hashed.
+"""
+
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Literal
+
+from knoria_core.knowledge.model import TableKnowledge
+from knoria_core.query.spec import RelativeKind
+
+# A spec field's path: measures[1].filters[0], period, top.
+SpecPath = str
+
+# How a text column writes days, when the knowledge says (iso_or_compact: not measured,
+# read either way, as phase 1 does).
+DateForm = Literal["iso_date", "iso_time", "compact_date", "compact_time", "iso_or_compact"]
+Grain = Literal["day", "week", "month", "year"]
+Aggregation = Literal[
+    "sum", "count", "count_distinct", "avg", "min", "max", "median", "p90", "p95", "p99"
+]
+
+
+@dataclass(frozen=True)
+class BoundTable:
+    id: str
+    database: str
+    name: str
+    role: str
+    label: str
+    partition_keys: tuple[str, ...]
+    # The newest partition: (key, value) as the knowledge writes it.
+    latest: tuple[tuple[str, str], ...]
+    # The newest day the table holds (its newest partition's, else its time column's).
+    newest: date | None
+    knowledge: TableKnowledge = field(compare=False, repr=False)
+
+    @property
+    def day_key(self) -> str | None:
+        """A snapshot's day: its dated partition."""
+        return self.partition_keys[0] if self.role == "snapshot" and self.partition_keys else None
+
+
+@dataclass(frozen=True)
+class JoinEvidence:
+    """Why a join is followed: what the analysis measured, and the chains it beat."""
+
+    cardinality: str
+    coverage: float | None
+    parent_unique: bool | None
+    inner_safe: bool
+    beaten: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class BoundJoin:
+    id: str
+    child: str
+    parent: BoundTable
+    pairs: tuple[tuple[str, str], ...]  # (child column, parent column)
+    # (parent column, value, its type): the join reads one group of a code table.
+    parent_conditions: tuple[tuple[str, str, str], ...]
+    # (child day, parent day): both daily, a child row meets its own day's parent row.
+    aligned_on: tuple[str, str] | None
+    evidence: JoinEvidence
+
+
+@dataclass(frozen=True)
+class BoundColumn:
+    table: BoundTable
+    name: str
+    type: str
+    label: str
+    form: DateForm | None  # a text date's form; None: not a text date
+    nullable: bool
+    partition_key: bool = False
+    # The N:1 joins from the counted table to this column's table (none: its own).
+    via: tuple[BoundJoin, ...] = ()
+
+    @property
+    def text(self) -> bool:
+        return not self.type.lower().startswith(("date", "timestamp"))
+
+
+@dataclass(frozen=True)
+class BoundPredicate:
+    """`column op values`, §2.3's meaning (NULL rows are in the complements)."""
+
+    column: BoundColumn
+    op: str
+    values: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Additivity:
+    """§3: whether a measure adds up across groups (along: the one direction it does not)."""
+
+    kind: Literal["additive", "semi_additive", "non_additive"]
+    along: str | None = None
+
+
+@dataclass(frozen=True)
+class TimedMeasure:
+    """A measure that takes a period: its time dimension is not optional."""
+
+    label: str
+    agg: Aggregation
+    target: BoundColumn | None
+    filters: tuple[BoundPredicate, ...]
+    table: BoundTable
+    time: BoundColumn
+    additivity: Additivity
+    source: SpecPath
+    metric: str | None = None
+    # The metric's own filters (`filters` are the spec's for this measure).
+    metric_filters: tuple[BoundPredicate, ...] = ()
+    # The metric's own date, which a time bucket of its table reads it along (§2.3).
+    own_date: BoundColumn | None = None
+    caveats: tuple[str, ...] = ()
+    # A ratio's denominator, read on the same rows' table.
+    divided_by: BoundMeasure | None = None
+
+
+@dataclass(frozen=True)
+class TimelessMeasure:
+    """A measure read without a time dimension: its table has no date, or the question
+    has no period and the table's dates leave it open. It cannot take a period."""
+
+    label: str
+    agg: Aggregation
+    target: BoundColumn | None
+    filters: tuple[BoundPredicate, ...]
+    table: BoundTable
+    additivity: Additivity
+    source: SpecPath
+    metric: str | None = None
+    metric_filters: tuple[BoundPredicate, ...] = ()
+    own_date: BoundColumn | None = None
+    caveats: tuple[str, ...] = ()
+    divided_by: BoundMeasure | None = None
+
+
+BoundMeasure = TimedMeasure | TimelessMeasure
+
+
+@dataclass(frozen=True)
+class BoundDimension:
+    index: int
+    label: str
+    column: BoundColumn
+    grain: Grain | None
+    # A time bucket of the counted table's own date: the axis figures are read along.
+    axis: bool
+    source: SpecPath
+    # The name shown beside a code: through a join to a table of names, or the row's own.
+    name: BoundColumn | None = None
+    code_domain: str | None = None
+
+
+@dataclass(frozen=True)
+class BoundPeriod:
+    start: date
+    end: date
+    asked: RelativeKind | None  # the relative period it was, if one
+    clock: date  # the day the period was found from
+    covered_until: date | None  # the newest day the tables read hold (None: not known)
+    column: BoundColumn | None = None  # Period.column
+    data_clock: bool = False  # the clock is the data's newest day (as_of = data_clock)
+
+
+@dataclass(frozen=True)
+class OwnRule:
+    """A table's rule: rows holding `value` in `column` are no figure's."""
+
+    column: BoundColumn
+    value: str
+    hidden: bool = False
+
+
+@dataclass(frozen=True)
+class ParentRule:
+    """Rows whose parent row (through `join`) is excluded by its own rules, inherited
+    transitively (§2.3): the parent's rules, read on the parent."""
+
+    join: BoundJoin
+    rules: tuple[OwnRule | ParentRule, ...]
+    hidden: bool = False
+
+
+BoundRule = OwnRule | ParentRule
+
+
+@dataclass(frozen=True)
+class BoundSpec:
+    tables: tuple[BoundTable, ...]  # the counted tables, in order
+    measures: tuple[BoundMeasure, ...]
+    dimensions: tuple[BoundDimension, ...]
+    filters: tuple[tuple[SpecPath, BoundPredicate], ...]
+    period: BoundPeriod | None
+    rules: tuple[tuple[str, tuple[BoundRule, ...]], ...]  # table -> its rules
+    top: int | None
+    lowest: bool
+    offset: int
+    # The spec's fields that are set: what the plan must consume (I1).
+    set_fields: frozenset[SpecPath]
+
+    def rules_of(self, table_id: str) -> tuple[BoundRule, ...]:
+        return dict(self.rules).get(table_id, ())
