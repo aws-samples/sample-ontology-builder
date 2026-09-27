@@ -261,6 +261,7 @@ def fill_sketches(
 ) -> list[str]:
     """Read the hash sketch of every large column, one query per table, in parallel."""
     errors: list[str] = []
+    unread: set[str] = set()  # columns whose sketch query failed: not read again
 
     def read(group: list[Column]) -> None:
         table_id = group[0].table_id
@@ -268,7 +269,8 @@ def fill_sketches(
         try:
             result = query(sketch_sql(database, table, filters.get(table_id, ""), group))
         except QueryFailed as error:
-            errors.append(f"{table_id}: {error}")
+            errors.append(f"sketch {table_id}: {error}")
+            unread.update(str(c) for c in group)
             return
         found: dict[str, set[str]] = defaultdict(set)
         of = {c.name: c for c in group}
@@ -299,6 +301,8 @@ def fill_sketches(
     thin = []
     for column in columns:
         if column.complete or not column.shift or len(column.values) >= THIN_SKETCH:
+            continue
+        if str(column) in unread:
             continue
         held = max(len(column.values), 1) << column.shift
         finer = sketch_shift(held)
@@ -379,7 +383,7 @@ def look_up_thin(
             try:
                 rows = query(sql).rows
             except QueryFailed as error:
-                errors.append(f"{table_id}: {error}")
+                errors.append(f"lookup {table_id}: {error}")
                 return
             for name, value in rows:
                 held[f"{table_id}.{name}"].add(value)

@@ -622,6 +622,8 @@
 | c521e91 배포(1.2 컴파일러 + 분석 + 확인 쿼리 상한 + 평가의 재질의 이유 + partition_bytes, 19:02Z). `deploy-app` 게이트 그대로(broadening 없음) | 루트 1418, lint, web 90, infra 31, e2e, rollback-check 17/17, model-smoke 12/12, 오라클 10k 옛 경로 6(가지치기 보류), plan 0(pending 4 제외) | `mise run rollback-to deployed-app <tree>` |
 | 재분석 후보 customer_01 v23, CSV v7을 승격하지 않고 폐기(링크 회귀) | diff-versions: CSV에 거짓 조인 3개(분·기간 숫자 → 일부 플레이어만 가진 번호 키), customer_01에서 재화 변동 테이블이 사용자 참조를 모두 잃음(작은 쪽 스케치가 큰 키 수준에서 2~4개만 남아 MIN_SHARED 3 근처에서 표본에 따라 갈림). p12-link(fda314e)로 수정: 세는 키의 희소한 부분도 세는 키, 얇은 스케치는 이름이 가리킬 때 부모에서 정확히 조회(스밀게이트 추정 20쌍, 부모 테이블 7개를 한 번 더 읽음) | 폐기 기록만 남고 파일은 그대로 |
 | c1fc002(얇은 스케치 정확 조회 시도)를 닫음 | p12-link가 이름 게이트와 측정을 붙여 같은 일을 한다. linkbench의 알려진 한계 테스트가 recall 0 → 1.0, precision 1.0 | – |
+| 스케치를 컬럼마다 가장 낮은 해시 4,096개로 자르고, 쿼리 하나에 컬럼 11개까지(p12-sketch-cap) | 사용자 테이블의 스케치가 행 상한 50,000에서 조용히 잘려(기기 id 컬럼 둘이 42,685행) 그 테이블로 가는 참조가 모두 절반만 포함으로 읽혔다. 정정: 스케치 컬럼이 11개를 넘는 테이블은 묶음 수만큼 다시 스캔한다("스캔이 늘지 않음"은 틀림). 다음 분석에서 테이블별 묶음 수와 추가 바이트를 잰다. 크면 Athena 출력 파일(S3)을 직접 읽어 한 번에 | 21891e0 되돌림 |
+| 분석 경로의 쿼리는 행 상한에서 잘리면 실패한다(QueryResult.truncated, QueryTruncated) | 프로필, 링크, 게시(lag·검증), 최신 파티션 측정: 조용히 부분인 값보다 시끄러운 실패. 질문 경로는 LIMIT n+1로 이미 잘림을 안다 | – |
 | 재분석 후보를 승격한 뒤 되돌리는 명령(미리 적어 둠) | 승격은 바꾼 버전을 기록해, 그 버전을 다시 promote하면 된다 | `uv run python scripts/knoria_ops.py promote project-316b2e59f80a 22 --reason "rollback: candidate reverted"`, `... promote project-9546a7b3cec4 6 --reason "rollback: candidate reverted"`. 그 사이 다른 버전이 발행됐으면 `--force` 전에 diff-versions로 확인 |
 
 ### 사용자 전달 사항
