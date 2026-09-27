@@ -60,6 +60,9 @@ function timeText(value: string | null, grain: string | null | undefined): strin
 /** The most lines one chart draws: past it lines are not told apart, and the table says it. */
 const MOST_SERIES = 3;
 
+/** Rows few enough that the table is the answer even under a chart. */
+const SMALL_TABLE_ROWS = 12;
+
 /** One line: a group's values along the chart's times (null where the group has no row). */
 type Series = { name: string; values: (number | null)[] };
 
@@ -193,11 +196,17 @@ function lineSeries(
 
 function Result({ answer, metrics }: { answer: Answer; metrics?: MetricKnowledge[] }) {
   const { t } = useTranslation('project');
-  // A chart says it already; the table is there for exact values.
-  const [table, setTable] = useState(false);
   const columnKinds = kinds(answer);
   const grain = answer.spec?.dimensions.find((d) => d.time_grain)?.time_grain;
   const measureAt = columnKinds.indexOf('measure');
+  const chart = lineSeries(answer, columnKinds, measureAt, grain);
+  // A chart says a long series; the table is the answer when it is short, or when it holds
+  // measures the chart does not draw. Either way it can be folded or opened.
+  const [table, setTable] = useState(
+    () =>
+      answer.rows.length <= SMALL_TABLE_ROWS ||
+      columnKinds.filter((kind) => kind === 'measure').length > 1,
+  );
   // Shares as percentages, the rest as numbers: by what each measure computes.
   const readings = measureReadings(answer, metrics).map((r) => r ?? 'number');
   if (!answer.rows.length) return <p className="answer-empty">{t('answer.empty')}</p>;
@@ -217,7 +226,6 @@ function Result({ answer, metrics }: { answer: Answer; metrics?: MetricKnowledge
   const maxOf = columnKinds.map((kind, index) =>
     kind === 'measure' ? Math.max(0, ...answer.rows.map((row) => toNumber(row[index]) ?? 0)) : 0,
   );
-  const chart = lineSeries(answer, columnKinds, measureAt, grain);
   return (
     <>
       {chart && (
