@@ -295,6 +295,10 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
         and n.scope in ("partition", "row")
         and not isinstance(n.predicate, BoundPredicate)
     }
+    for moved in (p.period for p in (spec.parts or (spec,))):
+        if moved is not None and moved.shift is not None:
+            # 정의 표 shift.period: the days a moved figure was counted over.
+            said.add(plan, note(f"shift.{moved.shift}", start=str(moved.start), end=str(moved.end)))
     for n in reversed(list(walk(plan))):
         if isinstance(n, Filter) and id(n) in elsewhere:
             continue

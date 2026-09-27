@@ -69,6 +69,7 @@ from knoria_core.query.plan.nodes import (
     walk,
     walk_own,
 )
+from knoria_core.query.plan.periods import shifted_period
 from knoria_core.sqltree import DIALECT
 
 
@@ -297,9 +298,16 @@ def check_i3(plan: Part) -> None:
             grains.append([(k.name, k.grain) for k in s.input.grain])
         if any(g != grains[0] for g in grains[1:]):
             raise PlanBug("bug.meet", detail="grain")
+        # The parts count one period, each moved as it names (정의 표 shift.period).
+        shifts = meet.shifts or (None,) * len(shown)
         periods = [_period_of(s) for s in shown]
-        if any(p != periods[0] for p in periods[1:]):
+        read = {shift: period for shift, period in zip(shifts, periods, strict=True)}
+        if any(read[shift] != period for shift, period in zip(shifts, periods, strict=True)):
             raise PlanBug("bug.meet", detail="periods")
+        base = read.get(None)
+        for shift, period in read.items():
+            if shift is not None and base is not None and period != shifted_period(*base, shift):
+                raise PlanBug("bug.meet", detail="periods, moved")
         asked = [_asked_conditions(s) for s in shown]
         if any(a != asked[0] for a in asked[1:]):
             raise PlanBug("bug.meet", detail="question's conditions")

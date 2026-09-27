@@ -34,6 +34,7 @@ from knoria_core.query.plan.bound import (
     Grain,
     OwnRule,
     ParentRule,
+    Shift,
     SpecPath,
     TimedMeasure,
     TimelessMeasure,
@@ -583,10 +584,14 @@ class Meet(Part):
     tables: tuple[str, ...] = ()  # the tables met, as named (for the note)
     breakdown: tuple[str, ...] = ()  # the breakdown's labels (for the note)
     axes: tuple[tuple[str, str, int], ...] = ()
+    # Each part's move of the question's period (정의 표 shift.period), None: not moved.
+    shifts: tuple[Shift | None, ...] = ()
 
     def __post_init__(self) -> None:
         if len(self.parts) < 2:
             _refuse(self, "a Meet joins two or more parts")
+        if self.shifts and len(self.shifts) != len(self.parts):
+            _refuse(self, "a Meet names each part's move of the period")
         for p in self.parts:
             if not isinstance(p, Combine) and not is_part(p):
                 _refuse(self, "a Meet joins parts, or a part combined with its lookback")
