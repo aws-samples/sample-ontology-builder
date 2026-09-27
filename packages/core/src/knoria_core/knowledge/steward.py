@@ -25,7 +25,7 @@ from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.edit import Change
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.compiler import CompileError, compile_spec
-from knoria_core.query.compiler.result import LOOKBACK_ONLY, answer_rows
+from knoria_core.query.compiler.result import answer_rows, carried
 from knoria_core.query.intent import catalog
 from knoria_core.query.spec import Condition, Dimension, Measure, Period, QuerySpec
 from knoria_core.untrusted import BLOCK
@@ -192,7 +192,7 @@ def measure(
     except QueryFailed as error:
         return Check(label=label, sql=compiled.sql, error=str(error))
     own, _ = answer_rows(compiled, result.rows)
-    side = len(LOOKBACK_ONLY) if compiled.lookback_only else 0
+    side = len(carried(compiled))
     columns = result.columns[: len(result.columns) - side]
     # The compiler names output columns d0.., m0..; the person sees what they were called.
     named = [d.label for d in request.dimensions] + [m.label for m in request.measures]

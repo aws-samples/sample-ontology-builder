@@ -33,6 +33,10 @@ _KO = {
     "later.day": " {n}일 뒤에",
     "later.week": " {n}주 뒤에",
     "later.month": " {n}달 뒤에",
+    "periods.day": "{n}일",
+    "periods.week": "{n}주",
+    "periods.month": "{n}달",
+    "periods.year": "{n}년",
     # Notes.
     "during.each": (
         "{column}이(가) {whose}{periods} 기간({start}~{end}) 안에 든 행만 셌습니다. "
@@ -108,6 +112,16 @@ _KO = {
     "empty.snapshot": (
         "{table}은(는) 날마다 찍은 스냅샷이라, 스냅샷이 없는 기간이 있다면 그 값은 0이 아니라 "
         "빈칸이고 그 기간을 읽는 값(직전 값, 이동 평균)도 빈칸입니다."
+    ),
+    "empty.snapshot_days": (
+        "{table}은(는) 날마다 찍은 스냅샷인데 {start}~{end}의 {all} 중 스냅샷이 있는 것은 "
+        "{taken}입니다. 스냅샷이 없는 기간의 값은 0이 아니라 빈칸이고, 그 기간을 읽는 값(직전 "
+        "값, 이동 평균)도 빈칸입니다."
+    ),
+    "empty.snapshot_average": (
+        "{measure}: {table}은(는) 날마다 찍은 스냅샷인데 {start}~{end}의 {all} 중 스냅샷이 있는 "
+        "것은 {taken}뿐이라 {window} 이동 평균을 낼 수 없습니다. 날짜별 값이나 더 짧은 창으로 "
+        "물어 보세요."
     ),
     "empty.after_newest": (
         "{table}의 데이터는 {newest}까지라, 그 뒤 기간의 값은 0이 아니라 빈칸입니다."

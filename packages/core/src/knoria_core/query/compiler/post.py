@@ -23,7 +23,13 @@ from knoria_core.query.compiler.empty import Covered, counts, when_empty
 from knoria_core.query.compiler.knowledge import labelled, metric_of, table_label
 from knoria_core.query.compiler.meet import meet, merged
 from knoria_core.query.compiler.order import finished
-from knoria_core.query.compiler.result import LOOKBACK_ONLY, Compiled, CompileError
+from knoria_core.query.compiler.result import (
+    LOOKBACK_ONLY,
+    PERIODS_READ,
+    Compiled,
+    CompileError,
+    Taken,
+)
 from knoria_core.query.compiler.single import ratio
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Derived, Period, QuerySpec
@@ -416,7 +422,7 @@ def post_query(
             )
             level1.append(aliased(had, "had"))
         level1 += [aliased(col(groups, c), c) for c in side]
-        covered = Covered(snapshot, names, grain, read)
+        covered = Covered(snapshot, names, grain, read, counted=True)
     else:
         source = meet([(aliases[k], p[2]) for k, p in enumerate(parts)], count)
     for k, (_, indices, _, _) in enumerate(parts):
@@ -435,6 +441,28 @@ def post_query(
                     ),
                 )
             level1.append(aliased(value, f"b{i}"))
+    # The snapshots read along their days: whether each period was taken, counted over the
+    # calendar and carried after the answer's columns.
+    taken: list[Taken] = []
+    if covered is not None and grain is not None:
+        for j, (table_id, alias) in enumerate(covered.taken.items()):
+            missing = exp.Is(this=col(alias, "d"), expression=exp.Null())
+            was = exp.Case(ifs=[exp.If(this=missing, true=number(0))], default=number(1))
+            level1.append(aliased(was, f"tk{j}"))
+            averages = [
+                (len(dims) + i, m.label, m.derive.periods or 1)
+                for i, m in enumerate(measures)
+                if m.derive
+                and m.derive.op == "moving_average"
+                and _counted_on(snapshot, measures[m.derive.of]) == table_id
+                and counts(snapshot, measures[m.derive.of])
+            ]
+            label = table_label(snapshot, table_id)
+            taken.append(Taken(table=label, grain=grain, averages=averages))
+        # A part's own note of a snapshot's days is said from the rows instead.
+        labels = {t.table for t in taken}
+        notes = [n for n in notes if n.code != "empty.snapshot" or n.params["table"] not in labels]
+    days = [*(f"sd{j}" for j in range(len(taken))), *PERIODS_READ] if taken else []
     if covered is not None:
         source = covered.join(source)
         notes.extend(n for n in covered.notes if n not in notes)
@@ -472,6 +500,19 @@ def post_query(
         *(b(i) for i in base),
         *(col(None, c) for c in carried),
     ]
+    if taken and time_at is not None:
+        # Over every period read, before the rows are cut to the question's.
+        whole = {"partition_by": [col(None, f"d{i}") for i in range(count) if i != time_at]}
+        read_at = col(None, f"d{time_at}")
+        level2 += [
+            *(
+                aliased(windowed(fragment("sum(:a)", a=col(None, f"tk{j}")), **whole), f"sd{j}")
+                for j in range(len(taken))
+            ),
+            aliased(windowed(fragment("count(*)"), **whole), "sdn"),
+            aliased(windowed(fragment("min(:a)", a=read_at), **whole), "sdf"),
+            aliased(windowed(fragment("max(:a)", a=read_at.copy()), **whole), "sdl"),
+        ]
     level3: list[exp.Expression] = [col(None, d) for d in dims]
     for index, m in enumerate(measures):
         d = m.derive
@@ -532,10 +573,10 @@ def post_query(
         else:
             level3.append(aliased(value, f"m{index}"))
 
-    level3 += [col(None, c) for c in side]
+    level3 += [col(None, c) for c in [*side, *days]]
     outputs = [*dims, *(f"m{i}" for i in range(len(measures)))]
     # Columns named, never *: a person kept from some columns is refused any *.
-    level4: list[exp.Expression] = [col(None, o) for o in [*outputs, *side]]
+    level4: list[exp.Expression] = [col(None, o) for o in [*outputs, *side, *days]]
     top = spec.top_per_group
     if top:
         if not 0 <= top.dimension < count or not 0 <= top.measure < len(measures):
@@ -585,7 +626,7 @@ def post_query(
     if cut:
         level3_query = level3_query.where(exp.and_(*cut))
     level4_query = exp.Select(expressions=level4).from_(subquery(level3_query, names("a")))
-    query = exp.Select(expressions=[col(None, o) for o in [*outputs, *side]]).from_(
+    query = exp.Select(expressions=[col(None, o) for o in [*outputs, *side, *days]]).from_(
         subquery(level4_query, names("w"))
     )
     if conditions:
@@ -613,6 +654,7 @@ def post_query(
         code_columns={d: c for d, c in code_columns.items() if d not in name_columns},
         name_columns=name_columns,
         lookback_only=str(read.start) if side and read else "",
+        taken=taken,
     )
 
 

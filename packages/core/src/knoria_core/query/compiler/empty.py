@@ -50,8 +50,12 @@ class Covered:
         names: Names,
         grain: str,
         period: Period | None,
+        counted: bool = False,
     ) -> None:
+        """`counted`: the periods each snapshot was taken in are counted in the query and
+        said from its rows (result.Taken), not said beforehand as a snapshot's."""
         self.snapshot = snapshot
+        self.counted = counted
         self.names = names
         self.grain = grain
         self.period = period
@@ -85,9 +89,10 @@ class Covered:
                     )
                 on = exp.EQ(this=col(alias, "d"), expression=bucket.copy())
                 self.joins.append((subquery(taken, alias), on))
-                self.notes.append(
-                    note("empty.snapshot", table=table_label(self.snapshot, table_id))
-                )
+                if not self.counted:
+                    self.notes.append(
+                        note("empty.snapshot", table=table_label(self.snapshot, table_id))
+                    )
             return exp.not_(exp.Is(this=col(alias, "d"), expression=exp.Null()))
         newest = newest_day(table)
         if newest is None or self.period is None or self.period.end <= newest:
