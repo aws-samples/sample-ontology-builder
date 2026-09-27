@@ -2709,3 +2709,9 @@ def test_an_aggregate_that_is_a_published_metric_is_read_as_that_metric():
     both = Measure(metric="dw.sales.revenue", aggregation="sum", table="dw.sales", label="매출")
     [alone] = settle(SNAPSHOT, by_country(measures=[both])).measures
     assert (alone.metric, alone.aggregation, alone.table) == ("dw.sales.revenue", None, None)
+
+
+def test_the_spec_is_written_and_read_again_the_same_way_each_time():
+    model = FakeModel(by_country().model_dump(mode="json"))
+    to_spec("국가별 매출", SNAPSHOT, model, "m", date(2026, 9, 24))
+    assert model.calls[0]["inferenceConfig"]["temperature"] == 0
