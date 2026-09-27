@@ -63,7 +63,15 @@ _KO = {
     "window.rows_partial": (
         "{window}인 행만 셌습니다. 그 기간이 아직 다 지나지 않은 대상은 지난 만큼만 들어갑니다."
     ),
-    "period.snapshot": "스냅샷 테이블을 기간으로 읽어 기준일마다 중복될 수 있습니다.",
+    "period.snapshot": (
+        "스냅샷 테이블의 합계는 기준일마다의 값을 더했습니다. 잔액처럼 쌓인 값이면 마지막 기준일로 "
+        "물어 주세요."
+    ),
+    "period.snapshot_last": (
+        "{table}은(는) 날마다 찍은 스냅샷이라, 건수는 {each} 마지막 기준일의 행으로 셌습니다."
+    ),
+    "period.each_bucket": "구간마다",
+    "period.the_period": "기간의",
     "period.on": "기간은 {column} 기준으로 셌습니다.",
     "measure.period_on": "{measure}: 기간을 {column} 기준으로 셌습니다.",
     "period.no_data": (

@@ -985,3 +985,133 @@ def test_what_is_read_back_for_one_figure_changes_no_other():
     assert {(row[0], row[1]) for row in alone} <= {(row[0], row[1]) for row in with_more}
     assert [row[2] for row in with_more] == [100.0, 100.0, 430.0]
     assert [row[3] for row in with_more] == [75.0, 50.0, 165.0]
+
+
+# Days written as 20260701: a date column of text that is not ISO.
+COMPACT = table(
+    "dw.csales",
+    [
+        column("paymt_dt", "string", "time"),
+        column("guid", "string", "identifier"),
+        column("amt", "double", "measure"),
+    ],
+)
+COMPACT_REVENUE = MetricKnowledge(
+    id="dw.csales.revenue",
+    name="revenue",
+    label="매출",
+    table="dw.csales",
+    aggregation="sum",
+    target_column="amt",
+    time_column="paymt_dt",
+)
+COMPACT_SHOP = snapshot([COMPACT], metrics=[COMPACT_REVENUE])
+COMPACT_ROWS = {
+    "dw.csales": [("20260701", "u1", 10.0), ("20260702", "u2", 20.0), ("20260801", "u1", 5.0)]
+}
+
+
+def test_days_written_without_dashes_are_read_as_days_in_a_period_and_a_trend():
+    july = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.csales.revenue", label="매출")],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+    )
+    assert run(COMPACT_SHOP, july, COMPACT_ROWS) == [(30.0,)]
+    daily = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.csales.revenue", label="매출")],
+        dimensions=[Dimension(table="dw.csales", column="paymt_dt", label="일", time_grain="day")],
+    )
+    assert run(COMPACT_SHOP, daily, COMPACT_ROWS) == [
+        (date(2026, 7, 1), 10.0),
+        (date(2026, 7, 2), 20.0),
+        (date(2026, 8, 1), 5.0),
+    ]
+
+
+def test_a_funnel_over_days_written_without_dashes_counts_its_steps():
+    from knoria_core.query.spec import Funnel, Step
+
+    spec = QuerySpec(
+        answerable=True,
+        funnel=Funnel(
+            table="dw.csales",
+            subject="guid",
+            time="paymt_dt",
+            steps=[
+                Step(label="첫 결제"),
+                Step(
+                    label="큰 결제",
+                    filters=[Condition(table="dw.csales", column="amt", op=">=", value="10")],
+                ),
+            ],
+        ),
+    )
+    # Step, label, subjects reached, the share of the first step.
+    assert [row[2] for row in run(COMPACT_SHOP, spec, COMPACT_ROWS)] == [2, 2]
+
+
+# A daily snapshot: every user is a row on each of three days.
+DAILY_USERS = table(
+    "dw.daily_users",
+    [
+        column("base_dt", "string", "time", partition_key=True),
+        column("guid", "string", "identifier"),
+        column("signup_date", "date", "time"),
+        column("grade", "string", "code"),
+    ],
+    role="snapshot",
+    temporal_partition_keys=["base_dt"],
+    latest_partition={"base_dt": "2026-07-03"},
+)
+SNAP = snapshot([DAILY_USERS])
+SNAP_ROWS = {
+    "dw.daily_users": [
+        (d, g, date(2026, 6, 20), "VIP")
+        for d in ("2026-07-01", "2026-07-02", "2026-07-03")
+        for g in ("u1", "u2")
+    ]
+}
+
+
+def test_a_snapshot_counts_its_rows_once_not_once_a_day():
+    signups = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.daily_users", aggregation="count", label="가입자")],
+        dimensions=[
+            Dimension(
+                table="dw.daily_users", column="signup_date", label="가입월", time_grain="month"
+            )
+        ],
+    )
+    assert run(SNAP, signups, SNAP_ROWS) == [(date(2026, 6, 1), 2)]
+    vip_july = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.daily_users", aggregation="count", label="VIP 수")],
+        filters=[Condition(table="dw.daily_users", column="grade", op="=", value="VIP")],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+    )
+    assert run(SNAP, vip_july, SNAP_ROWS) == [(2,)]
+    by_month = vip_july.model_copy(
+        update={
+            "dimensions": [
+                Dimension(table="dw.daily_users", column="base_dt", label="월", time_grain="month")
+            ]
+        }
+    )
+    assert run(SNAP, by_month, SNAP_ROWS) == [(date(2026, 7, 1), 2)]
+
+
+def test_distinct_subjects_of_a_snapshot_over_days_are_the_subjects_of_any_day():
+    # Distinct users over July's days: each once, whatever day (a monthly active count).
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                table="dw.daily_users", column="guid", aggregation="count_distinct", label="유저"
+            )
+        ],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+    )
+    assert run(SNAP, spec, SNAP_ROWS) == [(2,)]
