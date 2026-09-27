@@ -16,6 +16,7 @@ import re
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Literal
 
 import boto3
@@ -372,8 +373,10 @@ def profile_table(
     *,
     sample_rows: int = SAMPLE_ROWS,
     per_column: int = VALUES_PER_COLUMN,
-    query: Callable[..., Any] = run_query,
+    query: Callable[..., Any] | None = None,
 ) -> TableProfile:
+    # Every row of a profile's result is a column's value: a cut one fails (and is halved).
+    query = query or partial(run_query, whole=True)
     result = TableProfile(database=table.database, table=table.name, status="profiled")
     try:
         partitions = glue_partitions(session, table)

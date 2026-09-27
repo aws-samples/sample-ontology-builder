@@ -307,6 +307,59 @@ def test_a_sketch_that_comes_back_thin_is_read_again_finer():
     assert rel.evidence[0].shared >= 16
 
 
+def test_a_sketch_that_comes_back_full_is_coarsened_and_never_cut_short():
+    """A column whose values the sample underestimates (device ids seen twice each)
+    returns thousands at its level: each column's sketch is capped in the query, one it
+    fills is read at the coarser level its lowest values cover, and the other columns of
+    the table keep all of theirs, however many columns there are."""
+    from knoria_core.analysis.link import SKETCH_CAP, fill_sketches
+
+    devices = [f"d{i:08d}" for i in range(400_000)]
+    users = [f"2{i:010d}" for i in range(40_000)]
+    many = [
+        column(f"extra_{i}", [f"e{i}-{j}" for j in range(50)], complete=False) for i in range(14)
+    ]
+    wide = table(
+        "users",
+        [
+            column("device_id", devices[:2500], counts=[2] * 2500, complete=False),
+            column("guid", users[:5000], complete=False),
+            *many,
+        ],
+        rows=40_000,
+        partitioned=True,
+    )
+    wide.sample_percent = 12.5
+    columns = candidate_columns([wide])
+    data = {
+        "device_id": devices,
+        "guid": users,
+        **{c.name: [v.value for v in c.values] for c in many},
+    }
+    asked = []
+
+    def query(sql):
+        asked.append(sql)
+        assert "row_number() OVER (PARTITION BY k ORDER BY h)" in sql
+        cap = int(re.search(r"WHERE n <= (\d+)", sql).group(1))
+        limits = {k: int(v) for k, v in re.findall(r"WHEN '(\w+)' THEN (-?\d+)", sql)}
+        rows = []
+        for k, lim in limits.items():
+            kept = sorted((hash64(v), v) for v in set(data[k]) if hash64(v) <= lim)[:cap]
+            rows += [[k, v] for _, v in kept]
+        assert len(rows) < 50_000  # the rows a source query returns at most
+        return QueryResult(["k", "v"], rows, 0)
+
+    before = {c.name: c.shift for c in columns}
+    assert fill_sketches(columns, {}, query) == []
+    device = next(c for c in columns if c.name == "device_id")
+    guid = next(c for c in columns if c.name == "guid")
+    assert device.shift > before["device_id"] and len(device.values) <= SKETCH_CAP
+    assert device.values == {v for v in devices if hash64(v) <= sketch_limit(device.shift)}
+    assert guid.values == {v for v in users if hash64(v) <= sketch_limit(guid.shift)}
+    assert len(asked) >= 2  # sixteen columns: more than one query holds
+
+
 def test_measurements_decide_between_joins_and_shared_domains():
     rel = Relationship(
         child_table="db.sales",
@@ -1069,3 +1122,21 @@ def test_a_key_repeated_within_every_group_or_held_by_two_groups_alike_is_not_gr
     # A code repeated within its only group: no group makes it a key.
     within = [("G1", "one", c) for c in "abcab"]
     assert grouped(within) is None
+
+
+def test_a_link_query_cut_at_its_row_limit_fails_the_table_loudly_not_partly(caplog):
+    """A sketch cut short at the rows a query returns would compare half a domain: the
+    link stage reads every query whole, and a cut one is an error naming what and where."""
+    from knoria_core.analysis.athena import every_row
+
+    users = [f"2{i:010d}" for i in range(40_000)]
+    profile = table("users", [column("guid", users[:5000], complete=False)], rows=40_000)
+    profile.sample_percent = 12.5
+
+    def cut(sql):
+        return QueryResult(["k", "v"], [["guid", u] for u in users[:10]], 0, truncated=True)
+
+    result = discover([profile], {}, every_row(cut))
+    assert [e.split(":", 1)[0] for e in result.errors] == ["sketch db.users"]
+    assert "잘려" in result.errors[0]
+    assert "db.users" in caplog.text
