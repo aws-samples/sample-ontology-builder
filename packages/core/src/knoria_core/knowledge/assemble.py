@@ -255,6 +255,7 @@ def assemble(
                 if pin
                 else {},
                 rows=profile.partition_rows if profile else None,
+                partition_bytes=profile.partition_bytes if profile else None,
                 columns=columns,
                 names=_names(profile, keyed.get(table_id, {}), columns, meaning),
             )

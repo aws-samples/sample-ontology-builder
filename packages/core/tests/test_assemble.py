@@ -91,3 +91,11 @@ def test_a_dated_table_is_known_with_its_oldest_partition_as_analysed():
     assert table.latest_partition == {"part_day": "2026-09-26"}
     [plain] = assembled(profile.model_copy(update={"partition": None}), ["amount"]).tables
     assert plain.earliest_partition == {}
+
+
+def test_a_tables_knowledge_holds_the_profiled_bytes_of_one_partition():
+    profile = TableProfile(database="d", table="t", status="profiled", partition_bytes=2048)
+    [table] = assembled(profile, ["amount"]).tables
+    assert table.partition_bytes == 2048
+    [unsized] = assembled(profile.model_copy(update={"partition_bytes": None}), ["amount"]).tables
+    assert unsized.partition_bytes is None
