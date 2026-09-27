@@ -28,6 +28,7 @@ from knoria_core.query.plan.nodes import (
     Combine,
     Derive,
     Each,
+    Elapsed,
     EveryPartition,
     Filter,
     Funnel,
@@ -35,14 +36,17 @@ from knoria_core.query.plan.nodes import (
     GrainKey,
     InnerRows,
     InPeriod,
+    InWindow,
     JoinN1,
     Keep,
     Limit,
     Meet,
     Part,
     PartitionWindow,
+    Pick,
     Pin,
     Plan,
+    PointAt,
     Project,
     Rank,
     Rows,
@@ -208,6 +212,49 @@ def _read_elsewhere(s: SemiJoin, period: BoundPeriod | None) -> list[Note]:
     return said
 
 
+def _point_phrase(said: Said, p: PointAt) -> Note:
+    """How the answer says a date of each row: its column, or the one picked among the
+    subject's rows of another table."""
+    if p.picked is None:
+        return note("point.column", column=_column_label(p.column))
+    picked = p.picked
+    said.noted.add(id(picked))
+    for n in walk(picked.other):
+        # The rows picked among are every row of that table, said by the phrase.
+        if (
+            isinstance(n, Filter)
+            and n.scope in ("partition", "row")
+            and not isinstance(n.predicate, BoundPredicate)
+        ):
+            said.noted.add(id(n))
+    subject = picked.subject.label or picked.subject.name
+    return note(
+        f"point.{picked.pick}",
+        whose=note("whose.each", subject=subject),
+        table=picked.table.label or picked.table.name,
+        column=_column_label(picked.column),
+    )
+
+
+def _window_phrase(said: Said, w: InWindow) -> Note:
+    anchor = _point_phrase(said, w.anchor)
+    low, high = w.start_days, w.end_days
+    if high == 0:
+        span = note("span.before", anchor=anchor, low=-low)
+    elif high < 0:
+        span = note("span.before_range", anchor=anchor, low=-low, high=-high)
+    elif low == 0:
+        span = note("span.within", anchor=anchor, high=high)
+    else:
+        span = note("span.range", anchor=anchor, low=low, high=high)
+    return note("window.phrase", column=_column_label(w.column), span=span)
+
+
+def _between_phrase(said: Said, e: Elapsed) -> Note:
+    start, end = _point_phrase(said, e.start), _point_phrase(said, e.end)
+    return note("between", start=start, end=end, unit=note(f"unit.{e.unit}"))
+
+
 def _elsewhere_notes(said: Said, node: Part, s: SemiJoin, period: BoundPeriod | None) -> None:
     """What a rows_in said, derived from its SemiJoin, and of the nodes of its other rows'
     reading (their partitions and period, said by it)."""
@@ -242,7 +289,7 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
     elsewhere = {
         id(n)
         for s in walk(plan)
-        if isinstance(s, SemiJoin)
+        if isinstance(s, SemiJoin | Pick)
         for n in walk(s.other)
         if isinstance(n, Filter)
         and n.scope in ("partition", "row")
@@ -283,12 +330,24 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
         if isinstance(n, Filter) and isinstance(n.predicate, SemiJoin):
             _elsewhere_notes(said, n, n.predicate, period)
             continue
+        if isinstance(n, Filter) and isinstance(n.predicate, InWindow):
+            # A window not over yet for the latest rows counts what has passed of it.
+            code = "window.rows_partial" if n.predicate.end_days > 0 else "window.rows"
+            said.add(n, note(code, window=_window_phrase(said, n.predicate)))
+            continue
         if isinstance(n, GrainKey) and n.presence is not None:
             _elsewhere_notes(said, n, n.presence, period)
             continue
         if isinstance(n, TimedAgg | TimelessAgg):
             for s in n.presence:
                 _elsewhere_notes(said, n, s, period)
+            label = n.measure.label
+            if n.window is not None:
+                window = _window_phrase(said, n.window)
+                said.add(n, note("measure.window", measure=label, window=window))
+            if n.elapsed is not None:
+                between = _between_phrase(said, n.elapsed)
+                said.add(n, note("measure.between", measure=label, between=between))
         if isinstance(n, Filter):
             p = n.predicate
             if n.scope == "rule":
@@ -534,7 +593,17 @@ def _predicate(p: Any) -> str:
     if isinstance(p, ParentRule):
         inner = " or ".join(_predicate(r).removeprefix("not ") for r in p.rules)
         return f"not a parent {p.join.parent.id} row with {inner}"
+    if isinstance(p, InWindow):
+        return (
+            f"{_column(p.column)} in [{p.start_days}, {p.end_days}) days of {_point_text(p.anchor)}"
+        )
     return type(p).__name__
+
+
+def _point_text(p: PointAt) -> str:
+    if p.picked is None:
+        return _column(p.column)
+    return f"{p.picked.pick} {_column(p.picked.column)} of the same {p.picked.subject.id}"
 
 
 def _days(d: Any) -> str:
@@ -557,6 +626,11 @@ def _agg(m: TimedAgg | TimelessAgg) -> dict[str, Any]:
         out["metric"] = measure.metric
     if m.own:
         out["filters"] = [_predicate(p) for p in m.own]
+    if m.window is not None:
+        out["window"] = _predicate(m.window)
+    if m.elapsed is not None:
+        e = m.elapsed
+        out["target"] = f"{e.unit}s from {_point_text(e.start)} to {_point_text(e.end)}"
     if isinstance(m, TimedAgg):
         out["time"] = _column(m.time_dim)
         if m.period:

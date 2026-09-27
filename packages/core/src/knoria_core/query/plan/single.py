@@ -19,14 +19,18 @@ from itertools import pairwise
 from typing import Literal
 
 from knoria_core.query.plan.bound import (
+    BoundBetween,
     BoundColumn,
     BoundDimension,
     BoundJoin,
     BoundMeasure,
     BoundPeriod,
+    BoundPoint,
     BoundPredicate,
     BoundRowsIn,
     BoundSpec,
+    BoundWindow,
+    SpecPath,
     TimedMeasure,
 )
 from knoria_core.query.plan.errors import Unsupported
@@ -37,6 +41,7 @@ from knoria_core.query.plan.nodes import (
     AnyInPeriod,
     DaySelection,
     Each,
+    Elapsed,
     Empty,
     EveryPartition,
     Filter,
@@ -44,6 +49,7 @@ from knoria_core.query.plan.nodes import (
     GrainKey,
     InnerRows,
     InPeriod,
+    InWindow,
     JoinN1,
     Lagged,
     LastPer,
@@ -51,8 +57,10 @@ from knoria_core.query.plan.nodes import (
     Newest,
     Output,
     PartitionWindow,
+    Pick,
     Pin,
     Plan,
+    PointAt,
     Project,
     Ratio,
     Scan,
@@ -104,6 +112,8 @@ def _measure_type(m: BoundMeasure) -> str:
         return "BIGINT"
     if m.gap is not None:
         return "DOUBLE"
+    if m.between is not None:
+        return "BIGINT"  # whole days, hours or minutes
     target = sql_type(m.target.type) if m.target else "BIGINT"
     if m.agg == "sum" and target in ("INTEGER", "SMALLINT", "TINYINT"):
         return "BIGINT"
@@ -143,10 +153,17 @@ def _chains(spec: BoundSpec, keys: list[GrainKey]) -> list[tuple[BoundJoin, ...]
         for step in (r.later, r.span):
             if step is not None:
                 columns.append(step.of)
+    windows = [*spec.windows, *(m.window for m in _figures(spec) if m.window is not None)]
+    points = [w.anchor for w in windows]
     for m in _figures(spec):
         columns += [p.column for p in (*m.metric_filters, *m.filters)]
         if m.target is not None:
             columns.append(m.target)
+        if m.between is not None:
+            points += [m.between.start, m.between.end]
+    columns += [w.column for w in windows]
+    # A date the row reaches N:1 (one picked is read in its own subquery).
+    columns += [p.column for p in points if p.rows is None]
     found: list[tuple[BoundJoin, ...]] = []
     for c in columns:
         for n in range(1, len(c.via) + 1):
@@ -301,8 +318,10 @@ def _agg(
     empty = _empty(m, spec.period, keys, axis)
     presence = tuple(semi_join(spec, r, "measure", m.label, keys) for r in m.rows_in)
     own = m.filters if _alone(spec) else (*m.metric_filters, *m.filters)
+    window = in_window(spec, m.window) if m.window is not None else None
+    elapsed = _elapsed(spec, m.between, m.source) if m.between is not None else None
     if m.gap is not None:
-        presence, own = (), ()  # read before its gaps, on the rows (_gaps)
+        presence, own, window = (), (), None  # read before its gaps, on the rows (_gaps)
     if not isinstance(m, TimedMeasure):
         return TimelessAgg(
             name=name,
@@ -311,6 +330,8 @@ def _agg(
             empty=empty,
             shown=shown,
             presence=presence,
+            window=window,
+            elapsed=elapsed,
             source=source,
         )
     period = spec.period
@@ -341,6 +362,8 @@ def _agg(
         empty=empty,
         shown=shown,
         presence=presence,
+        window=window,
+        elapsed=elapsed,
         source=source | ({"period"} if own_period else set()),
     )
 
@@ -473,6 +496,8 @@ def _gaps(
     for r in m.rows_in:
         found = semi_join(spec, r, "measure", m.label, keys)
         rows = Filter(input=rows, predicate=found, scope="row", source=source)
+    if m.window is not None:
+        rows = Filter(input=rows, predicate=in_window(spec, m.window), scope="row", source=source)
     rows = Gaps(input=rows, gap=m.gap, source=source)
     days = _days(spec, times, keys)
     return _partition(spec, rows, days, times, keys)
@@ -504,6 +529,26 @@ def semi_join(
     rules (I10), the rows_in's conditions, the question's period on its own date (or
     every row); with no period, the question's own scope (its newest partition, or the
     counted table's reading when it is that table)."""
+    return SemiJoin(
+        other=elsewhere_rows(spec, r),
+        table=r.other,
+        subject=r.subject,
+        mine=r.mine,
+        theirs=r.theirs,
+        present=r.present,
+        use=use,
+        label=label,
+        later=r.later,
+        span=r.span,
+        source=frozenset({r.source}),
+    )
+
+
+def elsewhere_rows(spec: BoundSpec, r: BoundRowsIn) -> Plan:
+    """Another table's rows as it counts them: its rules (I10), the conditions, the
+    question's period on its own date (or every row); with no period, the question's own
+    scope (its newest partition, or the counted table's reading when it is that
+    table)."""
     other = r.other
     period = None
     if spec.period is not None and r.time is not None and not r.every_row:
@@ -528,18 +573,46 @@ def semi_join(
             scope="row",
             source=frozenset({"period"}),
         )
-    return SemiJoin(
-        other=rows,
-        table=other,
+    return rows
+
+
+def point_at(spec: BoundSpec, p: BoundPoint, source: SpecPath) -> PointAt:
+    """A date of each counted row: reached N:1, or picked among the other table's rows
+    of its subject as that table counts them (정의 표 point.pick)."""
+    if p.rows is None:
+        return PointAt(column=p.column, moment=p.moment, source=frozenset({source}))
+    assert p.pick is not None
+    r = p.rows
+    picked = Pick(
+        other=elsewhere_rows(spec, r),
+        table=r.other,
         subject=r.subject,
         mine=r.mine,
         theirs=r.theirs,
-        present=r.present,
-        use=use,
-        label=label,
-        later=r.later,
-        span=r.span,
-        source=frozenset({r.source}),
+        column=p.column,
+        pick=p.pick,
+        moment=p.moment,
+        source=frozenset({source}),
+    )
+    return PointAt(column=p.column, picked=picked, moment=p.moment, source=frozenset({source}))
+
+
+def in_window(spec: BoundSpec, w: BoundWindow) -> InWindow:
+    return InWindow(
+        column=w.column,
+        anchor=point_at(spec, w.anchor, w.source),
+        start_days=w.start_days,
+        end_days=w.end_days,
+        source=frozenset({w.source}),
+    )
+
+
+def _elapsed(spec: BoundSpec, b: BoundBetween, source: SpecPath) -> Elapsed:
+    return Elapsed(
+        start=point_at(spec, b.start, source),
+        end=point_at(spec, b.end, source),
+        unit=b.unit,
+        source=frozenset({source}),
     )
 
 
@@ -553,6 +626,10 @@ def part(spec: BoundSpec) -> tuple[Project, list[GrainKey]]:
     for r in spec.rows_in:
         found = semi_join(spec, r, "rows", "", keys)
         plan = Filter(input=plan, predicate=found, scope="row", source=frozenset({r.source}))
+    for w in spec.windows:
+        plan = Filter(
+            input=plan, predicate=in_window(spec, w), scope="row", source=frozenset({w.source})
+        )
     for k in keys:
         if k.presence is not None:
             # A row of no subject, or of no date to count from, is in neither group (D8).

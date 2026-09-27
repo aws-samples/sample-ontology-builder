@@ -22,6 +22,7 @@ from knoria_core.query.plan.nodes import (
     Coverage,
     Derive,
     DerivedFigure,
+    Elapsed,
     EveryPartition,
     Filter,
     Funnel,
@@ -30,14 +31,17 @@ from knoria_core.query.plan.nodes import (
     GrainKey,
     InnerRows,
     InPeriod,
+    InWindow,
     JoinN1,
     Keep,
     LastPer,
     Limit,
     Meet,
     PartitionWindow,
+    Pick,
     Pin,
     Plan,
+    PointAt,
     Project,
     Rank,
     Ratio,
@@ -269,7 +273,70 @@ def _predicate(q: _Query, f: Filter) -> exp.Expr | None:
         return _rule(q, p, q.base)
     if isinstance(p, SemiJoin):
         return _presence(q, p)
+    if isinstance(p, InWindow):
+        return _in_window(q, p)
     raise PlanBug("bug.node", node="Filter", detail=f"no lowering for {type(p).__name__}")
+
+
+def _picked(q: _Query, p: Pick) -> exp.Expr:
+    """The earliest (latest) date among the other rows of the counted row's subject: a
+    scalar subquery, correlated on the tie (NULL when there is none)."""
+    inner = _Query(q.names, drop_hidden=q.drop_hidden)
+    source = _rows(inner, p.other)
+    q.reads |= inner.reads
+    value = (
+        _moment(p.column, inner.ref(p.column))
+        if p.moment
+        else as_day(p.column, inner.ref(p.column))
+    )
+    chosen = "min" if p.pick == "earliest" else "max"
+    rows = exp.select(fragment(f"{chosen}(:v)", v=value)).from_(source)
+    for join in inner.joins:
+        rows = rows.join(join)
+    on = [
+        exp.EQ(this=inner.ref(theirs), expression=q.ref(mine))
+        for mine, theirs in zip(p.mine, p.theirs, strict=True)
+    ]
+    kept = all_of([*inner.where, *on])
+    assert kept is not None
+    return exp.Subquery(this=rows.where(kept))
+
+
+def _point(q: _Query, p: PointAt) -> exp.Expr:
+    """A date of each counted row, as a DATE (a TIMESTAMP when read as a time)."""
+    if p.picked is not None:
+        return _picked(q, p.picked)
+    ref = q.ref(p.column)
+    return _moment(p.column, ref) if p.moment else as_day(p.column, ref)
+
+
+def _in_window(q: _Query, w: InWindow) -> exp.Expr:
+    """The row's day from start_days (in) to end_days (out) days after its anchor's: a
+    NULL on either side keeps no row."""
+    anchor = _point(q, w.anchor)
+    own = as_day(w.column, q.ref(w.column))
+    return exp.paren(
+        fragment(
+            ":d >= date_add('day', :lo, :a) AND :d < date_add('day', :hi, :a)",
+            d=own,
+            lo=number(w.start_days),
+            hi=number(w.end_days),
+            a=anchor,
+        )
+    )
+
+
+def _elapsed(q: _Query, e: Elapsed) -> exp.Expr:
+    """The time from the start date to the end date in whole units (toward zero)."""
+    start, end = _point(q, e.start), _point(q, e.end)
+    if e.unit == "day":
+        return fragment("date_diff('day', :s, :e)", s=start, e=end)
+    return fragment(
+        "CAST(truncate(CAST(date_diff('second', :s, :e) AS DOUBLE) / :u) AS BIGINT)",
+        s=start,
+        e=end,
+        u=number(_UNIT_SECONDS[e.unit]),
+    )
 
 
 def _found(q: _Query, s: SemiJoin) -> exp.Expr:
@@ -425,6 +492,8 @@ def _measure(q: _Query, m: AggMeasure) -> exp.Expr:
     measure = m.measure
     own = [compare(p, q.ref(p.column)) for p in m.own]
     own += [_presence(q, s) for s in m.presence]
+    if m.window is not None:
+        own.append(_in_window(q, m.window))
     if isinstance(m, TimedAgg):
         if m.period is not None:
             own.append(in_period(m.time_dim, q.ref(m.time_dim), m.period.start, m.period.end))
@@ -433,6 +502,8 @@ def _measure(q: _Query, m: AggMeasure) -> exp.Expr:
     target: exp.Expr | None = q.ref(measure.target) if measure.target else None
     if measure.gap is not None:
         target = col(q.base, GAP)
+    if m.elapsed is not None:
+        target = _elapsed(q, m.elapsed)
     kept = all_of(own)
     if kept is not None:
         # A figure's own conditions stay inside its aggregate, beside the others.
@@ -588,7 +659,7 @@ def _moment(column: BoundColumn, ref: exp.Expr) -> exp.Expr:
     if kind.startswith("timestamp"):
         return ref.copy()
     if column.form in ("iso_time", "compact_time"):
-        raise Unsupported("plan.unplanned", field=f"gap.by ({column.name})")
+        raise Unsupported("plan.unplanned", field=f"a time written as text ({column.name})")
     return cast(as_day(column, ref), "TIMESTAMP")
 
 

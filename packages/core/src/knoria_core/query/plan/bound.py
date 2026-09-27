@@ -165,6 +165,10 @@ class TimedMeasure:
     gap: BoundGap | None = None
     # first/last: the column rows are ordered by (정의 표 agg.first_last).
     by: BoundColumn | None = None
+    # Aggregates each row's time between two of its dates (정의 표 between).
+    between: BoundBetween | None = None
+    # Counts only its rows within a window of days of another date (정의 표 window).
+    window: BoundWindow | None = None
 
 
 @dataclass(frozen=True)
@@ -189,6 +193,8 @@ class TimelessMeasure:
     rows_in: tuple[BoundRowsIn, ...] = ()
     gap: BoundGap | None = None
     by: BoundColumn | None = None
+    between: BoundBetween | None = None
+    window: BoundWindow | None = None
 
 
 BoundMeasure = TimedMeasure | TimelessMeasure
@@ -242,6 +248,39 @@ class BoundRowsIn:
     @property
     def every_row(self) -> bool:
         return self.within == "ever" or self.later is not None or self.span is not None
+
+
+@dataclass(frozen=True)
+class BoundPoint:
+    """A date of each counted row (정의 표 point.pick): `column` reached N:1 from it, or
+    picked (`pick`) among `rows`, the other table's rows of the row's subject; `moment`:
+    read as a time (hour, minute), else as its day."""
+
+    column: BoundColumn
+    moment: bool = False
+    pick: Literal["earliest", "latest"] | None = None
+    rows: BoundRowsIn | None = None
+
+
+@dataclass(frozen=True)
+class BoundBetween:
+    """The time from one date of each row to another, in whole units (정의 표 between)."""
+
+    start: BoundPoint
+    end: BoundPoint
+    unit: Literal["day", "hour", "minute"]
+
+
+@dataclass(frozen=True)
+class BoundWindow:
+    """The rows whose date (`column`, reached N:1) is `start_days` (in) to `end_days`
+    (out) days from the anchor's (정의 표 window)."""
+
+    source: SpecPath
+    column: BoundColumn
+    anchor: BoundPoint
+    start_days: int
+    end_days: int
 
 
 @dataclass(frozen=True)
@@ -391,6 +430,8 @@ class BoundSpec:
     # A breakdown or a condition read on another table's column of the same values (a
     # shared axis the analysis measured): (the asked column, the column read, values).
     axes: tuple[tuple[str, str, int], ...] = ()
+    # The question's windows: every figure's rows within days of another date.
+    windows: tuple[BoundWindow, ...] = ()
 
     def output_of(self, m: BoundMeasure) -> str:
         return m.name or f"m{m.index}"

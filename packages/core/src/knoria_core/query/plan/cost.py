@@ -32,6 +32,7 @@ from knoria_core.query.plan.nodes import (
     JoinN1,
     Part,
     PartitionWindow,
+    Pick,
     Pin,
     SemiJoin,
     own_scans,
@@ -139,7 +140,7 @@ def _parent_read(join: BoundJoin, child: tuple[int | None, bool], sizes: Mapping
 
 def _rows_reads(rows: Part, sizes: Mapping[str, int]) -> list[Read]:
     """The reads of one table's rows: its scan, its joins, its rules' parents, and the
-    other tables' rows each rows_in reads (a subquery each)."""
+    other tables' rows each rows_in reads or a date is picked among (a subquery each)."""
     found = own_scans(rows)
     if not found:
         return []  # a question over an inner one: the inner aggregation's reads are its
@@ -151,7 +152,7 @@ def _rows_reads(rows: Part, sizes: Mapping[str, int]) -> list[Read]:
             reads.append(_parent_read(n.via[-1], own, sizes))
         elif isinstance(n, Filter) and isinstance(n.predicate, OwnRule | ParentRule):
             reads += [_parent_read(j, own, sizes) for j in _rule_parents(n.predicate)]
-        elif isinstance(n, SemiJoin):
+        elif isinstance(n, SemiJoin | Pick):
             reads += _rows_reads(n.other, sizes)
     return reads
 

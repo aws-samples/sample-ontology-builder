@@ -260,7 +260,66 @@ class SemiJoin(Part):
             _refuse(self, "a breakdown by rows elsewhere is of those with rows and those without")
 
 
-Predicate = _Predicates | SemiJoin
+@dataclass(frozen=True, kw_only=True)
+class Pick(Part):
+    """A date picked for each counted row (정의 표 point.pick): the earliest (latest)
+    `column` among the `other` rows, another table's rows as it counts them (its rules
+    (I10) and the conditions, every partition), whose `theirs` equal the row's `mine`;
+    NULL when there is none. `moment`: read as a time, else as its day."""
+
+    other: Plan
+    table: BoundTable
+    subject: BoundTable
+    mine: tuple[BoundColumn, ...]
+    theirs: tuple[BoundColumn, ...]
+    column: BoundColumn
+    pick: Literal["earliest", "latest"]
+    moment: bool = False
+
+    def __post_init__(self) -> None:
+        if not self.mine or len(self.mine) != len(self.theirs):
+            _refuse(self, "a subject is tied by as many columns on each side")
+        node: Any = self.other
+        while not isinstance(node, Scan):
+            if not isinstance(node, JoinN1 | Filter):
+                _refuse(self, "the rows picked among are a table's rows, joined and kept")
+            node = node.input
+        if node.table.id != self.table.id or self.column.table.id != self.table.id:
+            _refuse(self, "the date is picked among its own table's rows")
+
+
+@dataclass(frozen=True, kw_only=True)
+class PointAt(Part):
+    """A date of each counted row: `column`, reached N:1 from it, or `picked`."""
+
+    column: BoundColumn
+    picked: Pick | None = None
+    moment: bool = False
+
+
+@dataclass(frozen=True, kw_only=True)
+class InWindow(Part):
+    """The rows whose date (`column`, reached N:1) is from `start_days` (in) to
+    `end_days` (out) days after the anchor's (정의 표 window); a row of no date, or of no
+    anchor, is not in it."""
+
+    column: BoundColumn
+    anchor: PointAt
+    start_days: int
+    end_days: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class Elapsed(Part):
+    """Each row's time from one of its dates to another, in whole units (정의 표
+    between); NULL when either is."""
+
+    start: PointAt
+    end: PointAt
+    unit: Literal["day", "hour", "minute"]
+
+
+Predicate = _Predicates | SemiJoin | InWindow
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -339,6 +398,10 @@ class TimedAgg(Part):
     shown: bool = True  # False: a denominator, read by an output only
     # Its own rows_in: the rows it counts are those whose subject has (lacks) rows.
     presence: tuple[SemiJoin, ...] = ()
+    # Its own window (정의 표 window): it counts only its rows within it.
+    window: InWindow | None = None
+    # Its value is each row's time between two dates (정의 표 between).
+    elapsed: Elapsed | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.time_dim, BoundColumn):
@@ -355,6 +418,10 @@ class TimelessAgg(Part):
     empty: Empty = Empty()
     shown: bool = True
     presence: tuple[SemiJoin, ...] = ()
+    # Its own window (정의 표 window): it counts only its rows within it.
+    window: InWindow | None = None
+    # Its value is each row's time between two dates (정의 표 between).
+    elapsed: Elapsed | None = None
 
 
 AggMeasure = TimedAgg | TimelessAgg
@@ -850,7 +917,7 @@ def walk_own(node: Part) -> Iterator[Part]:
     """walk, not into the other table's rows a rows_in reads (a SemiJoin's `other`): the
     nodes of the counted rows' own reading."""
     yield node
-    if isinstance(node, SemiJoin | InnerRows):
+    if isinstance(node, SemiJoin | InnerRows | Pick):
         return
     for child in children(node):
         yield from walk_own(child)

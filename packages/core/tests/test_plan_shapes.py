@@ -7,8 +7,18 @@ from datetime import date
 from pathlib import Path
 
 from knoria_core.query.plan import compile_plan
-from knoria_core.query.plan.nodes import EveryPartition, Filter, Gaps, walk
-from knoria_core.query.spec import ColumnRef, Dimension, Gap, Measure, Period, QuerySpec
+from knoria_core.query.plan.nodes import EveryPartition, Filter, Gaps, Pick, walk
+from knoria_core.query.spec import (
+    Between,
+    ColumnRef,
+    DatePoint,
+    Dimension,
+    Gap,
+    Measure,
+    Period,
+    QuerySpec,
+    Window,
+)
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_plan_resolve import SHOP, T
@@ -109,3 +119,77 @@ def test_binned_groups_are_labelled_by_their_range_and_shown_in_range_order():
     got = [tuple(_plain(v) for v in r) for r in _ran(loaded(SHOP, rows), c.sql)]
     assert [n for _, n in got] == [1, 2, 2, 1]
     assert got[0][0] is not None and got[-1][0] is None
+
+
+SIGNUPS = {
+    **ROWS,
+    "dw.orders": [
+        ("20260625", date(2026, 6, 25), None, "u1", "CANCEL", 1.0),
+        ("20260705", date(2026, 7, 5), None, "u1", "OK", 1.0),
+        ("20260720", date(2026, 7, 20), None, "u1", "OK", 1.0),
+        ("20260711", date(2026, 7, 11), None, "u2", "OK", 1.0),
+        ("20260712", date(2026, 7, 12), None, None, "OK", 1.0),
+    ],
+    "dw.users": [("u1", "g1", date(2026, 6, 1)), ("u2", "g1", date(2026, 7, 1))],
+}
+JULY_ORDERS = Period(
+    start=date(2026, 7, 1),
+    end=date(2026, 7, 31),
+    column=ColumnRef(table="dw.orders", column="ordered_on"),
+)
+
+
+def test_the_days_between_two_dates_pick_the_first_row_the_rules_keep():
+    """정의 표 between, point.pick: from the user's signup (its own column) to the user's
+    earliest order, picked among the orders its rules keep in every partition."""
+    between = Between(
+        start=DatePoint(table="dw.users", column="signup_on"),
+        end=DatePoint(table="dw.orders", column="ordered_on", pick="earliest"),
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(table="dw.users", aggregation="avg", label="첫 주문까지", between=between)
+        ],
+    )
+    c = compile_plan(SHOP, spec, today_is=T)
+    [pick] = [n for n in walk(c.plan) if isinstance(n, Pick)]
+    assert any(isinstance(f, Filter) and f.scope == "rule" for f in walk(pick.other))
+    rows = [tuple(_plain(v) for v in r) for r in _ran(loaded(SHOP, SIGNUPS), c.sql)]
+    # u1: 6/1 to 7/5 (the cancelled 6/25 is no order) 34 days; u2: 7/1 to 7/11, 10.
+    assert rows == [(22.0,)]
+    assert "measure.between" in [n.code for n in c.notes]
+
+
+def test_rows_within_days_of_a_picked_date_are_the_rows_counted():
+    """정의 표 window: orders within 7 days of the user's first kept order; an order of no
+    user has no anchor and is not in the window."""
+    window = Window(
+        column=ColumnRef(table="dw.orders", column="ordered_on"),
+        anchor=ColumnRef(table="dw.orders", column="ordered_on"),
+        anchor_pick="earliest",
+        end_days=7,
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.orders", aggregation="count", label="건수")],
+        period=JULY_ORDERS,
+        windows=[window],
+    )
+    c = compile_plan(SHOP, spec, today_is=T)
+    rows = [tuple(_plain(v) for v in r) for r in _ran(loaded(SHOP, SIGNUPS), c.sql)]
+    # u1's anchor is 7/5 (7/5 in, 7/20 out), u2's 7/11 (in).
+    assert rows == [(2,)]
+    assert "window.rows_partial" in [n.code for n in c.notes]
+    alone = spec.model_copy(
+        update={
+            "windows": [],
+            "measures": [
+                *spec.measures,
+                Measure(table="dw.orders", aggregation="count", label="그중", window=window),
+            ],
+        }
+    )
+    c = compile_plan(SHOP, alone, today_is=T)
+    rows = [tuple(_plain(v) for v in r) for r in _ran(loaded(SHOP, SIGNUPS), c.sql)]
+    assert rows == [(4, 2)]
