@@ -88,6 +88,8 @@ export type MetricKnowledge = {
   target_column: string | null;
   filters: MetricFilter[];
   time_column: string | null;
+  /** A ratio: the metric (its id) this one's value is divided by. */
+  divide_by?: string | null;
   unknowns: string[];
   status: 'valid' | 'invalid';
   problems: string[];
@@ -218,8 +220,10 @@ export type Change =
       target_column?: string;
       filters?: MetricFilter[];
       time_column?: string;
+      divide_by?: string;
       clear_target?: boolean;
       clear_time?: boolean;
+      clear_divide_by?: boolean;
     }
   | {
       kind: 'metric.add';
@@ -233,6 +237,7 @@ export type Change =
         target_column?: string | null;
         filters?: MetricFilter[];
         time_column?: string | null;
+        divide_by?: string | null;
       };
     }
   | { kind: 'metric.remove'; metric: string }
@@ -534,6 +539,9 @@ export function describeChange(change: Change, snapshot: KnowledgeSnapshot): str
           }),
         change.time_column &&
           t('knowledge:change.timeTo', { column: columnName(on, change.time_column) }),
+        change.divide_by &&
+          t('knowledge:change.denominatorTo', { metric: metric(change.divide_by) }),
+        change.clear_divide_by && t('knowledge:change.denominatorCleared'),
         change.synonyms && t('knowledge:change.otherNamesTo', { list: change.synonyms.join(', ') }),
         change.description && t('knowledge:change.descriptionEdited'),
       ].filter(Boolean);
@@ -633,8 +641,23 @@ export const AGGREGATION: Record<MetricKnowledge['aggregation'], string> = trans
   'knowledge:aggregation',
 );
 
-/** "결제금액 합계 · 제외유저여부 = N" — a metric's definition in words. */
-export function describeMetric(metric: MetricKnowledge, table: TableKnowledge | undefined): string {
+/**
+ * The metric a ratio is divided by, by its label when the metrics are at hand, else by the
+ * last part of its id.
+ */
+export function denominatorName(id: string, metrics: MetricKnowledge[] = []): string {
+  return metrics.find((m) => m.id === id)?.label || id.split('.').slice(-1)[0];
+}
+
+/**
+ * "금액 합계 · 상태 = 완료 ÷ 회원 수" — a metric's definition in words; a ratio names the
+ * metric it is divided by (`metrics`, all of them, gives that metric's label).
+ */
+export function describeMetric(
+  metric: MetricKnowledge,
+  table: TableKnowledge | undefined,
+  metrics?: MetricKnowledge[],
+): string {
   const label = (name: string) => table?.columns.find((c) => c.name === name)?.label || name;
   const what =
     metric.aggregation === 'count' && !metric.target_column
@@ -643,7 +666,10 @@ export function describeMetric(metric: MetricKnowledge, table: TableKnowledge | 
   const filters = metric.filters.map(
     (f) => `${label(f.column)} ${f.op} ${Array.isArray(f.value) ? f.value.join(', ') : f.value}`,
   );
-  return [what, ...filters].join(' · ');
+  const numerator = [what, ...filters].join(' · ');
+  return metric.divide_by
+    ? `${numerator} ÷ ${denominatorName(metric.divide_by, metrics)}`
+    : numerator;
 }
 
 /**
@@ -740,13 +766,14 @@ export type MetricDifference = { what: string; now: string; proposed: string };
 
 /**
  * What a proposal changes, part by part: the parts a re-analysis compares (how it adds
- * up, over what, under which conditions, by which time). A one-line description can read
- * the same for both when only the time basis moved.
+ * up, over what, under which conditions, by which time, divided by what). A one-line
+ * description can read the same for both when only the time basis moved.
  */
 export function metricDifferences(
   now: MetricKnowledge,
   proposed: MetricKnowledge,
   table: TableKnowledge | undefined,
+  metrics?: MetricKnowledge[],
 ): MetricDifference[] {
   const none = i18n.t('knowledge:difference.none');
   const column = (name: string | null) => (name ? columnName(table, name) : none);
@@ -770,6 +797,10 @@ export function metricDifferences(
     ],
     [i18n.t('knowledge:difference.filters'), conditions],
     [i18n.t('knowledge:difference.time'), (m) => column(m.time_column)],
+    [
+      i18n.t('knowledge:difference.denominator'),
+      (m) => (m.divide_by ? denominatorName(m.divide_by, metrics) : none),
+    ],
   ];
   return parts
     .map(([what, show]) => ({ what, now: show(now), proposed: show(proposed) }))

@@ -15,6 +15,7 @@ import {
   COLUMN_ROLE,
   TABLE_ROLE,
   columnName,
+  denominatorName,
   describeMetric,
   exclusionHeldBack,
   scopeWaits,
@@ -146,6 +147,7 @@ export function TableDetail({
             projectId={snapshot.project_id}
             table={table}
             metrics={metrics}
+            all={snapshot.metrics}
             item={item}
             onToggle={(id) => open('metrics', id === item ? undefined : id)}
           />
@@ -368,12 +370,15 @@ function Metrics({
   projectId,
   table,
   metrics,
+  all,
   item,
   onToggle,
 }: {
   projectId: string;
   table: TableKnowledge;
   metrics: MetricKnowledge[];
+  /** Every metric, for the ones a ratio is divided by. */
+  all: MetricKnowledge[];
   item?: string;
   onToggle: (id: string) => void;
 }) {
@@ -396,6 +401,7 @@ function Metrics({
             projectId={projectId}
             metric={metric}
             table={table}
+            all={all}
             open={item === metric.id}
             onToggle={() => onToggle(metric.id)}
           />
@@ -409,12 +415,14 @@ function MetricItem({
   projectId,
   metric,
   table,
+  all,
   open,
   onToggle,
 }: {
   projectId: string;
   metric: MetricKnowledge;
   table: TableKnowledge;
+  all: MetricKnowledge[];
   open: boolean;
   onToggle: () => void;
 }) {
@@ -426,7 +434,7 @@ function MetricItem({
       <button type="button" className="item-head" aria-expanded={open} onClick={onToggle}>
         <span>
           <strong>{metric.label}</strong>
-          <small>{describeMetric(metric, table)}</small>
+          <small>{describeMetric(metric, table, all)}</small>
         </span>
         {metric.proposed && (
           <GitPullRequestArrow size={14} className="item-flag" aria-label={t('table.proposal')} />
@@ -445,6 +453,12 @@ function MetricItem({
                   : `${column(metric.target_column)} ${AGGREGATION[metric.aggregation]}`}
               </dd>
             </div>
+            {metric.divide_by && (
+              <div>
+                <dt>{t('table.dividedBy')}</dt>
+                <dd>{denominatorName(metric.divide_by, all)}</dd>
+              </div>
+            )}
             {metric.filters.length > 0 && (
               <div>
                 <dt>{t('table.conditions')}</dt>
@@ -483,7 +497,9 @@ function MetricItem({
               {t('table.unused', { list: metric.problems.join(', ') })}
             </p>
           )}
-          {metric.proposed && <ProposalDiff metric={metric} table={table} projectId={projectId} />}
+          {metric.proposed && (
+            <ProposalDiff metric={metric} table={table} metrics={all} projectId={projectId} />
+          )}
           <div className="item-edit">
             {metric.proposed && (
               <>

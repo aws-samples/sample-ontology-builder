@@ -10,6 +10,7 @@ import {
   proposedBy,
   tableTitle,
   type ColumnKnowledge,
+  type MetricKnowledge,
   type Proposal,
   type TableKnowledge,
   type TermKnowledge,
@@ -267,6 +268,7 @@ export function KnowledgeList({
           <Proposals
             projectId={scope.snapshot.project_id}
             proposals={proposalsOf(scope.tables, scope.metrics)}
+            metrics={scope.snapshot.metrics}
             onFocus={onFocus}
           />
         </>
@@ -352,7 +354,7 @@ function Metrics({ scope, words, onFocus }: { scope: KnowledgeScope; words: stri
                   >
                     <span>
                       <strong>{metric.label}</strong>
-                      <small>{describeMetric(metric, table)}</small>
+                      <small>{describeMetric(metric, table, scope.snapshot.metrics)}</small>
                     </span>
                     <ChevronRight size={14} className="item-chevron" aria-hidden="true" />
                   </button>
@@ -576,10 +578,13 @@ function NoValueProposal({
 function Proposals({
   projectId,
   proposals,
+  metrics,
   onFocus,
 }: {
   projectId: string;
   proposals: Proposal[];
+  /** Every metric, for the ones a ratio is divided by. */
+  metrics: MetricKnowledge[];
   onFocus: Go;
 }) {
   const { t } = useTranslation('knowledge');
@@ -620,7 +625,7 @@ function Proposals({
                 </span>
                 <ChevronRight size={14} className="item-chevron" aria-hidden="true" />
               </button>
-              <ProposalDiff metric={p.metric} table={p.table} />
+              <ProposalDiff metric={p.metric} table={p.table} metrics={metrics} />
               <div className="proposal-actions">
                 <DraftButton
                   change={{ kind: 'proposal.accept', metric: p.metric.id }}
