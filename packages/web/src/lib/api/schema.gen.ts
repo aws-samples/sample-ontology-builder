@@ -3468,6 +3468,8 @@ export interface components {
              * @description 포함
              */
             end: string;
+            /** @description 기간을 거는 날짜 컬럼: 임시 집계의 테이블에 날짜 컬럼이 여럿이고 질문이 어느 날짜인지 말할 때 (7월 가입자 → 가입일). 지표는 제 날짜를 쓰므로 비워 둡니다 */
+            column?: components["schemas"]["ColumnRef"] | null;
         };
         /** PreviewResponse */
         PreviewResponse: {
@@ -3832,6 +3834,13 @@ export interface components {
              * @default 1
              */
             after: number;
+            /**
+             * Within
+             * @description 그 테이블의 행을 질문 기간 안에서만 볼지(question), 기간과 상관없이 볼지(ever: 한 번이라도 구매한). 다음 기간(date)을 볼 때는 쓰지 않는다
+             * @default question
+             * @enum {string}
+             */
+            within: "question" | "ever";
         };
         /**
          * ScopeInput

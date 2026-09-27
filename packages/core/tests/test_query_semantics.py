@@ -12,6 +12,7 @@ import duckdb
 import pytest
 import sqlglot
 
+from knoria_core.analysis.athena import QueryResult
 from knoria_core.analysis.interpret import Filter
 from knoria_core.knowledge.model import (
     ColumnKnowledge,
@@ -22,6 +23,7 @@ from knoria_core.knowledge.model import (
     TableKnowledge,
 )
 from knoria_core.query.compiler import compile_spec
+from knoria_core.query.compiler.result import answer_rows
 from knoria_core.query.spec import (
     ColumnRef,
     Condition,
@@ -38,6 +40,29 @@ _TYPES = {"string": "VARCHAR", "double": "DOUBLE", "bigint": "BIGINT", "date": "
 
 def run(snapshot: KnowledgeSnapshot, spec: QuerySpec, rows: dict[str, list[tuple]]) -> list:
     """The spec's answer over `rows` (table id -> rows in column order), as DuckDB gives it."""
+    compiled = compile_spec(snapshot, spec)
+    own, _ = answer_rows(compiled, _ran(loaded(snapshot, rows), compiled.sql))
+    return [tuple(_plain(v) for v in row) for row in own]
+
+
+def on_duck(snapshot: KnowledgeSnapshot, rows: dict[str, list[tuple]]):
+    """`run_sql` for an answer: its SQL run over `rows` in DuckDB, values as text."""
+    db = loaded(snapshot, rows)
+
+    def run_sql(_table: str, sql: str, *_checked: str) -> QueryResult:
+        found = _ran(db, sql)
+        texts = [[None if v is None else str(_plain(v)) for v in row] for row in found]
+        return QueryResult(columns=[], rows=texts, scanned_bytes=0)
+
+    return run_sql
+
+
+def _ran(db, sql: str) -> list:
+    [duck] = sqlglot.transpile(sql, read="trino", write="duckdb")
+    return db.sql(duck).fetchall()
+
+
+def loaded(snapshot: KnowledgeSnapshot, rows: dict[str, list[tuple]]):
     db = duckdb.connect()
     for table in snapshot.tables:
         db.execute(f'CREATE SCHEMA IF NOT EXISTS "{table.database}"')
@@ -48,9 +73,7 @@ def run(snapshot: KnowledgeSnapshot, spec: QuerySpec, rows: dict[str, list[tuple
         for row in rows.get(table.id, []):
             marks = ", ".join("?" for _ in row)
             db.execute(f'INSERT INTO "{table.database}"."{table.name}" VALUES ({marks})', row)
-    sql = compile_spec(snapshot, spec).sql
-    [duck] = sqlglot.transpile(sql, read="trino", write="duckdb")
-    return [tuple(_plain(v) for v in row) for row in db.sql(duck).fetchall()]
+    return db
 
 
 def _plain(value):
@@ -489,3 +512,925 @@ def test_a_name_through_a_composite_key_never_splits_one_code_into_groups():
         }
     )
     assert set(run(shop, both, rows)) == {("PC", None, "b", 2.0), ("PC", "PC 마켓", "a", 1.0)}
+
+
+# Days of July's first week: revenue 1, 100, 2, 200.
+DAYS = {
+    "dw.sales": [
+        ("2026-07-01", "KR", "u1", "N", 1.0),
+        ("2026-07-02", "KR", "u1", "N", 100.0),
+        ("2026-07-03", "KR", "u1", "N", 2.0),
+        ("2026-07-04", "KR", "u1", "N", 200.0),
+    ],
+    "meta.country": [],
+}
+BY_DAY = Dimension(table="dw.sales", column="base_dt", label="일", time_grain="day")
+JULY_FIRST_DAYS = Period(start=date(2026, 7, 1), end=date(2026, 7, 4))
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        [],
+        # A figure made after aggregating goes through the query around it.
+        [Measure(label="비중", derive=Derived(op="share", of=0))],
+    ],
+)
+def test_the_top_days_are_the_highest_ones_shown_in_time_order(extra):
+    from knoria_core.query.spec import Top
+
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.sales.revenue", label="매출"), *extra],
+        dimensions=[BY_DAY],
+        period=JULY_FIRST_DAYS,
+        top=Top(n=2),
+    )
+    found = run(SHOP, spec, DAYS)
+    assert [(row[0], row[1]) for row in found] == [
+        (date(2026, 7, 2), 100.0),
+        (date(2026, 7, 4), 200.0),
+    ]
+
+
+def test_the_lowest_days_are_the_lowest_ones_and_offset_skips_by_rank():
+    from knoria_core.query.spec import Top
+
+    lowest = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.sales.revenue", label="매출")],
+        dimensions=[BY_DAY],
+        period=JULY_FIRST_DAYS,
+        top=Top(n=2, lowest=True),
+    )
+    assert [row[1] for row in run(SHOP, lowest, DAYS)] == [1.0, 2.0]
+    second = lowest.model_copy(update={"top": Top(n=1), "offset": 1})
+    assert [row[1] for row in run(SHOP, second, DAYS)] == [100.0]
+
+
+def test_without_top_a_breakdown_reads_by_rank_and_a_series_by_time():
+    by_country = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.sales.revenue", label="매출")],
+        dimensions=[Dimension(table="dw.sales", column="country_cd", label="국가")],
+    )
+    assert [row[-1] for row in run(SHOP, by_country, SHOP_ROWS)] == [14.0, 7.0, 3.0, 2.0]
+    series = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.sales.revenue", label="매출")],
+        dimensions=[BY_DAY],
+        period=JULY_FIRST_DAYS,
+    )
+    assert [row[0] for row in run(SHOP, series, DAYS)] == [date(2026, 7, d) for d in range(1, 5)]
+
+
+# Orders placed and shipped on different days: two figures, each counted by its own date.
+ORDERS = table(
+    "dw.orders",
+    [
+        column("order_id", "string", "identifier"),
+        column("ordered_on", "date", "time"),
+        column("shipped_on", "date", "time"),
+        column("amt", "double", "measure"),
+    ],
+)
+ORDERED = MetricKnowledge(
+    id="dw.orders.ordered",
+    name="ordered",
+    label="주문액",
+    table="dw.orders",
+    aggregation="sum",
+    target_column="amt",
+    time_column="ordered_on",
+)
+SHIPPED = MetricKnowledge(
+    id="dw.orders.shipped",
+    name="shipped",
+    label="출고 건수",
+    table="dw.orders",
+    aggregation="count",
+    target_column=None,
+    time_column="shipped_on",
+)
+TRADE = snapshot([ORDERS], metrics=[ORDERED, SHIPPED])
+TRADE_ROWS = {
+    "dw.orders": [
+        ("o1", date(2026, 6, 28), date(2026, 7, 2), 10.0),  # ordered in June, shipped in July
+        ("o2", date(2026, 7, 3), date(2026, 7, 5), 20.0),
+        ("o3", date(2026, 7, 30), date(2026, 8, 2), 40.0),  # ordered in July, shipped in August
+        ("o4", date(2026, 6, 20), date(2026, 7, 9), 80.0),  # ordered in June, shipped in July
+    ]
+}
+JULY = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+
+
+def test_two_figures_of_one_table_are_each_counted_by_their_own_date():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(metric="dw.orders.ordered", label="주문액"),
+            Measure(metric="dw.orders.shipped", label="출고 건수"),
+        ],
+        period=JULY,
+    )
+    # July's orders: o2 and o3 (60); July's shipments: o1, o2 and o4 (3).
+    assert run(TRADE, spec, TRADE_ROWS) == [(60.0, 3)]
+    alone = spec.model_copy(update={"measures": [spec.measures[1]]})
+    assert run(TRADE, alone, TRADE_ROWS) == [(3,)]
+
+
+def test_a_count_on_a_table_of_several_dates_is_asked_which_date_unless_it_is_said():
+    from knoria_core.query.compiler import CompileError
+    from knoria_core.query.spec import ColumnRef
+
+    count = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.orders", aggregation="count", label="건수")],
+        period=JULY,
+    )
+    with pytest.raises(CompileError, match="shipped_on"):
+        compile_spec(TRADE, count)
+    said = count.model_copy(
+        update={
+            "period": JULY.model_copy(
+                update={"column": ColumnRef(table="dw.orders", column="shipped_on")}
+            )
+        }
+    )
+    assert run(TRADE, said, TRADE_ROWS) == [(3,)]
+    # A breakdown by one of the dates says which.
+    by_day = count.model_copy(
+        update={
+            "dimensions": [
+                Dimension(
+                    table="dw.orders", column="ordered_on", label="주문일", time_grain="month"
+                )
+            ]
+        }
+    )
+    assert run(TRADE, by_day, TRADE_ROWS) == [(date(2026, 7, 1), 2)]
+
+
+# A player the player master does not hold yet (a late load) logged in and paid.
+GAMERS = table("g.players", [column("player_id", "string", "identifier")], role="dimension")
+LOGINS = table(
+    "g.logins",
+    [column("login_on", "date", "time"), column("player_id", "string", "identifier")],
+)
+PAID = table(
+    "g.purchases",
+    [column("paid_on", "date", "time"), column("player_id", "string", "identifier")],
+)
+PLAYED = snapshot(
+    [GAMERS, LOGINS, PAID],
+    [
+        join("g.logins", "g.players", ("player_id", "player_id")),
+        join("g.purchases", "g.players", ("player_id", "player_id")),
+    ],
+)
+PLAYED_ROWS = {
+    "g.players": [("u1",)],
+    "g.logins": [(date(2026, 7, 5), "u1"), (date(2026, 7, 5), "u2")],
+    "g.purchases": [(date(2026, 7, 6), "u1"), (date(2026, 7, 6), "u2")],
+}
+
+
+@pytest.mark.parametrize("present, players", [(True, 2), (False, 0)])
+def test_whether_a_subject_has_rows_elsewhere_does_not_hang_on_its_master_row(present, players):
+    from knoria_core.query.spec import RowsIn
+
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                table="g.logins", column="player_id", aggregation="count_distinct", label="접속자"
+            )
+        ],
+        rows_in=[RowsIn(table="g.purchases", present=present)],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+    )
+    assert run(PLAYED, spec, PLAYED_ROWS) == [(players,)]
+
+
+# Purchases leave out refunded ones; a purchase long before July is not July's.
+BUYERS = table(
+    "g.players",
+    [column("player_id", "string", "identifier")],
+    role="dimension",
+    key_columns=["player_id"],
+    key_verified=True,
+)
+VISITS = table(
+    "g.logins",
+    [column("login_on", "date", "time"), column("player_id", "string", "identifier")],
+)
+BOUGHT = table(
+    "g.purchases",
+    [
+        column("paid_on", "date", "time"),
+        column("player_id", "string", "identifier"),
+        column("status", "string", "code", excludes_rows_when="REFUND"),
+    ],
+)
+SHOPPING = snapshot(
+    [BUYERS, VISITS, BOUGHT],
+    [
+        join("g.logins", "g.players", ("player_id", "player_id")),
+        join("g.purchases", "g.players", ("player_id", "player_id")),
+    ],
+)
+SHOPPING_ROWS = {
+    "g.players": [("u1",), ("u2",), ("u3",)],
+    "g.logins": [(date(2026, 7, 5), "u1"), (date(2026, 7, 5), "u2"), (date(2026, 7, 5), "u3")],
+    "g.purchases": [
+        (date(2026, 7, 6), "u1", "PAID"),
+        (date(2026, 7, 6), "u2", "REFUND"),  # only a refunded purchase
+        (date(2025, 1, 1), "u3", "PAID"),  # a purchase a year and a half before
+    ],
+}
+
+
+@pytest.mark.parametrize("within, buyers", [("question", 1), ("ever", 2)])
+def test_rows_elsewhere_are_counted_by_that_table_s_rules_and_the_question_s_period(within, buyers):
+    from knoria_core.query.spec import RowsIn
+
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                table="g.logins", column="player_id", aggregation="count_distinct", label="접속자"
+            )
+        ],
+        rows_in=[RowsIn(table="g.purchases", within=within)],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+    )
+    # A refund is never a purchase; "ever" reads every period, the question's reads July.
+    assert run(SHOPPING, spec, SHOPPING_ROWS) == [(buyers,)]
+
+
+# Two payers on two platforms; u1 pays on both, on the 1st and the 3rd.
+PAY = table(
+    "dw.pay",
+    [
+        column("paid_on", "date", "time"),
+        column("guid", "string", "identifier"),
+        column("platform", "string", "code"),
+        column("amt", "double", "measure"),
+    ],
+)
+PAY_METRICS = [
+    MetricKnowledge(
+        id="dw.pay.payers",
+        name="payers",
+        label="결제자",
+        table="dw.pay",
+        aggregation="count_distinct",
+        target_column="guid",
+        time_column="paid_on",
+    ),
+    MetricKnowledge(
+        id="dw.pay.revenue",
+        name="revenue",
+        label="매출",
+        table="dw.pay",
+        aggregation="sum",
+        target_column="amt",
+        time_column="paid_on",
+    ),
+    MetricKnowledge(
+        id="dw.pay.arppu",
+        name="arppu",
+        label="ARPPU",
+        table="dw.pay",
+        aggregation="sum",
+        target_column="amt",
+        time_column="paid_on",
+        divide_by="dw.pay.payers",
+    ),
+]
+PAYING = snapshot([PAY], metrics=PAY_METRICS)
+PAY_ROWS = {
+    "dw.pay": [
+        (date(2026, 7, 1), "u1", "aos", 100.0),
+        (date(2026, 7, 1), "u2", "ios", 100.0),
+        (date(2026, 7, 3), "u1", "ios", 100.0),
+    ]
+}
+PAY_DAYS = Period(start=date(2026, 7, 1), end=date(2026, 7, 3))
+PAY_BY_DAY = Dimension(table="dw.pay", column="paid_on", label="일", time_grain="day")
+PAY_BY_PLATFORM = Dimension(table="dw.pay", column="platform", label="플랫폼")
+
+
+def _pay(*measures, dimensions=(PAY_BY_DAY,)):
+    return QuerySpec(
+        answerable=True, measures=list(measures), dimensions=list(dimensions), period=PAY_DAYS
+    )
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        # Distinct payers day by day do not add up to the payers so far, nor share a total.
+        _pay(
+            Measure(metric="dw.pay.payers", label="결제자"),
+            Measure(label="누적", derive=Derived(op="running_total", of=0)),
+        ),
+        _pay(
+            Measure(table="dw.pay", column="guid", aggregation="count_distinct", label="결제자"),
+            Measure(label="비중", derive=Derived(op="share", of=0)),
+            dimensions=(PAY_BY_PLATFORM,),
+        ),
+        _pay(
+            Measure(metric="dw.pay.arppu", label="ARPPU"),
+            Measure(label="비중", derive=Derived(op="share", of=0)),
+            dimensions=(PAY_BY_PLATFORM,),
+        ),
+        # AOS payers and iOS payers: one person paying on both is not two.
+        _pay(
+            Measure(
+                metric="dw.pay.payers",
+                label="AOS",
+                filters=[Condition(table="dw.pay", column="platform", op="=", value="aos")],
+            ),
+            Measure(
+                metric="dw.pay.payers",
+                label="iOS",
+                filters=[Condition(table="dw.pay", column="platform", op="=", value="ios")],
+            ),
+            Measure(label="합", derive=Derived(op="sum", of=0, other=1)),
+        ),
+    ],
+)
+def test_a_figure_that_does_not_add_up_is_not_added_up_again(spec):
+    from knoria_core.query.compiler import CompileError
+
+    with pytest.raises(CompileError, match="더할 수 없는"):
+        compile_spec(PAYING, spec)
+
+
+def test_figures_that_add_up_are_shared_and_run_and_an_empty_day_is_zero_only_for_counts():
+    shares = _pay(
+        Measure(metric="dw.pay.revenue", label="매출"),
+        Measure(label="비중", derive=Derived(op="share", of=0)),
+        dimensions=(PAY_BY_PLATFORM,),
+    )
+    assert sorted(run(PAYING, shares, PAY_ROWS)) == [
+        ("aos", 100.0, 0.333333),
+        ("ios", 200.0, 0.666667),
+    ]
+    running = _pay(
+        Measure(metric="dw.pay.revenue", label="매출"),
+        Measure(label="누적", derive=Derived(op="running_total", of=0)),
+    )
+    # A running total alone is shown on the days it has rows: it is the same there.
+    assert [row[-1] for row in run(PAYING, running, PAY_ROWS)] == [200.0, 300.0]
+    filled = Dimension(table="dw.pay", column="paid_on", label="일", time_grain="day", fill=True)
+    payers = _pay(Measure(metric="dw.pay.payers", label="결제자"), dimensions=(filled,))
+    assert [row[1] for row in run(PAYING, payers, PAY_ROWS)] == [2, 0, 1]
+    average = _pay(
+        Measure(table="dw.pay", column="amt", aggregation="avg", label="평균"), dimensions=(filled,)
+    )
+    # A day with no payment has no average, not an average of 0.
+    assert [row[1] for row in run(PAYING, average, PAY_ROWS)] == [100.0, None, 100.0]
+
+
+def test_distinct_subjects_each_on_one_row_add_up_and_are_shared():
+    members = table(
+        "dw.members",
+        [column("player_id", "string", "identifier"), column("channel", "string", "code")],
+        role="dimension",
+        key_columns=["player_id"],
+        key_verified=True,
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                table="dw.members", column="player_id", aggregation="count_distinct", label="수"
+            ),
+            Measure(label="비중", derive=Derived(op="share", of=0)),
+        ],
+        dimensions=[Dimension(table="dw.members", column="channel", label="채널")],
+    )
+    rows = {"dw.members": [("u1", "ads"), ("u2", "ads"), ("u3", "organic"), ("u4", "ads")]}
+    assert sorted(run(snapshot([members]), spec, rows)) == [("ads", 3, 0.75), ("organic", 1, 0.25)]
+
+
+# Monthly revenue with an empty March, and a month before the question's period.
+MONTHLY = {
+    "dw.pay": [
+        (date(2026, 1, 10), "u1", "aos", 50.0),  # before the period: what February follows
+        (date(2026, 2, 10), "u1", "aos", 100.0),
+        (date(2026, 4, 10), "u1", "aos", 300.0),  # March has nothing
+        (date(2026, 4, 11), "u2", "ios", 30.0),
+    ]
+}
+FEB_TO_APR = Period(start=date(2026, 2, 1), end=date(2026, 4, 30))
+BY_MONTH = Dimension(table="dw.pay", column="paid_on", label="월", time_grain="month")
+
+
+def _monthly(derived, dimensions=(BY_MONTH,)):
+    return QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.pay.revenue", label="매출"), derived],
+        dimensions=list(dimensions),
+        period=FEB_TO_APR,
+    )
+
+
+def test_the_month_before_is_the_calendar_month_before_even_when_it_is_empty_or_outside():
+    previous = run(
+        PAYING, _monthly(Measure(label="전월", derive=Derived(op="previous", of=0))), MONTHLY
+    )
+    # February follows January (outside the period); April follows an empty March, read
+    # and not shown: no row of it is asked for (fill).
+    assert previous == [
+        (date(2026, 2, 1), 100.0, 50.0),
+        (date(2026, 4, 1), 330.0, 0.0),
+    ]
+
+
+def test_a_moving_average_reads_the_months_before_the_period_and_the_empty_ones():
+    moving = run(
+        PAYING,
+        _monthly(Measure(label="2개월 평균", derive=Derived(op="moving_average", of=0, periods=2))),
+        MONTHLY,
+    )
+    # April's is of an empty March and itself.
+    assert [row[-1] for row in moving] == [75.0, 165.0]
+
+
+def test_the_month_before_is_found_within_each_group_of_another_breakdown():
+    by_platform = run(
+        PAYING,
+        _monthly(
+            Measure(label="전월", derive=Derived(op="previous", of=0)),
+            dimensions=(BY_MONTH, PAY_BY_PLATFORM),
+        ),
+        MONTHLY,
+    )
+    aos = [row for row in by_platform if row[1] == "aos"]
+    assert [(row[0], row[2], row[3]) for row in aos] == [
+        (date(2026, 2, 1), 100.0, 50.0),
+        (date(2026, 4, 1), 300.0, 0.0),
+    ]
+
+
+def test_what_is_read_back_for_one_figure_changes_no_other():
+    plain = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.pay.revenue", label="매출")],
+        dimensions=[BY_MONTH],
+        period=FEB_TO_APR,
+    )
+    alone = run(PAYING, plain, MONTHLY)
+    with_more = run(
+        PAYING,
+        plain.model_copy(
+            update={
+                "measures": [
+                    *plain.measures,
+                    Measure(label="누적", derive=Derived(op="running_total", of=0)),
+                    Measure(
+                        label="2개월 평균", derive=Derived(op="moving_average", of=0, periods=2)
+                    ),
+                ]
+            }
+        ),
+        MONTHLY,
+    )
+    # The months and their revenue are the same; the running total starts with February.
+    assert [(row[0], row[1]) for row in with_more] == sorted(alone)
+    assert [row[2] for row in with_more] == [100.0, 430.0]
+    assert [row[3] for row in with_more] == [75.0, 165.0]
+
+
+# Days written as 20260701: a date column of text that is not ISO.
+COMPACT = table(
+    "dw.csales",
+    [
+        column("paymt_dt", "string", "time"),
+        column("guid", "string", "identifier"),
+        column("amt", "double", "measure"),
+    ],
+)
+COMPACT_REVENUE = MetricKnowledge(
+    id="dw.csales.revenue",
+    name="revenue",
+    label="매출",
+    table="dw.csales",
+    aggregation="sum",
+    target_column="amt",
+    time_column="paymt_dt",
+)
+COMPACT_SHOP = snapshot([COMPACT], metrics=[COMPACT_REVENUE])
+COMPACT_ROWS = {
+    "dw.csales": [("20260701", "u1", 10.0), ("20260702", "u2", 20.0), ("20260801", "u1", 5.0)]
+}
+
+
+def test_days_written_without_dashes_are_read_as_days_in_a_period_and_a_trend():
+    july = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.csales.revenue", label="매출")],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+    )
+    assert run(COMPACT_SHOP, july, COMPACT_ROWS) == [(30.0,)]
+    daily = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.csales.revenue", label="매출")],
+        dimensions=[Dimension(table="dw.csales", column="paymt_dt", label="일", time_grain="day")],
+    )
+    assert run(COMPACT_SHOP, daily, COMPACT_ROWS) == [
+        (date(2026, 7, 1), 10.0),
+        (date(2026, 7, 2), 20.0),
+        (date(2026, 8, 1), 5.0),
+    ]
+
+
+def test_a_funnel_over_days_written_without_dashes_counts_its_steps():
+    from knoria_core.query.spec import Funnel, Step
+
+    spec = QuerySpec(
+        answerable=True,
+        funnel=Funnel(
+            table="dw.csales",
+            subject="guid",
+            time="paymt_dt",
+            steps=[
+                Step(label="첫 결제"),
+                Step(
+                    label="작은 결제",
+                    filters=[Condition(table="dw.csales", column="amt", op="<", value="10")],
+                ),
+            ],
+        ),
+    )
+    # Step, label, subjects reached, the share of the first step: u1's 20260801 payment
+    # is after its first, 20260701; u2 has no other.
+    assert [row[2] for row in run(COMPACT_SHOP, spec, COMPACT_ROWS)] == [2, 1]
+
+
+# A daily snapshot: every user is a row on each of three days.
+DAILY_USERS = table(
+    "dw.daily_users",
+    [
+        column("base_dt", "string", "time", partition_key=True),
+        column("guid", "string", "identifier"),
+        column("signup_date", "date", "time"),
+        column("grade", "string", "code"),
+    ],
+    role="snapshot",
+    temporal_partition_keys=["base_dt"],
+    latest_partition={"base_dt": "2026-07-03"},
+)
+SNAP = snapshot([DAILY_USERS])
+SNAP_ROWS = {
+    "dw.daily_users": [
+        (d, g, date(2026, 6, 20), "VIP")
+        for d in ("2026-07-01", "2026-07-02", "2026-07-03")
+        for g in ("u1", "u2")
+    ]
+}
+
+
+def test_a_snapshot_counts_its_rows_once_not_once_a_day():
+    signups = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.daily_users", aggregation="count", label="가입자")],
+        dimensions=[
+            Dimension(
+                table="dw.daily_users", column="signup_date", label="가입월", time_grain="month"
+            )
+        ],
+    )
+    assert run(SNAP, signups, SNAP_ROWS) == [(date(2026, 6, 1), 2)]
+    vip_july = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.daily_users", aggregation="count", label="VIP 수")],
+        filters=[Condition(table="dw.daily_users", column="grade", op="=", value="VIP")],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+    )
+    assert run(SNAP, vip_july, SNAP_ROWS) == [(2,)]
+    by_month = vip_july.model_copy(
+        update={
+            "dimensions": [
+                Dimension(table="dw.daily_users", column="base_dt", label="월", time_grain="month")
+            ]
+        }
+    )
+    assert run(SNAP, by_month, SNAP_ROWS) == [(date(2026, 7, 1), 2)]
+
+
+def test_distinct_subjects_of_a_snapshot_over_days_are_the_subjects_of_any_day():
+    # Distinct users over July's days: each once, whatever day (a monthly active count).
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                table="dw.daily_users", column="guid", aggregation="count_distinct", label="유저"
+            )
+        ],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+    )
+    assert run(SNAP, spec, SNAP_ROWS) == [(2,)]
+
+
+EVENTS = table(
+    "f.events",
+    [
+        column("at", "timestamp", "time"),
+        column("user_id", "string", "identifier"),
+        column("name", "string", "code"),
+    ],
+)
+EVENTED = snapshot([EVENTS])
+
+
+def _funnel(*names):
+    from knoria_core.query.spec import Funnel, Step
+
+    return QuerySpec(
+        answerable=True,
+        funnel=Funnel(
+            table="f.events",
+            subject="user_id",
+            time="at",
+            steps=[
+                Step(label=n, filters=[Condition(table="f.events", column="name", op="=", value=n)])
+                for n in names
+            ],
+        ),
+    )
+
+
+def test_a_funnel_step_is_reached_by_its_first_row_after_the_step_before():
+    rows = {
+        "f.events": [
+            # u1 viewed before signing up, then again after: it reaches every step.
+            (datetime(2026, 7, 1, 9), "u1", "view"),
+            (datetime(2026, 7, 1, 10), "u1", "signup"),
+            (datetime(2026, 7, 1, 11), "u1", "view"),
+            (datetime(2026, 7, 1, 12), "u1", "purchase"),
+            (datetime(2026, 7, 1, 10), "u2", "signup"),
+            (datetime(2026, 7, 1, 11), "u2", "view"),
+            (datetime(2026, 7, 1, 12), "u2", "purchase"),
+            # u3 bought before signing up and never after: it stops at the sign-up.
+            (datetime(2026, 7, 1, 8), "u3", "purchase"),
+            (datetime(2026, 7, 1, 10), "u3", "signup"),
+        ]
+    }
+    got = run(EVENTED, _funnel("signup", "view", "purchase"), rows)
+    assert [row[2] for row in got] == [3, 2, 2]
+
+
+def test_a_step_repeating_the_one_before_is_another_row_after_it():
+    rows = {
+        "f.events": [
+            (datetime(2026, 7, 1, 10), "u1", "purchase"),
+            (datetime(2026, 7, 2, 10), "u1", "purchase"),  # a second purchase
+            (datetime(2026, 7, 1, 10), "u2", "purchase"),  # one only
+        ]
+    }
+    got = run(EVENTED, _funnel("purchase", "purchase"), rows)
+    assert [row[2] for row in got] == [2, 1]
+
+
+def test_a_funnel_refuses_what_it_would_leave_out():
+    from knoria_core.query.compiler import CompileError
+    from knoria_core.query.spec import RowsIn
+
+    spec = _funnel("signup", "purchase")
+    with pytest.raises(CompileError):
+        compile_spec(
+            EVENTED,
+            spec.model_copy(
+                update={"filters": [Condition(table="dw.sales", column="amt", op=">", value="0")]}
+            ),
+        )
+    with pytest.raises(CompileError):
+        compile_spec(EVENTED, spec.model_copy(update={"rows_in": [RowsIn(table="f.events")]}))
+
+
+def test_a_return_rate_over_a_next_period_the_data_holds_in_part_says_so():
+    from knoria_core.query.spec import ColumnRef, RowsIn
+
+    logins = table(
+        "g.logins",
+        [
+            column("base_dt", "string", "time", partition_key=True),
+            column("player_id", "string", "identifier"),
+        ],
+        temporal_partition_keys=["base_dt"],
+        latest_partition={"base_dt": "2026-08-02"},
+    )
+    back = RowsIn(
+        table="g.logins",
+        date="base_dt",
+        of=ColumnRef(table="g.logins", column="base_dt"),
+        grain="month",
+        after=1,
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                table="g.logins", column="player_id", aggregation="count_distinct", label="7월"
+            ),
+            Measure(
+                table="g.logins",
+                column="player_id",
+                aggregation="count_distinct",
+                label="8월 복귀",
+                rows_in=[back],
+            ),
+        ],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+    )
+    said = [n.code for n in compile_spec(snapshot([logins]), spec).notes]
+    assert "rows_in.partial" in said
+
+
+@pytest.mark.parametrize(
+    "measure, reason",
+    [
+        (
+            Measure(
+                metric="dw.pay.revenue",
+                label="간격",
+                gap={"by": "paid_on", "per": "guid", "unit": "day"},
+            ),
+            "지표",
+        ),
+        (
+            Measure(
+                table="dw.pay",
+                aggregation="avg",
+                label="간격",
+                gap={"by": "paid_on", "per": "guid", "unit": "day"},
+                between={
+                    "start": {"table": "dw.pay", "column": "paid_on"},
+                    "end": {"table": "dw.pay", "column": "paid_on"},
+                    "unit": "day",
+                },
+            ),
+            "간격",
+        ),
+        (
+            Measure(label="전월", derive=Derived(op="previous", of=0), period_shift="previous"),
+            "파생",
+        ),
+    ],
+)
+def test_a_measure_whose_fields_would_be_left_out_is_refused(measure, reason):
+    from knoria_core.query.compiler import CompileError
+
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.pay.revenue", label="매출"), measure],
+        dimensions=[BY_MONTH],
+        period=FEB_TO_APR,
+    )
+    with pytest.raises(CompileError, match=reason):
+        compile_spec(PAYING, spec)
+
+
+def test_a_breakdown_both_binned_and_timed_is_refused():
+    from knoria_core.query.compiler import CompileError
+
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.pay.revenue", label="매출")],
+        dimensions=[
+            Dimension(table="dw.pay", column="amt", label="금액대", bins=[0, 100], time_grain="day")
+        ],
+    )
+    with pytest.raises(CompileError):
+        compile_spec(PAYING, spec)
+
+
+def test_equals_a_list_keeps_every_value_listed():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.pay.revenue", label="매출")],
+        filters=[Condition(table="dw.pay", column="platform", op="=", value=["aos", "ios"])],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 3)),
+    )
+    assert run(PAYING, spec, PAY_ROWS) == [(300.0,)]
+    apart = spec.model_copy(
+        update={
+            "filters": [Condition(table="dw.pay", column="platform", op="!=", value=["aos", "ios"])]
+        }
+    )
+    assert run(PAYING, apart, PAY_ROWS) == [(None,)]
+
+
+def test_a_question_over_an_inner_one_keeps_its_period():
+    from knoria_core.query.spec import InnerQuery
+
+    per_payer = InnerQuery(
+        measures=[Measure(table="dw.pay", column="amt", aggregation="sum", label="결제액")],
+        dimensions=[Dimension(table="dw.pay", column="guid", label="결제자")],
+    )
+    spec = QuerySpec(
+        answerable=True,
+        over=per_payer,
+        measures=[Measure(table="over", column="m0", aggregation="avg", label="1인당")],
+        period=Period(start=date(2026, 7, 3), end=date(2026, 7, 3)),
+    )
+    # Only the 3rd: u1's 100.
+    assert run(PAYING, spec, PAY_ROWS) == [(100.0,)]
+
+
+# Revenue beside refunds, met on the month: the drill-across shape with the rest.
+REFUNDS = table(
+    "dw.refunds",
+    [
+        column("refunded_on", "date", "time"),
+        column("guid", "string", "identifier"),
+        column("amt", "double", "measure"),
+    ],
+)
+REFUNDED = MetricKnowledge(
+    id="dw.refunds.refunded",
+    name="refunded",
+    label="환불",
+    table="dw.refunds",
+    aggregation="sum",
+    target_column="amt",
+    time_column="refunded_on",
+)
+BOTH = snapshot([PAY, REFUNDS], metrics=[*PAY_METRICS, REFUNDED])
+BOTH_ROWS = {
+    "dw.pay": MONTHLY["dw.pay"],
+    "dw.refunds": [(date(2026, 1, 20), "u1", 5.0), (date(2026, 4, 5), "u1", 7.0)],
+}
+TWO_FIGURES = QuerySpec(
+    answerable=True,
+    measures=[
+        Measure(metric="dw.pay.revenue", label="매출"),
+        Measure(metric="dw.refunds.refunded", label="환불"),
+    ],
+    dimensions=[BY_MONTH],
+    period=FEB_TO_APR,
+)
+
+
+def test_figures_of_two_tables_are_ranked_and_read_along_time_like_one():
+    from knoria_core.query.spec import Top
+
+    top = run(BOTH, TWO_FIGURES.model_copy(update={"top": Top(n=1)}), BOTH_ROWS)
+    assert [(row[1], row[2]) for row in top] == [(330.0, 7.0)]
+    moving = run(
+        BOTH,
+        TWO_FIGURES.model_copy(
+            update={
+                "measures": [
+                    *TWO_FIGURES.measures,
+                    Measure(
+                        label="환불 2개월", derive=Derived(op="moving_average", of=1, periods=2)
+                    ),
+                ]
+            }
+        ),
+        BOTH_ROWS,
+    )
+    # February reads January's refund back; March has none of either, and is no row.
+    assert [row[-1] for row in moving] == [2.5, 3.5]
+
+
+def test_a_moving_average_over_days_written_without_dashes_reads_the_day_before():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(metric="dw.csales.revenue", label="매출"),
+            Measure(label="2일 평균", derive=Derived(op="moving_average", of=0, periods=2)),
+        ],
+        dimensions=[Dimension(table="dw.csales", column="paymt_dt", label="일", time_grain="day")],
+        period=Period(start=date(2026, 7, 2), end=date(2026, 7, 3)),
+    )
+    # 7/3 has no rows: read as 0 for what follows it, and no row of the answer.
+    assert run(COMPACT_SHOP, spec, COMPACT_ROWS) == [(date(2026, 7, 2), 20.0, 15.0)]
+
+
+def test_a_breakdown_by_rows_elsewhere_does_not_hang_on_the_master_row_either():
+    from knoria_core.query.spec import RowsIn
+
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                table="g.logins", column="player_id", aggregation="count_distinct", label="접속자"
+            )
+        ],
+        dimensions=[
+            Dimension(
+                table="g.logins",
+                column="player_id",
+                label="구매",
+                rows_in=RowsIn(table="g.purchases"),
+            )
+        ],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+    )
+    assert run(PLAYED, spec, PLAYED_ROWS) == [("있음", 2)]

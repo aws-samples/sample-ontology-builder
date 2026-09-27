@@ -9,11 +9,26 @@ the counted rows; the subject has rows there when the join finds its key.
 """
 
 from dataclasses import dataclass
+from datetime import timedelta
 
 from sqlglot import exp
 
-from knoria_core.query.compiler.dates import as_day, bucket, grain_start
+from knoria_core.knowledge.sql import (
+    exclusions,
+    inherited_exclusion_conditions,
+    newest_partition,
+)
+from knoria_core.query.compiler.dates import (
+    as_day,
+    bucket,
+    grain_start,
+    partitions_within,
+    within,
+)
 from knoria_core.query.compiler.knowledge import (
+    date_of,
+    labelled,
+    may_be_empty,
     newest_day,
     own_conditions,
     table_label,
@@ -32,12 +47,19 @@ _GRAIN_WORD = {"day": "일", "week": "주", "month": "달"}
 
 @dataclass(frozen=True)
 class Found:
-    """Where the subject has rows: `has` holds for a row whose subject does."""
+    """Where the subject has rows: `has` holds for a row whose subject does (or, asked
+    without, does not); `known` for a row that has a subject at all. A row whose key is
+    empty is neither with rows nor without them."""
 
     has: exp.Expression
+    known: exp.Expression
     # The subject's table, and "N periods later" when it was asked.
     subject: str
     later: Note | str
+    # Which of the other table's rows were read: the question's period, or every one.
+    said: Note | None = None
+    # The rows of no subject, left out of those without rows there (and of a breakdown).
+    unknown: Note | None = None
 
 
 def join_elsewhere(
@@ -56,22 +78,26 @@ def join_elsewhere(
                 f"{period.end}의 {elsewhere.after}{_GRAIN_WORD[elsewhere.grain]} 뒤({after}~)는 "
                 "아직 없습니다. 끝난 기간으로 답하고 그렇다고 말하세요."
             )
-    child, subject, key = tie_or_refuse(
+    tied = tie_or_refuse(
         snapshot, rows.base.id, other.id, elsewhere.subject, counted, "행이 있는지 볼"
     )
+    child = tied.other
     alias = rows.names("h")
-    keys: list[exp.Expression] = [exp.alias_(col(None, child), "k")]
-    on: list[exp.Expression] = [exp.EQ(this=col(alias, "k"), expression=rows.column(subject, key))]
+    # The other table's rows as that table counts them: its rules, its partitions.
+    read = rows.names("x")
+    keys: list[exp.Expression] = [exp.alias_(col(read, child), "k")]
+    mine = rows.column(tied.table, tied.column)
+    on: list[exp.Expression] = [exp.EQ(this=col(alias, "k"), expression=mine)]
     later: Note | str = ""
     if elsewhere.date:
         if elsewhere.of is None:
             raise CompileError("다음 기간을 보려면 이 행의 날짜(of)가 필요합니다.")
         grain = elsewhere.grain
         keys.append(
-            exp.alias_(bucket(grain, as_day(other, elsewhere.date, col(None, elsewhere.date))), "p")
+            exp.alias_(bucket(grain, as_day(other, elsewhere.date, col(read, elsewhere.date))), "p")
         )
         own = elsewhere.of
-        mine = as_day(snapshot.table(own.table), own.column, rows.column(own.table, own.column))
+        day = as_day(snapshot.table(own.table), own.column, rows.column(own.table, own.column))
         on.append(
             exp.EQ(
                 this=col(alias, "p"),
@@ -79,24 +105,74 @@ def join_elsewhere(
                     "date_add(:g, :n, :d)",
                     g=string(grain),
                     n=number(elsewhere.after),
-                    d=bucket(grain, mine),
+                    d=bucket(grain, day),
                 ),
             )
         )
         later = note(f"later.{grain}", n=elsewhere.after)
     kept = [
-        exp.not_(exp.Is(this=col(None, child), expression=exp.Null())),
-        *own_conditions(snapshot, other.id, elsewhere.filters, None),
+        exp.not_(exp.Is(this=col(read, child), expression=exp.Null())),
+        *own_conditions(snapshot, other.id, elsewhere.filters, read),
+        *exclusions(snapshot, other, read),
+        *inherited_exclusion_conditions(snapshot, other, read, rows.names),
     ]
+    said = None
+    if elsewhere.date and period and newest:
+        # The periods after the question's the data holds only in part: fewer come back.
+        last = grain_start(period.end, elsewhere.grain, elsewhere.after + 1) - timedelta(days=1)
+        if newest < last:
+            said = note(
+                "rows_in.partial",
+                other=table_label(snapshot, other.id),
+                end=str(last),
+                newest=str(newest),
+            )
+    if not elsewhere.date:
+        named = table_label(snapshot, other.id)
+        if elsewhere.within == "ever":
+            # Every row, a snapshot's every day too, whatever the question's period.
+            if period or (other.role == "snapshot" and other.latest_partition):
+                said = note("rows_in.ever", other=named)
+        elif period:
+            day = date_of(snapshot, other, period)
+            dated = [within(other, read, day, period.start, period.end)] if day else []
+            dated += [
+                partitions_within(other, read, key, period.start, period.end)
+                for key in other.temporal_partition_keys
+                if key != day
+            ]
+            kept += dated
+            said = (
+                note("rows_in.within", other=named, start=str(period.start), end=str(period.end))
+                if dated
+                else note("rows_in.undated", other=named)
+            )
+        elif other.role == "snapshot" and other.latest_partition:
+            kept += newest_partition(other, read)
     subjects = (
-        select(*keys).distinct().from_(table_ref(other.database, other.name)).where(all_of(kept))
+        select(*keys)
+        .distinct()
+        .from_(table_ref(other.database, other.name, read))
+        .where(all_of(kept))
     )
     rows.join(subquery(subjects, alias), on, "LEFT")
     found = exp.not_(exp.Is(this=col(alias, "k"), expression=exp.Null()))
+    known = exp.not_(exp.Is(this=mine.copy(), expression=exp.Null()))
+    unknown = None
+    if may_be_empty(snapshot.table(tied.table), tied.column):
+        unknown = note(
+            "rows_in.no_subject",
+            column=labelled(snapshot, tied.table, tied.column),
+            other=table_label(snapshot, other.id),
+        )
+    lacks = all_of([exp.Is(this=col(alias, "k"), expression=exp.Null()), known.copy()])
     return Found(
-        has=found if elsewhere.present else exp.Is(this=col(alias, "k"), expression=exp.Null()),
-        subject=subject,
+        has=found if elsewhere.present else lacks,
+        known=known,
+        subject=tied.entity,
         later=later,
+        said=said,
+        unknown=unknown,
     )
 
 

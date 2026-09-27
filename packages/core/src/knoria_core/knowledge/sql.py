@@ -18,7 +18,7 @@ from knoria_core.knowledge.model import (
     MetricKnowledge,
     TableKnowledge,
 )
-from knoria_core.sqltree import all_of, any_of, cast, fragment, number, render, string
+from knoria_core.sqltree import Names, all_of, any_of, cast, fragment, number, render, string
 from knoria_core.sqltree import column as col
 from knoria_core.sqltree import table as table_ref
 
@@ -28,6 +28,10 @@ _NUMBER = re.compile(r"^-?\d+(\.\d+)?$")
 
 class LiteralError(ValueError):
     """A value that does not fit its column's type; it is reported, never coerced."""
+
+
+class NoValueError(LiteralError):
+    """A condition on a list of no values: it would compare with nothing."""
 
 
 def typed(column_type: str, value: str) -> exp.Expression:
@@ -82,7 +86,11 @@ def condition(
     known: ColumnKnowledge | None = None,
 ) -> exp.Expression:
     """`ref` is how the query names the column (t0."guid"); default its bare name.
-    `known`: the column itself, when the table as the person sees it leaves it out."""
+    `known`: the column itself, when the table as the person sees it leaves it out.
+
+    `!=`, `not in` and `not like` are the rows `=`, `in` and `like` leave: a row without
+    a value is not the value, so it is kept, and a condition with its opposite is every
+    row (as a table's rule keeps its unmarked rows)."""
     kind = known.type if known is not None else column_type(table, column)
     target = (ref or col(None, column)).copy()
     values = value if isinstance(value, list) else [value]
@@ -90,21 +98,34 @@ def condition(
         return exp.Is(this=target, expression=exp.Null())
     if op == "is not null":
         return exp.not_(exp.Is(this=target, expression=exp.Null()))
+    if not values:
+        raise NoValueError(f"{op} {column} needs a value")
+    if op in NEGATIVE:
+        found = condition(table, column, NEGATIVE[op], value, ref, known)
+        left = (
+            exp.NEQ(this=found.this, expression=found.expression)
+            if isinstance(found, exp.EQ)
+            else exp.not_(found)
+        )
+        return exp.paren(exp.or_(exp.Is(this=target, expression=exp.Null()), left))
     if op == "between":
         if len(values) != 2:
             raise LiteralError("between needs two values, low and high")
         low, high = (typed(kind, v) for v in values)
         return exp.Between(this=target, low=low, high=high)
-    if op in {"like", "not like"}:
-        found = exp.Like(this=cast(target, "VARCHAR"), expression=string(values[0]))
-        return exp.not_(found) if op == "not like" else found
-    if op in {"in", "not in"}:
-        found = exp.In(this=target, expressions=[typed(kind, v) for v in values])
-        return exp.not_(found) if op == "not in" else found
-    compare = {"=": exp.EQ, "!=": exp.NEQ, ">": exp.GT, ">=": exp.GTE, "<": exp.LT, "<=": exp.LTE}
+    if op == "like":
+        return exp.Like(this=cast(target, "VARCHAR"), expression=string(values[0]))
+    if op in {"=", "in"} and (op == "in" or len(values) > 1):
+        # Equal to one of several values: the values listed, all of them.
+        return exp.In(this=target, expressions=[typed(kind, v) for v in values])
+    compare = {"=": exp.EQ, ">": exp.GT, ">=": exp.GTE, "<": exp.LT, "<=": exp.LTE}
     if op not in compare:
         raise LiteralError(f"unknown operator {op!r}")
     return compare[op](this=target, expression=typed(kind, values[0]))
+
+
+# The conditions that are the rows another leaves, a row without a value among them.
+NEGATIVE = {"!=": "=", "not in": "in", "not like": "like"}
 
 
 def newest_partition(table: TableKnowledge, alias: str | None = None) -> list[exp.Expression]:
@@ -197,13 +218,12 @@ def without_hidden_rules(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
 def exclusions(
     snapshot: KnowledgeSnapshot, table: TableKnowledge, alias: str | None = None
 ) -> list[exp.Expression]:
-    """The table's rule for rows that no figure counts. Unmarked (NULL) rows stay in."""
-    found = []
-    for c, _ in row_rules(snapshot, table).own:
-        ref = col(alias, c.name)
-        kept = condition(table, c.name, "!=", c.excludes_rows_when, ref=ref, known=c)
-        found.append(exp.paren(exp.or_(exp.Is(this=ref.copy(), expression=exp.Null()), kept)))
-    return found
+    """The table's rule for rows that no figure counts. Unmarked (NULL) rows stay in, as
+    they do for any `!=`."""
+    return [
+        condition(table, c.name, "!=", c.excludes_rows_when, ref=col(alias, c.name), known=c)
+        for c, _ in row_rules(snapshot, table).own
+    ]
 
 
 def _excludes(table: TableKnowledge) -> bool:
@@ -250,17 +270,18 @@ def _inherited_joins(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> list
 
 
 def inherited_exclusion_conditions(
-    snapshot: KnowledgeSnapshot, table: TableKnowledge, alias: str
+    snapshot: KnowledgeSnapshot, table: TableKnowledge, alias: str, names: Names
 ) -> list[exp.Expression]:
-    """One NOT EXISTS per inherited exclusion; `alias` names the table in the outer query.
+    """One NOT EXISTS per inherited exclusion; `alias` names the table in the outer query,
+    `names` the query's aliases, which each parent read inside takes one of.
 
     A daily parent is read on the child row's own day when the join is aligned by date,
     otherwise on its newest partition, as the join itself would be.
     """
     found = []
-    for index, rule in enumerate(row_rules(snapshot, table).inherited):
+    for rule in row_rules(snapshot, table).inherited:
         join, parent = rule.join, rule.parent
-        inner = f"x{index}"
+        inner = names("x")
         on: list[exp.Expression] = [
             exp.EQ(this=col(inner, p), expression=col(alias, c)) for c, p in join.pairs
         ]
@@ -305,15 +326,18 @@ def _ratio(above: exp.Expression, below: exp.Expression) -> exp.Expression:
     return fragment("CAST(:a AS DOUBLE) / nullif(:b, 0)", a=above, b=below)
 
 
-def metric_query(snapshot: KnowledgeSnapshot, metric: MetricKnowledge) -> exp.Query:
+def metric_query(
+    snapshot: KnowledgeSnapshot, metric: MetricKnowledge, names: Names | None = None
+) -> exp.Query:
+    names = names or Names()
     table = snapshot.table(metric.table)
     denominator = (
         next(m for m in snapshot.metrics if m.id == metric.divide_by) if metric.divide_by else None
     )
     if denominator and denominator.table != metric.table:
         # A ratio of two tables' figures (revenue over ad spend): each read on its own.
-        above = metric_query(snapshot, metric.model_copy(update={"divide_by": None}))
-        below = metric_query(snapshot, denominator)
+        above = metric_query(snapshot, metric.model_copy(update={"divide_by": None}), names)
+        below = metric_query(snapshot, denominator, names)
         return exp.select(
             exp.alias_(_ratio(exp.paren(above.subquery()), exp.paren(below.subquery())), "value")
         )
@@ -325,11 +349,12 @@ def metric_query(snapshot: KnowledgeSnapshot, metric: MetricKnowledge) -> exp.Qu
         value = aggregate(metric.aggregation, target)
         where = [condition(table, f.column, f.op, f.value) for f in metric.filters]
     where += [*exclusions(snapshot, table), *newest_partition(table)]
-    inherited = inherited_exclusion_conditions(snapshot, table, "t0")
-    where += inherited
     # Named only when a subquery must tell the table's columns from its parent's.
+    alias = names("t") if row_rules(snapshot, table).inherited else None
+    if alias:
+        where += inherited_exclusion_conditions(snapshot, table, alias, names)
     query = exp.select(exp.alias_(value, "value")).from_(
-        table_ref(table.database, table.name, "t0" if inherited else None)
+        table_ref(table.database, table.name, alias)
     )
     kept = all_of(where)
     return query.where(kept) if kept is not None else query

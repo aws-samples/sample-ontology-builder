@@ -41,7 +41,7 @@ def within(
             s=string(f"{start} 00:00:00"),
             e=string(f"{end} 00:00:00"),
         )
-    # Text dates and times compare as text on their date prefix.
+    # A dated partition compares as it writes days, so that the period prunes it.
     example = table.latest_partition.get(column, "")
     if example and not re.match(r"\d{4}-\d{2}-\d{2}", example):
         return exp.Between(
@@ -49,8 +49,15 @@ def within(
             low=string(partition_value(example, start)),
             high=string(partition_value(example, end)),
         )
+    if example:
+        return exp.Between(
+            this=fragment("substr(:r, 1, 10)", r=ref), low=string(str(start)), high=string(str(end))
+        )
+    # Other text dates and times: read as days, however they are written.
     return exp.Between(
-        this=fragment("substr(:r, 1, 10)", r=ref), low=string(str(start)), high=string(str(end))
+        this=as_day(table, column, ref),
+        low=cast(string(str(start)), "DATE"),
+        high=cast(string(str(end)), "DATE"),
     )
 
 
@@ -71,10 +78,15 @@ def as_day(table: TableKnowledge, column: str, ref: exp.Expression) -> exp.Expre
         return ref.copy()
     if kind.startswith("timestamp"):
         return cast(ref, "DATE")
-    # Written as text: a value that is no date (a "_" for none) reads as no date.
+    # Written as text, as 2026-07-01 (a time after it or not) or as 20260701: a value
+    # that is neither (a "_" for none) reads as no date.
     if re.fullmatch(r"\d{8}", table.latest_partition.get(column, "")):
         return fragment("try(CAST(date_parse(:r, '%Y%m%d') AS DATE))", r=ref)
-    return fragment("try(date(substr(CAST(:r AS VARCHAR), 1, 10)))", r=ref)
+    return fragment(
+        "coalesce(try(date(substr(CAST(:r AS VARCHAR), 1, 10))), "
+        "try(CAST(date_parse(substr(CAST(:r AS VARCHAR), 1, 8), '%Y%m%d') AS DATE)))",
+        r=ref,
+    )
 
 
 def as_time(table: TableKnowledge, column: str, ref: exp.Expression) -> exp.Expression:
@@ -84,7 +96,13 @@ def as_time(table: TableKnowledge, column: str, ref: exp.Expression) -> exp.Expr
         return ref.copy()
     if kind.startswith("date"):
         return cast(ref, "TIMESTAMP")
-    return fragment("try(CAST(CAST(:r AS VARCHAR) AS TIMESTAMP))", r=ref)
+    # Written as text: 2026-07-01 12:30:00, 20260701123000 or 20260701.
+    return fragment(
+        "coalesce(try(CAST(CAST(:r AS VARCHAR) AS TIMESTAMP)), "
+        "try(date_parse(CAST(:r AS VARCHAR), '%Y%m%d%H%i%s')), "
+        "try(date_parse(CAST(:r AS VARCHAR), '%Y%m%d')))",
+        r=ref,
+    )
 
 
 def bucket(grain: str, day: exp.Expression) -> exp.Expression:
@@ -100,7 +118,10 @@ def grain_of(table: TableKnowledge, ref: exp.Expression, column: str, grain: str
 
 
 def grain_start(day: date, grain: str, after: int) -> date:
-    """The first day of the period `after` grains past the one `day` is in."""
+    """The first day of the period `after` grains past (before, when negative) the one
+    `day` is in."""
+    if grain == "year":
+        return date(day.year + after, 1, 1)
     if grain == "day":
         return day + timedelta(days=after)
     if grain == "week":

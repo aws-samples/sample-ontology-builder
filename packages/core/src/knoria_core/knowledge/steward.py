@@ -25,6 +25,7 @@ from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.edit import Change
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.compiler import CompileError, compile_spec
+from knoria_core.query.compiler.result import answer_rows, carried
 from knoria_core.query.intent import catalog
 from knoria_core.query.spec import Condition, Dimension, Measure, Period, QuerySpec
 from knoria_core.untrusted import BLOCK
@@ -190,13 +191,16 @@ def measure(
         result = run_sql(compiled.base_table, compiled.sql)
     except QueryFailed as error:
         return Check(label=label, sql=compiled.sql, error=str(error))
+    own, _ = answer_rows(compiled, result.rows)
+    side = len(carried(compiled))
+    columns = result.columns[: len(result.columns) - side]
     # The compiler names output columns d0.., m0..; the person sees what they were called.
     named = [d.label for d in request.dimensions] + [m.label for m in request.measures]
     return Check(
         label=label,
         sql=compiled.sql,
-        columns=named if len(named) == len(result.columns) else result.columns,
-        rows=[[None if v is None else str(v) for v in row] for row in result.rows[:MAX_ROWS]],
+        columns=named if len(named) == len(columns) else columns,
+        rows=[[None if v is None else str(v) for v in row] for row in own[:MAX_ROWS]],
     )
 
 

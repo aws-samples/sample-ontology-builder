@@ -15,7 +15,8 @@ from sqlglot import exp
 from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.sql import LiteralError, aggregate, condition
 from knoria_core.query.compiler.dates import bucket
-from knoria_core.query.compiler.result import Compiled, CompileError
+from knoria_core.query.compiler.order import finished
+from knoria_core.query.compiler.result import Compiled, CompileError, refused_value
 from knoria_core.query.compiler.single import bins, kept_by
 from knoria_core.query.notes import note
 from knoria_core.query.spec import QuerySpec
@@ -56,12 +57,18 @@ def over_query(
     ]
     if unsupported:
         raise CompileError(f"안쪽 질의 위의 {', '.join(unsupported)}은(는) 아직 지원하지 않습니다.")
+    if spec.period and over.period and spec.period != over.period:
+        raise CompileError(
+            "안쪽 질의와 바깥 질문의 기간이 다릅니다: 기간은 안쪽 질의(over.period) 하나에 "
+            "적습니다."
+        )
     inner_spec = QuerySpec(
         answerable=True,
         measures=over.measures,
         dimensions=over.dimensions,
         filters=over.filters,
-        period=over.period,
+        # The question's period is the rows' the inner query reads.
+        period=over.period or spec.period,
         windows=over.windows,
         rows_in=over.rows_in,
     )
@@ -102,6 +109,8 @@ def over_query(
     name_columns: dict[str, str] = {}
     code_columns: dict[str, str] = {}
     order: exp.Ordered | None = None
+    # The output position of the dimension the rows read along in time, if any.
+    time_at: int | None = None
     for index, dimension in enumerate(spec.dimensions):
         prefix, source = output(dimension.column, dimension.label)
         ref: exp.Expression = col(alias, dimension.column)
@@ -114,8 +123,8 @@ def over_query(
             ref = bucket(dimension.time_grain, day)
         select.append(aliased(ref, f"d{index}"))
         group.append(len(select))
-        if dimension.time_grain and order is None:
-            order = exp.Ordered(this=number(len(select)))
+        if dimension.time_grain and order is None and time_at is None:
+            time_at = len(select)
         if prefix == "m" or dimension.bins or dimension.time_grain:
             continue
         inner_name = f"d{source}"
@@ -125,9 +134,8 @@ def over_query(
             name_columns[f"d{index}"] = said.name_columns[inner_name]
         elif inner_name in said.code_columns:
             code_columns[f"d{index}"] = said.code_columns[inner_name]
-        if over.dimensions[source].time_grain and order is None:
-            position = len(select) - (1 if inner_name in said.name_columns else 0)
-            order = exp.Ordered(this=number(position))
+        if over.dimensions[source].time_grain and order is None and time_at is None:
+            time_at = len(select) - (1 if inner_name in said.name_columns else 0)
     rows = TableKnowledge(
         id="over",
         source_id="",
@@ -149,7 +157,7 @@ def over_query(
         try:
             return condition(rows, c.column, c.op, c.value, ref=col(alias, c.column))
         except LiteralError as error:
-            raise CompileError(f"조건 값이 컬럼에 맞지 않습니다: {error}") from error
+            raise refused_value(error) from error
 
     for index, measure in enumerate(spec.measures):
         if measure.metric or measure.aggregation is None:
@@ -187,16 +195,14 @@ def over_query(
     if group:
         query = query.group_by(*(number(p) for p in group))
     if not part:
-        if order is not None:
-            query = query.order_by(order)
-        elif spec.dimensions:
-            position = len(select) - len(spec.measures) + 1
-            query = query.order_by(
-                exp.Ordered(this=number(position), desc=spec.order == "desc", nulls_first=False)
-            )
-        if spec.offset:
-            query = query.offset(spec.offset)
-        query = query.limit(spec.limit)
+        query = finished(
+            query,
+            spec,
+            names,
+            rank=len(select) - len(spec.measures) + 1 if spec.measures else None,
+            time=time_at,
+            fallback=[order] if order is not None else None,
+        )
     twice = note(
         "over.twice",
         by=", ".join(d.label for d in over.dimensions) or note("all"),

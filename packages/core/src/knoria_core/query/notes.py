@@ -33,6 +33,10 @@ _KO = {
     "later.day": " {n}일 뒤에",
     "later.week": " {n}주 뒤에",
     "later.month": " {n}달 뒤에",
+    "periods.day": "{n}일",
+    "periods.week": "{n}주",
+    "periods.month": "{n}달",
+    "periods.year": "{n}년",
     # Notes.
     "during.each": (
         "{column}이(가) {whose}{periods} 기간({start}~{end}) 안에 든 행만 셌습니다. "
@@ -56,21 +60,78 @@ _KO = {
     "rows.inherited": "{table}에서 {rule}인 대상의 행은 집계에서 뺐습니다.",
     "rows.hidden_rule": "볼 권한이 없는 기준으로 정해진 행도 규칙대로 집계에서 뺐습니다.",
     "membership.has": "{other}에{later} 행이 있는 {subject}만 셌습니다.",
+    "rows_in.within": "{other}의 행은 질문 기간({start}~{end}) 안의 것만 봤습니다.",
+    "rows_in.ever": "{other}의 행은 기간과 상관없이 모두 봤습니다.",
+    "rows_in.undated": "{other}에는 날짜가 없어 기간으로 거르지 않고 모든 행을 봤습니다.",
+    "rows_in.no_subject": (
+        "{column}이(가) 비어 있는 행이 있다면 {other}에 행이 있는지 알 수 없어 뺐습니다."
+    ),
+    "rows_in.partial": (
+        "{other}의 다음 기간은 {end}까지인데 데이터가 {newest}까지만 있어, 돌아온 대상이 적게 "
+        "잡힐 수 있습니다."
+    ),
     "membership.lacks": "{other}에{later} 행이 없는 {subject}만 셌습니다.",
     "window.rows": "{window}인 행만 셌습니다.",
     "window.rows_partial": (
         "{window}인 행만 셌습니다. 그 기간이 아직 다 지나지 않은 대상은 지난 만큼만 들어갑니다."
     ),
-    "period.snapshot": "스냅샷 테이블을 기간으로 읽어 기준일마다 중복될 수 있습니다.",
+    "period.snapshot": (
+        "스냅샷 테이블의 합계는 기준일마다의 값을 더했습니다. 잔액처럼 쌓인 값이면 마지막 기준일로 "
+        "물어 주세요."
+    ),
+    "period.snapshot_last": (
+        "{table}은(는) 날마다 찍은 스냅샷이라, 건수는 {each} 마지막 기준일의 행으로 셌습니다."
+    ),
+    "period.each_bucket": "구간마다",
+    "period.the_period": "기간의",
+    "period.on": "기간은 {column} 기준으로 셌습니다.",
+    "measure.period_on": "{measure}: 기간을 {column} 기준으로 셌습니다.",
+    "measure.bucket_on": "{measure}: {dimension}은(는) 제 날짜인 {column} 기준으로 나눴습니다.",
     "period.no_data": (
         "요청 기간({start}~{end})에는 데이터가 없습니다. 최신 데이터는 {newest}까지입니다."
     ),
     "period.whole": "기간을 지정하지 않아 전체 기간을 읽었습니다.",
     "period.latest": "기간을 지정하지 않아 최신 데이터({latest}) 기준입니다.",
+    "period.newest_unmeasured": (
+        "{table}은(는) 커서(스캔 약 {size}GB) 최신 날짜를 새로 재지 않았습니다. "
+        "데이터가 어디까지 있는지는 분석 때 기준입니다."
+    ),
+    "period.newest_unsized": (
+        "{table}은(는) 크기를 알 수 없어 최신 날짜를 새로 재지 않았습니다. "
+        "데이터가 어디까지 있는지는 분석 때 기준입니다."
+    ),
     "across.axis": "{a}와(과) {b}을(를) 같은 기준으로 맞췄습니다(값 {n}개가 같음).",
     "across.met": (
         "{tables}의 수치를 각각 집계해 {breakdown} 기준으로 맞췄습니다. "
         "한쪽에만 있는 값은 빈칸입니다."
+    ),
+    "across.met_along": (
+        "{tables}의 수치를 각각 집계해 {breakdown} 기준으로 맞췄습니다. 한쪽에 행이 없는 "
+        "기간의 건수·합계는 0이고, 다른 값은 빈칸입니다."
+    ),
+    "empty.snapshot": (
+        "{table}은(는) 날마다 찍은 스냅샷이라, 스냅샷이 없는 기간이 있다면 그 값은 0이 아니라 "
+        "빈칸이고 그 기간을 읽는 값(직전 값, 이동 평균)도 빈칸입니다."
+    ),
+    "empty.snapshot_days": (
+        "{table}은(는) 날마다 찍은 스냅샷인데 {start}~{end}의 {all} 중 스냅샷이 있는 것은 "
+        "{taken}입니다. 스냅샷이 없는 기간의 값은 0이 아니라 빈칸이고, 그 기간을 읽는 값(직전 "
+        "값, 이동 평균)도 빈칸입니다."
+    ),
+    "empty.snapshot_average": (
+        "{measure}: {table}은(는) 날마다 찍은 스냅샷인데 {start}~{end}의 {all} 중 스냅샷이 있는 "
+        "것은 {taken}뿐이라 {window} 이동 평균을 낼 수 없습니다. 날짜별 값이나 더 짧은 창으로 "
+        "물어 보세요."
+    ),
+    "empty.after_newest": (
+        "{table}의 데이터는 {newest}까지라, 그 뒤 기간의 값은 0이 아니라 빈칸입니다."
+    ),
+    "groups.lookback_only": (
+        "{names}은(는) 질문 기간에 행이 없어 뺐습니다. 기간을 {start}부터로 잡으면 보입니다."
+    ),
+    "groups.lookback_only_more": (
+        "{names} 등 {n}개 그룹은 질문 기간에 행이 없어 뺐습니다. "
+        "기간을 {start}부터로 잡으면 보입니다."
     ),
     "shift.previous": "직전 기간은 {start}~{end}로 계산했습니다.",
     "shift.year_ago": "1년 전은 {start}~{end}로 계산했습니다.",
@@ -80,9 +141,18 @@ _KO = {
     "funnel.steps": (
         "{tables}에서 대상마다 단계별로 처음 한 때를 보고, 앞 단계 뒤에 한 단계만 도달로 셌습니다."
     ),
+    "funnel.same_day": "{step}: 날짜만 있어, 앞 단계와 같은 날이면 그 뒤에 한 것으로 셌습니다.",
+    "filter.null_kept": (
+        "{column} {op} {value}: {column} 값이 없는 행이 있다면 그 값이 아니므로 남겼습니다. 빼려면 "
+        "{column} 값이 있는 행만 보라고 해 주세요."
+    ),
     "answer.retried": "첫 해석이 실패해 다시 해석했습니다: {reason}",
     "answer.truncated": (
         "결과가 {limit}행에서 잘렸습니다. 모두 보려면 전부 보여 달라고 물어 주세요."
+    ),
+    "answer.truncated_newest": (
+        "결과가 {limit}행에서 잘려 가장 최근 {limit}행만 보였습니다. "
+        "그 전은 기간을 정해 물어 주세요."
     ),
 }
 

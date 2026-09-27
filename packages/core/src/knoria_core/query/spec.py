@@ -143,6 +143,13 @@ class RowsIn(BaseModel):
     of: ColumnRef | None = Field(default=None, description="이 행의 날짜 컬럼 (date와 함께)")
     grain: Literal["day", "week", "month"] = "month"
     after: int = Field(default=1, description="몇 기간 뒤 (다음 달이면 1)")
+    within: Literal["question", "ever"] = Field(
+        default="question",
+        description=(
+            "그 테이블의 행을 질문 기간 안에서만 볼지(question), 기간과 상관없이 볼지(ever: "
+            "한 번이라도 구매한). 다음 기간(date)을 볼 때는 쓰지 않는다"
+        ),
+    )
 
 
 class Step(BaseModel):
@@ -286,6 +293,13 @@ class Dimension(BaseModel):
 class Period(BaseModel):
     start: date
     end: date = Field(description="포함")
+    column: ColumnRef | None = Field(
+        default=None,
+        description=(
+            "기간을 거는 날짜 컬럼: 임시 집계의 테이블에 날짜 컬럼이 여럿이고 질문이 어느 날짜인지 "
+            "말할 때 (7월 가입자 → 가입일). 지표는 제 날짜를 쓰므로 비워 둡니다"
+        ),
+    )
 
 
 class Option(BaseModel):

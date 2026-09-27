@@ -93,6 +93,33 @@ def test_an_alias_reused_in_a_subquery_does_not_hide_the_outer_table():
         guard_sql(correlated, TABLES, DataScope(denied_columns=frozenset({"dw.sales.amt"})))
 
 
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # A rule written for the outer rows, read with the inner ones under its name.
+        "SELECT count(*) FROM dw.users x0 WHERE NOT EXISTS "
+        "(SELECT 1 FROM dw.users x0 WHERE x0.guid = x0.guid AND x0.amt > 0)",
+        "SELECT t.guid FROM dw.users t WHERE EXISTS (SELECT 1 FROM dw.sales t WHERE t.amt > 0)",
+        "SELECT guid FROM dw.sales WHERE amt > (SELECT avg(sales.amt) FROM dw.sales)",
+    ],
+)
+def test_a_subquery_naming_its_relation_as_an_outer_one_does_is_refused(sql):
+    with pytest.raises(Refused, match="같은 이름"):
+        guard_sql(sql, TABLES)
+
+
+def test_a_subquery_may_read_the_outer_table_again_under_its_own_name():
+    unqualified = "SELECT guid FROM dw.sales WHERE amt > (SELECT avg(amt) FROM dw.sales)"
+    assert guard_sql(unqualified, TABLES) == {"dw.sales"}
+    renamed = (
+        "SELECT count(*) FROM dw.users x0 WHERE NOT EXISTS "
+        "(SELECT 1 FROM dw.users r0 WHERE r0.guid = x0.guid AND r0.amt > 0)"
+    )
+    assert guard_sql(renamed, TABLES) == {"dw.users"}
+    side_by_side = "SELECT (SELECT sum(t.amt) FROM dw.sales t), (SELECT sum(t.amt) FROM dw.users t)"
+    assert guard_sql(side_by_side, TABLES) == {"dw.sales", "dw.users"}
+
+
 def test_a_table_is_read_only_through_the_source_and_its_known_columns():
     with pytest.raises(Refused, match="카탈로그"):
         guard_sql("SELECT guid FROM othercat.dw.sales", TABLES)
@@ -231,6 +258,9 @@ def test_the_columns_a_query_makes_itself_are_read_by_their_names():
         "WITH c AS (SELECT amt AS v FROM dw.orders) SELECT c.v FROM c",
         "SELECT d.v FROM (SELECT amt AS v FROM dw.orders) d",
         "SELECT t.x FROM (VALUES 1) AS t(x)",
+        # A column list on a derived relation renames what it makes; ordinality adds one.
+        "SELECT d.a FROM (SELECT id FROM dw.orders) AS d(a)",
+        "SELECT t.n FROM UNNEST(ARRAY[1]) WITH ORDINALITY AS t(x, n)",
         # A relation made of a table's columns and one more, as a gap is computed.
         "SELECT avg(t.gap) FROM (SELECT g.*, 1 AS gap FROM dw.orders g) t WHERE t.amt > 0",
     ]:

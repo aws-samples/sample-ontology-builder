@@ -25,17 +25,26 @@ export default {
   },
   between: '{{start}}から{{end}}までの{{unit}}数',
   later: { day: '{{n}}日後に', week: '{{n}}週後に', month: '{{n}}か月後に' },
+  periods: { day: '{{n}}日', week: '{{n}}週', month: '{{n}}か月', year: '{{n}}年' },
   during: {
     each: '{{column}}が{{whose}}{{periods}}の期間（{{start}}〜{{end}}）に入る行だけを数えました。期間が重なると期間ごとに1回ずつ数えます。',
     once: '{{column}}が{{whose}}{{periods}}の期間（{{start}}〜{{end}}）に入る行だけを数えました。複数の期間に入る行も1回だけ数えます。',
   },
-  groups: { elsewhere: '{{label}}: {{other}}に行がある対象とない対象に分けました。' },
+  groups: {
+    elsewhere: '{{label}}: {{other}}に行がある対象とない対象に分けました。',
+    lookback_only:
+      '{{names}}は質問期間に行がないため除きました。期間を{{start}}からにすると表示されます。',
+    lookback_only_more:
+      '{{names}}など{{n}}個のグループは質問期間に行がないため除きました。期間を{{start}}からにすると表示されます。',
+  },
   metric: { caveat: '{{metric}}: {{text}}' },
   presence: {
     has: '{{measure}}: {{other}}に{{later}}行がある対象だけを数えました。',
     lacks: '{{measure}}: {{other}}に{{later}}行がない対象だけを数えました。',
   },
   measure: {
+    period_on: '{{measure}}：期間は{{column}}基準で数えました。',
+    bucket_on: '{{measure}}：{{dimension}}は自身の日付である{{column}}基準で分けました。',
     window: '{{measure}}: {{window}}の行だけを数えました。',
     gap: '{{measure}}: 同じ{{per}}の直前の行からこの行までの{{unit}}数を行ごとに計算しました（対象の最初の行は除く）。',
     between: '{{measure}}: {{between}}を行ごとに計算しました。',
@@ -45,19 +54,49 @@ export default {
     inherited: '{{table}}で{{rule}}の対象の行は集計から除きました。',
     hidden_rule: '閲覧権限のない基準で決まる行も、ルールどおり集計から除きました。',
   },
+  rows_in: {
+    partial:
+      '{{other}}の次の期間は{{end}}までですが、データが{{newest}}までしかないため、戻った対象が少なく出ることがあります。',
+    within: '{{other}}の行は質問期間（{{start}}〜{{end}}）内のものだけを見ました。',
+    ever: '{{other}}の行は期間に関係なくすべて見ました。',
+    undated: '{{other}}には日付がないため、期間で絞らずすべての行を見ました。',
+    no_subject: '{{column}}が空の行があれば、{{other}}に行があるか分からないため除きました。',
+  },
   membership: {
     has: '{{other}}に{{later}}行がある{{subject}}だけを数えました。',
     lacks: '{{other}}に{{later}}行がない{{subject}}だけを数えました。',
   },
   period: {
-    snapshot: 'スナップショットのテーブルを期間で読んだため、基準日ごとに重複することがあります。',
+    snapshot_last:
+      '{{table}}は毎日のスナップショットのため、件数は{{each}}最終基準日の行で数えました。',
+    each_bucket: '区間ごとの',
+    the_period: '期間の',
+    on: '期間は{{column}}基準で数えました。',
+    snapshot:
+      'スナップショットの合計は基準日ごとの値を足しました。残高のように積み上がる値なら最終基準日でお尋ねください。',
     no_data: '指定期間（{{start}}〜{{end}}）のデータはありません。最新データは{{newest}}までです。',
     whole: '期間の指定がないため全期間を読みました。',
     latest: '期間の指定がないため最新データ（{{latest}}）基準です。',
+    newest_unmeasured:
+      '{{table}}は大きいため（スキャン約{{size}}GB）最新日を測り直していません。データがどこまであるかは分析時点の基準です。',
+    newest_unsized:
+      '{{table}}はサイズが不明なため最新日を測り直していません。データがどこまであるかは分析時点の基準です。',
   },
   across: {
     axis: '{{a}}と{{b}}を同じ基準として揃えました（共通する値{{n}}個）。',
     met: '{{tables}}の数値をそれぞれ集計し、{{breakdown}}基準で揃えました。片方にしかない値は空欄です。',
+    met_along:
+      '{{tables}}の数値をそれぞれ集計し、{{breakdown}}基準で揃えました。片方に行がない期間の件数・合計は0、その他の値は空欄です。',
+  },
+  empty: {
+    snapshot:
+      '{{table}}は毎日のスナップショットのため、スナップショットがない期間があればその値は0ではなく空欄で、その期間を読む値（直前の値、移動平均）も空欄です。',
+    snapshot_days:
+      '{{table}}は毎日のスナップショットで、{{start}}〜{{end}}の{{all}}のうちスナップショットがあるのは{{taken}}です。スナップショットがない期間の値は0ではなく空欄で、その期間を読む値（直前の値、移動平均）も空欄です。',
+    snapshot_average:
+      '{{measure}}: {{table}}は毎日のスナップショットで、{{start}}〜{{end}}の{{all}}のうちスナップショットがあるのは{{taken}}だけのため、{{window}}の移動平均を出せません。日付ごとの値か、より短い期間で聞いてください。',
+    after_newest:
+      '{{table}}のデータは{{newest}}までのため、それ以降の期間の値は0ではなく空欄です。',
   },
   shift: {
     previous: '直前の期間は{{start}}〜{{end}}で計算しました。',
@@ -69,9 +108,16 @@ export default {
   funnel: {
     steps:
       '{{tables}}で対象ごとに各ステップを最初に行った時を見て、前のステップの後に行ったものだけを到達として数えました。',
+    same_day: '{{step}}: 日付だけのため、前の段階と同じ日なら後に行ったものとして数えました。',
+  },
+  filter: {
+    null_kept:
+      '{{column}} {{op}} {{value}}: {{column}}の値がない行があれば、その値ではないため残しました。除くには{{column}}の値がある行だけと指定してください。',
   },
   answer: {
     retried: '最初の解釈が失敗したため、解釈し直しました: {{reason}}',
     truncated: '結果が{{limit}}行で切れました。すべて見るには全部見せてと聞いてください。',
+    truncated_newest:
+      '結果が{{limit}}行で切れたため、最新の{{limit}}行だけを表示しました。それより前は期間を指定して聞いてください。',
   },
 } satisfies Messages<typeof ko>;
