@@ -618,3 +618,30 @@ def test_a_name_every_table_gives_its_own_row_number_is_learned_not_assumed():
     assert names_agree(named("buyer_customer_seq"), seq, own)
     assert not names_agree(named("part_seq"), seq, own)
     assert not names_agree(named("supplier_customer_seq_x"), seq, own)
+
+
+def test_no_value_is_no_key_repeated_in_a_parent_or_named_by_a_child():
+    import duckdb
+
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA u")
+    # Users with no character yet mark it "_": many rows, and no key of any character.
+    db.execute(
+        "CREATE TABLE u.users AS SELECT * FROM (VALUES ('c1'), ('c2'), ('c3'), ('_'), ('_'), "
+        "(''), (NULL)) t(best_character)"
+    )
+    db.execute(
+        "CREATE TABLE u.characters AS SELECT * FROM (VALUES ('c1'), ('c2'), ('c3'), ('_')) "
+        "t(character_id)"
+    )
+    rel = Relationship(
+        child_table="u.characters",
+        parent_table="u.users",
+        pairs=[Pair(child="character_id", parent="best_character")],
+        evidence=[],
+    )
+    judged = _measured(db, rel)
+    assert (judged.status, judged.cardinality) == ("join", "1:1")
+    assert judged.measurement.parent_duplicate_keys == 0
+    # The child's "_" names no parent: a row without a key, not a match.
+    assert judged.measurement.child_null_key_rows == 1
