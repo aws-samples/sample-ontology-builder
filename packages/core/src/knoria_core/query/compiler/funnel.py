@@ -15,8 +15,10 @@ written (`=` of several values is `in`, the values in any order); steps of one t
 under other conditions (a view, then a sign-up) take another row of the same moment or
 later. Rows are told apart by the table's verified key, else by their number among the
 rows alike in everything the steps read, which are the same to every step. A step
-written as a day (a DATE) is reached on the day of the step before, and not before it.
-Each table's rules and the question's period hold for its rows, as for any figure.
+written as a day (a DATE) is reached on the day of the step before, and not before it:
+of the step before's moment only its day is compared, a time carried from a step before
+that one too, and a day step again is a later day. Each table's rules and the question's
+period hold for its rows, as for any figure.
 """
 
 from sqlglot import exp
@@ -96,7 +98,7 @@ def compile_funnel(snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names) -
     used: list[str] = []
     notes: list[Note] = []
     prior: str | None = None  # the step before's CTE
-    prior_by_day = True
+    timed = False  # whether a step before was written as a time
     for index, (step, table, subject, time) in enumerate(read):
         alias = names("t")
         where: list[exp.Expression] = [
@@ -116,13 +118,15 @@ def compile_funnel(snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names) -
         # Each step joined, and on what: the step before, and the rows earlier steps took.
         joins: dict[str, list[exp.Expression]] = {}
         if prior is not None:
-            if by_day and not prior_by_day:
-                # A day's row is on the day of the step before, if not after its time:
-                # reached then, never before it.
+            if by_day:
+                # A day's row is on the day of the step before (its day, whatever time it
+                # carries from a step before it), if not after its time: reached then,
+                # never before it, and the time kept for the steps after.
                 since = fragment("CAST(:s AS DATE)", s=col(prior, "s"))
                 after = exp.GTE(this=cast(col(alias, time), "DATE"), expression=since)
                 first = fragment("greatest(:f, :s)", f=moment, s=col(prior, "s"))
-                notes.append(note("funnel.same_day", step=step.label))
+                if timed:
+                    notes.append(note("funnel.same_day", step=step.label))
             else:
                 after = exp.GTE(this=moment.copy(), expression=col(prior, "s"))
             joins[prior] = [exp.EQ(this=key.copy(), expression=col(prior, "k")), after]
@@ -132,8 +136,15 @@ def compile_funnel(snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names) -
             on = joins.setdefault(earlier, [exp.EQ(this=key.copy(), expression=col(earlier, "k"))])
             on.append(exp.NEQ(this=col(alias, "rid"), expression=col(earlier, "r")))
             if (by, then, _rows_of(before)) == (subject, time, _rows_of(step)):
-                # The step again: after it, not another row of its moment.
-                on.append(exp.GT(this=moment.copy(), expression=col(earlier, "s")))
+                # The step again: after it, not another row of its moment (of its day).
+                on.append(
+                    exp.GT(
+                        this=cast(col(alias, time), "DATE"),
+                        expression=fragment("CAST(:s AS DATE)", s=col(earlier, "s")),
+                    )
+                    if by_day
+                    else exp.GT(this=moment.copy(), expression=col(earlier, "s"))
+                )
         rows = exp.select(
             exp.alias_(key, "k"),
             exp.alias_(first, "s"),
@@ -162,7 +173,7 @@ def compile_funnel(snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names) -
         ctes.append((name, reached.where(exp.EQ(this=col(None, "n"), expression=number(1)))))
         steps.append(name)
         prior = name
-        prior_by_day = by_day
+        timed = timed or not by_day
         used.append(table_label(snapshot, table.id))
     counts = (
         exp.union(

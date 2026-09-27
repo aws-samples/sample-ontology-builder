@@ -737,3 +737,78 @@ def test_a_step_written_as_a_day_is_reached_on_the_day_of_the_step_before_and_sa
     shop = snapshot([accounts, bought, visits])
     assert [row[2] for row in run(shop, spec, rows)] == [2, 2, 1]
     assert any("구매" in n.text and "같은 날" in n.text for n in compile_spec(shop, spec).notes)
+
+
+# A sign-up at a time, then purchases and logins of a day only.
+SIGNED = table(
+    "f.signed",
+    [column("signed_at", "timestamp", "time"), column("user_id", "string", "identifier")],
+)
+PAID_ON = table(
+    "f.paid_on",
+    [column("paid_on", "date", "time"), column("user_id", "string", "identifier")],
+)
+LOGGED_ON = table(
+    "f.logged_on",
+    [column("login_on", "date", "time"), column("user_id", "string", "identifier")],
+)
+DAYS = snapshot([SIGNED, PAID_ON, LOGGED_ON])
+
+
+def _days(*steps):
+    from knoria_core.query.spec import Funnel, Step
+
+    return QuerySpec(
+        answerable=True,
+        funnel=Funnel(
+            table="f.signed",
+            subject="user_id",
+            time="signed_at",
+            steps=[
+                Step(label="가입"),
+                *(Step(label=f"s{i}", table=t, time=c) for i, (t, c) in enumerate(steps)),
+            ],
+        ),
+    )
+
+
+def test_a_day_step_after_a_day_step_is_reached_on_the_day_of_the_one_before():
+    rows = {
+        "f.signed": [
+            (datetime(2026, 7, 1, 10), "u1"),
+            (datetime(2026, 7, 1, 10), "u2"),
+            (datetime(2026, 7, 1, 10), "u3"),
+        ],
+        # u3 bought the day before it signed up: not after it.
+        "f.paid_on": [
+            (date(2026, 7, 1), "u1"),
+            (date(2026, 7, 1), "u2"),
+            (date(2026, 6, 30), "u3"),
+        ],
+        # u1 logs in on the day it bought; u2 only the day before.
+        "f.logged_on": [
+            (date(2026, 7, 1), "u1"),
+            (date(2026, 6, 30), "u2"),
+            (date(2026, 7, 1), "u3"),
+        ],
+    }
+    spec = _days(("f.paid_on", "paid_on"), ("f.logged_on", "login_on"))
+    assert [row[2] for row in run(DAYS, spec, rows)] == [3, 2, 1]
+    said = [n.params["step"] for n in compile_spec(DAYS, spec).notes if n.code == "funnel.same_day"]
+    assert said == ["s0", "s1"]
+
+
+def test_a_day_step_again_is_a_later_day():
+    rows = {
+        "f.signed": [(datetime(2026, 7, 1, 10), "u1"), (datetime(2026, 7, 1, 10), "u2")],
+        # u1's two purchases are of one day: one purchase. u2 buys again the next day.
+        "f.paid_on": [
+            (date(2026, 7, 1), "u1"),
+            (date(2026, 7, 1), "u1"),
+            (date(2026, 7, 1), "u2"),
+            (date(2026, 7, 2), "u2"),
+        ],
+        "f.logged_on": [],
+    }
+    again = _days(("f.paid_on", "paid_on"), ("f.paid_on", "paid_on"))
+    assert [row[2] for row in run(DAYS, again, rows)] == [2, 2, 1]
