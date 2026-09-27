@@ -542,3 +542,28 @@ def test_a_pattern_or_a_bound_given_several_values_is_refused_not_read_as_the_fi
         )
         with pytest.raises(CompileError, match="값 하나만"):
             compile_spec(snapshot([TICKETS]), spec)
+
+
+def test_a_question_window_a_figure_s_rows_do_not_reach_is_refused_and_its_own_window_counts():
+    window = Window(
+        column=ColumnRef(table="s.orders", column="ordered_on"),
+        anchor=ColumnRef(table="s.members", column="joined_on"),
+        end_days=40,
+    )
+    size = Measure(table="s.members", aggregation="count", label="회원")
+    orders = Measure(table="s.orders", aggregation="count", label="40일 주문")
+    by_month = [
+        Dimension(table="s.members", column="joined_on", label="가입월", time_grain="month")
+    ]
+    _refused(
+        QuerySpec(answerable=True, measures=[size, orders], dimensions=by_month, windows=[window]),
+        "모든 수치에 걸리는데",
+    )
+    own = QuerySpec(
+        answerable=True,
+        measures=[size, orders.model_copy(update={"window": window})],
+        dimensions=by_month,
+    )
+    # Both members joined in June; m1's order of 7/20 is 49 days after: outside.
+    found = [(str(m)[:10], *rest) for m, *rest in run(MEMBERS_SHOP, own, MEMBER_ROWS)]
+    assert found == [("2026-06-01", 2, 2)]

@@ -255,9 +255,18 @@ def across_query(
                     f"{table_label(snapshot, part)}에 걸 방법이 없습니다."
                 )
             filters.append(c.model_copy(update={"table": found[0], "column": found[1]}))
-        # A period relative to each row (within 90 days of signup) bounds the rows of the
-        # tables that hold its date; a cohort's size, counted elsewhere, stays whole.
-        windows = [w for w in spec.windows if reaches(snapshot, part, w.column.table)]
+        # A period relative to each row (within 90 days of signup) bounds every figure the
+        # question asks: one whose rows do not hold its date is not counted without it. A
+        # figure of its own window (a cohort's purchases beside its size) says so itself.
+        for w in spec.windows:
+            if not reaches(snapshot, part, w.column.table):
+                raise CompileError(
+                    f"질문의 창({column_label(snapshot, w.column.table, w.column.column)})은 "
+                    f"모든 수치에 걸리는데 {table_label(snapshot, part)}의 행은 그 날짜에 "
+                    "닿지 않습니다. 창은 그 날짜를 가진 측정값의 window에 적고, 창 없이 셀 "
+                    "수치(전체 대상 수 같은)는 그대로 두세요."
+                )
+        windows = spec.windows
         side = spec.model_copy(
             update={
                 "measures": measures,
