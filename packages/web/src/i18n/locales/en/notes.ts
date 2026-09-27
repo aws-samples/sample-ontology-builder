@@ -85,6 +85,10 @@ export default {
     steps:
       'In {{tables}}, each subject’s first time at each step was taken; a step counts only when reached after the one before it.',
   },
+  filter: {
+    null_kept:
+      '{{column}} {{op}} {{value}}: rows without a {{column}} are not that value, so they were kept. To leave them out, ask for rows with a {{column}} only.',
+  },
   answer: {
     retried: 'The first reading failed and the question was read again: {{reason}}',
     truncated: 'The result was cut at {{limit}} rows. Ask for all of them to see every row.',

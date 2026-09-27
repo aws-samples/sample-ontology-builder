@@ -14,6 +14,7 @@ import pytest
 from knoria_core.query.compiler import compile_spec
 from knoria_core.query.spec import (
     ColumnRef,
+    Condition,
     Dimension,
     Measure,
     Period,
@@ -258,3 +259,79 @@ def test_rows_elsewhere_without_a_date_are_not_said_to_be_the_question_s_period(
     notes = [n.text for n in compile_spec(LISTED, spec).notes]
     assert not any("질문 기간" in n for n in notes)
     assert any("blocked" in n and "날짜가 없어" in n for n in notes)
+
+
+# A condition that a value is not something keeps the rows without a value: with the rows
+# where it is, they are every row.
+SOLD = table(
+    "dw.sold",
+    [
+        column("paid_on", "date", "time"),
+        column("country_cd", "string", "code"),
+        column("status", "string", "code", excludes_rows_when="TEST"),
+        column("amt", "double", "measure"),
+    ],
+)
+SOLD_ROWS = {
+    "dw.sold": [
+        (date(2026, 7, 1), "KR", "PAID", 10.0),
+        (date(2026, 7, 1), "JP", "PAID", 20.0),
+        (date(2026, 7, 1), None, "PAID", 40.0),
+        (date(2026, 7, 2), "KR", None, 100.0),
+        (date(2026, 7, 2), "US", "REFUND", 200.0),
+        (date(2026, 7, 2), "KR", "TEST", 1000.0),
+    ]
+}
+
+
+def _sold(*filters):
+    return QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.sold", column="amt", aggregation="sum", label="매출")],
+        filters=list(filters),
+        period=JULY,
+    )
+
+
+def _on(column, op, value):
+    return Condition(table="dw.sold", column=column, op=op, value=value)
+
+
+@pytest.mark.parametrize(
+    "op, value, total",
+    [
+        ("=", "KR", 110.0),
+        ("!=", "KR", 260.0),
+        ("in", ["KR", "JP"], 130.0),
+        ("not in", ["KR", "JP"], 240.0),
+        ("!=", ["KR", "JP"], 240.0),
+        ("like", "K%", 110.0),
+        ("not like", "K%", 260.0),
+    ],
+)
+def test_a_condition_and_its_opposite_together_count_every_row(op, value, total):
+    sold = snapshot([SOLD])
+    spec = _sold(_on("country_cd", op, value))
+    # Of the 370 the rule keeps (the TEST row out), the rows of no country are not KR:
+    # they are in the opposite, and the two add up to it.
+    assert run(sold, spec, SOLD_ROWS) == [(total,)]
+    assert run(sold, _sold(), SOLD_ROWS) == [(370.0,)]
+    kept = any(
+        "country_cd" in n.text and "값이 없는 행" in n.text for n in compile_spec(sold, spec).notes
+    )
+    assert kept == op.startswith(("!", "not"))
+
+
+def test_not_a_value_of_a_rule_column_keeps_the_rows_without_one_as_the_rule_does():
+    sold = snapshot([SOLD])
+    # PAID 70, and not PAID: the row of no status 100 and the refund 200, the TEST row out.
+    assert run(sold, _sold(_on("status", "=", "PAID")), SOLD_ROWS) == [(70.0,)]
+    assert run(sold, _sold(_on("status", "!=", "PAID")), SOLD_ROWS) == [(300.0,)]
+
+
+@pytest.mark.parametrize("op", ["=", "!=", "in", "not in", "like", "not like"])
+def test_a_condition_on_no_values_is_refused_not_run(op):
+    from knoria_core.query.compiler import CompileError
+
+    with pytest.raises(CompileError, match="값이 없습니다"):
+        compile_spec(snapshot([SOLD]), _sold(_on("country_cd", op, [])))

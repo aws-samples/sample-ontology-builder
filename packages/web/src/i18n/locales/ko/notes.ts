@@ -109,6 +109,10 @@ export default {
     steps:
       '{{tables}}에서 대상마다 단계별로 처음 한 때를 보고, 앞 단계 뒤에 한 단계만 도달로 셌습니다.',
   },
+  filter: {
+    null_kept:
+      '{{column}} {{op}} {{value}}: {{column}} 값이 없는 행도 그 값이 아니므로 남겼습니다. 빼려면 {{column}} 값이 있는 행만 보라고 해 주세요.',
+  },
   answer: {
     retried: '첫 해석이 실패해 다시 해석했습니다: {{reason}}',
     truncated: '결과가 {{limit}}행에서 잘렸습니다. 모두 보려면 전부 보여 달라고 물어 주세요.',

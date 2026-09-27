@@ -30,6 +30,10 @@ class LiteralError(ValueError):
     """A value that does not fit its column's type; it is reported, never coerced."""
 
 
+class NoValueError(LiteralError):
+    """A condition on a list of no values: it would compare with nothing."""
+
+
 def typed(column_type: str, value: str) -> exp.Expression:
     """`value` as a literal of the column's type, or LiteralError."""
     kind = column_type.lower()
@@ -82,7 +86,11 @@ def condition(
     known: ColumnKnowledge | None = None,
 ) -> exp.Expression:
     """`ref` is how the query names the column (t0."guid"); default its bare name.
-    `known`: the column itself, when the table as the person sees it leaves it out."""
+    `known`: the column itself, when the table as the person sees it leaves it out.
+
+    `!=`, `not in` and `not like` are the rows `=`, `in` and `like` leave: a row without
+    a value is not the value, so it is kept, and a condition with its opposite is every
+    row (as a table's rule keeps its unmarked rows)."""
     kind = known.type if known is not None else column_type(table, column)
     target = (ref or col(None, column)).copy()
     values = value if isinstance(value, list) else [value]
@@ -90,24 +98,34 @@ def condition(
         return exp.Is(this=target, expression=exp.Null())
     if op == "is not null":
         return exp.not_(exp.Is(this=target, expression=exp.Null()))
+    if not values:
+        raise NoValueError(f"{op} {column} needs a value")
+    if op in NEGATIVE:
+        found = condition(table, column, NEGATIVE[op], value, ref, known)
+        left = (
+            exp.NEQ(this=found.this, expression=found.expression)
+            if isinstance(found, exp.EQ)
+            else exp.not_(found)
+        )
+        return exp.paren(exp.or_(exp.Is(this=target, expression=exp.Null()), left))
     if op == "between":
         if len(values) != 2:
             raise LiteralError("between needs two values, low and high")
         low, high = (typed(kind, v) for v in values)
         return exp.Between(this=target, low=low, high=high)
-    if op in {"like", "not like"}:
-        found = exp.Like(this=cast(target, "VARCHAR"), expression=string(values[0]))
-        return exp.not_(found) if op == "not like" else found
-    if op in {"=", "!="} and len(values) > 1:
+    if op == "like":
+        return exp.Like(this=cast(target, "VARCHAR"), expression=string(values[0]))
+    if op in {"=", "in"} and (op == "in" or len(values) > 1):
         # Equal to one of several values: the values listed, all of them.
-        op = "in" if op == "=" else "not in"
-    if op in {"in", "not in"}:
-        found = exp.In(this=target, expressions=[typed(kind, v) for v in values])
-        return exp.not_(found) if op == "not in" else found
-    compare = {"=": exp.EQ, "!=": exp.NEQ, ">": exp.GT, ">=": exp.GTE, "<": exp.LT, "<=": exp.LTE}
+        return exp.In(this=target, expressions=[typed(kind, v) for v in values])
+    compare = {"=": exp.EQ, ">": exp.GT, ">=": exp.GTE, "<": exp.LT, "<=": exp.LTE}
     if op not in compare:
         raise LiteralError(f"unknown operator {op!r}")
     return compare[op](this=target, expression=typed(kind, values[0]))
+
+
+# The conditions that are the rows another leaves, a row without a value among them.
+NEGATIVE = {"!=": "=", "not in": "in", "not like": "like"}
 
 
 def newest_partition(table: TableKnowledge, alias: str | None = None) -> list[exp.Expression]:
@@ -200,13 +218,12 @@ def without_hidden_rules(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
 def exclusions(
     snapshot: KnowledgeSnapshot, table: TableKnowledge, alias: str | None = None
 ) -> list[exp.Expression]:
-    """The table's rule for rows that no figure counts. Unmarked (NULL) rows stay in."""
-    found = []
-    for c, _ in row_rules(snapshot, table).own:
-        ref = col(alias, c.name)
-        kept = condition(table, c.name, "!=", c.excludes_rows_when, ref=ref, known=c)
-        found.append(exp.paren(exp.or_(exp.Is(this=ref.copy(), expression=exp.Null()), kept)))
-    return found
+    """The table's rule for rows that no figure counts. Unmarked (NULL) rows stay in, as
+    they do for any `!=`."""
+    return [
+        condition(table, c.name, "!=", c.excludes_rows_when, ref=col(alias, c.name), known=c)
+        for c, _ in row_rules(snapshot, table).own
+    ]
 
 
 def _excludes(table: TableKnowledge) -> bool:
