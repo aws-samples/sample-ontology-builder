@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.knowledge.model import MetricKnowledge
+from knoria_core.knowledge.model import MetricKnowledge, SharedAxis
 from knoria_core.query.plan import QUESTION_SCAN_BUDGET_BYTES, PlanRefusal, compile_plan
 from knoria_core.query.plan.cost import partitions_in
 from knoria_core.query.spec import Condition, Dimension, Measure, Period, QuerySpec
@@ -179,7 +179,18 @@ def test_a_partition_of_a_month_or_a_year_is_one_read_of_it():
 
 def test_figures_of_two_tables_over_a_week_are_refused_before_anything_runs():
     """A drill-across shaped like a live question: a snapshot's holdings beside the
-    changes to them, by day, for two items, of subjects of a level, over a week."""
+    changes to them, by day, for two items, of subjects of a level, over a week. The two
+    tables' item codes are one axis (measured), so each condition reads on both."""
+    shared = SharedAxis(
+        id="items",
+        table="x.holdings",
+        column="item_cd",
+        other_table="x.changes",
+        other_column="item_cd",
+        shared=2,
+        overlap=1.0,
+    )
+    knowledge = KNOWN.model_copy(update={"shared_axes": [shared]})
     spec = asked(
         [
             Measure(metric="x.holdings.held", label="보유량"),
@@ -196,13 +207,24 @@ def test_figures_of_two_tables_over_a_week_are_refused_before_anything_runs():
         ],
         period=WEEK,
     )
-    # Not planned yet (figures of two tables meet in M3), and not run either way.
-    with pytest.raises(PlanRefusal) as unplanned:
-        compile_plan(KNOWN, spec, today_is=T)
-    assert unplanned.value.code == "plan.unplanned"
-    error = refused(spec)
-    assert error.code == "cost.over_budget"
-    # 7 days of holdings (35GB) and of changes (7GB), the subjects and owners read beside.
-    assert error.params["tables"] == "x.holdings, x.subjects, x.owners, x.changes"
-    assert (error.params["partitions"], error.params["estimate"]) == (20, "44.2GB")
-    assert "기간을 2일로 좁히면 약 14.2GB입니다." in error.text
+    # Planned (the two tables' parts met on the day), and estimated from that plan.
+    planned = compile_plan(knowledge, spec, today_is=T, scan_sizes=SIZES, budget_bytes=100 * GB)
+    assert planned.cost is not None
+    reads = sorted((r.table, r.partitions) for r in planned.cost.reads)
+    # Each part: its 7 days, the subjects joined for the level and read by the rules, the
+    # owners the rules reach.
+    assert reads == [
+        ("x.changes", 7),
+        ("x.holdings", 7),
+        ("x.owners", 1),
+        ("x.owners", 1),
+        ("x.subjects", 1),
+        ("x.subjects", 1),
+        ("x.subjects", 1),
+        ("x.subjects", 1),
+    ]
+    with pytest.raises(PlanRefusal) as error:
+        compile_plan(knowledge, spec, today_is=T, scan_sizes=SIZES)
+    assert error.value.code == "cost.over_budget"
+    assert (error.value.params["partitions"], error.value.params["estimate"]) == (20, "44.2GB")
+    assert "기간을 2일로 좁히면 약 14.2GB입니다." in error.value.text

@@ -11,6 +11,7 @@ same rows: equal, or an expected difference named in DIFFERENT with why.
 
 import inspect
 import itertools
+import re
 import sys
 from dataclasses import dataclass, field
 from datetime import date
@@ -46,6 +47,28 @@ DIFFERENT: dict[str, str] = {
         "orders them by the whole grain (a NULL group last), so the same rows every time"
     ),
 }
+
+
+# In-scope cases whose answers differ from phase 1's only by a time bucket phase 1 gives
+# as text where figures of two parts meet, the plan as the DATE it declares (§2.4 I14:
+# "drill-across의 시간이 TIMESTAMP 문자열로 나옴"); their hand assertions run on the plan's
+# values in phase 1's form.
+RETYPED = frozenset(
+    {
+        "semantics::test_figures_of_two_tables_are_ranked_and_read_along_time_like_one[0]",
+        "semantics::test_figures_of_two_tables_meet_on_the_same_month_whatever_their_times_are_written_as[0]",
+        "combinations_period::test_a_metric_divided_by_one_of_another_date_divides_each_by_its_own_date[0]",
+        "combinations_period::test_a_ratio_of_two_figures_by_month_divides_the_figures_of_their_own_dates[0]",
+        "combinations_period::test_a_ratio_of_two_tables_by_month_divides_the_figures_of_their_own_dates[0]",
+        "combinations_period::test_two_figures_by_month_over_two_months_count_a_month_without_shipments_as_zero[0]",
+        "combinations_period::test_two_figures_of_one_table_by_month_are_each_bucketed_by_their_own_date[0]",
+        "combinations_period::test_two_figures_of_one_table_by_month_are_each_bucketed_by_their_own_date[1]",
+        "combinations_period::test_two_tables_by_month_read_each_along_the_date_its_period_is_named_on[0]",
+        "combinations_period::test_two_tables_by_month_read_each_along_the_date_its_period_is_named_on[1]",
+        "combinations_time::test_a_month_of_no_rows_the_data_covers_is_0_with_a_lookback_or_without[0]",
+        "combinations_time::test_each_table_s_months_after_its_own_newest_day_are_empty_beside_another_s[0]",
+    }
+)
 
 
 # The cases every spec of which the plan compiler plans (M1: one table and its parents).
@@ -187,7 +210,30 @@ M2_SCOPE = frozenset(
         "combinations_time::test_each_group_s_first_beside_the_period_before_is_of_the_question_s_periods[0]",
     }
 )
-IN_SCOPE = M1_SCOPE | M2_SCOPE
+# M3: figures of several tables, or of several dates of one along a trend, met on the
+# breakdown (drill-across), and what is made from them.
+M3_SCOPE = frozenset(
+    {
+        "semantics::test_figures_of_two_tables_are_ranked_and_read_along_time_like_one[0]",
+        "semantics::test_figures_of_two_tables_meet_on_the_same_month_whatever_their_times_are_written_as[0]",
+        "combinations_period::test_a_metric_divided_by_one_of_another_date_divides_each_by_its_own_date[0]",
+        "combinations_period::test_a_period_named_on_a_date_a_metric_does_not_count_by_is_refused[2]",
+        "combinations_period::test_a_ratio_of_two_figures_by_month_divides_the_figures_of_their_own_dates[0]",
+        "combinations_period::test_a_ratio_of_two_tables_by_month_divides_the_figures_of_their_own_dates[0]",
+        "combinations_period::test_the_month_before_of_a_figure_of_its_own_date_is_its_own_month_before[0]",
+        "combinations_period::test_two_figures_by_month_over_two_months_count_a_month_without_shipments_as_zero[0]",
+        "combinations_period::test_two_figures_of_one_table_by_month_are_each_bucketed_by_their_own_date[0]",
+        "combinations_period::test_two_figures_of_one_table_by_month_are_each_bucketed_by_their_own_date[1]",
+        "combinations_period::test_two_tables_by_month_ask_which_date_a_table_of_several_is_read_along[0]",
+        "combinations_period::test_two_tables_by_month_read_each_along_the_date_its_period_is_named_on[0]",
+        "combinations_period::test_two_tables_by_month_read_each_along_the_date_its_period_is_named_on[1]",
+        "combinations_time::test_a_month_of_no_rows_the_data_covers_is_0_with_a_lookback_or_without[0]",
+        "combinations_time::test_a_month_of_no_rows_the_data_covers_is_0_with_a_lookback_or_without[1]",
+        "combinations_time::test_each_table_s_months_after_its_own_newest_day_are_empty_beside_another_s[0]",
+        "combinations_time::test_each_table_s_months_after_its_own_newest_day_are_empty_beside_another_s[1]",
+    }
+)
+IN_SCOPE = M1_SCOPE | M2_SCOPE | M3_SCOPE
 
 
 @dataclass
@@ -198,6 +244,28 @@ class Calls:
     differ: list[str] = field(default_factory=list)
     # Refusals phase 1 gives through compile_spec that the plan compiler gives too.
     refused_alike: int = 0
+    # Answers equal but for a time bucket phase 1 gives as text and the plan as the DATE
+    # its Project declares (§2.4 I14): the test reads the plan's values in phase 1's form.
+    retyped: list[str] = field(default_factory=list)
+
+
+def _as_day(value):
+    """A time bucket phase 1 gives as text, as the day it is."""
+    if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}( 00:00:00(\.0+)?)?", value):
+        return date.fromisoformat(value[:10])
+    return value
+
+
+def _retyped(new: list[tuple], old: list[tuple]) -> list[tuple] | None:
+    """`new` in `old`'s form when the two differ only by days written as text."""
+    if len(new) != len(old):
+        return None
+    shaped = []
+    for n, o in zip(new, old, strict=True):
+        if len(n) != len(o) or tuple(map(_as_day, o)) != n:
+            return None
+        shaped.append(o)
+    return shaped
 
 
 def _plan_rows(snapshot, spec, rows):
@@ -234,6 +302,10 @@ def _patched(original, calls: Calls):
             calls.refused.append(f"phase 1 refused: {old_error}"[:120])
             return new
         if new != old:
+            shaped = _retyped(new, old)
+            if shaped is not None:
+                calls.retyped.append(f"plan {new!r} / phase 1 {old!r}"[:300])
+                return shaped
             calls.differ.append(f"plan {new!r} / phase 1 {old!r}"[:300])
         return new
 
@@ -343,6 +415,7 @@ def test_a_single_table_case_answers_through_the_plan_as_it_was_computed_by_hand
     assert failure is None, f"the test's own assertion fails through the plan: {failure}"
     assert not calls.refused, calls.refused
     assert not calls.differ, calls.differ
+    assert bool(calls.retyped) == (case in RETYPED), calls.retyped
 
 
 def test_the_cases_in_scope_are_the_single_table_ones_listed():
