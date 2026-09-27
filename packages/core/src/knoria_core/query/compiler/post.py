@@ -15,9 +15,9 @@ from datetime import timedelta
 
 from sqlglot import exp
 
-from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from knoria_core.query.compiler.dates import grain_start, shifted
-from knoria_core.query.compiler.knowledge import metric_of
+from knoria_core.query.compiler.knowledge import metric_of, table_label
 from knoria_core.query.compiler.meet import meet, merged
 from knoria_core.query.compiler.order import finished
 from knoria_core.query.compiler.result import Compiled, CompileError
@@ -73,11 +73,16 @@ def additive(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure) -> bool:
     return aggregation == "count_distinct" and _one_row_each(snapshot, spec, measure)
 
 
+def _counted_on(snapshot: KnowledgeSnapshot, measure) -> str | None:
+    metric = metric_of(snapshot, measure)
+    return metric.table if metric else measure.table
+
+
 def _one_row_each(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure) -> bool:
     """Whether each subject the measure counts is one row of what it is counted on, so
     that the groups of any breakdown hold it once between them."""
     metric = metric_of(snapshot, measure)
-    table_id = metric.table if metric else measure.table
+    table_id = _counted_on(snapshot, measure)
     column = metric.target_column if metric else measure.column
     if not column:
         return False
@@ -88,8 +93,59 @@ def _one_row_each(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure) -> bool
         outer = {d.column for d in spec.dimensions if d.table == "over"}
         return column in inner and set(inner) - {column} <= outer
     table = snapshot.table(table_id)
+    day = _snapshot_day(table)
+    if day is not None and not _one_day_each(spec, table, day):
+        # A snapshot's subject is one row of each day: of several days, several rows.
+        return False
     key = [k for k in table.key_columns if k not in table.temporal_partition_keys]
     return (table.key_verified and key == [column]) or [column] in table.unique_sets
+
+
+def _snapshot_day(table: TableKnowledge) -> str | None:
+    """A snapshot's day (its partition key): its subjects are its rows again each day."""
+    if table.role != "snapshot" or not table.temporal_partition_keys:
+        return None
+    return table.temporal_partition_keys[0]
+
+
+def _by_day(spec: QuerySpec, table: TableKnowledge, day: str) -> list[int]:
+    """The dimensions that break a snapshot's rows down by the day they were taken."""
+    return [
+        i
+        for i, d in enumerate(spec.dimensions)
+        if d.time_grain and d.table == table.id and d.column == day
+    ]
+
+
+def _one_day_each(spec: QuerySpec, table: TableKnowledge, day: str) -> bool:
+    """Whether each group of a snapshot's distinct subjects is of one of its days: the
+    newest (no period, no trend by its day) or a day of a daily trend."""
+    along = _by_day(spec, table, day)
+    if along:
+        return spec.dimensions[along[0]].time_grain == "day"
+    return spec.period is None
+
+
+def _adds_days(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure, derived: Derived) -> bool:
+    """Whether a running total or a share adds up a snapshot's counts of different days:
+    each day's count is a state of that day, its subjects counted again the next. A sum
+    of a snapshot is added over its days, and said so (`period.snapshot`)."""
+    aggregation, ratio_of = _aggregation(snapshot, measure)
+    table_id = _counted_on(snapshot, measure)
+    if ratio_of or aggregation not in {"count", "count_distinct"} or table_id in {None, "over"}:
+        return False
+    table = snapshot.table(table_id)
+    day = _snapshot_day(table)
+    if day is None or derived.op not in {"running_total", "share"}:
+        return False
+    if aggregation == "count_distinct" and not _one_day_each(spec, table, day):
+        # Each group's subjects of several days: a subject of two groups is in both.
+        return True
+    by_day = _by_day(spec, table, day)
+    if derived.op == "running_total":
+        time_at = next((i for i, d in enumerate(spec.dimensions) if d.time_grain), None)
+        return time_at in by_day
+    return any(i != derived.within for i in by_day)
 
 
 def _reads_back(derived: Derived) -> bool:
@@ -170,6 +226,19 @@ def post_query(
         # ratio) is not added up again: its running total, share or sum is another figure.
         if d.op in _ADDING:
             for ref in (d.of, d.other):
+                if ref is not None and _adds_days(snapshot, spec, measures[ref], d):
+                    tail = (
+                        "지금까지의 대상 수는 대상마다 첫 날을 구한 뒤(over) 그 날로 세세요."
+                        if d.op == "running_total"
+                        else "하루의 비중은 기간 없이(최신일) 묻거나, 일 단위 기준 안에서 "
+                        "(within) 구하세요."
+                    )
+                    raise CompileError(
+                        f"{m.label}: {table_label(snapshot, _counted_on(snapshot, measures[ref]))}"
+                        "은(는) 날마다 찍은 스냅샷이라 같은 대상이 날마다 다시 한 행입니다. 여러 "
+                        f"날의 {measures[ref].label}을(를) 더하면 같은 대상을 날마다 다시 세니 "
+                        f"{_ADDING[d.op]}을(를) 구하지 않습니다. {tail}"
+                    )
                 if ref is not None and not additive(snapshot, spec, measures[ref]):
                     raise CompileError(
                         f"{m.label}: {measures[ref].label}은(는) 기준마다 더할 수 없는 값이라 "
