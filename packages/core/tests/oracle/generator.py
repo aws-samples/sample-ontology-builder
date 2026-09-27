@@ -33,6 +33,7 @@ from knoria_core.query.spec import (
     Dimension,
     Funnel,
     Gap,
+    InnerQuery,
     Measure,
     MeasureCompare,
     Period,
@@ -929,4 +930,44 @@ def ranged_example(c: Chooser) -> Example:
         ]
     if counted != PLAYERS and c.chance(0.4):
         spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    return Example(w, QuerySpec(answerable=True, **spec), feats)
+
+
+def over_example(c: Chooser) -> Example:
+    """A question over an inner one (정의 표 over.inner): each subject's figure first, then
+    counted again, by another of its breakdowns or not, over a line or not."""
+    w = world(c)
+    feats = set(w.features) | {"over"}
+    table = c.pick([PAY, LOGINS])
+    if table == PAY:
+        inner_measure = c.pick(
+            [
+                Measure(table=PAY, aggregation="sum", column="amt", label="합"),
+                Measure(table=PAY, aggregation="count", label="건수"),
+                Measure(table=PAY, aggregation="max", column="amt", label="최대"),
+            ]
+        )
+    else:
+        inner_measure = Measure(table=LOGINS, aggregation="count", label="건수")
+    dims = [Dimension(table=table, column="player_id", label="대상")]
+    if table == PAY and c.chance(0.5):
+        dims.append(Dimension(table=PAY, column="platform", label="플랫폼"))
+    inner = InnerQuery(measures=[inner_measure], dimensions=dims)
+    if c.chance(0.5):
+        inner = inner.model_copy(
+            update={"period": Period(start=date(2026, 7, 1), end=date(2026, 7, 31))}
+        )
+    agg = c.pick(["avg", "count", "sum", "max", "min"])
+    outer = Measure(
+        table="over", aggregation=agg, column=None if agg == "count" else "m0", label="다시"
+    )
+    spec: dict[str, Any] = {"over": inner, "measures": [outer]}
+    if len(dims) > 1 and c.chance(0.6):
+        spec["dimensions"] = [Dimension(table="over", column="d1", label="플랫폼")]
+    if c.chance(0.3):
+        spec["filters"] = [
+            Condition(table="over", column="m0", op=">", value=c.pick(["1", "2", "5"]))
+        ]
+    if spec.get("dimensions") and c.chance(0.3):
+        spec["top"] = Top(n=1)
     return Example(w, QuerySpec(answerable=True, **spec), feats)

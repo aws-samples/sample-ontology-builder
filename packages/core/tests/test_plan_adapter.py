@@ -239,9 +239,10 @@ M3_SCOPE = frozenset(
     }
 )
 # M3 part 4: rows elsewhere (rows_in) as a SemiJoin, on the question, a measure or a
-# breakdown.
+# breakdown; a question over an inner one.
 M3_ROWS_IN = frozenset(
     {
+        "semantics::test_a_question_over_an_inner_one_keeps_its_period[0]",
         "semantics::test_a_breakdown_by_rows_elsewhere_does_not_hang_on_the_master_row_either[0]",
         "semantics::test_rows_elsewhere_are_counted_by_that_table_s_rules_and_the_question_s_period[0]",
         "semantics::test_rows_elsewhere_are_counted_by_that_table_s_rules_and_the_question_s_period[1]",

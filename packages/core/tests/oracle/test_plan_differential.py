@@ -19,7 +19,7 @@ import pytest
 
 from oracle.causes import diagnose
 from oracle.engine import differ
-from oracle.generator import RandomChooser, ranged_example
+from oracle.generator import RandomChooser, over_example, ranged_example
 from oracle.plan_survey import survey_subset
 
 ON = os.environ.get("KNORIA_ORACLE") == "1"
@@ -88,5 +88,22 @@ def test_rows_in_over_a_range_of_days_answers_as_the_interpreter_counts():
         if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
             wrong.append((i, out.kind, out.detail[:200]))
     print("rows_in ranges:", dict(kinds))
+    assert kinds["match"] >= max(200, N // 5) // 2, dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+def test_a_question_over_an_inner_one_answers_as_the_interpreter_counts():
+    """정의 표 over.inner, on both compilers: the plan's differences are its own."""
+    kinds: Counter = Counter()
+    old: Counter = Counter()
+    wrong = []
+    for i in range(max(200, N // 5)):
+        ex = over_example(RandomChooser(SEED * 1_000_003 + i))
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows, "plan")
+        kinds[out.kind] += 1
+        old[differ(ex.world.snapshot, ex.spec, ex.world.rows, "phase1").kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print("over: plan", dict(kinds), "phase1", dict(old))
     assert kinds["match"] >= max(200, N // 5) // 2, dict(kinds)
     assert not wrong, wrong[:5]
