@@ -105,6 +105,25 @@ run = [
   "pnpm -r lint",
 ]
 
+[tasks.precommit]
+description = "What a commit checks: ruff on staged Python files and the test modules of what they change"
+run = "uv run python scripts/precommit.py"
+
+[tasks.hooks]
+description = "Install the git pre-commit hook that runs `mise run precommit` (every worktree shares it)"
+run = """
+hook="$(git rev-parse --git-common-dir)/hooks/pre-commit"
+cat > "$hook" <<'HOOK'
+#!/bin/sh
+# Installed by `mise run hooks`: the staged change's ruff and tests (scripts/precommit.py).
+top="$(git rev-parse --show-toplevel)"
+[ -f "$top/scripts/precommit.py" ] || exit 0  # a branch from before the hook
+cd "$top" && MISE_TRUSTED_CONFIG_PATHS="$top/mise.toml" mise exec -- uv run python scripts/precommit.py
+HOOK
+chmod +x "$hook"
+echo "installed $hook"
+"""
+
 [tasks.typecheck]
 description = "Typecheck the web app"
 run = "pnpm -r typecheck"

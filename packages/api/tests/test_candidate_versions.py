@@ -455,3 +455,25 @@ def test_the_versions_list_reads_a_version_never_decided_on_and_one_decided():
         update={"decisions": [VersionDecision(action="promote", by="op", at=at, reason="ok")]}
     )
     assert version_line(decided, "active").endswith("  promote by op 2026-09-28 01:02: ok")
+
+
+def test_a_commit_runs_the_tests_of_the_modules_it_changes(tmp_path):
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).parents[3] / "scripts"))
+    try:
+        from precommit import tests_for
+    finally:
+        sys.path.pop(0)
+    tests = tmp_path / "packages/core/tests"
+    tests.mkdir(parents=True)
+    (tests / "test_link.py").write_text("from knoria_core.analysis.link import discover\n")
+    (tests / "test_other.py").write_text("import knoria_core.analysis.linkage\n")
+    (tests / "test_plain.py").write_text("x = 1\n")
+    assert tests_for(["packages/core/src/knoria_core/analysis/link.py"], tmp_path) == [
+        "packages/core/tests/test_link.py"
+    ]
+    assert tests_for(["packages/core/tests/test_plain.py", "scripts/x.py"], tmp_path) == [
+        "packages/core/tests/test_plain.py"
+    ]
