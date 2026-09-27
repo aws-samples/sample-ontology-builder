@@ -94,7 +94,8 @@ def _profiled(column: Column) -> bool:
     return not column.type.lower().startswith(_COMPLEX)
 
 
-_TEMPORAL = re.compile(r"^\d{4}-?\d{2}(-?\d{2})?([ T]?\d{2}(:?\d{2})?)?$")
+# A partition value that names a time (2026-09-26, 20260926, 202609, 2026-09-26 10).
+TEMPORAL_PARTITION = re.compile(r"^\d{4}-?\d{2}(-?\d{2})?([ T]?\d{2}(:?\d{2})?)?$")
 
 
 def pin_partition(session: boto3.Session, table: Table) -> PartitionPin | None:
@@ -112,7 +113,9 @@ def pin_partition(session: boto3.Session, table: Table) -> PartitionPin | None:
         return None
     partitions.sort()
     temporal = [
-        index for index, _ in enumerate(keys) if all(_TEMPORAL.match(p[index]) for p in partitions)
+        index
+        for index, _ in enumerate(keys)
+        if all(TEMPORAL_PARTITION.match(p[index]) for p in partitions)
     ]
     as_map = lambda values: dict(zip(keys, values, strict=True))  # noqa: E731
     newest = max(partitions, key=lambda p: tuple(p[i] for i in temporal)) if temporal else ()

@@ -83,6 +83,10 @@ _KO = {
     ),
     "period.whole": "기간을 지정하지 않아 전체 기간을 읽었습니다.",
     "period.latest": "기간을 지정하지 않아 최신 데이터({latest}) 기준입니다.",
+    "period.newest_unmeasured": (
+        "{table}은(는) 커서(스캔 약 {size}GB) 최신 날짜를 새로 재지 않았습니다. "
+        "데이터가 어디까지 있는지는 분석 때 기준입니다."
+    ),
     "across.axis": "{a}와(과) {b}을(를) 같은 기준으로 맞췄습니다(값 {n}개가 같음).",
     "across.met": (
         "{tables}의 수치를 각각 집계해 {breakdown} 기준으로 맞췄습니다. "
