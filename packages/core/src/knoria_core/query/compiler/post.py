@@ -2,10 +2,12 @@
 
 The measures a question aggregates (on one table or several) are computed first, over
 the question's period and, for a measure moved in time, over the period before it or a
-year before; the groups meet on the breakdown. Over them come the derived figures
-(a difference, a share of the total, a running total, a moving average, the previous
-row, a change rate), then the groups compared as asked and the first n within each
-group, then the ranking and the rows kept.
+year before; the groups meet on the breakdown. Over them come the figures that read the
+periods before their own (the previous row, a change from it, a moving average), over
+what was read back before the question's start; then the rows are cut to the question's
+periods, and only over those come the other derived figures (a difference, a share of
+the total, a running total), the first n within each group, the groups compared as
+asked, then the ranking and the rows kept.
 """
 
 from collections.abc import Callable
@@ -21,7 +23,7 @@ from knoria_core.query.compiler.order import finished
 from knoria_core.query.compiler.result import Compiled, CompileError
 from knoria_core.query.compiler.single import ratio
 from knoria_core.query.notes import Note, note
-from knoria_core.query.spec import Period, QuerySpec
+from knoria_core.query.spec import Derived, Period, QuerySpec
 from knoria_core.sqltree import Names, aliased, cast, fragment, number, string, subquery
 from knoria_core.sqltree import column as col
 
@@ -88,6 +90,14 @@ def _one_row_each(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure) -> bool
     table = snapshot.table(table_id)
     key = [k for k in table.key_columns if k not in table.temporal_partition_keys]
     return (table.key_verified and key == [column]) or [column] in table.unique_sets
+
+
+def _reads_back(derived: Derived) -> bool:
+    """Whether a figure reads the periods before its own: the period before, the change
+    from it, a moving average."""
+    return derived.op in {"previous", "moving_average"} or (
+        derived.op == "change_rate" and derived.other is None
+    )
 
 
 def counts(snapshot: KnowledgeSnapshot, measure) -> bool:
@@ -187,7 +197,7 @@ def post_query(
     grain = spec.dimensions[time_at].time_grain if time_at is not None else None
     # A running total alone is the same on the days it has rows: only these read a period
     # that may have none.
-    reads_back = [m for m in along if m.derive.op != "running_total"]
+    reads_back = [m for m in along if _reads_back(m.derive)]
     spine = grain is not None and (bool(reads_back) or any(d.fill for d in spec.dimensions))
     lookback = max(
         [
@@ -210,6 +220,8 @@ def post_query(
     notes: list[Note] = []
     # One aggregation per period: the question's, and each shifted one.
     parts: list[tuple[str | None, list[int], exp.Select, Compiled]] = []
+    # The question's own rows, without what is read back before it.
+    asked: list[exp.Select] = []
     for shift in [None, *shifts]:
         indices = [i for i in base if measures[i].period_shift == shift]
         if not indices:
@@ -227,6 +239,7 @@ def post_query(
             }
         )
         query, said = inner(side)
+        asked.append(query)
         if spine and lookback and period and grain:
             # The periods before the question's, aggregated on their own and set before
             # it: the question's periods are computed as they would be alone.
@@ -277,11 +290,12 @@ def post_query(
             exp.EQ(this=cast(col(rows, time), "DATE"), expression=col(periods, "d"))
         ]
         if others:
-            # Every group of the rest of the breakdown has every period.
+            # Every group of the rest of the breakdown has every period: the groups of the
+            # question's rows, not of the periods read back before them.
             groups = names("o")
             values = exp.select(*(col(None, d) for d in others)).distinct()
             source = source.join(
-                subquery(values.from_(subquery(first[2], names("q"))), groups), join_type="CROSS"
+                subquery(values.from_(subquery(asked[0], names("q"))), groups), join_type="CROSS"
             )
             on += [exp.NullSafeEQ(this=col(rows, d), expression=col(groups, d)) for d in others]
         source = source.join(subquery(first[2], rows), on=exp.and_(*on), join_type="LEFT")
@@ -331,11 +345,15 @@ def post_query(
     def rows_frame(start: exp.Expression | str, end: str) -> exp.WindowSpec:
         return exp.WindowSpec(kind="ROWS", start=start, start_side="PRECEDING", end=end)
 
-    level2: list[exp.Expression] = [col(None, d) for d in dims]
+    # Figures that read periods before their own (level 2) are computed over what was read
+    # back; the rows are then cut to the question's periods, and every other figure (a
+    # share of the total, a running total, each group's first) is of those rows only.
+    level2: list[exp.Expression] = [*(col(None, d) for d in dims), *(b(i) for i in base)]
+    level3: list[exp.Expression] = [col(None, d) for d in dims]
     for index, m in enumerate(measures):
         d = m.derive
         if d is None:
-            level2.append(aliased(b(index), f"m{index}"))
+            level3.append(aliased(b(index), f"m{index}"))
             continue
         of = b(d.of)
         other = b(d.other) if d.other is not None else None
@@ -363,16 +381,6 @@ def post_query(
             value = ratio(of, total)
         elif d.op == "running_total":
             frame = rows_frame("UNBOUNDED", "CURRENT ROW")
-            if extended and question_start is not None:
-                # Read back for another figure: the running total starts with the question.
-                of = exp.Case(
-                    ifs=[
-                        exp.If(
-                            this=exp.GTE(this=col(None, f"d{time_at}"), expression=question_start),
-                            true=of,
-                        )
-                    ]
-                )
             value = windowed(fragment("sum(:a)", a=of), **over(along_time=True, frame=frame))
         elif d.op == "moving_average":
             if not d.periods or d.periods < 1:
@@ -381,11 +389,15 @@ def post_query(
             value = windowed(fragment("avg(:a)", a=of), **over(along_time=True, frame=frame))
         else:  # previous
             value = windowed(fragment("lag(:a)", a=of), **over(along_time=True))
-        level2.append(aliased(value, f"m{index}"))
+        if _reads_back(d):
+            level2.append(aliased(value, f"m{index}"))
+            level3.append(col(None, f"m{index}"))
+        else:
+            level3.append(aliased(value, f"m{index}"))
 
     outputs = [*dims, *(f"m{i}" for i in range(len(measures)))]
     # Columns named, never *: a person kept from some columns is refused any *.
-    level3: list[exp.Expression] = [col(None, o) for o in outputs]
+    level4: list[exp.Expression] = [col(None, o) for o in outputs]
     top = spec.top_per_group
     if top:
         if not 0 <= top.dimension < count or not 0 <= top.measure < len(measures):
@@ -399,7 +411,7 @@ def post_query(
                 ]
             ),
         )
-        level3.append(aliased(rank, "rn"))
+        level4.append(aliased(rank, "rn"))
         notes.append(
             note(
                 "top.per_group",
@@ -426,12 +438,15 @@ def post_query(
     level1_query = source.select(*level1)
     level2_query = exp.Select(expressions=level2).from_(subquery(level1_query, names("b")))
     level3_query = exp.Select(expressions=level3).from_(subquery(level2_query, names("v")))
-    query = exp.Select(expressions=[col(None, o) for o in outputs]).from_(
-        subquery(level3_query, names("w"))
-    )
     if extended and question_start is not None and time_at is not None:
-        # The periods read before the question's were for what follows them only.
-        conditions.append(exp.GTE(this=col(None, f"d{time_at}"), expression=question_start))
+        # The periods read before the question's were for the figures of level 2 only.
+        level3_query = level3_query.where(
+            exp.GTE(this=col(None, f"d{time_at}"), expression=question_start)
+        )
+    level4_query = exp.Select(expressions=level4).from_(subquery(level3_query, names("a")))
+    query = exp.Select(expressions=[col(None, o) for o in outputs]).from_(
+        subquery(level4_query, names("w"))
+    )
     if conditions:
         query = query.where(exp.and_(*conditions))
     query = finished(
