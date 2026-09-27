@@ -57,12 +57,18 @@ def over_query(
     ]
     if unsupported:
         raise CompileError(f"안쪽 질의 위의 {', '.join(unsupported)}은(는) 아직 지원하지 않습니다.")
+    if spec.period and over.period and spec.period != over.period:
+        raise CompileError(
+            "안쪽 질의와 바깥 질문의 기간이 다릅니다: 기간은 안쪽 질의(over.period) 하나에 "
+            "적습니다."
+        )
     inner_spec = QuerySpec(
         answerable=True,
         measures=over.measures,
         dimensions=over.dimensions,
         filters=over.filters,
-        period=over.period,
+        # The question's period is the rows' the inner query reads.
+        period=over.period or spec.period,
         windows=over.windows,
         rows_in=over.rows_in,
     )
