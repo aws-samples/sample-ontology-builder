@@ -35,12 +35,18 @@ def _local(text: str) -> str:
     return quote(text.replace(".", "__"), safe="-_")
 
 
+def _segment(text: str) -> str:
+    """A name from the data (a code, a column) as one IRI segment, whatever it holds: a
+    space, a slash or Korean is percent-encoded, a name of letters, digits and _ stays."""
+    return quote(text, safe="-_.")
+
+
 def table_class(snapshot: KnowledgeSnapshot, table_id: str) -> URIRef:
     return _ns(snapshot)[f"table/{_local(table_id)}"]
 
 
 def column_property(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> URIRef:
-    return _ns(snapshot)[f"column/{_local(table_id)}/{column}"]
+    return _ns(snapshot)[f"column/{_local(table_id)}/{_segment(column)}"]
 
 
 def join_property(snapshot: KnowledgeSnapshot, join_id: str) -> URIRef:
@@ -66,7 +72,8 @@ def relation_property(snapshot: KnowledgeSnapshot, relation_id: str) -> URIRef:
 
 def mention_property(snapshot: KnowledgeSnapshot, binding: ConceptBinding) -> URIRef:
     """A row of the table names an instance through these columns."""
-    return _ns(snapshot)[f"mentions/{_local(binding.table)}/{'+'.join(binding.columns)}"]
+    columns = "+".join(_segment(c) for c in binding.columns)
+    return _ns(snapshot)[f"mentions/{_local(binding.table)}/{columns}"]
 
 
 def _columns(g: Graph, snapshot: KnowledgeSnapshot, table_id: str, columns: list[str]) -> BNode:
@@ -173,7 +180,7 @@ def ontology_graph(snapshot: KnowledgeSnapshot) -> Graph:
         node = ns[f"codes/{_local(domain.id)}"]
         g.add((node, RDF.type, SKOS.ConceptScheme))
         for code, name in domain.values.items():
-            value = ns[f"codes/{_local(domain.id)}/{code}"]
+            value = ns[f"codes/{_local(domain.id)}/{_segment(code)}"]
             g.add((value, RDF.type, SKOS.Concept))
             g.add((value, SKOS.inScheme, node))
             g.add((value, SKOS.notation, Literal(code)))
@@ -224,6 +231,11 @@ def ontology_graph(snapshot: KnowledgeSnapshot) -> Graph:
     return g
 
 
+def _quoted(column: str) -> str:
+    """A column as SQL names it, a quote in its name doubled."""
+    return '"' + column.replace('"', '""') + '"'
+
+
 def _sql_table(table: TableKnowledge) -> str:
     return f'"{table.database}"."{table.name}"'
 
@@ -258,7 +270,7 @@ def _entity_maps(g: Graph, snapshot: KnowledgeSnapshot, maps: dict[str, URIRef])
             if not binding.identity:
                 continue
             table = snapshot.table(binding.table)
-            entity_map = ns[f"map/entity/{concept.name}/{_local(table.id)}"]
+            entity_map = ns[f"map/entity/{_segment(concept.name)}/{_local(table.id)}"]
             g.add((entity_map, RDF.type, RR.TriplesMap))
             logical = BNode()
             g.add((entity_map, RR.logicalTable, logical))
@@ -299,7 +311,7 @@ def mapping_graph(snapshot: KnowledgeSnapshot) -> Graph:
             g.add((triples_map, RR.predicateObjectMap, pom))
             g.add((pom, RR.predicate, column_property(snapshot, table.id, column.name)))
             g.add((pom, RR.objectMap, obj))
-            g.add((obj, RR.column, Literal(f'"{column.name}"')))
+            g.add((obj, RR.column, Literal(_quoted(column.name))))
     _entity_maps(g, snapshot, maps)
     for join in snapshot.joins:
         parent_map = maps.get(join.parent_table)
@@ -314,7 +326,7 @@ def mapping_graph(snapshot: KnowledgeSnapshot) -> Graph:
             logical = BNode()
             g.add((view, RR.logicalTable, logical))
             where = " AND ".join(
-                f""""{c}" = '{v.replace("'", "''")}'""" for c, v in join.parent_conditions
+                f"""{_quoted(c)} = '{v.replace("'", "''")}'""" for c, v in join.parent_conditions
             )
             g.add(
                 (logical, RR.sqlQuery, Literal(f"SELECT * FROM {_sql_table(parent)} WHERE {where}"))
@@ -332,6 +344,6 @@ def mapping_graph(snapshot: KnowledgeSnapshot) -> Graph:
         for child, parent_column in join.pairs:
             condition = BNode()
             g.add((ref, RR.joinCondition, condition))
-            g.add((condition, RR.child, Literal(f'"{child}"')))
-            g.add((condition, RR.parent, Literal(f'"{parent_column}"')))
+            g.add((condition, RR.child, Literal(_quoted(child))))
+            g.add((condition, RR.parent, Literal(_quoted(parent_column))))
     return g
