@@ -518,3 +518,47 @@ def test_a_count_bucketed_by_two_dates_of_its_table_is_asked_which_the_period_is
     assert run(snapshot([SHIPPED]), named, SHIPPED_ROWS) == [
         (date(2026, 7, 1), date(2026, 7, 1), 1)
     ]
+
+
+def test_a_rows_in_of_a_table_the_question_reads_along_its_partitions_reads_every_one():
+    paying = table(
+        "g.ppay",
+        [
+            column("paid_on", "string", "time", partition_key=True),
+            column("player_id", "string", "identifier"),
+            column("amt", "double", "measure"),
+        ],
+        temporal_partition_keys=["paid_on"],
+        latest_partition={"paid_on": "2026-07-02"},
+    )
+    shop = snapshot(
+        [MEMBERS, paying, LOGINS],
+        [
+            join("g.ppay", "g.members", ("player_id", "player_id")),
+            join("g.logins", "g.members", ("player_id", "player_id")),
+        ],
+    )
+    rows = {
+        "g.members": [("p1", None), ("p2", None)],
+        "g.ppay": [("2026-07-01", "p1", 1.0), ("2026-07-02", "p2", 2.0)],
+        "g.logins": [(date(2026, 7, 1), "p1"), (date(2026, 7, 2), "p1"), (date(2026, 7, 1), "p2")],
+    }
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(table="g.ppay", aggregation="sum", column="amt", label="매출"),
+            Measure(
+                table="g.logins",
+                aggregation="count",
+                label="구매자 접속",
+                rows_in=[RowsIn(table="g.ppay")],
+            ),
+        ],
+        dimensions=[Dimension(table="g.ppay", column="paid_on", label="일", time_grain="day")],
+    )
+    # Purchases are read on every day: p1's of the 1st is a purchase too, not only the
+    # newest partition's.
+    assert sorted((str(d)[:10], a, n) for d, a, n in run(shop, spec, rows)) == [
+        ("2026-07-01", 1.0, 2),
+        ("2026-07-02", 2.0, 1),
+    ]

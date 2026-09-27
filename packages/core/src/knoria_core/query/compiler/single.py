@@ -124,9 +124,13 @@ class OneTable:
         *,
         part: bool = False,
         divided: set[int] | None = None,
+        question: QuerySpec | None = None,
     ) -> None:
         self.snapshot = snapshot
         self.spec = spec
+        # The question this part is of, its breakdown as asked (a part reads it along its
+        # own columns).
+        self.question = question or spec
         self.base: TableKnowledge = snapshot.table(base_id)
         self.part = part
         # The measures whose denominator a drill-across aggregates in another part.
@@ -325,9 +329,12 @@ class OneTable:
         )
 
     def _along(self, table_id: str) -> frozenset[str]:
-        """The columns of a table the question's time buckets group by."""
+        """The columns of a table the question's time buckets group by, as asked or as
+        this part reads them."""
         return frozenset(
-            d.column for d in self.spec.dimensions if d.time_grain and d.table == table_id
+            d.column
+            for d in [*self.question.dimensions, *self.spec.dimensions]
+            if d.time_grain and d.table == table_id
         )
 
     # 2. breakdown ---------------------------------------------------------------------
