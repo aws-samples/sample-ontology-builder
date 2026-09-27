@@ -687,3 +687,59 @@ def test_whether_a_subject_has_rows_elsewhere_does_not_hang_on_its_master_row(pr
         period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
     )
     assert run(PLAYED, spec, PLAYED_ROWS) == [(players,)]
+
+
+# Purchases leave out refunded ones; a purchase long before July is not July's.
+BUYERS = table(
+    "g.players",
+    [column("player_id", "string", "identifier")],
+    role="dimension",
+    key_columns=["player_id"],
+    key_verified=True,
+)
+VISITS = table(
+    "g.logins",
+    [column("login_on", "date", "time"), column("player_id", "string", "identifier")],
+)
+BOUGHT = table(
+    "g.purchases",
+    [
+        column("paid_on", "date", "time"),
+        column("player_id", "string", "identifier"),
+        column("status", "string", "code", excludes_rows_when="REFUND"),
+    ],
+)
+SHOPPING = snapshot(
+    [BUYERS, VISITS, BOUGHT],
+    [
+        join("g.logins", "g.players", ("player_id", "player_id")),
+        join("g.purchases", "g.players", ("player_id", "player_id")),
+    ],
+)
+SHOPPING_ROWS = {
+    "g.players": [("u1",), ("u2",), ("u3",)],
+    "g.logins": [(date(2026, 7, 5), "u1"), (date(2026, 7, 5), "u2"), (date(2026, 7, 5), "u3")],
+    "g.purchases": [
+        (date(2026, 7, 6), "u1", "PAID"),
+        (date(2026, 7, 6), "u2", "REFUND"),  # only a refunded purchase
+        (date(2025, 1, 1), "u3", "PAID"),  # a purchase a year and a half before
+    ],
+}
+
+
+@pytest.mark.parametrize("within, buyers", [("question", 1), ("ever", 2)])
+def test_rows_elsewhere_are_counted_by_that_table_s_rules_and_the_question_s_period(within, buyers):
+    from knoria_core.query.spec import RowsIn
+
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                table="g.logins", column="player_id", aggregation="count_distinct", label="접속자"
+            )
+        ],
+        rows_in=[RowsIn(table="g.purchases", within=within)],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+    )
+    # A refund is never a purchase; "ever" reads every period, the question's reads July.
+    assert run(SHOPPING, spec, SHOPPING_ROWS) == [(buyers,)]

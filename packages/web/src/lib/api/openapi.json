@@ -9555,6 +9555,16 @@
       "title": "After",
       "description": "몇 기간 뒤 (다음 달이면 1)",
       "default": 1
+     },
+     "within": {
+      "type": "string",
+      "enum": [
+       "question",
+       "ever"
+      ],
+      "title": "Within",
+      "description": "그 테이블의 행을 질문 기간 안에서만 볼지(question), 기간과 상관없이 볼지(ever: 한 번이라도 구매한). 다음 기간(date)을 볼 때는 쓰지 않는다",
+      "default": "question"
      }
     },
     "type": "object",

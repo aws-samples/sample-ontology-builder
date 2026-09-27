@@ -46,6 +46,10 @@ export default {
     inherited: 'Rows of subjects {{table}} marks {{rule}} are left out of every figure.',
     hidden_rule: 'Rows a rule excludes by data you may not see are left out as well.',
   },
+  rows_in: {
+    within: "Rows of {{other}} are read within the question's period ({{start}}–{{end}}) only.",
+    ever: 'Rows of {{other}} are read whatever their period.',
+  },
   membership: {
     has: 'Counted only {{subject}} with rows in {{other}}{{later}}.',
     lacks: 'Counted only {{subject}} without rows in {{other}}{{later}}.',
