@@ -195,17 +195,22 @@ def pruned_by(
     snapshot: KnowledgeSnapshot, table: TableKnowledge, key: str, dates: list[str]
 ) -> list[Note]:
     """What reading a partition key by the range of a period on another date says: a
-    row whose partition is of another day than its date (loaded late) can be missed."""
-    return [
-        note(
-            "period.partition_other",
-            table=table_label(snapshot, table.id),
-            partition=labelled(snapshot, table.id, key),
-            column=labelled(snapshot, table.id, d),
-        )
-        for d in dates
-        if d != key
-    ]
+    row whose partition is of another day than its date (loaded late) can be missed.
+    Said once for the whole answer (compile_spec gathers them)."""
+    if not [d for d in dates if d != key]:
+        return []
+    return [note("period.partition_other", tables=table_label(snapshot, table.id))]
+
+
+def one_partition_note(notes: list[Note]) -> list[Note]:
+    """The notes with every period.partition_other said once, naming each table once."""
+    said = [n for n in notes if n.code == "period.partition_other"]
+    if len(said) < 2:
+        return notes
+    tables = ", ".join(dict.fromkeys(t for n in said for t in n.params["tables"].split(", ")))
+    first = notes.index(said[0])
+    rest = [n for n in notes if n.code != "period.partition_other"]
+    return [*rest[:first], note("period.partition_other", tables=tables), *rest[first:]]
 
 
 def two_groups(found: Found) -> exp.Expression:

@@ -7,7 +7,7 @@ these; the analysis runs the metric's SQL before publishing it.
 """
 
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from sqlglot import exp
 
@@ -138,40 +138,49 @@ def newest_partition(table: TableKnowledge, alias: str | None = None) -> list[ex
 
 @dataclass(frozen=True)
 class Inherited:
-    """The rows of a table that belong to what its parent excludes (through `join`): the
-    rows the parent marks, and those of what the parent inherits in turn (`above`)."""
+    """The rows of a table that belong to what an ancestor excludes: `parent`, reached
+    along `chain` (the N:1 joins from the table, `join` the first), with the tables one
+    to one with it (`partners`, joined both ways: one entity) read beside it. The rows
+    any of them marks (`marking`) are excluded, by one check."""
 
     join: JoinKnowledge
     parent: TableKnowledge
-    hidden: bool = False  # the parent, a key or its marking is kept from the person
-    above: tuple[Inherited, ...] = ()
+    hidden: bool = False  # a table, a key or a marking it reads is kept from the person
+    chain: tuple[JoinKnowledge, ...] = ()
+    partners: tuple[JoinKnowledge, ...] = ()
+    marking: tuple[TableKnowledge, ...] = ()
+    # Every table the check reads: the chain's parents and the partners.
+    read: tuple[TableKnowledge, ...] = ()
 
     @property
-    def hides(self) -> bool:
-        return self.hidden or any(a.hides for a in self.above)
+    def joins(self) -> tuple[JoinKnowledge, ...]:
+        return self.chain or (self.join,)
 
-    def shown(self) -> Inherited:
-        return replace(self, above=tuple(a.shown() for a in self.above if not a.hidden))
+    @property
+    def marks(self) -> tuple[TableKnowledge, ...]:
+        return self.marking or (self.parent,)
+
+    def table(self, table_id: str) -> TableKnowledge:
+        return next(t for t in (*self.read, *self.marks, self.parent) if t.id == table_id)
 
 
 @dataclass(frozen=True)
 class TableRules:
     """The rows no figure of a table counts: those it marks itself, and those belonging
-    to what a parent table excludes. `own`: (the marking column, hidden from the person).
-    """
+    to what an ancestor table excludes. `own`: (the marking column, hidden from the
+    person)."""
 
     own: tuple[tuple[ColumnKnowledge, bool], ...] = ()
     inherited: tuple[Inherited, ...] = ()
 
     @property
     def hidden(self) -> bool:
-        return any(h for _, h in self.own) or any(i.hides for i in self.inherited)
+        return any(h for _, h in self.own) or any(i.hidden for i in self.inherited)
 
     def shown(self) -> TableRules:
         """Only what the person may see: what a query of theirs is checked against."""
         return TableRules(
-            tuple(o for o in self.own if not o[1]),
-            tuple(i.shown() for i in self.inherited if not i.hidden),
+            tuple(o for o in self.own if not o[1]), tuple(i for i in self.inherited if not i.hidden)
         )
 
 
@@ -193,30 +202,28 @@ def hidden_rule_reads(snapshot: KnowledgeSnapshot) -> dict[str, tuple[str, set[s
     def of(table: TableKnowledge) -> set[str]:
         return reads.setdefault(table.id, (table.source_id, set()))[1]
 
-    def inherited(child_table: TableKnowledge, i: Inherited, under_hidden: bool) -> None:
-        hidden = under_hidden or i.hidden
-        for above in i.above:
-            inherited(i.parent, above, hidden)
-        if hidden:
-            child = of(child_table)
-            child |= {c for c, _ in i.join.pairs}
-            parent = of(i.parent)
-            parent |= {p for _, p in i.join.pairs}
-            parent |= {c for c, _ in i.join.parent_conditions}
-            parent |= {c.name for c in i.parent.columns if c.excludes_rows_when is not None}
-            if i.join.aligned_on:
-                child.add(i.join.aligned_on[0])
-                parent.add(i.join.aligned_on[1])
-            else:
-                parent |= set(i.parent.latest_partition)
-
     for table in snapshot.tables:
         rules = row_rules(snapshot, table)
         for c, hidden in rules.own:
             if hidden:
                 of(table).add(c.name)
         for i in rules.inherited:
-            inherited(table, i, False)
+            if not i.hidden:
+                continue
+            # The tables a person may not see are in the rule, not in their view.
+            tables = {t.id: t for t in (table, *i.read, *i.marks, i.parent)}
+            for join in (*i.joins, *i.partners):
+                child, parent = of(tables[join.child_table]), of(tables[join.parent_table])
+                child |= {c for c, _ in join.pairs}
+                parent |= {p for _, p in join.pairs}
+                parent |= {c for c, _ in join.parent_conditions}
+                if join.aligned_on:
+                    child.add(join.aligned_on[0])
+                    parent.add(join.aligned_on[1])
+                else:
+                    parent |= set(tables[join.parent_table].latest_partition)
+            for marked in i.marks:
+                of(marked).update(c.name for c in marked.columns if c.excludes_rows_when)
     return reads
 
 
@@ -248,51 +255,82 @@ def inherited_exclusions(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> 
     return [i.join for i in row_rules(snapshot, table).inherited]
 
 
-def _inherited(
-    snapshot: KnowledgeSnapshot, table: TableKnowledge, seen: frozenset[str] = frozenset()
-) -> tuple[Inherited, ...]:
-    """What the table inherits through each N:1 join: a parent's rule, and through it its
-    own parents', whatever rule the table has itself (a purchase marked a refund and a
-    test player's purchase are both left out). `seen`: the tables below, a cycle's end."""
+def _strongest(joins: list[JoinKnowledge]) -> list[JoinKnowledge]:
+    """Joins in the order they are walked: the most child rows found first, then by id."""
+    return sorted(joins, key=lambda j: (-(j.coverage or 0), j.id))
+
+
+def _inherited(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> tuple[Inherited, ...]:
+    """Every ancestor's rule, whatever rule the table has itself (a purchase marked a
+    refund and a test player's purchase are both left out): the N:1 joins walked from the
+    table breadth first, each ancestor table visited once, along its shortest chain, the
+    strongest join first. Tables joined one to one both ways are one entity: reached
+    together, their rules checked at once. An entity that marks nothing is walked through
+    to its own ancestors."""
     tables = {t.id: t for t in snapshot.tables}
-    seen = seen | {table.id}
-    found = []
-    for join in sorted(snapshot.joins, key=lambda j: j.id):
-        if join.child_table != table.id or join.parent_table not in tables:
-            continue
-        if join.parent_table in seen:
-            continue
-        parent = tables[join.parent_table]
-        above = _inherited(snapshot, parent, seen)
-        if _excludes(parent) or above:
-            found.append(Inherited(join, parent, above=above))
+    parents: dict[str, list[JoinKnowledge]] = {}
+    for join in _strongest(list(snapshot.joins)):
+        if join.parent_table in tables and join.child_table in tables:
+            parents.setdefault(join.child_table, []).append(join)
+    both = {(j.child_table, j.parent_table) for j in snapshot.joins}
+    seen = {table.id}
+    frontier: list[tuple[str, tuple[JoinKnowledge, ...]]] = [(table.id, ())]
+    found: list[Inherited] = []
+    while frontier:
+        reached = []
+        for here, chain in frontier:
+            for join in parents.get(here, []):
+                if join.parent_table in seen:
+                    continue
+                path = (*chain, join)
+                seen.add(join.parent_table)
+                entity = [(join.parent_table, path)]
+                partners: list[JoinKnowledge] = []
+                # Its partners, one to one with it both ways, read beside it.
+                for member, member_path in entity:
+                    for pair in parents.get(member, []):
+                        other = pair.parent_table
+                        if other in seen or (other, member) not in both:
+                            continue
+                        seen.add(other)
+                        partners.append(pair)
+                        entity.append((other, (*member_path, pair)))
+                marking = tuple(tables[t] for t, _ in entity if _excludes(tables[t]))
+                if marking:
+                    read = [tables[j.parent_table] for j in (*path, *partners)]
+                    found.append(
+                        Inherited(
+                            path[0],
+                            tables[join.parent_table],
+                            chain=path,
+                            partners=tuple(partners),
+                            marking=marking,
+                            read=tuple(read),
+                        )
+                    )
+                reached += entity
+        frontier = reached
     return tuple(found)
 
 
 def inherited_exclusion_conditions(
     snapshot: KnowledgeSnapshot, table: TableKnowledge, alias: str, names: Names
 ) -> list[exp.Expression]:
-    """One NOT EXISTS per inherited exclusion; `alias` names the table in the outer query,
-    `names` the query's aliases, which each parent read inside takes one of.
+    """One NOT EXISTS per ancestor entity whose rule the table inherits; `alias` names
+    the table in the outer query, `names` the query's aliases, which each table read
+    inside takes one of.
 
     A daily parent is read on the child row's own day when the join is aligned by date,
     otherwise on its newest partition, as the join itself would be.
     """
-    found = []
-    for rule in row_rules(snapshot, table).inherited:
-        excluded = _excluded_by(rule, alias, names)
-        if excluded is not None:
-            found.append(exp.not_(excluded))
-    return found
+    rules = row_rules(snapshot, table).inherited
+    return [exp.not_(_excluded_by(rule, alias, names)) for rule in rules]
 
 
-def _excluded_by(rule: Inherited, alias: str, names: Names) -> exp.Expression | None:
-    """Whether the row `alias` names belongs to a parent row the rule excludes: one the
-    parent marks, or one belonging to what the parent inherits; None: it excludes none."""
-    join, parent = rule.join, rule.parent
-    inner = names("x")
+def _joined(join: JoinKnowledge, parent: TableKnowledge, child: str, inner: str) -> list:
+    """What joins the parent row `inner` to the child row `child`."""
     on: list[exp.Expression] = [
-        exp.EQ(this=col(inner, p), expression=col(alias, c)) for c, p in join.pairs
+        exp.EQ(this=col(inner, p), expression=col(child, c)) for c, p in join.pairs
     ]
     on += [
         exp.EQ(this=col(inner, c), expression=typed(column_type(parent, c), v))
@@ -303,25 +341,47 @@ def _excluded_by(rule: Inherited, alias: str, names: Names) -> exp.Expression | 
         on.append(
             exp.EQ(
                 this=cast(col(inner, day_parent), "VARCHAR"),
-                expression=cast(col(alias, day_child), "VARCHAR"),
+                expression=cast(col(child, day_child), "VARCHAR"),
             )
         )
     else:
         on += newest_partition(parent, inner)
+    return on
+
+
+def _excluded_by(rule: Inherited, alias: str, names: Names) -> exp.Expression:
+    """Whether the row `alias` names belongs to an ancestor row the rule excludes: the
+    chain's tables joined in one read, the ancestor's partners beside it, any of their
+    markings."""
+    at: dict[str, str] = {}
+    rows: exp.Select | None = None
+    where: list[exp.Expression] = []
+    child = alias
+    for join in rule.joins:
+        parent = rule.table(join.parent_table)
+        inner = at[join.parent_table] = names("x")
+        on = _joined(join, parent, child, inner)
+        source = table_ref(parent.database, parent.name, inner)
+        if rows is None:
+            rows, where = exp.select("1").from_(source), on
+        else:
+            rows = rows.join(source, on=all_of(on))
+        child = inner
+    assert rows is not None
+    for pair in rule.partners:
+        parent = rule.table(pair.parent_table)
+        inner = at[pair.parent_table] = names("x")
+        on = _joined(pair, parent, at[pair.child_table], inner)
+        rows = rows.join(
+            table_ref(parent.database, parent.name, inner), on=all_of(on), join_type="LEFT"
+        )
     flags = [
-        condition(parent, c.name, "=", c.excludes_rows_when, ref=col(inner, c.name))
-        for c in parent.columns
+        condition(marked, c.name, "=", c.excludes_rows_when, ref=col(at[marked.id], c.name))
+        for marked in rule.marks
+        for c in marked.columns
         if c.excludes_rows_when is not None
     ]
-    flags += [e for above in rule.above if (e := _excluded_by(above, inner, names)) is not None]
-    if not flags:
-        return None
-    rows = (
-        exp.select("1")
-        .from_(table_ref(parent.database, parent.name, inner))
-        .where(all_of([*on, exp.paren(any_of(flags))]))
-    )
-    return exp.Exists(this=rows)
+    return exp.Exists(this=rows.where(all_of([*where, exp.paren(any_of(flags))])))
 
 
 def _aggregate(table: TableKnowledge, metric: MetricKnowledge) -> exp.Expression:
