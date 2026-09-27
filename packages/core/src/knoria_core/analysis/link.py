@@ -1424,12 +1424,11 @@ def discover(
     keyed, partial = find_candidates(columns, looked_up)
     reference = {f"{p.database}.{p.table}" for p in profiles if is_reference(p)}
     own = row_numbers(columns)
-    plain = best_per_child(keyed)
-    relationships = plain + composites(partial, keyed, reference, own=own)
+    relationships = best_per_child(keyed) + composites(partial, keyed, reference, own=own)
     if measure:
-        # A plain key already joining a column keeps it from a dictionary's groups; a
-        # composite is a candidate until it is measured, and may join nothing.
-        joined = {(f"{r.child_table}.{p.child}", r.parent_table) for r in plain for p in r.pairs}
+        joined = {
+            (f"{r.child_table}.{p.child}", r.parent_table) for r in relationships for p in r.pairs
+        }
         relationships += composites(partial, keyed, reference, with_keys=True, own=own)
         for dictionary in dictionary_tables(profiles):
             try:
@@ -1499,6 +1498,32 @@ def discover(
                     regrouped.append(rel)
         with ThreadPoolExecutor(max_workers=6) as pool:
             list(pool.map(run, regrouped))
+        # A code column kept from a dictionary's groups by a composite that measured no
+        # join (formed on a few sketched values) is looked for again among the groups the
+        # dictionary is partitioned by: its own split into code groups.
+        failed = {
+            (f"{r.child_table}.{p.child}", r.parent_table)
+            for r in relationships
+            if len(r.pairs) > 1 and r.status != "join"
+            for p in r.pairs
+        }
+        again = []
+        for dictionary in dictionary_tables(profiles):
+            table_id = f"{dictionary.database}.{dictionary.table}"
+            split = set(dictionary.partition.last) if dictionary.partition else set()
+            if table_id not in dictionary_rows or not split:
+                continue
+            again += [
+                r
+                for r in scoped_candidates(
+                    columns, dictionary, dictionary_rows[table_id], joined - failed, markers
+                )
+                if (f"{r.child_table}.{r.pairs[0].child}", table_id) in failed
+                and {c.column for c in r.parent_conditions} <= split
+            ]
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            list(pool.map(run, again))
+        relationships += again
         rows = {f"{p.database}.{p.table}": p.partition_rows for p in profiles if p.partition_rows}
         witnessed = witnesses(relationships)
         for rel in relationships:

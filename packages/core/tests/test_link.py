@@ -133,10 +133,10 @@ def test_codes_of_one_group_in_a_dictionary_table():
     sqlglot.parse_one(sql, dialect="trino")
 
 
-def test_a_composite_that_is_only_a_candidate_does_not_keep_a_code_from_its_group():
-    """A code column that also forms a composite candidate with another column (which
-    measurement then finds no join) is still looked for among the dictionary's groups:
-    only a plain key already joining it does."""
+def test_a_composite_that_measured_no_join_does_not_keep_a_code_from_its_group():
+    """A code column that also formed a composite candidate with another column (which
+    measurement then finds no join) is looked for again among the groups the dictionary
+    is partitioned by."""
     groups, codes = ["G1", "G2", "G3"], ["A", "B", "C", "D"]
     rows = [[g, c, f"{c.lower()}{g}"] for g in groups for c in codes]
     dictionary = table(
@@ -147,6 +147,10 @@ def test_a_composite_that_is_only_a_candidate_does_not_keep_a_code_from_its_grou
             column("label", [r[2] for r in rows]),
         ],
         rows=len(rows),
+    )
+    # The dictionary is split into its code groups: a partition per group.
+    dictionary.partition = PartitionPin(
+        values={}, partition_count=3, first={"group_id": "G1"}, last={"group_id": "G3"}
     )
     fact = table(
         "user",
