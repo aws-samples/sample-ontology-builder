@@ -659,31 +659,31 @@ class OneTable:
         """A table-wide rule, not a choice per question: every figure leaves these rows out."""
         base = self.base
         rules = row_rules(self.snapshot, base)
-        self.where += exclusions(self.snapshot, base, self.rows.alias)
+        # The rows a gap reads are those the rules keep already (source): not checked twice.
+        checked = not self.gaps
+        self.where += exclusions(self.snapshot, base, self.rows.alias) if checked else []
         self.notes += [
             note("rows.excluded", column=c.label or c.name, value=c.excludes_rows_when)
             for c, hidden in rules.own
             if not hidden
         ]
-        self.where += inherited_exclusion_conditions(
-            self.snapshot, base, self.rows.alias, self.names
-        )
+        if checked:
+            self.where += inherited_exclusion_conditions(
+                self.snapshot, base, self.rows.alias, self.names
+            )
         # Each table whose rule reaches these rows, a grandparent's too, said once.
-        reached = list(rules.inherited)
-        while reached:
-            inherited = reached.pop(0)
+        for inherited in rules.inherited:
             if inherited.hidden:
                 continue
-            reached += inherited.above
-            parent = inherited.parent
-            rule = ", ".join(
-                f"{c.label or c.name} = {c.excludes_rows_when}"
-                for c in parent.columns
-                if c.excludes_rows_when is not None
-            )
-            said = note("rows.inherited", table=parent.label or parent.name, rule=rule)
-            if rule and said not in self.notes:
-                self.notes.append(said)
+            for parent in inherited.marks:
+                rule = ", ".join(
+                    f"{c.label or c.name} = {c.excludes_rows_when}"
+                    for c in parent.columns
+                    if c.excludes_rows_when is not None
+                )
+                said = note("rows.inherited", table=parent.label or parent.name, rule=rule)
+                if said not in self.notes:
+                    self.notes.append(said)
         if rules.hidden:
             # Applied all the same: what the person may not see is not named.
             self.notes.append(note("rows.hidden_rule"))

@@ -25,6 +25,7 @@ from knoria_core.query.spec import (
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
+from aliases import repeated_checks
 from test_query_semantics import column, join, run, snapshot, table
 
 JULY = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
@@ -562,3 +563,94 @@ def test_a_rows_in_of_a_table_the_question_reads_along_its_partitions_reads_ever
         ("2026-07-01", 1.0, 2),
         ("2026-07-02", 2.0, 1),
     ]
+
+
+# Characters of users; a user and its business record are one to one, joined both ways;
+# a user belongs to a group. Each marks its own test rows.
+CHARACTERS = table(
+    "g.characters",
+    [
+        column("client_ref", "string", "identifier"),
+        column("guid", "string", "identifier"),
+        column("is_test", "string", "code", excludes_rows_when="Y"),
+    ],
+    role="dimension",
+    key_columns=["client_ref"],
+    key_verified=True,
+)
+USERS = table(
+    "g.users",
+    [
+        column("guid", "string", "identifier"),
+        column("group_id", "string", "identifier"),
+        column("is_test", "string", "code", excludes_rows_when="Y"),
+    ],
+    role="dimension",
+    key_columns=["guid"],
+    key_verified=True,
+)
+BUSINESS = table(
+    "g.business",
+    [
+        column("guid", "string", "identifier"),
+        column("is_test", "string", "code", excludes_rows_when="Y"),
+    ],
+    role="dimension",
+    key_columns=["guid"],
+    key_verified=True,
+)
+GROUPS = table(
+    "g.groups",
+    [
+        column("group_id", "string", "identifier"),
+        column("is_test", "string", "code", excludes_rows_when="Y"),
+    ],
+    role="dimension",
+    key_columns=["group_id"],
+    key_verified=True,
+)
+ENTITIES = snapshot(
+    [CHARACTERS, USERS, BUSINESS, GROUPS],
+    [
+        join("g.characters", "g.users", ("guid", "guid")),
+        join("g.characters", "g.business", ("guid", "guid")),
+        join("g.users", "g.business", ("guid", "guid")),
+        join("g.business", "g.users", ("guid", "guid")),
+        join("g.users", "g.groups", ("group_id", "group_id")),
+    ],
+)
+ENTITY_ROWS = {
+    "g.characters": [
+        ("c1", "u1", "N"),
+        ("c2", "u2", "N"),
+        ("c3", "u3", "N"),
+        ("c4", "u4", "N"),
+        ("c5", "u1", "Y"),
+    ],
+    "g.users": [("u1", "g1", "N"), ("u2", "g1", "Y"), ("u3", "g1", "N"), ("u4", "g2", "N")],
+    "g.business": [("u1", "N"), ("u2", "N"), ("u3", "Y"), ("u4", "N")],
+    "g.groups": [("g1", "N"), ("g2", "Y")],
+}
+
+
+@pytest.mark.parametrize(
+    "counted, kept, checks",
+    [
+        # Its own rule, the user and business as one entity, the group: two checks.
+        ("g.characters", 1, 2),
+        # The business record is the user's own entity; the group is one check more.
+        ("g.users", 1, 2),
+    ],
+)
+def test_each_ancestor_entity_s_rule_is_checked_once_along_its_shortest_chain(
+    counted, kept, checks
+):
+    spec = QuerySpec(
+        answerable=True, measures=[Measure(table=counted, aggregation="count", label="수")]
+    )
+    # c1 (u1) alone is kept: c2's user, c3's business record, c4's group and c5 itself
+    # are marked; of the users, u1.
+    assert run(ENTITIES, spec, ENTITY_ROWS) == [(kept,)]
+    sql = compile_spec(ENTITIES, spec).sql
+    assert sql.count("EXISTS") == checks
+    assert not repeated_checks(sql)

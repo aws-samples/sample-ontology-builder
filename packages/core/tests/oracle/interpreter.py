@@ -52,7 +52,10 @@ EMPTY_LIST_OPS = frozenset({"=", "!=", "in", "not in"})
 # D3 (§2.3.1) Table rules: a row holding a column's `excludes_rows_when` value is out; a
 # NULL is not that value. A rule is inherited through N:1 joins, transitively: a row whose
 # parent row is out is out. A row with no parent
-# row (an orphan) keeps. Rules come before gaps, windows and ranks (decided).
+# row (an orphan) keeps. Rules come before gaps, windows and ranks (decided). The compiler
+# checks each ancestor once, along its shortest chain, the strongest join first, tables
+# joined one to one both ways as one entity (cost, 1.1); this module follows every path,
+# the same rows wherever two paths reach one ancestor's same row (every world here).
 # D4 A table with temporal partition keys is read on its newest partition
 # (`latest_partition`, else the newest value present) unless the question has a period
 # (on whichever date: pruning partitions is an optimisation and never changes a value,

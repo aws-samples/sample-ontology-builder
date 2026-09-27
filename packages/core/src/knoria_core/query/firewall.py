@@ -6,7 +6,7 @@ person is kept from, and no column the person is kept from. A refusal names why.
 """
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import sqlglot
 from pydantic import BaseModel
@@ -572,15 +572,18 @@ def _rules_seen(whole: KnowledgeSnapshot, seen: dict[str, TableKnowledge]) -> di
         table = seen.get(table_id)
         return table is not None and set(columns) <= {c.name for c in table.columns}
 
-    def marked(i: Inherited, child_id: str) -> Inherited:
-        marks = [c.name for c in i.parent.columns if c.excludes_rows_when is not None]
-        aligned = list(i.join.aligned_on or ())
-        child = [c for c, _ in i.join.pairs] + aligned[:1]
-        parent = [p for _, p in i.join.pairs] + [c for c, _ in i.join.parent_conditions]
-        parent += aligned[1:]
-        hidden = not (shows(child_id, *child) and shows(i.parent.id, *parent, *marks))
-        above = tuple(marked(a, i.parent.id) for a in i.above)
-        return Inherited(i.join, i.parent, hidden, above)
+    def marked(i: Inherited) -> Inherited:
+        """Hidden when any table, key or marking the check reads is kept from them."""
+        read = True
+        for join in (*i.joins, *i.partners):
+            aligned = list(join.aligned_on or ())
+            child = [c for c, _ in join.pairs] + aligned[:1]
+            parent = [p for _, p in join.pairs] + [c for c, _ in join.parent_conditions]
+            parent += aligned[1:]
+            read = read and shows(join.child_table, *child) and shows(join.parent_table, *parent)
+        for t in i.marks:
+            read = read and shows(t.id, *(c.name for c in t.columns if c.excludes_rows_when))
+        return replace(i, hidden=not read)
 
     found = {}
     for table in whole.tables:
@@ -588,6 +591,6 @@ def _rules_seen(whole: KnowledgeSnapshot, seen: dict[str, TableKnowledge]) -> di
             continue
         rules = row_rules(whole, table)
         own = tuple((c, not shows(table.id, c.name)) for c, _ in rules.own)
-        inherited = tuple(marked(i, table.id) for i in rules.inherited)
+        inherited = tuple(marked(i) for i in rules.inherited)
         found[table.id] = TableRules(own, inherited)
     return found
