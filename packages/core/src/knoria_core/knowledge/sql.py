@@ -223,7 +223,7 @@ def hidden_rule_reads(snapshot: KnowledgeSnapshot) -> dict[str, tuple[str, set[s
                 else:
                     parent |= set(tables[join.parent_table].latest_partition)
             for marked in i.marks:
-                of(marked).update(c.name for c in marked.columns if c.excludes_rows_when)
+                of(marked).update(c.name for c in entity_rules(marked))
     return reads
 
 
@@ -260,55 +260,148 @@ def _strongest(joins: list[JoinKnowledge]) -> list[JoinKnowledge]:
     return sorted(joins, key=lambda j: (-(j.coverage or 0), j.id))
 
 
+def own_keys(table: TableKnowledge) -> list[set[str]]:
+    """The column sets naming one row of the table (on a day, for a daily table): its key
+    without its dated partition, and the sets counted unique."""
+    key = set(table.key_columns) - set(table.temporal_partition_keys)
+    return [s for s in [key, *(set(u) for u in table.unique_sets)] if s]
+
+
+def _names_row(table: TableKnowledge, columns: list[str]) -> bool:
+    held = set(columns)
+    return any(key <= held for key in own_keys(table))
+
+
+def rule_scope(table: TableKnowledge, column: ColumnKnowledge) -> str:
+    """Whom a table's exclusion is about. "entity": the thing the table's rows are (a
+    test account, an internal user), so rows referring to it are left out too; "row":
+    those rows alone (a refund, a cancelled order), which rows referring to them keep.
+    As a person confirmed it, else proposed: a master (no event table: what its rows
+    refer to it by names one of its rows) excludes by an attribute of its own an entity;
+    an event table's rule, or one on its key, is of its rows."""
+    if column.exclusion_scope is not None:
+        return column.exclusion_scope
+    if table.role == "event" or any(column.name in k for k in own_keys(table)):
+        return "row"
+    return "entity"
+
+
+def entity_rules(table: TableKnowledge) -> list[ColumnKnowledge]:
+    """The table's exclusions that pass down to the rows referring to it."""
+    return [
+        c
+        for c in table.columns
+        if c.excludes_rows_when is not None and rule_scope(table, c) == "entity"
+    ]
+
+
+# Chains longer than this, or more of them, are not walked: beyond them the knowledge is
+# too tangled for a rule to reach a row by (the rules applied are named in the answer).
+_MOST_HOPS = 6
+_MOST_CHAINS = 256
+
+
 def _inherited(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> tuple[Inherited, ...]:
-    """Every ancestor's rule, whatever rule the table has itself (a purchase marked a
-    refund and a test player's purchase are both left out): the N:1 joins walked from the
-    table breadth first, each ancestor table visited once, along its shortest chain, the
-    strongest join first. Tables joined one to one both ways are one entity: reached
-    together, their rules checked at once. An entity that marks nothing is walked through
-    to its own ancestors."""
+    """Every rule an entity the table's rows refer to holds for itself, whatever rule the
+    table has of its own (a purchase marked a refund and a test player's purchase are
+    both left out); a row rule stays with its table.
+
+    Tables joined key to key (a user and its business record) are one entity: read in one
+    check, their rules together; the counted table's own entity too. A join from a
+    table to what is not the other's key (a character to the user whose top character it
+    is) is no reference to it, the other way round of one, and not walked. Each
+    distinct reference to an entity is a path of its own (a buyer and a seller both
+    users): a row is left out when any path reaches an excluded one. An entity that
+    excludes nothing is walked through to what it refers to."""
     tables = {t.id: t for t in snapshot.tables}
-    parents: dict[str, list[JoinKnowledge]] = {}
-    for join in _strongest(list(snapshot.joins)):
-        if join.parent_table in tables and join.child_table in tables:
-            parents.setdefault(join.child_table, []).append(join)
-    both = {(j.child_table, j.parent_table) for j in snapshot.joins}
-    seen = {table.id}
-    frontier: list[tuple[str, tuple[JoinKnowledge, ...]]] = [(table.id, ())]
-    found: list[Inherited] = []
-    while frontier:
-        reached = []
-        for here, chain in frontier:
-            for join in parents.get(here, []):
-                if join.parent_table in seen:
+    joins = [
+        j
+        for j in _strongest(list(snapshot.joins))
+        if {j.child_table, j.parent_table} <= set(tables)
+    ]
+
+    def same(j: JoinKnowledge) -> bool:
+        return _names_row(tables[j.child_table], [c for c, _ in j.pairs]) and _names_row(
+            tables[j.parent_table], [p for _, p in j.pairs]
+        )
+
+    def backwards(j: JoinKnowledge) -> bool:
+        """Not a reference to the parent: its columns are not what names a parent row
+        (a character to the user whose top character it is), where that is known."""
+        parent = tables[j.parent_table]
+        return bool(own_keys(parent)) and not _names_row(parent, [p for _, p in j.pairs])
+
+    within = {}
+    refers = {}
+    for j in joins:
+        if same(j):
+            within.setdefault(j.child_table, []).append(j)
+        elif not backwards(j):
+            refers.setdefault(j.child_table, []).append(j)
+
+    def members(entry: str, path: tuple, taken: set[str]):
+        """The entity of `entry`: each table joined key to key, with the joins reaching it."""
+        found, partners, queue = [(entry, path)], [], [entry]
+        taken = taken | {entry}
+        while queue:
+            here = queue.pop(0)
+            for j in within.get(here, []):
+                if j.parent_table in taken:
                     continue
-                path = (*chain, join)
-                seen.add(join.parent_table)
-                entity = [(join.parent_table, path)]
-                partners: list[JoinKnowledge] = []
-                # Its partners, one to one with it both ways, read beside it.
-                for member, member_path in entity:
-                    for pair in parents.get(member, []):
-                        other = pair.parent_table
-                        if other in seen or (other, member) not in both:
-                            continue
-                        seen.add(other)
-                        partners.append(pair)
-                        entity.append((other, (*member_path, pair)))
-                marking = tuple(tables[t] for t, _ in entity if _excludes(tables[t]))
-                if marking:
-                    read = [tables[j.parent_table] for j in (*path, *partners)]
-                    found.append(
-                        Inherited(
-                            path[0],
-                            tables[join.parent_table],
-                            chain=path,
-                            partners=tuple(partners),
-                            marking=marking,
-                            read=tuple(read),
-                        )
-                    )
-                reached += entity
+                taken.add(j.parent_table)
+                partners.append(j)
+                found.append((j.parent_table, (*dict(found)[here], j)))
+                queue.append(j.parent_table)
+        return found, partners
+
+    def check(chain: tuple, partners: list, entity: list) -> Inherited | None:
+        marking = tuple(tables[t] for t, _ in entity if entity_rules(tables[t]))
+        if not marking:
+            return None
+        read = [tables[j.parent_table] for j in (*chain, *partners)]
+        return Inherited(
+            chain[0],
+            tables[chain[-1].parent_table],
+            chain=chain,
+            partners=tuple(partners),
+            marking=marking,
+            read=tuple(read),
+        )
+
+    found: list[Inherited] = []
+    # The counted table's own entity: each table joined to it key to key, and beyond.
+    own, _ = members(table.id, (), set())
+    taken = {table.id}
+    for j in within.get(table.id, []):
+        if j.parent_table in taken:
+            continue
+        entity, partners = members(j.parent_table, (j,), taken)
+        taken |= {t for t, _ in entity}
+        rule = check((j,), partners, entity)
+        if rule:
+            found.append(rule)
+    names = frozenset(t for t, _ in own)
+    frontier = [(own, frozenset({names}))]
+    chains = 0
+    while frontier and chains < _MOST_CHAINS:
+        reached = []
+        for entity, passed in frontier:
+            walked: set[tuple] = set()
+            for member, path in entity:
+                if len(path) >= _MOST_HOPS:
+                    continue
+                for j in refers.get(member, []):
+                    target, partners = members(j.parent_table, (*path, j), set())
+                    whole = frozenset(t for t, _ in target)
+                    reference = (member, tuple(c for c, _ in j.pairs), whole)
+                    if whole in passed or reference in walked:
+                        continue
+                    walked.add(reference)
+                    chains += 1
+                    rule = check((*path, j), partners, target)
+                    if rule:
+                        found.append(rule)
+                    reached.append((target, passed | {whole}))
         frontier = reached
     return tuple(found)
 
@@ -378,8 +471,7 @@ def _excluded_by(rule: Inherited, alias: str, names: Names) -> exp.Expression:
     flags = [
         condition(marked, c.name, "=", c.excludes_rows_when, ref=col(at[marked.id], c.name))
         for marked in rule.marks
-        for c in marked.columns
-        if c.excludes_rows_when is not None
+        for c in entity_rules(marked)
     ]
     return exp.Exists(this=rows.where(all_of([*where, exp.paren(any_of(flags))])))
 

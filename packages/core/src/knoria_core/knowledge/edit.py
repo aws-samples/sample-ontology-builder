@@ -50,12 +50,15 @@ class ColumnUpdate(BaseModel):
 
 
 class ExclusionSet(BaseModel):
-    """Leave rows holding `value` out of every figure from the table; `value=None` clears it."""
+    """Leave rows holding `value` out of every figure from the table; `value=None` clears it.
+    `scope`: whom the rule is about, as confirmed: "entity" (rows referring to what is
+    marked are left out too) or "row" (this table's rows alone); None: as proposed."""
 
     kind: Literal["exclusion.set"] = "exclusion.set"
     table: str
     column: str
     value: str | None
+    scope: Literal["entity", "row"] | None = None
 
 
 class ExclusionReject(BaseModel):
@@ -351,6 +354,7 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
                 excludes_rows_when=change.value,
                 proposed_exclusion=None,
                 proposed_exclusion_by=None,
+                exclusion_scope=change.scope if change.value is not None else None,
             )
         case ExclusionReject():
             column = _column(snapshot, change.table, change.column)

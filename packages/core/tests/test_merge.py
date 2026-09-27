@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 
 from knoria_core.analysis.interpret import Filter
-from knoria_core.knowledge.edit import ExclusionReject, ProposalReject, apply_changes
+from knoria_core.knowledge.edit import ExclusionReject, ExclusionSet, ProposalReject, apply_changes
 from knoria_core.knowledge.merge import replace_source
 from knoria_core.knowledge.model import (
     ColumnKnowledge,
@@ -151,6 +151,29 @@ def test_a_declined_exclusion_is_neither_proposed_nor_applied_again():
             None,
             ["Y"],
         )
+
+
+def test_whom_a_confirmed_exclusion_is_about_holds_across_a_reanalysis_while_the_rule_does():
+    def with_yn(value: str) -> KnowledgeSnapshot:
+        columns = [
+            ColumnKnowledge(name="amt", type="double"),
+            ColumnKnowledge(name="yn", type="string", excludes_rows_when=value),
+        ]
+        return snapshot(1).model_copy(
+            update={"tables": [SALES.model_copy(update={"columns": columns})]}
+        )
+
+    confirmed = apply_changes(
+        replace_source(None, with_yn("Y"), "s1"),
+        [ExclusionSet(table="dw.sales", column="yn", value="Y", scope="row")],
+    )
+    for value, scope in [("Y", "row"), ("D", None)]:
+        yn = next(
+            c
+            for c in replace_source(confirmed, with_yn(value), "s1").tables[0].columns
+            if c.name == "yn"
+        )
+        assert yn.exclusion_scope == scope
 
 
 def test_a_republished_run_is_listed_once():

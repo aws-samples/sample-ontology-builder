@@ -22,6 +22,7 @@ from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, Tabl
 from knoria_core.knowledge.sql import (
     aggregate,
     condition,
+    entity_rules,
     exclusions,
     inherited_exclusion_conditions,
     newest_partition,
@@ -677,9 +678,7 @@ class OneTable:
                 continue
             for parent in inherited.marks:
                 rule = ", ".join(
-                    f"{c.label or c.name} = {c.excludes_rows_when}"
-                    for c in parent.columns
-                    if c.excludes_rows_when is not None
+                    f"{c.label or c.name} = {c.excludes_rows_when}" for c in entity_rules(parent)
                 )
                 said = note("rows.inherited", table=parent.label or parent.name, rule=rule)
                 if said not in self.notes:
