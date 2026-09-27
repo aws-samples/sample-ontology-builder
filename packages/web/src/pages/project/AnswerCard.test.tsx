@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/react';
-import type { Answer, Question } from '../../lib/questions';
+import type { Answer, Measure, Question } from '../../lib/questions';
 import i18n from '../../i18n';
 import { AnswerCard, OntopStep } from './AnswerCard';
 
@@ -220,4 +220,44 @@ test('a comparison not made because a result was cut says so, not that the engin
 
   rerender(<OntopStep question={question({ ontop: { ...ontop, same_as_answer: false } })} />);
   expect(screen.getByText(/결과가 다릅니다/)).toBeInTheDocument();
+});
+
+const answered = (over: Partial<Answer>) =>
+  question({ answer: { ...answer, engine: 'queryspec', fallthrough: [], ...over } });
+const spec = (measures: Measure[]) => ({
+  measures,
+  dimensions: [{ table: 'db.items', column: 'grade', label: '등급', time_grain: null }],
+  period: null,
+  reason: '',
+});
+
+test('a share is shown as a percentage and a small figure with its digits, never as 0', () => {
+  const { rerender } = render(
+    <AnswerCard
+      question={answered({
+        spec: spec([
+          { metric: null, label: '건수', divide_by: null },
+          { metric: null, label: '비중', divide_by: null, derive: { op: 'share', of: 0 } },
+        ]),
+        columns: ['등급', '건수', '비중'],
+        rows: [
+          ['A', '457', '0.0457'],
+          ['B', '9543', '0.9543'],
+        ],
+      })}
+    />,
+  );
+  expect(screen.getByText('4.57%')).toBeInTheDocument();
+  expect(screen.getByText('95.4%')).toBeInTheDocument();
+
+  rerender(
+    <AnswerCard
+      question={answered({
+        spec: { ...spec([{ metric: null, label: '평균', divide_by: null }]), dimensions: [] },
+        columns: ['평균'],
+        rows: [['0.0031']],
+      })}
+    />,
+  );
+  expect(screen.getByText('0.0031', { selector: 'strong' })).toBeInTheDocument();
 });

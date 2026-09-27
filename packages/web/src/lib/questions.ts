@@ -2,7 +2,28 @@ import type { Note } from './notes';
 import { request } from './api';
 
 export type Dimension = { table: string; column: string; label: string; time_grain: string | null };
-export type Measure = { metric: string | null; label: string; divide_by: string | null };
+/** A figure made of the other measures (by their order): a difference, a share, a ratio … */
+export type Derived = {
+  op:
+    | 'difference'
+    | 'sum'
+    | 'ratio'
+    | 'change_rate'
+    | 'share'
+    | 'running_total'
+    | 'moving_average'
+    | 'previous';
+  of: number;
+  other?: number | null;
+};
+export type Measure = {
+  metric: string | null;
+  label: string;
+  divide_by: string | null;
+  /** How an ad-hoc measure (one without a metric) adds up. */
+  aggregation?: string | null;
+  derive?: Derived | null;
+};
 export type TermRef = { table?: string | null; column?: string | null; values?: string[] };
 
 export type ClarifyOption = {
