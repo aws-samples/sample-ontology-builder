@@ -204,7 +204,19 @@ def period_column(
     partition). A table of several dates and none of these: asked which, not guessed."""
     if metric and metric.time_column:
         return metric.time_column
-    grained = [d.column for d in spec.dimensions if d.time_grain and d.table == table.id]
+    grained = list(
+        dict.fromkeys(d.column for d in spec.dimensions if d.time_grain and d.table == table.id)
+    )
+    named = spec.period.column if spec.period else None
+    if len(grained) > 1 and spec.period and not (named and named.table == table.id):
+        # Buckets of two of its dates and no date of its own: which one the period is on
+        # is not guessed from the order of the breakdown.
+        raise CompileError(
+            f"{table_label(snapshot, table.id)}을(를) 두 날짜로 나누어 기간을 어느 날짜로 "
+            "셀지 정해 주세요("
+            + ", ".join(f"{labelled(snapshot, table.id, c)}={c}" for c in grained)
+            + "): period.column에 적습니다."
+        )
     return date_of(snapshot, table, spec.period, grained[0] if grained else None)
 
 
