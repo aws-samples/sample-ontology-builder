@@ -204,7 +204,7 @@ export default {
     noValueMeans: '"{{value}}" in {{column}} means no value',
     noValueShare: '{{share}} of sampled values',
     noValueWhy:
-      'A short value with no letter or digit, repeated in this column and the only one of its kind. It is read as no value (NULL) once confirmed.',
+      "Repeated in this column's sample, and either a short value with no letter or digit or one made unlike the others (letters in a column of digits). It is read as no value (NULL) once confirmed.",
     noValueKept:
       'A no-value marker in use that this analysis did not measure. It stays read as no value once confirmed.',
     confirm: 'Confirm',
