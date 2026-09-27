@@ -53,8 +53,10 @@ EMPTY_LIST_OPS = frozenset({"=", "!=", "in", "not in"})
 # NULL is not that value. An entity rule (a test account: `exclusion_scope`, else a
 # master's attribute, no event table's) is inherited through N:1 references,
 # transitively, along every path: a row referring to an excluded entity is out. A row
-# rule (a refund) stays with its table. A join to what is not the parent's key (a
-# character to the user whose top character it is) is no reference. A row with no parent
+# rule (a refund) stays with its table. Rules pass down N:1 only (many rows to one); a
+# reference unique on both sides (a user's top character) is an attribute and carries
+# none; tables joined key to key 1:1 are one entity. A join to what is not the parent's
+# key (a character to the user whose top character it is) is no reference. A row with no parent
 # row (an orphan) keeps. Rules come before gaps, windows and ranks (decided). The compiler
 # reads tables joined key to key as one entity in one check (cost, 1.1): a reference to
 # it by the same columns through two of its tables is one path there, the same rows.
@@ -359,6 +361,10 @@ def _refers_kept(data: Data, table_id: str, row: dict, seen: frozenset) -> bool:
         keys = _keys(parent_t)
         if j.parent_table in seen or (keys and not any(k <= {p for _, p in j.pairs} for k in keys)):
             continue  # a table already on the way, or no reference to the parent's rows
+        own = _keys(data.table(table_id))
+        one_entity = any(k <= {c for c, _ in j.pairs} for k in own)
+        if j.cardinality == "1:1" and not one_entity:
+            continue  # unique on both sides: an attribute pointing elsewhere, no rule
         parent = data.parent_row(j, row)
         if parent is None:
             continue

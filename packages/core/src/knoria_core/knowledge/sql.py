@@ -309,7 +309,8 @@ def _inherited(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> tuple[Inhe
     Tables joined key to key (a user and its business record) are one entity: read in one
     check, their rules together; the counted table's own entity too. A join from a
     table to what is not the other's key (a character to the user whose top character it
-    is) is no reference to it, the other way round of one, and not walked. Each
+    is) is no reference to it, the other way round of one, and not walked; nor is a
+    reference unique on both sides (the user's top character: an attribute). Each
     distinct reference to an entity is a path of its own (a buyer and a seller both
     users): a row is left out when any path reaches an excluded one. An entity that
     excludes nothing is walked through to what it refers to."""
@@ -336,7 +337,10 @@ def _inherited(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> tuple[Inhe
     for j in joins:
         if same(j):
             within.setdefault(j.child_table, []).append(j)
-        elif not backwards(j):
+        elif not backwards(j) and j.cardinality == "N:1":
+            # Only rows that belong to the entity inherit its rules: many of them to one.
+            # A reference unique on both sides (measured 1:1: a user's top character) is
+            # an attribute pointing at another entity, and carries no rule.
             refers.setdefault(j.child_table, []).append(j)
 
     def members(entry: str, path: tuple, taken: set[str]):

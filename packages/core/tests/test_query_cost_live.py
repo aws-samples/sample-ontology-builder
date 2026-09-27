@@ -30,14 +30,15 @@ LIVE = Path(__file__).parents[3] / "docs/local/golden/live.json"
 BEFORE_READS_MEAN = 1.28
 BEFORE_READS_MAX = 11
 BEFORE_EXISTS_MAX = 3
-# Measured on 1.1: reads mean 1.86, most 20; EXISTS most 6. Every distinct reference to
-# an entity is a check of its own (a buyer and a seller): the heaviest question counts
-# two tables of a character's goods, each referring to its user by guid and to its
-# character by client_ref, and each user to its top character. 1.5x the mean, 2x the most and
-# twice the checks leave room for one more reference and fail 8537c6e (2.54, 37, 29).
-READS_MEAN_ALLOWED = 1.5
-READS_MAX_ALLOWED = 2.0
-EXISTS_MAX_ALLOWED = 2 * BEFORE_EXISTS_MAX
+# Measured on 1.1: reads mean 1.62, most 16; EXISTS most 4. Every distinct N:1 reference
+# to an entity is a check of its own (a buyer and a seller): the heaviest question counts
+# a character's goods, which refer to their character by client_ref and to their user by guid
+# and through the character, beside another table's goods of the user. 1.4x the mean,
+# 1.6x the most and one check more leave room for one more reference; 8537c6e (2.54, 37,
+# 29) and 08feb70's top-character pointer (1.86, 20, 6) fail them.
+READS_MEAN_ALLOWED = 1.4
+READS_MAX_ALLOWED = 1.6
+EXISTS_MAX_ALLOWED = 5
 
 
 def _weights() -> list[tuple[str, int, int, str]]:
