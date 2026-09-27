@@ -74,6 +74,9 @@ class CaseResult(BaseModel):
     # a replay compiles the spec with exactly these. None: kept before they were.
     pins: Pins | None = None
     message: str = ""
+    # Why the first reading was sent back, when the answer is a second one (the
+    # compiler's refusal, a date picked among no row): what each refusal costs a release.
+    retried: str = ""
     gold_rows: int = 0
     answer_rows: int = 0
     gold_sample: list[list[str | None]] = []
@@ -248,6 +251,9 @@ def _case(
             "answer_digest": result_digest(rows) if answer.status == "answered" else "",
             "gold_digest": result_digest(gold.rows),
             "message": answer.message,
+            "retried": next(
+                (str(n.params["reason"]) for n in answer.notes if n.code == "answer.retried"), ""
+            ),
             "gold_rows": len(gold.rows),
             "answer_rows": len(rows),
             "gold_sample": gold.rows[:SAMPLE_ROWS],

@@ -230,3 +230,25 @@ def test_a_pinned_case_compiled_to_other_sql_is_counted_as_a_regression(app, pro
     report["cases"][0]["sql"] = "SELECT 'what an earlier compiler wrote'"
     replayed = replay(app.state.question_runner, project_id, cases_of(report), workers=1)
     assert replayed.cases[0].same_sql is False and replayed.regressions == 1
+
+
+def test_a_report_keeps_why_a_case_s_first_reading_was_read_again(
+    app, project_id, model, source_queries
+):
+    source_queries.result = QueryResult(["n"], [["3"]], 10)
+    good = model.spec
+    model.spec = {
+        "answerable": True,
+        "measures": [{"table": "game_dw.no_such_table", "aggregation": "count", "label": "건수"}],
+    }
+    converse = model.converse
+
+    def then_good(**request):
+        answered = converse(**request)
+        model.spec = good
+        return answered
+
+    model.converse = then_good
+    [case] = evaluated(app, project_id)["cases"]
+    assert case["status"] == "answered"
+    assert case["retried"].startswith("없는 테이블 game_dw.no_such_table")
