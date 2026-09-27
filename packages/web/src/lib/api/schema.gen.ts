@@ -1698,6 +1698,12 @@ export interface components {
             declined_exclusions: string[];
             /** Exclusion Scope */
             exclusion_scope?: ("entity" | "row") | null;
+            /** Proposed Exclusion Scope */
+            proposed_exclusion_scope?: ("entity" | "row") | null;
+            /** Proposed Exclusion Scope Reason */
+            proposed_exclusion_scope_reason?: string | null;
+            /** Proposed Exclusion Scope By */
+            proposed_exclusion_scope_by?: string | null;
             /**
              * Values
              * @default []

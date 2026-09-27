@@ -4,7 +4,7 @@ import re
 from collections import defaultdict
 from datetime import UTC, datetime
 
-from knoria_core.analysis.interpret import InterpretationResult
+from knoria_core.analysis.interpret import ColumnMeaning, InterpretationResult
 from knoria_core.analysis.link import (
     DATE_SHARE,
     SENTINELS,
@@ -45,6 +45,17 @@ def _observed_values(profile: TableProfile | None, column: str) -> list[str]:
     if any(len(v) > MAX_LISTED_LENGTH for v in values):
         return []  # free text, not a set of codes
     return [v for v in values if v not in SENTINELS]
+
+
+def _scope_proposal(known: ColumnMeaning | None) -> dict[str, object]:
+    """Whom the model said the exclusion it proposed is about, as a proposal (never
+    applied here): only beside an exclusion."""
+    if known is None or known.excludes_rows_when is None or known.exclusion_scope is None:
+        return {}
+    return {
+        "proposed_exclusion_scope": known.exclusion_scope,
+        "proposed_exclusion_scope_reason": known.exclusion_scope_reason,
+    }
 
 
 def _no_value_proposal(profile: TableProfile | None, column: str) -> dict[str, object]:
@@ -215,6 +226,7 @@ def assemble(
                     unit=known.unit if known else None,
                     **_no_value_proposal(profile, column.name),
                     excludes_rows_when=known.excludes_rows_when if known else None,
+                    **_scope_proposal(known),
                     partition_key=column in source_table.partition_keys,
                     code_domain=code_of.get((table_id, column.name)),
                     values=_observed_values(profile, column.name),

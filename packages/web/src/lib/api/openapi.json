@@ -4898,6 +4898,43 @@
       ],
       "title": "Exclusion Scope"
      },
+     "proposed_exclusion_scope": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "entity",
+         "row"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Proposed Exclusion Scope"
+     },
+     "proposed_exclusion_scope_reason": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Proposed Exclusion Scope Reason"
+     },
+     "proposed_exclusion_scope_by": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Proposed Exclusion Scope By"
+     },
      "values": {
       "items": {
        "type": "string"

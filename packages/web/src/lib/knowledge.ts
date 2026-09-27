@@ -4,6 +4,9 @@ import { request } from './api';
 export type ColumnRole =
   'identifier' | 'code' | 'dimension' | 'time' | 'measure' | 'attribute' | 'other';
 
+/** "entity": rows referring to what is marked are left out too; "row": these rows alone. */
+export type ExclusionScope = 'entity' | 'row';
+
 export type ColumnKnowledge = {
   name: string;
   type: string;
@@ -20,6 +23,12 @@ export type ColumnKnowledge = {
   proposed_exclusion?: string | null;
   /** The analysis run that proposed it. */
   proposed_exclusion_by?: string | null;
+  /** Whom the exclusion is about, as a person confirmed it. */
+  exclusion_scope?: ExclusionScope | null;
+  /** Whom the analysis said it is about, and why: waits for a person to confirm. */
+  proposed_exclusion_scope?: ExclusionScope | null;
+  proposed_exclusion_scope_reason?: string | null;
+  proposed_exclusion_scope_by?: string | null;
   /** The value written instead of NULL, as a person confirmed it. */
   no_value_marker?: string | null;
   /** One the analysis measured on the profile, with the share of sampled values it takes. */
@@ -188,7 +197,14 @@ export type Change =
       /** Declines one: the proposal, or the marker in force. */
       declined_no_value_marker?: string;
     }
-  | { kind: 'exclusion.set'; table: string; column: string; value: string | null }
+  | {
+      kind: 'exclusion.set';
+      table: string;
+      column: string;
+      value: string | null;
+      /** Whom the rule is about, as confirmed; left out, as proposed. */
+      scope?: ExclusionScope | null;
+    }
   | { kind: 'exclusion.reject'; table: string; column: string }
   | {
       kind: 'metric.update';
@@ -485,7 +501,10 @@ export function describeChange(change: Change, snapshot: KnowledgeSnapshot): str
             table: table(change.table),
             column: change.column,
             value: change.value,
-          });
+          }) +
+            (change.scope
+              ? ` (${t('knowledge:change.exclusionScope', { scope: t(`knowledge:scope.${change.scope}`) })})`
+              : '');
     case 'exclusion.reject':
       return t('knowledge:change.exclusionRejected', {
         table: table(change.table),
@@ -654,7 +673,8 @@ export function metricUses(metric: MetricKnowledge, column: string): boolean {
 export type Proposal =
   | { kind: 'metric'; table: TableKnowledge | undefined; metric: MetricKnowledge }
   | { kind: 'exclusion'; table: TableKnowledge; column: ColumnKnowledge }
-  | { kind: 'no_value'; table: TableKnowledge; column: ColumnKnowledge };
+  | { kind: 'no_value'; table: TableKnowledge; column: ColumnKnowledge }
+  | { kind: 'exclusion_scope'; table: TableKnowledge; column: ColumnKnowledge };
 
 /** The analysis run a proposal names; older snapshots did not record it. */
 export function proposedBy(proposal: Proposal): string | null {
@@ -663,6 +683,8 @@ export function proposedBy(proposal: Proposal): string | null {
       return proposal.metric.proposed_by ?? null;
     case 'exclusion':
       return proposal.column.proposed_exclusion_by ?? null;
+    case 'exclusion_scope':
+      return proposal.column.proposed_exclusion_scope_by ?? null;
     default:
       return proposal.column.proposed_no_value_marker_by ?? null;
   }
@@ -684,7 +706,24 @@ export function proposalsOf(tables: TableKnowledge[], metrics: MetricKnowledge[]
         .filter((c) => c.proposed_no_value_marker != null)
         .map((column) => ({ kind: 'no_value' as const, table, column })),
     ),
+    ...tables.flatMap((table) =>
+      table.columns
+        .filter(scopeWaits)
+        .map((column) => ({ kind: 'exclusion_scope' as const, table, column })),
+    ),
   ];
+}
+
+/**
+ * Whether whom a rule in force is about waits for a person: the analysis proposed it and
+ * nobody confirmed it. A held-back exclusion carries its scope in its own proposal.
+ */
+export function scopeWaits(column: ColumnKnowledge): boolean {
+  return (
+    Boolean(column.excludes_rows_when) &&
+    !column.exclusion_scope &&
+    Boolean(column.proposed_exclusion_scope)
+  );
 }
 
 /** Why an exclusion the analysis saw was not applied by itself. */

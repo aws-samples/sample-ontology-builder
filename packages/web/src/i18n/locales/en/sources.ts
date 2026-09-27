@@ -173,6 +173,11 @@ export default {
     noValueShare: '{{share}} of sampled values',
     noValueHeld: 'Measured on the sample by the analysis; not applied until confirmed.',
     confirmNoValue: 'Confirm the {{column}} no-value marker',
+    scope: {
+      entity: 'the whole entity',
+      row: 'this row only',
+    },
+    scopeProposed: 'The analysis saw the {{column}} rule as about {{scope}}. Please confirm.',
     noMetrics: 'No metrics were made from this table.',
     findMetric: 'Find a metric by name or synonym',
     computes: 'Computes',

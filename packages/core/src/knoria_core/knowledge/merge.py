@@ -3,6 +3,7 @@
 from collections import Counter
 
 from knoria_core.knowledge.model import (
+    NO_SCOPE_PROPOSAL,
     ColumnKnowledge,
     Concept,
     KnowledgeSnapshot,
@@ -151,6 +152,8 @@ def _carried(column: ColumnKnowledge, old: ColumnKnowledge | None) -> ColumnKnow
     ):
         # Whom a rule is about, as a person confirmed it, holds while the rule does.
         update["exclusion_scope"] = old.exclusion_scope
+        if old.exclusion_scope is not None:
+            update |= NO_SCOPE_PROPOSAL
     if column.excludes_rows_when in declined:
         update["excludes_rows_when"] = None
     if column.proposed_exclusion in declined:
@@ -159,6 +162,8 @@ def _carried(column: ColumnKnowledge, old: ColumnKnowledge | None) -> ColumnKnow
     proposed = update.get("proposed_exclusion", column.proposed_exclusion)
     if applied is None and proposed is None and old.excludes_rows_when not in (None, *declined):
         update["proposed_exclusion"] = old.excludes_rows_when
+    if update.get("proposed_exclusion", proposed) is None and applied is None:
+        update |= NO_SCOPE_PROPOSAL  # no rule left to be about anyone
     return column.model_copy(update=update | _carried_no_value(column, old))
 
 
@@ -178,8 +183,8 @@ def _carried_no_value(column: ColumnKnowledge, old: ColumnKnowledge) -> dict:
 
 
 def _stamped(snapshot: KnowledgeSnapshot, run: str | None) -> KnowledgeSnapshot:
-    """Name `run` on the exclusions and "no value" markers it proposed; kept proposals
-    keep the run that made them."""
+    """Name `run` on the exclusions, whom they are about and the "no value" markers it
+    proposed; kept proposals keep the run that made them."""
     return snapshot.model_copy(
         update={
             "tables": [
@@ -198,6 +203,8 @@ def _stamped_column(column: ColumnKnowledge, run: str | None) -> ColumnKnowledge
         update["proposed_exclusion_by"] = run
     if column.proposed_no_value_marker is not None and column.proposed_no_value_marker_by is None:
         update["proposed_no_value_marker_by"] = run
+    if column.proposed_exclusion_scope is not None and column.proposed_exclusion_scope_by is None:
+        update["proposed_exclusion_scope_by"] = run
     return column.model_copy(update=update) if update else column
 
 

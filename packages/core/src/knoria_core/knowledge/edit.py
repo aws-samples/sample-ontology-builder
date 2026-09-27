@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from knoria_core.analysis.interpret import Aggregation, Filter
 from knoria_core.knowledge.model import (
+    NO_SCOPE_PROPOSAL,
     STORED,
     ColumnKnowledge,
     Concept,
@@ -390,6 +391,8 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
                 proposed_exclusion=None,
                 proposed_exclusion_by=None,
                 exclusion_scope=change.scope if change.value is not None else None,
+                # Decided (confirmed, or cleared with the rule): no longer a proposal.
+                **(NO_SCOPE_PROPOSAL if change.scope is not None or change.value is None else {}),
             )
         case ExclusionReject():
             column = _column(snapshot, change.table, change.column)
@@ -403,6 +406,8 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
                 proposed_exclusion=None,
                 proposed_exclusion_by=None,
                 declined_exclusions=declined,
+                # Whom a declined rule would be about is moot; one in force keeps its own.
+                **(NO_SCOPE_PROPOSAL if column.excludes_rows_when is None else {}),
             )
         case MetricUpdate():
             index = _metric_index(snapshot, change.metric)

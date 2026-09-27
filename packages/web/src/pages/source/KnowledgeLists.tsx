@@ -9,6 +9,7 @@ import {
   proposalsOf,
   proposedBy,
   tableTitle,
+  type ColumnKnowledge,
   type Proposal,
   type TableKnowledge,
   type TermKnowledge,
@@ -443,6 +444,73 @@ function Terms({
   );
 }
 
+/** Whom the analysis said an exclusion is about, and why. */
+function ScopeSaid({ column }: { column: ColumnKnowledge }) {
+  const { t } = useTranslation('knowledge');
+  if (!column.proposed_exclusion_scope) return null;
+  return (
+    <p className="inspector-note proposal-why">
+      {t('lists.scopeSaid', { scope: t(`scope.${column.proposed_exclusion_scope}`) })}
+      {column.proposed_exclusion_scope_reason
+        ? ` ${t('lists.scopeReason', { reason: column.proposed_exclusion_scope_reason })}`
+        : ''}
+    </p>
+  );
+}
+
+/** Whom a rule in force is about, as the analysis proposed it: confirmed, or the other. */
+function ScopeProposal({
+  proposal,
+  onFocus,
+}: {
+  proposal: Extract<Proposal, { kind: 'exclusion_scope' }>;
+  onFocus: Go;
+}) {
+  const { t } = useTranslation('knowledge');
+  const { table, column } = proposal;
+  const proposed = column.proposed_exclusion_scope ?? 'row';
+  const other = proposed === 'entity' ? 'row' : 'entity';
+  const decide = (scope: 'entity' | 'row') => ({
+    kind: 'exclusion.set' as const,
+    table: table.id,
+    column: column.name,
+    value: column.excludes_rows_when ?? null,
+    scope,
+  });
+  return (
+    <li className="item proposal">
+      <button
+        type="button"
+        className="item-head"
+        onClick={() => onFocus({ kind: 'table', id: table.id, tab: 'columns', item: column.name })}
+      >
+        <span>
+          <small className="proposal-kind">
+            {t('lists.exclusionScope', { table: tableTitle(table) })}
+          </small>
+          <strong>
+            {t('lists.scopeOf', {
+              column: column.label || column.name,
+              value: column.excludes_rows_when ?? '',
+              scope: t(`scope.${proposed}`),
+            })}
+          </strong>
+        </span>
+        <ChevronRight size={14} className="item-chevron" aria-hidden="true" />
+      </button>
+      <ScopeSaid column={column} />
+      <div className="proposal-actions">
+        <DraftButton change={decide(proposed)} tone="accept">
+          {t('lists.confirm')}
+        </DraftButton>
+        <DraftButton change={decide(other)} tone="reject">
+          {t('lists.scopeInstead', { scope: t(`scope.${other}`) })}
+        </DraftButton>
+      </div>
+    </li>
+  );
+}
+
 /** A value the analysis measured to stand for "no value" in a column, to confirm or decline. */
 function NoValueProposal({
   proposal,
@@ -568,6 +636,12 @@ function Proposals({
                 </DraftButton>
               </div>
             </li>
+          ) : p.kind === 'exclusion_scope' ? (
+            <ScopeProposal
+              key={`s:${p.table.id}:${p.column.name}`}
+              proposal={p}
+              onFocus={onFocus}
+            />
           ) : p.kind === 'no_value' ? (
             <NoValueProposal
               key={`n:${p.table.id}:${p.column.name}`}
@@ -607,6 +681,7 @@ function Proposals({
               <p className="inspector-note proposal-why">
                 {t('lists.whyHeldBack', { reason: exclusionHeldBack(p.table) })}
               </p>
+              <ScopeSaid column={p.column} />
               <div className="proposal-actions">
                 <DraftButton
                   change={{
@@ -614,6 +689,9 @@ function Proposals({
                     table: p.table.id,
                     column: p.column.name,
                     value: p.column.proposed_exclusion ?? null,
+                    ...(p.column.proposed_exclusion_scope
+                      ? { scope: p.column.proposed_exclusion_scope }
+                      : {}),
                   }}
                   tone="accept"
                 >

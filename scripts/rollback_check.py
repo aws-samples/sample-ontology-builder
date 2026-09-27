@@ -193,6 +193,10 @@ def _snapshot() -> Any:
                         proposed_no_value_marker="-",
                         proposed_no_value_share=0.25,
                         proposed_no_value_marker_by=RUN,
+                        # And whom an exclusion is about, as the model proposed it.
+                        proposed_exclusion_scope="row",
+                        proposed_exclusion_scope_reason="행의 상태",
+                        proposed_exclusion_scope_by=RUN,
                     ),
                     column("joined_at", "date", "time"),
                 ],
@@ -220,6 +224,10 @@ def _snapshot() -> Any:
                         proposed_no_value_marker="-",
                         proposed_no_value_share=0.25,
                         proposed_no_value_marker_by=RUN,
+                        # And whom an exclusion is about, as the model proposed it.
+                        proposed_exclusion_scope="row",
+                        proposed_exclusion_scope_reason="행의 상태",
+                        proposed_exclusion_scope_by=RUN,
                     ),
                     column("paid_at", "timestamp", "time"),
                     column("dt", "string", "time", partition_key=True),
@@ -443,7 +451,12 @@ def _write() -> dict[str, Any]:
     from knoria_api.questions import QuestionRunner
     from knoria_api.source_store import DynamoSourceRepository, Source, catalog_key, save_catalog
     from knoria_api.verified_store import DynamoVerifiedRepository, VerifiedQuery
-    from knoria_core.analysis.interpret import InterpretationResult, Issue
+    from knoria_core.analysis.interpret import (
+        ColumnMeaning,
+        InterpretationResult,
+        Issue,
+        TableInterpretation,
+    )
     from knoria_core.analysis.link import Axis, Evidence, Measurement, Pair, Relationship
     from knoria_core.analysis.profile import ColumnProfile, TableProfile, ValueCount
     from knoria_core.knowledge.edit import (
@@ -705,9 +718,26 @@ def _write() -> dict[str, Any]:
         InterpretationResult(
             database="game",
             table="payments",
-            status="failed",
+            status="interpreted",
+            interpretation=TableInterpretation(
+                description="결제",
+                role="event",
+                grain="결제 1건",
+                grain_columns=["payment_id"],
+                concepts=[],
+                columns=[
+                    ColumnMeaning(
+                        column="status",
+                        label="상태",
+                        description="결제 상태",
+                        role="code",
+                        excludes_rows_when="test",
+                        exclusion_scope="row",
+                        exclusion_scope_reason="행마다 붙는 상태",
+                    )
+                ],
+            ),
             issues=[Issue(where="amount", problem="단위를 모름")],
-            error="model refused",
         ).model_dump_json(),
     )
 

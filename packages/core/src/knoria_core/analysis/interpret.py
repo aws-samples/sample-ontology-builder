@@ -61,6 +61,15 @@ class ColumnMeaning(BaseModel):
         description="이 컬럼의 뜻이 '공식 집계에서 뺄 행'(제외 대상, 테스트·내부 계정)일 때만, "
         "빼야 하는 행의 값(예: 'Y'). 무료·표준·사용 여부 같은 상태 구분은 해당하지 않는다",
     )
+    exclusion_scope: Literal["entity", "row"] | None = Field(
+        default=None,
+        description="excludes_rows_when을 줄 때만: 그 표시가 무엇에 대한 것인지. "
+        "entity=행이 가리키는 대상(계정·개체)에 붙은 표시(테스트·내부 계정)라 그 대상을 "
+        "가리키는 다른 테이블의 행도 뺀다, row=이 행 자체의 상태(취소·환불·중단)라 이 행만 뺀다",
+    )
+    exclusion_scope_reason: str | None = Field(
+        default=None, description="exclusion_scope를 그렇게 본 근거, 한국어 한 문장"
+    )
 
 
 class Filter(BaseModel):
@@ -157,6 +166,13 @@ Rules:
   sample holds none. It then applies to every figure from the table: do not repeat it
   as a metric filter. A flag that describes the row (whether it is free, new,
   standard, in use) is not an exclusion: it is a dimension a question may filter on.
+- With excludes_rows_when, say whom the exclusion is about in exclusion_scope, and
+  why in exclusion_scope_reason (one sentence citing the evidence): "entity" when the
+  mark is a flag on the account or entity the rows refer to (a test or internal
+  account: everything about it is left out, rows of other tables referring to it too);
+  "row" when it is a state of the row itself (a status such as cancelled, refunded or
+  discontinued: only these rows are left out, and rows referring to them keep theirs).
+  It is a proposal a person confirms; leave both null without an exclusion.
 - Metrics must be computable from this table alone: an aggregation of one column
   (or count of rows), optional filters, and the time column that scopes a period.
   Filters use values seen in the profile. Do not turn every number into a metric:
@@ -289,6 +305,10 @@ def check(result: TableInterpretation, table: Table, profile: TableProfile) -> l
             known(f"concept {concept.name}", name)
     for meaning in result.columns:
         known("columns", meaning.column)
+        if meaning.exclusion_scope is not None and meaning.excludes_rows_when is None:
+            issues.append(
+                Issue(where=f"column {meaning.column}", problem="제외 값 없이 제외 범위만 있음")
+            )
     for metric in result.metrics:
         where = f"metric {metric.name}"
         if known(where, metric.target_column) and metric.target_column:

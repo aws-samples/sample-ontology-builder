@@ -17,6 +17,7 @@ import {
   columnName,
   describeMetric,
   exclusionHeldBack,
+  scopeWaits,
   metricUses,
   tableTitle,
   type ColumnKnowledge,
@@ -74,7 +75,8 @@ export function TableDetail({
   const waiting =
     metrics.filter((m) => m.proposed).length +
     table.columns.filter((c) => c.proposed_exclusion).length +
-    table.columns.filter((c) => c.proposed_no_value_marker != null).length;
+    table.columns.filter((c) => c.proposed_no_value_marker != null).length +
+    table.columns.filter(scopeWaits).length;
   const tabs: { tab: TableTab; title: string; count?: number; attention?: boolean }[] = [
     { tab: 'overview', title: t('table.tab.overview'), attention: waiting > 0 },
     {
@@ -216,9 +218,38 @@ function Overview({ table }: { table: TableKnowledge }) {
                 {typeof c.excluded_rows === 'number' && (
                   <small> · {t('table.newestRows', { rows: fullKo(c.excluded_rows) })}</small>
                 )}
+                {c.exclusion_scope ? (
+                  <small> · {t(`table.scope.${c.exclusion_scope}`)}</small>
+                ) : null}
               </span>
             ))}
             <span className="inspector-note">{t('table.exclusionApplied')}</span>
+            {exclusions.filter(scopeWaits).map((c) => (
+              <span key={`scope:${c.name}`} className="proposal-actions">
+                <span className="inspector-note">
+                  {t('table.scopeProposed', {
+                    column: c.label || c.name,
+                    scope: t(`table.scope.${c.proposed_exclusion_scope ?? 'row'}`),
+                  })}
+                  {c.proposed_exclusion_scope_reason ? ` ${c.proposed_exclusion_scope_reason}` : ''}
+                </span>
+                {(['entity', 'row'] as const).map((scope) => (
+                  <DraftButton
+                    key={scope}
+                    change={{
+                      kind: 'exclusion.set',
+                      table: table.id,
+                      column: c.name,
+                      value: c.excludes_rows_when ?? null,
+                      scope,
+                    }}
+                    tone={scope === c.proposed_exclusion_scope ? 'accept' : 'reject'}
+                  >
+                    {t(`table.scope.${scope}`)}
+                  </DraftButton>
+                ))}
+              </span>
+            ))}
           </dd>
         </div>
       )}
@@ -242,6 +273,15 @@ function Overview({ table }: { table: TableKnowledge }) {
                     })}
                   </small>
                 ) : null}
+                {c.proposed_exclusion_scope ? (
+                  <small>
+                    {' '}
+                    · {t(`table.scope.${c.proposed_exclusion_scope}`)}
+                    {c.proposed_exclusion_scope_reason
+                      ? `: ${c.proposed_exclusion_scope_reason}`
+                      : ''}
+                  </small>
+                ) : null}
               </span>
             ))}
             <span className="inspector-note">
@@ -255,6 +295,7 @@ function Overview({ table }: { table: TableKnowledge }) {
                     table: table.id,
                     column: c.name,
                     value: c.proposed_exclusion ?? null,
+                    ...(c.proposed_exclusion_scope ? { scope: c.proposed_exclusion_scope } : {}),
                   }}
                   tone="accept"
                 >

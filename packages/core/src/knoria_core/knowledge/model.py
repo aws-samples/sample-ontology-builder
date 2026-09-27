@@ -89,9 +89,23 @@ class ColumnKnowledge(Persisted):
     # rows referring to it are left out too) or "row" (a refund: only this table's rows).
     # None: not confirmed; knowledge/sql.rule_scope proposes one.
     exclusion_scope: Literal["entity", "row"] | None = None
+    # Whom the analysis (the interpreting model) said the exclusion is about, and why: a
+    # proposal shown for a person to confirm (edit.ExclusionSet.scope), never applied by
+    # itself. The run that proposed it.
+    proposed_exclusion_scope: Literal["entity", "row"] | None = None
+    proposed_exclusion_scope_reason: str | None = None
+    proposed_exclusion_scope_by: str | None = None
     # Values seen in the profile sample, most frequent first, for a column with few of
     # them. Lets a question's words ("모바일") meet the stored values ("MOBILE").
     values: list[str] = []
+
+
+# A column's scope proposal, settled: what a decision on its exclusion clears.
+NO_SCOPE_PROPOSAL = {
+    "proposed_exclusion_scope": None,
+    "proposed_exclusion_scope_reason": None,
+    "proposed_exclusion_scope_by": None,
+}
 
 
 class PartitionLag(Persisted):
