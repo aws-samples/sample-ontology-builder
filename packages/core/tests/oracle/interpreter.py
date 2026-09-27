@@ -89,14 +89,16 @@ ADDING = frozenset({"sum", "count", "count_distinct"})
 # key, else all columns in order). Rows with a NULL subject or time take no step. A
 # step may read another table (its table, time, subject); a row one step took is no
 # later step's of the same table. A question condition narrows the rows of its step
-# table (O4); on no step table it is refused. A step written as a day (a DATE) after a
-# step of a time is reached on the day of the step before, not before it (the
-# compiler's a4e054b, adopted, not yet reviewed).
+# table (O4); on no step table it is refused. A step written as a day (a DATE) is
+# reached on the day of the step before, not before it, whatever that step is written
+# as; a repeat of it needs another day (decided, §2.3, C9). A list of values is the set
+# of them (`= [buy, gift, buy]` is `in [gift, buy]`).
 # D8 rows_in: the counted row and the other table's rows are tied by the key of their
 # common N:1 parent (the subject). A counted row whose key has a NULL is neither present
-# nor absent (decided): `present=false` does not keep it; as a breakdown it is its own
-# (NULL) group or none (an optional row: the reviewer accepts either). within="ever"
-# reads every row of every day, a snapshot's too (decided).
+# nor absent (decided): `present=false` does not keep it; as a breakdown it is in no
+# group (decided, §2.3, C8: no NULL group; the compiler says so). A rows_in with no
+# period reads the other table's newest partition, the question's own scope (C4).
+# within="ever" reads every row of every day, a snapshot's too (decided).
 # D9 = F3 (decided) Answer rows of a time bucket dimension. With fill: every calendar
 # bucket of the period (no period: from the first to the last bucket with rows). Without
 # fill: exactly the buckets that have rows in the question's period, the same set with
@@ -872,11 +874,12 @@ class Presence:
         if ctx.period is None and "target_all_partitions" in data.readings:
             return data.rows[other]
         if ctx.period is None:
-            # No period: the newest partition, unless the question reads every one (D4).
-            own = frozenset(
-                d.column for d in ctx.spec.dimensions if d.time_grain and d.table == other
-            )
-            return pinned_rows(data, other, None, own)
+            # No period (C4): the question's own scope, the newest partition, unless the
+            # question reads every one of that table (D4: a series along it, the table's
+            # own figures read along the time axis).
+            t = data.table(other)
+            time = snapshot_day(t) or meant_date(t)[0]
+            return pinned_rows(data, other, None, _bucketed(ctx, other, time))
         t = data.table(other)
         on = snapshot_day(t)
         if on is None:
@@ -1418,11 +1421,10 @@ def aggregated_answer(ctx: Context) -> Answer:
                         keys[key] = False
     for i, dr in enumerate(dims):
         if dr.kind == "rows_in":
-            # D8: rows of a NULL key are neither with nor without rows elsewhere; as a
-            # breakdown they are their own group or no group (the reviewer accepts either).
-            for key in keys:
-                if key[i] is None:
-                    keys[key] = False
+            # D8 (C8): rows of a NULL key are neither with nor without rows elsewhere; as a
+            # breakdown they are in no group (decided, §2.3: no NULL group, a note).
+            for key in [k for k in keys if k[i] is None]:
+                del keys[key]
     first = (  # with no period, the calendar's first bucket: of the figures' rows, else of
         # the question's (the buckets between the two are BEFORE, read either way)
         min((k[t_i] for k, r in keys.items() if r and k[t_i] is not None), default=None)
@@ -1784,7 +1786,7 @@ def _normalised(table: str, conditions: list[Condition]) -> tuple[str, frozenset
         op, value = c.op, c.value
         if op in ("=", "in", "!=", "not in"):
             op = "in" if op in ("=", "in") else "not in"
-            value = tuple(sorted(value if isinstance(value, list) else [value]))
+            value = tuple(sorted(set(value if isinstance(value, list) else [value])))
         elif isinstance(value, list):
             value = tuple(value)
         out.add((c.table, c.column, op, value))
@@ -1870,8 +1872,10 @@ def funnel_answer(ctx: Context) -> Answer:
                 again = None
             candidates = []
             for moment, ident, i, _ in per_step[n].get(who, []):
-                if after is not None and n and by_day[n] and not by_day[n - 1]:
-                    # A step written as a day is reached on the day of the step before.
+                if after is not None and n and by_day[n]:
+                    # A step written as a day is reached on the day of the step before,
+                    # whatever the step before is written as (C9: DATE steps compare by
+                    # date); a repeat of it is still strictly later: another day.
                     if moment.date() < after.date():
                         continue
                     moment = max(moment, after)
