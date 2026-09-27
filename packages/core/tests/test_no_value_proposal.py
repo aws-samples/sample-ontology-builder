@@ -224,7 +224,7 @@ def test_a_column_s_shape_is_what_both_its_values_and_its_rows_hold():
     assert dominant_shape(column).kinds == frozenset({"9"})
     assert [v.value for v in out_of_shape(column)] == ["null"]
     # Every value listed and the word on most rows: rare by value, common by row, so
-    # no shape is measured (nor for many letter codes and one number on most rows).
+    # no shape is measured (nor for many codes of letters and one number on most rows).
     assert dominant_shape(sampled(listed)) is None
     codes = {f"C{chr(65 + n)}": 1 for n in range(20)} | {"0": 400}
     assert dominant_shape(sampled(codes)) is None
@@ -242,12 +242,13 @@ def test_a_word_among_ids_of_letters_and_digits_is_out_of_shape(ids):
     from knoria_core.analysis.profile import dominant_shape, out_of_shape
 
     column = sampled({**dict.fromkeys(ids, 3), "none": 5, "N/A": 2})
-    assert dominant_shape(column).kinds == frozenset({"a", "9"})
+    assert dominant_shape(column).kinds == frozenset({"9"})
     assert sorted(v.value for v in out_of_shape(column)) == ["N/A", "none"]
     assert no_value_marker(column).value == "none"
-    # A number among letter codes is out of the letter codes' shape.
+    # A number among codes of letters is a code too (a numbered category): letters are
+    # no shape.
     codes = sampled(
         {**{c: 4 for c in ["AB", "CD", "EF", "GH", "IJ", "KL", "MN", "OP", "QR", "ST"]}, "0": 3}
     )
-    assert dominant_shape(codes).kinds == frozenset({"a"})
-    assert [v.value for v in out_of_shape(codes)] == ["0"]
+    assert dominant_shape(codes) is None
+    assert no_value_marker(codes) is None
