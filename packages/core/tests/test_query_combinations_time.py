@@ -44,6 +44,7 @@ REVENUE = MetricKnowledge(
 )
 SHOPPED = snapshot([SALES], metrics=[REVENUE])
 REV = Measure(metric="x.sales.revenue", label="매출")
+AVERAGE = Measure(aggregation="avg", table="x.sales", column="score", label="평균점수")
 COUNTRY = Dimension(table="x.sales", column="country", label="국가")
 JAN_FEB = Period(start=date(2026, 1, 1), end=date(2026, 2, 28))
 
@@ -177,3 +178,37 @@ def test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was(shape, l
     beside = alone.model_copy(update={"measures": [*measures, LOOKBACKS[lookback]]})
     without = sorted(row[:-1] for row in run(SHOPPED, beside, AROUND))
     assert without == sorted(run(SHOPPED, alone, AROUND))
+
+
+def test_a_moving_average_is_of_as_many_periods_as_it_says_or_none():
+    rows = {
+        "x.sales": [
+            sale(date(2026, 2, 5), "KR", 60.0, score=6.0),
+            sale(date(2026, 3, 5), "KR", 30.0, score=2.0),
+            sale(date(2026, 5, 5), "KR", 90.0, score=10.0),
+        ]
+    }
+    three = derived("moving_average", "이동", periods=3)
+    # Without a period the calendar starts with the rows: February and March have fewer
+    # than three months up to them, and no three-month average.
+    whole = run(SHOPPED, spec([REV, three], [by("month")], period=None), rows)
+    assert whole == [
+        (date(2026, 2, 1), 60.0, None),
+        (date(2026, 3, 1), 30.0, None),
+        (date(2026, 4, 1), 0.0, 30.0),
+        (date(2026, 5, 1), 90.0, 40.0),
+    ]
+    # With one, the calendar reads the months before it: an empty month is a month of 0.
+    march = Period(start=date(2026, 3, 1), end=date(2026, 5, 31))
+    assert run(SHOPPED, spec([REV, three], [by("month")], march), rows) == [
+        (date(2026, 3, 1), 30.0, 30.0),
+        (date(2026, 4, 1), 0.0, 30.0),
+        (date(2026, 5, 1), 90.0, 40.0),
+    ]
+    # An average's empty month is not 0: the average is of the months that have one.
+    scores = run(SHOPPED, spec([AVERAGE, three], [by("month")], march), rows)
+    assert scores == [
+        (date(2026, 3, 1), 2.0, 4.0),
+        (date(2026, 4, 1), None, 4.0),
+        (date(2026, 5, 1), 10.0, 6.0),
+    ]
