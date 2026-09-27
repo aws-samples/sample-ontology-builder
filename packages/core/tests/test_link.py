@@ -133,6 +133,55 @@ def test_codes_of_one_group_in_a_dictionary_table():
     sqlglot.parse_one(sql, dialect="trino")
 
 
+def test_a_composite_that_measured_no_join_does_not_keep_a_code_from_its_group():
+    """A code column that also formed a composite candidate with another column (which
+    measurement then finds no join) is looked for again among the groups the dictionary
+    is partitioned by."""
+    groups, codes = ["G1", "G2", "G3"], ["A", "B", "C", "D"]
+    rows = [[g, c, f"{c.lower()}{g}"] for g in groups for c in codes]
+    dictionary = table(
+        "codes",
+        [
+            column("group_id", groups, counts=[4, 4, 4]),
+            column("code", codes, counts=[3, 3, 3, 3]),
+            column("label", [r[2] for r in rows]),
+        ],
+        rows=len(rows),
+    )
+    # The dictionary is split into its code groups: a partition per group.
+    dictionary.partition = PartitionPin(
+        values={}, partition_count=3, first={"group_id": "G1"}, last={"group_id": "G3"}
+    )
+    fact = table(
+        "user",
+        [
+            column("user_type_cd", codes, counts=[5, 5, 5, 5]),
+            column("region", groups, counts=[7, 7, 6]),
+        ],
+        rows=20,
+        partitioned=True,
+    )
+
+    measured = []
+
+    def query(sql):
+        if sql.startswith("SELECT CAST"):
+            return QueryResult(["group_id", "code", "label"], rows, 0)
+        measured.append(sql)
+        if "concat_ws" in sql:  # the composite: few rows find a parent
+            return QueryResult([], [["20", "12", "2", "1", "2", "1", "2", "0", "1", "0"]], 0)
+        return QueryResult([], [["20", "4", "20", "4", "20", "1", "5", "0", "1", "0"]], 0)
+
+    rels = discover([dictionary, fact], {}, query).relationships
+    assert any("concat_ws" in sql for sql in measured)  # the case: a composite measured
+    joins = [
+        (r.pairs, [c.column for c in r.parent_conditions])
+        for r in rels
+        if r.status == "join" and r.child_table == "db.user"
+    ]
+    assert ([Pair(child="user_type_cd", parent="code")], ["group_id"]) in joins
+
+
 def test_sketch_levels_nest_so_domains_compare_across_tables():
     values = [f"guid-{i}" for i in range(5000)]
     coarse = {v for v in values if hash64(v) <= sketch_limit(4)}
@@ -221,6 +270,41 @@ def test_a_small_domain_s_own_sketch_is_looked_up_in_a_large_key_it_is_too_thin_
     rels = discover([user_profile, order_profile], {}, counted).relationships
     assert not [r for r in rels if r.child_table == "db.orders"]
     assert not [sql for sql in asked if " IN (" in sql]
+
+
+def test_a_sketch_that_comes_back_thin_is_read_again_finer():
+    """A table of holdings (a row per player and item) samples no player twice, so its
+    players are estimated as many as its rows and its sketch keeps two or three of them:
+    read again at the level those few say, it compares, and a finer lookup decides."""
+    players = [f"1{i:011d}" for i in range(400_000)]
+    holders = players[::4]  # 100,000 players hold items
+    holdings = table(
+        "holdings",
+        [column("client_ref", holders[:5000], complete=False)],
+        rows=50_000_000,
+        partitioned=True,
+    )
+    holdings.sample_percent = 0.01  # 5000 of 50M rows: no player seen twice
+    characters = table(
+        "characters",
+        [column("client_ref", players[:5000], complete=False)],
+        rows=400_000,
+        partitioned=True,
+    )
+    characters.sample_percent = 1.25
+    [child] = candidate_columns([holdings])
+    [parent] = candidate_columns([characters])
+    kept = sum(hash64(v) <= sketch_limit(child.shift) for v in holders)
+    assert child.shift > parent.shift and kept < 16  # the case: estimated far too high
+    data = {"holdings": {"client_ref": holders * 3}, "characters": {"client_ref": players}}
+    rels = discover([holdings, characters], {}, _sketched(data)).relationships
+    [rel] = [r for r in rels if r.child_table == "db.holdings"]
+    assert (rel.parent_table, rel.pairs, rel.status) == (
+        "db.characters",
+        [Pair(child="client_ref", parent="client_ref")],
+        "join",
+    )
+    assert rel.evidence[0].shared >= 16
 
 
 def test_measurements_decide_between_joins_and_shared_domains():
