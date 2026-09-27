@@ -262,7 +262,17 @@ M3_ROWS_IN = frozenset(
         "combinations_rows::test_rows_elsewhere_without_a_date_are_not_said_to_be_the_question_s_period[0]",
     }
 )
-IN_SCOPE = M1_SCOPE | M2_SCOPE | M3_SCOPE | M3_ROWS_IN
+# M3 part 5: the figures of other shapes (the time since the row before, …).
+M3_SHAPES = frozenset(
+    {
+        "semantics::test_a_measure_whose_fields_would_be_left_out_is_refused[0]",
+        "semantics::test_a_measure_whose_fields_would_be_left_out_is_refused[1]",
+        "combinations_rows::test_the_time_since_the_row_before_is_over_the_rows_the_rules_and_conditions_keep[0]",
+        "combinations_rows::test_the_time_since_the_row_before_is_over_the_rows_the_rules_and_conditions_keep[1]",
+        "combinations_rows::test_the_time_since_the_row_before_is_over_the_rows_the_rules_and_conditions_keep[2]",
+    }
+)
+IN_SCOPE = M1_SCOPE | M2_SCOPE | M3_SCOPE | M3_ROWS_IN | M3_SHAPES
 
 
 @dataclass
