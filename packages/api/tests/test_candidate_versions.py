@@ -421,3 +421,37 @@ def test_a_promotion_keeps_the_comparison_it_was_decided_on_with_its_condition(
     [decision] = find_version(app.state.knowledge, project_id, 2).decisions
     assert decision.comparison["active"]["queryspec"]["matched"] == 0
     assert decision.comparison["candidate"]["queryspec"]["matched"] == 1
+
+
+def test_the_versions_list_reads_a_version_never_decided_on_and_one_decided():
+    import sys
+    from datetime import UTC, datetime
+    from pathlib import Path
+
+    from knoria_api.knowledge_store import KnowledgeVersion, VersionDecision
+
+    sys.path.insert(0, str(Path(__file__).parents[3] / "scripts"))
+    try:
+        from knoria_ops import version_line
+    finally:
+        sys.path.pop(0)
+    at = datetime(2026, 9, 28, 1, 2, tzinfo=UTC)
+    version = KnowledgeVersion(
+        project_id="p",
+        version=3,
+        created_at=at,
+        origin="run-1",
+        applied="automatic",
+        snapshot_key="s",
+        ontology_key="o",
+        mapping_key="m",
+        tables=2,
+        joins=1,
+        metrics=4,
+        valid_metrics=3,
+    )
+    assert version_line(version, "active").endswith("tables 2 joins 1 metrics 3/4")
+    decided = version.model_copy(
+        update={"decisions": [VersionDecision(action="promote", by="op", at=at, reason="ok")]}
+    )
+    assert version_line(decided, "active").endswith("  promote by op 2026-09-28 01:02: ok")
