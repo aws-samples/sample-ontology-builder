@@ -10340,6 +10340,17 @@
       ],
       "title": "Rows"
      },
+     "partition_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Partition Bytes"
+     },
      "newest_date": {
       "anyOf": [
        {
@@ -10440,6 +10451,17 @@
        }
       ],
       "title": "Partition Rows"
+     },
+     "partition_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Partition Bytes"
      },
      "sample_percent": {
       "type": "number",

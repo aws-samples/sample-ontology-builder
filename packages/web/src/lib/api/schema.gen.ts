@@ -4154,6 +4154,8 @@ export interface components {
             };
             /** Rows */
             rows?: number | null;
+            /** Partition Bytes */
+            partition_bytes?: number | null;
             /** Newest Date */
             newest_date?: string | null;
             /** Columns */
@@ -4201,6 +4203,8 @@ export interface components {
             status: "profiled" | "partial" | "skipped_budget" | "failed";
             /** Partition Rows */
             partition_rows?: number | null;
+            /** Partition Bytes */
+            partition_bytes?: number | null;
             /**
              * Sample Percent
              * @default 100

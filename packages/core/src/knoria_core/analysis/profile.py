@@ -22,6 +22,7 @@ import boto3
 from pydantic import BaseModel
 
 from knoria_core.analysis.athena import AthenaTarget, QueryFailed, run_query
+from knoria_core.analysis.size import partition_bytes
 from knoria_core.sources.catalog import Column, Table
 
 log = logging.getLogger(__name__)
@@ -78,6 +79,8 @@ class TableProfile(BaseModel):
     status: Literal["profiled", "partial", "skipped_budget", "failed"]
     # Rows in the pinned partition (or the table, when unpartitioned).
     partition_rows: int | None = None
+    # The bytes of one partition, from metadata (analysis/size.py); None: not measured.
+    partition_bytes: int | None = None
     sample_percent: float = 100.0
     sample_rows: int = 0
     partition: PartitionPin | None = None
@@ -104,17 +107,28 @@ def _profiled(column: Column) -> bool:
 TEMPORAL_PARTITION = re.compile(r"^\d{4}-?\d{2}(-?\d{2})?([ T]?\d{2}(:?\d{2})?)?$")
 
 
-def pin_partition(session: boto3.Session, table: Table) -> PartitionPin | None:
-    """The newest temporal partition, read from Glue without scanning data."""
+def glue_partitions(session: boto3.Session, table: Table) -> list[dict[str, Any]]:
+    """Every partition of the table as Glue declares it (its values, its location and the
+    parameters the catalog holds), read without scanning data."""
     if not table.partition_keys:
-        return None
-    keys = [k.name for k in table.partition_keys]
+        return []
     pages = (
         session.client("glue")
         .get_paginator("get_partitions")
         .paginate(DatabaseName=table.database, TableName=table.name, ExcludeColumnSchema=True)
     )
-    partitions = [tuple(p["Values"]) for page in pages for p in page["Partitions"]]
+    return [p for page in pages for p in page["Partitions"]]
+
+
+def pin_partition(session: boto3.Session, table: Table) -> PartitionPin | None:
+    """The newest temporal partition, read from Glue without scanning data."""
+    return pin_of(table, glue_partitions(session, table))
+
+
+def pin_of(table: Table, glue: list[dict[str, Any]]) -> PartitionPin | None:
+    """The newest temporal partition of the table's Glue partitions."""
+    keys = [k.name for k in table.partition_keys]
+    partitions = [tuple(p["Values"]) for p in glue]
     if not partitions:
         return None
     partitions.sort()
@@ -362,10 +376,12 @@ def profile_table(
 ) -> TableProfile:
     result = TableProfile(database=table.database, table=table.name, status="profiled")
     try:
-        result.partition = pin_partition(session, table)
+        partitions = glue_partitions(session, table)
+        result.partition = pin_of(table, partitions)
     except Exception as error:
         log.exception("profile_table failed")
         return result.model_copy(update={"status": "failed", "error": f"partitions: {error}"})
+    result.partition_bytes = partition_bytes(session, table, partitions, result.partition)
     where = partition_filter(table, result.partition)
     try:
         counted = query(session, target, count_sql(table, where))
