@@ -39,6 +39,7 @@ from knoria_core.query.plan.nodes import (
     Empty,
     EveryPartition,
     Filter,
+    Gaps,
     GrainKey,
     InnerRows,
     InPeriod,
@@ -297,6 +298,8 @@ def _agg(
     empty = _empty(m, spec.period, keys, axis)
     presence = tuple(semi_join(spec, r, "measure", m.label, keys) for r in m.rows_in)
     own = m.filters if _alone(spec) else (*m.metric_filters, *m.filters)
+    if m.gap is not None:
+        presence, own = (), ()  # read before its gaps, on the rows (_gaps)
     if not isinstance(m, TimedMeasure):
         return TimelessAgg(
             name=name,
@@ -399,7 +402,7 @@ def axis_of(spec: BoundSpec, keys: list[GrainKey]) -> GrainKey | None:
 
 
 def rows_of(
-    spec: BoundSpec, keys: list[GrainKey], *, every: bool = False
+    spec: BoundSpec, keys: list[GrainKey], *, every: bool = False, gap: bool = False
 ) -> tuple[Plan, DaySelection, list[BoundColumn], bool]:
     """The rows of the spec's table as it counts them: its partitions and days, the joins
     its columns are read through, its rules, the question's conditions (the spec's own
@@ -418,7 +421,7 @@ def rows_of(
             rows = Filter(input=rows, predicate=predicate, scope="row", source=frozenset({path}))
         return rows, NOT_SNAPSHOT, [], False
     times = _period_times(spec)
-    if every:
+    if every or gap:
         days: DaySelection = Each() if table.day_key is not None else NOT_SNAPSHOT
     else:
         days = _days(spec, times, keys)
@@ -429,8 +432,9 @@ def rows_of(
     )
     for chain in _chains(spec, keys):
         plan = JoinN1(input=plan, via=chain)
-    if every and table.partition_keys:
-        plan = Filter(input=plan, predicate=EveryPartition(table, "elsewhere"), scope="partition")
+    if (every or gap) and table.partition_keys:
+        reason: Literal["elsewhere", "gap"] = "gap" if gap else "elsewhere"
+        plan = Filter(input=plan, predicate=EveryPartition(table, reason), scope="partition")
         partition_period = False
     else:
         plan, partition_period = _partition(spec, plan, days, times, keys)
@@ -439,6 +443,35 @@ def rows_of(
     for path, predicate in spec.filters:
         plan = Filter(input=plan, predicate=predicate, scope="row", source=frozenset({path}))
     return plan, days, times, partition_period
+
+
+def _gap_of(spec: BoundSpec) -> BoundMeasure | None:
+    """The figure of gaps, when there is one: alone (its rows are its own), nothing made
+    after it yet."""
+    gaps = [m for m in spec.measures if m.gap is not None]
+    if not gaps:
+        return None
+    if len(spec.measures) > 1 or spec.derived or spec.parts:
+        raise Unsupported("plan.unplanned", field=f"{gaps[0].source}.gap")
+    return gaps[0]
+
+
+def _gaps(
+    spec: BoundSpec, rows: Plan, keys: list[GrainKey], m: BoundMeasure, times: list[BoundColumn]
+) -> tuple[Plan, bool]:
+    """The rows of a figure of gaps: its own conditions before the gaps (a row they leave
+    out is no row before), each row's gap, then the rows reported: the question's
+    partitions (the newest, or those of its period)."""
+    assert m.gap is not None
+    source = frozenset({m.source})
+    for predicate in (*m.metric_filters, *m.filters):
+        rows = Filter(input=rows, predicate=predicate, scope="row", source=source)
+    for r in m.rows_in:
+        found = semi_join(spec, r, "measure", m.label, keys)
+        rows = Filter(input=rows, predicate=found, scope="row", source=source)
+    rows = Gaps(input=rows, gap=m.gap, source=source)
+    days = _days(spec, times, keys)
+    return _partition(spec, rows, days, times, keys)
 
 
 def _inner_part(inner: BoundSpec) -> Project:
@@ -511,7 +544,8 @@ def part(spec: BoundSpec) -> tuple[Project, list[GrainKey]]:
     made after aggregating is made from this."""
     keys = grain_keys(spec)
     axis = axis_of(spec, keys)
-    plan, days, times, partition_period = rows_of(spec, keys)
+    gap = _gap_of(spec)
+    plan, days, times, partition_period = rows_of(spec, keys, gap=gap is not None)
     for r in spec.rows_in:
         found = semi_join(spec, r, "rows", "", keys)
         plan = Filter(input=plan, predicate=found, scope="row", source=frozenset({r.source}))
@@ -526,7 +560,9 @@ def part(spec: BoundSpec) -> tuple[Project, list[GrainKey]]:
                     scope="row",
                     source=k.source,
                 )
-    if _alone(spec):
+    if gap is not None:
+        plan, partition_period = _gaps(spec, plan, keys, gap, times)
+    elif _alone(spec):
         alone = spec.measures[0]
         for predicate in alone.metric_filters:
             plan = Filter(
