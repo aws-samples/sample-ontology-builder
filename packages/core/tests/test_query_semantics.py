@@ -1321,3 +1321,99 @@ def test_a_question_over_an_inner_one_keeps_its_period():
     )
     # Only the 3rd: u1's 100.
     assert run(PAYING, spec, PAY_ROWS) == [(100.0,)]
+
+
+# Revenue beside refunds, met on the month: the drill-across shape with the rest.
+REFUNDS = table(
+    "dw.refunds",
+    [
+        column("refunded_on", "date", "time"),
+        column("guid", "string", "identifier"),
+        column("amt", "double", "measure"),
+    ],
+)
+REFUNDED = MetricKnowledge(
+    id="dw.refunds.refunded",
+    name="refunded",
+    label="환불",
+    table="dw.refunds",
+    aggregation="sum",
+    target_column="amt",
+    time_column="refunded_on",
+)
+BOTH = snapshot([PAY, REFUNDS], metrics=[*PAY_METRICS, REFUNDED])
+BOTH_ROWS = {
+    "dw.pay": MONTHLY["dw.pay"],
+    "dw.refunds": [(date(2026, 1, 20), "u1", 5.0), (date(2026, 4, 5), "u1", 7.0)],
+}
+TWO_FIGURES = QuerySpec(
+    answerable=True,
+    measures=[
+        Measure(metric="dw.pay.revenue", label="매출"),
+        Measure(metric="dw.refunds.refunded", label="환불"),
+    ],
+    dimensions=[BY_MONTH],
+    period=FEB_TO_APR,
+)
+
+
+def test_figures_of_two_tables_are_ranked_and_read_along_time_like_one():
+    from knoria_core.query.spec import Top
+
+    top = run(BOTH, TWO_FIGURES.model_copy(update={"top": Top(n=1)}), BOTH_ROWS)
+    assert [(row[1], row[2]) for row in top] == [(330.0, 7.0)]
+    moving = run(
+        BOTH,
+        TWO_FIGURES.model_copy(
+            update={
+                "measures": [
+                    *TWO_FIGURES.measures,
+                    Measure(
+                        label="환불 2개월", derive=Derived(op="moving_average", of=1, periods=2)
+                    ),
+                ]
+            }
+        ),
+        BOTH_ROWS,
+    )
+    # February reads January's refund back; March has none of either.
+    assert [row[-1] for row in moving] == [2.5, 0.0, 3.5]
+
+
+def test_a_moving_average_over_days_written_without_dashes_reads_the_day_before():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(metric="dw.csales.revenue", label="매출"),
+            Measure(label="2일 평균", derive=Derived(op="moving_average", of=0, periods=2)),
+        ],
+        dimensions=[Dimension(table="dw.csales", column="paymt_dt", label="일", time_grain="day")],
+        period=Period(start=date(2026, 7, 2), end=date(2026, 7, 3)),
+    )
+    assert run(COMPACT_SHOP, spec, COMPACT_ROWS) == [
+        (date(2026, 7, 2), 20.0, 15.0),
+        (date(2026, 7, 3), 0.0, 10.0),
+    ]
+
+
+def test_a_breakdown_by_rows_elsewhere_does_not_hang_on_the_master_row_either():
+    from knoria_core.query.spec import RowsIn
+
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                table="g.logins", column="player_id", aggregation="count_distinct", label="접속자"
+            )
+        ],
+        dimensions=[
+            Dimension(
+                table="g.logins",
+                column="player_id",
+                label="구매",
+                rows_in=RowsIn(table="g.purchases"),
+            )
+        ],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+    )
+    assert run(PLAYED, spec, PLAYED_ROWS) == [("있음", 2)]
