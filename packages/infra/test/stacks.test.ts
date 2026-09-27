@@ -7,6 +7,7 @@ import { Match, Template } from 'aws-cdk-lib/assertions';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { AppStack } from '../src/stacks/app-stack.js';
 import { DataStack } from '../src/stacks/data-stack.js';
+import { EdgeStack, REQUESTS_PER_IP_PER_5_MIN } from '../src/stacks/edge-stack.js';
 import { GraphStack } from '../src/stacks/graph-stack.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -15,6 +16,7 @@ const env = { account: '123456789012', region: 'ap-northeast-2' };
 let data: Template;
 let graph: Template;
 let app: Template;
+let edge: Template;
 
 beforeAll(() => {
   const web = mkdtempSync(path.join(tmpdir(), 'knoria-web-'));
@@ -23,8 +25,13 @@ beforeAll(() => {
   const cdk = new App({ context: { 'aws:cdk:bundling-stacks': [] } });
   const dataStack = new DataStack(cdk, 'Data', { env });
   const graphStack = new GraphStack(cdk, 'Graph', { env });
+  const edgeStack = new EdgeStack(cdk, 'Edge', {
+    env: { ...env, region: 'us-east-1' },
+    crossRegionReferences: true,
+  });
   const appStack = new AppStack(cdk, 'App', {
     env,
+    crossRegionReferences: true,
     repoRoot,
     table: dataStack.table,
     artifacts: dataStack.artifacts,
@@ -41,10 +48,12 @@ beforeAll(() => {
     },
     webAssetPath: web,
     localOrigins: ['http://localhost:4400'],
+    webAclArn: edgeStack.webAclArn,
   });
   data = Template.fromStack(dataStack);
   graph = Template.fromStack(graphStack);
   app = Template.fromStack(appStack);
+  edge = Template.fromStack(edgeStack);
 });
 
 describe('data', () => {
@@ -332,9 +341,11 @@ describe('app', () => {
     }
   });
 
-  test('every response of the distribution carries the security headers', () => {
+  test('every response of the distribution carries the security headers, behind the web ACL', () => {
     const [distribution] = Object.values(app.findResources('AWS::CloudFront::Distribution'));
     const config = distribution.Properties.DistributionConfig;
+    // Read across regions from the edge stack, not written in.
+    expect(JSON.stringify(config.WebACLId)).toContain('ExportsReader');
     const [policyId] = Object.keys(app.findResources('AWS::CloudFront::ResponseHeadersPolicy'));
     for (const behavior of [config.DefaultCacheBehavior, ...config.CacheBehaviors]) {
       expect(behavior.ResponseHeadersPolicyId).toEqual({ Ref: policyId });
@@ -414,5 +425,45 @@ describe('graph', () => {
         Match.objectLike({ FromPort: 8182, ToPort: 8182, SourceSecurityGroupId: Match.anyValue() }),
       ],
     });
+  });
+});
+
+describe('edge', () => {
+  test('the web ACL is for CloudFront and admits what no rule blocks', () => {
+    edge.hasResourceProperties('AWS::WAFv2::WebACL', {
+      Scope: 'CLOUDFRONT',
+      DefaultAction: { Allow: {} },
+    });
+  });
+
+  test('bad addresses, bursts, known bad inputs and the common attacks are blocked', () => {
+    const [acl] = Object.values(edge.findResources('AWS::WAFv2::WebACL'));
+    const rules = acl.Properties.Rules as Array<Record<string, any>>;
+    expect(rules.map((r) => [r.Priority, r.Name])).toEqual([
+      [0, 'AWSManagedRulesAmazonIpReputationList'],
+      [1, 'RequestsPerIp'],
+      [2, 'AWSManagedRulesKnownBadInputsRuleSet'],
+      [3, 'AWSManagedRulesCommonRuleSet'],
+    ]);
+    expect(rules[1].Statement.RateBasedStatement).toEqual({
+      Limit: REQUESTS_PER_IP_PER_5_MIN,
+      EvaluationWindowSec: 300,
+      AggregateKeyType: 'IP',
+    });
+    expect(rules[1].Action).toEqual({ Block: { CustomResponse: { ResponseCode: 429 } } });
+    for (const rule of [rules[0], rules[2], rules[3]]) {
+      expect(rule.OverrideAction).toEqual({ None: {} });
+      expect(rule.Statement.ManagedRuleGroupStatement.VendorName).toBe('AWS');
+    }
+  });
+
+  test('a large API body is counted, not blocked', () => {
+    const [acl] = Object.values(edge.findResources('AWS::WAFv2::WebACL'));
+    const common = (acl.Properties.Rules as Array<Record<string, any>>).find(
+      (r) => r.Name === 'AWSManagedRulesCommonRuleSet',
+    );
+    expect(common?.Statement.ManagedRuleGroupStatement.RuleActionOverrides).toEqual([
+      { Name: 'SizeRestrictions_BODY', ActionToUse: { Count: {} } },
+    ]);
   });
 });

@@ -85,6 +85,8 @@ export interface AppStackProps extends StackProps {
   };
   /** Carries SPARQL to Ontop, when it is deployed. */
   ontopTranslator?: IFunction;
+  /** The web ACL (in us-east-1) in front of the distribution. */
+  webAclArn: string;
 
   /** Built web app (packages/web/dist). */
   webAssetPath: string;
@@ -629,6 +631,7 @@ export class AppStack extends Stack {
     });
     const distribution = new Distribution(this, 'Distribution', {
       defaultRootObject: 'index.html',
+      webAclId: props.webAclArn,
       defaultBehavior: {
         origin: S3BucketOrigin.withOriginAccessControl(site),
         viewerProtocolPolicy: ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
