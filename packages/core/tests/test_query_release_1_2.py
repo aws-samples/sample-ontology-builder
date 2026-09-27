@@ -92,3 +92,60 @@ def test_a_moving_average_of_an_average_past_the_newest_day_has_no_value():
         # The 3rd is after the newest day: its window is not covered.
         (date(2026, 7, 3), None, None),
     ]
+
+
+def test_the_first_period_of_a_question_is_covered_by_the_days_taken_within_the_question():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(table="s.states", aggregation="count", label="대상"),
+            Measure(label="직전", derive=Derived(op="previous", of=0)),
+        ],
+        dimensions=[
+            Dimension(
+                table="s.states", column="taken_on", label="월", time_grain="month", fill=True
+            )
+        ],
+        period=Period(start=date(2026, 7, 15), end=date(2026, 8, 31)),
+    )
+    rows = {"s.states": [("2026-07-01", "a", 1), ("2026-08-02", "a", 1), ("2026-08-02", "b", 1)]}
+    # July's day was taken before the question starts: its July is not covered. June,
+    # read back whole, has no day either.
+    assert run(snapshot([STATES]), spec, rows) == [
+        (date(2026, 7, 1), None, None),
+        (date(2026, 8, 1), 2, None),
+    ]
+
+
+VISITS = table(
+    "s.visits",
+    [
+        column("seen_on", "date", "time"),
+        column("subject_id", "string", "identifier"),
+        column("minutes", "double", "measure"),
+    ],
+)
+
+
+def test_a_snapshot_on_another_table_s_time_axis_is_covered_by_the_days_it_was_taken():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(table="s.visits", aggregation="sum", column="minutes", label="분"),
+            Measure(table="s.states", aggregation="count", label="대상"),
+            Measure(label="직전", derive=Derived(op="previous", of=1)),
+        ],
+        dimensions=[
+            Dimension(table="s.visits", column="seen_on", label="일", time_grain="day", fill=True)
+        ],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 2)),
+    )
+    rows = {
+        "s.visits": [(date(2026, 7, 1), "a", 3.0), (date(2026, 7, 2), "a", 5.0)],
+        "s.states": [("2026-07-01", "a", 1)],
+    }
+    # The 2nd has no day of the snapshot: its count is not known, not 0.
+    assert run(snapshot([VISITS, STATES]), spec, rows) == [
+        (date(2026, 7, 1), 3.0, 1, None),
+        (date(2026, 7, 2), 5.0, None, 1),
+    ]
