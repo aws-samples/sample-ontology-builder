@@ -53,8 +53,18 @@ export class DataStack extends Stack {
           maxAge: 3600,
         },
       ],
-      // Uploads are staging: once imported, the Parquet table is what remains.
-      lifecycleRules: [{ prefix: 'uploads/', expiration: Duration.days(7) }],
+      // Uploads are staging: once imported, the Parquet table is what remains. The bucket
+      // is versioned, so an expired upload only moves behind a delete marker; its old
+      // version goes 30 days later. The expiration in days also removes the delete
+      // markers left with nothing behind them (S3 refuses ExpiredObjectDeleteMarker
+      // beside it). Only uploads/: nothing else in the bucket loses old versions.
+      lifecycleRules: [
+        {
+          prefix: 'uploads/',
+          expiration: Duration.days(7),
+          noncurrentVersionExpiration: Duration.days(30),
+        },
+      ],
     });
     this.documents = new Bucket(this, 'Documents', {
       blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
