@@ -6,11 +6,17 @@ A subject reaches the first step at its first row there, and each step after at 
 first row since it reached the one before; a row only before the step before is not
 reached in order. A row one step took is no later step's, whatever their conditions
 (an event, then a purchase: a first event that is a purchase is not the purchase after
-it); another row at the same moment is. Rows are told apart by the table's verified
-key, else by their number among the rows alike in everything the steps read, which are
-the same to every step. A step written as a day (a DATE) is reached on the day of the
-step before, and not before it. Each table's rules and the question's period hold for
-its rows, as for any figure.
+it); another row at the same moment is. A step that is an earlier one again (a first
+purchase, then a repeat purchase) is reached only after it: a row strictly later than
+the one that step took, not another row of its moment, since an order's items are rows
+of one moment and one order is not a purchase and a repeat. A step is an earlier one
+again when it reads the same table, subject and time under the same conditions however
+written (`=` of several values is `in`, the values in any order); steps of one table
+under other conditions (a view, then a sign-up) take another row of the same moment or
+later. Rows are told apart by the table's verified key, else by their number among the
+rows alike in everything the steps read, which are the same to every step. A step
+written as a day (a DATE) is reached on the day of the step before, and not before it.
+Each table's rules and the question's period hold for its rows, as for any figure.
 """
 
 from sqlglot import exp
@@ -120,11 +126,14 @@ def compile_funnel(snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names) -
             else:
                 after = exp.GTE(this=moment.copy(), expression=col(prior, "s"))
             joins[prior] = [exp.EQ(this=key.copy(), expression=col(prior, "k")), after]
-        for earlier, (_, other, _, _) in zip(steps, read[:index], strict=False):
+        for earlier, (before, other, by, then) in zip(steps, read[:index], strict=False):
             if other.id != table.id:
                 continue
             on = joins.setdefault(earlier, [exp.EQ(this=key.copy(), expression=col(earlier, "k"))])
             on.append(exp.NEQ(this=col(alias, "rid"), expression=col(earlier, "r")))
+            if (by, then, _rows_of(before)) == (subject, time, _rows_of(step)):
+                # The step again: after it, not another row of its moment.
+                on.append(exp.GT(this=moment.copy(), expression=col(earlier, "s")))
         rows = exp.select(
             exp.alias_(key, "k"),
             exp.alias_(first, "s"),
@@ -190,6 +199,21 @@ def compile_funnel(snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names) -
         notes=[note("funnel.steps", tables=tables), *notes],
         labels=["순서", "단계", counted, "첫 단계 대비"],
     )
+
+
+def _rows_of(step: Step) -> frozenset[tuple[str, str, tuple[str, ...]]]:
+    """The rows a step's conditions hold for, however written: `=` of several values is
+    `in`, and `!=` of several `not in`; the values in any order, a condition twice once."""
+    rows: set[tuple[str, str, tuple[str, ...]]] = set()
+    for c in step.filters:
+        values = c.value if isinstance(c.value, list) else [c.value]
+        op = {"=": "in", "!=": "not in"}.get(c.op, c.op)
+        if op in {"in", "not in"}:
+            values = sorted(set(values))
+        elif op in {"is null", "is not null"}:
+            values = []
+        rows.add((c.column, op, tuple(values)))
+    return frozenset(rows)
 
 
 def _numbered(
