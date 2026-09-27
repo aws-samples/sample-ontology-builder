@@ -7,6 +7,10 @@ another column of the same values (a campaign's channel, a player's acquisition
 channel: a shared axis the analysis measured). A ratio divides a figure of one table by
 a figure of another. Where a breakdown or a filter reaches one table and not the other,
 nothing is guessed: it says so.
+
+Figures of one table counted by different dates (the amount ordered, the orders shipped)
+along a trend over one of its dates are parts too: each is bucketed by its own date, and
+the parts meet on the bucket.
 """
 
 from sqlglot import exp
@@ -15,11 +19,15 @@ from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
 from knoria_core.query.compiler.knowledge import (
     column_label,
     denominator,
+    labelled,
+    measure_tables,
     metric_by_id,
     metric_of,
+    named_period,
+    own_trend_date,
+    period_column,
     reaches,
     table_label,
-    time_column,
 )
 from knoria_core.query.compiler.meet import meet, merged
 from knoria_core.query.compiler.order import finished
@@ -27,7 +35,7 @@ from knoria_core.query.compiler.result import Compiled, CompileError
 from knoria_core.query.compiler.single import OneTable, ratio
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Condition, Dimension, Measure, QuerySpec
-from knoria_core.sqltree import Names, aliased
+from knoria_core.sqltree import Names, aliased, number
 from knoria_core.sqltree import column as col
 
 
@@ -65,65 +73,138 @@ def _read_as(
     return other
 
 
-def _part_time(snapshot: KnowledgeSnapshot, part: str, measures: list[Measure]) -> str | None:
-    metric: MetricKnowledge | None = next(
-        (m for m in (metric_of(snapshot, x) for x in measures) if m), None
+# Where figures are aggregated: a table, and the date of it they are bucketed by when the
+# question's trend is not read on them as it is asked (None: as asked).
+Part = tuple[str, str | None]
+
+
+def part_of(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    table: str,
+    metric: MetricKnowledge | None,
+    tables: list[str],
+) -> Part:
+    """A trend over another date of the figure's table is read along its own date; beside
+    other tables' figures (`tables`), a trend over a table it does not reach along the
+    date its period is counted by."""
+    own = own_trend_date(snapshot.table(table), metric, spec)
+    if own:
+        return table, own
+    apart = len(tables) > 1 and any(
+        d.time_grain
+        and not d.rows_in
+        and d.table != table
+        and _read_as(snapshot, table, d.table, d.column, []) is None
+        for d in spec.dimensions
     )
-    return time_column(snapshot.table(part), metric)
+    if apart:
+        return table, period_column(snapshot, snapshot.table(table), metric, spec)
+    return table, None
+
+
+def below_part(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    key: Part,
+    metric: MetricKnowledge | None,
+    below: MetricKnowledge,
+    tables: list[str],
+) -> Part:
+    """Where a ratio's denominator is aggregated: its own part, and apart from the
+    numerator's when the question's period counts the two by different dates of one
+    table (orders placed in July over orders shipped in July)."""
+    found = part_of(snapshot, spec, below.table, below, tables)
+    if found != key or spec.period is None:
+        return found
+    table = snapshot.table(below.table)
+    mine, theirs = (period_column(snapshot, table, m, spec) for m in (metric, below))
+    return (below.table, theirs) if theirs and theirs != mine else found
+
+
+def measure_parts(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Part]:
+    """The parts the measures are aggregated in, a ratio's denominator apart when it is
+    of another part, in order."""
+    tables = measure_tables(snapshot, spec)
+    named_period(snapshot, spec, tables)
+    parts: list[Part] = []
+    for measure in spec.measures:
+        if measure.derive is not None:
+            continue
+        metric = metric_of(snapshot, measure)
+        table = metric.table if metric else measure.table
+        assert table is not None
+        key = part_of(snapshot, spec, table, metric, tables)
+        parts.append(key)
+        below = denominator(measure, metric)
+        if below:
+            below_metric = metric_by_id(snapshot, below)
+            parts.append(below_part(snapshot, spec, key, metric, below_metric, tables))
+    return list(dict.fromkeys(parts))
 
 
 def across_query(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
-    tables: list[str],
+    keys: list[Part],
     names: Names,
     *,
     whole: bool = True,
 ) -> tuple[exp.Select, Compiled]:
     """The query over the parts, and what it says (its sql left empty). `whole`: ranked
     and limited; otherwise left for a comparison around it to do."""
+    tables = list(dict.fromkeys(t for t, _ in keys))
     if len({snapshot.table(t).source_id for t in tables}) > 1:
         raise CompileError("서로 다른 소스의 테이블은 한 질문에서 함께 계산하지 않습니다.")
     notes: list[Note] = []
 
-    # Each measure goes to its table; a ratio across tables is split into its two sides.
-    parts: dict[str, list[Measure]] = {table: [] for table in tables}
+    # Each measure goes to its part; a ratio across parts is split into its two sides.
+    parts: dict[Part, list[Measure]] = {key: [] for key in keys}
+    # The measures of each part whose denominator is another part's: divided by the whole.
+    divided: dict[Part, set[int]] = {key: set() for key in keys}
 
-    def add(table: str, measure: Measure) -> tuple[str, int]:
-        parts[table].append(measure)
-        return table, len(parts[table]) - 1
+    def add(key: Part, measure: Measure) -> tuple[Part, int]:
+        parts[key].append(measure)
+        return key, len(parts[key]) - 1
 
-    outputs: list[tuple[tuple[str, int], tuple[str, int] | None]] = []
+    outputs: list[tuple[tuple[Part, int], tuple[Part, int] | None]] = []
     for measure in spec.measures:
         metric = metric_of(snapshot, measure)
         table = metric.table if metric else measure.table
         assert table is not None
+        key = part_of(snapshot, spec, table, metric, tables)
         below_id = denominator(measure, metric)
         below = metric_by_id(snapshot, below_id) if below_id else None
-        if below and below.table != table:
-            numerator = measure.model_copy(update={"divide_by": None})
-            outputs.append(
-                (
-                    add(table, numerator),
-                    add(below.table, Measure(metric=below.id, label=below.label)),
-                )
-            )
+        below_key = below_part(snapshot, spec, key, metric, below, tables) if below else None
+        if below and below_key != key:
+            numerator = add(key, measure.model_copy(update={"divide_by": None}))
+            divided[key].add(numerator[1])
+            outputs.append((numerator, add(below_key, Measure(metric=below.id, label=below.label))))
         else:
-            outputs.append((add(table, measure), None))
+            outputs.append((add(key, measure), None))
 
-    built: dict[str, tuple[exp.Select, OneTable]] = {}
-    for part, measures in parts.items():
+    built: dict[Part, tuple[exp.Select, OneTable]] = {}
+    for (part, date), measures in parts.items():
         dimensions: list[Dimension] = []
         for dimension in spec.dimensions:
             if dimension.rows_in:
                 dimensions.append(dimension)  # each part finds its own subject's rows
                 continue
             found = _read_as(snapshot, part, dimension.table, dimension.column, notes)
-            if found is None and dimension.time_grain:
-                # A trend over time reads each table along its own time.
-                time = _part_time(snapshot, part, measures)
-                if time:
-                    found = (part, time)
+            if date and dimension.time_grain and (found is None or dimension.table == part):
+                # A trend over time reads each part along its own date; one over another
+                # date of the same table says so (another table's reads its own anyway).
+                found = (part, date)
+                if dimension.table == part and dimension.column != date:
+                    notes.extend(
+                        note(
+                            "measure.bucket_on",
+                            measure=m.label,
+                            dimension=dimension.label,
+                            column=labelled(snapshot, part, date),
+                        )
+                        for m in measures
+                    )
             if found is None:
                 raise CompileError(
                     f"{table_label(snapshot, part)}의 수치를 {dimension.label}(으)로 나눌 방법이 "
@@ -150,8 +231,8 @@ def across_query(
                 "windows": windows,
             }
         )
-        table = OneTable(snapshot, side, part, names, part=True)
-        built[part] = (table.build(), table)
+        table = OneTable(snapshot, side, part, names, part=True, divided=divided[(part, date)])
+        built[(part, date)] = (table.build(), table)
         notes.extend(n for n in table.notes if n not in notes)
 
     aliases = {part: names("p") for part in built}
@@ -178,9 +259,22 @@ def across_query(
         if coded:
             code_columns[d] = coded
     dimension_columns = len(select)
+    split = {t for t in tables if sum(p == t for p, _ in order) > 1}
+
+    def figure(at: tuple[Part, int]) -> exp.Expression:
+        value = col(aliases[at[0]], f"m{at[1]}")
+        # A group another part of the same table holds has rows: none of them counted is 0.
+        measure = parts[at[0]][at[1]]
+        metric = metric_of(snapshot, measure)
+        aggregation = metric.aggregation if metric else measure.aggregation
+        a_ratio = denominator(measure, metric) is not None and at[1] not in divided[at[0]]
+        if at[0][0] in split and aggregation in {"count", "count_distinct"} and not a_ratio:
+            return exp.Coalesce(this=value, expressions=[number(0)])
+        return value
+
     for index, (value, below) in enumerate(outputs):
-        above = col(aliases[value[0]], f"m{value[1]}")
-        expression = ratio(above, col(aliases[below[0]], f"m{below[1]}")) if below else above
+        above = figure(value)
+        expression = ratio(above, figure(below)) if below else above
         select.append(aliased(expression, f"m{index}"))
     query = query.select(*select)
     time_at = [i for i, d in enumerate(spec.dimensions) if d.time_grain]
@@ -196,17 +290,18 @@ def across_query(
                 else None
             ),
         )
-    notes.insert(
-        0,
-        note(
-            "across.met",
-            tables=", ".join(table_label(snapshot, p) for p in order),
-            breakdown=", ".join(d.label for d in spec.dimensions) or note("all"),
-        ),
-    )
+    if len(tables) > 1:
+        notes.insert(
+            0,
+            note(
+                "across.met",
+                tables=", ".join(table_label(snapshot, t) for t in tables),
+                breakdown=", ".join(d.label for d in spec.dimensions) or note("all"),
+            ),
+        )
     return query, Compiled(
         sql="",
-        base_table=order[0],
+        base_table=order[0][0],
         notes=notes,
         code_columns=code_columns,
         name_columns=name_columns,
