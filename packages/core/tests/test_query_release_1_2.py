@@ -10,6 +10,7 @@ from datetime import date
 from pathlib import Path
 
 from knoria_core.knowledge.model import MetricKnowledge
+from knoria_core.query.compiler import compile_spec
 from knoria_core.query.spec import (
     Derived,
     Dimension,
@@ -235,3 +236,68 @@ def test_a_metric_of_its_own_date_is_bucketed_on_it_beside_a_breakdown_by_the_pa
         for month, n in run(snapshot([SHIPMENTS], metrics=[SHIPPED]), spec, rows)
     ]
     assert found == [("2026-07-01", 2)]
+
+
+def _sales(earliest: str | None):
+    """Sales in dated partitions, the first of them known or not."""
+    return table(
+        "s.sales",
+        [
+            column("sold_on", "string", "time", partition_key=True),
+            column("region", "string", "code"),
+            column("amt", "double", "measure"),
+        ],
+        temporal_partition_keys=["sold_on"],
+        latest_partition={"sold_on": "2026-07-31"},
+        earliest_partition={"sold_on": earliest} if earliest else {},
+    )
+
+
+SALES_ROWS = {"s.sales": [("2026-03-02", "east", 5.0), ("2026-07-02", "east", 3.0)]}
+
+
+def test_a_year_before_a_table_s_first_partition_is_not_known_rather_than_0():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(table="s.sales", aggregation="sum", column="amt", label="매출"),
+            Measure(
+                table="s.sales",
+                aggregation="sum",
+                column="amt",
+                label="작년 매출",
+                period_shift="year_ago",
+            ),
+        ],
+        dimensions=[Dimension(table="s.sales", column="region", label="지역")],
+        period=JULY,
+    )
+    shop = snapshot([_sales("2026-03-02")])
+    assert run(shop, spec, SALES_ROWS) == [("east", 3.0, None)]
+    said = [n.code for n in compile_spec(shop, spec).notes]
+    assert "empty.before_earliest" in said
+    # Without the first partition known, a year before is taken to be covered (the
+    # accepted limit): 0.
+    assert run(snapshot([_sales(None)]), spec, SALES_ROWS) == [("east", 3.0, 0.0)]
+
+
+def test_a_calendar_s_periods_before_a_table_s_first_partition_are_not_known_rather_than_0():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="s.sales", aggregation="count", label="건수")],
+        dimensions=[
+            Dimension(table="s.sales", column="sold_on", label="월", time_grain="month", fill=True)
+        ],
+        period=Period(start=date(2026, 1, 1), end=date(2026, 4, 30)),
+    )
+    shop = snapshot([_sales("2026-03-02")])
+    found = [(str(month)[:10], n) for month, n in run(shop, spec, SALES_ROWS)]
+    assert found == [
+        ("2026-01-01", None),
+        ("2026-02-01", None),
+        ("2026-03-01", 1),
+        ("2026-04-01", 0),
+    ]
+    assert "empty.before_earliest" in [n.code for n in compile_spec(shop, spec).notes]
+    unknown = [(str(m)[:10], n) for m, n in run(snapshot([_sales(None)]), spec, SALES_ROWS)]
+    assert unknown == [("2026-01-01", 0), ("2026-02-01", 0), ("2026-03-01", 1), ("2026-04-01", 0)]

@@ -133,6 +133,9 @@ _KO = {
     "empty.after_newest": (
         "{table}의 데이터는 {newest}까지라, 그 뒤 기간의 값은 0이 아니라 빈칸입니다."
     ),
+    "empty.before_earliest": (
+        "{table}의 데이터는 {earliest}부터라, 그 앞 기간의 값은 0이 아니라 빈칸입니다."
+    ),
     "groups.lookback_only": (
         "{names}은(는) 질문 기간에 행이 없어 뺐습니다. 기간을 {start}부터로 잡으면 보입니다."
     ),
