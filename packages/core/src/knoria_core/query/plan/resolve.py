@@ -15,7 +15,7 @@ import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -29,6 +29,7 @@ from knoria_core.knowledge.model import (
 from knoria_core.query.plan.bound import (
     Additivity,
     Aggregation,
+    BoundBetween,
     BoundColumn,
     BoundCompare,
     BoundDerived,
@@ -38,6 +39,7 @@ from knoria_core.query.plan.bound import (
     BoundLater,
     BoundMeasure,
     BoundPeriod,
+    BoundPoint,
     BoundPredicate,
     BoundRowsIn,
     BoundRule,
@@ -46,6 +48,7 @@ from knoria_core.query.plan.bound import (
     BoundStep,
     BoundTable,
     BoundTopPerGroup,
+    BoundWindow,
     DateForm,
     JoinEvidence,
     OwnRule,
@@ -62,6 +65,7 @@ from knoria_core.query.plan.periods import (
     shifted_bucket,
 )
 from knoria_core.query.spec import (
+    Between,
     ColumnRef,
     Condition,
     Dimension,
@@ -70,6 +74,7 @@ from knoria_core.query.spec import (
     QuerySpec,
     RelativePeriod,
     RowsIn,
+    Window,
 )
 
 # The fields a QuerySpec carries about its answer, not what it computes: no plan node
@@ -143,9 +148,8 @@ _NOT_DERIVED = (
 
 
 def _unplanned(spec: QuerySpec) -> None:
-    for name in ("during", "windows"):
-        if getattr(spec, name):
-            raise Unsupported("plan.unplanned", field=name)
+    if spec.during:
+        raise Unsupported("plan.unplanned", field="during")
     for i, m in enumerate(spec.measures):
         if m.derive is not None:
             extra = [name for name in _NOT_DERIVED if getattr(m, name)]
@@ -154,9 +158,8 @@ def _unplanned(spec: QuerySpec) -> None:
             continue
         if m.gap is not None and m.between is not None:
             raise ResolveError("gap.between", measure=m.label)
-        for name in ("between", "window", "period_shift"):
-            if getattr(m, name):
-                raise Unsupported("plan.unplanned", field=f"measures[{i}].{name}")
+        if m.period_shift:
+            raise Unsupported("plan.unplanned", field=f"measures[{i}].period_shift")
 
 
 # ======================================================================================
@@ -588,7 +591,7 @@ def _measure(
         agg, column, metric_time = aggregation, m.column, None
         conditions, below, caveats = list(m.filters), m.divide_by if divide else None, ()
         metric_conditions = []
-        if column is None and agg != "count" and m.gap is None:
+        if column is None and agg != "count" and m.gap is None and m.between is None:
             raise ResolveError("measure.needs_column", measure=m.label, aggregation=agg)
     gap = None
     if m.gap is not None:
@@ -599,6 +602,16 @@ def _measure(
         if column is not None:
             raise ResolveError("gap.column", measure=m.label)
         gap = BoundGap(bound_column(table, m.gap.by), bound_column(table, m.gap.per), m.gap.unit)
+    between = None
+    if m.between is not None:
+        if metric is not None:
+            raise ResolveError("between.metric", measure=m.label)
+        if column is not None:
+            raise ResolveError("between.column", measure=m.label)
+        between = _between(snapshot, table.id, m.between)
+    window = (
+        _window(snapshot, table.id, m.window, f"{source}.window") if m.window is not None else None
+    )
     target = bound_column(table, column) if column else None
     by = None
     if agg in ("first", "last"):
@@ -631,10 +644,12 @@ def _measure(
         filters=filters,
         table=bound_table(table),
         additivity=Additivity("non_additive")
-        if gap
+        if gap or between
         else additivity(table, agg, column, divided is not None),
         gap=gap,
         by=by,
+        between=between,
+        window=window,
         source=source,
         metric=metric.id if metric else None,
         metric_filters=metric_filters,
@@ -921,6 +936,7 @@ def _one(
         rows_in(snapshot, spec, base, r, f"rows_in[{i}]", reading)
         for i, r in enumerate(spec.rows_in)
     )
+    windows = tuple(_window(snapshot, base, w, f"windows[{i}]") for i, w in enumerate(spec.windows))
     asked = [(p.other.id, p.subject.id, p.filters, p.later, p.span, p.present) for p in presences]
     if any((*a[:5], not a[5]) in asked for a in asked):
         raise ResolveError("rows_in.opposite")
@@ -944,7 +960,7 @@ def _one(
         dimensions=dimensions,
         filters=filters,
         period=period,
-        rules=_rules_read(snapshot, counted, presences, measures, dimensions),
+        rules=_rules_read(snapshot, counted, presences, measures, dimensions, windows),
         top=spec.top.n if spec.top else None,
         lowest=bool(spec.top and spec.top.lowest),
         offset=spec.offset,
@@ -953,6 +969,7 @@ def _one(
         top_per_group=_top_per_group(spec),
         compare=_compare(spec),
         rows_in=presences,
+        windows=windows,
     )
 
 
@@ -962,13 +979,21 @@ def _rules_read(
     presences: Sequence[BoundRowsIn],
     measures: Sequence[BoundMeasure],
     dimensions: Sequence[BoundDimension],
+    windows: Sequence[BoundWindow] = (),
 ) -> tuple[tuple[str, tuple[BoundRule, ...]], ...]:
-    """The rules of every table the plan counts or reads rows of elsewhere (I10)."""
+    """The rules of every table the plan counts or reads rows of elsewhere (I10), the
+    rows a date is picked among too."""
     found = {t.id: table_rules(snapshot, t) for t in counted}
+    points = [
+        *(w.anchor for w in windows),
+        *(m.window.anchor for m in measures if m.window is not None),
+        *(p for m in measures if m.between is not None for p in (m.between.start, m.between.end)),
+    ]
     elsewhere = [
         *presences,
         *(r for m in measures for r in m.rows_in),
         *(d.rows_in for d in dimensions if d.rows_in is not None),
+        *(p.rows for p in points if p.rows is not None),
     ]
     for r in elsewhere:
         found.setdefault(r.other.id, r.rules)
@@ -1322,6 +1347,98 @@ def rows_in(
         span=span,
         series=series,
     )
+
+
+def _point(
+    snapshot: KnowledgeSnapshot,
+    counted: str,
+    at: tuple[str, str],
+    pick: Literal["earliest", "latest"] | None,
+    filters: Sequence[Condition],
+    per: str | None,
+    default: Literal["earliest", "latest"],
+    moment: bool,
+    source: SpecPath,
+) -> BoundPoint:
+    """A date of each counted row (정의 표 point.pick): the column it reaches N:1 when
+    nothing is picked or kept, else the earliest (latest) among the other table's rows of
+    the row's subject, by that table's rules and the conditions, every partition read."""
+    table_id, column = at
+    table = _table(snapshot, table_id)
+    bound_column(table, column)
+    if pick is None and not filters and _reaches(snapshot, counted, table.id):
+        return BoundPoint(_reached(snapshot, counted, table.id, column), moment)
+    for c in filters:
+        if not _reaches(snapshot, table.id, c.table):
+            raise ResolveError("point.filter_table", table=table.id, other=c.table)
+    try:
+        subject_id = _table(snapshot, per).id if per else _subject_of(snapshot, counted, table.id)
+        if counted == subject_id and table.id == subject_id:
+            raise ResolveError("rows_in.tie", table=table.id, subject=subject_id)
+        if counted == subject_id:
+            theirs, keys = _tied(snapshot, table.id, subject_id, None)
+            mine, _ = _tied(snapshot, counted, subject_id, keys)
+        else:
+            mine, keys = _tied(snapshot, counted, subject_id, None)
+            theirs, _ = _tied(snapshot, table.id, subject_id, keys)
+    except ResolveError as error:
+        if error.code == "rows_in.subject":
+            raise ResolveError("point.subject", **error.params) from error
+        if error.code == "rows_in.tie":
+            raise ResolveError("point.tie", **error.params) from error
+        raise
+    rows = BoundRowsIn(
+        source=source,
+        other=bound_table(table),
+        subject=bound_table(_table(snapshot, subject_id)),
+        mine=tuple(bound_column(_table(snapshot, counted), c) for c in mine),
+        theirs=tuple(bound_column(table, c) for c in theirs),
+        filters=tuple(_condition(snapshot, table.id, c) for c in filters),
+        rules=table_rules(snapshot, table),
+        present=True,
+        within="ever",
+    )
+    return BoundPoint(bound_column(table, column), moment, pick or default, rows)
+
+
+def _between(snapshot: KnowledgeSnapshot, counted: str, b: Between) -> BoundBetween:
+    """정의 표 between: its two dates picked earliest by default."""
+    moment = b.unit != "day"
+    start, end = (
+        _point(
+            snapshot,
+            counted,
+            (p.table, p.column),
+            p.pick,
+            p.filters,
+            p.per,
+            "earliest",
+            moment,
+            f"between.{side}",
+        )
+        for side, p in (("start", b.start), ("end", b.end))
+    )
+    return BoundBetween(start, end, b.unit)
+
+
+def _window(snapshot: KnowledgeSnapshot, counted: str, w: Window, source: SpecPath) -> BoundWindow:
+    """정의 표 window: the row's own date reached N:1, its anchor picked latest by
+    default."""
+    if not _reaches(snapshot, counted, w.column.table):
+        raise ResolveError("window.unreachable", table=counted, column=w.column.column)
+    own = _reached(snapshot, counted, w.column.table, w.column.column)
+    anchor = _point(
+        snapshot,
+        counted,
+        (w.anchor.table, w.anchor.column),
+        w.anchor_pick,
+        w.anchor_filters,
+        w.per,
+        "latest",
+        False,
+        f"{source}.anchor",
+    )
+    return BoundWindow(source, own, anchor, w.start_days, w.end_days)
 
 
 # ======================================================================================

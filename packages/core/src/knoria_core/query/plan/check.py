@@ -48,6 +48,7 @@ from knoria_core.query.plan.nodes import (
     Meet,
     Part,
     PartitionWindow,
+    Pick,
     Pin,
     Project,
     Rank,
@@ -387,7 +388,7 @@ def check_i5(plan: Part) -> None:
 def check_i10(plan: Part, spec: BoundSpec) -> None:
     """Rows elsewhere are read by their table's rules: every rule of the other table a
     rows_in reads is a rule Filter of its rows (I10)."""
-    for s in (n for n in walk(plan) if isinstance(n, SemiJoin)):
+    for s in (n for n in walk(plan) if isinstance(n, SemiJoin | Pick)):
         kept = {n.predicate for n in walk(s.other) if isinstance(n, Filter) and n.scope == "rule"}
         missing = [r for r in spec.rules_of(s.table.id) if r not in kept]
         if missing:
@@ -468,7 +469,7 @@ def changes_meaning(n: Part) -> bool:
         return isinstance(p, BoundPredicate) and keeps_null(p)
     if isinstance(n, GrainKey) and n.presence is not None:
         return True
-    if isinstance(n, Gaps | Funnel):
+    if isinstance(n, Gaps | Funnel | Pick):
         return True
     if isinstance(n, TimedAgg | TimelessAgg) and n.presence:
         return True

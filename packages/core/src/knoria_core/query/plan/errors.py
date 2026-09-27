@@ -89,6 +89,18 @@ _KO = {
         "{measure}: 지표에는 간격(gap)을 붙이지 않습니다. 임시 집계로 table·aggregation을 적으세요."
     ),
     "gap.between": "{measure}: 간격(gap)과 사이(between)는 한 측정값에 하나만 씁니다.",
+    "between.column": (
+        "{measure}: 사이(between)를 세는 측정값에는 column을 비웁니다(두 날짜 사이의 시간이 "
+        "값입니다)."
+    ),
+    "between.metric": "{measure}: 사이(between)는 지표가 아닌 측정값에 씁니다.",
+    "point.subject": (
+        "{table}에서 날짜를 고를 대상이 하나로 정해지지 않습니다({candidates}): per에 대상 "
+        "테이블을 적어 주세요."
+    ),
+    "point.tie": "{table}의 행을 대상 {subject}에 이을 조인이 하나로 정해지지 않습니다.",
+    "point.filter_table": "{table}에서 고를 행의 조건은 {table}에서 닿는 컬럼에 겁니다: {other}.",
+    "window.unreachable": "{table}의 행에서 기간 창의 날짜({column})에 닿지 않습니다.",
     "gap.column": "{measure}: 간격(gap)을 세는 측정값에는 column을 비웁니다(간격이 값입니다).",
     "funnel.fields": "퍼널에는 {fields}을(를) 함께 쓰지 않습니다.",
     "funnel.step_time": "{step}: 다른 테이블의 단계에는 그 테이블의 시간 컬럼(time)이 필요합니다.",
