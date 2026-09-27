@@ -1,5 +1,6 @@
 """Analysis runs: one record per run, with the scan budget spent atomically on the record."""
 
+import json
 from datetime import datetime
 from typing import Any, Literal, Protocol
 
@@ -45,6 +46,8 @@ class AnalysisRun(BaseModel):
     # People's edits the re-analysis could not apply again (their table or metric is
     # gone), each with why: kept for them to see, not dropped.
     skipped_edits: list[str] = []
+    # Its knowledge is published as a candidate, not made active (knowledge_store).
+    candidate: bool = False
     started_at: datetime
     finished_at: datetime | None = None
     error: str = ""
@@ -81,7 +84,30 @@ def interpretation_key(run: AnalysisRun, database: str, table: str) -> str:
 
 
 def relationships_key(run: AnalysisRun) -> str:
-    return f"{run_prefix(run)}/relationships.json"
+    return relationships_path(run.project_id, run.source_id, run.id)
+
+
+def relationships_path(project_id: str, source_id: str, run_id: str) -> str:
+    return f"projects/{project_id}/sources/{source_id}/analyses/{run_id}/relationships.json"
+
+
+def measured_relationships(
+    store: ArtifactStore, project_id: str, sources: set[str], runs: list[str]
+) -> list[dict[str, Any]]:
+    """What the newest of `runs` (a knowledge version's analysis runs, oldest first) that
+    analysed each of `sources` measured of every pair of tables it linked."""
+    found: list[dict[str, Any]] = []
+    for source_id in sorted(sources):
+        for run_id in reversed(runs):
+            try:
+                linked = json.loads(
+                    store.get_json(relationships_path(project_id, source_id, run_id))
+                )
+            except Exception:  # another source's run, or one that never linked
+                continue
+            found += linked.get("relationships", [])
+            break
+    return found
 
 
 def save_profile(store: ArtifactStore, run: AnalysisRun, profile: TableProfile) -> None:

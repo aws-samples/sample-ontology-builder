@@ -59,6 +59,8 @@ export default {
     litClear: 'Clear the highlight',
     versionPick: 'Choose a version',
     current: 'current',
+    candidate: 'candidate',
+    discarded: 'discarded',
     pastNote:
       'You are looking at knowledge v{{version}} ({{tables}} tables, {{metrics}} checked metrics). The current one is v{{current}} ({{currentTables}} tables, {{currentMetrics}} checked metrics). Earlier versions are read only.',
     backToCurrent: 'Back to the current version',

@@ -16,7 +16,7 @@ import threading
 import uuid
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any, Protocol
 from zoneinfo import ZoneInfo
@@ -40,7 +40,12 @@ from knoria_api.change_store import (
 from knoria_api.evidence import Evidence
 from knoria_api.fallthroughs import FallthroughReport, report
 from knoria_api.knowledge import Knowledge
-from knoria_api.knowledge_store import KnowledgeRepository, load_snapshot
+from knoria_api.knowledge_store import (
+    KnowledgeRepository,
+    find_version,
+    load_snapshot,
+    version_prefix,
+)
 from knoria_api.paths import Translate, sparql_path
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.question_store import (
@@ -68,7 +73,7 @@ from knoria_core.knowledge.steward import Check, MeasureInput, measure
 from knoria_core.query.answer import Answer, answer
 from knoria_core.query.compiler.dates import as_day
 from knoria_core.query.direct import answer_directly
-from knoria_core.query.engines import DEFAULT_ENGINE, spec_engine
+from knoria_core.query.engines import DEFAULT_ENGINE, SpecEngine, spec_engine
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.firewall import (
     EVERYTHING,
@@ -114,6 +119,63 @@ def _summary(question: Question) -> str:
     return " / ".join(parts)
 
 
+class TablePin(BaseModel):
+    """A table's newest data as a question read it: its dated partition, its newest day,
+    and why its newest day was not measured (too large, no profile says its size)."""
+
+    latest_partition: dict[str, str] = {}
+    newest_date: str | None = None
+    too_large: int | None = None
+    unsized: bool = False
+
+
+class Pins(BaseModel):
+    """The data clock a question was answered on: the day relative dates count from, and
+    the newest data of each table it read. Kept with an evaluation's case, a replay reads
+    exactly these."""
+
+    today: date
+    tables: dict[str, TablePin] = {}
+
+    def only(self, tables: set[str]) -> Pins:
+        return self.model_copy(
+            update={"tables": {t: p for t, p in self.tables.items() if t in tables}}
+        )
+
+    def unmeasured(self) -> dict[str, dict[str, Any]]:
+        """As `_newest` says it, for the notes of an answer read with these pins."""
+        return {
+            t: {"too_large": p.too_large} if p.too_large else {"unsized": True}
+            for t, p in self.tables.items()
+            if p.too_large or p.unsized
+        }
+
+
+def tables_read(sql: str) -> set[str]:
+    """The tables (database.table) `sql` reads; none when there is no SQL to read."""
+    try:
+        return read_only_tables(sql) if sql else set()
+    except NotReadOnly:
+        return set()
+
+
+def pinned(snapshot: KnowledgeSnapshot, pins: Pins) -> KnowledgeSnapshot:
+    """`snapshot` with the pinned tables' newest data exactly as pinned; a table not
+    pinned is as the knowledge holds it."""
+    tables = [
+        t.model_copy(
+            update={
+                "latest_partition": pins.tables[t.id].latest_partition,
+                "newest_date": pins.tables[t.id].newest_date,
+            }
+        )
+        if t.id in pins.tables
+        else t
+        for t in snapshot.tables
+    ]
+    return snapshot.model_copy(update={"tables": tables})
+
+
 @dataclass
 class QuestionRunner:
     questions: QuestionRepository
@@ -139,6 +201,13 @@ class QuestionRunner:
     spec_engine: str = DEFAULT_ENGINE
     # What the documents say about an answer, from the graph; None: no graph here.
     evidence: Evidence | None = None
+    # The knowledge version questions are read with; None: the active one. Another is
+    # an operator's (a candidate evaluated before it is promoted): see `at`.
+    version: int | None = None
+
+    def at(self, version: int | None) -> QuestionRunner:
+        """This runner over knowledge version `version` (None: the active one)."""
+        return replace(self, version=version)
 
     def run(self, event: dict[str, Any]) -> dict[str, Any]:
         question = self.questions.get(event["project_id"], event["question_id"])
@@ -311,9 +380,17 @@ class QuestionRunner:
     def snapshot(self, project_id: str, user: str | None = None) -> KnowledgeSnapshot:
         """The active knowledge; for `user`, as their scope lets them see it, with the
         words they taught that wait for review."""
-        version = self.knowledge.active(project_id)
+        version = (
+            self.knowledge.active(project_id)
+            if self.version is None
+            else find_version(self.knowledge, project_id, self.version)
+        )
         if version is None:
-            raise LookupError("아직 적용된 지식이 없습니다.")
+            raise LookupError(
+                "아직 적용된 지식이 없습니다."
+                if self.version is None
+                else f"지식 v{self.version}이(가) 없습니다."
+            )
         snapshot = load_snapshot(self.artifacts, version)
         if user is None:
             return snapshot
@@ -345,17 +422,25 @@ class QuestionRunner:
         on_path: Callable[[str], None] | None = None,
         on_step: Callable[[str], None] | None = None,
         today: date | None = None,
+        engine: SpecEngine | None = None,
+        pins: Pins | None = None,
     ) -> Answer:
-        """`today`: the day relative dates count from; None: today where the users are."""
-        newest = self._newest(project_id, snapshot)
-        snapshot = _with_newest(snapshot, newest)
+        """`today`: the day relative dates count from; None: today where the users are.
+        `engine`: who writes the spec; None: the deployment's (a replay gives one).
+        `pins`: the day and each table's newest data to read with, as they were (`pin`):
+        nothing is measured, so a spec compiles as it did then."""
+        if pins is None:
+            newest = self._newest(project_id, snapshot)
+            snapshot = _with_newest(snapshot, newest)
+        else:
+            snapshot, newest, today = pinned(snapshot, pins), pins.unmeasured(), pins.today
         client = self.model_client()
         found = answer(
             text,
             snapshot,
             client=client,
             model_id=self.model_id,
-            engine=spec_engine(self.spec_engine, client=client, model_id=self.model_id),
+            engine=engine or spec_engine(self.spec_engine, client=client, model_id=self.model_id),
             run_sql=self.sql_runner(project_id, snapshot, scope),
             today=today or datetime.now(LOCAL_ZONE).date(),
             history=history,
@@ -366,6 +451,25 @@ class QuestionRunner:
             check=self.review,
         )
         return _with_unmeasured(found, snapshot, newest)
+
+    def pin(self, project_id: str, snapshot: KnowledgeSnapshot, today: date | None = None) -> Pins:
+        """What a question asked now reads besides its spec and the knowledge: the day
+        (`today`, or today where the users are) and each table's newest data, measured
+        as a question measures them. Given to `ask`, they are what it reads."""
+        newest = self._newest(project_id, snapshot)
+        seen = _with_newest(snapshot, newest)
+        return Pins(
+            today=today or _now().astimezone(LOCAL_ZONE).date(),
+            tables={
+                t.id: TablePin(
+                    latest_partition=t.latest_partition,
+                    newest_date=t.newest_date,
+                    too_large=newest.get(t.id, {}).get("too_large"),
+                    unsized=bool(newest.get(t.id, {}).get("unsized")),
+                )
+                for t in seen.tables
+            },
+        )
 
     def with_newest(self, project_id: str, snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
         """`snapshot` with each table's newest data as it is now: a dated table's newest
@@ -378,7 +482,13 @@ class QuestionRunner:
         """table -> what was measured newest of it, for the tables of `snapshot` (the ones
         its question may read), each measured again once stale: by one question at a
         time, the others reading what it measured."""
-        key = f"projects/{project_id}/knowledge/newest.json"
+        # Another version's is kept beside it: the active version's is not measured again
+        # for it, nor its tables measured with the active version's.
+        key = (
+            f"projects/{project_id}/knowledge/newest.json"
+            if self.version is None
+            else f"{version_prefix(project_id, self.version)}/newest.json"
+        )
 
         def stored() -> dict[str, dict[str, Any]]:
             with contextlib.suppress(Exception):  # not measured yet

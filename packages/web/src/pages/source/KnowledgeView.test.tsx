@@ -240,7 +240,9 @@ test('an earlier version is looked back at, read only, and the current one is a 
       if (url.endsWith('/documents')) return Response.json({ documents: [] });
       if (url.endsWith('/knowledge/changes')) return Response.json({ changes: [] });
       if (url.endsWith('/knowledge/versions'))
-        return Response.json({ versions: [v(4, 2), v(3, 1)] });
+        return Response.json({
+          versions: [{ ...v(5, 3), status: 'candidate' }, v(4, 2), v(3, 1)],
+        });
       if (url.endsWith('/knowledge/versions/3')) {
         return Response.json({
           version: v(3, 1),
@@ -258,6 +260,9 @@ test('an earlier version is looked back at, read only, and the current one is a 
   expect(await screen.findByRole('button', { name: '테이블 2' })).toBeInTheDocument();
   const picker = await screen.findByRole('combobox', { name: '버전 고르기' });
   await screen.findByRole('option', { name: /지식 v3/ });
+  // A candidate an operator evaluates is listed as one, beside the current version.
+  expect(screen.getByRole('option', { name: /지식 v5 .* · 후보$/ })).toBeInTheDocument();
+  expect(screen.getByRole('option', { name: /지식 v4 .* · 지금$/ })).toBeInTheDocument();
 
   await user.selectOptions(picker, '3');
   expect(await screen.findByRole('button', { name: '테이블 1' })).toBeInTheDocument();
