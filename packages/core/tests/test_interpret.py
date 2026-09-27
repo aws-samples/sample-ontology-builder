@@ -146,6 +146,13 @@ def test_the_tool_schema_has_no_top_level_title():
     assert {"description", "role", "grain", "columns", "metrics"} <= set(schema["properties"])
 
 
+def test_the_model_is_asked_for_a_table_s_short_name():
+    """Without it the knowledge fell back on the description's first sentence as the
+    table's name: seven of seventeen tables in one analysis."""
+    schema = tool_spec()["toolSpec"]["inputSchema"]["json"]
+    assert "label" in schema["required"]
+
+
 def test_a_malformed_answer_is_asked_for_once_more():
     answers = [{"parameter name": "table"}, interpretation(metric()).model_dump()]
 
