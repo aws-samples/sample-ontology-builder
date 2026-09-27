@@ -27,7 +27,12 @@ export default {
       'Counted only rows where {{window}}. Subjects whose window has not fully passed count only what has.',
   },
   between: '{{unit}} from {{start}} to {{end}}',
-  later: { day: ' {{n}} days later', week: ' {{n}} weeks later', month: ' {{n}} months later' },
+  later: {
+    day: ' {{n}} days later',
+    week: ' {{n}} weeks later',
+    month: ' {{n}} months later',
+    span: ' from {{start}} up to {{end}} days after {{anchor}}',
+  },
   periods: { day: '{{n}} days', week: '{{n}} weeks', month: '{{n}} months', year: '{{n}} years' },
   during: {
     each: 'Counted only rows whose {{column}} falls within a {{whose}}{{periods}} period ({{start}}–{{end}}). A row in overlapping periods counts once for each.',
@@ -60,6 +65,8 @@ export default {
     hidden_rule: 'Rows a rule excludes by data you may not see are left out as well.',
   },
   rows_in: {
+    range_partial:
+      'The data of {{other}} goes up to {{newest}}: a subject whose {{end}} days after {{anchor}} run past it may be undercounted.',
     partial:
       'The next period in {{other}} runs to {{end}} but the data ends on {{newest}}: fewer may show as returning.',
     within: "Rows of {{other}} are read within the question's period ({{start}}–{{end}}) only.",

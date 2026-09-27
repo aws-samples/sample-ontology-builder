@@ -51,6 +51,7 @@ from knoria_core.query.plan.nodes import (
     Rank,
     Ratio,
     Scan,
+    SemiJoin,
     TimedAgg,
     TimelessAgg,
     TimeSpine,
@@ -59,9 +60,11 @@ from knoria_core.query.plan.nodes import (
     consumed,
     covers,
     is_part,
+    own_scans,
     scans,
     spine_of,
     walk,
+    walk_own,
 )
 from knoria_core.sqltree import DIALECT
 
@@ -100,7 +103,7 @@ def _check_i2(plan: Part, grouped: Aggregate | None, spec: BoundSpec) -> None:
     if not timed and spec.period is not None and spec.period.column is not None:
         times = {(spec.period.column.table.id, spec.period.column.name)}
     filtered: set[tuple[str, str]] = set()
-    for f in walk(plan):
+    for f in walk_own(plan):
         if not isinstance(f, Filter):
             continue
         parts = (
@@ -156,7 +159,7 @@ def _check_i6(plan: Part) -> None:
 
 def check_i8(plan: Part) -> None:
     for grouped in _aggregates(plan):
-        days = {s.table.id: s.days for s in scans(grouped)}
+        days = {s.table.id: s.days for s in own_scans(grouped)}
         for m in grouped.measures:
             if not isinstance(m, TimedAgg) or m.measure.agg != "count":
                 continue
@@ -207,17 +210,33 @@ _PERIODS = (InPeriod, AnyInPeriod, PartitionWindow, Pin, EveryPartition)
 
 
 def _conditions(part: Part) -> list[tuple[str, object, bool]]:
-    """What a part's rows are kept by, its period apart: the rules and the conditions."""
+    """What a part's rows are kept by, its period apart: the rules and the conditions,
+    a rows_in's by what it ties and keeps of the other rows (their period apart)."""
     return [
-        (n.scope, n.predicate, n.hidden)
-        for n in walk(part)
+        (n.scope, _alike(n.predicate), n.hidden)
+        for n in walk_own(part)
         if isinstance(n, Filter) and not isinstance(n.predicate, _PERIODS)
     ]
 
 
+def _alike(p: object) -> object:
+    if isinstance(p, SemiJoin):
+        return (
+            "rows_in",
+            p.table.id,
+            p.mine,
+            p.theirs,
+            p.present,
+            p.later,
+            p.span,
+            tuple(_conditions(p.other)),
+        )
+    return p
+
+
 def _period_of(part: Part) -> tuple[date, date] | None:
     """The days a part counts: its period filter's, else a figure's own."""
-    for n in walk(part):
+    for n in walk_own(part):
         if isinstance(n, Filter) and isinstance(n.predicate, InPeriod) and n.scope == "row":
             return n.predicate.start, n.predicate.end
         if isinstance(n, Filter) and isinstance(n.predicate, AnyInPeriod):
@@ -225,10 +244,10 @@ def _period_of(part: Part) -> tuple[date, date] | None:
             return first.start, first.end
         if isinstance(n, TimedAgg) and n.period is not None:
             return n.period.start, n.period.end
-    for s in scans(part):
+    for s in own_scans(part):
         if isinstance(s.days, Within):
             return s.days.start, s.days.end
-    for n in walk(part):
+    for n in walk_own(part):
         if isinstance(n, Filter) and isinstance(n.predicate, InPeriod):
             return n.predicate.start, n.predicate.end
     return None
@@ -256,7 +275,7 @@ def check_i3(plan: Part) -> None:
                 raise PlanBug("bug.combine", detail="grain")
             if _measures_alike(other) != _measures_alike(first):
                 raise PlanBug("bug.combine", detail="measures")
-        if len({s.table.id for p in parts for s in scans(p)}) != 1:
+        if len({s.table.id for p in parts for s in own_scans(p)}) != 1:
             raise PlanBug("bug.combine", detail="tables")
         if any(_conditions(p) != _conditions(parts[0]) for p in parts[1:]):
             raise PlanBug("bug.combine", detail="rules and conditions")
@@ -317,7 +336,7 @@ def _one_day_each(plan: Part, grouped: Aggregate, day: str | None) -> bool:
     keys = [k for k in grouped.grain if k.grain and k.column.name == day and not k.column.via]
     if keys:
         return keys[0].grain == "day"
-    days = {s.table.id: s.days for s in scans(plan)}
+    days = {s.table.id: s.days for s in own_scans(plan)}
     return all(
         not isinstance(d, Within | Each) or (isinstance(d, Within) and d.start == d.end)
         for d in days.values()
@@ -362,6 +381,16 @@ def check_i5(plan: Part) -> None:
                         readd(d.other, "sum", [])
 
 
+def check_i10(plan: Part, spec: BoundSpec) -> None:
+    """Rows elsewhere are read by their table's rules: every rule of the other table a
+    rows_in reads is a rule Filter of its rows (I10)."""
+    for s in (n for n in walk(plan) if isinstance(n, SemiJoin)):
+        kept = {n.predicate for n in walk(s.other) if isinstance(n, Filter) and n.scope == "rule"}
+        missing = [r for r in spec.rules_of(s.table.id) if r not in kept]
+        if missing:
+            raise PlanBug("bug.semi_rules", table=s.table.id, rules=len(missing))
+
+
 def check_plan(plan: Part, spec: BoundSpec, *, rewritten: bool = False) -> None:
     """The invariants read on the plan alone, before it is lowered. `rewritten`: after
     rewrite, which merges only parts it shows alike (I3 held of the plan it began from;
@@ -372,6 +401,7 @@ def check_plan(plan: Part, spec: BoundSpec, *, rewritten: bool = False) -> None:
         check_i3(plan)
     check_i5(plan)
     check_i6(plan)
+    check_i10(plan, spec)
     check_i8(plan)
     check_i9(plan)
     check_i13(plan)
@@ -430,7 +460,13 @@ def changes_meaning(n: Part) -> bool:
         if isinstance(n.predicate, InPeriod | AnyInPeriod):
             return True
         p = n.predicate
+        if isinstance(p, SemiJoin):
+            return True
         return isinstance(p, BoundPredicate) and keeps_null(p)
+    if isinstance(n, GrainKey) and n.presence is not None:
+        return True
+    if isinstance(n, TimedAgg | TimelessAgg) and n.presence:
+        return True
     if isinstance(n, TimedAgg | TimelessAgg) and (
         n.empty.past_data is not None or n.empty.before_data is not None
     ):

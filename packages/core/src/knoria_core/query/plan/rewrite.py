@@ -32,6 +32,7 @@ from knoria_core.query.plan.nodes import (
     Plan,
     Project,
     Scan,
+    SemiJoin,
     TimedAgg,
     TimeSpine,
     Within,
@@ -77,6 +78,13 @@ def _period(part: Project) -> tuple[date, date] | None:
 
 def _shareable(part: Project) -> bool:
     for n in walk(part):
+        if isinstance(n, SemiJoin) and any(
+            isinstance(x, Filter) and isinstance(x.predicate, InPeriod | PartitionWindow)
+            for x in walk(n.other)
+        ):
+            # Rows elsewhere read in each part's own period: one scan would read them
+            # over both, and a row of the question's would find the lookback's.
+            return False
         if isinstance(n, Filter) and isinstance(n.predicate, PartitionWindow):
             return False
         if isinstance(n, TimedAgg) and n.pick is not None and n.pick.bucket is None:

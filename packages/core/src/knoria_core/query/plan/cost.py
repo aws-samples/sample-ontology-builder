@@ -33,8 +33,10 @@ from knoria_core.query.plan.nodes import (
     Part,
     PartitionWindow,
     Pin,
-    Scan,
+    SemiJoin,
+    own_scans,
     walk,
+    walk_own,
 )
 
 # The bytes a question's query may scan: the answer path stops a query scanning more
@@ -102,7 +104,7 @@ def _partitions(table: BoundTable, plan: Part) -> tuple[int | None, bool]:
     """How many of the table's partitions the part reads, and whether by the period."""
     if not table.partition_keys:
         return 1, False
-    for n in walk(plan):
+    for n in walk_own(plan):
         if not (isinstance(n, Filter) and n.scope == "partition"):
             continue
         p = n.predicate
@@ -135,18 +137,28 @@ def _parent_read(join: BoundJoin, child: tuple[int | None, bool], sizes: Mapping
     return Read(parent.id, None, size)
 
 
+def _rows_reads(rows: Part, sizes: Mapping[str, int]) -> list[Read]:
+    """The reads of one table's rows: its scan, its joins, its rules' parents, and the
+    other tables' rows each rows_in reads (a subquery each)."""
+    scan = own_scans(rows)[0]
+    own = _partitions(scan.table, rows)
+    reads = [Read(scan.table.id, own[0], sizes.get(scan.table.id), own[1])]
+    for n in walk_own(rows):
+        if isinstance(n, JoinN1):
+            reads.append(_parent_read(n.via[-1], own, sizes))
+        elif isinstance(n, Filter) and isinstance(n.predicate, OwnRule | ParentRule):
+            reads += [_parent_read(j, own, sizes) for j in _rule_parents(n.predicate)]
+        elif isinstance(n, SemiJoin):
+            reads += _rows_reads(n.other, sizes)
+    return reads
+
+
 def estimate(plan: Part, sizes: Mapping[str, int]) -> Cost:
-    """Every read of the plan: each aggregation's scan, its joins and its rules' parents."""
+    """Every read of the plan: each aggregation's scan, its joins, its rules' parents and
+    the rows elsewhere it reads."""
     reads: list[Read] = []
     for grouped in (n for n in walk(plan) if isinstance(n, Aggregate)):
-        scan = next(n for n in walk(grouped) if isinstance(n, Scan))
-        own = _partitions(scan.table, grouped)
-        reads.append(Read(scan.table.id, own[0], sizes.get(scan.table.id), own[1]))
-        for n in walk(grouped):
-            if isinstance(n, JoinN1):
-                reads.append(_parent_read(n.via[-1], own, sizes))
-            elif isinstance(n, Filter) and isinstance(n.predicate, OwnRule | ParentRule):
-                reads += [_parent_read(j, own, sizes) for j in _rule_parents(n.predicate)]
+        reads += _rows_reads(grouped, sizes)
     return Cost(tuple(reads))
 
 

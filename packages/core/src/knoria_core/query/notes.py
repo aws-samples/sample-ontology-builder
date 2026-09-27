@@ -33,6 +33,7 @@ _KO = {
     "later.day": " {n}일 뒤에",
     "later.week": " {n}주 뒤에",
     "later.month": " {n}달 뒤에",
+    "later.span": " {anchor}부터 {start}일 이상 {end}일 미만에",
     "periods.day": "{n}일",
     "periods.week": "{n}주",
     "periods.month": "{n}달",
@@ -69,6 +70,10 @@ _KO = {
     "rows_in.undated": "{other}에는 날짜가 없어 기간으로 거르지 않고 모든 행을 봤습니다.",
     "rows_in.no_subject": (
         "{column}이(가) 비어 있는 행이 있다면 {other}에 행이 있는지 알 수 없어 뺐습니다."
+    ),
+    "rows_in.range_partial": (
+        "{other}의 데이터가 {newest}까지라, {anchor}부터 {end}일이 그 뒤로 넘어가는 대상은 덜 "
+        "셌을 수 있습니다."
     ),
     "rows_in.partial": (
         "{other}의 다음 기간은 {end}까지인데 데이터가 {newest}까지만 있어, 돌아온 대상이 적게 "

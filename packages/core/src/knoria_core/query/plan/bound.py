@@ -138,6 +138,8 @@ class TimedMeasure:
     index: int = 0
     # Its output's name when not m{index}: a ratio's two sides met from two parts.
     name: str = ""
+    # Its own rows_in: the rows it counts are those whose subject has (or lacks) rows.
+    rows_in: tuple[BoundRowsIn, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -159,9 +161,60 @@ class TimelessMeasure:
     divided_by: BoundMeasure | None = None
     index: int = 0
     name: str = ""
+    rows_in: tuple[BoundRowsIn, ...] = ()
 
 
 BoundMeasure = TimedMeasure | TimelessMeasure
+
+
+@dataclass(frozen=True)
+class BoundLater:
+    """rows_in a period later: the other rows' `date` bucketed by `grain`, `after`
+    buckets after the counted row's `of` bucketed alike."""
+
+    date: BoundColumn
+    of: BoundColumn
+    grain: Literal["day", "week", "month"]
+    after: int
+
+
+@dataclass(frozen=True)
+class BoundSpan:
+    """rows_in over a range of days (정의 표 `rows_in.range`): the other rows' `date` from
+    `start_days` (in) to `end_days` (out) days after the counted row's `of`."""
+
+    date: BoundColumn
+    of: BoundColumn
+    start_days: int
+    end_days: int
+
+
+@dataclass(frozen=True)
+class BoundRowsIn:
+    """Whether a counted row's subject has rows in another table (§2.3, D8): tied by the
+    row's own columns (`mine`) to the other rows' (`theirs`), both pointing at `subject`;
+    the other rows read by their own rules (I10), conditions and the question's period
+    on `time` (within="question"), or every row (ever, a period later, a range)."""
+
+    source: SpecPath
+    other: BoundTable
+    subject: BoundTable
+    mine: tuple[BoundColumn, ...]
+    theirs: tuple[BoundColumn, ...]
+    filters: tuple[BoundPredicate, ...]
+    rules: tuple[BoundRule, ...]
+    present: bool
+    within: Literal["question", "ever"]
+    time: BoundColumn | None = None
+    later: BoundLater | None = None
+    span: BoundSpan | None = None
+    # With no period, the other table read as the question reads it: every partition when
+    # the question reads it as a series (D4), else its newest.
+    series: bool = False
+
+    @property
+    def every_row(self) -> bool:
+        return self.within == "ever" or self.later is not None or self.span is not None
 
 
 @dataclass(frozen=True)
@@ -225,6 +278,9 @@ class BoundDimension:
     code_domain: str | None = None
     # Every bucket of the calendar is a row, one of no rows too.
     fill: bool = False
+    # Two groups, the rows whose subject has rows elsewhere and those without (`column`:
+    # the row's own tie column).
+    rows_in: BoundRowsIn | None = None
 
 
 @dataclass(frozen=True)
@@ -282,6 +338,8 @@ class BoundSpec:
     # Figures of several tables, or of one table bucketed by several of its dates: each
     # part a spec of one table and one date, met on the breakdown (drill-across, M3).
     parts: tuple[BoundSpec, ...] = ()
+    # The question's rows_in: its rows are those whose subject has (or lacks) rows there.
+    rows_in: tuple[BoundRowsIn, ...] = ()
     # A breakdown or a condition read on another table's column of the same values (a
     # shared axis the analysis measured): (the asked column, the column read, values).
     axes: tuple[tuple[str, str, int], ...] = ()

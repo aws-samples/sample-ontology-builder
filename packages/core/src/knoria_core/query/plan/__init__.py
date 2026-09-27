@@ -76,16 +76,19 @@ class PlanCompiled:
 
 
 def _without_hidden(plan: Any) -> Any:
-    """The plan with the rules the person may not see taken out."""
+    """The plan with the rules the person may not see taken out, wherever they are (the
+    rows a rows_in reads elsewhere too)."""
     if isinstance(plan, Filter) and plan.hidden:
         return _without_hidden(plan.input)
+    if not isinstance(plan, Part):
+        return plan
     changed: dict[str, Any] = {}
     for f in fields(plan):
         value = getattr(plan, f.name)
-        if f.name == "input" and isinstance(value, Part):
+        if isinstance(value, Part):
             changed[f.name] = _without_hidden(value)
-        elif f.name == "parts":
-            changed[f.name] = tuple(_without_hidden(p) for p in value)
+        elif isinstance(value, tuple) and any(isinstance(v, Part) for v in value):
+            changed[f.name] = tuple(_without_hidden(v) for v in value)
     return replace(plan, **changed) if changed else plan
 
 
