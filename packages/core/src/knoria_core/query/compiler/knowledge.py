@@ -64,6 +64,40 @@ def measure_tables(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[str]:
     return list(dict.fromkeys(tables))
 
 
+def named_period(snapshot: KnowledgeSnapshot, spec: QuerySpec, counted: list[str]) -> None:
+    """The date a question's period is named on: a date of the rows it counts (or of the
+    rows elsewhere it reads in the period). A period on a parent's date would leave the
+    counted rows' own time unbounded, and every reading of the period (the partitions
+    read, the period before, a snapshot's last day) is of their own: the parent's date is
+    a condition, read through the join."""
+    named = spec.period.column if spec.period else None
+    if named is None:
+        return
+    elsewhere = {
+        r.table
+        for r in [
+            *spec.rows_in,
+            *(r for m in spec.measures for r in m.rows_in),
+            *(d.rows_in for d in spec.dimensions if d.rows_in),
+        ]
+    }
+    if named.table not in counted and named.table not in elsewhere:
+        raise CompileError(
+            f"기간을 거는 날짜 {column_label(snapshot, named.table, named.column)}은(는) 세는 "
+            f"행({', '.join(table_label(snapshot, t) for t in counted)})의 날짜가 아닙니다. 그 "
+            "날짜로 거르려면 period.column 대신 조건(filters)에 between으로 적으세요."
+        )
+    has_column(snapshot, named.table, named.column)
+    table = snapshot.table(named.table)
+    if named.column not in _dates(table) + table.temporal_partition_keys:
+        raise CompileError(
+            f"기간을 거는 컬럼 {column_label(snapshot, table.id, named.column)}은(는) 날짜가 "
+            "아닙니다. 날짜 컬럼("
+            + ", ".join(_dates(table) + table.temporal_partition_keys)
+            + ") 중에서 period.column에 적어 주세요."
+        )
+
+
 def join_path(snapshot: KnowledgeSnapshot, start: str, goal: str) -> list[JoinKnowledge]:
     """Shortest chain of N:1 joins from `start` to `goal`."""
     if start == goal:

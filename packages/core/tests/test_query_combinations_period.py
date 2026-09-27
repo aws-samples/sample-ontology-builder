@@ -16,6 +16,7 @@ from knoria_core.knowledge.model import MetricKnowledge
 from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.spec import (
     ColumnRef,
+    Condition,
     Derived,
     Dimension,
     Measure,
@@ -32,6 +33,7 @@ from test_query_semantics import (
     TRADE,
     TRADE_ROWS,
     column,
+    join,
     run,
     snapshot,
     table,
@@ -192,3 +194,61 @@ def test_a_ratio_of_two_tables_by_month_divides_the_figures_of_their_own_dates()
         dimensions=[by_month("returned_on", "dw.returns")],
     )
     assert monthly(RETURNED, spec, RETURNED_ROWS) == [("2026-07-01", 3, 2, round(2 / 3, 6))]
+
+
+def test_a_period_named_on_a_column_that_is_not_a_date_is_refused():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[COUNTS[0]],
+        period=JULY.model_copy(update={"column": ColumnRef(table="dw.orders", column="amt")}),
+    )
+    with pytest.raises(CompileError, match="ordered_on"):
+        compile_spec(TRADE, spec)
+
+
+def test_a_period_named_on_a_parent_s_date_is_refused_for_a_condition_on_it():
+    orders = table(
+        "dw.orders2",
+        [
+            column("order_id", "string", "identifier"),
+            column("guid", "string", "identifier"),
+            column("ordered_on", "date", "time"),
+            column("amt", "double", "measure"),
+        ],
+    )
+    users = table(
+        "dw.users",
+        [column("guid", "string", "identifier"), column("signup_on", "date", "time")],
+        role="dimension",
+    )
+    snap = snapshot([orders, users], joins=[join("dw.orders2", "dw.users", ("guid", "guid"))])
+    rows = {
+        "dw.orders2": [
+            ("o1", "u1", date(2026, 7, 5), 10.0),
+            ("o2", "u2", date(2026, 7, 6), 20.0),
+            ("o3", "u1", date(2026, 8, 1), 40.0),
+        ],
+        "dw.users": [("u1", date(2026, 7, 1)), ("u2", date(2026, 5, 1))],
+    }
+    amount = Measure(table="dw.orders2", column="amt", aggregation="sum", label="금액")
+    named = QuerySpec(
+        answerable=True,
+        measures=[amount],
+        period=JULY.model_copy(update={"column": ColumnRef(table="dw.users", column="signup_on")}),
+    )
+    with pytest.raises(CompileError, match="between"):
+        compile_spec(snap, named)
+    # What it asks, as the condition the refusal names: u1's orders, o1 + o3.
+    signed_up = QuerySpec(
+        answerable=True,
+        measures=[amount],
+        filters=[
+            Condition(
+                table="dw.users",
+                column="signup_on",
+                op="between",
+                value=["2026-07-01", "2026-07-31"],
+            )
+        ],
+    )
+    assert run(snap, signed_up, rows) == [(50.0,)]
