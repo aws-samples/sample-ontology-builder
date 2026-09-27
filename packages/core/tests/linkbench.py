@@ -318,17 +318,50 @@ def names(convention: str) -> dict[tuple[str, str], str]:
     return renamed
 
 
+# Where keys begin: counted from 1, from one seed for every table (an identity seed,
+# ids moved from another system), or from a seed of each table's own.
+SEEDS = ("none", "common", "per_table")
+_SEED = 100_000
+
+
+def _seeded(db: duckdb.DuckDBPyConnection, renamed: dict, seeds: str, text_keys: bool) -> None:
+    """Each table's key, and every reference to it, moved by the table's seed."""
+    if seeds == "none":
+        return
+    kind = "VARCHAR" if text_keys else "BIGINT"
+    for n, (table, column) in enumerate(_KEYS.items()):
+        seed = _SEED if seeds == "common" else _SEED * (n + 1) + 7 * n
+        moved = [(table, column)] + [
+            (child, ref) for (child, ref), (parent, _) in _REFERENCES.items() if parent == table
+        ]
+        for t, c in moved:
+            name = renamed.get((t, c), c)
+            db.execute(
+                f'UPDATE tpch.{t} SET "{name}" = CAST(CAST("{name}" AS BIGINT) + {seed} AS {kind})'
+            )
+
+
 def run(
-    *, text_keys: bool, source: str = "shaped", convention: str = "tpch"
+    *,
+    text_keys: bool,
+    source: str = "shaped",
+    convention: str = "tpch",
+    seeds: str = "none",
+    line_number: str | None = None,
 ) -> tuple[dict[str, object], link.LinkResult, list[TableProfile]]:
+    """`line_number`: a name for each line's number within its order (1 to 7, repeated
+    across orders), as a warehouse may call it by the name of the tables' own keys."""
     db = duckdb.connect()
     if source == "dbgen":
         dbgen(db, text_keys=text_keys)
     else:
         generate(db, text_keys=text_keys)
     renamed = names(convention)
+    if line_number:
+        renamed[("lineitem", "l_linenumber")] = line_number
     for (table, column), name in renamed.items():
         db.execute(f'ALTER TABLE tpch.{table} RENAME COLUMN {column} TO "{name}"')
+    _seeded(db, renamed, seeds, text_keys)
     found = profiles(db)
     result = link.discover(found, {}, querier(db))
     # Scored under TPC-H's names, whatever the columns were called.
@@ -344,3 +377,46 @@ def run(
             for p in r.pairs
         ]
     return score(result), result, found
+
+
+def subjects(*, text_keys: bool, step: int = 37) -> tuple[dict[str, object], link.LinkResult]:
+    """A subject's id issued by one table (users, from 20,025,000,000 up, every `step`-th
+    number: 1 is issued without gaps), kept 1:1 by an extension of it, and named by two
+    tables of events about the subjects (non-unique there): the events refer to the
+    users; the extension may stay a shared domain or join 1:1."""
+    db = duckdb.connect()
+    kind = "VARCHAR" if text_keys else "BIGINT"
+    db.execute("CREATE SCHEMA tpch")
+    db.execute(
+        f"CREATE TABLE tpch.users AS SELECT CAST(20025000000 + i * {step} AS {kind}) AS guid, "
+        "hash(i, 'nm') % 1000 AS score FROM range(4000) t(i)"
+    )
+    db.execute(
+        f"CREATE TABLE tpch.user_ext AS SELECT CAST(20025000000 + i * {step} AS {kind}) AS guid, "
+        "hash(i, 'lv') % 90 AS level FROM range(4000) t(i)"
+    )
+    for table, rows in (("orders", 30000), ("logins", 20000)):
+        db.execute(
+            f"CREATE TABLE tpch.{table} AS SELECT i AS row_no, "
+            f"CAST(20025000000 + (hash(i, '{table}') % 4000) * {step} AS {kind}) AS guid, "
+            f"hash(i, 'a') % 500 AS amount FROM range({rows}) t(i)"
+        )
+    found = profiles(db)
+    result = link.discover(found, {}, querier(db))
+    joins = {
+        (r.child_table.split(".")[1], r.parent_table.split(".")[1])
+        for r in result.relationships
+        if r.status == "join"
+    }
+    truth = {("orders", "users"), ("logins", "users")}
+    # Either way round, the extension and its users are one subject's rows.
+    allowed = truth | {("user_ext", "users"), ("users", "user_ext")}
+    # The events may equally join the extension: its guid is the users' own.
+    allowed |= {("orders", "user_ext"), ("logins", "user_ext")}
+    return {
+        "joins": sorted(joins),
+        "precision": len(joins & allowed) / len(joins) if joins else 1.0,
+        "recall": len(joins & truth) / len(truth),
+        "false": sorted(joins - allowed),
+        "missed": sorted(truth - joins),
+    }, result

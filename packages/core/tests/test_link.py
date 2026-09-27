@@ -426,12 +426,13 @@ def test_integer_keys_counted_from_one_join_only_where_their_names_point():
 
     from knoria_core.analysis.link import names_agree
 
-    def col(name, table_name):
-        return type("C", (), {"name": name, "table": table_name})()
+    def col(name, table_name, unique=False):
+        return type("C", (), {"name": name, "table": table_name, "unique": unique})()
 
     assert names_agree(col("buyer_player_id", "t"), col("player_id", "players"))
     assert names_agree(col("guild_member_id", "t"), col("id", "guild_members"))
-    assert not names_agree(col("id", "guild_members"), col("id", "player_daily"))
+    # Two tables' own keys: each its own table's row number.
+    assert not names_agree(col("id", "guild_members", unique=True), col("id", "player_daily"))
     assert not names_agree(col("playtime_min", "t"), col("player_id", "players"))
 
 
@@ -595,20 +596,34 @@ def test_a_name_every_table_gives_its_own_row_number_is_learned_not_assumed():
         return table(name, [column(key, [str(i) for i in range(1, rows + 1)]), *others])
 
     customers = keyed("customer", "seq", 300)
-    parts = keyed("part", "seq", 400)
-    # A subject's id two tables hold, dense but issued from far above 1, is no row number;
-    # nor is a name naming a table (member_id of members and of member_profiles).
+    # Numbered from a seed: a row number all the same.
+    parts = table("part", [column("seq", [str(100_000 + i) for i in range(400)])])
+    # A subject's id two tables issue and keep 1:1 may read as one; a column repeating it
+    # (each event of a user) is still a reference, a line's number is not. A name naming
+    # a table (member_id of members and of member_profiles) is a reference's.
     guids = [str(20_025_000_000 + i) for i in range(300)]
     users = table("users", [column("guid", guids)])
     profiles = table("profiles", [column("guid", guids)])
     members = keyed("members", "member_id", 300)
     member_profiles = keyed("member_profiles", "member_id", 300)
-    columns = candidate_columns([customers, parts, users, profiles, members, member_profiles])
+    events = table(
+        "events",
+        [
+            column("guid", guids[::7], counts=[5] * len(guids[::7])),
+            column("seq", [str(i) for i in range(1, 8)], counts=[20] * 7),
+        ],
+    )
+    columns = candidate_columns(
+        [customers, parts, users, profiles, members, member_profiles, events]
+    )
     own = row_numbers(columns)
-    assert "seq" in own and "id" in own
-    assert "guid" not in own and "member_id" not in own
+    assert "seq" in own and "id" in own and "member_id" not in own
     by = {str(c): c for c in columns}
     seq = by["db.customer.seq"]
+    assert names_agree(by["db.events.guid"], by["db.users.guid"], own)
+    # Two unique keys of the name are left to the measurement (two_own_keys).
+    assert names_agree(by["db.profiles.guid"], by["db.users.guid"], own)
+    assert not names_agree(by["db.events.seq"], seq, own)
 
     def named(name, table_name="orders"):
         return candidate_columns([table(table_name, [column(name, ["1", "2", "3"])])])[0]
@@ -645,3 +660,37 @@ def test_no_value_is_no_key_repeated_in_a_parent_or_named_by_a_child():
     assert judged.measurement.parent_duplicate_keys == 0
     # The child's "_" names no parent: a row without a key, not a match.
     assert judged.measurement.child_null_key_rows == 1
+
+
+def test_two_tables_own_keys_of_one_name_join_only_when_each_holds_the_others():
+    from knoria_core.analysis.link import two_own_keys
+
+    def measured(child_rows, parent_rows, matched_child, matched_parent):
+        rel = Relationship(
+            child_table="db.region",
+            parent_table="db.nation",
+            pairs=[Pair(child="seq", parent="seq")],
+            evidence=[],
+        )
+        judge(
+            rel,
+            Measurement(
+                child_rows=child_rows,
+                parent_rows=parent_rows,
+                child_matched_rows=matched_child,
+                parent_matched_rows=matched_parent,
+                joined_rows=matched_child,
+                max_parent_rows_per_child_key=1,
+                max_child_rows_per_parent_key=1,
+                child_null_key_rows=0,
+            ),
+        )
+        two_own_keys(rel, frozenset({"id", "seq"}))
+        return rel
+
+    # Five regions numbered as five of twenty-five nations are: no reference.
+    alike = measured(5, 25, 5, 5)
+    assert (alike.status, alike.cardinality) == ("shared_domain", "1:1") and "seq" in alike.why
+    # A user and its 1:1 extension hold each other's keys: one subject's rows.
+    extension = measured(1000, 1000, 1000, 998)
+    assert extension.status == "join"
