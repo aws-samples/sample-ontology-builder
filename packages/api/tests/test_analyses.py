@@ -42,6 +42,12 @@ def test_connecting_a_source_starts_its_analysis(client, source, as_user, profil
     assert (run["interpreted"], run["metrics"]) == (2, 2)
 
 
+def test_an_analysis_says_what_each_stage_scanned(client, source, as_user):
+    [run] = analyses(client, source, as_user).json()["analyses"]
+    assert run["scanned_by_stage"]["profile"] == 2_000
+    assert sum(run["scanned_by_stage"].values()) == run["scanned_bytes"]
+
+
 def test_profiles_are_readable_per_table(client, source, as_user):
     [run] = analyses(client, source, as_user).json()["analyses"]
     base = f"/projects/{source['project_id']}/sources/{source['id']}/analyses/{run['id']}"

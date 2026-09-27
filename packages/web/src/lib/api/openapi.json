@@ -3283,6 +3283,14 @@
       "title": "Scanned Bytes",
       "default": 0
      },
+     "scanned_by_stage": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Scanned By Stage",
+      "default": {}
+     },
      "table_count": {
       "type": "integer",
       "title": "Table Count"
