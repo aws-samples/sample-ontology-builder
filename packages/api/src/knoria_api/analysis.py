@@ -46,6 +46,7 @@ from knoria_core.knowledge.assemble import assemble
 from knoria_core.knowledge.edit import replay
 from knoria_core.knowledge.merge import replace_source
 from knoria_core.knowledge.verify import (
+    verify_changed,
     verify_exclusions,
     verify_identities,
     verify_keys,
@@ -318,7 +319,10 @@ class Pipeline:
             load_snapshot(self.artifacts, active) if active else None, fresh, run.source_id
         )
         # People's corrections come after the analysis: they win where both speak.
-        snapshot, _ = replay(snapshot)
+        snapshot, skipped = replay(snapshot)
+        # What the analysis did not verify itself (a published metric it kept, an edit
+        # that redefined one) is checked against the tables as they now are.
+        snapshot = verify_changed(snapshot, fresh, query)
         version = publish_version(
             self.artifacts,
             self.knowledge,
@@ -329,7 +333,11 @@ class Pipeline:
         )
         # A republish moves the run's version too, so its record names what is active;
         # one that changed nothing keeps the active version.
-        self.runs.put(self._run(event).model_copy(update={"knowledge_version": version.version}))
+        self.runs.put(
+            self._run(event).model_copy(
+                update={"knowledge_version": version.version, "skipped_edits": skipped}
+            )
+        )
         return {
             "version": version.version,
             "metrics": version.metrics,

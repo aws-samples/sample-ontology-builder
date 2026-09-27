@@ -244,3 +244,51 @@ def test_a_taught_word_is_added_or_replaces_the_same_word():
     again = apply_changes(added, [TermAdd(term=word.model_copy(update={"meaning": "게임 이름"}))])
     assert [(t.term, t.meaning) for t in added.terms] == [("term_01", "게임")]
     assert [(t.term, t.meaning) for t in again.terms] == [("term_01", "게임 이름")]
+
+
+def test_a_label_edit_does_not_make_an_invalid_metric_valid():
+    from datetime import UTC, datetime
+
+    from knoria_core.knowledge.edit import MetricUpdate, apply_changes
+    from knoria_core.knowledge.model import (
+        ColumnKnowledge,
+        KnowledgeSnapshot,
+        MetricKnowledge,
+        TableKnowledge,
+    )
+
+    table = TableKnowledge(
+        id="dw.sales",
+        source_id="s1",
+        database="dw",
+        name="sales",
+        columns=[ColumnKnowledge(name="amt", type="double")],
+    )
+    broken = MetricKnowledge(
+        id="dw.sales.revenue",
+        name="revenue",
+        label="매출",
+        table="dw.sales",
+        aggregation="sum",
+        target_column="amt",
+        time_column=None,
+        status="invalid",
+        problems=["SQL 계획 실패: COLUMN_NOT_FOUND"],
+    )
+    known = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=datetime.now(UTC),
+        analysis_runs=[],
+        tables=[table],
+        joins=[],
+        code_domains=[],
+        concepts=[],
+        metrics=[broken],
+    )
+    [relabelled] = apply_changes(known, [MetricUpdate(metric=broken.id, label="총매출")]).metrics
+    assert (relabelled.label, relabelled.status, relabelled.problems) == (
+        "총매출",
+        "invalid",
+        broken.problems,
+    )

@@ -21,10 +21,10 @@ def project_id(client, as_user):
     return client.post("/projects", json={"name": "p"}, headers=as_user("alice")).json()["id"]
 
 
-def connect(client, project_id, as_user, name="DW"):
+def connect(client, project_id, as_user, name="DW", database="game_dw"):
     return client.post(
         f"/projects/{project_id}/sources",
-        json={"name": name, "config": CONFIG},
+        json={"name": name, "config": CONFIG | {"databases": [database]}},
         headers=as_user("alice"),
     ).json()
 
@@ -53,8 +53,8 @@ def test_a_reanalysis_keeps_other_sources_and_makes_a_version_only_for_a_change(
 ):
     first = connect(client, project_id, as_user, "A")
     connector.tables = ["refund_txn"]
-    second = connect(client, project_id, as_user, "B")
-    # Both sources hold game_dw tables here, so the second capture replaces by table id.
+    # A source of another database: a table is named by its database and name.
+    second = connect(client, project_id, as_user, "B", "game_meta")
     body = active(client, project_id, as_user).json()
     assert body["version"]["version"] == 2
     assert {t["name"] for t in body["snapshot"]["tables"]} == {
@@ -109,7 +109,7 @@ def test_the_pointer_only_moves_from_the_version_it_replaces():
 def test_an_earlier_version_is_there_to_look_back_at(client, project_id, as_user, connector):
     connect(client, project_id, as_user, "A")
     connector.tables = ["refund_txn"]
-    connect(client, project_id, as_user, "B")
+    connect(client, project_id, as_user, "B", "game_meta")
     assert active(client, project_id, as_user).json()["version"]["version"] == 2
 
     first = client.get(

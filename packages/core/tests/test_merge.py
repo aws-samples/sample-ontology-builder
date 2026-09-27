@@ -6,6 +6,7 @@ from knoria_core.knowledge.merge import replace_source
 from knoria_core.knowledge.model import (
     ColumnKnowledge,
     KnowledgeSnapshot,
+    MetricComputation,
     MetricKnowledge,
     TableKnowledge,
 )
@@ -157,3 +158,90 @@ def test_a_republished_run_is_listed_once():
     first = snapshot(1)
     again = replace_source(first, snapshot(1), "s1")
     assert again.analysis_runs == ["run1"]
+
+
+def test_a_published_metric_whose_column_is_gone_is_invalid_after_the_reanalysis():
+    from knoria_core.knowledge.edit import replay
+    from knoria_core.knowledge.verify import verify_changed
+
+    renamed = SALES.model_copy(
+        update={
+            "columns": [
+                ColumnKnowledge(name="amt_krw", type="double"),
+                ColumnKnowledge(name="yn", type="string"),
+            ]
+        }
+    )
+    fresh = snapshot(2).model_copy(update={"tables": [renamed]})
+    merged, _ = replay(replace_source(snapshot(1, revenue()), fresh, "s1"))
+    asked: list[str] = []
+    checked = verify_changed(merged, fresh, lambda sql: asked.append(sql))
+    [metric] = checked.metrics
+    assert metric.status == "invalid" and any("amt" in p for p in metric.problems)
+    assert asked == []  # a column that is gone is known without asking
+
+
+def test_a_metric_the_analysis_found_as_it_was_is_not_asked_again():
+    from knoria_core.knowledge.verify import verify_changed
+
+    fresh = snapshot(2, revenue())
+    merged = replace_source(snapshot(1, revenue()), fresh, "s1")
+    asked: list[str] = []
+    verify_changed(merged, fresh, lambda sql: asked.append(sql))
+    assert asked == []
+
+
+def test_two_sources_naming_the_same_table_are_refused_not_overwritten():
+    import pytest
+
+    from knoria_core.knowledge.merge import SourceConflict
+
+    other = SALES.model_copy(
+        update={"source_id": "s2", "columns": [ColumnKnowledge(name="x", type="bigint")]}
+    )
+    fresh = snapshot(2).model_copy(update={"tables": [other], "metrics": []})
+    with pytest.raises(SourceConflict, match=r"dw\.sales"):
+        replace_source(snapshot(1, revenue()), fresh, "s2")
+
+
+def test_an_accepted_proposal_outlives_the_next_reanalysis():
+    from knoria_core.knowledge.edit import MetricUpdate, ProposalAccept, recorded, replay
+
+    corrected = recorded(
+        snapshot(1, revenue()),
+        [MetricUpdate(metric="dw.sales.revenue", filters=[Filter(column="yn", op="=", value="Y")])],
+    )
+    proposing, _ = replay(replace_source(corrected, snapshot(2, revenue(filters=[])), "s1"))
+    assert proposing.metrics[0].proposed.filters == []
+    accepted = recorded(proposing, [ProposalAccept(metric="dw.sales.revenue")])
+    assert accepted.metrics[0].filters == []
+    again, skipped = replay(replace_source(accepted, snapshot(3, revenue(filters=[])), "s1"))
+    assert (again.metrics[0].filters, skipped) == ([], [])
+
+
+def test_accepting_a_proposal_keeps_what_was_declined_before():
+    from knoria_core.knowledge.edit import ProposalAccept
+
+    declined = MetricComputation.model_validate(revenue(aggregation="avg").model_dump())
+    waiting = revenue(proposed=revenue(filters=[]), declined=[declined])
+    [accepted] = apply_changes(snapshot(1, waiting), [ProposalAccept(metric=waiting.id)]).metrics
+    assert accepted.filters == [] and accepted.declined == [declined]
+
+
+def test_a_ratio_lost_by_an_older_writer_is_not_folded_into_the_sum_it_now_looks_like():
+    rows = revenue(
+        id="dw.sales.rows",
+        name="rows",
+        label="건수",
+        aggregation="count",
+        target_column=None,
+        filters=[],
+    )
+    total = revenue(id="dw.sales.total", name="total", label="매출", filters=[])
+    # Published by code that did not know divide_by: the ratio reads as the plain sum.
+    lost = revenue(id="dw.sales.arppu", name="arppu", label="ARPPU", filters=[])
+    ratio = lost.model_copy(update={"divide_by": "dw.sales.rows"})
+    merged = replace_source(snapshot(1, rows, total, lost), snapshot(2, rows, total, ratio), "s1")
+    by_id = {m.id: m for m in merged.metrics}
+    assert "ARPPU" not in by_id["dw.sales.total"].synonyms
+    assert by_id["dw.sales.arppu"].proposed.divide_by == "dw.sales.rows"

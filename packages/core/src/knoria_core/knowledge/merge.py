@@ -11,6 +11,10 @@ from knoria_core.knowledge.model import (
 )
 
 
+class SourceConflict(ValueError):
+    """Another source already holds a table of the same name; the message says which."""
+
+
 def replace_source(
     active: KnowledgeSnapshot | None, fresh: KnowledgeSnapshot, source_id: str
 ) -> KnowledgeSnapshot:
@@ -25,10 +29,20 @@ def replace_source(
     of a table that still exists keeps its definition; a different new definition is
     kept beside it as a proposal, unless a person declined that definition before.
     Only new metrics are added outright.
+
+    A table is named by its database and name alone: a source naming a table another
+    source already holds is refused, not merged over it.
     """
     run = fresh.analysis_runs[-1] if fresh.analysis_runs else None
     if active is None:
         return _stamped(fresh, run)
+    owner = {t.id: t.source_id for t in active.tables}
+    clash = sorted(t.id for t in fresh.tables if owner.get(t.id, source_id) != source_id)
+    if clash:
+        raise SourceConflict(
+            f"다른 소스가 이미 같은 이름의 테이블을 읽습니다: {', '.join(clash)}. "
+            "한 테이블은 한 소스에서만 읽습니다."
+        )
     replaced = {t.id for t in active.tables if t.source_id == source_id}
     fresh_tables = {t.id for t in fresh.tables}
     gone = replaced | fresh_tables
@@ -76,7 +90,9 @@ def replace_source(
                 }
             )
         )
-    metrics = _one_per_definition([*metrics, *fresh_metrics.values()])
+    metrics = _one_per_definition(
+        [*metrics, *fresh_metrics.values()], {m.id for m in active.metrics}
+    )
     published = {(t.id, c.name): c for t in active.tables for c in t.columns}
     tables = [
         table.model_copy(
@@ -198,21 +214,27 @@ def _definition(metric: MetricKnowledge | MetricComputation) -> tuple:
     )
 
 
-def _one_per_definition(metrics: list[MetricKnowledge]) -> list[MetricKnowledge]:
+def _one_per_definition(
+    metrics: list[MetricKnowledge], published: set[str]
+) -> list[MetricKnowledge]:
     """A second metric computing the same thing is a second name for it, not a new metric.
 
     The model names metrics differently from one analysis to the next ("총 매출액",
-    "총 결제금액"); the first one, the published one, stays and takes the others'
-    names as synonyms.
+    "총 결제금액"); the first one, the published one, stays and takes the new ones'
+    names as synonyms. A published metric is never folded into another: two published
+    metrics that now compute alike (a ratio an older writer saved as its numerator)
+    are two things people named, and what is proposed for each stays with it.
     """
-    kept: dict[tuple, MetricKnowledge] = {}
+    kept: list[MetricKnowledge] = []
+    first: dict[tuple, int] = {}
     for metric in metrics:
         key = (metric.table, metric.status, _definition(metric))
-        first = kept.get(key)
-        if first is None:
-            kept[key] = metric
+        if key not in first or metric.id in published:
+            first.setdefault(key, len(kept))
+            kept.append(metric)
             continue
+        at = first[key]
         names = [metric.label, *metric.synonyms]
-        synonyms = list(dict.fromkeys([*first.synonyms, *(n for n in names if n != first.label)]))
-        kept[key] = first.model_copy(update={"synonyms": synonyms})
-    return list(kept.values())
+        synonyms = [*kept[at].synonyms, *(n for n in names if n != kept[at].label)]
+        kept[at] = kept[at].model_copy(update={"synonyms": list(dict.fromkeys(synonyms))})
+    return kept
