@@ -335,3 +335,102 @@ def test_a_condition_on_no_values_is_refused_not_run(op):
 
     with pytest.raises(CompileError, match="값이 없습니다"):
         compile_spec(snapshot([SOLD]), _sold(_on("country_cd", op, [])))
+
+
+# The time since a player's purchase before, counted over the rows the table's rule and
+# the question keep: a QA row is no purchase before.
+PAID = table(
+    "g.paid",
+    [
+        column("paid_on", "date", "time"),
+        column("player_id", "string", "identifier"),
+        column("status", "string", "code", excludes_rows_when="TEST"),
+        column("platform", "string", "code"),
+        column("amt", "double", "measure"),
+    ],
+)
+PAID_ROWS = {
+    "g.paid": [
+        (date(2026, 7, 1), "u1", "PAID", "ios", 10.0),
+        (date(2026, 7, 5), "u1", "TEST", "ios", 0.0),
+        (date(2026, 7, 8), "u1", "PAID", "aos", 10.0),
+        (date(2026, 7, 11), "u1", "PAID", "ios", 10.0),
+    ]
+}
+
+
+def _gap(filters=(), own=()):
+    from knoria_core.query.spec import Gap
+
+    return QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                table="g.paid",
+                aggregation="max",
+                label="결제 간격(일)",
+                gap=Gap(by="paid_on", per="player_id"),
+                filters=list(own),
+            )
+        ],
+        filters=list(filters),
+        period=JULY,
+    )
+
+
+IOS = Condition(table="g.paid", column="platform", op="=", value="ios")
+
+
+@pytest.mark.parametrize(
+    "spec, days",
+    [
+        (_gap(), 7),  # 7/1 -> 7/8 -> 7/11, the TEST row on 7/5 not one of them
+        (_gap(filters=[IOS]), 10),  # the iOS purchases: 7/1 -> 7/11
+        (_gap(own=[IOS]), 10),  # the measure's own condition, the same rows
+    ],
+)
+def test_the_time_since_the_row_before_is_over_the_rows_the_rules_and_conditions_keep(spec, days):
+    assert run(snapshot([PAID]), spec, PAID_ROWS) == [(days,)]
+
+
+# A window from each player's earliest signup: a QA signup the rule excludes is no signup.
+SIGNUPS = table(
+    "g.signups",
+    [
+        column("signed_on", "date", "time"),
+        column("player_id", "string", "identifier"),
+        column("channel", "string", "code", excludes_rows_when="QA"),
+    ],
+)
+
+
+def test_a_date_picked_among_a_subject_s_rows_is_picked_among_the_rows_its_rules_keep():
+    from knoria_core.query.spec import Window
+
+    rows = {
+        "g.accounts": [("u1",)],
+        "g.signups": [(date(2026, 6, 1), "u1", "QA"), (date(2026, 7, 1), "u1", "ads")],
+        "g.purchases": [(date(2026, 7, 3), "u1", 10.0), (date(2026, 7, 20), "u1", 5.0)],
+    }
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="g.purchases", column="amt", aggregation="sum", label="매출")],
+        windows=[
+            Window(
+                column=ColumnRef(table="g.purchases", column="paid_on"),
+                anchor=ColumnRef(table="g.signups", column="signed_on"),
+                anchor_pick="earliest",
+                end_days=7,
+            )
+        ],
+        period=JULY,
+    )
+    signed = snapshot(
+        [ACCOUNTS, SIGNUPS, PURCHASES],
+        [
+            join("g.signups", "g.accounts", ("player_id", "player_id")),
+            join("g.purchases", "g.accounts", ("player_id", "player_id")),
+        ],
+    )
+    # Within 7 days of the 7/1 signup: the 7/3 purchase; the QA signup on 6/1 is none.
+    assert run(signed, spec, rows) == [(10.0,)]
