@@ -210,6 +210,20 @@ def querier(db: duckdb.DuckDBPyConnection):
                         if 1 <= len(v) <= 100 and link.hash64(v) <= int(limit):
                             rows.append([column, v])
                 return QueryResult(["k", "v"], rows, 0)
+            if "UNNEST(MAP" in sql and " IN (" in sql:
+                # A lookup of values in a table's columns (link.lookup_sql).
+                table = re.search(r'FROM "tpch"\."(\w+)"', sql).group(1)
+                keys = re.findall(r"'(\w+)'", re.search(r"ARRAY\[([^\]]*)\]", sql).group(1))
+                asked = set(re.findall(r"'([^']*)'", sql.rsplit(" IN (", 1)[1]))
+                rows = [
+                    [column, v]
+                    for column in keys
+                    for (v,) in db.execute(
+                        f"SELECT DISTINCT CAST({column} AS VARCHAR) FROM tpch.{table}"
+                    ).fetchall()
+                    if v in asked
+                ]
+                return QueryResult(["k", "v"], rows, 0)
             [duck] = sqlglot.transpile(sql, read="trino", write="duckdb")
             result = db.execute(duck)
             return QueryResult(
