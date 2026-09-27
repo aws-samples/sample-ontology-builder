@@ -33,12 +33,15 @@ from knoria_core.query.plan.nodes import (
     Filter,
     GrainKey,
     InPeriod,
+    Keep,
     Part,
     PartitionWindow,
     Project,
+    Rank,
     Scan,
     TimedAgg,
     TimelessAgg,
+    TimeSpine,
     Within,
     consumed,
     covers,
@@ -63,8 +66,20 @@ def _aggregate(plan: Part) -> Aggregate | None:
     return next((n for n in walk(plan) if isinstance(n, Aggregate)), None)
 
 
+def _aggregates(plan: Part) -> list[Aggregate]:
+    return [n for n in walk(plan) if isinstance(n, Aggregate)]
+
+
 def check_i2(plan: Part, spec: BoundSpec) -> None:
-    grouped = _aggregate(plan)
+    """Over each aggregation (a Combine's parts each)."""
+    found = _aggregates(plan)
+    if not found:
+        _check_i2(plan, None, spec)
+    for grouped in found:
+        _check_i2(grouped, grouped, spec)
+
+
+def _check_i2(plan: Part, grouped: Aggregate | None, spec: BoundSpec) -> None:
     timed = [m for m in grouped.measures if isinstance(m, TimedAgg)] if grouped else []
     times = {(m.time_dim.table.id, m.time_dim.name) for m in timed}
     if not timed and spec.period is not None and spec.period.column is not None:
@@ -118,15 +133,15 @@ def check_i6(plan: Part) -> None:
 
 
 def check_i8(plan: Part) -> None:
-    days = {s.table.id: s.days for s in scans(plan)}
-    grouped = _aggregate(plan)
-    for m in grouped.measures if grouped else ():
-        if not isinstance(m, TimedAgg) or m.measure.agg != "count":
-            continue
-        table = m.measure.table
-        several = isinstance(days.get(table.id), Within | Each)
-        if several and m.time_dim.name == table.day_key and m.pick is None:
-            raise PlanBug("bug.snapshot_days", measure=m.measure.label)
+    for grouped in _aggregates(plan):
+        days = {s.table.id: s.days for s in scans(grouped)}
+        for m in grouped.measures:
+            if not isinstance(m, TimedAgg) or m.measure.agg != "count":
+                continue
+            table = m.measure.table
+            several = isinstance(days.get(table.id), Within | Each)
+            if several and m.time_dim.name == table.day_key and m.pick is None:
+                raise PlanBug("bug.snapshot_days", measure=m.measure.label)
 
 
 def _dated_columns(plan: Part) -> Iterable[tuple[BoundColumn, str]]:
@@ -230,7 +245,13 @@ def changes_meaning(n: Part) -> bool:
         return True
     if isinstance(n, TimedAgg):
         return n.pick is not None or n.period is not None
-    return False
+    if isinstance(n, TimeSpine):
+        # Buckets read back before the question's, a snapshot's days without one, the
+        # buckets after the data's newest day.
+        return n.read_back or any(
+            f.coverage.taken is not None or f.coverage.until is not None for f in n.figures
+        )
+    return isinstance(n, Rank | Keep)
 
 
 def keeps_null(p: BoundPredicate) -> bool:
@@ -239,7 +260,11 @@ def keeps_null(p: BoundPredicate) -> bool:
 
 def check_i14(shown: Project, lowered: Lowered) -> None:
     select = lowered.select
-    for o, item in zip(shown.outputs, select.expressions, strict=True):
+    items = select.expressions
+    carried = [i.alias_or_name for i in items[len(shown.outputs) :]]
+    if carried != list(shown.carried):
+        raise PlanBug("bug.output_type", output=", ".join(carried), declared="carried", lowered="-")
+    for o, item in zip(shown.outputs, items[: len(shown.outputs)], strict=True):
         value = item.this if isinstance(item, exp.Alias) else item
         declared = exp.DataType.build(o.sql_type, dialect=DIALECT)
         if not isinstance(value, exp.Cast) or value.to != declared:

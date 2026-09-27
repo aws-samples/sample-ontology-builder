@@ -73,6 +73,8 @@ export default {
     range: '{{start}}〜{{end}}の値です。',
     relative: '{{asked}}（{{start}}〜{{end}}）の値です。',
     covered_until: 'データは{{newest}}までのため、{{start}}〜{{newest}}の値です。',
+    read_back:
+      '{{measures}}：質問期間の前の{{start}}〜{{end}}も読んで計算しました。表示する行は質問期間のものだけです。',
     snapshot_last:
       '{{table}}は毎日のスナップショットのため、件数は{{each}}最終基準日の行で数えました。',
     each_bucket: '区間ごとの',

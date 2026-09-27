@@ -168,6 +168,10 @@ _KO = {
     "period.range": "{start}~{end} 기준입니다.",
     "period.relative": "{asked}({start}~{end}) 기준입니다.",
     "period.covered_until": "데이터가 {newest}까지만 있어 {start}~{newest}의 값입니다.",
+    "period.read_back": (
+        "{measures}: 질문 기간 앞의 {start}~{end}도 읽어 계산했습니다. 보이는 행은 질문 기간의 "
+        "것뿐입니다."
+    ),
     "scan.all_partitions": (
         "{table}은(는) 기간을 {column} 기준으로 세어, 파티션({key})으로 거르지 않고 "
         "모두 읽었습니다."

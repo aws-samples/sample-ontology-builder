@@ -304,7 +304,13 @@ def _agg(
 
 
 def plan_single(spec: BoundSpec) -> Plan:
-    table = spec.tables[0]
+    shown, keys = part(spec)
+    return ordered(spec, shown, keys)
+
+
+def grain_keys(spec: BoundSpec) -> list[GrainKey]:
+    """The grain: each dimension's key (a time bucket on the date its figures are read
+    along), and the name shown beside a code."""
     figures = _figures(spec)
     keys: list[GrainKey] = []
     for d in spec.dimensions:
@@ -329,8 +335,21 @@ def plan_single(spec: BoundSpec) -> Plan:
                     source=frozenset({d.source}),
                 )
             )
+    return keys
+
+
+def axis_of(spec: BoundSpec, keys: list[GrainKey]) -> GrainKey | None:
+    """The time bucket of the counted table's own date: the axis figures are read along."""
     axes = [k for k, d in zip(keys, _key_dimensions(spec, keys), strict=True) if d.axis]
-    axis = axes[0] if axes else None
+    return axes[0] if axes else None
+
+
+def part(spec: BoundSpec) -> tuple[Project, list[GrainKey]]:
+    """The measures aggregated by the grain over the spec's period, typed: every figure
+    made after aggregating is made from this."""
+    table = spec.tables[0]
+    keys = grain_keys(spec)
+    axis = axis_of(spec, keys)
     times = _period_times(spec)
     days = _days(spec, times, keys)
     plan: Plan = Scan(
@@ -364,7 +383,8 @@ def plan_single(spec: BoundSpec) -> Plan:
         outputs.append(
             Output(name=k.name, label=k.label, sql_type=kind, value=k.name, source=k.source)
         )
-    for i, m in enumerate(spec.measures):
+    for m in spec.measures:
+        i = m.index
         measures.append(_agg(f"m{i}", m, spec, apart, days, keys, axis))
         value: str | Ratio = f"m{i}"
         if m.divided_by is not None:
@@ -381,8 +401,7 @@ def plan_single(spec: BoundSpec) -> Plan:
             )
         )
     grouped = Aggregate(input=plan, grain=tuple(keys), measures=tuple(measures))
-    shown = Project(input=grouped, outputs=tuple(outputs))
-    return _ordered(spec, shown, keys)
+    return Project(input=grouped, outputs=tuple(outputs)), keys
 
 
 def _key_dimensions(spec: BoundSpec, keys: list[GrainKey]) -> list[BoundDimension]:
@@ -390,7 +409,7 @@ def _key_dimensions(spec: BoundSpec, keys: list[GrainKey]) -> list[BoundDimensio
     return [by_index[k.dimension] for k in keys]
 
 
-def _ordered(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Plan:
+def ordered(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Plan:
     """§D11 (T3): the first n asked are the first n by the first measure, shown in time
     order when the rows have a time bucket; without them a series keeps its newest rows,
     anything else its first by the first measure; ROWS_SHOWN at most, one row more read
@@ -417,6 +436,19 @@ def _ordered(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Plan:
         )
         cut = Limit(input=newest, n=read)
         return Sort(input=cut, keys=TotalOrder(tuple(SortKey(n) for n in names), grain))
+    top = spec.top_per_group
+    if top is not None:
+        # Each group's first n together, best first (§D11: the order within is not fixed).
+        per = f"d{top.dimension}"
+        best = SortKey(f"m{top.measure}", desc=True, nulls_first=False)
+        others = [n for n in grain if n != per]
+        return Limit(
+            input=Sort(
+                input=shown,
+                keys=TotalOrder((SortKey(per), best, *(SortKey(n) for n in others)), grain),
+            ),
+            n=read,
+        )
     first = (rank,) if rank is not None else ()
     return Limit(
         input=Sort(input=shown, keys=TotalOrder((*first, *(SortKey(n) for n in grain)), grain)),

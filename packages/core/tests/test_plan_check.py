@@ -22,13 +22,16 @@ from knoria_core.query.plan.check import (
     check_i14,
     project_of,
 )
+from knoria_core.query.plan.derived import plan_derived
 from knoria_core.query.plan.errors import CODES, PlanBug, PlanRefusal, ResolveError, Unsupported
 from knoria_core.query.plan.lower import lower
 from knoria_core.query.plan.nodes import (
     Aggregate,
+    Combine,
     Filter,
     InPeriod,
     Limit,
+    Part,
     Sort,
     TimedAgg,
     walk,
@@ -40,12 +43,15 @@ from knoria_core.query.spec import (
     Condition,
     Derived,
     Dimension,
+    Gap,
     Measure,
+    MeasureCompare,
     Period,
     PlanSpec,
     QuerySpec,
     RelativePeriod,
     Top,
+    TopPerGroup,
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -217,6 +223,85 @@ def test_i14_an_output_lowered_to_another_type_than_declared_is_a_bug():
     bug("bug.output_type", check_i14, project_of(plan), replace(lowered, select=select))
 
 
+def _anywhere(plan, old, new):
+    """`plan` with the node `old` replaced by `new`, wherever it is (a Combine's parts
+    too)."""
+    if plan is old:
+        return new
+    changed = {}
+    inner = getattr(plan, "input", None)
+    if isinstance(inner, Part):
+        changed["input"] = _anywhere(inner, old, new)
+    if isinstance(plan, Combine):
+        changed["parts"] = tuple(_anywhere(p, old, new) for p in plan.parts)
+    return replace(plan, **changed) if changed else plan
+
+
+BY_MONTH = Dimension(table="dw.orders", column="ordered_on", label="월", time_grain="month")
+
+
+def derived_plan(*derived, dimensions=(BY_MONTH,), measures=None, **fields):
+    bound = resolve(
+        SHOP,
+        QuerySpec(
+            answerable=True,
+            measures=[*(measures or [amount()]), *derived],
+            dimensions=list(dimensions),
+            **fields,
+        ),
+        today=T,
+    )
+    return bound, plan_derived(bound)
+
+
+def _derived_refusals() -> set[str]:
+    """Every refusal of a figure made from aggregated ones, made once."""
+    orders = "dw.orders"
+    status = Dimension(table=orders, column="status", label="상태")
+    month = BY_MONTH
+    share = lambda **d: Measure(label="x", derive=Derived(op="share", of=0, **d))  # noqa: E731
+    condition = Condition(table=orders, column="amt", op=">", value="1")
+
+    def spec(*measures, dimensions=(status,), **fields):
+        return QuerySpec(
+            answerable=True,
+            measures=[amount(), *measures],
+            dimensions=list(dimensions),
+            **fields,
+        )
+
+    daily = Measure(table="dw.daily", aggregation="count", label="유저")
+    by_day = Dimension(table="dw.daily", column="base_dt", label="일", time_grain="day")
+    return {
+        _refusal(spec(Measure(label="x", derive=Derived(op="share", of=0), filters=[condition]))),
+        _refusal(spec(share().model_copy(update={"derive": Derived(op="share", of=5)}))),
+        _refusal(spec(Measure(label="x", derive=Derived(op="difference", of=0)))),
+        _refusal(
+            spec(Measure(label="x", derive=Derived(op="moving_average", of=0)), dimensions=[month])
+        ),
+        _refusal(spec(share(within=3), dimensions=[status, month])),
+        _refusal(spec(share(within=0))),
+        _refusal(spec(Measure(label="x", derive=Derived(op="previous", of=0)))),
+        _refusal(spec(top_per_group=TopPerGroup(dimension=3, n=1))),
+        _refusal(spec(compare=[MeasureCompare(measure=4, op=">", value=1)])),
+        _refusal(spec(compare=[MeasureCompare(measure=0, op=">")])),
+        _refusal(spec(dimensions=[status.model_copy(update={"fill": True})])),
+        _refusal(
+            QuerySpec(
+                answerable=True,
+                measures=[
+                    Measure(table=orders, aggregation="avg", column="amt", label="평균"),
+                    share(),
+                ],
+                dimensions=[status],
+            )
+        ),
+        _refusal(
+            QuerySpec(answerable=True, measures=[daily, share()], dimensions=[by_day], period=JULY)
+        ),
+    }
+
+
 def _refusal(spec, knowledge=SHOP, **options):
     try:
         compile_plan(knowledge, spec, today_is=T, **options)
@@ -353,7 +438,8 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
         _refusal(
             spec(dimensions=[Dimension(table=orders, column="status", label="x")], top=Top(n=1))
         ),
-        _refusal(spec(measures=[amount(), Measure(label="x", derive=Derived(op="share", of=0))])),
+        _refusal(spec(measures=[amount(gap=Gap(by="ordered_on", per="user_id"))])),
+        *_derived_refusals(),
         _refusal(
             spec(
                 measures=[Measure(table="dw.monthly", aggregation="count", label="x")], period=JULY

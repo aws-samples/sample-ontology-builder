@@ -29,6 +29,8 @@ from knoria_core.knowledge.model import (
 from knoria_core.query.plan.bound import (
     Additivity,
     BoundColumn,
+    BoundCompare,
+    BoundDerived,
     BoundDimension,
     BoundJoin,
     BoundMeasure,
@@ -37,6 +39,7 @@ from knoria_core.query.plan.bound import (
     BoundRule,
     BoundSpec,
     BoundTable,
+    BoundTopPerGroup,
     DateForm,
     JoinEvidence,
     OwnRule,
@@ -107,18 +110,40 @@ def set_fields(spec: QuerySpec) -> frozenset[SpecPath]:
     return frozenset(found)
 
 
+# The fields a derived figure does not take: they are its base measure's (D17).
+_NOT_DERIVED = (
+    "metric",
+    "aggregation",
+    "table",
+    "column",
+    "by",
+    "filters",
+    "rows_in",
+    "gap",
+    "between",
+    "window",
+    "period_shift",
+    "divide_by",
+)
+
+
 def _unplanned(spec: QuerySpec) -> None:
-    for name in ("over", "during", "windows", "funnel", "rows_in", "top_per_group", "compare"):
+    for name in ("over", "during", "windows", "funnel", "rows_in"):
         if getattr(spec, name):
             raise Unsupported("plan.unplanned", field=name)
     for i, m in enumerate(spec.measures):
-        for name in ("derive", "rows_in", "gap", "between", "window", "period_shift"):
+        if m.derive is not None:
+            extra = [name for name in _NOT_DERIVED if getattr(m, name)]
+            if extra:
+                raise ResolveError("derive.fields", measure=m.label, fields=", ".join(extra))
+            continue
+        for name in ("rows_in", "gap", "between", "window", "period_shift"):
             if getattr(m, name):
                 raise Unsupported("plan.unplanned", field=f"measures[{i}].{name}")
         if m.aggregation in ("first", "last"):
             raise Unsupported("plan.unplanned", field=f"measures[{i}].aggregation")
     for i, d in enumerate(spec.dimensions):
-        for name in ("rows_in", "bins", "fill"):
+        for name in ("rows_in", "bins"):
             if getattr(d, name):
                 raise Unsupported("plan.unplanned", field=f"dimensions[{i}].{name}")
 
@@ -553,6 +578,7 @@ def _measure(
         )
     time, candidates = time_of(spec, table, metric_time)
     common: dict[str, Any] = dict(
+        index=index,
         label=m.label,
         agg=agg,
         target=target,
@@ -620,7 +646,11 @@ def _dimension(
     if d.time_grain:
         if not _is_time(known):
             raise ResolveError("time.not_time", column=column.label)
-        return BoundDimension(i, d.label, column, d.time_grain, d.table == counted, source)
+        return BoundDimension(
+            i, d.label, column, d.time_grain, d.table == counted, source, fill=d.fill
+        )
+    if d.fill:
+        raise ResolveError("fill.no_time", dimension=d.label)
     name = None
     if known.code_domain is None:
         grouped = {x.column for x in spec.dimensions if x.table == d.table and x.column}
@@ -763,8 +793,11 @@ def resolve(
         _named_column(snapshot, spec, counted_ids)
     period_asked = spec.period is not None
     measures = tuple(
-        _measure(snapshot, spec, i, m, period_asked) for i, m in enumerate(spec.measures)
+        _measure(snapshot, spec, i, m, period_asked)
+        for i, m in enumerate(spec.measures)
+        if m.derive is None
     )
+    derived = _derived(spec)
     counted = [_table(snapshot, t) for t in counted_ids]
     base = counted_ids[0]
     dimensions = tuple(
@@ -797,4 +830,75 @@ def resolve(
         lowest=bool(spec.top and spec.top.lowest),
         offset=spec.offset,
         set_fields=set_fields(spec),
+        derived=derived,
+        top_per_group=_top_per_group(spec),
+        compare=_compare(spec),
     )
+
+
+# ======================================================================================
+# Figures made after aggregating, and the groups kept (M2)
+# ======================================================================================
+
+
+def _derived(spec: QuerySpec) -> tuple[BoundDerived, ...]:
+    """Each derived figure, of base measures: its fields checked (a derived figure's own
+    conditions are refused in _unplanned)."""
+    base = {i for i, m in enumerate(spec.measures) if m.derive is None}
+    found = []
+    for i, m in enumerate(spec.measures):
+        d = m.derive
+        if d is None:
+            continue
+        for ref in (d.of, d.other):
+            if ref is not None and ref not in base:
+                raise ResolveError("derive.of", measure=m.label, ref=ref)
+        if d.op in ("difference", "sum", "ratio") and d.other is None:
+            raise ResolveError("derive.two", measure=m.label, op=d.op)
+        if d.op == "moving_average" and not (d.periods and d.periods >= 1):
+            raise ResolveError("derive.periods", measure=m.label)
+        within = d.within if d.op == "share" else None
+        if within is not None and not 0 <= within < len(spec.dimensions):
+            raise ResolveError("derive.within", measure=m.label, within=within)
+        if within is not None and len(spec.dimensions) < 2:
+            raise ResolveError("derive.within_whole", measure=m.label)
+        found.append(
+            BoundDerived(
+                index=i,
+                label=m.label,
+                op=d.op,
+                of=d.of,
+                other=d.other,
+                within=within,
+                periods=d.periods if d.op == "moving_average" else None,
+                source=f"measures[{i}]",
+            )
+        )
+    if found and not base:
+        raise ResolveError("answer.nothing")
+    return tuple(found)
+
+
+def _top_per_group(spec: QuerySpec) -> BoundTopPerGroup | None:
+    top = spec.top_per_group
+    if top is None:
+        return None
+    if not 0 <= top.dimension < len(spec.dimensions) or not 0 <= top.measure < len(spec.measures):
+        raise ResolveError("top_per_group.index", dimension=top.dimension, measure=top.measure)
+    return BoundTopPerGroup(dimension=top.dimension, n=top.n, measure=top.measure)
+
+
+def _compare(spec: QuerySpec) -> tuple[BoundCompare, ...]:
+    found = []
+    for i, c in enumerate(spec.compare):
+        for ref in (c.measure, c.other):
+            if ref is not None and not 0 <= ref < len(spec.measures):
+                raise ResolveError("compare.index", measure=ref)
+        if (c.other is None) == (c.value is None):
+            raise ResolveError("compare.value")
+        found.append(
+            BoundCompare(
+                measure=c.measure, op=c.op, other=c.other, value=c.value, source=f"compare[{i}]"
+            )
+        )
+    return tuple(found)

@@ -89,6 +89,8 @@ export default {
     range: '{{start}}~{{end}} 기준입니다.',
     relative: '{{asked}}({{start}}~{{end}}) 기준입니다.',
     covered_until: '데이터가 {{newest}}까지만 있어 {{start}}~{{newest}}의 값입니다.',
+    read_back:
+      '{{measures}}: 질문 기간 앞의 {{start}}~{{end}}도 읽어 계산했습니다. 보이는 행은 질문 기간의 것뿐입니다.',
     snapshot_last:
       '{{table}}은(는) 날마다 찍은 스냅샷이라, 건수는 {{each}} 마지막 기준일의 행으로 셌습니다.',
     each_bucket: '구간마다',
