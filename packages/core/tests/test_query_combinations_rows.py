@@ -496,6 +496,115 @@ def test_a_funnel_step_repeating_an_earlier_one_is_never_the_row_that_step_was(r
     assert [row[2] for row in got] == reached
 
 
+# Steps whose conditions differ yet may hold for one row: a row one step took is no
+# other step's, however the conditions are written.
+SEEN = table(
+    "f.seen",
+    [
+        column("at", "timestamp", "time"),
+        column("user_id", "string", "identifier"),
+        column("name", "string", "code"),
+        column("platform", "string", "code"),
+    ],
+)
+
+
+def _seen(hour, user, name, platform=None):
+    return (datetime(2026, 7, 1, hour), user, name, platform)
+
+
+SEEN_ROWS = {
+    "f.seen": [
+        _seen(9, "u1", "view"),
+        _seen(10, "u1", "signup"),
+        _seen(11, "u1", "view", "ios"),
+        _seen(9, "u2", "view"),
+        _seen(10, "u2", "signup"),
+        _seen(11, "u2", "view", "web"),
+        # u3's one view is at its signup's moment.
+        _seen(10, "u3", "view"),
+        _seen(10, "u3", "signup"),
+        _seen(9, "u4", "view"),
+        _seen(10, "u4", "signup"),
+        _seen(10, "u4", "view"),
+        _seen(10, "u5", "signup"),
+        _seen(9, "u6", "view", "web"),
+        _seen(10, "u6", "signup"),
+        _seen(11, "u6", "view"),
+    ]
+}
+
+
+def _funnel(table_id, *steps):
+    from knoria_core.query.spec import Funnel, Step
+
+    return QuerySpec(
+        answerable=True,
+        funnel=Funnel(
+            table=table_id,
+            subject="user_id",
+            time="at",
+            steps=[Step(label=f"s{i}", filters=list(c)) for i, c in enumerate(steps)],
+        ),
+    )
+
+
+def _is(column_, op, value):
+    return Condition(table="f.seen", column=column_, op=op, value=value)
+
+
+VIEW = _is("name", "=", "view")
+SIGNUP = _is("name", "=", "signup")
+NOT_WEB = _is("platform", "!=", "web")
+
+
+@pytest.mark.parametrize(
+    "steps, reached",
+    [
+        # Any view after a first view not on the web: u3's one view was its first.
+        (([VIEW, NOT_WEB], [SIGNUP], [VIEW]), [5, 4, 3]),
+        # A view not on the web after any first view: u3's again, and u2's is on the web.
+        (([VIEW], [SIGNUP], [VIEW, NOT_WEB]), [5, 5, 3]),
+        # The same views written as a list, and as what they are not.
+        (([VIEW], [SIGNUP], [_is("name", "in", ["view"])]), [5, 5, 4]),
+        (([VIEW], [SIGNUP], [_is("name", "!=", "signup")]), [5, 5, 4]),
+        (([VIEW], [SIGNUP], [VIEW]), [5, 5, 4]),
+    ],
+)
+def test_a_row_one_step_took_is_no_later_step_s_however_its_conditions_are_written(steps, reached):
+    got = run(snapshot([SEEN]), _funnel("f.seen", *steps), SEEN_ROWS)
+    assert [row[2] for row in got] == reached
+
+
+def test_a_step_of_any_row_and_a_later_one_of_some_rows_take_two_rows():
+    rows = {
+        "f.seen": [
+            # u1's first row is its purchase: no purchase after a first row.
+            _seen(9, "u1", "buy"),
+            _seen(9, "u2", "view"),
+            _seen(10, "u2", "buy"),
+            _seen(9, "u3", "buy"),
+            _seen(11, "u3", "buy"),
+        ]
+    }
+    got = run(snapshot([SEEN]), _funnel("f.seen", [], [_is("name", "=", "buy")]), rows)
+    assert [row[2] for row in got] == [3, 2]
+
+
+@pytest.mark.parametrize("keyed", [False, True])
+def test_two_rows_of_one_moment_are_two_rows_whether_or_not_a_key_tells_them_apart(keyed):
+    seen = SEEN.model_copy(
+        update={
+            "columns": [*SEEN.columns, column("event_id", "string", "identifier")],
+            "key_columns": ["event_id"] if keyed else [],
+            "key_verified": keyed,
+        }
+    )
+    rows = {"f.seen": [(*_seen(9, "u1", "view"), "e1"), (*_seen(9, "u1", "view"), "e2")]}
+    got = run(snapshot([seen]), _funnel("f.seen", [VIEW], [VIEW], [VIEW]), rows)
+    assert [row[2] for row in got] == [1, 1, 0]
+
+
 def test_a_step_written_as_a_day_is_reached_on_the_day_of_the_step_before_and_says_so():
     from knoria_core.query.spec import Funnel, Step
 
