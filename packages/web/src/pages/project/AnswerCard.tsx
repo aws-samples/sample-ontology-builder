@@ -17,7 +17,9 @@ import i18n from '../../i18n';
 import { Dialog } from '../../components/Dialog';
 import { SqlView } from '../../components/SqlView';
 import { formatBytes } from '../../lib/analyses';
-import { compactKo, fullKo, toNumber } from '../../lib/format';
+import { measureReadings } from '../../lib/answer-values';
+import { compactKo, fullKo, toNumber, type Reading } from '../../lib/format';
+import type { MetricKnowledge } from '../../lib/knowledge';
 import { sayNote } from '../../lib/notes';
 import type {
   Answer,
@@ -55,7 +57,15 @@ function timeText(value: string | null, grain: string | null | undefined): strin
   return i18n.t('project:answer.day', { m: Number(m), d: Number(d) });
 }
 
-function LineChart({ points, label }: { points: { x: string; y: number }[]; label: string }) {
+function LineChart({
+  points,
+  label,
+  reading,
+}: {
+  points: { x: string; y: number }[];
+  label: string;
+  reading: Reading;
+}) {
   const { t } = useTranslation('project');
   const width = 640;
   const height = 180;
@@ -89,7 +99,7 @@ function LineChart({ points, label }: { points: { x: string; y: number }[]; labe
         textAnchor="middle"
         className="answer-chart-value"
       >
-        {t('answer.peak', { value: compactKo(points[peak].y) })}
+        {t('answer.peak', { value: compactKo(points[peak].y, reading) })}
       </text>
       {ticks.map((i) => (
         <text
@@ -106,13 +116,15 @@ function LineChart({ points, label }: { points: { x: string; y: number }[]; labe
   );
 }
 
-function Result({ answer }: { answer: Answer }) {
+function Result({ answer, metrics }: { answer: Answer; metrics?: MetricKnowledge[] }) {
   const { t } = useTranslation('project');
   // A chart says it already; the table is there for exact values.
   const [table, setTable] = useState(false);
   const columnKinds = kinds(answer);
   const grain = answer.spec?.dimensions.find((d) => d.time_grain)?.time_grain;
   const measureAt = columnKinds.indexOf('measure');
+  // Shares as percentages, the rest as numbers: by what each measure computes.
+  const readings = measureReadings(answer, metrics).map((r) => r ?? 'number');
   if (!answer.rows.length) return <p className="answer-empty">{t('answer.empty')}</p>;
 
   // One number: say it plainly.
@@ -121,8 +133,8 @@ function Result({ answer }: { answer: Answer }) {
     return (
       <div className="answer-figure">
         <span className="answer-figure-label">{answer.columns[0]}</span>
-        <strong>{value === null ? answer.rows[0][0] : compactKo(value)}</strong>
-        {value !== null && <small>{fullKo(value)}</small>}
+        <strong>{value === null ? answer.rows[0][0] : compactKo(value, readings[0])}</strong>
+        {value !== null && <small>{fullKo(value, readings[0])}</small>}
       </div>
     );
   }
@@ -139,7 +151,13 @@ function Result({ answer }: { answer: Answer }) {
       : null;
   return (
     <>
-      {points && <LineChart points={points} label={answer.columns[measureAt]} />}
+      {points && (
+        <LineChart
+          points={points}
+          label={answer.columns[measureAt]}
+          reading={readings[measureAt]}
+        />
+      )}
       {points && (
         <button type="button" className="answer-toggle" onClick={() => setTable((v) => !v)}>
           {table ? t('answer.collapseTable') : t('answer.showTable', { count: answer.rows.length })}
@@ -166,14 +184,16 @@ function Result({ answer }: { answer: Answer }) {
                     return (
                       <td key={index} data-kind={kind}>
                         {kind === 'measure' && number !== null ? (
-                          <span className="measure-cell" title={fullKo(number)}>
+                          <span className="measure-cell" title={fullKo(number, readings[index])}>
                             {!points && maxOf[index] > 0 && (
                               <span
                                 className="measure-bar"
                                 style={{ width: `${Math.max(2, (number / maxOf[index]) * 100)}%` }}
                               />
                             )}
-                            <span className="measure-value">{compactKo(number)}</span>
+                            <span className="measure-value">
+                              {compactKo(number, readings[index])}
+                            </span>
                           </span>
                         ) : kind === 'time' ? (
                           timeText(cell, grain)
@@ -657,6 +677,7 @@ export function AnswerCard({
   onDiscuss,
   suggestions = [],
   onAsk,
+  metrics,
 }: {
   question: Question;
   canReply?: boolean;
@@ -675,6 +696,8 @@ export function AnswerCard({
   suggestions?: string[];
   /** Asks one of them. */
   onAsk?: (question: string) => void;
+  /** Every metric of the knowledge: what a ratio's parts count, for how it reads. */
+  metrics?: MetricKnowledge[];
 }) {
   const { t } = useTranslation('project');
   const { t: tn } = useTranslation('notes');
@@ -731,7 +754,7 @@ export function AnswerCard({
         ) : question.status === 'answered' && answer ? (
           <>
             <AnsweredBy answer={answer} />
-            <Result answer={answer} />
+            <Result answer={answer} metrics={metrics} />
             {assumptions.length > 0 && (
               <ul className="answer-notes">
                 {assumptions.map((note) => (

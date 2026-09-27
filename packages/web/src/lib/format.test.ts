@@ -14,3 +14,21 @@ test('scientific strings from Athena are numbers', () => {
   expect(toNumber('KR')).toBeNull();
   expect(fullKo(24799765699)).toBe('24,799,765,699');
 });
+
+test('a small fraction is never shown as 0: significant digits below 1', () => {
+  expect(compactKo(0.0457)).toBe('0.0457');
+  expect(compactKo(0.004)).toBe('0.004');
+  expect(compactKo(-0.00123456)).toBe('-0.00123');
+  expect(fullKo(0.0457123456)).toBe('0.0457123');
+  expect(compactKo(1.25)).toBe('1.25');
+  expect(compactKo(0)).toBe('0');
+});
+
+test('a share reads as a percentage, with the precision its size needs', () => {
+  expect(compactKo(0.0457, 'percent')).toBe('4.57%');
+  expect(compactKo(0.4567, 'percent')).toBe('45.7%');
+  expect(compactKo(0.0003, 'percent')).toBe('0.03%');
+  expect(compactKo(1, 'percent')).toBe('100%');
+  expect(compactKo(12.345, 'percent')).toBe('1,235%');
+  expect(fullKo(0.045712345, 'percent')).toBe('4.57123%');
+});
