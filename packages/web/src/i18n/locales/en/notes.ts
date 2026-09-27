@@ -55,8 +55,12 @@ export default {
     lacks: 'Counted only {{subject}} without rows in {{other}}{{later}}.',
   },
   period: {
+    snapshot_last: '{{table}} is a daily snapshot: counts are read on the last day of {{each}}.',
+    each_bucket: 'each period',
+    the_period: 'the period',
     on: 'The period is counted by {{column}}.',
-    snapshot: 'A snapshot table read over a period may repeat each subject once per day.',
+    snapshot:
+      "Sums over a snapshot table add each day's values; for a balance, ask for the last day.",
     no_data: 'There is no data for {{start}}–{{end}}. The newest data is from {{newest}}.',
     whole: 'No period was given, so every period there is was read.',
     latest: 'No period was given: this is the newest data ({{latest}}).',

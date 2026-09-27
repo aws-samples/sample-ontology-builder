@@ -134,6 +134,8 @@ class OneTable:
         # The date the question's period is on, when every figure is counted by one;
         # figures of different dates keep the period inside their own aggregates.
         self.period_time: str | None = None
+        # A snapshot's figures read on the last day of each period (_snapshot_last).
+        self.snapshot_last = False
         self.gaps: list[tuple[str, Gap]] = []
         # The columns the figures count: what "players with no purchase" is about.
         self.counted = {d.column for d in spec.dimensions if d.table == base_id and d.column} | {
@@ -398,6 +400,63 @@ class OneTable:
         # Beside other metrics, a metric keeps its filters to itself.
         return aggregate(metric.aggregation, kept_by(conditions, target))
 
+    def _counts_rows(self, measure: Measure, metric) -> bool:
+        """A count of a snapshot's rows counts its subjects once a day. Distinct subjects
+        are counted once whatever the days; a sum may be of what happened each day
+        (today's payments), which does add up across days, or of a balance, which does
+        not: which one is not measured yet, so it is added up and said so."""
+        return (metric.aggregation if metric else measure.aggregation) == "count"
+
+    def _snapshot_key(self) -> str | None:
+        base = self.base
+        if base.role != "snapshot" or not base.temporal_partition_keys:
+            return None
+        return base.temporal_partition_keys[0]
+
+    def _snapshot_last(self) -> exp.Expression | None:
+        """For a snapshot read over several of its days (a period, a trend by its day):
+        the condition that a row is of the last day of its period, joined in; None when
+        one day is read or the table is no snapshot."""
+        spec, base, key = self.spec, self.base, self._snapshot_key()
+        if key is None:
+            return None
+        along = next(
+            (d for d in spec.dimensions if d.time_grain and d.table == base.id and d.column == key),
+            None,
+        )
+        if spec.period is None and along is None:
+            return None
+        alias = self.names("l")
+        keys: list[exp.Expression] = [exp.alias_(fragment("max(:k)", k=col(None, key)), "last")]
+        on: list[exp.Expression] = []
+        if along is not None:
+            keys.insert(0, exp.alias_(grain_of(base, col(None, key), key, along.time_grain), "b"))
+            on.append(
+                exp.EQ(
+                    this=col(alias, "b"),
+                    expression=grain_of(
+                        base, self.rows.column(base.id, key), key, along.time_grain
+                    ),
+                )
+            )
+        days = select(*keys).from_(table_ref(base.database, base.name))
+        if spec.period:
+            days = days.where(
+                partitions_within(base, None, key, spec.period.start, spec.period.end)
+            )
+        if along is not None:
+            days = days.group_by(number(1))
+        self.rows.join(subquery(days, alias), on or [exp.true()])
+        self.snapshot_last = True
+        self.notes.append(
+            note(
+                "period.snapshot_last",
+                table=table_label(self.snapshot, base.id),
+                each=note("period.each_bucket") if along is not None else note("period.the_period"),
+            )
+        )
+        return exp.EQ(this=self.rows.column(base.id, key), expression=col(alias, "last"))
+
     def measures(self) -> None:
         spec = self.spec
         alone = len(spec.measures) == 1 and not self._denominator(
@@ -412,6 +471,8 @@ class OneTable:
             else []
         )
         apart = len(set(times)) > 1
+        needs = any(self._counts_rows(m, metric_of(self.snapshot, m)) for m in spec.measures)
+        last = self._snapshot_last() if needs else None
         if spec.period and not spec.measures:
             self.period_time = period_column(self.snapshot, self.base, None, spec)
         elif times and not apart:
@@ -445,6 +506,10 @@ class OneTable:
                 kept, said = self.window(measure.window)
                 own.append(kept)
                 self.notes.append(note("measure.window", measure=measure.label, window=said))
+            if last is not None and self._counts_rows(measure, metric):
+                # A snapshot's rows are its subjects once a day: counted once, on the
+                # last day of each period read.
+                own.append(last)
             if apart and spec.period and times[index]:
                 # Counted by its own date, beside figures counted by theirs.
                 own.append(
@@ -590,7 +655,16 @@ class OneTable:
             for key in base.temporal_partition_keys:
                 if key != time:
                     self.where.append(partitions_within(base, alias, key, start, end))
-            if base.role == "snapshot":
+            summed = any(
+                (
+                    metric_of(self.snapshot, m).aggregation
+                    if metric_of(self.snapshot, m)
+                    else m.aggregation
+                )
+                not in {"count", "count_distinct"}
+                for m in spec.measures
+            )
+            if self._snapshot_key() and summed:
                 self.notes.append(note("period.snapshot"))
             newest = newest_day(base)
             if newest and start > newest:
@@ -598,7 +672,12 @@ class OneTable:
                     note("period.no_data", start=str(start), end=str(end), newest=str(newest))
                 )
         elif base.latest_partition and any(
-            d.time_grain and d.table == base.id for d in spec.dimensions
+            d.time_grain
+            and d.table == base.id
+            # A snapshot's trend is over its days; one over another date of its rows (a
+            # signup month) reads the newest day, each subject once.
+            and (self._snapshot_key() is None or d.column == self._snapshot_key())
+            for d in spec.dimensions
         ):
             # A trend without a period is a trend over everything there is.
             self.notes.append(note("period.whole"))

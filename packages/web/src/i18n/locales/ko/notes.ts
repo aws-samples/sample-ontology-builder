@@ -72,8 +72,13 @@ export default {
     lacks: '{{other}}에{{later}} 행이 없는 {{subject}}만 셌습니다.',
   },
   period: {
+    snapshot_last:
+      '{{table}}은(는) 날마다 찍은 스냅샷이라, 건수는 {{each}} 마지막 기준일의 행으로 셌습니다.',
+    each_bucket: '구간마다',
+    the_period: '기간의',
     on: '기간은 {{column}} 기준으로 셌습니다.',
-    snapshot: '스냅샷 테이블을 기간으로 읽어 기준일마다 중복될 수 있습니다.',
+    snapshot:
+      '스냅샷 테이블의 합계는 기준일마다의 값을 더했습니다. 잔액처럼 쌓인 값이면 마지막 기준일로 물어 주세요.',
     no_data:
       '요청 기간({{start}}~{{end}})에는 데이터가 없습니다. 최신 데이터는 {{newest}}까지입니다.',
     whole: '기간을 지정하지 않아 전체 기간을 읽었습니다.',

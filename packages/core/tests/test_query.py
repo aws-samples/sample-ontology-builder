@@ -2276,7 +2276,8 @@ def test_a_list_of_which_ones_and_rows_matched_on_values_measured_the_same():
     from knoria_core.sqltree import column, render
 
     day = render(as_day(SALES, "payment_time", column(None, "x"))).lower()
-    assert day.startswith("try(") and "substr(cast(" in day
+    # Each way of reading it (2026-07-01..., 20260701) is tried, and none is forced.
+    assert day.startswith("coalesce(try(") and day.count("try(") == 2 and "substr(cast(" in day
 
 
 def test_the_share_of_subjects_past_a_line_counts_them_on_the_numerator_alone():
