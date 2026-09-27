@@ -23,6 +23,7 @@ from knoria_core.knowledge.model import (
     TableKnowledge,
 )
 from knoria_core.query.compiler import compile_spec
+from knoria_core.query.compiler.result import answer_rows
 from knoria_core.query.spec import (
     ColumnRef,
     Condition,
@@ -39,8 +40,9 @@ _TYPES = {"string": "VARCHAR", "double": "DOUBLE", "bigint": "BIGINT", "date": "
 
 def run(snapshot: KnowledgeSnapshot, spec: QuerySpec, rows: dict[str, list[tuple]]) -> list:
     """The spec's answer over `rows` (table id -> rows in column order), as DuckDB gives it."""
-    sql = compile_spec(snapshot, spec).sql
-    return [tuple(_plain(v) for v in row) for row in _ran(loaded(snapshot, rows), sql)]
+    compiled = compile_spec(snapshot, spec)
+    own, _ = answer_rows(compiled, _ran(loaded(snapshot, rows), compiled.sql))
+    return [tuple(_plain(v) for v in row) for row in own]
 
 
 def on_duck(snapshot: KnowledgeSnapshot, rows: dict[str, list[tuple]]):
@@ -940,10 +942,10 @@ def test_the_month_before_is_the_calendar_month_before_even_when_it_is_empty_or_
     previous = run(
         PAYING, _monthly(Measure(label="전월", derive=Derived(op="previous", of=0))), MONTHLY
     )
-    # February follows January (outside the period); April follows an empty March.
+    # February follows January (outside the period); April follows an empty March, read
+    # and not shown: no row of it is asked for (fill).
     assert previous == [
         (date(2026, 2, 1), 100.0, 50.0),
-        (date(2026, 3, 1), 0.0, 100.0),
         (date(2026, 4, 1), 330.0, 0.0),
     ]
 
@@ -954,7 +956,8 @@ def test_a_moving_average_reads_the_months_before_the_period_and_the_empty_ones(
         _monthly(Measure(label="2개월 평균", derive=Derived(op="moving_average", of=0, periods=2))),
         MONTHLY,
     )
-    assert [row[-1] for row in moving] == [75.0, 50.0, 165.0]
+    # April's is of an empty March and itself.
+    assert [row[-1] for row in moving] == [75.0, 165.0]
 
 
 def test_the_month_before_is_found_within_each_group_of_another_breakdown():
@@ -969,7 +972,6 @@ def test_the_month_before_is_found_within_each_group_of_another_breakdown():
     aos = [row for row in by_platform if row[1] == "aos"]
     assert [(row[0], row[2], row[3]) for row in aos] == [
         (date(2026, 2, 1), 100.0, 50.0),
-        (date(2026, 3, 1), 0.0, 100.0),
         (date(2026, 4, 1), 300.0, 0.0),
     ]
 
@@ -998,14 +1000,9 @@ def test_what_is_read_back_for_one_figure_changes_no_other():
         MONTHLY,
     )
     # The months and their revenue are the same; the running total starts with February.
-    assert [(row[0], row[1]) for row in with_more] == [
-        (date(2026, 2, 1), 100.0),
-        (date(2026, 3, 1), 0.0),
-        (date(2026, 4, 1), 330.0),
-    ]
-    assert {(row[0], row[1]) for row in alone} <= {(row[0], row[1]) for row in with_more}
-    assert [row[2] for row in with_more] == [100.0, 100.0, 430.0]
-    assert [row[3] for row in with_more] == [75.0, 50.0, 165.0]
+    assert [(row[0], row[1]) for row in with_more] == sorted(alone)
+    assert [row[2] for row in with_more] == [100.0, 430.0]
+    assert [row[3] for row in with_more] == [75.0, 165.0]
 
 
 # Days written as 20260701: a date column of text that is not ISO.
@@ -1398,8 +1395,8 @@ def test_figures_of_two_tables_are_ranked_and_read_along_time_like_one():
         ),
         BOTH_ROWS,
     )
-    # February reads January's refund back; March has none of either.
-    assert [row[-1] for row in moving] == [2.5, 0.0, 3.5]
+    # February reads January's refund back; March has none of either, and is no row.
+    assert [row[-1] for row in moving] == [2.5, 3.5]
 
 
 def test_a_moving_average_over_days_written_without_dashes_reads_the_day_before():
@@ -1412,10 +1409,8 @@ def test_a_moving_average_over_days_written_without_dashes_reads_the_day_before(
         dimensions=[Dimension(table="dw.csales", column="paymt_dt", label="일", time_grain="day")],
         period=Period(start=date(2026, 7, 2), end=date(2026, 7, 3)),
     )
-    assert run(COMPACT_SHOP, spec, COMPACT_ROWS) == [
-        (date(2026, 7, 2), 20.0, 15.0),
-        (date(2026, 7, 3), 0.0, 10.0),
-    ]
+    # 7/3 has no rows: read as 0 for what follows it, and no row of the answer.
+    assert run(COMPACT_SHOP, spec, COMPACT_ROWS) == [(date(2026, 7, 2), 20.0, 15.0)]
 
 
 def test_a_breakdown_by_rows_elsewhere_does_not_hang_on_the_master_row_either():

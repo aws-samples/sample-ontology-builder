@@ -29,7 +29,13 @@ export default {
     each: 'Counted only rows whose {{column}} falls within a {{whose}}{{periods}} period ({{start}}–{{end}}). A row in overlapping periods counts once for each.',
     once: 'Counted only rows whose {{column}} falls within a {{whose}}{{periods}} period ({{start}}–{{end}}). A row in several periods counts once.',
   },
-  groups: { elsewhere: '{{label}}: split into subjects with rows in {{other}} and those without.' },
+  groups: {
+    elsewhere: '{{label}}: split into subjects with rows in {{other}} and those without.',
+    lookback_only:
+      '{{names}}: no rows in the question’s period, so left out. Start the period at {{start}} to see them.',
+    lookback_only_more:
+      '{{names}} and others, {{n}} groups in all: no rows in the question’s period, so left out. Start the period at {{start}} to see them.',
+  },
   metric: { caveat: '{{metric}}: {{text}}' },
   presence: {
     has: '{{measure}}: counted only subjects with rows in {{other}}{{later}}.',
@@ -78,6 +84,14 @@ export default {
   across: {
     axis: '{{a}} and {{b}} were taken as the same breakdown ({{n}} values in common).',
     met: 'The figures of {{tables}} were aggregated apart and met on {{breakdown}}. A value only one side has is left empty.',
+    met_along:
+      'The figures of {{tables}} were aggregated apart and met on {{breakdown}}. Where one side has no rows in a period, its counts and sums are 0 there and other values are left empty.',
+  },
+  empty: {
+    snapshot:
+      '{{table}} is a daily snapshot: a period with no snapshot, if any, is left empty rather than 0, and so is what reads it (the previous value, a moving average).',
+    after_newest:
+      'The data of {{table}} goes up to {{newest}}: periods after it are left empty rather than 0.',
   },
   shift: {
     previous: 'The period before is {{start}}–{{end}}.',

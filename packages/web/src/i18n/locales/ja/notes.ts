@@ -29,7 +29,13 @@ export default {
     each: '{{column}}が{{whose}}{{periods}}の期間（{{start}}〜{{end}}）に入る行だけを数えました。期間が重なると期間ごとに1回ずつ数えます。',
     once: '{{column}}が{{whose}}{{periods}}の期間（{{start}}〜{{end}}）に入る行だけを数えました。複数の期間に入る行も1回だけ数えます。',
   },
-  groups: { elsewhere: '{{label}}: {{other}}に行がある対象とない対象に分けました。' },
+  groups: {
+    elsewhere: '{{label}}: {{other}}に行がある対象とない対象に分けました。',
+    lookback_only:
+      '{{names}}は質問期間に行がないため除きました。期間を{{start}}からにすると表示されます。',
+    lookback_only_more:
+      '{{names}}など{{n}}個のグループは質問期間に行がないため除きました。期間を{{start}}からにすると表示されます。',
+  },
   metric: { caveat: '{{metric}}: {{text}}' },
   presence: {
     has: '{{measure}}: {{other}}に{{later}}行がある対象だけを数えました。',
@@ -78,6 +84,14 @@ export default {
   across: {
     axis: '{{a}}と{{b}}を同じ基準として揃えました（共通する値{{n}}個）。',
     met: '{{tables}}の数値をそれぞれ集計し、{{breakdown}}基準で揃えました。片方にしかない値は空欄です。',
+    met_along:
+      '{{tables}}の数値をそれぞれ集計し、{{breakdown}}基準で揃えました。片方に行がない期間の件数・合計は0、その他の値は空欄です。',
+  },
+  empty: {
+    snapshot:
+      '{{table}}は毎日のスナップショットのため、スナップショットがない期間があればその値は0ではなく空欄で、その期間を読む値（直前の値、移動平均）も空欄です。',
+    after_newest:
+      '{{table}}のデータは{{newest}}までのため、それ以降の期間の値は0ではなく空欄です。',
   },
   shift: {
     previous: '直前の期間は{{start}}〜{{end}}で計算しました。',

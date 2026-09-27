@@ -15,6 +15,7 @@ from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.notes import texts
 from knoria_core.query.spec import (
     ROWS_SHOWN,
+    Condition,
     Derived,
     Dimension,
     Measure,
@@ -174,16 +175,111 @@ LOOKBACKS = {
 }
 
 
+@pytest.mark.parametrize("fill", [True, False])
 @pytest.mark.parametrize("shape", SHAPES)
 @pytest.mark.parametrize("lookback", LOOKBACKS)
-def test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was(shape, lookback):
+def test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was(shape, lookback, fill):
     extra = dict(SHAPES[shape])
     measures = extra.pop("measures")
-    # The calendar alone: every month of the question a row, an empty one too.
-    alone = spec(measures, [by("month", fill=True), COUNTRY], **extra)
+    # Filled, every month of the question a row, an empty one too; else the months of rows.
+    alone = spec(measures, [by("month", fill=fill), COUNTRY], **extra)
     beside = alone.model_copy(update={"measures": [*measures, LOOKBACKS[lookback]]})
     without = sorted(row[:-1] for row in run(SHOPPED, beside, AROUND))
     assert without == sorted(run(SHOPPED, alone, AROUND))
+
+
+# Orders placed and shipped on different days: placed in July (200) and August (320),
+# shipped in July (1) and September (2).
+ORDERS = table(
+    "x.orders",
+    [
+        column("ordered_on", "date", "time"),
+        column("shipped_on", "date", "time"),
+        column("amt", "double", "measure"),
+    ],
+)
+VISITS = table("x.visits", [column("day", "date", "time"), column("guid", "string", "identifier")])
+ORDERED = MetricKnowledge(
+    id="x.orders.ordered",
+    name="ordered",
+    label="주문액",
+    table="x.orders",
+    aggregation="sum",
+    target_column="amt",
+    time_column="ordered_on",
+)
+SHIPPED = MetricKnowledge(
+    id="x.orders.shipped",
+    name="shipped",
+    label="출고",
+    table="x.orders",
+    aggregation="count",
+    target_column=None,
+    time_column="shipped_on",
+)
+TRADE = snapshot([ORDERS, SALES, VISITS], metrics=[ORDERED, SHIPPED, REVENUE])
+TRADE_ROWS = {
+    "x.orders": [
+        (date(2026, 7, 2), date(2026, 7, 4), 40.0),
+        (date(2026, 7, 28), date(2026, 9, 1), 160.0),
+        (date(2026, 8, 3), date(2026, 9, 10), 320.0),
+    ],
+    "x.sales": [sale(date(2026, 1, 5), "KR", 10.0), sale(date(2026, 2, 5), "KR", 20.0)],
+    "x.visits": [(date(2026, 1, 9), "u1")],
+}
+PLACED = Dimension(table="x.orders", column="ordered_on", label="월", time_grain="month")
+JUL_SEP = Period(start=date(2026, 7, 1), end=date(2026, 9, 30))
+
+
+@pytest.mark.parametrize("lookback", [False, True])
+def test_a_month_of_no_rows_the_data_covers_is_0_with_a_lookback_or_without(lookback):
+    two = [
+        Measure(metric="x.orders.ordered", label="주문액"),
+        Measure(metric="x.orders.shipped", label="출고"),
+    ]
+    back = [derived("previous", "직전")] if lookback else []
+    # Nothing was placed in September, while the orders were shipped then.
+    split = run(TRADE, spec([*two, *back], [PLACED], JUL_SEP), TRADE_ROWS)
+    assert [(str(row[0])[:10], *row[1:3]) for row in split] == [
+        ("2026-07-01", 200.0, 1),
+        ("2026-08-01", 320.0, 0),
+        ("2026-09-01", 0.0, 2),
+    ]
+    # Two tables' figures: no visit in February is none.
+    visits = Measure(table="x.visits", aggregation="count", label="방문")
+    met = run(TRADE, spec([REV, visits, *back], [by("month")]), TRADE_ROWS)
+    assert [(str(row[0])[:10], *row[1:3]) for row in met] == [
+        ("2026-01-01", 10.0, 1),
+        ("2026-02-01", 20.0, 0),
+    ]
+
+
+def test_a_month_after_the_newest_day_the_data_holds_is_empty_not_0():
+    held = snapshot([SALES.model_copy(update={"newest_date": "2026-02-10"})], metrics=[REVENUE])
+    rows = {"x.sales": [sale(date(2026, 1, 5), "KR", 10.0)]}
+    jan_mar = Period(start=date(2026, 1, 1), end=date(2026, 3, 31))
+    filled = spec([REV, derived("previous", "직전")], [by("month", fill=True)], jan_mar)
+    # February holds the newest day: it is covered, and had no sales.
+    assert run(held, filled, rows) == [
+        (date(2026, 1, 1), 10.0, 0.0),
+        (date(2026, 2, 1), 0.0, 10.0),
+        (date(2026, 3, 1), None, 0.0),
+    ]
+    said = texts(compile_spec(held, filled).notes)
+    assert any("2026-02-10" in n and "빈칸" in n for n in said)
+
+
+def test_a_lookback_adds_no_row_to_the_months_of_rows_unless_they_are_filled():
+    rows = {"x.sales": [sale(date(2025, 12, 5), "KR", 5.0), sale(date(2026, 1, 5), "KR", 10.0)]}
+    jan_mar = Period(start=date(2026, 1, 1), end=date(2026, 3, 31))
+    asked = spec([REV, derived("previous", "직전")], [by("month")], jan_mar)
+    assert run(SHOPPED, asked, rows) == [(date(2026, 1, 1), 10.0, 5.0)]
+    filled = spec([REV, derived("previous", "직전")], [by("month", fill=True)], jan_mar)
+    assert run(SHOPPED, filled, rows) == [
+        (date(2026, 1, 1), 10.0, 5.0),
+        (date(2026, 2, 1), 0.0, 10.0),
+        (date(2026, 3, 1), 0.0, 0.0),
+    ]
 
 
 # A daily snapshot whose key is verified: a user is one row on each day, not one row.
@@ -251,6 +347,77 @@ def test_a_snapshot_s_users_of_one_day_add_up_across_its_groups():
     ]
 
 
+# Taken on 6/29, 7/1 and 7/3 only: 6/30 and 7/2 have no snapshot.
+GAPPED = {
+    "dw.daily_users": [
+        ("2026-06-29", "u1", date(2026, 6, 20), "VIP"),
+        ("2026-07-01", "u1", date(2026, 6, 20), "VIP"),
+        ("2026-07-01", "u2", date(2026, 6, 20), "VIP"),
+        ("2026-07-03", "u1", date(2026, 6, 20), "NEW"),
+        ("2026-07-03", "u2", date(2026, 6, 20), "NEW"),
+        ("2026-07-03", "u3", date(2026, 7, 3), "NEW"),
+    ]
+}
+VIP = Condition(table="dw.daily_users", column="grade", op="=", value="VIP")
+
+
+def test_a_day_a_snapshot_was_not_taken_is_empty_and_so_is_what_reads_it():
+    by_day = DAY.model_copy(update={"fill": True})
+    asked = taken(
+        [ROWS, derived("previous", "직전"), derived("moving_average", "이동", periods=2)], [by_day]
+    )
+    # 7/1's day before has no snapshot; 7/2 has none; 7/3's day before is 7/2.
+    assert run(TAKEN, asked, GAPPED) == [
+        (date(2026, 7, 1), 2, None, None),
+        (date(2026, 7, 2), None, 2, None),
+        (date(2026, 7, 3), 3, None, None),
+    ]
+    said = texts(compile_spec(TAKEN, asked).notes)
+    assert any("스냅샷이 없는" in n for n in said)
+    # A day taken with none of the rows asked for is 0: 7/3 has no VIP.
+    vips = asked.model_copy(update={"filters": [VIP]})
+    assert run(TAKEN, vips, GAPPED) == [
+        (date(2026, 7, 1), 2, None, None),
+        (date(2026, 7, 2), None, 2, None),
+        (date(2026, 7, 3), 0, None, None),
+    ]
+
+
+# CN, DE, FR and GB have sales only in December, read back for January's previous.
+LEFT = {
+    "x.sales": [
+        *AROUND["x.sales"],
+        sale(date(2025, 12, 9), "DE", 1.0),
+        sale(date(2025, 12, 9), "FR", 1.0),
+        sale(date(2025, 12, 9), "GB", 1.0),
+    ]
+}
+
+
+def test_groups_of_the_lookback_alone_are_left_out_and_named():
+    asked = spec([REV, derived("previous", "직전")], [by("month"), COUNTRY])
+    said = answered(SHOPPED, asked, LEFT)
+    # The rows are the question's groups', as without the lookback's groups.
+    assert sorted(said.rows) == [
+        ["2026-01-01", "JP", "50.0", "0.0"],
+        ["2026-01-01", "KR", "10.0", "1000.0"],
+        ["2026-02-01", "JP", "20.0", "50.0"],
+        ["2026-02-01", "KR", "30.0", "10.0"],
+        ["2026-02-01", "US", "5.0", "0.0"],
+    ]
+    assert len(said.columns) == 4
+    [left] = [n.text for n in said.notes if n.code.startswith("groups.lookback_only")]
+    assert left == (
+        "CN, DE, FR 등 4개 그룹은 질문 기간에 행이 없어 뺐습니다. "
+        "기간을 2025-12-01부터로 잡으면 보입니다."
+    )
+    few = answered(SHOPPED, asked, AROUND)
+    [left] = [n.text for n in few.notes if n.code.startswith("groups.lookback_only")]
+    assert left.startswith("CN은(는) 질문 기간에 행이 없어 뺐습니다.")
+    none = answered(SHOPPED, asked, MONTHS)
+    assert not [n for n in none.notes if n.code.startswith("groups.lookback_only")]
+
+
 def answered(knowledge, asked: QuerySpec, rows):
     return answer(
         "질문",
@@ -272,9 +439,10 @@ def test_a_series_longer_than_an_answer_keeps_its_newest_periods():
     said = answered(SHOPPED, spec([REV], [by("day")], period=None), rows)
     assert len(said.rows) == ROWS_SHOWN
     assert (said.rows[0][0], said.rows[-1][0]) == (str(days[100]), str(days[-1]))
-    # A calendar from the first row to the last fills three years; the newest days stay.
+    # A calendar asked for from the first row to the last fills three years; the newest
+    # days stay.
     rows = {"x.sales": [sale(date(2023, 1, 1), "KR", 1.0), sale(date(2026, 1, 1), "KR", 2.0)]}
-    asked = spec([REV, derived("previous", "직전")], [by("day")], period=None)
+    asked = spec([REV, derived("previous", "직전")], [by("day", fill=True)], period=None)
     said = answered(SHOPPED, asked, rows)
     assert (len(said.rows), said.rows[-1]) == (ROWS_SHOWN, ["2026-01-01", "2.0", "0.0"])
 
@@ -341,23 +509,23 @@ def test_a_moving_average_is_of_as_many_periods_as_it_says_or_none():
     }
     three = derived("moving_average", "이동", periods=3)
     # Without a period the calendar starts with the rows: February and March have fewer
-    # than three months up to them, and no three-month average.
+    # than three months up to them, and no three-month average. April, of no rows, is
+    # read as a month of 0 and not shown.
     whole = run(SHOPPED, spec([REV, three], [by("month")], period=None), rows)
     assert whole == [
         (date(2026, 2, 1), 60.0, None),
         (date(2026, 3, 1), 30.0, None),
-        (date(2026, 4, 1), 0.0, 30.0),
         (date(2026, 5, 1), 90.0, 40.0),
     ]
     # With one, the calendar reads the months before it: an empty month is a month of 0.
     march = Period(start=date(2026, 3, 1), end=date(2026, 5, 31))
-    assert run(SHOPPED, spec([REV, three], [by("month")], march), rows) == [
+    assert run(SHOPPED, spec([REV, three], [by("month", fill=True)], march), rows) == [
         (date(2026, 3, 1), 30.0, 30.0),
         (date(2026, 4, 1), 0.0, 30.0),
         (date(2026, 5, 1), 90.0, 40.0),
     ]
     # An average's empty month is not 0: the average is of the months that have one.
-    scores = run(SHOPPED, spec([AVERAGE, three], [by("month")], march), rows)
+    scores = run(SHOPPED, spec([AVERAGE, three], [by("month", fill=True)], march), rows)
     assert scores == [
         (date(2026, 3, 1), 2.0, 4.0),
         (date(2026, 4, 1), None, 4.0),
