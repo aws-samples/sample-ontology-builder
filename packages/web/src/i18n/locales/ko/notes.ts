@@ -62,7 +62,8 @@ export default {
     bucket_on: '{{measure}}: {{dimension}}은(는) 제 날짜인 {{column}} 기준으로 나눴습니다.',
     window: '{{measure}}: {{window}}인 행만 셌습니다.',
     gap: '{{measure}}: 같은 {{per}}의 직전 행부터 이 행까지 {{unit}} 수를 행마다 계산했습니다 (대상의 첫 행은 빼고).',
-    gap_no_subject: '{{measure}}: {{per}} 값이 없는 행은 어느 대상의 행도 아니라 간격을 세지 않았습니다.',
+    gap_no_subject:
+      '{{measure}}: {{per}} 값이 없는 행은 어느 대상의 행도 아니라 간격을 세지 않았습니다.',
     between: '{{measure}}: {{between}}를 행마다 계산했습니다.',
   },
   rows: {
