@@ -37,6 +37,7 @@ export default {
   },
   measure: {
     period_on: '{{measure}}：期間は{{column}}基準で数えました。',
+    bucket_on: '{{measure}}：{{dimension}}は自身の日付である{{column}}基準で分けました。',
     window: '{{measure}}: {{window}}の行だけを数えました。',
     gap: '{{measure}}: 同じ{{per}}の直前の行からこの行までの{{unit}}数を行ごとに計算しました（対象の最初の行は除く）。',
     between: '{{measure}}: {{between}}を行ごとに計算しました。',
