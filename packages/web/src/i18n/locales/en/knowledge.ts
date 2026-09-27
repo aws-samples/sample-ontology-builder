@@ -10,6 +10,8 @@ export default {
     exclusionCleared: '{{table}}: exclusion rule on {{column}} removed',
     exclusionSet: '{{table}}: rows where {{column}} = {{value}} left out of every figure',
     exclusionRejected: '{{table}}: exclusion proposal on {{column}} declined',
+    noValueSet: 'no-value marker → "{{value}}"',
+    noValueDeclined: 'no-value marker "{{value}}" declined',
     aggregationTo: 'computation → {{aggregation}}',
     targetTo: 'target → {{column}}',
     filtersTo: 'conditions → {{filters}}',
@@ -193,6 +195,14 @@ export default {
     whyHeldBack: 'Not applied automatically because: {{reason}}',
     apply: 'Apply',
     reject: 'Decline',
+    noValue: 'No-value marker · {{table}}',
+    noValueMeans: '"{{value}}" in {{column}} means no value',
+    noValueShare: '{{share}} of sampled values',
+    noValueWhy:
+      'A short value with no letter or digit, repeated in this column and the only one of its kind. It is read as no value (NULL) once confirmed.',
+    noValueKept:
+      'A no-value marker in use that this analysis did not measure. It stays read as no value once confirmed.',
+    confirm: 'Confirm',
   },
   impact: {
     reading: 'Reading what applying would change',

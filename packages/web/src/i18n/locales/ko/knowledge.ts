@@ -7,6 +7,8 @@ export default {
     exclusionCleared: '{{table}}: {{column}} 제외 규칙 해제',
     exclusionSet: '{{table}}: {{column}} = {{value}}인 행을 모든 집계에서 뺌',
     exclusionRejected: '{{table}}: {{column}} 제외 제안 거절',
+    noValueSet: '값 없음 표시 → "{{value}}"',
+    noValueDeclined: '값 없음 표시 "{{value}}" 거절',
     aggregationTo: '계산 → {{aggregation}}',
     targetTo: '대상 → {{column}}',
     filtersTo: '조건 → {{filters}}',
@@ -185,6 +187,14 @@ export default {
     whyHeldBack: '자동으로 적용하지 않은 이유: {{reason}}',
     apply: '적용',
     reject: '거절',
+    noValue: '값 없음 표시 · {{table}}',
+    noValueMeans: '{{column}}의 "{{value}}"는 값 없음',
+    noValueShare: '표본 값의 {{share}}',
+    noValueWhy:
+      '문자·숫자가 없는 짧은 값이 이 컬럼에서 여러 번, 그런 값으로는 유일하게 쓰였습니다. 확인해야 값 없음(NULL)으로 읽습니다.',
+    noValueKept:
+      '쓰던 값 없음 표시인데 이번 분석은 재지 못했습니다. 확인해야 계속 값 없음으로 읽습니다.',
+    confirm: '확인',
   },
   impact: {
     reading: '적용하면 무엇이 바뀌는지 읽는 중',

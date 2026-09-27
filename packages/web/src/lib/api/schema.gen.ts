@@ -1665,6 +1665,17 @@ export interface components {
             unit?: string | null;
             /** No Value Marker */
             no_value_marker?: string | null;
+            /** Proposed No Value Marker */
+            proposed_no_value_marker?: string | null;
+            /** Proposed No Value Share */
+            proposed_no_value_share?: number | null;
+            /** Proposed No Value Marker By */
+            proposed_no_value_marker_by?: string | null;
+            /**
+             * Declined No Value Markers
+             * @default []
+             */
+            declined_no_value_markers: string[];
             /**
              * Partition Key
              * @default false
@@ -1735,6 +1746,10 @@ export interface components {
             description?: string | null;
             /** Synonyms */
             synonyms?: string[] | null;
+            /** No Value Marker */
+            no_value_marker?: string | null;
+            /** Declined No Value Marker */
+            declined_no_value_marker?: string | null;
         };
         /** Compared */
         Compared: {

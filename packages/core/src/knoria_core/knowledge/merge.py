@@ -159,29 +159,46 @@ def _carried(column: ColumnKnowledge, old: ColumnKnowledge | None) -> ColumnKnow
     proposed = update.get("proposed_exclusion", column.proposed_exclusion)
     if applied is None and proposed is None and old.excludes_rows_when not in (None, *declined):
         update["proposed_exclusion"] = old.excludes_rows_when
-    return column.model_copy(update=update)
+    return column.model_copy(update=update | _carried_no_value(column, old))
+
+
+def _carried_no_value(column: ColumnKnowledge, old: ColumnKnowledge) -> dict:
+    """The fresh column's "no value" proposal, as people decided on the published one: a
+    declined marker is not proposed again, and a marker in force the analysis no longer
+    measures waits as a proposal (a person's confirmation, replayed, keeps it)."""
+    declined = old.declined_no_value_markers
+    update: dict = {"declined_no_value_markers": declined}
+    proposed = column.proposed_no_value_marker
+    if proposed in declined:
+        proposed = None
+        update |= {"proposed_no_value_marker": None, "proposed_no_value_share": None}
+    if proposed is None and old.no_value_marker not in (None, *declined):
+        update |= {"proposed_no_value_marker": old.no_value_marker, "proposed_no_value_share": None}
+    return update
 
 
 def _stamped(snapshot: KnowledgeSnapshot, run: str | None) -> KnowledgeSnapshot:
-    """Name `run` on the exclusions it proposed; kept proposals keep the run that made them."""
+    """Name `run` on the exclusions and "no value" markers it proposed; kept proposals
+    keep the run that made them."""
     return snapshot.model_copy(
         update={
             "tables": [
                 table.model_copy(
-                    update={
-                        "columns": [
-                            column.model_copy(update={"proposed_exclusion_by": run})
-                            if column.proposed_exclusion is not None
-                            and column.proposed_exclusion_by is None
-                            else column
-                            for column in table.columns
-                        ]
-                    }
+                    update={"columns": [_stamped_column(column, run) for column in table.columns]}
                 )
                 for table in snapshot.tables
             ]
         }
     )
+
+
+def _stamped_column(column: ColumnKnowledge, run: str | None) -> ColumnKnowledge:
+    update = {}
+    if column.proposed_exclusion is not None and column.proposed_exclusion_by is None:
+        update["proposed_exclusion_by"] = run
+    if column.proposed_no_value_marker is not None and column.proposed_no_value_marker_by is None:
+        update["proposed_no_value_marker_by"] = run
+    return column.model_copy(update=update) if update else column
 
 
 def _keep_names(published: list[Concept], fresh: list[Concept]) -> list[Concept]:

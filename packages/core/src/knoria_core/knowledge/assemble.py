@@ -12,7 +12,7 @@ from knoria_core.analysis.link import (
     Relationship,
     dated_share,
 )
-from knoria_core.analysis.profile import TableProfile
+from knoria_core.analysis.profile import TableProfile, no_value_marker
 from knoria_core.knowledge.model import (
     CodeDomain,
     ColumnKnowledge,
@@ -45,6 +45,19 @@ def _observed_values(profile: TableProfile | None, column: str) -> list[str]:
     if any(len(v) > MAX_LISTED_LENGTH for v in values):
         return []  # free text, not a set of codes
     return [v for v in values if v not in SENTINELS]
+
+
+def _no_value_proposal(profile: TableProfile | None, column: str) -> dict[str, object]:
+    """The placeholder the column's sample holds for "no value", as a proposal a person
+    confirms (never applied here), with the share of sampled values it takes."""
+    found = next((c for c in profile.columns if c.name == column), None) if profile else None
+    marker = no_value_marker(found) if found else None
+    if found is None or marker is None:
+        return {}
+    return {
+        "proposed_no_value_marker": marker.value,
+        "proposed_no_value_share": round(marker.count / found.non_null, 4),
+    }
 
 
 def label_column(
@@ -200,7 +213,7 @@ def assemble(
                     role=known.role if known else "other",
                     synonyms=known.synonyms if known else [],
                     unit=known.unit if known else None,
-                    no_value_marker=known.no_value_marker if known else None,
+                    **_no_value_proposal(profile, column.name),
                     excludes_rows_when=known.excludes_rows_when if known else None,
                     partition_key=column in source_table.partition_keys,
                     code_domain=code_of.get((table_id, column.name)),

@@ -73,7 +73,8 @@ export function TableDetail({
   );
   const waiting =
     metrics.filter((m) => m.proposed).length +
-    table.columns.filter((c) => c.proposed_exclusion).length;
+    table.columns.filter((c) => c.proposed_exclusion).length +
+    table.columns.filter((c) => c.proposed_no_value_marker != null).length;
   const tabs: { tab: TableTab; title: string; count?: number; attention?: boolean }[] = [
     { tab: 'overview', title: t('table.tab.overview'), attention: waiting > 0 },
     {
@@ -169,6 +170,7 @@ function Overview({ table }: { table: TableKnowledge }) {
   const { t } = useTranslation('sources');
   const exclusions = table.columns.filter((c) => Boolean(c.excludes_rows_when));
   const proposals = table.columns.filter((c) => Boolean(c.proposed_exclusion));
+  const noValue = table.columns.filter((c) => c.proposed_no_value_marker != null);
   const newest = table.temporal_partition_keys
     .map((k) => table.latest_partition[k])
     .filter(Boolean);
@@ -260,6 +262,54 @@ function Overview({ table }: { table: TableKnowledge }) {
                 </DraftButton>
                 <DraftButton
                   change={{ kind: 'exclusion.reject', table: table.id, column: c.name }}
+                  tone="reject"
+                >
+                  {t('table.reject')}
+                </DraftButton>
+              </span>
+            ))}
+          </dd>
+        </div>
+      )}
+      {noValue.length > 0 && (
+        <div className="fact-attention">
+          <dt>{t('table.noValueProposals')}</dt>
+          <dd>
+            {noValue.map((c) => (
+              <span key={c.name} className="exclusion-proposal">
+                {t('table.noValueMeans', {
+                  column: c.label || c.name,
+                  value: c.proposed_no_value_marker ?? '',
+                })}
+                {typeof c.proposed_no_value_share === 'number' ? (
+                  <small>
+                    {' '}
+                    · {t('table.noValueShare', { share: percent(c.proposed_no_value_share) })}
+                  </small>
+                ) : null}
+              </span>
+            ))}
+            <span className="inspector-note">{t('table.noValueHeld')}</span>
+            {noValue.map((c) => (
+              <span key={`decide:${c.name}`} className="proposal-actions">
+                <DraftButton
+                  change={{
+                    kind: 'column.update',
+                    table: table.id,
+                    column: c.name,
+                    no_value_marker: c.proposed_no_value_marker ?? '',
+                  }}
+                  tone="accept"
+                >
+                  {t('table.confirmNoValue', { column: c.label || c.name })}
+                </DraftButton>
+                <DraftButton
+                  change={{
+                    kind: 'column.update',
+                    table: table.id,
+                    column: c.name,
+                    declined_no_value_marker: c.proposed_no_value_marker ?? '',
+                  }}
                   tone="reject"
                 >
                   {t('table.reject')}

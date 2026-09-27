@@ -218,6 +218,37 @@ def _parse(row: list[str | None], types: dict[str, str], per_column: int) -> Col
     )
 
 
+# A placeholder for "no value" is typed as a short token; a longer run of symbols is
+# more likely content (a separator line, an emoticon) of a free-text column.
+NO_VALUE_MAX_LENGTH = 3
+# Written on more than one sampled row: a convention of the column, not a stray.
+NO_VALUE_MIN_ROWS = 2
+
+
+def no_value_marker(column: ColumnProfile) -> ValueCount | None:
+    """The value the column writes instead of NULL, as its sample measures it, or None.
+
+    Decided from what the value is made of and how the column uses it, never from a
+    list of known placeholders:
+
+    - it can name nothing: no letter or digit of any script (only punctuation, symbols,
+      or spaces), and it is short (NO_VALUE_MAX_LENGTH);
+    - it is the only such value the column holds: where several symbols appear (a sign,
+      a direction), they are the column's codes, not the absence of one;
+    - it is repeated (NO_VALUE_MIN_ROWS sampled rows).
+
+    A word or a letter ("N", "none", a one-letter code) is never measured to be one:
+    its counts cannot tell a code from a placeholder. What is found is a proposal,
+    applied once a person confirms it."""
+    blank = [v for v in column.values if not any(ch.isalnum() for ch in v.value)]
+    if len(blank) != 1:
+        return None
+    [found] = blank
+    if len(found.value) > NO_VALUE_MAX_LENGTH or found.count < NO_VALUE_MIN_ROWS:
+        return None
+    return found
+
+
 @dataclass
 class ScanMeter:
     """Where the bytes a table's queries scan are counted, across parallel workers.

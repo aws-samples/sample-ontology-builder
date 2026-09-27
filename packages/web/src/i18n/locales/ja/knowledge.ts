@@ -10,6 +10,8 @@ export default {
     exclusionCleared: '{{table}}: {{column}} の除外ルールを解除',
     exclusionSet: '{{table}}: {{column}} = {{value}} の行をすべての集計から除外',
     exclusionRejected: '{{table}}: {{column}} の除外提案を却下',
+    noValueSet: '値なし表示 → "{{value}}"',
+    noValueDeclined: '値なし表示 "{{value}}" を却下',
     aggregationTo: '計算 → {{aggregation}}',
     targetTo: '対象 → {{column}}',
     filtersTo: '条件 → {{filters}}',
@@ -189,6 +191,14 @@ export default {
     whyHeldBack: '自動で適用しなかった理由: {{reason}}',
     apply: '適用',
     reject: '却下',
+    noValue: '値なし表示 · {{table}}',
+    noValueMeans: '{{column}} の "{{value}}" は値なし',
+    noValueShare: 'サンプル値の {{share}}',
+    noValueWhy:
+      '文字も数字もない短い値が、この列で何度も、その種の値として唯一使われていました。確認すると値なし(NULL)として読みます。',
+    noValueKept:
+      '使っていた値なし表示ですが、今回の分析では測れませんでした。確認すると引き続き値なしとして読みます。',
+    confirm: '確認',
   },
   impact: {
     reading: '反映すると何が変わるかを読んでいます',

@@ -184,7 +184,16 @@ def _snapshot() -> Any:
                 [
                     column("user_id", "bigint", "identifier"),
                     column("country", "string", "code", code_domain="game.countries.code"),
-                    column("channel", "string", "dimension", values=["ad", "organic"]),
+                    column(
+                        "channel",
+                        "string",
+                        "dimension",
+                        values=["ad", "organic"],
+                        # Known to a newer tree only: a measured "no value" proposal.
+                        proposed_no_value_marker="-",
+                        proposed_no_value_share=0.25,
+                        proposed_no_value_marker_by=RUN,
+                    ),
                     column("joined_at", "date", "time"),
                 ],
                 grain="유저 1명",
@@ -202,7 +211,16 @@ def _snapshot() -> Any:
                     column("user_id", "bigint", "identifier"),
                     column("amount", "double", "measure", unit="원"),
                     column("status", "string", "code", values=["paid", "refunded", "test"]),
-                    column("channel", "string", "dimension", values=["ad", "organic"]),
+                    column(
+                        "channel",
+                        "string",
+                        "dimension",
+                        values=["ad", "organic"],
+                        # Known to a newer tree only: a measured "no value" proposal.
+                        proposed_no_value_marker="-",
+                        proposed_no_value_share=0.25,
+                        proposed_no_value_marker_by=RUN,
+                    ),
                     column("paid_at", "timestamp", "time"),
                     column("dt", "string", "time", partition_key=True),
                 ],
@@ -455,6 +473,7 @@ def _write() -> dict[str, Any]:
         [
             ProposalAccept(metric="game.payments.revenue"),
             ColumnUpdate(table="game.payments", column="amount", label="결제 금액"),
+            ColumnUpdate(table="game.payments", column="status", no_value_marker="?"),
             TermUpdate(term="주요 국가", synonyms=["핵심 국가"]),
         ],
     )
@@ -499,6 +518,7 @@ def _write() -> dict[str, Any]:
     )
     changes = [
         MetricUpdate(metric="game.payments.payers", label="결제자 수", clear_divide_by=True),
+        ColumnUpdate(table="game.payments", column="channel", declined_no_value_marker="-"),
         TermAdd(term=term),
     ]
     change = new_change_set(

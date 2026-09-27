@@ -20,6 +20,12 @@ export type ColumnKnowledge = {
   proposed_exclusion?: string | null;
   /** The analysis run that proposed it. */
   proposed_exclusion_by?: string | null;
+  /** The value written instead of NULL, as a person confirmed it. */
+  no_value_marker?: string | null;
+  /** One the analysis measured on the profile, with the share of sampled values it takes. */
+  proposed_no_value_marker?: string | null;
+  proposed_no_value_share?: number | null;
+  proposed_no_value_marker_by?: string | null;
 };
 
 export type TableKnowledge = {
@@ -177,6 +183,10 @@ export type Change =
       label?: string;
       description?: string;
       synonyms?: string[];
+      /** Confirms the value the column writes instead of NULL. */
+      no_value_marker?: string;
+      /** Declines one: the proposal, or the marker in force. */
+      declined_no_value_marker?: string;
     }
   | { kind: 'exclusion.set'; table: string; column: string; value: string | null }
   | { kind: 'exclusion.reject'; table: string; column: string }
@@ -458,6 +468,10 @@ export function describeChange(change: Change, snapshot: KnowledgeSnapshot): str
         change.description !== undefined && t('knowledge:change.descriptionEdited'),
         change.synonyms &&
           t('knowledge:change.synonyms', { list: change.synonyms.join(', ') || none }),
+        change.no_value_marker !== undefined &&
+          t('knowledge:change.noValueSet', { value: change.no_value_marker }),
+        change.declined_no_value_marker !== undefined &&
+          t('knowledge:change.noValueDeclined', { value: change.declined_no_value_marker }),
       ]
         .filter(Boolean)
         .join(', ')}`;
@@ -639,15 +653,19 @@ export function metricUses(metric: MetricKnowledge, column: string): boolean {
 /** Something the latest analysis saw differently, waiting for a person to decide. */
 export type Proposal =
   | { kind: 'metric'; table: TableKnowledge | undefined; metric: MetricKnowledge }
-  | { kind: 'exclusion'; table: TableKnowledge; column: ColumnKnowledge };
+  | { kind: 'exclusion'; table: TableKnowledge; column: ColumnKnowledge }
+  | { kind: 'no_value'; table: TableKnowledge; column: ColumnKnowledge };
 
 /** The analysis run a proposal names; older snapshots did not record it. */
 export function proposedBy(proposal: Proposal): string | null {
-  return (
-    (proposal.kind === 'metric'
-      ? proposal.metric.proposed_by
-      : proposal.column.proposed_exclusion_by) ?? null
-  );
+  switch (proposal.kind) {
+    case 'metric':
+      return proposal.metric.proposed_by ?? null;
+    case 'exclusion':
+      return proposal.column.proposed_exclusion_by ?? null;
+    default:
+      return proposal.column.proposed_no_value_marker_by ?? null;
+  }
 }
 
 export function proposalsOf(tables: TableKnowledge[], metrics: MetricKnowledge[]): Proposal[] {
@@ -660,6 +678,11 @@ export function proposalsOf(tables: TableKnowledge[], metrics: MetricKnowledge[]
       table.columns
         .filter((c) => Boolean(c.proposed_exclusion))
         .map((column) => ({ kind: 'exclusion' as const, table, column })),
+    ),
+    ...tables.flatMap((table) =>
+      table.columns
+        .filter((c) => c.proposed_no_value_marker != null)
+        .map((column) => ({ kind: 'no_value' as const, table, column })),
     ),
   ];
 }
