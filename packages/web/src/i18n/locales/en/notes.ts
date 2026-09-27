@@ -25,17 +25,26 @@ export default {
   },
   between: '{{unit}} from {{start}} to {{end}}',
   later: { day: ' {{n}} days later', week: ' {{n}} weeks later', month: ' {{n}} months later' },
+  periods: { day: '{{n}} days', week: '{{n}} weeks', month: '{{n}} months', year: '{{n}} years' },
   during: {
     each: 'Counted only rows whose {{column}} falls within a {{whose}}{{periods}} period ({{start}}–{{end}}). A row in overlapping periods counts once for each.',
     once: 'Counted only rows whose {{column}} falls within a {{whose}}{{periods}} period ({{start}}–{{end}}). A row in several periods counts once.',
   },
-  groups: { elsewhere: '{{label}}: split into subjects with rows in {{other}} and those without.' },
+  groups: {
+    elsewhere: '{{label}}: split into subjects with rows in {{other}} and those without.',
+    lookback_only:
+      '{{names}}: no rows in the question’s period, so left out. Start the period at {{start}} to see them.',
+    lookback_only_more:
+      '{{names}} and others, {{n}} groups in all: no rows in the question’s period, so left out. Start the period at {{start}} to see them.',
+  },
   metric: { caveat: '{{metric}}: {{text}}' },
   presence: {
     has: '{{measure}}: counted only subjects with rows in {{other}}{{later}}.',
     lacks: '{{measure}}: counted only subjects without rows in {{other}}{{later}}.',
   },
   measure: {
+    period_on: '{{measure}}: the period is counted by {{column}}.',
+    bucket_on: '{{measure}}: {{dimension}} is read by {{column}}, its own date.',
     window: '{{measure}}: counted only rows where {{window}}.',
     gap: '{{measure}}: {{unit}} since the previous row of the same {{per}}, for each row (a subject’s first row left out).',
     between: '{{measure}}: {{between}}, for each row.',
@@ -45,19 +54,49 @@ export default {
     inherited: 'Rows of subjects {{table}} marks {{rule}} are left out of every figure.',
     hidden_rule: 'Rows a rule excludes by data you may not see are left out as well.',
   },
+  rows_in: {
+    partial:
+      'The next period in {{other}} runs to {{end}} but the data ends on {{newest}}: fewer may show as returning.',
+    within: "Rows of {{other}} are read within the question's period ({{start}}–{{end}}) only.",
+    ever: 'Rows of {{other}} are read whatever their period.',
+    undated: '{{other}} has no date, so every row of it was read, whatever the period.',
+    no_subject:
+      'Rows without a {{column}}, if any, belong to no subject, so whether they have rows in {{other}} is unknown: they were left out.',
+  },
   membership: {
     has: 'Counted only {{subject}} with rows in {{other}}{{later}}.',
     lacks: 'Counted only {{subject}} without rows in {{other}}{{later}}.',
   },
   period: {
-    snapshot: 'A snapshot table read over a period may repeat each subject once per day.',
+    snapshot_last: '{{table}} is a daily snapshot: counts are read on the last day of {{each}}.',
+    each_bucket: 'each period',
+    the_period: 'the period',
+    on: 'The period is counted by {{column}}.',
+    snapshot:
+      "Sums over a snapshot table add each day's values; for a balance, ask for the last day.",
     no_data: 'There is no data for {{start}}–{{end}}. The newest data is from {{newest}}.',
     whole: 'No period was given, so every period there is was read.',
     latest: 'No period was given: this is the newest data ({{latest}}).',
+    newest_unmeasured:
+      '{{table}} is too large to measure its newest day again (about {{size}} GB to scan): how far its data goes is as of analysis.',
+    newest_unsized:
+      'The size of {{table}} is unknown, so its newest day was not measured again: how far its data goes is as of analysis.',
   },
   across: {
     axis: '{{a}} and {{b}} were taken as the same breakdown ({{n}} values in common).',
     met: 'The figures of {{tables}} were aggregated apart and met on {{breakdown}}. A value only one side has is left empty.',
+    met_along:
+      'The figures of {{tables}} were aggregated apart and met on {{breakdown}}. Where one side has no rows in a period, its counts and sums are 0 there and other values are left empty.',
+  },
+  empty: {
+    snapshot:
+      '{{table}} is a daily snapshot: a period with no snapshot, if any, is left empty rather than 0, and so is what reads it (the previous value, a moving average).',
+    snapshot_days:
+      '{{table}} is a daily snapshot: of the {{all}} from {{start}} to {{end}}, {{taken}} have a snapshot. A period with no snapshot is left empty rather than 0, and so is what reads it (the previous value, a moving average).',
+    snapshot_average:
+      '{{measure}}: {{table}} is a daily snapshot, and of the {{all}} from {{start}} to {{end}} only {{taken}} have a snapshot, so no {{window}} moving average can be computed. Ask for the values by date or for a shorter window.',
+    after_newest:
+      'The data of {{table}} goes up to {{newest}}: periods after it are left empty rather than 0.',
   },
   shift: {
     previous: 'The period before is {{start}}–{{end}}.',
@@ -69,9 +108,17 @@ export default {
   funnel: {
     steps:
       'In {{tables}}, each subject’s first time at each step was taken; a step counts only when reached after the one before it.',
+    same_day:
+      '{{step}}: written as a day only, so a row on the day of the step before counts as after it.',
+  },
+  filter: {
+    null_kept:
+      '{{column}} {{op}} {{value}}: rows without a {{column}}, if any, are not that value, so they were kept. To leave them out, ask for rows with a {{column}} only.',
   },
   answer: {
     retried: 'The first reading failed and the question was read again: {{reason}}',
     truncated: 'The result was cut at {{limit}} rows. Ask for all of them to see every row.',
+    truncated_newest:
+      'The result was cut at {{limit}} rows: the newest {{limit}} are shown. Ask with a period to see earlier ones.',
   },
 } satisfies Messages<typeof ko>;

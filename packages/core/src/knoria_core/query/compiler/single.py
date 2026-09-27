@@ -46,11 +46,13 @@ from knoria_core.query.compiler.knowledge import (
     newest_day,
     own_conditions,
     own_name,
+    period_column,
     reaches,
+    several_dates,
     table_label,
     tie,
-    time_column,
 )
+from knoria_core.query.compiler.order import finished, newest_kept
 from knoria_core.query.compiler.result import Compiled, CompileError
 from knoria_core.query.compiler.rows import Rows
 from knoria_core.query.notes import Note, note
@@ -113,11 +115,14 @@ class OneTable:
         names: Names,
         *,
         part: bool = False,
+        divided: set[int] | None = None,
     ) -> None:
         self.snapshot = snapshot
         self.spec = spec
         self.base: TableKnowledge = snapshot.table(base_id)
         self.part = part
+        # The measures whose denominator a drill-across aggregates in another part.
+        self.divided = divided or set()
         self.names = names
         self.rows = Rows(snapshot, self.base, names)
         self.notes: list[Note] = []
@@ -129,8 +134,13 @@ class OneTable:
         # SELECT position of each dimension (name columns interleave).
         self.positions: list[int] = []
         self.bin_order: exp.Expression | None = None
-        self.metric_time: str | None = None
-        self.gaps: list[tuple[str, Gap]] = []
+        # The date the question's period is on, when every figure is counted by one;
+        # figures of different dates keep the period inside their own aggregates.
+        self.period_time: str | None = None
+        # A snapshot's figures read on the last day of each period (_snapshot_last).
+        self.snapshot_last = False
+        # Each gap and the measure's own conditions, the rows it is counted between.
+        self.gaps: list[tuple[str, Gap, list[Condition]]] = []
         # The columns the figures count: what "players with no purchase" is about.
         self.counted = {d.column for d in spec.dimensions if d.table == base_id and d.column} | {
             column
@@ -166,8 +176,12 @@ class OneTable:
             self.snapshot, self.base.id, periods.id, during.per, self.counted, "기간을 이을"
         )
         if found:
-            child, subject, key = found
-            on.append(exp.EQ(this=col(alias, child), expression=self.rows.column(subject, key)))
+            on.append(
+                exp.EQ(
+                    this=col(alias, found.other),
+                    expression=self.rows.column(found.table, found.column),
+                )
+            )
         on += [
             exp.GTE(this=day, expression=as_day(periods, during.start, col(alias, during.start))),
             exp.LTE(
@@ -177,7 +191,11 @@ class OneTable:
         on += own_conditions(self.snapshot, periods.id, during.filters, alias)
         said = dict(
             column=labelled(self.snapshot, own.table, own.column),
-            whose=note("whose.same", subject=table_label(self.snapshot, found[1])) if found else "",
+            whose=(
+                note("whose.same", subject=table_label(self.snapshot, found.entity))
+                if found
+                else ""
+            ),
             periods=table_label(self.snapshot, periods.id),
             start=during.start,
             end=during.end,
@@ -223,12 +241,17 @@ class OneTable:
         conditions: list[exp.Expression] = []
         whose = note("all")
         if found:
-            child, subject, key = found
             conditions.append(
-                exp.EQ(this=col(alias, child), expression=self.rows.column(subject, key))
+                exp.EQ(
+                    this=col(alias, found.other),
+                    expression=self.rows.column(found.table, found.column),
+                )
             )
-            whose = note("whose.each", subject=table_label(self.snapshot, subject))
+            whose = note("whose.each", subject=table_label(self.snapshot, found.entity))
         conditions += own_conditions(self.snapshot, table.id, filters, alias)
+        # Picked among the rows the table counts: a row its rules exclude is none of them.
+        conditions += exclusions(self.snapshot, table, alias)
+        conditions += inherited_exclusion_conditions(self.snapshot, table, alias, self.names)
         value = convert(table, column, col(alias, column))
         picked = fragment("max(:v)" if pick == "latest" else "min(:v)", v=value)
         query = exp.select(picked).from_(table_ref(table.database, table.name, alias))
@@ -297,11 +320,14 @@ class OneTable:
             if dimension.rows_in:
                 # Two groups, those with rows in the other table and those without.
                 both = dimension.rows_in.model_copy(update={"present": True})
-                found = join_elsewhere(self.rows, both, self.counted)
+                found = join_elsewhere(self.rows, both, self.counted, self.spec.period)
                 self._output(two_groups(found), name)
                 self.positions.append(len(self.group))
+                # A row of no subject is in neither group.
+                self.where.append(found.known)
                 other = table_label(self.snapshot, dimension.rows_in.table)
                 self.notes.append(note("groups.elsewhere", label=dimension.label, other=other))
+                self.notes += [n for n in (found.said, found.unknown) if n]
                 continue
             if not dimension.column:
                 raise CompileError(f"{dimension.label}: 나눌 컬럼이 없습니다.")
@@ -353,9 +379,12 @@ class OneTable:
 
     # 3. figures -----------------------------------------------------------------------
 
-    def _denominator(self, measure: Measure, metric: MetricKnowledge | None) -> str | None:
-        # A side of a drill-across leaves a denominator of another table to the whole.
-        found = denominator(measure, metric)
+    def _denominator(self, index: int) -> str | None:
+        # A side of a drill-across leaves a denominator of another part to the whole.
+        if index in self.divided:
+            return None
+        measure = self.spec.measures[index]
+        found = denominator(measure, metric_of(self.snapshot, measure))
         if found and self.part and metric_by_id(self.snapshot, found).table != self.base.id:
             return None
         return found
@@ -370,7 +399,6 @@ class OneTable:
             )
             for f in metric.filters
         ]
-        self.metric_time = self.metric_time or metric.time_column
         self.notes.extend(
             note("metric.caveat", metric=metric.label, text=u) for u in metric.unknowns
         )
@@ -383,11 +411,81 @@ class OneTable:
         # Beside other metrics, a metric keeps its filters to itself.
         return aggregate(metric.aggregation, kept_by(conditions, target))
 
+    def _counts_rows(self, measure: Measure, metric) -> bool:
+        """A count of a snapshot's rows counts its subjects once a day. Distinct subjects
+        are counted once whatever the days; a sum may be of what happened each day
+        (today's payments), which does add up across days, or of a balance, which does
+        not: which one is not measured yet, so it is added up and said so."""
+        return (metric.aggregation if metric else measure.aggregation) == "count"
+
+    def _snapshot_key(self) -> str | None:
+        base = self.base
+        if base.role != "snapshot" or not base.temporal_partition_keys:
+            return None
+        return base.temporal_partition_keys[0]
+
+    def _snapshot_last(self) -> exp.Expression | None:
+        """For a snapshot read over several of its days (a period, a trend by its day):
+        the condition that a row is of the last day of its period, joined in; None when
+        one day is read or the table is no snapshot."""
+        spec, base, key = self.spec, self.base, self._snapshot_key()
+        if key is None:
+            return None
+        along = next(
+            (d for d in spec.dimensions if d.time_grain and d.table == base.id and d.column == key),
+            None,
+        )
+        if spec.period is None and along is None:
+            return None
+        alias = self.names("l")
+        keys: list[exp.Expression] = [exp.alias_(fragment("max(:k)", k=col(None, key)), "last")]
+        on: list[exp.Expression] = []
+        if along is not None:
+            keys.insert(0, exp.alias_(grain_of(base, col(None, key), key, along.time_grain), "b"))
+            on.append(
+                exp.EQ(
+                    this=col(alias, "b"),
+                    expression=grain_of(
+                        base, self.rows.column(base.id, key), key, along.time_grain
+                    ),
+                )
+            )
+        days = select(*keys).from_(table_ref(base.database, base.name))
+        if spec.period:
+            days = days.where(
+                partitions_within(base, None, key, spec.period.start, spec.period.end)
+            )
+        if along is not None:
+            days = days.group_by(number(1))
+        self.rows.join(subquery(days, alias), on or [exp.true()])
+        self.snapshot_last = True
+        self.notes.append(
+            note(
+                "period.snapshot_last",
+                table=table_label(self.snapshot, base.id),
+                each=note("period.each_bucket") if along is not None else note("period.the_period"),
+            )
+        )
+        return exp.EQ(this=self.rows.column(base.id, key), expression=col(alias, "last"))
+
     def measures(self) -> None:
         spec = self.spec
-        alone = len(spec.measures) == 1 and not self._denominator(
-            spec.measures[0], metric_of(self.snapshot, spec.measures[0])
+        alone = len(spec.measures) == 1 and not self._denominator(0)
+        times = (
+            [
+                period_column(self.snapshot, self.base, metric_of(self.snapshot, m), spec)
+                for m in spec.measures
+            ]
+            if spec.period and spec.measures
+            else []
         )
+        apart = len(set(times)) > 1
+        needs = any(self._counts_rows(m, metric_of(self.snapshot, m)) for m in spec.measures)
+        last = self._snapshot_last() if needs else None
+        if spec.period and not spec.measures:
+            self.period_time = period_column(self.snapshot, self.base, None, spec)
+        elif times and not apart:
+            self.period_time = times[0]
         for index, measure in enumerate(spec.measures):
             metric = metric_of(self.snapshot, measure)
             own: list[exp.Expression] = [
@@ -411,13 +509,38 @@ class OneTable:
                         later=found.later,
                     )
                 )
+                self.notes += [
+                    n for n in (found.said, found.unknown if not presence.present else None) if n
+                ]
             if measure.window:
                 kept, said = self.window(measure.window)
                 own.append(kept)
                 self.notes.append(note("measure.window", measure=measure.label, window=said))
+            if last is not None and self._counts_rows(measure, metric):
+                # A snapshot's rows are its subjects once a day: counted once, on the
+                # last day of each period read.
+                own.append(last)
+            if apart and spec.period and times[index]:
+                # Counted by its own date, beside figures counted by theirs.
+                own.append(
+                    within(
+                        self.base,
+                        self.rows.alias,
+                        times[index],
+                        spec.period.start,
+                        spec.period.end,
+                    )
+                )
+                self.notes.append(
+                    note(
+                        "measure.period_on",
+                        measure=measure.label,
+                        column=labelled(self.snapshot, self.base.id, times[index]),
+                    )
+                )
             if metric:
                 value = self.metric_value(metric, own, alone)
-                below = self._denominator(measure, metric)
+                below = self._denominator(index)
                 if below:
                     value = ratio(
                         value, self.metric_value(metric_by_id(self.snapshot, below), own, alone)
@@ -437,7 +560,7 @@ class OneTable:
             if measure.table != self.base.id:
                 raise CompileError(f"{measure.label}: 간격은 측정값 테이블의 행 사이에서 셉니다.")
             name = f"gap{len(self.gaps)}"
-            self.gaps.append((name, measure.gap))
+            self.gaps.append((name, measure.gap, measure.filters))
             target = col(self.rows.alias, name)
             self.notes.append(
                 note(
@@ -473,7 +596,9 @@ class OneTable:
             for c, hidden in rules.own
             if not hidden
         ]
-        self.where += inherited_exclusion_conditions(self.snapshot, base, self.rows.alias)
+        self.where += inherited_exclusion_conditions(
+            self.snapshot, base, self.rows.alias, self.names
+        )
         for inherited in rules.inherited:
             if inherited.hidden:
                 continue
@@ -517,6 +642,9 @@ class OneTable:
             subject = table_label(self.snapshot, found.subject)
             code = "membership.has" if rows_in.present else "membership.lacks"
             self.notes.append(note(code, other=other, subject=subject, later=found.later))
+            self.notes += [
+                n for n in (found.said, found.unknown if not rows_in.present else None) if n
+            ]
         for window in spec.windows:
             # Each row's own period: its date from its anchor's date (a purchase from signup).
             kept_rows, said = self.window(window)
@@ -528,15 +656,28 @@ class OneTable:
 
     def period(self) -> None:
         spec, base, alias = self.spec, self.base, self.rows.alias
-        time = self.metric_time or time_column(base, None)
+        time = self.period_time
         if spec.period:
             start, end = spec.period.start, spec.period.end
             if time:
                 self.where.append(within(base, alias, time, start, end))
+                if several_dates(base):
+                    self.notes.append(
+                        note("period.on", column=labelled(self.snapshot, base.id, time))
+                    )
             for key in base.temporal_partition_keys:
                 if key != time:
                     self.where.append(partitions_within(base, alias, key, start, end))
-            if base.role == "snapshot":
+            summed = any(
+                (
+                    metric_of(self.snapshot, m).aggregation
+                    if metric_of(self.snapshot, m)
+                    else m.aggregation
+                )
+                not in {"count", "count_distinct"}
+                for m in spec.measures
+            )
+            if self._snapshot_key() and summed:
                 self.notes.append(note("period.snapshot"))
             newest = newest_day(base)
             if newest and start > newest:
@@ -544,7 +685,12 @@ class OneTable:
                     note("period.no_data", start=str(start), end=str(end), newest=str(newest))
                 )
         elif base.latest_partition and any(
-            d.time_grain and d.table == base.id for d in spec.dimensions
+            d.time_grain
+            and d.table == base.id
+            # A snapshot's trend is over its days; one over another date of its rows (a
+            # signup month) reads the newest day, each subject once.
+            and (self._snapshot_key() is None or d.column == self._snapshot_key())
+            for d in spec.dimensions
         ):
             # A trend without a period is a trend over everything there is.
             self.notes.append(note("period.whole"))
@@ -556,31 +702,72 @@ class OneTable:
     # 5. the query --------------------------------------------------------------------
 
     def source(self) -> exp.Expression:
-        """The table, or its rows each with the time since its subject's row before."""
-        base = self.base
+        """The table, or its rows each with the time since its subject's row before: the
+        row before among those the table's rules and the question's conditions keep (a
+        row they leave out is no row before). The question's period is what is reported,
+        not what is read: the row before may be earlier."""
+        base, spec, snapshot = self.base, self.spec, self.snapshot
         if not self.gaps:
             return self.rows.source()
+        if spec.during or spec.windows or any(m.window for m in spec.measures):
+            raise CompileError(
+                "간격(gap)은 기간 테이블(during)이나 창(window)과 함께 아직 셀 수 없습니다."
+            )
+        read = Rows(snapshot, base, self.names, alias=self.names("g"))
+        kept = [
+            *exclusions(snapshot, base, read.alias),
+            *inherited_exclusion_conditions(snapshot, base, read.alias, self.names),
+        ]
+        kept += [
+            condition(
+                snapshot.table(c.table), c.column, c.op, c.value, ref=read.column(c.table, c.column)
+            )
+            for c in spec.filters
+        ]
+        for rows_in in spec.rows_in:
+            mine = rows_in.table == base.id and not rows_in.filters and not rows_in.date
+            if mine and rows_in.present:
+                continue
+            kept.append(join_elsewhere(read, rows_in, self.counted, spec.period).has)
         between = []
-        for name, gap in self.gaps:
+        for name, gap, filters in self.gaps:
             for c in (gap.by, gap.per):
-                has_column(self.snapshot, base.id, c)
+                has_column(snapshot, base.id, c)
             convert = as_day if gap.unit == "day" else as_time
-            moment = convert(base, gap.by, col("g", gap.by))
+            moment = convert(base, gap.by, col(read.alias, gap.by))
+            own = all_of(
+                [
+                    condition(
+                        snapshot.table(c.table),
+                        c.column,
+                        c.op,
+                        c.value,
+                        ref=read.column(c.table, c.column),
+                    )
+                    for c in filters
+                ]
+            )
+            # A measure's own conditions: the rows before it are those they keep too.
+            partition = "PARTITION BY :p" if own is None else "PARTITION BY :p, :o"
             between.append(
                 aliased(
                     fragment(
-                        "date_diff(:u, lag(:m) OVER (PARTITION BY :p ORDER BY :m), :m)",
+                        f"date_diff(:u, lag(:m) OVER ({partition} ORDER BY :m), :m)",
                         u=string(gap.unit),
                         m=moment,
-                        p=col("g", gap.per),
+                        p=col(read.alias, gap.per),
+                        **({} if own is None else {"o": own}),
                     ),
                     name,
                 )
             )
-        rows = select(exp.Column(this=exp.Star(), table=exp.to_identifier("g")), *between).from_(
-            table_ref(base.database, base.name, "g")
-        )
-        return subquery(rows, self.rows.alias)
+        rows = select(
+            exp.Column(this=exp.Star(), table=exp.to_identifier(read.alias)), *between
+        ).from_(read.source())
+        for join in read.joins:
+            rows = rows.join(join)
+        where = all_of(kept)
+        return subquery(rows.where(where) if where is not None else rows, self.rows.alias)
 
     def query(self) -> exp.Select:
         spec = self.spec
@@ -595,19 +782,21 @@ class OneTable:
         time_positions = [self.positions[i] for i, d in enumerate(spec.dimensions) if d.time_grain]
         if self.part:
             return query
-        if time_positions:
-            # A time series always reads in time order.
-            query = query.order_by(exp.Ordered(this=number(time_positions[0])))
-        elif self.bin_order is not None:
-            query = query.order_by(exp.Ordered(this=self.bin_order))
-        elif not spec.measures:
-            query = query.order_by(exp.Ordered(this=number(1)))
-        elif spec.dimensions:
-            # Rank by the first measure, which follows every dimension and name column.
-            query = query.order_by(
-                exp.Ordered(this=number(len(self.group) + 1), desc=spec.order == "desc")
-            )
-        return query.limit(spec.limit)
+        return finished(
+            query,
+            spec,
+            self.names,
+            # The first measure follows every dimension and name column.
+            rank=len(self.group) + 1 if spec.measures else None,
+            time=time_positions[0] if time_positions else None,
+            fallback=(
+                [exp.Ordered(this=self.bin_order)]
+                if self.bin_order is not None
+                else [exp.Ordered(this=number(1))]
+                if not spec.measures
+                else None
+            ),
+        )
 
     def build(self) -> exp.Select:
         """The stages in order; the query as a tree, for a query around it."""
@@ -626,6 +815,7 @@ class OneTable:
             notes=self.notes,
             code_columns=self.code_columns,
             name_columns=self.name_columns,
+            newest_kept=newest_kept(query),
         )
 
 

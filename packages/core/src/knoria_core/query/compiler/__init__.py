@@ -15,12 +15,19 @@ from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.knowledge.sql import LiteralError, row_rules, without_hidden_rules
-from knoria_core.query.compiler.across import across_query
+from knoria_core.query.compiler.across import across_query, measure_parts
+from knoria_core.query.compiler.fields import refuse_left_out
 from knoria_core.query.compiler.funnel import compile_funnel
-from knoria_core.query.compiler.knowledge import join_path, measure_tables
+from knoria_core.query.compiler.knowledge import (
+    join_path,
+    kept_without_value,
+    measure_tables,
+    named_period,
+)
+from knoria_core.query.compiler.order import newest_kept
 from knoria_core.query.compiler.over import over_query
 from knoria_core.query.compiler.post import needs_post, post_query
-from knoria_core.query.compiler.result import Compiled, CompileError
+from knoria_core.query.compiler.result import Compiled, CompileError, refused_value
 from knoria_core.query.compiler.single import OneTable
 from knoria_core.query.spec import QuerySpec
 from knoria_core.sqltree import Names, render
@@ -29,6 +36,7 @@ __all__ = ["CompileError", "Compiled", "compile_spec", "join_path", "measure_tab
 
 
 def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
+    refuse_left_out(spec)
     try:
         compiled = _compile(snapshot, spec, Names())
         if any(row_rules(snapshot, t).hidden for t in snapshot.tables):
@@ -36,15 +44,16 @@ def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
             # query without the rules only the compiler writes.
             checked = _compile(without_hidden_rules(snapshot), spec, Names())
             compiled = replace(compiled, checked_sql=checked.sql)
-        return compiled
     except LiteralError as error:
-        # A value that does not fit its column (a word for a number): sent back, not run.
-        raise CompileError(f"조건 값이 컬럼의 타입에 맞지 않습니다: {error}") from error
+        # A value that does not fit its column (a word for a number), or no value at all:
+        # sent back, not run.
+        raise refused_value(error) from error
+    return replace(compiled, notes=[*compiled.notes, *kept_without_value(snapshot, spec)])
 
 
 def _finished(built: tuple[exp.Select, Compiled]) -> Compiled:
     query, said = built
-    return replace(said, sql=render(query))
+    return replace(said, sql=render(query), newest_kept=newest_kept(query))
 
 
 def _aggregated(
@@ -52,10 +61,10 @@ def _aggregated(
 ) -> tuple[exp.Select, Compiled]:
     """The measures aggregated by the breakdown, unordered and unlimited: a part of a
     query around it."""
-    tables = measure_tables(snapshot, spec)
-    if len(tables) > 1:
-        return across_query(snapshot, spec, tables, names, whole=False)
-    table = OneTable(snapshot, spec, tables[0], names, part=True)
+    parts = measure_parts(snapshot, spec)
+    if len(parts) > 1 or parts[0][1]:
+        return across_query(snapshot, spec, parts, names, whole=False)
+    table = OneTable(snapshot, spec, parts[0][0], names, part=True)
     query = table.build()
     return query, table.compiled(query)
 
@@ -80,6 +89,7 @@ def _compile(snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names) -> Comp
         # Which ones, not how many: the breakdown's own values, listed.
         if spec.over is not None:
             raise CompileError("안쪽 질의 위에서는 목록만 뽑는 것을 아직 지원하지 않습니다.")
+        named_period(snapshot, spec, [spec.dimensions[0].table])
         table = OneTable(snapshot, spec, spec.dimensions[0].table, names)
         return table.compiled(table.build())
     computed = [m.model_dump(exclude={"label"}) for m in spec.measures]
@@ -98,9 +108,10 @@ def _compile(snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names) -> Comp
         return _finished(
             over_query(snapshot, spec, names, lambda inner: _aggregated(snapshot, inner, names))
         )
-    tables = measure_tables(snapshot, spec)
-    if len(tables) > 1:
-        # Figures kept in different tables meet on their breakdown (drill-across).
-        return _finished(across_query(snapshot, spec, tables, names))
-    table = OneTable(snapshot, spec, tables[0], names)
+    parts = measure_parts(snapshot, spec)
+    if len(parts) > 1 or parts[0][1]:
+        # Figures kept in different tables, or bucketed by different dates of one, meet
+        # on their breakdown (drill-across).
+        return _finished(across_query(snapshot, spec, parts, names))
+    table = OneTable(snapshot, spec, parts[0][0], names)
     return table.compiled(table.build())

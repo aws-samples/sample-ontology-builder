@@ -4,7 +4,9 @@ the counted rows' subject."""
 
 import re
 from datetime import date
+from typing import NamedTuple
 
+from pydantic import BaseModel
 from sqlglot import exp
 
 from knoria_core.knowledge.model import (
@@ -13,9 +15,10 @@ from knoria_core.knowledge.model import (
     MetricKnowledge,
     TableKnowledge,
 )
-from knoria_core.knowledge.sql import condition
+from knoria_core.knowledge.sql import NEGATIVE, condition
 from knoria_core.query.compiler.result import AmbiguousPath, CompileError
-from knoria_core.query.spec import Condition, Measure, QuerySpec
+from knoria_core.query.notes import Note, note
+from knoria_core.query.spec import Condition, Measure, Period, QuerySpec
 from knoria_core.sqltree import column as col
 
 # A label longer than this is a description written as a label: the table's name reads better.
@@ -60,6 +63,57 @@ def measure_tables(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[str]:
                 raise CompileError("비율은 등록된 지표끼리만 계산합니다.")
             tables.append(metric_by_id(snapshot, below).table)
     return list(dict.fromkeys(tables))
+
+
+def named_period(snapshot: KnowledgeSnapshot, spec: QuerySpec, counted: list[str]) -> None:
+    """The date a question's period is named on: a date of the rows it counts (or of the
+    rows elsewhere it reads in the period). A period on a parent's date would leave the
+    counted rows' own time unbounded, and every reading of the period (the partitions
+    read, the period before, a snapshot's last day) is of their own: the parent's date is
+    a condition, read through the join. A metric counted by a date of its own is counted
+    by it: a period named on another date of its table is refused, not left unused."""
+    named = spec.period.column if spec.period else None
+    if named is None:
+        return
+    for measure in spec.measures:
+        metric = metric_of(snapshot, measure)
+        below = denominator(measure, metric)
+        for own in [metric, metric_by_id(snapshot, below) if below else None]:
+            if own is None or own.table != named.table or not own.time_column:
+                continue
+            if own.time_column != named.column:
+                its, asked = (
+                    column_label(snapshot, own.table, c) for c in (own.time_column, named.column)
+                )
+                raise CompileError(
+                    f"{measure.label}: 지표 {own.label}은(는) 제 날짜 {its}(으)로 기간을 세어, "
+                    f"기간을 건 {asked}은(는) 쓰이지 않습니다. {its}(으)로 세려면 period.column을 "
+                    f"비우고, {asked}(으)로 거르려면 조건(filters)에 {asked} between을 적으세요"
+                    f"(기간이 있으면 {its}의 기간도 함께 걸립니다)."
+                )
+    elsewhere = {
+        r.table
+        for r in [
+            *spec.rows_in,
+            *(r for m in spec.measures for r in m.rows_in),
+            *(d.rows_in for d in spec.dimensions if d.rows_in),
+        ]
+    }
+    if named.table not in counted and named.table not in elsewhere:
+        raise CompileError(
+            f"기간을 거는 날짜 {column_label(snapshot, named.table, named.column)}은(는) 세는 "
+            f"행({', '.join(table_label(snapshot, t) for t in counted)})의 날짜가 아닙니다. 그 "
+            "날짜로 거르려면 period.column 대신 조건(filters)에 between으로 적으세요."
+        )
+    has_column(snapshot, named.table, named.column)
+    table = snapshot.table(named.table)
+    if named.column not in _dates(table) + table.temporal_partition_keys:
+        raise CompileError(
+            f"기간을 거는 컬럼 {column_label(snapshot, table.id, named.column)}은(는) 날짜가 "
+            "아닙니다. 날짜 컬럼("
+            + ", ".join(_dates(table) + table.temporal_partition_keys)
+            + ") 중에서 period.column에 적어 주세요."
+        )
 
 
 # Chains of joins looked at, at most, to choose one: beyond them the knowledge is too
@@ -144,11 +198,79 @@ def reaches(snapshot: KnowledgeSnapshot, start: str, goal: str) -> bool:
     return True
 
 
-def time_column(table: TableKnowledge, metric: MetricKnowledge | None) -> str | None:
+def period_column(
+    snapshot: KnowledgeSnapshot,
+    table: TableKnowledge,
+    metric: MetricKnowledge | None,
+    spec: QuerySpec,
+) -> str | None:
+    """The date a figure of `table` is counted by in the question's period: its metric's
+    own, else the one the question named, else the date the rows are broken down by,
+    else the table's one date; a snapshot's rows are the day it was taken (its dated
+    partition). A table of several dates and none of these: asked which, not guessed."""
     if metric and metric.time_column:
         return metric.time_column
-    times = [c.name for c in table.columns if c.role == "time"]
-    return times[0] if times else (table.temporal_partition_keys or [None])[0]
+    grained = [d.column for d in spec.dimensions if d.time_grain and d.table == table.id]
+    return date_of(snapshot, table, spec.period, grained[0] if grained else None)
+
+
+def date_of(
+    snapshot: KnowledgeSnapshot,
+    table: TableKnowledge,
+    period: Period | None,
+    grained: str | None = None,
+) -> str | None:
+    """The date the rows of `table` are in a period by: the one the question named, the
+    date they are broken down by, the day a snapshot was taken, the table's one date."""
+    named = period.column if period else None
+    if named and named.table == table.id:
+        has_column(snapshot, table.id, named.column)
+        return named.column
+    if grained:
+        return grained
+    if table.role == "snapshot" and table.temporal_partition_keys:
+        return table.temporal_partition_keys[0]
+    dates = _dates(table)
+    if len(dates) == 1:
+        return dates[0]
+    if not dates:
+        return (table.temporal_partition_keys or [None])[0]
+    raise CompileError(
+        f"{table_label(snapshot, table.id)}에는 날짜가 여럿이라 기간을 어느 날짜로 셀지 "
+        "정해 주세요("
+        + ", ".join(f"{labelled(snapshot, table.id, c)}={c}" for c in dates)
+        + "): period.column에 적습니다."
+    )
+
+
+def _dates(table: TableKnowledge) -> list[str]:
+    """A table's own dates, its dated partition apart."""
+    return [
+        c.name
+        for c in table.columns
+        if c.role == "time" and not c.partition_key and c.name not in table.temporal_partition_keys
+    ]
+
+
+def several_dates(table: TableKnowledge) -> bool:
+    return len(_dates(table)) > 1
+
+
+def own_trend_date(
+    table: TableKnowledge, metric: MetricKnowledge | None, spec: QuerySpec
+) -> str | None:
+    """The date of `table` a figure is read along when the question's trend is over
+    another of the table's dates: its metric's own (a shipment in the month it shipped,
+    not the month it was ordered). None when the trend is the figure's date, or is not
+    over one date of the table."""
+    along = {
+        d.column for d in spec.dimensions if d.time_grain and not d.rows_in and d.table == table.id
+    }
+    own = metric.time_column if metric else None
+    dates = _dates(table)
+    if len(along) == 1 and own in dates and own not in along and along <= set(dates):
+        return own
+    return None
 
 
 def newest_day(table: TableKnowledge) -> date | None:
@@ -248,6 +370,18 @@ def _same_subject(snapshot: KnowledgeSnapshot, base_id: str, other_id: str) -> s
     return found
 
 
+class Tie(NamedTuple):
+    """How rows of another table belong to the counted rows' subject: the other table's
+    column equals `table`.`column` of the counted rows, their own column wherever they
+    hold one (a row whose parent is missing keeps its key); `entity`: the subject, as
+    it is named to the reader."""
+
+    other: str
+    table: str
+    column: str
+    entity: str
+
+
 def tie(
     snapshot: KnowledgeSnapshot,
     base_id: str,
@@ -255,7 +389,7 @@ def tie(
     subject: str | None,
     counted: set[str],
     purpose: str,
-) -> tuple[str, str, str] | None:
+) -> Tie | None:
     """How rows of another table belong to the counted rows' subject: (the other
     table's column, the subject table, its column). None when nothing ties them.
 
@@ -280,7 +414,7 @@ def tie(
             ),
             (base_id, column),
         )
-        return theirs, *entity
+        return Tie(theirs, base_id, column, entity[0])
     named = {
         join.parent_table
         for join in snapshot.joins
@@ -321,7 +455,7 @@ def tie(
                 + "). 세는 컬럼이나 나누는 기준으로 어느 대상인지 정해 주세요."
             )
         [(mine, theirs)] = preferred
-        return theirs, base_id, mine
+        return Tie(theirs, base_id, mine, base_id)
     nearest = min(c[0] for c in candidates)
     entities = sorted({c[2] for c in candidates if c[0] == nearest})
     if len(entities) > 1:
@@ -331,7 +465,24 @@ def tie(
             + "). 어느 대상 기준인지 정해 주세요."
         )
     _, child, parent_table, parent = min(c for c in candidates if c[0] == nearest)
-    return child, parent_table, parent
+    if parent_table == base_id:
+        return Tie(child, base_id, parent, base_id)
+    # One join from the counted rows to the subject: its key is their own column.
+    own = next(
+        (
+            j.pairs[0][0]
+            for j in snapshot.joins
+            if j.child_table == base_id
+            and j.parent_table == parent_table
+            and len(j.pairs) == 1
+            and j.pairs[0][1] == parent
+            and not j.parent_conditions
+        ),
+        None,
+    )
+    if own is not None:
+        return Tie(child, base_id, own, parent_table)
+    return Tie(child, parent_table, parent, parent_table)
 
 
 def tie_or_refuse(
@@ -341,7 +492,7 @@ def tie_or_refuse(
     subject: str | None,
     counted: set[str],
     purpose: str,
-) -> tuple[str, str, str]:
+) -> Tie:
     found = tie(snapshot, base_id, other_id, subject, counted, purpose)
     if found is None:
         raise CompileError(
@@ -385,3 +536,45 @@ def own_name(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> str | N
         j.parent_table == table_id and column in dict(j.pairs).values() for j in snapshot.joins
     )
     return table.names.get(column) if keyed else None
+
+
+def may_be_empty(table: TableKnowledge, column: str) -> bool:
+    """Whether rows may hold no value in `column`: any but a dated partition's or a
+    verified key's."""
+    found = next((c for c in table.columns if c.name == column), None)
+    if found is None or found.partition_key or column in table.temporal_partition_keys:
+        return False
+    return not (table.key_verified and column in table.key_columns)
+
+
+def kept_without_value(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Note]:
+    """What each "is not" condition of the question keeps: the rows with no value in its
+    column, which are not the value either."""
+    found: list[Condition] = []
+
+    def walk(value: object) -> None:
+        if isinstance(value, Condition):
+            found.append(value)
+        elif isinstance(value, BaseModel):
+            for field in type(value).model_fields:
+                walk(getattr(value, field))
+        elif isinstance(value, list):
+            for inner in value:
+                walk(inner)
+
+    walk(spec)
+    tables = {t.id: t for t in snapshot.tables}
+    notes: list[Note] = []
+    for c in found:
+        table = tables.get(c.table)
+        if c.op not in NEGATIVE or table is None or not may_be_empty(table, c.column):
+            continue
+        said = note(
+            "filter.null_kept",
+            column=column_label(snapshot, c.table, c.column),
+            op=c.op,
+            value=", ".join(c.value) if isinstance(c.value, list) else c.value,
+        )
+        if said not in notes:
+            notes.append(said)
+    return notes

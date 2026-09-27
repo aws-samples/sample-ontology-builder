@@ -29,7 +29,7 @@ from knoria_core.knowledge.sql import (
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.path import PathAnswer
 from knoria_core.query.tooluse import decoded
-from knoria_core.sqltree import render
+from knoria_core.sqltree import Names, render
 from knoria_core.untrusted import BLOCK
 
 SYSTEM = """You write one Trino (Athena) SELECT that answers a business question.
@@ -78,7 +78,7 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             continue
         kept = [
             *exclusions(snapshot, table, "t"),
-            *inherited_exclusion_conditions(snapshot, table, "t"),
+            *inherited_exclusion_conditions(snapshot, table, "t", Names()),
         ]
         if table.role == "snapshot":
             kept += newest_partition(table, "t")
@@ -194,7 +194,8 @@ def write_sql(
         system=system,
         messages=messages,
         toolConfig={"tools": [tool_spec()], "toolChoice": {"tool": {"name": "record_sql"}}},
-        inferenceConfig={"maxTokens": 4000},
+        # Written the same way each time it is asked the same (phase 3 measures what varies).
+        inferenceConfig={"maxTokens": 4000, "temperature": 0},
     )
     usage = response.get("usage", {})
     tokens = {

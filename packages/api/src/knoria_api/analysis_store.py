@@ -62,8 +62,12 @@ class AnalysisRepository(Protocol):
 
 
 def profile_key(run: AnalysisRun, database: str, table: str) -> str:
+    return profile_path(run.project_id, run.source_id, run.id, database, table)
+
+
+def profile_path(project_id: str, source_id: str, run_id: str, database: str, table: str) -> str:
     return (
-        f"projects/{run.project_id}/sources/{run.source_id}/analyses/{run.id}"
+        f"projects/{project_id}/sources/{source_id}/analyses/{run_id}"
         f"/profiles/{database}.{table}.json"
     )
 

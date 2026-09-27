@@ -3,6 +3,7 @@
 import logging
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import date
 from typing import Any
 
@@ -13,6 +14,7 @@ from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.documents.evidence import DocumentEvidence
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.compiler import Compiled, CompileError, compile_spec
+from knoria_core.query.compiler.result import answer_rows
 from knoria_core.query.engines import ModelSpecEngine, SpecEngine, SpecRequest
 from knoria_core.query.intent import IntentError
 from knoria_core.query.notes import Note, note, texts
@@ -151,6 +153,8 @@ def _by_spec(
             failed = (spec, f"쿼리 실행 실패: {error}")
             continue
         result.elapsed_ms["query"] = int((time.monotonic() - started) * 1000)
+        own, said = answer_rows(compiled, rows.rows)
+        rows = replace(rows, rows=own)
         if not attempt and rows.rows and _all_empty(rows.rows, len(spec.measures)):
             # Conditions that miss each other (an id guessed beside a name) leave nothing:
             # read once more before another path tries.
@@ -158,8 +162,14 @@ def _by_spec(
             continue
         if attempt and failed:
             result.notes.append(note("answer.retried", reason=failed[1]))
-        if len(rows.rows) >= spec.limit:
-            result.notes.append(note("answer.truncated", limit=spec.limit))
+        result.notes += said
+        if len(rows.rows) > spec.limit:
+            # Read one row beyond those shown: cut only when there were more. A series
+            # keeps its newest rows, the one beyond them read first.
+            kept = rows.rows[-spec.limit :] if compiled.newest_kept else rows.rows[: spec.limit]
+            rows = replace(rows, rows=kept)
+            cut = "answer.truncated_newest" if compiled.newest_kept else "answer.truncated"
+            result.notes.append(note(cut, limit=spec.limit))
         columns, rendered = _render(spec, compiled, rows, snapshot)
         found = result.model_copy(
             update={

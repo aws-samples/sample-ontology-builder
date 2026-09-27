@@ -21,6 +21,7 @@ from knoria_core.query.intent import to_spec
 from knoria_core.query.notes import texts
 from knoria_core.query.path import Path, PathAnswer
 from knoria_core.query.spec import (
+    ROWS_SHOWN,
     Condition,
     Derived,
     Dimension,
@@ -1816,20 +1817,27 @@ def test_a_share_within_the_only_breakdown_is_sent_back_and_a_cut_answer_says_so
                 ]
             ),
         )
-    many = QueryResult(
-        columns=["d0", "d0_name", "m0"],
-        rows=[["KR", "대한민국", "1"]] * 2,
-        scanned_bytes=0,
-    )
-    result = answer(
-        "국가별 매출",
-        SNAPSHOT,
-        client=FakeModel(by_country(top=Top(n=2)).model_dump(mode="json")),
-        model_id="m",
-        run_sql=lambda *_: many,
-        today=date(2026, 9, 24),
-    )
-    assert any("2행에서 잘렸습니다" in n for n in texts(result.notes))
+
+    def asked(spec: QuerySpec, rows: int):
+        many = QueryResult(
+            columns=["d0", "d0_name", "m0"], rows=[["KR", "대한민국", "1"]] * rows, scanned_bytes=0
+        )
+        return answer(
+            "국가별 매출",
+            SNAPSHOT,
+            client=FakeModel(spec.model_dump(mode="json")),
+            model_id="m",
+            run_sql=lambda *_: many,
+            today=date(2026, 9, 24),
+        )
+
+    # One row beyond those an answer shows came back: there were more.
+    result = asked(by_country(), ROWS_SHOWN + 1)
+    assert len(result.rows) == ROWS_SHOWN
+    assert any(f"{ROWS_SHOWN}행에서 잘렸습니다" in n for n in texts(result.notes))
+    # The top two asked are the answer, not a cut one.
+    result = asked(by_country(top=Top(n=2)), 2)
+    assert not any("잘렸습니다" in n for n in texts(result.notes))
 
 
 def test_a_query_over_another_aggregates_the_rows_the_inner_one_made():
@@ -2310,7 +2318,8 @@ def test_a_list_of_which_ones_and_rows_matched_on_values_measured_the_same():
     from knoria_core.sqltree import column, render
 
     day = render(as_day(SALES, "payment_time", column(None, "x"))).lower()
-    assert day.startswith("try(") and "substr(cast(" in day
+    # Each way of reading it (2026-07-01..., 20260701) is tried, and none is forced.
+    assert day.startswith("coalesce(try(") and day.count("try(") == 2 and "substr(cast(" in day
 
 
 def test_the_share_of_subjects_past_a_line_counts_them_on_the_numerator_alone():
@@ -2406,18 +2415,18 @@ def test_periods_without_rows_are_filled_with_zero_and_carried_by_running_totals
     compile_spec(SNAPSHOT, spec)
     # With no period, from the first period the rows hold to the last.
     compile_spec(SNAPSHOT, spec.model_copy(update={"period": None}))
-    with pytest.raises(CompileError, match="시간 기준 하나로만"):
-        compile_spec(
-            SNAPSHOT,
-            spec.model_copy(
-                update={
-                    "dimensions": [
-                        daily,
-                        Dimension(table="dw.sales", column="country_cd", label="국가"),
-                    ]
-                }
-            ),
-        )
+    # With another breakdown too: every group has every day (test_query_semantics).
+    compile_spec(
+        SNAPSHOT,
+        spec.model_copy(
+            update={
+                "dimensions": [
+                    daily,
+                    Dimension(table="dw.sales", column="country_cd", label="국가"),
+                ]
+            }
+        ),
+    )
 
 
 def test_the_time_between_each_subjects_consecutive_rows_is_aggregated():
@@ -2742,3 +2751,9 @@ def test_an_aggregate_that_is_a_published_metric_is_read_as_that_metric():
     both = Measure(metric="dw.sales.revenue", aggregation="sum", table="dw.sales", label="매출")
     [alone] = settle(SNAPSHOT, by_country(measures=[both])).measures
     assert (alone.metric, alone.aggregation, alone.table) == ("dw.sales.revenue", None, None)
+
+
+def test_the_spec_is_written_and_read_again_the_same_way_each_time():
+    model = FakeModel(by_country().model_dump(mode="json"))
+    to_spec("국가별 매출", SNAPSHOT, model, "m", date(2026, 9, 24))
+    assert model.calls[0]["inferenceConfig"]["temperature"] == 0

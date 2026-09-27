@@ -104,7 +104,28 @@ def guard_sql(
         read.add(_base(table, known, scope))
     _check_columns(statement, known, columns, scope)
     _check_bound(statement, known, columns, scope)
+    _check_shadowing(statement)
     return read
+
+
+def _check_shadowing(statement: exp.Expression) -> None:
+    """Refused if a subquery names a relation as a level around it does and reads a
+    column through that name: the reader cannot tell which rows it meant, and a rule
+    written for the outer rows would compare the inner ones with themselves."""
+    for at in traverse_scope(statement):
+        own = {name.lower() for name in at.selected_sources}
+        around: set[str] = set()
+        outer = at.parent
+        while outer is not None:
+            around |= {name.lower() for name in outer.selected_sources}
+            outer = outer.parent
+        shared = own & around
+        for column in at.columns:
+            if column.table and column.table.lower() in shared:
+                raise Refused(
+                    f"{column.table}이(가) 바깥 쿼리와 안쪽 쿼리에서 같은 이름으로 쓰였습니다. "
+                    "안쪽 테이블의 별칭을 다른 이름으로 바꿔 주세요."
+                )
 
 
 def _base(table: exp.Table, known: dict[str, str], scope: DataScope) -> str:
@@ -154,7 +175,7 @@ def _level(at: Scope, known: dict[str, str], columns: dict[str, set[str]]) -> _L
     # and never selected, stands for nothing here.
     root = at.expression
     selected = (
-        [root.args.get("from"), *(root.args.get("joins") or [])]
+        [root.args.get("from_"), *(root.args.get("joins") or [])]
         if isinstance(root, exp.Select)
         else []
     )
@@ -165,8 +186,12 @@ def _level(at: Scope, known: dict[str, str], columns: dict[str, set[str]]) -> _L
         name = alias.name.lower()
         if name in tables:
             continue
-        # A column list written on the relation names what it makes.
+        # A column list written on the relation names what it makes (with an UNNEST's
+        # ordinality column).
         listed = {c.name.lower() for c in alias.columns}
+        ordinality = relation.args.get("offset") if isinstance(relation, exp.Unnest) else None
+        if listed and isinstance(ordinality, exp.Identifier):
+            listed.add(ordinality.name.lower())
         derived[name] = listed or derived.get(name, set())
     made = set().union(*derived.values())
     outputs: set[str] = set()
@@ -184,6 +209,16 @@ def _made_by(source: object, known: dict[str, str], columns: dict[str, set[str]]
     query = source.expression if isinstance(source, Scope) else None
     if query is None:
         return set()
+    # A column list written on the relation (AS d(a), WITH ORDINALITY AS t(x, n)) names
+    # what it makes, whatever its query calls them.
+    holder = query.parent if isinstance(query.parent, exp.Subquery) else query
+    written = holder.args.get("alias")
+    if isinstance(written, exp.TableAlias) and written.columns:
+        listed = {c.name.lower() for c in written.columns}
+        ordinality = query.args.get("offset") if isinstance(query, exp.Unnest) else None
+        if isinstance(ordinality, exp.Identifier):
+            listed.add(ordinality.name.lower())
+        return listed
     cte = query.parent
     if isinstance(cte, exp.CTE) and isinstance(cte.args.get("alias"), exp.TableAlias):
         listed = {c.name.lower() for c in cte.args["alias"].columns}
