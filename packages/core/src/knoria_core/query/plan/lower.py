@@ -606,95 +606,161 @@ def _day_literal(day: date) -> exp.Expr:
     return cast(string(str(day)), "DATE")
 
 
-def _calendar(ctx: _Lowering, spine: TimeSpine, rows: _Rel) -> exp.Query:
+def _sequence(spine: TimeSpine, low: exp.Expr, high: exp.Expr) -> exp.Expr:
+    return fragment(f"sequence(:lo, :hi, {_STEPS[spine.grain]})", lo=low, hi=high)
+
+
+def _calendar(ctx: _Lowering, spine: TimeSpine) -> exp.Query:
     """Every bucket of the grain from the first to the last: one row `d` (a DATE) each."""
-    step = _STEPS[spine.grain]
+    assert spine.start is not None and spine.end is not None
     unnested = ctx.names("u")
-    if spine.start is not None and spine.end is not None:
-        days = fragment(
-            f"SELECT {unnested}.d FROM UNNEST(sequence(:lo, :hi, {step})) AS {unnested}(d)",
-            lo=_day_literal(spine.start),
-            hi=_day_literal(spine.end),
-        )
-        assert isinstance(days, exp.Query)
-        return days
-    alias, source = _over(ctx, rows, "r")
-    bounds = exp.select(
-        exp.alias_(fragment("min(CAST(:d AS DATE))", d=col(alias, spine.axis)), "low"),
-        exp.alias_(fragment("max(CAST(:d AS DATE))", d=col(alias, spine.axis)), "high"),
-    ).from_(source)
-    ends = ctx.names("b")
     days = fragment(
-        f"SELECT {unnested}.d FROM {ends} CROSS JOIN "
-        f"UNNEST(sequence({ends}.low, {ends}.high, {step})) AS {unnested}(d)"
+        f"SELECT {unnested}.d FROM UNNEST(:s) AS {unnested}(d)",
+        s=_sequence(spine, _day_literal(spine.start), _day_literal(spine.end)),
     )
-    found = days.find(exp.Table)
-    assert found is not None and isinstance(days, exp.Query)
-    found.replace(subquery(bounds, ends))
+    assert isinstance(days, exp.Query)
     return days
 
 
-def _groups(ctx: _Lowering, spine: TimeSpine, rows: _Rel) -> tuple[exp.Query, tuple[str, ...]]:
-    """The groups of the rest of the grain the question's rows hold; over a lookback,
-    each with the first three the buckets read back alone hold, by name, and how many
-    those are (LOOKBACK_ONLY): what the answer leaves out, said beside it."""
-    others = list(spine.groups)
-    _, source = _over(ctx, rows)
-    if spine.question_start is None:
-        return exp.select(*_named(others)).distinct().from_(source), ()
+def _rows_on_calendar(ctx: _Lowering, spine: TimeSpine, rows: _Rel) -> _Rel:
+    """A calendar of one group: every bucket, its row of the figures LEFT JOINed."""
+    periods, r = ctx.names("c"), ctx.names("r")
+    axis = spine.axis
+    on = exp.EQ(this=cast(col(r, axis), "DATE"), expression=col(periods, "d"))
+    source = (
+        exp.Select()
+        .from_(subquery(_calendar(ctx, spine), periods))
+        .join(subquery(rows.query, r), on=on, join_type="LEFT")
+    )
+    had = exp.Case(
+        ifs=[exp.If(this=exp.Is(this=col(r, axis), expression=exp.Null()), true=number(0))],
+        default=number(1),
+    )
+    items = [
+        aliased(col(periods, "d"), c) if c == axis else aliased(col(r, c), c) for c in rows.columns
+    ]
+    query = source.select(*items, aliased(had, HAD))
+    return _Rel(query, (*rows.columns, HAD))
+
+
+def _asked(ctx: _Lowering, spine: TimeSpine, below: _Rel) -> _Rel:
+    """Over a lookback, the groups the question's buckets hold (`asked`), and the first
+    three the buckets read back alone hold, by name, and how many those are
+    (LOOKBACK_ONLY): what the answer leaves out, said beside it. Windows over the rows,
+    no second reading of them."""
+    assert spine.question_start is not None
+    groups = list(spine.groups)
+    by = _named(groups)
     start = _day_literal(spine.question_start)
-    asked = fragment(
-        "max(CASE WHEN :t IS NULL OR CAST(:t AS DATE) >= :s THEN 1 ELSE 0 END)",
-        t=col(None, spine.axis),
-        s=start,
+    asked = exp.Window(
+        this=fragment(
+            "max(CASE WHEN :t IS NULL OR CAST(:t AS DATE) >= :s THEN 1 ELSE 0 END)",
+            t=col(None, spine.axis),
+            s=start,
+        ),
+        partition_by=by,
     )
-    flagged = (
-        exp.select(*_named(others), aliased(asked, "asked"))
-        .from_(source)
-        .group_by(*(number(p) for p in range(1, len(others) + 1)))
-    )
-    shown = [f"{d}_name" if f"{d}_name" in others else d for d in others if not d.endswith("_name")]
+    flagged = _extended(ctx, below, [("asked", asked)])
+    shown = [f"{d}_name" if f"{d}_name" in groups else d for d in groups if not d.endswith("_name")]
     labels: list[exp.Expr] = [
         exp.Coalesce(this=cast(col(None, d), "VARCHAR"), expressions=[string("NULL")])
         for d in shown
     ]
     label = labels[0] if len(labels) == 1 else exp.ConcatWs(expressions=[string(" / "), *labels])
-    ranked = exp.select(
-        *_named(others),
-        col(None, "asked"),
-        aliased(label, "g"),
-        aliased(
-            exp.Window(
-                this=exp.RowNumber(),
-                partition_by=[col(None, "asked")],
-                order=exp.Order(expressions=[exp.Ordered(this=label.copy())]),
-            ),
-            "rk",
+    rank = exp.Window(
+        this=exp.Anonymous(this="dense_rank", expressions=[]),
+        partition_by=[col(None, "asked")],
+        order=exp.Order(
+            expressions=[exp.Ordered(this=label.copy()), *(exp.Ordered(this=g) for g in by)]
         ),
-    ).from_(subquery(flagged, ctx.names("q")))
-    *first, many = LOOKBACK_ONLY
-    named = exp.select(
-        *_named(others),
-        col(None, "asked"),
-        *(
-            aliased(
-                exp.Window(
-                    this=fragment(
-                        "max(CASE WHEN asked = 0 AND rk = :n THEN g END)", n=number(n + 1)
-                    )
-                ),
-                c,
-            )
-            for n, c in enumerate(first)
-        ),
-        aliased(exp.Window(this=fragment("sum(1 - asked)")), many),
-    ).from_(subquery(ranked, ctx.names("q")))
-    groups = (
-        exp.select(*_named([*others, *LOOKBACK_ONLY]))
-        .from_(subquery(named, ctx.names("q")))
-        .where(exp.EQ(this=col(None, "asked"), expression=number(1)))
     )
-    return groups, LOOKBACK_ONLY
+    ranked = _extended(ctx, flagged, [("g", label), ("rk", rank)])
+    *first, many = LOOKBACK_ONLY
+    named = [
+        (
+            c,
+            exp.Window(
+                this=fragment("max(CASE WHEN asked = 0 AND rk = :n THEN g END)", n=number(n + 1))
+            ),
+        )
+        for n, c in enumerate(first)
+    ]
+    counted = exp.Coalesce(
+        this=exp.Window(this=fragment("max(CASE WHEN asked = 0 THEN rk END)")),
+        expressions=[number(0)],
+    )
+    said = _extended(ctx, ranked, [*named, (many, counted)])
+    kept = _where(ctx, said, exp.EQ(this=col(None, "asked"), expression=number(1)))
+    columns = tuple(c for c in kept.columns if c not in ("asked", "g", "rk"))
+    _, source = _over(ctx, kept)
+    return _Rel(exp.Select(expressions=_named(columns)).from_(source), columns)
+
+
+def _exploded(ctx: _Lowering, spine: TimeSpine, rows: _Rel) -> tuple[_Rel, tuple[str, ...]]:
+    """Every bucket for every group of the rows, read in one pass over them: each group's
+    first row carries the calendar, every row its own bucket, and the rows are grouped
+    back by group and bucket (a row of no date stays one, off the calendar)."""
+    axis = spine.axis
+    below = rows
+    carried: tuple[str, ...] = ()
+    if spine.question_start is not None and spine.groups:
+        below = _asked(ctx, spine, rows)
+        carried = LOOKBACK_ONLY
+    r, unnested = ctx.names("r"), ctx.names("x")
+    if spine.start is not None and spine.end is not None:
+        low, high = _day_literal(spine.start), _day_literal(spine.end)
+    else:
+        # No period: from the rows' first bucket to their last.
+        whole: list[tuple[str, exp.Expr]] = [
+            ("lo", exp.Window(this=fragment("min(CAST(:d AS DATE))", d=col(None, axis)))),
+            ("hi", exp.Window(this=fragment("max(CAST(:d AS DATE))", d=col(None, axis)))),
+        ]
+        below = _extended(ctx, below, whole)
+        low, high = col(r, "lo"), col(r, "hi")
+    first = exp.Window(
+        this=exp.RowNumber(),
+        partition_by=_named(spine.groups),
+        order=exp.Order(expressions=[exp.Ordered(this=col(None, axis))]),
+    )
+    numbered = _extended(ctx, below, [("rn", first)])
+    own = exp.Array(expressions=[col(r, axis)])
+    # With no period, a group of rows of no date has no calendar (no first bucket).
+    first_row: exp.Expr = exp.EQ(this=col(r, "rn"), expression=number(1))
+    if spine.start is None:
+        first_row = exp.and_(first_row, exp.not_(exp.Is(this=low.copy(), expression=exp.Null())))
+    calendar = fragment(
+        "CASE WHEN :first THEN concat(:s, :own) ELSE :own END",
+        first=first_row,
+        s=_sequence(spine, low, high),
+        own=own,
+    )
+    day = col(unnested, "d")
+    matched = exp.NullSafeEQ(this=day.copy(), expression=col(r, axis))
+    figures = [c for c in rows.columns if c != axis and c not in spine.groups]
+    items: list[exp.Expr] = [
+        aliased(cast(day, "DATE"), axis),
+        *(aliased(col(r, g), g) for g in spine.groups),
+        *(
+            aliased(exp.Max(this=exp.Case(ifs=[exp.If(this=matched.copy(), true=col(r, f))])), f)
+            for f in figures
+        ),
+        aliased(
+            exp.Max(
+                this=exp.Case(ifs=[exp.If(this=matched.copy(), true=number(1))], default=number(0))
+            ),
+            HAD,
+        ),
+        *(aliased(exp.Max(this=col(r, c)), c) for c in carried),
+    ]
+    unnest = fragment(f"SELECT 1 FROM UNNEST(:a) AS {unnested}(d)", a=calendar).args["from_"].this
+    query = (
+        exp.Select(expressions=items)
+        .from_(subquery(numbered.query, r))
+        .join(unnest, join_type="CROSS")
+        .group_by(*(number(p) for p in range(1, len(spine.groups) + 2)))
+    )
+    columns = (axis, *spine.groups, *figures, HAD, *carried)
+    return _Rel(query, columns), carried
 
 
 def _taken(ctx: _Lowering, spine: TimeSpine, figure: SpineFigure) -> exp.Query:
@@ -715,22 +781,17 @@ def _taken(ctx: _Lowering, spine: TimeSpine, figure: SpineFigure) -> exp.Query:
 
 
 def _spine(ctx: _Lowering, spine: TimeSpine) -> _Rel:
-    """Every bucket for every group, the figures of the rows below LEFT JOINed on it;
-    where a figure has no row, §2.3's rule: 0 for an adding figure the data covers,
-    else NULL. A row of no date is kept after the calendar's."""
+    """Every bucket for every group, the figures of the rows below aligned on it; where a
+    figure has no row, §2.3's rule: 0 for an adding figure the data covers, else NULL. A
+    row of no date is kept after the calendar's. The rows below are read once."""
     rows = _relation(ctx, spine.input)
+    if spine.groups or spine.start is None:
+        aligned, carried = _exploded(ctx, spine, rows)
+    else:
+        aligned, carried = _rows_on_calendar(ctx, spine, rows), ()
     axis = spine.axis
-    periods = ctx.names("c")
-    source = exp.Select().from_(subquery(_calendar(ctx, spine, rows), periods))
-    r = ctx.names("r")
-    on: list[exp.Expr] = [exp.EQ(this=cast(col(r, axis), "DATE"), expression=col(periods, "d"))]
-    carried: tuple[str, ...] = ()
-    groups = ctx.names("o")
-    if spine.groups:
-        values, carried = _groups(ctx, spine, rows)
-        source = source.join(subquery(values, groups), join_type="CROSS")
-        on += [exp.NullSafeEQ(this=col(r, g), expression=col(groups, g)) for g in spine.groups]
-    source = source.join(subquery(rows.query, r), on=exp.and_(*on), join_type="LEFT")
+    a = ctx.names("a")
+    source = exp.Select().from_(subquery(aligned.query, a))
     taken: dict[str, str] = {}
     for f in spine.figures:
         day = f.coverage.taken
@@ -738,57 +799,42 @@ def _spine(ctx: _Lowering, spine: TimeSpine) -> _Rel:
             alias = taken[day.table.id] = ctx.names("k")
             source = source.join(
                 subquery(_taken(ctx, spine, f), alias),
-                on=exp.EQ(this=col(alias, "d"), expression=col(periods, "d")),
+                on=exp.EQ(this=col(alias, "d"), expression=col(a, axis)),
                 join_type="LEFT",
             )
-    none = exp.Is(this=col(r, axis), expression=exp.Null())
+    none = exp.EQ(this=col(a, HAD), expression=number(0))
     figures = {f.name: f for f in spine.figures}
     items: list[exp.Expr] = []
     for c in rows.columns:
-        if c == axis:
-            items.append(aliased(col(periods, "d"), c))
-        elif c in spine.groups:
-            items.append(aliased(col(groups, c), c))
-        elif c in figures:
-            f = figures[c]
-            covered = _covered(f, col(periods, "d"), taken)
-            empty: exp.Expr = exp.Null()
-            if f.adds:
-                empty = (
-                    number(0)
-                    if covered is None
-                    else exp.Case(ifs=[exp.If(this=covered, true=number(0))])
-                )
-            items.append(
-                aliased(exp.Case(ifs=[exp.If(this=none.copy(), true=empty)], default=col(r, c)), c)
+        found = figures.get(c)
+        if found is None:
+            if c != axis and c not in spine.groups:
+                raise PlanBug("bug.node", node="TimeSpine", detail=f"{c} is no key and no figure")
+            items.append(aliased(col(a, c), c))
+            continue
+        covered = _covered(found, col(a, axis), taken)
+        empty: exp.Expr = exp.Null()
+        if found.adds:
+            empty = (
+                number(0)
+                if covered is None
+                else exp.Case(ifs=[exp.If(this=covered, true=number(0))])
             )
-        else:
-            raise PlanBug("bug.node", node="TimeSpine", detail=f"{c} is no key and no figure")
+        items.append(
+            aliased(exp.Case(ifs=[exp.If(this=none.copy(), true=empty)], default=col(a, c)), c)
+        )
     flags = [
         aliased(
             number(1)
-            if (covered := _covered(f, col(periods, "d"), taken)) is None
+            if (covered := _covered(f, col(a, axis), taken)) is None
             else exp.Case(ifs=[exp.If(this=covered, true=number(1))], default=number(0)),
             covered_name(f.name),
         )
         for f in spine.figures
     ]
-    had = exp.Case(ifs=[exp.If(this=none.copy(), true=number(0))], default=number(1))
-    items += [*flags, aliased(had, HAD), *(aliased(col(groups, c), c) for c in carried)]
+    items += [*flags, aliased(col(a, HAD), HAD), *(aliased(col(a, c), c) for c in carried)]
     columns = (*rows.columns, *(covered_name(f.name) for f in spine.figures), HAD, *carried)
-    query: exp.Query = source.select(*items)
-    if spine.start is None:
-        # The rows of no date, off the calendar: answer rows all the same.
-        dateless = ctx.names("r")
-        undated = exp.select(
-            *_named(rows.columns, dateless),
-            *(aliased(number(1), covered_name(f.name)) for f in spine.figures),
-            aliased(number(1), HAD),
-            *(aliased(exp.Null(), c) for c in carried),
-        ).from_(subquery(rows.query, dateless))
-        undated = undated.where(exp.Is(this=col(dateless, axis), expression=exp.Null()))
-        query = exp.union(query, undated, distinct=False)
-    return _Rel(query, columns)
+    return _Rel(source.select(*items), columns)
 
 
 def _covered(f: SpineFigure, bucket_day: exp.Expr, taken: dict[str, str]) -> exp.Expr | None:
