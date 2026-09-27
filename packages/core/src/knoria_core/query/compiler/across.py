@@ -23,6 +23,7 @@ from knoria_core.query.compiler.knowledge import (
     measure_tables,
     metric_by_id,
     metric_of,
+    named_period,
     own_trend_date,
     period_column,
     reaches,
@@ -106,6 +107,7 @@ def measure_parts(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Part]:
     """The parts the measures are aggregated in, a ratio's denominator apart when it is
     of another part, in order."""
     tables = measure_tables(snapshot, spec)
+    named_period(snapshot, spec, tables)
     parts: list[Part] = []
     for measure in spec.measures:
         if measure.derive is not None:
