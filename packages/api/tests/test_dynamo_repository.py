@@ -148,3 +148,64 @@ def test_a_knowledge_version_number_is_claimed_once(repo):
     knowledge.release(version)
     knowledge.claim(version.model_copy(update={"origin": "another"}))
     assert [v.origin for v in knowledge.list("p")] == ["another"]
+
+
+def test_a_chat_a_newer_release_wrote_loads_and_is_written_back_whole(repo):
+    import json
+
+    from knoria_api.chat_store import DynamoChatRepository
+
+    term = {
+        "term": "주요 국가",
+        "meaning": "한국과 일본",
+        "source": "",
+        "added_by": "alice",
+        "added_at": "2026-09-27T00:00:00Z",
+        # Fields of a newer release, on the knowledge a proposal carries.
+        "future_flag": True,
+    }
+    refers = [{"table": "game_dw.sales_txn", "column": "guid", "future_note": "x"}]
+    now = "2026-09-27T00:00:00Z"
+    newer = {
+        "id": "chat-1",
+        "project_id": "p",
+        "started_by": "alice",
+        "started_at": now,
+        "updated_at": now,
+        "title": "t",
+        "messages": [
+            {
+                "role": "assistant",
+                "text": "제안합니다",
+                "at": now,
+                "proposal": {
+                    "summary": "용어",
+                    "changes": [
+                        {"kind": "term.add", "term": term},
+                        {"kind": "term.update", "term": "주요 국가", "refers": refers},
+                    ],
+                },
+            }
+        ],
+    }
+    boto3.resource("dynamodb").Table(TABLE).put_item(
+        Item={
+            "PK": "PROJECT#p",
+            "SK": "CHAT#chat-1",
+            "started_by": "alice",
+            "chat": json.dumps(newer),
+        }
+    )
+    chats = DynamoChatRepository(TABLE)
+    [listed] = chats.list("p", "alice")
+    read = chats.get("p", "chat-1")
+    assert read == listed
+    chats.put(read)
+    item = (
+        boto3.resource("dynamodb")
+        .Table(TABLE)
+        .get_item(Key={"PK": "PROJECT#p", "SK": "CHAT#chat-1"})
+    )
+    [added, updated] = json.loads(item["Item"]["chat"])["messages"][0]["proposal"]["changes"]
+    assert added["term"]["future_flag"] is True
+    assert updated["refers"][0]["future_note"] == "x"
