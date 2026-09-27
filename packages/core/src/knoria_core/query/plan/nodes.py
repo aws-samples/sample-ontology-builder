@@ -422,8 +422,9 @@ class TimeSpine(Part):
     """Every bucket of a calendar for every group of the question's rows, the figures
     aligned to it: the one node that makes a plan SpineAligned. `start`, `end`: the first
     and last buckets (None: the rows' first and last). `question_start`: the buckets
-    before it are read back only (their groups are no answer's, named beside it). A
-    row of no date is kept, off the calendar."""
+    before it are read back only (their groups are no answer's, named beside it), from
+    a Combine of the question's part and the lookback's, or from one part reading both
+    (rewrite.share_scans). A row of no date is kept, off the calendar."""
 
     input: Project | Combine
     axis: str
@@ -437,8 +438,12 @@ class TimeSpine(Part):
     def __post_init__(self) -> None:
         if not isinstance(self.input, Combine) and not is_part(self.input):
             _refuse(self, "a calendar aligns a part or a Combine of parts")
-        if isinstance(self.input, Combine) != (self.question_start is not None):
-            _refuse(self, "the buckets read back are a Combine's lookback part")
+        if isinstance(self.input, Combine) and self.question_start is None:
+            _refuse(self, "a Combine is of the buckets read back before the question's")
+        if self.question_start is not None and not (
+            self.start is not None and self.start < self.question_start
+        ):
+            _refuse(self, "the buckets read back are before the question's, on the calendar")
         if (self.start is None) != (self.end is None):
             _refuse(self, "a calendar has both ends or neither")
 

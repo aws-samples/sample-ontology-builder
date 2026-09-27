@@ -166,7 +166,8 @@ def test_the_answer_s_figures_read_the_question_s_buckets_only_once_trimmed():
     refuses(lambda: Trim(input=back, start=date(2026, 6, 1)), "question's buckets start")
     trimmed = Trim(input=back, start=JULY.start)
     assert Derive(input=Rows(input=trimmed), figures=share).input.input is trimmed
-    refuses(lambda: _spine(shown, question_start=JULY.start), "lookback part")
+    refuses(lambda: _spine(shown, question_start=JULY.start), "before the question's")
+    refuses(lambda: _spine(Combine(parts=(shown, shown))), "read back before")
     refuses(lambda: Combine(parts=(shown,)), "two or more parts")
     other = replace(shown, outputs=(replace(shown.outputs[0], sql_type="BIGINT"),))
     refuses(lambda: Combine(parts=(shown, other)), "same outputs")

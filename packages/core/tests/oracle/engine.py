@@ -93,6 +93,9 @@ class Outcome:
 
 # phase1 (query/compiler) or plan (query/plan).
 COMPILER = os.environ.get("KNORIA_ORACLE_COMPILER", "phase1")
+# KNORIA_ORACLE_REWRITE=0: the plan compiler's plans as made, no rewrite (§2.5: every
+# rewrite passes the survey with it on and off).
+REWRITE = os.environ.get("KNORIA_ORACLE_REWRITE", "1") != "0"
 
 
 class Unplanned(Exception):
@@ -116,7 +119,7 @@ def execute(
     a series keeps its newest rows)."""
     if (compiler or COMPILER) == "plan":
         try:
-            planned = compile_plan(snapshot, spec, today_is=date(2026, 9, 27))
+            planned = compile_plan(snapshot, spec, today_is=date(2026, 9, 27), rewrite=REWRITE)
         except PlanRefusal as error:
             if error.code == "plan.unplanned":
                 raise Unplanned(error.params["field"]) from error

@@ -97,13 +97,13 @@ def spec(measures, dimensions, period=FEB_MAR, **fields) -> QuerySpec:
     )
 
 
-def compiled(asked: QuerySpec, knowledge=KNOWN) -> PlanCompiled:
-    return compile_plan(knowledge, asked, today_is=T)
+def compiled(asked: QuerySpec, knowledge=KNOWN, rewrite=True) -> PlanCompiled:
+    return compile_plan(knowledge, asked, today_is=T, rewrite=rewrite)
 
 
-def answer(asked: QuerySpec, rows=ROWS_OF, knowledge=KNOWN):
+def answer(asked: QuerySpec, rows=ROWS_OF, knowledge=KNOWN, rewrite=True):
     """The answer's rows and what the columns carried after them say."""
-    c = compiled(asked, knowledge)
+    c = compiled(asked, knowledge, rewrite)
     ran = [list(r) for r in _ran(loaded(knowledge, rows), c.sql)]
     own, said = answer_rows(c, ran)
     return [tuple(_plain(v) for v in r) for r in own], said
@@ -137,7 +137,7 @@ def test_a_lookback_is_read_inside_and_cut_before_a_share_is_taken():
     # B, of January only, is no answer row, and the answer says so.
     assert [n.code for n in said] == ["groups.lookback_only"]
     assert said[0].params["names"] == "B" and said[0].params["start"] == "2026-01-01"
-    c = compiled(asked)
+    c = compile_plan(KNOWN, asked, today_is=T, rewrite=False)
     # The shape is §2.3's order: Combine(question, lookback) -> calendar -> window -> trim
     # -> the question's rows -> the share.
     [combine] = nodes(c, Combine)

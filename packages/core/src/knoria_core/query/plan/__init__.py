@@ -28,6 +28,7 @@ from knoria_core.query.plan.nodes import Filter, Limit, Part, Plan, Sort, TimeSp
 from knoria_core.query.plan.periods import LOCAL_ZONE, today
 from knoria_core.query.plan.render import derive_notes, describe, explain_text
 from knoria_core.query.plan.resolve import resolve
+from knoria_core.query.plan.rewrite import share_scans
 from knoria_core.query.plan.single import plan_single
 from knoria_core.query.spec import QuerySpec
 from knoria_core.sqltree import render
@@ -97,12 +98,17 @@ def compile_plan(
     *,
     today_is: date | None = None,
     question: str | None = None,
+    rewrite: bool = True,
 ) -> PlanCompiled:
     """`today_is`: the calendar's today (default: today in LOCAL_ZONE); `question`: the
-    words a stated period's quote must be in."""
+    words a stated period's quote must be in; `rewrite`: off, the plan as it was made
+    (every rewrite is checked with it on and off)."""
     bound = resolve(snapshot, spec, today=today_is or today(), question=question)
     plan = plan_derived(bound) if made_after(bound) else plan_single(bound)
     check_plan(plan, bound)
+    if rewrite:
+        plan = share_scans(plan)
+        check_plan(plan, bound)
     lowered = lower(plan)
     hidden = any(f.hidden for f in _filters(plan))
     checked = lower(plan, drop_hidden=True) if hidden else None
