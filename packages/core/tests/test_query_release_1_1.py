@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from knoria_core.query.compiler import compile_spec
-from knoria_core.query.spec import Condition, Dimension, Measure, Period, QuerySpec
+from knoria_core.query.spec import Condition, Dimension, Gap, Measure, Period, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import column, join, run, snapshot, table
@@ -260,3 +260,25 @@ def test_a_sum_of_rows_of_no_value_is_empty_on_the_calendar_or_off_it(fill):
     # 7/3 has a purchase of no amount: not known, not 0; 7/4 has none: 0.
     days = [(date(2026, 7, 3), None), (date(2026, 7, 4), 0.0)]
     assert run(PAYING, spec, PAYING_ROWS) == (days if fill else days[:1])
+
+
+def test_rows_of_no_subject_are_no_subject_s_rows_before_or_after():
+    rows = {
+        "g.members": [("p1", date(2026, 1, 1))],
+        "g.pay": [
+            (date(2026, 7, 1), None, "ios", 1.0),
+            (date(2026, 7, 9), None, "ios", 1.0),
+            (date(2026, 7, 2), "p1", "ios", 1.0),
+            (date(2026, 7, 4), "p1", "ios", 1.0),
+        ],
+    }
+    gap = Measure(
+        table="g.pay",
+        aggregation="avg",
+        label="간격",
+        gap=Gap(by="paid_on", per="player_id"),
+    )
+    spec = QuerySpec(answerable=True, measures=[gap], period=JULY)
+    # p1 paid again 2 days later; the two purchases of no player are no one's.
+    assert run(PAYING, spec, rows) == [(2.0,)]
+    assert "measure.gap_no_subject" in [n.code for n in compile_spec(PAYING, spec).notes]

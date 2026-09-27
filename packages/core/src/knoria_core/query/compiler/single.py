@@ -47,6 +47,7 @@ from knoria_core.query.compiler.knowledge import (
     has_column,
     join_path,
     labelled,
+    may_be_empty,
     metric_by_id,
     metric_of,
     name_lookup,
@@ -608,6 +609,10 @@ class OneTable:
                     unit=note(f"unit.{measure.gap.unit}"),
                 )
             )
+            if may_be_empty(self.base, measure.gap.per):
+                self.notes.append(
+                    note("measure.gap_no_subject", measure=measure.label, per=measure.gap.per)
+                )
         if measure.between:
             target, said = self.between(measure.between)
             self.notes.append(note("measure.between", measure=measure.label, between=said))
@@ -791,12 +796,14 @@ class OneTable:
                     for c in filters
                 ]
             )
-            # A measure's own conditions: the rows before it are those they keep too.
+            # A measure's own conditions: the rows before it are those they keep too. A row
+            # of no subject is no one's row before or after: it has no gap.
             partition = "PARTITION BY :p" if own is None else "PARTITION BY :p, :o"
             between.append(
                 aliased(
                     fragment(
-                        f"date_diff(:u, lag(:m) OVER ({partition} ORDER BY :m), :m)",
+                        f"CASE WHEN :p IS NOT NULL THEN date_diff(:u, lag(:m) OVER "
+                        f"({partition} ORDER BY :m), :m) END",
                         u=string(gap.unit),
                         m=moment,
                         p=col(read.alias, gap.per),
