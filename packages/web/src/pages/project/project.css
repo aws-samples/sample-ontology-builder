@@ -1206,6 +1206,51 @@
   stroke-linejoin: round;
 }
 
+/* Several lines: fixed hues in series order, validated as a set on the dark surface. */
+.answer-chart-line[data-series='0'],
+.answer-chart-legend [data-series='0'] {
+  --series: #3987e5;
+}
+
+.answer-chart-line[data-series='1'],
+.answer-chart-legend [data-series='1'] {
+  --series: #d95926;
+}
+
+.answer-chart-line[data-series='2'],
+.answer-chart-legend [data-series='2'] {
+  --series: #199e70;
+}
+
+.answer-chart-line[data-series] {
+  stroke: var(--series);
+}
+
+.answer-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0;
+  padding: 0;
+  color: var(--muted);
+  font-size: 11px;
+  list-style: none;
+}
+
+.answer-chart-legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.answer-chart-legend li::before {
+  width: 12px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--series);
+  content: '';
+}
+
 .answer-chart-peak {
   fill: var(--brand);
 }
