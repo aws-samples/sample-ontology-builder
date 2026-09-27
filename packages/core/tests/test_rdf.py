@@ -80,3 +80,13 @@ def test_any_code_and_column_name_make_graphs_that_are_written_and_read_back(cod
     known = snapshot(code, column)
     _round_trip(ontology_graph(known))
     _round_trip(mapping_graph(known))
+
+
+def test_a_code_in_korean_keeps_its_iri_and_one_with_a_space_is_written_and_read():
+    from knoria_core.knowledge.rdf import _segment
+
+    # IRIs hold Unicode: a Korean code is its own segment, as it was before.
+    assert _segment("term_01") == "term_01"
+    assert _segment("a b") == "a%20b" and _segment("50%") == "50%25"
+    # A control character beyond ASCII is no IRI character: encoded.
+    assert _segment("a\x85b") == "a%C2%85b"

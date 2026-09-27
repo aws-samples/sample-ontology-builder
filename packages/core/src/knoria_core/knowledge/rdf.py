@@ -37,8 +37,26 @@ def _local(text: str) -> str:
 
 def _segment(text: str) -> str:
     """A name from the data (a code, a column) as one IRI segment, whatever it holds: a
-    space, a slash or Korean is percent-encoded, a name of letters, digits and _ stays."""
-    return quote(text, safe="-_.")
+    space, a reserved character (/ # ? …) or % is percent-encoded; letters, digits, _ - .
+    ~ and anything beyond ASCII (Korean) stay, as IRIs hold them, so a code's IRI is
+    the one it had before any of it needed encoding."""
+    return "".join(c if _iri_char(c) else quote(c, safe="-_.~") for c in text)
+
+
+# RFC 3987 ucschar: the characters beyond ASCII an IRI holds as they are (controls,
+# private use and noncharacters are encoded like any reserved character).
+_UCSCHAR = (
+    (0xA0, 0xD7FF),
+    (0xF900, 0xFDCF),
+    (0xFDF0, 0xFFEF),
+    *((plane << 16, (plane << 16) + 0xFFFD) for plane in range(1, 14)),
+    (0xE1000, 0xEFFFD),
+)
+
+
+def _iri_char(c: str) -> bool:
+    code = ord(c)
+    return any(low <= code <= high for low, high in _UCSCHAR)
 
 
 def table_class(snapshot: KnowledgeSnapshot, table_id: str) -> URIRef:
