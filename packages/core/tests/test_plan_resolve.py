@@ -15,13 +15,12 @@ from knoria_core.query.spec import (
     ColumnRef,
     Condition,
     Dimension,
-    Gap,
+    During,
     Measure,
     Period,
     PlanSpec,
     QuerySpec,
     RelativePeriod,
-    Window,
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -330,31 +329,17 @@ def test_a_condition_the_knowledge_cannot_read_as_written_is_refused(condition, 
 
 
 def test_a_shape_the_plan_does_not_compute_yet_is_refused_naming_its_field():
-    gap = QuerySpec(
-        answerable=True,
-        measures=[
-            amount(),
-            Measure(
-                table="dw.orders",
-                aggregation="avg",
-                label="간격",
-                gap=Gap(by="ordered_on", per="user_id"),
-            ),
-        ],
-    )
-    assert refused("plan.unplanned", gap, kind=Unsupported).params == {"field": "measures[1].gap"}
     during = QuerySpec(
         answerable=True,
         measures=[amount()],
-        windows=[
-            Window(
-                column=ColumnRef(table="dw.orders", column="ordered_on"),
-                anchor=ColumnRef(table="dw.users", column="signup_on"),
-                end_days=7,
-            )
-        ],
+        during=During(
+            column=ColumnRef(table="dw.orders", column="ordered_on"),
+            table="dw.users",
+            start="signup_on",
+            end="signup_on",
+        ),
     )
-    assert refused("plan.unplanned", during, kind=Unsupported).params == {"field": "windows"}
+    assert refused("plan.unplanned", during, kind=Unsupported).params == {"field": "during"}
 
 
 def test_figures_of_two_tables_are_bound_as_a_part_each_met_on_the_breakdown():

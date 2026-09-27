@@ -45,10 +45,13 @@ from knoria_core.query.plan.nodes import (
 from knoria_core.query.plan.resolve import resolve
 from knoria_core.query.plan.single import plan_single
 from knoria_core.query.spec import (
+    Between,
     ColumnRef,
     Condition,
+    DatePoint,
     Derived,
     Dimension,
+    During,
     Gap,
     InnerQuery,
     Measure,
@@ -607,6 +610,41 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
             spec(dimensions=[Dimension(table=orders, column="status", label="x")], top=Top(n=1))
         ),
         _refusal(spec(measures=[amount(gap=Gap(by="ordered_on", per="user_id"))])),
+        _refusal(
+            spec(
+                measures=[amount()],
+                during=During(
+                    column=ORDERED_ON, table="dw.users", start="signup_on", end="signup_on"
+                ),
+            )
+        ),
+        _refusal(
+            spec(
+                measures=[
+                    Measure(
+                        metric="dw.orders.ordered",
+                        label="x",
+                        gap=Gap(by="ordered_on", per="user_id"),
+                    )
+                ]
+            )
+        ),
+        _refusal(
+            spec(
+                measures=[
+                    Measure(
+                        table=orders,
+                        aggregation="avg",
+                        label="x",
+                        gap=Gap(by="ordered_on", per="user_id"),
+                        between=Between(
+                            start=DatePoint(table=orders, column="ordered_on"),
+                            end=DatePoint(table=orders, column="shipped_on"),
+                        ),
+                    )
+                ]
+            )
+        ),
         *_derived_refusals(),
         *_elsewhere_refusals(),
         *_over_refusals(),
