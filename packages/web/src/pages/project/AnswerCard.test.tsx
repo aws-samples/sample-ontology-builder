@@ -294,6 +294,11 @@ test('a time axis with another dimension draws one line per group, never one lin
   expect(legend).toHaveTextContent('B');
 });
 
+test('four groups are four lines, as many as the chart tells apart', () => {
+  const { container } = render(<AnswerCard question={monthly(['A', 'B', 'C', 'D'])} />);
+  expect(container.querySelectorAll('.answer-chart-line')).toHaveLength(4);
+});
+
 test('too many groups for lines to be told apart are shown as the table', () => {
   const { container } = render(<AnswerCard question={monthly(['A', 'B', 'C', 'D', 'E'])} />);
   expect(container.querySelector('.answer-chart')).toBeNull();

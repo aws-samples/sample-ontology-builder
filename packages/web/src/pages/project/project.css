@@ -1206,10 +1206,13 @@
   stroke-linejoin: round;
 }
 
-/* Several lines: fixed hues in series order, validated as a set on the dark surface. */
+/*
+ * Several lines: fixed hues in series order, validated all-pairs (colour-vision and
+ * normal-vision separation, contrast) on the dark surface. No five hues pass together.
+ */
 .answer-chart-line[data-series='0'],
 .answer-chart-legend [data-series='0'] {
-  --series: #3987e5;
+  --series: #0072b2;
 }
 
 .answer-chart-line[data-series='1'],
@@ -1220,6 +1223,11 @@
 .answer-chart-line[data-series='2'],
 .answer-chart-legend [data-series='2'] {
   --series: #199e70;
+}
+
+.answer-chart-line[data-series='3'],
+.answer-chart-legend [data-series='3'] {
+  --series: #9085e9;
 }
 
 .answer-chart-line[data-series] {
