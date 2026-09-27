@@ -44,7 +44,21 @@ run = ["uv run pytest -q", "pnpm -r test"]
 
 [tasks.model-smoke]
 description = "Send the configured model every request the code sends it, tool schemas included; a deploy needs it to pass"
-run = "uv run python scripts/model_smoke.py"
+run = [
+  "uv run python scripts/model_smoke.py",
+  # The commit the check passed on: deploy-app deploys only that commit, with nothing uncommitted.
+  "git diff --quiet HEAD || (echo 'model-smoke: uncommitted changes, the check ran on no commit' && exit 1)",
+  "git rev-parse HEAD > .model-smoke-ok",
+]
+
+[tasks.deploy-app]
+description = "Deploy the app stack alone, the commit the model smoke check passed on"
+depends = ["model-smoke"]
+run = [
+  "test \"$(cat .model-smoke-ok)\" = \"$(git rev-parse HEAD)\" && git diff --quiet HEAD || (echo 'deploy-app: HEAD is not the commit model-smoke passed on' && exit 1)",
+  "pnpm --filter @knoria/web build",
+  "cd packages/infra && pnpm exec cdk deploy Knoria-App --exclusively --require-approval broadening --outputs-file cdk-outputs.json < /dev/null",
+]
 
 [tasks.e2e]
 description = "Run the browser smoke tests (own in-memory API and web server)"
