@@ -84,6 +84,7 @@ export default {
   funnel: {
     steps:
       '{{tables}}で対象ごとに各ステップを最初に行った時を見て、前のステップの後に行ったものだけを到達として数えました。',
+    same_day: '{{step}}: 日付だけのため、前の段階と同じ日なら後に行ったものとして数えました。',
   },
   filter: {
     null_kept:

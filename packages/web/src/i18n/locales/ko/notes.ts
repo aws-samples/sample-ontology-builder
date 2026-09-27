@@ -108,6 +108,7 @@ export default {
   funnel: {
     steps:
       '{{tables}}에서 대상마다 단계별로 처음 한 때를 보고, 앞 단계 뒤에 한 단계만 도달로 셌습니다.',
+    same_day: '{{step}}: 날짜만 있어, 앞 단계와 같은 날이면 그 뒤에 한 것으로 셌습니다.',
   },
   filter: {
     null_kept:
