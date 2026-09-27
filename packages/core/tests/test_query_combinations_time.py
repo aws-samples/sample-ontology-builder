@@ -282,6 +282,39 @@ def test_a_lookback_adds_no_row_to_the_months_of_rows_unless_they_are_filled():
     ]
 
 
+@pytest.mark.parametrize("lookback", [False, True])
+def test_each_table_s_months_after_its_own_newest_day_are_empty_beside_another_s(lookback):
+    # The sales are held to the question's end, the visits only to 2/10.
+    held = snapshot(
+        [
+            SALES.model_copy(update={"newest_date": "2026-03-31"}),
+            VISITS.model_copy(update={"newest_date": "2026-02-10"}),
+        ],
+        metrics=[REVENUE],
+    )
+    rows = {
+        "x.sales": [sale(date(2026, m, 5), "KR", 10.0 * m) for m in (1, 2, 3)],
+        "x.visits": [(date(2026, 1, 9), "u1")],
+    }
+    visits = Measure(table="x.visits", aggregation="count", label="방문")
+    back = [Measure(label="직전", derive=Derived(op="previous", of=1))] if lookback else []
+    jan_mar = Period(start=date(2026, 1, 1), end=date(2026, 3, 31))
+    asked = spec([REV, visits, *back], [by("month")], jan_mar)
+    # February, of no visit, holds the visits' newest day: 0. March is after it: empty.
+    found = run(held, asked, rows)
+    assert [(str(row[0])[:10], *row[1:3]) for row in found] == [
+        ("2026-01-01", 10.0, 1),
+        ("2026-02-01", 20.0, 0),
+        ("2026-03-01", 30.0, None),
+    ]
+    if lookback:
+        assert [row[3] for row in found] == [0, 1, 0]
+    said = [n for n in compile_spec(held, asked).notes if n.code == "empty.after_newest"]
+    assert [n.text for n in said] == [
+        "visits의 데이터는 2026-02-10까지라, 그 뒤 기간의 값은 0이 아니라 빈칸입니다."
+    ]
+
+
 # A daily snapshot whose key is verified: a user is one row on each day, not one row.
 DAILY = DAILY_USERS.model_copy(update={"key_columns": ["base_dt", "guid"], "key_verified": True})
 TAKEN = snapshot([DAILY])
