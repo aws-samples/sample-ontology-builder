@@ -45,6 +45,7 @@ from knoria_core.query.compiler.empty import (
 )
 from knoria_core.query.compiler.knowledge import (
     denominator,
+    earliest_day,
     has_column,
     join_path,
     labelled,
@@ -62,7 +63,7 @@ from knoria_core.query.compiler.knowledge import (
     tie,
 )
 from knoria_core.query.compiler.order import finished, newest_kept
-from knoria_core.query.compiler.result import Compiled, CompileError
+from knoria_core.query.compiler.result import Compiled, CompileError, Point
 from knoria_core.query.compiler.rows import Rows
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Between, Condition, Dimension, Gap, Measure, QuerySpec, Window
@@ -70,6 +71,7 @@ from knoria_core.sqltree import (
     Names,
     aliased,
     all_of,
+    any_of,
     fragment,
     number,
     render,
@@ -158,6 +160,8 @@ class OneTable:
         self.times: list[str] = []
         # Each gap and the measure's own conditions, the rows it is counted between.
         self.gaps: list[tuple[str, Gap, list[Condition]]] = []
+        # The dates picked among another table's rows, each with its check (Point).
+        self.points: list[Point] = []
         # The columns the figures count: what "players with no purchase" is about.
         self.counted = {d.column for d in spec.dimensions if d.table == base_id and d.column} | {
             column
@@ -274,11 +278,59 @@ class OneTable:
         query = exp.select(picked).from_(table_ref(table.database, table.name, alias))
         kept = all_of(conditions)
         query = query.where(kept) if kept is not None else query
+        self.points.append(self._any_picked(table, column, filters, convert))
         return query.subquery(), note(
             f"point.{pick}",
             whose=whose,
             table=table_label(self.snapshot, table.id),
             column=said,
+        )
+
+    def _any_picked(
+        self,
+        table: TableKnowledge,
+        column: str,
+        filters: list[Condition],
+        convert: Callable[[TableKnowledge, str, exp.Expression], exp.Expression],
+    ) -> Point:
+        """Whether a date picked among the table's rows can be picked for anyone: a row
+        its conditions and rules keep, holding the date. Asked only when an answer says
+        nothing (query/answer.py): a date of no row leaves every row without one."""
+        alias = self.names("a")
+        kept = [
+            *own_conditions(self.snapshot, table.id, filters, alias),
+            *exclusions(self.snapshot, table, alias),
+            *inherited_exclusion_conditions(self.snapshot, table, alias, self.names),
+            exp.not_(
+                exp.Is(this=convert(table, column, col(alias, column)), expression=exp.Null())
+            ),
+        ]
+        one = (
+            exp.select(number(1))
+            .from_(table_ref(table.database, table.name, alias))
+            .where(all_of(kept))
+            .limit(1)
+        )
+        check = select(aliased(fragment("count(*)"), "n")).from_(subquery(one, self.names("e")))
+        said = ", ".join(
+            f"{labelled(self.snapshot, table.id, c.column)} {c.op}"
+            + (
+                f" {', '.join(c.value) if isinstance(c.value, list) else c.value}"
+                if c.value
+                else ""
+            )
+            for c in filters
+        )
+        where = dict(
+            table=table_label(self.snapshot, table.id),
+            column=labelled(self.snapshot, table.id, column),
+        )
+        return Point(
+            table=table.id,
+            sql=render(check),
+            said=note("point.none", conditions=said, **where)
+            if said
+            else note("point.none_any", **where),
         )
 
     def window(self, window: Window) -> tuple[exp.Expression, Note]:
@@ -365,6 +417,7 @@ class OneTable:
                 self.bin_order = self.bin_order or fragment("min(:r)", r=ref)
                 ref = bins(ref, dimension.bins)
             if dimension.time_grain:
+                self._timed(dimension)
                 ref = grain_of(
                     self.snapshot.table(dimension.table),
                     ref,
@@ -400,6 +453,18 @@ class OneTable:
             if own:
                 self._output(self.rows.column(dimension.table, own), f"{name}_name")
                 self.name_columns[name] = own
+
+    def _timed(self, dimension: Dimension) -> None:
+        """A time bucket is of a date or a time: another column has no periods to cut."""
+        column = next(
+            c for c in self.snapshot.table(dimension.table).columns if c.name == dimension.column
+        )
+        if column.role != "time" and not column.type.lower().startswith(("date", "timestamp")):
+            said = labelled(self.snapshot, dimension.table, dimension.column)
+            raise CompileError(
+                f"{dimension.label}: {said}은(는) 날짜가 아니라 시간 단위(time_grain)로 나누지 "
+                "않습니다. 날짜 컬럼을 고르거나 time_grain을 비우세요."
+            )
 
     def _output(self, value: exp.Expression, name: str) -> None:
         """A grouped output column."""
@@ -543,6 +608,9 @@ class OneTable:
             self.period_time = period_column(self.snapshot, self.base, None, spec)
         elif times and not apart:
             self.period_time = times[0]
+        # The conditions of the rows each figure counts (None: every row the question
+        # keeps).
+        counted: list[list[exp.Expression] | None] = []
         for index, measure in enumerate(spec.measures):
             metric = metric_of(self.snapshot, measure)
             own: list[exp.Expression] = [
@@ -613,7 +681,16 @@ class OneTable:
                     )
             else:
                 value, kept = self.ad_hoc(measure, own), own
+            # A snapshot's count reads the last day of its period, but the groups are of
+            # every day's rows (a group of none that day counts 0).
+            chosen = [c for c in kept if c is not last]
+            counted.append(None if metric and self._denominator(index) else chosen)
             self.select.append(aliased(self.when_empty(index, value, kept), f"m{index}"))
+        if counted and all(counted):
+            # Every figure keeps to rows of its own: a group none of them counts is no group
+            # of the answer, whether one figure is asked or several (a metric asked alone
+            # keeps its filters' rows the same way).
+            self.where.append(exp.paren(any_of([all_of(k) for k in counted if k])))
 
     def ad_hoc(self, measure: Measure, own: list[exp.Expression]) -> exp.Expression:
         if measure.aggregation is None:
@@ -643,6 +720,12 @@ class OneTable:
         if measure.between:
             target, said = self.between(measure.between)
             self.notes.append(note("measure.between", measure=measure.label, between=said))
+        if target is None and measure.aggregation not in {"count", "first", "last"}:
+            # Its own conditions would give it the 1 each kept row counts as: a constant.
+            raise CompileError(
+                f"{measure.label}: {measure.aggregation}에는 값을 읽을 컬럼(column)이 필요합니다. "
+                "행 수를 세려면 count를 쓰세요."
+            )
         if own:
             target = kept_by(own, target)
         if measure.aggregation in {"first", "last"}:
@@ -771,10 +854,19 @@ class OneTable:
             )
             if self._snapshot_key() and summed:
                 self.notes.append(note("period.snapshot"))
-            newest = newest_day(base)
+            newest, earliest = newest_day(base), earliest_day(base)
             if newest and start > newest:
                 self.notes.append(
                     note("period.no_data", start=str(start), end=str(end), newest=str(newest))
+                )
+            if earliest and end < earliest:
+                # Before the table's first partition: nothing there is known, not 0.
+                self.notes.append(
+                    note(
+                        "empty.before_earliest",
+                        table=table_label(self.snapshot, base.id),
+                        earliest=str(earliest),
+                    )
                 )
         elif base.latest_partition and any(
             d.time_grain
@@ -910,6 +1002,7 @@ class OneTable:
             code_columns=self.code_columns,
             name_columns=self.name_columns,
             newest_kept=newest_kept(query),
+            points=self.points,
         )
 
 

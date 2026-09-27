@@ -7,6 +7,7 @@ import { Match, Template } from 'aws-cdk-lib/assertions';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { AppStack } from '../src/stacks/app-stack.js';
 import { DataStack } from '../src/stacks/data-stack.js';
+import { EdgeStack, REQUESTS_PER_IP_PER_5_MIN } from '../src/stacks/edge-stack.js';
 import { GraphStack } from '../src/stacks/graph-stack.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -15,6 +16,7 @@ const env = { account: '123456789012', region: 'ap-northeast-2' };
 let data: Template;
 let graph: Template;
 let app: Template;
+let edge: Template;
 
 beforeAll(() => {
   const web = mkdtempSync(path.join(tmpdir(), 'knoria-web-'));
@@ -23,8 +25,13 @@ beforeAll(() => {
   const cdk = new App({ context: { 'aws:cdk:bundling-stacks': [] } });
   const dataStack = new DataStack(cdk, 'Data', { env });
   const graphStack = new GraphStack(cdk, 'Graph', { env });
+  const edgeStack = new EdgeStack(cdk, 'Edge', {
+    env: { ...env, region: 'us-east-1' },
+    crossRegionReferences: true,
+  });
   const appStack = new AppStack(cdk, 'App', {
     env,
+    crossRegionReferences: true,
     repoRoot,
     table: dataStack.table,
     artifacts: dataStack.artifacts,
@@ -41,10 +48,12 @@ beforeAll(() => {
     },
     webAssetPath: web,
     localOrigins: ['http://localhost:4400'],
+    webAclArn: edgeStack.webAclArn,
   });
   data = Template.fromStack(dataStack);
   graph = Template.fromStack(graphStack);
   app = Template.fromStack(appStack);
+  edge = Template.fromStack(edgeStack);
 });
 
 describe('data', () => {
@@ -65,6 +74,25 @@ describe('data', () => {
         },
       }),
     });
+  });
+
+  test('only uploads lose their old versions, 30 days after they expire', () => {
+    const rules = Object.values(data.findResources('AWS::S3::Bucket')).flatMap(
+      (b) => b.Properties.LifecycleConfiguration?.Rules ?? [],
+    );
+    const forgetting = rules.filter(
+      (r) => r.NoncurrentVersionExpiration || r.NoncurrentVersionExpirationInDays,
+    );
+    expect(forgetting).toEqual([
+      {
+        Prefix: 'uploads/',
+        ExpirationInDays: 7,
+        NoncurrentVersionExpiration: { NoncurrentDays: 30 },
+        Status: 'Enabled',
+      },
+    ]);
+    // Every rule is scoped to uploads/: none reaches the rest of the bucket.
+    expect(rules.map((r) => r.Prefix)).toEqual(['uploads/']);
   });
 
   test('the table is protected and has the user index', () => {
@@ -203,6 +231,13 @@ describe('app', () => {
     expect(api).not.toContain('sts:AssumeRole');
     expect(api).not.toContain('neptune-db');
     expect(api).not.toContain('glue:DeleteDatabase');
+    expect(api).not.toContain('athena:ListQueryExecutions');
+    // The worker erasing a deleted project finds its older query results by the history.
+    const erase = app.findResources('AWS::IAM::Policy');
+    const [eraseCsv] = Object.entries(erase).filter(([id]) => id.startsWith('EraseCsvDatabases'));
+    expect(JSON.stringify(eraseCsv[1].Properties.PolicyDocument)).toContain(
+      'athena:BatchGetQueryExecution',
+    );
     app.hasResourceProperties('AWS::Lambda::Function', {
       Handler: 'knoria_api.lambda_handler.handler',
       Environment: {
@@ -332,6 +367,57 @@ describe('app', () => {
     }
   });
 
+  test('every response of the distribution carries the security headers, behind the web ACL', () => {
+    const [distribution] = Object.values(app.findResources('AWS::CloudFront::Distribution'));
+    const config = distribution.Properties.DistributionConfig;
+    // Read across regions from the edge stack, not written in.
+    expect(JSON.stringify(config.WebACLId)).toContain('ExportsReader');
+    const [policyId] = Object.keys(app.findResources('AWS::CloudFront::ResponseHeadersPolicy'));
+    for (const behavior of [config.DefaultCacheBehavior, ...config.CacheBehaviors]) {
+      expect(behavior.ResponseHeadersPolicyId).toEqual({ Ref: policyId });
+    }
+    app.hasResourceProperties('AWS::CloudFront::ResponseHeadersPolicy', {
+      ResponseHeadersPolicyConfig: Match.objectLike({
+        SecurityHeadersConfig: {
+          StrictTransportSecurity: {
+            AccessControlMaxAgeSec: 365 * 24 * 3600,
+            IncludeSubdomains: true,
+            Override: true,
+          },
+          ContentTypeOptions: { Override: true },
+          FrameOptions: { FrameOption: 'DENY', Override: true },
+          ReferrerPolicy: { ReferrerPolicy: 'strict-origin-when-cross-origin', Override: true },
+          ContentSecurityPolicy: { ContentSecurityPolicy: Match.anyValue(), Override: true },
+        },
+      }),
+    });
+  });
+
+  test('the content security policy is enforced and names what the app reaches', () => {
+    const [policy] = Object.values(app.findResources('AWS::CloudFront::ResponseHeadersPolicy'));
+    const config = policy.Properties.ResponseHeadersPolicyConfig;
+    // Enforced, not report-only, and no Reporting-Endpoints: no custom header at all.
+    expect(config.CustomHeadersConfig).toBeUndefined();
+    const csp = JSON.stringify(config.SecurityHeadersConfig.ContentSecurityPolicy);
+    for (const directive of [
+      "script-src 'self';",
+      "style-src 'self';",
+      "frame-ancestors 'none';",
+      "object-src 'none';",
+      'https://cognito-idp.ap-northeast-2.amazonaws.com ',
+      '.auth.ap-northeast-2.amazoncognito.com',
+      // Violations go to the API by report-uri alone, the policy's last directive.
+      "form-action 'self'; report-uri /api/csp-report\"",
+    ]) {
+      expect(csp).toContain(directive);
+    }
+    // A report-to group would make Chrome skip report-uri.
+    expect(csp).not.toContain('report-to');
+    expect(csp).not.toContain('unsafe-inline');
+    expect(csp).not.toContain('unsafe-eval');
+    expect(csp).not.toContain('*');
+  });
+
   test('the local dev server is an allowed OAuth callback', () => {
     app.hasResourceProperties('AWS::Cognito::UserPoolClient', {
       CallbackURLs: Match.arrayWith(['http://localhost:4400/']),
@@ -369,5 +455,67 @@ describe('graph', () => {
         Match.objectLike({ FromPort: 8182, ToPort: 8182, SourceSecurityGroupId: Match.anyValue() }),
       ],
     });
+  });
+});
+
+describe('edge', () => {
+  test('the web ACL is for CloudFront and admits what no rule blocks', () => {
+    edge.hasResourceProperties('AWS::WAFv2::WebACL', {
+      Scope: 'CLOUDFRONT',
+      DefaultAction: { Allow: {} },
+    });
+  });
+
+  test('bad addresses, bursts, known bad inputs and the common attacks are blocked', () => {
+    const [acl] = Object.values(edge.findResources('AWS::WAFv2::WebACL'));
+    const rules = acl.Properties.Rules as Array<Record<string, any>>;
+    expect(rules.map((r) => [r.Priority, r.Name])).toEqual([
+      [0, 'AWSManagedRulesAmazonIpReputationList'],
+      [1, 'RequestsPerIp'],
+      [2, 'AWSManagedRulesKnownBadInputsRuleSet'],
+      [3, 'AWSManagedRulesCommonRuleSet'],
+    ]);
+    expect(rules[1].Statement.RateBasedStatement).toEqual({
+      Limit: REQUESTS_PER_IP_PER_5_MIN,
+      EvaluationWindowSec: 300,
+      AggregateKeyType: 'IP',
+    });
+    expect(rules[1].Action).toEqual({ Block: { CustomResponse: { ResponseCode: 429 } } });
+    for (const rule of [rules[0], rules[2], rules[3]]) {
+      expect(rule.OverrideAction).toEqual({ None: {} });
+      expect(rule.Statement.ManagedRuleGroupStatement.VendorName).toBe('AWS');
+    }
+  });
+
+  test('a large API body is counted, not blocked', () => {
+    const [acl] = Object.values(edge.findResources('AWS::WAFv2::WebACL'));
+    const common = (acl.Properties.Rules as Array<Record<string, any>>).find(
+      (r) => r.Name === 'AWSManagedRulesCommonRuleSet',
+    );
+    expect(common?.Statement.ManagedRuleGroupStatement.RuleActionOverrides).toEqual([
+      { Name: 'SizeRestrictions_BODY', ActionToUse: { Count: {} } },
+    ]);
+  });
+
+  test('CSP reports skip the common rule set, and only they do', () => {
+    const [acl] = Object.values(edge.findResources('AWS::WAFv2::WebACL'));
+    const rules = acl.Properties.Rules as Array<Record<string, any>>;
+    const common = rules.find((r) => r.Name === 'AWSManagedRulesCommonRuleSet');
+    expect(common?.Statement.ManagedRuleGroupStatement.ScopeDownStatement).toEqual({
+      NotStatement: {
+        Statement: {
+          ByteMatchStatement: {
+            FieldToMatch: { UriPath: {} },
+            PositionalConstraint: 'EXACTLY',
+            SearchString: '/api/csp-report',
+            TextTransformations: [{ Priority: 0, Type: 'NONE' }],
+          },
+        },
+      },
+    });
+    // Bad addresses, bursts and known bad inputs still apply to them.
+    for (const rule of rules.filter((r) => r.Name !== 'AWSManagedRulesCommonRuleSet')) {
+      expect(JSON.stringify(rule)).not.toContain('csp-report');
+    }
   });
 });

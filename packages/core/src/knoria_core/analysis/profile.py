@@ -13,6 +13,7 @@ set is bisected until the unreadable columns are isolated.
 
 import logging
 import re
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -216,6 +217,126 @@ def _parse(row: list[str | None], types: dict[str, str], per_column: int) -> Col
         values_complete=distinct_count <= per_column,
         values=values,
     )
+
+
+# A placeholder for "no value" is typed as a short token; a longer run of symbols is
+# more likely content (a separator line, an emoticon) of a free-text column.
+NO_VALUE_MAX_LENGTH = 3
+# Written on more than one sampled row: a convention of the column, not a stray.
+NO_VALUE_MIN_ROWS = 2
+
+
+def _content(value: str) -> bool:
+    return any(ch.isalnum() for ch in value)
+
+
+def names_nothing(value: str) -> bool:
+    """A value that can name nothing: no letter or digit of any script, and short
+    (NO_VALUE_MAX_LENGTH): what a column writes for "no value", never a key or a code
+    two columns could share. The character class of no_value_marker, value by value."""
+    return len(value) <= NO_VALUE_MAX_LENGTH and not _content(value)
+
+
+# names_nothing as a regular expression both Athena (Trino) and DuckDB read.
+NAMES_NOTHING_PATTERN = f"^[^\\p{{L}}\\p{{N}}]{{0,{NO_VALUE_MAX_LENGTH}}}$"
+
+
+# A column has a shape when the values holding a digit are at least DOMINANT_SHARE of
+# its sample. Of the large column's listed values, each
+# once: they are a sample of its distinct values, where one frequent value would weigh
+# as much as the rows of hundreds. Of a column whose every value is listed, of its
+# distinct values or of its rows, the other at least HALF_SHARE: a few codes and one
+# placeholder among them, or many codes and one written on many rows, are not both a
+# rare value's share and a common value's.
+DOMINANT_SHARE = 0.9
+HALF_SHARE = 0.5
+
+
+def _kind(ch: str) -> str | None:
+    """A character's kind of content: "a" a letter, "9" a digit (of any script), None
+    for anything else (punctuation, symbols, spaces: how a value is written, not what)."""
+    category = unicodedata.category(ch)
+    return "a" if category[0] == "L" else "9" if category[0] == "N" else None
+
+
+def kinds(value: str) -> frozenset[str]:
+    """The kinds of content a value is made of: letters, digits, or both."""
+    return frozenset(k for k in map(_kind, value) if k is not None)
+
+
+@dataclass(frozen=True)
+class Shape:
+    """What a column's values hold, as its sample measures it: a digit, when nearly every
+    one of them contains one (numbers, and ids like U12345 or A-0012). A value with no
+    digit (a word among them) does not fit. Letters are not part of it: codes and names
+    of letters are also written as numbers (a numbered category, a server called 1),
+    measured on stored profiles; nor are punctuation and length: codes of one list are
+    written with and without a separator, ids of one kind with and without dashes."""
+
+    kinds: frozenset[str]
+
+    def fits(self, value: str) -> bool:
+        return self.kinds <= kinds(value)
+
+    def patterns(self) -> list[str]:
+        """`fits` as regular expressions Athena (Trino) and DuckDB read, all to match."""
+        return ["\\p{L}" if k == "a" else "\\p{N}" for k in sorted(self.kinds)]
+
+
+def dominant_shape(column: ColumnProfile) -> Shape | None:
+    """The column's shape: a digit, when values holding one are DOMINANT_SHARE of its
+    sample. None otherwise (words, free text, a mixture): then no value is out of shape."""
+    values, rows = len(column.values), sum(v.count for v in column.values)
+    if not values or not rows:
+        return None
+
+    def dominant(kind: str) -> bool:
+        holding = [v for v in column.values if kind in kinds(v.value)]
+        by_value = len(holding) / values
+        if not column.values_complete:
+            return by_value >= DOMINANT_SHARE
+        by_row = sum(v.count for v in holding) / rows
+        return max(by_value, by_row) >= DOMINANT_SHARE and min(by_value, by_row) >= HALF_SHARE
+
+    return Shape(frozenset({"9"})) if dominant("9") else None
+
+
+def out_of_shape(column: ColumnProfile, shape: Shape | None = None) -> list[ValueCount]:
+    """The sampled values that do not look like the column's others: of other kinds of
+    characters, or another length. None where the column has no shape."""
+    shape = shape or dominant_shape(column)
+    if shape is None:
+        return []
+    return [v for v in column.values if _content(v.value) and not shape.fits(v.value)]
+
+
+def no_value_marker(column: ColumnProfile) -> ValueCount | None:
+    """The value the column writes instead of NULL, as its sample measures it, or None.
+
+    Decided from what the value is made of and how the column uses it, never from a
+    list of known placeholders. Either:
+
+    - it can name nothing: no letter or digit of any script (only punctuation, symbols,
+      or spaces), and it is short (NO_VALUE_MAX_LENGTH); and it is the only such value
+      the column holds: where several symbols appear (a sign, a direction), they are the
+      column's codes, not the absence of one;
+    - or it is out of the column's shape (dominant_shape: nearly all its other values
+      hold a digit, and this one none), the most frequent such value.
+
+    Either way it is repeated (NO_VALUE_MIN_ROWS sampled rows). A word in a column of
+    words is never one: its counts cannot tell a code from a placeholder. What is found
+    is a proposal, applied once a person confirms it."""
+    blank = [v for v in column.values if not _content(v.value)]
+    if len(blank) == 1:
+        [found] = blank
+        if len(found.value) <= NO_VALUE_MAX_LENGTH and found.count >= NO_VALUE_MIN_ROWS:
+            return found
+    alien = sorted(out_of_shape(column), key=lambda v: (-v.count, v.value))
+    if not alien or alien[0].count < NO_VALUE_MIN_ROWS:
+        return None
+    if len(alien) > 1 and alien[1].count == alien[0].count:
+        return None  # two alike: which one stands for none is not measured
+    return alien[0]
 
 
 @dataclass

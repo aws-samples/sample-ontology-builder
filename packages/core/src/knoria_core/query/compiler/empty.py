@@ -14,21 +14,32 @@ Over a calendar (post.py), how many of the periods read each snapshot was taken 
 counted in the query and said from its rows (result.Taken); elsewhere a snapshot's periods
 without one are said to be empty if there are any.
 
-A limitation, accepted: the knowledge holds a table's newest day, not its first, so a
+A table's first day is known only as its first dated partition (`earliest_partition`):
+a period before it is not covered, and says so. A limitation, accepted: without it, a
 period before a table's first data is taken to be covered, and a count or sum there is 0,
 not empty (a table whose rows start in March has January and February as 0).
 """
 
-from datetime import date
+from datetime import date, timedelta
 
 from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
-from knoria_core.query.compiler.dates import grain_of, partitions_within
-from knoria_core.query.compiler.knowledge import metric_of, newest_day, table_label
+from knoria_core.query.compiler.dates import grain_of, grain_start, partitions_within
+from knoria_core.query.compiler.knowledge import earliest_day, metric_of, newest_day, table_label
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Dimension, Period
-from knoria_core.sqltree import Names, aliased, all_of, cast, number, select, string, subquery
+from knoria_core.sqltree import (
+    Names,
+    aliased,
+    all_of,
+    any_of,
+    cast,
+    number,
+    select,
+    string,
+    subquery,
+)
 from knoria_core.sqltree import column as col
 from knoria_core.sqltree import table as table_ref
 
@@ -62,14 +73,18 @@ class Covered:
         grain: str,
         period: Period | None,
         counted: bool = False,
+        before: date | None = None,
     ) -> None:
         """`counted`: the periods each snapshot was taken in are counted in the query and
-        said from its rows (result.Taken), not said beforehand as a snapshot's."""
+        said from its rows (result.Taken), not said beforehand as a snapshot's. `before`:
+        the periods from that day to the question's first are read back in full, as the
+        question asked of each; the question's own periods are read within its period."""
         self.snapshot = snapshot
         self.counted = counted
         self.names = names
         self.grain = grain
         self.period = period
+        self.before = before
         # Table -> the alias of the periods it was taken in, joined on `bucket`.
         self.taken: dict[str, str] = {}
         self.joins: list[tuple[exp.Expression, exp.Expression]] = []
@@ -95,9 +110,7 @@ class Covered:
                     .from_(table_ref(table.database, table.name))
                 )
                 if self.period:
-                    taken = taken.where(
-                        partitions_within(table, None, key, self.period.start, self.period.end)
-                    )
+                    taken = taken.where(any_of(self._read(table, key)))
                 on = exp.EQ(this=col(alias, "d"), expression=bucket.copy())
                 self.joins.append((subquery(taken, alias), on))
                 if not self.counted:
@@ -105,15 +118,38 @@ class Covered:
                         note("empty.snapshot", table=table_label(self.snapshot, table_id))
                     )
             return exp.not_(exp.Is(this=col(alias, "d"), expression=exp.Null()))
-        newest = newest_day(table)
-        if newest is None or self.period is None or self.period.end <= newest:
+        if self.period is None:
             return None
-        said = note(
-            "empty.after_newest", table=table_label(self.snapshot, table_id), newest=str(newest)
-        )
-        if said not in self.notes:
-            self.notes.append(said)
-        return exp.LTE(this=bucket.copy(), expression=_day(newest))
+        kept: list[exp.Expression] = []
+        newest, earliest = newest_day(table), earliest_day(table)
+        if newest is not None and self.period.end > newest:
+            kept.append(exp.LTE(this=bucket.copy(), expression=_day(newest)))
+        if earliest is not None and (self.before or self.period.start) < earliest:
+            # A period ending before the first partition: the one it starts in is covered.
+            first = grain_start(earliest, self.grain, 0)
+            kept.append(exp.GTE(this=bucket.copy(), expression=_day(first)))
+        for said in outside(
+            self.snapshot, table_id, self.before or self.period.start, self.period.end
+        ):
+            if said not in self.notes:
+                self.notes.append(said)
+        return all_of(kept)
+
+    def _read(self, table: TableKnowledge, key: str) -> list[exp.Expression]:
+        """The partitions of the days a period of the calendar is covered by: the periods
+        read back whole, then the question's within its period (its first period may
+        start before it)."""
+        assert self.period is not None
+        start, end = self.period.start, self.period.end
+        if self.before is None:
+            return [partitions_within(table, None, key, start, end)]
+        first = grain_start(start, self.grain, 0)
+        if first == start:
+            return [partitions_within(table, None, key, self.before, end)]
+        return [
+            partitions_within(table, None, key, self.before, first - timedelta(days=1)),
+            partitions_within(table, None, key, start, end),
+        ]
 
     def join(self, query: exp.Select) -> exp.Select:
         for relation, on in self.joins:
@@ -129,11 +165,29 @@ def period_covered(
     snapshot: KnowledgeSnapshot, table_id: str | None, period: Period | None
 ) -> bool:
     """Whether the table's data reaches the question's period: not when the period starts
-    after the newest day the knowledge holds of it (a group or a total of no time)."""
+    after the newest day the knowledge holds of it, or ends before its first partition
+    (a group or a total of no time)."""
     if period is None or table_id in (None, "over"):
         return True
-    newest = newest_day(snapshot.table(table_id))
-    return newest is None or period.start <= newest
+    table = snapshot.table(table_id)
+    newest, earliest = newest_day(table), earliest_day(table)
+    return (newest is None or period.start <= newest) and (
+        earliest is None or period.end >= earliest
+    )
+
+
+def outside(snapshot: KnowledgeSnapshot, table_id: str, start: date, end: date) -> list[Note]:
+    """What is said of the days from `start` to `end` the table's data does not cover:
+    those after its newest day, and those before its first partition."""
+    table = snapshot.table(table_id)
+    newest, earliest = newest_day(table), earliest_day(table)
+    label = table_label(snapshot, table_id)
+    said = []
+    if newest is not None and end > newest:
+        said.append(note("empty.after_newest", table=label, newest=str(newest)))
+    if earliest is not None and start < earliest:
+        said.append(note("empty.before_earliest", table=label, earliest=str(earliest)))
+    return said
 
 
 def when_empty(

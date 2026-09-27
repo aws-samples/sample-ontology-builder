@@ -10,6 +10,9 @@ export default {
     exclusionCleared: '{{table}}: exclusion rule on {{column}} removed',
     exclusionSet: '{{table}}: rows where {{column}} = {{value}} left out of every figure',
     exclusionRejected: '{{table}}: exclusion proposal on {{column}} declined',
+    exclusionScope: '{{scope}}',
+    noValueSet: 'no-value marker → "{{value}}"',
+    noValueDeclined: 'no-value marker "{{value}}" declined',
     aggregationTo: 'computation → {{aggregation}}',
     targetTo: 'target → {{column}}',
     filtersTo: 'conditions → {{filters}}',
@@ -70,6 +73,10 @@ export default {
     time: 'Time basis',
     rows: 'Rows',
     none: 'None',
+  },
+  scope: {
+    entity: 'about the entity (rows of other tables referring to it are left out too)',
+    row: 'about the row (only these rows of this table are left out)',
   },
   heldBack: {
     reference: 'A reference table gives names, so its rows are not left out.',
@@ -193,6 +200,19 @@ export default {
     whyHeldBack: 'Not applied automatically because: {{reason}}',
     apply: 'Apply',
     reject: 'Decline',
+    noValue: 'No-value marker · {{table}}',
+    noValueMeans: '"{{value}}" in {{column}} means no value',
+    noValueShare: '{{share}} of sampled values',
+    noValueWhy:
+      "Repeated in this column's sample, and either a short value with no letter or digit or one made unlike the others (letters in a column of digits). It is read as no value (NULL) once confirmed.",
+    noValueKept:
+      'A no-value marker in use that this analysis did not measure. It stays read as no value once confirmed.',
+    confirm: 'Confirm',
+    exclusionScope: 'Exclusion scope · {{table}}',
+    scopeOf: '{{column}} = {{value}}: {{scope}}',
+    scopeSaid: 'Scope the analysis saw: {{scope}}.',
+    scopeReason: 'Because: {{reason}}',
+    scopeInstead: 'Instead: {{scope}}',
   },
   impact: {
     reading: 'Reading what applying would change',

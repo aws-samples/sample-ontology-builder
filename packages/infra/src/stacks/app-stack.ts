@@ -52,6 +52,7 @@ import { BucketDeployment, Source } from 'aws-cdk-lib/aws-s3-deployment';
 import type { Construct } from 'constructs';
 import { Monitoring } from '../constructs/monitoring.js';
 import { PythonFunction } from '../constructs/python-function.js';
+import { webSecurityHeaders } from '../constructs/web-security.js';
 
 export interface AppStackProps extends StackProps {
   repoRoot: string;
@@ -84,6 +85,8 @@ export interface AppStackProps extends StackProps {
   };
   /** Carries SPARQL to Ontop, when it is deployed. */
   ontopTranslator?: IFunction;
+  /** The web ACL (in us-east-1) in front of the distribution. */
+  webAclArn: string;
 
   /** Built web app (packages/web/dist). */
   webAssetPath: string;
@@ -454,6 +457,14 @@ export class AppStack extends Stack {
             `arn:aws:glue:${this.region}:${this.account}:table/knoria_*/*`,
           ],
         }),
+        // Results written before each project had a folder of its own are found by the
+        // queries Athena still remembers of the workgroup.
+        new PolicyStatement({
+          actions: ['athena:ListQueryExecutions', 'athena:BatchGetQueryExecution'],
+          resources: [
+            `arn:aws:athena:${this.region}:${this.account}:workgroup/${csvWorkgroupName}`,
+          ],
+        }),
       ],
     });
 
@@ -619,11 +630,20 @@ export class AppStack extends Stack {
     const defaultStage = httpApi.defaultStage?.node.defaultChild as CfnStage;
     defaultStage.defaultRouteSettings = { throttlingRateLimit: 50, throttlingBurstLimit: 100 };
 
+    // The same headers on the app, the API and the steward.
+    const responseHeadersPolicy = webSecurityHeaders(this, 'SecurityHeaders', {
+      region: this.region,
+      cognitoDomain: domain.baseUrl(),
+      csvUploadBucket: props.datalake.bucketName,
+      documentBucket: props.documents.bucketName,
+    });
     const distribution = new Distribution(this, 'Distribution', {
       defaultRootObject: 'index.html',
+      webAclId: props.webAclArn,
       defaultBehavior: {
         origin: S3BucketOrigin.withOriginAccessControl(site),
         viewerProtocolPolicy: ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+        responseHeadersPolicy,
         functionAssociations: [
           { function: spaRewrite, eventType: FunctionEventType.VIEWER_REQUEST },
         ],
@@ -635,6 +655,7 @@ export class AppStack extends Stack {
           allowedMethods: AllowedMethods.ALLOW_ALL,
           cachePolicy: CachePolicy.CACHING_DISABLED,
           originRequestPolicy: OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+          responseHeadersPolicy,
         },
         // The knowledge steward, streamed from AgentCore Runtime. A turn may be quiet while
         // it measures; the steward sends a heartbeat well inside the read timeout.
@@ -646,6 +667,7 @@ export class AppStack extends Stack {
           allowedMethods: AllowedMethods.ALLOW_ALL,
           cachePolicy: CachePolicy.CACHING_DISABLED,
           originRequestPolicy: OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+          responseHeadersPolicy,
           functionAssociations: [
             { function: stewardRewrite, eventType: FunctionEventType.VIEWER_REQUEST },
           ],

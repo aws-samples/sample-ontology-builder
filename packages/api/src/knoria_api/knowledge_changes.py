@@ -18,7 +18,7 @@ from knoria_api.access import Role, require, require_whole_data
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.change_store import ChangeRepository, ChangeSet, new_change_set
 from knoria_api.knowledge import Knowledge
-from knoria_api.knowledge_store import load_snapshot, publish_version
+from knoria_api.knowledge_store import load_snapshot, next_version, publish_version
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.sources import Artifacts
 from knoria_core.knowledge.edit import Change, EditError, apply_changes, recorded
@@ -71,7 +71,9 @@ def apply_sets(
         except EditError as error:
             raise HTTPException(422, f"{change.title}: {error}") from error
     now = datetime.now(UTC)
-    edited = edited.model_copy(update={"version": snapshot.version + 1, "created_at": now})
+    edited = edited.model_copy(
+        update={"version": next_version(knowledge, snapshot.project_id), "created_at": now}
+    )
     version = publish_version(
         artifacts,
         knowledge,

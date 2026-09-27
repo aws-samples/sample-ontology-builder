@@ -1111,6 +1111,11 @@ export interface components {
              */
             skipped_edits: string[];
             /**
+             * Candidate
+             * @default false
+             */
+            candidate: boolean;
+            /**
              * Started At
              * Format: date-time
              */
@@ -1665,6 +1670,17 @@ export interface components {
             unit?: string | null;
             /** No Value Marker */
             no_value_marker?: string | null;
+            /** Proposed No Value Marker */
+            proposed_no_value_marker?: string | null;
+            /** Proposed No Value Share */
+            proposed_no_value_share?: number | null;
+            /** Proposed No Value Marker By */
+            proposed_no_value_marker_by?: string | null;
+            /**
+             * Declined No Value Markers
+             * @default []
+             */
+            declined_no_value_markers: string[];
             /**
              * Partition Key
              * @default false
@@ -1687,6 +1703,12 @@ export interface components {
             declined_exclusions: string[];
             /** Exclusion Scope */
             exclusion_scope?: ("entity" | "row") | null;
+            /** Proposed Exclusion Scope */
+            proposed_exclusion_scope?: ("entity" | "row") | null;
+            /** Proposed Exclusion Scope Reason */
+            proposed_exclusion_scope_reason?: string | null;
+            /** Proposed Exclusion Scope By */
+            proposed_exclusion_scope_by?: string | null;
             /**
              * Values
              * @default []
@@ -1735,6 +1757,10 @@ export interface components {
             description?: string | null;
             /** Synonyms */
             synonyms?: string[] | null;
+            /** No Value Marker */
+            no_value_marker?: string | null;
+            /** Declined No Value Marker */
+            declined_no_value_marker?: string | null;
         };
         /** Compared */
         Compared: {
@@ -2966,6 +2992,18 @@ export interface components {
              * @default 1
              */
             schema_version: number;
+            /**
+             * Status
+             * @default published
+             */
+            status: string;
+            /** Base Version */
+            base_version?: number | null;
+            /**
+             * Decisions
+             * @default []
+             */
+            decisions: components["schemas"]["VersionDecision"][];
         } & {
             [key: string]: unknown;
         };
@@ -4107,6 +4145,13 @@ export interface components {
             latest_partition: {
                 [key: string]: string;
             };
+            /**
+             * Earliest Partition
+             * @default {}
+             */
+            earliest_partition: {
+                [key: string]: string;
+            };
             /** Rows */
             rows?: number | null;
             /** Newest Date */
@@ -4457,6 +4502,41 @@ export interface components {
             sources: components["schemas"]["ChangeSource"][];
             /** Reached */
             reached: components["schemas"]["Reached"][];
+        };
+        /**
+         * VersionDecision
+         * @description An operator's promotion or discarding of a version: who, when, why, on what.
+         */
+        VersionDecision: {
+            /** Action */
+            action: string;
+            /** By */
+            by: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Reason */
+            reason: string;
+            /**
+             * Evaluations
+             * @default []
+             */
+            evaluations: string[];
+            /** Replaced */
+            replaced?: number | null;
+            /**
+             * Forced
+             * @default false
+             */
+            forced: boolean;
+            /** Comparison */
+            comparison?: {
+                [key: string]: unknown;
+            } | null;
+        } & {
+            [key: string]: unknown;
         };
         /** VersionList */
         VersionList: {

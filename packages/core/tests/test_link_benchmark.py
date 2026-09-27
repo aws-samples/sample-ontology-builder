@@ -170,3 +170,60 @@ def test_a_day_of_events_naming_a_huge_issuers_id_is_not_yet_joined_to_it(text_k
     # No join is published at all: precision is 1.0 only because there is nothing to score.
     assert found["joins"] == []
     assert found["precision"] == 1.0, found["false"]
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        [("orders", "o_custkey", "_", 20), ("lineitem", "l_suppkey", "-", 50)],
+        [("orders", "o_custkey", "N/A", 20), ("lineitem", "l_suppkey", "null", 50)],
+        [("orders", "o_custkey", "N/A", 8), ("customer", "c_nationkey", "none", 8)],
+        [("customer", "c_nationkey", "none", 30), ("lineitem", "l_suppkey", "*", 50)],
+    ],
+    ids=["symbols", "words", "words on an eighth of the rows", "a word and another symbol"],
+)
+@pytest.mark.parametrize("letters", [False, True], ids=["numbers", "letters and numbers"])
+def test_keys_written_as_no_value_are_joined_as_if_they_were_empty(written, letters):
+    # A placeholder written instead of a key, whatever it is (a symbol, or a word among
+    # numbers or among ids like K1234), known to no one: the joins found are the ones of
+    # the keys alone.
+    from knoria_core.analysis.link import discover
+
+    def joins(placeholders):
+        db = duckdb.connect()
+        db.execute("SET threads=1")
+        linkbench.generate(db, text_keys=True)
+        if letters:
+            keyed = db.execute(
+                "SELECT table_name, column_name FROM information_schema.columns "
+                "WHERE table_schema = 'tpch' AND column_name LIKE '%key'"
+            ).fetchall()
+            for table, column in keyed:
+                db.execute(f"UPDATE tpch.{table} SET {column} = 'K-' || {column}")
+        for i, (table, column, value, every) in enumerate(placeholders):
+            written_as = "NULL" if value is None else f"'{value}'"
+            db.execute(
+                f"UPDATE tpch.{table} SET {column} = {written_as} "
+                f"WHERE hash(rowid, {i}) % {every} = 0"
+            )
+        result = discover(linkbench.profiles(db), {}, linkbench.querier(db))
+        return sorted(
+            (
+                r.child_table,
+                r.parent_table,
+                str(r.pairs),
+                r.status,
+                r.cardinality,
+                r.inner_safe,
+                r.measurement.child_null_key_rows if r.measurement else None,
+                r.measurement.parent_duplicate_keys if r.measurement else None,
+            )
+            for r in result.relationships
+        )
+
+    found = joins(written)
+    # As the same rows holding no key at all (NULL): measured alike, rows without a key
+    # counted as such.
+    assert found == joins([(t, c, None, every) for t, c, _, every in written])
+    # And judged as the keys alone are.
+    assert [f[:5] for f in found] == [f[:5] for f in joins([])]

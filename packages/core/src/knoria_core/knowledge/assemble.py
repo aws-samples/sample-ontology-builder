@@ -4,15 +4,15 @@ import re
 from collections import defaultdict
 from datetime import UTC, datetime
 
-from knoria_core.analysis.interpret import InterpretationResult
+from knoria_core.analysis.interpret import ColumnMeaning, InterpretationResult
 from knoria_core.analysis.link import (
     DATE_SHARE,
-    SENTINELS,
     Axis,
     Relationship,
     dated_share,
+    no_value,
 )
-from knoria_core.analysis.profile import TableProfile
+from knoria_core.analysis.profile import ColumnProfile, TableProfile, no_value_marker
 from knoria_core.knowledge.model import (
     CodeDomain,
     ColumnKnowledge,
@@ -44,7 +44,37 @@ def _observed_values(profile: TableProfile | None, column: str) -> list[str]:
     values = [v.value for v in sorted(found.values, key=lambda v: -v.count)]
     if any(len(v) > MAX_LISTED_LENGTH for v in values):
         return []  # free text, not a set of codes
-    return [v for v in values if v not in SENTINELS]
+    return [v for v in values if not no_value(v, _measured(found))]
+
+
+def _scope_proposal(known: ColumnMeaning | None) -> dict[str, object]:
+    """Whom the model said the exclusion it proposed is about, as a proposal (never
+    applied here): only beside an exclusion."""
+    if known is None or known.excludes_rows_when is None or known.exclusion_scope is None:
+        return {}
+    return {
+        "proposed_exclusion_scope": known.exclusion_scope,
+        "proposed_exclusion_scope_reason": known.exclusion_scope_reason,
+    }
+
+
+def _no_value_proposal(profile: TableProfile | None, column: str) -> dict[str, object]:
+    """The placeholder the column's sample holds for "no value", as a proposal a person
+    confirms (never applied here), with the share of sampled values it takes."""
+    found = next((c for c in profile.columns if c.name == column), None) if profile else None
+    marker = no_value_marker(found) if found else None
+    if found is None or marker is None:
+        return {}
+    return {
+        "proposed_no_value_marker": marker.value,
+        "proposed_no_value_share": round(marker.count / found.non_null, 4),
+    }
+
+
+def _measured(column: ColumnProfile) -> frozenset[str]:
+    """The column's "no value" marker as its profile measures it."""
+    marker = no_value_marker(column)
+    return frozenset({marker.value}) if marker else frozenset()
 
 
 def label_column(
@@ -55,7 +85,7 @@ def label_column(
     for column in dictionary.columns:
         if column.name in condition_columns or column.name == code_column:
             continue
-        values = [v.value for v in column.values if v.value not in SENTINELS]
+        values = [v.value for v in column.values if not no_value(v.value, _measured(column))]
         if not values or all(v.lstrip("-").replace(".", "").isdigit() for v in values):
             continue
         if dated_share(column) >= DATE_SHARE:
@@ -200,8 +230,9 @@ def assemble(
                     role=known.role if known else "other",
                     synonyms=known.synonyms if known else [],
                     unit=known.unit if known else None,
-                    no_value_marker=known.no_value_marker if known else None,
+                    **_no_value_proposal(profile, column.name),
                     excludes_rows_when=known.excludes_rows_when if known else None,
+                    **_scope_proposal(known),
                     partition_key=column in source_table.partition_keys,
                     code_domain=code_of.get((table_id, column.name)),
                     values=_observed_values(profile, column.name),
@@ -220,6 +251,9 @@ def assemble(
                 grain_columns=meaning.grain_columns if meaning else [],
                 temporal_partition_keys=pin.temporal_keys if pin else [],
                 latest_partition=pin.values if pin else {},
+                earliest_partition={k: pin.first[k] for k in pin.values if k in pin.first}
+                if pin
+                else {},
                 rows=profile.partition_rows if profile else None,
                 columns=columns,
                 names=_names(profile, keyed.get(table_id, {}), columns, meaning),

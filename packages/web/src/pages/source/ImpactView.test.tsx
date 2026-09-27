@@ -88,6 +88,27 @@ test('a version tells what it changed, and an editor goes back to it after confi
   expect(posted).toEqual(['/api/projects/p1/knowledge/versions/5/restore']);
 });
 
+test('a candidate version is not offered to go back to: an operator promotes it', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json({
+        version: { version: 9, origin: 'analysis-1', status: 'candidate' },
+        previous: 8,
+        sources: [],
+        reached: [{ kind: 'term', id: 'NPU', label: 'NPU', how: 'added', through: '' }],
+      }),
+    ),
+  );
+  render(
+    <QueryClientProvider client={client()}>
+      <VersionChanges projectId="p1" version={9} current={8} canEdit onRestored={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText(/NPU/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /v9로 되돌리기/ })).toBeNull();
+});
+
 test('waiting change sets that say the same thing are found together', () => {
   const set = (id: string, term: string): ChangeSet => ({
     id,
