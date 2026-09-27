@@ -2,8 +2,10 @@
 interpreter in the verdict. M1-M8 of the doc, and M9: a figure read back along time
 (previous, moving average) leaves every other figure as it was.
 
-Carries the `oracle` marker (KNORIA_ORACLE=1): M1, M8 and M9 fail on the current
-compiler (M8a, k_gap, H3).
+Carries the `oracle` marker (KNORIA_ORACLE=1). On 8fbfd15 M6 fails (a period on one
+date prunes the partitions of another), M8 fails (a table's own rule hides the rule it
+inherits: this module deletes rows by the interpreter's D3) and M9 fails (a sum over rows
+of no value is NULL off the calendar and 0 on it).
 """
 
 import os
@@ -227,18 +229,10 @@ def test_m8_deleting_the_rows_a_rule_leaves_out_changes_nothing(data):
     assert sorted(map(repr, before)) == sorted(map(repr, after)), ex.spec
 
 
-@RUNS
-@given(st.data())
-def test_m9_a_figure_read_back_along_time_leaves_every_other_value(data):
-    """M9: adding previous or moving_average leaves every other value, share and rank
-    included, where it was."""
-    c = DrawChooser(data.draw)
-    w = world(c)
-    spec = _lookback(c, w, set())
-    plain = without_lookback(spec)
-    assume(plain is not None and spec.top is None)
-    full = answer(w, spec)
-    reduced = answer(w, plain)
+def m9_difference(full: list[tuple], reduced: list[tuple], spec) -> str | None:
+    """M9 between the answer with the read-back figures (full) and without (reduced).
+    Under a per-group top the rows kept among tied values may differ (D11): each group's
+    kept values are compared instead of its rows."""
     keys = len(spec.dimensions)
     back = [
         i
@@ -246,8 +240,39 @@ def test_m9_a_figure_read_back_along_time_leaves_every_other_value(data):
         if m.derive and m.derive.op in ("previous", "moving_average", "change_rate")
     ]
     others = [i for i in range(len(spec.measures)) if i not in back]
+    if spec.top_per_group is not None:
+        g = spec.top_per_group.dimension
+
+        def kept(rows, width):
+            out: dict = {}
+            for r in rows:
+                out.setdefault(r[g], []).append(repr([r[keys + i] for i in width]))
+            return {k: sorted(v) for k, v in out.items()}
+
+        wide = kept(full, others)
+        narrow = kept(reduced, range(len(others)))
+        return None if wide == narrow else f"per-group top kept {narrow} / {wide}"
     wide = {tuple(r[:keys]): [r[keys + i] for i in others] for r in full}
     for r in reduced:
         key = tuple(r[:keys])
-        assert key in wide, key
-        assert all(same(x, y) for x, y in zip(r[keys:], wide[key], strict=True)), key
+        if key not in wide:
+            return f"row {key} only without the read-back figure"
+        if not all(same(x, y) for x, y in zip(r[keys:], wide[key], strict=True)):
+            return f"{key}: {list(r[keys:])} without, {wide[key]} with the read-back figure"
+    if len(full) != len(reduced):
+        return f"{len(full)} rows with the read-back figure, {len(reduced)} without"
+    return None
+
+
+@RUNS
+@given(st.data())
+def test_m9_a_figure_read_back_along_time_leaves_every_other_value(data):
+    """M9: adding previous or moving_average leaves every other value, share and rank
+    included, where it was, and adds no row (F3)."""
+    c = DrawChooser(data.draw)
+    w = world(c)
+    spec = _lookback(c, w, set())
+    plain = without_lookback(spec)
+    assume(plain is not None and spec.top is None)
+    problem = m9_difference(answer(w, spec), answer(w, plain), spec)
+    assert problem is None, problem

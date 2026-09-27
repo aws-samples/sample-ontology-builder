@@ -151,14 +151,19 @@ def test_hypothesis_finds_and_shrinks_the_first_difference(ex):
 
 
 def _patch_rows_shown(monkeypatch, n: int) -> None:
-    """Every loaded module's ROWS_SHOWN (the contract's and any copy of it)."""
+    """Every loaded module's ROWS_SHOWN (the contract's and any copy of it), and the rows
+    the SQL reads beyond it (compiler/order.READ, fixed at import)."""
     for name, module in list(sys.modules.items()):
         if name.startswith(("knoria_core", "oracle")) and hasattr(module, "ROWS_SHOWN"):
             monkeypatch.setattr(module, "ROWS_SHOWN", n)
+        if name == "knoria_core.query.compiler.order":
+            monkeypatch.setattr(module, "READ", n + 1)
 
 
 def test_a_series_longer_than_the_rows_shown_keeps_its_newest_buckets(monkeypatch):
-    """M5 (reviewer): without top, a series cut at ROWS_SHOWN keeps the newest buckets."""
+    """M5 (reviewer), T3: without top, a series cut at ROWS_SHOWN keeps the newest buckets.
+    The SQL reads one row beyond them and the answer cuts it (engine.execute, as
+    query/answer.py does): the expectation stands, the harness had read the SQL alone."""
     _patch_rows_shown(monkeypatch, 3)
     sales = _table("o.sales", [_col("paid_on", "date", "time"), _col("amt", "double", "measure")])
     snap = world(RandomChooser(0)).snapshot.model_copy(update={"tables": [sales], "joins": []})

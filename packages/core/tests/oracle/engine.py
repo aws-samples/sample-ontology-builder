@@ -15,6 +15,7 @@ import sqlglot
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.compiler import CompileError, compile_spec
+from knoria_core.query.compiler.result import answer_rows
 from knoria_core.query.spec import QuerySpec
 from oracle.interpreter import Answer, Loose, Undefined, interpret
 
@@ -32,6 +33,9 @@ def database(
 ) -> duckdb.DuckDBPyConnection:
     db = duckdb.connect()
     db.execute("SET threads = 1")  # the same rows in the same order on every run (shrinking)
+    # DuckDB 1.5's rewrite of `row_number() ... <= 1` into arg_max keeps the wrong row of a
+    # group of NULL key (a per-group top 1 gave 2.0 over 3.5): the harness, not the SQL.
+    db.execute("SET disabled_optimizers = 'top_n_window_elimination'")
     for table in snapshot.tables:
         db.execute(f'CREATE SCHEMA IF NOT EXISTS "{table.database}"')
         columns = ", ".join(
@@ -81,14 +85,21 @@ class Outcome:
 
 
 def execute(snapshot, spec, rows) -> tuple[list[tuple], str, list[str]]:
+    """The compiled answer as the answer path shows it (query/answer.py): the SQL's rows,
+    the columns carried after them taken off (answer_rows), and cut to spec.limit (T3:
+    a series keeps its newest rows)."""
     compiled = compile_spec(snapshot, spec)
     [duck] = sqlglot.transpile(compiled.sql, read="trino", write="duckdb")
     db = database(snapshot, rows)
     try:
-        got = [tuple(plain(v) for v in r) for r in db.sql(duck).fetchall()]
+        read = [list(r) for r in db.sql(duck).fetchall()]
     finally:
         db.close()
-    return got, compiled.sql, [n.code for n in compiled.notes]
+    own, said = answer_rows(compiled, read)
+    if len(own) > spec.limit:
+        own = own[-spec.limit :] if compiled.newest_kept else own[: spec.limit]
+    got = [tuple(plain(v) for v in r) for r in own]
+    return got, compiled.sql, [n.code for n in [*compiled.notes, *said]]
 
 
 def differ(snapshot: KnowledgeSnapshot, spec: QuerySpec, rows: dict[str, list[tuple]]) -> Outcome:
