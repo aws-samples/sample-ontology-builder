@@ -111,14 +111,15 @@ def guard_sql(
 def _check_shadowing(statement: exp.Expression) -> None:
     """Refused if a subquery names a relation as a level around it does and reads a
     column through that name: the reader cannot tell which rows it meant, and a rule
-    written for the outer rows would compare the inner ones with themselves."""
+    written for the outer rows would compare the inner ones with themselves. Only a
+    subquery in an expression sees the level around it; a CTE or a derived table does not."""
     for at in traverse_scope(statement):
         own = {name.lower() for name in at.selected_sources}
         around: set[str] = set()
-        outer = at.parent
-        while outer is not None:
-            around |= {name.lower() for name in outer.selected_sources}
-            outer = outer.parent
+        inner = at
+        while inner.is_subquery and inner.parent is not None:
+            inner = inner.parent
+            around |= {name.lower() for name in inner.selected_sources}
         shared = own & around
         for column in at.columns:
             if column.table and column.table.lower() in shared:
