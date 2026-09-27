@@ -37,6 +37,7 @@ export default {
   },
   between: '{{start}}부터 {{end}}까지 {{unit}} 수',
   later: {
+    span: ' {{anchor}}부터 {{start}}일 이상 {{end}}일 미만에',
     day: ' {{n}}일 뒤에',
     week: ' {{n}}주 뒤에',
     month: ' {{n}}달 뒤에',
@@ -75,6 +76,8 @@ export default {
     hidden_rule: '볼 권한이 없는 기준으로 정해진 행도 규칙대로 집계에서 뺐습니다.',
   },
   rows_in: {
+    range_partial:
+      '{{other}}의 데이터가 {{newest}}까지라, {{anchor}}부터 {{end}}일이 그 뒤로 넘어가는 대상은 덜 셌을 수 있습니다.',
     partial:
       '{{other}}의 다음 기간은 {{end}}까지인데 데이터가 {{newest}}까지만 있어, 돌아온 대상이 적게 잡힐 수 있습니다.',
     within: '{{other}}의 행은 질문 기간({{start}}~{{end}}) 안의 것만 봤습니다.',

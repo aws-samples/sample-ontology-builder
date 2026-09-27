@@ -19,14 +19,16 @@ the fields used by hand.
 from collections.abc import Iterator
 from dataclasses import dataclass, fields
 from datetime import date
-from typing import Literal, NoReturn
+from typing import Any, Literal, NoReturn
 
 from knoria_core.knowledge.model import PartitionLag
 from knoria_core.query.plan.bound import (
     BoundColumn,
     BoundJoin,
+    BoundLater,
     BoundPredicate,
     BoundRule,
+    BoundSpan,
     BoundTable,
     Grain,
     OwnRule,
@@ -131,7 +133,9 @@ class EveryPartition:
     newest partition is not known (`no_newest`)."""
 
     table: BoundTable
-    reason: Literal["series", "period_elsewhere", "no_newest"]
+    # elsewhere: a rows_in's other table read in full (ever, a period later, a range),
+    # said by its SemiJoin.
+    reason: Literal["series", "period_elsewhere", "no_newest", "elsewhere"]
 
 
 @dataclass(frozen=True)
@@ -154,7 +158,7 @@ class PartitionWindow:
     dates: tuple[Lagged, ...]
 
 
-Predicate = (
+_Predicates = (
     BoundPredicate
     | InPeriod
     | AnyInPeriod
@@ -220,12 +224,51 @@ class Filter(Part):
 
 
 @dataclass(frozen=True, kw_only=True)
+class SemiJoin(Part):
+    """Whether a counted row's subject has rows in another table (rows_in, §2.3 D8): the
+    counted row's own columns (`mine`) equal to an `other` row's (`theirs`), and, a period
+    later, its bucket after the row's; over a range, its day within the range after the
+    row's date. The `other` plan is the other table's rows as it counts them: its rules
+    (I10), its conditions, its period. A row whose key is NULL is neither with rows nor
+    without. `use`: the question's rows, one measure's, or a breakdown into two groups."""
+
+    other: Plan
+    table: BoundTable
+    subject: BoundTable
+    mine: tuple[BoundColumn, ...]
+    theirs: tuple[BoundColumn, ...]
+    present: bool
+    use: Literal["rows", "measure", "breakdown"]
+    label: str = ""
+    later: BoundLater | None = None
+    span: BoundSpan | None = None
+
+    def __post_init__(self) -> None:
+        if not self.mine or len(self.mine) != len(self.theirs):
+            _refuse(self, "a subject is tied by as many columns on each side")
+        node: Any = self.other
+        while not isinstance(node, Scan):
+            if not isinstance(node, JoinN1 | Filter):
+                _refuse(self, "the other rows are a table's rows, joined and kept")
+            node = node.input
+        if node.table.id != self.table.id:
+            _refuse(self, "the other rows are the other table's")
+        if self.use == "breakdown" and not self.present:
+            _refuse(self, "a breakdown by rows elsewhere is of those with rows and those without")
+
+
+Predicate = _Predicates | SemiJoin
+
+
+@dataclass(frozen=True, kw_only=True)
 class GrainKey(Part):
     name: str
     label: str
     column: BoundColumn
     grain: Grain | None
     dimension: int
+    # A breakdown into those whose subject has rows elsewhere and those without.
+    presence: SemiJoin | None = None
 
 
 @dataclass(frozen=True)
@@ -261,6 +304,8 @@ class TimedAgg(Part):
     pick: LastPer | None = None
     empty: Empty = Empty()
     shown: bool = True  # False: a denominator, read by an output only
+    # Its own rows_in: the rows it counts are those whose subject has (lacks) rows.
+    presence: tuple[SemiJoin, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.time_dim, BoundColumn):
@@ -276,6 +321,7 @@ class TimelessAgg(Part):
     own: tuple[BoundPredicate, ...] = ()
     empty: Empty = Empty()
     shown: bool = True
+    presence: tuple[SemiJoin, ...] = ()
 
 
 AggMeasure = TimedAgg | TimelessAgg
@@ -714,6 +760,16 @@ def walk(node: Part) -> Iterator[Part]:
         yield from walk(child)
 
 
+def walk_own(node: Part) -> Iterator[Part]:
+    """walk, not into the other table's rows a rows_in reads (a SemiJoin's `other`): the
+    nodes of the counted rows' own reading."""
+    yield node
+    if isinstance(node, SemiJoin):
+        return
+    for child in children(node):
+        yield from walk_own(child)
+
+
 def consumed(plan: Part) -> frozenset[SpecPath]:
     return frozenset(path for part in walk(plan) for path in part.source)
 
@@ -727,6 +783,11 @@ def covers(consumed_paths: frozenset[SpecPath], path: SpecPath) -> bool:
 
 def scans(plan: Part) -> list[Scan]:
     return [n for n in walk(plan) if isinstance(n, Scan)]
+
+
+def own_scans(plan: Part) -> list[Scan]:
+    """The scans of the counted rows, not of the other tables rows_in reads."""
+    return [n for n in walk_own(plan) if isinstance(n, Scan)]
 
 
 def rules_in(rule: BoundRule) -> Iterator[BoundRule]:

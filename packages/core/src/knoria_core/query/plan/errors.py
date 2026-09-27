@@ -63,6 +63,28 @@ _KO = {
     "filter.no_value": "조건 {column} {op}에 값이 없습니다.",
     "filter.between": "조건 {column} between에는 [낮은 값, 높은 값] 두 값을 씁니다.",
     "filter.value_type": "조건 값 {value!r}이(가) {column}의 타입({type})에 맞지 않습니다.",
+    "rows_in.dimension_fields": (
+        "{dimension}: 다른 테이블 유무로 나누는 기준에는 시간 단위·구간·fill을 쓰지 않습니다."
+    ),
+    "rows_in.filter_table": "rows_in의 조건은 그 테이블({other})의 컬럼에만 겁니다: {table}.",
+    "rows_in.subject": (
+        "{table}의 행을 세는 행과 이을 대상이 하나로 정해지지 않습니다({candidates}): "
+        "rows_in.subject에 대상 테이블을 적어 주세요."
+    ),
+    "rows_in.tie": "{table}의 행을 대상 {subject}에 이을 조인이 하나로 정해지지 않습니다.",
+    "rows_in.of": (
+        "{table}에서 다음 기간이나 날짜 범위를 보려면 date와 이 행의 날짜(of)가 필요합니다."
+    ),
+    "rows_in.range": (
+        "날짜 범위에는 시작({start})과 끝({end})이 필요하고 시작이 끝보다 앞서야 합니다."
+    ),
+    "rows_in.opposite": (
+        "같은 대상에 행이 있음과 없음을 함께 걸면 남는 행이 없습니다. 둘을 비교하려면 그 테이블의 "
+        "rows_in으로 나누는 기준(dimension)을 쓰세요."
+    ),
+    "rows_in.not_yet": (
+        "{table}의 데이터가 {newest}까지라 그 다음 기간은 아직 없습니다. 끝난 기간으로 물어 주세요."
+    ),
     "top.no_measure": "상위 n개와 건너뛰기는 측정값의 순위로 정합니다: 측정값이 없습니다.",
     "derive.fields": (
         "{measure}: 파생 값에는 {fields}을(를) 쓰지 않습니다. 파생하는 측정값(of)에 적으세요."
@@ -120,6 +142,7 @@ _KO = {
     "bug.combine": "합치는 계산들의 {detail}이(가) 서로 다릅니다.",
     "bug.additive": "{measure}: 더할 수 없는 값을 {what}(으)로 다시 더합니다.",
     "bug.meet": "만나는 계산들의 {detail}이(가) 서로 다릅니다.",
+    "bug.semi_rules": "{table}의 행을 그 테이블의 규칙 {rules}개 없이 읽습니다(I10).",
     "bug.node": "{node}: {detail}",
 }
 

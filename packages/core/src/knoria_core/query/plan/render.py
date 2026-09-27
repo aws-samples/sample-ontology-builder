@@ -44,6 +44,7 @@ from knoria_core.query.plan.nodes import (
     Rank,
     Rows,
     Scan,
+    SemiJoin,
     Sort,
     TimedAgg,
     TimelessAgg,
@@ -51,9 +52,10 @@ from knoria_core.query.plan.nodes import (
     Trim,
     Window,
     Within,
-    scans,
+    own_scans,
     walk,
 )
+from knoria_core.query.plan.periods import bucket_start, shifted_bucket
 
 
 def _table_label(column: BoundColumn) -> str:
@@ -137,13 +139,124 @@ def _unmeasured(said: Said, node: Part, column: BoundColumn) -> None:
         said.add(node, note("date.form_unmeasured", column=_column_label(column)))
 
 
+def _later(s: SemiJoin) -> Note | str:
+    if s.later is not None:
+        return note(f"later.{s.later.grain}", n=s.later.after)
+    if s.span is not None:
+        return note(
+            "later.span",
+            anchor=s.span.of.label,
+            start=s.span.start_days,
+            end=s.span.end_days,
+        )
+    return ""
+
+
+def _read_elsewhere(s: SemiJoin, period: BoundPeriod | None) -> list[Note]:
+    """How the other table's rows were read: in the question's period, every row, or its
+    newest partition; what the data does not hold yet of a period later or a range."""
+    named = s.table.label or s.table.name
+    filters = [n for n in walk(s.other) if isinstance(n, Filter)]
+    said: list[Note] = []
+    if any(
+        isinstance(f.predicate, EveryPartition) and f.predicate.reason == "elsewhere"
+        for f in filters
+    ) or (s.later is not None or s.span is not None):
+        if period is not None or s.table.day_key is not None:
+            said.append(note("rows_in.ever", other=named))
+    elif period is not None:
+        dated = any(isinstance(f.predicate, InPeriod | PartitionWindow) for f in filters)
+        if dated:
+            said.append(
+                note("rows_in.within", other=named, start=str(period.start), end=str(period.end))
+            )
+        else:
+            said.append(note("rows_in.undated", other=named))
+    else:
+        pins = [f.predicate for f in filters if isinstance(f.predicate, Pin)]
+        if pins and s.table.day_key is None:
+            latest = ", ".join(f"{c.name}={v}" for c, v in pins[0].values)
+            said.append(note("rows_in.latest", other=named, latest=latest))
+    newest = s.table.newest
+    if s.later is not None and period is not None and newest is not None:
+        grain = s.later.grain
+        last = shifted_bucket(bucket_start(period.end, grain), grain, s.later.after + 1)
+        last = last - timedelta(days=1)
+        if newest < last:
+            said.append(note("rows_in.partial", other=named, end=str(last), newest=str(newest)))
+    if s.span is not None and newest is not None:
+        said.append(
+            note(
+                "rows_in.range_partial",
+                other=named,
+                anchor=s.span.of.label,
+                end=s.span.end_days,
+                newest=str(newest),
+            )
+        )
+    if (not s.present or s.use == "breakdown") and any(c.nullable for c in s.mine):
+        said.append(
+            note(
+                "rows_in.no_subject",
+                column=", ".join(_column_label(c) for c in s.mine),
+                other=named,
+            )
+        )
+    return said
+
+
+def _elsewhere_notes(said: Said, node: Part, s: SemiJoin, period: BoundPeriod | None) -> None:
+    """What a rows_in said, derived from its SemiJoin, and of the nodes of its other rows'
+    reading (their partitions and period, said by it)."""
+    named = s.table.label or s.table.name
+    subject = s.subject.label or s.subject.name
+    if s.use == "rows":
+        code = "membership.has" if s.present else "membership.lacks"
+        said.add(node, note(code, other=named, subject=subject, later=_later(s)))
+    elif s.use == "measure":
+        code = "presence.has" if s.present else "presence.lacks"
+        said.add(node, note(code, measure=s.label, other=named, later=_later(s)))
+    else:
+        said.add(node, note("groups.elsewhere", label=s.label, other=named))
+    for told in _read_elsewhere(s, period):
+        said.add(node, told)
+    for n in walk(s.other):
+        if (
+            isinstance(n, Filter)
+            and n.scope in ("partition", "row")
+            and not isinstance(n.predicate, BoundPredicate)
+        ):
+            said.noted.add(id(n))
+
+
 def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
     said = Said()
-    days = {s.table.id: s.days for s in scans(plan)}
+    days = {s.table.id: s.days for s in own_scans(plan)}
     table = spec.tables[0]
     period = spec.period
     dimensions = {d.index: d for d in spec.dimensions}
+    # The partitions and period of rows read elsewhere are said by their SemiJoin.
+    elsewhere = {
+        id(n)
+        for s in walk(plan)
+        if isinstance(s, SemiJoin)
+        for n in walk(s.other)
+        if isinstance(n, Filter)
+        and n.scope in ("partition", "row")
+        and not isinstance(n.predicate, BoundPredicate)
+    }
     for n in reversed(list(walk(plan))):
+        if isinstance(n, Filter) and id(n) in elsewhere:
+            continue
+        if isinstance(n, Filter) and isinstance(n.predicate, SemiJoin):
+            _elsewhere_notes(said, n, n.predicate, period)
+            continue
+        if isinstance(n, GrainKey) and n.presence is not None:
+            _elsewhere_notes(said, n, n.presence, period)
+            continue
+        if isinstance(n, TimedAgg | TimelessAgg):
+            for s in n.presence:
+                _elsewhere_notes(said, n, s, period)
         if isinstance(n, Filter):
             p = n.predicate
             if n.scope == "rule":

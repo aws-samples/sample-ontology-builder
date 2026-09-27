@@ -27,7 +27,12 @@ export default {
       '{{window}}の行だけを数えました。期間がまだ終わっていない対象は経過した分だけ入ります。',
   },
   between: '{{start}}から{{end}}までの{{unit}}数',
-  later: { day: '{{n}}日後に', week: '{{n}}週後に', month: '{{n}}か月後に' },
+  later: {
+    day: '{{n}}日後に',
+    week: '{{n}}週後に',
+    month: '{{n}}か月後に',
+    span: '{{anchor}}から{{start}}日以上{{end}}日未満に',
+  },
   periods: { day: '{{n}}日', week: '{{n}}週', month: '{{n}}か月', year: '{{n}}年' },
   during: {
     each: '{{column}}が{{whose}}{{periods}}の期間（{{start}}〜{{end}}）に入る行だけを数えました。期間が重なると期間ごとに1回ずつ数えます。',
@@ -60,6 +65,8 @@ export default {
     hidden_rule: '閲覧権限のない基準で決まる行も、ルールどおり集計から除きました。',
   },
   rows_in: {
+    range_partial:
+      '{{other}}のデータは{{newest}}までのため、{{anchor}}から{{end}}日がその後に及ぶ対象は少なく数えられている可能性があります。',
     partial:
       '{{other}}の次の期間は{{end}}までですが、データが{{newest}}までしかないため、戻った対象が少なく出ることがあります。',
     within: '{{other}}の行は質問期間（{{start}}〜{{end}}）内のものだけを見ました。',

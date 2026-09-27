@@ -13,6 +13,7 @@ shown. What the rows are read over is decided here once:
   each inside its own aggregate when they do not.
 """
 
+from dataclasses import replace
 from datetime import timedelta
 from typing import Literal
 
@@ -22,6 +23,8 @@ from knoria_core.query.plan.bound import (
     BoundJoin,
     BoundMeasure,
     BoundPeriod,
+    BoundPredicate,
+    BoundRowsIn,
     BoundSpec,
     TimedMeasure,
 )
@@ -50,6 +53,7 @@ from knoria_core.query.plan.nodes import (
     Project,
     Ratio,
     Scan,
+    SemiJoin,
     Sort,
     SortKey,
     TimedAgg,
@@ -124,6 +128,16 @@ def _chains(spec: BoundSpec, keys: list[GrainKey]) -> list[tuple[BoundJoin, ...]
     columns: list[BoundColumn] = [k.column for k in keys]
     for _, p in spec.filters:
         columns.append(p.column)
+    presences = [
+        *spec.rows_in,
+        *(r for m in _figures(spec) for r in m.rows_in),
+        *(d.rows_in for d in spec.dimensions if d.rows_in is not None),
+    ]
+    for r in presences:
+        # The row's date a period later or a range of days is read from.
+        for step in (r.later, r.span):
+            if step is not None:
+                columns.append(step.of)
     for m in _figures(spec):
         columns += [p.column for p in (*m.metric_filters, *m.filters)]
         if m.target is not None:
@@ -263,6 +277,7 @@ def _alone(spec: BoundSpec) -> bool:
         len(spec.measures) == 1
         and spec.measures[0].divided_by is None
         and not spec.measures[0].filters
+        and not spec.measures[0].rows_in
     )
 
 
@@ -279,9 +294,18 @@ def _agg(
 ) -> AggMeasure:
     source = frozenset({m.source})
     empty = _empty(m, spec.period, keys, axis)
+    presence = tuple(semi_join(spec, r, "measure", m.label, keys) for r in m.rows_in)
     own = m.filters if _alone(spec) else (*m.metric_filters, *m.filters)
     if not isinstance(m, TimedMeasure):
-        return TimelessAgg(name=name, measure=m, own=own, empty=empty, shown=shown, source=source)
+        return TimelessAgg(
+            name=name,
+            measure=m,
+            own=own,
+            empty=empty,
+            shown=shown,
+            presence=presence,
+            source=source,
+        )
     period = spec.period
     own_period = InPeriod(m.time, period.start, period.end) if period and apart else None
     pick = None
@@ -309,6 +333,7 @@ def _agg(
         pick=pick,
         empty=empty,
         shown=shown,
+        presence=presence,
         source=source | ({"period"} if own_period else set()),
     )
 
@@ -324,6 +349,8 @@ def grain_keys(spec: BoundSpec) -> list[GrainKey]:
     figures = _figures(spec)
     keys: list[GrainKey] = []
     for d in spec.dimensions:
+        if d.rows_in is not None:
+            continue  # read beside the others, below
         keys.append(
             GrainKey(
                 name=f"d{d.index}",
@@ -345,7 +372,23 @@ def grain_keys(spec: BoundSpec) -> list[GrainKey]:
                     source=frozenset({d.source}),
                 )
             )
-    return keys
+    for d in spec.dimensions:
+        if d.rows_in is None:
+            continue
+        found = semi_join(spec, d.rows_in, "breakdown", d.label, keys)
+        keys.append(
+            GrainKey(
+                name=f"d{d.index}",
+                label=d.label,
+                column=d.column,
+                grain=None,
+                dimension=d.index,
+                presence=found,
+                source=frozenset({d.source}),
+            )
+        )
+    order = {d.index: n for n, d in enumerate(spec.dimensions)}
+    return sorted(keys, key=lambda k: (order[k.dimension], k.name))
 
 
 def axis_of(spec: BoundSpec, keys: list[GrainKey]) -> GrainKey | None:
@@ -354,14 +397,19 @@ def axis_of(spec: BoundSpec, keys: list[GrainKey]) -> GrainKey | None:
     return axes[0] if axes else None
 
 
-def part(spec: BoundSpec) -> tuple[Project, list[GrainKey]]:
-    """The measures aggregated by the grain over the spec's period, typed: every figure
-    made after aggregating is made from this."""
+def rows_of(
+    spec: BoundSpec, keys: list[GrainKey], *, every: bool = False
+) -> tuple[Plan, DaySelection, list[BoundColumn], bool]:
+    """The rows of the spec's table as it counts them: its partitions and days, the joins
+    its columns are read through, its rules, the question's conditions (the spec's own
+    period filter apart: see part). `every`: every row of every day (a rows_in's other
+    table read in full)."""
     table = spec.tables[0]
-    keys = grain_keys(spec)
-    axis = axis_of(spec, keys)
     times = _period_times(spec)
-    days = _days(spec, times, keys)
+    if every:
+        days: DaySelection = Each() if table.day_key is not None else NOT_SNAPSHOT
+    else:
+        days = _days(spec, times, keys)
     plan: Plan = Scan(
         table=table,
         days=days,
@@ -369,11 +417,88 @@ def part(spec: BoundSpec) -> tuple[Project, list[GrainKey]]:
     )
     for chain in _chains(spec, keys):
         plan = JoinN1(input=plan, via=chain)
-    plan, partition_period = _partition(spec, plan, days, times, keys)
+    if every and table.partition_keys:
+        plan = Filter(input=plan, predicate=EveryPartition(table, "elsewhere"), scope="partition")
+        partition_period = False
+    else:
+        plan, partition_period = _partition(spec, plan, days, times, keys)
     for rule in spec.rules_of(table.id):
         plan = Filter(input=plan, predicate=rule, scope="rule", hidden=rule.hidden)
     for path, predicate in spec.filters:
         plan = Filter(input=plan, predicate=predicate, scope="row", source=frozenset({path}))
+    return plan, days, times, partition_period
+
+
+def semi_join(
+    spec: BoundSpec,
+    r: BoundRowsIn,
+    use: Literal["rows", "measure", "breakdown"],
+    label: str,
+    keys: list[GrainKey],
+) -> SemiJoin:
+    """Whether the subject has rows in r.other, those rows as that table counts them: its
+    rules (I10), the rows_in's conditions, the question's period on its own date (or
+    every row); with no period, the question's own scope (its newest partition, or the
+    counted table's reading when it is that table)."""
+    other = r.other
+    period = None
+    if spec.period is not None and r.time is not None and not r.every_row:
+        period = replace(spec.period, column=r.time, covered_until=other.newest)
+    own = BoundSpec(
+        tables=(other,),
+        measures=(),
+        dimensions=(),
+        filters=tuple((f"{r.source}.filters[{i}]", p) for i, p in enumerate(r.filters)),
+        period=period,
+        rules=((other.id, r.rules),),
+        top=None,
+        lowest=False,
+        offset=0,
+        set_fields=frozenset(),
+    )
+    rows, _, times, partition_period = rows_of(own, [], every=r.every_row or r.series)
+    if period is not None and not partition_period:
+        rows = Filter(
+            input=rows,
+            predicate=InPeriod(times[0], period.start, period.end),
+            scope="row",
+            source=frozenset({"period"}),
+        )
+    return SemiJoin(
+        other=rows,
+        table=other,
+        subject=r.subject,
+        mine=r.mine,
+        theirs=r.theirs,
+        present=r.present,
+        use=use,
+        label=label,
+        later=r.later,
+        span=r.span,
+        source=frozenset({r.source}),
+    )
+
+
+def part(spec: BoundSpec) -> tuple[Project, list[GrainKey]]:
+    """The measures aggregated by the grain over the spec's period, typed: every figure
+    made after aggregating is made from this."""
+    keys = grain_keys(spec)
+    axis = axis_of(spec, keys)
+    plan, days, times, partition_period = rows_of(spec, keys)
+    for r in spec.rows_in:
+        found = semi_join(spec, r, "rows", "", keys)
+        plan = Filter(input=plan, predicate=found, scope="row", source=frozenset({r.source}))
+    for k in keys:
+        if k.presence is not None:
+            # A row of no subject, or of no date to count from, is in neither group (D8).
+            steps = [x.of for x in (k.presence.later, k.presence.span) if x is not None]
+            for c in (*k.presence.mine, *steps):
+                plan = Filter(
+                    input=plan,
+                    predicate=BoundPredicate(c, "is not null", ()),
+                    scope="row",
+                    source=k.source,
+                )
     if _alone(spec):
         alone = spec.measures[0]
         for predicate in alone.metric_filters:
@@ -389,7 +514,7 @@ def part(spec: BoundSpec) -> tuple[Project, list[GrainKey]]:
     measures: list[AggMeasure] = []
     outputs: list[Output] = []
     for k in keys:
-        kind = "DATE" if k.grain else sql_type(k.column.type)
+        kind = "DATE" if k.grain else "VARCHAR" if k.presence else sql_type(k.column.type)
         outputs.append(
             Output(name=k.name, label=k.label, sql_type=kind, value=k.name, source=k.source)
         )

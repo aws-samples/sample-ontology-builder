@@ -40,6 +40,7 @@ from knoria_core.query.plan.nodes import (
     Relation,
     Rows,
     Scan,
+    SemiJoin,
     Sort,
     SpineFigure,
     TimedAgg,
@@ -262,10 +263,80 @@ def _predicate(q: _Query, f: Filter) -> exp.Expr | None:
         return None
     if isinstance(p, OwnRule | ParentRule):
         return _rule(q, p, q.base)
+    if isinstance(p, SemiJoin):
+        return _presence(q, p)
     raise PlanBug("bug.node", node="Filter", detail=f"no lowering for {type(p).__name__}")
 
 
+def _found(q: _Query, s: SemiJoin) -> exp.Expr:
+    """That the counted row's subject has a row of s.other: EXISTS, correlated on the tie
+    (and on the bucket a period later, or the days of a range, after the row's date)."""
+    inner = _Query(q.names, drop_hidden=q.drop_hidden)
+    source = _rows(inner, s.other)
+    q.reads |= inner.reads
+    on: list[exp.Expr] = [
+        exp.EQ(this=inner.ref(theirs), expression=q.ref(mine))
+        for mine, theirs in zip(s.mine, s.theirs, strict=True)
+    ]
+    if s.later is not None:
+        later = s.later
+        mine_day = bucket(later.grain, as_day(later.of, q.ref(later.of)))
+        on.append(
+            exp.EQ(
+                this=bucket(later.grain, as_day(later.date, inner.ref(later.date))),
+                expression=fragment(
+                    "date_add(:g, :n, :d)", g=string(later.grain), n=number(later.after), d=mine_day
+                ),
+            )
+        )
+    if s.span is not None:
+        span = s.span
+        anchor = as_day(span.of, q.ref(span.of))
+        theirs_day = as_day(span.date, inner.ref(span.date))
+        on.append(
+            exp.GTE(
+                this=theirs_day,
+                expression=fragment("date_add('day', :n, :d)", n=number(span.start_days), d=anchor),
+            )
+        )
+        on.append(
+            exp.LT(
+                this=theirs_day.copy(),
+                expression=fragment("date_add('day', :n, :d)", n=number(span.end_days), d=anchor),
+            )
+        )
+    rows = exp.select("1").from_(source)
+    for join in inner.joins:
+        rows = rows.join(join)
+    kept = all_of([*inner.where, *on])
+    assert kept is not None
+    return exp.Exists(this=rows.where(kept))
+
+
+def _presence(q: _Query, s: SemiJoin) -> exp.Expr:
+    """The rows a rows_in keeps: those whose subject has rows (present), or whose subject
+    has none and is known (a row of no key is neither, §2.3 D8)."""
+    found = _found(q, s)
+    if s.present:
+        return found
+    known = [exp.not_(exp.Is(this=q.ref(c), expression=exp.Null())) for c in s.mine]
+    for step in (s.later, s.span):
+        if step is not None:
+            # A row of no date to count from is neither with rows nor without.
+            day = as_day(step.of, q.ref(step.of))
+            known.append(exp.not_(exp.Is(this=day, expression=exp.Null())))
+    kept = all_of([exp.not_(found), *known])
+    assert kept is not None
+    return exp.paren(kept)
+
+
 def _key(q: _Query, k: GrainKey, output_type: str) -> exp.Expr:
+    if k.presence is not None:
+        # Two groups: those whose subject has rows there and those without.
+        split = exp.Case(
+            ifs=[exp.If(this=_found(q, k.presence), true=string("있음"))], default=string("없음")
+        )
+        return cast(split, output_type)
     ref = q.ref(k.column)
     value = bucket(k.grain, as_day(k.column, ref)) if k.grain else ref
     return cast(value, output_type)
@@ -320,6 +391,7 @@ def _last_day(q: _Query, pick: LastPer) -> exp.Expr:
 def _measure(q: _Query, m: AggMeasure) -> exp.Expr:
     measure = m.measure
     own = [compare(p, q.ref(p.column)) for p in m.own]
+    own += [_presence(q, s) for s in m.presence]
     if isinstance(m, TimedAgg):
         if m.period is not None:
             own.append(in_period(m.time_dim, q.ref(m.time_dim), m.period.start, m.period.end))
