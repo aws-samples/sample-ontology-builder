@@ -9,6 +9,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
+from knoria_core.knowledge.model import MetricKnowledge
 from knoria_core.query.spec import (
     Derived,
     Dimension,
@@ -195,3 +196,42 @@ def test_figures_met_across_tables_are_covered_along_their_own_time_axis_not_a_p
     # (the parts meet on the month written as text).
     found = [(joined, str(month)[:10], *rest) for joined, month, *rest in run(shop, spec, rows)]
     assert found == [(None, "2026-07-01", 1, 0)]
+
+
+# Shipments sit in the partition of the day they were paid; a metric counts them by the
+# day they shipped.
+SHIPMENTS = table(
+    "s.shipments",
+    [
+        column("paid_on", "string", "time", partition_key=True),
+        column("shipped_on", "date", "time"),
+    ],
+    temporal_partition_keys=["paid_on"],
+    latest_partition={"paid_on": "2026-07-31"},
+)
+SHIPPED = MetricKnowledge(
+    id="s.shipments.shipped",
+    name="shipped",
+    label="출고",
+    table="s.shipments",
+    aggregation="count",
+    target_column=None,
+    time_column="shipped_on",
+)
+
+
+def test_a_metric_of_its_own_date_is_bucketed_on_it_beside_a_breakdown_by_the_partition_key():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="s.shipments.shipped", label="출고")],
+        dimensions=[
+            Dimension(table="s.shipments", column="paid_on", label="월", time_grain="month")
+        ],
+    )
+    rows = {"s.shipments": [("2026-06-30", date(2026, 7, 2)), ("2026-07-01", date(2026, 7, 3))]}
+    # Both shipped in July, one paid in June: the metric's month is the shipping month.
+    found = [
+        (str(month)[:10], n)
+        for month, n in run(snapshot([SHIPMENTS], metrics=[SHIPPED]), spec, rows)
+    ]
+    assert found == [("2026-07-01", 2)]
