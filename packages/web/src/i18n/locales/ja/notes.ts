@@ -10,6 +10,9 @@ export default {
     column: '{{column}}',
     latest: '{{whose}}で最も遅い{{table}}の{{column}}',
     earliest: '{{whose}}で最も早い{{table}}の{{column}}',
+    none: '{{table}}に{{conditions}}の行がないため、基準時点（{{column}}）が見つかりませんでした。条件の値をカタログで確認して答え直してください。',
+    none_any:
+      '{{table}}に{{column}}の値がある行がないため、基準時点が見つかりませんでした。別の基準日で答え直してください。',
   },
   span: {
     before: '{{anchor}}の{{low}}日前まで',
@@ -105,6 +108,8 @@ export default {
       '{{measure}}: {{table}}は毎日のスナップショットで、{{start}}〜{{end}}の{{all}}のうちスナップショットがあるのは{{taken}}だけのため、{{window}}の移動平均を出せません。日付ごとの値か、より短い期間で聞いてください。',
     after_newest:
       '{{table}}のデータは{{newest}}までのため、それ以降の期間の値は0ではなく空欄です。',
+    before_earliest:
+      '{{table}}のデータは{{earliest}}からのため、それ以前の期間の値は0ではなく空欄です。',
   },
   shift: {
     previous: '直前の期間は{{start}}〜{{end}}で計算しました。',

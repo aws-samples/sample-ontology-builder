@@ -10,6 +10,9 @@ export default {
     column: '{{column}}',
     latest: 'the latest {{column}} of {{table}} ({{whose}})',
     earliest: 'the earliest {{column}} of {{table}} ({{whose}})',
+    none: 'No row of {{table}} is {{conditions}}, so no reference date ({{column}}) was found. Check the values of the conditions in the catalog and answer again.',
+    none_any:
+      'No row of {{table}} has a {{column}}, so no reference date was found. Answer again with another reference date.',
   },
   span: {
     before: 'within {{low}} days before {{anchor}}',
@@ -106,6 +109,8 @@ export default {
       '{{measure}}: {{table}} is a daily snapshot, and of the {{all}} from {{start}} to {{end}} only {{taken}} have a snapshot, so no {{window}} moving average can be computed. Ask for the values by date or for a shorter window.',
     after_newest:
       'The data of {{table}} goes up to {{newest}}: periods after it are left empty rather than 0.',
+    before_earliest:
+      'The data of {{table}} starts on {{earliest}}: periods before it are left empty rather than 0.',
   },
   shift: {
     previous: 'The period before is {{start}}–{{end}}.',

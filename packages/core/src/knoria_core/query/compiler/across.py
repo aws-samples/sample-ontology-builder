@@ -40,7 +40,7 @@ from knoria_core.query.compiler.knowledge import (
 )
 from knoria_core.query.compiler.meet import meet, merged
 from knoria_core.query.compiler.order import finished
-from knoria_core.query.compiler.result import Compiled, CompileError
+from knoria_core.query.compiler.result import Compiled, CompileError, distinct_points
 from knoria_core.query.compiler.single import OneTable, ratio
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Condition, Dimension, Measure, QuerySpec
@@ -110,6 +110,34 @@ def part_of(
     if apart:
         return table, period_column(snapshot, snapshot.table(table), metric, spec)
     return table, None
+
+
+def part_column(
+    snapshot: KnowledgeSnapshot, key: Part, dimension: Dimension, notes: list[Note]
+) -> tuple[str, str] | None:
+    """Where the part reads a dimension: through its joins or a shared axis, and a trend
+    over time along the part's own date when it is read on one (a trend over another
+    date of its table, or over a table it does not reach)."""
+    part, date = key
+    found = _read_as(snapshot, part, dimension.table, dimension.column, notes)
+    if date and dimension.time_grain and (found is None or dimension.table == part):
+        return part, date
+    return found
+
+
+def read_along(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    table: str,
+    metric: MetricKnowledge | None,
+    dimension: Dimension,
+) -> Dimension:
+    """The dimension as the part of a figure of `table` reads it."""
+    key = part_of(snapshot, spec, table, metric, measure_tables(snapshot, spec))
+    found = part_column(snapshot, key, dimension, [])
+    if found is None:
+        return dimension
+    return dimension.model_copy(update={"table": found[0], "column": found[1]})
 
 
 def below_part(
@@ -199,21 +227,19 @@ def across_query(
             if dimension.rows_in:
                 dimensions.append(dimension)  # each part finds its own subject's rows
                 continue
-            found = _read_as(snapshot, part, dimension.table, dimension.column, notes)
-            if date and dimension.time_grain and (found is None or dimension.table == part):
-                # A trend over time reads each part along its own date; one over another
-                # date of the same table says so (another table's reads its own anyway).
-                found = (part, date)
-                if dimension.table == part and dimension.column != date:
-                    notes.extend(
-                        note(
-                            "measure.bucket_on",
-                            measure=m.label,
-                            dimension=dimension.label,
-                            column=labelled(snapshot, part, date),
-                        )
-                        for m in measures
+            found = part_column(snapshot, (part, date), dimension, notes)
+            if found == (part, date) and dimension.table == part and dimension.column != date:
+                # A trend over another date of the same table read along the part's own
+                # says so (another table's reads its own anyway).
+                notes.extend(
+                    note(
+                        "measure.bucket_on",
+                        measure=m.label,
+                        dimension=dimension.label,
+                        column=labelled(snapshot, part, date),
                     )
+                    for m in measures
+                )
             if found is None:
                 raise CompileError(
                     f"{table_label(snapshot, part)}의 수치를 {dimension.label}(으)로 나눌 방법이 "
@@ -229,9 +255,18 @@ def across_query(
                     f"{table_label(snapshot, part)}에 걸 방법이 없습니다."
                 )
             filters.append(c.model_copy(update={"table": found[0], "column": found[1]}))
-        # A period relative to each row (within 90 days of signup) bounds the rows of the
-        # tables that hold its date; a cohort's size, counted elsewhere, stays whole.
-        windows = [w for w in spec.windows if reaches(snapshot, part, w.column.table)]
+        # A period relative to each row (within 90 days of signup) bounds every figure the
+        # question asks: one whose rows do not hold its date is not counted without it. A
+        # figure of its own window (a cohort's purchases beside its size) says so itself.
+        for w in spec.windows:
+            if not reaches(snapshot, part, w.column.table):
+                raise CompileError(
+                    f"질문의 창({column_label(snapshot, w.column.table, w.column.column)})은 "
+                    f"모든 수치에 걸리는데 {table_label(snapshot, part)}의 행은 그 날짜에 "
+                    "닿지 않습니다. 창은 그 날짜를 가진 측정값의 window에 적고, 창 없이 셀 "
+                    "수치(전체 대상 수 같은)는 그대로 두세요."
+                )
+        windows = spec.windows
         side = spec.model_copy(
             update={
                 "measures": measures,
@@ -274,7 +309,21 @@ def across_query(
             code_columns[d] = coded
     dimension_columns = len(select)
     time_at = [i for i, d in enumerate(spec.dimensions) if d.time_grain]
-    grain = spec.dimensions[time_at[0]].time_grain if time_at else None
+    # The time axis the parts' periods are covered along: the first bucket of a counted
+    # table's time column, not a parent's date bucketed before it (a signup month).
+    axis = next(
+        (
+            i
+            for i in time_at
+            if spec.dimensions[i].table in tables
+            and any(
+                c.name == spec.dimensions[i].column and c.role == "time"
+                for c in snapshot.table(spec.dimensions[i].table).columns
+            )
+        ),
+        None,
+    )
+    grain = spec.dimensions[axis].time_grain if axis is not None else None
     covered = Covered(snapshot, names, grain, spec.period) if grain else None
 
     def figure(at: tuple[Part, int]) -> exp.Expression:
@@ -292,11 +341,11 @@ def across_query(
         # A row of no period (no date) is in no period the data covers.
         buckets = [(spec.dimensions[i], merged(f"d{i}", everyone, len(order))) for i in time_at]
         known = [dated(snapshot, set(tables), buckets)]
-        if covered is not None:
-            along = built[at[0]][1].spec.dimensions[time_at[0]]
+        if covered is not None and axis is not None:
+            along = built[at[0]][1].spec.dimensions[axis]
             bucket = fragment(
                 "try(date(substr(CAST(:r AS VARCHAR), 1, 10)))",
-                r=merged(f"d{time_at[0]}", everyone, len(order)),
+                r=merged(f"d{axis}", everyone, len(order)),
             )
             known.append(exp.not_(exp.Is(this=bucket, expression=exp.Null())))
             known.append(covered.of(at[0][0], along, bucket))
@@ -339,4 +388,5 @@ def across_query(
         notes=notes,
         code_columns=code_columns,
         name_columns=name_columns,
+        points=distinct_points(p for _, table in built.values() for p in table.points),
     )

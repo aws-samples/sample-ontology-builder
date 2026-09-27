@@ -228,6 +228,7 @@ def over_query(
         notes=[twice, *said.notes],
         code_columns=code_columns,
         name_columns=name_columns,
+        points=said.points,
     )
 
 

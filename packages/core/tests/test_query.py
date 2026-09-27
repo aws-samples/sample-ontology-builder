@@ -1311,25 +1311,43 @@ def test_a_cohorts_size_stays_whole_while_its_figures_keep_to_their_window():
             "metrics": [],
         }
     )
+    window = Window(
+        column=ColumnRef(table="g.purchases", column="purchase_date"),
+        anchor=ColumnRef(table="g.players", column="signup_date"),
+        end_days=90,
+    )
     spec = QuerySpec(
         answerable=True,
         measures=[
             Measure(aggregation="count", table="g.players", label="가입자"),
-            Measure(aggregation="sum", table="g.purchases", column="amount", label="90일 결제"),
+            Measure(
+                aggregation="sum",
+                table="g.purchases",
+                column="amount",
+                label="90일 결제",
+                window=window,
+            ),
             Measure(label="1인당", derive=Derived(op="ratio", of=1, other=0)),
         ],
         dimensions=[
             Dimension(table="g.players", column="signup_date", label="가입 월", time_grain="month")
         ],
-        windows=[
-            Window(
-                column=ColumnRef(table="g.purchases", column="purchase_date"),
-                anchor=ColumnRef(table="g.players", column="signup_date"),
-                end_days=90,
-            )
-        ],
     )
     compile_spec(snapshot, spec)
+    # The same window on the whole question would bound the cohort's size too, which has no
+    # purchase date: refused, not left off that figure alone.
+    whole = spec.model_copy(
+        update={
+            "measures": [
+                spec.measures[0],
+                spec.measures[1].model_copy(update={"window": None}),
+                spec.measures[2],
+            ],
+            "windows": [window],
+        }
+    )
+    with pytest.raises(CompileError, match="모든 수치에 걸리는데"):
+        compile_spec(snapshot, whole)
 
 
 def test_figures_made_after_aggregating_pass_the_firewall_of_a_person_kept_from_a_column():

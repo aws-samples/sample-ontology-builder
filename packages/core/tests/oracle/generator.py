@@ -264,6 +264,11 @@ def world(c: Chooser) -> World:
             "temporal_partition_keys": ["paid_on"],
             "latest_partition": {"paid_on": newest.isoformat()},
         }
+        if pay_rows and len(pay_rows) % 2 == 0:
+            # The first partition known (every other world, drawing nothing more).
+            first = min(day_of(r[0]) for r in pay_rows)
+            pay_extra["earliest_partition"] = {"paid_on": first.isoformat()}
+            features.add("first_partition")
         # The second date's lag behind its partition, measured as the analysis does
         # (analysis/lag.py) over every partition: no generated row lies outside it.
         lags = [(r[5] - day_of(r[0])).days for r in pay_rows if second_date]
@@ -303,10 +308,17 @@ def world(c: Chooser) -> World:
         role="snapshot",
         temporal_partition_keys=["base_dt"],
         latest_partition={"base_dt": snap_days[-1].isoformat()},
+        earliest_partition=(
+            {"base_dt": min(r[0] for r in daily_rows)}
+            if daily_rows and len(daily_rows) % 2 == 0
+            else {}
+        ),
         key_columns=["player_id"] if key_dropped else ["base_dt", "player_id"],
         key_verified=True,
     )
 
+    if daily.earliest_partition:
+        features.add("first_partition")
     tables = [players, pay, logins, daily]
     joins = [
         _join(PAY, PLAYERS, [("player_id", "player_id")], not orphans and not null_keys),
