@@ -610,3 +610,66 @@ def test_two_measures_equal_but_for_their_labels_are_refused_as_phase_1_refuses_
     )
     with pytest.raises(Undefined, match=r"measures\.twice"):
         interpret(S.PAYING, spec, S.PAY_ROWS)
+
+
+# 정의 표 rows_in.range: subjects with rows within [start_days, end_days) of their date.
+_SUBJECTS = S.table(
+    "x.subjects",
+    [
+        S.column("subject_id", "string", "identifier"),
+        S.column("joined_on", "date", "time"),
+    ],
+    role="dimension",
+    key_columns=["subject_id"],
+    key_verified=True,
+)
+_VISITS = S.table(
+    "x.visits",
+    [S.column("subject_id", "string", "identifier"), S.column("visited_on", "date", "time")],
+)
+RANGED = S.snapshot(
+    [_SUBJECTS, _VISITS], [S.join("x.visits", "x.subjects", ("subject_id", "subject_id"))]
+)
+RANGED_ROWS = {
+    "x.subjects": [
+        ("s1", date(2026, 7, 1)),  # a visit 2 days after: within
+        ("s2", date(2026, 7, 1)),  # 7 days after: the end is out
+        ("s3", None),  # no date: neither
+        ("s4", date(2026, 7, 1)),  # no visit
+    ],
+    "x.visits": [
+        ("s1", date(2026, 7, 3)),
+        ("s2", date(2026, 7, 8)),
+        ("s3", date(2026, 7, 2)),
+        ("s1", date(2026, 6, 30)),  # before its date: not within
+    ],
+}
+
+
+def _within_a_week(present: bool) -> RowsIn:
+    return RowsIn(
+        table="x.visits",
+        date="visited_on",
+        of=ColumnRef(table="x.subjects", column="joined_on"),
+        start_days=0,
+        end_days=7,
+        present=present,
+    )
+
+
+def test_rows_in_over_a_range_of_days_counts_the_subjects_with_rows_in_it():
+    counted = Measure(table="x.subjects", aggregation="count", label="대상")
+    within = q(measures=[counted], rows_in=[_within_a_week(True)])
+    assert values(RANGED, within, RANGED_ROWS) == [(1,)]
+    # Without one: s2 (its visit on the end day) and s4; s3, of no date, is neither.
+    without = q(measures=[counted], rows_in=[_within_a_week(False)])
+    assert values(RANGED, without, RANGED_ROWS) == [(2,)]
+    with pytest.raises(Undefined, match=r"rows_in\.range_order"):
+        interpret(
+            RANGED,
+            q(
+                measures=[counted],
+                rows_in=[_within_a_week(True).model_copy(update={"end_days": 0})],
+            ),
+            RANGED_ROWS,
+        )
