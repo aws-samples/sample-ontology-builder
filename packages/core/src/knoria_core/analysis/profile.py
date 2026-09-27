@@ -13,6 +13,7 @@ set is bisected until the unreadable columns are isolated.
 
 import logging
 import re
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -240,28 +241,97 @@ def names_nothing(value: str) -> bool:
 NAMES_NOTHING_PATTERN = f"^[^\\p{{L}}\\p{{N}}]{{0,{NO_VALUE_MAX_LENGTH}}}$"
 
 
+# A column has a shape when values of one set of character kinds are at least this share
+# of its sample: of its rows, when every distinct value is listed; of the values listed
+# otherwise (a sample of its distinct values, where one frequent value would weigh as
+# much as the rows of hundreds).
+DOMINANT_SHARE = 0.9
+
+
+def _kind(ch: str) -> str | None:
+    """A character's kind of content: "a" a letter, "9" a digit (of any script), None
+    for anything else (punctuation, symbols, spaces: how a value is written, not what)."""
+    category = unicodedata.category(ch)
+    return "a" if category[0] == "L" else "9" if category[0] == "N" else None
+
+
+def kinds(value: str) -> frozenset[str]:
+    """The kinds of content a value is made of: letters, digits, or both."""
+    return frozenset(k for k in map(_kind, value) if k is not None)
+
+
+@dataclass(frozen=True)
+class Shape:
+    """What a column's values are made of, as its sample measures it: nearly all of them
+    letters alone, or digits alone. A value holding none of that kind (a word among
+    numbers) does not fit. Punctuation and length are not part of it: codes of one list
+    are written with and without a separator or a digit (a prefix, a version), and ids
+    of one kind are written with and without dashes; measured on stored profiles, both
+    held real values."""
+
+    kinds: frozenset[str]
+
+    def fits(self, value: str) -> bool:
+        return bool(kinds(value) & self.kinds)
+
+    def pattern(self) -> str:
+        """`fits` as a regular expression Athena (Trino) and DuckDB read."""
+        return "[" + "".join("\\p{L}" if k == "a" else "\\p{N}" for k in sorted(self.kinds)) + "]"
+
+
+def dominant_shape(column: ColumnProfile) -> Shape | None:
+    """The column's shape: letters alone or digits alone, when values made so are
+    DOMINANT_SHARE of its sample. None otherwise (free text, codes mixing letters and
+    digits, a mixture): then no value is out of shape."""
+    weight = (lambda v: v.count) if column.values_complete else (lambda v: 1)
+    total = sum(weight(v) for v in column.values)
+    if not total:
+        return None
+    by_kinds: dict[frozenset[str], int] = {}
+    for v in column.values:
+        by_kinds[kinds(v.value)] = by_kinds.get(kinds(v.value), 0) + weight(v)
+    for found in (frozenset({"a"}), frozenset({"9"})):
+        if by_kinds.get(found, 0) >= DOMINANT_SHARE * total:
+            return Shape(found)
+    return None
+
+
+def out_of_shape(column: ColumnProfile, shape: Shape | None = None) -> list[ValueCount]:
+    """The sampled values that do not look like the column's others: of other kinds of
+    characters, or another length. None where the column has no shape."""
+    shape = shape or dominant_shape(column)
+    if shape is None:
+        return []
+    return [v for v in column.values if _content(v.value) and not shape.fits(v.value)]
+
+
 def no_value_marker(column: ColumnProfile) -> ValueCount | None:
     """The value the column writes instead of NULL, as its sample measures it, or None.
 
     Decided from what the value is made of and how the column uses it, never from a
-    list of known placeholders:
+    list of known placeholders. Either:
 
     - it can name nothing: no letter or digit of any script (only punctuation, symbols,
-      or spaces), and it is short (NO_VALUE_MAX_LENGTH);
-    - it is the only such value the column holds: where several symbols appear (a sign,
-      a direction), they are the column's codes, not the absence of one;
-    - it is repeated (NO_VALUE_MIN_ROWS sampled rows).
+      or spaces), and it is short (NO_VALUE_MAX_LENGTH); and it is the only such value
+      the column holds: where several symbols appear (a sign, a direction), they are the
+      column's codes, not the absence of one;
+    - or it is out of the column's shape (dominant_shape: its other values, nearly all
+      of one look, are digits and this one a word), the most frequent such value.
 
-    A word or a letter ("N", "none", a one-letter code) is never measured to be one:
-    its counts cannot tell a code from a placeholder. What is found is a proposal,
-    applied once a person confirms it."""
+    Either way it is repeated (NO_VALUE_MIN_ROWS sampled rows). A word in a column of
+    words is never one: its counts cannot tell a code from a placeholder. What is found
+    is a proposal, applied once a person confirms it."""
     blank = [v for v in column.values if not _content(v.value)]
-    if len(blank) != 1:
+    if len(blank) == 1:
+        [found] = blank
+        if len(found.value) <= NO_VALUE_MAX_LENGTH and found.count >= NO_VALUE_MIN_ROWS:
+            return found
+    alien = sorted(out_of_shape(column), key=lambda v: (-v.count, v.value))
+    if not alien or alien[0].count < NO_VALUE_MIN_ROWS:
         return None
-    [found] = blank
-    if len(found.value) > NO_VALUE_MAX_LENGTH or found.count < NO_VALUE_MIN_ROWS:
-        return None
-    return found
+    if len(alien) > 1 and alien[1].count == alien[0].count:
+        return None  # two alike: which one stands for none is not measured
+    return alien[0]
 
 
 @dataclass

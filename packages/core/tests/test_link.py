@@ -697,6 +697,51 @@ def test_no_value_is_no_key_repeated_in_a_parent_or_named_by_a_child():
     assert known.measurement.child_null_key_rows == 2
 
 
+def test_a_word_among_number_keys_is_no_key_whatever_word_it_is():
+    import duckdb
+
+    from knoria_core.analysis.profile import Shape
+
+    # Numbers written as text; a word written for none, never seen as one.
+    ids = [str(n) for n in range(1, 9)]
+    child = table(
+        "orders",
+        [column("buyer_id", [*ids, "N/A"], counts=[10] * 8 + [6])],
+        rows=86,
+    )
+    parent = table("buyers", [column("buyer_id", ids)], rows=8)
+    [rel] = [r for r in offline([parent, child]) if r.parent_table == "db.buyers"]
+    assert rel.evidence[0].containment == 1.0
+    # Measured, it names no key on either side: the parent's repeated word is no key
+    # it repeats, and the child's no reference.
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA db")
+    db.execute(
+        "CREATE TABLE db.buyers AS SELECT * FROM (VALUES "
+        + ", ".join(f"('{i}')" for i in [*ids, "null", "null"])
+        + ") t(buyer_id)"
+    )
+    db.execute("CREATE TABLE db.orders AS SELECT * FROM (VALUES ('1'), ('2'), ('N/A')) t(buyer_id)")
+    shapes = {
+        "db.buyers.buyer_id": Shape(frozenset({"9"})),
+        "db.orders.buyer_id": Shape(frozenset({"9"})),
+    }
+    shaped = rel.model_copy(deep=True)
+    values = [
+        int(v or 0)
+        for v in db.execute(
+            sqlglot.transpile(
+                fanout_sql(shaped, "", "", None, shapes), read="trino", write="duckdb"
+            )[0]
+        ).fetchone()
+    ]
+    fields = list(Measurement.model_fields)[: len(values)]
+    judge(shaped, Measurement(**dict(zip(fields, values, strict=True))))
+    assert shaped.measurement.parent_duplicate_keys == 0
+    assert shaped.measurement.child_null_key_rows == 1
+    assert shaped.status == "join"
+
+
 def test_two_tables_own_keys_of_one_name_join_only_when_each_holds_the_others():
     from knoria_core.analysis.link import two_own_keys
 

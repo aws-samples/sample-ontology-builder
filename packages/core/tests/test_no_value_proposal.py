@@ -178,3 +178,48 @@ def test_the_interpreting_model_is_told_the_measured_marker_not_asked_to_guess_o
     assert (said["c"]["no_value_marker"], said["c"]["no_value_share"]) == ("_", 0.25)
     assert "no_value_marker" not in said["f"]
     assert "no_value_marker" not in ColumnMeaning.model_json_schema()["properties"]
+
+
+def test_a_word_among_numbers_is_out_of_the_column_s_shape_and_proposed():
+    from knoria_core.analysis.profile import dominant_shape, out_of_shape
+
+    numbers = {str(n): 9 for n in range(1, 12)}
+    column = sampled({**numbers, "N/A": 4})
+    assert dominant_shape(column).kinds == frozenset({"9"})
+    assert [v.value for v in out_of_shape(column)] == ["N/A"]
+    found = no_value_marker(column)
+    assert found is not None and found.value == "N/A"
+    # Seen once: out of shape, but no convention of the column to propose.
+    assert no_value_marker(sampled({**numbers, "none": 1})) is None
+    # Two words alike: which one stands for none is not measured.
+    assert no_value_marker(sampled({**numbers, "none": 3, "null": 3})) is None
+
+
+@pytest.mark.parametrize(
+    "counts",
+    [
+        # Codes of one list written with and without a separator or a digit.
+        {"AB_CD": 40, "EF_GH": 40, "IJKL": 10, "MN_O7": 10},
+        # Ids of one kind written with and without dashes.
+        {"a1b2c3d4": 50, "e5f6-a7b8": 45, "9c8d7e6f": 5},
+        # A word in a column of words: its counts cannot tell a code from a placeholder.
+        {"KR": 50, "JP": 45, "none": 5},
+        # No dominant kind: free text mixing words and numbers.
+        {"12 units": 30, "box": 30, "7": 40},
+    ],
+)
+def test_values_of_one_list_written_differently_are_not_out_of_shape(counts):
+    from knoria_core.analysis.profile import out_of_shape
+
+    assert out_of_shape(sampled(counts)) == []
+    assert no_value_marker(sampled(counts)) is None
+
+
+def test_a_column_listing_part_of_its_values_weighs_each_listed_value_once():
+    from knoria_core.analysis.profile import dominant_shape
+
+    # One frequent word among 30 listed numbers of thousands: a number column still.
+    listed = {str(1000 + n): 2 for n in range(30)} | {"null": 400}
+    assert dominant_shape(sampled(listed, complete=False)).kinds == frozenset({"9"})
+    # Every value listed: its rows weigh, and the word is too frequent to be an outlier.
+    assert dominant_shape(sampled(listed)) is None
