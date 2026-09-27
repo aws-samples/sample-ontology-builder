@@ -1063,14 +1063,15 @@ def test_a_funnel_over_days_written_without_dashes_counts_its_steps():
             steps=[
                 Step(label="첫 결제"),
                 Step(
-                    label="큰 결제",
-                    filters=[Condition(table="dw.csales", column="amt", op=">=", value="10")],
+                    label="작은 결제",
+                    filters=[Condition(table="dw.csales", column="amt", op="<", value="10")],
                 ),
             ],
         ),
     )
-    # Step, label, subjects reached, the share of the first step.
-    assert [row[2] for row in run(COMPACT_SHOP, spec, COMPACT_ROWS)] == [2, 2]
+    # Step, label, subjects reached, the share of the first step: u1's 20260801 payment
+    # is after its first, 20260701; u2 has no other.
+    assert [row[2] for row in run(COMPACT_SHOP, spec, COMPACT_ROWS)] == [2, 1]
 
 
 # A daily snapshot: every user is a row on each of three days.
