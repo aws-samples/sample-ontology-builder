@@ -42,6 +42,9 @@ class AnalysisRun(BaseModel):
     interpreted: int = 0
     metrics: int = 0
     knowledge_version: int | None = None
+    # People's edits the re-analysis could not apply again (their table or metric is
+    # gone), each with why: kept for them to see, not dropped.
+    skipped_edits: list[str] = []
     started_at: datetime
     finished_at: datetime | None = None
     error: str = ""

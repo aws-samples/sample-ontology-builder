@@ -141,3 +141,18 @@ def test_tables_done_are_counted_as_each_stage_ends(client, as_user):
         f"/projects/{project}/sources/{source['id']}/analyses", headers=as_user("alice")
     ).json()["analyses"]
     assert (run["profiled_done"], run["interpreted_done"]) == (2, 2)
+
+
+def test_an_edit_a_reanalysis_could_not_apply_is_recorded_on_the_run(
+    client, source, as_user, monkeypatch
+):
+    from knoria_api import analysis
+
+    replayed = analysis.replay
+    monkeypatch.setattr(
+        analysis, "replay", lambda s: (replayed(s)[0], ["metric.update: 없는 지표 dw.gone"])
+    )
+    base = f"/projects/{source['project_id']}/sources/{source['id']}/analyses"
+    client.post(base, headers=as_user("alice"))
+    latest = analyses(client, source, as_user).json()["analyses"][0]
+    assert latest["skipped_edits"] == ["metric.update: 없는 지표 dw.gone"]

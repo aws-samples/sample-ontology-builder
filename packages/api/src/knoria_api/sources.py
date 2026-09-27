@@ -189,8 +189,23 @@ def create_source(
     artifacts: Artifacts,
     connector: Connector,
 ) -> Source:
-    """Connect and capture in one step; a source that cannot be captured is not saved."""
+    """Connect and capture in one step; a source that cannot be captured is not saved.
+
+    A table is known by its database and name: a second source reading a database
+    another source of the project reads would name the same tables, so it is refused.
+    """
     require(projects, project_id, principal.sub, Role.EDITOR)
+    held = {
+        d.lower()
+        for s in sources.list(project_id)
+        if isinstance(s.config, AthenaGlueConfig)
+        for d in s.config.databases
+    }
+    shared = sorted(d for d in body.config.databases if d.lower() in held)
+    if shared:
+        raise HTTPException(
+            409, f"이 프로젝트의 다른 소스가 이미 읽는 데이터베이스입니다: {', '.join(shared)}"
+        )
     source_id = f"source-{uuid.uuid4().hex[:12]}"
     try:
         capture = _capture(connector, artifacts, project_id, source_id, body.config)

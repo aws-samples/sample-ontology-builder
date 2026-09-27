@@ -43,7 +43,11 @@ class FakeConnector:
             captured_at=datetime.now(UTC),
             databases=config.databases,
             tables=[
-                Table(database="game_dw", name=n, columns=[Column(name="guid", type="string")])
+                Table(
+                    database=config.databases[0],
+                    name=n,
+                    columns=[Column(name="guid", type="string")],
+                )
                 for n in self.tables
             ],
         )

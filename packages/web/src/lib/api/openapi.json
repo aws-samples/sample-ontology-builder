@@ -437,7 +437,7 @@
      "sources"
     ],
     "summary": "Create Source",
-    "description": "Connect and capture in one step; a source that cannot be captured is not saved.",
+    "description": "Connect and capture in one step; a source that cannot be captured is not saved.\n\nA table is known by its database and name: a second source reading a database\nanother source of the project reads would name the same tables, so it is refused.",
     "operationId": "create_source_projects__project_id__sources_post",
     "parameters": [
      {
@@ -3333,6 +3333,14 @@
        }
       ],
       "title": "Knowledge Version"
+     },
+     "skipped_edits": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Skipped Edits",
+      "default": []
      },
      "started_at": {
       "type": "string",

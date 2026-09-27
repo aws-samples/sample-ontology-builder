@@ -180,3 +180,19 @@ def test_the_worker_reaches_the_customer_for_the_api(monkeypatch, connector):
     connector.fail = True
     with pytest.raises(sources.SourceUnreachable, match="AccessDenied"):
         remote.list_databases(access, "p1")
+
+
+def test_a_second_source_reading_the_same_database_is_refused(client, project_id, as_user):
+    first = client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "DW", "config": CONFIG},
+        headers=as_user("alice"),
+    )
+    assert first.status_code == 201
+    # Its tables would be the first source's tables by name: one would overwrite the other.
+    again = client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "DW 2", "config": CONFIG},
+        headers=as_user("alice"),
+    )
+    assert again.status_code == 409 and CONFIG["databases"][0] in again.json()["detail"]

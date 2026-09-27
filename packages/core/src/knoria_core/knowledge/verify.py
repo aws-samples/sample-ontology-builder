@@ -19,6 +19,7 @@ from sqlglot import exp
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.analysis.link import key_sql
 from knoria_core.knowledge.concepts import uniqueness_candidates
+from knoria_core.knowledge.edit import EditError, check_denominator, check_metric
 from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
 from knoria_core.knowledge.sql import LiteralError, condition, metric_sql, newest_partition
 from knoria_core.sqltree import all_of, render
@@ -160,6 +161,31 @@ def verify_keys(
     with ThreadPoolExecutor(max_workers=6) as pool:
         tables = list(pool.map(lambda t: _verify_key(t, query), snapshot.tables))
     return snapshot.model_copy(update={"tables": tables})
+
+
+def verify_changed(
+    snapshot: KnowledgeSnapshot, fresh: KnowledgeSnapshot, query: Callable[[str], QueryResult]
+) -> KnowledgeSnapshot:
+    """Check again, after the merge and the replayed edits, each metric of the analysed
+    tables that is not the one the analysis verified: a published metric kept over a
+    new analysis, or one a person's edit redefined. Against the tables as they are now
+    (a column gone is known without asking), then planned like any metric."""
+    found = {m.id: m for m in fresh.metrics}
+    analysed = {t.id for t in fresh.tables}
+
+    def check(metric: MetricKnowledge) -> MetricKnowledge:
+        if metric.table not in analysed or found.get(metric.id) == metric:
+            return metric
+        try:
+            check_metric(metric, snapshot.table(metric.table))
+            check_denominator(snapshot, metric)
+        except EditError as error:
+            return metric.model_copy(update={"status": "invalid", "problems": [str(error)]})
+        return _verify(snapshot, metric, query)
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        metrics = list(pool.map(check, snapshot.metrics))
+    return snapshot.model_copy(update={"metrics": metrics})
 
 
 def verify_metrics(

@@ -276,7 +276,7 @@ def _with_column(
     return _with_table(snapshot, table.model_copy(update={"columns": columns}))
 
 
-def _check_denominator(snapshot: KnowledgeSnapshot, metric: MetricKnowledge) -> None:
+def check_denominator(snapshot: KnowledgeSnapshot, metric: MetricKnowledge) -> None:
     if metric.divide_by is None:
         return
     denominator = next((m for m in snapshot.metrics if m.id == metric.divide_by), None)
@@ -376,10 +376,14 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
                 fields["time_column"] = None
             if change.clear_divide_by:
                 fields["divide_by"] = None
-            # An edited metric is checked below; the analysis's verdict no longer applies.
-            edited = metric.model_copy(update=fields | {"status": "valid", "problems": []})
+            defined = ("aggregation", "target_column", "filters", "time_column", "divide_by")
+            if any(fields.get(n, getattr(metric, n)) != getattr(metric, n) for n in defined):
+                # What it computes changed, checked below: the analysis's verdict no longer
+                # applies. A new name alone leaves the verdict as it was.
+                fields |= {"status": "valid", "problems": []}
+            edited = metric.model_copy(update=fields)
             check_metric(edited, _table(snapshot, metric.table))
-            _check_denominator(snapshot, edited)
+            check_denominator(snapshot, edited)
             return _with_metric(snapshot, index, edited)
         case MetricAdd():
             table = _table(snapshot, change.table)
@@ -390,7 +394,7 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
                 id=metric_id, name=change.name, table=table.id, **change.definition.model_dump()
             )
             check_metric(metric, table)
-            _check_denominator(snapshot, metric)
+            check_denominator(snapshot, metric)
             return snapshot.model_copy(update={"metrics": [*snapshot.metrics, metric]})
         case MetricRemove():
             _metric_index(snapshot, change.metric)
@@ -402,8 +406,13 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
             proposed = snapshot.metrics[index].proposed
             if proposed is None:
                 raise EditError("이 지표에는 검토할 제안이 없습니다.")
+            declined = snapshot.metrics[index].declined
             return _with_metric(
-                snapshot, index, proposed.model_copy(update={"proposed": None, "proposed_by": None})
+                snapshot,
+                index,
+                proposed.model_copy(
+                    update={"proposed": None, "proposed_by": None, "declined": declined}
+                ),
             )
         case ProposalReject():
             # Declined once, the definition is remembered: a re-analysis does not ask again.
@@ -559,10 +568,38 @@ class _Edit(BaseModel):
 
 
 def recorded(snapshot: KnowledgeSnapshot, changes: list[Change]) -> KnowledgeSnapshot:
-    """The snapshot with `changes` applied and remembered for replay."""
+    """The snapshot with `changes` applied and remembered for replay.
+
+    An accepted proposal is remembered as the definition it took: replayed as "accept",
+    it would take whatever the next analysis proposes, or be skipped; replayed as the
+    definition, it outlives the earlier corrections it replaced.
+    """
     applied = apply_changes(snapshot, changes)
-    return applied.model_copy(
-        update={"edits": [*snapshot.edits, *(c.model_dump(mode="json") for c in changes)]}
+    kept, at = [], snapshot
+    for change in changes:
+        kept.append(_as_decided(at, change).model_dump(mode="json"))
+        at = apply_change(at, change)
+    return applied.model_copy(update={"edits": [*snapshot.edits, *kept]})
+
+
+def _as_decided(snapshot: KnowledgeSnapshot, change: Change) -> Change:
+    if not isinstance(change, ProposalAccept):
+        return change
+    proposed = snapshot.metrics[_metric_index(snapshot, change.metric)].proposed
+    assert proposed is not None  # apply_changes refused it otherwise
+    return MetricUpdate(
+        metric=change.metric,
+        label=proposed.label,
+        description=proposed.description,
+        synonyms=proposed.synonyms,
+        aggregation=proposed.aggregation,
+        target_column=proposed.target_column,
+        filters=proposed.filters,
+        time_column=proposed.time_column,
+        divide_by=proposed.divide_by,
+        clear_target=proposed.target_column is None,
+        clear_time=proposed.time_column is None,
+        clear_divide_by=proposed.divide_by is None,
     )
 
 

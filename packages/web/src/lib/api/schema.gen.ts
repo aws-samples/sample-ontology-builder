@@ -155,6 +155,9 @@ export interface paths {
         /**
          * Create Source
          * @description Connect and capture in one step; a source that cannot be captured is not saved.
+         *
+         *     A table is known by its database and name: a second source reading a database
+         *     another source of the project reads would name the same tables, so it is refused.
          */
         post: operations["create_source_projects__project_id__sources_post"];
         delete?: never;
@@ -1102,6 +1105,11 @@ export interface components {
             metrics: number;
             /** Knowledge Version */
             knowledge_version?: number | null;
+            /**
+             * Skipped Edits
+             * @default []
+             */
+            skipped_edits: string[];
             /**
              * Started At
              * Format: date-time
