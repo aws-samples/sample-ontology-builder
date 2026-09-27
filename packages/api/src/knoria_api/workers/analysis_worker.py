@@ -36,6 +36,7 @@ from knoria_api.project_deletion import (
 )
 from knoria_api.question_store import DynamoQuestionRepository, OntopRun
 from knoria_api.questions import LOCAL_ZONE, QuestionRunner, graph_loader
+from knoria_api.replay import ReplayCase, replay
 from knoria_api.repository import DynamoProjectRepository
 from knoria_api.settings import get_settings
 from knoria_api.source_store import DynamoSourceRepository
@@ -274,6 +275,27 @@ def _probe(event: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _replay(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (scripts/knoria_ops.py replay): the specs a report kept, compiled by
+    this release over knowledge `version` (default: the active one) and run, each within
+    the question scan limit. The report is also kept in S3."""
+    project_id = event["project_id"]
+    runner = _runner_at(project_id, event.get("version"))
+    cases = [ReplayCase.model_validate(c) for c in event["cases"]]
+    report = replay(runner, project_id, cases, replayed=event.get("replayed", ""))
+    key = (
+        f"projects/{project_id}/replays/"
+        f"{report.started_at:%Y%m%dT%H%M%S}-v{report.knowledge_version:04d}.json"
+    )
+    runner.artifacts.put_json(key, report.model_dump_json())
+    return {
+        "key": key,
+        "same_spec_different_result": report.same_spec_different_result,
+        "scanned_bytes": report.scanned_bytes,
+        **report.model_dump(mode="json"),
+    }
+
+
 def _promote_version(event: dict[str, Any]) -> dict[str, Any]:
     """Operators only (scripts/knoria_ops.py promote): make a version active, recorded,
     and load its graph. Promoting the version it replaced rolls it back."""
@@ -359,6 +381,7 @@ ACTIONS = {
     "compare": lambda: _compare,
     "evaluate": lambda: _evaluate,
     "probe": lambda: _probe,
+    "replay": lambda: _replay,
     "promote_version": lambda: _promote_version,
     "discard_version": lambda: _discard_version,
     "athena_glue": lambda: _athena_glue,

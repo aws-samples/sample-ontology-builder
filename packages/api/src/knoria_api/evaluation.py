@@ -14,9 +14,9 @@ from knoria_api.questions import QuestionRunner
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.answer import goes_on
-from knoria_core.query.evaluate import NotReadOnly, read_only_tables, same_result
+from knoria_core.query.evaluate import NotReadOnly, read_only_tables, result_digest, same_result
 from knoria_core.query.path import Fallthrough, PathAnswer
-from knoria_core.query.spec import QuerySpec
+from knoria_core.query.spec import QuerySpec, spec_hash
 
 SAMPLE_ROWS = 5
 
@@ -61,8 +61,15 @@ class CaseResult(BaseModel):
     status: str  # the answer's status, or "gold_failed" / "no_gold"
     match: bool
     sql: str = ""
-    # The QuerySpec the question was read as.
+    # The QuerySpec the question was read as, and its identity (spec_hash): a later
+    # release compiles it again (knoria_ops.py replay), and two reports' cases with one
+    # hash asked the compiler one thing.
     spec: QuerySpec | None = None
+    spec_hash: str = ""
+    gold_sql: str = ""
+    # The whole results, hashed (result_digest): the sample is five rows of them.
+    answer_digest: str = ""
+    gold_digest: str = ""
     message: str = ""
     gold_rows: int = 0
     answer_rows: int = 0
@@ -166,6 +173,21 @@ def evaluate(
     )
 
 
+class GoldFailed(Exception):
+    """A gold query that is not one read-only SELECT, or did not run."""
+
+
+def run_gold(
+    runner: QuestionRunner, project_id: str, snapshot: KnowledgeSnapshot, sql: str
+) -> QueryResult:
+    """A gold query, run where its tables live, if it only reads them."""
+    try:
+        tables = read_only_tables(sql)
+        return runner.sql_runner(project_id, snapshot)(next(iter(sorted(tables))), sql)
+    except (NotReadOnly, QueryFailed, StopIteration, LookupError) as error:
+        raise GoldFailed(str(error)) from error
+
+
 def _case(
     runner: QuestionRunner,
     project_id: str,
@@ -183,11 +205,10 @@ def _case(
     )
     if not case.gold_sql.strip():
         return result.model_copy(update={"status": "no_gold"})
-    run = runner.sql_runner(project_id, snapshot)
+    result.gold_sql = case.gold_sql
     try:
-        tables = read_only_tables(case.gold_sql)
-        gold = run(next(iter(sorted(tables))), case.gold_sql)
-    except (NotReadOnly, QueryFailed, StopIteration, LookupError) as error:
+        gold = run_gold(runner, project_id, snapshot, case.gold_sql)
+    except GoldFailed as error:
         return result.model_copy(update={"status": "gold_failed", "message": str(error)[:500]})
     try:
         answer = runner.ask(project_id, case.question, snapshot, today=case.as_of)
@@ -218,6 +239,9 @@ def _case(
             "match": matched,
             "sql": answer.sql,
             "spec": answer.spec,
+            "spec_hash": spec_hash(answer.spec) if answer.spec else "",
+            "answer_digest": result_digest(rows) if answer.status == "answered" else "",
+            "gold_digest": result_digest(gold.rows),
             "message": answer.message,
             "gold_rows": len(gold.rows),
             "answer_rows": len(rows),

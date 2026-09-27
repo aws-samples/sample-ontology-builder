@@ -73,7 +73,7 @@ from knoria_core.knowledge.steward import Check, MeasureInput, measure
 from knoria_core.query.answer import Answer, answer
 from knoria_core.query.compiler.dates import as_day
 from knoria_core.query.direct import answer_directly
-from knoria_core.query.engines import DEFAULT_ENGINE, spec_engine
+from knoria_core.query.engines import DEFAULT_ENGINE, SpecEngine, spec_engine
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.firewall import (
     EVERYTHING,
@@ -365,8 +365,10 @@ class QuestionRunner:
         on_path: Callable[[str], None] | None = None,
         on_step: Callable[[str], None] | None = None,
         today: date | None = None,
+        engine: SpecEngine | None = None,
     ) -> Answer:
-        """`today`: the day relative dates count from; None: today where the users are."""
+        """`today`: the day relative dates count from; None: today where the users are.
+        `engine`: who writes the spec; None: the deployment's (a replay gives one)."""
         newest = self._newest(project_id, snapshot)
         snapshot = _with_newest(snapshot, newest)
         client = self.model_client()
@@ -375,7 +377,7 @@ class QuestionRunner:
             snapshot,
             client=client,
             model_id=self.model_id,
-            engine=spec_engine(self.spec_engine, client=client, model_id=self.model_id),
+            engine=engine or spec_engine(self.spec_engine, client=client, model_id=self.model_id),
             run_sql=self.sql_runner(project_id, snapshot, scope),
             today=today or datetime.now(LOCAL_ZONE).date(),
             history=history,
