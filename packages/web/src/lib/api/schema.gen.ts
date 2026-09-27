@@ -2781,6 +2781,8 @@ export interface components {
             inner_safe: boolean;
             /** Coverage */
             coverage?: number | null;
+            /** Parent Unique */
+            parent_unique?: boolean | null;
             /** Aligned On */
             aligned_on?: [
                 string,

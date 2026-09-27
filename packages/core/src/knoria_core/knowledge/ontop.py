@@ -29,12 +29,14 @@ def db_metadata(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
     foreign: dict[str, list[dict[str, Any]]] = {}
     for join in snapshot.joins:
         parent = tables[join.parent_table]
-        # A key within one code group or one day is not a key of the table.
-        if join.parent_conditions or parent.temporal_partition_keys:
+        # A key within one code group or one day is not a key of the table, and one is
+        # declared only as measured on the whole parent: a wrong key changes answers.
+        if join.parent_conditions or parent.temporal_partition_keys or not join.parent_unique:
             continue
         key = tuple(p for _, p in join.pairs)
         keys.setdefault(parent.id, set()).add(key)
-        if join.inner_safe:
+        # A foreign key only where every child row found its parent.
+        if (join.coverage or 0) >= 1.0:
             child = tables[join.child_table]
             foreign.setdefault(child.id, []).append(
                 {
