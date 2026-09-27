@@ -71,10 +71,27 @@ def named_period(snapshot: KnowledgeSnapshot, spec: QuerySpec, counted: list[str
     rows elsewhere it reads in the period). A period on a parent's date would leave the
     counted rows' own time unbounded, and every reading of the period (the partitions
     read, the period before, a snapshot's last day) is of their own: the parent's date is
-    a condition, read through the join."""
+    a condition, read through the join. A metric counted by a date of its own is counted
+    by it: a period named on another date of its table is refused, not left unused."""
     named = spec.period.column if spec.period else None
     if named is None:
         return
+    for measure in spec.measures:
+        metric = metric_of(snapshot, measure)
+        below = denominator(measure, metric)
+        for own in [metric, metric_by_id(snapshot, below) if below else None]:
+            if own is None or own.table != named.table or not own.time_column:
+                continue
+            if own.time_column != named.column:
+                its, asked = (
+                    column_label(snapshot, own.table, c) for c in (own.time_column, named.column)
+                )
+                raise CompileError(
+                    f"{measure.label}: 지표 {own.label}은(는) 제 날짜 {its}(으)로 기간을 세어, "
+                    f"기간을 건 {asked}은(는) 쓰이지 않습니다. {its}(으)로 세려면 period.column을 "
+                    f"비우고, {asked}(으)로 거르려면 조건(filters)에 {asked} between을 적으세요"
+                    f"(기간이 있으면 {its}의 기간도 함께 걸립니다)."
+                )
     elsewhere = {
         r.table
         for r in [

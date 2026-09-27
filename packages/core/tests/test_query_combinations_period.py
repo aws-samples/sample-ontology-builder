@@ -289,3 +289,46 @@ def test_a_period_named_on_a_parent_s_date_is_refused_for_a_condition_on_it():
         ],
     )
     assert run(snap, signed_up, rows) == [(50.0,)]
+
+
+AMOUNT = Measure(metric="dw.orders.ordered", label="주문액")
+
+
+@pytest.mark.parametrize(
+    "knowledge, measures",
+    [
+        (TRADE, [AMOUNT]),
+        (TRADE, BOTH),
+        # Beside another table's figure (a drill-across): the orders' part is the metric's.
+        (RETURNED, [AMOUNT, COUNTS[1]]),
+    ],
+    ids=["alone", "beside its table's other", "beside another table's"],
+)
+def test_a_period_named_on_a_date_a_metric_does_not_count_by_is_refused(knowledge, measures):
+    spec = QuerySpec(answerable=True, measures=measures, period=ON_SHIPPED)
+    with pytest.raises(CompileError) as refused:
+        compile_spec(knowledge, spec)
+    said = str(refused.value)
+    assert "주문액" in said and "ordered_on" in said and "shipped_on" in said
+    # Either way it names is answered: by the metric's own date, or by the one named.
+    own = spec.model_copy(update={"measures": [AMOUNT], "period": JULY})
+    assert run(TRADE, own, TRADE_ROWS) == [(60.0,)]
+    shipped = own.model_copy(
+        update={
+            "period": None,
+            "filters": [
+                Condition(
+                    table="dw.orders",
+                    column="shipped_on",
+                    op="between",
+                    value=["2026-07-01", "2026-07-31"],
+                )
+            ],
+        }
+    )
+    assert run(TRADE, shipped, TRADE_ROWS) == [(110.0,)]
+
+
+def test_a_period_named_on_the_date_a_metric_counts_by_is_its_own():
+    shipments = QuerySpec(answerable=True, measures=[BOTH[1]], period=ON_SHIPPED)
+    assert run(TRADE, shipments, TRADE_ROWS) == [(3,)]
