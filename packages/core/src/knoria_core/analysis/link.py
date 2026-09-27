@@ -119,10 +119,25 @@ def _key_like(profile: ColumnProfile) -> bool:
 
 
 def estimated_distinct(profile: ColumnProfile, table: TableProfile) -> int:
+    """The values the column holds in its partition, from what its sample saw.
+
+    A sample where no value repeats is a key's: each value stands for as many rows as
+    the sample is short of the partition. One where values repeat names fewer of them
+    than that, as often as it repeats them (Chao1): the counts of the profile's values
+    (drawn at random among the sample's distinct ones) say how often each was seen.
+    """
     if profile.values_complete or not table.partition_rows or table.sample_percent >= 100:
         return profile.distinct
-    # A value seen once in a small sample stands for many unseen ones.
-    return int(profile.distinct * 100 / max(table.sample_percent, 1e-6))
+    linear = int(profile.distinct * 100 / max(table.sample_percent, 1e-6))
+    seen = [v.count for v in profile.values]
+    if not seen:
+        return linear
+    once = sum(c == 1 for c in seen) / len(seen) * profile.distinct
+    twice = sum(c == 2 for c in seen) / len(seen) * profile.distinct
+    if once >= profile.distinct or twice == 0:
+        return min(linear, table.partition_rows)
+    chao1 = profile.distinct + once * once / (2 * twice)
+    return int(max(profile.distinct, min(chao1, linear, table.partition_rows)))
 
 
 def sketch_shift(estimated: int) -> int:
