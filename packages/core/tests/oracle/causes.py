@@ -146,9 +146,9 @@ CAUSES = {
     "time axis taken from a parent's bucketed date": parent_bucket_axis,
     "H4 snapshot additivity": snapshot_additivity,
     "I5 additivity": event_additivity,
-    "M6 Period.column": period_column,
+    "O5/P1 Period.column no figure is counted on: compiled, not refused": period_column,
     "H2 drill-across buckets by another date than Period.column": across_period_column,
-    "H2 time ambiguous": two_dates,
+    "(definition) two dates or a partition key: the compiler picks the period's date": two_dates,
 }
 
 
@@ -159,30 +159,35 @@ def cause(ex: Example, out: Outcome) -> str:
     return "?"
 
 
-# Readings of known defects (interpreter.VARIANTS): the difference vanishes under one.
+# Readings of known defects (interpret(..., readings=)): the difference vanishes under one.
 READINGS = {
     "sql_null_complement": "M8a != / not in / not like drop NULL rows",
     "null_key_absent": "M2 rows_in lacks counts a NULL key as absent",
     "rules_after_gap": "k_gap gap computed before the rules",
     "gap_null_subject": "gap over NULL-subject rows as one subject",
     "funnel_reuse": "M1 funnel step reuses the row of the step before",
+    "funnel_repeat_at_or_after": "R1 a repeated funnel step may be reached at the same moment",
     "ever_newest": "M3 rows_in within=ever reads only the newest partition",
     "own_rule_hides_inherited": "a table's own rule hides the rule it inherits",
     "h1_alias": "H1 inherited rule in rows_in correlates to itself (alias x0)",
     "groups_outside_period": "H2 figures of two dates: groups from outside every period",
-    "axis_own_time": "H2 a time bucket on a second date groups by the figure's own date",
+    "axis_dimension_column": "B1 a metric of its own date bucketed on the breakdown's date",
     "axis_ignores_period_column": "H2 drill-across buckets by another date than Period.column",
     "rows_in_self_dropped": "rows_in on the counted table itself is dropped (NULL keys kept)",
     "period_on_every_date": "H2 two dates: the period is put on both date columns",
+    "ma_counts_calendar": "a moving average of n calendar buckets, covered or not (F2)",
     "missing_as_zero": "missing data shown as 0 (a snapshot bucket with no day, past the newest)",
+    "sql_empty_timed": "F2 off the calendar: a time bucket of no rows of a figure is SQL's NULL",
+    "sql_empty_untimed": "(definition) a group of no time / a total of no rows: SQL's NULL, not F2",
     "target_all_partitions": "(definition) rows_in with no period reads every partition",
 }
 
 
 def diagnose(ex: Example, out: Outcome) -> str:
-    """The known cause, else the reading under which the difference vanishes, else '?'."""
+    """A mismatch: the reading under which it vanishes, else its known shape, else '?'.
+    A refusal difference: its known shape."""
     named = cause(ex, out)
-    if named != "?" or out.kind != "mismatch":
+    if out.kind != "mismatch":
         return named
     import itertools
 
@@ -192,14 +197,12 @@ def diagnose(ex: Example, out: Outcome) -> str:
     names = list(READINGS)
     for size in (1, 2):
         for combo in itertools.combinations(names, size):
-            interpreter.VARIANTS.update(combo)
             try:
-                try:
-                    again = interpreter.interpret(ex.world.snapshot, ex.spec, ex.world.rows)
-                except interpreter.Undefined:
-                    continue
-                if compare(again, out.actual) is None:
-                    return " + ".join(READINGS[c] for c in combo)
-            finally:
-                interpreter.VARIANTS.difference_update(combo)
-    return "?"
+                again = interpreter.interpret(
+                    ex.world.snapshot, ex.spec, ex.world.rows, readings=frozenset(combo)
+                )
+            except interpreter.Undefined:
+                continue
+            if compare(again, out.actual) is None:
+                return " + ".join(READINGS[c] for c in combo)
+    return named

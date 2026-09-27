@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 
 from oracle.engine import Outcome, differ
 from oracle.generator import Example, RandomChooser, example
+from oracle.interpreter import Loose
 
 # The feature pairs §6 M0 asks the grammar to cross on purpose.
 PAIRS = [
@@ -51,6 +52,11 @@ class Survey:
     refusals: Counter = field(default_factory=Counter)
     uncovered: Counter = field(default_factory=Counter)
     failures: list[tuple[int, Example, Outcome]] = field(default_factory=list)
+    # The interpreter's cells of the answers compared, and those it leaves loose (D6: two
+    # readings accepted). Many loose cells would make a weak gate.
+    cells: int = 0
+    loose_cells: int = 0
+    loose_answers: int = 0
 
     @property
     def compiled(self) -> int:
@@ -65,6 +71,8 @@ class Survey:
             f"oracle survey: {self.n} examples in {self.seconds:.1f}s",
             f"compiled (not refused): {self.compiled} = {self.compiled_ratio:.1%}",
             "outcomes: " + ", ".join(f"{k}={v}" for k, v in sorted(self.kinds.items())),
+            f"loose cells (two readings accepted): {self.loose_cells} of {self.cells} compared"
+            f" cells, in {self.loose_answers} answers",
             "",
             "feature                          all   compiled",
         ]
@@ -106,6 +114,12 @@ def survey(n: int, seed: int = 0) -> Survey:
             out.refusals[outcome.refusal[:90]] += 1
         if outcome.kind == "uncovered":
             out.uncovered[outcome.undefined] += 1
+        if outcome.kind in ("match", "mismatch") and outcome.expected is not None:
+            values = [v for r in outcome.expected.rows for v in r.values]
+            loose = sum(isinstance(v, Loose) for v in values)
+            out.cells += len(values)
+            out.loose_cells += loose
+            out.loose_answers += bool(loose)
         if outcome.kind in FAILURES:
             out.failures.append((seed * 1_000_003 + i, ex, outcome))
     out.seconds = time.perf_counter() - started

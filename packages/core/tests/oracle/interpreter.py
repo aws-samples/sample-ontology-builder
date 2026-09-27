@@ -38,13 +38,21 @@ from knoria_core.query.spec import Condition, Dimension, Measure, QuerySpec, Row
 # DEFINITIONS: what the doc and spec.py leave open, chosen once and only here.
 # ======================================================================================
 
+# Decided on the compiler branch and accepted by the reviewer (2026-09-27), cited where
+# they replace an earlier choice of this module: F2, F3, T3, H4, R1 (funnel repeats),
+# P1 (Period.column), B1 (per-measure date). The decided definition wins over the doc's
+# silence and over this module's earlier choice.
+#
 # D1 (§2.1 note) A week starts on Monday: a week bucket is its Monday.
 WEEK_START = 0
-# D2 (§2.3) The predicates whose complement keeps the NULL rows.
+# D2 (§2.3, decided) The predicates whose complement keeps the NULL rows. A value list
+# with no value (`in []`, `not in []`, `= []`, `!= []`) is refused (EMPTY_LIST_OPS).
 NULL_KEPT = frozenset({"!=", "not in", "not like"})
+EMPTY_LIST_OPS = frozenset({"=", "!=", "in", "not in"})
 # D3 (§2.3.1) Table rules: a row holding a column's `excludes_rows_when` value is out; a
 # NULL is not that value. A rule is inherited through N:1 joins, transitively: a row whose
-# parent row is out is out. A row with no parent row (an orphan) keeps.
+# parent row is out is out. A row with no parent
+# row (an orphan) keeps. Rules come before gaps, windows and ranks (decided).
 # D4 A table with temporal partition keys is read on its newest partition
 # (`latest_partition`, else the newest value present) unless the question has a period
 # (on whichever date: pruning partitions is an optimisation and never changes a value,
@@ -57,52 +65,87 @@ NULL_KEPT = frozenset({"!=", "not in", "not like"})
 #   max and count_distinct read every day of the range: a sum adds up over days while
 #   carry-over is unknown (§3's default), a subject of any day counts once.
 LAST_DAY_AGGREGATIONS = frozenset({"count"})
-# D6 Empty cells (§2.3 "빈 값과 0": missing data is not zero). A calendar bucket (spine,
-# lookback) with no rows of any figure: count, count_distinct and sum are 0 when the
-# table's data covers the bucket, NULL when it does not; avg, min, max are NULL. Coverage
-# ends at the knowledge's newest day (`latest_partition`, else `newest_date`); the model
-# has no first day, so coverage has no start in M0. A snapshot bucket holding none of its
-# days (no partition) is NULL. A moving average is NULL unless all its buckets are
-# covered. A group that has rows of another figure but none of this one (the other table
-# of a drill-across, a figure's own filter): count, count_distinct and sum are EMPTY, 0 or
-# NULL (the doc does not fix it; a full outer join gives NULL). A total with no
-# breakdown over no rows: count 0, sum EMPTY. A derived figure over an EMPTY cell is
-# computed both ways (EMPTY read as 0, and as SQL's NULL) and either is accepted.
-# D7 (§2.3 "퍼널 단계와 행") A funnel step is reached by the first row, at or after (>=)
-# the time of the row that reached the step before, that no step before picked; rows are
-# ordered by time, then by row identity (the verified key, else all columns in order).
-# Rows with a NULL subject or time take no step.
+# D6 = F2 (decided: "missing data is not 0"), one rule for a time bucket a figure has no
+# rows in, whichever way the figures meet (one table, drill-across, a figure's own
+# filter, a bucket read back): where the table's data covers the bucket, sum, count and
+# count_distinct are 0 and avg, min, max are NULL; where it does not, NULL. Coverage
+# ends at the knowledge's newest day (`latest_partition`, else `newest_date`), and only
+# when the question has a period; a snapshot read along its day covers only the buckets
+# holding one of its days (a partition). The knowledge has no first day: a bucket before
+# the data is covered (accepted limitation). A group of no time bucket (a country beside
+# another table's figure, a figure's own filter, a total) is read by the same rule, the
+# question's period its bucket (no period: covered); this module's extension of F2,
+# pending a decision (the compiler gives SQL's NULL for a sum, and for any figure of a
+# drill-across). Open, and the only loose cells: with no period, a bucket before the
+# first bucket with rows (outside the calendar) is BEFORE (0 or NULL), and a sum over
+# rows whose values are all NULL is NULL or 0. A derived figure over a loose cell is
+# computed both ways and either is accepted.
+ADDING = frozenset({"sum", "count", "count_distinct"})
+# D7 = R1 (decided) A funnel step is reached by the first row, at or after (>=) the time
+# of the row that reached the step before, that no step before picked (row identity);
+# and a step whose normalised condition set equals an earlier step's (same table; `=` of
+# a list and `in` alike, values sorted) is reached only STRICTLY after that step's row
+# ("a repeat means again"). Rows are ordered by time, then by row identity (the verified
+# key, else all columns in order). Rows with a NULL subject or time take no step. A
+# step may read another table (its table, time, subject); a row one step took is no
+# later step's of the same table. A question condition narrows the rows of its step
+# table (O4); on no step table it is refused. A step written as a day (a DATE) after a
+# step of a time is reached on the day of the step before, not before it (the
+# compiler's a4e054b, adopted, not yet reviewed).
 # D8 rows_in: the counted row and the other table's rows are tied by the key of their
 # common N:1 parent (the subject). A counted row whose key has a NULL is neither present
-# nor absent: `present=false` does not keep it; as a breakdown it is its own (NULL) group.
-# D9 Spine: a time bucket dimension shows every calendar bucket of the period (no period:
-# from the first to the last bucket with rows) when fill is set or a derived figure reads
-# along time (previous, moving_average, change_rate with no other). With other dimensions
-# beside it, the added rows are optional (the doc does not fix which groups get a spine).
-SPINE_OPS = frozenset({"previous", "moving_average"})
+# nor absent (decided): `present=false` does not keep it; as a breakdown it is its own
+# (NULL) group or none (an optional row: the reviewer accepts either). within="ever"
+# reads every row of every day, a snapshot's too (decided).
+# D9 = F3 (decided) Answer rows of a time bucket dimension. With fill: every calendar
+# bucket of the period (no period: from the first to the last bucket with rows). Without
+# fill: exactly the buckets that have rows in the question's period, the same set with
+# or without a figure read back; a calendar built because a derived figure reads back
+# (previous, moving_average, change_rate with no other) is for computing it only. A group
+# only the lookback holds is no answer row (the compiler names it in a note).
+READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # D10 Lookback (§2.3.2): previous, moving_average and change_rate (no other) read calendar
 # buckets before the period in full; a bucket inside the period reads bucket ∩ period.
-# running_total starts at the period's first bucket (1단계 test: "starts with February").
-# D11 Ranking: by measures[0], highest first (lowest with top.lowest), NULL last; offset
-# skips by rank. Rows are shown in time order when there is a time bucket dimension,
-# otherwise in rank order. Without top, at most ROWS_SHOWN rows: the newest buckets for a
-# series, the first by rank otherwise. share totals every group before top cuts.
-# D12 A time bucket dimension on a column of the measure's own table groups by that
-# column. On another measure table's time column (drill-across) it is the time axis: the
-# measure is grouped by its own time column. On a parent table it is that column, joined.
+# A moving average (decided) has a value only when all its n buckets are covered (D6),
+# else NULL; over a count or sum the n covered buckets are counted (an empty one is 0),
+# over an average its non-NULL buckets. running_total adds up the answer's rows up to
+# each, in time order: it starts at the first answer row, never at a bucket read back
+# (1단계 test: "starts with February"), and a row bucketed before the period's start on
+# another date than the period's is an answer row like any.
+# D11 = T3 (decided) Ranking: by measures[0], highest first (lowest with top.lowest), NULL
+# last; offset skips by rank; top n is not a cut. Rows are shown in time order when there
+# is a time bucket dimension, otherwise in rank order. Without top, at most ROWS_SHOWN
+# rows: the newest buckets for a series, the first by rank otherwise. share totals every
+# group before top cuts.
+# D12 = B1 (decided, design §2.3; O1) A time bucket dimension on a time column of a
+# measured table is the time axis. A figure whose metric has its own date
+# (metric.time_column) receives the period AND is bucketed on that date; an ad-hoc
+# figure without one is bucketed on the dimension's column when it is of its table
+# (the period on its §2.1 time, which may be Period.column: "a count whose period is
+# named on one date keeps the breakdown's own date"), else on its §2.1 time (the date
+# another table's axis meets it on). A same-table denominator of another date is
+# counted on its own date. On a parent table's date (a signup month) it is that column,
+# joined, and no axis.
 # D13 A gap measure's time is resolved as any figure's (§2.1), its `by` column standing in
 # for "the table's only time column"; the previous row is the subject's previous
-# row among the rows the conditions keep, before the period (lookback) and before the
-# breakdown. count counts the gaps (rows with a previous row).
-# D14 Period.column must name a time column of a table the measures read, and some
-# measure must take its time from it; otherwise the spec is refused (I1, M6).
+# row among the rows the rules and conditions keep, before the period (lookback) and
+# before the breakdown. A row of NULL subject has no previous row. count counts the gaps.
+# D14 = P1 (decided) Period.column must name a time column of a measured table (a
+# parent's date is refused), and some figure must take its time from it; otherwise the
+# spec is refused (I1, M6).
 # D15 A question condition on a table a measure cannot reach through N:1 joins: not
 # covered (the doc does not say whether it applies to the other measures only).
+# D16 = H4 (decided) Snapshot additivity (§3): a running total along the snapshot's day of
+# a count or count_distinct, and a share whose groups add up several of its days, are
+# refused; a period of one day is one day.
+# D17 (O6, compiler/fields.py) A derived figure takes no filters, rows_in or window of its
+# own in phase 1 (they belong on the figure it derives from): refused.
 
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
-# known compiler defect. Empty in every verdict; causes.py switches one on at a time to
-# name the root cause of a difference (the difference vanishes under that reading).
-VARIANTS: set[str] = set()
+# known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
+# passes any (no module state): causes.py passes one or two at a time to name the root
+# cause of a difference (the difference vanishes under that reading).
+NO_READINGS: frozenset[str] = frozenset()
 
 
 class Loose:
@@ -175,8 +218,14 @@ def _numeric(type_: str) -> bool:
 class Data:
     """The rows of each table as dicts, and N:1 parents by dictionary."""
 
-    def __init__(self, snapshot: KnowledgeSnapshot, rows: dict[str, list[tuple]]):
+    def __init__(
+        self,
+        snapshot: KnowledgeSnapshot,
+        rows: dict[str, list[tuple]],
+        readings: frozenset[str] = NO_READINGS,
+    ):
         self.snapshot = snapshot
+        self.readings = readings
         self.tables: dict[str, TableKnowledge] = {t.id: t for t in snapshot.tables}
         self.rows: dict[str, list[dict]] = {}
         for t in snapshot.tables:
@@ -275,7 +324,7 @@ def kept_by_rules(data: Data, table_id: str, row: dict, seen: frozenset = frozen
     for j in data.parents(table_id):
         if j.parent_table in seen or j.parent_table == table_id:
             continue
-        if own_rule and "own_rule_hides_inherited" in VARIANTS:
+        if own_rule and "own_rule_hides_inherited" in data.readings:
             continue
         parent = data.parent_row(j, row)
         if parent is not None and not kept_by_rules(
@@ -423,11 +472,13 @@ def _like(pattern: str) -> re.Pattern:
     return re.compile("^" + "".join(out) + "$", re.DOTALL)
 
 
-def holds(op: str, col: ColumnKnowledge, value: Any, literal: Any) -> bool:
+def holds(
+    op: str, col: ColumnKnowledge, value: Any, literal: Any, readings: frozenset = NO_READINGS
+) -> bool:
     """§2.3 table. `=`, in, like and comparisons are SQL's (a NULL row is out); `!=`,
     `not in` and `not like` are their complements (a NULL row is IN, D2); is null as is."""
     if op in NULL_KEPT:
-        if value is None and "sql_null_complement" in VARIANTS:
+        if value is None and "sql_null_complement" in readings:
             return False
         positive = {"!=": "=", "not in": "in", "not like": "like"}[op]
         return not holds(positive, col, value, literal)
@@ -474,7 +525,8 @@ def condition_holds(data: Data, table_id: str, row: dict, cond: Condition) -> bo
             raise Undefined("filter.value", f"{cond.op} takes one value")
         if cond.op in (">", ">=", "<", "<=", "like", "not like") and literal == "":
             raise Undefined("filter.value", "empty")
-    return holds(cond.op, col, data.value(table_id, row, cond.table, cond.column), literal)
+    value = data.value(table_id, row, cond.table, cond.column)
+    return holds(cond.op, col, value, literal, data.readings)
 
 
 # ======================================================================================
@@ -498,6 +550,7 @@ class Figure:
     divide_by: Figure | None = None
     gap: contract.Gap | None = None
     key_target: bool = False  # count_distinct over a verified one-column key
+    own_date: str | None = None  # the metric's time_column (D12)
 
 
 @dataclass
@@ -650,6 +703,7 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
         time_ambiguous=candidates,
         gap=m.gap,
         key_target=agg == "count_distinct" and _key_target(data.table(table), column),
+        own_date=metric_time,
     )
     if divide:
         other = _metric(data.snapshot, divide)
@@ -748,7 +802,7 @@ class Presence:
             if kept_by_rules(data, other, r)
             and all(condition_holds(data, other, r, c) for c in rows_in.filters)
         ]
-        if "h1_alias" in VARIANTS and _any_parent_excluded(data, other):
+        if "h1_alias" in data.readings and _any_parent_excluded(data, other):
             kept = []
         if rows_in.date:
             if rows_in.of is None:
@@ -802,10 +856,10 @@ class Presence:
         table's own time (none: its newest partition, D4). A next period reads all."""
         data = self.data
         if self.rows_in.date or self.rows_in.within == "ever":
-            if "ever_newest" in VARIANTS and not self.rows_in.date:
+            if "ever_newest" in data.readings and not self.rows_in.date:
                 return pinned_rows(data, other, None)
             return data.rows[other]
-        if ctx.period is None and "target_all_partitions" in VARIANTS:
+        if ctx.period is None and "target_all_partitions" in data.readings:
             return data.rows[other]
         if ctx.period is None:
             # No period: the newest partition, unless the question reads every one (D4).
@@ -824,7 +878,7 @@ class Presence:
 
     def of(self, row: dict) -> bool | None:
         if (
-            "rows_in_self_dropped" in VARIANTS
+            "rows_in_self_dropped" in self.data.readings
             and self.rows_in.table == self.counted
             and not self.rows_in.date
             and not self.rows_in.filters
@@ -832,7 +886,7 @@ class Presence:
             return True
         k = self.mine(row)
         if None in k:
-            return False if "null_key_absent" in VARIANTS else None
+            return False if "null_key_absent" in self.data.readings else None
         if self.later is not None:
             d = day(row.get(self.rows_in.of.column))
             if d is None:
@@ -901,7 +955,7 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
     for ri in f.rows_in:
         presence = Presence(ctx, f.table, ri)
         own = [o and presence.of(r) is ri.present for o, r in zip(own, rows, strict=True)]
-    if "period_on_every_date" in VARIANTS and ctx.period is not None:
+    if "period_on_every_date" in data.readings and ctx.period is not None:
         dates = time_columns(data.table(f.table))
         keep = [all(ctx.period.holds(day(r.get(c))) for c in dates) for r in rows]
         own = [o and k for o, k in zip(own, keep, strict=True)]
@@ -911,14 +965,14 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
         for r, o in zip(rows, own, strict=True)
     ]
     if f.gap is not None:
-        if "rules_after_gap" in VARIANTS:
+        if "rules_after_gap" in data.readings:
             every = [Counted(r, None) for r in data.rows[f.table]]
-            _gaps(f.gap, every)
+            _gaps(f.gap, every, data.readings)
             gaps = {id(c.row): c.gap for c in every}
             for c in counted:
                 c.gap = gaps.get(id(c.row))
         else:
-            _gaps(f.gap, [c for c in counted if c.own])
+            _gaps(f.gap, [c for c in counted if c.own], data.readings)
         counted = [c for c in counted if id(c.row) in report]
     return counted
 
@@ -926,12 +980,12 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
 _UNIT_SECONDS = {"day": 86400, "hour": 3600, "minute": 60}
 
 
-def _gaps(gap: contract.Gap, counted: list[Counted]) -> None:
+def _gaps(gap: contract.Gap, counted: list[Counted], readings: frozenset) -> None:
     """D13: each row's time to its subject's previous row, sorted by time."""
     per_subject: dict[Any, list[tuple[datetime, int]]] = {}
     for i, c in enumerate(counted):
         moment, subject = instant(c.row.get(gap.by)), c.row.get(gap.per)
-        if moment is None or (subject is None and "gap_null_subject" not in VARIANTS):
+        if moment is None or (subject is None and "gap_null_subject" not in readings):
             continue
         per_subject.setdefault(subject, []).append((moment, i))
     unit = _UNIT_SECONDS[gap.unit]
@@ -942,10 +996,19 @@ def _gaps(gap: contract.Gap, counted: list[Counted]) -> None:
 
 
 def select_days(
-    data: Data, f: Figure, counted: list[Counted], within: Range, *, own: bool = True
+    data: Data,
+    f: Figure,
+    counted: list[Counted],
+    within: Range,
+    *,
+    own: bool = True,
+    pick: bool = True,
 ) -> list[Counted]:
-    """§2.2 DaySelection for one bucket or the whole period (D5)."""
+    """§2.2 DaySelection for one bucket or the whole period (D5); pick=False: every day's
+    rows (which groups the question has, D9)."""
     inside = [c for c in counted if within.holds(c.day) and (c.own or not own)]
+    if not pick:
+        return inside
     t = data.table(f.table)
     day_col = snapshot_day(t)
     if day_col is None or f.time != day_col or f.agg not in LAST_DAY_AGGREGATIONS:
@@ -1040,13 +1103,11 @@ def dim_value(ctx: Context, f: Figure, dr: DimRead, c: Counted, presence: dict) 
         p = presence[id(dr)].of(c.row)
         return None if p is None else ("있음" if p else "없음")
     if dr.kind == "own_time":
-        if d.table == f.table and not ("axis_own_time" in VARIANTS and f.time):
-            v = day(c.row.get(d.column))
-        else:  # D12: the axis where two tables' figures meet
-            need_time(f)
-            v = c.day
-            if "axis_ignores_period_column" in VARIANTS:
-                v = day(c.row.get(time_columns(ctx.data.table(f.table))[0]))
+        # D12 (B1): each figure on its own date.
+        on = _bucket_column(dr, f, data.readings) or need_time(f)
+        if "axis_ignores_period_column" in data.readings:
+            on = time_columns(data.table(f.table))[0]
+        v = day(c.row.get(on))
         return None if v is None else bucket(v, dr.grain)
     raw = data.value(f.table, c.row, d.table, d.column)
     if dr.kind == "bucket":
@@ -1077,10 +1138,17 @@ def order_dim(dims: list[DimRead]) -> int | None:
 # ======================================================================================
 
 
-def interpret(snapshot: KnowledgeSnapshot, spec: QuerySpec, rows: dict[str, list[tuple]]) -> Answer:
-    """The spec's answer by definition, or Undefined."""
+def interpret(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    rows: dict[str, list[tuple]],
+    readings: frozenset[str] = NO_READINGS,
+) -> Answer:
+    """The spec's answer by definition, or Undefined. `readings`: diagnosis only (above)."""
     _refuse_unread(spec)
-    data = Data(snapshot, rows)
+    _refuse_empty_lists(spec)
+    _refuse_derived_fields(spec)
+    data = Data(snapshot, rows, readings)
     period = None
     if spec.period is not None:
         if spec.period.start > spec.period.end:
@@ -1092,6 +1160,38 @@ def interpret(snapshot: KnowledgeSnapshot, spec: QuerySpec, rows: dict[str, list
     if not spec.measures:
         raise Undefined("measures.none")
     return aggregated_answer(ctx)
+
+
+def spec_conditions(spec: QuerySpec) -> Iterable[Condition]:
+    """Every condition the spec writes (not the knowledge's metric filters)."""
+    yield from spec.filters
+    for m in spec.measures:
+        yield from m.filters
+        for ri in m.rows_in:
+            yield from ri.filters
+    for ri in spec.rows_in:
+        yield from ri.filters
+    for d in spec.dimensions:
+        if d.rows_in:
+            yield from d.rows_in.filters
+    if spec.funnel:
+        for st in spec.funnel.steps:
+            yield from st.filters
+
+
+def _refuse_empty_lists(spec: QuerySpec) -> None:
+    """D2: a value list with no value asks nothing and is refused, rows or none."""
+    for c in spec_conditions(spec):
+        if c.op in EMPTY_LIST_OPS and c.value == []:
+            raise Undefined("filter.empty_list", f"{c.op} {c.column}")
+
+
+def _refuse_derived_fields(spec: QuerySpec) -> None:
+    """D17: a derived figure takes no conditions of its own (phase 1: they are written on
+    the figure it derives from); refused, not read as nothing."""
+    for m in spec.measures:
+        if m.derive is not None and (m.filters or m.rows_in or m.window):
+            raise Undefined("derive.fields", f"{m.label}: filters/rows_in on a derived figure")
 
 
 def _refuse_unread(spec: QuerySpec) -> None:
@@ -1137,22 +1237,28 @@ def aggregated_answer(ctx: Context) -> Answer:
     derived = [f for f in resolved if isinstance(f, DerivedFigure)]
     for d in derived:
         _check_derived(data, spec, resolved, dims, t_i, d)
-    spine = t_i is not None and (
-        any(d.dim.fill for d in dims)
-        or any(
-            x.derive.op in SPINE_OPS or (x.derive.op == "change_rate" and x.derive.other is None)
-            for x in derived
-        )
+    shape = "across" if len({f.table for f in base}) > 1 else "single"
+    fill = any(d.dim.fill for d in dims)
+    # D9 (F3): the calendar shows its buckets only with fill; a figure read back walks it
+    # to compute, and adds no row.
+    spine = t_i is not None and fill
+    reads_back = t_i is not None and any(
+        x.derive.op in READ_BACK_OPS or (x.derive.op == "change_rate" and x.derive.other is None)
+        for x in derived
     )
-    if any(d.dim.fill for d in dims) and len(dims) != 1:
+    calendar_walked = spine or reads_back
+    if fill and len(dims) != 1:
         raise uncovered("dimension.fill_many")
-    if spine and sum(d.kind in ("own_time", "bucket") for d in dims) > 1:
+    if calendar_walked and sum(d.kind in ("own_time", "bucket") for d in dims) > 1:
         raise uncovered("spine.two_time_buckets")
     for f in everything:
-        if t_i is not None and dims[t_i].kind == "own_time":
+        # With no period and no calendar, time buckets only group the rows (D12: each on
+        # its column); a figure of two dates needs one only to be read in a period.
+        if t_i is not None and dims[t_i].kind == "own_time" and (ctx.period or calendar_walked):
             need_time(f)
-        if spine and _bucket_column(dims[t_i], f) != need_time(f):
-            raise uncovered("spine.other_column", f.table)
+            if calendar_walked and _bucket_column(dims[t_i], f, data.readings) != f.time:
+                # A calendar over one date, the period over another: not defined here.
+                raise uncovered("spine.other_column", f.table)
     for dr in dims:
         if dr.kind == "rows_in" and dr.dim.column and dr.dim.table not in {f.table for f in base}:
             raise uncovered("dimension.rows_in_table")
@@ -1179,14 +1285,14 @@ def aggregated_answer(ctx: Context) -> Answer:
 
     def on_time(f: Figure) -> bool:
         """The time bucket groups this figure by its own time column."""
-        return t_i is not None and _bucket_column(dims[t_i], f) == f.time
+        return t_i is not None and _bucket_column(dims[t_i], f, data.readings) == f.time
 
     def lookback(key: tuple, f: Figure) -> bool:
-        if not spine or not on_time(f) or ctx.period is None or key[t_i] is None:
+        if not calendar_walked or not on_time(f) or ctx.period is None or key[t_i] is None:
             return False
         return bucket_end(key[t_i], grain) < ctx.period.start
 
-    def chosen(f: Figure, key: tuple, own: bool = True) -> list[Counted]:
+    def chosen(f: Figure, key: tuple, own: bool = True, pick: bool = True) -> list[Counted]:
         """The rows of the figure in the group: the reporting range is the period (∩ the
         key's bucket when it buckets the figure's time); a lookback bucket reads in full
         as the same question asked of that bucket (D10)."""
@@ -1199,70 +1305,121 @@ def aggregated_answer(ctx: Context) -> Answer:
             within = ctx.period or EVERYTHING
             if b is not None and on_time(f):
                 within = within.meet(Range(b, bucket_end(b, grain)))
-        return select_days(data, f, grouped(f, asked).get(key, []), within, own=own)
+        return select_days(data, f, grouped(f, asked).get(key, []), within, own=own, pick=pick)
 
-    def has_rows(key: tuple) -> bool:
-        return any(chosen(g, key, own=False) for g in everything)
-
-    def covered(f: Figure, key: tuple) -> bool:
-        """D6: the figure's table has data for the key's bucket."""
-        if "missing_as_zero" in VARIANTS:
-            return True
-        if t_i is None or key[t_i] is None or not on_time(f):
-            return True
+    def covered(f: Figure, key: tuple) -> bool | None:
+        """D6 (F2): whether the figure's table has data for the key's time bucket; None:
+        a bucket before the first with rows, with no period (BEFORE)."""
         b = key[t_i]
+        if "missing_as_zero" in data.readings:
+            return True
+        if ctx.period is None and first is not None and b < first:
+            return None
         within = Range(b, bucket_end(b, grain))
         if ctx.period is not None and not lookback(key, f):
             within = within.meet(ctx.period)
         t = data.table(f.table)
         day_col = snapshot_day(t)
-        if day_col is not None and _bucket_column(dims[t_i], f) == day_col:
+        if day_col is not None and _bucket_column(dims[t_i], f, data.readings) == day_col:
             return any(within.holds(day(r.get(day_col))) for r in data.rows[f.table])
-        end = coverage_end(t)
+        end = coverage_end(t) if ctx.period is not None else None
         return end is None or b <= end
 
-    def cell(f: Figure, key: tuple) -> Any:
-        value = aggregate(f, chosen(f, key))
-        if f.gap is None and snapshot_day(data.table(f.table)) and not covered(f, key):
-            value = None  # D6: a snapshot bucket with none of its days
-        if value is EMPTY:
-            # D6: a group with rows elsewhere is 0 or NULL; a bucket of the calendar with
-            # no rows at all is 0; a total over nothing counts 0 and sums to 0 or NULL.
+    def timed(f: Figure, key: tuple) -> bool:
+        """The key's time bucket buckets the figure (on its period's date or another)."""
+        return (
+            t_i is not None
+            and key[t_i] is not None
+            and _bucket_column(dims[t_i], f, data.readings) is not None
+        )
+
+    def _sql_empty(is_timed: bool) -> bool:
+        """Diagnosis: the compiler's reading of a cell of no rows off its calendar."""
+        if calendar_walked or (shape == "across" and t_i is not None):
+            return False
+        wanted = "sql_empty_timed" if is_timed else "sql_empty_untimed"
+        return wanted in data.readings
+
+    def untimed_covered(f: Figure) -> bool:
+        """D6 (F2) for a group of no time bucket: its bucket is the question's period."""
+        if "missing_as_zero" in data.readings or ctx.period is None:
+            return True
+        end = coverage_end(data.table(f.table))
+        return end is None or ctx.period.start <= end
+
+    def no_rows(f: Figure, key: tuple) -> Any:
+        """D6 (F2): the figure in a group it has no rows of."""
+        adds = f.agg in ADDING
+        if not adds:
+            return None
+        if _sql_empty(timed(f, key)):
+            # SQL's aggregate over no rows where no calendar is joined: a count of the
+            # group's rows is 0 and their sum NULL; a group of another table's is NULL.
             if not dims:
-                value = 0 if f.agg != "sum" else EMPTY
-            elif not has_rows(key) and not covered(f, key):
-                value = None
-            elif not has_rows(key):
-                before_data = (
-                    ctx.period is None
-                    and t_i is not None
-                    and first is not None
-                    and key[t_i] is not None
-                    and key[t_i] < first
-                )
-                value = BEFORE if before_data else 0
+                return 0 if f.agg != "sum" else None
+            return 0 if f.agg != "sum" and chosen(f, key, own=False, pick=False) else None
+        if not timed(f, key):
+            # A group of no date (a NULL bucket) is in no period the data covers.
+            if any(dr.grain and key[i] is None for i, dr in enumerate(dims)):
+                return None
+            return 0 if untimed_covered(f) else None
+        cover = covered(f, key)
+        if cover is None:
+            return BEFORE
+        return 0 if cover else None
+
+    def cell(f: Figure, key: tuple) -> Any:
+        rows = chosen(f, key)
+        value = aggregate(f, rows) if rows else no_rows(f, key)
         if f.divide_by is not None:
             num, den = number(value), number(cell(f.divide_by, key))
             return None if num is None or not den else num / den
         return value
 
+    def covers(f: Figure, key: tuple) -> bool | None:
+        """D10: a bucket a moving average may read (covered, or BEFORE: None)."""
+        cover = covered(f, key)
+        if f.divide_by is not None and cover:
+            cover = covered(f.divide_by, key)
+        return cover
+
     keys: dict[tuple, bool] = {}
     if not dims:
         keys[()] = True
     else:
+        # D9: a group is a row where a figure has rows in the question's period (on any
+        # of its days: a snapshot's count reads one of them, and is 0 where it has none).
         for f in everything:
             for key in grouped(f, ctx.period):
-                if not lookback(key, f) and chosen(f, key):
+                if not lookback(key, f) and chosen(f, key, pick=False):
                     keys[key] = True
         for f in everything:
             for key in grouped(f, ctx.period):
-                if key not in keys and not lookback(key, f) and chosen(f, key, own=False):
+                if (
+                    key not in keys
+                    and not lookback(key, f)
+                    and chosen(f, key, own=False, pick=False)
+                ):
                     keys[key] = False  # a group of the question, no figure's rows
-        if "groups_outside_period" in VARIANTS:
+        if "groups_outside_period" in data.readings:
             for f in everything:
                 for key, members in grouped(f, ctx.period).items():
                     if key not in keys and members:
                         keys[key] = False
+    for i, dr in enumerate(dims):
+        if dr.kind == "rows_in":
+            # D8: rows of a NULL key are neither with nor without rows elsewhere; as a
+            # breakdown they are their own group or no group (the reviewer accepts either).
+            for key in keys:
+                if key[i] is None:
+                    keys[key] = False
+    first = (  # with no period, the calendar's first bucket: of the figures' rows, else of
+        # the question's (the buckets between the two are BEFORE, read either way)
+        min((k[t_i] for k, r in keys.items() if r and k[t_i] is not None), default=None)
+        or min((k[t_i] for k in keys if k[t_i] is not None), default=None)
+        if t_i is not None
+        else None
+    )
     if spine:
         if ctx.period is not None:
             calendar = buckets(ctx.period.start, ctx.period.end, grain)
@@ -1274,21 +1431,11 @@ def aggregated_answer(ctx: Context) -> Answer:
             calendar = buckets(seen[0], seen[-1], grain) if seen else []
             wider = buckets(every[0], every[-1], grain) if every else []
             for b in wider:
-                if b not in calendar and len(dims) == 1 and (b,) not in keys:
+                if b not in calendar and (b,) not in keys:
                     keys[(b,)] = False
-        others = {k[:t_i] + k[t_i + 1 :] for k in keys}
-        if not others and len(dims) == 1:
-            others = {()}
-        for other in others:
-            for b in calendar:
-                key = (*other[:t_i], b, *other[t_i:])
-                if key not in keys:
-                    keys[key] = len(dims) == 1
-    first = (
-        min((k[t_i] for k, r in keys.items() if r and k[t_i] is not None), default=None)
-        if t_i is not None
-        else None
-    )
+        for b in calendar:
+            if (b,) not in keys:
+                keys[(b,)] = True
     values: dict[tuple, list[Any]] = {}
     for key in keys:
         values[key] = [None] * len(resolved)
@@ -1298,18 +1445,22 @@ def aggregated_answer(ctx: Context) -> Answer:
     def series(f: Figure, key: tuple, b: date) -> Any:
         return cell(f, (*key[:t_i], b, *key[t_i + 1 :]))
 
+    def series_covers(f: Figure, key: tuple, b: date) -> bool | None:
+        return covers(f, (*key[:t_i], b, *key[t_i + 1 :]))
+
     required = [k for k, req in keys.items() if req]
     for d in derived:
         for key in keys:
             readings = [
-                _derived_value(d, values, key, required, t_i, grain, series, ctx, zero)
+                _derived_value(
+                    d, values, key, required, t_i, grain, series, series_covers, ctx, zero
+                )
                 for zero in (True, False)
             ]
             values[key][d.index] = _either(*readings)
 
     rows = [Row(tuple(key) + tuple(values[key]), req) for key, req in keys.items()]
     labels = [d.label for d in spec.dimensions] + [m.label for m in spec.measures]
-    shape = "across" if len({f.table for f in base}) > 1 else "single"
     return _cut(Answer(labels, len(dims), rows, shape=shape), spec, dims, order_dim(dims))
 
 
@@ -1338,21 +1489,24 @@ def _same_reading(a: Any, b: Any) -> bool:
     return abs(float(a) - float(b)) < 1e-12
 
 
-def _bucket_column(dr: DimRead, f: Figure) -> str | None:
-    """The column a time bucket dimension groups the figure by (D12)."""
-    if dr.kind == "own_time" and "axis_own_time" in VARIANTS and f.time:
-        return f.time
-    if dr.kind == "own_time" and dr.dim.table == f.table:
+def _bucket_column(dr: DimRead, f: Figure, readings: frozenset = NO_READINGS) -> str | None:
+    """D12 (B1): the column a time bucket dimension groups the figure by: the metric's own
+    date, else the bucket's column of the figure's table, else the figure's time."""
+    if dr.kind != "own_time":
+        return None
+    if f.own_date and "axis_dimension_column" not in readings:
+        return f.own_date
+    if dr.dim.table == f.table:
         return dr.dim.column
-    if dr.kind == "own_time":
-        return f.time
-    return None
+    return f.time
 
 
 def _along_days(data: Data, dims: list[DimRead], summed: Iterable[int], f: Figure) -> bool:
     """Whether adding up over `summed` dimensions adds a snapshot's days together."""
     day_col = snapshot_day(data.table(f.table))
-    return day_col is not None and any(_bucket_column(dims[i], f) == day_col for i in summed)
+    return day_col is not None and any(
+        _bucket_column(dims[i], f, data.readings) == day_col for i in summed
+    )
 
 
 def _check_derived(
@@ -1374,7 +1528,8 @@ def _check_derived(
         raise uncovered("derive.of_derived")
     if op in ("difference", "sum", "ratio") and other is None:
         raise Undefined("derive.other", op)
-    periodised = spec.period is not None
+    # D16: a period of one day is one day.
+    periodised = spec.period is not None and spec.period.start != spec.period.end
     f = resolved[of]
     if op == "share":
         within = d.derive.within
@@ -1401,7 +1556,7 @@ def _check_derived(
             raise uncovered("moving_average.periods")
 
 
-def _derived_value(d, values, key, required, t_i, grain, series, ctx, zero: bool):
+def _derived_value(d, values, key, required, t_i, grain, series, covers, ctx, zero: bool):
     """A derived figure in one group, with an empty cell read as 0 (zero) or NULL."""
     op, of, other = d.derive.op, d.derive.of, d.derive.other
 
@@ -1438,15 +1593,12 @@ def _derived_value(d, values, key, required, t_i, grain, series, ctx, zero: bool
 
     f_index = of
     if op == "running_total":
-        start = bucket(ctx.period.start, grain) if ctx.period else None
+        # D10: the answer's rows up to this one (a bucket read back is no answer row).
         rest = key[:t_i] + key[t_i + 1 :]
         raw = [
             values[k][f_index]
             for k in values
-            if k[t_i] is not None
-            and k[:t_i] + k[t_i + 1 :] == rest
-            and k[t_i] <= b
-            and (start is None or k[t_i] >= start)
+            if k[t_i] is not None and k[:t_i] + k[t_i + 1 :] == rest and k[t_i] <= b
         ]
         parts = [x for x in (num(r) for r in raw) if x is not None]
         return _loosened(sum(parts) if parts else None, raw)
@@ -1459,16 +1611,16 @@ def _derived_value(d, values, key, required, t_i, grain, series, ctx, zero: bool
         now, before = num(raw[0]), num(raw[1])
         return _loosened(None if now is None or not before else (now - before) / before, raw)
     if op == "moving_average":
-        raw = [
-            v if n == 0 else series(figure, key, shift(b, grain, -n))
-            for n in range(d.derive.periods)
-        ]
-        if (
-            any(r is None for r in raw)
-            and figure.agg in ("count", "count_distinct", "sum")
-            and "missing_as_zero" not in VARIANTS
-        ):
-            return None  # D6: a bucket the data does not cover
+        # D10: a value only when all n buckets are covered (BEFORE: covered in the reading
+        # of 0, not in the reading of NULL).
+        window_buckets = [shift(b, grain, -n) for n in range(d.derive.periods)]
+        cover = [covers(figure, key, x) for x in window_buckets]
+        if "ma_counts_calendar" in ctx.data.readings:
+            if any(c is None for c in cover):  # the compiler's: n buckets of its calendar
+                return None
+        elif not all(c is True or (c is None and zero) for c in cover):
+            return None
+        raw = [v if n == 0 else series(figure, key, x) for n, x in enumerate(window_buckets)]
         window = [x for x in (num(r) for r in raw) if x is not None]
         return _loosened(sum(window) / len(window) if window else None, raw)
     raise uncovered("derive.op", op)
@@ -1514,11 +1666,16 @@ def _cut(answer: Answer, spec: QuerySpec, dims: list[DimRead], t_i: int | None) 
         kept: list[Row] = []
         lo = hi = 0
         for members in groups.values():
+            if any(isinstance(r.values[k + tpg.measure], Loose) for r in members):
+                loose = True  # a value read two ways (D6) ranks two ways
             req = sorted(
                 (r for r in members if r.required),
                 key=lambda r: _rank_key(r.values[k + tpg.measure], True),
             )
             kept += req[: tpg.n]
+            if len(req) < tpg.n:
+                # The group's optional rows (D6) may fill the places its rows leave.
+                kept += [r for r in members if not r.required]
             lo += min(tpg.n, len(req))
             hi += min(tpg.n, len(members))
             if len(req) > tpg.n and _rank_key(req[tpg.n - 1].values[k + tpg.measure], True) == (
@@ -1536,6 +1693,10 @@ def _cut(answer: Answer, spec: QuerySpec, dims: list[DimRead], t_i: int | None) 
     )
     optional = [r for r in rows if not r.required]
     limit = spec.limit if spec.top else contract.ROWS_SHOWN
+    if any(isinstance(r.values[k], Loose) for r in ranked) and (
+        spec.top or spec.offset or len(ranked) > limit
+    ):
+        loose = True  # a value read two ways (D6) ranks two ways
     if spec.top or spec.offset:
         start, stop = spec.offset, spec.offset + limit
         chosen = ranked[start:stop]
@@ -1605,77 +1766,122 @@ def _compares(values: tuple, mc: contract.MeasureCompare, zero: bool = True) -> 
 # ======================================================================================
 
 
+def _normalised(table: str, conditions: list[Condition]) -> tuple[str, frozenset]:
+    """D7 (R1): a step's condition set as written alike: `=` of a list is `in`, `!=` of a
+    list is `not in`, one value is a list of one, values sorted."""
+    out = set()
+    for c in conditions:
+        op, value = c.op, c.value
+        if op in ("=", "in", "!=", "not in"):
+            op = "in" if op in ("=", "in") else "not in"
+            value = tuple(sorted(value if isinstance(value, list) else [value]))
+        elif isinstance(value, list):
+            value = tuple(value)
+        out.add((c.table, c.column, op, value))
+    return table, frozenset(out)
+
+
 def funnel_answer(ctx: Context) -> Answer:
     """Per subject, step by step: the first row matching the step after the row that
     reached the step before (§5.1, D7). Rules first; the period keeps the steps' rows."""
     data, spec, fun = ctx.data, ctx.spec, ctx.spec.funnel
+    readings = data.readings
     if spec.measures or spec.dimensions:
         raise Undefined("funnel.fields", "measures or dimensions beside a funnel")
-    if spec.filters or spec.rows_in or spec.top or spec.top_per_group or spec.compare:
+    if spec.rows_in or spec.top or spec.top_per_group or spec.compare:
         raise Undefined("funnel.fields", "conditions a funnel does not read")
     if spec.offset:
         raise Undefined("funnel.fields", "offset")
+    read: list[tuple[str, str, str]] = []  # each step's table, subject and time
+    for s in fun.steps:
+        table = s.table or fun.table
+        subject = s.subject or fun.subject
+        time = s.time or (fun.time if table == fun.table else None)
+        if time is None:
+            raise Undefined("funnel.step_time", f"{s.label}: a step of another table")
+        data.column(table, subject)
+        data.column(table, time)
+        for c in s.filters:
+            if not data.reaches(table, c.table):
+                raise Undefined("funnel.step_filter", c.table)
+        read.append((table, subject, time))
+    # D7: a question's condition narrows the rows of its step table; elsewhere it asks
+    # nothing a funnel reads.
+    tables = {t for t, _, _ in read}
+    for c in spec.filters:
+        if c.table not in tables:
+            raise Undefined("funnel.filter_table", c.table)
     if spec.period is not None and spec.period.column is not None:
         ref = spec.period.column
-        if (ref.table, ref.column) != (fun.table, fun.time):
+        if all((ref.table, ref.column) != (t, time) for t, _, time in read):
             raise Undefined("period.column_unused", f"{ref.table}.{ref.column}")
-    data.column(fun.table, fun.subject)
-    data.column(fun.table, fun.time)
-    for s in fun.steps:
-        if s.table is not None and s.table != fun.table:
-            raise uncovered("funnel.step_table")
-        for c in s.filters:
-            if not data.reaches(fun.table, c.table):
-                raise Undefined("funnel.step_filter", c.table)
-    rows = pinned_rows(data, fun.table, fun.time if ctx.period else None)
-    rows = [r for r in rows if kept_by_rules(data, fun.table, r)]
-    if ctx.period is not None:
-        rows = [r for r in rows if ctx.period.holds(day(r.get(fun.time)))]
-    per: dict[Any, list[tuple[datetime, int, dict]]] = {}
-    for i, r in enumerate(rows):
-        subject, moment = r.get(fun.subject), instant(r.get(fun.time))
-        if subject is None or moment is None:
-            continue
-        per.setdefault(subject, []).append((moment, i, r))
-    t = data.table(fun.table)
-    identity = t.key_columns if t.key_verified and t.key_columns else [c.name for c in t.columns]
-
-    def order(item):
-        moment, _, r = item
-        return (moment, tuple((r.get(c) is None, str(r.get(c))) for c in identity))
-
+    kept: dict[str, list[tuple[int, dict]]] = {}
+    for table in tables:
+        times = {time for t, _, time in read if t == table}
+        rows = pinned_rows(data, table, next(iter(times)) if ctx.period else None)
+        kept[table] = [
+            (i, r)
+            for i, r in enumerate(rows)
+            if kept_by_rules(data, table, r)
+            and all(condition_holds(data, table, r, c) for c in spec.filters if c.table == table)
+        ]
+    written = [_normalised(t, s.filters) for (t, _, _), s in zip(read, fun.steps, strict=True)]
+    repeats = [[j for j in range(n) if written[j] == written[n]] for n in range(len(written))]
+    # Each step's rows by subject, in time order then by row identity.
+    per_step: list[dict[str, list[tuple[datetime, tuple, int, dict]]]] = []
+    by_day: list[bool] = []
+    for (table, subject, time), step in zip(read, fun.steps, strict=True):
+        t = data.table(table)
+        identity = (
+            t.key_columns if t.key_verified and t.key_columns else [c.name for c in t.columns]
+        )
+        by_day.append(data.column(table, time).type.lower() == "date")
+        seq: dict[str, list] = {}
+        for i, r in kept[table]:
+            who, moment = r.get(subject), instant(r.get(time))
+            if who is None or moment is None:
+                continue
+            if ctx.period is not None and not ctx.period.holds(moment.date()):
+                continue
+            if not all(condition_holds(data, table, r, c) for c in step.filters):
+                continue
+            ident = tuple((r.get(c) is None, str(r.get(c))) for c in identity)
+            seq.setdefault(str(who), []).append((moment, ident, i, r))
+        per_step.append(seq)
     reached = [0] * len(fun.steps)
-    for seq in per.values():
-        seq.sort(key=order)
+    for who in per_step[0]:
         after: datetime | None = None
-        used: set[int] = set()
-        for n, step in enumerate(fun.steps):
-            if "funnel_reuse" in VARIANTS:
-                # The compiler's reading: strictly after for a step written like the one
-                # before, at or after otherwise, and a row may take two steps.
-                strict = n > 0 and step.filters == fun.steps[n - 1].filters
-                candidates = [
-                    (m, i, r)
-                    for m, i, r in seq
-                    if after is None or m > after or (not strict and m == after)
-                ]
-            else:
-                candidates = [
-                    (m, i, r) for m, i, r in seq if (after is None or m >= after) and i not in used
-                ]
-            hit = next(
-                (
-                    (m, i)
-                    for m, i, r in candidates
-                    if all(condition_holds(data, fun.table, r, c) for c in step.filters)
-                ),
-                None,
-            )
-            if hit is None:
+        used: set[tuple[str, int]] = set()
+        moments: list[datetime] = []
+        for n in range(len(fun.steps)):
+            table = read[n][0]
+            again = max((moments[j] for j in repeats[n]), default=None)
+            if "funnel_repeat_at_or_after" in readings:
+                again = None
+            candidates = []
+            for moment, ident, i, _ in per_step[n].get(who, []):
+                if after is not None and n and by_day[n] and not by_day[n - 1]:
+                    # A step written as a day is reached on the day of the step before.
+                    if moment.date() < after.date():
+                        continue
+                    moment = max(moment, after)
+                elif after is not None and moment < after:
+                    continue
+                if "funnel_reuse" in readings:
+                    strict = n > 0 and fun.steps[n].filters == fun.steps[n - 1].filters
+                    if strict and moment == after:
+                        continue
+                else:
+                    if (table, i) in used or (again is not None and moment <= again):
+                        continue
+                candidates.append((moment, ident, i))
+            if not candidates:
                 break
+            moment, _, i = min(candidates)
             reached[n] += 1
-            after = hit[0]
-            used.add(hit[1])
+            after = moment
+            moments.append(moment)
+            used.add((table, i))
     first = reached[0]
     out = [
         Row((n + 1, s.label, reached[n], (reached[n] / first) if first else None))
