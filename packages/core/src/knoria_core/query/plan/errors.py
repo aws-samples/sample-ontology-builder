@@ -85,6 +85,12 @@ _KO = {
     "rows_in.not_yet": (
         "{table}의 데이터가 {newest}까지라 그 다음 기간은 아직 없습니다. 끝난 기간으로 물어 주세요."
     ),
+    "over.measures": "안쪽 질의에는 파생 값 없이 집계할 측정값을 둡니다.",
+    "over.aggregation": "{measure}: 안쪽 결과를 다시 집계할 방법(aggregation)이 필요합니다.",
+    "over.period": (
+        "안쪽 질의와 바깥 질문의 기간이 다릅니다: 기간은 안쪽 질의(over.period) 하나에 적습니다."
+    ),
+    "over.column": "안쪽 결과에 없는 컬럼 {column}입니다(over의 d0…, m0…만 씁니다).",
     "top.no_measure": "상위 n개와 건너뛰기는 측정값의 순위로 정합니다: 측정값이 없습니다.",
     "derive.fields": (
         "{measure}: 파생 값에는 {fields}을(를) 쓰지 않습니다. 파생하는 측정값(of)에 적으세요."

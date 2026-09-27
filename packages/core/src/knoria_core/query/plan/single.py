@@ -40,6 +40,7 @@ from knoria_core.query.plan.nodes import (
     EveryPartition,
     Filter,
     GrainKey,
+    InnerRows,
     InPeriod,
     JoinN1,
     Lagged,
@@ -405,6 +406,17 @@ def rows_of(
     period filter apart: see part). `every`: every row of every day (a rows_in's other
     table read in full)."""
     table = spec.tables[0]
+    if spec.inner is not None:
+        # A question over an inner one: its rows are the inner query's (no partitions,
+        # no rules of their own: the inner query's are applied inside it).
+        rows: Plan = InnerRows(
+            query=_inner_part(spec.inner),
+            table=table,
+            source=frozenset({"over", *(["period"] if spec.inner.period else [])}),
+        )
+        for path, predicate in spec.filters:
+            rows = Filter(input=rows, predicate=predicate, scope="row", source=frozenset({path}))
+        return rows, NOT_SNAPSHOT, [], False
     times = _period_times(spec)
     if every:
         days: DaySelection = Each() if table.day_key is not None else NOT_SNAPSHOT
@@ -427,6 +439,21 @@ def rows_of(
     for path, predicate in spec.filters:
         plan = Filter(input=plan, predicate=predicate, scope="row", source=frozenset({path}))
     return plan, days, times, partition_period
+
+
+def _inner_part(inner: BoundSpec) -> Project:
+    """The inner query of an over, as one part (figures made after aggregating, or of
+    several tables, are not planned inside one yet)."""
+    if (
+        inner.parts
+        or inner.derived
+        or inner.top_per_group
+        or inner.compare
+        or any(d.fill for d in inner.dimensions)
+    ):
+        raise Unsupported("plan.unplanned", field="over")
+    shown, _ = part(inner)
+    return shown
 
 
 def semi_join(

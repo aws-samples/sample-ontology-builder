@@ -140,7 +140,7 @@ _NOT_DERIVED = (
 
 
 def _unplanned(spec: QuerySpec) -> None:
-    for name in ("over", "during", "windows", "funnel"):
+    for name in ("during", "windows", "funnel"):
         if getattr(spec, name):
             raise Unsupported("plan.unplanned", field=name)
     for i, m in enumerate(spec.measures):
@@ -838,6 +838,8 @@ def resolve(
         raise ResolveError("measure.duplicate")
     if (spec.top or spec.offset) and not spec.measures:
         raise ResolveError("top.no_measure")
+    if spec.over is not None:
+        return _over(snapshot, spec, today, question)
     counted_ids = _counted(snapshot, spec)
     if counted_ids:
         _named_column(snapshot, spec, counted_ids)
@@ -956,6 +958,100 @@ def _next_period_held(p: BoundRowsIn, period: BoundPeriod | None) -> None:
         raise ResolveError(
             "rows_in.not_yet", table=p.other.label or p.other.id, newest=str(p.other.newest)
         )
+
+
+# ======================================================================================
+# A question over an inner one (정의 표 over.inner)
+# ======================================================================================
+
+_OVER_COLUMN = re.compile(r"^(d|m)(\d+)$")
+
+
+def _inner_type(snapshot: KnowledgeSnapshot, inner: QuerySpec, column: str) -> str:
+    """The type of an inner result's column, as the outer question reads it."""
+    found = _OVER_COLUMN.match(column)
+    assert found is not None
+    index = int(found[2])
+    if found[1] == "d":
+        d = inner.dimensions[index]
+        if d.time_grain:
+            return "date"
+        known = next((c for c in _table(snapshot, d.table).columns if c.name == d.column), None)
+        return known.type if known else "string"
+    m = inner.measures[index]
+    agg: str | None
+    table: str | None
+    target: str | None
+    if m.metric:
+        metric = _metric(snapshot, m.metric)
+        agg, table, target = metric.aggregation, metric.table, metric.target_column
+    else:
+        agg, table, target = m.aggregation, m.table, m.column
+    if agg in ("count", "count_distinct"):
+        return "bigint"
+    if agg in ("min", "max") and table and target:
+        known = next((c for c in _table(snapshot, table).columns if c.name == target), None)
+        return known.type if known else "double"
+    return "double"
+
+
+def _over(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, today: date, question: str | None
+) -> BoundSpec:
+    """The inner query bound as a question of its own; the outer one bound over its rows,
+    a table of the inner result's columns."""
+    over = spec.over
+    assert over is not None
+    if not over.measures or any(m.derive for m in over.measures):
+        raise ResolveError("over.measures")
+    if spec.rows_in or any(d.rows_in for d in spec.dimensions):
+        raise Unsupported("plan.unplanned", field="rows_in")
+    for i, m in enumerate(spec.measures):
+        if m.derive or m.rows_in:
+            raise Unsupported("plan.unplanned", field=f"measures[{i}]")
+        if m.metric or not m.aggregation:
+            raise ResolveError("over.aggregation", measure=m.label)
+    if spec.period and over.period and spec.period != over.period:
+        raise ResolveError("over.period")
+    inner_spec = QuerySpec(
+        answerable=True,
+        measures=over.measures,
+        dimensions=over.dimensions,
+        filters=over.filters,
+        period=over.period or spec.period,
+        windows=over.windows,
+        rows_in=over.rows_in,
+    )
+    inner = resolve(snapshot, inner_spec, today=today, question=question)
+    names = [f"d{i}" for i in range(len(over.dimensions))] + [
+        f"m{i}" for i in range(len(over.measures))
+    ]
+    written = [
+        *((m.table, m.column) for m in spec.measures if m.column),
+        *((c.table, c.column) for m in spec.measures for c in m.filters),
+        *((d.table, d.column) for d in spec.dimensions),
+        *((c.table, c.column) for c in spec.filters),
+    ]
+    for table, column in written:
+        if table != "over" or column not in names:
+            raise ResolveError("over.column", column=f"{table}.{column}")
+    rows = TableKnowledge(
+        id="over",
+        source_id="",
+        database="over",
+        name="over",
+        label="안쪽 결과",
+        role="event",
+        columns=[
+            ColumnKnowledge(name=n, type=_inner_type(snapshot, inner_spec, n), role="dimension")
+            for n in names
+        ],
+    )
+    known = snapshot.model_copy(update={"tables": [*snapshot.tables, rows], "joins": []})
+    outer = _one(
+        known, spec.model_copy(update={"over": None, "period": None}), ["over"], today, None
+    )
+    return replace(outer, inner=inner, set_fields=set_fields(spec))
 
 
 # ======================================================================================

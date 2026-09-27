@@ -340,6 +340,9 @@ class BoundSpec:
     parts: tuple[BoundSpec, ...] = ()
     # The question's rows_in: its rows are those whose subject has (or lacks) rows there.
     rows_in: tuple[BoundRowsIn, ...] = ()
+    # A question over an inner one (정의 표 over.inner): the inner query, whose rows are
+    # this one's table ("over", columns d0…, m0…).
+    inner: BoundSpec | None = None
     # A breakdown or a condition read on another table's column of the same values (a
     # shared axis the analysis measured): (the asked column, the column read, values).
     axes: tuple[tuple[str, str, int], ...] = ()
