@@ -9,9 +9,11 @@ import sys
 from datetime import date
 from pathlib import Path
 
+import pytest
+
 from knoria_core.knowledge.model import MetricKnowledge
 from knoria_core.query.answer import Answer, answer
-from knoria_core.query.compiler import compile_spec
+from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.spec import (
     ColumnRef,
     Condition,
@@ -20,6 +22,7 @@ from knoria_core.query.spec import (
     Measure,
     Period,
     QuerySpec,
+    RowsIn,
     Window,
 )
 
@@ -388,3 +391,67 @@ def test_a_date_picked_among_no_row_twice_is_not_answered_with_zeros():
     assert result.status == "failed"
     assert "kind = promotion인 행이 없어" in result.message
     assert [f.kind for f in result.fallthrough] == ["compile"]
+
+
+# Tickets of kinds and channels; each figure counts its own kind.
+TICKETS = table(
+    "s.tickets",
+    [
+        column("opened_on", "date", "time"),
+        column("channel", "string", "code"),
+        column("kind", "string", "code"),
+        column("minutes", "double", "measure"),
+    ],
+)
+TICKET_ROWS = {
+    "s.tickets": [
+        (date(2026, 7, 1), "web", "bug", 3.0),
+        (date(2026, 7, 2), "app", "ask", 5.0),
+        (date(2026, 7, 3), "mail", "other", 7.0),
+    ]
+}
+
+
+def _kind(label: str, kind: str, aggregation: str = "count") -> Measure:
+    return Measure(
+        table="s.tickets",
+        aggregation=aggregation,
+        column="minutes" if aggregation != "count" else None,
+        label=label,
+        filters=[Condition(table="s.tickets", column="kind", op="=", value=kind)],
+    )
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        QuerySpec(
+            answerable=True, measures=[Measure(table="s.nope", aggregation="count", label="n")]
+        ),
+        QuerySpec(
+            answerable=True,
+            measures=[_kind("버그", "bug")],
+            dimensions=[Dimension(table="s.nope", column="x", label="x")],
+        ),
+        QuerySpec(
+            answerable=True,
+            measures=[_kind("버그", "bug")],
+            filters=[Condition(table="s.nope", column="x", op="=", value="1")],
+        ),
+        QuerySpec(
+            answerable=True, measures=[_kind("버그", "bug")], rows_in=[RowsIn(table="s.nope")]
+        ),
+        QuerySpec(
+            answerable=True,
+            measures=[_kind("버그", "bug")],
+            period=Period(
+                start=date(2026, 7, 1),
+                end=date(2026, 7, 2),
+                column=ColumnRef(table="s.nope", column="x"),
+            ),
+        ),
+    ],
+)
+def test_a_table_the_knowledge_does_not_hold_is_refused_by_name(spec):
+    with pytest.raises(CompileError, match=r"없는 테이블 s\.nope"):
+        compile_spec(snapshot([TICKETS]), spec)

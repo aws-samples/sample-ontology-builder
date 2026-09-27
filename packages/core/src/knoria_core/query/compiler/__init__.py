@@ -24,6 +24,7 @@ from knoria_core.query.compiler.knowledge import (
     kept_without_value,
     measure_tables,
     named_period,
+    refuse_unknown_tables,
 )
 from knoria_core.query.compiler.order import newest_kept
 from knoria_core.query.compiler.over import over_query
@@ -38,6 +39,7 @@ __all__ = ["CompileError", "Compiled", "compile_spec", "join_path", "measure_tab
 
 def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
     refuse_left_out(spec)
+    refuse_unknown_tables(snapshot, spec)
     try:
         compiled = _compile(snapshot, spec, Names())
         if any(row_rules(snapshot, t).hidden for t in snapshot.tables):
