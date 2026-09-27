@@ -53,6 +53,7 @@ from knoria_core.query.plan.bound import (
     JoinEvidence,
     OwnRule,
     ParentRule,
+    Shift,
     SpecPath,
     TimedMeasure,
     TimelessMeasure,
@@ -63,6 +64,7 @@ from knoria_core.query.plan.periods import (
     check_quote,
     relative_days,
     shifted_bucket,
+    shifted_period,
 )
 from knoria_core.query.spec import (
     Between,
@@ -150,7 +152,7 @@ _NOT_DERIVED = (
 def _unplanned(spec: QuerySpec) -> None:
     if spec.during:
         raise Unsupported("plan.unplanned", field="during")
-    for i, m in enumerate(spec.measures):
+    for m in spec.measures:
         if m.derive is not None:
             extra = [name for name in _NOT_DERIVED if getattr(m, name)]
             if extra:
@@ -158,8 +160,6 @@ def _unplanned(spec: QuerySpec) -> None:
             continue
         if m.gap is not None and m.between is not None:
             raise ResolveError("gap.between", measure=m.label)
-        if m.period_shift:
-            raise Unsupported("plan.unplanned", field=f"measures[{i}].period_shift")
 
 
 # ======================================================================================
@@ -885,10 +885,40 @@ def resolve(
     counted_ids = _counted(snapshot, spec)
     if counted_ids:
         _named_column(snapshot, spec, counted_ids)
+    if any(m.period_shift for m in spec.measures):
+        # 정의 표 shift.period: a period to move, and no time bucket beside it.
+        if spec.period is None:
+            raise ResolveError("shift.period")
+        if any(d.time_grain for d in spec.dimensions):
+            raise ResolveError("shift.time_dimension")
     placed = _placed(snapshot, spec, counted_ids)
     if len(placed) > 1:
         return _met(snapshot, spec, placed, counted_ids, today, question)
+    shift = next((key[2] for key in placed), None)
+    if shift is not None:
+        # Every figure moved alike: the question over the moved period.
+        tables = [_table(snapshot, t) for t in counted_ids]
+        moved = spec.model_copy(update={"period": _moved(snapshot, spec, tables, today, shift)})
+        bound = _one(snapshot, moved, counted_ids, today, None)
+        assert bound.period is not None
+        return replace(
+            bound, period=replace(bound.period, shift=shift), set_fields=set_fields(spec)
+        )
     return _one(snapshot, spec, counted_ids, today, question)
+
+
+def _moved(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    tables: list[TableKnowledge],
+    today: date,
+    shift: Shift,
+) -> Period:
+    """The question's period moved (정의 표 shift.period), as the days it is."""
+    asked = _period(snapshot, spec, tables, today, None)
+    assert asked is not None and spec.period is not None
+    start, end = shifted_period(asked.start, asked.end, shift)
+    return Period(start=start, end=end, column=spec.period.column)
 
 
 def _one(
@@ -1457,7 +1487,8 @@ class Placed:
     divide: bool = True
 
 
-Part = tuple[str, str | None]  # (the table, the date its figures are bucketed by)
+# (the table, the date its figures are bucketed by, the period's move: 정의 표 shift.period)
+Part = tuple[str, str | None, Shift | None]
 
 
 def _axis_dimension(
@@ -1478,7 +1509,7 @@ def _part_of(
     table_id: str,
     metric_time: str | None,
     axis: Dimension | None,
-) -> Part:
+) -> tuple[str, str | None]:
     """Where a figure is aggregated: its table, and along a trend the date it is bucketed
     by: its metric's own date, else the trend's when of its table, else its own time."""
     if axis is None:
@@ -1512,13 +1543,16 @@ def _placed(
         table = metric.table if metric else m.table
         if not table:
             raise ResolveError("measure.incomplete", measure=m.label)
-        key = _part_of(snapshot, spec, table, metric.time_column if metric else None, axis)
+        key = (
+            *_part_of(snapshot, spec, table, metric.time_column if metric else None, axis),
+            m.period_shift,
+        )
         below_id = (m.divide_by or metric.divide_by) if metric else m.divide_by
         if below_id is None:
             parts.setdefault(key, []).append(Placed(i, m))
             continue
         below = _metric(snapshot, below_id)
-        other = _part_of(snapshot, spec, below.table, below.time_column, axis)
+        other = (*_part_of(snapshot, spec, below.table, below.time_column, axis), m.period_shift)
         if other == key:
             parts.setdefault(key, []).append(Placed(i, m))
             continue
@@ -1573,11 +1607,12 @@ def _part_spec(
     figures: list[Placed],
     axis: Dimension | None,
     axes: list[tuple[str, str, int]],
+    moved: Period | None = None,
 ) -> tuple[QuerySpec, list[int]]:
     """A part as a spec of its own: its measures, the breakdown read on its table (the
     trend along its own date), the conditions its rows reach, the period (named on
     another table's date: read on its own); what is made after the parts meet left out."""
-    table, along = part
+    table, along, _ = part
     counted = _counted(snapshot, spec)
     own_dated = any(
         _metric(snapshot, f.measure.metric).time_column for f in figures if f.measure.metric
@@ -1612,7 +1647,7 @@ def _part_spec(
             axes.append(found[2])
         filters.append(c.model_copy(update={"table": found[0], "column": found[1]}))
         paths.append(i)
-    period = spec.period
+    period: Period | RelativePeriod | None = moved or spec.period
     if period is not None and period.column is not None and period.column.table != table:
         period = period.model_copy(update={"column": None})
     asked = spec.model_copy(
@@ -1648,8 +1683,16 @@ def _met(
     parts = []
     reading = (spec, frozenset(counted))
     for key, figures in placed.items():
-        asked, paths = _part_spec(snapshot, spec, key, figures, axis, axes)
-        parts.append(_one(snapshot, asked, [key[0]], today, question, figures, paths, reading))
+        shift = key[2]
+        moved = _moved(snapshot, spec, tables, today, shift) if shift else None
+        asked, paths = _part_spec(snapshot, spec, key, figures, axis, axes, moved)
+        found = _one(
+            snapshot, asked, [key[0]], today, None if moved else question, figures, paths, reading
+        )
+        if shift:
+            assert found.period is not None
+            found = replace(found, period=replace(found.period, shift=shift))
+        parts.append(found)
     whole = parts[0]
     measures: dict[int, BoundMeasure] = {}
     for p in parts:

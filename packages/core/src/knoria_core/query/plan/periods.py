@@ -158,3 +158,24 @@ def shifted_bucket(start: date, grain: str, n: int) -> date:
         months = start.year * 12 + start.month - 1 + n
         return date(months // 12, months % 12 + 1, 1)
     return date(start.year + n, 1, 1)
+
+
+def months_later(day: date, months: int) -> date:
+    """The same day `months` later (earlier when negative); a month's last day is the
+    last day of the month it lands in."""
+    first = shifted_bucket(bucket_start(day, "month"), "month", months)
+    last = month_end(first)
+    if day == month_end(day):
+        return last
+    return first.replace(day=min(day.day, last.day))
+
+
+def shifted_period(start: date, end: date, shift: str) -> tuple[date, date]:
+    """정의 표 shift.period: a year before; a period from a month's first day, as many
+    months before; any other, as many days just before."""
+    if shift == "year_ago":
+        return months_later(start, -12), months_later(end, -12)
+    if start.day == 1:
+        months = (end.year - start.year) * 12 + end.month - start.month + 1
+        return months_later(start, -months), months_later(end, -months)
+    return start - (end - start) - timedelta(days=1), start - timedelta(days=1)

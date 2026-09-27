@@ -7,7 +7,7 @@ from datetime import date
 from pathlib import Path
 
 from knoria_core.query.plan import compile_plan
-from knoria_core.query.plan.nodes import EveryPartition, Filter, Gaps, Pick, walk
+from knoria_core.query.plan.nodes import EveryPartition, Filter, Gaps, Meet, Pick, walk
 from knoria_core.query.spec import (
     Between,
     ColumnRef,
@@ -193,3 +193,26 @@ def test_rows_within_days_of_a_picked_date_are_the_rows_counted():
     c = compile_plan(SHOP, alone, today_is=T)
     rows = [tuple(_plain(v) for v in r) for r in _ran(loaded(SHOP, SIGNUPS), c.sql)]
     assert rows == [(4, 2)]
+
+
+def test_a_figure_of_the_previous_period_meets_the_question_s_on_its_breakdown():
+    """정의 표 shift.period: July's figure beside June's (a month's period moves by whole
+    months), met by user; a group of no June rows is 0 there (the data covers June)."""
+    count = Measure(table="dw.orders", aggregation="count", label="건수")
+    spec = QuerySpec(
+        answerable=True,
+        measures=[count, count.model_copy(update={"period_shift": "previous", "label": "전월"})],
+        dimensions=[Dimension(table="dw.orders", column="user_id", label="사용자")],
+        period=JULY_ORDERS,
+    )
+    c = compile_plan(SHOP, spec, today_is=T)
+    [meet] = [n for n in walk(c.plan) if isinstance(n, Meet)]
+    assert meet.shifts == (None, "previous")
+    got = sorted(
+        (tuple(_plain(v) for v in r) for r in _ran(loaded(SHOP, ROWS), c.sql)),
+        key=lambda r: str(r[0]),
+    )
+    # July: u1's 7/10 (7/5 is cancelled) and the order of no user; June: u1's 6/20.
+    assert got == [(None, 1, 0), ("u1", 1, 1)]
+    said = {n.code: n.params for n in c.notes}
+    assert said["shift.previous"] == {"start": "2026-06-01", "end": "2026-06-30"}

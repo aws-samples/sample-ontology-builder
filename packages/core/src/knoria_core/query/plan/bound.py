@@ -18,6 +18,7 @@ SpecPath = str
 # read either way, as phase 1 does).
 DateForm = Literal["iso_date", "iso_time", "compact_date", "compact_time", "iso_or_compact"]
 Grain = Literal["day", "week", "month", "year"]
+Shift = Literal["previous", "year_ago"]
 Aggregation = Literal[
     "sum",
     "count",
@@ -362,6 +363,8 @@ class BoundPeriod:
     relative: RelativePeriod | None = None  # as it was asked, when relative
     # The first day the tables read all hold (their first partitions'; None: not known).
     covered_from: date | None = None
+    # A part's period moved from the question's (정의 표 shift.period).
+    shift: Shift | None = None
 
 
 @dataclass(frozen=True)

@@ -101,6 +101,12 @@ _KO = {
     "point.tie": "{table}의 행을 대상 {subject}에 이을 조인이 하나로 정해지지 않습니다.",
     "point.filter_table": "{table}에서 고를 행의 조건은 {table}에서 닿는 컬럼에 겁니다: {other}.",
     "window.unreachable": "{table}의 행에서 기간 창의 날짜({column})에 닿지 않습니다.",
+    "shift.period": (
+        "옮길 기간이 없습니다: 직전·1년 전 기간(period_shift)은 기간(period)과 함께 씁니다."
+    ),
+    "shift.time_dimension": (
+        "옮긴 기간의 측정값(period_shift)은 시간 단위로 나눈 기준과 함께 쓰지 않습니다."
+    ),
     "gap.column": "{measure}: 간격(gap)을 세는 측정값에는 column을 비웁니다(간격이 값입니다).",
     "funnel.fields": "퍼널에는 {fields}을(를) 함께 쓰지 않습니다.",
     "funnel.step_time": "{step}: 다른 테이블의 단계에는 그 테이블의 시간 컬럼(time)이 필요합니다.",
