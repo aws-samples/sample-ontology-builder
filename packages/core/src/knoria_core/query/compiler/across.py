@@ -103,6 +103,25 @@ def part_of(
     return table, None
 
 
+def below_part(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    key: Part,
+    metric: MetricKnowledge | None,
+    below: MetricKnowledge,
+    tables: list[str],
+) -> Part:
+    """Where a ratio's denominator is aggregated: its own part, and apart from the
+    numerator's when the question's period counts the two by different dates of one
+    table (orders placed in July over orders shipped in July)."""
+    found = part_of(snapshot, spec, below.table, below, tables)
+    if found != key or spec.period is None:
+        return found
+    table = snapshot.table(below.table)
+    mine, theirs = (period_column(snapshot, table, m, spec) for m in (metric, below))
+    return (below.table, theirs) if theirs and theirs != mine else found
+
+
 def measure_parts(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Part]:
     """The parts the measures are aggregated in, a ratio's denominator apart when it is
     of another part, in order."""
@@ -115,11 +134,12 @@ def measure_parts(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Part]:
         metric = metric_of(snapshot, measure)
         table = metric.table if metric else measure.table
         assert table is not None
-        parts.append(part_of(snapshot, spec, table, metric, tables))
+        key = part_of(snapshot, spec, table, metric, tables)
+        parts.append(key)
         below = denominator(measure, metric)
         if below:
             below_metric = metric_by_id(snapshot, below)
-            parts.append(part_of(snapshot, spec, below_metric.table, below_metric, tables))
+            parts.append(below_part(snapshot, spec, key, metric, below_metric, tables))
     return list(dict.fromkeys(parts))
 
 
@@ -155,7 +175,7 @@ def across_query(
         key = part_of(snapshot, spec, table, metric, tables)
         below_id = denominator(measure, metric)
         below = metric_by_id(snapshot, below_id) if below_id else None
-        below_key = part_of(snapshot, spec, below.table, below, tables) if below else None
+        below_key = below_part(snapshot, spec, key, metric, below, tables) if below else None
         if below and below_key != key:
             numerator = add(key, measure.model_copy(update={"divide_by": None}))
             divided[key].add(numerator[1])
