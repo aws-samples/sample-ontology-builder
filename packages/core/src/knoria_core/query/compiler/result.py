@@ -3,7 +3,11 @@
 from dataclasses import dataclass, field
 
 from knoria_core.knowledge.sql import LiteralError, NoValueError
-from knoria_core.query.notes import Note
+from knoria_core.query.notes import Note, note
+
+# The columns after an answer's own when it reads periods back (post.py): the first three
+# groups those periods alone hold, by name, and how many they are.
+LOOKBACK_ONLY = ["lb0", "lb1", "lb2", "lbn"]
 
 
 class CompileError(ValueError):
@@ -34,3 +38,24 @@ class Compiled:
     labels: list[str] = field(default_factory=list)
     # A time series longer than an answer keeps its newest periods: a cut one says so.
     newest_kept: bool = False
+    # The first period read back, when the rows carry the groups only those periods hold
+    # (LOOKBACK_ONLY after the answer's columns).
+    lookback_only: str = ""
+
+
+def answer_rows(compiled: Compiled, rows: list[list]) -> tuple[list[list], list[Note]]:
+    """The answer's own rows, and what the columns after them say: the groups left out
+    because only the periods read back hold them, and when to start to see them."""
+    if not compiled.lookback_only:
+        return rows, []
+    width = len(LOOKBACK_ONLY)
+    own = [list(row[:-width]) for row in rows]
+    if not rows:
+        return own, []
+    *first, many = rows[0][-width:]
+    count = int(float(many or 0))
+    named = [str(v) for v in first if v is not None]
+    if not count or not named:
+        return own, []
+    code = "groups.lookback_only" if count <= len(named) else "groups.lookback_only_more"
+    return own, [note(code, names=", ".join(named), n=count, start=compiled.lookback_only)]

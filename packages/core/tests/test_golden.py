@@ -15,6 +15,7 @@ import pytest
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.compiler import CompileError, compile_spec
+from knoria_core.query.compiler.result import answer_rows
 from knoria_core.query.spec import QuerySpec
 
 HERE = Path(__file__).parent
@@ -60,7 +61,9 @@ def test_the_compiler_returns_what_it_returned(corpus, case_id, case):
     compiled = compile_spec(snapshot, spec)
     got = run(_db(corpus, snapshot_key, snapshot), compiled.sql)
     assert "error" not in got, got["error"]
-    assert _sorted(got["rows"]) == _sorted(expect["rows"])
+    # The answer's own rows: what it says beside them is not recorded.
+    own, _ = answer_rows(compiled, got["rows"])
+    assert _sorted(own) == _sorted(expect["rows"])
     # Each note says in Korean what the recorded one said.
     assert [n.text for n in compiled.notes] == expect["notes"]
     assert compiled.code_columns == expect["code_columns"]

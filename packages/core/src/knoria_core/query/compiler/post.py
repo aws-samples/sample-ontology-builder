@@ -5,9 +5,11 @@ the question's period and, for a measure moved in time, over the period before i
 year before; the groups meet on the breakdown. Over them come the figures that read the
 periods before their own (the previous row, a change from it, a moving average), over
 what was read back before the question's start; then the rows are cut to the question's
-periods, and only over those come the other derived figures (a difference, a share of
-the total, a running total), the first n within each group, the groups compared as
-asked, then the ranking and the rows kept.
+periods (and, unless the calendar is asked for, to those of rows), and only over those
+come the other derived figures (a difference, a share of the total, a running total), the
+first n within each group, the groups compared as asked, then the ranking and the rows
+kept. A period of no rows counts 0 only where the data covers it (empty.py); the groups
+only the periods read back hold are left out, and named beside the answer.
 """
 
 from collections.abc import Callable
@@ -17,10 +19,11 @@ from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from knoria_core.query.compiler.dates import grain_start, shifted
+from knoria_core.query.compiler.empty import Covered, counts, when_empty
 from knoria_core.query.compiler.knowledge import metric_of, table_label
 from knoria_core.query.compiler.meet import meet, merged
 from knoria_core.query.compiler.order import finished
-from knoria_core.query.compiler.result import Compiled, CompileError
+from knoria_core.query.compiler.result import LOOKBACK_ONLY, Compiled, CompileError
 from knoria_core.query.compiler.single import ratio
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Derived, Period, QuerySpec
@@ -154,12 +157,6 @@ def _reads_back(derived: Derived) -> bool:
     return derived.op in {"previous", "moving_average"} or (
         derived.op == "change_rate" and derived.other is None
     )
-
-
-def counts(snapshot: KnowledgeSnapshot, measure) -> bool:
-    """Whether the measure counts or sums something, so that no rows make it zero."""
-    aggregation, ratio_of = _aggregation(snapshot, measure)
-    return aggregation in {"sum", "count", "count_distinct"} and not ratio_of
 
 
 def needs_post(spec: QuerySpec) -> bool:
@@ -338,6 +335,12 @@ def post_query(
         if f"d{i}" in name_columns:
             dims.append(f"d{i}_name")
     level1: list[exp.Expression] = [aliased(merged(d, aliases, len(parts)), d) for d in dims]
+    filled = any(d.fill for d in spec.dimensions)
+    # The groups the lookback alone holds, carried after the answer's columns.
+    side: list[str] = []
+    covered: Covered | None = None
+    periods = ""
+    question_start: exp.Expression | None = None
     if spine and grain is not None:
         if len(parts) != 1:
             raise CompileError("시간 축 위의 값은 기간을 옮긴 비교와 함께 구하지 않습니다.")
@@ -350,6 +353,13 @@ def post_query(
             if spec.period
             else None
         )
+        if extended and spec.period:
+            # The first period of the question's, where what was read back before it ends.
+            question_start = fragment(
+                "CAST(date_trunc(:g, CAST(:d AS DATE)) AS DATE)",
+                g=string(grain),
+                d=string(str(spec.period.start)),
+            )
         calendar = _calendar(grain, read, first[2], names, time)
         others = [d for d in dims if d != time]
         groups = ""
@@ -362,33 +372,52 @@ def post_query(
             # Every group of the rest of the breakdown has every period: the groups of the
             # question's rows, not of the periods read back before them.
             groups = names("o")
-            values = exp.select(*(col(None, d) for d in others)).distinct()
-            source = source.join(
-                subquery(values.from_(subquery(asked[0], names("q"))), groups), join_type="CROSS"
-            )
+            if question_start is not None:
+                values = _asked_groups(first[2], others, time, question_start, names)
+                side = LOOKBACK_ONLY
+            else:
+                values = (
+                    exp.select(*(col(None, d) for d in others))
+                    .distinct()
+                    .from_(subquery(asked[0], names("q")))
+                )
+            source = source.join(subquery(values, groups), join_type="CROSS")
             on += [exp.NullSafeEQ(this=col(rows, d), expression=col(groups, d)) for d in others]
         source = source.join(subquery(first[2], rows), on=exp.and_(*on), join_type="LEFT")
         level1 = [aliased(col(periods, "d") if d == time else col(groups, d), d) for d in dims]
+        if not filled:
+            # A period of no rows of the question's is read for the figures before it, and
+            # shown only when the calendar is asked for (fill).
+            had = exp.Case(
+                ifs=[
+                    exp.If(this=exp.Is(this=col(rows, time), expression=exp.Null()), true=number(0))
+                ],
+                default=number(1),
+            )
+            level1.append(aliased(had, "had"))
+        level1 += [aliased(col(groups, c), c) for c in side]
+        covered = Covered(snapshot, names, grain, read)
     else:
-        extended = False
         source = meet([(aliases[k], p[2]) for k, p in enumerate(parts)], count)
-    # The first period of the question's, where what was read back before it ends.
-    question_start = (
-        fragment(
-            "CAST(date_trunc(:g, CAST(:d AS DATE)) AS DATE)",
-            g=string(grain),
-            d=string(str(spec.period.start)),
-        )
-        if extended and spec.period and grain
-        else None
-    )
     for k, (_, indices, _, _) in enumerate(parts):
         for j, i in enumerate(indices):
             value: exp.Expression = col(aliases[k], f"m{j}")
-            if spine and counts(snapshot, measures[i]):
-                # A period without rows counts nothing; its average or ratio is not zero.
-                value = exp.Coalesce(this=value, expressions=[number(0)])
+            if covered is not None and time_at is not None:
+                # A period without rows counts nothing where the data covers it; its
+                # average or ratio is not zero.
+                value = when_empty(
+                    value,
+                    counts(snapshot, measures[i]),
+                    covered.of(
+                        _counted_on(snapshot, measures[i]),
+                        spec.dimensions[time_at],
+                        col(periods, "d"),
+                    ),
+                )
             level1.append(aliased(value, f"b{i}"))
+    if covered is not None:
+        source = covered.join(source)
+        notes.extend(n for n in covered.notes if n not in notes)
 
     def b(i: int) -> exp.Column:
         return col(None, f"b{i}")
@@ -417,7 +446,12 @@ def post_query(
     # Figures that read periods before their own (level 2) are computed over what was read
     # back; the rows are then cut to the question's periods, and every other figure (a
     # share of the total, a running total, each group's first) is of those rows only.
-    level2: list[exp.Expression] = [*(col(None, d) for d in dims), *(b(i) for i in base)]
+    carried = [*(["had"] if spine and not filled else []), *side]
+    level2: list[exp.Expression] = [
+        *(col(None, d) for d in dims),
+        *(b(i) for i in base),
+        *(col(None, c) for c in carried),
+    ]
     level3: list[exp.Expression] = [col(None, d) for d in dims]
     for index, m in enumerate(measures):
         d = m.derive
@@ -459,9 +493,12 @@ def post_query(
                 **over(along_time=True, frame=rows_frame(number(d.periods - 1), "CURRENT ROW")),
             )
             # Of as many periods as it says, or none: a calendar's first periods have fewer
-            # before them, as its first has no period before.
+            # before them, as its first has no period before; a count's period the data
+            # does not cover is none either.
             held = windowed(
-                fragment("count(*)"),
+                fragment("count(:a)", a=of)
+                if counts(snapshot, measures[d.of])
+                else fragment("count(*)"),
                 **over(along_time=True, frame=rows_frame(number(d.periods - 1), "CURRENT ROW")),
             )
             value = exp.Case(
@@ -475,9 +512,10 @@ def post_query(
         else:
             level3.append(aliased(value, f"m{index}"))
 
+    level3 += [col(None, c) for c in side]
     outputs = [*dims, *(f"m{i}" for i in range(len(measures)))]
     # Columns named, never *: a person kept from some columns is refused any *.
-    level4: list[exp.Expression] = [col(None, o) for o in outputs]
+    level4: list[exp.Expression] = [col(None, o) for o in [*outputs, *side]]
     top = spec.top_per_group
     if top:
         if not 0 <= top.dimension < count or not 0 <= top.measure < len(measures):
@@ -518,13 +556,16 @@ def post_query(
     level1_query = source.select(*level1)
     level2_query = exp.Select(expressions=level2).from_(subquery(level1_query, names("b")))
     level3_query = exp.Select(expressions=level3).from_(subquery(level2_query, names("v")))
-    if extended and question_start is not None and time_at is not None:
+    cut: list[exp.Expression] = []
+    if question_start is not None and time_at is not None:
         # The periods read before the question's were for the figures of level 2 only.
-        level3_query = level3_query.where(
-            exp.GTE(this=col(None, f"d{time_at}"), expression=question_start)
-        )
+        cut.append(exp.GTE(this=col(None, f"d{time_at}"), expression=question_start))
+    if "had" in carried:
+        cut.append(exp.EQ(this=col(None, "had"), expression=number(1)))
+    if cut:
+        level3_query = level3_query.where(exp.and_(*cut))
     level4_query = exp.Select(expressions=level4).from_(subquery(level3_query, names("a")))
-    query = exp.Select(expressions=[col(None, o) for o in outputs]).from_(
+    query = exp.Select(expressions=[col(None, o) for o in [*outputs, *side]]).from_(
         subquery(level4_query, names("w"))
     )
     if conditions:
@@ -551,4 +592,64 @@ def post_query(
         notes=notes,
         code_columns={d: c for d, c in code_columns.items() if d not in name_columns},
         name_columns=name_columns,
+        lookback_only=str(read.start) if side and read else "",
+    )
+
+
+def _asked_groups(
+    rows: exp.Select, others: list[str], time: str, start: exp.Expression, names: Names
+) -> exp.Select:
+    """The groups of the rest of the breakdown the question's periods hold (from `start`),
+    each with the first three the periods read back before them alone hold, by name, and
+    how many those are: what the answer leaves out, said beside it (LOOKBACK_ONLY)."""
+    shown = [f"{d}_name" if f"{d}_name" in others else d for d in others if not d.endswith("_name")]
+    asked = fragment(
+        "max(CASE WHEN :t IS NULL OR CAST(:t AS DATE) >= :s THEN 1 ELSE 0 END)",
+        t=col(None, time),
+        s=start,
+    )
+    flagged = (
+        exp.select(*(col(None, d) for d in others), aliased(asked, "asked"))
+        .from_(subquery(rows, names("q")))
+        .group_by(*(number(p) for p in range(1, len(others) + 1)))
+    )
+    labels = [
+        exp.Coalesce(this=cast(col(None, d), "VARCHAR"), expressions=[string("NULL")])
+        for d in shown
+    ]
+    label = labels[0] if len(labels) == 1 else exp.ConcatWs(expressions=[string(" / "), *labels])
+    ranked = exp.select(
+        *(col(None, d) for d in others),
+        col(None, "asked"),
+        aliased(label, "g"),
+        aliased(
+            exp.Window(
+                this=exp.RowNumber(),
+                partition_by=[col(None, "asked")],
+                order=exp.Order(expressions=[exp.Ordered(this=label.copy())]),
+            ),
+            "rk",
+        ),
+    ).from_(subquery(flagged, names("q")))
+    *first, many = LOOKBACK_ONLY
+    named = exp.select(
+        *(col(None, d) for d in others),
+        col(None, "asked"),
+        *(
+            aliased(
+                exp.Window(
+                    this=fragment(
+                        "max(CASE WHEN asked = 0 AND rk = :n THEN g END)", n=number(n + 1)
+                    )
+                ),
+                c,
+            )
+            for n, c in enumerate(first)
+        ),
+        aliased(exp.Window(this=fragment("sum(1 - asked)")), many),
+    ).from_(subquery(ranked, names("q")))
+    return (
+        exp.select(*(col(None, d) for d in [*others, *LOOKBACK_ONLY]))
+        .from_(subquery(named, names("q")))
+        .where(exp.EQ(this=col(None, "asked"), expression=number(1)))
     )

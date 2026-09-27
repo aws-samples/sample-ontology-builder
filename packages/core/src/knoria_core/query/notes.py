@@ -101,6 +101,24 @@ _KO = {
         "{tables}의 수치를 각각 집계해 {breakdown} 기준으로 맞췄습니다. "
         "한쪽에만 있는 값은 빈칸입니다."
     ),
+    "across.met_along": (
+        "{tables}의 수치를 각각 집계해 {breakdown} 기준으로 맞췄습니다. 한쪽에 행이 없는 "
+        "기간의 건수·합계는 0이고, 다른 값은 빈칸입니다."
+    ),
+    "empty.snapshot": (
+        "{table}은(는) 날마다 찍은 스냅샷이라, 스냅샷이 없는 기간이 있다면 그 값은 0이 아니라 "
+        "빈칸이고 그 기간을 읽는 값(직전 값, 이동 평균)도 빈칸입니다."
+    ),
+    "empty.after_newest": (
+        "{table}의 데이터는 {newest}까지라, 그 뒤 기간의 값은 0이 아니라 빈칸입니다."
+    ),
+    "groups.lookback_only": (
+        "{names}은(는) 질문 기간에 행이 없어 뺐습니다. 기간을 {start}부터로 잡으면 보입니다."
+    ),
+    "groups.lookback_only_more": (
+        "{names} 등 {n}개 그룹은 질문 기간에 행이 없어 뺐습니다. "
+        "기간을 {start}부터로 잡으면 보입니다."
+    ),
     "shift.previous": "직전 기간은 {start}~{end}로 계산했습니다.",
     "shift.year_ago": "1년 전은 {start}~{end}로 계산했습니다.",
     "top.per_group": "{dimension}마다 {measure} 상위 {n}개만 남겼습니다.",

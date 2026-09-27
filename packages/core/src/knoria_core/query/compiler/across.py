@@ -16,6 +16,7 @@ the parts meet on the bucket.
 from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
+from knoria_core.query.compiler.empty import ADDING, Covered, when_empty
 from knoria_core.query.compiler.knowledge import (
     column_label,
     denominator,
@@ -35,7 +36,7 @@ from knoria_core.query.compiler.result import Compiled, CompileError
 from knoria_core.query.compiler.single import OneTable, ratio
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Condition, Dimension, Measure, QuerySpec
-from knoria_core.sqltree import Names, aliased, number
+from knoria_core.sqltree import Names, aliased, fragment
 from knoria_core.sqltree import column as col
 
 
@@ -259,25 +260,42 @@ def across_query(
         if coded:
             code_columns[d] = coded
     dimension_columns = len(select)
-    split = {t for t in tables if sum(p == t for p, _ in order) > 1}
+    time_at = [i for i, d in enumerate(spec.dimensions) if d.time_grain]
+    grain = spec.dimensions[time_at[0]].time_grain if time_at else None
+    covered = Covered(snapshot, names, grain, spec.period) if grain else None
 
     def figure(at: tuple[Part, int]) -> exp.Expression:
         value = col(aliases[at[0]], f"m{at[1]}")
-        # A group another part of the same table holds has rows: none of them counted is 0.
+        if covered is None:
+            # Groups of no time: what one part lacks is not known to be none.
+            return value
+        # A period a part has no rows of counts none of them where its data covers it.
         measure = parts[at[0]][at[1]]
         metric = metric_of(snapshot, measure)
         aggregation = metric.aggregation if metric else measure.aggregation
         a_ratio = denominator(measure, metric) is not None and at[1] not in divided[at[0]]
-        if at[0][0] in split and aggregation in {"count", "count_distinct"} and not a_ratio:
-            return exp.Coalesce(this=value, expressions=[number(0)])
-        return value
+        along = built[at[0]][1].spec.dimensions[time_at[0]]
+        bucket = fragment(
+            "try(date(substr(CAST(:r AS VARCHAR), 1, 10)))",
+            r=merged(f"d{time_at[0]}", everyone, len(order)),
+        )
+        # A row of no period (no date) is in no period the data covers.
+        known = exp.not_(exp.Is(this=bucket, expression=exp.Null()))
+        within = covered.of(at[0][0], along, bucket)
+        return when_empty(
+            value,
+            aggregation in ADDING and not a_ratio,
+            known if within is None else exp.and_(known, within),
+        )
 
     for index, (value, below) in enumerate(outputs):
         above = figure(value)
         expression = ratio(above, figure(below)) if below else above
         select.append(aliased(expression, f"m{index}"))
+    if covered is not None:
+        query = covered.join(query)
+        notes.extend(n for n in covered.notes if n not in notes)
     query = query.select(*select)
-    time_at = [i for i, d in enumerate(spec.dimensions) if d.time_grain]
     if whole:
         query = finished(
             query,
@@ -294,7 +312,7 @@ def across_query(
         notes.insert(
             0,
             note(
-                "across.met",
+                "across.met" if covered is None else "across.met_along",
                 tables=", ".join(table_label(snapshot, t) for t in tables),
                 breakdown=", ".join(d.label for d in spec.dimensions) or note("all"),
             ),

@@ -11,6 +11,7 @@ import sys
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.compiler import CompileError, compile_spec
+from knoria_core.query.compiler.result import answer_rows
 from knoria_core.query.spec import QuerySpec
 
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
@@ -29,8 +30,13 @@ def outcome(snapshot: KnowledgeSnapshot, spec: QuerySpec, db) -> dict:
         "code_columns": compiled.code_columns,
         "name_columns": compiled.name_columns,
         "labels": compiled.labels,
-        **run(db, compiled.sql),
+        **_own(compiled, run(db, compiled.sql)),
     }
+
+
+def _own(compiled, ran: dict) -> dict:
+    """The answer's own rows: what it says beside them is not recorded."""
+    return {**ran, "rows": answer_rows(compiled, ran["rows"])[0]} if "rows" in ran else ran
 
 
 def main(capture: str, out: str) -> None:
