@@ -15,6 +15,7 @@ from knoria_core.query.plan.nodes import (
     Combine,
     Derive,
     Keep,
+    Meet,
     Rank,
     Rows,
     TimeSpine,
@@ -458,3 +459,30 @@ def test_a_total_of_a_period_ending_before_the_first_partition_is_null_not_0():
     rows, _ = answer(both, {"x.dated": [("2026-03-03", "B", 5.0)]}, FIRST)
     assert rows == [("B", 5.0, 0)]
     assert "empty.before_earliest" in [n.code for n in compiled(both, FIRST).notes]
+
+
+# A second table beside the events: visits by day.
+VISITS = table("x.visits", [column("day", "date", "time"), column("who", "string", "identifier")])
+BESIDE = snapshot([EVENTS, VISITS, TAKEN])
+VISITED = Measure(table="x.visits", aggregation="count", label="방문")
+
+
+def test_figures_of_two_tables_meet_on_their_own_dates_as_a_date_and_are_derived_after():
+    asked = spec(
+        [TOTAL, VISITED, derived("ratio", other=1), derived("previous", of=1)],
+        [month()],
+    )
+    rows = {**ROWS_OF, "x.visits": [(date(2026, 1, 20), "u1"), (date(2026, 3, 2), "u1")]}
+    found, _ = answer(asked, rows, BESIDE)
+    # February: 10 of events and no visit (0, covered); March 35 and one visit. January's
+    # visit is read back only.
+    assert found == [
+        (date(2026, 2, 1), 10.0, 0, None, 1),
+        (date(2026, 3, 1), 35.0, 1, 35.0, 0),
+    ]
+    c = compiled(asked, BESIDE)
+    [meet] = nodes(c, Meet)
+    assert [p.question if isinstance(p, Combine) else p for p in meet.parts]
+    assert "across.met_along" in [n.code for n in c.notes]
+    # The month is the DATE its Project declares, not text (I14).
+    assert project_of(c.plan).outputs[0].sql_type == "DATE"

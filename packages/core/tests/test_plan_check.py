@@ -34,6 +34,7 @@ from knoria_core.query.plan.nodes import (
     Filter,
     InPeriod,
     Limit,
+    Meet,
     Part,
     Sort,
     TimedAgg,
@@ -235,7 +236,7 @@ def _anywhere(plan, old, new):
     inner = getattr(plan, "input", None)
     if isinstance(inner, Part):
         changed["input"] = _anywhere(inner, old, new)
-    if isinstance(plan, Combine):
+    if isinstance(plan, Combine | Meet):
         changed["parts"] = tuple(_anywhere(p, old, new) for p in plan.parts)
     return replace(plan, **changed) if changed else plan
 
@@ -278,6 +279,29 @@ def test_i3_the_parts_a_lookback_combines_are_alike_but_for_their_periods():
     grouped = question.input
     other = replace(grouped, grain=grouped.grain[:0])
     assert "grain" in bug("bug.combine", check_i3, _anywhere(plan, grouped, other)).text
+
+
+def test_i3_the_parts_a_drill_across_meets_are_alike_but_for_their_tables():
+    logs = Measure(table="dw.logs", aggregation="count", label="로그")
+    by_guild = Dimension(table="dw.guilds", column="guild_id", label="길드")
+    _, plan = derived_plan(
+        dimensions=[by_guild],
+        measures=[amount(), logs],
+        period=JULY.model_copy(update={"column": ORDERED_ON}),
+    )
+    check_i3(plan)
+    [meet] = [n for n in walk(plan) if isinstance(n, Meet)]
+    period = next(
+        n
+        for n in walk(meet.parts[1])
+        if isinstance(n, Filter) and isinstance(n.predicate, InPeriod)
+    )
+    shorter = replace(period, predicate=replace(period.predicate, end=date(2026, 7, 15)))
+    assert "periods" in bug("bug.meet", check_i3, _anywhere(plan, period, shorter)).text
+    condition = Condition(table="dw.users", column="guild_id", op="=", value="g1")
+    _, plan = derived_plan(dimensions=[by_guild], measures=[amount(), logs], filters=[condition])
+    asked = next(n for n in walk(plan) if isinstance(n, Filter) and "filters[0]" in n.source)
+    assert "conditions" in bug("bug.meet", check_i3, _anywhere(plan, asked, asked.input)).text
 
 
 def test_i5_a_figure_that_does_not_add_up_is_not_shared_run_or_summed():
@@ -378,6 +402,7 @@ def _bugs() -> set[str]:
         "bug.node",
         "bug.combine",
         "bug.additive",
+        "bug.meet",
     }
 
 
@@ -499,6 +524,23 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
             spec(measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON})),
             scan_sizes={"dw.orders": 1024**3},
             budget_bytes=1024**2,
+        ),
+        _refusal(
+            spec(
+                measures=[amount(), Measure(table="dw.logs", aggregation="count", label="x")],
+                dimensions=[Dimension(table=orders, column="status", label="상태")],
+            )
+        ),
+        _refusal(
+            spec(measures=[amount(), Measure(table="dw.logs", aggregation="count", label="x")]),
+            SHOP.model_copy(
+                update={
+                    "tables": [
+                        t.model_copy(update={"source_id": "other"}) if t.id == "dw.logs" else t
+                        for t in SHOP.tables
+                    ]
+                }
+            ),
         ),
         _refusal(
             spec(
