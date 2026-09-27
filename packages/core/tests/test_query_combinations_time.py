@@ -1,5 +1,6 @@
 """Figures read along time beside the others, run on rows: what a lookback reads before
-the question's start stays with the figures that read it.
+the question's start stays with the figures that read it, and a snapshot's days are not
+added up as if its subjects were new each day.
 """
 
 import sys
@@ -9,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from knoria_core.knowledge.model import MetricKnowledge
+from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.spec import (
     Derived,
     Dimension,
@@ -21,7 +23,7 @@ from knoria_core.query.spec import (
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_query_semantics import column, run, snapshot, table
+from test_query_semantics import DAILY_USERS, column, run, snapshot, table
 
 SALES = table(
     "x.sales",
@@ -178,6 +180,71 @@ def test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was(shape, l
     beside = alone.model_copy(update={"measures": [*measures, LOOKBACKS[lookback]]})
     without = sorted(row[:-1] for row in run(SHOPPED, beside, AROUND))
     assert without == sorted(run(SHOPPED, alone, AROUND))
+
+
+# A daily snapshot whose key is verified: a user is one row on each day, not one row.
+DAILY = DAILY_USERS.model_copy(update={"key_columns": ["base_dt", "guid"], "key_verified": True})
+TAKEN = snapshot([DAILY])
+THREE_DAYS = Period(start=date(2026, 7, 1), end=date(2026, 7, 3))
+# u1 is VIP on 7/1 and 7/2 and NEW on 7/3; u3 joins on 7/3.
+MOVED = {
+    "dw.daily_users": [
+        ("2026-07-01", "u1", date(2026, 6, 20), "VIP"),
+        ("2026-07-01", "u2", date(2026, 6, 20), "VIP"),
+        ("2026-07-02", "u1", date(2026, 6, 20), "VIP"),
+        ("2026-07-02", "u2", date(2026, 6, 20), "VIP"),
+        ("2026-07-03", "u1", date(2026, 6, 20), "NEW"),
+        ("2026-07-03", "u2", date(2026, 6, 20), "VIP"),
+        ("2026-07-03", "u3", date(2026, 7, 3), "NEW"),
+    ]
+}
+USERS = Measure(table="dw.daily_users", column="guid", aggregation="count_distinct", label="유저")
+ROWS = Measure(table="dw.daily_users", aggregation="count", label="유저 수")
+DAY = Dimension(table="dw.daily_users", column="base_dt", label="일", time_grain="day")
+WEEK = Dimension(table="dw.daily_users", column="base_dt", label="주", time_grain="week")
+GRADE = Dimension(table="dw.daily_users", column="grade", label="등급")
+
+
+def taken(measures, dimensions, period=THREE_DAYS) -> QuerySpec:
+    return QuerySpec(answerable=True, measures=measures, dimensions=dimensions, period=period)
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        # Users so far are 2, 2, 3; each day's users added up are 2, 4, 7.
+        taken([USERS, derived("running_total", "누적")], [DAY]),
+        # Each day's users are a stock: added up, the same users again every day.
+        taken([ROWS, derived("running_total", "누적")], [DAY]),
+        # u1 is a VIP and a NEW user of the three days: the grades hold 4 of 3 users.
+        taken([USERS, derived("share", "비중")], [GRADE]),
+        # A week's users are of its days: a user who changed grade is in both.
+        taken([USERS, derived("share", "비중", within=0)], [WEEK, GRADE]),
+        # Of all days together, each day's users counted again.
+        taken([ROWS, derived("share", "비중")], [DAY, GRADE]),
+        taken([ROWS, derived("share", "비중", within=1)], [DAY, GRADE]),
+    ],
+)
+def test_a_snapshot_s_users_are_not_added_up_across_its_days(asked):
+    with pytest.raises(CompileError, match="스냅샷"):
+        compile_spec(TAKEN, asked)
+
+
+def test_a_snapshot_s_users_of_one_day_add_up_across_its_groups():
+    # The newest day (7/3): u2 is a VIP, u1 and u3 are NEW.
+    newest = taken([USERS, derived("share", "비중")], [GRADE], period=None)
+    assert sorted(run(TAKEN, newest, MOVED)) == [("NEW", 2, 0.666667), ("VIP", 1, 0.333333)]
+    # The rows of the period's last day, 7/3.
+    last = taken([ROWS, derived("share", "비중")], [GRADE])
+    assert sorted(run(TAKEN, last, MOVED)) == [("NEW", 2, 0.666667), ("VIP", 1, 0.333333)]
+    # Each day's users, shared within the day.
+    daily = taken([USERS, derived("share", "비중", within=0)], [DAY, GRADE])
+    assert sorted(run(TAKEN, daily, MOVED)) == [
+        (date(2026, 7, 1), "VIP", 2, 1.0),
+        (date(2026, 7, 2), "VIP", 2, 1.0),
+        (date(2026, 7, 3), "NEW", 2, 0.666667),
+        (date(2026, 7, 3), "VIP", 1, 0.333333),
+    ]
 
 
 def test_a_moving_average_is_of_as_many_periods_as_it_says_or_none():
