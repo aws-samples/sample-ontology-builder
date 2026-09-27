@@ -19,7 +19,7 @@ import pytest
 
 from oracle.causes import diagnose
 from oracle.engine import differ
-from oracle.generator import RandomChooser, over_example, ranged_example
+from oracle.generator import RandomChooser, over_example, ranged_example, shaped_example
 from oracle.plan_survey import survey_subset
 
 ON = os.environ.get("KNORIA_ORACLE") == "1"
@@ -106,4 +106,24 @@ def test_a_question_over_an_inner_one_answers_as_the_interpreter_counts():
             wrong.append((i, out.kind, out.detail[:200]))
     print("over: plan", dict(kinds), "phase1", dict(old))
     assert kinds["match"] >= max(200, N // 5) // 2, dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", ["bins", "first_last"])
+def test_the_other_figure_shapes_answer_as_the_interpreter_counts(kind):
+    """정의 표 dim.bins, agg.first_last, between, window, shift.period on the plan compiler,
+    phase 1 run beside them."""
+    kinds: Counter = Counter()
+    old: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = shaped_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows, "plan")
+        kinds[out.kind] += 1
+        old[differ(ex.world.snapshot, ex.spec, ex.world.rows, "phase1").kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print(kind, "plan", dict(kinds), "phase1", dict(old))
+    assert kinds["match"] >= n // 3, dict(kinds)
     assert not wrong, wrong[:5]

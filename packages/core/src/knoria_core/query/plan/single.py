@@ -15,6 +15,7 @@ shown. What the rows are read over is decided here once:
 
 from dataclasses import replace
 from datetime import timedelta
+from itertools import pairwise
 from typing import Literal
 
 from knoria_core.query.plan.bound import (
@@ -101,6 +102,8 @@ def _measure_type(m: BoundMeasure) -> str:
         return "DOUBLE"
     if m.agg in ("count", "count_distinct"):
         return "BIGINT"
+    if m.gap is not None:
+        return "DOUBLE"
     target = sql_type(m.target.type) if m.target else "BIGINT"
     if m.agg == "sum" and target in ("INTEGER", "SMALLINT", "TINYINT"):
         return "BIGINT"
@@ -362,6 +365,7 @@ def grain_keys(spec: BoundSpec) -> list[GrainKey]:
                 column=_bucket_column(d, figures),
                 grain=d.grain,
                 dimension=d.index,
+                bins=d.bins,
                 source=frozenset({d.source}),
             )
         )
@@ -577,7 +581,7 @@ def part(spec: BoundSpec) -> tuple[Project, list[GrainKey]]:
     measures: list[AggMeasure] = []
     outputs: list[Output] = []
     for k in keys:
-        kind = "DATE" if k.grain else "VARCHAR" if k.presence else sql_type(k.column.type)
+        kind = "DATE" if k.grain else "VARCHAR" if k.presence or k.bins else sql_type(k.column.type)
         outputs.append(
             Output(name=k.name, label=k.label, sql_type=kind, value=k.name, source=k.source)
         )
@@ -605,6 +609,16 @@ def part(spec: BoundSpec) -> tuple[Project, list[GrainKey]]:
 def _key_dimensions(spec: BoundSpec, keys: list[GrainKey]) -> list[BoundDimension]:
     by_index = {d.index: d for d in spec.dimensions}
     return [by_index[k.dimension] for k in keys]
+
+
+def bin_labels(edges: tuple[float, ...]) -> tuple[str, ...]:
+    """The ranges of a number among the edges, in order: '< e1', 'e1~e2', …, '≥ en'."""
+    names = [f"{e:g}" for e in edges]
+    return (
+        f"< {names[0]}",
+        *(f"{a}~{b}" for a, b in pairwise(names)),
+        f"≥ {names[-1]}",
+    )
 
 
 def ordered(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Plan:
@@ -644,6 +658,20 @@ def ordered(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Plan:
             input=Sort(
                 input=shown,
                 keys=TotalOrder((SortKey(per), best, *(SortKey(n) for n in others)), grain),
+            ),
+            n=read,
+        )
+    binned = next((k for k in keys if k.bins), None)
+    if binned is not None:
+        # In the ranges' order (정의 표 dim.bins).
+        ranges = SortKey(binned.name, among=bin_labels(binned.bins))
+        others = [n for n in grain if n != binned.name]
+        return Limit(
+            input=Sort(
+                input=shown,
+                keys=TotalOrder(
+                    (ranges, *(SortKey(n) for n in others), SortKey(binned.name)), grain
+                ),
             ),
             n=read,
         )

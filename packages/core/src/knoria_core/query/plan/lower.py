@@ -342,11 +342,40 @@ def _key(q: _Query, k: GrainKey, output_type: str) -> exp.Expr:
         )
         return cast(split, output_type)
     ref = q.ref(k.column)
+    if k.bins:
+        return cast(_bins(ref, k.bins), output_type)
     value = bucket(k.grain, as_day(k.column, ref)) if k.grain else ref
     return cast(value, output_type)
 
 
-def _aggregate(kind: str, target: exp.Expr | None) -> exp.Expr:
+def _bins(ref: exp.Expr, edges: tuple[float, ...]) -> exp.Expr:
+    """A number as the range among the edges it falls in (정의 표 dim.bins)."""
+    names = [f"{e:g}" for e in edges]
+    ifs = [exp.If(this=exp.Is(this=ref.copy(), expression=exp.Null()), true=exp.Null())]
+    ifs.append(
+        exp.If(
+            this=exp.LT(this=ref.copy(), expression=number(names[0])), true=string(f"< {names[0]}")
+        )
+    )
+    ifs += [
+        exp.If(
+            this=exp.LT(this=ref.copy(), expression=number(names[i + 1])),
+            true=string(f"{names[i]}~{names[i + 1]}"),
+        )
+        for i in range(len(names) - 1)
+    ]
+    return exp.Case(ifs=ifs, default=string(f"≥ {names[-1]}"))
+
+
+def _aggregate(kind: str, target: exp.Expr | None, by: exp.Expr | None = None) -> exp.Expr:
+    if kind in ("first", "last"):
+        # The value on the row of the smallest (largest) `by` (정의 표 agg.first_last).
+        # Wrapped in an array so that a NULL value on that row is the answer rather
+        # than skipped for the next row: engines differ on NULL `x` in min_by.
+        assert target is not None and by is not None
+        chosen = "min_by" if kind == "first" else "max_by"
+        picked = f"element_at({chosen}(ARRAY[:x], :o), 1)"
+        return fragment(picked, x=target, o=by)
     if target is None:
         return fragment("count(*)")
     if kind == "count_distinct":
@@ -408,7 +437,10 @@ def _measure(q: _Query, m: AggMeasure) -> exp.Expr:
     if kept is not None:
         # A figure's own conditions stay inside its aggregate, beside the others.
         target = exp.Case(ifs=[exp.If(this=kept, true=(target or number(1)).copy())])
-    return _empty_as_said(q, m, _aggregate(measure.agg, target), kept)
+    by: exp.Expr | None = q.ref(measure.by) if measure.by is not None else None
+    if by is not None and kept is not None:
+        by = exp.Case(ifs=[exp.If(this=kept, true=by)])
+    return _empty_as_said(q, m, _aggregate(measure.agg, target, by), kept)
 
 
 def _empty_as_said(q: _Query, m: AggMeasure, figure: exp.Expr, kept: exp.Expr | None) -> exp.Expr:
@@ -650,23 +682,31 @@ def lower(plan: Plan, *, drop_hidden: bool = False) -> Lowered:
     positions = {o.name: i + 1 for i, o in enumerate(node.outputs)}
     for layer in reversed(layers):
         if isinstance(layer, Sort):
+            among = any(k.among for k in layer.keys.keys)
             if (
                 isinstance(query, exp.Select)
                 and not query.args.get("limit")
                 and not query.args.get("order")
+                and not among
             ):
                 target = query
+                alias = None
             else:
+                alias = ctx.names("s")
                 target = exp.select(exp.Star()).from_(
                     exp.Subquery(
                         this=query,
-                        alias=exp.TableAlias(this=exp.to_identifier(ctx.names("s"), quoted=False)),
+                        alias=exp.TableAlias(this=exp.to_identifier(alias, quoted=False)),
                     )
                 )
             query = target.order_by(
                 *(
                     exp.Ordered(
-                        this=number(positions[k.output]), desc=k.desc, nulls_first=k.nulls_first
+                        this=_placed(col(alias, k.output), k.among)
+                        if k.among
+                        else number(positions[k.output]),
+                        desc=k.desc,
+                        nulls_first=k.nulls_first,
                     )
                     for k in layer.keys.keys
                 )
@@ -676,6 +716,16 @@ def lower(plan: Plan, *, drop_hidden: bool = False) -> Lowered:
                 query = query.offset(layer.offset)
             query = query.limit(layer.n)
     return Lowered(query, frozenset(ctx.reads), select)
+
+
+def _placed(value: exp.Expr, among: tuple[str, ...]) -> exp.Expr:
+    """A value's place among `among` (NULL for any other)."""
+    return exp.Case(
+        ifs=[
+            exp.If(this=exp.EQ(this=value.copy(), expression=string(v)), true=number(i))
+            for i, v in enumerate(among)
+        ]
+    )
 
 
 # ======================================================================================

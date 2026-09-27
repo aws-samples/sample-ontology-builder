@@ -8,7 +8,7 @@ from pathlib import Path
 
 from knoria_core.query.plan import compile_plan
 from knoria_core.query.plan.nodes import EveryPartition, Filter, Gaps, walk
-from knoria_core.query.spec import ColumnRef, Gap, Measure, Period, QuerySpec
+from knoria_core.query.spec import ColumnRef, Dimension, Gap, Measure, Period, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_plan_resolve import SHOP, T
@@ -52,3 +52,60 @@ def test_the_time_since_the_row_before_reads_every_partition_and_reports_the_per
     # has no gap.
     assert rows == [(20.0,)]
     assert "measure.gap" in [n.code for n in c.notes]
+
+
+def test_the_first_value_is_the_one_on_the_earliest_row_even_when_it_is_empty():
+    """정의 표 agg.first_last: the row of the smallest `by` is picked, and its NULL is the
+    answer (not the next row's value)."""
+    rows = {
+        **ROWS,
+        "dw.orders": [
+            ("20260701", date(2026, 7, 1), None, "u1", "OK", 1.0),
+            ("20260702", date(2026, 7, 2), date(2026, 7, 3), "u1", "OK", 2.0),
+            ("20260703", date(2026, 7, 3), date(2026, 7, 4), "u2", "OK", 3.0),
+            ("20260704", None, date(2026, 7, 1), "u2", "OK", 4.0),
+        ],
+    }
+    first = Measure(
+        table="dw.orders", aggregation="first", column="shipped_on", by="ordered_on", label="처음"
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[first],
+        period=Period(
+            start=date(2026, 7, 1),
+            end=date(2026, 7, 31),
+            column=ColumnRef(table="dw.orders", column="ordered_on"),
+        ),
+        dimensions=[Dimension(table="dw.orders", column="user_id", label="사용자")],
+    )
+    c = compile_plan(SHOP, spec, today_is=T)
+    got = sorted(tuple(_plain(v) for v in r) for r in _ran(loaded(SHOP, rows), c.sql))
+    # u1's earliest row has no ship date; u2's row with no order date is never picked.
+    assert got == [("u1", None), ("u2", date(2026, 7, 4))]
+
+
+def test_binned_groups_are_labelled_by_their_range_and_shown_in_range_order():
+    """정의 표 dim.bins: [a, b) ranges, a value below the first edge in its own bin, NULL
+    in none, and the rows in bin order rather than by label."""
+    rows = {
+        **ROWS,
+        "dw.orders": [
+            (f"202607{d:02d}", date(2026, 7, d), None, "u1", "OK", amt)
+            for d, amt in ((1, 0.5), (2, 2.0), (3, 9.0), (4, 10.0), (5, 12.0), (6, None))
+        ],
+    }
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.orders", aggregation="count", label="건수")],
+        period=Period(
+            start=date(2026, 7, 1),
+            end=date(2026, 7, 31),
+            column=ColumnRef(table="dw.orders", column="ordered_on"),
+        ),
+        dimensions=[Dimension(table="dw.orders", column="amt", label="금액대", bins=[2.0, 10.0])],
+    )
+    c = compile_plan(SHOP, spec, today_is=T)
+    got = [tuple(_plain(v) for v in r) for r in _ran(loaded(SHOP, rows), c.sql)]
+    assert [n for _, n in got] == [1, 2, 2, 1]
+    assert got[0][0] is not None and got[-1][0] is None

@@ -19,7 +19,18 @@ SpecPath = str
 DateForm = Literal["iso_date", "iso_time", "compact_date", "compact_time", "iso_or_compact"]
 Grain = Literal["day", "week", "month", "year"]
 Aggregation = Literal[
-    "sum", "count", "count_distinct", "avg", "min", "max", "median", "p90", "p95", "p99"
+    "sum",
+    "count",
+    "count_distinct",
+    "avg",
+    "min",
+    "max",
+    "median",
+    "p90",
+    "p95",
+    "p99",
+    "first",
+    "last",
 ]
 DerivedOp = Literal[
     "difference",
@@ -152,6 +163,8 @@ class TimedMeasure:
     rows_in: tuple[BoundRowsIn, ...] = ()
     # Aggregates each row's time since the subject's row before (D13).
     gap: BoundGap | None = None
+    # first/last: the column rows are ordered by (정의 표 agg.first_last).
+    by: BoundColumn | None = None
 
 
 @dataclass(frozen=True)
@@ -175,6 +188,7 @@ class TimelessMeasure:
     name: str = ""
     rows_in: tuple[BoundRowsIn, ...] = ()
     gap: BoundGap | None = None
+    by: BoundColumn | None = None
 
 
 BoundMeasure = TimedMeasure | TimelessMeasure
@@ -294,6 +308,8 @@ class BoundDimension:
     # Two groups, the rows whose subject has rows elsewhere and those without (`column`:
     # the row's own tie column).
     rows_in: BoundRowsIn | None = None
+    # A number's range among these edges (정의 표 dim.bins).
+    bins: tuple[float, ...] = ()
 
 
 @dataclass(frozen=True)

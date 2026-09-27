@@ -94,6 +94,13 @@ _KO = {
     "funnel.step_time": "{step}: 다른 테이블의 단계에는 그 테이블의 시간 컬럼(time)이 필요합니다.",
     "funnel.step_filter": "{step}: 단계의 조건은 그 단계 테이블({table})의 컬럼에 겁니다.",
     "funnel.filter_table": "퍼널의 조건은 단계 테이블의 컬럼에만 겁니다: {table}.",
+    "measure.by": (
+        "{measure}: {aggregation}에는 값의 컬럼(column)과 순서의 컬럼(by)이 필요합니다."
+    ),
+    "dimension.bins": (
+        "{dimension}: 구간(bins)은 숫자 컬럼을 경계값으로 나눌 때 쓰고, 시간 단위와 함께 "
+        "쓰지 않습니다."
+    ),
     "over.measures": "안쪽 질의에는 파생 값 없이 집계할 측정값을 둡니다.",
     "over.aggregation": "{measure}: 안쪽 결과를 다시 집계할 방법(aggregation)이 필요합니다.",
     "over.period": (
