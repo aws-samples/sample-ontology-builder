@@ -22,6 +22,7 @@ from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.compiler.result import answer_rows
 from knoria_core.query.plan import PlanRefusal, compile_plan
+from knoria_core.query.plan import answer_rows as plan_rows
 from knoria_core.query.spec import QuerySpec
 from oracle.interpreter import Answer, Loose, Undefined, interpret
 
@@ -120,8 +121,8 @@ def execute(
             if error.code == "plan.unplanned":
                 raise Unplanned(error.params["field"]) from error
             raise CompileError(f"{error.code}: {error.text}") from error
-        own = _ran(snapshot, rows, planned.sql)
-        said_codes = [n.code for n in [*planned.head, *planned.notes]]
+        own, said_plan = plan_rows(planned, _ran(snapshot, rows, planned.sql))
+        said_codes = [n.code for n in [*planned.head, *planned.notes, *said_plan]]
         newest_kept, sql = planned.newest_kept, planned.sql
     else:
         compiled = compile_spec(snapshot, spec)
