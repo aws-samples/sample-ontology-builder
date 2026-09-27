@@ -20,10 +20,17 @@ export type Measure = {
   metric: string | null;
   label: string;
   divide_by: string | null;
-  /** How an ad-hoc measure (one without a metric) adds up. */
+  /** How an ad-hoc measure (one without a metric) adds up, over which table and column. */
   aggregation?: string | null;
+  table?: string | null;
+  column?: string | null;
+  /** Conditions on this measure alone (a ratio's numerator), and the rows it needs elsewhere. */
+  filters?: Condition[];
+  rows_in?: object[];
   derive?: Derived | null;
 };
+
+export type Condition = { table: string; column: string; op: string; value: string | string[] };
 export type TermRef = { table?: string | null; column?: string | null; values?: string[] };
 
 export type ClarifyOption = {

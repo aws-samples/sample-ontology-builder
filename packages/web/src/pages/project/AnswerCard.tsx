@@ -19,7 +19,7 @@ import { SqlView } from '../../components/SqlView';
 import { formatBytes } from '../../lib/analyses';
 import { measureReadings } from '../../lib/answer-values';
 import { compactKo, fullKo, toNumber, type Reading } from '../../lib/format';
-import type { MetricKnowledge } from '../../lib/knowledge';
+import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { sayNote } from '../../lib/notes';
 import type {
   Answer,
@@ -194,7 +194,7 @@ function lineSeries(
   };
 }
 
-function Result({ answer, metrics }: { answer: Answer; metrics?: MetricKnowledge[] }) {
+function Result({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSnapshot }) {
   const { t } = useTranslation('project');
   const columnKinds = kinds(answer);
   const grain = answer.spec?.dimensions.find((d) => d.time_grain)?.time_grain;
@@ -208,7 +208,7 @@ function Result({ answer, metrics }: { answer: Answer; metrics?: MetricKnowledge
       columnKinds.filter((kind) => kind === 'measure').length > 1,
   );
   // Shares as percentages, the rest as numbers: by what each measure computes.
-  const readings = measureReadings(answer, metrics).map((r) => r ?? 'number');
+  const readings = measureReadings(answer, snapshot).map((r) => r ?? 'number');
   if (!answer.rows.length) return <p className="answer-empty">{t('answer.empty')}</p>;
 
   // One number: say it plainly.
@@ -755,7 +755,7 @@ export function AnswerCard({
   onDiscuss,
   suggestions = [],
   onAsk,
-  metrics,
+  snapshot,
 }: {
   question: Question;
   canReply?: boolean;
@@ -774,8 +774,8 @@ export function AnswerCard({
   suggestions?: string[];
   /** Asks one of them. */
   onAsk?: (question: string) => void;
-  /** Every metric of the knowledge: what a ratio's parts count, for how it reads. */
-  metrics?: MetricKnowledge[];
+  /** The knowledge: what a ratio's parts count (metrics, concepts), for how it reads. */
+  snapshot?: KnowledgeSnapshot;
 }) {
   const { t } = useTranslation('project');
   const { t: tn } = useTranslation('notes');
@@ -832,7 +832,7 @@ export function AnswerCard({
         ) : question.status === 'answered' && answer ? (
           <>
             <AnsweredBy answer={answer} />
-            <Result answer={answer} metrics={metrics} />
+            <Result answer={answer} snapshot={snapshot} />
             {assumptions.length > 0 && (
               <ul className="answer-notes">
                 {assumptions.map((note) => (

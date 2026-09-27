@@ -1,21 +1,64 @@
 import { measureReadings } from './answer-values';
-import type { MetricKnowledge } from './knowledge';
+import type { KnowledgeSnapshot, MetricKnowledge } from './knowledge';
 import type { Answer, Measure } from './questions';
 
-const counted = (id: string, over: Partial<MetricKnowledge> = {}) =>
-  ({
-    id,
-    label: id,
+const metric = (id: string, over: Partial<MetricKnowledge>) =>
+  ({ id, label: id, filters: [], divide_by: null, ...over }) as MetricKnowledge;
+const members = (column: string, over: Partial<MetricKnowledge> = {}) =>
+  metric(`db.members.${column}`, {
+    table: 'db.members',
     aggregation: 'count_distinct',
     target_column: 'member_id',
     ...over,
-  }) as MetricKnowledge;
-const metrics = [
-  counted('db.members.buyers'),
-  counted('db.members.visitors'),
-  counted('db.orders.amount', { aggregation: 'sum', target_column: 'amount' }),
-  counted('db.members.buy_rate', { divide_by: 'db.members.visitors' }),
-];
+  });
+
+// Members, their orders and their visits: a member is one concept across the three tables.
+const snapshot = {
+  metrics: [
+    members('all'),
+    members('active', { filters: [{ column: 'state', op: '=', value: 'on' }] }),
+    metric('db.orders.buyers', {
+      table: 'db.orders',
+      aggregation: 'count_distinct',
+      target_column: 'member_id',
+    }),
+    metric('db.orders.orders', { table: 'db.orders', aggregation: 'count', target_column: null }),
+    metric('db.orders.order_ids', {
+      table: 'db.orders',
+      aggregation: 'count_distinct',
+      target_column: 'order_id',
+    }),
+    metric('db.orders.amount', { table: 'db.orders', aggregation: 'sum', target_column: 'amount' }),
+    metric('db.visits.visitors', {
+      table: 'db.visits',
+      aggregation: 'count_distinct',
+      target_column: 'member_id',
+    }),
+    metric('db.visits.returning', {
+      table: 'db.visits',
+      aggregation: 'count_distinct',
+      target_column: 'member_id',
+      filters: [{ column: 'visit_no', op: '>', value: '1' }],
+    }),
+    metric('db.visits.returning_rate', {
+      table: 'db.visits',
+      aggregation: 'count_distinct',
+      target_column: 'member_id',
+      filters: [{ column: 'visit_no', op: '>', value: '1' }],
+      divide_by: 'db.visits.visitors',
+    }),
+  ],
+  concepts: [
+    {
+      name: 'member',
+      bindings: [
+        { table: 'db.members', columns: ['member_id'], identity: true },
+        { table: 'db.orders', columns: ['member_id'], identity: false },
+        { table: 'db.visits', columns: ['member_id'], identity: false },
+      ],
+    },
+  ],
+} as unknown as KnowledgeSnapshot;
 
 const answer = (measures: Partial<Measure>[], rows: string[][]): Answer =>
   ({
@@ -29,53 +72,108 @@ const answer = (measures: Partial<Measure>[], rows: string[][]): Answer =>
     },
   }) as unknown as Answer;
 
+const reading = (measure: Partial<Measure>, values: string[], known = snapshot) =>
+  measureReadings(
+    answer(
+      [measure],
+      values.map((v) => ['A', v]),
+    ),
+    known,
+  )[1];
+
 test('a share and a rate of change read as percentages, whatever their size', () => {
   const shares = answer(
     [
-      { label: '구매자', metric: 'db.members.buyers' },
+      { label: '구매자', metric: 'db.orders.buyers' },
       { label: '비중', derive: { op: 'share', of: 0 } },
       { label: '증감률', derive: { op: 'change_rate', of: 0 } },
     ],
     [['A', '10', '0.0457', '1.5']],
   );
-  expect(measureReadings(shares, metrics)).toEqual([null, 'number', 'percent', 'percent']);
+  expect(measureReadings(shares, snapshot)).toEqual([null, 'number', 'percent', 'percent']);
 });
 
-test('a count over a count within 0..1 is a rate; an amount over a count is a number', () => {
-  const ratios = answer(
-    [
-      { label: '구매자', metric: 'db.members.buyers' },
-      { label: '방문자', metric: 'db.members.visitors' },
-      { label: '금액', metric: 'db.orders.amount' },
-      { label: '구매율', derive: { op: 'ratio', of: 0, other: 1 } },
-      { label: '구매자당 금액', derive: { op: 'ratio', of: 2, other: 0 } },
-      { label: '구매율2', metric: 'db.members.buyers', divide_by: 'db.members.visitors' },
-      { label: '구매율3', metric: 'db.members.buy_rate' },
-      { label: '인당 건수', aggregation: 'count', divide_by: 'db.members.visitors' },
-    ],
-    [
-      ['A', '5', '100', '900', '0.05', '180', '0.05', '0.05', '3.2'],
-      ['B', '0', '40', '0', '0', '0', '0', '0', '1.1'],
-    ],
-  );
-  expect(measureReadings(ratios, metrics)).toEqual([
-    null,
-    'number',
-    'number',
-    'number',
-    'percent',
-    'number',
-    'percent',
-    'percent',
-    // A count over a count past 1 is a number of things per thing, not a rate.
-    'number',
-  ]);
+test('a count over a count of other things is a number per thing, even when every value is below 1', () => {
+  // Purchases per member: rows over subjects.
+  expect(
+    reading({ label: 'x', metric: 'db.orders.orders', divide_by: 'db.members.all' }, [
+      '0.3',
+      '0.5',
+    ]),
+  ).toBe('number');
+  // Distinct orders over distinct members: two different subjects.
+  expect(
+    reading({ label: 'x', metric: 'db.orders.order_ids', divide_by: 'db.members.all' }, ['0.3']),
+  ).toBe('number');
+  // An amount over members.
+  expect(
+    reading({ label: 'x', metric: 'db.orders.amount', divide_by: 'db.members.all' }, ['0.3']),
+  ).toBe('number');
 });
 
-test('without the metrics at hand a ratio of metrics reads as a number', () => {
+test('the members counted among all members are a share of them', () => {
+  // Buyers (members with orders) over every member: the member table holds them all.
+  expect(
+    reading({ label: 'x', metric: 'db.orders.buyers', divide_by: 'db.members.all' }, ['0.3']),
+  ).toBe('percent');
+  // Returning visitors over visitors: the same count under one more condition.
+  expect(reading({ label: 'x', metric: 'db.visits.returning_rate' }, ['0.3'])).toBe('percent');
+  expect(
+    reading(
+      {
+        label: 'x',
+        metric: 'db.visits.visitors',
+        divide_by: 'db.visits.visitors',
+        filters: [{ table: 'db.visits', column: 'visit_no', op: '>', value: '1' }],
+      } as Partial<Measure>,
+      ['0.3'],
+    ),
+  ).toBe('percent');
+  // Two ad-hoc measures, the second under a condition the first does not have.
   const ratio = answer(
-    [{ label: '구매율', metric: 'db.members.buyers', divide_by: 'db.members.visitors' }],
-    [['A', '0.05']],
+    [
+      { label: '방문자', table: 'db.visits', column: 'member_id', aggregation: 'count_distinct' },
+      {
+        label: '재방문자',
+        table: 'db.visits',
+        column: 'member_id',
+        aggregation: 'count_distinct',
+        filters: [{ table: 'db.visits', column: 'visit_no', op: '>', value: '1' }],
+      } as Partial<Measure>,
+      { label: '재방문율', derive: { op: 'ratio', of: 1, other: 0 } },
+      { label: '역비율', derive: { op: 'ratio', of: 0, other: 1 } },
+    ],
+    [['A', '10', '3', '0.3', '3.3']],
+  );
+  expect(measureReadings(ratio, snapshot)).toEqual([null, 'number', 'number', 'percent', 'number']);
+});
+
+test('a count not within the other is no share of it: the denominator narrows what the numerator does not', () => {
+  // Buyers over active members: a buyer need not be active.
+  expect(
+    reading({ label: 'x', metric: 'db.orders.buyers', divide_by: 'db.members.active' }, ['0.3']),
+  ).toBe('number');
+  // Visitors over buyers: two tables, neither holding every member.
+  expect(
+    reading({ label: 'x', metric: 'db.visits.visitors', divide_by: 'db.orders.buyers' }, ['0.3']),
+  ).toBe('number');
+  // The same count over itself, no narrower.
+  expect(
+    reading({ label: 'x', metric: 'db.visits.visitors', divide_by: 'db.visits.visitors' }, ['1']),
+  ).toBe('number');
+});
+
+test('a measure keeps its reading whatever the values of a period', () => {
+  const rate = { label: 'x', metric: 'db.visits.returning_rate' };
+  const perMember = { label: 'x', metric: 'db.orders.orders', divide_by: 'db.members.all' };
+  expect(reading(rate, ['0.3'])).toBe(reading(rate, ['0.3', '1.2']));
+  expect(reading(perMember, ['0.3'])).toBe(reading(perMember, ['0.3', '1.2']));
+});
+
+test('without the knowledge at hand a ratio of metrics reads as a number', () => {
+  const ratio = answer(
+    [{ label: 'x', metric: 'db.orders.buyers', divide_by: 'db.members.all' }],
+    [['A', '0.3']],
   );
   expect(measureReadings(ratio)).toEqual([null, 'number']);
 });
