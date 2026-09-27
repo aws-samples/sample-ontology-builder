@@ -6,6 +6,8 @@ must map to a distinct answer column so that the rows match. Numbers compare to 
 significant digits; dates compare as dates whatever their text form.
 """
 
+import hashlib
+import json
 import re
 from collections import Counter
 from itertools import product
@@ -55,6 +57,14 @@ def same_result(gold: QueryResult, answer: QueryResult) -> bool:
         if Counter(tuple(row[j] for j in mapping) for row in answer_rows) == expected:
             return True
     return False
+
+
+def result_digest(rows: list[list[str | None]]) -> str:
+    """A result's rows as a multiset of normalized values, hashed: two results of one
+    query with one digest hold the same rows (what same_result compares, with the
+    columns as they are)."""
+    canonical = sorted(json.dumps([normalize(v) for v in row], ensure_ascii=False) for row in rows)
+    return hashlib.sha256("\n".join(canonical).encode()).hexdigest()[:16]
 
 
 class NotReadOnly(ValueError):

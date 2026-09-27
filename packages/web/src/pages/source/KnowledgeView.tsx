@@ -307,6 +307,9 @@ export function KnowledgeView({
                   }).format(new Date(v.created_at)),
                 })}
                 {v.version === active.data?.version.version ? ` · ${t('view.current')}` : ''}
+                {v.status === 'candidate' || v.status === 'discarded'
+                  ? ` · ${t(`view.${v.status}`)}`
+                  : ''}
               </option>
             ))}
           </select>

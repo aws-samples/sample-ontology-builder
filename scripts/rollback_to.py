@@ -1,0 +1,172 @@
+"""Roll the app back to an earlier release, with no knowledge candidate left waiting.
+
+    mise run rollback-to <ref> <tree> [--dry-run]
+
+A release before candidate versions reads a candidate as a version like any other, and
+its analysis numbers a new version after the active one, where a candidate waits: it
+must not meet one. So, in order:
+
+1. <tree> must be a clean checkout of <ref> (a worktree made for it: `git worktree add
+   <tree> <ref>`), or nothing happens: the deploy is of exactly that commit.
+2. No candidate analysis may be running (it would publish a candidate after step 3, and
+   the release rolled back to would make it active): refused, nothing discarded.
+3. Every waiting candidate of every project is discarded, recorded (by "rollback", the
+   reason naming <ref>), and listed; its files are kept. Listed again: one still
+   waiting refuses the rollback.
+4. <ref>'s own deploy-app runs in <tree>, through its gates (the model smoke check on
+   that commit, the deploy environment check, a clean HEAD).
+
+--dry-run lists what step 3 would discard and stops. Runs with the operator's AWS
+credentials (AWS_PROFILE), the settings read from the deployed API function.
+"""
+
+import argparse
+import os
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import boto3
+from boto3.dynamodb.conditions import Attr
+
+
+class Refused(Exception):
+    pass
+
+
+def _git(tree: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(tree), *args], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def check_tree(ref: str, tree: Path) -> str:
+    """The commit `tree` holds, if it is a clean checkout of `ref`."""
+    if not (tree / ".git").exists():
+        raise Refused(f"{tree} is not a checkout: git worktree add {tree} {ref}")
+    try:
+        wanted = _git(tree, "rev-parse", "--verify", f"{ref}^{{commit}}")
+    except subprocess.CalledProcessError as error:
+        raise Refused(f"{ref} is not a commit of {tree}'s repository") from error
+    head = _git(tree, "rev-parse", "HEAD")
+    if head != wanted:
+        raise Refused(f"{tree} holds {head[:12]}, not {ref} ({wanted[:12]})")
+    if _git(tree, "status", "--porcelain", "--untracked-files=normal"):
+        raise Refused(f"{tree} has uncommitted or untracked files")
+    return head
+
+
+def _items(table_name: str, prefix: str) -> list[dict[str, Any]]:
+    table = boto3.resource("dynamodb").Table(table_name)
+    query: dict[str, Any] = {"FilterExpression": Attr("SK").begins_with(prefix)}
+    items: list[dict[str, Any]] = []
+    while True:
+        page = table.scan(**query)
+        items += page["Items"]
+        if "LastEvaluatedKey" not in page:
+            return items
+        query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+
+def waiting(table_name: str) -> list[Any]:
+    """Every project's candidate versions still waiting."""
+    from knoria_api.knowledge_store import KnowledgeVersion
+
+    found = [
+        KnowledgeVersion.model_validate_json(i["knowledge"])
+        for i in _items(table_name, "KNOWLEDGE#v")
+    ]
+    return sorted(
+        (v for v in found if v.status == "candidate"), key=lambda v: (v.project_id, v.version)
+    )
+
+
+def running_candidates(table_name: str) -> list[Any]:
+    """Candidate analyses still running: each would publish a candidate later."""
+    from knoria_api.analysis_store import AnalysisRun
+
+    runs = [AnalysisRun.model_validate_json(i["run"]) for i in _items(table_name, "ANALYSIS#")]
+    return [r for r in runs if r.candidate and r.status == "running"]
+
+
+def discard_waiting(table_name: str, ref: str, *, dry_run: bool = False) -> list[Any]:
+    """Every waiting candidate discarded (or, `dry_run`, only listed): the ones it found."""
+    from knoria_api.knowledge_store import DynamoKnowledgeRepository, discard_version
+
+    running = running_candidates(table_name)
+    if running:
+        names = ", ".join(f"{r.project_id}/{r.id}" for r in running)
+        raise Refused(f"candidate analyses are running ({names}): wait for them, then again")
+    found = waiting(table_name)
+    if dry_run:
+        return found
+    knowledge = DynamoKnowledgeRepository(table_name)
+    for version in found:
+        discard_version(
+            knowledge,
+            version.project_id,
+            version.version,
+            by="rollback",
+            reason=f"rollback to {ref}: the release rolled back to does not know candidates",
+        )
+    left = waiting(table_name)
+    if left:
+        names = ", ".join(f"{v.project_id} v{v.version}" for v in left)
+        raise Refused(f"candidates still wait ({names}): not rolled back")
+    return found
+
+
+def deploy_app(tree: Path) -> int:
+    """<ref>'s own deploy-app, in its tree, through its own gates."""
+    env = os.environ | {"MISE_TRUSTED_CONFIG_PATHS": str(tree / "mise.toml")}
+    return subprocess.run(["mise", "run", "deploy-app"], cwd=tree, env=env).returncode
+
+
+def rollback(
+    ref: str,
+    tree: Path,
+    table_name: str,
+    *,
+    dry_run: bool = False,
+    deploy: Callable[[Path], int] = deploy_app,
+) -> int:
+    commit = check_tree(ref, tree)
+    found = discard_waiting(table_name, ref, dry_run=dry_run)
+    verb = "would discard" if dry_run else "discarded"
+    print(f"{verb} {len(found)} waiting candidate(s)")
+    for version in found:
+        print(
+            f"  {version.project_id} v{version.version}"
+            f" (from v{version.base_version}, {version.origin})"
+        )
+    if dry_run:
+        return 0
+    print(f"deploying {ref} ({commit[:12]}) from {tree}")
+    return deploy(tree)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("ref")
+    parser.add_argument("tree", type=Path, help="a clean checkout of <ref>")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+    sys.path.insert(0, str(Path(__file__).parent))
+    from knoria_ops import load_deployed_settings
+
+    load_deployed_settings()
+    from knoria_api.settings import get_settings
+
+    try:
+        return rollback(
+            args.ref, args.tree.resolve(), get_settings().table_name, dry_run=args.dry_run
+        )
+    except Refused as error:
+        print(f"rollback-to refused: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
