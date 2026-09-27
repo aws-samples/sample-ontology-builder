@@ -10,11 +10,14 @@ the pruning by another date's range is kept, and said, until the partitions' lag
 the dates is measured (a pending definition, not a 1.1 defect).
 """
 
+import functools
+import json
 import os
 from datetime import date
+from pathlib import Path
 
 import pytest
-from hypothesis import HealthCheck, Phase, assume, given, settings
+from hypothesis import HealthCheck, Phase, assume, given, seed, settings
 from hypothesis import strategies as st
 
 from knoria_core.query.compiler import CompileError
@@ -40,7 +43,12 @@ pytestmark = [
     pytest.mark.oracle,
     pytest.mark.skipif(not ON, reason="the M0 oracle runs with KNORIA_ORACLE=1"),
 ]
-RUNS = settings(
+# Every run draws the same examples: one fixed seed (KNORIA_ORACLE_SEED, default 0), so
+# a failure replays by running again with it. A failing example is written, as each
+# relation asked it, to KNORIA_ORACLE_FAILURES (a file per test and seed).
+SEED = int(os.environ.get("KNORIA_ORACLE_SEED", "0"))
+FAILURES = Path(os.environ.get("KNORIA_ORACLE_FAILURES", "/tmp/knoria-oracle-failures"))
+_SETTINGS = settings(
     max_examples=int(os.environ.get("KNORIA_ORACLE_METAMORPHIC", "150")),
     deadline=None,
     database=None,
@@ -48,6 +56,37 @@ RUNS = settings(
     # Shrinking this grammar takes minutes; KNORIA_ORACLE_SHRINK=1 turns it on.
     phases=[Phase.generate, *([Phase.shrink] if os.environ.get("KNORIA_ORACLE_SHRINK") else [])],
 )
+# The specs one example asked, in order, with the rows they ran on (written on failure).
+_ASKED: list[dict] = []
+
+
+def RUNS(test):
+    return seed(SEED)(_SETTINGS(test))
+
+
+def recorded(test):
+    """`test`, writing the example it fails on: the last one written is the shrunk one
+    (Hypothesis runs the minimal failing example last)."""
+
+    @functools.wraps(test)
+    def run(*args, **kwargs):
+        _ASKED.clear()
+        try:
+            return test(*args, **kwargs)
+        except AssertionError as failure:
+            FAILURES.mkdir(parents=True, exist_ok=True)
+            out = FAILURES / f"{test.__name__}-seed{SEED}.json"
+            said = {
+                "test": test.__name__,
+                "seed": SEED,
+                "compiler": os.environ.get("KNORIA_ORACLE_COMPILER", "phase1"),
+                "failure": str(failure)[:2000],
+                "asked": _ASKED,
+            }
+            out.write_text(json.dumps(said, ensure_ascii=False, indent=1, default=str))
+            raise
+
+    return run
 
 
 def _empty_lists(spec) -> bool:
@@ -87,6 +126,7 @@ CODES = [(PAY, "platform", "aos"), (PAY, "status", "PAID"), (PLAYERS, "country",
     st.sampled_from(CODES),
     st.sampled_from([None, (date(2026, 7, 1), date(2026, 7, 31))]),
 )
+@recorded
 def test_m1_equals_and_not_equals_make_the_whole(data, code, period):
     """M1 (§2.3): `= v` + `!= v` = everything, NULL rows included."""
     w = world(DrawChooser(data.draw))
@@ -117,6 +157,7 @@ BREAKDOWNS = [
 
 @RUNS
 @given(st.data(), st.sampled_from(BREAKDOWNS), st.sampled_from([COUNT_PAY, SUM_PAY]))
+@recorded
 def test_m2_an_additive_figure_by_a_breakdown_sums_to_its_total(data, dim, measure):
     """M2: the groups of an additive figure add up to the figure with no breakdown."""
     w = world(DrawChooser(data.draw))
@@ -132,6 +173,7 @@ def _keyed(rows, keys: int, column: int) -> dict:
 
 @RUNS
 @given(st.data())
+@recorded
 def test_m3_adding_a_figure_changes_no_other(data):
     """M3: a figure's values do not move when another figure is asked beside it."""
     c = DrawChooser(data.draw)
@@ -149,6 +191,7 @@ def test_m3_adding_a_figure_changes_no_other(data):
 
 @RUNS
 @given(st.data())
+@recorded
 def test_m4_the_order_of_the_figures_changes_only_the_columns(data):
     """M4: measures in another order give the same values in other columns."""
     c = DrawChooser(data.draw)
@@ -172,6 +215,7 @@ def test_m4_the_order_of_the_figures_changes_only_the_columns(data):
 
 @RUNS
 @given(st.data())
+@recorded
 def test_m5_settling_twice_is_settling_once(data):
     """M5: settle is idempotent."""
     ex = example(DrawChooser(data.draw))
@@ -184,6 +228,7 @@ def test_m5_settling_twice_is_settling_once(data):
     st.data(),
     st.sampled_from([COUNT_PAY, SUM_PAY, Measure(metric="o.logins.logins", label="접속")]),
 )
+@recorded
 def test_m6_two_halves_of_a_period_add_up_to_the_period(data, measure):
     """M6: an additive figure over [a, m] plus (m, b] is the figure over [a, b]."""
     w = world(DrawChooser(data.draw))
@@ -201,6 +246,7 @@ def test_m6_two_halves_of_a_period_add_up_to_the_period(data, measure):
 
 @RUNS
 @given(st.data())
+@recorded
 def test_m7_a_snapshot_s_distinct_subjects_never_shrink_as_the_period_widens(data):
     """M7: count_distinct over a snapshot's days grows with the period."""
     w = world(DrawChooser(data.draw))
@@ -222,6 +268,7 @@ def _without_ruled_rows(w):
 
 @RUNS
 @given(st.data())
+@recorded
 def test_m8_deleting_the_rows_a_rule_leaves_out_changes_nothing(data):
     """M8 (k_gap class): gaps, funnels, rows_in and figures are the same without the rows
     the rules exclude."""
@@ -270,6 +317,7 @@ def m9_difference(full: list[tuple], reduced: list[tuple], spec) -> str | None:
 
 @RUNS
 @given(st.data())
+@recorded
 def test_m9_a_figure_read_back_along_time_leaves_every_other_value(data):
     """M9: adding previous or moving_average leaves every other value, share and rank
     included, where it was, and adds no row (F3)."""
@@ -284,6 +332,7 @@ def test_m9_a_figure_read_back_along_time_leaves_every_other_value(data):
 
 @RUNS
 @given(st.data(), st.sampled_from([False, True]))
+@recorded
 def test_m9_through_the_plan_a_figure_read_back_leaves_every_other_value(data, filled):
     """M9 on the plan compiler (M2), whichever compiler answers the rest: the lookback
     is computed at an inner level and cut to the question's buckets, so a share, a
