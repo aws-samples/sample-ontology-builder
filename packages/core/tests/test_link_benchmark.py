@@ -160,15 +160,14 @@ def test_code_tables_numbered_alike_are_not_one_another_and_an_extension_is(text
 
 
 @pytest.mark.parametrize("text_keys", [True, False], ids=["text keys", "integer keys"])
-def test_a_day_of_events_naming_a_huge_issuers_id_is_not_yet_joined_to_it(text_keys):
-    # A known limit, recorded as measured so that its improvement shows as a number: 300
-    # logins name 1.2M users' guids, and the users' hash sketch (about 150 of them) holds
-    # none of the day's, so no candidate is ever formed. To be improved through a
-    # candidate knowledge version; when it is, raise these to the new measurement.
+def test_a_day_of_events_naming_a_huge_issuers_id_is_joined_to_it(text_keys):
+    # 300 logins name 1.2M users' guids: the users' hash sketch (about 150 of them) holds
+    # none of the day's, too thin to tell, so the day's own guids are looked up in the
+    # users' column (their names point at it) and the measurement decides. It was the
+    # known limit recorded here at recall 0.
     found, _ = linkbench.one_day_of_events(text_keys=text_keys)
-    assert found["recall"] == 0.0, found["missed"]
-    # No join is published at all: precision is 1.0 only because there is nothing to score.
-    assert found["joins"] == []
+    assert found["recall"] == 1.0, found["missed"]
+    assert found["joins"] == [("logins", "users")]
     assert found["precision"] == 1.0, found["false"]
 
 
