@@ -483,3 +483,23 @@ def test_a_period_named_on_a_date_no_figure_is_counted_by_is_refused():
     # Purchases would be counted in every period, the logins' date left to the rows_in.
     with pytest.raises(CompileError, match="세는 행"):
         compile_spec(PAYING, spec)
+
+
+def test_a_count_bucketed_by_two_dates_of_its_table_is_asked_which_the_period_is_on():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="o.ppay", aggregation="count", label="건수")],
+        dimensions=[
+            Dimension(table="o.ppay", column="paid_on", label="결제월", time_grain="month"),
+            Dimension(table="o.ppay", column="shipped_on", label="출고월", time_grain="month"),
+        ],
+        period=JULY,
+    )
+    with pytest.raises(CompileError, match="두 날짜로 나누어"):
+        compile_spec(snapshot([SHIPPED]), spec)
+    named = spec.model_copy(update={"period": ON_SHIPPED})
+    # Shipped in July: paid in June and in July, each once.
+    assert sorted(run(snapshot([SHIPPED]), named, SHIPPED_ROWS)) == [
+        (date(2026, 6, 1), date(2026, 7, 1), 1),
+        (date(2026, 7, 1), date(2026, 7, 1), 1),
+    ]
