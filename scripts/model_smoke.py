@@ -126,7 +126,13 @@ PAGE_TEXT = "환불 정책\n결제 후 7일 이내에 환불을 요청할 수 �
 TABLE = Table(
     database="dw",
     name="sales",
-    columns=[Column(name="paid_at", type="timestamp"), Column(name="amount", type="double")],
+    columns=[
+        Column(name="paid_at", type="timestamp"),
+        Column(name="amount", type="double"),
+        # An exclusion flag (whom it is about is asked) and a measured "no value" marker.
+        Column(name="test_account_yn", type="string", description="테스트 계정 여부"),
+        Column(name="memo_cd", type="string"),
+    ],
 )
 PROFILE = TableProfile(
     database="dw",
@@ -150,6 +156,26 @@ PROFILE = TableProfile(
             distinct=2,
             values_complete=True,
             values=[ValueCount(value="1000.0", count=60), ValueCount(value="5000.0", count=40)],
+        ),
+        ColumnProfile(
+            name="test_account_yn",
+            type="string",
+            non_null=100,
+            distinct=2,
+            values_complete=True,
+            values=[ValueCount(value="N", count=97), ValueCount(value="Y", count=3)],
+        ),
+        ColumnProfile(
+            name="memo_cd",
+            type="string",
+            non_null=100,
+            distinct=3,
+            values_complete=True,
+            values=[
+                ValueCount(value="A1", count=40),
+                ValueCount(value="_", count=30),
+                ValueCount(value="B2", count=30),
+            ],
         ),
     ],
 )

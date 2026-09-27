@@ -4779,6 +4779,47 @@
       ],
       "title": "No Value Marker"
      },
+     "proposed_no_value_marker": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Proposed No Value Marker"
+     },
+     "proposed_no_value_share": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Proposed No Value Share"
+     },
+     "proposed_no_value_marker_by": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Proposed No Value Marker By"
+     },
+     "declined_no_value_markers": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Declined No Value Markers",
+      "default": []
+     },
      "partition_key": {
       "type": "boolean",
       "title": "Partition Key",
@@ -4861,6 +4902,43 @@
        }
       ],
       "title": "Exclusion Scope"
+     },
+     "proposed_exclusion_scope": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "entity",
+         "row"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Proposed Exclusion Scope"
+     },
+     "proposed_exclusion_scope_reason": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Proposed Exclusion Scope Reason"
+     },
+     "proposed_exclusion_scope_by": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Proposed Exclusion Scope By"
      },
      "values": {
       "items": {
@@ -4990,6 +5068,28 @@
        }
       ],
       "title": "Synonyms"
+     },
+     "no_value_marker": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "No Value Marker"
+     },
+     "declined_no_value_marker": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Declined No Value Marker"
      }
     },
     "type": "object",
@@ -10219,6 +10319,14 @@
       },
       "type": "object",
       "title": "Latest Partition",
+      "default": {}
+     },
+     "earliest_partition": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Earliest Partition",
       "default": {}
      },
      "rows": {

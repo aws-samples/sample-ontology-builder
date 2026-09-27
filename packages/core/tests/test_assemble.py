@@ -47,3 +47,47 @@ def test_a_key_within_a_composite_one_is_named_as_varied_as_the_whole():
     # Six servers over three codes and two games: the name of the pair, not of the code.
     assert name_column(servers, "server_cd", {"game_id"}) == "server_nm"
     assert name_column(servers, "server_cd", set()) is None
+
+
+def assembled(profile, columns, partition_keys=()):
+    """The knowledge assembled from one table's catalog and profile, nothing interpreted."""
+    from datetime import UTC, datetime
+
+    from knoria_core.knowledge.assemble import assemble
+    from knoria_core.sources.catalog import Catalog, Column, Table
+
+    table = Table(
+        database=profile.database,
+        name=profile.table,
+        columns=[Column(name=c, type="string") for c in columns],
+        partition_keys=[Column(name=k, type="string") for k in partition_keys],
+    )
+    return assemble(
+        project_id="p",
+        version=1,
+        source_id="s",
+        run_id="r",
+        catalog=Catalog(captured_at=datetime.now(UTC), databases=[table.database], tables=[table]),
+        profiles={f"{table.database}.{table.name}": profile},
+        relationships=[],
+        interpretations={},
+    )
+
+
+def test_a_dated_table_is_known_with_its_oldest_partition_as_analysed():
+    from knoria_core.analysis.profile import PartitionPin
+
+    pin = PartitionPin(
+        values={"part_day": "2026-09-26"},
+        partition_count=3,
+        first={"part_day": "2026-01-01", "part_group": "a"},
+        last={"part_day": "2026-09-26", "part_group": "c"},
+        temporal_keys=["part_day"],
+    )
+    profile = TableProfile(database="d", table="t", status="profiled", partition=pin)
+    [table] = assembled(profile, ["amount"], ["part_day", "part_group"]).tables
+    # Over the dated keys alone, as the newest is: the other key is read whole.
+    assert table.earliest_partition == {"part_day": "2026-01-01"}
+    assert table.latest_partition == {"part_day": "2026-09-26"}
+    [plain] = assembled(profile.model_copy(update={"partition": None}), ["amount"]).tables
+    assert plain.earliest_partition == {}
