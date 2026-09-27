@@ -58,7 +58,7 @@ function timeText(value: string | null, grain: string | null | undefined): strin
 }
 
 /** The most lines one chart draws: past it lines are not told apart, and the table says it. */
-const MOST_SERIES = 3;
+const MOST_SERIES = 4;
 
 /** Rows few enough that the table is the answer even under a chart. */
 const SMALL_TABLE_ROWS = 12;
