@@ -915,6 +915,65 @@ def _ascii_identifier(profile: ColumnProfile) -> bool:
     return all(v.value.isascii() and " " not in v.value for v in profile.values)
 
 
+def group_of(
+    rel: Relationship,
+    dictionary: TableProfile,
+    rows: list[list[str | None]],
+    columns: list[Column],
+) -> Condition | None:
+    """The group of a dictionary a key into it belongs to, when the key repeats across
+    its groups (a country code of two games' lists) but not within one: a column fixed
+    to one value under which the key is unique and which holds the child's values
+    best (the least-held of its columns, the most). None: no such group."""
+    names = [c.name for c in dictionary.columns]
+    position = {name: i for i, name in enumerate(names)}
+    parents = [position.get(p.parent) for p in rel.pairs]
+    if any(i is None for i in parents):
+        return None
+    by_name = {str(c): c for c in columns}
+    children = [by_name.get(f"{rel.child_table}.{p.child}") for p in rel.pairs]
+    if any(c is None or not c.values for c in children):
+        return None
+    partition_keys = set(dictionary.partition.last if dictionary.partition else {})
+    found: list[tuple[tuple[float, int, int], Condition]] = []
+    for i, column in enumerate(dictionary.columns):
+        if (
+            i in parents
+            or not (2 <= column.distinct <= DICTIONARY_MAX_SCOPE)
+            or not _key_like(column)
+        ):
+            continue
+        groups: dict[str, list[list[str | None]]] = defaultdict(list)
+        for row in rows:
+            if row[i] is not None and row[i] not in SENTINELS:
+                groups[row[i]].append(row)
+        for value, members in groups.items():
+            keys = [tuple(r[j] for j in parents) for r in members]
+            if len(set(keys)) != len(keys):
+                continue  # the key repeats within the group too
+            held = min(
+                len(child.values & {r[j] for r in members}) / len(child.values)
+                for child, j in zip(children, parents, strict=True)
+            )
+            if held < PARTIAL_CONTAINMENT:
+                continue
+            preference = (held, int(column.name in partition_keys), -len(members))
+            found.append((preference, Condition(column=column.name, value=value)))
+    found.sort(key=lambda f: f[0], reverse=True)
+    if not found:
+        return None
+    # Two groups holding the child's values alike are not chosen between: which the
+    # key belongs to is not measured, only guessed (another column naming the same
+    # groups, a group id and its name, is the same group: one of them is kept).
+    rivals = [f for f in found if f[0][0] == found[0][0][0]]
+    kept = {_members(rows, position[c.column], c.value) for _, c in rivals}
+    return found[0][1] if len(kept) == 1 else None
+
+
+def _members(rows: list[list[str | None]], index: int, value: str) -> frozenset[int]:
+    return frozenset(n for n, row in enumerate(rows) if row[index] == value)
+
+
 def scoped_candidates(
     columns: list[Column],
     dictionary: TableProfile,
@@ -1140,6 +1199,28 @@ def discover(
 
         with ThreadPoolExecutor(max_workers=6) as pool:
             list(pool.map(run, relationships))
+        # A key into a dictionary that repeats across its groups: measured again within
+        # the group it belongs to.
+        profiled = {f"{p.database}.{p.table}": p for p in profiles}
+        regrouped = []
+        for rel in relationships:
+            m = rel.measurement
+            if (
+                rel.status == "shared_domain"
+                and not rel.parent_conditions
+                and rel.parent_table in dictionary_rows
+                and m is not None
+                and (m.parent_duplicate_keys or 0) > 0
+            ):
+                group = group_of(
+                    rel, profiled[rel.parent_table], dictionary_rows[rel.parent_table], columns
+                )
+                if group is not None:
+                    rel.parent_conditions = [group]
+                    rel.why = ""
+                    regrouped.append(rel)
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            list(pool.map(run, regrouped))
         for rel in relationships:
             two_own_keys(rel, own)
         relationships = _without_redundant_composites(relationships)
