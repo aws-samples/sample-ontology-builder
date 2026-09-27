@@ -273,6 +273,9 @@ def tool_spec() -> dict[str, Any]:
     schema = TableInterpretation.model_json_schema()
     # A top-level title invites the model to nest its answer under that name.
     schema.pop("title", None)
+    # The table's name is asked for, always: its default is for interpretations stored
+    # before it was (read as unnamed), not an answer the model may leave out.
+    schema["required"] = [*schema.get("required", []), "label"]
     return {
         "toolSpec": {
             "name": "record_table",
