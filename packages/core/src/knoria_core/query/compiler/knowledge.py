@@ -5,6 +5,7 @@ the counted rows' subject."""
 import re
 from collections import deque
 from datetime import date
+from typing import NamedTuple
 
 from sqlglot import exp
 
@@ -243,6 +244,18 @@ def _same_subject(snapshot: KnowledgeSnapshot, base_id: str, other_id: str) -> s
     return found
 
 
+class Tie(NamedTuple):
+    """How rows of another table belong to the counted rows' subject: the other table's
+    column equals `table`.`column` of the counted rows, their own column wherever they
+    hold one (a row whose parent is missing keeps its key); `entity`: the subject, as
+    it is named to the reader."""
+
+    other: str
+    table: str
+    column: str
+    entity: str
+
+
 def tie(
     snapshot: KnowledgeSnapshot,
     base_id: str,
@@ -250,7 +263,7 @@ def tie(
     subject: str | None,
     counted: set[str],
     purpose: str,
-) -> tuple[str, str, str] | None:
+) -> Tie | None:
     """How rows of another table belong to the counted rows' subject: (the other
     table's column, the subject table, its column). None when nothing ties them.
 
@@ -275,7 +288,7 @@ def tie(
             ),
             (base_id, column),
         )
-        return theirs, *entity
+        return Tie(theirs, base_id, column, entity[0])
     named = {
         join.parent_table
         for join in snapshot.joins
@@ -316,7 +329,7 @@ def tie(
                 + "). 세는 컬럼이나 나누는 기준으로 어느 대상인지 정해 주세요."
             )
         [(mine, theirs)] = preferred
-        return theirs, base_id, mine
+        return Tie(theirs, base_id, mine, base_id)
     nearest = min(c[0] for c in candidates)
     entities = sorted({c[2] for c in candidates if c[0] == nearest})
     if len(entities) > 1:
@@ -326,7 +339,24 @@ def tie(
             + "). 어느 대상 기준인지 정해 주세요."
         )
     _, child, parent_table, parent = min(c for c in candidates if c[0] == nearest)
-    return child, parent_table, parent
+    if parent_table == base_id:
+        return Tie(child, base_id, parent, base_id)
+    # One join from the counted rows to the subject: its key is their own column.
+    own = next(
+        (
+            j.pairs[0][0]
+            for j in snapshot.joins
+            if j.child_table == base_id
+            and j.parent_table == parent_table
+            and len(j.pairs) == 1
+            and j.pairs[0][1] == parent
+            and not j.parent_conditions
+        ),
+        None,
+    )
+    if own is not None:
+        return Tie(child, base_id, own, parent_table)
+    return Tie(child, parent_table, parent, parent_table)
 
 
 def tie_or_refuse(
@@ -336,7 +366,7 @@ def tie_or_refuse(
     subject: str | None,
     counted: set[str],
     purpose: str,
-) -> tuple[str, str, str]:
+) -> Tie:
     found = tie(snapshot, base_id, other_id, subject, counted, purpose)
     if found is None:
         raise CompileError(

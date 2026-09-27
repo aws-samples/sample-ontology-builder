@@ -646,3 +646,44 @@ def test_a_count_on_a_table_of_several_dates_is_asked_which_date_unless_it_is_sa
         }
     )
     assert run(TRADE, by_day, TRADE_ROWS) == [(date(2026, 7, 1), 2)]
+
+
+# A player the player master does not hold yet (a late load) logged in and paid.
+GAMERS = table("g.players", [column("player_id", "string", "identifier")], role="dimension")
+LOGINS = table(
+    "g.logins",
+    [column("login_on", "date", "time"), column("player_id", "string", "identifier")],
+)
+PAID = table(
+    "g.purchases",
+    [column("paid_on", "date", "time"), column("player_id", "string", "identifier")],
+)
+PLAYED = snapshot(
+    [GAMERS, LOGINS, PAID],
+    [
+        join("g.logins", "g.players", ("player_id", "player_id")),
+        join("g.purchases", "g.players", ("player_id", "player_id")),
+    ],
+)
+PLAYED_ROWS = {
+    "g.players": [("u1",)],
+    "g.logins": [(date(2026, 7, 5), "u1"), (date(2026, 7, 5), "u2")],
+    "g.purchases": [(date(2026, 7, 6), "u1"), (date(2026, 7, 6), "u2")],
+}
+
+
+@pytest.mark.parametrize("present, players", [(True, 2), (False, 0)])
+def test_whether_a_subject_has_rows_elsewhere_does_not_hang_on_its_master_row(present, players):
+    from knoria_core.query.spec import RowsIn
+
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                table="g.logins", column="player_id", aggregation="count_distinct", label="접속자"
+            )
+        ],
+        rows_in=[RowsIn(table="g.purchases", present=present)],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+    )
+    assert run(PLAYED, spec, PLAYED_ROWS) == [(players,)]
