@@ -894,3 +894,50 @@ def test_a_query_of_no_table_from_ontop_is_an_empty_answer_not_a_failure():
     )
     got = path("질문", snapshot)
     assert (got.status, got.message, ran) == ("answered", "Ontop: 빈 결과", [])
+
+
+def test_a_dated_table_is_read_on_its_newest_partition_now_not_when_it_was_analysed(
+    app, client, project_id, as_user, model, source_queries, monkeypatch
+):
+    from datetime import UTC, datetime, timedelta
+
+    from knoria_api import questions as asked
+    from knoria_core.analysis.athena import QueryResult
+
+    connected(client, project_id, as_user)
+    runner = app.state.question_runner
+    snapshot = runner.snapshot(project_id)
+    table = snapshot.tables[0]
+    dated = table.model_copy(
+        update={
+            "temporal_partition_keys": ["base_dt"],
+            "latest_partition": {"base_dt": "2026-07-29"},
+            "columns": [
+                *table.columns,
+                type(table.columns[0])(
+                    name="base_dt", type="string", role="time", partition_key=True
+                ),
+            ],
+        }
+    )
+    runner.snapshot = lambda *_a, **_k: snapshot.model_copy(update={"tables": [dated]})
+    now = datetime(2026, 9, 27, 9, tzinfo=UTC)
+    monkeypatch.setattr(asked, "_now", lambda: now)
+    source_queries.result = QueryResult(["newest"], [["2026-09-26"]], 0)
+    source_queries.sql.clear()
+
+    read = runner.with_newest(project_id, runner.snapshot(project_id))
+    assert read.tables[0].latest_partition == {"base_dt": "2026-09-26"}
+    assert any("$partitions" in sql for sql in source_queries.sql)
+    # Within the hour it is not asked again; after it, it is.
+    source_queries.sql.clear()
+    runner.with_newest(project_id, runner.snapshot(project_id))
+    assert source_queries.sql == []
+    now += timedelta(hours=2)
+    runner.with_newest(project_id, runner.snapshot(project_id))
+    assert any("$partitions" in sql for sql in source_queries.sql)
+    # A partition older than the one analysed (a table being reloaded) is not moved back to.
+    now += timedelta(hours=2)
+    source_queries.result = QueryResult(["newest"], [["2026-01-01"]], 0)
+    read = runner.with_newest(project_id, runner.snapshot(project_id))
+    assert read.tables[0].latest_partition == {"base_dt": "2026-07-29"}

@@ -15,7 +15,7 @@ import uuid
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any, Protocol
 from zoneinfo import ZoneInfo
 
@@ -361,40 +361,84 @@ class QuestionRunner:
         )
 
     def with_newest(self, project_id: str, snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
-        """`snapshot` with the newest day of each table that has no dated partition, measured
-        once per knowledge version (a max over its time column) and kept beside it."""
-        key = f"projects/{project_id}/knowledge/v{snapshot.version:04d}/newest-dates.json"
-        try:
-            newest: dict[str, str] = json.loads(self.artifacts.get_json(key))
-        except Exception:  # not measured yet for this version
-            newest = self._measure_newest(project_id)
+        """`snapshot` with each table's newest data as it is now: a dated table's newest
+        partition, another's newest day, measured at most once an hour (NEWEST_TTL) and
+        kept beside the project. A partition older than the one analysed (a table being
+        reloaded) is not moved back to; what cannot be measured stays as analysed."""
+        key = f"projects/{project_id}/knowledge/newest.json"
+        kept: dict[str, Any] = {}
+        with contextlib.suppress(Exception):  # not measured yet
+            kept = json.loads(self.artifacts.get_json(key))
+        fresh = (
+            (
+                kept.get("version") == snapshot.version
+                and _now() - datetime.fromisoformat(kept["measured_at"]) < NEWEST_TTL
+            )
+            if kept.get("measured_at")
+            else False
+        )
+        if not fresh:
+            kept = {
+                "version": snapshot.version,
+                "measured_at": _now().isoformat(),
+                **self._measure_newest(project_id),
+            }
             with contextlib.suppress(Exception):  # measured again next time
-                self.artifacts.put_json(key, json.dumps(newest))
-        if not newest:
-            return snapshot
-        tables = [
-            t.model_copy(update={"newest_date": newest[t.id]}) if t.id in newest else t
-            for t in snapshot.tables
-        ]
+                self.artifacts.put_json(key, json.dumps(kept))
+        dates: dict[str, str] = kept.get("dates", {})
+        partitions: dict[str, dict[str, str]] = kept.get("partitions", {})
+        tables = []
+        for table in snapshot.tables:
+            update: dict[str, Any] = {}
+            if table.id in dates:
+                update["newest_date"] = dates[table.id]
+            newer = {
+                k: v
+                for k, v in partitions.get(table.id, {}).items()
+                if v > table.latest_partition.get(k, "")
+            }
+            if newer:
+                update["latest_partition"] = {**table.latest_partition, **newer}
+            tables.append(table.model_copy(update=update) if update else table)
         return snapshot.model_copy(update={"tables": tables})
 
-    def _measure_newest(self, project_id: str) -> dict[str, str]:
+    def _measure_newest(self, project_id: str) -> dict[str, Any]:
         whole = self.snapshot(project_id)
         run = self.sql_runner(project_id, whole)
         timed = {
             m.table: m.time_column for m in whole.metrics if m.time_column and m.status == "valid"
         }
 
-        def newest(table: TableKnowledge) -> tuple[str, str | None]:
+        def newest_partition(table: TableKnowledge) -> tuple[str, dict[str, str]]:
+            # What the table's partitions hold now, read from their metadata (the
+            # partitions table): a query the system writes itself, not a person's.
+            source = self.sources.get(project_id, table.source_id)
+            found: dict[str, str] = {}
+            for key in table.temporal_partition_keys:
+                if key not in table.latest_partition or source is None:
+                    continue
+                newest = exp.alias_(exp.Max(this=col(None, key)), "newest")
+                sql = render(
+                    exp.select(newest).from_(table_ref(table.database, f"{table.name}$partitions"))
+                )
+                try:
+                    rows = self.query_factory(source, lambda _: None)(sql).rows
+                except Exception:  # the metadata cannot be read here: as analysed
+                    continue
+                if rows and rows[0] and rows[0][0]:
+                    found[key] = str(rows[0][0])
+            return table.id, found
+
+        def newest_day(table: TableKnowledge) -> tuple[str, str | None]:
             column = timed.get(table.id) or next(
                 (c.name for c in table.columns if c.role == "time"), None
             )
             if table.latest_partition or column is None:
                 return table.id, None
             day = as_day(table, column, col(None, column))
-            newest_day = exp.cast(exp.Max(this=day), "VARCHAR", dialect="trino")
+            latest = exp.cast(exp.Max(this=day), "VARCHAR", dialect="trino")
             sql = render(
-                exp.select(exp.alias_(newest_day, "newest")).from_(
+                exp.select(exp.alias_(latest, "newest")).from_(
                     table_ref(table.database, table.name)
                 )
             )
@@ -405,7 +449,15 @@ class QuestionRunner:
             return table.id, (found[0][0] if found and found[0] else None)
 
         with ThreadPoolExecutor(max_workers=4) as pool:
-            return {t: d for t, d in pool.map(newest, whole.tables) if d}
+            dates = {t: d for t, d in pool.map(newest_day, whole.tables) if d}
+            partitions = {
+                t: p
+                for t, p in pool.map(
+                    newest_partition, [t for t in whole.tables if t.latest_partition]
+                )
+                if p
+            }
+        return {"dates": dates, "partitions": partitions}
 
     def later(
         self, project_id: str, scope: DataScope, history: list[dict[str, str]] | None = None
@@ -479,6 +531,14 @@ class QuestionRunner:
             return self.query_factory(source, lambda _: None)(sql)
 
         return run
+
+
+# How long the newest data measured of a project's tables is taken as it is.
+NEWEST_TTL = timedelta(hours=1)
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
 
 
 def _with_rules(
