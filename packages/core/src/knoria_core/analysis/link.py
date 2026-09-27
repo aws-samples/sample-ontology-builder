@@ -15,7 +15,9 @@ Names follow conventions only some warehouses keep (`col_04` joins
    hash sketch read over the whole partition: the values whose hash falls below
    a threshold. The threshold is the same in every table, so one domain yields
    the same subset wherever it appears (row samples of different tables would
-   not overlap);
+   not overlap). A small domain beside a far larger key keeps too few values at the
+   key's level to tell: where its name points at the key, its own values are looked
+   up in the key's column exactly;
 5. a composite key is formed only when the single best column is not unique on
    the parent side, and only from columns of the same parent table;
 6. every relationship is measured: matched rows and fan-out in both directions.
@@ -260,6 +262,90 @@ def fill_sketches(
     return errors
 
 
+# Compared at the coarser of two levels, a small domain's sketch keeps few values beside a
+# large key's (a few thousand players against millions): fewer than this, and the child's
+# own sketch is looked up in the parent exactly, where the child's name points at the
+# parent's key (a lookup scans the parent's column again; the values then decide).
+# LOOKUP_VALUES: values per lookup query.
+THIN_SKETCH = 16
+LOOKUP_VALUES = 5000
+
+Lookups = dict[tuple[str, str], tuple[int, float]]
+
+
+def lookup_sql(
+    database: str, table: str, where: str, columns: list[Column], values: list[str]
+) -> str:
+    """Per column, which of `values` it holds, over the whole partition."""
+    keys = ", ".join(literal(c.name) for c in columns)
+    casts = ", ".join(f"CAST({ident(c.name)} AS VARCHAR)" for c in columns)
+    selected = ", ".join(ident(c.name) for c in columns)
+    return (
+        f"WITH s AS (SELECT {selected} FROM {ident(database)}.{ident(table)}{where}), "
+        "u AS (SELECT k, v FROM s "
+        f"CROSS JOIN UNNEST(MAP(ARRAY[{keys}], ARRAY[{casts}])) AS m(k, v) "
+        "WHERE v IS NOT NULL) "
+        f"SELECT DISTINCT k, v FROM u WHERE v IN ({', '.join(literal(v) for v in values)})"
+    )
+
+
+def _thin(child: Column, parent: Column, own: frozenset[str]) -> bool:
+    """Whether the child's sketch, compared at the parent's coarser level, keeps too few
+    values to tell whether the parent holds them, the child's name pointing at it."""
+    if child.table_id == parent.table_id or parent.complete:
+        return False
+    if not parent.unique or parent.shift <= child.shift or len(child.values) < MIN_SHARED:
+        return False
+    if child.shape is not None and parent.shape is not None and child.shape != parent.shape:
+        return False
+    limit = sketch_limit(parent.shift)
+    thin = sum(hash64(v) <= limit for v in child.values) < THIN_SKETCH
+    return thin and names_agree(child, parent, own)
+
+
+def look_up_thin(
+    columns: list[Column], filters: dict[str, str], query: Callable[[str], QueryResult]
+) -> tuple[Lookups, list[str]]:
+    """(child, parent) -> (shared, share of the child's sketch the parent holds), for the
+    pairs whose sketches are too thin at a common level: the child's own sketch looked up
+    in the parent's column, one query per parent table (and per LOOKUP_VALUES values)."""
+    wanted: dict[str, dict[str, Column]] = defaultdict(dict)
+    asked: dict[str, set[str]] = defaultdict(set)
+    pairs: list[tuple[Column, Column]] = []
+    own = row_numbers(columns)
+    for child in columns:
+        for parent in columns:
+            if _thin(child, parent, own):
+                wanted[parent.table_id][parent.name] = parent
+                asked[parent.table_id] |= child.values
+                pairs.append((child, parent))
+    held: dict[str, set[str]] = defaultdict(set)  # parent column -> values found
+    errors: list[str] = []
+
+    def read(table_id: str) -> None:
+        database, table = table_id.split(".", 1)
+        group = list(wanted[table_id].values())
+        values = sorted(asked[table_id])
+        for start in range(0, len(values), LOOKUP_VALUES):
+            part = values[start : start + LOOKUP_VALUES]
+            sql = lookup_sql(database, table, filters.get(table_id, ""), group, part)
+            try:
+                rows = query(sql).rows
+            except QueryFailed as error:
+                errors.append(f"{table_id}: {error}")
+                return
+            for name, value in rows:
+                held[f"{table_id}.{name}"].add(value)
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(read, wanted))
+    found: Lookups = {}
+    for child, parent in pairs:
+        shared = len(child.values & held[str(parent)])
+        found[(str(child), str(parent))] = (shared, shared / len(child.values))
+    return found, errors
+
+
 def drop_widespread(columns: list[Column]) -> list[str]:
     holders: dict[str, int] = defaultdict(int)
     for column in columns:
@@ -498,11 +584,28 @@ def _dense(column: Column) -> bool:
     return max(column.distinct, len(numbers)) >= DENSE_SHARE * span
 
 
-def _by_value_alone(child: Column, parent: Column, own: frozenset[str]) -> bool:
+def _counted(columns: list[Column], pairs: set[tuple[int, int]]) -> set[int]:
+    """The numeric columns holding keys counted from 1: filling their range, or held
+    within a unique one that does (the players in a guild, a part of every player's
+    number). Small integers of any other column fall in either."""
+    dense = {i for i, c in enumerate(columns) if _numeric(c) and _dense(c)}
+    within = {
+        i
+        for i, j in pairs
+        if i not in dense
+        and j in dense
+        and columns[j].unique
+        and _numeric(columns[i])
+        and compare(columns[i], columns[j])[1] >= MIN_CONTAINMENT
+    }
+    return dense | within
+
+
+def _by_value_alone(child: Column, parent: Column, own: frozenset[str], counted: bool) -> bool:
     """Whether holding the child's values is evidence of a reference to the parent: not
-    between numbers when the parent fills its range, unless the names agree (and the
-    measurement then decides)."""
-    if _numeric(child) and _numeric(parent) and _dense(parent):
+    between numbers when the parent's are keys counted from 1 (`counted`), unless the
+    names agree (and the measurement then decides)."""
+    if _numeric(child) and _numeric(parent) and counted:
         return names_agree(child, parent, own)
     return True
 
@@ -528,12 +631,17 @@ def _name_candidates(
     return found
 
 
-def find_candidates(columns: list[Column]) -> tuple[list[Candidate], list[Candidate]]:
+def find_candidates(
+    columns: list[Column], looked_up: Lookups | None = None
+) -> tuple[list[Candidate], list[Candidate]]:
     """Child -> parent pairs across tables whose child values are contained in the parent.
+    `looked_up`: pairs compared by the child's own sketch looked up in the parent (sketches
+    too thin at a common level), in place of the sketches.
 
     Returns (keyed, partial): keyed pairs have a unique parent column; partial ones do
     not, and can only join as part of a composite key.
     """
+    looked_up = looked_up or {}
     by_value: dict[str, list[int]] = defaultdict(list)
     for index, column in enumerate(columns):
         for value in column.values:
@@ -546,16 +654,21 @@ def find_candidates(columns: list[Column]) -> tuple[list[Candidate], list[Candid
                     pairs.add((i, j))
     keyed: list[Candidate] = []
     partial: list[Candidate] = []
+    index = {str(c): i for i, c in enumerate(columns)}
+    pairs |= {(index[c], index[p]) for c, p in looked_up if c in index and p in index}
     own = row_numbers(columns)
     named = set(_name_candidates(columns, pairs, own))
+    counted = _counted(columns, pairs)
     for i, j in sorted(pairs | named):
         child, parent = columns[i], columns[j]
         # Keys counted from 1 contain one another by value alone (player 1..4000 within
         # event 1..40000), whether written as integers or as text: in a dense domain only
         # a name pointing at the key is evidence, and the measurement then decides.
-        if not _by_value_alone(child, parent, own):
+        if not _by_value_alone(child, parent, own, j in counted):
             continue
-        if (i, j) in named:
+        if (str(child), str(parent)) in looked_up:
+            shared, share = looked_up[(str(child), str(parent))]
+        elif (i, j) in named:
             shared, share = _compare_all(child, parent)
         else:
             shared, share = compare(child, parent)
@@ -566,7 +679,9 @@ def find_candidates(columns: list[Column]) -> tuple[list[Candidate], list[Candid
             parent=str(parent),
             shared=shared,
             containment=round(share, 4),
-            sketch_level=max(child.shift, parent.shift),
+            sketch_level=child.shift
+            if (str(child), str(parent)) in looked_up
+            else max(child.shift, parent.shift),
         )
         (keyed if parent.unique else partial).append((child, parent, evidence))
     return keyed, partial
@@ -594,7 +709,8 @@ def composites(
     keyed_tables = {(c.table_id, p.table_id) for c, p, _ in keyed}
     groups: dict[tuple[str, str], list[Candidate]] = defaultdict(list)
     for child, parent, evidence in [*partial, *keyed] if with_keys else partial:
-        if not _by_value_alone(child, parent, own):
+        # A candidate here passed find_candidates (a part of counted keys included).
+        if not _by_value_alone(child, parent, own, _dense(parent)):
             continue  # counts and sequence numbers overlap without identifying anything
         tables = (child.table_id, parent.table_id)
         if parent.table_id in reference and (tables in keyed_tables) == with_keys:
@@ -1285,8 +1401,12 @@ def discover(
     }
     errors = fill_sketches(columns, filters, query) if measure else []
     widespread = drop_widespread(columns)
+    looked_up: Lookups = {}
+    if measure:
+        looked_up, missed = look_up_thin(columns, filters, query)
+        errors += missed
     dictionary_rows: dict[str, list[list[str | None]]] = {}
-    keyed, partial = find_candidates(columns)
+    keyed, partial = find_candidates(columns, looked_up)
     reference = {f"{p.database}.{p.table}" for p in profiles if is_reference(p)}
     own = row_numbers(columns)
     relationships = best_per_child(keyed) + composites(partial, keyed, reference, own=own)
