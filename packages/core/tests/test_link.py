@@ -694,3 +694,81 @@ def test_two_tables_own_keys_of_one_name_join_only_when_each_holds_the_others():
     # A user and its 1:1 extension hold each other's keys: one subject's rows.
     extension = measured(1000, 1000, 1000, 998)
     assert extension.status == "join"
+
+
+def test_a_key_into_a_dictionary_repeated_across_its_groups_joins_within_its_own_group():
+    import sys
+    from pathlib import Path
+
+    import duckdb
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    import linkbench
+
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA tpch")
+    # Codes of several groups: markets per game (one group), and country codes per
+    # game (two groups share some): (name, game) repeats across the country groups.
+    markets = ["PC_MARKET", "GOOGLE_PLAY", "APPLE_APP_STORE", "PLAYPARK"]
+    games = ["G1", "G2", "G3"]
+    rows = [("MKT", m, g) for m in markets for g in games]
+    rows += [(grp, c, g) for grp in ("CTRY_A", "CTRY_B") for c in ("PH", "JP", "TH") for g in games]
+    rows += [("OTHER", f"x{i}", "_") for i in range(40)]
+    db.execute("CREATE TABLE tpch.codes (group_id VARCHAR, en_nm VARCHAR, svc VARCHAR)")
+    db.executemany("INSERT INTO tpch.codes VALUES (?, ?, ?)", rows)
+    db.execute(
+        "CREATE TABLE tpch.sales AS SELECT i AS sale_no, "
+        f"(ARRAY{markets})[CAST(1 + hash(i, 'm') % {len(markets)} AS BIGINT)] AS market, "
+        f"(ARRAY{games})[CAST(1 + hash(i, 'g') % {len(games)} AS BIGINT)] AS game, "
+        "hash(i, 'a') % 100 AS amount FROM range(3000) t(i)"
+    )
+    result = discover(linkbench.profiles(db), {}, linkbench.querier(db))
+    [rel] = [
+        r
+        for r in result.relationships
+        if r.child_table == "tpch.sales" and r.parent_table == "tpch.codes" and len(r.pairs) == 2
+    ]
+    assert rel.status == "join", rel.why
+    assert [(c.column, c.value) for c in rel.parent_conditions] == [("group_id", "MKT")]
+
+
+def test_a_key_repeated_within_every_group_or_held_by_two_groups_alike_is_not_grouped():
+    import sys
+    from pathlib import Path
+
+    import duckdb
+
+    from knoria_core.analysis.link import candidate_columns, group_of
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    import linkbench
+
+    def grouped(rows):
+        db = duckdb.connect()
+        db.execute("CREATE SCHEMA tpch")
+        db.execute("CREATE TABLE tpch.codes (group_id VARCHAR, group_nm VARCHAR, code VARCHAR)")
+        db.executemany("INSERT INTO tpch.codes VALUES (?, ?, ?)", rows)
+        db.execute(
+            "CREATE TABLE tpch.sales AS SELECT i AS n, "
+            "(ARRAY['a', 'b', 'c'])[CAST(1 + hash(i) % 3 AS BIGINT)] AS code FROM range(900) t(i)"
+        )
+        profiles = linkbench.profiles(db)
+        codes = next(p for p in profiles if p.table == "codes")
+        table_rows = [list(r) for r in db.execute("SELECT * FROM tpch.codes").fetchall()]
+        rel = Relationship(
+            child_table="tpch.sales",
+            parent_table="tpch.codes",
+            pairs=[Pair(child="code", parent="code")],
+            evidence=[],
+        )
+        return group_of(rel, codes, table_rows, candidate_columns(profiles))
+
+    # One group holds the codes: that group (its id, not its name, both one group).
+    one = [("G1", "one", c) for c in "abc"] + [("G2", "two", c) for c in "ab"] * 2
+    assert (grouped(one).column, grouped(one).value) in {("group_id", "G1"), ("group_nm", "one")}
+    # Two groups hold every code once each: which one is not guessed.
+    two = [("G1", "one", c) for c in "abc"] + [("G2", "two", c) for c in "abc"]
+    assert grouped(two) is None
+    # A code repeated within its only group: no group makes it a key.
+    within = [("G1", "one", c) for c in "abcab"]
+    assert grouped(within) is None
