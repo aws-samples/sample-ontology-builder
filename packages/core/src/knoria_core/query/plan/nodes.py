@@ -261,6 +261,22 @@ Predicate = _Predicates | SemiJoin
 
 
 @dataclass(frozen=True, kw_only=True)
+class InnerRows(Part):
+    """The rows of an inner query (over), as a table the outer question counts: `query`
+    the inner part, its outputs `table`'s columns (d0…, m0…)."""
+
+    query: Project
+    table: BoundTable
+
+    def __post_init__(self) -> None:
+        if not is_part(self.query):
+            _refuse(self, "an inner query is a part, its figures aggregated and typed")
+        names = {o.name for o in self.query.outputs}
+        if not {c.name for c in self.table.knowledge.columns} <= names:
+            _refuse(self, "the inner rows' columns are the inner query's outputs")
+
+
+@dataclass(frozen=True, kw_only=True)
 class GrainKey(Part):
     name: str
     label: str
@@ -726,6 +742,7 @@ _RELATIONS = (Project, Combine, Meet, TimeSpine, Window, Trim, Rows, Derive, Ran
 
 Plan = (
     Scan
+    | InnerRows
     | JoinN1
     | Filter
     | Aggregate
@@ -764,7 +781,7 @@ def walk_own(node: Part) -> Iterator[Part]:
     """walk, not into the other table's rows a rows_in reads (a SemiJoin's `other`): the
     nodes of the counted rows' own reading."""
     yield node
-    if isinstance(node, SemiJoin):
+    if isinstance(node, SemiJoin | InnerRows):
         return
     for child in children(node):
         yield from walk_own(child)

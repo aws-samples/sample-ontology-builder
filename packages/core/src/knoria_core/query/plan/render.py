@@ -31,6 +31,7 @@ from knoria_core.query.plan.nodes import (
     EveryPartition,
     Filter,
     GrainKey,
+    InnerRows,
     InPeriod,
     JoinN1,
     Keep,
@@ -232,8 +233,8 @@ def _elsewhere_notes(said: Said, node: Part, s: SemiJoin, period: BoundPeriod | 
 def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
     said = Said()
     days = {s.table.id: s.days for s in own_scans(plan)}
-    table = spec.tables[0]
-    period = spec.period
+    table = (spec.inner or spec).tables[0]
+    period = spec.period or (spec.inner.period if spec.inner else None)
     dimensions = {d.index: d for d in spec.dimensions}
     # The partitions and period of rows read elsewhere are said by their SemiJoin.
     elsewhere = {
@@ -247,6 +248,12 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
     }
     for n in reversed(list(walk(plan))):
         if isinstance(n, Filter) and id(n) in elsewhere:
+            continue
+        if isinstance(n, InnerRows) and spec.inner is not None:
+            inner = spec.inner
+            by: Note | str = ", ".join(d.label for d in inner.dimensions) or note("all")
+            measures = ", ".join(m.label for m in inner.measures)
+            said.add(n, note("over.twice", by=by, measures=measures))
             continue
         if isinstance(n, Filter) and isinstance(n.predicate, SemiJoin):
             _elsewhere_notes(said, n, n.predicate, period)

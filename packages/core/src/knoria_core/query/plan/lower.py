@@ -25,6 +25,7 @@ from knoria_core.query.plan.nodes import (
     EveryPartition,
     Filter,
     GrainKey,
+    InnerRows,
     InPeriod,
     JoinN1,
     Keep,
@@ -490,15 +491,25 @@ def _rows(q: _Query, plan: Plan) -> exp.Expr:
     """FROM, joins and WHERE of the rows below an Aggregate, in the plan's order."""
     below: list[Plan] = []
     node = plan
-    while not isinstance(node, Scan):
+    while not isinstance(node, Scan | InnerRows):
         if not isinstance(node, JoinN1 | Filter):
             raise Unsupported("plan.unplanned", field=type(node).__name__)
         below.append(node)
         node = node.input
-    q.base = q.names("t")
-    q.aliases[()] = q.base
-    q.reads.add(node.table.id)
-    source = table_ref(node.table.database, node.table.name, q.base)
+    source: exp.Expr
+    if isinstance(node, InnerRows):
+        # The inner query's rows, read as a table.
+        inner = _Query(q.names, drop_hidden=q.drop_hidden)
+        select = _select(inner, node.query)
+        q.reads |= inner.reads
+        q.base = q.names("q")
+        q.aliases[()] = q.base
+        source = subquery(select, q.base)
+    else:
+        q.base = q.names("t")
+        q.aliases[()] = q.base
+        q.reads.add(node.table.id)
+        source = table_ref(node.table.database, node.table.name, q.base)
     for n in reversed(below):
         if isinstance(n, JoinN1):
             chain = tuple(j.id for j in n.via)

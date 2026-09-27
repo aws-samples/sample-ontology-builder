@@ -140,7 +140,10 @@ def _parent_read(join: BoundJoin, child: tuple[int | None, bool], sizes: Mapping
 def _rows_reads(rows: Part, sizes: Mapping[str, int]) -> list[Read]:
     """The reads of one table's rows: its scan, its joins, its rules' parents, and the
     other tables' rows each rows_in reads (a subquery each)."""
-    scan = own_scans(rows)[0]
+    found = own_scans(rows)
+    if not found:
+        return []  # a question over an inner one: the inner aggregation's reads are its
+    scan = found[0]
     own = _partitions(scan.table, rows)
     reads = [Read(scan.table.id, own[0], sizes.get(scan.table.id), own[1])]
     for n in walk_own(rows):
