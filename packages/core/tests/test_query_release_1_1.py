@@ -746,33 +746,67 @@ def test_a_master_s_rule_passes_down_unless_a_person_confirmed_it_is_of_its_rows
     assert run(shop, spec, rows) == [(revenue,)]
 
 
-@pytest.mark.parametrize("counted, checks", [("g.characters", 1), ("g.users", 2)])
-def test_a_key_to_key_pair_is_one_entity_and_a_unique_reference_is_walked_one_way(counted, checks):
-    # Users name their top character; characters their user. Only the user and its
-    # business record are one entity (key to key).
-    users = USERS.model_copy(
-        update={"columns": [*USERS.columns, column("top_cuid", "string", "identifier")]}
-    )
-    shop = ENTITIES.model_copy(
-        update={
-            "tables": [CHARACTERS, users, BUSINESS],
-            "joins": [
-                *(j for j in ENTITIES.joins if "groups" not in j.parent_table),
-                join("g.users", "g.characters", ("top_cuid", "client_ref")),
-                join("g.characters", "g.users", ("client_ref", "top_cuid")),
-            ],
-        }
-    )
-    sql = compile_spec(
-        shop,
-        QuerySpec(
-            answerable=True, measures=[Measure(table=counted, aggregation="count", label="수")]
+def one_to_one(child, parent, *pairs):
+    return join(child, parent, *pairs).model_copy(update={"cardinality": "1:1"})
+
+
+# Users point at their top character (unique on both sides, measured 1:1); characters,
+# goods and goods of a user refer to their user, goods of a character to it.
+TOPPED = snapshot(
+    [
+        CHARACTERS,
+        USERS.model_copy(
+            update={"columns": [*USERS.columns, column("top_cuid", "string", "identifier")]}
         ),
-    ).sql
-    # Characters: their user entity (the user and its business record), one check; the
-    # join from a character to the user whose top character it is is no reference and
-    # is not walked back. Users: their business record, and their top character (a
-    # reference: that character's rule is the user's too).
+        BUSINESS,
+        table(
+            "g.goods",
+            [column("client_ref", "string", "identifier"), column("guid", "string", "identifier")],
+        ),
+        table("g.user_goods", [column("guid", "string", "identifier")]),
+    ],
+    [
+        join("g.characters", "g.users", ("guid", "guid")),
+        one_to_one("g.users", "g.business", ("guid", "guid")),
+        one_to_one("g.business", "g.users", ("guid", "guid")),
+        one_to_one("g.users", "g.characters", ("top_cuid", "client_ref")),
+        one_to_one("g.characters", "g.users", ("client_ref", "top_cuid")),
+        join("g.goods", "g.characters", ("client_ref", "client_ref")),
+        join("g.goods", "g.users", ("guid", "guid")),
+        join("g.user_goods", "g.users", ("guid", "guid")),
+    ],
+)
+TOPPED_ROWS = {
+    # c2, u2's top character, is marked; u2 itself is not.
+    "g.characters": [("c1", "u1", "N"), ("c2", "u2", "Y"), ("c3", "u2", "N")],
+    "g.users": [("u1", None, "N", "c1"), ("u2", None, "N", "c2")],
+    "g.business": [("u1", "N"), ("u2", "N")],
+    "g.goods": [("c1", "u1"), ("c2", "u2"), ("c3", "u2")],
+    "g.user_goods": [("u1",), ("u2",)],
+}
+
+
+@pytest.mark.parametrize(
+    "counted, kept, checks",
+    [
+        # A user whose top character is marked is no marked user: the pointer carries no rule.
+        ("g.users", 2, 1),
+        ("g.business", 2, 1),
+        ("g.user_goods", 2, 1),
+        # Goods of the marked character are its rows: left out, through the character
+        # (its user by the goods' guid, and by the character's: two references more).
+        ("g.goods", 2, 3),
+        ("g.characters", 2, 1),
+    ],
+)
+def test_a_character_s_rule_reaches_its_own_rows_and_not_the_user_it_is_the_top_of(
+    counted, kept, checks
+):
+    spec = QuerySpec(
+        answerable=True, measures=[Measure(table=counted, aggregation="count", label="수")]
+    )
+    assert run(TOPPED, spec, TOPPED_ROWS) == [(kept,)]
+    sql = compile_spec(TOPPED, spec).sql
     assert sql.count("EXISTS") == checks
     assert not repeated_checks(sql)
 
