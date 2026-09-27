@@ -74,7 +74,8 @@ export default {
     within: '{{other}}의 행은 질문 기간({{start}}~{{end}}) 안의 것만 봤습니다.',
     ever: '{{other}}의 행은 기간과 상관없이 모두 봤습니다.',
     undated: '{{other}}에는 날짜가 없어 기간으로 거르지 않고 모든 행을 봤습니다.',
-    no_subject: '{{column}}이(가) 비어 있는 행은 {{other}}에 행이 있는지 알 수 없어 뺐습니다.',
+    no_subject:
+      '{{column}}이(가) 비어 있는 행이 있다면 {{other}}에 행이 있는지 알 수 없어 뺐습니다.',
   },
   membership: {
     has: '{{other}}에{{later}} 행이 있는 {{subject}}만 셌습니다.',
@@ -128,7 +129,7 @@ export default {
   },
   filter: {
     null_kept:
-      '{{column}} {{op}} {{value}}: {{column}} 값이 없는 행도 그 값이 아니므로 남겼습니다. 빼려면 {{column}} 값이 있는 행만 보라고 해 주세요.',
+      '{{column}} {{op}} {{value}}: {{column}} 값이 없는 행이 있다면 그 값이 아니므로 남겼습니다. 빼려면 {{column}} 값이 있는 행만 보라고 해 주세요.',
   },
   answer: {
     retried: '첫 해석이 실패해 다시 해석했습니다: {{reason}}',

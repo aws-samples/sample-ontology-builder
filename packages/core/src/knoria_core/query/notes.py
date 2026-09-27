@@ -60,7 +60,7 @@ _KO = {
     "rows_in.ever": "{other}의 행은 기간과 상관없이 모두 봤습니다.",
     "rows_in.undated": "{other}에는 날짜가 없어 기간으로 거르지 않고 모든 행을 봤습니다.",
     "rows_in.no_subject": (
-        "{column}이(가) 비어 있는 행은 {other}에 행이 있는지 알 수 없어 뺐습니다."
+        "{column}이(가) 비어 있는 행이 있다면 {other}에 행이 있는지 알 수 없어 뺐습니다."
     ),
     "rows_in.partial": (
         "{other}의 다음 기간은 {end}까지인데 데이터가 {newest}까지만 있어, 돌아온 대상이 적게 "
@@ -129,7 +129,7 @@ _KO = {
     ),
     "funnel.same_day": "{step}: 날짜만 있어, 앞 단계와 같은 날이면 그 뒤에 한 것으로 셌습니다.",
     "filter.null_kept": (
-        "{column} {op} {value}: {column} 값이 없는 행도 그 값이 아니므로 남겼습니다. 빼려면 "
+        "{column} {op} {value}: {column} 값이 없는 행이 있다면 그 값이 아니므로 남겼습니다. 빼려면 "
         "{column} 값이 있는 행만 보라고 해 주세요."
     ),
     "answer.retried": "첫 해석이 실패해 다시 해석했습니다: {reason}",

@@ -60,7 +60,7 @@ export default {
     ever: 'Rows of {{other}} are read whatever their period.',
     undated: '{{other}} has no date, so every row of it was read, whatever the period.',
     no_subject:
-      'Rows without a {{column}} belong to no subject, so whether they have rows in {{other}} is unknown: they were left out.',
+      'Rows without a {{column}}, if any, belong to no subject, so whether they have rows in {{other}} is unknown: they were left out.',
   },
   membership: {
     has: 'Counted only {{subject}} with rows in {{other}}{{later}}.',
@@ -108,7 +108,7 @@ export default {
   },
   filter: {
     null_kept:
-      '{{column}} {{op}} {{value}}: rows without a {{column}} are not that value, so they were kept. To leave them out, ask for rows with a {{column}} only.',
+      '{{column}} {{op}} {{value}}: rows without a {{column}}, if any, are not that value, so they were kept. To leave them out, ask for rows with a {{column}} only.',
   },
   answer: {
     retried: 'The first reading failed and the question was read again: {{reason}}',

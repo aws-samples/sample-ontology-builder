@@ -59,7 +59,8 @@ export default {
     within: '{{other}}の行は質問期間（{{start}}〜{{end}}）内のものだけを見ました。',
     ever: '{{other}}の行は期間に関係なくすべて見ました。',
     undated: '{{other}}には日付がないため、期間で絞らずすべての行を見ました。',
-    no_subject: '{{column}}が空の行は{{other}}に行があるか分からないため除きました。',
+    no_subject:
+      '{{column}}が空の行があれば、{{other}}に行があるか分からないため除きました。',
   },
   membership: {
     has: '{{other}}に{{later}}行がある{{subject}}だけを数えました。',
@@ -107,7 +108,7 @@ export default {
   },
   filter: {
     null_kept:
-      '{{column}} {{op}} {{value}}: {{column}}の値がない行もその値ではないため残しました。除くには{{column}}の値がある行だけと指定してください。',
+      '{{column}} {{op}} {{value}}: {{column}}の値がない行があれば、その値ではないため残しました。除くには{{column}}の値がある行だけと指定してください。',
   },
   answer: {
     retried: '最初の解釈が失敗したため、解釈し直しました: {{reason}}',
