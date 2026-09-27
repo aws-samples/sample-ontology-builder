@@ -312,6 +312,17 @@ def test_i3_the_parts_a_drill_across_meets_are_alike_but_for_their_tables():
     _, plan = derived_plan(dimensions=[by_guild], measures=[amount(), logs], filters=[condition])
     asked = next(n for n in walk(plan) if isinstance(n, Filter) and "filters[0]" in n.source)
     assert "conditions" in bug("bug.meet", check_i3, _anywhere(plan, asked, asked.input)).text
+    # A moved figure's part counts the question's period moved as it names (shift.period).
+    moved = amount().model_copy(update={"period_shift": "previous", "label": "전월"})
+    _, plan = derived_plan(
+        dimensions=[by_guild],
+        measures=[amount(), moved],
+        period=JULY.model_copy(update={"column": ORDERED_ON}),
+    )
+    check_i3(plan)
+    [meet] = [n for n in walk(plan) if isinstance(n, Meet)]
+    renamed = replace(meet, shifts=(None, "year_ago"))
+    assert "moved" in bug("bug.meet", check_i3, _anywhere(plan, meet, renamed)).text
 
 
 def test_i5_a_figure_that_does_not_add_up_is_not_shared_run_or_summed():
@@ -425,6 +436,19 @@ def _shape_refusals() -> set[str]:
                 windows=[
                     window.model_copy(
                         update={"column": ColumnRef(table="dw.logs", column="event_dt")}
+                    )
+                ],
+            )
+        ),
+        _refusal(spec(amount(), amount().model_copy(update={"period_shift": "previous"}))),
+        _refusal(
+            spec(
+                amount(),
+                amount().model_copy(update={"period_shift": "year_ago"}),
+                period=JULY.model_copy(update={"column": ORDERED_ON}),
+                dimensions=[
+                    Dimension(
+                        table="dw.orders", column="ordered_on", label="월", time_grain="month"
                     )
                 ],
             )

@@ -1061,8 +1061,11 @@ def shaped_example(c: Chooser, kind: str) -> Example:
     else:
         shift = c.pick(["previous", "year_ago"])
         moved = base.model_copy(update={"period_shift": shift, "label": "전"})
-        spec["measures"] = [base, moved]
-        if c.chance(0.4):
+        spec["measures"] = [base, moved] if c.chance(0.8) else [moved]
+        if c.chance(0.3):
+            other = LOGINS if counted == PAY else PAY
+            spec["measures"].append(Measure(table=other, aggregation="count", label="다른"))
+        if len(spec["measures"]) > 1 and c.chance(0.4):
             spec["measures"].append(
                 Measure(label="증감", derive=Derived(op="change_rate", of=0, other=1))
             )
