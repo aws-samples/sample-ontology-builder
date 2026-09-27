@@ -1,5 +1,6 @@
 """What compiling a QuerySpec gives, or why it cannot."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from knoria_core.knowledge.sql import LiteralError, NoValueError
@@ -41,6 +42,19 @@ class Taken:
 
 
 @dataclass
+class Point:
+    """A date picked among another table's rows (a window's anchor, an end of a between):
+    `sql` counts whether any row its conditions and rules keep holds it (0 or 1), run on
+    `table`'s source; `said` is why the answer cannot be computed when none does
+    (point.none). `checked_sql`: the same without the rules the person may not see."""
+
+    table: str
+    sql: str
+    said: Note
+    checked_sql: str = ""
+
+
+@dataclass
 class Compiled:
     sql: str
     base_table: str
@@ -63,6 +77,17 @@ class Compiled:
     # The snapshots read along their days over a calendar, how many periods each was taken
     # in carried after the answer's columns (sd0.., PERIODS_READ).
     taken: list[Taken] = field(default_factory=list)
+    # The dates picked among other tables' rows the query reads, each with its check.
+    points: list[Point] = field(default_factory=list)
+
+
+def distinct_points(points: Iterable[Point]) -> list[Point]:
+    """Each date picked once, however many parts of a query read it."""
+    found: list[Point] = []
+    for p in points:
+        if not any((p.table, p.said) == (q.table, q.said) for q in found):
+            found.append(p)
+    return found
 
 
 def carried(compiled: Compiled) -> list[str]:

@@ -63,7 +63,7 @@ from knoria_core.query.compiler.knowledge import (
     tie,
 )
 from knoria_core.query.compiler.order import finished, newest_kept
-from knoria_core.query.compiler.result import Compiled, CompileError
+from knoria_core.query.compiler.result import Compiled, CompileError, Point
 from knoria_core.query.compiler.rows import Rows
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Between, Condition, Dimension, Gap, Measure, QuerySpec, Window
@@ -159,6 +159,8 @@ class OneTable:
         self.times: list[str] = []
         # Each gap and the measure's own conditions, the rows it is counted between.
         self.gaps: list[tuple[str, Gap, list[Condition]]] = []
+        # The dates picked among another table's rows, each with its check (Point).
+        self.points: list[Point] = []
         # The columns the figures count: what "players with no purchase" is about.
         self.counted = {d.column for d in spec.dimensions if d.table == base_id and d.column} | {
             column
@@ -275,11 +277,59 @@ class OneTable:
         query = exp.select(picked).from_(table_ref(table.database, table.name, alias))
         kept = all_of(conditions)
         query = query.where(kept) if kept is not None else query
+        self.points.append(self._any_picked(table, column, filters, convert))
         return query.subquery(), note(
             f"point.{pick}",
             whose=whose,
             table=table_label(self.snapshot, table.id),
             column=said,
+        )
+
+    def _any_picked(
+        self,
+        table: TableKnowledge,
+        column: str,
+        filters: list[Condition],
+        convert: Callable[[TableKnowledge, str, exp.Expression], exp.Expression],
+    ) -> Point:
+        """Whether a date picked among the table's rows can be picked for anyone: a row
+        its conditions and rules keep, holding the date. Asked only when an answer says
+        nothing (query/answer.py): a date of no row leaves every row without one."""
+        alias = self.names("a")
+        kept = [
+            *own_conditions(self.snapshot, table.id, filters, alias),
+            *exclusions(self.snapshot, table, alias),
+            *inherited_exclusion_conditions(self.snapshot, table, alias, self.names),
+            exp.not_(
+                exp.Is(this=convert(table, column, col(alias, column)), expression=exp.Null())
+            ),
+        ]
+        one = (
+            exp.select(number(1))
+            .from_(table_ref(table.database, table.name, alias))
+            .where(all_of(kept))
+            .limit(1)
+        )
+        check = select(aliased(fragment("count(*)"), "n")).from_(subquery(one, self.names("e")))
+        said = ", ".join(
+            f"{labelled(self.snapshot, table.id, c.column)} {c.op}"
+            + (
+                f" {', '.join(c.value) if isinstance(c.value, list) else c.value}"
+                if c.value
+                else ""
+            )
+            for c in filters
+        )
+        where = dict(
+            table=table_label(self.snapshot, table.id),
+            column=labelled(self.snapshot, table.id, column),
+        )
+        return Point(
+            table=table.id,
+            sql=render(check),
+            said=note("point.none", conditions=said, **where)
+            if said
+            else note("point.none_any", **where),
         )
 
     def window(self, window: Window) -> tuple[exp.Expression, Note]:
@@ -920,6 +970,7 @@ class OneTable:
             code_columns=self.code_columns,
             name_columns=self.name_columns,
             newest_kept=newest_kept(query),
+            points=self.points,
         )
 
 

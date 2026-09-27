@@ -43,6 +43,7 @@ from knoria_core.query.compiler.result import (
     Compiled,
     CompileError,
     Taken,
+    distinct_points,
 )
 from knoria_core.query.compiler.single import ratio
 from knoria_core.query.notes import Note, note
@@ -735,6 +736,7 @@ def post_query(
         name_columns=name_columns,
         lookback_only=str(read.start) if side and read else "",
         taken=taken,
+        points=distinct_points(p for *_, said in parts for p in said.points),
     )
 
 

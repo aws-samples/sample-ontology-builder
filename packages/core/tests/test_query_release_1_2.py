@@ -10,17 +10,22 @@ from datetime import date
 from pathlib import Path
 
 from knoria_core.knowledge.model import MetricKnowledge
+from knoria_core.query.answer import Answer, answer
 from knoria_core.query.compiler import compile_spec
 from knoria_core.query.spec import (
+    ColumnRef,
+    Condition,
     Derived,
     Dimension,
     Measure,
     Period,
     QuerySpec,
+    Window,
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_query_semantics import column, join, run, snapshot, table
+from test_query import FakeModel
+from test_query_semantics import column, join, on_duck, run, snapshot, table
 
 JULY = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
 
@@ -301,3 +306,85 @@ def test_a_calendar_s_periods_before_a_table_s_first_partition_are_not_known_rat
     assert "empty.before_earliest" in [n.code for n in compile_spec(shop, spec).notes]
     unknown = [(str(m)[:10], n) for m, n in run(snapshot([_sales(None)]), spec, SALES_ROWS)]
     assert unknown == [("2026-01-01", 0), ("2026-02-01", 0), ("2026-03-01", 1), ("2026-04-01", 0)]
+
+
+EVENTS = table(
+    "s.events",
+    [
+        column("happened_on", "date", "time"),
+        column("member_id", "string", "identifier"),
+        column("kind", "string", "code"),
+    ],
+)
+MEMBER_ROWS = {
+    "s.members": [("m1", date(2026, 6, 1)), ("m2", date(2026, 6, 1))],
+    "s.orders": [(date(2026, 7, 3), "m1"), (date(2026, 7, 20), "m1"), (date(2026, 7, 4), "m2")],
+    "s.calls": [],
+    "s.events": [(date(2026, 7, 1), "m1", "promo"), (date(2026, 7, 2), "m2", "promo")],
+}
+MEMBERS_SHOP = snapshot(
+    [MEMBERS, ORDERS, CALLS, EVENTS],
+    [
+        join("s.orders", "s.members", ("member_id", "member_id")),
+        join("s.events", "s.members", ("member_id", "member_id")),
+    ],
+)
+
+
+def _after_first(kind: str) -> dict:
+    """Orders within 7 days of each member's first event of a kind."""
+    window = Window(
+        column=ColumnRef(table="s.orders", column="ordered_on"),
+        anchor=ColumnRef(table="s.events", column="happened_on"),
+        anchor_pick="earliest",
+        anchor_filters=[Condition(table="s.events", column="kind", op="=", value=kind)],
+        end_days=7,
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="s.orders", aggregation="count", label="주문")],
+        windows=[window],
+    )
+    return spec.model_dump(mode="json")
+
+
+class Retrying(FakeModel):
+    """A model that writes one spec, then (read again) another."""
+
+    def __init__(self, first: dict, then: dict):
+        super().__init__(first)
+        self.then = then
+
+    def converse(self, **request):
+        if self.calls:
+            self.spec = self.then
+        return super().converse(**request)
+
+
+def _asked(model) -> Answer:
+    return answer(
+        "이벤트 뒤 7일 안의 주문",
+        MEMBERS_SHOP,
+        client=model,
+        model_id="m",
+        run_sql=on_duck(MEMBERS_SHOP, MEMBER_ROWS),
+        today=date(2026, 9, 28),
+    )
+
+
+def test_a_date_picked_among_no_row_sends_the_spec_back_with_the_conditions_that_chose_none():
+    model = Retrying(_after_first("promotion"), _after_first("promo"))
+    result = _asked(model)
+    # The first spec's anchor is of no row: every order is outside a window of no date.
+    said = model.calls[1]["messages"][-1]["content"][0]["text"]
+    assert "events에서 kind = promotion인 행이 없어" in said
+    assert (result.status, result.rows) == ("answered", [["2"]])
+    assert any(n.code == "answer.retried" for n in result.notes)
+
+
+def test_a_date_picked_among_no_row_twice_is_not_answered_with_zeros():
+    model = Retrying(_after_first("promotion"), _after_first("promotion"))
+    result = _asked(model)
+    assert result.status == "failed"
+    assert "kind = promotion인 행이 없어" in result.message
+    assert [f.kind for f in result.fallthrough] == ["compile"]

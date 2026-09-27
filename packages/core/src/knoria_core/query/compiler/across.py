@@ -40,7 +40,7 @@ from knoria_core.query.compiler.knowledge import (
 )
 from knoria_core.query.compiler.meet import meet, merged
 from knoria_core.query.compiler.order import finished
-from knoria_core.query.compiler.result import Compiled, CompileError
+from knoria_core.query.compiler.result import Compiled, CompileError, distinct_points
 from knoria_core.query.compiler.single import OneTable, ratio
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Condition, Dimension, Measure, QuerySpec
@@ -379,4 +379,5 @@ def across_query(
         notes=notes,
         code_columns=code_columns,
         name_columns=name_columns,
+        points=distinct_points(p for _, table in built.values() for p in table.points),
     )
