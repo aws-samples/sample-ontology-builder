@@ -235,14 +235,10 @@ def fill_sketches(
     columns: list[Column], filters: dict[str, str], query: Callable[[str], QueryResult]
 ) -> list[str]:
     """Read the hash sketch of every large column, one query per table, in parallel."""
-    by_table: dict[str, list[Column]] = defaultdict(list)
-    for column in columns:
-        if not column.complete:
-            by_table[column.table_id].append(column)
     errors: list[str] = []
 
-    def read(table_id: str) -> None:
-        group = by_table[table_id]
+    def read(group: list[Column]) -> None:
+        table_id = group[0].table_id
         database, table = table_id.split(".", 1)
         try:
             result = query(sketch_sql(database, table, filters.get(table_id, ""), group))
@@ -257,8 +253,27 @@ def fill_sketches(
         for column in group:
             column.values = found[column.name]
 
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        list(pool.map(read, by_table))
+    def read_all(chosen: list[Column]) -> None:
+        by_table: dict[str, list[Column]] = defaultdict(list)
+        for column in chosen:
+            by_table[column.table_id].append(column)
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            list(pool.map(read, by_table.values()))
+
+    read_all([c for c in columns if not c.complete])
+    # A sample that saw no value twice (a player per row of a table of holdings) estimates
+    # as many values as rows, and the sketch then keeps a few of them: the few say how
+    # many there are (each kept stands for 2^shift), and are read again at that level.
+    thin = []
+    for column in columns:
+        if column.complete or not column.shift or len(column.values) >= THIN_SKETCH:
+            continue
+        held = max(len(column.values), 1) << column.shift
+        finer = sketch_shift(held)
+        if finer < column.shift:
+            column.shift, column.distinct = finer, held
+            thin.append(column)
+    read_all(thin)
     return errors
 
 
@@ -1483,6 +1498,32 @@ def discover(
                     regrouped.append(rel)
         with ThreadPoolExecutor(max_workers=6) as pool:
             list(pool.map(run, regrouped))
+        # A code column kept from a dictionary's groups by a composite that measured no
+        # join (formed on a few sketched values) is looked for again among the groups the
+        # dictionary is partitioned by: its own split into code groups.
+        failed = {
+            (f"{r.child_table}.{p.child}", r.parent_table)
+            for r in relationships
+            if len(r.pairs) > 1 and r.status != "join"
+            for p in r.pairs
+        }
+        again = []
+        for dictionary in dictionary_tables(profiles):
+            table_id = f"{dictionary.database}.{dictionary.table}"
+            split = set(dictionary.partition.last) if dictionary.partition else set()
+            if table_id not in dictionary_rows or not split:
+                continue
+            again += [
+                r
+                for r in scoped_candidates(
+                    columns, dictionary, dictionary_rows[table_id], joined - failed, markers
+                )
+                if (f"{r.child_table}.{r.pairs[0].child}", table_id) in failed
+                and {c.column for c in r.parent_conditions} <= split
+            ]
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            list(pool.map(run, again))
+        relationships += again
         rows = {f"{p.database}.{p.table}": p.partition_rows for p in profiles if p.partition_rows}
         witnessed = witnesses(relationships)
         for rel in relationships:
