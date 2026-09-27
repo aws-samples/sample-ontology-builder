@@ -1,17 +1,21 @@
 """Figures read along time beside the others, run on rows: what a lookback reads before
-the question's start stays with the figures that read it, and a snapshot's days are not
-added up as if its subjects were new each day.
+the question's start stays with the figures that read it, a snapshot's days are not
+added up as if its subjects were new each day, and a long series keeps its newest rows.
 """
 
 import sys
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
 
+from knoria_core.analysis.athena import QueryResult
 from knoria_core.knowledge.model import MetricKnowledge
+from knoria_core.query.answer import answer
 from knoria_core.query.compiler import CompileError, compile_spec
+from knoria_core.query.notes import texts
 from knoria_core.query.spec import (
+    ROWS_SHOWN,
     Derived,
     Dimension,
     Measure,
@@ -23,6 +27,8 @@ from knoria_core.query.spec import (
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
+from test_query import SNAPSHOT as SHOP
+from test_query import FakeModel
 from test_query_semantics import DAILY_USERS, column, run, snapshot, table
 
 SALES = table(
@@ -245,6 +251,38 @@ def test_a_snapshot_s_users_of_one_day_add_up_across_its_groups():
         (date(2026, 7, 3), "NEW", 2, 0.666667),
         (date(2026, 7, 3), "VIP", 1, 0.333333),
     ]
+
+
+def test_a_series_longer_than_an_answer_keeps_its_newest_periods():
+    days = [date(2023, 1, 1) + timedelta(days=i) for i in range(ROWS_SHOWN + 100)]
+    rows = {"x.sales": [sale(day, "KR", 1.0) for day in days]}
+    found = run(SHOPPED, spec([REV], [by("day")], period=None), rows)
+    assert len(found) == ROWS_SHOWN
+    assert (found[0][0], found[-1][0]) == (days[100], days[-1])
+    # A calendar from the first row to the last fills three years; the newest days stay.
+    rows = {"x.sales": [sale(date(2023, 1, 1), "KR", 1.0), sale(date(2026, 1, 1), "KR", 2.0)]}
+    found = run(SHOPPED, spec([REV, derived("previous", "직전")], [by("day")], period=None), rows)
+    assert (len(found), found[-1]) == (ROWS_SHOWN, (date(2026, 1, 1), 2.0, 0.0))
+
+
+def test_an_answer_cut_to_its_newest_periods_says_so():
+    series = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.sales.revenue", label="매출")],
+        dimensions=[Dimension(table="dw.sales", column="base_dt", label="일", time_grain="day")],
+    )
+    many = QueryResult(
+        columns=["d0", "m0"], rows=[["2026-07-01", "1"]] * ROWS_SHOWN, scanned_bytes=0
+    )
+    said = answer(
+        "일별 매출",
+        SHOP,
+        client=FakeModel(series.model_dump(mode="json")),
+        model_id="m",
+        run_sql=lambda *_: many,
+        today=date(2026, 9, 24),
+    )
+    assert any(f"가장 최근 {ROWS_SHOWN}행" in n for n in texts(said.notes))
 
 
 def test_a_moving_average_is_of_as_many_periods_as_it_says_or_none():
