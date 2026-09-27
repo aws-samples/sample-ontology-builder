@@ -288,18 +288,21 @@ def _monthly(derived, dimensions=(S.BY_MONTH,)):
     )
 
 
+# F3 (decided) supersedes the 1단계 rows of an empty March: a calendar built for a figure
+# read back computes it and adds no row; April's previous is the empty March's 0.
+
+
 def test_the_month_before_is_the_calendar_month_before():
     spec = _monthly(Measure(label="전월", derive=Derived(op="previous", of=0)))
     assert sorted(values(S.PAYING, spec, S.MONTHLY)) == [
         (date(2026, 2, 1), 100.0, 50.0),
-        (date(2026, 3, 1), 0.0, 100.0),
         (date(2026, 4, 1), 330.0, 0.0),
     ]
 
 
 def test_a_moving_average_reads_before_the_period_and_the_empty_months():
     spec = _monthly(Measure(label="2", derive=Derived(op="moving_average", of=0, periods=2)))
-    assert [r[-1] for r in sorted(values(S.PAYING, spec, S.MONTHLY))] == [75.0, 50.0, 165.0]
+    assert [r[-1] for r in sorted(values(S.PAYING, spec, S.MONTHLY))] == [75.0, 165.0]
 
 
 def test_the_month_before_within_each_group():
@@ -311,7 +314,6 @@ def test_the_month_before_within_each_group():
     aos = sorted((r.values[0], r.values[2], r.values[3]) for r in got if r.values[1] == "aos")
     assert [(m, 0.0 if a is EMPTY else a, 0.0 if b is EMPTY else b) for m, a, b in aos] == [
         (date(2026, 2, 1), 100.0, 50.0),
-        (date(2026, 3, 1), 0.0, 100.0),
         (date(2026, 4, 1), 300.0, 0.0),
     ]
 
@@ -327,8 +329,8 @@ def test_running_totals_start_with_the_period():
         period=S.FEB_TO_APR,
     )
     got = sorted(values(S.PAYING, spec, S.MONTHLY))
-    assert [r[2] for r in got] == [100.0, 100.0, 430.0]
-    assert [r[3] for r in got] == [75.0, 50.0, 165.0]
+    assert [r[2] for r in got] == [100.0, 430.0]  # F3: no row of the empty March
+    assert [r[3] for r in got] == [75.0, 165.0]
 
 
 def test_days_written_without_dashes():
@@ -345,9 +347,9 @@ def test_days_written_without_dashes():
         dimensions=[Dimension(table="dw.csales", column="paymt_dt", label="일", time_grain="day")],
         period=Period(start=date(2026, 7, 2), end=date(2026, 7, 3)),
     )
+    # F3: July 3rd has no rows and is no row; July 1st, read back, is.
     assert sorted(values(S.COMPACT_SHOP, daily, S.COMPACT_ROWS)) == [
         (date(2026, 7, 2), 20.0, 15.0),
-        (date(2026, 7, 3), 0.0, 10.0),
     ]
 
 
@@ -420,7 +422,8 @@ def test_equals_a_list_and_its_complement():
             "filters": [Condition(table="dw.pay", column="platform", op="!=", value=["aos", "ios"])]
         }
     )
-    assert interpret(S.PAYING, apart, S.PAY_ROWS).rows[0].values == (EMPTY,)
+    # D6 (F2, this module's extension to a total): the period the data covers sums to 0.
+    assert interpret(S.PAYING, apart, S.PAY_ROWS).rows[0].values == (0,)
 
 
 def test_a_drill_across_moving_average_reads_the_month_before():
@@ -433,9 +436,52 @@ def test_a_drill_across_moving_average_reads_the_month_before():
         }
     )
     got = sorted(values(S.BOTH, spec, S.BOTH_ROWS))
-    assert [r[-1] for r in got] == [2.5, 0.0, 3.5]
+    assert [r[-1] for r in got] == [2.5, 3.5]  # F3: the empty month is read, not shown
     top = S.TWO_FIGURES.model_copy(update={"top": Top(n=1)})
     assert [(r[1], r[2]) for r in values(S.BOTH, top, S.BOTH_ROWS)] == [(330.0, 7.0)]
+
+
+def test_each_figure_receives_the_period_and_is_bucketed_on_its_own_date():
+    """D12 (B1, O1; design §2.3): the reviewer's period 1a and 1c. Ordered on o2+o3 in
+    July (60), shipped o1, o2, o4 in July (3), whichever date the month is written on."""
+    two = [
+        Measure(metric="dw.orders.ordered", label="주문액"),
+        Measure(metric="dw.orders.shipped", label="출고 건수"),
+    ]
+    by_ordered = Dimension(table="dw.orders", column="ordered_on", label="월", time_grain="month")
+    july = q(measures=two, dimensions=[by_ordered], period=S.JULY)
+    assert values(S.TRADE, july, S.TRADE_ROWS) == [(date(2026, 7, 1), 60.0, 3)]
+    by_shipped = by_ordered.model_copy(update={"column": "shipped_on"})
+    assert values(S.TRADE, july.model_copy(update={"dimensions": [by_shipped]}), S.TRADE_ROWS) == [
+        (date(2026, 7, 1), 60.0, 3)
+    ]
+    june_july = july.model_copy(
+        update={"period": Period(start=date(2026, 6, 1), end=date(2026, 7, 31))}
+    )
+    assert sorted(values(S.TRADE, june_july, S.TRADE_ROWS)) == [
+        (date(2026, 6, 1), 90.0, 0),
+        (date(2026, 7, 1), 60.0, 3),
+    ]
+
+
+def test_an_ad_hoc_count_keeps_the_breakdown_s_date_when_the_period_names_another():
+    """D12 (O1): no metric decides the count's date; the period is on shipped_on, the
+    month on ordered_on (the compiler's guard test of the same name)."""
+    spec = q(
+        measures=[Measure(table="dw.orders", aggregation="count", label="건수")],
+        period=Period(
+            start=date(2026, 7, 1),
+            end=date(2026, 7, 31),
+            column=ColumnRef(table="dw.orders", column="shipped_on"),
+        ),
+        dimensions=[
+            Dimension(table="dw.orders", column="ordered_on", label="월", time_grain="month")
+        ],
+    )
+    assert sorted(values(S.TRADE, spec, S.TRADE_ROWS)) == [
+        (date(2026, 6, 1), 2),
+        (date(2026, 7, 1), 1),
+    ]
 
 
 def test_a_breakdown_by_rows_elsewhere():
