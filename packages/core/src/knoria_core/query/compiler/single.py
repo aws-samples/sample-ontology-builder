@@ -694,6 +694,12 @@ class OneTable:
         if measure.between:
             target, said = self.between(measure.between)
             self.notes.append(note("measure.between", measure=measure.label, between=said))
+        if target is None and measure.aggregation not in {"count", "first", "last"}:
+            # Its own conditions would give it the 1 each kept row counts as: a constant.
+            raise CompileError(
+                f"{measure.label}: {measure.aggregation}에는 값을 읽을 컬럼(column)이 필요합니다. "
+                "행 수를 세려면 count를 쓰세요."
+            )
         if own:
             target = kept_by(own, target)
         if measure.aggregation in {"first", "last"}:
