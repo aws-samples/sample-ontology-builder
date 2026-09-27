@@ -446,3 +446,27 @@ def test_players_with_logins_are_read_on_the_login_time_or_on_the_newest_partiti
     assert run(shop, spec, rows) == [(buyers,)]
     if period is None:
         assert "rows_in.latest" in [n.code for n in compile_spec(shop, spec).notes]
+
+
+@pytest.mark.parametrize("gap", [False, True])
+def test_rows_of_the_counted_table_itself_keep_only_rows_of_a_subject(gap):
+    rows = {
+        "g.members": [("p1", date(2026, 1, 1))],
+        "g.pay": [
+            (date(2026, 7, 1), "p1", "ios", 1.0),
+            (date(2026, 7, 3), "p1", "ios", 1.0),
+            (date(2026, 7, 1), None, "ios", 2.0),
+        ],
+    }
+    days = Measure(
+        table="g.pay", aggregation="sum", label="간격", gap=Gap(by="paid_on", per="player_id")
+    )
+    revenue = Measure(table="g.pay", aggregation="sum", column="amt", label="매출")
+    spec = QuerySpec(
+        answerable=True,
+        measures=[days, PAID] if gap else [revenue],
+        rows_in=[RowsIn(table="g.pay")],
+        period=JULY,
+    )
+    # A purchase of no player is neither a player's with purchases nor one's without.
+    assert run(PAYING, spec, rows) == ([(2, 2)] if gap else [(2.0,)])

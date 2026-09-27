@@ -695,9 +695,8 @@ class OneTable:
                 "그 테이블의 rows_in으로 나누는 기준(dimension)을 쓰세요."
             )
         for rows_in in spec.rows_in:
-            mine = rows_in.table == self.base.id and not rows_in.filters and not rows_in.date
-            if mine and rows_in.present:
-                continue  # every counted row has its own
+            # Of the counted table itself too: a row of no subject is neither with rows
+            # nor without, and is left out.
             found = join_elsewhere(
                 self.rows, rows_in, self.counted, spec.period, self._along(rows_in.table)
             )
@@ -797,9 +796,6 @@ class OneTable:
             for c in spec.filters
         ]
         for rows_in in spec.rows_in:
-            mine = rows_in.table == base.id and not rows_in.filters and not rows_in.date
-            if mine and rows_in.present:
-                continue
             found = join_elsewhere(
                 read, rows_in, self.counted, spec.period, self._along(rows_in.table)
             )
