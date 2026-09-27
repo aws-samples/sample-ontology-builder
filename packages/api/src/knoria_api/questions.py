@@ -11,6 +11,8 @@ version by an editor.
 import contextlib
 import json
 import logging
+import re
+import threading
 import uuid
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -27,6 +29,7 @@ from sqlglot import exp
 from knoria_api import lambdas
 from knoria_api.access import Role, require
 from knoria_api.analysis import QueryFactory, source_query
+from knoria_api.analysis_store import profile_path
 from knoria_api.artifacts import ArtifactStore
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.change_store import (
@@ -57,6 +60,7 @@ from knoria_api.verified_store import (
     similar,
 )
 from knoria_core.analysis.athena import QueryResult
+from knoria_core.analysis.profile import TEMPORAL_PARTITION
 from knoria_core.knowledge.edit import TermAdd, apply_changes
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge, TermKnowledge
 from knoria_core.knowledge.sql import hidden_rule_reads, row_rules
@@ -74,6 +78,7 @@ from knoria_core.query.firewall import (
     source_columns,
     visible,
 )
+from knoria_core.query.notes import note
 from knoria_core.query.path import Path, PathAnswer
 from knoria_core.query.shapes import merge_shapes
 from knoria_core.query.terms import (
@@ -81,8 +86,8 @@ from knoria_core.query.terms import (
     term_from_option,
     term_from_text,
 )
+from knoria_core.sqltree import all_of, cast, fragment, render, string
 from knoria_core.sqltree import column as col
-from knoria_core.sqltree import render
 from knoria_core.sqltree import table as table_ref
 
 log = logging.getLogger(__name__)
@@ -342,9 +347,10 @@ class QuestionRunner:
         today: date | None = None,
     ) -> Answer:
         """`today`: the day relative dates count from; None: today where the users are."""
-        snapshot = self.with_newest(project_id, snapshot)
+        newest = self._newest(project_id, snapshot)
+        snapshot = _with_newest(snapshot, newest)
         client = self.model_client()
-        return answer(
+        found = answer(
             text,
             snapshot,
             client=client,
@@ -359,105 +365,199 @@ class QuestionRunner:
             on_step=on_step,
             check=self.review,
         )
+        return _with_unmeasured(found, snapshot, newest)
 
     def with_newest(self, project_id: str, snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
         """`snapshot` with each table's newest data as it is now: a dated table's newest
         partition, another's newest day, measured at most once an hour (NEWEST_TTL) and
-        kept beside the project. A partition older than the one analysed (a table being
-        reloaded) is not moved back to; what cannot be measured stays as analysed."""
-        key = f"projects/{project_id}/knowledge/newest.json"
-        kept: dict[str, Any] = {}
-        with contextlib.suppress(Exception):  # not measured yet
-            kept = json.loads(self.artifacts.get_json(key))
-        fresh = (
-            (
-                kept.get("version") == snapshot.version
-                and _now() - datetime.fromisoformat(kept["measured_at"]) < NEWEST_TTL
-            )
-            if kept.get("measured_at")
-            else False
-        )
-        if not fresh:
-            kept = {
-                "version": snapshot.version,
-                "measured_at": _now().isoformat(),
-                **self._measure_newest(project_id),
-            }
-            with contextlib.suppress(Exception):  # measured again next time
-                self.artifacts.put_json(key, json.dumps(kept))
-        dates: dict[str, str] = kept.get("dates", {})
-        partitions: dict[str, dict[str, str]] = kept.get("partitions", {})
-        tables = []
-        for table in snapshot.tables:
-            update: dict[str, Any] = {}
-            if table.id in dates:
-                update["newest_date"] = dates[table.id]
-            newer = {
-                k: v
-                for k, v in partitions.get(table.id, {}).items()
-                if v > table.latest_partition.get(k, "")
-            }
-            if newer:
-                update["latest_partition"] = {**table.latest_partition, **newer}
-            tables.append(table.model_copy(update=update) if update else table)
-        return snapshot.model_copy(update={"tables": tables})
+        kept beside the project. Only a date no later than today is the newest, and it
+        never moves back: not to the one analysed, nor to one older than kept."""
+        return _with_newest(snapshot, self._newest(project_id, snapshot))
 
-    def _measure_newest(self, project_id: str) -> dict[str, Any]:
+    def _newest(self, project_id: str, snapshot: KnowledgeSnapshot) -> dict[str, dict[str, Any]]:
+        """table -> what was measured newest of it, for the tables of `snapshot` (the ones
+        its question may read), each measured again once stale: by one question at a
+        time, the others reading what it measured."""
+        key = f"projects/{project_id}/knowledge/newest.json"
+
+        def stored() -> dict[str, dict[str, Any]]:
+            with contextlib.suppress(Exception):  # not measured yet
+                return json.loads(self.artifacts.get_json(key))["tables"]
+            return {}
+
+        kept = stored()
+        if not any(_due(kept.get(t.id), snapshot.version) for t in snapshot.tables):
+            return kept
+        with _measuring(project_id):
+            kept = stored()  # measured while this question waited
+            due = {t.id for t in snapshot.tables if _due(kept.get(t.id), snapshot.version)}
+            if not due:
+                return kept
+            # What profiling each table scanned, as kept for this version of the knowledge.
+            profiled = {
+                t: e["profiled"]["bytes"]
+                for t, e in kept.items()
+                if t in due and e.get("profiled", {}).get("version") == snapshot.version
+            }
+            try:
+                measured = self._measure_newest(project_id, due, profiled)
+            except Exception:
+                log.warning("newest data of project %s not measured", project_id, exc_info=True)
+                measured = {t: {"failed": True} for t in due}
+            now = _now()
+            today = now.astimezone(LOCAL_ZONE).date()
+            kept = dict(kept)
+            for table in due:
+                before, got = kept.get(table, {}), measured.get(table, {})
+                entry = {
+                    "version": snapshot.version,
+                    "measured_at": now.isoformat(),
+                    **{
+                        k: got[k]
+                        for k in ("failed", "scanned_bytes", "too_large", "unsized")
+                        if k in got
+                    },
+                }
+                if "profiled_bytes" in got:
+                    entry["profiled"] = {
+                        "version": snapshot.version,
+                        "bytes": got["profiled_bytes"],
+                    }
+                if day := _newer_day(before.get("date"), got.get("date"), today):
+                    entry["date"] = day
+                if found := _newer_partition(before.get("partition"), got.get("partition"), today):
+                    entry["partition"] = found
+                kept[table] = entry
+            with contextlib.suppress(Exception):  # measured again next time
+                self.artifacts.put_json(key, json.dumps({"tables": kept}))
+            return kept
+
+    def _measure_newest(
+        self, project_id: str, only: set[str], profiled: dict[str, int | None]
+    ) -> dict[str, dict[str, Any]]:
+        """table -> the newest data of each table in `only`: its `partition` or `date`, the
+        bytes that scanned, or `failed`. A table with no dated partition is scanned only
+        when profiling it scanned no more than NEWEST_DAY_MAX_SCAN (`profiled_bytes`, read
+        from its profile unless `profiled` holds it): else `too_large`, or `unsized`
+        when no profile says."""
         whole = self.snapshot(project_id)
         run = self.sql_runner(project_id, whole)
         timed = {
             m.table: m.time_column for m in whole.metrics if m.time_column and m.status == "valid"
         }
+        today = _now().astimezone(LOCAL_ZONE).date()
 
-        def newest_partition(table: TableKnowledge) -> tuple[str, dict[str, str]]:
-            # What the table's partitions hold now, read from their metadata (the
+        def newest_partition(table: TableKnowledge) -> dict[str, Any]:
+            # The newest partition the table has now, read from its metadata (the
             # partitions table): a query the system writes itself, not a person's.
             source = self.sources.get(project_id, table.source_id)
-            found: dict[str, str] = {}
-            for key in table.temporal_partition_keys:
-                if key not in table.latest_partition or source is None:
-                    continue
-                newest = exp.alias_(exp.Max(this=col(None, key)), "newest")
-                sql = render(
-                    exp.select(newest).from_(table_ref(table.database, f"{table.name}$partitions"))
+            keys = _dated_keys(table)
+            if not keys or source is None:
+                return {}
+            values = [cast(col(None, k), "VARCHAR") for k in keys]
+            digits = [fragment("regexp_replace(:v, '[^0-9]', '')", v=v) for v in values]
+            dated = [
+                fragment(
+                    "regexp_like(:v, :format) AND substr(:d, 1, 8) <= :today",
+                    v=v,
+                    d=d,
+                    format=string(_DATED),
+                    today=string(today.strftime("%Y%m%d")),
                 )
-                try:
-                    rows = self.query_factory(source, lambda _: None)(sql).rows
-                except Exception:  # the metadata cannot be read here: as analysed
-                    continue
-                if rows and rows[0] and rows[0][0]:
-                    found[key] = str(rows[0][0])
-            return table.id, found
+                for v, d in zip(values, digits, strict=True)
+            ]
+            sql = render(
+                exp.select(
+                    *(exp.alias_(v, k, quoted=True) for v, k in zip(values, keys, strict=True))
+                )
+                .from_(table_ref(table.database, f"{table.name}$partitions"))
+                .where(all_of(dated))
+                .order_by(*(exp.Ordered(this=d, desc=True) for d in digits))
+                .limit(1)
+            )
+            try:
+                result = self.query_factory(source, lambda _: None)(sql)
+            except Exception as error:
+                log.warning(
+                    "newest partition of %s not measured (an Iceberg table's $partitions "
+                    "holds its keys in a row, not as columns): %s",
+                    table.id,
+                    error,
+                )
+                return {"failed": True}
+            log.info(
+                "newest partition of %s measured: %d bytes scanned", table.id, result.scanned_bytes
+            )
+            found = [
+                tuple(str(v) for v in row)
+                for row in result.rows
+                if len(row) == len(keys) and all(v is not None for v in row)
+            ]
+            newest = max((r for r in found if _dated_tuple(r, today)), key=_order, default=None)
+            return {
+                "scanned_bytes": result.scanned_bytes,
+                **({"partition": dict(zip(keys, newest, strict=True))} if newest else {}),
+            }
 
-        def newest_day(table: TableKnowledge) -> tuple[str, str | None]:
+        def newest_day(table: TableKnowledge) -> dict[str, Any]:
             column = timed.get(table.id) or next(
                 (c.name for c in table.columns if c.role == "time"), None
             )
-            if table.latest_partition or column is None:
-                return table.id, None
+            if column is None:
+                return {}
+            size = (
+                profiled[table.id] if table.id in profiled else self._profiled_bytes(whole, table)
+            )
+            if size is None:
+                log.info("newest day of %s not measured: no profile says its size", table.id)
+                return {"unsized": True, "profiled_bytes": None}
+            if size > NEWEST_DAY_MAX_SCAN:
+                log.info(
+                    "newest day of %s not measured: its profile scanned %d bytes", table.id, size
+                )
+                return {"too_large": size, "profiled_bytes": size}
             day = as_day(table, column, col(None, column))
             latest = exp.cast(exp.Max(this=day), "VARCHAR", dialect="trino")
             sql = render(
-                exp.select(exp.alias_(latest, "newest")).from_(
-                    table_ref(table.database, table.name)
-                )
+                exp.select(exp.alias_(latest, "newest"))
+                .from_(table_ref(table.database, table.name))
+                .where(exp.LTE(this=day.copy(), expression=cast(string(today.isoformat()), "DATE")))
             )
             try:
-                found = run(table.id, sql).rows
-            except Exception:  # a table that cannot be read says nothing
-                return table.id, None
-            return table.id, (found[0][0] if found and found[0] else None)
+                result = run(table.id, sql)
+            except Exception as error:
+                log.warning("newest day of %s not measured: %s", table.id, error)
+                return {"failed": True}
+            log.info("newest day of %s measured: %d bytes scanned", table.id, result.scanned_bytes)
+            found = result.rows[0][0] if result.rows and result.rows[0] else None
+            return {
+                "scanned_bytes": result.scanned_bytes,
+                "profiled_bytes": size,
+                **({"date": found} if found else {}),
+            }
+
+        def newest(table: TableKnowledge) -> tuple[str, dict[str, Any]]:
+            return table.id, newest_partition(table) if table.latest_partition else newest_day(
+                table
+            )
 
         with ThreadPoolExecutor(max_workers=4) as pool:
-            dates = {t: d for t, d in pool.map(newest_day, whole.tables) if d}
-            partitions = {
-                t: p
-                for t, p in pool.map(
-                    newest_partition, [t for t in whole.tables if t.latest_partition]
-                )
-                if p
-            }
-        return {"dates": dates, "partitions": partitions}
+            return dict(pool.map(newest, [t for t in whole.tables if t.id in only]))
+
+    def _profiled_bytes(self, snapshot: KnowledgeSnapshot, table: TableKnowledge) -> int | None:
+        """What profiling `table` scanned: every column it could read, so at least what
+        reading one of them again costs. None: no profile of it is kept."""
+        for run in snapshot.analysis_runs:
+            key = profile_path(
+                snapshot.project_id, table.source_id, run, table.database, table.name
+            )
+            with contextlib.suppress(Exception):  # another source's run
+                profile = json.loads(self.artifacts.get_json(key))
+                # A profile that failed read nothing of the table: it says no size.
+                if profile.get("status") in {"profiled", "partial"}:
+                    return int(profile["scanned_bytes"])
+                return None
+        return None
 
     def later(
         self, project_id: str, scope: DataScope, history: list[dict[str, str]] | None = None
@@ -533,12 +633,125 @@ class QuestionRunner:
         return run
 
 
-# How long the newest data measured of a project's tables is taken as it is.
+# How long the newest data measured of a project's tables is taken as it is; a
+# measurement that failed, only until it is tried again.
 NEWEST_TTL = timedelta(hours=1)
+NEWEST_RETRY = timedelta(minutes=5)
+# A table with no dated partition is read whole for its newest day, once an hour: past
+# this (what profiling it scanned), it is not, and an answer reading it says so.
+NEWEST_DAY_MAX_SCAN = 10 * 1024**3
+
+# A temporal partition value (profile.py's), as a regular expression Athena reads.
+_DATED = TEMPORAL_PARTITION.pattern.replace("\\d", "[0-9]")
+
+_measurements: dict[str, threading.Lock] = {}
+_measurements_lock = threading.Lock()
 
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def _due(entry: dict[str, Any] | None, version: int) -> bool:
+    """Whether a table's newest is to be measured now: never measured, measured for
+    another version, an hour ago, or a few minutes after it failed."""
+    if not entry or entry.get("version") != version or not entry.get("measured_at"):
+        return True
+    age = _now() - datetime.fromisoformat(entry["measured_at"])
+    return age >= (NEWEST_RETRY if entry.get("failed") else NEWEST_TTL)
+
+
+def _measuring(project_id: str) -> threading.Lock:
+    """The lock one measurement of a project's newest data holds at a time."""
+    with _measurements_lock:
+        return _measurements.setdefault(project_id, threading.Lock())
+
+
+def _with_newest(
+    snapshot: KnowledgeSnapshot, newest: dict[str, dict[str, Any]]
+) -> KnowledgeSnapshot:
+    today = _now().astimezone(LOCAL_ZONE).date()
+    tables = []
+    for table in snapshot.tables:
+        entry = newest.get(table.id, {})
+        update: dict[str, Any] = {}
+        day = entry.get("date")
+        if day and _not_after(day, today):
+            update["newest_date"] = day
+        keys = _dated_keys(table)
+        found = _partition(entry.get("partition") or {}, keys, today)
+        if found and _order(found) > _order([table.latest_partition[k] for k in keys]):
+            update["latest_partition"] = {
+                **table.latest_partition,
+                **dict(zip(keys, found, strict=True)),
+            }
+        tables.append(table.model_copy(update=update) if update else table)
+    return snapshot.model_copy(update={"tables": tables})
+
+
+def _with_unmeasured(
+    found: Answer, snapshot: KnowledgeSnapshot, newest: dict[str, dict[str, Any]]
+) -> Answer:
+    """`found`, saying which table it read had its newest day not measured: too large,
+    or of a size no profile says."""
+    try:
+        read = read_only_tables(found.sql) if found.sql else set()
+    except NotReadOnly:
+        return found
+    said = []
+    for table in snapshot.tables:
+        entry = newest.get(table.id, {})
+        if table.id not in read:
+            continue
+        name = table.label or table.name
+        if entry.get("too_large"):
+            size = str(round(entry["too_large"] / 1024**3))
+            said.append(note("period.newest_unmeasured", table=name, size=size))
+        elif entry.get("unsized"):
+            said.append(note("period.newest_unsized", table=name))
+    return found.model_copy(update={"notes": [*found.notes, *said]}) if said else found
+
+
+def _dated_keys(table: TableKnowledge) -> list[str]:
+    return [k for k in table.temporal_partition_keys if k in table.latest_partition]
+
+
+def _order(values: Sequence[str]) -> tuple[str, ...]:
+    """Partition values as the times they name, whether written with separators or not."""
+    return tuple(re.sub(r"\D", "", v) for v in values)
+
+
+def _not_after(value: str, today: date) -> bool:
+    """A date or time written with or without separators, no later than `today`."""
+    return re.sub(r"\D", "", value)[:8] <= today.strftime("%Y%m%d")
+
+
+def _dated_tuple(values: Sequence[str], today: date) -> bool:
+    return all(TEMPORAL_PARTITION.match(v) and _not_after(v, today) for v in values)
+
+
+def _partition(kept: dict[str, str], keys: list[str], today: date) -> tuple[str, ...] | None:
+    """The partition kept over `keys`, if it names each and is a date no later than today."""
+    if not keys or any(k not in kept for k in keys):
+        return None
+    found = tuple(kept[k] for k in keys)
+    return found if _dated_tuple(found, today) else None
+
+
+def _newer_day(before: str | None, now: str | None, today: date) -> str | None:
+    """The newer of two newest days, of the ones no later than today."""
+    days = [d for d in (before, now) if d and _not_after(d, today)]
+    return max(days, key=lambda d: re.sub(r"\D", "", d)) if days else None
+
+
+def _newer_partition(
+    before: dict[str, str] | None, now: dict[str, str] | None, today: date
+) -> dict[str, str] | None:
+    """The newer of two newest partitions over the same keys, of the ones that are dated
+    no later than today; a partition over other keys (a table analysed again) is now's."""
+    keys = list(now or before or {})
+    kept = [p for p in (before, now) if p and list(p) == keys and _partition(p, keys, today)]
+    return max(kept, key=lambda p: _order(list(p.values()))) if kept else None
 
 
 def _with_rules(
