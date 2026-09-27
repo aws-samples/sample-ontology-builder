@@ -13,12 +13,13 @@ the dates is measured (a pending definition, not a 1.1 defect).
 import functools
 import json
 import os
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
 from hypothesis import HealthCheck, Phase, assume, given, seed, settings
 from hypothesis import strategies as st
+from hypothesis.database import DirectoryBasedExampleDatabase
 
 from knoria_core.query.compiler import CompileError
 from knoria_core.query.settle import settle
@@ -43,26 +44,40 @@ pytestmark = [
     pytest.mark.oracle,
     pytest.mark.skipif(not ON, reason="the M0 oracle runs with KNORIA_ORACLE=1"),
 ]
-# Every run draws the same examples: one fixed seed (KNORIA_ORACLE_SEED, default 0), so
-# a failure replays by running again with it. A failing example is written, as each
-# relation asked it, to KNORIA_ORACLE_FAILURES (a file per test and seed).
-SEED = int(os.environ.get("KNORIA_ORACLE_SEED", "0"))
-FAILURES = Path(os.environ.get("KNORIA_ORACLE_FAILURES", "/tmp/knoria-oracle-failures"))
+# Two ways to run, both replayable:
+# - KNORIA_ORACLE_SEED=n: every run draws the same examples from seed n (the hunt over
+#   seeds; Hypothesis keeps no example database for a seeded run, by its design);
+# - unset (the local gate): Hypothesis's example database (.hypothesis/examples,
+#   gitignored) keeps each failing example and replays it first on the next run.
+# Either way a failing example is written as each relation asked it, with the knowledge
+# and rows it ran on, to KNORIA_ORACLE_FAILURES (docs/local/oracle-failures, gitignored:
+# a file per test and seed, and a line in seeds.log), which oracle/replay.py reads back.
+ROOT = Path(__file__).parents[4]
+SEEDED = os.environ.get("KNORIA_ORACLE_SEED")
+SEED = int(SEEDED) if SEEDED is not None else None
+FAILURES = Path(os.environ.get("KNORIA_ORACLE_FAILURES", str(ROOT / "docs/local/oracle-failures")))
 _SETTINGS = settings(
     max_examples=int(os.environ.get("KNORIA_ORACLE_METAMORPHIC", "150")),
     deadline=None,
-    database=None,
+    database=DirectoryBasedExampleDatabase(ROOT / ".hypothesis/examples"),
+    print_blob=True,
     suppress_health_check=list(HealthCheck),
     # Shrinking this grammar takes minutes; KNORIA_ORACLE_SHRINK=1 turns it on.
-    phases=[Phase.generate, *([Phase.shrink] if os.environ.get("KNORIA_ORACLE_SHRINK") else [])],
+    phases=[
+        Phase.reuse,
+        Phase.generate,
+        *([Phase.shrink] if os.environ.get("KNORIA_ORACLE_SHRINK") else []),
+    ],
 )
+_LOGGED: set[str] = set()
 # The specs one example asked, in order, and the world they ran on (written on failure).
 _ASKED: list[dict] = []
 _WORLD: list = []
 
 
 def RUNS(test):
-    return seed(SEED)(_SETTINGS(test))
+    ran = _SETTINGS(test)
+    return seed(SEED)(ran) if SEED is not None else ran
 
 
 def recorded(test):
@@ -77,9 +92,10 @@ def recorded(test):
             return test(*args, **kwargs)
         except AssertionError as failure:
             FAILURES.mkdir(parents=True, exist_ok=True)
-            out = FAILURES / f"{test.__name__}-seed{SEED}.json"
+            out = FAILURES / f"{test.__name__}-seed{SEED if SEED is not None else 'db'}.json"
             said = {
                 "test": test.__name__,
+                "relation": (test.__doc__ or "").strip().splitlines()[0] if test.__doc__ else "",
                 "seed": SEED,
                 "compiler": os.environ.get("KNORIA_ORACLE_COMPILER", "phase1"),
                 "failure": str(failure)[:2000],
@@ -88,6 +104,12 @@ def recorded(test):
                 "rows": _WORLD[-1].rows if _WORLD else None,
             }
             out.write_text(json.dumps(said, ensure_ascii=False, indent=1, default=str))
+            if test.__name__ not in _LOGGED:  # once a run: shrinking fails it again
+                _LOGGED.add(test.__name__)
+                with (FAILURES / "seeds.log").open("a", encoding="utf-8") as log:
+                    stamp = datetime.now(UTC).isoformat(timespec="seconds")
+                    drawn = f"seed={SEED}" if SEED is not None else "seed=database"
+                    log.write(f"{stamp}\t{test.__name__}\t{drawn}\t{said['compiler']}\t{out}\n")
             raise
 
     return run
