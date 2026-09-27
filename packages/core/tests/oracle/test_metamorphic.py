@@ -1,0 +1,253 @@
+"""§5.2 item 4: metamorphic relations, checked on the compiled SQL alone (DuckDB), no
+interpreter in the verdict. M1-M8 of the doc, and M9: a figure read back along time
+(previous, moving average) leaves every other figure as it was.
+
+Carries the `oracle` marker (KNORIA_ORACLE=1): M1, M8 and M9 fail on the current
+compiler (M8a, k_gap, H3).
+"""
+
+import os
+from datetime import date
+
+import pytest
+from hypothesis import HealthCheck, Phase, assume, given, settings
+from hypothesis import strategies as st
+
+from knoria_core.query.compiler import CompileError
+from knoria_core.query.settle import settle
+from knoria_core.query.spec import Condition, Dimension, Measure, Period, QuerySpec
+from oracle.causes import without_lookback
+from oracle.engine import execute, same
+from oracle.generator import (
+    DAILY,
+    LOGINS,
+    PAY,
+    PLAYERS,
+    DrawChooser,
+    _lookback,
+    _measure,
+    example,
+    world,
+)
+from oracle.interpreter import Data, kept_by_rules
+
+ON = os.environ.get("KNORIA_ORACLE") == "1"
+pytestmark = [
+    pytest.mark.oracle,
+    pytest.mark.skipif(not ON, reason="the M0 oracle runs with KNORIA_ORACLE=1"),
+]
+RUNS = settings(
+    max_examples=int(os.environ.get("KNORIA_ORACLE_METAMORPHIC", "150")),
+    deadline=None,
+    database=None,
+    suppress_health_check=list(HealthCheck),
+    # Shrinking this grammar takes minutes; KNORIA_ORACLE_SHRINK=1 turns it on.
+    phases=[Phase.generate, *([Phase.shrink] if os.environ.get("KNORIA_ORACLE_SHRINK") else [])],
+)
+
+
+def _empty_lists(spec) -> bool:
+    """An empty value list crashes the compiler today (M8b, the differential suite's);
+    the relations here are about the rest."""
+    text = spec.model_dump_json()
+    return '"value":[]' in text.replace(" ", "")
+
+
+def answer(w, spec):
+    assume(not _empty_lists(spec))
+    try:
+        got, _, _ = execute(w.snapshot, spec, w.rows)
+    except CompileError:
+        assume(False)
+    return got
+
+
+def total(rows, column=-1) -> float:
+    return sum(float(r[column] or 0) for r in rows)
+
+
+def q(**fields) -> QuerySpec:
+    return QuerySpec(answerable=True, **fields)
+
+
+COUNT_PAY = Measure(table=PAY, aggregation="count", label="건수")
+SUM_PAY = Measure(table=PAY, aggregation="sum", column="amt", label="매출")
+CODES = [(PAY, "platform", "aos"), (PAY, "status", "PAID"), (PLAYERS, "country", "KR")]
+
+
+@RUNS
+@given(
+    st.data(),
+    st.sampled_from(CODES),
+    st.sampled_from([None, (date(2026, 7, 1), date(2026, 7, 31))]),
+)
+def test_m1_equals_and_not_equals_make_the_whole(data, code, period):
+    """M1 (§2.3): `= v` + `!= v` = everything, NULL rows included."""
+    w = world(DrawChooser(data.draw))
+    table, column, value = code
+    p = Period(start=period[0], end=period[1]) if period else None
+    whole = answer(w, q(measures=[COUNT_PAY], period=p))
+    parts = [
+        answer(
+            w,
+            q(
+                measures=[COUNT_PAY],
+                period=p,
+                filters=[Condition(table=table, column=column, op=op, value=value)],
+            ),
+        )
+        for op in ("=", "!=")
+    ]
+    assert total(parts[0]) + total(parts[1]) == total(whole)
+
+
+BREAKDOWNS = [
+    Dimension(table=PAY, column="platform", label="플랫폼"),
+    Dimension(table=PLAYERS, column="country", label="국가"),
+    Dimension(table=PAY, column="paid_on", label="월", time_grain="month"),
+    Dimension(table=PLAYERS, column="signup_on", label="가입월", time_grain="month"),
+]
+
+
+@RUNS
+@given(st.data(), st.sampled_from(BREAKDOWNS), st.sampled_from([COUNT_PAY, SUM_PAY]))
+def test_m2_an_additive_figure_by_a_breakdown_sums_to_its_total(data, dim, measure):
+    """M2: the groups of an additive figure add up to the figure with no breakdown."""
+    w = world(DrawChooser(data.draw))
+    p = Period(start=date(2026, 6, 1), end=date(2026, 8, 31))
+    whole = answer(w, q(measures=[measure], period=p))
+    split = answer(w, q(measures=[measure], dimensions=[dim], period=p))
+    assert same(total(split), total(whole))
+
+
+def _keyed(rows, keys: int, column: int) -> dict:
+    return {tuple(r[:keys]): r[column] for r in rows}
+
+
+@RUNS
+@given(st.data())
+def test_m3_adding_a_figure_changes_no_other(data):
+    """M3: a figure's values do not move when another figure is asked beside it."""
+    c = DrawChooser(data.draw)
+    w = world(c)
+    table = c.pick([PAY, LOGINS, DAILY])
+    a, b = _measure(c, w, table, set()), _measure(c, w, table, set())
+    dims = [c.pick([*BREAKDOWNS[1:2], Dimension(table=table, column="player_id", label="id")])]
+    p = Period(start=date(2026, 6, 1), end=date(2026, 8, 31)) if c.chance(0.5) else None
+    alone = answer(w, q(measures=[a], dimensions=dims, period=p))
+    both = answer(w, q(measures=[a, b], dimensions=dims, period=p))
+    beside = _keyed(both, 1, 1)
+    for key, value in _keyed(alone, 1, 1).items():
+        assert key in beside and same(value, beside[key]), key
+
+
+@RUNS
+@given(st.data())
+def test_m4_the_order_of_the_figures_changes_only_the_columns(data):
+    """M4: measures in another order give the same values in other columns."""
+    c = DrawChooser(data.draw)
+    w = world(c)
+    table = c.pick([PAY, LOGINS])
+    a, b = _measure(c, w, table, set()), _measure(c, w, table, set())
+    dims = [BREAKDOWNS[1]]
+    ab = answer(w, q(measures=[a, b], dimensions=dims))
+    ba = answer(w, q(measures=[b, a], dimensions=dims))
+    first = {r[0]: (r[1], r[2]) for r in ab}
+    second = {r[0]: (r[2], r[1]) for r in ba}
+    assert first.keys() == second.keys(), (ab, ba)
+    for key, pair in first.items():
+        assert all(same(x, y) for x, y in zip(pair, second[key], strict=True)), (
+            key,
+            ab,
+            ba,
+            [m.model_dump(exclude_defaults=True) for m in (a, b)],
+        )
+
+
+@RUNS
+@given(st.data())
+def test_m5_settling_twice_is_settling_once(data):
+    """M5: settle is idempotent."""
+    ex = example(DrawChooser(data.draw))
+    once = settle(ex.world.snapshot, ex.spec)
+    assert settle(ex.world.snapshot, once) == once
+
+
+@RUNS
+@given(
+    st.data(),
+    st.sampled_from([COUNT_PAY, SUM_PAY, Measure(metric="o.logins.logins", label="접속")]),
+)
+def test_m6_two_halves_of_a_period_add_up_to_the_period(data, measure):
+    """M6: an additive figure over [a, m] plus (m, b] is the figure over [a, b]."""
+    w = world(DrawChooser(data.draw))
+    whole = answer(
+        w, q(measures=[measure], period=Period(start=date(2026, 6, 1), end=date(2026, 8, 31)))
+    )
+    first = answer(
+        w, q(measures=[measure], period=Period(start=date(2026, 6, 1), end=date(2026, 7, 5)))
+    )
+    second = answer(
+        w, q(measures=[measure], period=Period(start=date(2026, 7, 6), end=date(2026, 8, 31)))
+    )
+    assert same(total(first) + total(second), total(whole))
+
+
+@RUNS
+@given(st.data())
+def test_m7_a_snapshot_s_distinct_subjects_never_shrink_as_the_period_widens(data):
+    """M7: count_distinct over a snapshot's days grows with the period."""
+    w = world(DrawChooser(data.draw))
+    m = Measure(table=DAILY, aggregation="count_distinct", column="player_id", label="유저")
+    narrow = answer(w, q(measures=[m], period=Period(start=date(2026, 7, 1), end=date(2026, 7, 5))))
+    wide = answer(w, q(measures=[m], period=Period(start=date(2026, 6, 1), end=date(2026, 8, 31))))
+    assert total(wide) >= total(narrow)
+
+
+def _without_ruled_rows(w):
+    """The rows a table rule leaves out (own or inherited), deleted; the parents kept."""
+    data = Data(w.snapshot, w.rows)
+    rows = dict(w.rows)
+    for t in (PAY, LOGINS, DAILY):
+        names = [c.name for c in w.snapshot.table(t).columns]
+        rows[t] = [r for r in w.rows[t] if kept_by_rules(data, t, dict(zip(names, r, strict=True)))]
+    return rows
+
+
+@RUNS
+@given(st.data())
+def test_m8_deleting_the_rows_a_rule_leaves_out_changes_nothing(data):
+    """M8 (k_gap class): gaps, funnels, rows_in and figures are the same without the rows
+    the rules exclude."""
+    ex = example(DrawChooser(data.draw))
+    w = ex.world
+    kept = type(w)(**{**w.__dict__, "rows": _without_ruled_rows(w)})
+    before = answer(w, ex.spec)
+    after = answer(kept, ex.spec)
+    assert sorted(map(repr, before)) == sorted(map(repr, after)), ex.spec
+
+
+@RUNS
+@given(st.data())
+def test_m9_a_figure_read_back_along_time_leaves_every_other_value(data):
+    """M9: adding previous or moving_average leaves every other value, share and rank
+    included, where it was."""
+    c = DrawChooser(data.draw)
+    w = world(c)
+    spec = _lookback(c, w, set())
+    plain = without_lookback(spec)
+    assume(plain is not None and spec.top is None)
+    full = answer(w, spec)
+    reduced = answer(w, plain)
+    keys = len(spec.dimensions)
+    back = [
+        i
+        for i, m in enumerate(spec.measures)
+        if m.derive and m.derive.op in ("previous", "moving_average", "change_rate")
+    ]
+    others = [i for i in range(len(spec.measures)) if i not in back]
+    wide = {tuple(r[:keys]): [r[keys + i] for i in others] for r in full}
+    for r in reduced:
+        key = tuple(r[:keys])
+        assert key in wide, key
+        assert all(same(x, y) for x, y in zip(r[keys:], wide[key], strict=True)), key
