@@ -624,6 +624,13 @@
 | c1fc002(얇은 스케치 정확 조회 시도)를 닫음 | p12-link가 이름 게이트와 측정을 붙여 같은 일을 한다. linkbench의 알려진 한계 테스트가 recall 0 → 1.0, precision 1.0 | – |
 | 재분석 후보를 승격한 뒤 되돌리는 명령(미리 적어 둠) | 승격은 바꾼 버전을 기록해, 그 버전을 다시 promote하면 된다 | `uv run python scripts/knoria_ops.py promote project-316b2e59f80a 22 --reason "rollback: candidate reverted"`, `... promote project-9546a7b3cec4 6 --reason "rollback: candidate reverted"`. 그 사이 다른 버전이 발행됐으면 `--force` 전에 diff-versions로 확인 |
 
+### 사용자 전달 사항
+사용자가 돌아오면 전할 것(고객에게 알릴 것 포함).
+
+- 고객 데이터: 코드 사전 테이블의 파티션 하나가 ORC 파일에 날짜 컬럼 하나를 STRING으로 쓰는데 카탈로그는 bigint다(HIVE_BAD_DATA). 그 파티션을 읽는 측정만 실패하고 분석은 계속된다. 고객에게 알릴 항목(테이블·파티션 이름은 docs/local/analysis-artifacts의 해당 실행 기록에 있다).
+- 평가 gold 중 `csv-s11.jsonl`(리텐션 3문항)은 빌더(Claude)가 사용자 부재 중 쓴 것이다(gold_by에 표시). 독립 gold가 아니다.
+- 확인 필요: 로그인한 콘솔에서 CSP 위반이 없는지, report-to 전달, push 시점.
+
 ### 하드코딩 점검 — 의미를 정하는 값·이름 목록
 특정 데이터베이스에 맞춘 값이나 이름으로 의미를 정하는 곳을 코드 전체에서 찾았다. 측정으로 정할 수 있는 것은
 측정으로 바꾸고, 사람이 확인하는 제안 흐름에 태운다.
