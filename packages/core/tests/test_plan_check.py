@@ -10,9 +10,12 @@ import pytest
 from sqlglot import exp
 
 from knoria_core.query.plan import compile_plan
+from knoria_core.query.plan.bound import Additivity
 from knoria_core.query.plan.check import (
     check_i1,
     check_i2,
+    check_i3,
+    check_i5,
     check_i6,
     check_i8,
     check_i9,
@@ -254,6 +257,56 @@ def derived_plan(*derived, dimensions=(BY_MONTH,), measures=None, **fields):
     return bound, plan_derived(bound)
 
 
+def test_i3_the_parts_a_lookback_combines_are_alike_but_for_their_periods():
+    _, plan = derived_plan(
+        Measure(label="직전", derive=Derived(op="previous", of=0)),
+        period=JULY.model_copy(update={"column": ORDERED_ON}),
+    )
+    check_i3(plan)
+    [combine] = [n for n in walk(plan) if isinstance(n, Combine)]
+    question, earlier = combine.parts
+    rule = next(n for n in walk(earlier) if isinstance(n, Filter) and n.scope == "rule")
+    loose = _anywhere(plan, rule, rule.input)
+    assert "rules and conditions" in bug("bug.combine", check_i3, loose).text
+    period = next(
+        n
+        for n in walk(earlier)
+        if isinstance(n, Filter) and isinstance(n.predicate, InPeriod) and n.scope == "row"
+    )
+    overlapping = replace(period, predicate=replace(period.predicate, end=JULY.end))
+    assert "overlap" in bug("bug.combine", check_i3, _anywhere(plan, period, overlapping)).text
+    grouped = question.input
+    other = replace(grouped, grain=grouped.grain[:0])
+    assert "grain" in bug("bug.combine", check_i3, _anywhere(plan, grouped, other)).text
+
+
+def test_i5_a_figure_that_does_not_add_up_is_not_shared_run_or_summed():
+    share = Measure(label="비중", derive=Derived(op="share", of=0))
+    _, plan = derived_plan(
+        share, dimensions=[Dimension(table="dw.orders", column="status", label="s")]
+    )
+    check_i5(plan)
+    grouped = next(n for n in walk(plan) if isinstance(n, Aggregate))
+    [summed] = grouped.measures
+    averaged = replace(
+        summed, measure=replace(summed.measure, additivity=Additivity("non_additive"))
+    )
+    lost = _anywhere(plan, grouped, replace(grouped, measures=(averaged,)))
+    bug("bug.additive", check_i5, lost)
+    # A count that does not add up along its day (a snapshot's) run along that day.
+    running = Measure(label="누적", derive=Derived(op="running_total", of=0))
+    counted = Measure(table="dw.orders", aggregation="count", label="건수")
+    _, plan = derived_plan(
+        running, measures=[counted], period=JULY.model_copy(update={"column": ORDERED_ON})
+    )
+    check_i5(plan)
+    grouped = next(n for n in walk(plan) if isinstance(n, Aggregate))
+    [rows] = grouped.measures
+    semi = replace(rows.measure, additivity=Additivity("semi_additive", "ordered_on"))
+    along = _anywhere(plan, grouped, replace(grouped, measures=(replace(rows, measure=semi),)))
+    bug("bug.additive", check_i5, along)
+
+
 def _derived_refusals() -> set[str]:
     """Every refusal of a figure made from aggregated ones, made once."""
     orders = "dw.orders"
@@ -323,6 +376,8 @@ def _bugs() -> set[str]:
         "bug.partition",
         "bug.output_type",
         "bug.node",
+        "bug.combine",
+        "bug.additive",
     }
 
 

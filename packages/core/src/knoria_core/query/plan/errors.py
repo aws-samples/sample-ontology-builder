@@ -108,6 +108,8 @@ _KO = {
     "bug.note": "의미를 바꾼 노드 {node}에 노트가 없습니다.",
     "bug.partition": "{table}의 파티션을 거르지도, 전체 읽기를 밝히지도 않았습니다.",
     "bug.output_type": "출력 {output}의 SQL 타입이 선언({declared})과 다릅니다: {lowered}",
+    "bug.combine": "합치는 계산들의 {detail}이(가) 서로 다릅니다.",
+    "bug.additive": "{measure}: 더할 수 없는 값을 {what}(으)로 다시 더합니다.",
     "bug.node": "{node}: {detail}",
 }
 
