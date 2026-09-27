@@ -133,6 +133,9 @@ _KO = {
     "empty.after_newest": (
         "{table}의 데이터는 {newest}까지라, 그 뒤 기간의 값은 0이 아니라 빈칸입니다."
     ),
+    "empty.before_earliest": (
+        "{table}의 데이터는 {earliest}부터라, 그 앞 기간의 값은 0이 아니라 빈칸입니다."
+    ),
     "groups.lookback_only": (
         "{names}은(는) 질문 기간에 행이 없어 뺐습니다. 기간을 {start}부터로 잡으면 보입니다."
     ),
@@ -192,6 +195,14 @@ _KO = {
     ),
     "date.form_unmeasured": (
         "{column}의 날짜 형식을 재지 않아 YYYY-MM-DD와 YYYYMMDD 두 형식으로 읽었습니다."
+    ),
+    "point.none": (
+        "{table}에서 {conditions}인 행이 없어 기준 시점({column})을 찾지 못했습니다. 조건의 "
+        "값을 카탈로그에서 확인하고 다시 답하세요."
+    ),
+    "point.none_any": (
+        "{table}에 {column} 값이 있는 행이 없어 기준 시점을 찾지 못했습니다. 다른 기준 날짜로 "
+        "다시 답하세요."
     ),
     "answer.retried": "첫 해석이 실패해 다시 해석했습니다: {reason}",
     "answer.truncated": (

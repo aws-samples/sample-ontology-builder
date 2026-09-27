@@ -102,7 +102,7 @@ class CsvImportPipeline:
 
     def prepare(self, event: dict[str, Any]) -> dict[str, Any]:
         source = self._source(event)
-        self.warehouse.ensure_database(source.config.glue_database)
+        self.warehouse.ensure_database(source.config.glue_database, source.project_id)
         return {
             "tables": [
                 {**_ids(source), "table_name": t.table_name}
@@ -139,13 +139,14 @@ class CsvImportPipeline:
                 table.spec,
                 self.warehouse.location(raw_prefix),
                 table.delimiter,
-            )
+            ),
+            source.project_id,
         )
         try:
             lossy_sql = lossy_rows_sql(database, raw_table, table.spec)
             lossy: dict[str, int] = {}
             if lossy_sql:
-                result = self.warehouse.query(lossy_sql)
+                result = self.warehouse.query(lossy_sql, source.project_id)
                 lossy = {
                     name: int(value or 0)
                     for name, value in zip(result.columns, result.rows[0], strict=True)
@@ -170,7 +171,8 @@ class CsvImportPipeline:
                     table.table_name,
                     table.spec,
                     self.warehouse.location(data_prefix),
-                )
+                ),
+                source.project_id,
             )
         finally:
             self.warehouse.drop_table(database, raw_table)

@@ -1,16 +1,50 @@
 """Operator commands against the deployed stack, using the same code paths as the API.
 
     uv run python scripts/knoria_ops.py sources
-    uv run python scripts/knoria_ops.py analyze <project_id> <source_id> [--wait]
+    uv run python scripts/knoria_ops.py analyze <project_id> <source_id> [--wait] [--candidate]
     uv run python scripts/knoria_ops.py run <project_id> <run_id>
     uv run python scripts/knoria_ops.py republish <project_id> <run_id>
     uv run python scripts/knoria_ops.py ask <project_id> "<question>" ["<question>" ...]
     uv run python scripts/knoria_ops.py live-env   # env for a local API over deployed data
     uv run python scripts/knoria_ops.py evaluate <project_id> <cases.jsonl> [--out results.json]
+        [--version <n>]
+    uv run python scripts/knoria_ops.py probe <project_id> [--out r.json] [--version <n>]
+    uv run python scripts/knoria_ops.py replay <report.json> [--version <n>] [--cases c.jsonl]
+        [--out replay.json]
+    uv run python scripts/knoria_ops.py versions <project_id>
+    uv run python scripts/knoria_ops.py diff-versions <project_id> <a> <b>
+    uv run python scripts/knoria_ops.py compare-versions <project_id> <active> <candidate>
+    uv run python scripts/knoria_ops.py promote <project_id> <version> --reason "<why>"
+        [--evaluation <key> ...] [--compare <active-key> <candidate-key>] [--by <who>]
+        [--force]
+    uv run python scripts/knoria_ops.py discard <project_id> <version> --reason "<why>"
     uv run python scripts/knoria_ops.py gold-sheet <questions.json|jsonl> --out <cases.jsonl>
     uv run python scripts/knoria_ops.py accept-proposal <project_id> <metric_id> [--by <who>]
     uv run python scripts/knoria_ops.py golden-capture <project_id>... --out <capture.jsonl>
     uv run python scripts/knoria_ops.py document <project_id> <file> [--by <sub>]
+    uv run python scripts/knoria_ops.py csp-reports [--hours 24]   # read-only: Logs Insights
+    uv run python scripts/knoria_ops.py leftovers [--out docs/local/deletion-dryrun-<date>.txt]
+    uv run python scripts/knoria_ops.py delete-leftovers --from <dry-run .txt|.json> [--confirm]
+
+`leftovers` only reads: what projects that are not active left in each store, written
+as a report (.txt) and the exact list the deletion takes (.json beside it), both under
+a gitignored folder since they name the customer's files and tables.
+`delete-leftovers --confirm` deletes exactly what that list names, nothing it does not.
+
+replay compiles the QuerySpecs an evaluation (or probe) report kept with the deployed
+code, over the knowledge version the report read (or --version), runs them read-only
+within the question scan limit, and compares each with the recorded answer and the gold
+run now: "same spec, different result" is what changed since the report. A report that
+kept no gold SQL takes it from --cases.
+
+A candidate (analyze --candidate) is published beside the active version: questions keep
+the active one while evaluate/probe --version read the candidate. promote makes it active
+and keeps the version it replaced, which promoting again rolls back to; it refuses when a
+version was published since the candidate was made (republish its run first), unless
+--force. discard marks it discarded; its files stay. compare-versions scores the active
+version's evaluation and the candidate's under one condition (Ontop excluded: a candidate
+is evaluated without it), from report files or their S3 keys; promote --compare keeps that
+comparison, its condition included, in the promotion record.
 
 An evaluation case is one JSON line: {"id", "question", "gold_sql", "gold_by", "as_of",
 "tags", "notes"} (docs/EVALUATION.md). A case without gold_sql is listed, not scored.
@@ -22,6 +56,7 @@ on exactly what the API sees. Runs with the operator's AWS credentials (AWS_PROF
 import argparse
 import json
 import os
+import subprocess
 import sys
 import time
 
@@ -60,6 +95,154 @@ def load_deployed_settings() -> None:
     os.environ.update({k: v for k, v in env.items() if k.startswith("KNORIA_")})
 
 
+def _mark(value) -> str:
+    return "-" if value is None else ("=" if value else "X")
+
+
+def replay_lines(report: dict) -> str:
+    """A replay per case: spec hash, SQL and result as recorded (= same, X differs, -
+    unknown), the gold now, and what it scanned."""
+    lines = ["spec sql result gold pin | id                         status          bytes"]
+    for case in report["cases"]:
+        scanned = case["answer_scanned_bytes"] + case["gold_scanned_bytes"]
+        marks = [_mark(case[k]) for k in ("same_spec", "same_sql", "same_result")]
+        gold = "-" if case["match"] is None else ("O" if case["match"] else "X")
+        pin = "P" if case.get("pinned") else "-"
+        lines.append(
+            f"  {marks[0]}   {marks[1]}    {marks[2]}     {gold}   {pin}  | {case['id']:<26} "
+            f"{case['status']:<15} {scanned / 1e6:>9.1f} MB {case['message'][:60]}"
+        )
+    scanned = report["scanned_bytes"]
+    if report.get("unpinned_cases"):
+        lines.append(
+            f"{report['unpinned_cases']} case(s) kept no pins: read on today's clock, "
+            "so a different result may be the data, not the code"
+        )
+    lines.append(
+        f"regressions (pinned, same spec, other SQL or result): {report.get('regressions', 0)}"
+    )
+    lines.append(
+        f"same spec, different result: {report['same_spec_different_result']}"
+        f" of {len(report['cases'])}"
+        f" (knowledge v{report['knowledge_version']}, {report.get('key', '')})"
+    )
+    lines.append(
+        f"Scanned: answers {scanned['answer'] / 1e9:.3f} GB, gold {scanned['gold'] / 1e9:.3f} GB"
+    )
+    return "\n".join(lines)
+
+
+def ignored(path: str) -> None:
+    """The listing names the customer's files and tables: never where git would take it."""
+    if subprocess.run(["git", "check-ignore", "-q", path], check=False).returncode != 0:
+        sys.exit(f"{path} is not ignored by git: write it under docs/local/")
+
+
+def leftover_command(args: argparse.Namespace) -> None:
+    from knoria_api import lambdas
+    from knoria_api.leftovers import Deleter, Stores, discover, load_manifest, render
+    from knoria_api.project_deletion import Place, athena_executions, project_places, split_s3
+    from knoria_api.settings import get_settings
+
+    settings = get_settings()
+    account = boto3.client("sts").get_caller_identity()["Account"]
+    table = boto3.resource("dynamodb").Table(settings.table_name)
+
+    if args.command == "leftovers":
+        stores = Stores(
+            account=account,
+            region=boto3.session.Session().region_name or "",
+            table=settings.table_name,
+            artifact_bucket=settings.artifact_bucket,
+            document_bucket=settings.document_bucket,
+            datalake_bucket=settings.datalake_bucket,
+            csv_query_output=settings.csv_query_output,
+            workgroup=settings.csv_workgroup,
+        )
+        output = Place(*split_s3(settings.csv_query_output)) if settings.csv_query_output else None
+        manifest = discover(
+            stores,
+            project_places(
+                settings.artifact_bucket,
+                settings.document_bucket,
+                settings.datalake_bucket,
+                settings.csv_query_output,
+            ),
+            output,
+            boto3.client("s3"),
+            table,
+            boto3.client("glue"),
+            athena_executions(settings.csv_workgroup),
+        )
+        listing = args.out.removesuffix(".txt") + ".json"
+        for path in (args.out, listing):
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+            ignored(path)
+        with open(listing, "w", encoding="utf-8") as out:
+            json.dump(manifest, out, ensure_ascii=False, indent=1)
+        report = render(manifest, listing)
+        with open(args.out, "w", encoding="utf-8") as out:
+            out.write(report)
+        print(report)
+        print(f"report -> {args.out}\nlist   -> {listing}")
+        return
+
+    manifest = load_manifest(args.listed)
+    print(render(manifest, args.listed))
+    if not args.confirm:
+        sys.exit("nothing deleted: run again with --confirm to delete exactly the list above")
+    ignored(args.log)
+    os.makedirs(os.path.dirname(args.log) or ".", exist_ok=True)
+    graph = settings.graph_loader_function_name
+    with open(args.log, "a", encoding="utf-8") as log:
+
+        def write(line: dict) -> None:
+            log.write(json.dumps(line, ensure_ascii=False) + "\n")
+            log.flush()
+            print(line)
+
+        Deleter(
+            account,
+            boto3.client("s3"),
+            table,
+            boto3.client("glue"),
+            write,
+            drop_graphs=(
+                (lambda p: lambdas.call(graph, {"project_id": p, "drop": []}, read_timeout=300))
+                if graph
+                else None
+            ),
+        ).run(manifest)
+    print(f"log -> {args.log}")
+
+
+def deployed_log_group(prefix: str) -> str:
+    resources = boto3.client("cloudformation").describe_stack_resources(StackName="Knoria-App")
+    [group] = [
+        r["PhysicalResourceId"]
+        for r in resources["StackResources"]
+        if r["ResourceType"] == "AWS::Logs::LogGroup" and r["LogicalResourceId"].startswith(prefix)
+    ]
+    return group
+
+
+def insights(group: str, query: str, hours: float) -> list[dict[str, str]]:
+    """Rows of a Logs Insights query over the last `hours`: it reads, it writes nothing."""
+    logs = boto3.client("logs")
+    end = int(time.time())
+    started = logs.start_query(
+        logGroupName=group, startTime=end - int(hours * 3600), endTime=end, queryString=query
+    )
+    while True:
+        result = logs.get_query_results(queryId=started["queryId"])
+        if result["status"] not in {"Scheduled", "Running"}:
+            break
+        time.sleep(1)
+    if result["status"] != "Complete":
+        sys.exit(f"Logs Insights query {result['status']}")
+    return [{f["field"]: f["value"] for f in row} for row in result["results"]]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
@@ -68,6 +251,9 @@ def main() -> None:
     analyze.add_argument("project_id")
     analyze.add_argument("source_id")
     analyze.add_argument("--wait", action="store_true")
+    analyze.add_argument(
+        "--candidate", action="store_true", help="publish without making it active"
+    )
     run = commands.add_parser("run")
     run.add_argument("project_id")
     run.add_argument("run_id")
@@ -89,9 +275,11 @@ def main() -> None:
     evaluate.add_argument("project_id")
     evaluate.add_argument("cases")
     evaluate.add_argument("--out")
+    evaluate.add_argument("--version", type=int, help="a knowledge version (default: active)")
     probing = commands.add_parser("probe")
     probing.add_argument("project_id")
     probing.add_argument("--out")
+    probing.add_argument("--version", type=int, help="a knowledge version (default: active)")
     probing.add_argument("--reuse", help="a report whose questions are asked again")
     golden = commands.add_parser("golden-capture")
     golden.add_argument("projects", nargs="+")
@@ -100,10 +288,122 @@ def main() -> None:
     accept.add_argument("project_id")
     accept.add_argument("metric")
     accept.add_argument("--by", default="ops")
+    leftovers = commands.add_parser("leftovers")
+    leftovers.add_argument(
+        "--out", default=time.strftime("docs/local/deletion-dryrun-%Y-%m-%d.txt")
+    )
+    delete_leftovers = commands.add_parser("delete-leftovers")
+    delete_leftovers.add_argument("--from", dest="listed", required=True)
+    delete_leftovers.add_argument("--confirm", action="store_true")
+    delete_leftovers.add_argument(
+        "--log", default=time.strftime("docs/local/deletion-log-%Y%m%dT%H%M%S.jsonl")
+    )
     passed = commands.add_parser("fallthroughs")
     passed.add_argument("project_id")
     passed.add_argument("--merge", action="store_true", help="gather shape names with the model")
+    for name in ("promote", "discard"):
+        decide = commands.add_parser(name)
+        decide.add_argument("project_id")
+        decide.add_argument("version", type=int)
+        decide.add_argument("--reason", required=True)
+        decide.add_argument("--by", default="ops")
+        decide.add_argument(
+            "--evaluation", action="append", default=[], help="an evaluation or probe report key"
+        )
+        if name == "promote":
+            decide.add_argument(
+                "--force", action="store_true", help="drop versions published since it was made"
+            )
+            decide.add_argument(
+                "--compare",
+                nargs=2,
+                metavar=("ACTIVE_KEY", "CANDIDATE_KEY"),
+                help="the two evaluations' S3 keys, compared and kept with the promotion",
+            )
+    comparing = commands.add_parser("compare-versions")
+    comparing.add_argument("project_id")
+    comparing.add_argument("active_report", help="a report file, or its S3 key")
+    comparing.add_argument("candidate_report", help="a report file, or its S3 key")
+    replaying = commands.add_parser("replay")
+    replaying.add_argument("report")
+    replaying.add_argument("--version", type=int, help="default: the version the report read")
+    replaying.add_argument("--cases", help="the cases' gold SQL, for a report without it")
+    replaying.add_argument("--out")
+    listing = commands.add_parser("versions")
+    listing.add_argument("project_id")
+    differ = commands.add_parser("diff-versions")
+    differ.add_argument("project_id")
+    differ.add_argument("before", type=int)
+    differ.add_argument("after", type=int)
+    csp = commands.add_parser("csp-reports")
+    csp.add_argument("--hours", type=float, default=24)
+    csp.add_argument("--top", type=int, default=15)
     args = parser.parse_args()
+
+    if args.command == "replay":
+        from knoria_api.replay import cases_of
+
+        with open(args.report, encoding="utf-8") as found:
+            recorded = json.load(found)
+        gold = {}
+        if args.cases:
+            with open(args.cases, encoding="utf-8") as lines:
+                gold = {
+                    c["id"]: c.get("gold_sql", "")
+                    for c in (json.loads(line) for line in lines if line.strip())
+                }
+        cases = [c.model_dump(mode="json") for c in cases_of(recorded, gold)]
+        version = args.version or recorded["knowledge_version"]
+        report = invoke(
+            deployed_function("AnalysisWorker"),
+            {
+                "action": "replay",
+                "project_id": recorded["project_id"],
+                "version": version,
+                "cases": cases,
+                "replayed": recorded.get("key") or args.report,
+            },
+        )
+        if args.out:
+            with open(args.out, "w", encoding="utf-8") as out:
+                json.dump(report, out, ensure_ascii=False, indent=1)
+        print(replay_lines(report))
+        return
+
+    if args.command in ("promote", "discard"):
+        decided = invoke(
+            deployed_function("AnalysisWorker"),
+            {
+                "action": f"{args.command}_version",
+                "project_id": args.project_id,
+                "version": args.version,
+                "reason": args.reason,
+                "by": args.by,
+                "evaluations": args.evaluation,
+                **({"force": True} if getattr(args, "force", False) else {}),
+                **({"compare": args.compare} if getattr(args, "compare", None) else {}),
+            },
+        )
+        if "refused" in decided:
+            sys.exit(f"refused: {decided['refused']}")
+        print(json.dumps(decided, ensure_ascii=False, indent=1))
+        return
+
+    if args.command == "csp-reports":
+        # CSP violations browsers reported (csp_reports.py): how many, and what was blocked.
+        group = deployed_log_group("ApiLogs")
+        seen = 'filter message = "csp-violation"'
+        [total] = insights(group, f"{seen} | stats count(*) as reports", args.hours) or [{}]
+        print(f"{total.get('reports', '0')} CSP violation reports in the last {args.hours:g} h")
+        rows = insights(
+            group,
+            f"{seen} | stats count(*) as reports by blocked_origin, directive"
+            f" | sort reports desc | limit {args.top}",
+            args.hours,
+        )
+        for row in rows:
+            print(f"{row['reports']:>6}  {row['directive']:<16} {row['blocked_origin']}")
+        return
 
     if args.command == "republish":
         ids = {"project_id": args.project_id, "run_id": args.run_id}
@@ -164,10 +464,10 @@ def main() -> None:
     if args.command == "evaluate":
         with open(args.cases, encoding="utf-8") as lines:
             cases = [json.loads(line) for line in lines if line.strip()]
-        report = invoke(
-            deployed_function("AnalysisWorker"),
-            {"action": "evaluate", "project_id": args.project_id, "cases": cases},
-        )
+        event = {"action": "evaluate", "project_id": args.project_id, "cases": cases}
+        if args.version is not None:
+            event["version"] = args.version
+        report = invoke(deployed_function("AnalysisWorker"), event)
         if args.out:
             with open(args.out, "w", encoding="utf-8") as out:
                 json.dump(report, out, ensure_ascii=False, indent=1)
@@ -216,6 +516,9 @@ def main() -> None:
         return
 
     load_deployed_settings()
+    if args.command in ("leftovers", "delete-leftovers"):
+        leftover_command(args)
+        return
     from boto3.dynamodb.conditions import Attr
 
     from knoria_api.analysis import StepFunctionsStarter, start_run
@@ -257,6 +560,8 @@ def main() -> None:
     if args.command == "probe":
         # A question of this project's data for each shape of analysis, through the QuerySpec.
         event = {"action": "probe", "project_id": args.project_id}
+        if args.version is not None:
+            event["version"] = args.version
         if args.reuse:
             with open(args.reuse, encoding="utf-8") as before:
                 shapes = json.load(before)["shapes"]
@@ -271,6 +576,74 @@ def main() -> None:
             asked = shape["question"][:48]
             print(f"{marks[shape['outcome']]} {shape['shape']:<24} {asked:<48} {why[:70]}")
         print(f"held {report['held']}/{report['asked']} asked ({report['key']})")
+        return
+
+    if args.command == "compare-versions":
+        from knoria_api.artifacts import S3ArtifactStore
+        from knoria_api.comparison import compare_reports, render
+        from knoria_api.evaluation import EvaluationReport
+        from knoria_core.knowledge.model import STORED
+
+        artifacts = S3ArtifactStore(settings.artifact_bucket)
+
+        def report(where: str) -> EvaluationReport:
+            if os.path.exists(where):
+                with open(where, encoding="utf-8") as found:
+                    text = found.read()
+            else:
+                text = artifacts.get_json(where)
+            return EvaluationReport.model_validate_json(text, context=STORED)
+
+        compared = compare_reports(
+            report(args.active_report),
+            report(args.candidate_report),
+            active_key=args.active_report,
+            candidate_key=args.candidate_report,
+        )
+        if compared.active.version == compared.candidate.version:
+            print("warning: both reports are of one version")
+        print("\n".join(render(compared)))
+        return
+
+    if args.command in ("versions", "diff-versions"):
+        # Read only: the versions as the worker keeps them, and their snapshots.
+        from knoria_api.analysis_store import measured_relationships
+        from knoria_api.artifacts import S3ArtifactStore
+        from knoria_api.knowledge_store import (
+            DynamoKnowledgeRepository,
+            find_version,
+            load_snapshot,
+            version_status,
+        )
+        from knoria_core.knowledge.diff import diff_versions, render
+
+        knowledge = DynamoKnowledgeRepository(settings.table_name)
+        artifacts = S3ArtifactStore(settings.artifact_bucket)
+        if args.command == "versions":
+            active = knowledge.active(args.project_id)
+            for v in sorted(knowledge.list(args.project_id), key=lambda v: v.version):
+                last = v.decisions[-1] if v.decisions else None
+                said = f"  {last.action} by {last.by} {last.at:%Y-%m-%d %H:%M}: {last.reason}"
+                base = f"v{v.base_version}" if v.base_version else "-"
+                print(
+                    f"v{v.version:<4} {version_status(v, active):<9} {v.created_at:%Y-%m-%d %H:%M}"
+                    f"  from {base:<5} {v.origin:<36} tables {v.tables} joins {v.joins}"
+                    f" metrics {v.valid_metrics}/{v.metrics}" + (said if last else "")
+                )
+            return
+        snapshots = []
+        for number in (args.before, args.after):
+            version = find_version(knowledge, args.project_id, number)
+            if version is None:
+                sys.exit(f"no knowledge v{number}")
+            snapshot = load_snapshot(artifacts, version)
+            sources = {t.source_id for t in snapshot.tables}
+            measured = measured_relationships(
+                artifacts, args.project_id, sources, snapshot.analysis_runs
+            )
+            snapshots.append((snapshot, measured))
+        (before, measured_before), (after, measured_after) = snapshots
+        print("\n".join(render(diff_versions(before, after, measured_before, measured_after))))
         return
 
     if args.command == "golden-capture":
@@ -442,8 +815,9 @@ def main() -> None:
             StepFunctionsStarter(settings.analysis_state_machine_arn),
             source,
             settings.analysis_budget_bytes,
+            candidate=args.candidate,
         )
-        print("started", started.id)
+        print("started", started.id, "(candidate)" if args.candidate else "")
         run_id = started.id
         if not args.wait:
             return

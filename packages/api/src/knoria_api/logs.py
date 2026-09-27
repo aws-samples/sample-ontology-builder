@@ -11,7 +11,19 @@ import sys
 import traceback
 from typing import Any
 
-_FIELDS = ("route", "method", "status", "ms", "action", "project", "outcome")
+_FIELDS = (
+    "route",
+    "method",
+    "status",
+    "ms",
+    "action",
+    "project",
+    "outcome",
+    # A CSP violation (csp_reports.py): the three fields it is kept as.
+    "blocked_origin",
+    "directive",
+    "document_path",
+)
 
 
 class JsonLines(logging.Formatter):

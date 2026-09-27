@@ -62,6 +62,8 @@ export function VersionChanges({
     },
   });
   const data = changes.data;
+  // A candidate never was the knowledge: an operator promotes it, no one restores it.
+  const published = (data?.version.status ?? 'published') === 'published';
   const origin = !data
     ? ''
     : data.version.origin.startsWith('restore:')
@@ -107,7 +109,7 @@ export function VersionChanges({
               {detail ? t('versions.lessDetail') : t('versions.moreDetail')}
             </button>
           )}
-          {canEdit && version !== current && !confirming && (
+          {canEdit && version !== current && !confirming && published && (
             <button type="button" className="impact-run" onClick={() => setConfirming(true)}>
               <RotateCcw size={12} aria-hidden="true" />
               {t('versions.restore', { version })}

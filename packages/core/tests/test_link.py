@@ -241,10 +241,34 @@ def test_a_reference_covering_part_of_its_child_joins_when_many_keys_match():
     assert rel.status == "shared_domain"
 
 
-def test_na_is_a_code_not_a_missing_value():
-    from knoria_core.analysis.link import SENTINELS
+def test_a_word_is_a_value_unless_the_column_is_known_to_write_it_for_none():
+    # "NA" is a code (a region); a word is never taken for "no value" by what it is.
+    codes = ["KR", "JP", "NA", "EU"]
+    parent = table("region", [column("code", codes)], rows=4)
+    child = table("orders", [column("region_cd", codes, counts=[40, 30, 20, 10])], rows=100)
+    [rel] = offline([parent, child])
+    assert rel.evidence[0].shared == 4
+    # A column known (confirmed or proposed) to write one for none does not compare it.
+    markers = {"db.orders": {"region_cd": frozenset({"NA"})}}
+    [known] = discover([parent, child], {}, no_query, measure=False, markers=markers).relationships
+    assert known.evidence[0].shared == 3
 
-    assert "NA" not in SENTINELS and "N/A" in SENTINELS
+
+def test_a_value_that_names_nothing_is_never_compared_however_often_it_is_seen():
+    from knoria_core.analysis.link import no_value
+
+    for blank in ["_", "-", "--", "?", "*", " ", "·", ""]:
+        assert no_value(blank)
+    for value in ["NA", "N", "0", "가", "----", "N/A"]:
+        assert not no_value(value)
+    # Seen once, or beside another symbol: still no value of the key.
+    once = table(
+        "sales",
+        [column("country_cd", ["KR", "JP", "US", "_", "-"], counts=[40, 30, 20, 1, 1])],
+        rows=92,
+    )
+    [rel] = [r for r in offline([COUNTRY, once]) if r.parent_table == "db.country"]
+    assert rel.evidence[0].containment == 1.0
 
 
 def daily(name, rows=1000):
@@ -463,9 +487,11 @@ def test_columns_of_two_tables_holding_the_same_values_are_one_breakdown():
     ]
 
 
-def _measured(db, rel):
-    """The relationship as fanout_sql measures it, run on DuckDB, and judged."""
-    values = [int(v or 0) for v in db.execute(fanout_sql(rel, "", "")).fetchone()]
+def _measured(db, rel, markers=None):
+    """The relationship as fanout_sql measures it, run on DuckDB (read as Athena's SQL),
+    and judged."""
+    [sql] = sqlglot.transpile(fanout_sql(rel, "", "", markers), read="trino", write="duckdb")
+    values = [int(v or 0) for v in db.execute(sql).fetchone()]
     fields = list(Measurement.model_fields)[: len(values)]
     judge(rel, Measurement(**dict(zip(fields, values, strict=True))))
     return rel
@@ -660,6 +686,60 @@ def test_no_value_is_no_key_repeated_in_a_parent_or_named_by_a_child():
     assert judged.measurement.parent_duplicate_keys == 0
     # The child's "_" names no parent: a row without a key, not a match.
     assert judged.measurement.child_null_key_rows == 1
+    # A word the parent is known to write for none is no key of either side either.
+    db.execute("INSERT INTO u.users VALUES ('none'), ('none')")
+    db.execute("INSERT INTO u.characters VALUES ('none')")
+    unknown = _measured(db, rel.model_copy(deep=True))
+    assert unknown.measurement.parent_duplicate_keys == 1
+    markers = {"u.users": {"best_character": frozenset({"none"})}}
+    known = _measured(db, rel.model_copy(deep=True), markers)
+    assert known.measurement.parent_duplicate_keys == 0
+    assert known.measurement.child_null_key_rows == 2
+
+
+def test_a_word_among_number_keys_is_no_key_whatever_word_it_is():
+    import duckdb
+
+    from knoria_core.analysis.profile import Shape
+
+    # Numbers written as text; a word written for none, never seen as one.
+    ids = [str(n) for n in range(1, 9)]
+    child = table(
+        "orders",
+        [column("buyer_id", [*ids, "N/A"], counts=[10] * 8 + [6])],
+        rows=86,
+    )
+    parent = table("buyers", [column("buyer_id", ids)], rows=8)
+    [rel] = [r for r in offline([parent, child]) if r.parent_table == "db.buyers"]
+    assert rel.evidence[0].containment == 1.0
+    # Measured, it names no key on either side: the parent's repeated word is no key
+    # it repeats, and the child's no reference.
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA db")
+    db.execute(
+        "CREATE TABLE db.buyers AS SELECT * FROM (VALUES "
+        + ", ".join(f"('{i}')" for i in [*ids, "null", "null"])
+        + ") t(buyer_id)"
+    )
+    db.execute("CREATE TABLE db.orders AS SELECT * FROM (VALUES ('1'), ('2'), ('N/A')) t(buyer_id)")
+    shapes = {
+        "db.buyers.buyer_id": Shape(frozenset({"9"})),
+        "db.orders.buyer_id": Shape(frozenset({"9"})),
+    }
+    shaped = rel.model_copy(deep=True)
+    values = [
+        int(v or 0)
+        for v in db.execute(
+            sqlglot.transpile(
+                fanout_sql(shaped, "", "", None, shapes), read="trino", write="duckdb"
+            )[0]
+        ).fetchone()
+    ]
+    fields = list(Measurement.model_fields)[: len(values)]
+    judge(shaped, Measurement(**dict(zip(fields, values, strict=True))))
+    assert shaped.measurement.parent_duplicate_keys == 0
+    assert shaped.measurement.child_null_key_rows == 1
+    assert shaped.status == "join"
 
 
 def test_two_tables_own_keys_of_one_name_join_only_when_each_holds_the_others():

@@ -3,6 +3,8 @@
 The model writes only this; the compiler decides tables, joins and SQL.
 """
 
+import hashlib
+import json
 from datetime import date
 from typing import Any, Literal
 
@@ -504,3 +506,16 @@ class PlanSpec(QuerySpec):
     the plan (then QuerySpec.period admits RelativePeriod and this goes)."""
 
     period: Period | RelativePeriod | None = None
+
+
+def spec_hash(spec: QuerySpec) -> str:
+    """A spec's identity across reports and releases: its canonical JSON (sorted keys,
+    fields left at their defaults out, so a field a later release adds with a default
+    does not change it), hashed. Two cases with one hash asked the compiler one thing."""
+    canonical = json.dumps(
+        spec.model_dump(mode="json", exclude_defaults=True),
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode()).hexdigest()[:16]

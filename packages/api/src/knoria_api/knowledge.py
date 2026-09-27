@@ -14,7 +14,9 @@ from knoria_api.change_store import ChangeRepository
 from knoria_api.knowledge_store import (
     KnowledgeRepository,
     KnowledgeVersion,
+    find_version,
     load_snapshot,
+    next_version,
     publish_version,
 )
 from knoria_api.projects import Repository as ProjectRepo
@@ -103,7 +105,7 @@ def knowledge_version(
 ) -> ActiveKnowledge:
     """An earlier version as it was published, to look back at; it cannot be edited."""
     require(projects, project_id, principal.sub, Role.VIEWER)
-    version = next((v for v in knowledge.list(project_id) if v.version == number), None)
+    version = find_version(knowledge, project_id, number)
     if version is None:
         raise HTTPException(404, "그 버전의 지식이 없습니다.")
     version, seen = _seen(artifacts, version, projects.scope_of(project_id, principal.sub))
@@ -111,7 +113,7 @@ def knowledge_version(
 
 
 def _version(knowledge: KnowledgeRepository, project_id: str, number: int) -> KnowledgeVersion:
-    version = next((v for v in knowledge.list(project_id) if v.version == number), None)
+    version = find_version(knowledge, project_id, number)
     if version is None:
         raise HTTPException(404, "그 버전의 지식이 없습니다.")
     return version
@@ -155,8 +157,13 @@ def version_changes(
     require(projects, project_id, principal.sub, Role.VIEWER)
     scope = projects.scope_of(project_id, principal.sub)
     version = _version(knowledge, project_id, number)
+    # The version it was made from; before that was kept, the one numbered before it.
     earlier = [v for v in knowledge.list(project_id) if v.version < number]
-    previous = max(earlier, key=lambda v: v.version) if earlier else None
+    previous = (
+        find_version(knowledge, project_id, version.base_version)
+        if version.base_version is not None
+        else None
+    ) or (max(earlier, key=lambda v: v.version) if earlier else None)
     after = visible(load_snapshot(artifacts, version), scope)
     before = (
         visible(load_snapshot(artifacts, previous), scope)
@@ -211,9 +218,12 @@ def restore_version(
         raise HTTPException(409, "아직 적용된 지식이 없습니다.")
     if number == active.version:
         raise HTTPException(409, "이미 지금 버전입니다.")
-    earlier = load_snapshot(artifacts, _version(knowledge, project_id, number))
-    restored = earlier.model_copy(
-        update={"version": active.version + 1, "created_at": datetime.now(UTC)}
+    earlier = _version(knowledge, project_id, number)
+    if earlier.status != "published":
+        # A candidate is promoted or discarded by an operator, after its evaluation.
+        raise HTTPException(409, "적용된 적 없는 후보 버전은 되돌릴 대상이 아닙니다.")
+    restored = load_snapshot(artifacts, earlier).model_copy(
+        update={"version": next_version(knowledge, project_id), "created_at": datetime.now(UTC)}
     )
     version = publish_version(
         artifacts,
@@ -247,7 +257,11 @@ def recent_knowledge(
     require(projects, project_id, principal.sub, Role.VIEWER)
     scope = projects.scope_of(project_id, principal.sub)
     active = knowledge.active(project_id)
-    versions = sorted(knowledge.list(project_id), key=lambda v: v.version)
+    # The versions people had: a candidate never was.
+    versions = sorted(
+        (v for v in knowledge.list(project_id) if v.status == "published"),
+        key=lambda v: v.version,
+    )
     if active is None or not versions:
         return Recent(since=None, reached=[])
     cutoff = datetime.now(UTC) - timedelta(days=days)

@@ -24,6 +24,7 @@ from knoria_core.query.compiler.knowledge import (
     kept_without_value,
     measure_tables,
     named_period,
+    refuse_unknown_tables,
 )
 from knoria_core.query.compiler.order import newest_kept
 from knoria_core.query.compiler.over import over_query
@@ -38,13 +39,18 @@ __all__ = ["CompileError", "Compiled", "compile_spec", "join_path", "measure_tab
 
 def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
     refuse_left_out(spec)
+    refuse_unknown_tables(snapshot, spec)
     try:
         compiled = _compile(snapshot, spec, Names())
         if any(row_rules(snapshot, t).hidden for t in snapshot.tables):
             # Everything the spec asks for, checked against the person's scope: the same
             # query without the rules only the compiler writes.
             checked = _compile(without_hidden_rules(snapshot), spec, Names())
-            compiled = replace(compiled, checked_sql=checked.sql)
+            points = [
+                replace(p, checked_sql=c.sql)
+                for p, c in zip(compiled.points, checked.points, strict=True)
+            ]
+            compiled = replace(compiled, checked_sql=checked.sql, points=points)
     except LiteralError as error:
         # A value that does not fit its column (a word for a number), or no value at all:
         # sent back, not run.

@@ -34,6 +34,10 @@ class NoValueError(LiteralError):
     """A condition on a list of no values: it would compare with nothing."""
 
 
+class ManyValuesError(LiteralError):
+    """A condition of one pattern or one bound given a list: which one it is is not said."""
+
+
 def typed(column_type: str, value: str) -> exp.Expression:
     """`value` as a literal of the column's type, or LiteralError."""
     kind = column_type.lower()
@@ -113,6 +117,9 @@ def condition(
             raise LiteralError("between needs two values, low and high")
         low, high = (typed(kind, v) for v in values)
         return exp.Between(this=target, low=low, high=high)
+    if op in {"like", ">", ">=", "<", "<="} and len(values) > 1:
+        # One pattern, one bound: a list of them says no one condition.
+        raise ManyValuesError(f"{op} {column}: {', '.join(values)}")
     if op == "like":
         return exp.Like(this=cast(target, "VARCHAR"), expression=string(values[0]))
     if op in {"=", "in"} and (op == "in" or len(values) > 1):

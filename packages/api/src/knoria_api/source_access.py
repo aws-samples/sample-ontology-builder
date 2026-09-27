@@ -8,6 +8,7 @@ does not care which.
 
 import boto3
 
+from knoria_api.csv_warehouse import project_output
 from knoria_api.settings import Settings
 from knoria_api.source_store import CsvConfig, Source
 from knoria_core.analysis.athena import AthenaTarget
@@ -23,7 +24,8 @@ def session_for(source: Source) -> boto3.Session:
 def target_for(source: Source, settings: Settings) -> AthenaTarget:
     if isinstance(source.config, CsvConfig):
         return AthenaTarget(
-            workgroup=settings.csv_workgroup, output_location=settings.csv_query_output
+            workgroup=settings.csv_workgroup,
+            output_location=project_output(settings.csv_query_output, source.project_id),
         )
     return AthenaTarget(
         workgroup=source.config.workgroup,

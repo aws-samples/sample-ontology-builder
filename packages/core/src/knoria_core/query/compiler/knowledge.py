@@ -25,6 +25,40 @@ from knoria_core.sqltree import column as col
 _SHORT_LABEL = 24
 
 
+# The fields of a spec that name a table (database.table), by the model that holds them;
+# `table` is one wherever it is a field.
+_TABLE_FIELDS = {
+    "RowsIn": ("subject",),
+    "DatePoint": ("per",),
+    "Window": ("per",),
+    "During": ("per",),
+}
+
+
+def refuse_unknown_tables(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
+    """Every table the spec names is one the knowledge holds (an inner query's rows are
+    `over`): a name it does not hold is refused, not looked up and missed."""
+    known = {t.id for t in snapshot.tables} | ({"over"} if spec.over is not None else set())
+
+    def walk(value: object) -> None:
+        if isinstance(value, BaseModel):
+            names = ("table", *_TABLE_FIELDS.get(type(value).__name__, ()))
+            for name in type(value).model_fields:
+                inner = getattr(value, name)
+                if name in names and isinstance(inner, str) and inner and inner not in known:
+                    raise CompileError(
+                        f"없는 테이블 {inner}입니다. 카탈로그의 테이블(database.table)만 씁니다."
+                    )
+                walk(inner)
+        elif isinstance(value, list):
+            for inner in value:
+                walk(inner)
+
+    # What the spec says about its words (the terms it used, assumed or asks about) names
+    # no table it reads.
+    walk(spec.model_copy(update={"used_terms": [], "assumed_terms": [], "clarify": None}))
+
+
 def metric_of(snapshot: KnowledgeSnapshot, measure: Measure) -> MetricKnowledge | None:
     return None if measure.metric is None else metric_by_id(snapshot, measure.metric)
 
@@ -267,26 +301,42 @@ def own_trend_date(
 ) -> str | None:
     """The date of `table` a figure is read along when the question's trend is over
     another of the table's dates: its metric's own (a shipment in the month it shipped,
-    not the month it was ordered). None when the trend is the figure's date, or is not
-    over one date of the table."""
+    not the month it was ordered), whether the trend's date is the dated partition or
+    not. None when the trend is the figure's date, or is not over one date of the table."""
     along = {
         d.column for d in spec.dimensions if d.time_grain and not d.rows_in and d.table == table.id
     }
     own = metric.time_column if metric else None
-    dates = _dates(table)
-    if len(along) == 1 and own in dates and own not in along and along <= set(dates):
+    dates = {*_dates(table), *table.temporal_partition_keys}
+    if len(along) == 1 and own in dates and own not in along and along <= dates:
         return own
+    return None
+
+
+def _partition_day(value: str) -> date | None:
+    """A dated partition's value as its day, written 2026-07-01 or 20260701."""
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        return date.fromisoformat(value)
+    if re.fullmatch(r"\d{8}", value):
+        return date(int(value[:4]), int(value[4:6]), int(value[6:]))
+    return None
+
+
+def earliest_day(table: TableKnowledge) -> date | None:
+    """The oldest day the table holds, when its dated partition's first is known."""
+    for key in table.temporal_partition_keys:
+        found = _partition_day(table.earliest_partition.get(key, ""))
+        if found is not None:
+            return found
     return None
 
 
 def newest_day(table: TableKnowledge) -> date | None:
     """The newest day the table holds: its dated partition's, or its time column's."""
     for key in table.temporal_partition_keys:
-        value = table.latest_partition.get(key, "")
-        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
-            return date.fromisoformat(value)
-        if re.fullmatch(r"\d{8}", value):
-            return date(int(value[:4]), int(value[4:6]), int(value[6:]))
+        found = _partition_day(table.latest_partition.get(key, ""))
+        if found is not None:
+            return found
     if table.newest_date and re.fullmatch(r"\d{4}-\d{2}-\d{2}", table.newest_date[:10]):
         return date.fromisoformat(table.newest_date[:10])
     return None

@@ -54,7 +54,10 @@ Rules:
 - A period relative to each row (within N days of a subject's own start date) is a
   `window`: the counted rows' time column within start_days and end_days of an anchor
   time column. A cohort is a dimension on that anchor with a time_grain. Say in
-  `reason` that recent cohorts have not lived the whole window yet.
+  `reason` that recent cohorts have not lived the whole window yet. The question's
+  `windows` bound every figure; a figure of rows without that time column (a cohort's
+  size beside its purchases) takes none, so put the window on each measure it bounds
+  (the measure's own `window`) instead.
 - The anchor may be a date in another table the rows do not join to, picked among the
   rows of the same subject: `anchor_pick` "latest" or "earliest", `anchor_filters` for
   a named row, `per` for whose rows when several subjects tie them. Words for the most

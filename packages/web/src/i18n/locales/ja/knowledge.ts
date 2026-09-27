@@ -10,6 +10,9 @@ export default {
     exclusionCleared: '{{table}}: {{column}} の除外ルールを解除',
     exclusionSet: '{{table}}: {{column}} = {{value}} の行をすべての集計から除外',
     exclusionRejected: '{{table}}: {{column}} の除外提案を却下',
+    exclusionScope: '{{scope}}',
+    noValueSet: '値なし表示 → "{{value}}"',
+    noValueDeclined: '値なし表示 "{{value}}" を却下',
     aggregationTo: '計算 → {{aggregation}}',
     targetTo: '対象 → {{column}}',
     filtersTo: '条件 → {{filters}}',
@@ -70,6 +73,10 @@ export default {
     time: '時間基準',
     rows: '行',
     none: 'なし',
+  },
+  scope: {
+    entity: '対象全体のルール (その対象を指す他のテーブルの行も除く)',
+    row: 'この行のルール (このテーブルの該当行だけを除く)',
   },
   heldBack: {
     reference: '基準情報の表は名前を与える表なので、行を除外しません。',
@@ -189,6 +196,19 @@ export default {
     whyHeldBack: '自動で適用しなかった理由: {{reason}}',
     apply: '適用',
     reject: '却下',
+    noValue: '値なし表示 · {{table}}',
+    noValueMeans: '{{column}} の "{{value}}" は値なし',
+    noValueShare: 'サンプル値の {{share}}',
+    noValueWhy:
+      'この列のサンプルで何度も使われた値で、文字も数字もない短い値か、他の値と作りが違う値です(数字だけの列の文字の値など)。確認すると値なし(NULL)として読みます。',
+    noValueKept:
+      '使っていた値なし表示ですが、今回の分析では測れませんでした。確認すると引き続き値なしとして読みます。',
+    confirm: '確認',
+    exclusionScope: '除外範囲 · {{table}}',
+    scopeOf: '{{column}} = {{value}}: {{scope}}',
+    scopeSaid: '分析が見た範囲: {{scope}}。',
+    scopeReason: '根拠: {{reason}}',
+    scopeInstead: '代わりに: {{scope}}',
   },
   impact: {
     reading: '反映すると何が変わるかを読んでいます',

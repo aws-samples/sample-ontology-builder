@@ -5,7 +5,10 @@ Names follow conventions only some warehouses keep (`col_04` joins
 
 1. candidate columns hold key-like values: text or integers, short, not prose,
    not dates, more than one value;
-2. values held by many columns (`0`, `1`, `Y`, `_`) are dropped from comparison;
+2. a value that names nothing (profile.names_nothing: no letter or digit, short), one
+   out of the column's shape (profile.dominant_shape: a word among numbers), or a
+   column's own "no value" marker as known, is no value of it and never compared;
+   values held by many columns (`0`, `1`, `Y`) are dropped from comparison;
 3. every relationship needs a parent: a side whose values are unique in its
    table. The child's values must be contained in the parent's;
 4. small domains are compared exactly. Large domains are compared through a
@@ -32,7 +35,16 @@ from typing import Literal
 from pydantic import BaseModel
 
 from knoria_core.analysis.athena import QueryFailed, QueryResult
-from knoria_core.analysis.profile import ColumnProfile, TableProfile, ident, literal
+from knoria_core.analysis.profile import (
+    NAMES_NOTHING_PATTERN,
+    ColumnProfile,
+    Shape,
+    TableProfile,
+    dominant_shape,
+    ident,
+    literal,
+    names_nothing,
+)
 
 MIN_CONTAINMENT = 0.5
 MIN_SHARED = 3
@@ -55,10 +67,21 @@ CHILD_MEASURE_ROWS = 1_000_000
 ALIGN_DAYS = 3
 ALIGN_TOLERANCE = 0.05
 
-# Placeholders warehouses write instead of NULL. They are not values of any domain.
-# Written for "no value" by convention. Not "NA": that is a code (North America, Namibia),
-# and a column that means "no value" by it says so in its profile (no_value_marker).
-SENTINELS = frozenset({"_", "-", "--", "?", "null", "NULL", "(null)", "N/A", "n/a", "none", "None"})
+# "No value" markers known beyond what a value is made of: table id -> column -> the
+# markers a person confirmed or an analysis proposed (ColumnKnowledge.no_value_marker,
+# proposed_no_value_marker). A word ("NA" is a code: North America) is one only so.
+Markers = dict[str, dict[str, frozenset[str]]]
+
+
+def _keeps(value: str, marked: frozenset[str], shape: Shape | None) -> bool:
+    return not no_value(value, marked) and (shape is None or shape.fits(value))
+
+
+def no_value(value: str | None, marked: frozenset[str] = frozenset()) -> bool:
+    """Whether a column's value stands for none: NULL, a value that names nothing, or
+    one of the column's known markers."""
+    return value is None or names_nothing(value) or value in marked
+
 
 _KEY_TYPES = ("string", "varchar", "char", "int", "bigint", "smallint", "tinyint")
 _DATE = re.compile(r"^\d{4}-?\d{2}-?\d{2}([ T]\d{2}:\d{2}(:\d{2})?(\.\d+)?)?$")
@@ -87,6 +110,17 @@ class Column:
     values: set[str]
     shift: int = 0  # sketch level for large domains; 0 = exact values
     distinct: int = 0  # values the column holds, as estimated from its profile
+    # The column's known "no value" markers (Markers), beside what names nothing.
+    marked: frozenset[str] = frozenset()
+    # What its values look like (profile.dominant_shape); a value out of it is no key.
+    shape: Shape | None = None
+
+    def keeps(self, value: str | None) -> bool:
+        """Whether `value` is a value of the column's domain, one to compare: not no
+        value, and of the column's shape where it has one."""
+        return not no_value(value, self.marked) and (
+            self.shape is None or value is None or self.shape.fits(value)
+        )
 
     @property
     def table_id(self) -> str:
@@ -103,8 +137,8 @@ class Column:
         return f"{self.table_id}.{self.name}"
 
 
-def dated_share(profile: ColumnProfile) -> float:
-    values = [v.value for v in profile.values if v.value not in SENTINELS]
+def dated_share(profile: ColumnProfile, marked: frozenset[str] = frozenset()) -> float:
+    values = [v.value for v in profile.values if not no_value(v.value, marked)]
     return sum(bool(_DATE.match(v)) for v in values) / len(values) if values else 0.0
 
 
@@ -144,15 +178,20 @@ def sketch_shift(estimated: int) -> int:
     return max(0, math.ceil(math.log2(max(estimated, 1) / SKETCH_TARGET)))
 
 
-def candidate_columns(profiles: Iterable[TableProfile]) -> list[Column]:
+def candidate_columns(
+    profiles: Iterable[TableProfile], markers: Markers | None = None
+) -> list[Column]:
     columns = []
     for table in profiles:
         if table.status in {"failed", "skipped_budget"}:
             continue
+        known = (markers or {}).get(f"{table.database}.{table.table}", {})
         for profile in table.columns:
             if profile.distinct < 2 or not _key_like(profile):
                 continue
             complete = profile.values_complete
+            marked = known.get(profile.name, frozenset())
+            shape = dominant_shape(profile)
             columns.append(
                 Column(
                     database=table.database,
@@ -162,9 +201,13 @@ def candidate_columns(profiles: Iterable[TableProfile]) -> list[Column]:
                     sample_rows=table.sample_rows,
                     table_rows=table.partition_rows,
                     complete=complete,
-                    values={v.value for v in profile.values} - SENTINELS if complete else set(),
+                    values={v.value for v in profile.values if _keeps(v.value, marked, shape)}
+                    if complete
+                    else set(),
                     shift=0 if complete else sketch_shift(estimated_distinct(profile, table)),
                     distinct=profile.distinct if complete else estimated_distinct(profile, table),
+                    marked=marked,
+                    shape=shape,
                 )
             )
     return columns
@@ -205,8 +248,9 @@ def fill_sketches(
             errors.append(f"{table_id}: {error}")
             return
         found: dict[str, set[str]] = defaultdict(set)
+        of = {c.name: c for c in group}
         for name, value in result.rows:
-            if value not in SENTINELS:
+            if name in of and of[name].keeps(value):
                 found[name].add(value)
         for column in group:
             column.values = found[column.name]
@@ -439,7 +483,7 @@ def _numeric(column: Column) -> bool:
     """Integers, declared so or written as text: every value the profile saw is one."""
     if _integer(column):
         return True
-    values = [v.value for v in column.profile.values if v.value not in SENTINELS]
+    values = [v.value for v in column.profile.values if column.keeps(v.value)]
     return bool(values) and all(_INTEGER_TEXT.match(v) for v in values)
 
 
@@ -578,8 +622,8 @@ def composites(
 
 def _compare_all(child: Column, parent: Column) -> tuple[int, float]:
     """compare() over every value the profiles hold, widespread ones included."""
-    a = {v.value for v in child.profile.values} - SENTINELS
-    b = {v.value for v in parent.profile.values} - SENTINELS
+    a = {v.value for v in child.profile.values if child.keeps(v.value)}
+    b = {v.value for v in parent.profile.values if parent.keeps(v.value)}
     if not a:
         return 0, 0.0
     shared = len(a & b)
@@ -640,29 +684,51 @@ def _and(where: str, conditions: list[Condition]) -> str:
     return f"{where} AND {joined}" if where else f" WHERE {joined}"
 
 
-# Written for "no value" in a key: no key, whatever table holds it.
-NO_VALUE = SENTINELS | {""}
+def _no_key(columns: list[str], marked: list[frozenset[str]], shapes: list[Shape | None]) -> str:
+    """A row naming no key: a part NULL, one that names nothing (empty, or a placeholder
+    such as "_", by profile.names_nothing: the same rule, in the query), one out of its
+    column's shape (profile.Shape.fits, in the query), or one of the pair's known
+    markers. A pair's two columns hold one domain: a marker of either is one of both."""
+    parts = []
+    for c, marks, shape in zip(columns, marked, shapes, strict=True):
+        text = f"CAST({ident(c)} AS VARCHAR)"
+        part = f"{ident(c)} IS NULL OR regexp_like({text}, {literal(NAMES_NOTHING_PATTERN)})"
+        if marks:
+            part += f" OR {text} IN ({', '.join(literal(v) for v in sorted(marks))})"
+        if shape is not None:
+            fits = " AND ".join(f"regexp_like({text}, {literal(p)})" for p in shape.patterns())
+            part += f" OR NOT ({fits})"
+        parts.append(part)
+    return " OR ".join(parts)
 
 
-def _no_key(columns: list[str]) -> str:
-    """A row naming no key: a part NULL, empty or a placeholder written for none ("_")."""
-    marks = ", ".join(literal(v) for v in sorted(NO_VALUE))
-    return " OR ".join(
-        f"{ident(c)} IS NULL OR CAST({ident(c)} AS VARCHAR) IN ({marks})" for c in columns
-    )
-
-
-def fanout_sql(rel: Relationship, where_child: str, where_parent: str) -> str:
+def fanout_sql(
+    rel: Relationship,
+    where_child: str,
+    where_parent: str,
+    markers: Markers | None = None,
+    shapes: dict[str, Shape | None] | None = None,
+) -> str:
+    """`shapes`: each column's shape ("table.column"), where it has one."""
     where_parent = _and(where_parent, rel.parent_conditions)
     child_db, child_table = rel.child_table.split(".", 1)
     parent_db, parent_table = rel.parent_table.split(".", 1)
     child_cols = [p.child for p in rel.pairs]
     parent_cols = [p.parent for p in rel.pairs]
-    nulls = _no_key(child_cols)
+    known = markers or {}
+    marked = [
+        known.get(rel.child_table, {}).get(p.child, frozenset())
+        | known.get(rel.parent_table, {}).get(p.parent, frozenset())
+        for p in rel.pairs
+    ]
+    shaped = shapes or {}
+    child_shapes = [shaped.get(f"{rel.child_table}.{c}") for c in child_cols]
+    parent_shapes = [shaped.get(f"{rel.parent_table}.{c}") for c in parent_cols]
+    nulls = _no_key(child_cols, marked, child_shapes)
     selected = ", ".join(ident(c) for c in child_cols)
     # A parent's rows without a key (the users with no character, "_") are no key of it,
     # however many; a child's are rows naming none.
-    keyed = f"NOT ({_no_key(parent_cols)})"
+    keyed = f"NOT ({_no_key(parent_cols, marked, parent_shapes)})"
     where_parent = f"{where_parent} AND {keyed}" if where_parent else f" WHERE {keyed}"
     # The child side only estimates how much of it matches, so a bounded read will do;
     # the parent side is read whole, because a key must be unique across all of it.
@@ -977,6 +1043,7 @@ def group_of(
     dictionary: TableProfile,
     rows: list[list[str | None]],
     columns: list[Column],
+    markers: Markers | None = None,
 ) -> Condition | None:
     """The group of a dictionary a key into it belongs to, when the key repeats across
     its groups (a country code of two games' lists) but not within one: a column fixed
@@ -987,6 +1054,7 @@ def group_of(
     parents = [position.get(p.parent) for p in rel.pairs]
     if any(i is None for i in parents):
         return None
+    marked = (markers or {}).get(f"{dictionary.database}.{dictionary.table}", {})
     by_name = {str(c): c for c in columns}
     children = [by_name.get(f"{rel.child_table}.{p.child}") for p in rel.pairs]
     if any(c is None or not c.values for c in children):
@@ -1002,7 +1070,7 @@ def group_of(
             continue
         groups: dict[str, list[list[str | None]]] = defaultdict(list)
         for row in rows:
-            if row[i] is not None and row[i] not in SENTINELS:
+            if not no_value(row[i], marked.get(column.name, frozenset())):
                 groups[row[i]].append(row)
         for value, members in groups.items():
             keys = [tuple(r[j] for j in parents) for r in members]
@@ -1036,6 +1104,7 @@ def scoped_candidates(
     dictionary: TableProfile,
     rows: list[list[str | None]],
     joined: set[tuple[str, str]],
+    markers: Markers | None = None,
 ) -> list[Relationship]:
     """Child domains that are the codes of one group of a dictionary table.
 
@@ -1046,6 +1115,8 @@ def scoped_candidates(
     """
     names = [c.name for c in dictionary.columns]
     table_id = f"{dictionary.database}.{dictionary.table}"
+    known = (markers or {}).get(table_id, {})
+    marked = [known.get(name, frozenset()) for name in names]
     position = {name: i for i, name in enumerate(names)}
     single = [
         (i,)
@@ -1071,7 +1142,7 @@ def scoped_candidates(
     for row in rows:
         for scope in scopes:
             scope_values = tuple(row[i] for i in scope)
-            if any(v is None or v in SENTINELS for v in scope_values):
+            if any(no_value(v, marked[i]) for v, i in zip(scope_values, scope, strict=True)):
                 continue
             for c_index in codes:
                 if c_index in scope or row[c_index] is None:
@@ -1204,8 +1275,14 @@ def discover(
     query: Callable[[str], QueryResult],
     *,
     measure: bool = True,
+    markers: Markers | None = None,
 ) -> LinkResult:
-    columns = candidate_columns(profiles)
+    """`markers`: each column's "no value" markers the knowledge in force knows (confirmed
+    or proposed), beside the values that name nothing."""
+    columns = candidate_columns(profiles, markers)
+    shapes = {
+        f"{p.database}.{p.table}.{c.name}": dominant_shape(c) for p in profiles for c in p.columns
+    }
     errors = fill_sketches(columns, filters, query) if measure else []
     widespread = drop_widespread(columns)
     dictionary_rows: dict[str, list[list[str | None]]] = {}
@@ -1226,12 +1303,16 @@ def discover(
                 errors.append(f"{dictionary.database}.{dictionary.table}: {error}")
                 continue
             dictionary_rows[f"{dictionary.database}.{dictionary.table}"] = rows
-            relationships += scoped_candidates(columns, dictionary, rows, joined)
+            relationships += scoped_candidates(columns, dictionary, rows, joined, markers)
     if measure:
 
         def run(rel: Relationship) -> None:
             sql = fanout_sql(
-                rel, filters.get(rel.child_table, ""), filters.get(rel.parent_table, "")
+                rel,
+                filters.get(rel.child_table, ""),
+                filters.get(rel.parent_table, ""),
+                markers,
+                shapes,
             )
             try:
                 values = [int(v or 0) for v in query(sql).rows[0]]
@@ -1270,7 +1351,11 @@ def discover(
                 and (m.parent_duplicate_keys or 0) > 0
             ):
                 group = group_of(
-                    rel, profiled[rel.parent_table], dictionary_rows[rel.parent_table], columns
+                    rel,
+                    profiled[rel.parent_table],
+                    dictionary_rows[rel.parent_table],
+                    columns,
+                    markers,
                 )
                 if group is not None:
                     rel.parent_conditions = [group]

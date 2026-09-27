@@ -60,7 +60,17 @@ class ColumnKnowledge(Persisted):
     role: ColumnRole = "other"
     synonyms: list[str] = []
     unit: str | None = None
+    # The value written instead of NULL ("no value"), as a person confirmed it.
     no_value_marker: str | None = None
+    # One the analysis measured on the profile sample (analysis/profile.no_value_marker)
+    # and the share of sampled non-null values holding it: a proposal, applied only once
+    # a person confirms it (edit.ColumnUpdate.no_value_marker).
+    proposed_no_value_marker: str | None = None
+    proposed_no_value_share: float | None = None
+    # The analysis run that proposed it.
+    proposed_no_value_marker_by: str | None = None
+    # Markers a person declined: no later analysis proposes them again.
+    declined_no_value_markers: list[str] = []
     partition_key: bool = False
     # A code column: the values it holds and their names come from this domain.
     code_domain: str | None = None
@@ -79,9 +89,23 @@ class ColumnKnowledge(Persisted):
     # rows referring to it are left out too) or "row" (a refund: only this table's rows).
     # None: not confirmed; knowledge/sql.rule_scope proposes one.
     exclusion_scope: Literal["entity", "row"] | None = None
+    # Whom the analysis (the interpreting model) said the exclusion is about, and why: a
+    # proposal shown for a person to confirm (edit.ExclusionSet.scope), never applied by
+    # itself. The run that proposed it.
+    proposed_exclusion_scope: Literal["entity", "row"] | None = None
+    proposed_exclusion_scope_reason: str | None = None
+    proposed_exclusion_scope_by: str | None = None
     # Values seen in the profile sample, most frequent first, for a column with few of
     # them. Lets a question's words ("모바일") meet the stored values ("MOBILE").
     values: list[str] = []
+
+
+# A column's scope proposal, settled: what a decision on its exclusion clears.
+NO_SCOPE_PROPOSAL = {
+    "proposed_exclusion_scope": None,
+    "proposed_exclusion_scope_reason": None,
+    "proposed_exclusion_scope_by": None,
+}
 
 
 class PartitionLag(Persisted):
@@ -111,6 +135,10 @@ class TableKnowledge(Persisted):
     # Pinned in queries unless a question names a period: the newest value.
     temporal_partition_keys: list[str] = []
     latest_partition: dict[str, str] = {}
+    # The oldest dated partition, over the same keys as latest_partition: the table's
+    # partition range at analysis, measured again (as the newest is) when its questions
+    # are read. Empty: not known. A period before it is not covered by the table's data.
+    earliest_partition: dict[str, str] = {}
     # Rows in the newest partition (or the table), as profiled.
     rows: int | None = None
     # A table with no dated partition: its time column's newest day, measured when its

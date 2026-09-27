@@ -72,6 +72,18 @@ class ModelSpecEngine:
         return Authored(spec, tokens)
 
 
+@dataclass(frozen=True)
+class ReplayEngine:
+    """A spec written before (kept in an evaluation report), given again as it was: the
+    compiler of this release over it, no model."""
+
+    spec: QuerySpec
+    name: str = "replay"
+
+    def author(self, request: SpecRequest) -> Authored:
+        return Authored(self.spec, {})
+
+
 # name -> engine, made with the model the deployment uses.
 ENGINES: dict[str, Callable[[Any, str], SpecEngine]] = {
     "llm": lambda client, model_id: ModelSpecEngine(client, model_id),

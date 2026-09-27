@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from knoria_core.analysis.interpret import Aggregation, Filter
 from knoria_core.knowledge.model import (
+    NO_SCOPE_PROPOSAL,
     STORED,
     ColumnKnowledge,
     Concept,
@@ -47,6 +48,11 @@ class ColumnUpdate(BaseModel):
     label: str | None = None
     description: str | None = None
     synonyms: list[str] | None = None
+    # The value the column writes instead of NULL, as a person confirms it (the one the
+    # analysis proposed, or another); `declined_no_value_marker`: one they decline, the
+    # proposal or the marker in force, which no later analysis proposes again.
+    no_value_marker: str | None = None
+    declined_no_value_marker: str | None = None
 
 
 class ExclusionSet(BaseModel):
@@ -316,6 +322,34 @@ def check_metric(metric: MetricKnowledge, table: TableKnowledge) -> None:
                 raise EditError(f"조건 {f.column}: {error}") from error
 
 
+def _no_value_decision(column: ColumnKnowledge, change: ColumnUpdate) -> dict:
+    """What a person's decision on the column's "no value" marker changes: confirmed, it
+    is in force and the proposal is settled; declined, neither it nor its proposal is."""
+    update: dict = {}
+    declined = column.declined_no_value_markers
+    proposal = {
+        "proposed_no_value_marker": None,
+        "proposed_no_value_share": None,
+        "proposed_no_value_marker_by": None,
+    }
+    if (marker := change.no_value_marker) is not None:
+        try:
+            typed(column.type, marker)
+        except LiteralError as error:
+            raise EditError(f"값 없음 표시: {error}") from error
+        declined = [v for v in declined if v != marker]
+        update |= {"no_value_marker": marker, **proposal}
+    if (value := change.declined_no_value_marker) is not None:
+        declined = list(dict.fromkeys([*declined, value]))
+        if column.no_value_marker == value:
+            update["no_value_marker"] = None
+        if column.proposed_no_value_marker == value:
+            update |= proposal
+    if declined != column.declined_no_value_markers:
+        update["declined_no_value_markers"] = declined
+    return update
+
+
 def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
     match change:
         case TableUpdate():
@@ -336,6 +370,8 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
                 }.items()
                 if v is not None
             }
+            column = _column(snapshot, change.table, change.column)
+            update |= _no_value_decision(column, change)
             return _with_column(snapshot, change.table, change.column, **update)
         case ExclusionSet():
             table = _table(snapshot, change.table)
@@ -355,6 +391,8 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
                 proposed_exclusion=None,
                 proposed_exclusion_by=None,
                 exclusion_scope=change.scope if change.value is not None else None,
+                # Decided (confirmed, or cleared with the rule): no longer a proposal.
+                **(NO_SCOPE_PROPOSAL if change.scope is not None or change.value is None else {}),
             )
         case ExclusionReject():
             column = _column(snapshot, change.table, change.column)
@@ -368,6 +406,8 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
                 proposed_exclusion=None,
                 proposed_exclusion_by=None,
                 declined_exclusions=declined,
+                # Whom a declined rule would be about is moot; one in force keeps its own.
+                **(NO_SCOPE_PROPOSAL if column.excludes_rows_when is None else {}),
             )
         case MetricUpdate():
             index = _metric_index(snapshot, change.metric)

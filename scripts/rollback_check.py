@@ -184,7 +184,20 @@ def _snapshot() -> Any:
                 [
                     column("user_id", "bigint", "identifier"),
                     column("country", "string", "code", code_domain="game.countries.code"),
-                    column("channel", "string", "dimension", values=["ad", "organic"]),
+                    column(
+                        "channel",
+                        "string",
+                        "dimension",
+                        values=["ad", "organic"],
+                        # Known to a newer tree only: a measured "no value" proposal.
+                        proposed_no_value_marker="-",
+                        proposed_no_value_share=0.25,
+                        proposed_no_value_marker_by=RUN,
+                        # And whom an exclusion is about, as the model proposed it.
+                        proposed_exclusion_scope="row",
+                        proposed_exclusion_scope_reason="행의 상태",
+                        proposed_exclusion_scope_by=RUN,
+                    ),
                     column("joined_at", "date", "time"),
                 ],
                 grain="유저 1명",
@@ -202,12 +215,26 @@ def _snapshot() -> Any:
                     column("user_id", "bigint", "identifier"),
                     column("amount", "double", "measure", unit="원"),
                     column("status", "string", "code", values=["paid", "refunded", "test"]),
-                    column("channel", "string", "dimension", values=["ad", "organic"]),
+                    column(
+                        "channel",
+                        "string",
+                        "dimension",
+                        values=["ad", "organic"],
+                        # Known to a newer tree only: a measured "no value" proposal.
+                        proposed_no_value_marker="-",
+                        proposed_no_value_share=0.25,
+                        proposed_no_value_marker_by=RUN,
+                        # And whom an exclusion is about, as the model proposed it.
+                        proposed_exclusion_scope="row",
+                        proposed_exclusion_scope_reason="행의 상태",
+                        proposed_exclusion_scope_by=RUN,
+                    ),
                     column("paid_at", "timestamp", "time"),
                     column("dt", "string", "time", partition_key=True),
                 ],
                 temporal_partition_keys=["dt"],
                 latest_partition={"dt": "2026-09-19"},
+                earliest_partition={"dt": "2025-01-01"},
                 key_columns=["payment_id"],
                 # Known to a newer tree only: kept as it was by one that does not know it.
                 partition_lag={
@@ -409,8 +436,10 @@ def _write() -> dict[str, Any]:
         KnowledgeChat,
         save_transcript,
     )
+    from knoria_api.evaluation import CaseResult, EngineResult, EvaluationReport
     from knoria_api.knowledge_store import (
         DynamoKnowledgeRepository,
+        discard_version,
         load_snapshot,
         publish_version,
     )
@@ -422,10 +451,15 @@ def _write() -> dict[str, Any]:
         OntopRun,
         Question,
     )
-    from knoria_api.questions import QuestionRunner
+    from knoria_api.questions import Pins, QuestionRunner, TablePin
     from knoria_api.source_store import DynamoSourceRepository, Source, catalog_key, save_catalog
     from knoria_api.verified_store import DynamoVerifiedRepository, VerifiedQuery
-    from knoria_core.analysis.interpret import InterpretationResult, Issue
+    from knoria_core.analysis.interpret import (
+        ColumnMeaning,
+        InterpretationResult,
+        Issue,
+        TableInterpretation,
+    )
     from knoria_core.analysis.link import Axis, Evidence, Measurement, Pair, Relationship
     from knoria_core.analysis.profile import ColumnProfile, TableProfile, ValueCount
     from knoria_core.knowledge.edit import (
@@ -455,12 +489,26 @@ def _write() -> dict[str, Any]:
         [
             ProposalAccept(metric="game.payments.revenue"),
             ColumnUpdate(table="game.payments", column="amount", label="결제 금액"),
+            ColumnUpdate(table="game.payments", column="status", no_value_marker="?"),
             TermUpdate(term="주요 국가", synonyms=["핵심 국가"]),
         ],
     )
     active = publish_version(
         artifacts, knowledge, edited, origin="edit", applied=USER, replaces=first.version
     )
+    # Candidates beside the active version: one an operator discarded, one waiting.
+    for number, word in ((3, "버림"), (4, "후보")):
+        found = TermKnowledge(term=word, meaning=word, source="ops", added_by=USER, added_at=AT)
+        publish_version(
+            artifacts,
+            knowledge,
+            edited.model_copy(update={"version": number, "terms": [*edited.terms, found]}),
+            origin=RUN,
+            applied="automatic",
+            replaces=active.version,
+            candidate=True,
+        )
+    discard_version(knowledge, PROJECT, 3, by=USER, reason="조인 회귀")
 
     notes = _notes()
     DynamoQuestionRepository(TABLE).put(
@@ -499,6 +547,7 @@ def _write() -> dict[str, Any]:
     )
     changes = [
         MetricUpdate(metric="game.payments.payers", label="결제자 수", clear_divide_by=True),
+        ColumnUpdate(table="game.payments", column="channel", declined_no_value_marker="-"),
         TermAdd(term=term),
     ]
     change = new_change_set(
@@ -605,6 +654,7 @@ def _write() -> dict[str, Any]:
         finished_at=AT,
         # A newer tree's field, dropped by one that does not know it.
         skipped_edits=["지표 game.payments.gone: 없는 지표"],
+        candidate=True,
     )
     DynamoAnalysisRepository(TABLE).put(run)
     save_profile(
@@ -685,9 +735,69 @@ def _write() -> dict[str, Any]:
         InterpretationResult(
             database="game",
             table="payments",
-            status="failed",
+            status="interpreted",
+            interpretation=TableInterpretation(
+                description="결제",
+                role="event",
+                grain="결제 1건",
+                grain_columns=["payment_id"],
+                concepts=[],
+                columns=[
+                    ColumnMeaning(
+                        column="status",
+                        label="상태",
+                        description="결제 상태",
+                        role="code",
+                        excludes_rows_when="test",
+                        exclusion_scope="row",
+                        exclusion_scope_reason="행마다 붙는 상태",
+                    )
+                ],
+            ),
             issues=[Issue(where="amount", problem="단위를 모름")],
-            error="model refused",
+        ).model_dump_json(),
+    )
+
+    # An evaluation report as the worker keeps it, each case with its spec for a replay.
+    answer = _answer(notes)
+    case = CaseResult(
+        id="revenue",
+        question="7월 매출",
+        tags=["join"],
+        gold_by="customer",
+        status="answered",
+        match=True,
+        sql="SELECT 1",
+        spec=answer.spec,
+        spec_hash="0123456789abcdef",
+        gold_sql="SELECT 1",
+        answer_digest="fedcba9876543210",
+        gold_digest="fedcba9876543210",
+        pins=Pins(
+            today=date(2026, 9, 20),
+            tables={
+                "game.payments": TablePin(latest_partition={"dt": "2026-09-19"}),
+                "game.daily_users": TablePin(newest_date="2026-09-19", too_large=None),
+            },
+        ),
+        gold_rows=1,
+        answer_rows=1,
+        gold_sample=[["1"]],
+        answer_sample=[["1"]],
+        direct=EngineResult(status="answered", match=True, sql="SELECT 1", answer_rows=1),
+        cascade_engine="queryspec",
+        cascade_match=True,
+        cascade_answered=True,
+    )
+    evaluation = f"projects/{PROJECT}/evaluations/20260920T090000-v{active.version:04d}.json"
+    artifacts.put_json(
+        evaluation,
+        EvaluationReport(
+            project_id=PROJECT,
+            knowledge_version=active.version,
+            started_at=AT,
+            cases=[case],
+            paths=["queryspec", "direct"],
         ).model_dump_json(),
     )
 
@@ -696,7 +806,11 @@ def _write() -> dict[str, Any]:
     runner.artifacts = artifacts
     measured = {
         "game.daily_users": {"date": "2026-09-19", "scanned_bytes": 2048},
-        "game.payments": {"partition": {"dt": "2026-09-19"}, "scanned_bytes": 0},
+        "game.payments": {
+            "partition": {"dt": "2026-09-19"},
+            "earliest": {"dt": "2026-03-01"},
+            "scanned_bytes": 0,
+        },
     }
 
     def measure(*args: Any) -> dict[str, Any]:
@@ -714,6 +828,7 @@ def _write() -> dict[str, Any]:
         "notes": [n.text for n in notes],
         "note_codes": [n.code for n in notes],
         "newest": newest_dates,
+        "evaluation": evaluation,
     }
 
 
@@ -865,6 +980,25 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         lost = _lost(_stored(f"KNOWLEDGE#v{active.version:06d}", "knowledge"), active)
         return f"active v{active.version}, {len(repo.list(PROJECT))} versions{lost}"
 
+    def candidates() -> str:
+        repo = DynamoKnowledgeRepository(TABLE)
+        active = repo.active(PROJECT)
+        assert active is not None and active.version == 2, "a candidate became active"
+        waiting = [v for v in repo.list(PROJECT) if v.version > active.version]
+        assert sorted(v.version for v in waiting) == [3, 4]
+        for version in waiting:
+            load_snapshot(artifacts, version)
+        lost = _lost(_stored("KNOWLEDGE#v000004", "knowledge"), waiting[-1])
+        return f"{len(waiting)} beside the active v{active.version}, their snapshots read{lost}"
+
+    def evaluation_report() -> str:
+        from knoria_api.evaluation import EvaluationReport
+
+        stored = artifacts.get_json(written["evaluation"])
+        got = EvaluationReport.model_validate_json(stored)
+        assert got.cases[0].spec is not None
+        return f"{len(got.cases)} case, its spec read" + _lost(stored, got)
+
     def snapshot() -> str:
         active = DynamoKnowledgeRepository(TABLE).active(PROJECT)
         assert active is not None
@@ -935,6 +1069,8 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         ("verified query", verified_query),
         ("knowledge version", knowledge_version),
         ("knowledge snapshot + replay", snapshot),
+        ("knowledge candidates", candidates),
+        ("evaluation report", evaluation_report),
         ("source", source),
         ("catalog", catalog),
         ("analysis run", analysis_run),

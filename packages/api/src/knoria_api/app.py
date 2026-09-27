@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 
 from knoria_api import (
     analyses,
+    csp_reports,
     csv_sources,
     documents,
     knowledge,
@@ -242,7 +243,7 @@ def create_app(
                 sources=app.state.sources,
                 documents=app.state.documents,
                 records=InMemoryRecords(app.state.projects),
-                files=[(app.state.document_files, lambda p: f"projects/{p}/")],
+                files=[(app.state.document_files, "projects/")],
             )
         )
     )
@@ -278,6 +279,9 @@ def create_app(
         # Rolled back to: the knowledge stays as the newer release wrote it.
         return JSONResponse({"detail": str(error)}, status_code=409)
 
+    # Browsers report CSP violations without signing in; each address is rate limited.
+    app.state.csp_reports = csp_reports.TokenBucket()
+
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
@@ -292,4 +296,5 @@ def create_app(
     app.include_router(knowledge_chat.router)
     app.include_router(knowledge_impact.router)
     app.include_router(documents.router)
+    app.include_router(csp_reports.router)
     return app

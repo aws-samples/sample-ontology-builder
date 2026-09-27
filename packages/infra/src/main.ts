@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { App } from 'aws-cdk-lib';
 import { AppStack } from './stacks/app-stack.js';
 import { DataStack } from './stacks/data-stack.js';
+import { EdgeStack } from './stacks/edge-stack.js';
 import { GraphStack } from './stacks/graph-stack.js';
 import { OntopStack } from './stacks/ontop-stack.js';
 
@@ -19,6 +20,11 @@ if (!account || !region) throw new Error('No AWS account/region resolved from AW
 const env = { account, region };
 
 const app = new App();
+// CloudFront takes its web ACL from us-east-1; the app stack reads the ARN across regions.
+const edge = new EdgeStack(app, 'Knoria-Edge', {
+  env: { account, region: 'us-east-1' },
+  crossRegionReferences: true,
+});
 const data = new DataStack(app, 'Knoria-Data', { env });
 const graph = new GraphStack(app, 'Knoria-Graph', { env });
 // Ontop (SPARQL to SQL, the path after the QuerySpec) serves every project; it is deployed
@@ -36,6 +42,7 @@ const ontop = ontopOn
   : undefined;
 new AppStack(app, 'Knoria-App', {
   env,
+  crossRegionReferences: true,
   repoRoot,
   table: data.table,
   artifacts: data.artifacts,
@@ -55,6 +62,7 @@ new AppStack(app, 'Knoria-App', {
     clusterResourceId: graph.cluster.attrClusterResourceId,
   },
   ontopTranslator: ontop?.translator,
+  webAclArn: edge.webAclArn,
   webAssetPath,
   localOrigins: ['http://localhost:4400'],
 });
