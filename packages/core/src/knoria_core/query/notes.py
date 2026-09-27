@@ -166,9 +166,17 @@ class Note(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _words(cls, value: Any) -> Any:
-        """Words written as they are (a path's or a model's note) are a text note."""
+        """Words written as they are (a path's or a model's note) are a text note. So is a
+        stored note of a code this release does not know (a newer one wrote it): the words
+        it was stored with. One made without its words is a mistake, refused below."""
         if isinstance(value, str):
             return {"code": "text", "params": {"text": value}}
+        if (
+            isinstance(value, dict)
+            and value.get("code") not in _KO
+            and isinstance(value.get("text"), str)
+        ):
+            return {"code": "text", "params": {"text": value["text"]}}
         return value
 
     @model_validator(mode="after")

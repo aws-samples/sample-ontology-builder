@@ -1,0 +1,1055 @@
+"""Whether the release deployed before reads back everything this one stores.
+
+This tree writes a representative object of every kind it keeps, through its own stores,
+into a DynamoDB table and an S3 bucket that exist only in memory (moto: nothing reaches
+AWS). The other release, archived from a git ref (the deployed-app tag unless one is
+given), reads each back in a process of its own through its own read paths. A rollback
+needs every one read: the check fails otherwise.
+
+    uv run python scripts/rollback_check.py                # against deployed-app
+    uv run python scripts/rollback_check.py rollback-base  # against another ref
+    uv run python scripts/rollback_check.py --tree ../knoria-rollback
+"""
+
+import argparse
+import io
+import json
+import os
+import string
+import subprocess
+import sys
+import tarfile
+import tempfile
+import traceback
+from collections.abc import Callable
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+PROJECT = "project-rollback"
+SOURCE = "source-rollback"
+RUN = "run-rollback"
+QUESTION = "q-20260920-000001"
+CONVERSATION = "conv-rollback"
+CHAT = "chat-rollback"
+VERIFIED = "verified-rollback"
+USER = "alice"
+TABLE = "knoria-rollback-check"
+BUCKET = "knoria-rollback-check"
+AT = datetime(2026, 9, 20, 9, 0, tzinfo=UTC)
+# A shared placeholder said as a phrase of its own when the code stores one there.
+PHRASES = {"later": ("later.month", {"n": 1}), "periods": ("periods.day", {"n": 7})}
+
+
+def _offline() -> None:
+    """No call may reach AWS: moto answers every one, with credentials of no account."""
+    for name in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_SESSION_TOKEN"):
+        os.environ.pop(name, None)
+    os.environ.update(
+        AWS_ACCESS_KEY_ID="testing",
+        AWS_SECRET_ACCESS_KEY="testing",
+        AWS_DEFAULT_REGION="us-east-1",
+        AWS_REGION="us-east-1",
+    )
+
+
+def _create() -> None:
+    import boto3
+
+    boto3.client("dynamodb").create_table(
+        TableName=TABLE,
+        BillingMode="PAY_PER_REQUEST",
+        AttributeDefinitions=[
+            {"AttributeName": n, "AttributeType": "S"} for n in ("PK", "SK", "GSI1PK", "GSI1SK")
+        ],
+        KeySchema=[
+            {"AttributeName": "PK", "KeyType": "HASH"},
+            {"AttributeName": "SK", "KeyType": "RANGE"},
+        ],
+        GlobalSecondaryIndexes=[
+            {
+                "IndexName": "GSI1",
+                "KeySchema": [
+                    {"AttributeName": "GSI1PK", "KeyType": "HASH"},
+                    {"AttributeName": "GSI1SK", "KeyType": "RANGE"},
+                ],
+                "Projection": {"ProjectionType": "ALL"},
+            }
+        ],
+    )
+    boto3.client("s3").create_bucket(Bucket=BUCKET)
+
+
+# The writing side: this tree's code.
+
+
+def _note_params(code: str, template: str) -> dict[str, Any]:
+    from knoria_core.query.notes import _KO, note
+
+    params: dict[str, Any] = {}
+    for _, name, _, _ in string.Formatter().parse(template):
+        if not name or name in params:
+            continue
+        if name in PHRASES and PHRASES[name][0] in _KO and code != PHRASES[name][0]:
+            params[name] = note(PHRASES[name][0], **PHRASES[name][1])
+        elif name in {"n", "limit", "low", "high"}:
+            params[name] = 7
+        elif name == "size":
+            params[name] = 12.5
+        else:
+            params[name] = f"<{name}>"
+    return params
+
+
+def _notes() -> list[Any]:
+    """A note of every code this tree says, each value filled, phrases held as notes."""
+    from knoria_core.query.notes import _KO, note
+
+    said = [note(code, **_note_params(code, template)) for code, template in _KO.items()]
+    # A phrase stored inside the note that holds it, as the compiler says them.
+    if {"period.snapshot_last", "period.each_bucket"} <= _KO.keys():
+        said.append(
+            note(
+                "period.snapshot_last",
+                table="game.daily_users",
+                each=note("period.each_bucket"),
+            )
+        )
+    if "periods.week" in _KO:
+        said.append(
+            note(
+                "during.each",
+                column="paid_at",
+                whose=note("whose.same", subject="유저"),
+                periods=note("periods.week", n=2),
+                start="2026-07-01",
+                end="2026-07-14",
+            )
+        )
+    return said
+
+
+def _snapshot() -> Any:
+    from knoria_core.analysis.interpret import Filter
+    from knoria_core.knowledge.model import (
+        CodeDomain,
+        ColumnKnowledge,
+        Concept,
+        ConceptBinding,
+        JoinKnowledge,
+        KnowledgeSnapshot,
+        MetricComputation,
+        MetricKnowledge,
+        SharedAxis,
+        TableKnowledge,
+        TermKnowledge,
+        TermRef,
+    )
+
+    def column(name: str, type_: str, role: str, **more: Any) -> ColumnKnowledge:
+        return ColumnKnowledge(name=name, type=type_, role=role, label=name, **more)
+
+    def table(name: str, role: str, columns: list[ColumnKnowledge], **more: Any) -> Any:
+        return TableKnowledge(
+            id=f"game.{name}",
+            source_id=SOURCE,
+            database="game",
+            name=name,
+            label=name,
+            role=role,
+            columns=columns,
+            **more,
+        )
+
+    revenue = MetricKnowledge(
+        id="game.payments.revenue",
+        name="revenue",
+        label="매출",
+        table="game.payments",
+        aggregation="sum",
+        target_column="amount",
+        time_column="paid_at",
+    )
+    return KnowledgeSnapshot(
+        project_id=PROJECT,
+        version=1,
+        created_at=AT,
+        analysis_runs=[RUN],
+        tables=[
+            table(
+                "users",
+                "dimension",
+                [
+                    column("user_id", "bigint", "identifier"),
+                    column("country", "string", "code", code_domain="game.countries.code"),
+                    column("channel", "string", "dimension", values=["ad", "organic"]),
+                    column("joined_at", "date", "time"),
+                ],
+                grain="유저 1명",
+                grain_columns=["user_id"],
+                key_columns=["user_id"],
+                key_verified=True,
+                unique_sets=[["user_id"]],
+                rows=1000,
+            ),
+            table(
+                "payments",
+                "event",
+                [
+                    column("payment_id", "bigint", "identifier"),
+                    column("user_id", "bigint", "identifier"),
+                    column("amount", "double", "measure", unit="원"),
+                    column("status", "string", "code", values=["paid", "refunded", "test"]),
+                    column("channel", "string", "dimension", values=["ad", "organic"]),
+                    column("paid_at", "timestamp", "time"),
+                    column("dt", "string", "time", partition_key=True),
+                ],
+                temporal_partition_keys=["dt"],
+                latest_partition={"dt": "2026-09-19"},
+                key_columns=["payment_id"],
+            ),
+            table(
+                "daily_users",
+                "snapshot",
+                [
+                    column("user_id", "bigint", "identifier"),
+                    column("day", "date", "time"),
+                    column("level", "bigint", "measure"),
+                ],
+                grain_columns=["user_id", "day"],
+            ),
+            table(
+                "countries",
+                "dictionary",
+                [column("code", "string", "code"), column("name", "string", "attribute")],
+            ),
+        ],
+        joins=[
+            JoinKnowledge(
+                id="payments_users",
+                child_table="game.payments",
+                parent_table="game.users",
+                pairs=[("user_id", "user_id")],
+                cardinality="N:1",
+                inner_safe=True,
+                coverage=0.98,
+                # Known to a newer tree only, dropped by one that does not know it.
+                parent_unique=True,
+            ),
+            JoinKnowledge(
+                id="daily_users_users",
+                child_table="game.daily_users",
+                parent_table="game.users",
+                pairs=[("user_id", "user_id")],
+                cardinality="N:1",
+                inner_safe=True,
+                coverage=1.0,
+                parent_unique=True,
+            ),
+        ],
+        shared_axes=[
+            SharedAxis(
+                id="payments.channel~users.channel",
+                table="game.payments",
+                column="channel",
+                other_table="game.users",
+                other_column="channel",
+                shared=2,
+                overlap=1.0,
+            )
+        ],
+        code_domains=[
+            CodeDomain(
+                id="game.countries.code",
+                table="game.countries",
+                code_column="code",
+                label_column="name",
+                values={"KR": "한국", "JP": "일본"},
+            )
+        ],
+        concepts=[
+            Concept(
+                name="user",
+                label="유저",
+                identifiers=[
+                    "game.users.user_id",
+                    "game.payments.user_id",
+                    "game.daily_users.user_id",
+                ],
+                bindings=[
+                    ConceptBinding(table="game.users", columns=["user_id"], identity=True),
+                    ConceptBinding(
+                        table="game.payments", columns=["user_id"], join="payments_users"
+                    ),
+                ],
+            )
+        ],
+        metrics=[
+            revenue.model_copy(
+                update={
+                    "proposed": revenue.model_copy(
+                        update={"filters": [Filter(column="status", op="=", value="paid")]}
+                    ),
+                    "proposed_by": "analysis",
+                    "declined": [
+                        MetricComputation(
+                            aggregation="avg", target_column="amount", time_column="paid_at"
+                        )
+                    ],
+                }
+            ),
+            MetricKnowledge(
+                id="game.payments.payers",
+                name="payers",
+                label="결제 유저 수",
+                table="game.payments",
+                aggregation="count_distinct",
+                target_column="user_id",
+                time_column="paid_at",
+            ),
+        ],
+        terms=[
+            TermKnowledge(
+                term="주요 국가",
+                meaning="한국과 일본",
+                refers=[TermRef(table="game.users", column="country", values=["KR", "JP"])],
+                source="question",
+                added_by=USER,
+                added_at=AT,
+            )
+        ],
+    )
+
+
+def _answer(notes: list[Any]) -> Any:
+    from knoria_core.knowledge.model import TermRef
+    from knoria_core.query.answer import Answer
+    from knoria_core.query.path import Fallthrough
+    from knoria_core.query.spec import (
+        AssumedTerm,
+        ColumnRef,
+        Condition,
+        Dimension,
+        Measure,
+        Period,
+        QuerySpec,
+        RowsIn,
+    )
+
+    spec = QuerySpec(
+        answerable=True,
+        reason="주요 국가를 한국과 일본으로 읽었습니다",
+        measures=[
+            Measure(
+                metric="game.payments.revenue",
+                label="매출",
+                rows_in=[RowsIn(table="game.daily_users", within="ever")],
+            )
+        ],
+        dimensions=[Dimension(table="game.users", label="국가", column="country")],
+        filters=[Condition(table="game.users", column="country", op="in", value=["KR", "JP"])],
+        # A newer tree's fields: the period on a date column, rows in a table ever.
+        period=Period(
+            start=date(2026, 7, 1),
+            end=date(2026, 7, 31),
+            column=ColumnRef(table="game.users", column="joined_at"),
+        ),
+        rows_in=[RowsIn(table="game.payments", within="ever")],
+        assumed_terms=[
+            AssumedTerm(
+                term="주요 국가",
+                meaning="한국과 일본",
+                refers=[TermRef(table="game.users", column="country", values=["KR", "JP"])],
+            )
+        ],
+    )
+    return Answer(
+        question="7월 가입자 중 주요 국가의 매출",
+        status="answered",
+        spec=spec,
+        spec_engine="ontology",
+        sql="SELECT 1",
+        sql_pretty="SELECT\n  1",
+        columns=["국가", "매출"],
+        rows=[["KR", "1000"], ["JP", None]],
+        notes=notes,
+        knowledge_version=2,
+        elapsed_ms={"intent": 10, "query": 20},
+        tokens={"input": 100, "output": 10},
+        scanned_bytes=1024,
+        fallthrough=[Fallthrough(engine="ontop", kind="not_answerable", reason="매핑에 없음")],
+    )
+
+
+def _write() -> dict[str, Any]:
+    """Every kind of object this tree keeps, stored as its stores store it."""
+    from knoria_api.analysis_store import (
+        AnalysisRun,
+        DynamoAnalysisRepository,
+        TableResult,
+        interpretation_key,
+        relationships_key,
+        save_profile,
+    )
+    from knoria_api.artifacts import S3ArtifactStore
+    from knoria_api.change_store import DynamoChangeRepository, new_change_set
+    from knoria_api.chat_store import (
+        ChatAbout,
+        ChatMessage,
+        ChatProposal,
+        DynamoChatRepository,
+        KnowledgeChat,
+        save_transcript,
+    )
+    from knoria_api.knowledge_store import (
+        DynamoKnowledgeRepository,
+        load_snapshot,
+        publish_version,
+    )
+    from knoria_api.question_store import (
+        Conversation,
+        DynamoConversationRepository,
+        DynamoQuestionRepository,
+        KnowledgeAdded,
+        OntopRun,
+        Question,
+    )
+    from knoria_api.questions import QuestionRunner
+    from knoria_api.source_store import DynamoSourceRepository, Source, catalog_key, save_catalog
+    from knoria_api.verified_store import DynamoVerifiedRepository, VerifiedQuery
+    from knoria_core.analysis.interpret import InterpretationResult, Issue
+    from knoria_core.analysis.link import Axis, Evidence, Measurement, Pair, Relationship
+    from knoria_core.analysis.profile import ColumnProfile, TableProfile, ValueCount
+    from knoria_core.knowledge.edit import (
+        ColumnUpdate,
+        MetricUpdate,
+        ProposalAccept,
+        TermAdd,
+        TermUpdate,
+        recorded,
+    )
+    from knoria_core.knowledge.model import TermKnowledge
+    from knoria_core.knowledge.steward import Check, Choice
+    from knoria_core.knowledge.steward import Question as StewardQuestion
+    from knoria_core.query.notes import _KO
+    from knoria_core.sources.athena_glue import AthenaGlueConfig
+    from knoria_core.sources.catalog import Catalog, Column, Table
+
+    artifacts = S3ArtifactStore(BUCKET)
+    knowledge = DynamoKnowledgeRepository(TABLE)
+
+    base = _snapshot()
+    first = publish_version(
+        artifacts, knowledge, base, origin="analysis", applied="auto", replaces=None
+    )
+    edited = recorded(
+        base.model_copy(update={"version": 2}),
+        [
+            ProposalAccept(metric="game.payments.revenue"),
+            ColumnUpdate(table="game.payments", column="amount", label="결제 금액"),
+            TermUpdate(term="주요 국가", synonyms=["핵심 국가"]),
+        ],
+    )
+    active = publish_version(
+        artifacts, knowledge, edited, origin="edit", applied=USER, replaces=first.version
+    )
+
+    notes = _notes()
+    DynamoQuestionRepository(TABLE).put(
+        Question(
+            id=QUESTION,
+            project_id=PROJECT,
+            conversation_id=CONVERSATION,
+            question="7월 가입자 중 주요 국가의 매출",
+            asked_by=USER,
+            asked_at=AT,
+            status="answered",
+            stage="queryspec",
+            finished_at=AT + timedelta(seconds=5),
+            answer=_answer(notes),
+            applied_answer=KnowledgeAdded(term="주요 국가", meaning="한국과 일본", version=2),
+            remembered=[0],
+            ontop=OntopRun(status="not_answerable", message="매핑에 없음"),
+        )
+    )
+    DynamoConversationRepository(TABLE).put(
+        Conversation(
+            id=CONVERSATION,
+            project_id=PROJECT,
+            title="7월 매출",
+            created_by=USER,
+            created_at=AT,
+            updated_at=AT,
+        )
+    )
+    term = TermKnowledge(
+        term="고래",
+        meaning="월 100만원 이상 결제한 유저",
+        source="chat",
+        added_by=USER,
+        added_at=AT,
+    )
+    changes = [
+        MetricUpdate(metric="game.payments.payers", label="결제자 수", clear_divide_by=True),
+        TermAdd(term=term),
+    ]
+    change = new_change_set(
+        PROJECT, changes, title="용어와 지표", author=USER, base_version=active.version
+    )
+    DynamoChangeRepository(TABLE).put(change)
+    chat = KnowledgeChat(
+        id=CHAT,
+        project_id=PROJECT,
+        started_by=USER,
+        started_at=AT,
+        updated_at=AT,
+        title="고래 정의",
+        about=ChatAbout(kind="question", id=QUESTION, title="7월 매출"),
+        messages=[
+            ChatMessage(role="user", text="고래를 정의해 줘", at=AT),
+            ChatMessage(
+                role="assistant",
+                text="이렇게 정의할까요?",
+                at=AT,
+                checks=[
+                    Check(label="월 결제액 분포", sql="SELECT 1", columns=["n"], rows=[["3", None]])
+                ],
+                proposal=ChatProposal(summary="고래 추가", changes=changes, change_id=change.id),
+                questions=[
+                    StewardQuestion(
+                        question="기준 금액은?",
+                        options=[Choice(label="100만원"), Choice(label="50만원")],
+                    )
+                ],
+            ),
+        ],
+        knowledge_version=active.version,
+    )
+    DynamoChatRepository(TABLE).put(chat)
+    save_transcript(
+        artifacts,
+        chat,
+        [
+            {"role": "user", "content": [{"text": "고래를 정의해 줘"}]},
+            {"role": "assistant", "content": [{"toolUse": {"name": "measure", "input": {}}}]},
+        ],
+    )
+    DynamoVerifiedRepository(TABLE).put(
+        VerifiedQuery(
+            id=VERIFIED,
+            project_id=PROJECT,
+            question="7월 매출",
+            sql="SELECT 1",
+            tables=["game.payments"],
+            engine="queryspec",
+            question_id=QUESTION,
+            confirmed_by=USER,
+            confirmed_at=AT,
+            knowledge_version=active.version,
+        )
+    )
+
+    catalog = Catalog(
+        captured_at=AT,
+        databases=["game"],
+        tables=[
+            Table(
+                database="game",
+                name=t.name,
+                columns=[Column(name=c.name, type=c.type) for c in t.columns],
+            )
+            for t in base.tables
+        ],
+    )
+    key = catalog_key(PROJECT, SOURCE, AT)
+    save_catalog(artifacts, key, catalog)
+    DynamoSourceRepository(TABLE).put(
+        Source(
+            id=SOURCE,
+            project_id=PROJECT,
+            kind="athena_glue",
+            name="game",
+            config=AthenaGlueConfig(
+                role_arn="arn:aws:iam::000000000000:role/reader",
+                region="ap-northeast-2",
+                databases=["game"],
+                output_location="s3://results/",
+            ),
+            created_at=AT,
+            updated_at=AT,
+        )
+    )
+    run = AnalysisRun(
+        id=RUN,
+        project_id=PROJECT,
+        source_id=SOURCE,
+        catalog_key=key,
+        status="succeeded",
+        stage="publish",
+        budget_bytes=10**12,
+        table_count=len(catalog.tables),
+        tables=[
+            TableResult(database="game", table="payments", status="profiled", scanned_bytes=10)
+        ],
+        relationships={"join": 2},
+        knowledge_version=active.version,
+        started_at=AT,
+        finished_at=AT,
+        # A newer tree's field, dropped by one that does not know it.
+        skipped_edits=["지표 game.payments.gone: 없는 지표"],
+    )
+    DynamoAnalysisRepository(TABLE).put(run)
+    save_profile(
+        artifacts,
+        run,
+        TableProfile(
+            database="game",
+            table="payments",
+            status="profiled",
+            partition_rows=5000,
+            sample_percent=10.0,
+            sample_rows=500,
+            columns=[
+                ColumnProfile(
+                    name="user_id",
+                    type="bigint",
+                    non_null=500,
+                    distinct=300,
+                    values_complete=False,
+                    values=[ValueCount(value="1", count=2), ValueCount(value="2", count=1)],
+                )
+            ],
+            scanned_bytes=10,
+            queries=2,
+        ),
+    )
+    relationship = Relationship(
+        child_table="game.payments",
+        parent_table="game.users",
+        pairs=[Pair(child="user_id", parent="user_id")],
+        evidence=[
+            Evidence(
+                child="user_id", parent="user_id", shared=300, containment=0.98, sketch_level=0
+            )
+        ],
+        status="join",
+        cardinality="N:1",
+        inner_safe=True,
+        measurement=Measurement(
+            child_rows=5000,
+            parent_rows=1000,
+            child_matched_rows=4900,
+            parent_matched_rows=300,
+            joined_rows=4900,
+            max_parent_rows_per_child_key=1,
+            max_child_rows_per_parent_key=40,
+            child_null_key_rows=0,
+            max_rows_per_parent_key=1,
+            parent_duplicate_keys=0,
+        ),
+        why="",
+    )
+    # As Pipeline.link writes it.
+    artifacts.put_json(
+        relationships_key(run),
+        json.dumps(
+            {
+                "relationships": [relationship.model_dump()],
+                "shared_axes": [
+                    Axis(
+                        table="game.payments",
+                        column="channel",
+                        other_table="game.users",
+                        other_column="channel",
+                        shared=2,
+                        overlap=1.0,
+                    ).model_dump()
+                ],
+                "widespread_values": {},
+                "errors": [],
+                "dictionary_rows": {},
+            },
+            ensure_ascii=False,
+        ),
+    )
+    artifacts.put_json(
+        interpretation_key(run, "game", "payments"),
+        InterpretationResult(
+            database="game",
+            table="payments",
+            status="failed",
+            issues=[Issue(where="amount", problem="단위를 모름")],
+            error="model refused",
+        ).model_dump_json(),
+    )
+
+    # newest.json as with_newest keeps it, the measurement itself stubbed.
+    runner = object.__new__(QuestionRunner)
+    runner.artifacts = artifacts
+    measured = {
+        "game.daily_users": {"date": "2026-09-19", "scanned_bytes": 2048},
+        "game.payments": {"partition": {"dt": "2026-09-19"}, "scanned_bytes": 0},
+    }
+
+    def measure(*args: Any) -> dict[str, Any]:
+        if len(args) == 1:
+            # A release before newest.json measured each table's newest day, once a version.
+            return {t: m["date"] for t, m in measured.items() if "date" in m}
+        return {t: measured.get(t, {}) for t in args[1]}
+
+    runner._measure_newest = measure  # type: ignore[method-assign]
+    newest = runner.with_newest(PROJECT, load_snapshot(artifacts, active))
+    newest_dates = {t.id: t.newest_date for t in newest.tables if t.newest_date}
+
+    return {
+        "codes": sorted(_KO),
+        "notes": [n.text for n in notes],
+        "note_codes": [n.code for n in notes],
+        "newest": newest_dates,
+    }
+
+
+def _dump() -> dict[str, Any]:
+    import boto3
+
+    dynamo, s3 = boto3.client("dynamodb"), boto3.client("s3")
+    items, query = [], {"TableName": TABLE}
+    while True:
+        page = dynamo.scan(**query)
+        items += page["Items"]
+        if "LastEvaluatedKey" not in page:
+            break
+        query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+    files = {
+        o["Key"]: s3.get_object(Bucket=BUCKET, Key=o["Key"])["Body"].read().decode()
+        for o in s3.list_objects_v2(Bucket=BUCKET).get("Contents", [])
+    }
+    return {"items": items, "files": files}
+
+
+# The reading side: the other tree's code, in a process of its own.
+
+
+def _load(stored: dict[str, Any]) -> None:
+    import boto3
+
+    dynamo, s3 = boto3.client("dynamodb"), boto3.client("s3")
+    for item in stored["items"]:
+        dynamo.put_item(TableName=TABLE, Item=item)
+    for key, body in stored["files"].items():
+        s3.put_object(Bucket=BUCKET, Key=key, Body=body.encode())
+
+
+def _paths(value: Any, at: str = "") -> set[str]:
+    """Every field path a stored JSON value holds, list items as one."""
+    if isinstance(value, dict):
+        found = set()
+        for key, item in value.items():
+            found |= {f"{at}{key}"} | _paths(item, f"{at}{key}.")
+        return found
+    if isinstance(value, list):
+        return set().union(*(_paths(item, at) for item in value))
+    return set()
+
+
+def _lost(stored: str, read: Any, *, beside: str = "") -> str:
+    """What the release would drop writing `read` back: fields it did not read."""
+    gone = _paths(json.loads(stored)) - _paths(json.loads(read.model_dump_json()))
+    gone = {g for g in gone if not (beside and g.startswith(beside))}
+    return f"; drops on write-back: {', '.join(sorted(gone))}" if gone else ""
+
+
+def _stored(sk: str, attribute: str) -> str:
+    import boto3
+
+    item = boto3.client("dynamodb").get_item(
+        TableName=TABLE, Key={"PK": {"S": f"PROJECT#{PROJECT}"}, "SK": {"S": sk}}
+    )["Item"]
+    return item[attribute]["S"]
+
+
+def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
+    """(object, read) pairs: each read as the release's stores and screens read it."""
+    from knoria_api.analysis_store import (
+        DynamoAnalysisRepository,
+        interpretation_key,
+        profile_key,
+        relationships_key,
+    )
+    from knoria_api.artifacts import S3ArtifactStore
+    from knoria_api.change_store import DynamoChangeRepository
+    from knoria_api.chat_store import DynamoChatRepository, load_transcript
+    from knoria_api.knowledge_store import DynamoKnowledgeRepository, load_snapshot
+    from knoria_api.question_store import DynamoConversationRepository, DynamoQuestionRepository
+    from knoria_api.questions import QuestionRunner
+    from knoria_api.source_store import DynamoSourceRepository, load_catalog
+    from knoria_api.verified_store import DynamoVerifiedRepository
+    from knoria_core.analysis.interpret import InterpretationResult
+    from knoria_core.analysis.link import Axis, Relationship
+    from knoria_core.analysis.profile import TableProfile
+    from knoria_core.knowledge.edit import replay
+    from knoria_core.query.notes import CODES
+
+    artifacts = S3ArtifactStore(BUCKET)
+    added = sorted(set(written["codes"]) - CODES)
+
+    def question() -> str:
+        repo = DynamoQuestionRepository(TABLE)
+        got = repo.get(PROJECT, QUESTION)
+        assert got is not None and got.answer is not None
+        assert [q.id for q in repo.list(PROJECT, 50)] == [QUESTION]
+        assert [q.id for q in repo.in_conversation(PROJECT, CONVERSATION)] == [QUESTION]
+        # Written back and sent to the screen; a note read as its words keeps only them.
+        lost = _lost(_stored(f"QUESTION#{QUESTION}", "question"), got, beside="answer.notes.")
+        return f"{len(got.answer.notes)} notes; codes this release lacks: {len(added)}{lost}"
+
+    def note_words() -> str:
+        got = DynamoQuestionRepository(TABLE).get(PROJECT, QUESTION)
+        assert got is not None and got.answer is not None
+        said = [n.text for n in got.answer.notes]
+        assert len(said) == len(written["notes"])
+        differ = sorted(
+            {
+                code
+                for code, ours, theirs in zip(
+                    written["note_codes"], written["notes"], said, strict=True
+                )
+                if ours != theirs
+            }
+        )
+        as_text = sum(
+            n.code == "text" and c != "text"
+            for n, c in zip(got.answer.notes, written["note_codes"], strict=True)
+        )
+        return (
+            f"{len(said) - len(differ)}/{len(said)} say the same words; {as_text} read as text"
+            + (f"; own words for {', '.join(differ)}" if differ else "")
+        )
+
+    def conversation() -> str:
+        repo = DynamoConversationRepository(TABLE)
+        assert repo.get(PROJECT, CONVERSATION) is not None
+        assert [c.id for c in repo.of_user(PROJECT, USER)] == [CONVERSATION]
+        return ""
+
+    def steward_chat() -> str:
+        repo = DynamoChatRepository(TABLE)
+        chat = repo.get(PROJECT, CHAT)
+        assert chat is not None and [c.id for c in repo.list(PROJECT, USER)] == [CHAT]
+        return f"transcript {len(load_transcript(artifacts, chat))} turns"
+
+    def change_set() -> str:
+        repo = DynamoChangeRepository(TABLE)
+        got = repo.list(PROJECT)
+        assert len(got) == 1 and repo.get(PROJECT, got[0].id) is not None
+        return f"{len(got[0].changes)} changes"
+
+    def verified_query() -> str:
+        repo = DynamoVerifiedRepository(TABLE)
+        assert repo.get(PROJECT, VERIFIED) is not None
+        assert [v.id for v in repo.list(PROJECT)] == [VERIFIED]
+        return ""
+
+    def knowledge_version() -> str:
+        repo = DynamoKnowledgeRepository(TABLE)
+        active = repo.active(PROJECT)
+        assert active is not None
+        lost = _lost(_stored(f"KNOWLEDGE#v{active.version:06d}", "knowledge"), active)
+        return f"active v{active.version}, {len(repo.list(PROJECT))} versions{lost}"
+
+    def snapshot() -> str:
+        active = DynamoKnowledgeRepository(TABLE).active(PROJECT)
+        assert active is not None
+        got = load_snapshot(artifacts, active)
+        # A re-analysis replays people's edits over what it measured.
+        _, skipped = replay(got)
+        said = f"{len(got.edits)} edits replayed" + (f", skipped: {skipped}" if skipped else "")
+        return said + _lost(artifacts.get_json(active.snapshot_key), got)
+
+    def source() -> str:
+        repo = DynamoSourceRepository(TABLE)
+        got = repo.get(PROJECT, SOURCE)
+        assert got is not None and [s.id for s in repo.list(PROJECT)] == [SOURCE]
+        return ""
+
+    def catalog() -> str:
+        run = DynamoAnalysisRepository(TABLE).get(PROJECT, RUN)
+        assert run is not None
+        return f"{len(load_catalog(artifacts, run.catalog_key).tables)} tables"
+
+    def analysis_run() -> str:
+        run = DynamoAnalysisRepository(TABLE).get(PROJECT, RUN)
+        assert run is not None
+        return _lost(_stored(f"ANALYSIS#{RUN}", "run"), run).removeprefix("; ")
+
+    def table_profile() -> str:
+        run = DynamoAnalysisRepository(TABLE).get(PROJECT, RUN)
+        assert run is not None
+        TableProfile.model_validate_json(artifacts.get_json(profile_key(run, "game", "payments")))
+        return ""
+
+    def relationships() -> str:
+        run = DynamoAnalysisRepository(TABLE).get(PROJECT, RUN)
+        assert run is not None
+        linked = json.loads(artifacts.get_json(relationships_key(run)))
+        found = [Relationship.model_validate(r) for r in linked["relationships"]]
+        [Axis.model_validate(a) for a in linked.get("shared_axes", [])]
+        lost = _lost(json.dumps(linked["relationships"][0]), found[0])
+        return f"{len(found)} relationships{lost}"
+
+    def interpretation() -> str:
+        run = DynamoAnalysisRepository(TABLE).get(PROJECT, RUN)
+        assert run is not None
+        key = interpretation_key(run, "game", "payments")
+        InterpretationResult.model_validate_json(artifacts.get_json(key))
+        return ""
+
+    def newest() -> str:
+        active = DynamoKnowledgeRepository(TABLE).active(PROJECT)
+        assert active is not None
+        runner = object.__new__(QuestionRunner)
+        runner.artifacts = artifacts
+        measured: list[Any] = []
+        runner._measure_newest = lambda *a: measured.append(a) or {}  # type: ignore[method-assign]
+        got = runner.with_newest(PROJECT, load_snapshot(artifacts, active))
+        dates = {t.id: t.newest_date for t in got.tables if t.newest_date}
+        if dates == written["newest"]:
+            return "read as written"
+        assert measured, "neither read nor measured again"
+        return "not read (this release keeps its own file per version): measured again"
+
+    return [
+        ("question", question),
+        ("question notes (words)", note_words),
+        ("conversation", conversation),
+        ("steward chat + transcript", steward_chat),
+        ("change set", change_set),
+        ("verified query", verified_query),
+        ("knowledge version", knowledge_version),
+        ("knowledge snapshot + replay", snapshot),
+        ("source", source),
+        ("catalog", catalog),
+        ("analysis run", analysis_run),
+        ("table profile", table_profile),
+        ("relationships", relationships),
+        ("interpretation", interpretation),
+        ("newest.json", newest),
+    ]
+
+
+def _read(out: Path, tree: Path) -> None:
+    import knoria_api
+    import knoria_core
+
+    for module in (knoria_api, knoria_core):
+        where = Path(module.__file__ or "").resolve()
+        if tree.resolve() not in where.parents:
+            raise SystemExit(f"{module.__name__} is read from {where}, not from {tree}")
+    from moto import mock_aws
+
+    written = json.loads((out / "written.json").read_text())
+    results = []
+    with mock_aws():
+        _create()
+        _load(json.loads((out / "stored.json").read_text()))
+        for name, read in _reads(written):
+            try:
+                results.append({"object": name, "ok": True, "detail": read()})
+            except Exception as error:  # every object is reported, the failures with why
+                last = traceback.extract_tb(error.__traceback__)[-1]
+                where = f"{Path(last.filename).name}:{last.lineno}"
+                message = " ".join(str(error).split())[:300]
+                results.append(
+                    {
+                        "object": name,
+                        "ok": False,
+                        "detail": f"{type(error).__name__} at {where}: {message}",
+                    }
+                )
+    from knoria_core.query.notes import CODES
+
+    read = {"codes": sorted(CODES), "results": results}
+    (out / "read.json").write_text(json.dumps(read, ensure_ascii=False, indent=1))
+
+
+# The check.
+
+
+def _archive(ref: str, into: Path) -> Path:
+    tar = subprocess.run(
+        ["git", "-C", str(ROOT), "archive", "--format=tar", ref, "packages", "uv.lock"],
+        check=True,
+        capture_output=True,
+    ).stdout
+    with tarfile.open(fileobj=io.BytesIO(tar)) as archive:
+        archive.extractall(into, filter="data")
+    return into
+
+
+def check(ref: str, tree: Path | None) -> int:
+    with tempfile.TemporaryDirectory(prefix="rollback-check-") as tmp:
+        work = Path(tmp)
+        other = tree or _archive(ref, work / "tree")
+        if (other / "uv.lock").read_text() != (ROOT / "uv.lock").read_text():
+            print("warning: the other tree locks other dependencies; read with this tree's")
+        from moto import mock_aws
+
+        with mock_aws():
+            _create()
+            written = _write()
+            (work / "stored.json").write_text(json.dumps(_dump(), ensure_ascii=False))
+        (work / "written.json").write_text(json.dumps(written, ensure_ascii=False))
+        paths = sorted(str(p) for p in (other / "packages").glob("*/src") if p.is_dir())
+        env = os.environ | {"PYTHONPATH": os.pathsep.join(paths), "PYTHONSAFEPATH": "1"}
+        subprocess.run(
+            [sys.executable, str(Path(__file__).resolve()), "--read", str(work), str(other)],
+            check=True,
+            env=env,
+            cwd=work,
+        )
+        read = json.loads((work / "read.json").read_text())
+    results = read["results"]
+    name = str(tree) if tree else ref
+    added = sorted(set(written["codes"]) - set(read["codes"]))
+    print(f"stored by {_writer()}, read by {name}")
+    print(f"note codes {name} does not know ({len(added)}): {', '.join(added) or '-'}")
+    width = max(len(r["object"]) for r in results)
+    for r in results:
+        print(f"  {r['object']:<{width}}  {'read  ' if r['ok'] else 'FAILED'}  {r['detail']}")
+    failed = [r["object"] for r in results if not r["ok"]]
+    print(
+        f"{len(results) - len(failed)}/{len(results)} read"
+        + (f"; failed: {failed}" if failed else "")
+    )
+    return 1 if failed else 0
+
+
+def _writer() -> str:
+    """The tree whose code stored the objects, and its commit when it is this one."""
+    import knoria_core
+
+    tree = Path(knoria_core.__file__ or "").resolve().parents[4]
+    if tree != ROOT:
+        return str(tree)
+    found = subprocess.run(
+        ["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"], capture_output=True, text=True
+    )
+    return f"{ROOT.name} ({found.stdout.strip() or '?'})"
+
+
+def main() -> int:
+    _offline()
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("ref", nargs="?", default="deployed-app", help="the release to read with")
+    parser.add_argument("--tree", type=Path, help="a checked-out tree to read with, not a ref")
+    parser.add_argument("--read", nargs=2, metavar=("DIR", "TREE"), help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.read:
+        _read(Path(args.read[0]), Path(args.read[1]))
+        return 0
+    return check(args.ref, args.tree)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

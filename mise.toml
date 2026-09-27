@@ -51,6 +51,10 @@ run = [
   "git rev-parse HEAD > .model-smoke-ok",
 ]
 
+[tasks.rollback-check]
+description = "Read what this tree stores with the read paths of the deployed release (deployed-app, or the ref given); a merge needs it to pass"
+run = "uv run python scripts/rollback_check.py"
+
 [tasks.deploy-app]
 description = "Deploy the app stack alone, the commit the model smoke check passed on"
 depends = ["model-smoke"]

@@ -59,3 +59,25 @@ def test_a_note_is_its_code_and_values_and_says_itself_in_korean():
     assert Note.model_validate("모델이 쓴 가정") == note("text", text="모델이 쓴 가정")
     with pytest.raises(ValueError, match="unknown note"):
         note("no.such.code")
+
+
+def test_a_stored_note_of_a_code_this_release_does_not_know_reads_as_its_words():
+    # A newer release's note, stored with the words it said then: read back as those words.
+    stored = {
+        "code": "rows_in.later_code",
+        "params": {"other": "payments", "unit": {"code": "unit.later", "params": {}, "text": "주"}},
+        "text": "payments의 행은 기간과 상관없이 모두 봤습니다.",
+    }
+    read = Note.model_validate(json.loads(json.dumps(stored)))
+    assert read == note("text", text="payments의 행은 기간과 상관없이 모두 봤습니다.")
+    assert read.text == stored["text"]
+    # Inside a note this release knows, the phrase it does not know is its words too.
+    outer = Note.model_validate(
+        {"code": "presence.has", "params": {"measure": "재방문", "other": "s", "later": stored}}
+    )
+    assert outer.params["later"] == note("text", text=stored["text"])
+    # A note made here of a code nobody knows is a mistake, not words.
+    with pytest.raises(ValueError, match="unknown note"):
+        Note(code="no.such.code", params={"other": "payments"})
+    with pytest.raises(ValueError, match="unknown note"):
+        Note.model_validate({"code": "no.such.code", "params": {}})
