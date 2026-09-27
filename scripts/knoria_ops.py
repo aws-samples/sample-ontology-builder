@@ -22,6 +22,7 @@
     uv run python scripts/knoria_ops.py accept-proposal <project_id> <metric_id> [--by <who>]
     uv run python scripts/knoria_ops.py golden-capture <project_id>... --out <capture.jsonl>
     uv run python scripts/knoria_ops.py document <project_id> <file> [--by <sub>]
+    uv run python scripts/knoria_ops.py csp-reports [--hours 24]   # read-only: Logs Insights
     uv run python scripts/knoria_ops.py leftovers [--out docs/local/deletion-dryrun-<date>.txt]
     uv run python scripts/knoria_ops.py delete-leftovers --from <dry-run .txt|.json> [--confirm]
 
@@ -215,6 +216,33 @@ def leftover_command(args: argparse.Namespace) -> None:
     print(f"log -> {args.log}")
 
 
+def deployed_log_group(prefix: str) -> str:
+    resources = boto3.client("cloudformation").describe_stack_resources(StackName="Knoria-App")
+    [group] = [
+        r["PhysicalResourceId"]
+        for r in resources["StackResources"]
+        if r["ResourceType"] == "AWS::Logs::LogGroup" and r["LogicalResourceId"].startswith(prefix)
+    ]
+    return group
+
+
+def insights(group: str, query: str, hours: float) -> list[dict[str, str]]:
+    """Rows of a Logs Insights query over the last `hours`: it reads, it writes nothing."""
+    logs = boto3.client("logs")
+    end = int(time.time())
+    started = logs.start_query(
+        logGroupName=group, startTime=end - int(hours * 3600), endTime=end, queryString=query
+    )
+    while True:
+        result = logs.get_query_results(queryId=started["queryId"])
+        if result["status"] not in {"Scheduled", "Running"}:
+            break
+        time.sleep(1)
+    if result["status"] != "Complete":
+        sys.exit(f"Logs Insights query {result['status']}")
+    return [{f["field"]: f["value"] for f in row} for row in result["results"]]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
@@ -307,6 +335,9 @@ def main() -> None:
     differ.add_argument("project_id")
     differ.add_argument("before", type=int)
     differ.add_argument("after", type=int)
+    csp = commands.add_parser("csp-reports")
+    csp.add_argument("--hours", type=float, default=24)
+    csp.add_argument("--top", type=int, default=15)
     args = parser.parse_args()
 
     if args.command == "replay":
@@ -356,6 +387,22 @@ def main() -> None:
         if "refused" in decided:
             sys.exit(f"refused: {decided['refused']}")
         print(json.dumps(decided, ensure_ascii=False, indent=1))
+        return
+
+    if args.command == "csp-reports":
+        # CSP violations browsers reported (csp_reports.py): how many, and what was blocked.
+        group = deployed_log_group("ApiLogs")
+        seen = 'filter message = "csp-violation"'
+        [total] = insights(group, f"{seen} | stats count(*) as reports", args.hours) or [{}]
+        print(f"{total.get('reports', '0')} CSP violation reports in the last {args.hours:g} h")
+        rows = insights(
+            group,
+            f"{seen} | stats count(*) as reports by blocked_origin, directive"
+            f" | sort reports desc | limit {args.top}",
+            args.hours,
+        )
+        for row in rows:
+            print(f"{row['reports']:>6}  {row['directive']:<16} {row['blocked_origin']}")
         return
 
     if args.command == "republish":

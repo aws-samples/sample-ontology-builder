@@ -6,6 +6,9 @@ import {
 } from 'aws-cdk-lib/aws-cloudfront';
 import type { Construct } from 'constructs';
 
+/** Where browsers post violations (csp_reports.py in the API), reached through /api/*. */
+export const CSP_REPORT_PATH = '/api/csp-report';
+
 /** Everything the web app reaches outside its own origin (/, /api/*, /steward/*, /config.json). */
 export interface WebOrigins {
   region: string;
@@ -22,7 +25,9 @@ export interface WebOrigins {
  * its own origin; it calls its own API and steward, Cognito's OIDC discovery and keys, the
  * Cognito login domain, and the two buckets it uploads to or shows pages from.
  * Silent renewal falls back to a hidden frame of the login domain when a user has no
- * refresh token. The app may be framed by nothing.
+ * refresh token. The app may be framed by nothing. A violation is reported to the API by
+ * report-uri alone: Chrome ignores report-uri once a report-to group is named, and
+ * report-to delivery could not be confirmed.
  */
 export function contentSecurityPolicy(origins: WebOrigins): string {
   const regionalS3 = (bucket: string) => `https://${bucket}.s3.${origins.region}.amazonaws.com`;
@@ -46,6 +51,7 @@ export function contentSecurityPolicy(origins: WebOrigins): string {
     'object-src': ["'none'"],
     'base-uri': ["'self'"],
     'form-action': ["'self'"],
+    'report-uri': [CSP_REPORT_PATH],
   };
   return Object.entries(directives)
     .map(([name, sources]) => `${name} ${sources.join(' ')}`)
