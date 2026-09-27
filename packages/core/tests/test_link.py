@@ -579,3 +579,35 @@ def test_orders_find_the_products_they_name_among_a_hundred_thousand():
     fill_sketches(columns, {}, sketch)
     keyed, _ = find_candidates(columns)
     assert [(str(c), str(p)) for c, p, _ in keyed] == [("d.orders.code", "d.products.code")]
+
+
+def test_a_name_every_table_gives_its_own_row_number_is_learned_not_assumed():
+    from knoria_core.analysis.link import names_agree, row_numbers
+
+    def keyed(name, key, rows, others=()):
+        return table(name, [column(key, [str(i) for i in range(1, rows + 1)]), *others])
+
+    customers = keyed("customer", "seq", 300)
+    parts = keyed("part", "seq", 400)
+    # A subject's id two tables hold, dense but issued from far above 1, is no row number;
+    # nor is a name naming a table (member_id of members and of member_profiles).
+    guids = [str(20_025_000_000 + i) for i in range(300)]
+    users = table("users", [column("guid", guids)])
+    profiles = table("profiles", [column("guid", guids)])
+    members = keyed("members", "member_id", 300)
+    member_profiles = keyed("member_profiles", "member_id", 300)
+    columns = candidate_columns([customers, parts, users, profiles, members, member_profiles])
+    own = row_numbers(columns)
+    assert "seq" in own and "id" in own
+    assert "guid" not in own and "member_id" not in own
+    by = {str(c): c for c in columns}
+    seq = by["db.customer.seq"]
+
+    def named(name, table_name="orders"):
+        return candidate_columns([table(table_name, [column(name, ["1", "2", "3"])])])[0]
+
+    assert not names_agree(by["db.part.seq"], seq, own)
+    assert names_agree(named("customer_seq"), seq, own)
+    assert names_agree(named("buyer_customer_seq"), seq, own)
+    assert not names_agree(named("part_seq"), seq, own)
+    assert not names_agree(named("supplier_customer_seq_x"), seq, own)

@@ -265,24 +265,82 @@ OPAQUE = {
 }
 
 
+# Each table's own key, and each reference: the parent it names.
+_KEYS = {
+    "region": "r_regionkey",
+    "nation": "n_nationkey",
+    "supplier": "s_suppkey",
+    "customer": "c_custkey",
+    "part": "p_partkey",
+    "orders": "o_orderkey",
+}
+_REFERENCES = {
+    ("lineitem", "l_orderkey"): ("orders", "of"),
+    ("lineitem", "l_partkey"): ("part", "sold"),
+    ("lineitem", "l_suppkey"): ("supplier", "sold_by"),
+    ("partsupp", "ps_partkey"): ("part", "offered"),
+    ("partsupp", "ps_suppkey"): ("supplier", "offering"),
+    ("orders", "o_custkey"): ("customer", "buyer"),
+    ("customer", "c_nationkey"): ("nation", "home"),
+    ("supplier", "s_nationkey"): ("nation", "home"),
+    ("nation", "n_regionkey"): ("region", "in"),
+}
+_STEMS = {"orders": "order"}
+
+# How warehouses name keys: each is a way the same schema is written.
+CONVENTIONS = ("tpch", "id", "seq", "no", "role", "opaque")
+
+
+def names(convention: str) -> dict[tuple[str, str], str]:
+    """(table, TPC-H column) -> its name under `convention` ("tpch": as TPC-H names it,
+    a table's letters before each; "id", "seq": every table's own key of one name and a
+    reference named after its parent before it; "no": a key named after its table, the
+    same in the tables that refer to it; "role": "seq" with a role before the parent's
+    name, buyer_customer_seq; "opaque": references named for nothing)."""
+    if convention == "tpch":
+        return {}
+    if convention == "opaque":
+        return dict(OPAQUE)
+    renamed: dict[tuple[str, str], str] = {}
+    for table, column in _KEYS.items():
+        stem = _STEMS.get(table, table)
+        renamed[(table, column)] = {"id": "id", "seq": "seq", "no": f"{stem}_no"}.get(
+            convention, "seq"
+        )
+    for (table, column), (parent, role) in _REFERENCES.items():
+        stem = _STEMS.get(parent, parent)
+        renamed[(table, column)] = {
+            "id": f"{stem}_id",
+            "seq": f"{stem}_seq",
+            "no": f"{stem}_no",
+            "role": f"{role}_{stem}_seq",
+        }[convention]
+    return renamed
+
+
 def run(
-    *, text_keys: bool, source: str = "shaped", opaque: bool = False
+    *, text_keys: bool, source: str = "shaped", convention: str = "tpch"
 ) -> tuple[dict[str, object], link.LinkResult, list[TableProfile]]:
     db = duckdb.connect()
     if source == "dbgen":
         dbgen(db, text_keys=text_keys)
     else:
         generate(db, text_keys=text_keys)
-    if opaque:
-        for (table, column), name in OPAQUE.items():
-            db.execute(f"ALTER TABLE tpch.{table} RENAME COLUMN {column} TO {name}")
+    renamed = names(convention)
+    for (table, column), name in renamed.items():
+        db.execute(f'ALTER TABLE tpch.{table} RENAME COLUMN {column} TO "{name}"')
     found = profiles(db)
     result = link.discover(found, {}, querier(db))
-    if opaque:
-        back = {(f"tpch.{t}", n): c for (t, c), n in OPAQUE.items()}
-        for r in result.relationships:
-            r.pairs = [
-                p.model_copy(update={"child": back.get((r.child_table, p.child), p.child)})
-                for p in r.pairs
-            ]
+    # Scored under TPC-H's names, whatever the columns were called.
+    back = {(f"tpch.{t}", n): c for (t, c), n in renamed.items()}
+    for r in result.relationships:
+        r.pairs = [
+            p.model_copy(
+                update={
+                    "child": back.get((r.child_table, p.child), p.child),
+                    "parent": back.get((r.parent_table, p.parent), p.parent),
+                }
+            )
+            for p in r.pairs
+        ]
     return score(result), result, found
