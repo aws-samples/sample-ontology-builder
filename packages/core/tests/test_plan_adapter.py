@@ -39,12 +39,8 @@ TODAY = date(2026, 9, 27)
 # In-scope cases whose plan answer differs from phase 1's on purpose, and why: the
 # phase 1 value (and its hand-computed assertion) is one the design's definition
 # superseded, and the spec interpreter counts as the plan does.
-DIFFERENT: dict[str, str] = {
-    "semantics::test_equals_a_list_keeps_every_value_listed[0]": (
-        "§2.3 empty values: a sum over no rows of a period the data covers is 0, not NULL "
-        "(release 1.1 item; the interpreter's D6 gives 0)"
-    ),
-}
+# (Release 1.1 brought phase 1 to §2.3's empty values: none differ now.)
+DIFFERENT: dict[str, str] = {}
 
 
 # The cases every spec of which the plan compiler plans (M1: one table and its parents).
