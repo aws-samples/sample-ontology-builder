@@ -69,7 +69,16 @@ def test_duplicate_and_numeric_headers_get_distinct_names():
         (["TRUE", "false"], "boolean"),
         (["1", "abc"], "string"),
         (["", " "], "string"),
-        (["12345678901234567890"], "double"),  # beyond bigint
+        # Beyond bigint: an id of 19 digits and more is kept as written, not rounded.
+        (["12345678901234567890"], "string"),
+        (["1234567890123456789", "1234567890123456790"], "string"),
+        # A leading zero is part of a code (a zip, a phone number, a store code).
+        (["04524", "13494"], "string"),
+        (["000123", "120001"], "string"),
+        (["0", "10", "-3"], "bigint"),
+        (["0.5", "12.25"], "double"),
+        # A decimal with more digits than a double holds is kept as written.
+        (["1234567890.1234567"], "string"),
     ],
 )
 def test_type_inference(values, expected):
@@ -128,3 +137,33 @@ def test_safe_identifier():
     assert safe_identifier("  payment Amt (KRW) ", "c") == "paymt_amt_krw"
     assert safe_identifier("금액", "col_3") == "col_3"
     assert safe_identifier("9lives", "c") == "_9lives"
+
+
+def test_codes_with_leading_zeros_and_long_ids_keep_their_text():
+    sample = (
+        b"zip,phone,store_code,amount\n"
+        b"04524,01012345678,000123,1000\n"
+        b"06236,01098765432,004511,2000\n"
+        b"13494,01055550000,120001,1500\n"
+    )
+    found = {c.name: c.type for c in preview(sample, "stores.csv").spec.columns}
+    assert found == {"zip": "string", "phone": "string", "store_code": "string", "amount": "bigint"}
+
+
+def test_a_value_its_type_would_change_is_counted_as_lost_beyond_the_sample():
+    import duckdb
+
+    spec = CsvTableSpec(
+        table_name="t",
+        columns=[CsvColumn(name="n", type="bigint"), CsvColumn(name="x", type="double")],
+    )
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA db")
+    db.execute("CREATE TABLE db.raw (n VARCHAR, x VARCHAR)")
+    # Past the rows a schema was proposed from: a leading zero, a sign, a word.
+    db.execute(
+        "INSERT INTO db.raw VALUES ('7', '1.5'), ('007', '01.5'), ('+8', '2'), ('abc', 'x'),"
+        " ('', '')"
+    )
+    lost = db.execute(lossy_rows_sql("db", "raw", spec)).fetchone()
+    assert lost == (2, 2)  # 007 and abc; 01.5 and x

@@ -26,6 +26,10 @@ _FLOAT = re.compile(r"^[+-]?(\d+\.\d*|\.\d+|\d+)([eE][+-]?\d+)?$")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?$")
 _BOOLEAN = {"true", "false"}
+# A number written with a leading zero is a code: 04524 as a number is 4524.
+_LEADING_ZERO = re.compile(r"^[+-]?0\d")
+# Digits a double holds exactly; more are rounded (two ids of 19 digits become one).
+_DOUBLE_DIGITS = 15
 
 
 class CsvFormatError(ValueError):
@@ -103,15 +107,27 @@ def _delimiter(text: str) -> str:
         return max(DELIMITERS, key=first.count)
 
 
+def _digits(value: str) -> int:
+    """Significant digits of a number as written."""
+    mantissa = re.split(r"[eE]", value)[0]
+    return len(mantissa.replace("+", "").replace("-", "").replace(".", "").lstrip("0"))
+
+
 def infer_type(values: list[str]) -> ColumnType:
+    """The column's type from its values. A number that type would change is kept as
+    text: a leading zero (a zip, a phone number, a store code) or more digits than the
+    type holds (an id of 19 digits)."""
     present = [v.strip() for v in values if v.strip()]
     if not present:
+        return "string"
+    numeric = all(_FLOAT.match(v) for v in present)
+    if numeric and any(_LEADING_ZERO.match(v) for v in present):
         return "string"
     for pattern, kind in ((_INT, "bigint"), (_DATE, "date"), (_TIMESTAMP, "timestamp")):
         if all(pattern.match(v) for v in present):
             return kind  # type: ignore[return-value]
-    if all(_FLOAT.match(v) for v in present):
-        return "double"
+    if numeric:
+        return "string" if any(_digits(v) > _DOUBLE_DIGITS for v in present) else "double"
     if all(v.lower() in _BOOLEAN for v in present):
         return "boolean"
     return "string"
@@ -188,14 +204,22 @@ def ctas_sql(database: str, raw_table: str, table: str, spec: CsvTableSpec, loca
 
 
 def lossy_rows_sql(database: str, raw_table: str, spec: CsvTableSpec) -> str | None:
-    """Rows where a value was present but did not convert to its column type."""
+    """Rows where a value was present but did not convert to its column type, or did and
+    changed: the schema is proposed from the first rows, and a code with a leading zero
+    further down would lose it (007 as a number is 7)."""
     checks = []
     for column in spec.columns:
         if column.type == "string":
             continue
         typed = _typed(column).rsplit(" AS ", 1)[0]
+        raw = f"NULLIF(trim({ident(column.name)}), '')"
+        changed = "false"
+        if column.type == "bigint":
+            changed = f"CAST({typed} AS VARCHAR) <> regexp_replace({raw}, '^[+]', '')"
+        elif column.type == "double":
+            changed = f"regexp_replace({raw}, '^[+-]?0[0-9].*', '') = ''"
         checks.append(
-            f"count_if(NULLIF(trim({ident(column.name)}), '') IS NOT NULL AND {typed} IS NULL) "
+            f"count_if({raw} IS NOT NULL AND ({typed} IS NULL OR {changed})) "
             f"AS {ident(column.name)}"
         )
     if not checks:
