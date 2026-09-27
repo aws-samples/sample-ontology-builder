@@ -14,6 +14,7 @@ from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.compiler.dates import shifted
+from knoria_core.query.compiler.knowledge import metric_of
 from knoria_core.query.compiler.meet import meet, merged
 from knoria_core.query.compiler.order import finished
 from knoria_core.query.compiler.result import Compiled, CompileError
@@ -42,6 +43,56 @@ _COMPARE = {
 
 # (spec, names) -> the aggregated query and what it says: the parts figures are made from.
 Inner = Callable[[QuerySpec], tuple[exp.Select, Compiled]]
+
+
+# Derived figures that add a figure across groups, and what they are called.
+_ADDING = {"running_total": "누적", "share": "비중", "sum": "합"}
+
+
+def _aggregation(snapshot: KnowledgeSnapshot, measure) -> tuple[str | None, bool]:
+    """(the measure's aggregation, whether it is a ratio)."""
+    metric = metric_of(snapshot, measure)
+    if metric:
+        return metric.aggregation, bool(metric.divide_by or measure.divide_by)
+    return measure.aggregation, bool(measure.divide_by)
+
+
+def additive(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure) -> bool:
+    """Whether the measure's values of groups add up to the value of their union: a sum
+    or a count of rows, or distinct subjects each on one row (players by channel on the
+    player table); not distinct subjects of many rows, an average, a percentile or a
+    ratio."""
+    aggregation, ratio_of = _aggregation(snapshot, measure)
+    if ratio_of:
+        return False
+    if aggregation in {"sum", "count"}:
+        return True
+    return aggregation == "count_distinct" and _one_row_each(snapshot, spec, measure)
+
+
+def _one_row_each(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure) -> bool:
+    """Whether each subject the measure counts is one row of what it is counted on, so
+    that the groups of any breakdown hold it once between them."""
+    metric = metric_of(snapshot, measure)
+    table_id = metric.table if metric else measure.table
+    column = metric.target_column if metric else measure.column
+    if not column:
+        return False
+    if table_id == "over" and spec.over is not None:
+        # The inner rows are one per their breakdown: a subject among it is one row per
+        # value of the rest, when the outer breakdown keeps the rest.
+        inner = [f"d{i}" for i in range(len(spec.over.dimensions))]
+        outer = {d.column for d in spec.dimensions if d.table == "over"}
+        return column in inner and set(inner) - {column} <= outer
+    table = snapshot.table(table_id)
+    key = [k for k in table.key_columns if k not in table.temporal_partition_keys]
+    return (table.key_verified and key == [column]) or [column] in table.unique_sets
+
+
+def counts(snapshot: KnowledgeSnapshot, measure) -> bool:
+    """Whether the measure counts or sums something, so that no rows make it zero."""
+    aggregation, ratio_of = _aggregation(snapshot, measure)
+    return aggregation in {"sum", "count", "count_distinct"} and not ratio_of
 
 
 def needs_post(spec: QuerySpec) -> bool:
@@ -95,6 +146,16 @@ def post_query(
         for ref in (d.of, d.other):
             if ref is not None and (not 0 <= ref < len(measures) or measures[ref].derive):
                 raise CompileError(f"{m.label}: 파생 값은 집계한 측정값에서만 만듭니다.")
+        # A figure that does not add up across groups (distinct subjects, an average, a
+        # ratio) is not added up again: its running total, share or sum is another figure.
+        if d.op in _ADDING:
+            for ref in (d.of, d.other):
+                if ref is not None and not additive(snapshot, spec, measures[ref]):
+                    raise CompileError(
+                        f"{m.label}: {measures[ref].label}은(는) 기준마다 더할 수 없는 값이라 "
+                        f"{_ADDING[d.op]}을(를) 구하지 않습니다. 고유 대상의 누적은 대상마다 "
+                        "첫 날을 구한 뒤(over) 그 날로 세고, 비중은 전체를 따로 센 값과 나눕니다."
+                    )
         if d.op in {"difference", "sum", "ratio"} and d.other is None:
             raise CompileError(f"{m.label}: 두 측정값이 필요합니다.")
     time_at = next((i for i, d in enumerate(spec.dimensions) if d.time_grain), None)
@@ -182,7 +243,8 @@ def post_query(
     for k, (_, indices, _, _) in enumerate(parts):
         for j, i in enumerate(indices):
             value: exp.Expression = col(aliases[k], f"m{j}")
-            if filled:
+            if filled and counts(snapshot, measures[i]):
+                # A period without rows counts nothing; its average or ratio is not zero.
                 value = exp.Coalesce(this=value, expressions=[number(0)])
             level1.append(aliased(value, f"b{i}"))
 
