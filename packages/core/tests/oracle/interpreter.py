@@ -1045,6 +1045,8 @@ def dim_value(ctx: Context, f: Figure, dr: DimRead, c: Counted, presence: dict) 
         else:  # D12: the axis where two tables' figures meet
             need_time(f)
             v = c.day
+            if "axis_ignores_period_column" in VARIANTS:
+                v = day(c.row.get(time_columns(ctx.data.table(f.table))[0]))
         return None if v is None else bucket(v, dr.grain)
     raw = data.value(f.table, c.row, d.table, d.column)
     if dr.kind == "bucket":
