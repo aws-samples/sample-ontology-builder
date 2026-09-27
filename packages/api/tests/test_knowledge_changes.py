@@ -175,3 +175,16 @@ def test_the_api_schema_admits_no_field_the_knowledge_does_not_have(app):
     for name in ("TermKnowledge", "TermRef"):
         found = [s for n, s in schemas.items() if n == name or n.startswith(f"{name}-")]
         assert found and all(s.get("additionalProperties") is False for s in found), name
+
+
+def test_a_request_naming_a_key_a_reference_does_not_have_is_refused_as_a_model_is_not(
+    client, project_id, as_user
+):
+    # A model's answer drops such a key (context=MODEL); a request is not a model's answer.
+    refers = [{"table": "game_dw.sales_txn", "column": "guid", "confidence": 0.9}]
+    response = client.post(
+        f"/projects/{project_id}/knowledge/changes",
+        json={"changes": [{"kind": "term.add", "term": TERM | {"refers": refers}}], "apply": True},
+        headers=as_user("alice"),
+    )
+    assert response.status_code == 422 and "confidence" in response.text

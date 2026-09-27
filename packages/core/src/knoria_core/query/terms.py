@@ -6,7 +6,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from knoria_core.knowledge.model import KnowledgeSnapshot, TermKnowledge, TermRef
+from knoria_core.knowledge.model import MODEL, KnowledgeSnapshot, TermKnowledge, TermRef
 from knoria_core.query.intent import catalog
 from knoria_core.query.spec import AssumedTerm, Clarification, Option
 from knoria_core.untrusted import BLOCK
@@ -109,7 +109,9 @@ def term_from_text(
     )
     blocks = response["output"]["message"]["content"]
     tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
-    draft = TermDraft.model_validate(tool["input"]) if tool else TermDraft(meaning=text)
+    draft = (
+        TermDraft.model_validate(tool["input"], context=MODEL) if tool else TermDraft(meaning=text)
+    )
     return TermKnowledge(
         term=clarification.term,
         meaning=draft.meaning,

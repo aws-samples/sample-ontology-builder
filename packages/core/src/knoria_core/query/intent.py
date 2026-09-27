@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.knowledge.model import MODEL, KnowledgeSnapshot
 from knoria_core.query.spec import QuerySpec
 from knoria_core.untrusted import BLOCK
 
@@ -374,7 +374,7 @@ def to_spec(
         raise IntentError("모델이 질문을 해석하지 못했습니다.")
     answer = _unwrapped(tool["input"])
     try:
-        return QuerySpec.model_validate(answer), tokens
+        return QuerySpec.model_validate(answer, context=MODEL), tokens
     except ValidationError as error:
         raw = json.dumps(tool["input"], ensure_ascii=False, default=str)[:4000]
         raise IntentError(f"해석 결과가 형식에 맞지 않습니다: {error}", raw=raw) from error

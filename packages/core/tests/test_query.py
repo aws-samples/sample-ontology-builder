@@ -259,6 +259,40 @@ def test_the_catalog_is_cached_and_a_wrapped_spec_is_unwrapped():
     assert "dw.sales.broken" not in system[1]["text"]  # invalid metrics are not offered
 
 
+def test_a_key_a_model_adds_to_a_reference_is_dropped_and_logged(caplog):
+    from pydantic import ValidationError
+
+    from knoria_core.knowledge.model import TermRef
+    from knoria_core.query.spec import Clarification
+    from knoria_core.query.terms import term_from_text
+
+    ref = {"table": "dw.sales", "column": "country_cd", "values": ["KR"]}
+    stray = ref | {"confidence": 0.9}
+    answer = {
+        "answerable": False,
+        "assumed_terms": [{"term": "국내", "meaning": "한국", "refers": [stray]}],
+        "clarify": {
+            "term": "주요 국가",
+            "question": "어느 국가인가요?",
+            "options": [{"label": "한국 (KR)", "refers": [stray]}],
+        },
+    }
+    with caplog.at_level("WARNING", logger="knoria_core.knowledge.model"):
+        parsed, _ = to_spec("국내 매출", SNAPSHOT, FakeModel(answer), "m", date(2026, 9, 24))
+    assert parsed.assumed_terms[0].refers == [TermRef(**ref)]
+    assert parsed.clarify.options[0].refers == [TermRef(**ref)]
+    dumped = parsed.model_dump(mode="json")
+    assert "confidence" not in json.dumps(dumped)
+    assert "confidence" in caplog.text
+    clarification = Clarification(term="주요 국가", question="어느 국가인가요?")
+    draft = FakeModel({"meaning": "한국", "refers": [stray]})
+    term = term_from_text(clarification, "한국", SNAPSHOT, draft, "m", source="", added_by="a")
+    assert term.refers == [TermRef(**ref)]
+    # Anything else (a request) naming the key is still refused.
+    with pytest.raises(ValidationError, match="confidence"):
+        QuerySpec.model_validate(answer)
+
+
 def test_an_answer_adds_names_beside_codes():
     spec = QuerySpec(
         answerable=True,
