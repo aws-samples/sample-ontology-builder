@@ -409,8 +409,10 @@ def _write() -> dict[str, Any]:
         KnowledgeChat,
         save_transcript,
     )
+    from knoria_api.evaluation import CaseResult, EngineResult, EvaluationReport
     from knoria_api.knowledge_store import (
         DynamoKnowledgeRepository,
+        discard_version,
         load_snapshot,
         publish_version,
     )
@@ -461,6 +463,19 @@ def _write() -> dict[str, Any]:
     active = publish_version(
         artifacts, knowledge, edited, origin="edit", applied=USER, replaces=first.version
     )
+    # Candidates beside the active version: one an operator discarded, one waiting.
+    for number, word in ((3, "버림"), (4, "후보")):
+        found = TermKnowledge(term=word, meaning=word, source="ops", added_by=USER, added_at=AT)
+        publish_version(
+            artifacts,
+            knowledge,
+            edited.model_copy(update={"version": number, "terms": [*edited.terms, found]}),
+            origin=RUN,
+            applied="automatic",
+            replaces=active.version,
+            candidate=True,
+        )
+    discard_version(knowledge, PROJECT, 3, by=USER, reason="조인 회귀")
 
     notes = _notes()
     DynamoQuestionRepository(TABLE).put(
@@ -605,6 +620,7 @@ def _write() -> dict[str, Any]:
         finished_at=AT,
         # A newer tree's field, dropped by one that does not know it.
         skipped_edits=["지표 game.payments.gone: 없는 지표"],
+        candidate=True,
     )
     DynamoAnalysisRepository(TABLE).put(run)
     save_profile(
@@ -691,6 +707,38 @@ def _write() -> dict[str, Any]:
         ).model_dump_json(),
     )
 
+    # An evaluation report as the worker keeps it, each case with its spec for a replay.
+    answer = _answer(notes)
+    case = CaseResult(
+        id="revenue",
+        question="7월 매출",
+        tags=["join"],
+        gold_by="customer",
+        status="answered",
+        match=True,
+        sql="SELECT 1",
+        spec=answer.spec,
+        spec_hash="0123456789abcdef",
+        gold_sql="SELECT 1",
+        answer_digest="fedcba9876543210",
+        gold_digest="fedcba9876543210",
+        gold_rows=1,
+        answer_rows=1,
+        gold_sample=[["1"]],
+        answer_sample=[["1"]],
+        direct=EngineResult(status="answered", match=True, sql="SELECT 1", answer_rows=1),
+        cascade_engine="queryspec",
+        cascade_match=True,
+        cascade_answered=True,
+    )
+    evaluation = f"projects/{PROJECT}/evaluations/20260920T090000-v{active.version:04d}.json"
+    artifacts.put_json(
+        evaluation,
+        EvaluationReport(
+            project_id=PROJECT, knowledge_version=active.version, started_at=AT, cases=[case]
+        ).model_dump_json(),
+    )
+
     # newest.json as with_newest keeps it, the measurement itself stubbed.
     runner = object.__new__(QuestionRunner)
     runner.artifacts = artifacts
@@ -714,6 +762,7 @@ def _write() -> dict[str, Any]:
         "notes": [n.text for n in notes],
         "note_codes": [n.code for n in notes],
         "newest": newest_dates,
+        "evaluation": evaluation,
     }
 
 
@@ -865,6 +914,25 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         lost = _lost(_stored(f"KNOWLEDGE#v{active.version:06d}", "knowledge"), active)
         return f"active v{active.version}, {len(repo.list(PROJECT))} versions{lost}"
 
+    def candidates() -> str:
+        repo = DynamoKnowledgeRepository(TABLE)
+        active = repo.active(PROJECT)
+        assert active is not None and active.version == 2, "a candidate became active"
+        waiting = [v for v in repo.list(PROJECT) if v.version > active.version]
+        assert sorted(v.version for v in waiting) == [3, 4]
+        for version in waiting:
+            load_snapshot(artifacts, version)
+        lost = _lost(_stored("KNOWLEDGE#v000004", "knowledge"), waiting[-1])
+        return f"{len(waiting)} beside the active v{active.version}, their snapshots read{lost}"
+
+    def evaluation_report() -> str:
+        from knoria_api.evaluation import EvaluationReport
+
+        stored = artifacts.get_json(written["evaluation"])
+        got = EvaluationReport.model_validate_json(stored)
+        assert got.cases[0].spec is not None
+        return f"{len(got.cases)} case, its spec read" + _lost(stored, got)
+
     def snapshot() -> str:
         active = DynamoKnowledgeRepository(TABLE).active(PROJECT)
         assert active is not None
@@ -935,6 +1003,8 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         ("verified query", verified_query),
         ("knowledge version", knowledge_version),
         ("knowledge snapshot + replay", snapshot),
+        ("knowledge candidates", candidates),
+        ("evaluation report", evaluation_report),
         ("source", source),
         ("catalog", catalog),
         ("analysis run", analysis_run),
