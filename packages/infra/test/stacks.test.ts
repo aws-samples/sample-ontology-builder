@@ -76,6 +76,25 @@ describe('data', () => {
     });
   });
 
+  test('only uploads lose their old versions, 30 days after they expire', () => {
+    const rules = Object.values(data.findResources('AWS::S3::Bucket')).flatMap(
+      (b) => b.Properties.LifecycleConfiguration?.Rules ?? [],
+    );
+    const forgetting = rules.filter(
+      (r) => r.NoncurrentVersionExpiration || r.NoncurrentVersionExpirationInDays,
+    );
+    expect(forgetting).toEqual([
+      {
+        Prefix: 'uploads/',
+        ExpirationInDays: 7,
+        NoncurrentVersionExpiration: { NoncurrentDays: 30 },
+        Status: 'Enabled',
+      },
+    ]);
+    // Every rule is scoped to uploads/: none reaches the rest of the bucket.
+    expect(rules.map((r) => r.Prefix)).toEqual(['uploads/']);
+  });
+
   test('the table is protected and has the user index', () => {
     data.hasResource('AWS::DynamoDB::GlobalTable', {
       DeletionPolicy: 'Retain',
@@ -212,6 +231,13 @@ describe('app', () => {
     expect(api).not.toContain('sts:AssumeRole');
     expect(api).not.toContain('neptune-db');
     expect(api).not.toContain('glue:DeleteDatabase');
+    expect(api).not.toContain('athena:ListQueryExecutions');
+    // The worker erasing a deleted project finds its older query results by the history.
+    const erase = app.findResources('AWS::IAM::Policy');
+    const [eraseCsv] = Object.entries(erase).filter(([id]) => id.startsWith('EraseCsvDatabases'));
+    expect(JSON.stringify(eraseCsv[1].Properties.PolicyDocument)).toContain(
+      'athena:BatchGetQueryExecution',
+    );
     app.hasResourceProperties('AWS::Lambda::Function', {
       Handler: 'knoria_api.lambda_handler.handler',
       Environment: {

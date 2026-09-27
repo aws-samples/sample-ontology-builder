@@ -112,10 +112,10 @@ class FakeWarehouse:
     def transcode(self, source_key, target_key, encoding):
         self.objects[target_key] = self.objects[source_key].decode(encoding).encode()
 
-    def ensure_database(self, database):
+    def ensure_database(self, database, project_id):
         pass
 
-    def query(self, sql):
+    def query(self, sql, project_id):
         self.sql.append(sql)
         if sql.startswith("SELECT count_if"):
             names = [

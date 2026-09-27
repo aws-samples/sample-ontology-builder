@@ -457,6 +457,14 @@ export class AppStack extends Stack {
             `arn:aws:glue:${this.region}:${this.account}:table/knoria_*/*`,
           ],
         }),
+        // Results written before each project had a folder of its own are found by the
+        // queries Athena still remembers of the workgroup.
+        new PolicyStatement({
+          actions: ['athena:ListQueryExecutions', 'athena:BatchGetQueryExecution'],
+          resources: [
+            `arn:aws:athena:${this.region}:${this.account}:workgroup/${csvWorkgroupName}`,
+          ],
+        }),
       ],
     });
 
