@@ -4672,7 +4672,7 @@
       "default": {}
      }
     },
-    "additionalProperties": true,
+    "additionalProperties": false,
     "type": "object",
     "required": [
      "id",
@@ -4851,7 +4851,7 @@
       "default": []
      }
     },
-    "additionalProperties": true,
+    "additionalProperties": false,
     "type": "object",
     "required": [
      "name",
@@ -5103,7 +5103,7 @@
       "default": []
      }
     },
-    "additionalProperties": true,
+    "additionalProperties": false,
     "type": "object",
     "required": [
      "name",
@@ -5234,7 +5234,7 @@
       "default": true
      }
     },
-    "additionalProperties": true,
+    "additionalProperties": false,
     "type": "object",
     "required": [
      "table",
@@ -5321,7 +5321,7 @@
       "title": "Coverage"
      }
     },
-    "additionalProperties": true,
+    "additionalProperties": false,
     "type": "object",
     "required": [
      "id",
@@ -7277,7 +7277,7 @@
       "title": "Aligned Coverage"
      }
     },
-    "additionalProperties": true,
+    "additionalProperties": false,
     "type": "object",
     "required": [
      "id",
@@ -7545,7 +7545,7 @@
       "default": []
      }
     },
-    "additionalProperties": true,
+    "additionalProperties": false,
     "type": "object",
     "required": [
      "project_id",
@@ -8026,7 +8026,7 @@
       "title": "Divide By"
      }
     },
-    "additionalProperties": true,
+    "additionalProperties": false,
     "type": "object",
     "required": [
      "aggregation",
@@ -8263,7 +8263,7 @@
       "default": []
      }
     },
-    "additionalProperties": true,
+    "additionalProperties": false,
     "type": "object",
     "required": [
      "id",
@@ -9367,7 +9367,7 @@
       "default": ""
      }
     },
-    "additionalProperties": true,
+    "additionalProperties": false,
     "type": "object",
     "required": [
      "name",
@@ -9763,7 +9763,7 @@
       "title": "Overlap"
      }
     },
-    "additionalProperties": true,
+    "additionalProperties": false,
     "type": "object",
     "required": [
      "id",
@@ -10149,7 +10149,7 @@
       "default": {}
      }
     },
-    "additionalProperties": true,
+    "additionalProperties": false,
     "type": "object",
     "required": [
      "id",
@@ -10449,7 +10449,7 @@
       "title": "Added At"
      }
     },
-    "additionalProperties": true,
+    "additionalProperties": false,
     "type": "object",
     "required": [
      "term",
@@ -10496,7 +10496,7 @@
       "default": []
      }
     },
-    "additionalProperties": true,
+    "additionalProperties": false,
     "type": "object",
     "title": "TermRef",
     "description": "What a term points at: a table, a column of it, and optionally some of its values."

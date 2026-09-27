@@ -7,7 +7,7 @@ concepts, an R2RML mapping, metric definitions) for the graph and for Ontop.
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationInfo, model_validator
 
 from knoria_core.analysis.interpret import Aggregation, ColumnRole, Filter, TableRole
 
@@ -17,11 +17,25 @@ from knoria_core.analysis.interpret import Aggregation, ColumnRole, Filter, Tabl
 SNAPSHOT_SCHEMA = 1
 
 
+# The validation context of knowledge read back from where it is kept.
+STORED = {"stored": True}
+
+
 class Persisted(BaseModel):
     """Stored knowledge. A field this release does not know (written by a newer one) is
-    kept as it was, read and written back: a rollback loses nothing."""
+    kept as it was, read and written back: a rollback loses nothing.
 
-    model_config = ConfigDict(extra="allow")
+    Only what is read back from storage (validated with context=STORED) may carry such a
+    field; anything else (a request, a model's answer) naming one is refused, and the
+    API's schema admits none."""
+
+    model_config = ConfigDict(extra="allow", json_schema_extra={"additionalProperties": False})
+
+    @model_validator(mode="after")
+    def _known_unless_stored(self, info: ValidationInfo) -> Persisted:
+        if self.model_extra and not (info.context or {}).get("stored"):
+            raise ValueError(f"알 수 없는 필드입니다: {', '.join(sorted(self.model_extra))}")
+        return self
 
 
 class ColumnKnowledge(Persisted):

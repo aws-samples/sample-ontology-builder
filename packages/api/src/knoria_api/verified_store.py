@@ -9,6 +9,8 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from pydantic import BaseModel
 
+from knoria_core.knowledge.model import STORED
+
 
 class VerifiedQuery(BaseModel):
     id: str
@@ -70,7 +72,7 @@ class DynamoVerifiedRepository:
         item = self._table.get_item(
             Key={"PK": f"PROJECT#{project_id}", "SK": f"VERIFIED#{verified_id}"}
         ).get("Item")
-        return VerifiedQuery.model_validate_json(item["verified"]) if item else None
+        return VerifiedQuery.model_validate_json(item["verified"], context=STORED) if item else None
 
     def delete(self, project_id: str, verified_id: str) -> None:
         self._table.delete_item(
@@ -85,7 +87,10 @@ class DynamoVerifiedRepository:
         found: list[VerifiedQuery] = []
         while True:
             page = self._table.query(**query)
-            found += [VerifiedQuery.model_validate_json(i["verified"]) for i in page["Items"]]
+            found += [
+                VerifiedQuery.model_validate_json(i["verified"], context=STORED)
+                for i in page["Items"]
+            ]
             if "LastEvaluatedKey" not in page:
                 return sorted(found, key=lambda v: v.confirmed_at, reverse=True)
             query["ExclusiveStartKey"] = page["LastEvaluatedKey"]

@@ -9,6 +9,7 @@ from boto3.dynamodb.conditions import Key
 from pydantic import BaseModel
 
 from knoria_core.knowledge.edit import Change
+from knoria_core.knowledge.model import STORED
 
 ChangeStatus = Literal["pending", "applied", "discarded"]
 
@@ -96,7 +97,7 @@ class DynamoChangeRepository:
         item = self._table.get_item(
             Key={"PK": f"PROJECT#{project_id}", "SK": f"CHANGE#{change_id}"}
         ).get("Item")
-        return ChangeSet.model_validate_json(item["change"]) if item else None
+        return ChangeSet.model_validate_json(item["change"], context=STORED) if item else None
 
     def list(self, project_id: str) -> list[ChangeSet]:
         query: dict[str, Any] = {
@@ -106,7 +107,9 @@ class DynamoChangeRepository:
         found: list[ChangeSet] = []
         while True:
             page = self._table.query(**query)
-            found += [ChangeSet.model_validate_json(i["change"]) for i in page["Items"]]
+            found += [
+                ChangeSet.model_validate_json(i["change"], context=STORED) for i in page["Items"]
+            ]
             if "LastEvaluatedKey" not in page:
                 return sorted(found, key=lambda c: c.created_at, reverse=True)
             query["ExclusiveStartKey"] = page["LastEvaluatedKey"]

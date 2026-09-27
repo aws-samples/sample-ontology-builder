@@ -6,7 +6,6 @@ from knoria_core.knowledge.merge import replace_source
 from knoria_core.knowledge.model import (
     ColumnKnowledge,
     KnowledgeSnapshot,
-    MetricComputation,
     MetricKnowledge,
     TableKnowledge,
 )
@@ -220,9 +219,9 @@ def test_an_accepted_proposal_outlives_the_next_reanalysis():
 
 
 def test_accepting_a_proposal_keeps_what_was_declined_before():
-    from knoria_core.knowledge.edit import ProposalAccept
+    from knoria_core.knowledge.edit import ProposalAccept, computation
 
-    declined = MetricComputation.model_validate(revenue(aggregation="avg").model_dump())
+    declined = computation(revenue(aggregation="avg"))
     waiting = revenue(proposed=revenue(filters=[]), declined=[declined])
     [accepted] = apply_changes(snapshot(1, waiting), [ProposalAccept(metric=waiting.id)]).metrics
     assert accepted.filters == [] and accepted.declined == [declined]

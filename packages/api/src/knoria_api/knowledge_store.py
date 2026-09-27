@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict
 
 from knoria_api.artifacts import ArtifactStore
 from knoria_core.knowledge.concepts import derive_concepts
-from knoria_core.knowledge.model import SNAPSHOT_SCHEMA, KnowledgeSnapshot
+from knoria_core.knowledge.model import SNAPSHOT_SCHEMA, STORED, KnowledgeSnapshot
 from knoria_core.knowledge.ontop import db_metadata
 from knoria_core.knowledge.rdf import mapping_graph, ontology_graph
 
@@ -77,7 +77,9 @@ def version_prefix(project_id: str, version: int) -> str:
 
 
 def load_snapshot(store: ArtifactStore, version: KnowledgeVersion) -> KnowledgeSnapshot:
-    snapshot = KnowledgeSnapshot.model_validate_json(store.get_json(version.snapshot_key))
+    snapshot = KnowledgeSnapshot.model_validate_json(
+        store.get_json(version.snapshot_key), context=STORED
+    )
     unknown = sorted(set(_unknown(snapshot)))
     if unknown:
         log.warning(
