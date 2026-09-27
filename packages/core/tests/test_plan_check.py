@@ -19,6 +19,7 @@ from knoria_core.query.plan.check import (
     check_i6,
     check_i8,
     check_i9,
+    check_i10,
     check_i11,
     check_i12,
     check_i13,
@@ -36,6 +37,7 @@ from knoria_core.query.plan.nodes import (
     Limit,
     Meet,
     Part,
+    SemiJoin,
     Sort,
     TimedAgg,
     walk,
@@ -54,6 +56,7 @@ from knoria_core.query.spec import (
     PlanSpec,
     QuerySpec,
     RelativePeriod,
+    RowsIn,
     Top,
     TopPerGroup,
 )
@@ -331,6 +334,65 @@ def test_i5_a_figure_that_does_not_add_up_is_not_shared_run_or_summed():
     bug("bug.additive", check_i5, along)
 
 
+def _elsewhere_refusals() -> set[str]:
+    """Every refusal of rows elsewhere (rows_in), made once."""
+    orders = "dw.orders"
+    logs = RowsIn(table="dw.logs")
+    later = RowsIn(
+        table="dw.logs", date="event_dt", of=ColumnRef(table=orders, column="ordered_on")
+    )
+
+    def spec(*rows_in, **fields):
+        return QuerySpec(answerable=True, measures=[amount()], rows_in=list(rows_in), **fields)
+
+    return {
+        _refusal(
+            QuerySpec(
+                answerable=True,
+                measures=[amount()],
+                dimensions=[
+                    Dimension(table=orders, column="", label="x", time_grain="month", rows_in=logs)
+                ],
+            )
+        ),
+        _refusal(
+            spec(
+                logs.model_copy(
+                    update={
+                        "filters": [Condition(table=orders, column="status", op="=", value="OK")]
+                    }
+                )
+            )
+        ),
+        _refusal(spec(RowsIn(table="dw.guilds"))),
+        _refusal(spec(RowsIn(table="dw.logs", subject="dw.guilds"))),
+        _refusal(spec(RowsIn(table="dw.logs", date="event_dt"))),
+        _refusal(spec(later.model_copy(update={"start_days": 7, "end_days": 0}))),
+        _refusal(spec(logs, logs.model_copy(update={"present": False}))),
+        _refusal(spec(later, period=JULY.model_copy(update={"column": ORDERED_ON}))),
+    }
+
+
+def test_i10_rows_elsewhere_read_without_their_table_s_rules_are_a_bug():
+    bound = resolve(
+        SHOP,
+        QuerySpec(answerable=True, measures=[amount()], rows_in=[RowsIn(table="dw.logs")]),
+        today=T,
+    )
+    plan = plan_single(bound)
+    check_i10(plan, bound)
+    [semi] = [n for n in walk(plan) if isinstance(n, SemiJoin)]
+    rule = next(n for n in walk(semi.other) if isinstance(n, Filter) and n.scope == "rule")
+    loose = replace(semi, other=_anywhere(semi.other, rule, rule.input))
+    holder = next(n for n in walk(plan) if isinstance(n, Filter) and n.predicate is semi)
+    bug(
+        "bug.semi_rules",
+        check_i10,
+        _anywhere(plan, holder, replace(holder, predicate=loose)),
+        bound,
+    )
+
+
 def _derived_refusals() -> set[str]:
     """Every refusal of a figure made from aggregated ones, made once."""
     orders = "dw.orders"
@@ -403,6 +465,7 @@ def _bugs() -> set[str]:
         "bug.combine",
         "bug.additive",
         "bug.meet",
+        "bug.semi_rules",
     }
 
 
@@ -520,6 +583,7 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
         ),
         _refusal(spec(measures=[amount(gap=Gap(by="ordered_on", per="user_id"))])),
         *_derived_refusals(),
+        *_elsewhere_refusals(),
         _refusal(
             spec(measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON})),
             scan_sizes={"dw.orders": 1024**3},

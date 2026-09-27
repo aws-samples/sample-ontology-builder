@@ -883,3 +883,50 @@ def examples():
         return example(DrawChooser(draw))
 
     return draw_example()
+
+
+def ranged_example(c: Chooser) -> Example:
+    """A question over rows elsewhere within a range of days after the subject's date
+    (정의 표 rows_in.range): on the question, a measure or a breakdown. Drawn apart from
+    `example` so that the examples it numbers stay as they were."""
+    w = world(c)
+    feats = set(w.features) | {"rows_in.range"}
+    counted = c.pick([PAY, LOGINS, PLAYERS])
+    other = c.pick(
+        [t for t in (PAY, LOGINS) if t != counted] if counted != PLAYERS else [PAY, LOGINS]
+    )
+    start = c.pick([0, 0, -3, 1])
+    ri = RowsIn(
+        table=other,
+        date=_time_column(w, other),
+        of=ColumnRef(table=PLAYERS, column="signup_on"),
+        start_days=start,
+        end_days=start + c.pick([1, 7, 30]),
+        present=c.chance(0.6),
+    )
+    if c.chance(0.3):
+        t, col, kind = c.pick(_conditions_for(w, other))
+        if t == other:
+            ri = ri.model_copy(update={"filters": [_cond(c, t, col, kind)]})
+    if counted == PLAYERS:
+        measure = Measure(table=PLAYERS, aggregation="count", label="대상")
+    else:
+        measure = _measure(c, w, counted, feats, allow_rows_in=False)
+    use = c.pick(["rows", "measure", "breakdown"])
+    spec: dict[str, Any] = {"measures": [measure]}
+    if use == "rows":
+        spec["rows_in"] = [ri]
+    elif use == "measure":
+        spec["measures"] = [measure, measure.model_copy(update={"rows_in": [ri], "label": "그중"})]
+    else:
+        spec["dimensions"] = [
+            Dimension(
+                table=counted,
+                column="",
+                label="유무",
+                rows_in=ri.model_copy(update={"present": True}),
+            )
+        ]
+    if counted != PLAYERS and c.chance(0.4):
+        spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    return Example(w, QuerySpec(answerable=True, **spec), feats)

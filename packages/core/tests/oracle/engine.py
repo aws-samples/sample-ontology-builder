@@ -111,6 +111,17 @@ def _ran(snapshot, rows, sql: str) -> list[list]:
         db.close()
 
 
+def _plan_only(spec: QuerySpec) -> str:
+    """A field only the plan compiler reads (a rows_in's range of days), if set."""
+    every = [
+        *spec.rows_in,
+        *(r for m in spec.measures for r in m.rows_in),
+        *(d.rows_in for d in spec.dimensions if d.rows_in is not None),
+    ]
+    ranged = any(r.start_days is not None or r.end_days is not None for r in every)
+    return "rows_in.start_days/end_days" if ranged else ""
+
+
 def execute(
     snapshot, spec, rows, compiler: str | None = None
 ) -> tuple[list[tuple], str, list[str]]:
@@ -128,6 +139,10 @@ def execute(
         said_codes = [n.code for n in [*planned.head, *planned.notes, *said_plan]]
         newest_kept, sql = planned.newest_kept, planned.sql
     else:
+        unread = _plan_only(spec)
+        if unread:
+            # Phase 1 does not read these fields: its answer would leave them out.
+            raise CompileError(f"phase 1 does not read {unread}")
         compiled = compile_spec(snapshot, spec)
         own, said = answer_rows(compiled, _ran(snapshot, rows, compiled.sql))
         said_codes = [n.code for n in [*compiled.notes, *said]]

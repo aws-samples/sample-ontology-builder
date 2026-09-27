@@ -21,7 +21,7 @@ from knoria_core.query.spec import (
     PlanSpec,
     QuerySpec,
     RelativePeriod,
-    RowsIn,
+    Window,
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -343,12 +343,18 @@ def test_a_shape_the_plan_does_not_compute_yet_is_refused_naming_its_field():
         ],
     )
     assert refused("plan.unplanned", gap, kind=Unsupported).params == {"field": "measures[1].gap"}
-    elsewhere = QuerySpec(
+    during = QuerySpec(
         answerable=True,
         measures=[amount()],
-        rows_in=[RowsIn(table="dw.logs")],
+        windows=[
+            Window(
+                column=ColumnRef(table="dw.orders", column="ordered_on"),
+                anchor=ColumnRef(table="dw.users", column="signup_on"),
+                end_days=7,
+            )
+        ],
     )
-    assert refused("plan.unplanned", elsewhere, kind=Unsupported).params == {"field": "rows_in"}
+    assert refused("plan.unplanned", during, kind=Unsupported).params == {"field": "windows"}
 
 
 def test_figures_of_two_tables_are_bound_as_a_part_each_met_on_the_breakdown():
