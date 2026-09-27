@@ -15,6 +15,8 @@ from sqlglot import exp
 from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.sql import LiteralError, aggregate, condition
 from knoria_core.query.compiler.dates import bucket
+from knoria_core.query.compiler.empty import ADDING, had_none, period_covered, when_empty
+from knoria_core.query.compiler.knowledge import metric_of
 from knoria_core.query.compiler.order import finished
 from knoria_core.query.compiler.result import Compiled, CompileError, refused_value
 from knoria_core.query.compiler.single import bins, kept_by
@@ -103,6 +105,13 @@ def over_query(
         table = snapshot.table(inner_dimension.table)
         return next((c.type for c in table.columns if c.name == inner_dimension.column), "string")
 
+    # The inner rows cover the inner period where every table they are counted from does.
+    covered = all(
+        period_covered(
+            snapshot, (m.table if (m := metric_of(snapshot, x)) else x.table), inner_spec.period
+        )
+        for x in over.measures
+    )
     alias = names("q")
     select: list[exp.Expression] = []
     group: list[int] = []
@@ -111,6 +120,7 @@ def over_query(
     order: exp.Ordered | None = None
     # The output position of the dimension the rows read along in time, if any.
     time_at: int | None = None
+    buckets: list[exp.Expression] = []
     for index, dimension in enumerate(spec.dimensions):
         prefix, source = output(dimension.column, dimension.label)
         ref: exp.Expression = col(alias, dimension.column)
@@ -121,6 +131,7 @@ def over_query(
             # An inner figure that is a day (each subject's first day), by day, week, month.
             day = fragment("try(date(substr(CAST(:r AS VARCHAR), 1, 10)))", r=ref)
             ref = bucket(dimension.time_grain, day)
+            buckets.append(ref)
         select.append(aliased(ref, f"d{index}"))
         group.append(len(select))
         if dimension.time_grain and order is None and time_at is None:
@@ -168,11 +179,13 @@ def over_query(
         if measure.column:
             output(measure.column, measure.label)
             target = col(alias, measure.column)
+        kept: list[exp.Expression] = []
         if measure.filters:
             # Only the rows this measure keeps (those above a line: the numerator of a share).
             for c in measure.filters:
                 output(c.column, measure.label)
-            target = kept_by([typed_condition(c) for c in measure.filters], target)
+            kept = [typed_condition(c) for c in measure.filters]
+            target = kept_by(kept, target)
         if measure.aggregation in {"first", "last"}:
             if not measure.column or not measure.by:
                 raise CompileError(f"{measure.label}: first·last에는 column과 by가 필요합니다.")
@@ -181,6 +194,7 @@ def over_query(
             value = fragment(picked, v=target, o=col(alias, measure.by))
         else:
             value = aggregate(measure.aggregation, target)
+            value = _when_empty(measure.aggregation, value, kept, covered, buckets)
         select.append(aliased(value, f"m{index}"))
 
     where = []
@@ -215,3 +229,20 @@ def over_query(
         code_columns=code_columns,
         name_columns=name_columns,
     )
+
+
+def _when_empty(
+    aggregation: str,
+    value: exp.Expression,
+    kept: list[exp.Expression],
+    covered: bool,
+    buckets: list[exp.Expression],
+) -> exp.Expression:
+    """The outer figure of a group of no inner rows it counts, as every path has it."""
+    if aggregation not in ADDING:
+        return value
+    known = all_of([exp.not_(exp.Is(this=b.copy(), expression=exp.Null())) for b in buckets])
+    if covered and known is None and aggregation != "sum":
+        return value
+    rows = aggregate("count", kept_by(kept, None)) if kept else fragment("count(*)")
+    return when_empty(value, True, known if covered else exp.false(), had_none(rows))

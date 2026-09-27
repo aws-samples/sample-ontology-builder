@@ -1,5 +1,8 @@
-"""What a figure is in a period it has no rows of: 0 for a count or a sum where the
-table's data covers the period, nothing where it does not.
+"""What a figure is in a period or a group it has no rows of: 0 for a count or a sum where
+the table's data covers the period, nothing where it does not. One rule (when_empty) for
+every path: a table's own groups and totals, the groups one part of a drill-across lacks,
+the periods of a calendar. A sum of rows whose values are all unknown is not "no rows":
+it stays NULL everywhere.
 
 A snapshot covers the periods it was taken in (its dated partitions); another table, of a
 question's period, the periods up to the newest day the knowledge holds of it, and without
@@ -25,7 +28,7 @@ from knoria_core.query.compiler.dates import grain_of, partitions_within
 from knoria_core.query.compiler.knowledge import metric_of, newest_day, table_label
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Dimension, Period
-from knoria_core.sqltree import Names, aliased, cast, number, select, string, subquery
+from knoria_core.sqltree import Names, aliased, all_of, cast, number, select, string, subquery
 from knoria_core.sqltree import column as col
 from knoria_core.sqltree import table as table_ref
 
@@ -122,12 +125,73 @@ def _day(day: date) -> exp.Expression:
     return cast(string(str(day)), "DATE")
 
 
-def when_empty(value: exp.Expression, adds: bool, covered: exp.Expression | None) -> exp.Expression:
-    """The figure where its group has no rows: 0 for a count or a sum of a period the data
-    covers, else what it is (nothing)."""
+def period_covered(
+    snapshot: KnowledgeSnapshot, table_id: str | None, period: Period | None
+) -> bool:
+    """Whether the table's data reaches the question's period: not when the period starts
+    after the newest day the knowledge holds of it (a group or a total of no time)."""
+    if period is None or table_id in (None, "over"):
+        return True
+    newest = newest_day(snapshot.table(table_id))
+    return newest is None or period.start <= newest
+
+
+def when_empty(
+    value: exp.Expression,
+    adds: bool,
+    covered: exp.Expression | None,
+    none: exp.Expression,
+) -> exp.Expression:
+    """The figure in its group. Where it has no rows there (`none`), 0 for a count or a
+    sum of a period the data covers (`covered`; None: it does, FALSE: it does not), else
+    nothing; where it has rows, what they make of it: a sum of rows of no value is not
+    known, not 0."""
     if not adds:
         return value
-    zero = exp.Coalesce(this=value, expressions=[number(0)])
     if covered is None:
-        return zero
-    return exp.Case(ifs=[exp.If(this=covered, true=zero)], default=value.copy())
+        empty: exp.Expression = number(0)
+    elif isinstance(covered, exp.Boolean) and not covered.this:
+        empty = exp.Null()
+    else:
+        empty = exp.Case(ifs=[exp.If(this=covered, true=number(0))])
+    return exp.Case(ifs=[exp.If(this=none, true=empty)], default=value.copy())
+
+
+def dated(
+    snapshot: KnowledgeSnapshot,
+    tables: set[str],
+    buckets: list[tuple[Dimension, exp.Expression]],
+) -> exp.Expression | None:
+    """That a group is of some period: its bucket of a counted table's time column (the
+    time axis) is a day, or with no such axis, every time bucket of the breakdown is. A
+    group of no date is in no period the data covers."""
+    axis = [
+        ref
+        for d, ref in buckets
+        if d.table in tables
+        and any(c.name == d.column and c.role == "time" for c in snapshot.table(d.table).columns)
+    ]
+    return all_of(
+        [exp.not_(exp.Is(this=ref.copy(), expression=exp.Null())) for ref in axis[:1]]
+        if axis
+        else [exp.not_(exp.Is(this=ref.copy(), expression=exp.Null())) for _, ref in buckets]
+    )
+
+
+def had_none(rows: exp.Expression) -> exp.Expression:
+    """That a group holds none of a figure's rows, `rows` counting them."""
+    return exp.EQ(this=rows, expression=number(0))
+
+
+def absent(alias: str) -> exp.Expression:
+    """That a part holds no row of the group: its mark (`PRESENT`) is missing."""
+    return exp.Is(this=col(alias, PRESENT), expression=exp.Null())
+
+
+# The column a part of a query carries on each of its groups, so that a group it lacks
+# (a figure of no rows there) is told from one whose figure is not known.
+PRESENT = "present"
+
+
+def marked(query: exp.Select) -> exp.Select:
+    return query.select(aliased(number(1), PRESENT))

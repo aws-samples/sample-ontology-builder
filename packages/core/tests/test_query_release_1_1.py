@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.query.spec import Measure, Period, QuerySpec
+from knoria_core.query.compiler import compile_spec
+from knoria_core.query.spec import Condition, Dimension, Measure, Period, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import column, join, run, snapshot, table
@@ -131,3 +132,131 @@ def test_every_parent_a_key_points_at_excludes_its_own_rows():
         ],
     }
     assert run(shop, REVENUE, rows) == [(10.0,)]
+
+
+# Purchases by platform, and logins, of players with a signup day (p3's is not known).
+MEMBERS = table(
+    "g.members",
+    [column("player_id", "string", "identifier"), column("signup_on", "date", "time")],
+    role="dimension",
+    key_columns=["player_id"],
+    key_verified=True,
+)
+PAY = table(
+    "g.pay",
+    [
+        column("paid_on", "date", "time"),
+        column("player_id", "string", "identifier"),
+        column("platform", "string", "code"),
+        column("amt", "double", "measure"),
+    ],
+)
+LOGINS = table(
+    "g.logins",
+    [column("login_on", "date", "time"), column("player_id", "string", "identifier")],
+)
+PAYING = snapshot(
+    [MEMBERS, PAY, LOGINS],
+    [
+        join("g.pay", "g.members", ("player_id", "player_id")),
+        join("g.logins", "g.members", ("player_id", "player_id")),
+    ],
+)
+PAYING_ROWS = {
+    "g.members": [("p1", date(2026, 7, 1)), ("p2", date(2026, 6, 1)), ("p3", None)],
+    "g.pay": [
+        (date(2026, 7, 1), "p1", "ios", 5.0),
+        (date(2026, 7, 2), "p1", "aos", 3.0),
+        (date(2026, 7, 2), "p3", "ios", 4.0),
+        (date(2026, 7, 3), "p2", "aos", None),
+    ],
+    "g.logins": [(date(2026, 7, 1), "p1"), (date(2026, 7, 1), "p2")],
+}
+AOS = Condition(table="g.pay", column="platform", op="=", value="aos")
+AOS_SUM = Measure(table="g.pay", aggregation="sum", column="amt", label="aos", filters=[AOS])
+AOS_COUNT = Measure(table="g.pay", aggregation="count", label="aos 건수", filters=[AOS])
+PAID = Measure(table="g.pay", aggregation="count", label="건수")
+BY_DAY = Dimension(table="g.pay", column="paid_on", label="일", time_grain="day")
+
+
+def test_a_day_of_rows_none_of_a_figure_counts_is_0_for_its_sum():
+    spec = QuerySpec(answerable=True, measures=[AOS_SUM, PAID], dimensions=[BY_DAY], period=JULY)
+    # 7/1 has an iOS purchase only: no AOS purchase, 0; 7/3's AOS purchase has no amount.
+    assert sorted(run(PAYING, spec, PAYING_ROWS)) == [
+        (date(2026, 7, 1), 0.0, 1),
+        (date(2026, 7, 2), 3.0, 2),
+        (date(2026, 7, 3), None, 1),
+    ]
+
+
+@pytest.mark.parametrize(
+    "measures, total",
+    [([AOS_SUM], (0.0,)), ([AOS_COUNT], (0,)), ([AOS_SUM, PAID], (0.0, 0))],
+)
+def test_a_total_of_no_rows_in_a_period_the_data_covers_is_0(measures, total):
+    june = Period(start=date(2026, 6, 1), end=date(2026, 6, 30))
+    spec = QuerySpec(answerable=True, measures=measures, period=june)
+    assert run(PAYING, spec, PAYING_ROWS) == [total]
+
+
+def test_a_total_of_a_period_after_the_newest_day_is_empty_and_says_so():
+    newest = PAYING.model_copy(
+        update={
+            "tables": [
+                t.model_copy(update={"newest_date": "2026-07-31"}) if t.id == "g.pay" else t
+                for t in PAYING.tables
+            ]
+        }
+    )
+    august = Period(start=date(2026, 8, 1), end=date(2026, 8, 31))
+    spec = QuerySpec(answerable=True, measures=[AOS_SUM, PAID], period=august)
+    assert run(newest, spec, PAYING_ROWS) == [(None, None)]
+    assert "period.no_data" in [n.code for n in compile_spec(newest, spec).notes]
+
+
+def test_a_group_of_no_time_a_figure_has_no_rows_of_is_0_beside_another_table_s():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(table="g.pay", aggregation="sum", column="amt", label="매출"),
+            Measure(table="g.logins", aggregation="count", label="접속"),
+        ],
+        dimensions=[Dimension(table="g.members", column="player_id", label="유저")],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 2)),
+    )
+    # p2 logged in and bought nothing on those days; p3 bought and never logged in.
+    assert sorted(run(PAYING, spec, PAYING_ROWS)) == [
+        ("p1", 8.0, 1),
+        ("p2", 0.0, 1),
+        ("p3", 4.0, 0),
+    ]
+
+
+def test_a_group_of_no_date_is_in_no_period_the_data_covers():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[AOS_COUNT, PAID],
+        dimensions=[
+            Dimension(table="g.members", column="signup_on", label="가입월", time_grain="month")
+        ],
+        period=JULY,
+    )
+    # p3's signup is not known: its month is no month, and its AOS count is not 0.
+    assert sorted(run(PAYING, spec, PAYING_ROWS), key=repr) == [
+        (None, None, 1),
+        (date(2026, 6, 1), 1, 1),
+        (date(2026, 7, 1), 1, 2),
+    ]
+
+
+@pytest.mark.parametrize("fill", [False, True])
+def test_a_sum_of_rows_of_no_value_is_empty_on_the_calendar_or_off_it(fill):
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="g.pay", aggregation="sum", column="amt", label="매출")],
+        dimensions=[BY_DAY.model_copy(update={"fill": fill})],
+        period=Period(start=date(2026, 7, 3), end=date(2026, 7, 4)),
+    )
+    # 7/3 has a purchase of no amount: not known, not 0; 7/4 has none: 0.
+    days = [(date(2026, 7, 3), None), (date(2026, 7, 4), 0.0)]
+    assert run(PAYING, spec, PAYING_ROWS) == (days if fill else days[:1])

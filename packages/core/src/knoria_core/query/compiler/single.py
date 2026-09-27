@@ -35,6 +35,13 @@ from knoria_core.query.compiler.dates import (
     within,
 )
 from knoria_core.query.compiler.elsewhere import join_elsewhere, two_groups
+from knoria_core.query.compiler.empty import (
+    ADDING,
+    dated,
+    had_none,
+    period_covered,
+    when_empty,
+)
 from knoria_core.query.compiler.knowledge import (
     denominator,
     has_column,
@@ -56,7 +63,7 @@ from knoria_core.query.compiler.order import finished, newest_kept
 from knoria_core.query.compiler.result import Compiled, CompileError
 from knoria_core.query.compiler.rows import Rows
 from knoria_core.query.notes import Note, note
-from knoria_core.query.spec import Between, Condition, Gap, Measure, QuerySpec, Window
+from knoria_core.query.spec import Between, Condition, Dimension, Gap, Measure, QuerySpec, Window
 from knoria_core.sqltree import (
     Names,
     aliased,
@@ -134,6 +141,8 @@ class OneTable:
         # SELECT position of each dimension (name columns interleave).
         self.positions: list[int] = []
         self.bin_order: exp.Expression | None = None
+        # The time buckets of the breakdown: a group of none is of no period the data covers.
+        self.buckets: list[tuple[Dimension, exp.Expression]] = []
         # The date the question's period is on, when every figure is counted by one;
         # figures of different dates keep the period inside their own aggregates.
         self.period_time: str | None = None
@@ -343,6 +352,7 @@ class OneTable:
                     dimension.column,
                     dimension.time_grain,
                 )
+                self.buckets.append((dimension, ref))
             self._output(ref, name)
             self.positions.append(len(self.group))
             column = next(
@@ -389,7 +399,10 @@ class OneTable:
             return None
         return found
 
-    def metric_value(self, metric: MetricKnowledge, own: list[exp.Expression], alone: bool):
+    def metric_value(
+        self, metric: MetricKnowledge, own: list[exp.Expression], alone: bool
+    ) -> tuple[exp.Expression, list[exp.Expression]]:
+        """The metric's aggregate, and the conditions inside it: which rows it counts."""
         target = (
             self.rows.column(self.base.id, metric.target_column) if metric.target_column else None
         )
@@ -407,9 +420,33 @@ class OneTable:
             conditions += own
         elif alone or not conditions:
             self.where.extend(conditions)
-            return aggregate(metric.aggregation, target)
+            return aggregate(metric.aggregation, target), []
         # Beside other metrics, a metric keeps its filters to itself.
-        return aggregate(metric.aggregation, kept_by(conditions, target))
+        return aggregate(metric.aggregation, kept_by(conditions, target)), conditions
+
+    def when_empty(
+        self, index: int, value: exp.Expression, kept: list[exp.Expression]
+    ) -> exp.Expression:
+        """The figure in a group none of whose rows it counts (`kept`: its own conditions),
+        as every path has it (empty.py): 0 for a count or a sum where the data covers the
+        period, nothing where it does not; a sum of rows of no value stays unknown."""
+        measure = self.spec.measures[index]
+        metric = metric_of(self.snapshot, measure)
+        aggregation = metric.aggregation if metric else measure.aggregation
+        if aggregation not in ADDING or self._denominator(index):
+            return value
+        if not period_covered(self.snapshot, self.base.id, self.spec.period):
+            covered: exp.Expression | None = exp.false()
+        else:
+            counted = {
+                m.table if (m := metric_of(self.snapshot, x)) else x.table
+                for x in self.spec.measures
+            }
+            covered = dated(self.snapshot, {t for t in counted if t}, self.buckets)
+        if covered is None and aggregation != "sum":
+            return value  # a count of no rows is 0 already
+        rows = aggregate("count", kept_by(kept, None)) if kept else fragment("count(*)")
+        return when_empty(value, True, covered, had_none(rows))
 
     def _counts_rows(self, measure: Measure, metric) -> bool:
         """A count of a snapshot's rows counts its subjects once a day. Distinct subjects
@@ -539,15 +576,16 @@ class OneTable:
                     )
                 )
             if metric:
-                value = self.metric_value(metric, own, alone)
+                value, kept = self.metric_value(metric, own, alone)
                 below = self._denominator(index)
                 if below:
                     value = ratio(
-                        value, self.metric_value(metric_by_id(self.snapshot, below), own, alone)
+                        value,
+                        self.metric_value(metric_by_id(self.snapshot, below), own, alone)[0],
                     )
             else:
-                value = self.ad_hoc(measure, own)
-            self.select.append(aliased(value, f"m{index}"))
+                value, kept = self.ad_hoc(measure, own), own
+            self.select.append(aliased(self.when_empty(index, value, kept), f"m{index}"))
 
     def ad_hoc(self, measure: Measure, own: list[exp.Expression]) -> exp.Expression:
         if measure.aggregation is None:
