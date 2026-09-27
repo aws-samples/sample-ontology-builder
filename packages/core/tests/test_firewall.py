@@ -231,6 +231,9 @@ def test_the_columns_a_query_makes_itself_are_read_by_their_names():
         "WITH c AS (SELECT amt AS v FROM dw.orders) SELECT c.v FROM c",
         "SELECT d.v FROM (SELECT amt AS v FROM dw.orders) d",
         "SELECT t.x FROM (VALUES 1) AS t(x)",
+        # A column list on a derived relation renames what it makes; ordinality adds one.
+        "SELECT d.a FROM (SELECT id FROM dw.orders) AS d(a)",
+        "SELECT t.n FROM UNNEST(ARRAY[1]) WITH ORDINALITY AS t(x, n)",
         # A relation made of a table's columns and one more, as a gap is computed.
         "SELECT avg(t.gap) FROM (SELECT g.*, 1 AS gap FROM dw.orders g) t WHERE t.amt > 0",
     ]:

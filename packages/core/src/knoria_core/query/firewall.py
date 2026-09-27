@@ -153,7 +153,7 @@ def _level(at: Scope, known: dict[str, str], columns: dict[str, set[str]]) -> _L
     # and never selected, stands for nothing here.
     root = at.expression
     selected = (
-        [root.args.get("from"), *(root.args.get("joins") or [])]
+        [root.args.get("from_"), *(root.args.get("joins") or [])]
         if isinstance(root, exp.Select)
         else []
     )
@@ -164,8 +164,12 @@ def _level(at: Scope, known: dict[str, str], columns: dict[str, set[str]]) -> _L
         name = alias.name.lower()
         if name in tables:
             continue
-        # A column list written on the relation names what it makes.
+        # A column list written on the relation names what it makes (with an UNNEST's
+        # ordinality column).
         listed = {c.name.lower() for c in alias.columns}
+        ordinality = relation.args.get("offset") if isinstance(relation, exp.Unnest) else None
+        if listed and isinstance(ordinality, exp.Identifier):
+            listed.add(ordinality.name.lower())
         derived[name] = listed or derived.get(name, set())
     made = set().union(*derived.values())
     outputs: set[str] = set()
@@ -183,6 +187,16 @@ def _made_by(source: object, known: dict[str, str], columns: dict[str, set[str]]
     query = source.expression if isinstance(source, Scope) else None
     if query is None:
         return set()
+    # A column list written on the relation (AS d(a), WITH ORDINALITY AS t(x, n)) names
+    # what it makes, whatever its query calls them.
+    holder = query.parent if isinstance(query.parent, exp.Subquery) else query
+    written = holder.args.get("alias")
+    if isinstance(written, exp.TableAlias) and written.columns:
+        listed = {c.name.lower() for c in written.columns}
+        ordinality = query.args.get("offset") if isinstance(query, exp.Unnest) else None
+        if isinstance(ordinality, exp.Identifier):
+            listed.add(ordinality.name.lower())
+        return listed
     cte = query.parent
     if isinstance(cte, exp.CTE) and isinstance(cte.args.get("alias"), exp.TableAlias):
         listed = {c.name.lower() for c in cte.args["alias"].columns}
