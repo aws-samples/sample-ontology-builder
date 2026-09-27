@@ -223,6 +223,41 @@ def test_a_small_domain_s_own_sketch_is_looked_up_in_a_large_key_it_is_too_thin_
     assert not [sql for sql in asked if " IN (" in sql]
 
 
+def test_a_sketch_that_comes_back_thin_is_read_again_finer():
+    """A table of holdings (a row per player and item) samples no player twice, so its
+    players are estimated as many as its rows and its sketch keeps two or three of them:
+    read again at the level those few say, it compares, and a finer lookup decides."""
+    players = [f"1{i:011d}" for i in range(400_000)]
+    holders = players[::4]  # 100,000 players hold items
+    holdings = table(
+        "holdings",
+        [column("client_ref", holders[:5000], complete=False)],
+        rows=50_000_000,
+        partitioned=True,
+    )
+    holdings.sample_percent = 0.01  # 5000 of 50M rows: no player seen twice
+    characters = table(
+        "characters",
+        [column("client_ref", players[:5000], complete=False)],
+        rows=400_000,
+        partitioned=True,
+    )
+    characters.sample_percent = 1.25
+    [child] = candidate_columns([holdings])
+    [parent] = candidate_columns([characters])
+    kept = sum(hash64(v) <= sketch_limit(child.shift) for v in holders)
+    assert child.shift > parent.shift and kept < 16  # the case: estimated far too high
+    data = {"holdings": {"client_ref": holders * 3}, "characters": {"client_ref": players}}
+    rels = discover([holdings, characters], {}, _sketched(data)).relationships
+    [rel] = [r for r in rels if r.child_table == "db.holdings"]
+    assert (rel.parent_table, rel.pairs, rel.status) == (
+        "db.characters",
+        [Pair(child="client_ref", parent="client_ref")],
+        "join",
+    )
+    assert rel.evidence[0].shared >= 16
+
+
 def test_measurements_decide_between_joins_and_shared_domains():
     rel = Relationship(
         child_table="db.sales",
