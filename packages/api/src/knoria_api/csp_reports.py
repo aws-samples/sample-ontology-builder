@@ -1,7 +1,8 @@
 """Content security policy violations the browser reports, kept without what they carry.
 
 Browsers post a violation without signing in: as `application/csp-report` (the CSP's
-report-uri) or as `application/reports+json` (the Reporting API, the CSP's report-to).
+report-uri, the one the policy names) or as `application/reports+json` (the Reporting
+API's format, accepted should a browser send it).
 Three things are logged of each, nothing else: the blocked resource's origin (scheme
 and host, never its path or query), the directive it broke, and the page's path
 (never its query). A body over 8 KB is refused unread, and each address may post a

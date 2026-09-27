@@ -370,10 +370,8 @@ describe('app', () => {
   test('the content security policy is enforced and names what the app reaches', () => {
     const [policy] = Object.values(app.findResources('AWS::CloudFront::ResponseHeadersPolicy'));
     const config = policy.Properties.ResponseHeadersPolicyConfig;
-    // Enforced, not report-only: the one custom header names where reports go.
-    expect(config.CustomHeadersConfig).toEqual({
-      Items: [{ Header: 'Reporting-Endpoints', Value: 'csp="/api/csp-report"', Override: true }],
-    });
+    // Enforced, not report-only, and no Reporting-Endpoints: no custom header at all.
+    expect(config.CustomHeadersConfig).toBeUndefined();
     const csp = JSON.stringify(config.SecurityHeadersConfig.ContentSecurityPolicy);
     for (const directive of [
       "script-src 'self';",
@@ -382,11 +380,13 @@ describe('app', () => {
       "object-src 'none';",
       'https://cognito-idp.ap-northeast-2.amazonaws.com ',
       '.auth.ap-northeast-2.amazoncognito.com',
-      // Violations go to the API: report-uri for older browsers, report-to for the rest.
-      "form-action 'self'; report-uri /api/csp-report; report-to csp",
+      // Violations go to the API by report-uri alone, the policy's last directive.
+      "form-action 'self'; report-uri /api/csp-report\"",
     ]) {
       expect(csp).toContain(directive);
     }
+    // A report-to group would make Chrome skip report-uri.
+    expect(csp).not.toContain('report-to');
     expect(csp).not.toContain('unsafe-inline');
     expect(csp).not.toContain('unsafe-eval');
     expect(csp).not.toContain('*');
