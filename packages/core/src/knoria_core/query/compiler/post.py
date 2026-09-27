@@ -20,7 +20,7 @@ from sqlglot import exp
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from knoria_core.query.compiler.dates import grain_start, shifted
 from knoria_core.query.compiler.empty import Covered, counts, when_empty
-from knoria_core.query.compiler.knowledge import metric_of, table_label
+from knoria_core.query.compiler.knowledge import labelled, metric_of, table_label
 from knoria_core.query.compiler.meet import meet, merged
 from knoria_core.query.compiler.order import finished
 from knoria_core.query.compiler.result import LOOKBACK_ONLY, Compiled, CompileError
@@ -122,11 +122,12 @@ def _by_day(spec: QuerySpec, table: TableKnowledge, day: str) -> list[int]:
 
 def _one_day_each(spec: QuerySpec, table: TableKnowledge, day: str) -> bool:
     """Whether each group of a snapshot's distinct subjects is of one of its days: the
-    newest (no period, no trend by its day) or a day of a daily trend."""
+    newest (no period, no trend by its day), the one day a period is, or a day of a daily
+    trend."""
     along = _by_day(spec, table, day)
     if along:
         return spec.dimensions[along[0]].time_grain == "day"
-    return spec.period is None
+    return spec.period is None or spec.period.start == spec.period.end
 
 
 def _adds_days(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure, derived: Derived) -> bool:
@@ -149,6 +150,26 @@ def _adds_days(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure, derived: D
         time_at = next((i for i, d in enumerate(spec.dimensions) if d.time_grain), None)
         return time_at in by_day
     return any(i != derived.within for i in by_day)
+
+
+def _one_day_share(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure) -> str:
+    """The two ways a snapshot's share is asked of one day at a time: of the period's last
+    day, or of each day, the share within it."""
+    table = snapshot.table(_counted_on(snapshot, measure) or "")
+    day = _snapshot_day(table) or ""
+    by = [
+        d.label
+        for i, d in enumerate(spec.dimensions)
+        if i not in _by_day(spec, table, day) and not d.time_grain
+    ]
+    last = (
+        f"기간의 마지막 날({spec.period.end}) 하루로" if spec.period else "기간 없이 최신일 하루로"
+    )
+    return (
+        f"대신 (1) {last} 물어 그날의 {', '.join(by) or '전체'}별 비중을 구하거나, "
+        f"(2) {labelled(snapshot, table.id, day)}을(를) 일 단위 기준으로도 넣어 날마다 그날 "
+        "안의 비중(within)을 구하세요."
+    )
 
 
 def _reads_back(derived: Derived) -> bool:
@@ -227,8 +248,7 @@ def post_query(
                     tail = (
                         "지금까지의 대상 수는 대상마다 첫 날을 구한 뒤(over) 그 날로 세세요."
                         if d.op == "running_total"
-                        else "하루의 비중은 기간 없이(최신일) 묻거나, 일 단위 기준 안에서 "
-                        "(within) 구하세요."
+                        else _one_day_share(snapshot, spec, measures[ref])
                     )
                     raise CompileError(
                         f"{m.label}: {table_label(snapshot, _counted_on(snapshot, measures[ref]))}"
