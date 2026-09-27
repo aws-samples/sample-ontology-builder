@@ -24,7 +24,7 @@ from knoria_core.query.compiler.result import answer_rows
 from knoria_core.query.plan import PlanRefusal, compile_plan
 from knoria_core.query.plan import answer_rows as plan_rows
 from knoria_core.query.spec import QuerySpec
-from oracle.interpreter import Answer, Loose, Undefined, interpret
+from oracle.interpreter import Answer, Loose, Undefined, bin_rank, interpret
 
 _TYPES = {
     "string": "VARCHAR",
@@ -275,6 +275,10 @@ def _ordered(expected: Answer, actual: list[tuple]) -> str | None:
             return "order: not highest first"
         if not expected.descending and any(a > b + 1e-9 for a, b in pairs):
             return "order: not lowest first"
+    if expected.order == "bins" and expected.time_key is not None:
+        ranks = [bin_rank(r[expected.time_key]) for r in actual]
+        if any(a > b for a, b in itertools.pairwise(ranks)):
+            return "order: not in the ranges' order"
     if expected.order == "steps" and [r[0] for r in actual] != sorted(r[0] for r in actual):
         return "order: steps"
     return None
