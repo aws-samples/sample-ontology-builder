@@ -2,10 +2,12 @@
 
 The measures a question aggregates (on one table or several) are computed first, over
 the question's period and, for a measure moved in time, over the period before it or a
-year before; the groups meet on the breakdown. Over them come the derived figures
-(a difference, a share of the total, a running total, a moving average, the previous
-row, a change rate), then the groups compared as asked and the first n within each
-group, then the ranking and the rows kept.
+year before; the groups meet on the breakdown. Over them come the figures that read the
+periods before their own (the previous row, a change from it, a moving average), over
+what was read back before the question's start; then the rows are cut to the question's
+periods, and only over those come the other derived figures (a difference, a share of
+the total, a running total), the first n within each group, the groups compared as
+asked, then the ranking and the rows kept.
 """
 
 from collections.abc import Callable
@@ -13,15 +15,15 @@ from datetime import timedelta
 
 from sqlglot import exp
 
-from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from knoria_core.query.compiler.dates import grain_start, shifted
-from knoria_core.query.compiler.knowledge import metric_of
+from knoria_core.query.compiler.knowledge import metric_of, table_label
 from knoria_core.query.compiler.meet import meet, merged
 from knoria_core.query.compiler.order import finished
 from knoria_core.query.compiler.result import Compiled, CompileError
 from knoria_core.query.compiler.single import ratio
 from knoria_core.query.notes import Note, note
-from knoria_core.query.spec import Period, QuerySpec
+from knoria_core.query.spec import Derived, Period, QuerySpec
 from knoria_core.sqltree import Names, aliased, cast, fragment, number, string, subquery
 from knoria_core.sqltree import column as col
 
@@ -71,11 +73,16 @@ def additive(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure) -> bool:
     return aggregation == "count_distinct" and _one_row_each(snapshot, spec, measure)
 
 
+def _counted_on(snapshot: KnowledgeSnapshot, measure) -> str | None:
+    metric = metric_of(snapshot, measure)
+    return metric.table if metric else measure.table
+
+
 def _one_row_each(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure) -> bool:
     """Whether each subject the measure counts is one row of what it is counted on, so
     that the groups of any breakdown hold it once between them."""
     metric = metric_of(snapshot, measure)
-    table_id = metric.table if metric else measure.table
+    table_id = _counted_on(snapshot, measure)
     column = metric.target_column if metric else measure.column
     if not column:
         return False
@@ -86,8 +93,67 @@ def _one_row_each(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure) -> bool
         outer = {d.column for d in spec.dimensions if d.table == "over"}
         return column in inner and set(inner) - {column} <= outer
     table = snapshot.table(table_id)
+    day = _snapshot_day(table)
+    if day is not None and not _one_day_each(spec, table, day):
+        # A snapshot's subject is one row of each day: of several days, several rows.
+        return False
     key = [k for k in table.key_columns if k not in table.temporal_partition_keys]
     return (table.key_verified and key == [column]) or [column] in table.unique_sets
+
+
+def _snapshot_day(table: TableKnowledge) -> str | None:
+    """A snapshot's day (its partition key): its subjects are its rows again each day."""
+    if table.role != "snapshot" or not table.temporal_partition_keys:
+        return None
+    return table.temporal_partition_keys[0]
+
+
+def _by_day(spec: QuerySpec, table: TableKnowledge, day: str) -> list[int]:
+    """The dimensions that break a snapshot's rows down by the day they were taken."""
+    return [
+        i
+        for i, d in enumerate(spec.dimensions)
+        if d.time_grain and d.table == table.id and d.column == day
+    ]
+
+
+def _one_day_each(spec: QuerySpec, table: TableKnowledge, day: str) -> bool:
+    """Whether each group of a snapshot's distinct subjects is of one of its days: the
+    newest (no period, no trend by its day) or a day of a daily trend."""
+    along = _by_day(spec, table, day)
+    if along:
+        return spec.dimensions[along[0]].time_grain == "day"
+    return spec.period is None
+
+
+def _adds_days(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure, derived: Derived) -> bool:
+    """Whether a running total or a share adds up a snapshot's counts of different days:
+    each day's count is a state of that day, its subjects counted again the next. A sum
+    of a snapshot is added over its days, and said so (`period.snapshot`)."""
+    aggregation, ratio_of = _aggregation(snapshot, measure)
+    table_id = _counted_on(snapshot, measure)
+    if ratio_of or aggregation not in {"count", "count_distinct"} or table_id in {None, "over"}:
+        return False
+    table = snapshot.table(table_id)
+    day = _snapshot_day(table)
+    if day is None or derived.op not in {"running_total", "share"}:
+        return False
+    if aggregation == "count_distinct" and not _one_day_each(spec, table, day):
+        # Each group's subjects of several days: a subject of two groups is in both.
+        return True
+    by_day = _by_day(spec, table, day)
+    if derived.op == "running_total":
+        time_at = next((i for i, d in enumerate(spec.dimensions) if d.time_grain), None)
+        return time_at in by_day
+    return any(i != derived.within for i in by_day)
+
+
+def _reads_back(derived: Derived) -> bool:
+    """Whether a figure reads the periods before its own: the period before, the change
+    from it, a moving average."""
+    return derived.op in {"previous", "moving_average"} or (
+        derived.op == "change_rate" and derived.other is None
+    )
 
 
 def counts(snapshot: KnowledgeSnapshot, measure) -> bool:
@@ -160,6 +226,19 @@ def post_query(
         # ratio) is not added up again: its running total, share or sum is another figure.
         if d.op in _ADDING:
             for ref in (d.of, d.other):
+                if ref is not None and _adds_days(snapshot, spec, measures[ref], d):
+                    tail = (
+                        "지금까지의 대상 수는 대상마다 첫 날을 구한 뒤(over) 그 날로 세세요."
+                        if d.op == "running_total"
+                        else "하루의 비중은 기간 없이(최신일) 묻거나, 일 단위 기준 안에서 "
+                        "(within) 구하세요."
+                    )
+                    raise CompileError(
+                        f"{m.label}: {table_label(snapshot, _counted_on(snapshot, measures[ref]))}"
+                        "은(는) 날마다 찍은 스냅샷이라 같은 대상이 날마다 다시 한 행입니다. 여러 "
+                        f"날의 {measures[ref].label}을(를) 더하면 같은 대상을 날마다 다시 세니 "
+                        f"{_ADDING[d.op]}을(를) 구하지 않습니다. {tail}"
+                    )
                 if ref is not None and not additive(snapshot, spec, measures[ref]):
                     raise CompileError(
                         f"{m.label}: {measures[ref].label}은(는) 기준마다 더할 수 없는 값이라 "
@@ -187,7 +266,7 @@ def post_query(
     grain = spec.dimensions[time_at].time_grain if time_at is not None else None
     # A running total alone is the same on the days it has rows: only these read a period
     # that may have none.
-    reads_back = [m for m in along if m.derive.op != "running_total"]
+    reads_back = [m for m in along if _reads_back(m.derive)]
     spine = grain is not None and (bool(reads_back) or any(d.fill for d in spec.dimensions))
     lookback = max(
         [
@@ -210,6 +289,8 @@ def post_query(
     notes: list[Note] = []
     # One aggregation per period: the question's, and each shifted one.
     parts: list[tuple[str | None, list[int], exp.Select, Compiled]] = []
+    # The question's own rows, without what is read back before it.
+    asked: list[exp.Select] = []
     for shift in [None, *shifts]:
         indices = [i for i in base if measures[i].period_shift == shift]
         if not indices:
@@ -227,6 +308,7 @@ def post_query(
             }
         )
         query, said = inner(side)
+        asked.append(query)
         if spine and lookback and period and grain:
             # The periods before the question's, aggregated on their own and set before
             # it: the question's periods are computed as they would be alone.
@@ -277,11 +359,12 @@ def post_query(
             exp.EQ(this=cast(col(rows, time), "DATE"), expression=col(periods, "d"))
         ]
         if others:
-            # Every group of the rest of the breakdown has every period.
+            # Every group of the rest of the breakdown has every period: the groups of the
+            # question's rows, not of the periods read back before them.
             groups = names("o")
             values = exp.select(*(col(None, d) for d in others)).distinct()
             source = source.join(
-                subquery(values.from_(subquery(first[2], names("q"))), groups), join_type="CROSS"
+                subquery(values.from_(subquery(asked[0], names("q"))), groups), join_type="CROSS"
             )
             on += [exp.NullSafeEQ(this=col(rows, d), expression=col(groups, d)) for d in others]
         source = source.join(subquery(first[2], rows), on=exp.and_(*on), join_type="LEFT")
@@ -331,11 +414,15 @@ def post_query(
     def rows_frame(start: exp.Expression | str, end: str) -> exp.WindowSpec:
         return exp.WindowSpec(kind="ROWS", start=start, start_side="PRECEDING", end=end)
 
-    level2: list[exp.Expression] = [col(None, d) for d in dims]
+    # Figures that read periods before their own (level 2) are computed over what was read
+    # back; the rows are then cut to the question's periods, and every other figure (a
+    # share of the total, a running total, each group's first) is of those rows only.
+    level2: list[exp.Expression] = [*(col(None, d) for d in dims), *(b(i) for i in base)]
+    level3: list[exp.Expression] = [col(None, d) for d in dims]
     for index, m in enumerate(measures):
         d = m.derive
         if d is None:
-            level2.append(aliased(b(index), f"m{index}"))
+            level3.append(aliased(b(index), f"m{index}"))
             continue
         of = b(d.of)
         other = b(d.other) if d.other is not None else None
@@ -363,29 +450,34 @@ def post_query(
             value = ratio(of, total)
         elif d.op == "running_total":
             frame = rows_frame("UNBOUNDED", "CURRENT ROW")
-            if extended and question_start is not None:
-                # Read back for another figure: the running total starts with the question.
-                of = exp.Case(
-                    ifs=[
-                        exp.If(
-                            this=exp.GTE(this=col(None, f"d{time_at}"), expression=question_start),
-                            true=of,
-                        )
-                    ]
-                )
             value = windowed(fragment("sum(:a)", a=of), **over(along_time=True, frame=frame))
         elif d.op == "moving_average":
             if not d.periods or d.periods < 1:
                 raise CompileError(f"{m.label}: 이동 평균에는 행 수(periods)가 필요합니다.")
-            frame = rows_frame(number(d.periods - 1), "CURRENT ROW")
-            value = windowed(fragment("avg(:a)", a=of), **over(along_time=True, frame=frame))
+            average = windowed(
+                fragment("avg(:a)", a=of),
+                **over(along_time=True, frame=rows_frame(number(d.periods - 1), "CURRENT ROW")),
+            )
+            # Of as many periods as it says, or none: a calendar's first periods have fewer
+            # before them, as its first has no period before.
+            held = windowed(
+                fragment("count(*)"),
+                **over(along_time=True, frame=rows_frame(number(d.periods - 1), "CURRENT ROW")),
+            )
+            value = exp.Case(
+                ifs=[exp.If(this=exp.EQ(this=held, expression=number(d.periods)), true=average)]
+            )
         else:  # previous
             value = windowed(fragment("lag(:a)", a=of), **over(along_time=True))
-        level2.append(aliased(value, f"m{index}"))
+        if _reads_back(d):
+            level2.append(aliased(value, f"m{index}"))
+            level3.append(col(None, f"m{index}"))
+        else:
+            level3.append(aliased(value, f"m{index}"))
 
     outputs = [*dims, *(f"m{i}" for i in range(len(measures)))]
     # Columns named, never *: a person kept from some columns is refused any *.
-    level3: list[exp.Expression] = [col(None, o) for o in outputs]
+    level4: list[exp.Expression] = [col(None, o) for o in outputs]
     top = spec.top_per_group
     if top:
         if not 0 <= top.dimension < count or not 0 <= top.measure < len(measures):
@@ -399,7 +491,7 @@ def post_query(
                 ]
             ),
         )
-        level3.append(aliased(rank, "rn"))
+        level4.append(aliased(rank, "rn"))
         notes.append(
             note(
                 "top.per_group",
@@ -426,12 +518,15 @@ def post_query(
     level1_query = source.select(*level1)
     level2_query = exp.Select(expressions=level2).from_(subquery(level1_query, names("b")))
     level3_query = exp.Select(expressions=level3).from_(subquery(level2_query, names("v")))
-    query = exp.Select(expressions=[col(None, o) for o in outputs]).from_(
-        subquery(level3_query, names("w"))
-    )
     if extended and question_start is not None and time_at is not None:
-        # The periods read before the question's were for what follows them only.
-        conditions.append(exp.GTE(this=col(None, f"d{time_at}"), expression=question_start))
+        # The periods read before the question's were for the figures of level 2 only.
+        level3_query = level3_query.where(
+            exp.GTE(this=col(None, f"d{time_at}"), expression=question_start)
+        )
+    level4_query = exp.Select(expressions=level4).from_(subquery(level3_query, names("a")))
+    query = exp.Select(expressions=[col(None, o) for o in outputs]).from_(
+        subquery(level4_query, names("w"))
+    )
     if conditions:
         query = query.where(exp.and_(*conditions))
     query = finished(

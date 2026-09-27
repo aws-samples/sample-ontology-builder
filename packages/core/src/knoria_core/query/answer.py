@@ -159,7 +159,8 @@ def _by_spec(
         if attempt and failed:
             result.notes.append(note("answer.retried", reason=failed[1]))
         if len(rows.rows) >= spec.limit:
-            result.notes.append(note("answer.truncated", limit=spec.limit))
+            cut = "answer.truncated_newest" if compiled.newest_kept else "answer.truncated"
+            result.notes.append(note(cut, limit=spec.limit))
         columns, rendered = _render(spec, compiled, rows, snapshot)
         found = result.model_copy(
             update={

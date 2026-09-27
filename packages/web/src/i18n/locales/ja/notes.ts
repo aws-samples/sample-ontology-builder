@@ -91,5 +91,7 @@ export default {
   answer: {
     retried: '最初の解釈が失敗したため、解釈し直しました: {{reason}}',
     truncated: '結果が{{limit}}行で切れました。すべて見るには全部見せてと聞いてください。',
+    truncated_newest:
+      '結果が{{limit}}行で切れたため、最新の{{limit}}行だけを表示しました。それより前は期間を指定して聞いてください。',
   },
 } satisfies Messages<typeof ko>;
