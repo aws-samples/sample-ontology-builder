@@ -68,6 +68,8 @@ export default {
     latest: 'No period was given: this is the newest data ({{latest}}).',
     newest_unmeasured:
       '{{table}} is too large to measure its newest day again (about {{size}} GB to scan): how far its data goes is as of analysis.',
+    newest_unsized:
+      'The size of {{table}} is unknown, so its newest day was not measured again: how far its data goes is as of analysis.',
   },
   across: {
     axis: '{{a}} and {{b}} were taken as the same breakdown ({{n}} values in common).',
