@@ -136,7 +136,8 @@ def _level(at: Scope, known: dict[str, str]) -> _Level:
     by_name: dict[tuple[str, str], str] = {}
     derived: set[str] = set()
     made: set[str] = set()
-    for alias, source in at.sources.items():
+    # What the level selects: a CTE it defines and never names in its FROM is not one.
+    for alias, (_, source) in at.selected_sources.items():
         if isinstance(source, exp.Table):
             name = known.get(f"{source.db}.{source.name}".lower())
             if name is not None:
@@ -147,10 +148,18 @@ def _level(at: Scope, known: dict[str, str]) -> _Level:
         query = source.expression if isinstance(source, Scope) else None
         if isinstance(query, exp.Query):
             made |= {n.lower() for n in query.named_selects}
-    for alias in at.expression.find_all(exp.TableAlias):
-        # Only what this level names itself: an alias or a column list a deeper level
-        # defines stands for nothing here.
-        if not _owned(alias, at.expression):
+    # Only the relations this level selects (FROM, JOIN, LATERAL, UNNEST, VALUES), each
+    # with its own column list: an alias a deeper level defines, or a CTE defined here
+    # and never selected, stands for nothing here.
+    root = at.expression
+    selected = (
+        [root.args.get("from"), *(root.args.get("joins") or [])]
+        if isinstance(root, exp.Select)
+        else []
+    )
+    for relation in (r.this for r in selected if r is not None):
+        alias = relation.args.get("alias")
+        if not isinstance(alias, exp.TableAlias):
             continue
         if alias.name and alias.name.lower() not in tables:
             derived.add(alias.name.lower())
