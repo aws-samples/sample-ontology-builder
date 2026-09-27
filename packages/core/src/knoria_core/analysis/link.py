@@ -615,21 +615,37 @@ def _and(where: str, conditions: list[Condition]) -> str:
     return f"{where} AND {joined}" if where else f" WHERE {joined}"
 
 
+# Written for "no value" in a key: no key, whatever table holds it.
+NO_VALUE = SENTINELS | {""}
+
+
+def _no_key(columns: list[str]) -> str:
+    """A row naming no key: a part NULL, empty or a placeholder written for none ("_")."""
+    marks = ", ".join(literal(v) for v in sorted(NO_VALUE))
+    return " OR ".join(
+        f"{ident(c)} IS NULL OR CAST({ident(c)} AS VARCHAR) IN ({marks})" for c in columns
+    )
+
+
 def fanout_sql(rel: Relationship, where_child: str, where_parent: str) -> str:
     where_parent = _and(where_parent, rel.parent_conditions)
     child_db, child_table = rel.child_table.split(".", 1)
     parent_db, parent_table = rel.parent_table.split(".", 1)
     child_cols = [p.child for p in rel.pairs]
     parent_cols = [p.parent for p in rel.pairs]
-    nulls = " OR ".join(f"{ident(c)} IS NULL" for c in child_cols)
+    nulls = _no_key(child_cols)
     selected = ", ".join(ident(c) for c in child_cols)
+    # A parent's rows without a key (the users with no character, "_") are no key of it,
+    # however many; a child's are rows naming none.
+    keyed = f"NOT ({_no_key(parent_cols)})"
+    where_parent = f"{where_parent} AND {keyed}" if where_parent else f" WHERE {keyed}"
     # The child side only estimates how much of it matches, so a bounded read will do;
     # the parent side is read whole, because a key must be unique across all of it.
     return (
         f"WITH cs AS (SELECT {selected} FROM {ident(child_db)}.{ident(child_table)}"
         f"{where_child} LIMIT {CHILD_MEASURE_ROWS}), "
-        f"c AS (SELECT {key_sql(child_cols)} AS k, count(*) AS f, count_if({nulls}) AS nulls "
-        "FROM cs GROUP BY 1), "
+        f"c AS (SELECT CASE WHEN {nulls} THEN NULL ELSE {key_sql(child_cols)} END AS k, "
+        f"count(*) AS f, count_if({nulls}) AS nulls FROM cs GROUP BY 1), "
         f"p AS (SELECT {key_sql(parent_cols)} AS k, count(*) AS f "
         f"FROM {ident(parent_db)}.{ident(parent_table)}{where_parent} GROUP BY 1) "
         "SELECT coalesce(sum(c.f), 0), coalesce(sum(p.f), 0), "
