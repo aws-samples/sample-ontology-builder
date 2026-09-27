@@ -322,6 +322,30 @@ def test_a_condition_and_its_opposite_together_count_every_row(op, value, total)
     assert kept == op.startswith(("!", "not"))
 
 
+def test_rows_without_a_value_are_said_to_be_kept_or_left_out_only_if_there_are_any():
+    # How many rows have no value is not measured yet: the notes say what happens to any.
+    kept = compile_spec(snapshot([SOLD]), _sold(_on("country_cd", "!=", "KR"))).notes
+    assert [n.text for n in kept if n.code == "filter.null_kept"] == [
+        "sold.country_cd != KR: sold.country_cd 값이 없는 행이 있다면 그 값이 아니므로 "
+        "남겼습니다. 빼려면 sold.country_cd 값이 있는 행만 보라고 해 주세요."
+    ]
+    spec = QuerySpec(
+        answerable=True,
+        measures=[LOGIN_ROWS],
+        dimensions=[
+            Dimension(
+                table="g.logins",
+                column="player_id",
+                label="구매",
+                rows_in=RowsIn(table="g.purchases"),
+            )
+        ],
+        period=JULY,
+    )
+    left = [n.text for n in compile_spec(KEYED, spec).notes if n.code == "rows_in.no_subject"]
+    assert left and all("비어 있는 행이 있다면" in n for n in left)
+
+
 def test_not_a_value_of_a_rule_column_keeps_the_rows_without_one_as_the_rule_does():
     sold = snapshot([SOLD])
     # PAID 70, and not PAID: the row of no status 100 and the refund 200, the TEST row out.
