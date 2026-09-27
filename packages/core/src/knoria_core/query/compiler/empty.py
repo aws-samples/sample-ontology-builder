@@ -19,16 +19,26 @@ period before a table's first data is taken to be covered, and a count or sum th
 not empty (a table whose rows start in March has January and February as 0).
 """
 
-from datetime import date
+from datetime import date, timedelta
 
 from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
-from knoria_core.query.compiler.dates import grain_of, partitions_within
+from knoria_core.query.compiler.dates import grain_of, grain_start, partitions_within
 from knoria_core.query.compiler.knowledge import metric_of, newest_day, table_label
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Dimension, Period
-from knoria_core.sqltree import Names, aliased, all_of, cast, number, select, string, subquery
+from knoria_core.sqltree import (
+    Names,
+    aliased,
+    all_of,
+    any_of,
+    cast,
+    number,
+    select,
+    string,
+    subquery,
+)
 from knoria_core.sqltree import column as col
 from knoria_core.sqltree import table as table_ref
 
@@ -62,14 +72,18 @@ class Covered:
         grain: str,
         period: Period | None,
         counted: bool = False,
+        before: date | None = None,
     ) -> None:
         """`counted`: the periods each snapshot was taken in are counted in the query and
-        said from its rows (result.Taken), not said beforehand as a snapshot's."""
+        said from its rows (result.Taken), not said beforehand as a snapshot's. `before`:
+        the periods from that day to the question's first are read back in full, as the
+        question asked of each; the question's own periods are read within its period."""
         self.snapshot = snapshot
         self.counted = counted
         self.names = names
         self.grain = grain
         self.period = period
+        self.before = before
         # Table -> the alias of the periods it was taken in, joined on `bucket`.
         self.taken: dict[str, str] = {}
         self.joins: list[tuple[exp.Expression, exp.Expression]] = []
@@ -95,9 +109,7 @@ class Covered:
                     .from_(table_ref(table.database, table.name))
                 )
                 if self.period:
-                    taken = taken.where(
-                        partitions_within(table, None, key, self.period.start, self.period.end)
-                    )
+                    taken = taken.where(any_of(self._read(table, key)))
                 on = exp.EQ(this=col(alias, "d"), expression=bucket.copy())
                 self.joins.append((subquery(taken, alias), on))
                 if not self.counted:
@@ -114,6 +126,22 @@ class Covered:
         if said not in self.notes:
             self.notes.append(said)
         return exp.LTE(this=bucket.copy(), expression=_day(newest))
+
+    def _read(self, table: TableKnowledge, key: str) -> list[exp.Expression]:
+        """The partitions of the days a period of the calendar is covered by: the periods
+        read back whole, then the question's within its period (its first period may
+        start before it)."""
+        assert self.period is not None
+        start, end = self.period.start, self.period.end
+        if self.before is None:
+            return [partitions_within(table, None, key, start, end)]
+        first = grain_start(start, self.grain, 0)
+        if first == start:
+            return [partitions_within(table, None, key, self.before, end)]
+        return [
+            partitions_within(table, None, key, self.before, first - timedelta(days=1)),
+            partitions_within(table, None, key, start, end),
+        ]
 
     def join(self, query: exp.Select) -> exp.Select:
         for relation, on in self.joins:

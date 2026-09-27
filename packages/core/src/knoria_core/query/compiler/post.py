@@ -18,6 +18,7 @@ from datetime import timedelta
 from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
+from knoria_core.query.compiler.across import read_along
 from knoria_core.query.compiler.dates import grain_start, shifted
 from knoria_core.query.compiler.empty import (
     Covered,
@@ -45,7 +46,7 @@ from knoria_core.query.compiler.result import (
 )
 from knoria_core.query.compiler.single import ratio
 from knoria_core.query.notes import Note, note
-from knoria_core.query.spec import Derived, Period, QuerySpec
+from knoria_core.query.spec import Derived, Dimension, Measure, Period, QuerySpec
 from knoria_core.sqltree import Names, aliased, all_of, cast, fragment, number, string, subquery
 from knoria_core.sqltree import column as col
 
@@ -108,6 +109,16 @@ def _denominator(snapshot: KnowledgeSnapshot, measure) -> MetricKnowledge | None
         return None
     found = metric_by_id(snapshot, below)
     return None if found.table == _counted_on(snapshot, measure) else found
+
+
+def _along(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure, time_at: int) -> Dimension:
+    """The time bucket as the figure's own part reads it: along its own date when the
+    trend is over another date of its table or over a table it does not reach."""
+    dimension = spec.dimensions[time_at]
+    table = _counted_on(snapshot, measure)
+    if spec.over is not None or table is None:
+        return dimension
+    return read_along(snapshot, spec, table, metric_of(snapshot, measure), dimension)
 
 
 def _one_row_each(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure) -> bool:
@@ -452,7 +463,14 @@ def post_query(
             )
             level1.append(aliased(had, "had"))
         level1 += [aliased(col(groups, c), c) for c in side]
-        covered = Covered(snapshot, names, grain, read, counted=True)
+        covered = Covered(
+            snapshot,
+            names,
+            grain,
+            spec.period,
+            counted=True,
+            before=read.start if extended and read else None,
+        )
     else:
         # Each period's groups marked, when they meet: a group one lacks is of no rows.
         apart = count and len(parts) > 1
@@ -470,7 +488,7 @@ def post_query(
                 # average or ratio is not zero.
                 within = covered.of(
                     _counted_on(snapshot, measures[i]),
-                    spec.dimensions[time_at],
+                    _along(snapshot, spec, measures[i], time_at),
                     col(periods, "d"),
                 )
                 none = exp.Is(this=col(aliases[0], f"d{time_at}"), expression=exp.Null())
@@ -485,7 +503,7 @@ def post_query(
                             within,
                             covered.of(
                                 below.table,
-                                spec.dimensions[time_at],
+                                _along(snapshot, spec, Measure(metric=below.id, label=""), time_at),
                                 col(periods, "d"),
                             )
                             if below

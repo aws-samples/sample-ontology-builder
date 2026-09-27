@@ -112,6 +112,34 @@ def part_of(
     return table, None
 
 
+def part_column(
+    snapshot: KnowledgeSnapshot, key: Part, dimension: Dimension, notes: list[Note]
+) -> tuple[str, str] | None:
+    """Where the part reads a dimension: through its joins or a shared axis, and a trend
+    over time along the part's own date when it is read on one (a trend over another
+    date of its table, or over a table it does not reach)."""
+    part, date = key
+    found = _read_as(snapshot, part, dimension.table, dimension.column, notes)
+    if date and dimension.time_grain and (found is None or dimension.table == part):
+        return part, date
+    return found
+
+
+def read_along(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    table: str,
+    metric: MetricKnowledge | None,
+    dimension: Dimension,
+) -> Dimension:
+    """The dimension as the part of a figure of `table` reads it."""
+    key = part_of(snapshot, spec, table, metric, measure_tables(snapshot, spec))
+    found = part_column(snapshot, key, dimension, [])
+    if found is None:
+        return dimension
+    return dimension.model_copy(update={"table": found[0], "column": found[1]})
+
+
 def below_part(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
@@ -199,21 +227,19 @@ def across_query(
             if dimension.rows_in:
                 dimensions.append(dimension)  # each part finds its own subject's rows
                 continue
-            found = _read_as(snapshot, part, dimension.table, dimension.column, notes)
-            if date and dimension.time_grain and (found is None or dimension.table == part):
-                # A trend over time reads each part along its own date; one over another
-                # date of the same table says so (another table's reads its own anyway).
-                found = (part, date)
-                if dimension.table == part and dimension.column != date:
-                    notes.extend(
-                        note(
-                            "measure.bucket_on",
-                            measure=m.label,
-                            dimension=dimension.label,
-                            column=labelled(snapshot, part, date),
-                        )
-                        for m in measures
+            found = part_column(snapshot, (part, date), dimension, notes)
+            if found == (part, date) and dimension.table == part and dimension.column != date:
+                # A trend over another date of the same table read along the part's own
+                # says so (another table's reads its own anyway).
+                notes.extend(
+                    note(
+                        "measure.bucket_on",
+                        measure=m.label,
+                        dimension=dimension.label,
+                        column=labelled(snapshot, part, date),
                     )
+                    for m in measures
+                )
             if found is None:
                 raise CompileError(
                     f"{table_label(snapshot, part)}의 수치를 {dimension.label}(으)로 나눌 방법이 "
