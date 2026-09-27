@@ -47,6 +47,7 @@ export default {
     bucket_on: '{{measure}}：{{dimension}}は自身の日付である{{column}}基準で分けました。',
     window: '{{measure}}: {{window}}の行だけを数えました。',
     gap: '{{measure}}: 同じ{{per}}の直前の行からこの行までの{{unit}}数を行ごとに計算しました（対象の最初の行は除く）。',
+    gap_no_subject: '{{measure}}: {{per}}の値がない行はどの対象の行でもないため、間隔を数えませんでした。',
     between: '{{measure}}: {{between}}を行ごとに計算しました。',
   },
   rows: {

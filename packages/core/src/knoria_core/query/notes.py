@@ -55,6 +55,9 @@ _KO = {
         "{measure}: 같은 {per}의 직전 행부터 이 행까지 {unit} 수를 행마다 계산했습니다 "
         "(대상의 첫 행은 빼고)."
     ),
+    "measure.gap_no_subject": (
+        "{measure}: {per} 값이 없는 행은 어느 대상의 행도 아니라 간격을 세지 않았습니다."
+    ),
     "measure.between": "{measure}: {between}를 행마다 계산했습니다.",
     "rows.excluded": "{column} = {value}인 행은 집계에서 뺐습니다.",
     "rows.inherited": "{table}에서 {rule}인 대상의 행은 집계에서 뺐습니다.",
