@@ -87,6 +87,10 @@ _KO = {
     # unsupported
     "plan.unplanned": "{field}: 이 모양은 새 컴파일러가 아직 계산하지 않습니다.",
     "date.form_unknown": "{column}의 날짜 형식을 몰라 {use}(으)로 읽을 수 없습니다.",
+    "cost.over_budget": (
+        "이 질문은 {tables}에서 파티션 {partitions}개, 약 {estimate}를 읽을 것으로 추정되어 "
+        "스캔 한도({budget})를 넘으므로 실행하지 않았습니다. {alternative}"
+    ),
     "derive.not_additive": (
         "{measure}: {of}은(는) 기준마다 더할 수 없는 값이라 {what}을(를) 구하지 않습니다. 고유 "
         "대상의 누적은 대상마다 첫 날을 구한 뒤(over) 그 날로 세고, 비중은 전체를 따로 센 값과 "

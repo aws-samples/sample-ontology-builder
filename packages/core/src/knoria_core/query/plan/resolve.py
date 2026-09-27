@@ -736,6 +736,11 @@ def _counted(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[str]:
     return found
 
 
+def counted_tables(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[str]:
+    """The tables a spec's measures count rows of, in order."""
+    return _counted(snapshot, spec)
+
+
 def _period_column_used(
     spec: QuerySpec, period: BoundPeriod, measures: Sequence[BoundMeasure]
 ) -> None:
