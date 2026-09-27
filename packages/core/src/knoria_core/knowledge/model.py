@@ -80,6 +80,20 @@ class ColumnKnowledge(Persisted):
     values: list[str] = []
 
 
+class PartitionLag(Persisted):
+    """How far a date of a table's rows is from the dated partition they sit in:
+    date(column) - partition day, from `min_days` to `max_days`, measured exactly over
+    the partitions `first` to `last` (the newest ones, at analysis) on `rows` rows. A
+    row arriving later than that window can be further away; it is measured again at
+    every analysis. A period on the column reads the partitions it can be in."""
+
+    min_days: int
+    max_days: int
+    first: str
+    last: str
+    rows: int
+
+
 class TableKnowledge(Persisted):
     id: str  # database.table
     source_id: str
@@ -109,6 +123,8 @@ class TableKnowledge(Persisted):
     # A key column -> the column naming each of its values (a country code -> the country's
     # name), measured on the profile: text as varied as the keys (assemble.label_column).
     names: dict[str, str] = {}
+    # A date column -> its measured distance from the dated partition (analysis/lag.py).
+    partition_lag: dict[str, PartitionLag] = {}
 
 
 class SharedAxis(Persisted):

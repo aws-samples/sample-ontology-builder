@@ -141,6 +141,7 @@ def _snapshot() -> Any:
         KnowledgeSnapshot,
         MetricComputation,
         MetricKnowledge,
+        PartitionLag,
         SharedAxis,
         TableKnowledge,
         TermKnowledge,
@@ -208,6 +209,12 @@ def _snapshot() -> Any:
                 temporal_partition_keys=["dt"],
                 latest_partition={"dt": "2026-09-19"},
                 key_columns=["payment_id"],
+                # Known to a newer tree only: kept as it was by one that does not know it.
+                partition_lag={
+                    "paid_at": PartitionLag(
+                        min_days=-1, max_days=0, first="2026-09-06", last="2026-09-19", rows=4200
+                    )
+                },
             ),
             table(
                 "daily_users",
