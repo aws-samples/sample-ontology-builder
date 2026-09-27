@@ -9,6 +9,7 @@ the counted rows; the subject has rows there when the join finds its key.
 """
 
 from dataclasses import dataclass
+from datetime import timedelta
 
 from sqlglot import exp
 
@@ -110,6 +111,16 @@ def join_elsewhere(
         *inherited_exclusion_conditions(snapshot, other, read),
     ]
     said = None
+    if elsewhere.date and period and newest:
+        # The periods after the question's the data holds only in part: fewer come back.
+        last = grain_start(period.end, elsewhere.grain, elsewhere.after + 1) - timedelta(days=1)
+        if newest < last:
+            said = note(
+                "rows_in.partial",
+                other=table_label(snapshot, other.id),
+                end=str(last),
+                newest=str(newest),
+            )
     if not elsewhere.date:
         if period and elsewhere.within == "question":
             day = date_of(snapshot, other, period)

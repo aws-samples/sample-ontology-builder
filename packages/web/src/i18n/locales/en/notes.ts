@@ -47,6 +47,8 @@ export default {
     hidden_rule: 'Rows a rule excludes by data you may not see are left out as well.',
   },
   rows_in: {
+    partial:
+      'The next period in {{other}} runs to {{end}} but the data ends on {{newest}}: fewer may show as returning.',
     within: "Rows of {{other}} are read within the question's period ({{start}}–{{end}}) only.",
     ever: 'Rows of {{other}} are read whatever their period.',
   },
