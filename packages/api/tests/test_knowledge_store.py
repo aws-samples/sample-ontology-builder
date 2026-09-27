@@ -89,3 +89,53 @@ def test_a_publish_that_fails_after_claiming_its_number_frees_it():
         artifacts, knowledge, snapshot(2, "r", word), origin="x", applied="a", replaces=1
     )
     assert again.version == 2
+
+
+def test_fields_this_code_does_not_know_are_kept_when_it_writes_the_knowledge_again():
+    import json
+
+    from knoria_api.knowledge_store import load_snapshot
+
+    artifacts, knowledge = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
+    written = publish_version(
+        artifacts, knowledge, snapshot(1, "run1"), origin="x", applied="automatic", replaces=None
+    )
+    # Written by a newer release: a field of its own at the top, and on a nested model.
+    newer = json.loads(artifacts.get_json(written.snapshot_key))
+    newer["future_list"] = [{"a": 1}]
+    newer["terms"] = [
+        {
+            "term": "t",
+            "meaning": "m",
+            "source": "",
+            "added_by": "",
+            "added_at": "2026-09-27T00:00:00Z",
+            "future_flag": True,
+        }
+    ]
+    artifacts.put_json(written.snapshot_key, json.dumps(newer))
+    read = load_snapshot(artifacts, written)
+    again = json.loads(read.model_dump_json())
+    assert again["future_list"] == [{"a": 1}] and again["terms"][0]["future_flag"] is True
+
+
+def test_knowledge_a_newer_release_wrote_is_not_written_over_by_this_one():
+    import pytest
+
+    from knoria_api.knowledge_store import NewerKnowledge
+    from knoria_core.knowledge.model import SNAPSHOT_SCHEMA
+
+    artifacts, knowledge = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
+    first = publish_version(
+        artifacts, knowledge, snapshot(1, "run1"), origin="x", applied="automatic", replaces=None
+    )
+    assert first.schema_version == SNAPSHOT_SCHEMA
+    # A newer release published v2; this one, rolled back to, would drop what it added.
+    newer = first.model_copy(update={"version": 2, "schema_version": SNAPSHOT_SCHEMA + 1})
+    knowledge.claim(newer)
+    knowledge.activate(newer, 1)
+    with pytest.raises(NewerKnowledge):
+        publish_version(
+            artifacts, knowledge, snapshot(3, "run3"), origin="x", applied="automatic", replaces=2
+        )
+    assert knowledge.active("p").version == 2

@@ -11,7 +11,12 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.knowledge.model import ColumnKnowledge, JoinKnowledge, TableKnowledge
+from knoria_core.knowledge.model import (
+    ColumnKnowledge,
+    JoinKnowledge,
+    KnowledgeSnapshot,
+    TableKnowledge,
+)
 from knoria_core.query.compiler import compile_spec
 from knoria_core.query.direct import catalog
 from knoria_core.query.firewall import DataScope, Refused, guard_sql, source_columns, visible
@@ -233,3 +238,21 @@ def test_the_answer_a_member_reads_names_nothing_the_rule_hides(kept):
     assert "NOT EXISTS" in ran[0]
     shown = given.model_dump_json()
     assert "daily_users" not in shown and "col_07" not in shown
+||||||| parent of 3f1211b (fix: a rollback to an older release loses nothing a newer one wrote)
+
+
+def test_a_field_this_release_does_not_know_is_not_shown_to_a_member_kept_to_part():
+    scope = DataScope(tables=EVERY_TABLE - {"dw.daily_users"})
+    newer = KnowledgeSnapshot.model_validate(
+        WHOLE.model_dump(mode="json")
+        | {"future_tables": ["dw.daily_users"]}
+        | {
+            "tables": [
+                t.model_dump(mode="json") | {"future_note": "dw.daily_users"} for t in WHOLE.tables
+            ]
+        }
+    )
+    # Kept for everyone (written back as it was), not shown to a member it cannot decide for.
+    assert "future_tables" in visible(newer, DataScope()).model_dump()
+    seen = visible(newer, scope).model_dump_json()
+    assert "future_tables" not in seen and "future_note" not in seen

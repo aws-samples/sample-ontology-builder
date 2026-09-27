@@ -7,12 +7,24 @@ concepts, an R2RML mapping, metric definitions) for the graph and for Ontop.
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, PrivateAttr
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from knoria_core.analysis.interpret import Aggregation, ColumnRole, Filter, TableRole
 
+# What stored knowledge is written as. Raise it with a field that changes what a figure
+# means (a ratio's denominator, a join by day): a release that does not know it then
+# refuses to write the knowledge over, rather than write it back without it.
+SNAPSHOT_SCHEMA = 1
 
-class ColumnKnowledge(BaseModel):
+
+class Persisted(BaseModel):
+    """Stored knowledge. A field this release does not know (written by a newer one) is
+    kept as it was, read and written back: a rollback loses nothing."""
+
+    model_config = ConfigDict(extra="allow")
+
+
+class ColumnKnowledge(Persisted):
     name: str
     type: str
     label: str = ""
@@ -41,7 +53,7 @@ class ColumnKnowledge(BaseModel):
     values: list[str] = []
 
 
-class TableKnowledge(BaseModel):
+class TableKnowledge(Persisted):
     id: str  # database.table
     source_id: str
     database: str
@@ -72,7 +84,7 @@ class TableKnowledge(BaseModel):
     names: dict[str, str] = {}
 
 
-class SharedAxis(BaseModel):
+class SharedAxis(Persisted):
     """Two columns of different tables holding the same values with no key between them
     (a campaign's channel, a player's acquisition channel): where the figures of the two
     tables meet, a breakdown by one reads as the other. Measured on their values."""
@@ -94,7 +106,7 @@ class SharedAxis(BaseModel):
         return None
 
 
-class JoinKnowledge(BaseModel):
+class JoinKnowledge(Persisted):
     id: str
     child_table: str
     parent_table: str
@@ -111,7 +123,7 @@ class JoinKnowledge(BaseModel):
     aligned_coverage: float | None = None
 
 
-class CodeDomain(BaseModel):
+class CodeDomain(Persisted):
     id: str
     table: str
     code_column: str
@@ -121,7 +133,7 @@ class CodeDomain(BaseModel):
     values: dict[str, str] = {}
 
 
-class ConceptBinding(BaseModel):
+class ConceptBinding(Persisted):
     """Where a concept appears: columns of a table that hold one instance's key."""
 
     table: str
@@ -137,7 +149,7 @@ class ConceptBinding(BaseModel):
     aligned: bool = True
 
 
-class Concept(BaseModel):
+class Concept(Persisted):
     name: str
     label: str
     synonyms: list[str] = []
@@ -153,7 +165,7 @@ class Concept(BaseModel):
     problems: list[str] = []
 
 
-class ConceptRelation(BaseModel):
+class ConceptRelation(Persisted):
     """Each instance of `subject` has one `object`, through columns of a table whose
     rows are the subject's instances (a character's user, a user's first country)."""
 
@@ -167,7 +179,7 @@ class ConceptRelation(BaseModel):
     coverage: float | None = None
 
 
-class MetricComputation(BaseModel):
+class MetricComputation(Persisted):
     """What a metric computes, the part a re-analysis compares: a metric's identity."""
 
     aggregation: Aggregation
@@ -178,7 +190,7 @@ class MetricComputation(BaseModel):
     divide_by: str | None = None
 
 
-class RelationType(BaseModel):
+class RelationType(Persisted):
     """A kind of relation documents state between instances (담당한다, 출시했다).
 
     Database relations follow from columns (ConceptRelation); these are the ones
@@ -193,7 +205,7 @@ class RelationType(BaseModel):
     source: str = ""
 
 
-class MetricKnowledge(BaseModel):
+class MetricKnowledge(Persisted):
     id: str  # table.metric_name
     name: str
     label: str
@@ -218,7 +230,7 @@ class MetricKnowledge(BaseModel):
     declined: list[MetricComputation] = []
 
 
-class TermRef(BaseModel):
+class TermRef(Persisted):
     """What a term points at: a table, a column of it, and optionally some of its values."""
 
     table: str | None = Field(default=None, description="database.table")
@@ -226,7 +238,7 @@ class TermRef(BaseModel):
     values: list[str] = Field(default=[], description="이 컬럼의 값 중 이 용어가 뜻하는 것")
 
 
-class TermKnowledge(BaseModel):
+class TermKnowledge(Persisted):
     """A word of this project's own ("term_01", "주요 국가"), defined by its users.
 
     Analysis cannot know these; a question that meets one asks, and the answer is kept
@@ -243,7 +255,9 @@ class TermKnowledge(BaseModel):
     added_at: datetime
 
 
-class KnowledgeSnapshot(BaseModel):
+class KnowledgeSnapshot(Persisted):
+    # The schema of the release that wrote it (SNAPSHOT_SCHEMA); stored before it: 1.
+    schema_version: int = SNAPSHOT_SCHEMA
     project_id: str
     version: int
     created_at: datetime

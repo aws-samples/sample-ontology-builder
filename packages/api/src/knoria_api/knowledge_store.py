@@ -7,21 +7,31 @@ write over each other's files, and neither moves the pointer from under the othe
 """
 
 import json
+import logging
 from datetime import datetime
 from typing import Any, Protocol
 
 import boto3
 from boto3.dynamodb.conditions import Key
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from knoria_api.artifacts import ArtifactStore
 from knoria_core.knowledge.concepts import derive_concepts
-from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.knowledge.model import SNAPSHOT_SCHEMA, KnowledgeSnapshot
 from knoria_core.knowledge.ontop import db_metadata
 from knoria_core.knowledge.rdf import mapping_graph, ontology_graph
 
+log = logging.getLogger(__name__)
+
+
+class NewerKnowledge(RuntimeError):
+    """The active knowledge was written by a newer release; this one does not write over it."""
+
 
 class KnowledgeVersion(BaseModel):
+    # A field a newer release added to the record is kept when this one writes it again.
+    model_config = ConfigDict(extra="allow")
+
     project_id: str
     version: int
     created_at: datetime
@@ -37,6 +47,8 @@ class KnowledgeVersion(BaseModel):
     valid_metrics: int
     graph_loaded: bool = False
     graph_error: str = ""
+    # The knowledge schema of the release that published it (SNAPSHOT_SCHEMA).
+    schema_version: int = 1
 
 
 class VersionConflict(Exception):
@@ -65,7 +77,25 @@ def version_prefix(project_id: str, version: int) -> str:
 
 
 def load_snapshot(store: ArtifactStore, version: KnowledgeVersion) -> KnowledgeSnapshot:
-    return KnowledgeSnapshot.model_validate_json(store.get_json(version.snapshot_key))
+    snapshot = KnowledgeSnapshot.model_validate_json(store.get_json(version.snapshot_key))
+    unknown = sorted(set(_unknown(snapshot)))
+    if unknown:
+        log.warning(
+            "knowledge v%s holds fields this release does not know, kept as they are: %s",
+            version.version,
+            ", ".join(unknown[:20]),
+        )
+    return snapshot
+
+
+def _unknown(model: BaseModel, at: str = "") -> list[str]:
+    found = [f"{at}{k}" for k in (model.model_extra or {})]
+    for name in type(model).model_fields:
+        value = getattr(model, name)
+        for item in value if isinstance(value, list) else [value]:
+            if isinstance(item, BaseModel):
+                found += _unknown(item, f"{at}{name}.")
+    return found
 
 
 class InMemoryKnowledgeRepository:
@@ -184,9 +214,14 @@ def publish_version(
     A change that leaves the knowledge as it is makes no version: the active one is
     returned, so versions count changes, not publishes.
     """
-    # What concepts are, where they appear and how they relate follows from the rest.
-    snapshot = derive_concepts(snapshot)
     active = knowledge.active(snapshot.project_id)
+    if active is not None and active.schema_version > SNAPSHOT_SCHEMA:
+        raise NewerKnowledge(
+            f"지식 v{active.version}은(는) 더 새로운 배포가 쓴 것이라 이 배포는 덮어쓰지 않습니다. "
+            "새 배포로 돌아간 뒤에 바꿔 주세요."
+        )
+    # What concepts are, where they appear and how they relate follows from the rest.
+    snapshot = derive_concepts(snapshot).model_copy(update={"schema_version": SNAPSHOT_SCHEMA})
     if (
         active is not None
         and active.version == replaces
@@ -207,6 +242,7 @@ def publish_version(
         joins=len(snapshot.joins),
         metrics=len(snapshot.metrics),
         valid_metrics=sum(m.status == "valid" for m in snapshot.metrics),
+        schema_version=SNAPSHOT_SCHEMA,
     )
     # The number first: another publish of the same number stops here, before any file.
     knowledge.claim(version)
