@@ -455,3 +455,20 @@ def _kind(label: str, kind: str, aggregation: str = "count") -> Measure:
 def test_a_table_the_knowledge_does_not_hold_is_refused_by_name(spec):
     with pytest.raises(CompileError, match=r"없는 테이블 s\.nope"):
         compile_spec(snapshot([TICKETS]), spec)
+
+
+def test_an_aggregate_of_a_value_without_its_column_is_refused_not_counted_as_1():
+    for aggregation in ["count_distinct", "avg", "sum", "max"]:
+        spec = QuerySpec(
+            answerable=True,
+            measures=[
+                Measure(
+                    table="s.tickets",
+                    aggregation=aggregation,
+                    label="값",
+                    filters=[Condition(table="s.tickets", column="kind", op="=", value="bug")],
+                )
+            ],
+        )
+        with pytest.raises(CompileError, match="컬럼\\(column\\)이 필요합니다"):
+            compile_spec(snapshot([TICKETS]), spec)
