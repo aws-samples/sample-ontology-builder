@@ -1,0 +1,63 @@
+"""Refuse a deploy that would drop what the running app is deployed with.
+
+The app stack reads local.env at synth time (packages/infra/src/main.ts): the customer
+roles trusted before the External ID check, and whether Ontop is wired in. A deploy from
+a tree without local.env, or with it cut short, would take those away from the running
+app: a customer project loses its access. This compares local.env (as mise loads it) with
+the deployed worker's environment and prints only whether each is there, never a value.
+
+    uv run python scripts/deploy_env_check.py
+    (KNORIA_ALLOW_ENV_CHANGE=1 to drop one on purpose)
+"""
+
+import os
+import sys
+
+import boto3
+
+
+def _worker_env() -> dict[str, str]:
+    resources = boto3.client("cloudformation").describe_stack_resources(StackName="Knoria-App")
+    [worker] = [
+        r["PhysicalResourceId"]
+        for r in resources["StackResources"]
+        if r["ResourceType"] == "AWS::Lambda::Function"
+        and r["LogicalResourceId"].startswith("AnalysisWorker")
+    ]
+    config = boto3.client("lambda").get_function_configuration(FunctionName=worker)
+    return config.get("Environment", {}).get("Variables", {})
+
+
+def _pairs(value: str) -> set[str]:
+    return {p.strip() for p in value.split(",") if p.strip()}
+
+
+def main() -> int:
+    deployed = _worker_env()
+    problems = []
+    kept_roles = _pairs(deployed.get("KNORIA_TRUSTED_ROLES", ""))
+    local_roles = _pairs(os.environ.get("KNORIA_TRUSTED_ROLES", ""))
+    print(f"trusted roles: deployed {len(kept_roles)}, local.env {len(local_roles)}")
+    if dropped := kept_roles - local_roles:
+        problems.append(f"{len(dropped)} trusted role(s) deployed now are not in local.env")
+    ontop_deployed = "KNORIA_ONTOP_FUNCTION_NAME" in deployed
+    ontop_local = bool(os.environ.get("KNORIA_ONTOP") or os.environ.get("KNORIA_ONTOP_PROJECT"))
+    on = {True: "on", False: "off"}
+    print(f"ontop: deployed {on[ontop_deployed]}, local.env {on[ontop_local]}")
+    if ontop_deployed and not ontop_local:
+        problems.append("Ontop is wired into the deployed app but local.env does not turn it on")
+    for name in ("KNORIA_SPEC_ENGINE", "KNORIA_ALARM_EMAIL"):
+        print(f"{name}: local.env {'set' if os.environ.get(name) else 'not set'}")
+    if not problems:
+        print("deploy-env: nothing the running app is deployed with would be dropped")
+        return 0
+    for problem in problems:
+        print(f"deploy-env: {problem}")
+    if os.environ.get("KNORIA_ALLOW_ENV_CHANGE") == "1":
+        print("deploy-env: allowed by KNORIA_ALLOW_ENV_CHANGE=1")
+        return 0
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
