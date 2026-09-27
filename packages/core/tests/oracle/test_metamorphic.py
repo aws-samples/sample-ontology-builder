@@ -100,8 +100,8 @@ def recorded(test):
                 "compiler": os.environ.get("KNORIA_ORACLE_COMPILER", "phase1"),
                 "failure": str(failure)[:2000],
                 "asked": _ASKED,
-                "knowledge": _WORLD[-1].snapshot.model_dump(mode="json") if _WORLD else None,
-                "rows": _WORLD[-1].rows if _WORLD else None,
+                "knowledge": _WORLD[0].snapshot.model_dump(mode="json") if _WORLD else None,
+                "rows": _WORLD[0].rows if _WORLD else None,
             }
             out.write_text(json.dumps(said, ensure_ascii=False, indent=1, default=str))
             if test.__name__ not in _LOGGED:  # once a run: shrinking fails it again
@@ -134,6 +134,8 @@ def answer(w, spec, compiler=None):
     except CompileError, Unplanned:
         assume(False)
     asked.update(sql=sql, got=got, same_world=w is _WORLD[0])
+    if w is not _WORLD[0]:
+        asked["rows"] = w.rows  # another world than the first: its own rows
     return got
 
 
@@ -293,12 +295,22 @@ def test_m7_a_snapshot_s_distinct_subjects_never_shrink_as_the_period_widens(dat
 
 
 def _without_ruled_rows(w):
-    """The rows a table rule leaves out (own or inherited), deleted; the parents kept."""
+    """The rows a table rule leaves out (own or inherited), deleted; the parents kept.
+
+    A snapshot's day stays taken: a day whose rows the rules all leave out keeps them
+    (a day of no row is a day the snapshot was not taken, NULL, where the rules leave
+    it covered and 0: deleting the rows would delete the day, not only what it holds)."""
     data = Data(w.snapshot, w.rows)
     rows = dict(w.rows)
     for t in (PAY, LOGINS, DAILY):
-        names = [c.name for c in w.snapshot.table(t).columns]
-        rows[t] = [r for r in w.rows[t] if kept_by_rules(data, t, dict(zip(names, r, strict=True)))]
+        table = w.snapshot.table(t)
+        names = [c.name for c in table.columns]
+        kept = [r for r in w.rows[t] if kept_by_rules(data, t, dict(zip(names, r, strict=True)))]
+        if table.role == "snapshot" and table.temporal_partition_keys:
+            day = names.index(table.temporal_partition_keys[0])
+            held = {r[day] for r in kept}
+            kept += [r for r in w.rows[t] if r[day] not in held and r not in kept]
+        rows[t] = kept
     return rows
 
 

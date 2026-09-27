@@ -29,24 +29,26 @@ def _typed(kind: str, value):
     return value
 
 
-def world(failure: dict) -> tuple[KnowledgeSnapshot, dict[str, list[tuple]]]:
+def world(failure: dict, recorded: dict | None = None) -> tuple[KnowledgeSnapshot, dict]:
+    """The knowledge and the rows a spec ran on (`recorded`: an ask's own rows, when it
+    ran on another world than the example's first)."""
     knowledge = KnowledgeSnapshot.model_validate(failure["knowledge"])
     rows = {}
     for table in knowledge.tables:
         kinds = [c.type for c in table.columns]
         rows[table.id] = [
             tuple(_typed(k, v) for k, v in zip(kinds, row, strict=True))
-            for row in failure["rows"].get(table.id, [])
+            for row in (recorded or failure["rows"]).get(table.id, [])
         ]
     return knowledge, rows
 
 
 def replay(path: str) -> None:
     failure = json.loads(Path(path).read_text(encoding="utf-8"))
-    knowledge, rows = world(failure)
     print(f"{failure['test']} seed {failure['seed']} ({failure['compiler']})")
     print(failure["failure"][:600])
     for asked in failure["asked"]:
+        knowledge, rows = world(failure, asked.get("rows"))
         spec = QuerySpec.model_validate(asked["spec"])
         print("\nspec", json.dumps(asked["spec"], ensure_ascii=False))
         try:
