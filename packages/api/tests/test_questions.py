@@ -970,6 +970,8 @@ class PartitionsTable:
     def __init__(self, keys, rows):
         self.keys, self.rows = keys, rows
         self.failure: Exception | None = None
+        # Only the queries naming this table fail, when it is set.
+        self.failing: str | None = None
         self.sql: list[str] = []
         self.wait = None
 
@@ -982,7 +984,7 @@ class PartitionsTable:
             self.sql.append(sql)
             if self.wait:
                 self.wait()
-            if self.failure:
+            if self.failure and (self.failing is None or self.failing in sql):
                 raise self.failure
             if "$partitions" not in sql:
                 return QueryResult([], [], 0)
@@ -1169,3 +1171,120 @@ def test_a_newest_day_after_today_is_not_the_newest(
     read = runner.with_newest(project_id, runner.snapshot(project_id))
     assert read.tables[0].newest_date is None
     assert any("2026-09-27" in sql for sql in source_queries.sql)
+
+
+def undated(table, name):
+    """`table` as another one with no dated partition, whose time column is `paid_on`."""
+    return table.model_copy(
+        update={
+            "id": f"{table.database}.{name}",
+            "name": name,
+            "latest_partition": {},
+            "columns": [
+                *table.columns,
+                type(table.columns[0])(name="paid_on", type="date", role="time"),
+            ],
+        }
+    )
+
+
+def test_a_large_table_without_a_dated_partition_is_not_scanned_and_the_answer_says_so(
+    app, client, project_id, as_user, model, profiler, source_queries
+):
+    # Profiling it read 50 GB: finding its newest day would read about as much, hourly.
+    profiler.scanned = 50 * 1024**3
+    connected(client, project_id, as_user)
+    runner = app.state.question_runner
+    snapshot = runner.snapshot(project_id)
+    large = undated(snapshot.tables[0], snapshot.tables[0].name)
+    runner.snapshot = lambda *_a, **_k: snapshot.model_copy(update={"tables": [large]})
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
+    source_queries.sql.clear()
+
+    found = ask(client, project_id, as_user("alice")).json()
+    assert found["status"] == "answered"
+    assert not any("max(" in sql.lower() for sql in source_queries.sql)
+    [said] = [n for n in found["answer"]["notes"] if n["code"] == "period.newest_unmeasured"]
+    assert said["params"]["size"] == "50"
+
+
+def test_a_table_the_question_cannot_read_is_not_measured_for_it(
+    app, client, project_id, as_user, source_queries, caplog
+):
+    import logging
+
+    from knoria_core.analysis.athena import QueryResult
+
+    connected(client, project_id, as_user)
+    runner = app.state.question_runner
+    snapshot = runner.snapshot(project_id)
+    read, other = (undated(snapshot.tables[0], n) for n in ("sales_txn", "audit_log"))
+    runner.snapshot = lambda *_a, **_k: snapshot.model_copy(update={"tables": [read, other]})
+    source_queries.result = QueryResult(["newest"], [["2026-09-26"]], 1_234_567)
+    source_queries.sql.clear()
+    # The question is answered over what its person sees: only sales_txn.
+    asked = snapshot.model_copy(update={"tables": [read]})
+    with caplog.at_level(logging.INFO, logger="knoria_api.questions"):
+        assert runner.with_newest(project_id, asked).tables[0].newest_date == "2026-09-26"
+    assert [sql for sql in source_queries.sql if "audit_log" in sql] == []
+    assert any("sales_txn" in sql for sql in source_queries.sql)
+    # What the measurement scanned is logged.
+    assert any("1234567" in r.getMessage() for r in caplog.records)
+
+
+def test_only_the_table_whose_measurement_failed_is_measured_again_soon(
+    app, client, project_id, as_user, monkeypatch
+):
+    from datetime import UTC, datetime, timedelta
+
+    from knoria_api import questions as asked
+
+    connected(client, project_id, as_user)
+    runner = dated(app, project_id, {"base_dt": "2026-07-29"})
+    whole = runner.snapshot(project_id)
+    [first] = whole.tables
+    second = first.model_copy(update={"id": "game_dw.refund_txn", "name": "refund_txn"})
+    runner.snapshot = lambda *_a, **_k: whole.model_copy(update={"tables": [first, second]})
+    table = PartitionsTable(["base_dt"], [["2026-09-26"]])
+    table.failure, table.failing = RuntimeError("TABLE_NOT_FOUND"), "refund_txn"
+    runner.query_factory = table
+    now = datetime(2026, 9, 27, 9, tzinfo=UTC)
+    monkeypatch.setattr(asked, "_now", lambda: now)
+
+    def newest():
+        return {
+            t.name: t.latest_partition
+            for t in runner.with_newest(project_id, runner.snapshot(project_id)).tables
+        }
+
+    assert newest() == {
+        "sales_txn": {"base_dt": "2026-09-26"},
+        "refund_txn": {"base_dt": "2026-07-29"},
+    }
+    table.failure = None
+    table.sql.clear()
+    now += timedelta(minutes=10)
+    assert newest() == {
+        "sales_txn": {"base_dt": "2026-09-26"},
+        "refund_txn": {"base_dt": "2026-09-26"},
+    }
+    assert table.sql and all("refund_txn" in sql for sql in table.sql)
+
+
+def test_partition_values_written_two_ways_are_ordered_by_the_time_they_name(
+    app, client, project_id, as_user, monkeypatch
+):
+    from datetime import UTC, datetime
+
+    from knoria_api import questions as asked
+
+    connected(client, project_id, as_user)
+    runner = dated(app, project_id, {"base_dt": "2026-07-29"})
+    # As text, 20260927 is after 2026-09-30.
+    table = PartitionsTable(["base_dt"], [["20260927"], ["2026-09-30"]])
+    runner.query_factory = table
+    monkeypatch.setattr(asked, "_now", lambda: datetime(2026, 10, 1, 9, tzinfo=UTC))
+    read = runner.with_newest(project_id, runner.snapshot(project_id))
+    assert read.tables[0].latest_partition == {"base_dt": "2026-09-30"}
+    [sql] = table.sql
+    assert "ORDER BY REGEXP_REPLACE(" in sql
