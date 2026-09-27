@@ -137,7 +137,7 @@ class TableKnowledge(Persisted):
     latest_partition: dict[str, str] = {}
     # The oldest dated partition, over the same keys as latest_partition: the table's
     # partition range at analysis, measured again (as the newest is) when its questions
-    # are read. Empty: not known.
+    # are read. Empty: not known. A period before it is not covered by the table's data.
     earliest_partition: dict[str, str] = {}
     # Rows in the newest partition (or the table), as profiled.
     rows: int | None = None

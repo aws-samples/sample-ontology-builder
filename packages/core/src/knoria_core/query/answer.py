@@ -155,6 +155,12 @@ def _by_spec(
         result.elapsed_ms["query"] = int((time.monotonic() - started) * 1000)
         own, said = answer_rows(compiled, rows.rows)
         rows = replace(rows, rows=own)
+        none = _picked_none(compiled, rows.rows, len(spec.measures), run_sql)
+        if none:
+            # A date picked among no row leaves every row without one: not an answer of
+            # empty values, but a spec to read again with the conditions that chose none.
+            failed = (spec, none)
+            continue
         if not attempt and rows.rows and _all_empty(rows.rows, len(spec.measures)):
             # Conditions that miss each other (an id guessed beside a name) leave nothing:
             # read once more before another path tries.
@@ -280,6 +286,47 @@ _EMPTY = (
 
 def _fell(kind: str, reason: str, *, shape: str = "", sql: str = "") -> Fallthrough:
     return Fallthrough(engine="queryspec", kind=kind, reason=reason, shape=shape, sql=sql)
+
+
+def _picked_none(
+    compiled: Compiled,
+    rows: Sequence[Sequence[str | None]],
+    measures: int,
+    run_sql: Callable[..., QueryResult],
+) -> str | None:
+    """Why no date could be picked, when the answer's rows say nothing of some figure (no
+    rows, or it is empty or 0 in all of them) and a date it picks among another table's
+    rows has no row to be picked from (compiled.points); None otherwise. A check that
+    fails to run is no reason."""
+    if not compiled.points or not _says_nothing(rows, measures):
+        return None
+    for point in compiled.points:
+        checked = [point.checked_sql] if point.checked_sql else []
+        try:
+            found = run_sql(point.table, point.sql, *checked)
+        except QueryFailed:
+            log.warning("point check failed: %s", point.table)
+            continue
+        if not found.rows or found.rows[0][0] in (None, "0"):
+            return point.said.text
+    return None
+
+
+def _says_nothing(rows: Sequence[Sequence[str | None]], measures: int) -> bool:
+    """No rows, or a figure empty or 0 in every row."""
+    if not rows:
+        return True
+    return any(
+        all(row[-measures + j] is None or _zero(row[-measures + j]) for row in rows)
+        for j in range(measures)
+    )
+
+
+def _zero(value: str | None) -> bool:
+    try:
+        return float(value or "") == 0
+    except ValueError:
+        return False
 
 
 def _all_empty(rows: list[list[str | None]], measures: int) -> bool:

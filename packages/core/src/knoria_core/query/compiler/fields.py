@@ -7,10 +7,63 @@ node consumes (phase 2), the combinations that were left out are named here.
 """
 
 from knoria_core.query.compiler.result import CompileError
-from knoria_core.query.spec import QuerySpec
+from knoria_core.query.spec import Period, QuerySpec, Window
+
+
+def _period(period: Period | None) -> None:
+    if period is not None and period.start > period.end:
+        raise CompileError(
+            f"기간의 시작({period.start})이 끝({period.end})보다 늦습니다. "
+            "start와 end를 바로 적으세요."
+        )
+
+
+def _window(window: Window | None, said: str) -> None:
+    if window is not None and window.start_days >= window.end_days:
+        raise CompileError(
+            f"{said}: 창의 시작(start_days={window.start_days})은 "
+            f"끝(end_days={window.end_days})보다 앞이어야 합니다. 끝은 포함하지 않으니, 기준일 "
+            "전 7일은 -7과 0입니다."
+        )
+
+
+def refuse_contradictions(spec: QuerySpec) -> None:
+    """A spec whose fields say two things at once, or an empty range: refused, not read one
+    way."""
+    if spec.answerable and spec.clarify is not None:
+        raise CompileError(
+            "되물을 것(clarify)이 있으면 answerable은 false입니다. 답할 수 있으면 clarify를 "
+            "비우세요."
+        )
+    _period(spec.period)
+    if spec.over is not None:
+        _period(spec.over.period)
+        for window in spec.over.windows:
+            _window(window, "안쪽 질의의 창")
+    for window in spec.windows:
+        _window(window, "질문의 창")
+    for measure in spec.measures:
+        _window(measure.window, measure.label)
+    if spec.funnel is not None:
+        extra = [
+            name
+            for name, value in (
+                ("measures", spec.measures),
+                ("top", spec.top),
+                ("top_per_group", spec.top_per_group),
+                ("compare", spec.compare),
+                ("offset", spec.offset),
+            )
+            if value
+        ]
+        if extra:
+            raise CompileError(
+                f"퍼널은 단계마다 도달한 대상 수를 셉니다: {', '.join(extra)}을(를) 비우세요."
+            )
 
 
 def refuse_left_out(spec: QuerySpec) -> None:
+    refuse_contradictions(spec)
     for measure in spec.measures:
         said = measure.label
         if measure.metric and (measure.gap or measure.between):
