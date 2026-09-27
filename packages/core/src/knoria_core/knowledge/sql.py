@@ -98,6 +98,9 @@ def condition(
     if op in {"like", "not like"}:
         found = exp.Like(this=cast(target, "VARCHAR"), expression=string(values[0]))
         return exp.not_(found) if op == "not like" else found
+    if op in {"=", "!="} and len(values) > 1:
+        # Equal to one of several values: the values listed, all of them.
+        op = "in" if op == "=" else "not in"
     if op in {"in", "not in"}:
         found = exp.In(this=target, expressions=[typed(kind, v) for v in values])
         return exp.not_(found) if op == "not in" else found

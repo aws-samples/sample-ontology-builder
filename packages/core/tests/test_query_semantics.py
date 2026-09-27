@@ -1230,3 +1230,94 @@ def test_a_return_rate_over_a_next_period_the_data_holds_in_part_says_so():
     )
     said = [n.code for n in compile_spec(snapshot([logins]), spec).notes]
     assert "rows_in.partial" in said
+
+
+@pytest.mark.parametrize(
+    "measure, reason",
+    [
+        (
+            Measure(
+                metric="dw.pay.revenue",
+                label="간격",
+                gap={"by": "paid_on", "per": "guid", "unit": "day"},
+            ),
+            "지표",
+        ),
+        (
+            Measure(
+                table="dw.pay",
+                aggregation="avg",
+                label="간격",
+                gap={"by": "paid_on", "per": "guid", "unit": "day"},
+                between={
+                    "start": {"table": "dw.pay", "column": "paid_on"},
+                    "end": {"table": "dw.pay", "column": "paid_on"},
+                    "unit": "day",
+                },
+            ),
+            "간격",
+        ),
+        (
+            Measure(label="전월", derive=Derived(op="previous", of=0), period_shift="previous"),
+            "파생",
+        ),
+    ],
+)
+def test_a_measure_whose_fields_would_be_left_out_is_refused(measure, reason):
+    from knoria_core.query.compiler import CompileError
+
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.pay.revenue", label="매출"), measure],
+        dimensions=[BY_MONTH],
+        period=FEB_TO_APR,
+    )
+    with pytest.raises(CompileError, match=reason):
+        compile_spec(PAYING, spec)
+
+
+def test_a_breakdown_both_binned_and_timed_is_refused():
+    from knoria_core.query.compiler import CompileError
+
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.pay.revenue", label="매출")],
+        dimensions=[
+            Dimension(table="dw.pay", column="amt", label="금액대", bins=[0, 100], time_grain="day")
+        ],
+    )
+    with pytest.raises(CompileError):
+        compile_spec(PAYING, spec)
+
+
+def test_equals_a_list_keeps_every_value_listed():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.pay.revenue", label="매출")],
+        filters=[Condition(table="dw.pay", column="platform", op="=", value=["aos", "ios"])],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 3)),
+    )
+    assert run(PAYING, spec, PAY_ROWS) == [(300.0,)]
+    apart = spec.model_copy(
+        update={
+            "filters": [Condition(table="dw.pay", column="platform", op="!=", value=["aos", "ios"])]
+        }
+    )
+    assert run(PAYING, apart, PAY_ROWS) == [(None,)]
+
+
+def test_a_question_over_an_inner_one_keeps_its_period():
+    from knoria_core.query.spec import InnerQuery
+
+    per_payer = InnerQuery(
+        measures=[Measure(table="dw.pay", column="amt", aggregation="sum", label="결제액")],
+        dimensions=[Dimension(table="dw.pay", column="guid", label="결제자")],
+    )
+    spec = QuerySpec(
+        answerable=True,
+        over=per_payer,
+        measures=[Measure(table="over", column="m0", aggregation="avg", label="1인당")],
+        period=Period(start=date(2026, 7, 3), end=date(2026, 7, 3)),
+    )
+    # Only the 3rd: u1's 100.
+    assert run(PAYING, spec, PAY_ROWS) == [(100.0,)]

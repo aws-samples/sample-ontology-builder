@@ -16,6 +16,7 @@ from sqlglot import exp
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.knowledge.sql import LiteralError, row_rules, without_hidden_rules
 from knoria_core.query.compiler.across import across_query
+from knoria_core.query.compiler.fields import refuse_left_out
 from knoria_core.query.compiler.funnel import compile_funnel
 from knoria_core.query.compiler.knowledge import join_path, measure_tables
 from knoria_core.query.compiler.over import over_query
@@ -29,6 +30,7 @@ __all__ = ["CompileError", "Compiled", "compile_spec", "join_path", "measure_tab
 
 
 def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
+    refuse_left_out(spec)
     try:
         compiled = _compile(snapshot, spec, Names())
         if any(row_rules(snapshot, t).hidden for t in snapshot.tables):
