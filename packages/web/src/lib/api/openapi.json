@@ -11061,6 +11061,18 @@
       "type": "boolean",
       "title": "Forced",
       "default": false
+     },
+     "comparison": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Comparison"
      }
     },
     "additionalProperties": true,

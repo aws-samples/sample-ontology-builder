@@ -13,8 +13,10 @@
         [--out replay.json]
     uv run python scripts/knoria_ops.py versions <project_id>
     uv run python scripts/knoria_ops.py diff-versions <project_id> <a> <b>
+    uv run python scripts/knoria_ops.py compare-versions <project_id> <active> <candidate>
     uv run python scripts/knoria_ops.py promote <project_id> <version> --reason "<why>"
-        [--evaluation <key> ...] [--by <who>] [--force]
+        [--evaluation <key> ...] [--compare <active-key> <candidate-key>] [--by <who>]
+        [--force]
     uv run python scripts/knoria_ops.py discard <project_id> <version> --reason "<why>"
     uv run python scripts/knoria_ops.py gold-sheet <questions.json|jsonl> --out <cases.jsonl>
     uv run python scripts/knoria_ops.py accept-proposal <project_id> <metric_id> [--by <who>]
@@ -31,7 +33,10 @@ A candidate (analyze --candidate) is published beside the active version: questi
 the active one while evaluate/probe --version read the candidate. promote makes it active
 and keeps the version it replaced, which promoting again rolls back to; it refuses when a
 version was published since the candidate was made (republish its run first), unless
---force. discard marks it discarded; its files stay.
+--force. discard marks it discarded; its files stay. compare-versions scores the active
+version's evaluation and the candidate's under one condition (Ontop excluded: a candidate
+is evaluated without it), from report files or their S3 keys; promote --compare keeps that
+comparison, its condition included, in the promotion record.
 
 An evaluation case is one JSON line: {"id", "question", "gold_sql", "gold_by", "as_of",
 "tags", "notes"} (docs/EVALUATION.md). A case without gold_sql is listed, not scored.
@@ -88,16 +93,25 @@ def _mark(value) -> str:
 def replay_lines(report: dict) -> str:
     """A replay per case: spec hash, SQL and result as recorded (= same, X differs, -
     unknown), the gold now, and what it scanned."""
-    lines = ["spec sql result gold | id                         status          bytes"]
+    lines = ["spec sql result gold pin | id                         status          bytes"]
     for case in report["cases"]:
         scanned = case["answer_scanned_bytes"] + case["gold_scanned_bytes"]
         marks = [_mark(case[k]) for k in ("same_spec", "same_sql", "same_result")]
         gold = "-" if case["match"] is None else ("O" if case["match"] else "X")
+        pin = "P" if case.get("pinned") else "-"
         lines.append(
-            f"  {marks[0]}   {marks[1]}    {marks[2]}     {gold}  | {case['id']:<26} "
+            f"  {marks[0]}   {marks[1]}    {marks[2]}     {gold}   {pin}  | {case['id']:<26} "
             f"{case['status']:<15} {scanned / 1e6:>9.1f} MB {case['message'][:60]}"
         )
     scanned = report["scanned_bytes"]
+    if report.get("unpinned_cases"):
+        lines.append(
+            f"{report['unpinned_cases']} case(s) kept no pins: read on today's clock, "
+            "so a different result may be the data, not the code"
+        )
+    lines.append(
+        f"regressions (pinned, same spec, other SQL or result): {report.get('regressions', 0)}"
+    )
     lines.append(
         f"same spec, different result: {report['same_spec_different_result']}"
         f" of {len(report['cases'])}"
@@ -170,6 +184,16 @@ def main() -> None:
             decide.add_argument(
                 "--force", action="store_true", help="drop versions published since it was made"
             )
+            decide.add_argument(
+                "--compare",
+                nargs=2,
+                metavar=("ACTIVE_KEY", "CANDIDATE_KEY"),
+                help="the two evaluations' S3 keys, compared and kept with the promotion",
+            )
+    comparing = commands.add_parser("compare-versions")
+    comparing.add_argument("project_id")
+    comparing.add_argument("active_report", help="a report file, or its S3 key")
+    comparing.add_argument("candidate_report", help="a report file, or its S3 key")
     replaying = commands.add_parser("replay")
     replaying.add_argument("report")
     replaying.add_argument("--version", type=int, help="default: the version the report read")
@@ -224,6 +248,7 @@ def main() -> None:
                 "by": args.by,
                 "evaluations": args.evaluation,
                 **({"force": True} if getattr(args, "force", False) else {}),
+                **({"compare": args.compare} if getattr(args, "compare", None) else {}),
             },
         )
         if "refused" in decided:
@@ -399,6 +424,33 @@ def main() -> None:
             asked = shape["question"][:48]
             print(f"{marks[shape['outcome']]} {shape['shape']:<24} {asked:<48} {why[:70]}")
         print(f"held {report['held']}/{report['asked']} asked ({report['key']})")
+        return
+
+    if args.command == "compare-versions":
+        from knoria_api.artifacts import S3ArtifactStore
+        from knoria_api.comparison import compare_reports, render
+        from knoria_api.evaluation import EvaluationReport
+        from knoria_core.knowledge.model import STORED
+
+        artifacts = S3ArtifactStore(settings.artifact_bucket)
+
+        def report(where: str) -> EvaluationReport:
+            if os.path.exists(where):
+                with open(where, encoding="utf-8") as found:
+                    text = found.read()
+            else:
+                text = artifacts.get_json(where)
+            return EvaluationReport.model_validate_json(text, context=STORED)
+
+        compared = compare_reports(
+            report(args.active_report),
+            report(args.candidate_report),
+            active_key=args.active_report,
+            candidate_key=args.candidate_report,
+        )
+        if compared.active.version == compared.candidate.version:
+            print("warning: both reports are of one version")
+        print("\n".join(render(compared)))
         return
 
     if args.command in ("versions", "diff-versions"):

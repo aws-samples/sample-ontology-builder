@@ -10,7 +10,7 @@ from datetime import UTC, date, datetime
 
 from pydantic import BaseModel
 
-from knoria_api.questions import QuestionRunner
+from knoria_api.questions import Pins, QuestionRunner, tables_read
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.answer import goes_on
@@ -70,6 +70,9 @@ class CaseResult(BaseModel):
     # The whole results, hashed (result_digest): the sample is five rows of them.
     answer_digest: str = ""
     gold_digest: str = ""
+    # The data clock the answer was read on (the day, each table it read's newest data):
+    # a replay compiles the spec with exactly these. None: kept before they were.
+    pins: Pins | None = None
     message: str = ""
     gold_rows: int = 0
     answer_rows: int = 0
@@ -97,6 +100,9 @@ class EvaluationReport(BaseModel):
     knowledge_version: int
     started_at: datetime
     cases: list[CaseResult]
+    # The paths it ran ("queryspec", then "ontop", "direct" as given): what its cascade is
+    # the cascade of. Empty: kept before this was.
+    paths: list[str] = []
 
     @property
     def scored(self) -> int:
@@ -170,6 +176,7 @@ def evaluate(
         knowledge_version=snapshot.version,
         started_at=started,
         cases=results,
+        paths=["queryspec", *(name for name, _ in later)],
     )
 
 
@@ -211,28 +218,26 @@ def _case(
     except GoldFailed as error:
         return result.model_copy(update={"status": "gold_failed", "message": str(error)[:500]})
     try:
-        answer = runner.ask(project_id, case.question, snapshot, today=case.as_of)
+        # Measured once, then read: what the report keeps is what the answer read.
+        pins = runner.pin(project_id, snapshot, case.as_of)
+        answer = runner.ask(project_id, case.question, snapshot, pins=pins)
     except Exception as error:  # a throttled model call fails this case, not the run
         return result.model_copy(update={"message": f"{type(error).__name__}: {error}"[:500]})
+    result.pins = pins.only(tables_read(answer.sql))
     rows = answer.rows if answer.status == "answered" else []
     matched = answer.status == "answered" and same_result(
         gold, QueryResult(answer.columns, rows, 0)
     )
     engines = {name: _engine_case(engine, case, snapshot, gold) for name, engine in later}
-    cascade, cascade_match, cascade_answered = "queryspec", matched, answer.status == "answered"
-    if answer.fallthrough and goes_on(answer.fallthrough[0]):
-        answered = [(n, e) for n, e in engines.items() if e.status == "answered" and e.answer_rows]
-        if answered:
-            cascade, cascade_match, cascade_answered = answered[0][0], answered[0][1].match, True
-        elif answer.status != "answered":
-            cascade, cascade_match = "", False
-        # else: a doubted QuerySpec answer stands when no later path answers.
+    cascade_engine, cascade_match, cascade_answered = cascade(
+        answer.status, matched, answer.fallthrough, engines
+    )
     return result.model_copy(
         update={
             "ontop": engines.get("ontop"),
             "direct": engines.get("direct"),
             "fallthrough": answer.fallthrough,
-            "cascade_engine": cascade,
+            "cascade_engine": cascade_engine,
             "cascade_match": cascade_match,
             "cascade_answered": cascade_answered,
             "status": answer.status,
@@ -252,6 +257,22 @@ def _case(
             "elapsed_ms": answer.elapsed_ms,
         }
     )
+
+
+def cascade(
+    status: str, matched: bool, fallthrough: list[Fallthrough], engines: dict[str, EngineResult]
+) -> tuple[str, bool, bool]:
+    """(the path that answered, whether it matched, whether it answered): the QuerySpec's
+    answer, or when it passed the question on, the first of `engines` (in order) that
+    answered with rows."""
+    if fallthrough and goes_on(fallthrough[0]):
+        answered = [(n, e) for n, e in engines.items() if e.status == "answered" and e.answer_rows]
+        if answered:
+            return answered[0][0], answered[0][1].match, True
+        if status != "answered":
+            return "", False, False
+        # else: a doubted QuerySpec answer stands when no later path answers.
+    return "queryspec", matched, status == "answered"
 
 
 def _engine_case(

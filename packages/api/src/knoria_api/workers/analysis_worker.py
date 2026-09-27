@@ -12,11 +12,12 @@ from knoria_api.analysis import Pipeline, capped_query, source_query
 from knoria_api.analysis_store import DynamoAnalysisRepository
 from knoria_api.artifacts import S3ArtifactStore
 from knoria_api.change_store import DynamoChangeRepository
+from knoria_api.comparison import compare_reports
 from knoria_api.csv_import import CsvImportPipeline, DynamoUploadRepository
 from knoria_api.csv_warehouse import AwsCsvWarehouse
 from knoria_api.document_pipeline import DocumentPipeline, lambda_graph_loader, lambda_ocr
 from knoria_api.document_store import DynamoDocumentRepository, S3DocumentFiles
-from knoria_api.evaluation import EvalCase, evaluate
+from knoria_api.evaluation import EvalCase, EvaluationReport, evaluate
 from knoria_api.evidence import graph_evidence, with_evidence
 from knoria_api.knowledge_store import (
     DecisionRefused,
@@ -43,6 +44,7 @@ from knoria_api.source_store import DynamoSourceRepository
 from knoria_api.sources import BotoAthenaGlueConnector, connect
 from knoria_api.verified_store import DynamoVerifiedRepository
 from knoria_core.analysis.athena import AthenaTarget, QueryFailed, QueryResult
+from knoria_core.knowledge.model import STORED
 from knoria_core.knowledge.steward import MeasureInput
 from knoria_core.query.evaluate import same_result
 from knoria_core.query.firewall import EVERYTHING, guard_sql, source_columns
@@ -281,7 +283,7 @@ def _replay(event: dict[str, Any]) -> dict[str, Any]:
     the question scan limit. The report is also kept in S3."""
     project_id = event["project_id"]
     runner = _runner_at(project_id, event.get("version"))
-    cases = [ReplayCase.model_validate(c) for c in event["cases"]]
+    cases = [ReplayCase.model_validate(c, context=STORED) for c in event["cases"]]
     report = replay(runner, project_id, cases, replayed=event.get("replayed", ""))
     key = (
         f"projects/{project_id}/replays/"
@@ -291,6 +293,8 @@ def _replay(event: dict[str, Any]) -> dict[str, Any]:
     return {
         "key": key,
         "same_spec_different_result": report.same_spec_different_result,
+        "regressions": report.regressions,
+        "unpinned_cases": report.unpinned_cases,
         "scanned_bytes": report.scanned_bytes,
         **report.model_dump(mode="json"),
     }
@@ -301,6 +305,21 @@ def _promote_version(event: dict[str, Any]) -> dict[str, Any]:
     and load its graph. Promoting the version it replaced rolls it back."""
     runner = _questions()
     project_id = event["project_id"]
+    evaluations = list(event.get("evaluations") or [])
+    comparison = None
+    if event.get("compare"):
+        # [the active version's report, the candidate's]: scored under one condition.
+        active_key, candidate_key = event["compare"]
+        stored = [
+            EvaluationReport.model_validate_json(runner.artifacts.get_json(k), context=STORED)
+            for k in (active_key, candidate_key)
+        ]
+        comparison = compare_reports(
+            *stored,
+            active_key=active_key,
+            candidate_key=candidate_key,
+        ).model_dump(mode="json")
+        evaluations = [*dict.fromkeys([*evaluations, candidate_key])]
     try:
         promoted = promote_version(
             runner.artifacts,
@@ -309,8 +328,9 @@ def _promote_version(event: dict[str, Any]) -> dict[str, Any]:
             int(event["version"]),
             by=event.get("by") or "ops",
             reason=event.get("reason") or "",
-            evaluations=list(event.get("evaluations") or []),
+            evaluations=evaluations,
             force=bool(event.get("force")),
+            comparison=comparison,
         )
     except DecisionRefused as error:
         return {"refused": str(error)}

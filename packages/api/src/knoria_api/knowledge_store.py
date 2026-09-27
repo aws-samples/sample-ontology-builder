@@ -50,6 +50,9 @@ class VersionDecision(BaseModel):
     replaced: int | None = None
     # A promotion over versions published since this one was made, dropping them.
     forced: bool = False
+    # The active version's evaluation and this one's, scored under one condition
+    # (knoria_api.comparison): the condition, both scores, the cases that flipped.
+    comparison: dict[str, Any] | None = None
 
 
 class KnowledgeVersion(BaseModel):
@@ -328,6 +331,7 @@ def promote_version(
     reason: str,
     evaluations: Sequence[str] = (),
     force: bool = False,
+    comparison: dict[str, Any] | None = None,
 ) -> KnowledgeVersion:
     """Make version `number` active, recorded; the version it replaces stays as it is,
     the point to roll back to (by promoting it again).
@@ -337,6 +341,8 @@ def promote_version(
     in the active version, not in the candidate. The candidate is then republished from
     the active version (knoria_ops.py republish), which replays them over its analysis.
     `force` moves the pointer anyway, dropping those versions' changes, and says so.
+    `comparison`: the evaluations it was decided on, of the version it replaces and of
+    this one (knoria_api.comparison), kept with the decision.
     """
     if not reason.strip():
         raise DecisionRefused("이유를 적어 주세요.")
@@ -356,6 +362,13 @@ def promote_version(
         if report.get("project_id") != project_id or report.get("knowledge_version") != number:
             raise DecisionRefused(
                 f"{key}은(는) v{number}의 평가가 아닙니다 (v{report.get('knowledge_version')})."
+            )
+    if comparison is not None:
+        compared = (comparison["active"]["version"], comparison["candidate"]["version"])
+        if compared != (active.version if active else None, number):
+            raise DecisionRefused(
+                f"비교한 평가는 v{compared[0]}과 v{compared[1]}의 것입니다. "
+                f"지금 버전 v{active.version if active else '-'}과 v{number}을(를) 비교해 주세요."
             )
     # A candidate over the version it was made from, or back to the one the active
     # version was made from.
@@ -380,6 +393,7 @@ def promote_version(
         evaluations=list(evaluations),
         replaced=active.version if active else None,
         forced=not neighbours,
+        comparison=comparison,
     )
     # Read again: the graph loader may have written the record since it was listed.
     current = find_version(knowledge, project_id, number) or target

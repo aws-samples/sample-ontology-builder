@@ -322,3 +322,102 @@ def test_a_version_diff_reads_what_the_newest_analysis_of_each_source_measured()
     linked("s2", "run2", "shared_domain")
     found = measured_relationships(store, "p", {"s1", "s2"}, ["run1", "run2", "run3"])
     assert [r["status"] for r in found] == ["failed", "shared_domain"]
+
+
+def _report(project_id, version, cases, paths):
+    from datetime import UTC, datetime
+
+    from knoria_api.evaluation import CaseResult, EngineResult, EvaluationReport
+    from knoria_core.query.path import Fallthrough
+
+    def case(id, spec_match, direct_match, ontop_match=None, passed=False):
+        return CaseResult(
+            id=id,
+            question=id,
+            tags=[],
+            gold_by="customer",
+            status="not_answerable" if passed else "answered",
+            match=spec_match,
+            fallthrough=[Fallthrough(engine="queryspec", kind="shape", reason="x")]
+            if passed
+            else [],
+            direct=EngineResult(status="answered", match=direct_match, answer_rows=1),
+            ontop=None
+            if ontop_match is None
+            else EngineResult(status="answered", match=ontop_match, answer_rows=1),
+            cascade_engine="ontop" if ontop_match is not None and passed else "queryspec",
+            cascade_match=bool(ontop_match) if passed and ontop_match is not None else spec_match,
+        )
+
+    return EvaluationReport(
+        project_id=project_id,
+        knowledge_version=version,
+        started_at=datetime(2026, 9, 28, tzinfo=UTC),
+        cases=[case(*c) for c in cases],
+        paths=paths,
+    )
+
+
+def test_a_candidate_is_compared_with_the_active_version_with_ontop_left_out_of_both():
+    from knoria_api.comparison import compare_reports, render
+
+    # The active version's report ran Ontop: case "b" was answered by it in the cascade.
+    active = _report(
+        "p",
+        1,
+        [("a", True, True, True), ("b", False, False, True, True), ("gone", True, True)],
+        ["queryspec", "ontop", "direct"],
+    )
+    candidate = _report(
+        "p", 2, [("a", True, True), ("b", False, True, None, True)], ["queryspec", "direct"]
+    )
+    compared = compare_reports(active, candidate, active_key="ka", candidate_key="kc")
+
+    assert compared.condition["paths"] == ["queryspec", "direct"]
+    assert compared.condition["ontop"] == "excluded" and compared.condition["cases"] == 2
+    assert compared.condition["only_active"] == ["gone"]
+    # Without Ontop, the active cascade for "b" goes to the SQL the model wrote: unmatched.
+    assert (compared.active.cascade.matched, compared.candidate.cascade.matched) == (1, 2)
+    assert (compared.active.direct.matched, compared.candidate.direct.matched) == (1, 2)
+    assert {(f.id, f.path, f.candidate) for f in compared.flipped} == {
+        ("b", "direct", True),
+        ("b", "cascade", True),
+    }
+    text = "\n".join(render(compared))
+    assert "Ontop excluded" in text and "cascade    EX   1/2 ->   2/2  (+1)" in text
+
+
+def test_a_promotion_keeps_the_comparison_it_was_decided_on_with_its_condition(
+    app, client, project_id, as_user, connector, worker
+):
+    candidate(app, client, project_id, as_user, connector)
+    artifacts = app.state.artifacts
+    keys = {}
+    for version, paths in ((1, ["queryspec", "ontop", "direct"]), (2, ["queryspec", "direct"])):
+        keys[version] = f"projects/{project_id}/evaluations/x-v{version:04d}.json"
+        report = _report(project_id, version, [("a", version == 2, True)], paths)
+        artifacts.put_json(keys[version], report.model_dump_json())
+    wrong = worker(
+        {
+            "action": "promote_version",
+            "project_id": project_id,
+            "version": 2,
+            "reason": "비교",
+            "compare": [keys[2], keys[2]],
+        }
+    )
+    assert "비교한 평가는 v2과 v2" in wrong["refused"]
+    promoted = worker(
+        {
+            "action": "promote_version",
+            "project_id": project_id,
+            "version": 2,
+            "reason": "QuerySpec EX +1",
+            "compare": [keys[1], keys[2]],
+        }
+    )
+    assert promoted["evaluations"] == [keys[2]]
+    assert promoted["comparison"]["condition"]["ontop"] == "excluded"
+    [decision] = find_version(app.state.knowledge, project_id, 2).decisions
+    assert decision.comparison["active"]["queryspec"]["matched"] == 0
+    assert decision.comparison["candidate"]["queryspec"]["matched"] == 1
