@@ -20,7 +20,7 @@ import pytest
 from _pytest.mark.structures import ParameterSet
 
 from knoria_core.query.compiler import CompileError
-from knoria_core.query.plan import PlanRefusal, compile_plan
+from knoria_core.query.plan import PlanRefusal, answer_rows, compile_plan
 
 sys.path.insert(0, str(Path(__file__).parent))
 import test_query_combinations_period
@@ -40,12 +40,17 @@ TODAY = date(2026, 9, 27)
 # phase 1 value (and its hand-computed assertion) is one the design's definition
 # superseded, and the spec interpreter counts as the plan does.
 # (Release 1.1 brought phase 1 to §2.3's empty values: none differ now.)
-DIFFERENT: dict[str, str] = {}
+DIFFERENT: dict[str, str] = {
+    "semantics::test_distinct_subjects_and_shares_add_up[0]": (
+        "§2.4 I4: rows tied on the first measure are in no order in phase 1; the plan "
+        "orders them by the whole grain (a NULL group last), so the same rows every time"
+    ),
+}
 
 
 # The cases every spec of which the plan compiler plans (M1: one table and its parents).
 # A case leaving this list, or joining it, is a change of scope to be seen.
-IN_SCOPE = frozenset(
+M1_SCOPE = frozenset(
     {
         "semantics::test_a_breakdown_through_a_parent_counts_each_row_once[0]",
         "semantics::test_a_count_on_a_table_of_several_dates_is_asked_which_date_unless_it_is_said[0]",
@@ -85,6 +90,104 @@ IN_SCOPE = frozenset(
         "combinations_time::test_a_series_reads_its_rows_of_no_date_last[0]",
     }
 )
+# M2: the figures made from one table's aggregated ones (derived values, a calendar,
+# figures read along it, the first n of each group, comparisons).
+M2_SCOPE = frozenset(
+    {
+        "semantics::test_a_figure_that_does_not_add_up_is_not_added_up_again[0]",
+        "semantics::test_a_figure_that_does_not_add_up_is_not_added_up_again[1]",
+        "semantics::test_a_figure_that_does_not_add_up_is_not_added_up_again[2]",
+        "semantics::test_a_figure_that_does_not_add_up_is_not_added_up_again[3]",
+        "semantics::test_a_measure_whose_fields_would_be_left_out_is_refused[2]",
+        "semantics::test_a_moving_average_over_days_written_without_dashes_reads_the_day_before[0]",
+        "semantics::test_a_moving_average_reads_the_months_before_the_period_and_the_empty_ones[0]",
+        "semantics::test_days_without_rows_are_zero_when_filled[0]",
+        "semantics::test_distinct_subjects_and_shares_add_up[0]",
+        "semantics::test_distinct_subjects_each_on_one_row_add_up_and_are_shared[0]",
+        "semantics::test_figures_that_add_up_are_shared_and_run_and_an_empty_day_is_zero_only_for_counts[0]",
+        "semantics::test_the_first_n_of_each_group_are_ranked_within_it[0]",
+        "semantics::test_the_month_before_is_found_within_each_group_of_another_breakdown[0]",
+        "semantics::test_the_month_before_is_the_calendar_month_before_even_when_it_is_empty_or_outside[0]",
+        "semantics::test_the_top_days_are_the_highest_ones_shown_in_time_order[1]",
+        "semantics::test_what_is_read_back_for_one_figure_changes_no_other[0]",
+        "combinations_time::test_a_day_a_snapshot_was_not_taken_is_empty_and_so_is_what_reads_it[0]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[0]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[10]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[11]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[12]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[13]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[14]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[15]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[16]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[17]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[18]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[19]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[1]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[20]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[21]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[22]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[23]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[24]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[25]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[26]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[27]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[28]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[29]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[2]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[30]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[31]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[32]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[33]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[34]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[35]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[36]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[37]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[38]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[39]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[3]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[40]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[41]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[42]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[43]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[44]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[45]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[46]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[47]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[48]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[49]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[4]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[50]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[51]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[52]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[53]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[54]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[55]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[56]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[57]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[58]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[59]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[5]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[6]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[7]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[8]",
+        "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[9]",
+        "combinations_time::test_a_lookback_adds_no_row_to_the_months_of_rows_unless_they_are_filled[0]",
+        "combinations_time::test_a_month_after_the_newest_day_the_data_holds_is_empty_not_0[0]",
+        "combinations_time::test_a_moving_average_is_of_as_many_periods_as_it_says_or_none[0]",
+        "combinations_time::test_a_share_beside_the_period_before_is_of_the_question_s_total[0]",
+        "combinations_time::test_a_share_within_a_group_beside_a_moving_average_is_of_the_question_s_months[0]",
+        "combinations_time::test_a_snapshot_s_share_refused_across_days_says_the_two_ways_to_ask_it[0]",
+        "combinations_time::test_a_snapshot_s_users_are_not_added_up_across_its_days[0]",
+        "combinations_time::test_a_snapshot_s_users_are_not_added_up_across_its_days[1]",
+        "combinations_time::test_a_snapshot_s_users_are_not_added_up_across_its_days[2]",
+        "combinations_time::test_a_snapshot_s_users_are_not_added_up_across_its_days[3]",
+        "combinations_time::test_a_snapshot_s_users_are_not_added_up_across_its_days[4]",
+        "combinations_time::test_a_snapshot_s_users_are_not_added_up_across_its_days[5]",
+        "combinations_time::test_a_snapshot_s_users_of_one_day_add_up_across_its_groups[0]",
+        "combinations_time::test_each_group_s_first_beside_the_period_before_is_of_the_question_s_periods[0]",
+    }
+)
+IN_SCOPE = M1_SCOPE | M2_SCOPE
 
 
 @dataclass
@@ -100,10 +203,9 @@ class Calls:
 def _plan_rows(snapshot, spec, rows):
     compiled = compile_plan(snapshot, spec, today_is=TODAY)
     db = test_query_semantics.loaded(snapshot, rows)
-    return [
-        tuple(test_query_semantics._plain(v) for v in r)
-        for r in test_query_semantics._ran(db, compiled.sql)
-    ]
+    ran = [list(r) for r in test_query_semantics._ran(db, compiled.sql)]
+    own, _ = answer_rows(compiled, ran)
+    return [tuple(test_query_semantics._plain(v) for v in r) for r in own]
 
 
 def _patched(original, calls: Calls):
