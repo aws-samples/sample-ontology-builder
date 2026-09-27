@@ -86,6 +86,7 @@ class Column:
     complete: bool
     values: set[str]
     shift: int = 0  # sketch level for large domains; 0 = exact values
+    distinct: int = 0  # values the column holds, as estimated from its profile
 
     @property
     def table_id(self) -> str:
@@ -148,6 +149,7 @@ def candidate_columns(profiles: Iterable[TableProfile]) -> list[Column]:
                     complete=complete,
                     values={v.value for v in profile.values} - SENTINELS if complete else set(),
                     shift=0 if complete else sketch_shift(estimated_distinct(profile, table)),
+                    distinct=profile.distinct if complete else estimated_distinct(profile, table),
                 )
             )
     return columns
@@ -286,21 +288,64 @@ def _singular(name: str) -> str:
     return name[:-1] if name.endswith("s") and not name.endswith("ss") else name
 
 
+def _stem(name: str, table: str) -> str:
+    """The name without a prefix that stands for its table (l_orderkey of lineitem,
+    ps_partkey of partsupp: letters of the table's name, in order, from its first)."""
+    head, sep, rest = name.partition("_")
+    if not sep or not rest or not 1 <= len(head) <= 3 or not table.startswith(head[0]):
+        return name
+    letters = iter(table)
+    return rest if all(ch in letters for ch in head) else name
+
+
 def names_agree(child: Column, parent: Column) -> bool:
     """Whether the child column's name points at the parent column: the same name
-    (player_id -> player_id), a role before it (buyer_player_id -> player_id), or the
-    parent table's name before `id` (guild_member_id -> guild_members.id). Two columns
-    both called `id` are each their own table's row number, not a reference."""
+    (player_id -> player_id), a role before it (buyer_player_id -> player_id), the
+    same name after each table's own prefix (l_orderkey -> o_orderkey), or the parent
+    table's name before `id` (guild_member_id -> guild_members.id). Two columns both
+    called `id` are each their own table's row number, not a reference."""
     c, p = child.name.lower(), parent.name.lower()
     if p != "id" and (c == p or c.endswith(f"_{p}")):
+        return True
+    cs, ps = _stem(c, child.table.lower()), _stem(p, parent.table.lower())
+    if (cs, ps) != (c, p) and ps != "id" and (cs == ps or cs.endswith(f"_{ps}")):
         return True
     stem = _singular(parent.table.lower())
     names = {stem, stem.rsplit("_", 1)[-1]}
     return p in {"id", f"{stem}_id"} and any(c in {f"{n}_id", f"{n}id"} for n in names)
 
 
-def _integer_pair(child: Column, parent: Column) -> bool:
-    return _integer(child) and _integer(parent)
+_INTEGER_TEXT = re.compile(r"^-?\d{1,18}$")
+# A numeric domain holding at least this share of the integers in its range is dense.
+DENSE_SHARE = 0.5
+
+
+def _numeric(column: Column) -> bool:
+    """Integers, declared so or written as text: every value the profile saw is one."""
+    if _integer(column):
+        return True
+    values = [v.value for v in column.profile.values if v.value not in SENTINELS]
+    return bool(values) and all(_INTEGER_TEXT.match(v) for v in values)
+
+
+def _dense(column: Column) -> bool:
+    """A numeric domain filling most of its range, as keys counted from 1 do: every
+    small integer of another column falls in it, so holding them says nothing. The
+    range is read from the profile's values (a sample of the distinct ones)."""
+    numbers = [int(v.value) for v in column.profile.values if _INTEGER_TEXT.match(v.value)]
+    if not numbers:
+        return False
+    span = max(numbers) - min(numbers) + 1
+    return max(column.distinct, len(numbers)) >= DENSE_SHARE * span
+
+
+def _by_value_alone(child: Column, parent: Column) -> bool:
+    """Whether holding the child's values is evidence of a reference to the parent: not
+    between numbers when the parent fills its range, unless the names agree (and the
+    measurement then decides)."""
+    if _numeric(child) and _numeric(parent) and _dense(parent):
+        return names_agree(child, parent)
+    return True
 
 
 def _name_candidates(columns: list[Column], known: set[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -313,7 +358,8 @@ def _name_candidates(columns: list[Column], known: set[tuple[int, int]]) -> list
             if (
                 (i, j) not in known
                 and child.table_id != parent.table_id
-                and _integer_pair(child, parent)
+                and _numeric(child)
+                and _numeric(parent)
                 and parent.unique
                 and names_agree(child, parent)
             ):
@@ -342,10 +388,10 @@ def find_candidates(columns: list[Column]) -> tuple[list[Candidate], list[Candid
     named = set(_name_candidates(columns, pairs))
     for i, j in sorted(pairs | named):
         child, parent = columns[i], columns[j]
-        # Integer keys counted from 1 contain one another by value alone (player 1..4000
-        # within event 1..40000): between integers, only a name pointing at the key is
-        # evidence, and the measurement then decides.
-        if _integer_pair(child, parent) and not names_agree(child, parent):
+        # Keys counted from 1 contain one another by value alone (player 1..4000 within
+        # event 1..40000), whether written as integers or as text: in a dense domain only
+        # a name pointing at the key is evidence, and the measurement then decides.
+        if not _by_value_alone(child, parent):
             continue
         if (i, j) in named:
             shared, share = _compare_all(child, parent)
@@ -385,7 +431,7 @@ def composites(
     keyed_tables = {(c.table_id, p.table_id) for c, p, _ in keyed}
     groups: dict[tuple[str, str], list[Candidate]] = defaultdict(list)
     for child, parent, evidence in [*partial, *keyed] if with_keys else partial:
-        if _integer(child) and _integer(parent):
+        if not _by_value_alone(child, parent):
             continue  # counts and sequence numbers overlap without identifying anything
         tables = (child.table_id, parent.table_id)
         if parent.table_id in reference and (tables in keyed_tables) == with_keys:
