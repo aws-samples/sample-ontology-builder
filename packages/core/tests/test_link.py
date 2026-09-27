@@ -120,7 +120,7 @@ def test_codes_of_one_group_in_a_dictionary_table():
     def query(sql):
         if sql.startswith("SELECT CAST"):
             return QueryResult(["group_id", "code", "label"], rows, 0)
-        return QueryResult([], [["0"] * 8], 0)
+        return QueryResult([], [["0"] * 9], 0)
 
     rels = discover([dictionary, fact], {}, query).relationships
     [scoped] = [r for r in rels if r.parent_conditions]
@@ -203,7 +203,7 @@ def test_a_key_that_repeats_across_games_joins_together_with_the_game():
         if sql.startswith("SELECT CAST"):
             return QueryResult([], [], 0)
         repeats = "1" if "concat_ws" in sql else "2"
-        return QueryResult([], [["100", "51", "100", "10", "100", repeats, "10", "0"]], 0)
+        return QueryResult([], [["100", "51", "100", "10", "100", repeats, "10", "0", repeats]], 0)
 
     rels = [r for r in discover([products, sales], {}, query).relationships]
     joins = [r for r in rels if r.status == "join" and r.child_table == "db.sales"]
@@ -334,7 +334,7 @@ def test_a_small_dated_dimension_is_read_as_a_dictionary_of_its_newest_day():
         asked.append(sql)
         if sql.startswith("SELECT CAST"):
             return QueryResult(["dim_type", "dim_cd", "dim_nm"], rows, 0)
-        return QueryResult([], [["0"] * 8], 0)
+        return QueryResult([], [["0"] * 9], 0)
 
     # A pinned partition's filter, as profile.partition_filter writes it.
     filters = {"db.svc_dim": " WHERE \"dt\" = '2026-09-01'"}
@@ -455,3 +455,56 @@ def test_columns_of_two_tables_holding_the_same_values_are_one_breakdown():
     assert [(a.column, a.other_column, a.shared) for a in axes] == [
         ("channel", "acquisition_channel", 3)
     ]
+
+
+def _measured(db, rel):
+    """The relationship as fanout_sql measures it, run on DuckDB, and judged."""
+    values = [int(v or 0) for v in db.execute(fanout_sql(rel, "", "")).fetchone()]
+    fields = list(Measurement.model_fields)[: len(values)]
+    judge(rel, Measurement(**dict(zip(fields, values, strict=True))))
+    return rel
+
+
+def test_a_parent_whose_key_repeats_anywhere_is_not_one_row_per_reference():
+    import duckdb
+
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA d")
+    # P9 was reissued: two rows, and no order names it.
+    db.execute(
+        "CREATE TABLE d.products AS SELECT * FROM (VALUES ('P1', 'a'), ('P2', 'b'), "
+        "('P3', 'c'), ('P9', 'old'), ('P9', 'new')) t(code, name)"
+    )
+    db.execute(
+        "CREATE TABLE d.orders AS SELECT * FROM (VALUES ('P1'), ('P2'), ('P2'), ('P3')) t(code)"
+    )
+    rel = Relationship(
+        child_table="d.orders",
+        parent_table="d.products",
+        pairs=[Pair(child="code", parent="code")],
+        evidence=[],
+    )
+    assert _measured(db, rel).status != "join"
+
+
+def test_an_optional_reference_is_judged_on_the_rows_that_name_one():
+    import duckdb
+
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA g")
+    db.execute("CREATE TABLE g.guilds AS SELECT i AS guild_id FROM range(1, 41) t(i)")
+    # Three players in four are in no guild; every guild named is one.
+    db.execute(
+        "CREATE TABLE g.players AS SELECT i AS player_id, "
+        "CASE WHEN i % 4 = 0 THEN (i % 40) + 1 END AS guild_id FROM range(1, 1001) t(i)"
+    )
+    rel = Relationship(
+        child_table="g.players",
+        parent_table="g.guilds",
+        pairs=[Pair(child="guild_id", parent="guild_id")],
+        evidence=[],
+    )
+    judged = _measured(db, rel)
+    assert (judged.status, judged.cardinality) == ("join", "N:1")
+    # Joined inner, the players in no guild would be lost: it is not safe.
+    assert judged.inner_safe is False

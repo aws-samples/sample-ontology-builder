@@ -7231,6 +7231,17 @@
       ],
       "title": "Coverage"
      },
+     "parent_unique": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Parent Unique"
+     },
      "aligned_on": {
       "anyOf": [
        {

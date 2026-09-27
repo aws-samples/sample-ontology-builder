@@ -120,6 +120,11 @@ def assemble(
                 cardinality="1:1" if rel.cardinality == "1:1" else "N:1",
                 inner_safe=bool(rel.inner_safe),
                 coverage=round(rel.measurement.child_containment, 4) if rel.measurement else None,
+                parent_unique=(
+                    rel.measurement.max_rows_per_parent_key <= 1
+                    if rel.measurement and rel.measurement.max_rows_per_parent_key is not None
+                    else None
+                ),
                 aligned_on=(rel.aligned_on.child, rel.aligned_on.parent)
                 if rel.aligned_on
                 else None,
