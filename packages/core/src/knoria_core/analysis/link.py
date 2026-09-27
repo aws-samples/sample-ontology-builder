@@ -1424,11 +1424,12 @@ def discover(
     keyed, partial = find_candidates(columns, looked_up)
     reference = {f"{p.database}.{p.table}" for p in profiles if is_reference(p)}
     own = row_numbers(columns)
-    relationships = best_per_child(keyed) + composites(partial, keyed, reference, own=own)
+    plain = best_per_child(keyed)
+    relationships = plain + composites(partial, keyed, reference, own=own)
     if measure:
-        joined = {
-            (f"{r.child_table}.{p.child}", r.parent_table) for r in relationships for p in r.pairs
-        }
+        # A plain key already joining a column keeps it from a dictionary's groups; a
+        # composite is a candidate until it is measured, and may join nothing.
+        joined = {(f"{r.child_table}.{p.child}", r.parent_table) for r in plain for p in r.pairs}
         relationships += composites(partial, keyed, reference, with_keys=True, own=own)
         for dictionary in dictionary_tables(profiles):
             try:

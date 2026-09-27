@@ -133,6 +133,51 @@ def test_codes_of_one_group_in_a_dictionary_table():
     sqlglot.parse_one(sql, dialect="trino")
 
 
+def test_a_composite_that_is_only_a_candidate_does_not_keep_a_code_from_its_group():
+    """A code column that also forms a composite candidate with another column (which
+    measurement then finds no join) is still looked for among the dictionary's groups:
+    only a plain key already joining it does."""
+    groups, codes = ["G1", "G2", "G3"], ["A", "B", "C", "D"]
+    rows = [[g, c, f"{c.lower()}{g}"] for g in groups for c in codes]
+    dictionary = table(
+        "codes",
+        [
+            column("group_id", groups, counts=[4, 4, 4]),
+            column("code", codes, counts=[3, 3, 3, 3]),
+            column("label", [r[2] for r in rows]),
+        ],
+        rows=len(rows),
+    )
+    fact = table(
+        "user",
+        [
+            column("user_type_cd", codes, counts=[5, 5, 5, 5]),
+            column("region", groups, counts=[7, 7, 6]),
+        ],
+        rows=20,
+        partitioned=True,
+    )
+
+    measured = []
+
+    def query(sql):
+        if sql.startswith("SELECT CAST"):
+            return QueryResult(["group_id", "code", "label"], rows, 0)
+        measured.append(sql)
+        if "concat_ws" in sql:  # the composite: few rows find a parent
+            return QueryResult([], [["20", "12", "2", "1", "2", "1", "2", "0", "1", "0"]], 0)
+        return QueryResult([], [["20", "4", "20", "4", "20", "1", "5", "0", "1", "0"]], 0)
+
+    rels = discover([dictionary, fact], {}, query).relationships
+    assert any("concat_ws" in sql for sql in measured)  # the case: a composite measured
+    joins = [
+        (r.pairs, [c.column for c in r.parent_conditions])
+        for r in rels
+        if r.status == "join" and r.child_table == "db.user"
+    ]
+    assert ([Pair(child="user_type_cd", parent="code")], ["group_id"]) in joins
+
+
 def test_sketch_levels_nest_so_domains_compare_across_tables():
     values = [f"guid-{i}" for i in range(5000)]
     coarse = {v for v in values if hash64(v) <= sketch_limit(4)}
