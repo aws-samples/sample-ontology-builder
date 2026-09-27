@@ -53,6 +53,7 @@ export default {
     lacks: '{{measure}}: {{other}}에{{later}} 행이 없는 대상만 셌습니다.',
   },
   measure: {
+    period_on: '{{measure}}: 기간을 {{column}} 기준으로 셌습니다.',
     window: '{{measure}}: {{window}}인 행만 셌습니다.',
     gap: '{{measure}}: 같은 {{per}}의 직전 행부터 이 행까지 {{unit}} 수를 행마다 계산했습니다 (대상의 첫 행은 빼고).',
     between: '{{measure}}: {{between}}를 행마다 계산했습니다.',
@@ -67,6 +68,7 @@ export default {
     lacks: '{{other}}에{{later}} 행이 없는 {{subject}}만 셌습니다.',
   },
   period: {
+    on: '기간은 {{column}} 기준으로 셌습니다.',
     snapshot: '스냅샷 테이블을 기간으로 읽어 기준일마다 중복될 수 있습니다.',
     no_data:
       '요청 기간({{start}}~{{end}})에는 데이터가 없습니다. 최신 데이터는 {{newest}}까지입니다.',

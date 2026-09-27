@@ -46,10 +46,11 @@ from knoria_core.query.compiler.knowledge import (
     newest_day,
     own_conditions,
     own_name,
+    period_column,
     reaches,
+    several_dates,
     table_label,
     tie,
-    time_column,
 )
 from knoria_core.query.compiler.order import finished
 from knoria_core.query.compiler.result import Compiled, CompileError
@@ -130,7 +131,9 @@ class OneTable:
         # SELECT position of each dimension (name columns interleave).
         self.positions: list[int] = []
         self.bin_order: exp.Expression | None = None
-        self.metric_time: str | None = None
+        # The date the question's period is on, when every figure is counted by one;
+        # figures of different dates keep the period inside their own aggregates.
+        self.period_time: str | None = None
         self.gaps: list[tuple[str, Gap]] = []
         # The columns the figures count: what "players with no purchase" is about.
         self.counted = {d.column for d in spec.dimensions if d.table == base_id and d.column} | {
@@ -371,7 +374,6 @@ class OneTable:
             )
             for f in metric.filters
         ]
-        self.metric_time = self.metric_time or metric.time_column
         self.notes.extend(
             note("metric.caveat", metric=metric.label, text=u) for u in metric.unknowns
         )
@@ -389,6 +391,19 @@ class OneTable:
         alone = len(spec.measures) == 1 and not self._denominator(
             spec.measures[0], metric_of(self.snapshot, spec.measures[0])
         )
+        times = (
+            [
+                period_column(self.snapshot, self.base, metric_of(self.snapshot, m), spec)
+                for m in spec.measures
+            ]
+            if spec.period and spec.measures
+            else []
+        )
+        apart = len(set(times)) > 1
+        if spec.period and not spec.measures:
+            self.period_time = period_column(self.snapshot, self.base, None, spec)
+        elif times and not apart:
+            self.period_time = times[0]
         for index, measure in enumerate(spec.measures):
             metric = metric_of(self.snapshot, measure)
             own: list[exp.Expression] = [
@@ -416,6 +431,24 @@ class OneTable:
                 kept, said = self.window(measure.window)
                 own.append(kept)
                 self.notes.append(note("measure.window", measure=measure.label, window=said))
+            if apart and spec.period and times[index]:
+                # Counted by its own date, beside figures counted by theirs.
+                own.append(
+                    within(
+                        self.base,
+                        self.rows.alias,
+                        times[index],
+                        spec.period.start,
+                        spec.period.end,
+                    )
+                )
+                self.notes.append(
+                    note(
+                        "measure.period_on",
+                        measure=measure.label,
+                        column=labelled(self.snapshot, self.base.id, times[index]),
+                    )
+                )
             if metric:
                 value = self.metric_value(metric, own, alone)
                 below = self._denominator(measure, metric)
@@ -529,11 +562,15 @@ class OneTable:
 
     def period(self) -> None:
         spec, base, alias = self.spec, self.base, self.rows.alias
-        time = self.metric_time or time_column(base, None)
+        time = self.period_time
         if spec.period:
             start, end = spec.period.start, spec.period.end
             if time:
                 self.where.append(within(base, alias, time, start, end))
+                if several_dates(base):
+                    self.notes.append(
+                        note("period.on", column=labelled(self.snapshot, base.id, time))
+                    )
             for key in base.temporal_partition_keys:
                 if key != time:
                     self.where.append(partitions_within(base, alias, key, start, end))

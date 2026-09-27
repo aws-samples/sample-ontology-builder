@@ -62,6 +62,8 @@ _KO = {
         "{window}인 행만 셌습니다. 그 기간이 아직 다 지나지 않은 대상은 지난 만큼만 들어갑니다."
     ),
     "period.snapshot": "스냅샷 테이블을 기간으로 읽어 기준일마다 중복될 수 있습니다.",
+    "period.on": "기간은 {column} 기준으로 셌습니다.",
+    "measure.period_on": "{measure}: 기간을 {column} 기준으로 셌습니다.",
     "period.no_data": (
         "요청 기간({start}~{end})에는 데이터가 없습니다. 최신 데이터는 {newest}까지입니다."
     ),

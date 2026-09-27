@@ -99,6 +99,53 @@ def time_column(table: TableKnowledge, metric: MetricKnowledge | None) -> str | 
     return times[0] if times else (table.temporal_partition_keys or [None])[0]
 
 
+def period_column(
+    snapshot: KnowledgeSnapshot,
+    table: TableKnowledge,
+    metric: MetricKnowledge | None,
+    spec: QuerySpec,
+) -> str | None:
+    """The date a figure of `table` is counted by in the question's period: its metric's
+    own, else the one the question named, else the date the rows are broken down by,
+    else the table's one date; a snapshot's rows are the day it was taken (its dated
+    partition). A table of several dates and none of these: asked which, not guessed."""
+    if metric and metric.time_column:
+        return metric.time_column
+    named = spec.period.column if spec.period else None
+    if named and named.table == table.id:
+        has_column(snapshot, table.id, named.column)
+        return named.column
+    grained = [d.column for d in spec.dimensions if d.time_grain and d.table == table.id]
+    if grained and grained[0]:
+        return grained[0]
+    if table.role == "snapshot" and table.temporal_partition_keys:
+        return table.temporal_partition_keys[0]
+    dates = _dates(table)
+    if len(dates) == 1:
+        return dates[0]
+    if not dates:
+        return (table.temporal_partition_keys or [None])[0]
+    raise CompileError(
+        f"{table_label(snapshot, table.id)}에는 날짜가 여럿이라 기간을 어느 날짜로 셀지 "
+        "정해 주세요("
+        + ", ".join(f"{labelled(snapshot, table.id, c)}={c}" for c in dates)
+        + "): period.column에 적습니다."
+    )
+
+
+def _dates(table: TableKnowledge) -> list[str]:
+    """A table's own dates, its dated partition apart."""
+    return [
+        c.name
+        for c in table.columns
+        if c.role == "time" and not c.partition_key and c.name not in table.temporal_partition_keys
+    ]
+
+
+def several_dates(table: TableKnowledge) -> bool:
+    return len(_dates(table)) > 1
+
+
 def newest_day(table: TableKnowledge) -> date | None:
     """The newest day the table holds: its dated partition's, or its time column's."""
     for key in table.temporal_partition_keys:

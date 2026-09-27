@@ -286,6 +286,13 @@ class Dimension(BaseModel):
 class Period(BaseModel):
     start: date
     end: date = Field(description="포함")
+    column: ColumnRef | None = Field(
+        default=None,
+        description=(
+            "기간을 거는 날짜 컬럼: 임시 집계의 테이블에 날짜 컬럼이 여럿이고 질문이 어느 날짜인지 "
+            "말할 때 (7월 가입자 → 가입일). 지표는 제 날짜를 쓰므로 비워 둡니다"
+        ),
+    )
 
 
 class Option(BaseModel):
