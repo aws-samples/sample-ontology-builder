@@ -939,11 +939,16 @@ def _bucketed(ctx: Context, table_id: str, time: str | None) -> frozenset:
         # event table reads every partition (D4). A snapshot's other date (a signup
         # month) describes its newest day and stays pinned (1단계).
         return frozenset(t.temporal_partition_keys)
-    return frozenset(
+    along = frozenset(
         time if d.table != table_id else d.column
         for d in ctx.spec.dimensions
         if d.time_grain and d.column and (d.table == table_id or d.table in ctx.figure_tables)
     )
+    if along and t.temporal_partition_keys and t.role != "snapshot":
+        # An event table's rows bucketed along another figure table's time axis are a
+        # series too (D4): read on every partition.
+        return along | frozenset(t.temporal_partition_keys)
+    return along
 
 
 @dataclass
