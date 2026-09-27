@@ -109,7 +109,7 @@ def test_a_question_over_an_inner_one_answers_as_the_interpreter_counts():
     assert not wrong, wrong[:5]
 
 
-@pytest.mark.parametrize("kind", ["bins", "first_last"])
+@pytest.mark.parametrize("kind", ["bins", "first_last", "between", "window"])
 def test_the_other_figure_shapes_answer_as_the_interpreter_counts(kind):
     """정의 표 dim.bins, agg.first_last, between, window, shift.period on the plan compiler,
     phase 1 run beside them."""

@@ -65,6 +65,7 @@ from knoria_core.query.spec import (
     Step,
     Top,
     TopPerGroup,
+    Window,
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -382,7 +383,52 @@ def _shape_refusals() -> set[str]:
         return QuerySpec(answerable=True, measures=list(measures), **fields)
 
     first = Measure(table="dw.orders", aggregation="first", column="status", label="처음")
+    signup = DatePoint(table="dw.users", column="signup_on")
+
+    def since(end: DatePoint, **fields) -> Measure:
+        return Measure(
+            **{
+                "table": "dw.orders",
+                "aggregation": "avg",
+                "label": "사이",
+                "between": Between(start=signup, end=end),
+                **fields,
+            }
+        )
+
+    ordered = DatePoint(table="dw.orders", column="ordered_on")
+    kept = Condition(table="dw.logs", column="user_id", op="=", value="u")
+    window = Window(
+        column=ORDERED_ON, anchor=ColumnRef(table="dw.logs", column="event_dt"), end_days=7
+    )
     return {
+        _refusal(spec(since(ordered, column="amt"))),
+        _refusal(spec(since(ordered, metric="dw.orders.ordered", table=None, aggregation=None))),
+        _refusal(spec(since(ordered.model_copy(update={"filters": [kept]})))),
+        _refusal(spec(since(DatePoint(table="dw.guilds", column="guild_id", pick="latest")))),
+        _refusal(
+            spec(
+                Measure(
+                    table="dw.users",
+                    aggregation="avg",
+                    label="사이",
+                    between=Between(
+                        start=signup,
+                        end=signup.model_copy(update={"pick": "latest", "per": "dw.users"}),
+                    ),
+                )
+            )
+        ),
+        _refusal(
+            spec(
+                amount(),
+                windows=[
+                    window.model_copy(
+                        update={"column": ColumnRef(table="dw.logs", column="event_dt")}
+                    )
+                ],
+            )
+        ),
         _refusal(spec(first)),
         _refusal(
             spec(

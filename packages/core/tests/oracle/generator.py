@@ -1015,17 +1015,24 @@ def shaped_example(c: Chooser, kind: str) -> Example:
         end = DatePoint(
             table=other,
             column=_time_column(w, other),
-            pick=c.pick(["earliest", "latest"]),
+            pick=c.pick(["earliest", "latest", None]),
+            filters=[_cond(c, PAY, "platform", "code")] if other == PAY and c.chance(0.4) else [],
         )
-        start = DatePoint(table=PLAYERS, column="signup_on")
+        start = c.pick(
+            [
+                DatePoint(table=PLAYERS, column="signup_on"),
+                DatePoint(table=counted, column=_time_column(w, counted)),
+            ]
+        )
         if c.chance(0.5):
             start, end = end, start
+        unit = c.pick(["day", "day", "hour", "minute"])
         spec["measures"] = [
             Measure(
                 table=counted,
-                aggregation=c.pick(["avg", "min", "max", "count"]),
+                aggregation=c.pick(["avg", "min", "max", "count", "sum"]),
                 label="사이",
-                between=Between(start=start, end=end, unit="day"),
+                between=Between(start=start, end=end, unit=unit),
             )
         ]
     elif kind == "window":
@@ -1040,7 +1047,10 @@ def shaped_example(c: Chooser, kind: str) -> Example:
             window = window.model_copy(
                 update={
                     "anchor": ColumnRef(table=other, column=_time_column(w, other)),
-                    "anchor_pick": c.pick(["earliest", "latest"]),
+                    "anchor_pick": c.pick(["earliest", "latest", None]),
+                    "anchor_filters": [_cond(c, PAY, "platform", "code")]
+                    if other == PAY and c.chance(0.4)
+                    else [],
                 }
             )
         if c.chance(0.5):

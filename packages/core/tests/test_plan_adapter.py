@@ -265,6 +265,7 @@ M3_ROWS_IN = frozenset(
 # M3 part 5: the figures of other shapes (the time since the row before, …).
 M3_SHAPES = frozenset(
     {
+        "combinations_rows::test_a_date_picked_among_a_subject_s_rows_is_picked_among_the_rows_its_rules_keep[0]",
         "combinations_rows::test_a_day_step_after_a_day_step_is_reached_on_the_day_of_the_one_before[0]",
         "combinations_rows::test_a_day_step_again_is_a_later_day[0]",
         "combinations_rows::test_a_funnel_step_repeating_an_earlier_one_is_never_the_row_that_step_was[0]",
