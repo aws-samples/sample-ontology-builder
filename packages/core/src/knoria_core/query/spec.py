@@ -7,6 +7,7 @@ from datetime import date
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from knoria_core.analysis.interpret import Aggregation, FilterOp
 from knoria_core.knowledge.model import TermRef
@@ -291,6 +292,11 @@ class Dimension(BaseModel):
 
 
 class Period(BaseModel):
+    # A period of stated days. `quote` is the part of the question that says them: the
+    # plan compiler checks it (a substring of the question, stating a year) when it is
+    # given. The model is not asked for it yet, as the answer path compiles with the
+    # phase 1 compiler: the schema the model reads leaves it out, and a spec without one
+    # is read as before.
     start: date
     end: date = Field(description="포함")
     column: ColumnRef | None = Field(
@@ -300,6 +306,35 @@ class Period(BaseModel):
             "말할 때 (7월 가입자 → 가입일). 지표는 제 날짜를 쓰므로 비워 둡니다"
         ),
     )
+    quote: SkipJsonSchema[str | None] = None
+
+
+RelativeKind = Literal[
+    "today",
+    "yesterday",
+    "this_week",
+    "last_week",
+    "this_month",
+    "last_month",
+    "this_year",
+    "last_year",
+    "last_n_days",
+    "named",
+]
+
+
+class RelativePeriod(BaseModel):
+    """A period said relative to today ("지난달", "최근 7일", "7월 3일"): its days are found
+    on the calendar by the plan compiler (plan/periods.py), never written by the model.
+    `named` is a month, or a day of it, said without its year."""
+
+    relative: RelativeKind
+    n: int | None = Field(default=None, ge=1, le=3660, description="last_n_days의 일 수")
+    month: int | None = Field(default=None, ge=1, le=12, description="named일 때 그 달")
+    day: int | None = Field(
+        default=None, ge=1, le=31, description="named일 때 그 날. 없으면 그 달 전체"
+    )
+    column: ColumnRef | None = None
 
 
 class Option(BaseModel):
@@ -460,3 +495,12 @@ class QuerySpec(BaseModel):
     def order(self) -> Literal["desc", "asc"]:
         """The first measure's direction the rows are ranked in."""
         return "asc" if self.top and self.top.lowest else "desc"
+
+
+class PlanSpec(QuerySpec):
+    """A QuerySpec as the plan compiler reads it: its period may be relative, found on
+    the calendar by the compiler. The model's schema, the API's and the phase 1 compiler
+    read QuerySpec, whose periods are stated days, until the answer path compiles with
+    the plan (then QuerySpec.period admits RelativePeriod and this goes)."""
+
+    period: Period | RelativePeriod | None = None
