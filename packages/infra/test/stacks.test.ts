@@ -203,6 +203,13 @@ describe('app', () => {
     expect(api).not.toContain('sts:AssumeRole');
     expect(api).not.toContain('neptune-db');
     expect(api).not.toContain('glue:DeleteDatabase');
+    expect(api).not.toContain('athena:ListQueryExecutions');
+    // The worker erasing a deleted project finds its older query results by the history.
+    const erase = app.findResources('AWS::IAM::Policy');
+    const [eraseCsv] = Object.entries(erase).filter(([id]) => id.startsWith('EraseCsvDatabases'));
+    expect(JSON.stringify(eraseCsv[1].Properties.PolicyDocument)).toContain(
+      'athena:BatchGetQueryExecution',
+    );
     app.hasResourceProperties('AWS::Lambda::Function', {
       Handler: 'knoria_api.lambda_handler.handler',
       Environment: {
