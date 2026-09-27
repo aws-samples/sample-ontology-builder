@@ -196,6 +196,11 @@ NO_SECRET = DataScope(denied_columns=frozenset({"dw.users.secret"}))
         "WHERE u.secret LIKE 'a%' AND EXISTS (SELECT 1 FROM dw.orders u))",
         "SELECT count(*) FROM dw.users u WHERE EXISTS (SELECT 1 FROM dw.orders o "
         "WHERE secret LIKE 'a%' AND EXISTS (SELECT 1 FROM (VALUES 1) AS v(secret)))",
+        # A CTE defined in the inner level under the outer alias, and never selected.
+        "SELECT u.name FROM dw.users u WHERE EXISTS "
+        "(WITH u AS (SELECT 1 AS z) SELECT 1 FROM dw.orders o WHERE u.secret = 'bravo')",
+        "SELECT u.name FROM dw.users u WHERE EXISTS "
+        "(WITH c(secret) AS (SELECT 1) SELECT 1 FROM dw.orders o WHERE secret = 'bravo')",
     ],
 )
 def test_a_name_made_deeper_does_not_hide_the_outer_table_s_column(sql):

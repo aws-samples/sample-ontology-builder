@@ -97,14 +97,24 @@ DEEPER = [
 ]
 
 
-@settings(max_examples=200, deadline=None)
-@given(st.sampled_from(DEEPER), st.sampled_from(["email", "profile"]), st.booleans())
+# CTEs the correlated level defines and does not select.
+UNSELECTED = ["WITH {a} AS (SELECT 1 AS z) ", "WITH c({c}) AS (SELECT 1) ", ""]
+
+
+@settings(max_examples=300, deadline=None)
+@given(
+    st.sampled_from(DEEPER),
+    st.sampled_from(UNSELECTED),
+    st.sampled_from(["email", "profile"]),
+    st.booleans(),
+)
 def test_a_denied_column_read_by_correlation_is_refused_whatever_is_named_deeper(
-    deeper, column, qualified
+    deeper, unselected, column, qualified
 ):
     named = f"u.{column}" if qualified else column
+    with_ = unselected.format(a="u", c=column)
     sql = (
-        "SELECT count(*) FROM dw.users u WHERE EXISTS (SELECT 1 FROM dw.sales s "
+        f"SELECT count(*) FROM dw.users u WHERE EXISTS ({with_}SELECT 1 FROM dw.sales s "
         f"WHERE {named} IS NOT NULL AND EXISTS (SELECT 1 FROM {deeper.format(a='u', c=column)}))"
     )
     with pytest.raises(Refused):
