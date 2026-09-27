@@ -396,7 +396,7 @@ describe('app', () => {
   test('the content security policy is enforced and names what the app reaches', () => {
     const [policy] = Object.values(app.findResources('AWS::CloudFront::ResponseHeadersPolicy'));
     const config = policy.Properties.ResponseHeadersPolicyConfig;
-    // Enforced, not report-only: no custom header carries a second policy.
+    // Enforced, not report-only, and no Reporting-Endpoints: no custom header at all.
     expect(config.CustomHeadersConfig).toBeUndefined();
     const csp = JSON.stringify(config.SecurityHeadersConfig.ContentSecurityPolicy);
     for (const directive of [
@@ -406,9 +406,13 @@ describe('app', () => {
       "object-src 'none';",
       'https://cognito-idp.ap-northeast-2.amazonaws.com ',
       '.auth.ap-northeast-2.amazoncognito.com',
+      // Violations go to the API by report-uri alone, the policy's last directive.
+      "form-action 'self'; report-uri /api/csp-report\"",
     ]) {
       expect(csp).toContain(directive);
     }
+    // A report-to group would make Chrome skip report-uri.
+    expect(csp).not.toContain('report-to');
     expect(csp).not.toContain('unsafe-inline');
     expect(csp).not.toContain('unsafe-eval');
     expect(csp).not.toContain('*');
@@ -491,5 +495,27 @@ describe('edge', () => {
     expect(common?.Statement.ManagedRuleGroupStatement.RuleActionOverrides).toEqual([
       { Name: 'SizeRestrictions_BODY', ActionToUse: { Count: {} } },
     ]);
+  });
+
+  test('CSP reports skip the common rule set, and only they do', () => {
+    const [acl] = Object.values(edge.findResources('AWS::WAFv2::WebACL'));
+    const rules = acl.Properties.Rules as Array<Record<string, any>>;
+    const common = rules.find((r) => r.Name === 'AWSManagedRulesCommonRuleSet');
+    expect(common?.Statement.ManagedRuleGroupStatement.ScopeDownStatement).toEqual({
+      NotStatement: {
+        Statement: {
+          ByteMatchStatement: {
+            FieldToMatch: { UriPath: {} },
+            PositionalConstraint: 'EXACTLY',
+            SearchString: '/api/csp-report',
+            TextTransformations: [{ Priority: 0, Type: 'NONE' }],
+          },
+        },
+      },
+    });
+    // Bad addresses, bursts and known bad inputs still apply to them.
+    for (const rule of rules.filter((r) => r.Name !== 'AWSManagedRulesCommonRuleSet')) {
+      expect(JSON.stringify(rule)).not.toContain('csp-report');
+    }
   });
 });

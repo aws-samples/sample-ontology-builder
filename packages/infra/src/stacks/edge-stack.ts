@@ -1,6 +1,7 @@
 import { Stack, type StackProps } from 'aws-cdk-lib';
 import { CfnWebACL } from 'aws-cdk-lib/aws-wafv2';
 import type { Construct } from 'constructs';
+import { CSP_REPORT_PATH } from '../constructs/web-security.js';
 
 /**
  * Requests one address may make in five minutes. A screen polls while something runs: a
@@ -30,12 +31,12 @@ export class EdgeStack extends Stack {
     const managed = (
       priority: number,
       name: string,
-      ruleActionOverrides?: CfnWebACL.RuleActionOverrideProperty[],
+      options: Partial<CfnWebACL.ManagedRuleGroupStatementProperty> = {},
     ): CfnWebACL.RuleProperty => ({
       name,
       priority,
       overrideAction: { none: {} },
-      statement: { managedRuleGroupStatement: { vendorName: 'AWS', name, ruleActionOverrides } },
+      statement: { managedRuleGroupStatement: { vendorName: 'AWS', name, ...options } },
       visibilityConfig: visibility(name),
     });
 
@@ -63,9 +64,24 @@ export class EdgeStack extends Stack {
         // /steward/* take a body (the site takes GET and HEAD), and a CSV source's table
         // specs (up to 20 tables, their columns) or a knowledge change set (up to 100
         // changes) run past 8 KB. Files never pass through: they go to S3 by presigned URL.
-        managed(3, 'AWSManagedRulesCommonRuleSet', [
-          { name: 'SizeRestrictions_BODY', actionToUse: { count: {} } },
-        ]),
+        // CSP reports are left out of it: a report names what a page was refused, which may
+        // be a URL on an IP address, a path with ../ or markup, what its body rules block.
+        // The route keeps its own 8 KB and per-address limits, and the rules above hold.
+        managed(3, 'AWSManagedRulesCommonRuleSet', {
+          ruleActionOverrides: [{ name: 'SizeRestrictions_BODY', actionToUse: { count: {} } }],
+          scopeDownStatement: {
+            notStatement: {
+              statement: {
+                byteMatchStatement: {
+                  fieldToMatch: { uriPath: {} },
+                  positionalConstraint: 'EXACTLY',
+                  searchString: CSP_REPORT_PATH,
+                  textTransformations: [{ priority: 0, type: 'NONE' }],
+                },
+              },
+            },
+          },
+        }),
       ],
     });
     this.webAclArn = acl.attrArn;
