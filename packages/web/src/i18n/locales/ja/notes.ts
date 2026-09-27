@@ -67,6 +67,10 @@ export default {
     lacks: '{{other}}に{{later}}行がない{{subject}}だけを数えました。',
   },
   period: {
+    range: '{{start}}〜{{end}}の値です。',
+    relative: '{{asked}}（{{start}}〜{{end}}）の値です。',
+    covered_until: 'データは{{newest}}までのため、{{start}}〜{{newest}}の値です。',
+    data_clock: 'データ基準日は{{clock}}です。',
     snapshot_last:
       '{{table}}は毎日のスナップショットのため、件数は{{each}}最終基準日の行で数えました。',
     each_bucket: '区間ごとの',
@@ -113,6 +117,28 @@ export default {
   filter: {
     null_kept:
       '{{column}} {{op}} {{value}}: {{column}}の値がない行があれば、その値ではないため残しました。除くには{{column}}の値がある行だけと指定してください。',
+  },
+  relative: {
+    today: '今日',
+    yesterday: '昨日',
+    this_week: '今週',
+    last_week: '先週',
+    this_month: '今月',
+    last_month: '先月',
+    this_year: '今年',
+    last_year: '昨年',
+    last_n_days: '直近{{n}}日',
+    named_month: '{{month}}月',
+    named_day: '{{month}}月{{day}}日',
+  },
+  scan: {
+    all_partitions:
+      '{{table}}は期間を{{column}}で数えるため、パーティション（{{key}}）で絞らずすべて読みました。',
+    no_newest: '{{table}}の最新パーティションが不明なため、すべてのパーティションを読みました。',
+  },
+  date: {
+    form_unmeasured:
+      '{{column}}の日付形式を測っていないため、YYYY-MM-DDとYYYYMMDDの両方で読みました。',
   },
   answer: {
     retried: '最初の解釈が失敗したため、解釈し直しました: {{reason}}',

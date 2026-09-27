@@ -68,6 +68,10 @@ export default {
     lacks: 'Counted only {{subject}} without rows in {{other}}{{later}}.',
   },
   period: {
+    range: 'Counted over {{start}}–{{end}}.',
+    relative: 'Counted over {{asked}} ({{start}}–{{end}}).',
+    covered_until: 'The data goes up to {{newest}}: these are the values of {{start}}–{{newest}}.',
+    data_clock: 'As of the data on {{clock}}.',
     snapshot_last: '{{table}} is a daily snapshot: counts are read on the last day of {{each}}.',
     each_bucket: 'each period',
     the_period: 'the period',
@@ -114,6 +118,28 @@ export default {
   filter: {
     null_kept:
       '{{column}} {{op}} {{value}}: rows without a {{column}}, if any, are not that value, so they were kept. To leave them out, ask for rows with a {{column}} only.',
+  },
+  relative: {
+    today: 'today',
+    yesterday: 'yesterday',
+    this_week: 'this week',
+    last_week: 'last week',
+    this_month: 'this month',
+    last_month: 'last month',
+    this_year: 'this year',
+    last_year: 'last year',
+    last_n_days: 'the last {{n}} days',
+    named_month: 'month {{month}}',
+    named_day: '{{month}}/{{day}}',
+  },
+  scan: {
+    all_partitions:
+      'The period of {{table}} is counted by {{column}}, so its partitions ({{key}}) were all read, not pruned.',
+    no_newest: 'The newest partition of {{table}} is unknown, so every partition was read.',
+  },
+  date: {
+    form_unmeasured:
+      'How {{column}} writes days was not measured: it was read both as YYYY-MM-DD and as YYYYMMDD.',
   },
   answer: {
     retried: 'The first reading failed and the question was read again: {{reason}}',
