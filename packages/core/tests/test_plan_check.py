@@ -179,9 +179,7 @@ def test_i9_a_text_date_of_unknown_form_is_no_period_s_and_no_bucket_s():
     with pytest.raises(Unsupported) as refused:
         compile_plan(snapshot([monthly]), asked, today_is=T)
     assert refused.value.code == "date.form_unknown"
-    _, plan = planned(
-        measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON})
-    )
+    _, plan = planned(measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON}))
     check_i9(plan)
 
 
@@ -199,9 +197,7 @@ def test_i11_sql_and_its_checked_query_read_what_the_plan_reads():
 
 
 def test_i12_a_node_that_changes_what_is_counted_without_a_note_is_a_bug():
-    _, plan = planned(
-        measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON})
-    )
+    _, plan = planned(measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON}))
     bug("bug.note", check_i12, plan, set())
 
 
@@ -387,9 +383,7 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
     assert made == refusals, (refusals - made, made - refusals)
     assert _bugs() == {c for c in CODES if c.startswith("bug.")} - {"bug.date_form"}
     # bug.date_form: lower's own guard, behind I9 (a text date of no form never reaches it).
-    bound, _ = planned(
-        measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON})
-    )
+    bound, _ = planned(measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON}))
     from knoria_core.query.plan.lower import as_day
 
     with pytest.raises(PlanBug) as guarded:
