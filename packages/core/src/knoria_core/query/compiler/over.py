@@ -16,7 +16,7 @@ from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, Tabl
 from knoria_core.knowledge.sql import LiteralError, aggregate, condition
 from knoria_core.query.compiler.dates import bucket
 from knoria_core.query.compiler.order import finished
-from knoria_core.query.compiler.result import Compiled, CompileError
+from knoria_core.query.compiler.result import Compiled, CompileError, refused_value
 from knoria_core.query.compiler.single import bins, kept_by
 from knoria_core.query.notes import note
 from knoria_core.query.spec import QuerySpec
@@ -157,7 +157,7 @@ def over_query(
         try:
             return condition(rows, c.column, c.op, c.value, ref=col(alias, c.column))
         except LiteralError as error:
-            raise CompileError(f"조건 값이 컬럼에 맞지 않습니다: {error}") from error
+            raise refused_value(error) from error
 
     for index, measure in enumerate(spec.measures):
         if measure.metric or measure.aggregation is None:

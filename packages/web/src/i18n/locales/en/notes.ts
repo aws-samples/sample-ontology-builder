@@ -52,6 +52,9 @@ export default {
       'The next period in {{other}} runs to {{end}} but the data ends on {{newest}}: fewer may show as returning.',
     within: "Rows of {{other}} are read within the question's period ({{start}}–{{end}}) only.",
     ever: 'Rows of {{other}} are read whatever their period.',
+    undated: '{{other}} has no date, so every row of it was read, whatever the period.',
+    no_subject:
+      'Rows without a {{column}} belong to no subject, so whether they have rows in {{other}} is unknown: they were left out.',
   },
   membership: {
     has: 'Counted only {{subject}} with rows in {{other}}{{later}}.',
@@ -86,6 +89,12 @@ export default {
   funnel: {
     steps:
       'In {{tables}}, each subject’s first time at each step was taken; a step counts only when reached after the one before it.',
+    same_day:
+      '{{step}}: written as a day only, so a row on the day of the step before counts as after it.',
+  },
+  filter: {
+    null_kept:
+      '{{column}} {{op}} {{value}}: rows without a {{column}} are not that value, so they were kept. To leave them out, ask for rows with a {{column}} only.',
   },
   answer: {
     retried: 'The first reading failed and the question was read again: {{reason}}',

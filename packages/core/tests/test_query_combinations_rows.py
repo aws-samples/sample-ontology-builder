@@ -1,15 +1,26 @@
-"""Whether a subject has rows elsewhere, when the other table itself loses the rows of
-what its parent excludes: the rule read inside the other table's subquery, run on rows.
+"""The rows each figure counts where features meet, run on rows: whether a subject has
+rows elsewhere (the other table's inherited rule, a row of no subject, a snapshot read on
+every day, a table of no date), a condition and its opposite over rows without a value,
+the time since the row before and a date picked among a subject's rows (each over the
+rows the rules keep), and funnels whose steps repeat or are written as days.
 """
 
 import sys
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
 
 from knoria_core.query.compiler import compile_spec
-from knoria_core.query.spec import ColumnRef, Measure, Period, QuerySpec, RowsIn
+from knoria_core.query.spec import (
+    ColumnRef,
+    Condition,
+    Dimension,
+    Measure,
+    Period,
+    QuerySpec,
+    RowsIn,
+)
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import column, join, run, snapshot, table
@@ -124,3 +135,401 @@ def test_players_back_a_month_later_leave_out_only_the_test_players(newest):
     assert run(returns, spec, RETURNS_ROWS) == [(2, 1)]
     partial = any("2026-08-15까지만" in n.text for n in compile_spec(returns, spec).notes)
     assert partial == (newest == "2026-08-15")
+
+
+# A subject's rows whose key is empty belong to no subject: neither with rows elsewhere
+# nor without them.
+KEYED = snapshot(
+    [PLAYERS, LOGINS, PURCHASES],
+    [
+        join("g.logins", "g.players", ("player_id", "player_id")),
+        join("g.purchases", "g.players", ("player_id", "player_id")),
+    ],
+)
+KEYED_ROWS = {
+    "g.players": [("u1", "N"), ("u2", "N")],
+    "g.logins": [
+        (date(2026, 7, 5), "u1"),
+        (date(2026, 7, 5), "u2"),
+        (date(2026, 7, 5), None),
+        (date(2026, 7, 6), None),
+    ],
+    "g.purchases": [(date(2026, 7, 6), "u1", 10.0), (date(2026, 7, 7), None, 5.0)],
+}
+LOGIN_ROWS = Measure(table="g.logins", aggregation="count", label="접속 건수")
+
+
+@pytest.mark.parametrize("present", [True, False])
+def test_a_row_without_a_subject_is_neither_with_nor_without_rows_elsewhere(present):
+    spec = QuerySpec(
+        answerable=True,
+        measures=[LOGIN_ROWS],
+        rows_in=[RowsIn(table="g.purchases", present=present)],
+        period=JULY,
+    )
+    # u1's login with a purchase, u2's without; the two logins of no one are neither.
+    assert run(KEYED, spec, KEYED_ROWS) == [(1,)]
+    said = any("player_id" in n.text and "뺐" in n.text for n in compile_spec(KEYED, spec).notes)
+    assert said == (not present)
+
+
+def test_a_breakdown_by_rows_elsewhere_leaves_out_the_rows_of_no_subject_and_says_so():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[LOGIN_ROWS],
+        dimensions=[
+            Dimension(
+                table="g.logins",
+                column="player_id",
+                label="구매",
+                rows_in=RowsIn(table="g.purchases"),
+            )
+        ],
+        period=JULY,
+    )
+    assert sorted(run(KEYED, spec, KEYED_ROWS)) == [("없음", 1), ("있음", 1)]
+    assert any("player_id" in n.text and "뺐" in n.text for n in compile_spec(KEYED, spec).notes)
+
+
+# A daily list of VIPs: u3 was one in June, u1 on 07-10, u2 on the newest day.
+VIP = table(
+    "g.vip",
+    [
+        column("base_dt", "string", "time", partition_key=True),
+        column("player_id", "string", "identifier"),
+    ],
+    role="snapshot",
+    temporal_partition_keys=["base_dt"],
+    latest_partition={"base_dt": "2026-07-29"},
+)
+BLOCKED = table(
+    "g.blocked",
+    [column("player_id", "string", "identifier"), column("reason", "string", "code")],
+)
+LISTED = snapshot(
+    [PLAYERS, LOGINS, VIP, BLOCKED],
+    [
+        join("g.logins", "g.players", ("player_id", "player_id")),
+        join("g.vip", "g.players", ("player_id", "player_id")),
+        join("g.blocked", "g.players", ("player_id", "player_id")),
+    ],
+)
+LISTED_ROWS = {
+    "g.players": [("u1", "N"), ("u2", "N"), ("u3", "N")],
+    "g.logins": [(date(2026, 7, 5), "u1"), (date(2026, 7, 5), "u2"), (date(2026, 7, 5), "u3")],
+    "g.vip": [("2026-06-10", "u3"), ("2026-07-10", "u1"), ("2026-07-29", "u2")],
+    "g.blocked": [("u1", "spam")],
+}
+PLAYERS_SEEN = Measure(
+    table="g.logins", column="player_id", aggregation="count_distinct", label="접속자"
+)
+
+
+@pytest.mark.parametrize(
+    "within, period, players, read",
+    [
+        ("ever", JULY, 3, "기간과 상관없이"),
+        ("ever", None, 3, "기간과 상관없이"),
+        ("question", JULY, 2, "질문 기간"),
+        ("question", None, 1, None),
+    ],
+)
+def test_a_snapshot_elsewhere_is_read_on_every_day_when_ever_is_asked(
+    within, period, players, read
+):
+    spec = QuerySpec(
+        answerable=True,
+        measures=[PLAYERS_SEEN],
+        rows_in=[RowsIn(table="g.vip", within=within)],
+        period=period,
+    )
+    assert run(LISTED, spec, LISTED_ROWS) == [(players,)]
+    notes = [n.text for n in compile_spec(LISTED, spec).notes if n.text.startswith("vip의 행")]
+    assert [read in n for n in notes] == ([True] if read else [])
+
+
+def test_rows_elsewhere_without_a_date_are_not_said_to_be_the_question_s_period():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[PLAYERS_SEEN],
+        rows_in=[RowsIn(table="g.blocked")],
+        period=JULY,
+    )
+    assert run(LISTED, spec, LISTED_ROWS) == [(1,)]
+    notes = [n.text for n in compile_spec(LISTED, spec).notes]
+    assert not any("질문 기간" in n for n in notes)
+    assert any("blocked" in n and "날짜가 없어" in n for n in notes)
+
+
+# A condition that a value is not something keeps the rows without a value: with the rows
+# where it is, they are every row.
+SOLD = table(
+    "dw.sold",
+    [
+        column("paid_on", "date", "time"),
+        column("country_cd", "string", "code"),
+        column("status", "string", "code", excludes_rows_when="TEST"),
+        column("amt", "double", "measure"),
+    ],
+)
+SOLD_ROWS = {
+    "dw.sold": [
+        (date(2026, 7, 1), "KR", "PAID", 10.0),
+        (date(2026, 7, 1), "JP", "PAID", 20.0),
+        (date(2026, 7, 1), None, "PAID", 40.0),
+        (date(2026, 7, 2), "KR", None, 100.0),
+        (date(2026, 7, 2), "US", "REFUND", 200.0),
+        (date(2026, 7, 2), "KR", "TEST", 1000.0),
+    ]
+}
+
+
+def _sold(*filters):
+    return QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.sold", column="amt", aggregation="sum", label="매출")],
+        filters=list(filters),
+        period=JULY,
+    )
+
+
+def _on(column, op, value):
+    return Condition(table="dw.sold", column=column, op=op, value=value)
+
+
+@pytest.mark.parametrize(
+    "op, value, total",
+    [
+        ("=", "KR", 110.0),
+        ("!=", "KR", 260.0),
+        ("in", ["KR", "JP"], 130.0),
+        ("not in", ["KR", "JP"], 240.0),
+        ("!=", ["KR", "JP"], 240.0),
+        ("like", "K%", 110.0),
+        ("not like", "K%", 260.0),
+    ],
+)
+def test_a_condition_and_its_opposite_together_count_every_row(op, value, total):
+    sold = snapshot([SOLD])
+    spec = _sold(_on("country_cd", op, value))
+    # Of the 370 the rule keeps (the TEST row out), the rows of no country are not KR:
+    # they are in the opposite, and the two add up to it.
+    assert run(sold, spec, SOLD_ROWS) == [(total,)]
+    assert run(sold, _sold(), SOLD_ROWS) == [(370.0,)]
+    kept = any(
+        "country_cd" in n.text and "값이 없는 행" in n.text for n in compile_spec(sold, spec).notes
+    )
+    assert kept == op.startswith(("!", "not"))
+
+
+def test_not_a_value_of_a_rule_column_keeps_the_rows_without_one_as_the_rule_does():
+    sold = snapshot([SOLD])
+    # PAID 70, and not PAID: the row of no status 100 and the refund 200, the TEST row out.
+    assert run(sold, _sold(_on("status", "=", "PAID")), SOLD_ROWS) == [(70.0,)]
+    assert run(sold, _sold(_on("status", "!=", "PAID")), SOLD_ROWS) == [(300.0,)]
+
+
+@pytest.mark.parametrize("op", ["=", "!=", "in", "not in", "like", "not like"])
+def test_a_condition_on_no_values_is_refused_not_run(op):
+    from knoria_core.query.compiler import CompileError
+
+    with pytest.raises(CompileError, match="값이 없습니다"):
+        compile_spec(snapshot([SOLD]), _sold(_on("country_cd", op, [])))
+
+
+# The time since a player's purchase before, counted over the rows the table's rule and
+# the question keep: a QA row is no purchase before.
+PAID = table(
+    "g.paid",
+    [
+        column("paid_on", "date", "time"),
+        column("player_id", "string", "identifier"),
+        column("status", "string", "code", excludes_rows_when="TEST"),
+        column("platform", "string", "code"),
+        column("amt", "double", "measure"),
+    ],
+)
+PAID_ROWS = {
+    "g.paid": [
+        (date(2026, 7, 1), "u1", "PAID", "ios", 10.0),
+        (date(2026, 7, 5), "u1", "TEST", "ios", 0.0),
+        (date(2026, 7, 8), "u1", "PAID", "aos", 10.0),
+        (date(2026, 7, 11), "u1", "PAID", "ios", 10.0),
+    ]
+}
+
+
+def _gap(filters=(), own=()):
+    from knoria_core.query.spec import Gap
+
+    return QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                table="g.paid",
+                aggregation="max",
+                label="결제 간격(일)",
+                gap=Gap(by="paid_on", per="player_id"),
+                filters=list(own),
+            )
+        ],
+        filters=list(filters),
+        period=JULY,
+    )
+
+
+IOS = Condition(table="g.paid", column="platform", op="=", value="ios")
+
+
+@pytest.mark.parametrize(
+    "spec, days",
+    [
+        (_gap(), 7),  # 7/1 -> 7/8 -> 7/11, the TEST row on 7/5 not one of them
+        (_gap(filters=[IOS]), 10),  # the iOS purchases: 7/1 -> 7/11
+        (_gap(own=[IOS]), 10),  # the measure's own condition, the same rows
+    ],
+)
+def test_the_time_since_the_row_before_is_over_the_rows_the_rules_and_conditions_keep(spec, days):
+    assert run(snapshot([PAID]), spec, PAID_ROWS) == [(days,)]
+
+
+# A window from each player's earliest signup: a QA signup the rule excludes is no signup.
+SIGNUPS = table(
+    "g.signups",
+    [
+        column("signed_on", "date", "time"),
+        column("player_id", "string", "identifier"),
+        column("channel", "string", "code", excludes_rows_when="QA"),
+    ],
+)
+
+
+def test_a_date_picked_among_a_subject_s_rows_is_picked_among_the_rows_its_rules_keep():
+    from knoria_core.query.spec import Window
+
+    rows = {
+        "g.accounts": [("u1",)],
+        "g.signups": [(date(2026, 6, 1), "u1", "QA"), (date(2026, 7, 1), "u1", "ads")],
+        "g.purchases": [(date(2026, 7, 3), "u1", 10.0), (date(2026, 7, 20), "u1", 5.0)],
+    }
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="g.purchases", column="amt", aggregation="sum", label="매출")],
+        windows=[
+            Window(
+                column=ColumnRef(table="g.purchases", column="paid_on"),
+                anchor=ColumnRef(table="g.signups", column="signed_on"),
+                anchor_pick="earliest",
+                end_days=7,
+            )
+        ],
+        period=JULY,
+    )
+    signed = snapshot(
+        [ACCOUNTS, SIGNUPS, PURCHASES],
+        [
+            join("g.signups", "g.accounts", ("player_id", "player_id")),
+            join("g.purchases", "g.accounts", ("player_id", "player_id")),
+        ],
+    )
+    # Within 7 days of the 7/1 signup: the 7/3 purchase; the QA signup on 6/1 is none.
+    assert run(signed, spec, rows) == [(10.0,)]
+
+
+# Funnels whose steps repeat, and steps written as days after steps written as times.
+EVENTS = table(
+    "f.events",
+    [
+        column("at", "timestamp", "time"),
+        column("user_id", "string", "identifier"),
+        column("name", "string", "code"),
+    ],
+)
+
+
+def _steps(*names):
+    from knoria_core.query.spec import Funnel, Step
+
+    return QuerySpec(
+        answerable=True,
+        funnel=Funnel(
+            table="f.events",
+            subject="user_id",
+            time="at",
+            steps=[
+                Step(label=n, filters=[Condition(table="f.events", column="name", op="=", value=n)])
+                for n in names
+            ],
+        ),
+    )
+
+
+def _at(hour, user, name):
+    return (datetime(2026, 7, 1, hour), user, name)
+
+
+@pytest.mark.parametrize(
+    "rows, reached",
+    [
+        # u4's one view is at the moment of its signup: it cannot be its first view and
+        # its view after the signup too.
+        (
+            [
+                _at(9, "u1", "view"),
+                _at(10, "u1", "signup"),
+                _at(11, "u1", "view"),
+                _at(9, "u2", "view"),
+                _at(10, "u2", "signup"),
+                _at(10, "u3", "signup"),
+                _at(11, "u3", "view"),
+                _at(10, "u4", "view"),
+                _at(10, "u4", "signup"),
+            ],
+            [4, 3, 1],
+        ),
+        # Another view at the signup's moment is another row: reached.
+        ([_at(9, "u1", "view"), _at(10, "u1", "view"), _at(10, "u1", "signup")], [1, 1, 1]),
+    ],
+)
+def test_a_funnel_step_repeating_an_earlier_one_is_never_the_row_that_step_was(rows, reached):
+    got = run(snapshot([EVENTS]), _steps("view", "signup", "view"), {"f.events": rows})
+    assert [row[2] for row in got] == reached
+
+
+def test_a_step_written_as_a_day_is_reached_on_the_day_of_the_step_before_and_says_so():
+    from knoria_core.query.spec import Funnel, Step
+
+    accounts = table(
+        "f.accounts",
+        [column("signed_at", "timestamp", "time"), column("user_id", "string", "identifier")],
+    )
+    bought = table(
+        "f.bought",
+        [column("paid_on", "date", "time"), column("user_id", "string", "identifier")],
+    )
+    visits = table(
+        "f.visits",
+        [column("at", "timestamp", "time"), column("user_id", "string", "identifier")],
+    )
+    spec = QuerySpec(
+        answerable=True,
+        funnel=Funnel(
+            table="f.accounts",
+            subject="user_id",
+            time="signed_at",
+            steps=[
+                Step(label="가입"),
+                Step(label="구매", table="f.bought", time="paid_on"),
+                Step(label="방문", table="f.visits", time="at"),
+            ],
+        ),
+    )
+    rows = {
+        "f.accounts": [(datetime(2026, 7, 1, 10), "u1"), (datetime(2026, 7, 1, 10), "u2")],
+        "f.bought": [(date(2026, 7, 1), "u1"), (date(2026, 7, 1), "u2")],
+        # u1 visits after its signup; u2 only earlier that day, before it signed up.
+        "f.visits": [(datetime(2026, 7, 1, 12), "u1"), (datetime(2026, 7, 1, 8), "u2")],
+    }
+    shop = snapshot([accounts, bought, visits])
+    assert [row[2] for row in run(shop, spec, rows)] == [2, 2, 1]
+    assert any("구매" in n.text and "같은 날" in n.text for n in compile_spec(shop, spec).notes)
