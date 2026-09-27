@@ -104,6 +104,9 @@ class JoinKnowledge(BaseModel):
     inner_safe: bool
     # Share of child rows that found their parent, as measured.
     coverage: float | None = None
+    # The parent key repeats nowhere in the whole parent, as measured (None: measured
+    # before this was): what Ontop may be told is a key.
+    parent_unique: bool | None = None
     # (child date column, parent date column): both tables are daily and a child row joins
     # its own day's parent row, as measured over recent days. None: the parent is joined
     # as it is on its newest day.

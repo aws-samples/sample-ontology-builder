@@ -248,10 +248,20 @@ class Measurement(BaseModel):
     max_parent_rows_per_child_key: int
     max_child_rows_per_parent_key: int
     child_null_key_rows: int
+    # The most rows any key has in the whole parent (read whole), matched or not: a
+    # parent is one row per key only if no key repeats anywhere in it. None: measured
+    # before this was.
+    max_rows_per_parent_key: int | None = None
 
     @property
     def child_containment(self) -> float:
         return self.child_matched_rows / self.child_rows if self.child_rows else 0.0
+
+    @property
+    def named_containment(self) -> float:
+        """The share of the child rows naming a key (not NULL) that find it."""
+        named = self.child_rows - self.child_null_key_rows
+        return self.child_matched_rows / named if named > 0 else 0.0
 
 
 class Condition(BaseModel):
@@ -544,7 +554,8 @@ def fanout_sql(rel: Relationship, where_child: str, where_parent: str) -> str:
         "coalesce(sum(c.f * p.f), 0), "
         "coalesce(max(CASE WHEN c.k IS NOT NULL THEN p.f END), 0), "
         "coalesce(max(CASE WHEN p.k IS NOT NULL THEN c.f END), 0), "
-        "coalesce(sum(c.nulls), 0) "
+        "coalesce(sum(c.nulls), 0), "
+        "coalesce(max(p.f), 0) "
         "FROM c FULL OUTER JOIN p ON c.k = p.k"
     )
 
@@ -554,12 +565,16 @@ def judge(rel: Relationship, m: Measurement) -> None:
     if m.child_matched_rows == 0:
         rel.status, rel.cardinality = "shared_domain", "unknown"
         return
-    one_parent = m.max_parent_rows_per_child_key <= 1
+    # One parent row per reference only if no key repeats in the whole parent: a key
+    # the sampled child did not name may be named by the rest of it.
+    one_parent = m.max_parent_rows_per_child_key <= 1 and (m.max_rows_per_parent_key or 0) <= 1
     one_child = m.max_child_rows_per_parent_key <= 1
     rel.cardinality = "1:1" if one_parent and one_child else "N:1" if one_parent else "N:M"
-    # A join must find a parent for most child rows; a few coincidental hits are not one.
-    covered = m.child_containment >= MIN_CONTAINMENT or (
-        m.child_containment >= PARTIAL_CONTAINMENT and m.parent_matched_rows >= PARTIAL_PARENT_KEYS
+    # A join must find a parent for most child rows naming one (a row naming none is
+    # optional, not missing); a few coincidental hits are not one.
+    found = m.named_containment
+    covered = found >= MIN_CONTAINMENT or (
+        found >= PARTIAL_CONTAINMENT and m.parent_matched_rows >= PARTIAL_PARENT_KEYS
     )
     rel.status = "join" if one_parent and covered else "shared_domain"
     rel.inner_safe = m.child_containment >= INNER_SAFE
@@ -959,6 +974,7 @@ def discover(
                     max_parent_rows_per_child_key=values[5],
                     max_child_rows_per_parent_key=values[6],
                     child_null_key_rows=values[7],
+                    max_rows_per_parent_key=values[8],
                 ),
             )
 

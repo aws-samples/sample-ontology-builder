@@ -203,3 +203,48 @@ def run(sql: str, rows: list[tuple]) -> float:
     db.executemany('INSERT INTO "dw"."user" VALUES (?, ?, ?)', rows)
     [duck] = sqlglot.transpile(sql, read="trino", write="duckdb")
     return db.sql(duck).fetchone()[0]
+
+
+def test_ontop_is_told_a_join_key_is_unique_only_when_measured_on_the_whole_parent():
+    from datetime import UTC, datetime
+
+    from knoria_core.knowledge.model import JoinKnowledge, KnowledgeSnapshot
+    from knoria_core.knowledge.ontop import db_metadata
+
+    orders = TABLE.model_copy(update={"id": "dw.orders", "name": "orders"})
+    products = TABLE.model_copy(update={"id": "dw.products", "name": "products"})
+
+    def join(**measured):
+        return JoinKnowledge(
+            id="dw.orders->dw.products:code",
+            child_table="dw.orders",
+            parent_table="dw.products",
+            pairs=[("yn", "yn")],
+            cardinality="N:1",
+            inner_safe=True,
+            **measured,
+        )
+
+    def told(j):
+        snapshot = KnowledgeSnapshot(
+            project_id="p",
+            version=1,
+            created_at=datetime.now(UTC),
+            analysis_runs=[],
+            tables=[orders, products],
+            joins=[j],
+            code_domains=[],
+            concepts=[],
+            metrics=[],
+        )
+        relations = {r["name"][1]: r for r in db_metadata(snapshot)["relations"]}
+        return relations['"products"']["uniqueConstraints"], relations['"orders"']["foreignKeys"]
+
+    # Measured before whole-parent uniqueness was: nothing is declared on its word.
+    assert told(join(coverage=1.0)) == ([], [])
+    # Unique on the whole parent, every child row found: a key and a foreign key.
+    unique, foreign = told(join(coverage=1.0, parent_unique=True))
+    assert unique and foreign
+    # A child row in twenty without a parent: a key, but no foreign key.
+    unique, foreign = told(join(coverage=0.95, parent_unique=True))
+    assert unique and not foreign
