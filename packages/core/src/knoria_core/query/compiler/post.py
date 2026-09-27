@@ -17,7 +17,7 @@ from datetime import timedelta
 
 from sqlglot import exp
 
-from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
+from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
 from knoria_core.query.compiler.dates import grain_start, shifted
 from knoria_core.query.compiler.empty import (
     Covered,
@@ -27,7 +27,13 @@ from knoria_core.query.compiler.empty import (
     period_covered,
     when_empty,
 )
-from knoria_core.query.compiler.knowledge import labelled, metric_of, table_label
+from knoria_core.query.compiler.knowledge import (
+    denominator,
+    labelled,
+    metric_by_id,
+    metric_of,
+    table_label,
+)
 from knoria_core.query.compiler.meet import meet, merged
 from knoria_core.query.compiler.order import finished
 from knoria_core.query.compiler.result import (
@@ -40,7 +46,7 @@ from knoria_core.query.compiler.result import (
 from knoria_core.query.compiler.single import ratio
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Derived, Period, QuerySpec
-from knoria_core.sqltree import Names, aliased, cast, fragment, number, string, subquery
+from knoria_core.sqltree import Names, aliased, all_of, cast, fragment, number, string, subquery
 from knoria_core.sqltree import column as col
 
 # Derived figures read along time: they need a dimension grained by day, week, month.
@@ -92,6 +98,16 @@ def additive(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure) -> bool:
 def _counted_on(snapshot: KnowledgeSnapshot, measure) -> str | None:
     metric = metric_of(snapshot, measure)
     return metric.table if metric else measure.table
+
+
+def _denominator(snapshot: KnowledgeSnapshot, measure) -> MetricKnowledge | None:
+    """A ratio's denominator, when it is counted on another table than its own."""
+    metric = metric_of(snapshot, measure)
+    below = denominator(measure, metric)
+    if below is None:
+        return None
+    found = metric_by_id(snapshot, below)
+    return None if found.table == _counted_on(snapshot, measure) else found
 
 
 def _one_row_each(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure) -> bool:
@@ -443,6 +459,9 @@ def post_query(
         source = meet(
             [(aliases[k], marked(p[2]) if apart else p[2]) for k, p in enumerate(parts)], count
         )
+    # The figures a moving average is of: it has a value only where the data covers each
+    # of its periods, whatever the figure is.
+    averaged = {m.derive.of for m in measures if m.derive and m.derive.op == "moving_average"}
     for k, (shift, indices, _, _) in enumerate(parts):
         for j, i in enumerate(indices):
             value: exp.Expression = col(aliases[k], f"m{j}")
@@ -456,11 +475,25 @@ def post_query(
                 )
                 none = exp.Is(this=col(aliases[0], f"d{time_at}"), expression=exp.Null())
                 value = when_empty(value, counts(snapshot, measures[i]), within, none)
-                if counts(snapshot, measures[i]):
+                if counts(snapshot, measures[i]) or i in averaged:
                     # Whether the data covers the period, told apart from a sum not known:
-                    # what a moving average of whole windows counts.
+                    # what a moving average of whole windows counts. A ratio's period is
+                    # covered by the data of both its sides.
+                    below = _denominator(snapshot, measures[i])
+                    both = all_of(
+                        [
+                            within,
+                            covered.of(
+                                below.table,
+                                spec.dimensions[time_at],
+                                col(periods, "d"),
+                            )
+                            if below
+                            else None,
+                        ]
+                    )
                     seen = exp.Case(
-                        ifs=[exp.If(this=none.copy(), true=_flag(within))], default=number(1)
+                        ifs=[exp.If(this=none.copy(), true=_flag(both))], default=number(1)
                     )
                     level1.append(aliased(seen, f"cv{i}"))
             elif apart:
@@ -487,7 +520,6 @@ def post_query(
                 if m.derive
                 and m.derive.op == "moving_average"
                 and _counted_on(snapshot, measures[m.derive.of]) == table_id
-                and counts(snapshot, measures[m.derive.of])
             ]
             label = table_label(snapshot, table_id)
             taken.append(Taken(table=label, grain=grain, averages=averages))
@@ -586,12 +618,10 @@ def post_query(
                 **over(along_time=True, frame=rows_frame(number(d.periods - 1), "CURRENT ROW")),
             )
             # Of as many periods as it says, or none: a calendar's first periods have fewer
-            # before them, as its first has no period before; a count's period the data
-            # does not cover is none either.
+            # before them, as its first has no period before; a period the data does not
+            # cover is none either, whatever the figure.
             held = windowed(
-                fragment("sum(:a)", a=col(None, f"cv{d.of}"))
-                if counts(snapshot, measures[d.of]) and spine
-                else fragment("count(*)"),
+                fragment("sum(:a)", a=col(None, f"cv{d.of}")),
                 **over(along_time=True, frame=rows_frame(number(d.periods - 1), "CURRENT ROW")),
             )
             value = exp.Case(
