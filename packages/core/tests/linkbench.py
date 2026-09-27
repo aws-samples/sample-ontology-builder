@@ -379,7 +379,9 @@ def run(
     return score(result), result, found
 
 
-def subjects(*, text_keys: bool, step: int = 37) -> tuple[dict[str, object], link.LinkResult]:
+def subjects(
+    *, text_keys: bool, step: int = 37, extension: str = "user_ext", rows: int = 4000
+) -> tuple[dict[str, object], link.LinkResult]:
     """A subject's id issued by one table (users, from 20,025,000,000 up, every `step`-th
     number: 1 is issued without gaps), kept 1:1 by an extension of it, and named by two
     tables of events about the subjects (non-unique there): the events refer to the
@@ -389,17 +391,21 @@ def subjects(*, text_keys: bool, step: int = 37) -> tuple[dict[str, object], lin
     db.execute("CREATE SCHEMA tpch")
     db.execute(
         f"CREATE TABLE tpch.users AS SELECT CAST(20025000000 + i * {step} AS {kind}) AS guid, "
-        "hash(i, 'nm') % 1000 AS score FROM range(4000) t(i)"
+        f"hash(i, 'nm') % 1000 AS score FROM range({rows}) t(i)"
     )
     db.execute(
-        f"CREATE TABLE tpch.user_ext AS SELECT CAST(20025000000 + i * {step} AS {kind}) AS guid, "
-        "hash(i, 'lv') % 90 AS level FROM range(4000) t(i)"
+        f"CREATE TABLE tpch.{extension} AS "
+        f"SELECT CAST(20025000000 + i * {step} AS {kind}) AS guid, "
+        f"hash(i, 'lv') % 90 AS level FROM range({rows}) t(i)"
     )
-    for table, rows in (("orders", 30000), ("logins", 20000)):
+    # Events enough beside a large issuer that its sketch keeps some of them: a small day
+    # of events beside a huge key is the sketch's own limit, not this one's.
+    scale = max(1, rows // 4000)
+    for table, events in (("orders", 30000 * min(scale, 10)), ("logins", 20000 * min(scale, 10))):
         db.execute(
             f"CREATE TABLE tpch.{table} AS SELECT i AS row_no, "
-            f"CAST(20025000000 + (hash(i, '{table}') % 4000) * {step} AS {kind}) AS guid, "
-            f"hash(i, 'a') % 500 AS amount FROM range({rows}) t(i)"
+            f"CAST(20025000000 + (hash(i, '{table}') % {rows}) * {step} AS {kind}) AS guid, "
+            f"hash(i, 'a') % 500 AS amount FROM range({events}) t(i)"
         )
     found = profiles(db)
     result = link.discover(found, {}, querier(db))
@@ -409,14 +415,77 @@ def subjects(*, text_keys: bool, step: int = 37) -> tuple[dict[str, object], lin
         if r.status == "join"
     }
     truth = {("orders", "users"), ("logins", "users")}
-    # Either way round, the extension and its users are one subject's rows.
-    allowed = truth | {("user_ext", "users"), ("users", "user_ext")}
-    # The events may equally join the extension: its guid is the users' own.
-    allowed |= {("orders", "user_ext"), ("logins", "user_ext")}
+    # Either way round, the extension and its users are one subject's rows: the events
+    # naming both by the same guid say so, whatever the extension is called.
+    extended = {(extension, "users"), ("users", extension)}
+    allowed = truth | extended | {("orders", extension), ("logins", extension)}
+    found = (joins & truth) | ({("users", extension)} if joins & extended else set())
+    truth |= {("users", extension)}
     return {
         "joins": sorted(joins),
         "precision": len(joins & allowed) / len(joins) if joins else 1.0,
-        "recall": len(joins & truth) / len(truth),
+        "recall": len(found) / len(truth),
         "false": sorted(joins - allowed),
-        "missed": sorted(truth - joins),
+        "missed": sorted(truth - found),
+    }, result
+
+
+def code_tables(
+    *, text_keys: bool, extension: bool = False
+) -> tuple[dict[str, object], link.LinkResult]:
+    """Small code tables numbering their rows alike (status and grade 1 to 5, channel and
+    month 1 to 12) beside customers and orders that refer to them; with `extension`, a
+    customer_detail table 1:1 with the customers, numbered by the same seq."""
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA tpch")
+    kind = "VARCHAR" if text_keys else "BIGINT"
+
+    def k(v: str) -> str:
+        return f"CAST({v} AS {kind})"
+
+    for table, n in (("status", 5), ("grade", 5), ("channel", 12), ("month", 12)):
+        db.execute(
+            f"CREATE TABLE tpch.{table} AS SELECT {k('i')} AS seq, '{table[0]}' || i AS {table}_nm "
+            f"FROM range(1, {n + 1}) t(i)"
+        )
+    db.execute(
+        f"CREATE TABLE tpch.customer AS SELECT {k('i')} AS seq, {k('1 + hash(i, 1) % 5')} "
+        "AS grade_seq FROM range(1, 1501) t(i)"
+    )
+    db.execute(
+        f"CREATE TABLE tpch.orders AS SELECT {k('i')} AS seq, {k('1 + hash(i, 2) % 1500')} "
+        f"AS customer_seq, {k('1 + hash(i, 3) % 5')} AS status_seq, "
+        f"{k('1 + hash(i, 4) % 12')} AS channel_seq FROM range(1, 20001) t(i)"
+    )
+    truth = {
+        ("orders", "customer"),
+        ("orders", "status"),
+        ("orders", "channel"),
+        ("customer", "grade"),
+    }
+    allowed = set(truth)
+    if extension:
+        db.execute(
+            f"CREATE TABLE tpch.customer_detail AS SELECT {k('i')} AS seq, "
+            "hash(i, 5) % 90 AS age FROM range(1, 1501) t(i)"
+        )
+        truth |= {("customer_detail", "customer")}
+        allowed |= {("customer_detail", "customer"), ("customer", "customer_detail")}
+        # Orders may reach the customer through its detail as well.
+        allowed |= {("orders", "customer_detail")}
+    result = link.discover(profiles(db), {}, querier(db))
+    joins = {
+        (r.child_table.split(".")[1], r.parent_table.split(".")[1])
+        for r in result.relationships
+        if r.status == "join"
+    }
+    found = joins & truth
+    if extension and ("customer", "customer_detail") in joins:
+        found |= {("customer_detail", "customer")}
+    return {
+        "joins": sorted(joins),
+        "precision": len(joins & allowed) / len(joins) if joins else 1.0,
+        "recall": len(found) / len(truth),
+        "false": sorted(joins - allowed),
+        "missed": sorted(truth - found),
     }, result

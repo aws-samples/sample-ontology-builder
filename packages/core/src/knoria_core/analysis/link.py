@@ -332,7 +332,10 @@ RANGE_SPACINGS = 3
 
 
 def _numbers(column: Column) -> list[int]:
-    return [int(v.value) for v in column.profile.values if _INTEGER_TEXT.match(v.value)]
+    """The column's numbers as read: its profile's, and its sketch's, drawn by hash over
+    the whole partition (a profile's sample may stop short of the table's end)."""
+    seen = {v.value for v in column.profile.values} | set(getattr(column, "values", ()) or ())
+    return [int(v) for v in seen if _INTEGER_TEXT.match(v)]
 
 
 def _counts_rows(child: Column, parent: Column) -> bool:
@@ -688,11 +691,52 @@ def fanout_sql(rel: Relationship, where_child: str, where_parent: str) -> str:
 MUTUAL = 0.9
 
 
-def two_own_keys(rel: Relationship, own: frozenset[str]) -> None:
+def extends(child: str, parent: str) -> bool:
+    """Whether one table's name extends the other's: user_detail, user_profile or
+    user_ext of user (users), either way round."""
+
+    def stems(name: str) -> set[str]:
+        name = name.lower()
+        return {name, _singular(name)}
+
+    for a, b in ((child, parent), (parent, child)):
+        if any(x.startswith(f"{y}_") for x in stems(a) for y in stems(b)):
+            return True
+    return False
+
+
+def witnesses(relationships: list[Relationship]) -> set[frozenset[str]]:
+    """Pairs of tables a third names by one column holding the same subject in both: a
+    column of the name measured to repeat its keys (each event of a user: N:1) joined
+    to both (the user master and its extension). Two lists numbered alike have none."""
+    parents: dict[str, set[str]] = defaultdict(set)
+    for r in relationships:
+        if r.status != "join" or r.cardinality != "N:1" or len(r.pairs) != 1:
+            continue
+        if r.parent_conditions:
+            continue
+        [pair] = r.pairs
+        if pair.child.lower() != pair.parent.lower():
+            continue
+        parents[f"{r.child_table}.{pair.child}"].add(r.parent_table)
+    return {frozenset((a, b)) for held in parents.values() for a in held for b in held if a != b}
+
+
+def two_own_keys(
+    rel: Relationship,
+    own: frozenset[str],
+    rows: dict[str, int] | None = None,
+    witnessed: set[frozenset[str]] | None = None,
+) -> None:
     """A measured 1:1 between two columns of a name tables give their own row number
-    (seq, id): a join only if each holds nearly every key of the other (an extension of
-    the parent); otherwise two tables numbering their own rows alike, which is no
-    reference whatever the numbers share."""
+    (seq, id): a join only if each holds nearly every key of the other (the child's keys
+    found in the parent, as many rows on both sides: `rows`, the tables' own counts, as
+    the measurement reads a bounded part of the child) and something beside the values
+    says they are one subject's rows: one table's name extends the other's (user_detail
+    of user), or a third table names both by the column (`witnessed`: a user's events
+    joined to the user master and to its extension). Values alone cannot tell such an
+    extension from two lists numbered alike (status and grade, both 1 to 5): without
+    either it stays a shared domain, for a person to decide."""
     m = rel.measurement
     if rel.status != "join" or rel.cardinality != "1:1" or m is None or len(rel.pairs) != 1:
         return
@@ -700,13 +744,26 @@ def two_own_keys(rel: Relationship, own: frozenset[str]) -> None:
     name = pair.child.lower()
     if name != pair.parent.lower() or name not in own:
         return
-    covered = m.parent_matched_rows / m.parent_rows if m.parent_rows else 0.0
-    if m.named_containment >= MUTUAL and covered >= MUTUAL:
+    sizes = [(rows or {}).get(t) for t in (rel.child_table, rel.parent_table)]
+    if all(sizes):
+        alike = min(sizes) / max(sizes)
+    else:
+        alike = m.parent_matched_rows / m.parent_rows if m.parent_rows else 0.0
+    mutual = m.named_containment >= MUTUAL and alike >= MUTUAL
+    child_name, parent_name = rel.child_table.split(".")[-1], rel.parent_table.split(".")[-1]
+    said = extends(child_name, parent_name) or (
+        frozenset((rel.child_table, rel.parent_table)) in (witnessed or set())
+    )
+    if mutual and said:
         return
     rel.status = "shared_domain"
     rel.why = (
-        f"두 테이블이 각자 행 번호를 같은 이름({pair.child})으로 매기고, 키가 서로를 거의 다 "
-        "덮지 않아 한쪽이 다른 쪽을 가리키지 않습니다."
+        f"두 테이블이 각자 행 번호를 같은 이름({pair.child})으로 매깁니다. 한 테이블이 다른 "
+        "테이블의 확장(같은 대상의 행)인지 이름으로도 알 수 없어 잇지 않았습니다. 확장이라면 "
+        "사람이 정해 주세요."
+        if mutual
+        else f"두 테이블이 각자 행 번호를 같은 이름({pair.child})으로 매기고, 키가 서로를 거의 "
+        "다 덮지 않아 한쪽이 다른 쪽을 가리키지 않습니다."
     )
 
 
@@ -1221,8 +1278,10 @@ def discover(
                     regrouped.append(rel)
         with ThreadPoolExecutor(max_workers=6) as pool:
             list(pool.map(run, regrouped))
+        rows = {f"{p.database}.{p.table}": p.partition_rows for p in profiles if p.partition_rows}
+        witnessed = witnesses(relationships)
         for rel in relationships:
-            two_own_keys(rel, own)
+            two_own_keys(rel, own, rows, witnessed)
         relationships = _without_redundant_composites(relationships)
         by_id = {f"{p.database}.{p.table}": p for p in profiles}
 

@@ -90,11 +90,17 @@ def test_a_line_number_named_as_the_tables_own_keys_refers_to_no_table(seeds, te
     assert found["recall"] >= 0.95, found["missed"]
 
 
+@pytest.mark.parametrize(
+    "extension, rows",
+    [("user_ext", 4000), ("biz_flags", 4000), ("biz_flags", 1_200_000)],
+    ids=["named as an extension", "named for nothing", "larger than a measured sample"],
+)
 @pytest.mark.parametrize("step", [1, 37], ids=["issued without gaps", "sparse"])
 @pytest.mark.parametrize("text_keys", [True, False], ids=["text keys", "integer keys"])
-def test_a_subjects_id_held_by_its_events_is_joined_to_its_issuer(text_keys, step):
-    # A guid unique in its issuer and its 1:1 extension, repeated in the events about it.
-    found, _ = linkbench.subjects(text_keys=text_keys, step=step)
+def test_a_subjects_id_held_by_its_events_is_joined_to_its_issuer(text_keys, step, extension, rows):
+    # A guid unique in its issuer and its 1:1 extension, repeated in the events about it:
+    # the events join both, and the two are one subject's rows whatever their names.
+    found, _ = linkbench.subjects(text_keys=text_keys, step=step, extension=extension, rows=rows)
     assert found["precision"] >= 0.95, found["false"]
     assert found["recall"] >= 0.95, found["missed"]
 
@@ -141,3 +147,13 @@ def test_revenue_by_customer_reaches_the_customer_through_the_order():
     sql = compile_spec(snapshot, spec).sql
     assert '"l_orderkey" = ' in sql and '"o_custkey" = ' in sql
     assert '"l_partkey" = t1."c_custkey"' not in sql
+
+
+@pytest.mark.parametrize("extension", [False, True], ids=["code tables", "with an extension"])
+@pytest.mark.parametrize("text_keys", [True, False], ids=["text keys", "integer keys"])
+def test_code_tables_numbered_alike_are_not_one_another_and_an_extension_is(text_keys, extension):
+    # status and grade both number 1 to 5: two lists, not one; customer_detail extends
+    # customer by its name, and holds its every key.
+    found, _ = linkbench.code_tables(text_keys=text_keys, extension=extension)
+    assert found["precision"] >= 0.95, found["false"]
+    assert found["recall"] >= 0.95, found["missed"]
