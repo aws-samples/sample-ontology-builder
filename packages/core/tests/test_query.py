@@ -2753,7 +2753,8 @@ def test_an_aggregate_that_is_a_published_metric_is_read_as_that_metric():
     assert (alone.metric, alone.aggregation, alone.table) == ("dw.sales.revenue", None, None)
 
 
-def test_the_spec_is_written_and_read_again_the_same_way_each_time():
+def test_the_spec_is_asked_with_no_sampling_setting_the_model_refuses():
+    # The answering model refuses `temperature`; scripts/model_smoke.py asks it for real.
     model = FakeModel(by_country().model_dump(mode="json"))
     to_spec("국가별 매출", SNAPSHOT, model, "m", date(2026, 9, 24))
-    assert model.calls[0]["inferenceConfig"]["temperature"] == 0
+    assert set(model.calls[0]["inferenceConfig"]) == {"maxTokens"}

@@ -118,6 +118,14 @@ def test_a_subquery_may_read_the_outer_table_again_under_its_own_name():
     assert guard_sql(renamed, TABLES) == {"dw.users"}
     side_by_side = "SELECT (SELECT sum(t.amt) FROM dw.sales t), (SELECT sum(t.amt) FROM dw.users t)"
     assert guard_sql(side_by_side, TABLES) == {"dw.sales", "dw.users"}
+    # A CTE or a derived table sees nothing of the query that reads it.
+    in_a_cte = (
+        "WITH k AS (SELECT max(u.amt) m FROM dw.users u) "
+        "SELECT sum(u.amt) FROM dw.sales u CROSS JOIN k WHERE u.amt < k.m"
+    )
+    assert guard_sql(in_a_cte, TABLES) == {"dw.sales", "dw.users"}
+    derived = "SELECT sum(u.amt) FROM (SELECT u.amt FROM dw.users u) d CROSS JOIN dw.sales u"
+    assert guard_sql(derived, TABLES) == {"dw.sales", "dw.users"}
 
 
 def test_a_table_is_read_only_through_the_source_and_its_known_columns():
