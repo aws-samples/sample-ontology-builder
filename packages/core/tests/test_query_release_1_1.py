@@ -6,13 +6,23 @@ rows of its own table.
 """
 
 import sys
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
 
+from knoria_core.knowledge.model import MetricKnowledge
 from knoria_core.query.compiler import compile_spec
-from knoria_core.query.spec import Condition, Dimension, Gap, Measure, Period, QuerySpec
+from knoria_core.query.spec import (
+    ColumnRef,
+    Condition,
+    Dimension,
+    Gap,
+    Measure,
+    Period,
+    QuerySpec,
+    RowsIn,
+)
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import column, join, run, snapshot, table
@@ -282,3 +292,157 @@ def test_rows_of_no_subject_are_no_subject_s_rows_before_or_after():
     # p1 paid again 2 days later; the two purchases of no player are no one's.
     assert run(PAYING, spec, rows) == [(2.0,)]
     assert "measure.gap_no_subject" in [n.code for n in compile_spec(PAYING, spec).notes]
+
+
+# Sales land in the next day's partition when paid late at night.
+LANDED = table(
+    "dw.sales",
+    [
+        column("base_dt", "string", "other", partition_key=True),
+        column("paid_at", "timestamp", "time"),
+        column("guid", "string", "identifier"),
+        column("amt", "double", "measure"),
+    ],
+    temporal_partition_keys=["base_dt"],
+    latest_partition={"base_dt": "2026-08-01"},
+)
+LANDED_ROWS = {
+    "dw.sales": [
+        ("2026-07-31", datetime(2026, 7, 31, 10, 0), "u1", 10.0),
+        ("2026-08-01", datetime(2026, 7, 31, 23, 50), "u2", 20.0),
+        ("2026-08-01", datetime(2026, 8, 1, 9, 0), "u1", 40.0),
+    ]
+}
+PAID_AT = MetricKnowledge(
+    id="dw.sales.revenue",
+    name="revenue",
+    label="매출",
+    table="dw.sales",
+    aggregation="sum",
+    target_column="amt",
+    time_column="paid_at",
+)
+
+
+def test_a_period_on_the_payment_time_reads_the_partition_a_payment_landed_in():
+    spec = QuerySpec(
+        answerable=True, measures=[Measure(metric=PAID_AT.id, label="매출")], period=JULY
+    )
+    assert run(snapshot([LANDED], metrics=[PAID_AT]), spec, LANDED_ROWS) == [(30.0,)]
+
+
+# Payments partitioned by the day paid, each shipped on a day of its own.
+SHIPPED = table(
+    "o.ppay",
+    [
+        column("paid_on", "string", "time", partition_key=True),
+        column("shipped_on", "date", "time"),
+        column("platform", "string", "code"),
+        column("amt", "double", "measure"),
+    ],
+    temporal_partition_keys=["paid_on"],
+    latest_partition={"paid_on": "2026-07-31"},
+)
+SHIPPED_ROWS = {
+    "o.ppay": [
+        ("2026-06-30", date(2026, 7, 2), "aos", 1.0),
+        ("2026-07-01", date(2026, 7, 1), "ios", 2.0),
+        ("2026-06-20", date(2026, 6, 25), "web", 4.0),
+    ]
+}
+ON_SHIPPED = JULY.model_copy(update={"column": ColumnRef(table="o.ppay", column="shipped_on")})
+
+
+def test_a_period_on_another_date_than_the_partition_key_reads_every_partition_it_needs():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="o.ppay", aggregation="count", label="건수")],
+        period=ON_SHIPPED,
+    )
+    # Shipped in July: the one paid on 6/30 too.
+    assert run(snapshot([SHIPPED]), spec, SHIPPED_ROWS) == [(2,)]
+
+
+def test_a_table_of_a_partition_key_and_one_event_date_is_counted_by_the_event_date():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="o.ppay", aggregation="count", label="건수")],
+        period=JULY,
+    )
+    assert run(snapshot([SHIPPED]), spec, SHIPPED_ROWS) == [(2,)]
+
+
+def test_figures_of_two_dates_read_every_partition_either_needs_and_no_group_of_neither():
+    by_paid = MetricKnowledge(
+        id="o.ppay.paid",
+        name="paid",
+        label="결제",
+        table="o.ppay",
+        aggregation="count",
+        target_column=None,
+        time_column="paid_on",
+    )
+    by_shipped = by_paid.model_copy(
+        update={
+            "id": "o.ppay.shipped",
+            "name": "shipped",
+            "label": "출고",
+            "time_column": "shipped_on",
+        }
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(metric=by_paid.id, label="결제"),
+            Measure(metric=by_shipped.id, label="출고"),
+        ],
+        dimensions=[Dimension(table="o.ppay", column="platform", label="플랫폼")],
+        period=JULY,
+    )
+    shop = snapshot([SHIPPED], metrics=[by_paid, by_shipped])
+    # The web payment is of June on both dates: no group.
+    assert sorted(run(shop, spec, SHIPPED_ROWS)) == [("aos", 0, 1), ("ios", 1, 1)]
+
+
+LOGINS_LANDED = table(
+    "g.logins",
+    [
+        column("base_dt", "string", "other", partition_key=True),
+        column("login_at", "timestamp", "time"),
+        column("player_id", "string", "identifier"),
+    ],
+    temporal_partition_keys=["base_dt"],
+    latest_partition={"base_dt": "2026-08-01"},
+)
+
+
+@pytest.mark.parametrize("period, buyers", [(JULY, 2)])
+def test_players_with_logins_are_read_on_the_login_time_or_on_the_newest_partition(period, buyers):
+    shop = snapshot(
+        [MEMBERS, PAY, LOGINS_LANDED],
+        [
+            join("g.pay", "g.members", ("player_id", "player_id")),
+            join("g.logins", "g.members", ("player_id", "player_id")),
+        ],
+    )
+    rows = {
+        "g.members": [("p1", None), ("p2", None)],
+        "g.pay": [(date(2026, 7, 2), "p1", "ios", 1.0), (date(2026, 7, 3), "p2", "ios", 1.0)],
+        "g.logins": [
+            ("2026-07-31", datetime(2026, 7, 31, 9, 0), "p1"),
+            ("2026-08-01", datetime(2026, 7, 31, 23, 50), "p2"),
+        ],
+    }
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(table="g.pay", aggregation="count_distinct", column="player_id", label="구매자")
+        ],
+        rows_in=[RowsIn(table="g.logins")],
+        period=period,
+    )
+    # July: both logged in (p2 late on the 31st, in the next partition). No period: only
+    # the newest partition, p2's.
+    assert run(shop, spec, rows) == [(buyers,)]
+    if period is None:
+        assert "rows_in.latest" in [n.code for n in compile_spec(shop, spec).notes]

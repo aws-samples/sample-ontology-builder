@@ -149,6 +149,8 @@ class OneTable:
         self.period_time: str | None = None
         # A snapshot's figures read on the last day of each period (_snapshot_last).
         self.snapshot_last = False
+        # The dates figures of different dates are each counted by in the period.
+        self.times: list[str] = []
         # Each gap and the measure's own conditions, the rows it is counted between.
         self.gaps: list[tuple[str, Gap, list[Condition]]] = []
         # The columns the figures count: what "players with no purchase" is about.
@@ -322,6 +324,12 @@ class OneTable:
             note("between", start=said_start, end=said_end, unit=note(f"unit.{between.unit}")),
         )
 
+    def _along(self, table_id: str) -> frozenset[str]:
+        """The columns of a table the question's time buckets group by."""
+        return frozenset(
+            d.column for d in self.spec.dimensions if d.time_grain and d.table == table_id
+        )
+
     # 2. breakdown ---------------------------------------------------------------------
 
     def dimensions(self) -> None:
@@ -330,7 +338,9 @@ class OneTable:
             if dimension.rows_in:
                 # Two groups, those with rows in the other table and those without.
                 both = dimension.rows_in.model_copy(update={"present": True})
-                found = join_elsewhere(self.rows, both, self.counted, self.spec.period)
+                found = join_elsewhere(
+                    self.rows, both, self.counted, self.spec.period, self._along(both.table)
+                )
                 self._output(two_groups(found), name)
                 self.positions.append(len(self.group))
                 # A row of no subject is in neither group.
@@ -518,6 +528,7 @@ class OneTable:
             else []
         )
         apart = len(set(times)) > 1
+        self.times = [t for t in times if t] if apart else []
         needs = any(self._counts_rows(m, metric_of(self.snapshot, m)) for m in spec.measures)
         last = self._snapshot_last() if needs else None
         if spec.period and not spec.measures:
@@ -537,7 +548,9 @@ class OneTable:
                 for c in measure.filters
             ]
             for presence in measure.rows_in:
-                found = join_elsewhere(self.rows, presence, self.counted, spec.period)
+                found = join_elsewhere(
+                    self.rows, presence, self.counted, spec.period, self._along(presence.table)
+                )
                 own.append(found.has)
                 self.notes.append(
                     note(
@@ -685,7 +698,9 @@ class OneTable:
             mine = rows_in.table == self.base.id and not rows_in.filters and not rows_in.date
             if mine and rows_in.present:
                 continue  # every counted row has its own
-            found = join_elsewhere(self.rows, rows_in, self.counted, spec.period)
+            found = join_elsewhere(
+                self.rows, rows_in, self.counted, spec.period, self._along(rows_in.table)
+            )
             self.where.append(found.has)
             other = table_label(self.snapshot, rows_in.table)
             subject = table_label(self.snapshot, found.subject)
@@ -714,9 +729,17 @@ class OneTable:
                     self.notes.append(
                         note("period.on", column=labelled(self.snapshot, base.id, time))
                     )
-            for key in base.temporal_partition_keys:
-                if key != time:
-                    self.where.append(partitions_within(base, alias, key, start, end))
+            elif self.times:
+                # Figures of different dates each keep the period on theirs; a row in no
+                # figure's period is in no group. A partition key is cut only by the
+                # period on it: another date's rows land in any partition.
+                self.where.append(
+                    exp.paren(
+                        exp.or_(
+                            *(within(base, alias, t, start, end) for t in dict.fromkeys(self.times))
+                        )
+                    )
+                )
             summed = any(
                 (
                     metric_of(self.snapshot, m).aggregation
@@ -777,7 +800,10 @@ class OneTable:
             mine = rows_in.table == base.id and not rows_in.filters and not rows_in.date
             if mine and rows_in.present:
                 continue
-            kept.append(join_elsewhere(read, rows_in, self.counted, spec.period).has)
+            found = join_elsewhere(
+                read, rows_in, self.counted, spec.period, self._along(rows_in.table)
+            )
+            kept.append(found.has)
         between = []
         for name, gap, filters in self.gaps:
             for c in (gap.by, gap.per):
