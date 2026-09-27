@@ -567,3 +567,13 @@ def test_a_question_window_a_figure_s_rows_do_not_reach_is_refused_and_its_own_w
     # Both members joined in June; m1's order of 7/20 is 49 days after: outside.
     found = [(str(m)[:10], *rest) for m, *rest in run(MEMBERS_SHOP, own, MEMBER_ROWS)]
     assert found == [("2026-06-01", 2, 2)]
+
+
+def test_a_group_no_figure_counts_is_no_group_however_many_figures_are_asked():
+    by_channel = [Dimension(table="s.tickets", column="channel", label="채널")]
+    alone = QuerySpec(answerable=True, measures=[_kind("버그", "bug")], dimensions=by_channel)
+    both = alone.model_copy(update={"measures": [_kind("버그", "bug"), _kind("문의", "ask")]})
+    shop = snapshot([TICKETS])
+    assert sorted(run(shop, alone, TICKET_ROWS)) == [("web", 1)]
+    # The mail ticket is neither figure's: asking a second figure adds its own group, not it.
+    assert sorted(run(shop, both, TICKET_ROWS)) == [("app", 0, 1), ("web", 1, 0)]
