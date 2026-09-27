@@ -1073,6 +1073,124 @@ def test_a_table_with_several_dated_keys_is_read_on_a_partition_that_exists(
     assert read.tables[0].latest_partition == {"load_dt": "2026-09-26", "event_dt": "2026-09-20"}
 
 
+def test_a_dated_table_s_oldest_partition_is_read_in_the_same_query_as_its_newest(
+    app, client, project_id, as_user, monkeypatch
+):
+    from datetime import UTC, datetime
+
+    from knoria_api import questions as asked
+
+    connected(client, project_id, as_user)
+    runner = dated(app, project_id, {"part_day": "2026-07-29"})
+    runner.query_factory = table = PartitionsTable(
+        ["part_day"],
+        [
+            ["__HIVE_DEFAULT_PARTITION__"],
+            ["00000000x"],
+            ["backfill"],
+            ["2026-09-28"],
+            ["2026-09-26"],
+            ["20260302"],
+            ["2026-03-05"],
+        ],
+    )
+    monkeypatch.setattr(asked, "_now", lambda: datetime(2026, 9, 27, 9, tzinfo=UTC))
+    [read] = runner.with_newest(project_id, runner.snapshot(project_id)).tables
+    assert read.latest_partition == {"part_day": "2026-09-26"}
+    # A value that names no time, or one after today, is neither end of the range.
+    assert read.earliest_partition == {"part_day": "20260302"}
+    [sql] = table.sql
+    assert "$partitions" in sql and "DESC" in sql and "ASC" in sql
+
+
+def test_a_table_with_several_dated_keys_has_an_oldest_partition_that_exists(
+    app, client, project_id, as_user, monkeypatch
+):
+    from datetime import UTC, datetime
+
+    from knoria_api import questions as asked
+
+    connected(client, project_id, as_user)
+    runner = dated(app, project_id, {"load_day": "2026-07-29", "event_day": "2026-07-29"})
+    # Each key's oldest alone (01-02, 01-01) is not the oldest partition: the pair is.
+    runner.query_factory = PartitionsTable(
+        ["load_day", "event_day"],
+        [
+            ["2026-01-03", "2026-01-01"],
+            ["2026-01-02", "2026-01-05"],
+            ["2026-09-26", "2026-09-20"],
+        ],
+    )
+    monkeypatch.setattr(asked, "_now", lambda: datetime(2026, 9, 27, 9, tzinfo=UTC))
+    [read] = runner.with_newest(project_id, runner.snapshot(project_id)).tables
+    assert read.earliest_partition == {"load_day": "2026-01-02", "event_day": "2026-01-05"}
+    assert read.latest_partition == {"load_day": "2026-09-26", "event_day": "2026-09-20"}
+
+
+def test_the_oldest_partition_is_kept_with_the_newest_and_follows_the_table(
+    app, client, project_id, as_user, monkeypatch
+):
+    import json
+    from datetime import UTC, datetime, timedelta
+
+    from knoria_api import questions as asked
+
+    connected(client, project_id, as_user)
+    runner = dated(app, project_id, {"part_day": "2026-07-29"})
+    table = PartitionsTable(["part_day"], [["2026-03-01"], ["2026-09-26"]])
+    runner.query_factory = table
+    now = datetime(2026, 9, 27, 9, tzinfo=UTC)
+    monkeypatch.setattr(asked, "_now", lambda: now)
+
+    def read():
+        return runner.with_newest(project_id, runner.snapshot(project_id)).tables[0]
+
+    assert read().earliest_partition == {"part_day": "2026-03-01"}
+    kept = json.loads(runner.artifacts.get_json(f"projects/{project_id}/knowledge/newest.json"))
+    [entry] = kept["tables"].values()
+    assert entry["earliest"] == {"part_day": "2026-03-01"}
+    # Within the hour it is read from what was kept, with no query.
+    table.sql.clear()
+    assert read().earliest_partition == {"part_day": "2026-03-01"} and table.sql == []
+    # Old partitions expired: the oldest moves forward, the newest does not move back.
+    now += timedelta(hours=2)
+    table.rows = [["2026-04-01"], ["2026-09-20"]]
+    got = read()
+    assert got.earliest_partition == {"part_day": "2026-04-01"}
+    assert got.latest_partition == {"part_day": "2026-09-26"}
+    # The metadata cannot be read: the oldest measured before stands.
+    now += timedelta(hours=2)
+    table.failure = RuntimeError("TABLE_NOT_FOUND")
+    assert read().earliest_partition == {"part_day": "2026-04-01"}
+
+
+def test_a_table_never_measured_keeps_the_oldest_partition_it_was_analysed_with(
+    app, client, project_id, as_user, monkeypatch
+):
+    from datetime import UTC, datetime
+
+    from knoria_api import questions as asked
+
+    connected(client, project_id, as_user)
+    runner = dated(app, project_id, {"part_day": "2026-07-29"})
+    snapshot = runner.snapshot(project_id)
+    analysed = snapshot.model_copy(
+        update={
+            "tables": [
+                snapshot.tables[0].model_copy(
+                    update={"earliest_partition": {"part_day": "2026-02-01"}}
+                )
+            ]
+        }
+    )
+    runner.snapshot = lambda *_a, **_k: analysed
+    # No partition the metadata holds names a time: nothing measured replaces it.
+    runner.query_factory = PartitionsTable(["part_day"], [["backfill"]])
+    monkeypatch.setattr(asked, "_now", lambda: datetime(2026, 9, 27, 9, tzinfo=UTC))
+    [read] = runner.with_newest(project_id, runner.snapshot(project_id)).tables
+    assert read.earliest_partition == {"part_day": "2026-02-01"}
+
+
 def test_the_newest_partition_kept_is_never_moved_back_from(
     app, client, project_id, as_user, monkeypatch
 ):

@@ -696,7 +696,11 @@ def _write() -> dict[str, Any]:
     runner.artifacts = artifacts
     measured = {
         "game.daily_users": {"date": "2026-09-19", "scanned_bytes": 2048},
-        "game.payments": {"partition": {"dt": "2026-09-19"}, "scanned_bytes": 0},
+        "game.payments": {
+            "partition": {"dt": "2026-09-19"},
+            "earliest": {"dt": "2026-03-01"},
+            "scanned_bytes": 0,
+        },
     }
 
     def measure(*args: Any) -> dict[str, Any]:

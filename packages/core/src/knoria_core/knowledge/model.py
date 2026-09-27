@@ -111,6 +111,10 @@ class TableKnowledge(Persisted):
     # Pinned in queries unless a question names a period: the newest value.
     temporal_partition_keys: list[str] = []
     latest_partition: dict[str, str] = {}
+    # The oldest dated partition, over the same keys as latest_partition: the table's
+    # partition range at analysis, measured again (as the newest is) when its questions
+    # are read. Empty: not known.
+    earliest_partition: dict[str, str] = {}
     # Rows in the newest partition (or the table), as profiled.
     rows: int | None = None
     # A table with no dated partition: its time column's newest day, measured when its
