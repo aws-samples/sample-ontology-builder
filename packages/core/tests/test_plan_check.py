@@ -52,6 +52,7 @@ from knoria_core.query.spec import (
     Derived,
     Dimension,
     During,
+    Funnel,
     Gap,
     InnerQuery,
     Measure,
@@ -61,6 +62,7 @@ from knoria_core.query.spec import (
     QuerySpec,
     RelativePeriod,
     RowsIn,
+    Step,
     Top,
     TopPerGroup,
 )
@@ -336,6 +338,41 @@ def test_i5_a_figure_that_does_not_add_up_is_not_shared_run_or_summed():
     semi = replace(rows.measure, additivity=Additivity("semi_additive", "ordered_on"))
     along = _anywhere(plan, grouped, replace(grouped, measures=(replace(rows, measure=semi),)))
     bug("bug.additive", check_i5, along)
+
+
+def _funnel_refusals() -> set[str]:
+    """Every refusal of a funnel, made once."""
+
+    def funnel(*steps, **fields):
+        return QuerySpec(
+            answerable=True,
+            funnel=Funnel(
+                table="dw.orders", subject="user_id", time="ordered_on", steps=list(steps)
+            ),
+            **fields,
+        )
+
+    plain = Step(label="a")
+    return {
+        _refusal(funnel(plain, plain, measures=[amount()])),
+        _refusal(funnel(plain, Step(label="b", table="dw.logs"))),
+        _refusal(
+            funnel(
+                plain,
+                Step(
+                    label="b",
+                    filters=[Condition(table="dw.users", column="guild_id", op="=", value="g")],
+                ),
+            )
+        ),
+        _refusal(
+            funnel(
+                plain,
+                plain,
+                filters=[Condition(table="dw.users", column="guild_id", op="=", value="g")],
+            )
+        ),
+    }
 
 
 def _over_refusals() -> set[str]:
@@ -648,6 +685,7 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
         *_derived_refusals(),
         *_elsewhere_refusals(),
         *_over_refusals(),
+        *_funnel_refusals(),
         _refusal(
             spec(measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON})),
             scan_sizes={"dw.orders": 1024**3},
