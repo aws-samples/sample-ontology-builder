@@ -225,6 +225,21 @@ NO_VALUE_MAX_LENGTH = 3
 NO_VALUE_MIN_ROWS = 2
 
 
+def _content(value: str) -> bool:
+    return any(ch.isalnum() for ch in value)
+
+
+def names_nothing(value: str) -> bool:
+    """A value that can name nothing: no letter or digit of any script, and short
+    (NO_VALUE_MAX_LENGTH): what a column writes for "no value", never a key or a code
+    two columns could share. The character class of no_value_marker, value by value."""
+    return len(value) <= NO_VALUE_MAX_LENGTH and not _content(value)
+
+
+# names_nothing as a regular expression both Athena (Trino) and DuckDB read.
+NAMES_NOTHING_PATTERN = f"^[^\\p{{L}}\\p{{N}}]{{0,{NO_VALUE_MAX_LENGTH}}}$"
+
+
 def no_value_marker(column: ColumnProfile) -> ValueCount | None:
     """The value the column writes instead of NULL, as its sample measures it, or None.
 
@@ -240,7 +255,7 @@ def no_value_marker(column: ColumnProfile) -> ValueCount | None:
     A word or a letter ("N", "none", a one-letter code) is never measured to be one:
     its counts cannot tell a code from a placeholder. What is found is a proposal,
     applied once a person confirms it."""
-    blank = [v for v in column.values if not any(ch.isalnum() for ch in v.value)]
+    blank = [v for v in column.values if not _content(v.value)]
     if len(blank) != 1:
         return None
     [found] = blank
