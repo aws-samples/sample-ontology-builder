@@ -180,6 +180,9 @@ READINGS = {
     "sql_empty_timed": "F2 off the calendar: a time bucket of no rows of a figure is SQL's NULL",
     "sql_empty_untimed": "(definition) a group of no time / a total of no rows: SQL's NULL, not F2",
     "target_all_partitions": "(definition) rows_in with no period reads every partition",
+    # Not a 1.1 defect: kept, and said (period.partition_other), until the lag of
+    # partitions behind the dates is measured (a later knowledge field).
+    "prune_by_other_date": "(definition pending) pruning by another date's range",
 }
 
 

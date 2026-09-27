@@ -34,7 +34,7 @@ from knoria_core.query.compiler.dates import (
     partitions_within,
     within,
 )
-from knoria_core.query.compiler.elsewhere import join_elsewhere, two_groups
+from knoria_core.query.compiler.elsewhere import join_elsewhere, pruned_by, two_groups
 from knoria_core.query.compiler.empty import (
     ADDING,
     dated,
@@ -347,7 +347,7 @@ class OneTable:
                 self.where.append(found.known)
                 other = table_label(self.snapshot, dimension.rows_in.table)
                 self.notes.append(note("groups.elsewhere", label=dimension.label, other=other))
-                self.notes += [n for n in (found.said, found.unknown) if n]
+                self.notes += [n for n in (found.said, found.pruned, found.unknown) if n]
                 continue
             if not dimension.column:
                 raise CompileError(f"{dimension.label}: 나눌 컬럼이 없습니다.")
@@ -561,7 +561,13 @@ class OneTable:
                     )
                 )
                 self.notes += [
-                    n for n in (found.said, found.unknown if not presence.present else None) if n
+                    n
+                    for n in (
+                        found.said,
+                        found.pruned,
+                        found.unknown if not presence.present else None,
+                    )
+                    if n
                 ]
             if measure.window:
                 kept, said = self.window(measure.window)
@@ -706,7 +712,9 @@ class OneTable:
             code = "membership.has" if rows_in.present else "membership.lacks"
             self.notes.append(note(code, other=other, subject=subject, later=found.later))
             self.notes += [
-                n for n in (found.said, found.unknown if not rows_in.present else None) if n
+                n
+                for n in (found.said, found.pruned, found.unknown if not rows_in.present else None)
+                if n
             ]
         for window in spec.windows:
             # Each row's own period: its date from its anchor's date (a purchase from signup).
@@ -730,8 +738,7 @@ class OneTable:
                     )
             elif self.times:
                 # Figures of different dates each keep the period on theirs; a row in no
-                # figure's period is in no group. A partition key is cut only by the
-                # period on it: another date's rows land in any partition.
+                # figure's period is in no group.
                 self.where.append(
                     exp.paren(
                         exp.or_(
@@ -739,6 +746,14 @@ class OneTable:
                         )
                     )
                 )
+            dates = [time] if time else list(dict.fromkeys(self.times))
+            for key in base.temporal_partition_keys:
+                if key != time:
+                    # Read by the period's range too, until how far the partitions lag the
+                    # dates is measured: a row whose partition is of another day than its
+                    # date can be missed, and the answer says so.
+                    self.where.append(partitions_within(base, alias, key, start, end))
+                    self.notes += pruned_by(self.snapshot, base, key, dates)
             summed = any(
                 (
                     metric_of(self.snapshot, m).aggregation

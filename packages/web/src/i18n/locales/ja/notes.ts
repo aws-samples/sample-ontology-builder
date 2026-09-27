@@ -79,6 +79,8 @@ export default {
     no_data: '指定期間（{{start}}〜{{end}}）のデータはありません。最新データは{{newest}}までです。',
     whole: '期間の指定がないため全期間を読みました。',
     latest: '期間の指定がないため最新データ（{{latest}}）基準です。',
+    partition_other:
+      '{{table}}のパーティション（{{partition}}）は、期間をかけた{{column}}と同じ範囲だけを読みました。{{partition}}と{{column}}の日が異なる行（遅れて取り込まれた行など）は漏れている可能性があります。',
     newest_unmeasured:
       '{{table}}は大きいため（スキャン約{{size}}GB）最新日を測り直していません。データがどこまであるかは分析時点の基準です。',
     newest_unsized:

@@ -13,6 +13,7 @@ from datetime import timedelta
 
 from sqlglot import exp
 
+from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.sql import (
     exclusions,
     inherited_exclusion_conditions,
@@ -22,6 +23,7 @@ from knoria_core.query.compiler.dates import (
     as_day,
     bucket,
     grain_start,
+    partitions_within,
     within,
 )
 from knoria_core.query.compiler.knowledge import (
@@ -57,6 +59,8 @@ class Found:
     later: Note | str
     # Which of the other table's rows were read: the question's period, or every one.
     said: Note | None = None
+    # The other table's partitions read by the range of the period on another date.
+    pruned: Note | None = None
     # The rows of no subject, left out of those without rows there (and of a breakdown).
     unknown: Note | None = None
 
@@ -121,7 +125,7 @@ def join_elsewhere(
         *exclusions(snapshot, other, read),
         *inherited_exclusion_conditions(snapshot, other, read, rows.names),
     ]
-    said = None
+    said = pruned = None
     if elsewhere.date and period and newest:
         # The periods after the question's the data holds only in part: fewer come back.
         last = grain_start(period.end, elsewhere.grain, elsewhere.after + 1) - timedelta(days=1)
@@ -139,11 +143,15 @@ def join_elsewhere(
             if period or (other.role == "snapshot" and other.latest_partition):
                 said = note("rows_in.ever", other=named)
         elif period:
-            # On the date the period means; a partition key of another date is not cut by
-            # it (a login late on the 31st lands in the next day's partition).
             day = date_of(snapshot, other, period)
             dated = [within(other, read, day, period.start, period.end)] if day else []
+            parts = [k for k in other.temporal_partition_keys if k != day]
+            dated += [partitions_within(other, read, k, period.start, period.end) for k in parts]
             kept += dated
+            lagging = [
+                n for k in parts for n in pruned_by(snapshot, other, k, [day] if day else [])
+            ]
+            pruned = lagging[0] if lagging else None
             said = (
                 note("rows_in.within", other=named, start=str(period.start), end=str(period.end))
                 if dated
@@ -178,8 +186,26 @@ def join_elsewhere(
         subject=tied.entity,
         later=later,
         said=said,
+        pruned=pruned,
         unknown=unknown,
     )
+
+
+def pruned_by(
+    snapshot: KnowledgeSnapshot, table: TableKnowledge, key: str, dates: list[str]
+) -> list[Note]:
+    """What reading a partition key by the range of a period on another date says: a
+    row whose partition is of another day than its date (loaded late) can be missed."""
+    return [
+        note(
+            "period.partition_other",
+            table=table_label(snapshot, table.id),
+            partition=labelled(snapshot, table.id, key),
+            column=labelled(snapshot, table.id, d),
+        )
+        for d in dates
+        if d != key
+    ]
 
 
 def two_groups(found: Found) -> exp.Expression:
