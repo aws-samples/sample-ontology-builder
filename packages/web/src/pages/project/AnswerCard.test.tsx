@@ -261,3 +261,41 @@ test('a share is shown as a percentage and a small figure with its digits, never
   );
   expect(screen.getByText('0.0031', { selector: 'strong' })).toBeInTheDocument();
 });
+
+const monthly = (groups: string[]) =>
+  answered({
+    spec: {
+      measures: [{ metric: null, label: '건수', divide_by: null }],
+      dimensions: [
+        { table: 'db.items', column: 'made_at', label: '월', time_grain: 'month' },
+        { table: 'db.items', column: 'grade', label: '등급', time_grain: null },
+      ],
+      period: null,
+      reason: '',
+    },
+    columns: ['월', '등급', '건수'],
+    rows: groups.flatMap((group, g) =>
+      ['2026-01-01', '2026-02-01', '2026-03-01'].map((month, m) => [
+        month,
+        group,
+        String((g + 1) * 10 + m),
+      ]),
+    ),
+  });
+
+test('a time axis with another dimension draws one line per group, never one line across groups', () => {
+  const { container } = render(<AnswerCard question={monthly(['A', 'B'])} />);
+  const lines = container.querySelectorAll('.answer-chart-line');
+  expect(lines).toHaveLength(2);
+  // Each line runs along the three months of its own group.
+  lines.forEach((line) => expect(line.getAttribute('d')!.match(/[ML]/g)).toHaveLength(3));
+  const legend = screen.getByRole('list', { name: '건수' });
+  expect(legend).toHaveTextContent('A');
+  expect(legend).toHaveTextContent('B');
+});
+
+test('too many groups for lines to be told apart are shown as the table', () => {
+  const { container } = render(<AnswerCard question={monthly(['A', 'B', 'C', 'D', 'E'])} />);
+  expect(container.querySelector('.answer-chart')).toBeNull();
+  expect(screen.getByRole('table')).toBeInTheDocument();
+});
