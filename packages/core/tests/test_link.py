@@ -154,6 +154,75 @@ def test_sketch_levels_nest_so_domains_compare_across_tables():
     assert "from_big_endian_64(substr(md5(to_utf8(v)), 1, 8))" in sql
 
 
+def _sketched(data: dict[str, dict[str, list[str]]]):
+    """A source answering the sketch and lookup queries over `data` (table -> column ->
+    values), and every measurement as a full N:1 join."""
+
+    def query(sql):
+        table = re.search(r'FROM "db"\."(\w+)"', sql).group(1)
+        of = data[table]
+        if "from_big_endian_64" in sql:
+            limits = {k: int(v) for k, v in re.findall(r"WHEN '(\w+)' THEN (-?\d+)", sql)}
+            rows = [[k, v] for k, lim in limits.items() for v in set(of[k]) if hash64(v) <= lim]
+            return QueryResult(["k", "v"], rows, 0)
+        if " IN (" in sql:
+            asked = set(re.findall(r"'([^']*)'", sql.split(" IN (", 1)[1]))
+            names = re.findall(r"ARRAY\[([^\]]*)\]", sql)[0]
+            keys = re.findall(r"'(\w+)'", names)
+            return QueryResult(["k", "v"], [[k, v] for k in keys for v in set(of[k]) & asked], 0)
+        return QueryResult([], [["100", "100", "100", "10", "100", "1", "10", "0", "1", "0"]], 0)
+
+    return query
+
+
+def test_a_small_domain_s_own_sketch_is_looked_up_in_a_large_key_it_is_too_thin_beside():
+    """Compared at the level of a key of millions, a table of a few thousand players keeps
+    two or three of its values: too few to tell. Its own sketch is looked up exactly."""
+    users = [f"2{i:010d}" for i in range(2_000_000)]
+    bought = users[::400]  # 5000 of them
+    user_profile = table(
+        "users", [column("guid", users[:5000], complete=False)], rows=2_000_000, partitioned=True
+    )
+    order_profile = table(
+        "orders",
+        [column("guid", bought[:2500], counts=[2] * 2500, complete=False)],
+        rows=10_000,
+        partitioned=True,
+    )
+    user_profile.sample_percent = 0.25  # 5000 of 2,000,000 rows
+    order_profile.sample_percent = 50  # 5000 of 10,000
+    [parent] = candidate_columns([user_profile])
+    [child] = candidate_columns([order_profile])
+    thin = sum(
+        hash64(v) <= sketch_limit(parent.shift)
+        for v in bought
+        if hash64(v) <= sketch_limit(child.shift)
+    )
+    assert parent.shift - child.shift >= 5 and thin < 16  # the case: too thin to tell
+    data = {"users": {"guid": users}, "orders": {"guid": bought * 2}}
+    rels = discover([user_profile, order_profile], {}, _sketched(data)).relationships
+    [rel] = [r for r in rels if r.child_table == "db.orders"]
+    assert (rel.parent_table, rel.pairs, rel.status) == (
+        "db.users",
+        [Pair(child="guid", parent="guid")],
+        "join",
+    )
+    assert rel.evidence[0].containment == 1.0 and rel.evidence[0].shared > 100
+
+    # A column the name does not point at the key is not looked up: no scan, no join.
+    order_profile.columns[0].name = "coupon_no"
+    data["orders"] = {"coupon_no": bought * 2}
+    asked = []
+
+    def counted(sql):
+        asked.append(sql)
+        return _sketched(data)(sql)
+
+    rels = discover([user_profile, order_profile], {}, counted).relationships
+    assert not [r for r in rels if r.child_table == "db.orders"]
+    assert not [sql for sql in asked if " IN (" in sql]
+
+
 def test_measurements_decide_between_joins_and_shared_domains():
     rel = Relationship(
         child_table="db.sales",
@@ -458,6 +527,64 @@ def test_integer_keys_counted_from_one_join_only_where_their_names_point():
     # Two tables' own keys: each its own table's row number.
     assert not names_agree(col("id", "guild_members", unique=True), col("id", "player_daily"))
     assert not names_agree(col("playtime_min", "t"), col("player_id", "players"))
+
+
+def test_keys_counted_from_one_held_by_a_part_of_their_table_join_only_where_names_point():
+    """A table of some players (those in a guild) holds a sparse part of the player
+    numbers: small integers of any column still fall in it, so they are no evidence."""
+    n = 60
+    players = table("players", [column("player_id", [str(i) for i in range(1, n + 1)])], rows=n)
+    in_guilds = [str(i) for i in range(3, n + 1, 3)]
+    members = table(
+        "guild_members",
+        [column("player_id", in_guilds), column("role", ["a", "b"], counts=[10, 10])],
+        rows=len(in_guilds),
+    )
+    daily = table(
+        "player_daily",
+        [
+            column("player_id", [str(i) for i in range(1, 41)], counts=[2] * 40),
+            column("playtime_min", [str(i) for i in range(3, 46, 3)], counts=[5] * 15),
+        ],
+        rows=80,
+    )
+    for profile in (players, members, daily):
+        for c in profile.columns:
+            if c.name != "role":
+                c.type = "bigint"
+    found = {
+        (r.child_table, r.pairs[0].child, r.parent_table, r.pairs[0].parent)
+        for r in discover([players, members, daily], {}, no_query, measure=False).relationships
+    }
+    assert ("db.player_daily", "playtime_min", "db.guild_members", "player_id") not in found
+    assert ("db.guild_members", "player_id", "db.players", "player_id") in found
+    assert ("db.player_daily", "player_id", "db.players", "player_id") in found
+
+
+def test_a_sparse_part_of_a_counted_key_is_joined_where_a_name_points_at_it():
+    """The other side of the rule above: a reference named for the sparse key (a guild's
+    log of its members) still joins it; only the values alone are no evidence."""
+    n = 60
+    players = table("players", [column("player_id", [str(i) for i in range(1, n + 1)])], rows=n)
+    in_guilds = [str(i) for i in range(3, n + 1, 3)]
+    members = table("guild_members", [column("member_id", in_guilds)], rows=len(in_guilds))
+    logs = table(
+        "guild_logs",
+        [
+            column("member_id", in_guilds[:12], counts=[3] * 12),
+            column("playtime_min", [str(i) for i in range(3, 46, 3)], counts=[2] * 15),
+        ],
+        rows=36,
+    )
+    for profile in (players, members, logs):
+        for c in profile.columns:
+            c.type = "bigint"
+    found = {
+        (r.child_table, r.pairs[0].child, r.parent_table, r.pairs[0].parent)
+        for r in discover([players, members, logs], {}, no_query, measure=False).relationships
+    }
+    assert ("db.guild_logs", "member_id", "db.guild_members", "member_id") in found
+    assert ("db.guild_logs", "playtime_min", "db.guild_members", "member_id") not in found
 
 
 def test_columns_of_two_tables_holding_the_same_values_are_one_breakdown():

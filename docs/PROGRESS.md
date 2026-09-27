@@ -620,6 +620,8 @@
 | 로컬 실제 질문 골든 3건 다시 기록(1.2 병합 뒤) | 행을 하나씩 확인: During.per에 컬럼 이름 → 없는 테이블로 거절(S14), D7 리텐션의 옛 답 "모든 채널 0%"는 틀린 값 → 거절(S11), 환불 추이는 행이 같고 날짜 기준 노트 1개 추가. 원본은 docs/local/golden/live.before-1.2.json | 백업 파일로 되돌림 |
 | plan 부분집합 오라클 4건을 pending으로 게이트에 명시 | 4건 모두 earliest_partition을 지우면 인터프리터와 같아짐을 테스트가 매번 확인. plan 컴파일러는 라이브 경로에 없다. M3가 main을 병합할 때 resolve에 넣어 0으로 | test_plan_differential의 `_pending` 삭제 |
 | c521e91 배포(1.2 컴파일러 + 분석 + 확인 쿼리 상한 + 평가의 재질의 이유 + partition_bytes, 19:02Z). `deploy-app` 게이트 그대로(broadening 없음) | 루트 1418, lint, web 90, infra 31, e2e, rollback-check 17/17, model-smoke 12/12, 오라클 10k 옛 경로 6(가지치기 보류), plan 0(pending 4 제외) | `mise run rollback-to deployed-app <tree>` |
+| 재분석 후보 customer_01 v23, CSV v7을 승격하지 않고 폐기(링크 회귀) | diff-versions: CSV에 거짓 조인 3개(분·기간 숫자 → 일부 플레이어만 가진 번호 키), customer_01에서 재화 변동 테이블이 사용자 참조를 모두 잃음(작은 쪽 스케치가 큰 키 수준에서 2~4개만 남아 MIN_SHARED 3 근처에서 표본에 따라 갈림). p12-link(fda314e)로 수정: 세는 키의 희소한 부분도 세는 키, 얇은 스케치는 이름이 가리킬 때 부모에서 정확히 조회(스밀게이트 추정 20쌍, 부모 테이블 7개를 한 번 더 읽음) | 폐기 기록만 남고 파일은 그대로 |
+| c1fc002(얇은 스케치 정확 조회 시도)를 닫음 | p12-link가 이름 게이트와 측정을 붙여 같은 일을 한다. linkbench의 알려진 한계 테스트가 recall 0 → 1.0, precision 1.0 | – |
 | 재분석 후보를 승격한 뒤 되돌리는 명령(미리 적어 둠) | 승격은 바꾼 버전을 기록해, 그 버전을 다시 promote하면 된다 | `uv run python scripts/knoria_ops.py promote project-316b2e59f80a 22 --reason "rollback: candidate reverted"`, `... promote project-9546a7b3cec4 6 --reason "rollback: candidate reverted"`. 그 사이 다른 버전이 발행됐으면 `--force` 전에 diff-versions로 확인 |
 
 ### 하드코딩 점검 — 의미를 정하는 값·이름 목록
