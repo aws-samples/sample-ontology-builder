@@ -56,12 +56,15 @@ def join_elsewhere(
                 f"{period.end}의 {elsewhere.after}{_GRAIN_WORD[elsewhere.grain]} 뒤({after}~)는 "
                 "아직 없습니다. 끝난 기간으로 답하고 그렇다고 말하세요."
             )
-    child, subject, key = tie_or_refuse(
+    tied = tie_or_refuse(
         snapshot, rows.base.id, other.id, elsewhere.subject, counted, "행이 있는지 볼"
     )
+    child = tied.other
     alias = rows.names("h")
     keys: list[exp.Expression] = [exp.alias_(col(None, child), "k")]
-    on: list[exp.Expression] = [exp.EQ(this=col(alias, "k"), expression=rows.column(subject, key))]
+    on: list[exp.Expression] = [
+        exp.EQ(this=col(alias, "k"), expression=rows.column(tied.table, tied.column))
+    ]
     later: Note | str = ""
     if elsewhere.date:
         if elsewhere.of is None:
@@ -95,7 +98,7 @@ def join_elsewhere(
     found = exp.not_(exp.Is(this=col(alias, "k"), expression=exp.Null()))
     return Found(
         has=found if elsewhere.present else exp.Is(this=col(alias, "k"), expression=exp.Null()),
-        subject=subject,
+        subject=tied.entity,
         later=later,
     )
 

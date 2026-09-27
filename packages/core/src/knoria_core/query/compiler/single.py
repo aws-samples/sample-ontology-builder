@@ -170,8 +170,12 @@ class OneTable:
             self.snapshot, self.base.id, periods.id, during.per, self.counted, "기간을 이을"
         )
         if found:
-            child, subject, key = found
-            on.append(exp.EQ(this=col(alias, child), expression=self.rows.column(subject, key)))
+            on.append(
+                exp.EQ(
+                    this=col(alias, found.other),
+                    expression=self.rows.column(found.table, found.column),
+                )
+            )
         on += [
             exp.GTE(this=day, expression=as_day(periods, during.start, col(alias, during.start))),
             exp.LTE(
@@ -181,7 +185,11 @@ class OneTable:
         on += own_conditions(self.snapshot, periods.id, during.filters, alias)
         said = dict(
             column=labelled(self.snapshot, own.table, own.column),
-            whose=note("whose.same", subject=table_label(self.snapshot, found[1])) if found else "",
+            whose=(
+                note("whose.same", subject=table_label(self.snapshot, found.entity))
+                if found
+                else ""
+            ),
             periods=table_label(self.snapshot, periods.id),
             start=during.start,
             end=during.end,
@@ -227,11 +235,13 @@ class OneTable:
         conditions: list[exp.Expression] = []
         whose = note("all")
         if found:
-            child, subject, key = found
             conditions.append(
-                exp.EQ(this=col(alias, child), expression=self.rows.column(subject, key))
+                exp.EQ(
+                    this=col(alias, found.other),
+                    expression=self.rows.column(found.table, found.column),
+                )
             )
-            whose = note("whose.each", subject=table_label(self.snapshot, subject))
+            whose = note("whose.each", subject=table_label(self.snapshot, found.entity))
         conditions += own_conditions(self.snapshot, table.id, filters, alias)
         value = convert(table, column, col(alias, column))
         picked = fragment("max(:v)" if pick == "latest" else "min(:v)", v=value)
