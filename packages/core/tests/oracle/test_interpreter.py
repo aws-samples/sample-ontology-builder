@@ -244,9 +244,19 @@ def _pay(*measures, dimensions=None):
             Measure(label="비중", derive=Derived(op="share", of=0)),
             dimensions=(S.PAY_BY_PLATFORM,),
         ),
+        # AOS payers and iOS payers (as test_query_semantics asks it): one person paying
+        # on both is not two. Without their conditions they are one figure asked twice.
         _pay(
-            Measure(metric="dw.pay.payers", label="AOS"),
-            Measure(metric="dw.pay.payers", label="iOS"),
+            Measure(
+                metric="dw.pay.payers",
+                label="AOS",
+                filters=[Condition(table="dw.pay", column="platform", op="=", value="aos")],
+            ),
+            Measure(
+                metric="dw.pay.payers",
+                label="iOS",
+                filters=[Condition(table="dw.pay", column="platform", op="=", value="ios")],
+            ),
             Measure(label="합", derive=Derived(op="sum", of=0, other=1)),
         ),
     ],
@@ -591,3 +601,12 @@ def test_rules_come_before_gaps():
         ]
     }
     assert values(S.snapshot([pay]), spec, rows) == [(10.0,)]
+
+
+def test_two_measures_equal_but_for_their_labels_are_refused_as_phase_1_refuses_them():
+    spec = _pay(
+        Measure(metric="dw.pay.payers", label="AOS"),
+        Measure(metric="dw.pay.payers", label="iOS"),
+    )
+    with pytest.raises(Undefined, match=r"measures\.twice"):
+        interpret(S.PAYING, spec, S.PAY_ROWS)

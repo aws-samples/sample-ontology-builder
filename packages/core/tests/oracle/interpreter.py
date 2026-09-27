@@ -128,8 +128,9 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # another table's axis meets it on). A same-table denominator of another date is
 # counted on its own date. On a parent table's date (a signup month) it is that column,
 # joined, and no axis.
-# D13 A gap measure's time is resolved as any figure's (§2.1), its `by` column standing in
-# for "the table's only time column"; the previous row is the subject's previous
+# D13 A gap measure's time is resolved as any figure's (§2.1): its `by` column is not the
+# period's date where the table has two (asked, as phase 1 does, C7); the previous row is
+# the subject's previous
 # row among the rows the rules and conditions keep, before the period (lookback) and
 # before the breakdown. A row of NULL subject has no previous row. count counts the gaps.
 # D14 = P1 (decided) Period.column must name a time column of a measured table (a
@@ -144,6 +145,9 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # refused; a period of one day is one day.
 # D17 (O6, compiler/fields.py) A derived figure takes no filters, rows_in or window of its
 # own in phase 1 (they belong on the figure it derives from): refused.
+# D18 = C7 (decided) The interpreter refuses strictly what phase 1 refuses of the fields
+# it reads: two measures equal but for their labels, a rows_in condition on another
+# table than its own.
 
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
@@ -587,11 +591,12 @@ def _as_conditions(table: str, filters: Iterable[Filter]) -> list[Condition]:
 
 
 def resolve_time(
-    data: Data, spec: QuerySpec, table_id: str, *, metric_time: str | None, gap_by: str | None
+    data: Data, spec: QuerySpec, table_id: str, *, metric_time: str | None
 ) -> tuple[str | None, list[str]]:
     """§2.1: metric time_column -> Period.column -> the time bucket dimension of the same
-    table -> the snapshot's day -> the table's only time column (a gap's `by`, D13).
-    Returns (column, candidates when ambiguous)."""
+    table -> the snapshot's day -> the table's only time column (a gap's `by` is not one:
+    of two dates, which the period is on is asked, D13, C7). Returns (column, candidates
+    when ambiguous)."""
     t = data.table(table_id)
     if metric_time:
         data.column(table_id, metric_time)
@@ -609,8 +614,6 @@ def resolve_time(
         return None, own
     if snapshot_day(t):
         return snapshot_day(t), []
-    if gap_by:
-        return gap_by, []
     return meant_date(t)
 
 
@@ -702,9 +705,7 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
         data.column(table, m.gap.by)
         data.column(table, m.gap.per)
         column = None
-    time, candidates = resolve_time(
-        data, spec, table, metric_time=metric_time, gap_by=m.gap.by if m.gap else None
-    )
+    time, candidates = resolve_time(data, spec, table, metric_time=metric_time)
     figure = Figure(
         index=i,
         label=m.label,
@@ -808,7 +809,8 @@ class Presence:
         self.mine = self._tie(counted, subject)
         theirs = self._tie(other, subject)
         for c in rows_in.filters:
-            if not data.reaches(other, c.table):
+            # D18 (C7): a rows_in's conditions are on its own table's columns (phase 1).
+            if c.table != other:
                 raise Undefined("rows_in.filter_table", c.table)
         kept = [
             r
@@ -1186,7 +1188,16 @@ def interpret(
         return funnel_answer(ctx)
     if not spec.measures:
         raise Undefined("measures.none")
+    _refuse_twice_asked(spec)
     return aggregated_answer(ctx)
+
+
+def _refuse_twice_asked(spec: QuerySpec) -> None:
+    """D18 (C7): two measures that differ only in their label are one figure asked twice;
+    phase 1 refuses them (a comparison of groups is a breakdown), and so does this."""
+    computed = [m.model_dump(exclude={"label"}) for m in spec.measures]
+    if any(m in computed[:i] for i, m in enumerate(computed)):
+        raise Undefined("measures.twice", "measures equal but for their labels")
 
 
 def spec_conditions(spec: QuerySpec) -> Iterable[Condition]:
@@ -1244,6 +1255,11 @@ def _check_period_column(ctx: Context, figures: list[Figure]) -> None:
         raise Undefined("period.column_not_time", f"{ref.table}.{ref.column}")
     if not any(f.table == ref.table and f.time == ref.column for f in figures):
         raise Undefined("period.column_unused", f"{ref.table}.{ref.column}")
+    for f in figures:
+        # D18 (C7, O5): a metric of its own date on that table would not use it, beside
+        # a figure that does: refused as phase 1 refuses it, not left unused for one.
+        if f.own_date and f.table == ref.table and f.own_date != ref.column:
+            raise Undefined("period.column_unused", f"{f.label}: {f.own_date}")
 
 
 def aggregated_answer(ctx: Context) -> Answer:
