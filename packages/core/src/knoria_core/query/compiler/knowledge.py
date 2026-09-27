@@ -17,7 +17,7 @@ from knoria_core.knowledge.model import (
 )
 from knoria_core.knowledge.sql import condition
 from knoria_core.query.compiler.result import CompileError
-from knoria_core.query.spec import Condition, Measure, QuerySpec
+from knoria_core.query.spec import Condition, Measure, Period, QuerySpec
 from knoria_core.sqltree import column as col
 
 # A label longer than this is a description written as a label: the table's name reads better.
@@ -112,13 +112,24 @@ def period_column(
     partition). A table of several dates and none of these: asked which, not guessed."""
     if metric and metric.time_column:
         return metric.time_column
-    named = spec.period.column if spec.period else None
+    grained = [d.column for d in spec.dimensions if d.time_grain and d.table == table.id]
+    return date_of(snapshot, table, spec.period, grained[0] if grained else None)
+
+
+def date_of(
+    snapshot: KnowledgeSnapshot,
+    table: TableKnowledge,
+    period: Period | None,
+    grained: str | None = None,
+) -> str | None:
+    """The date the rows of `table` are in a period by: the one the question named, the
+    date they are broken down by, the day a snapshot was taken, the table's one date."""
+    named = period.column if period else None
     if named and named.table == table.id:
         has_column(snapshot, table.id, named.column)
         return named.column
-    grained = [d.column for d in spec.dimensions if d.time_grain and d.table == table.id]
-    if grained and grained[0]:
-        return grained[0]
+    if grained:
+        return grained
     if table.role == "snapshot" and table.temporal_partition_keys:
         return table.temporal_partition_keys[0]
     dates = _dates(table)

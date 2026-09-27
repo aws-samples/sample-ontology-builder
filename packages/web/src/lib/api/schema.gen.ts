@@ -3812,6 +3812,13 @@ export interface components {
              * @default 1
              */
             after: number;
+            /**
+             * Within
+             * @description 그 테이블의 행을 질문 기간 안에서만 볼지(question), 기간과 상관없이 볼지(ever: 한 번이라도 구매한). 다음 기간(date)을 볼 때는 쓰지 않는다
+             * @default question
+             * @enum {string}
+             */
+            within: "question" | "ever";
         };
         /**
          * ScopeInput

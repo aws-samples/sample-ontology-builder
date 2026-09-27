@@ -63,6 +63,10 @@ export default {
     inherited: '{{table}}에서 {{rule}}인 대상의 행은 집계에서 뺐습니다.',
     hidden_rule: '볼 권한이 없는 기준으로 정해진 행도 규칙대로 집계에서 뺐습니다.',
   },
+  rows_in: {
+    within: '{{other}}의 행은 질문 기간({{start}}~{{end}}) 안의 것만 봤습니다.',
+    ever: '{{other}}의 행은 기간과 상관없이 모두 봤습니다.',
+  },
   membership: {
     has: '{{other}}에{{later}} 행이 있는 {{subject}}만 셌습니다.',
     lacks: '{{other}}에{{later}} 행이 없는 {{subject}}만 셌습니다.',

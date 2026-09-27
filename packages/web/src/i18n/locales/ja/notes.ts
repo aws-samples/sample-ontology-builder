@@ -46,6 +46,10 @@ export default {
     inherited: '{{table}}で{{rule}}の対象の行は集計から除きました。',
     hidden_rule: '閲覧権限のない基準で決まる行も、ルールどおり集計から除きました。',
   },
+  rows_in: {
+    within: '{{other}}の行は質問期間（{{start}}〜{{end}}）内のものだけを見ました。',
+    ever: '{{other}}の行は期間に関係なくすべて見ました。',
+  },
   membership: {
     has: '{{other}}に{{later}}行がある{{subject}}だけを数えました。',
     lacks: '{{other}}に{{later}}行がない{{subject}}だけを数えました。',

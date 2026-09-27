@@ -311,11 +311,13 @@ class OneTable:
             if dimension.rows_in:
                 # Two groups, those with rows in the other table and those without.
                 both = dimension.rows_in.model_copy(update={"present": True})
-                found = join_elsewhere(self.rows, both, self.counted)
+                found = join_elsewhere(self.rows, both, self.counted, self.spec.period)
                 self._output(two_groups(found), name)
                 self.positions.append(len(self.group))
                 other = table_label(self.snapshot, dimension.rows_in.table)
                 self.notes.append(note("groups.elsewhere", label=dimension.label, other=other))
+                if found.said:
+                    self.notes.append(found.said)
                 continue
             if not dimension.column:
                 raise CompileError(f"{dimension.label}: 나눌 컬럼이 없습니다.")
@@ -437,6 +439,8 @@ class OneTable:
                         later=found.later,
                     )
                 )
+                if found.said:
+                    self.notes.append(found.said)
             if measure.window:
                 kept, said = self.window(measure.window)
                 own.append(kept)
@@ -561,6 +565,8 @@ class OneTable:
             subject = table_label(self.snapshot, found.subject)
             code = "membership.has" if rows_in.present else "membership.lacks"
             self.notes.append(note(code, other=other, subject=subject, later=found.later))
+            if found.said:
+                self.notes.append(found.said)
         for window in spec.windows:
             # Each row's own period: its date from its anchor's date (a purchase from signup).
             kept_rows, said = self.window(window)
