@@ -24,6 +24,8 @@ from knoria_core.query.plan.nodes import (
     DerivedFigure,
     EveryPartition,
     Filter,
+    Funnel,
+    FunnelRows,
     Gaps,
     GrainKey,
     InnerRows,
@@ -710,6 +712,8 @@ class _Lowering:
 class _Rel:
     query: exp.Query
     columns: tuple[str, ...]
+    # Named queries the relation reads (a funnel's rows and steps), set on the whole.
+    ctes: tuple[tuple[str, exp.Query], ...] = ()
 
 
 def _named(names: list[str] | tuple[str, ...], alias: str | None = None) -> list[exp.Expr]:
@@ -741,6 +745,8 @@ def _relation(ctx: _Lowering, node: Relation) -> _Rel:
         return _Rel(query, parts[0].columns)
     if isinstance(node, Meet):
         return _met(ctx, node)
+    if isinstance(node, Funnel):
+        return _funnel(ctx, node)
     if isinstance(node, TimeSpine):
         return _spine(ctx, node)
     if isinstance(node, Window):
@@ -1124,6 +1130,127 @@ def _met(ctx: _Lowering, meet: Meet) -> _Rel:
     return _Rel(exp.Select(expressions=_named(shown)).from_(below), shown)
 
 
+def _funnel_rows(ctx: _Lowering, rows: FunnelRows) -> exp.Select:
+    """A table's rows the steps read, each numbered apart from the others of its subject
+    (by its verified key, else by what the steps read of it)."""
+    q = _Query(ctx.names, drop_hidden=ctx.drop_hidden)
+    source = _rows(q, rows.rows)
+    ctx.reads |= q.reads
+    number_of = exp.Window(
+        this=exp.RowNumber(),
+        partition_by=[q.ref(rows.apart)] if rows.apart is not None else [],
+        order=exp.Order(
+            expressions=[
+                exp.Ordered(this=cast(q.ref(c), "VARCHAR"), nulls_first=False)
+                for c in rows.identity
+            ]
+        ),
+    )
+    query = exp.Select(
+        expressions=[*(aliased(q.ref(c), c.name) for c in rows.columns), aliased(number_of, "rid")]
+    ).from_(source)
+    for join in q.joins:
+        query = query.join(join)
+    kept = all_of(q.where)
+    return query.where(kept) if kept is not None else query
+
+
+def _funnel(ctx: _Lowering, funnel: Funnel) -> _Rel:
+    """Each step, of each subject its first row at or after the step before's moment
+    (its day, for a step written as a day) that no earlier step of the table took, after
+    a repeated step strictly (D7); counted, each over the first step's count."""
+    ctes: list[tuple[str, exp.Query]] = []
+    numbered = []
+    for rows in funnel.tables:
+        name = ctx.names("r")
+        ctes.append((name, _funnel_rows(ctx, rows)))
+        numbered.append(name)
+    steps: list[str] = []
+    for n, step in enumerate(funnel.steps):
+        alias = ctx.names("t")
+
+        def ref(c: BoundColumn, alias: str = alias) -> exp.Column:
+            return col(alias, c.name)
+
+        where: list[exp.Expr] = [exp.not_(exp.Is(this=ref(step.subject), expression=exp.Null()))]
+        where += [compare(p, ref(p.column)) for p in step.filters]
+        if step.period is not None:
+            p = step.period
+            where.append(in_period(p.column, ref(p.column), p.start, p.end))
+        moment = _moment(step.time, ref(step.time))
+        by_day = step.time.type.lower().startswith("date")
+        key = cast(ref(step.subject), "VARCHAR")
+        first = moment
+        joins: dict[str, list[exp.Expr]] = {}
+        if n:
+            prior = steps[n - 1]
+            if by_day:
+                since = fragment("CAST(:s AS DATE)", s=col(prior, "s"))
+                after: exp.Expr = exp.GTE(this=cast(ref(step.time), "DATE"), expression=since)
+                first = fragment("greatest(:f, :s)", f=moment, s=col(prior, "s"))
+            else:
+                after = exp.GTE(this=moment.copy(), expression=col(prior, "s"))
+            joins[prior] = [exp.EQ(this=key.copy(), expression=col(prior, "k")), after]
+        for j, earlier in enumerate(steps):
+            if funnel.steps[j].rows != step.rows:
+                continue
+            on = joins.setdefault(earlier, [exp.EQ(this=key.copy(), expression=col(earlier, "k"))])
+            on.append(exp.NEQ(this=col(alias, "rid"), expression=col(earlier, "r")))
+            if j in step.again:
+                # The step again: strictly after it (another day, for a day).
+                on.append(
+                    exp.GT(
+                        this=cast(ref(step.time), "DATE"),
+                        expression=fragment("CAST(:s AS DATE)", s=col(earlier, "s")),
+                    )
+                    if by_day
+                    else exp.GT(this=moment.copy(), expression=col(earlier, "s"))
+                )
+        order = exp.Order(
+            expressions=[exp.Ordered(this=first.copy()), exp.Ordered(this=col(alias, "rid"))]
+        )
+        picked = exp.select(
+            exp.alias_(key, "k"),
+            exp.alias_(first, "s"),
+            exp.alias_(col(alias, "rid"), "r"),
+            exp.alias_(
+                exp.Window(this=exp.RowNumber(), partition_by=[key.copy()], order=order), "n"
+            ),
+        ).from_(exp.to_table(numbered[step.rows]).as_(alias))
+        for cte, on in joins.items():
+            picked = picked.join(exp.to_table(cte), on=all_of(on))
+        kept = all_of(where)
+        assert kept is not None
+        name = ctx.names("f")
+        reached = exp.select(col(None, "k"), col(None, "s"), col(None, "r")).from_(
+            subquery(picked.where(kept), ctx.names("q"))
+        )
+        ctes.append((name, reached.where(exp.EQ(this=col(None, "n"), expression=number(1)))))
+        steps.append(name)
+    counts: exp.Query = exp.select(
+        aliased(number(1), "i"),
+        aliased(string(funnel.steps[0].label), "label"),
+        exp.alias_(fragment("count(*)"), "n"),
+    ).from_(exp.to_table(steps[0]))
+    for i, (step, name) in enumerate(zip(funnel.steps, steps, strict=True)):
+        if i == 0:
+            continue
+        counts = exp.union(
+            counts,
+            exp.select(
+                aliased(number(i + 1), "i"),
+                aliased(string(step.label), "label"),
+                exp.alias_(fragment("count(*)"), "n"),
+            ).from_(exp.to_table(name)),
+            distinct=False,
+        )
+    share = fragment("CAST(n AS DOUBLE) / nullif(first_value(n) OVER (ORDER BY i), 0)")
+    query = exp.select(
+        col(None, "i"), col(None, "label"), col(None, "n"), aliased(share, "share")
+    ).from_(subquery(counts, ctx.names("c")))
+    return _Rel(query, ("i", "label", "n", "share"), tuple(ctes))
+
+
 def _covered(
     f: SpineFigure | Coverage, bucket_day: exp.Expr, taken: dict[str, str], grain: str
 ) -> exp.Expr | None:
@@ -1242,4 +1369,7 @@ def _shown(ctx: _Lowering, shown: Project) -> exp.Select:
             raise PlanBug("bug.node", node="Project", detail=f"{o.name} is no column below")
         items.append(aliased(cast(col(None, o.value), o.sql_type), o.name))
     items += _named(shown.carried)
-    return exp.Select(expressions=items).from_(source)
+    query = exp.Select(expressions=items).from_(source)
+    for name, cte in below.ctes:
+        query = query.with_(name, as_=cte)
+    return query

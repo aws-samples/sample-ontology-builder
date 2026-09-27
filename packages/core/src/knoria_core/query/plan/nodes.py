@@ -752,8 +752,56 @@ class Keep(Part):
         _answers_only(self.input, self)
 
 
-Relation = Project | Combine | Meet | TimeSpine | Window | Trim | Rows | Derive | Rank | Keep
-_RELATIONS = (Project, Combine, Meet, TimeSpine, Window, Trim, Rows, Derive, Rank, Keep)
+@dataclass(frozen=True, kw_only=True)
+class FunnelRows(Part):
+    """One table's rows a funnel's steps read (D7): its rules, the question's conditions
+    and period, each row told apart (`identity`: the verified key, else what the steps
+    read of it)."""
+
+    rows: Plan
+    table: BoundTable
+    columns: tuple[BoundColumn, ...]
+    identity: tuple[BoundColumn, ...]
+    apart: BoundColumn | None
+
+
+@dataclass(frozen=True, kw_only=True)
+class FunnelStep(Part):
+    """A step: the first row of `rows` (a FunnelRows by index) the filters keep, of each
+    subject, at or after the step before's moment, not a row an earlier step took; after
+    `again` (earlier steps of the same rows alike) strictly."""
+
+    label: str
+    rows: int
+    subject: BoundColumn
+    time: BoundColumn
+    filters: tuple[BoundPredicate, ...]
+    period: InPeriod | None
+    again: tuple[int, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
+class Funnel(Part):
+    """How many subjects reach each step, each after the one before (D7): one row a
+    step (its place, its label, how many, their share of the first step's)."""
+
+    tables: tuple[FunnelRows, ...]
+    steps: tuple[FunnelStep, ...]
+
+    def __post_init__(self) -> None:
+        if len(self.steps) < 2:
+            _refuse(self, "a funnel is of two steps or more")
+        for n, s in enumerate(self.steps):
+            if not 0 <= s.rows < len(self.tables):
+                _refuse(self, "a step reads one of the funnel's tables")
+            if any(j >= n for j in s.again):
+                _refuse(self, "a step repeats a step before it")
+
+
+Relation = (
+    Project | Combine | Meet | TimeSpine | Window | Trim | Rows | Derive | Rank | Keep | Funnel
+)
+_RELATIONS = (Project, Combine, Meet, TimeSpine, Window, Trim, Rows, Derive, Rank, Keep, Funnel)
 
 Plan = (
     Scan
@@ -774,6 +822,7 @@ Plan = (
     | Derive
     | Rank
     | Keep
+    | Funnel
 )
 
 

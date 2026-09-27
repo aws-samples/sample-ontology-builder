@@ -25,6 +25,7 @@ from knoria_core.query.plan.check import (
 from knoria_core.query.plan.cost import QUESTION_SCAN_BUDGET_BYTES, Cost, check_i15, estimate
 from knoria_core.query.plan.derived import made_after, plan_derived
 from knoria_core.query.plan.errors import PlanBug, PlanRefusal, ResolveError, Unsupported
+from knoria_core.query.plan.funnel import plan_funnel
 from knoria_core.query.plan.lower import LOOKBACK_ONLY, lower
 from knoria_core.query.plan.nodes import Filter, Limit, Part, Plan, Sort, TimeSpine, walk
 from knoria_core.query.plan.periods import LOCAL_ZONE, today
@@ -116,7 +117,10 @@ def compile_plan(
     partition of each table (of the table when it has none), the profiles', which the
     reads are estimated with and refused over `budget_bytes` (I15)."""
     bound = resolve(snapshot, spec, today=today_is or today(), question=question)
-    plan = plan_derived(bound) if made_after(bound) else plan_single(bound)
+    if bound.steps:
+        plan: Plan = plan_funnel(bound)
+    else:
+        plan = plan_derived(bound) if made_after(bound) else plan_single(bound)
     check_plan(plan, bound)
     if rewrite:
         plan = share_scans(plan)

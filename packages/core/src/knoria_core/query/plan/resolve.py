@@ -42,6 +42,7 @@ from knoria_core.query.plan.bound import (
     BoundRule,
     BoundSpan,
     BoundSpec,
+    BoundStep,
     BoundTable,
     BoundTopPerGroup,
     DateForm,
@@ -141,7 +142,7 @@ _NOT_DERIVED = (
 
 
 def _unplanned(spec: QuerySpec) -> None:
-    for name in ("during", "windows", "funnel"):
+    for name in ("during", "windows"):
         if getattr(spec, name):
             raise Unsupported("plan.unplanned", field=name)
     for i, m in enumerate(spec.measures):
@@ -846,6 +847,8 @@ def resolve(
     if not spec.answerable:
         raise ResolveError("answer.unanswerable", reason=spec.reason or "답할 수 없는 질문입니다.")
     _unplanned(spec)
+    if spec.funnel is not None:
+        return _funnel(snapshot, spec, today, question)
     if not (spec.measures or spec.dimensions):
         raise ResolveError("answer.nothing")
     computed = [m.model_dump(exclude={"label"}) for m in spec.measures]
@@ -973,6 +976,103 @@ def _next_period_held(p: BoundRowsIn, period: BoundPeriod | None) -> None:
         raise ResolveError(
             "rows_in.not_yet", table=p.other.label or p.other.id, newest=str(p.other.newest)
         )
+
+
+# ======================================================================================
+# A funnel (D7): how many subjects reach each step, each after the one before
+# ======================================================================================
+
+
+def _written(table: str, conditions: Sequence[Condition]) -> tuple[str, frozenset[Any]]:
+    """A step's rows as written alike (D7): `=` of a list and `in` the same, `!=` of a
+    list and `not in`, one value a list of one, values in any order."""
+    found = set()
+    for c in conditions:
+        op = c.op
+        values: tuple[str, ...]
+        if op in ("=", "in", "!=", "not in"):
+            op = "in" if op in ("=", "in") else "not in"
+            values = tuple(sorted(set(c.value if isinstance(c.value, list) else [c.value])))
+        else:
+            values = tuple(c.value) if isinstance(c.value, list) else (c.value,)
+        found.add((c.table, c.column, op, values))
+    return table, frozenset(found)
+
+
+def _funnel(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, today: date, question: str | None
+) -> BoundSpec:
+    funnel = spec.funnel
+    assert funnel is not None
+    extra = [
+        name
+        for name, value in (
+            ("measures", spec.measures),
+            ("dimensions", spec.dimensions),
+            ("rows_in", spec.rows_in),
+            ("top", spec.top),
+            ("top_per_group", spec.top_per_group),
+            ("compare", spec.compare),
+            ("offset", spec.offset),
+        )
+        if value
+    ]
+    if extra:
+        raise ResolveError("funnel.fields", fields=", ".join(extra))
+    steps = []
+    written = []
+    for i, s in enumerate(funnel.steps):
+        table = _table(snapshot, s.table or funnel.table)
+        subject = s.subject or funnel.subject
+        time = s.time or (funnel.time if table.id == funnel.table else None)
+        if time is None:
+            raise ResolveError("funnel.step_time", step=s.label)
+        for c in s.filters:
+            if c.table != table.id:
+                raise ResolveError("funnel.step_filter", step=s.label, table=table.id)
+        written.append(_written(table.id, s.filters))
+        steps.append(
+            BoundStep(
+                label=s.label,
+                table=bound_table(table),
+                subject=bound_column(table, subject),
+                time=bound_column(table, time),
+                filters=tuple(_condition(snapshot, table.id, c) for c in s.filters),
+                again=tuple(j for j in range(i) if written[j] == written[i]),
+                source=f"funnel.steps[{i}]",
+            )
+        )
+    tables = list(dict.fromkeys(s.table.id for s in steps))
+    for c in spec.filters:
+        if c.table not in tables:
+            raise ResolveError("funnel.filter_table", table=c.table)
+    counted = [_table(snapshot, t) for t in tables]
+    period = _period(snapshot, spec, counted, today, question)
+    if period is not None and period.column is not None:
+        named = period.column
+        if not any(s.time.table.id == named.table.id and s.time.name == named.name for s in steps):
+            raise ResolveError(
+                "period.column_unused",
+                column=named.label,
+                measure="funnel",
+                own=steps[0].time.label,
+            )
+    filters = tuple(
+        (f"filters[{i}]", _condition(snapshot, c.table, c)) for i, c in enumerate(spec.filters)
+    )
+    return BoundSpec(
+        tables=tuple(bound_table(t) for t in counted),
+        measures=(),
+        dimensions=(),
+        filters=filters,
+        period=period,
+        rules=tuple((t.id, table_rules(snapshot, t)) for t in counted),
+        top=None,
+        lowest=False,
+        offset=0,
+        set_fields=set_fields(spec),
+        steps=tuple(steps),
+    )
 
 
 # ======================================================================================
