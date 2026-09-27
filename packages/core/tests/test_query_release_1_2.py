@@ -633,3 +633,28 @@ def test_rows_elsewhere_asked_with_no_period_are_read_on_that_table_s_newest_par
     assert "rows_in.latest" in [n.code for n in compile_spec(PRESENCE_SHOP, newest).notes]
     ever = newest.model_copy(update={"rows_in": [RowsIn(table="s.visits", within="ever")]})
     assert run(PRESENCE_SHOP, ever, PRESENCE_ROWS) == [(2,)]
+
+
+def test_a_snapshot_s_group_of_no_row_on_the_last_day_is_still_a_group_of_0():
+    tiers = table(
+        "s.tiers",
+        [
+            column("taken_on", "string", "time", partition_key=True),
+            column("subject_id", "string", "identifier"),
+            column("tier", "string", "code"),
+        ],
+        role="snapshot",
+        temporal_partition_keys=["taken_on"],
+        latest_partition={"taken_on": "2026-07-02"},
+        key_columns=["taken_on", "subject_id"],
+        key_verified=True,
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="s.tiers", aggregation="count", label="대상")],
+        dimensions=[Dimension(table="s.tiers", column="tier", label="등급")],
+        period=JULY,
+    )
+    rows = {"s.tiers": [("2026-07-01", "a", "gold"), ("2026-07-02", "b", "silver")]}
+    # Counted on the period's last day, grouped over every day's rows.
+    assert sorted(run(snapshot([tiers]), spec, rows)) == [("gold", 0), ("silver", 1)]

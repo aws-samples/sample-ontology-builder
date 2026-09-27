@@ -681,7 +681,10 @@ class OneTable:
                     )
             else:
                 value, kept = self.ad_hoc(measure, own), own
-            counted.append(None if metric and self._denominator(index) else kept)
+            # A snapshot's count reads the last day of its period, but the groups are of
+            # every day's rows (a group of none that day counts 0).
+            chosen = [c for c in kept if c is not last]
+            counted.append(None if metric and self._denominator(index) else chosen)
             self.select.append(aliased(self.when_empty(index, value, kept), f"m{index}"))
         if counted and all(counted):
             # Every figure keeps to rows of its own: a group none of them counts is no group
