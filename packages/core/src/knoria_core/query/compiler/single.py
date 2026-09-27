@@ -45,6 +45,7 @@ from knoria_core.query.compiler.empty import (
 )
 from knoria_core.query.compiler.knowledge import (
     denominator,
+    earliest_day,
     has_column,
     join_path,
     labelled,
@@ -771,10 +772,19 @@ class OneTable:
             )
             if self._snapshot_key() and summed:
                 self.notes.append(note("period.snapshot"))
-            newest = newest_day(base)
+            newest, earliest = newest_day(base), earliest_day(base)
             if newest and start > newest:
                 self.notes.append(
                     note("period.no_data", start=str(start), end=str(end), newest=str(newest))
+                )
+            if earliest and end < earliest:
+                # Before the table's first partition: nothing there is known, not 0.
+                self.notes.append(
+                    note(
+                        "empty.before_earliest",
+                        table=table_label(self.snapshot, base.id),
+                        earliest=str(earliest),
+                    )
                 )
         elif base.latest_partition and any(
             d.time_grain

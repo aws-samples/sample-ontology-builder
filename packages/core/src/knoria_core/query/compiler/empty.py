@@ -14,7 +14,8 @@ Over a calendar (post.py), how many of the periods read each snapshot was taken 
 counted in the query and said from its rows (result.Taken); elsewhere a snapshot's periods
 without one are said to be empty if there are any.
 
-A limitation, accepted: the knowledge holds a table's newest day, not its first, so a
+A table's first day is known only as its first dated partition (`earliest_partition`):
+a period before it is not covered, and says so. A limitation, accepted: without it, a
 period before a table's first data is taken to be covered, and a count or sum there is 0,
 not empty (a table whose rows start in March has January and February as 0).
 """
@@ -25,7 +26,7 @@ from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from knoria_core.query.compiler.dates import grain_of, grain_start, partitions_within
-from knoria_core.query.compiler.knowledge import metric_of, newest_day, table_label
+from knoria_core.query.compiler.knowledge import earliest_day, metric_of, newest_day, table_label
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Dimension, Period
 from knoria_core.sqltree import (
@@ -117,15 +118,22 @@ class Covered:
                         note("empty.snapshot", table=table_label(self.snapshot, table_id))
                     )
             return exp.not_(exp.Is(this=col(alias, "d"), expression=exp.Null()))
-        newest = newest_day(table)
-        if newest is None or self.period is None or self.period.end <= newest:
+        if self.period is None:
             return None
-        said = note(
-            "empty.after_newest", table=table_label(self.snapshot, table_id), newest=str(newest)
-        )
-        if said not in self.notes:
-            self.notes.append(said)
-        return exp.LTE(this=bucket.copy(), expression=_day(newest))
+        kept: list[exp.Expression] = []
+        newest, earliest = newest_day(table), earliest_day(table)
+        if newest is not None and self.period.end > newest:
+            kept.append(exp.LTE(this=bucket.copy(), expression=_day(newest)))
+        if earliest is not None and (self.before or self.period.start) < earliest:
+            # A period ending before the first partition: the one it starts in is covered.
+            first = grain_start(earliest, self.grain, 0)
+            kept.append(exp.GTE(this=bucket.copy(), expression=_day(first)))
+        for said in outside(
+            self.snapshot, table_id, self.before or self.period.start, self.period.end
+        ):
+            if said not in self.notes:
+                self.notes.append(said)
+        return all_of(kept)
 
     def _read(self, table: TableKnowledge, key: str) -> list[exp.Expression]:
         """The partitions of the days a period of the calendar is covered by: the periods
@@ -157,11 +165,29 @@ def period_covered(
     snapshot: KnowledgeSnapshot, table_id: str | None, period: Period | None
 ) -> bool:
     """Whether the table's data reaches the question's period: not when the period starts
-    after the newest day the knowledge holds of it (a group or a total of no time)."""
+    after the newest day the knowledge holds of it, or ends before its first partition
+    (a group or a total of no time)."""
     if period is None or table_id in (None, "over"):
         return True
-    newest = newest_day(snapshot.table(table_id))
-    return newest is None or period.start <= newest
+    table = snapshot.table(table_id)
+    newest, earliest = newest_day(table), earliest_day(table)
+    return (newest is None or period.start <= newest) and (
+        earliest is None or period.end >= earliest
+    )
+
+
+def outside(snapshot: KnowledgeSnapshot, table_id: str, start: date, end: date) -> list[Note]:
+    """What is said of the days from `start` to `end` the table's data does not cover:
+    those after its newest day, and those before its first partition."""
+    table = snapshot.table(table_id)
+    newest, earliest = newest_day(table), earliest_day(table)
+    label = table_label(snapshot, table_id)
+    said = []
+    if newest is not None and end > newest:
+        said.append(note("empty.after_newest", table=label, newest=str(newest)))
+    if earliest is not None and start < earliest:
+        said.append(note("empty.before_earliest", table=label, earliest=str(earliest)))
+    return said
 
 
 def when_empty(

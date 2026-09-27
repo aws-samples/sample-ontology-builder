@@ -105,6 +105,8 @@ export default {
       '{{measure}}: {{table}}は毎日のスナップショットで、{{start}}〜{{end}}の{{all}}のうちスナップショットがあるのは{{taken}}だけのため、{{window}}の移動平均を出せません。日付ごとの値か、より短い期間で聞いてください。',
     after_newest:
       '{{table}}のデータは{{newest}}までのため、それ以降の期間の値は0ではなく空欄です。',
+    before_earliest:
+      '{{table}}のデータは{{earliest}}からのため、それ以前の期間の値は0ではなく空欄です。',
   },
   shift: {
     previous: '直前の期間は{{start}}〜{{end}}で計算しました。',

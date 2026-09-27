@@ -79,11 +79,13 @@ LAST_DAY_AGGREGATIONS = frozenset({"count"})
 # count_distinct are 0 and avg, min, max are NULL; where it does not, NULL. Coverage
 # ends at the knowledge's newest day (`latest_partition`, else `newest_date`), and only
 # when the question has a period; a snapshot read along its day covers only the buckets
-# holding one of its days (a partition). The knowledge has no first day: a bucket before
-# the data is covered (accepted limitation). A group of no time bucket (a country beside
-# another table's figure, a figure's own filter, a total) is read by the same rule, the
-# question's period its bucket (no period: covered), decided (§2.3 빈 값과 0). A sum over
-# rows whose values are all NULL is NULL on every path (decided, C5). Open, and the only
+# holding one of its days (a partition). Coverage starts at the first partition the
+# knowledge holds (`earliest_partition`), with a period: a bucket ending before it is not
+# covered. Without it a bucket before the data is covered (accepted limitation). A group
+# of no time bucket (a country beside another table's figure, a figure's own filter, a
+# total) is read by the same rule, the question's period its bucket (no period: covered),
+# decided (§2.3 빈 값과 0). A sum over rows whose values are all NULL is NULL on every
+# path (decided, C5). Open, and the only
 # loose cells: with no period, a bucket before the first bucket with rows (outside the
 # calendar) is BEFORE (0 or NULL). A derived figure over a loose cell is computed both
 # ways and either is accepted.
@@ -784,6 +786,13 @@ def coverage_end(t: TableKnowledge) -> date | None:
     return day(t.newest_date) if t.newest_date else None
 
 
+def coverage_start(t: TableKnowledge) -> date | None:
+    """D6: the first day the knowledge says the table holds (its first partition)."""
+    if t.temporal_partition_keys and t.earliest_partition.get(t.temporal_partition_keys[0]):
+        return day(t.earliest_partition[t.temporal_partition_keys[0]])
+    return None
+
+
 def pinned_rows(
     data: Data, table_id: str, period_on: str | None, bucketed: frozenset = frozenset()
 ) -> list[dict]:
@@ -1409,8 +1418,10 @@ def aggregated_answer(ctx: Context) -> Answer:
         day_col = snapshot_day(t)
         if day_col is not None and _bucket_column(dims[t_i], f, data.readings) == day_col:
             return any(within.holds(day(r.get(day_col))) for r in data.rows[f.table])
-        end = coverage_end(t) if ctx.period is not None else None
-        return end is None or b <= end
+        if ctx.period is None:
+            return True
+        end, start = coverage_end(t), coverage_start(t)
+        return (end is None or b <= end) and (start is None or bucket_end(b, grain) >= start)
 
     def timed(f: Figure, key: tuple) -> bool:
         """The key's time bucket buckets the figure (on its period's date or another)."""
@@ -1431,8 +1442,11 @@ def aggregated_answer(ctx: Context) -> Answer:
         """D6 (F2) for a group of no time bucket: its bucket is the question's period."""
         if "missing_as_zero" in data.readings or ctx.period is None:
             return True
-        end = coverage_end(data.table(f.table))
-        return end is None or ctx.period.start <= end
+        t = data.table(f.table)
+        end, start = coverage_end(t), coverage_start(t)
+        return (end is None or ctx.period.start <= end) and (
+            start is None or ctx.period.end >= start
+        )
 
     def no_rows(f: Figure, key: tuple) -> Any:
         """D6 (F2): the figure in a group it has no rows of."""

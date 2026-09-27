@@ -208,6 +208,7 @@ def _snapshot() -> Any:
                 ],
                 temporal_partition_keys=["dt"],
                 latest_partition={"dt": "2026-09-19"},
+                earliest_partition={"dt": "2025-01-01"},
                 key_columns=["payment_id"],
                 # Known to a newer tree only: kept as it was by one that does not know it.
                 partition_lag={

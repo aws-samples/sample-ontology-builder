@@ -121,6 +121,8 @@ export default {
     snapshot_average:
       '{{measure}}: {{table}}은(는) 날마다 찍은 스냅샷인데 {{start}}~{{end}}의 {{all}} 중 스냅샷이 있는 것은 {{taken}}뿐이라 {{window}} 이동 평균을 낼 수 없습니다. 날짜별 값이나 더 짧은 창으로 물어 보세요.',
     after_newest: '{{table}}의 데이터는 {{newest}}까지라, 그 뒤 기간의 값은 0이 아니라 빈칸입니다.',
+    before_earliest:
+      '{{table}}의 데이터는 {{earliest}}부터라, 그 앞 기간의 값은 0이 아니라 빈칸입니다.',
   },
   shift: {
     previous: '직전 기간은 {{start}}~{{end}}로 계산했습니다.',
