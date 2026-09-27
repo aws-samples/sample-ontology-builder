@@ -64,7 +64,7 @@ from knoria_api.verified_store import (
     VerifiedRepository,
     similar,
 )
-from knoria_core.analysis.athena import QueryResult
+from knoria_core.analysis.athena import QueryResult, every_row
 from knoria_core.analysis.profile import TEMPORAL_PARTITION
 from knoria_core.knowledge.edit import TermAdd, apply_changes
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge, TermKnowledge
@@ -602,7 +602,8 @@ class QuestionRunner:
                 .where(any_of(first))
             )
             try:
-                result = self.query_factory(source, lambda _: None)(sql)
+                # Every partition's rank is read: a cut result would name a wrong newest.
+                result = every_row(self.query_factory(source, lambda _: None))(sql)
             except Exception as error:
                 log.warning(
                     "newest partition of %s not measured (an Iceberg table's $partitions "

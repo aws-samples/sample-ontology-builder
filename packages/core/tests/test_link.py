@@ -1122,3 +1122,21 @@ def test_a_key_repeated_within_every_group_or_held_by_two_groups_alike_is_not_gr
     # A code repeated within its only group: no group makes it a key.
     within = [("G1", "one", c) for c in "abcab"]
     assert grouped(within) is None
+
+
+def test_a_link_query_cut_at_its_row_limit_fails_the_table_loudly_not_partly(caplog):
+    """A sketch cut short at the rows a query returns would compare half a domain: the
+    link stage reads every query whole, and a cut one is an error naming what and where."""
+    from knoria_core.analysis.athena import every_row
+
+    users = [f"2{i:010d}" for i in range(40_000)]
+    profile = table("users", [column("guid", users[:5000], complete=False)], rows=40_000)
+    profile.sample_percent = 12.5
+
+    def cut(sql):
+        return QueryResult(["k", "v"], [["guid", u] for u in users[:10]], 0, truncated=True)
+
+    result = discover([profile], {}, every_row(cut))
+    assert [e.split(":", 1)[0] for e in result.errors] == ["sketch db.users"]
+    assert "잘려" in result.errors[0]
+    assert "db.users" in caplog.text

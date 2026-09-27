@@ -392,7 +392,12 @@ def _source_query(event: dict[str, Any]) -> dict[str, Any]:
         result = source_query(source, lambda _: None, event.get("max_scanned_bytes"))(event["sql"])
     except QueryFailed as error:
         return {"failed": str(error)[:1000]}
-    return {"columns": result.columns, "rows": result.rows, "scanned_bytes": result.scanned_bytes}
+    return {
+        "columns": result.columns,
+        "rows": result.rows,
+        "scanned_bytes": result.scanned_bytes,
+        "truncated": result.truncated,
+    }
 
 
 ACTIONS = {
