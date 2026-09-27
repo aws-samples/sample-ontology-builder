@@ -51,6 +51,8 @@ export default {
       '{{other}}の次の期間は{{end}}までですが、データが{{newest}}までしかないため、戻った対象が少なく出ることがあります。',
     within: '{{other}}の行は質問期間（{{start}}〜{{end}}）内のものだけを見ました。',
     ever: '{{other}}の行は期間に関係なくすべて見ました。',
+    undated: '{{other}}には日付がないため、期間で絞らずすべての行を見ました。',
+    no_subject: '{{column}}が空の行は{{other}}に行があるか分からないため除きました。',
   },
   membership: {
     has: '{{other}}に{{later}}行がある{{subject}}だけを数えました。',

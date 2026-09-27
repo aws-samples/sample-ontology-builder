@@ -1,5 +1,8 @@
-"""Whether a subject has rows elsewhere, when the other table itself loses the rows of
-what its parent excludes: the rule read inside the other table's subquery, run on rows.
+"""The rows each figure counts where features meet, run on rows: whether a subject has
+rows elsewhere (the other table's inherited rule, a row of no subject, a snapshot read on
+every day, a table of no date), a condition and its opposite over rows without a value,
+the time since the row before and a date picked among a subject's rows (each over the
+rows the rules keep), and funnels whose steps repeat or are written as days.
 """
 
 import sys
@@ -9,7 +12,14 @@ from pathlib import Path
 import pytest
 
 from knoria_core.query.compiler import compile_spec
-from knoria_core.query.spec import ColumnRef, Measure, Period, QuerySpec, RowsIn
+from knoria_core.query.spec import (
+    ColumnRef,
+    Dimension,
+    Measure,
+    Period,
+    QuerySpec,
+    RowsIn,
+)
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import column, join, run, snapshot, table
@@ -124,3 +134,127 @@ def test_players_back_a_month_later_leave_out_only_the_test_players(newest):
     assert run(returns, spec, RETURNS_ROWS) == [(2, 1)]
     partial = any("2026-08-15까지만" in n.text for n in compile_spec(returns, spec).notes)
     assert partial == (newest == "2026-08-15")
+
+
+# A subject's rows whose key is empty belong to no subject: neither with rows elsewhere
+# nor without them.
+KEYED = snapshot(
+    [PLAYERS, LOGINS, PURCHASES],
+    [
+        join("g.logins", "g.players", ("player_id", "player_id")),
+        join("g.purchases", "g.players", ("player_id", "player_id")),
+    ],
+)
+KEYED_ROWS = {
+    "g.players": [("u1", "N"), ("u2", "N")],
+    "g.logins": [
+        (date(2026, 7, 5), "u1"),
+        (date(2026, 7, 5), "u2"),
+        (date(2026, 7, 5), None),
+        (date(2026, 7, 6), None),
+    ],
+    "g.purchases": [(date(2026, 7, 6), "u1", 10.0), (date(2026, 7, 7), None, 5.0)],
+}
+LOGIN_ROWS = Measure(table="g.logins", aggregation="count", label="접속 건수")
+
+
+@pytest.mark.parametrize("present", [True, False])
+def test_a_row_without_a_subject_is_neither_with_nor_without_rows_elsewhere(present):
+    spec = QuerySpec(
+        answerable=True,
+        measures=[LOGIN_ROWS],
+        rows_in=[RowsIn(table="g.purchases", present=present)],
+        period=JULY,
+    )
+    # u1's login with a purchase, u2's without; the two logins of no one are neither.
+    assert run(KEYED, spec, KEYED_ROWS) == [(1,)]
+    said = any("player_id" in n.text and "뺐" in n.text for n in compile_spec(KEYED, spec).notes)
+    assert said == (not present)
+
+
+def test_a_breakdown_by_rows_elsewhere_leaves_out_the_rows_of_no_subject_and_says_so():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[LOGIN_ROWS],
+        dimensions=[
+            Dimension(
+                table="g.logins",
+                column="player_id",
+                label="구매",
+                rows_in=RowsIn(table="g.purchases"),
+            )
+        ],
+        period=JULY,
+    )
+    assert sorted(run(KEYED, spec, KEYED_ROWS)) == [("없음", 1), ("있음", 1)]
+    assert any("player_id" in n.text and "뺐" in n.text for n in compile_spec(KEYED, spec).notes)
+
+
+# A daily list of VIPs: u3 was one in June, u1 on 07-10, u2 on the newest day.
+VIP = table(
+    "g.vip",
+    [
+        column("base_dt", "string", "time", partition_key=True),
+        column("player_id", "string", "identifier"),
+    ],
+    role="snapshot",
+    temporal_partition_keys=["base_dt"],
+    latest_partition={"base_dt": "2026-07-29"},
+)
+BLOCKED = table(
+    "g.blocked",
+    [column("player_id", "string", "identifier"), column("reason", "string", "code")],
+)
+LISTED = snapshot(
+    [PLAYERS, LOGINS, VIP, BLOCKED],
+    [
+        join("g.logins", "g.players", ("player_id", "player_id")),
+        join("g.vip", "g.players", ("player_id", "player_id")),
+        join("g.blocked", "g.players", ("player_id", "player_id")),
+    ],
+)
+LISTED_ROWS = {
+    "g.players": [("u1", "N"), ("u2", "N"), ("u3", "N")],
+    "g.logins": [(date(2026, 7, 5), "u1"), (date(2026, 7, 5), "u2"), (date(2026, 7, 5), "u3")],
+    "g.vip": [("2026-06-10", "u3"), ("2026-07-10", "u1"), ("2026-07-29", "u2")],
+    "g.blocked": [("u1", "spam")],
+}
+PLAYERS_SEEN = Measure(
+    table="g.logins", column="player_id", aggregation="count_distinct", label="접속자"
+)
+
+
+@pytest.mark.parametrize(
+    "within, period, players, read",
+    [
+        ("ever", JULY, 3, "기간과 상관없이"),
+        ("ever", None, 3, "기간과 상관없이"),
+        ("question", JULY, 2, "질문 기간"),
+        ("question", None, 1, None),
+    ],
+)
+def test_a_snapshot_elsewhere_is_read_on_every_day_when_ever_is_asked(
+    within, period, players, read
+):
+    spec = QuerySpec(
+        answerable=True,
+        measures=[PLAYERS_SEEN],
+        rows_in=[RowsIn(table="g.vip", within=within)],
+        period=period,
+    )
+    assert run(LISTED, spec, LISTED_ROWS) == [(players,)]
+    notes = [n.text for n in compile_spec(LISTED, spec).notes if n.text.startswith("vip의 행")]
+    assert [read in n for n in notes] == ([True] if read else [])
+
+
+def test_rows_elsewhere_without_a_date_are_not_said_to_be_the_question_s_period():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[PLAYERS_SEEN],
+        rows_in=[RowsIn(table="g.blocked")],
+        period=JULY,
+    )
+    assert run(LISTED, spec, LISTED_ROWS) == [(1,)]
+    notes = [n.text for n in compile_spec(LISTED, spec).notes]
+    assert not any("질문 기간" in n for n in notes)
+    assert any("blocked" in n and "날짜가 없어" in n for n in notes)
