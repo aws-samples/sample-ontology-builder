@@ -1,3 +1,5 @@
+import re
+
 import sqlglot
 
 from knoria_core.analysis.athena import QueryResult
@@ -508,3 +510,72 @@ def test_an_optional_reference_is_judged_on_the_rows_that_name_one():
     assert (judged.status, judged.cardinality) == ("join", "N:1")
     # Joined inner, the players in no guild would be lost: it is not safe.
     assert judged.inner_safe is False
+
+
+def _sampled(draws, partition_rows, sample_rows=5000):
+    """A column's profile as profile_sql reads it: a sample's distinct count and the
+    counts of its values of lowest md5."""
+    import hashlib
+
+    from knoria_core.analysis.profile import VALUES_PER_COLUMN, sample_percent
+
+    counts: dict[str, int] = {}
+    for v in draws:
+        counts[v] = counts.get(v, 0) + 1
+    kept = sorted(counts, key=lambda v: hashlib.md5(v.encode()).digest())[:VALUES_PER_COLUMN]
+    profile = ColumnProfile(
+        name="code",
+        type="string",
+        non_null=len(draws),
+        distinct=len(counts),
+        values_complete=len(counts) <= VALUES_PER_COLUMN,
+        values=[ValueCount(value=v, count=counts[v]) for v in kept],
+    )
+    table = TableProfile(
+        database="d",
+        table="t",
+        status="profiled",
+        partition_rows=partition_rows,
+        sample_percent=sample_percent(partition_rows, sample_rows),
+        sample_rows=len(draws),
+        columns=[profile],
+    )
+    return profile, table
+
+
+def test_a_column_repeating_a_hundred_thousand_values_is_not_counted_as_tens_of_millions():
+    import random
+
+    from knoria_core.analysis.link import estimated_distinct
+
+    rng = random.Random(3)
+    products = [f"P{i:07d}" for i in range(100_000)]
+    # 50 million orders naming the products: 5,000 sampled.
+    orders = _sampled([rng.choice(products) for _ in range(5000)], 50_000_000)
+    assert 50_000 <= estimated_distinct(*orders) <= 200_000
+    # A key naming each of 36 million rows once is still counted as such.
+    users = _sampled([f"u{i}" for i in rng.sample(range(36_000_000), 5000)], 36_000_000)
+    assert estimated_distinct(*users) >= 20_000_000
+
+
+def test_orders_find_the_products_they_name_among_a_hundred_thousand():
+    import random
+
+    rng = random.Random(5)
+    products = [f"P{i:07d}" for i in range(100_000)]
+    _, parent_table = _sampled(rng.sample(products, 5000), 100_000)
+    _, child_table = _sampled([rng.choice(products) for _ in range(5000)], 20_000_000)
+    parent_table = parent_table.model_copy(update={"table": "products"})
+    child_table = child_table.model_copy(update={"table": "orders"})
+    columns = candidate_columns([parent_table, child_table])
+
+    def sketch(sql):
+        # Every product is named by some order: both sketches read the product codes.
+        limits = [int(v) for v in re.findall(r"THEN (-?\d+)", sql)]
+        return QueryResult([], [["code", v] for v in products if hash64(v) <= limits[0]], 0)
+
+    from knoria_core.analysis.link import fill_sketches, find_candidates
+
+    fill_sketches(columns, {}, sketch)
+    keyed, _ = find_candidates(columns)
+    assert [(str(c), str(p)) for c, p, _ in keyed] == [("d.orders.code", "d.products.code")]
