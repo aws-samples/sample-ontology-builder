@@ -34,4 +34,4 @@ def test_the_type_checker_refuses_every_plan_the_node_types_forbid():
         for line in _mypy(str(REFUSED))
         if (m := re.search(r"refused_plans\.py:(\d+): error: .*\[([\w-]+)\]$", line))
     }
-    assert len(marked) == 6 and found == marked
+    assert len(marked) == 11 and found == marked
