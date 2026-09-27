@@ -59,7 +59,7 @@ from knoria_api.verified_store import (
 from knoria_core.analysis.athena import QueryResult
 from knoria_core.knowledge.edit import TermAdd, apply_changes
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge, TermKnowledge
-from knoria_core.knowledge.sql import hidden_rule_reads
+from knoria_core.knowledge.sql import hidden_rule_reads, row_rules
 from knoria_core.knowledge.steward import Check, MeasureInput, measure
 from knoria_core.query.answer import Answer, answer
 from knoria_core.query.compiler.dates import as_day
@@ -69,6 +69,7 @@ from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.firewall import (
     EVERYTHING,
     DataScope,
+    Refused,
     guard_sql,
     source_columns,
     visible,
@@ -430,7 +431,12 @@ class QuestionRunner:
         if self.direct:
 
             def direct(text: str, snapshot: KnowledgeSnapshot) -> PathAnswer:
-                seen = {f"{t.database}.{t.name}" for t in snapshot.tables}
+                # Examples read only tables SQL written for this person may read.
+                seen = {
+                    f"{t.database}.{t.name}"
+                    for t in snapshot.tables
+                    if not row_rules(snapshot, t).hidden
+                }
                 examples = similar(self.verified.list(project_id), text, seen)
                 return answer_directly(
                     text,
@@ -458,7 +464,14 @@ class QuestionRunner:
             if source is None:
                 raise LookupError(f"{table}의 소스 {source_id}가 없습니다.")
             columns = source_columns(snapshot, source_id)
-            guard_sql(checked or sql, columns, scope)
+            read = guard_sql(checked or sql, columns, scope)
+            if checked is None and any(row_rules(snapshot, snapshot.table(t)).hidden for t in read):
+                # SQL written for this person (by a model, a steward) cannot leave out the
+                # rows a rule they may not see excludes: it does not run over that table.
+                raise Refused(
+                    "볼 수 없는 규칙이 있는 테이블은 직접 쓴 SQL로 읽지 않습니다. "
+                    "질문으로 물어 주세요."
+                )
             if checked is not None:
                 # `checked` is `sql` without the row rules the person may not see: what
                 # they asked is theirs to read; the rules may read those columns too.

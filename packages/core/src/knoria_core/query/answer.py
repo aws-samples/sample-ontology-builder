@@ -130,8 +130,11 @@ def _by_spec(
         except CompileError as error:
             failed = (spec, str(error))
             continue
-        result.sql = compiled.sql
-        result.sql_pretty = sqlglot.parse_one(compiled.sql, dialect="trino").sql(
+        # The SQL shown is what the person asked for: a rule they may not see is applied,
+        # and neither its column nor its table is shown to them.
+        shown = compiled.checked_sql or compiled.sql
+        result.sql = shown
+        result.sql_pretty = sqlglot.parse_one(shown, dialect="trino").sql(
             dialect="trino", pretty=True
         )
         result.notes = [

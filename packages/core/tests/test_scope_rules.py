@@ -202,3 +202,34 @@ def test_nothing_of_what_a_member_may_not_see_is_passed_through():
     assert (kept.proposed, kept.proposed_by) == (None, None)
     assert seen.tables[0].names == {}
     assert "salar" not in seen.model_dump_json() and "CEO" not in seen.model_dump_json()
+
+
+@pytest.mark.parametrize("kept", list(KEPT))
+def test_the_answer_a_member_reads_names_nothing_the_rule_hides(kept):
+    from datetime import date
+
+    from test_query import FakeModel
+
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.query.answer import answer
+
+    seen = visible(WHOLE, KEPT[kept])
+    ran: list[str] = []
+
+    def run_sql(table, sql, *checked):
+        ran.append(sql)
+        return QueryResult(columns=["m0"], rows=[["10"]], scanned_bytes=0)
+
+    given = answer(
+        "매출",
+        seen,
+        client=FakeModel(REVENUE.model_dump(mode="json")),
+        model_id="m",
+        run_sql=run_sql,
+        today=date(2026, 7, 30),
+    )
+    assert given.status == "answered"
+    # The query run applies the rule; what the member reads of it does not name it.
+    assert "NOT EXISTS" in ran[0]
+    shown = given.model_dump_json()
+    assert "daily_users" not in shown and "col_07" not in shown

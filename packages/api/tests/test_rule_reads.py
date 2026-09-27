@@ -45,3 +45,26 @@ def test_a_partition_key_is_not_denied_the_table_is_kept_out_instead(monkeypatch
     assert refused.value.status_code == 422 and "파티션" in refused.value.detail
     kept_out = projects.ScopeInput(tables=[t.id for t in WHOLE.tables if t.id != "dw.daily_users"])
     assert "dw.daily_users" not in projects._checked_scope(request, "p", kept_out).tables
+
+
+@pytest.mark.parametrize("kept", list(KEPT))
+def test_sql_written_for_a_member_does_not_run_over_a_table_whose_rule_is_hidden(kept):
+    from types import SimpleNamespace
+
+    from knoria_api.questions import QuestionRunner
+
+    ran: list[str] = []
+    runner = SimpleNamespace(
+        sources=SimpleNamespace(get=lambda *_: object()),
+        query_factory=lambda *_: lambda sql: ran.append(sql),
+    )
+    scope = KEPT[kept]
+    seen = visible(WHOLE, scope)
+    run = QuestionRunner.sql_runner(runner, "p", seen, scope)
+    # Written by a model: refused, the rule it cannot see would not leave its rows out.
+    with pytest.raises(Refused, match="규칙"):
+        run("dw.sales", "SELECT sum(amt) FROM dw.sales")
+    # Compiled, with the query the member asked for beside it: runs with the rule.
+    compiled = compile_spec(seen, REVENUE)
+    run("dw.sales", compiled.sql, compiled.checked_sql)
+    assert ran == [compiled.sql]

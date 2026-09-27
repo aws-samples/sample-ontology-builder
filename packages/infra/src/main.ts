@@ -60,6 +60,13 @@ new AppStack(app, 'Knoria-App', {
 });
 
 function trustedRoles(value: string): Record<string, string> {
+  if (process.env.KNORIA_TRUSTED_ROLE_ARNS) {
+    // The old name admitted a role for every project; deploying without the new one
+    // would refuse the projects it serves.
+    throw new Error(
+      'KNORIA_TRUSTED_ROLE_ARNS is replaced by KNORIA_TRUSTED_ROLES=role-arn=project-id',
+    );
+  }
   const roles: Record<string, string> = {};
   for (const pair of value
     .split(',')
