@@ -1,24 +1,20 @@
 """A question's period on the calendar (COMPILER-DESIGN.md §2.1).
 
-A relative period is found from a clock: today in LOCAL_ZONE, or, for a project whose
-warehouse is filled days late and says so (`as_of = "data_clock"`), the newest day its
-data holds. A week starts on Monday; the last n days are the n whole days before today.
+A relative period is found on the calendar, today in LOCAL_ZONE, whatever day the data
+reaches (one clock for every project, the user's decision of 2026-09-27). A week starts
+on Monday; the last n days are the n whole days before today.
 A stated period's `quote` must be the question's own words and state a year: a month or
 a day said without one is a `named` relative period, whose year the calendar decides.
 """
 
 import re
 from datetime import date, datetime, timedelta
-from typing import Literal
 from zoneinfo import ZoneInfo
 
 from knoria_core.query.plan.errors import ResolveError
 from knoria_core.query.spec import RelativePeriod
 
 LOCAL_ZONE = ZoneInfo("Asia/Seoul")
-
-# What a relative period is found from: today (the default), or the data's newest day.
-AsOf = Literal["calendar", "data_clock"]
 
 # How many years back a named day is looked for (a 29 February: the leap year before).
 _YEARS_BACK = 8

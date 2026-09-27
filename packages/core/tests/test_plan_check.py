@@ -332,15 +332,6 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
             )
         ),
         _refusal(
-            PlanSpec(
-                answerable=True,
-                measures=[amount()],
-                period=RelativePeriod(relative="today", column=ORDERED_ON),
-            ),
-            snapshot([table(orders, SHOP.table(orders).columns)]),
-            as_of="data_clock",
-        ),
-        _refusal(
             spec(
                 measures=[Measure(table="dw.logs", aggregation="count", label="x")],
                 dimensions=[Dimension(table="dw.guilds", column="guild_id", label="x")],

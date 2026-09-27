@@ -161,12 +161,20 @@ _KO = {
     "period.range": "{start}~{end} 기준입니다.",
     "period.relative": "{asked}({start}~{end}) 기준입니다.",
     "period.covered_until": "데이터가 {newest}까지만 있어 {start}~{newest}의 값입니다.",
-    "period.data_clock": "데이터 기준 {clock}입니다.",
     "scan.all_partitions": (
         "{table}은(는) 기간을 {column} 기준으로 세어, 파티션({key})으로 거르지 않고 "
         "모두 읽었습니다."
     ),
     "scan.no_newest": "{table}의 최신 파티션을 몰라 모든 파티션을 읽었습니다.",
+    "scan.lag": (
+        "{table}: 최근 파티션({first}~{last}, {rows}행) 기준 {column}과(와) 파티션({key})의 시차 "
+        "{low}~{high}일로 파티션 {start}~{end}를 읽었습니다. 그보다 늦게 도착한 행은 빠질 수 "
+        "있으며, 시차는 분석할 때마다 다시 잽니다."
+    ),
+    "scan.lag_unmeasured": (
+        "{table}: {column}과(와) 파티션({key})의 시차를 재지 않아 파티션을 기간과 같은 "
+        "{start}~{end}로 읽었습니다. 파티션 날짜와 {column}이(가) 다른 행은 빠질 수 있습니다."
+    ),
     "date.form_unmeasured": (
         "{column}의 날짜 형식을 재지 않아 YYYY-MM-DD와 YYYYMMDD 두 형식으로 읽었습니다."
     ),

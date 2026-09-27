@@ -71,7 +71,6 @@ export default {
     range: 'Counted over {{start}}–{{end}}.',
     relative: 'Counted over {{asked}} ({{start}}–{{end}}).',
     covered_until: 'The data goes up to {{newest}}: these are the values of {{start}}–{{newest}}.',
-    data_clock: 'As of the data on {{clock}}.',
     snapshot_last: '{{table}} is a daily snapshot: counts are read on the last day of {{each}}.',
     each_bucket: 'each period',
     the_period: 'the period',
@@ -136,6 +135,9 @@ export default {
     all_partitions:
       'The period of {{table}} is counted by {{column}}, so its partitions ({{key}}) were all read, not pruned.',
     no_newest: 'The newest partition of {{table}} is unknown, so every partition was read.',
+    lag: '{{table}}: {{column}} was measured {{low}} to {{high}} days from its partition ({{key}}) over the recent partitions ({{first}}–{{last}}, {{rows}} rows), so partitions {{start}}–{{end}} were read. Rows arriving later than that may be missed; the lag is measured again at every analysis.',
+    lag_unmeasured:
+      '{{table}}: how far {{column}} is from its partition ({{key}}) was not measured, so partitions {{start}}–{{end}}, the period itself, were read. Rows whose partition day differs from {{column}} may be missed.',
   },
   date: {
     form_unmeasured:

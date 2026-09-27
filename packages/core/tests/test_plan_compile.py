@@ -141,11 +141,12 @@ def test_the_partitions_read_are_pinned_ranged_or_said_to_be_read_in_full():
     )
     assert "\"base_dt\" BETWEEN '20260701' AND '20260731'" in on_key.sql
     # A period on another date prunes nothing: a row of that date may sit in any partition.
+    # A period on another date, its lag not measured: the period's own partitions, said.
     elsewhere = compiled(
         spec(measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON}))
     )
-    assert "base_dt" not in elsewhere.sql.split("WHERE")[1]
-    assert "scan.all_partitions" in said(elsewhere)
+    assert "\"base_dt\" BETWEEN '20260701' AND '20260731'" in elsewhere.sql
+    assert "scan.lag_unmeasured" in said(elsewhere)
 
 
 def test_a_snapshot_counts_its_subjects_on_one_day_of_each_period_and_adds_up_its_sums():
@@ -277,18 +278,17 @@ def test_a_member_s_query_is_checked_without_the_rule_they_may_not_see_and_only_
 # 2026-09-27. Phase 1's model resolves relative dates against the newest data day (the
 # intent prompt: "resolve relative dates ... against the newest data date ... never
 # against today"): last month is June, the last 7 days end on 07-29. The plan compiler
-# resolves them on the calendar and says the data does not reach them.
+# resolves them on the calendar, the one clock for every project (user decision
+# 2026-09-27), and answers with the data's reach at the head.
 @pytest.mark.parametrize(
-    "relative, as_of, start, end, head",
+    "relative, start, end",
     [
-        ("last_month", "calendar", date(2026, 8, 1), date(2026, 8, 31), "period.no_data"),
-        ("last_n_days", "calendar", date(2026, 9, 20), date(2026, 9, 26), "period.no_data"),
-        ("last_month", "data_clock", date(2026, 6, 1), date(2026, 6, 30), "period.data_clock"),
-        ("last_n_days", "data_clock", date(2026, 7, 22), date(2026, 7, 28), "period.data_clock"),
+        ("last_month", date(2026, 8, 1), date(2026, 8, 31)),
+        ("last_n_days", date(2026, 9, 20), date(2026, 9, 26)),
     ],
 )
-def test_last_month_and_the_last_7_days_are_found_on_the_calendar_unless_the_data_clock_is_set(
-    relative, as_of, start, end, head
+def test_last_month_and_the_last_7_days_are_found_on_the_calendar_whatever_the_data_reaches(
+    relative, start, end
 ):
     period = RelativePeriod(relative=relative, **({"n": 7} if relative == "last_n_days" else {}))
     asked = PlanSpec(
@@ -296,8 +296,33 @@ def test_last_month_and_the_last_7_days_are_found_on_the_calendar_unless_the_dat
         measures=[Measure(table="dw.orders", aggregation="sum", column="amt", label="금액")],
         period=period.model_copy(update={"column": ColumnRef(table="dw.orders", column="base_dt")}),
     )
-    c = compiled(asked, as_of=as_of)
-    bound = c.bound
-    assert (bound.period.start, bound.period.end) == (start, end)
-    assert said(c)[0] == "period.relative" and head in said(c)
+    c = compiled(asked)
+    assert (c.bound.period.start, c.bound.period.end) == (start, end)
+    assert said(c)[:2] == ["period.relative", "period.no_data"]
     assert c.head[0].text.endswith(f"({start}~{end}) 기준입니다.")
+    assert c.head[1].text.endswith("최신 데이터는 2026-07-29까지입니다.")
+    # The figure is empty, not 0, and says why.
+    assert answer(asked) == [(None,)]
+    assert "empty.after_newest" in [n.code for n in c.notes]
+
+
+def test_a_value_past_the_data_s_newest_day_is_empty_and_said_to_be():
+    august = spec(
+        measures=[amount()],
+        dimensions=[
+            Dimension(table="dw.orders", column="ordered_on", label="일", time_grain="day")
+        ],
+        period=Period(start=date(2026, 7, 29), end=date(2026, 8, 2), column=ORDERED_ON),
+    )
+    c = compiled(august)
+    assert "empty.after_newest" in [n.code for n in c.notes]
+    total = spec(
+        measures=[amount()],
+        period=Period(start=date(2026, 8, 1), end=date(2026, 8, 31), column=ORDERED_ON),
+    )
+    got = compiled(total)
+    assert answer(total) == [(None,)]
+    [after] = [n for n in got.notes if n.code == "empty.after_newest"]
+    assert (
+        after.text == "orders의 데이터는 2026-07-29까지라, 그 뒤 기간의 값은 0이 아니라 빈칸입니다."
+    )

@@ -16,6 +16,7 @@ from knoria_core.query.plan.bound import (
     BoundPeriod,
     BoundPredicate,
     BoundSpec,
+    BoundTable,
     OwnRule,
     ParentRule,
 )
@@ -31,6 +32,7 @@ from knoria_core.query.plan.nodes import (
     JoinN1,
     Limit,
     Part,
+    PartitionWindow,
     Pin,
     Plan,
     Project,
@@ -56,23 +58,24 @@ def _value(values: tuple[str, ...]) -> str:
     return ", ".join(values)
 
 
-def _asked(period: BoundPeriod, spec_period) -> Note | None:
-    if period.asked is None:
+def _asked(period: BoundPeriod) -> Note | None:
+    asked = period.relative
+    if asked is None:
         return None
-    if period.asked == "last_n_days":
-        return note("relative.last_n_days", n=spec_period.n)
-    if period.asked == "named":
-        if spec_period.day is None:
-            return note("relative.named_month", month=spec_period.month)
-        return note("relative.named_day", month=spec_period.month, day=spec_period.day)
-    return note(f"relative.{period.asked}")
+    if asked.relative == "last_n_days" and asked.n is not None:
+        return note("relative.last_n_days", n=asked.n)
+    if asked.relative == "named" and asked.month is not None:
+        if asked.day is None:
+            return note("relative.named_month", month=asked.month)
+        return note("relative.named_day", month=asked.month, day=asked.day)
+    return note(f"relative.{asked.relative}")
 
 
-def head_of(period: BoundPeriod, asked_period) -> list[Note]:
+def head_of(period: BoundPeriod) -> list[Note]:
     """The days counted, the data's coverage of them, and the clock."""
     said: list[Note] = []
     days = {"start": str(period.start), "end": str(period.end)}
-    asked = _asked(period, asked_period)
+    asked = _asked(period)
     said.append(
         note("period.relative", asked=asked, **days) if asked else note("period.range", **days)
     )
@@ -81,8 +84,6 @@ def head_of(period: BoundPeriod, asked_period) -> list[Note]:
         said.append(note("period.no_data", newest=str(until), **days))
     elif until is not None and until < period.end:
         said.append(note("period.covered_until", start=str(period.start), newest=str(until)))
-    if period.data_clock:
-        said.append(note("period.data_clock", clock=str(period.clock)))
     return said
 
 
@@ -126,7 +127,7 @@ def _unmeasured(said: Said, node: Part, column: BoundColumn) -> None:
         said.add(node, note("date.form_unmeasured", column=_column_label(column)))
 
 
-def derive_notes(plan: Plan, spec: BoundSpec, asked_period) -> Said:
+def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
     said = Said()
     days = {s.table.id: s.days for s in scans(plan)}
     table = spec.tables[0]
@@ -151,6 +152,8 @@ def derive_notes(plan: Plan, spec: BoundSpec, asked_period) -> Said:
             elif isinstance(p, Pin):
                 latest = ", ".join(f"{c.name}={v}" for c, v in p.values)
                 said.add(n, note("period.latest", latest=latest))
+            elif isinstance(p, PartitionWindow):
+                _window_notes(said, n, p)
             elif isinstance(p, EveryPartition):
                 if p.reason == "series":
                     said.add(n, note("period.whole"))
@@ -169,7 +172,7 @@ def derive_notes(plan: Plan, spec: BoundSpec, asked_period) -> Said:
                     )
             if isinstance(p, InPeriod | AnyInPeriod):
                 assert period is not None
-                for h in head_of(period, asked_period):
+                for h in head_of(period):
                     said.add(n, h, head=True)
                 parts = [p] if isinstance(p, InPeriod) else list(p.parts)
                 for part in parts:
@@ -184,6 +187,10 @@ def derive_notes(plan: Plan, spec: BoundSpec, asked_period) -> Said:
                 said.add(n, note("metric.caveat", metric=m.label, text=text))
             for p in n.own:
                 _null_kept(said, n, p)
+            if n.empty.past_data is not None:
+                named = m.table.label or m.table.name
+                newest = str(n.empty.past_data)
+                said.add(n, note("empty.after_newest", table=named, newest=newest))
             if isinstance(n, TimedAgg) and n.period is not None:
                 said.add(n, note("measure.period_on", measure=m.label, column=n.time_dim.label))
             if isinstance(n, TimedAgg) and n.pick is not None:
@@ -213,7 +220,35 @@ def derive_notes(plan: Plan, spec: BoundSpec, asked_period) -> Said:
     return said
 
 
-def _own_dates(table) -> list[str]:
+def _signed(days: int) -> str:
+    return f"+{days}" if days > 0 else str(days)
+
+
+def _window_notes(said: Said, node: Part, p: PartitionWindow) -> None:
+    """What the partitions read for a period on another date rest on: the measured lag
+    (and that a row later than its window may be missed), or that it is not measured."""
+    table = p.key.table.label or p.key.table.name
+    days = {"start": str(p.start), "end": str(p.end), "key": p.key.name, "table": table}
+    for d in p.dates:
+        if d.lag is None:
+            said.add(node, note("scan.lag_unmeasured", column=d.column.label, **days))
+            continue
+        said.add(
+            node,
+            note(
+                "scan.lag",
+                column=d.column.label,
+                low=_signed(d.lag.min_days),
+                high=_signed(d.lag.max_days),
+                first=d.lag.first,
+                last=d.lag.last,
+                rows=d.lag.rows,
+                **days,
+            ),
+        )
+
+
+def _own_dates(table: BoundTable) -> list[str]:
     known = table.knowledge
     return [
         c.name
@@ -256,6 +291,17 @@ def _predicate(p: Any) -> str:
         return "newest " + ", ".join(f"{c.name}={v}" for c, v in p.values)
     if isinstance(p, EveryPartition):
         return f"every partition ({p.reason})"
+    if isinstance(p, PartitionWindow):
+        lags = ", ".join(
+            f"{d.column.name} lag "
+            + (
+                f"{d.lag.min_days}~{d.lag.max_days} ({d.lag.first}~{d.lag.last})"
+                if d.lag
+                else "unmeasured"
+            )
+            for d in p.dates
+        )
+        return f"{_column(p.key)} in {p.start}~{p.end} for {lags}"
     if isinstance(p, OwnRule):
         return f"not {_column(p.column)} = {p.value}"
     if isinstance(p, ParentRule):
@@ -388,6 +434,7 @@ def explain_text(tree: dict[str, Any], depth: int = 0) -> str:
             value = ", ".join(map(str, value))
         details.append(f"{key}: {value}")
     source = f"  <- {', '.join(tree['source'])}" if tree.get("source") else ""
-    line = "  " * depth + tree["node"] + (" " + "; ".join(details) if details else "") + source
+    node = str(tree["node"])
+    line = "  " * depth + node + (" " + "; ".join(details) if details else "") + source
     below = tree.get("input")
-    return line + ("\n" + explain_text(below, depth + 1) if below else "")
+    return line + (f"\n{explain_text(below, depth + 1)}" if below else "")

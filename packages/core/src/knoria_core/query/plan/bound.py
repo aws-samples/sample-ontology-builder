@@ -9,7 +9,7 @@ from datetime import date
 from typing import Literal
 
 from knoria_core.knowledge.model import TableKnowledge
-from knoria_core.query.spec import RelativeKind
+from knoria_core.query.spec import RelativeKind, RelativePeriod
 
 # A spec field's path: measures[1].filters[0], period, top.
 SpecPath = str
@@ -164,10 +164,10 @@ class BoundPeriod:
     start: date
     end: date
     asked: RelativeKind | None  # the relative period it was, if one
-    clock: date  # the day the period was found from
+    clock: date  # today on the calendar, the day the period was found from
     covered_until: date | None  # the newest day the tables read hold (None: not known)
     column: BoundColumn | None = None  # Period.column
-    data_clock: bool = False  # the clock is the data's newest day (as_of = data_clock)
+    relative: RelativePeriod | None = None  # as it was asked, when relative
 
 
 @dataclass(frozen=True)

@@ -70,7 +70,6 @@ export default {
     range: '{{start}}〜{{end}}の値です。',
     relative: '{{asked}}（{{start}}〜{{end}}）の値です。',
     covered_until: 'データは{{newest}}までのため、{{start}}〜{{newest}}の値です。',
-    data_clock: 'データ基準日は{{clock}}です。',
     snapshot_last:
       '{{table}}は毎日のスナップショットのため、件数は{{each}}最終基準日の行で数えました。',
     each_bucket: '区間ごとの',
@@ -135,6 +134,9 @@ export default {
     all_partitions:
       '{{table}}は期間を{{column}}で数えるため、パーティション（{{key}}）で絞らずすべて読みました。',
     no_newest: '{{table}}の最新パーティションが不明なため、すべてのパーティションを読みました。',
+    lag: '{{table}}：直近のパーティション（{{first}}〜{{last}}、{{rows}}行）で測った{{column}}とパーティション（{{key}}）の差{{low}}〜{{high}}日で、パーティション{{start}}〜{{end}}を読みました。それより遅れて届いた行は漏れることがあり、差は分析のたびに測り直します。',
+    lag_unmeasured:
+      '{{table}}：{{column}}とパーティション（{{key}}）の差を測っていないため、期間と同じ{{start}}〜{{end}}のパーティションを読みました。パーティションの日付と{{column}}が異なる行は漏れることがあります。',
   },
   date: {
     form_unmeasured:

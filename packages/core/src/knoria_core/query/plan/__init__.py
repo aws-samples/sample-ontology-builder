@@ -22,7 +22,7 @@ from knoria_core.query.plan.check import (
 from knoria_core.query.plan.errors import PlanBug, PlanRefusal, ResolveError, Unsupported
 from knoria_core.query.plan.lower import lower
 from knoria_core.query.plan.nodes import Filter, Limit, Plan, Sort
-from knoria_core.query.plan.periods import LOCAL_ZONE, AsOf, today
+from knoria_core.query.plan.periods import LOCAL_ZONE, today
 from knoria_core.query.plan.render import derive_notes, describe, explain_text
 from knoria_core.query.plan.resolve import resolve
 from knoria_core.query.plan.single import plan_single
@@ -84,13 +84,11 @@ def compile_plan(
     spec: QuerySpec,
     *,
     today_is: date | None = None,
-    as_of: AsOf = "calendar",
     question: str | None = None,
 ) -> PlanCompiled:
-    """`today_is`: the calendar's today (default: today in LOCAL_ZONE); `as_of`: the
-    project's clock for relative periods; `question`: the words a stated period's quote
-    must be in."""
-    bound = resolve(snapshot, spec, today=today_is or today(), as_of=as_of, question=question)
+    """`today_is`: the calendar's today (default: today in LOCAL_ZONE); `question`: the
+    words a stated period's quote must be in."""
+    bound = resolve(snapshot, spec, today=today_is or today(), question=question)
     plan = plan_single(bound)
     check_plan(plan, bound)
     lowered = lower(plan)
@@ -100,7 +98,7 @@ def compile_plan(
     check_i11(snapshot, lowered, checked, stripped)
     shown = project_of(plan)
     check_i14(shown, lowered)
-    said = derive_notes(plan, bound, spec.period)
+    said = derive_notes(plan, bound)
     check_i12(plan, said.noted)
     tree = describe(plan)
     dims = {d.index: d for d in bound.dimensions}
