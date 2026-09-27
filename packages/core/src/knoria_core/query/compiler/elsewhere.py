@@ -27,6 +27,8 @@ from knoria_core.query.compiler.dates import (
 )
 from knoria_core.query.compiler.knowledge import (
     date_of,
+    labelled,
+    may_be_empty,
     newest_day,
     own_conditions,
     table_label,
@@ -45,14 +47,19 @@ _GRAIN_WORD = {"day": "일", "week": "주", "month": "달"}
 
 @dataclass(frozen=True)
 class Found:
-    """Where the subject has rows: `has` holds for a row whose subject does."""
+    """Where the subject has rows: `has` holds for a row whose subject does (or, asked
+    without, does not); `known` for a row that has a subject at all. A row whose key is
+    empty is neither with rows nor without them."""
 
     has: exp.Expression
+    known: exp.Expression
     # The subject's table, and "N periods later" when it was asked.
     subject: str
     later: Note | str
     # Which of the other table's rows were read: the question's period, or every one.
     said: Note | None = None
+    # The rows of no subject, left out of those without rows there (and of a breakdown).
+    unknown: Note | None = None
 
 
 def join_elsewhere(
@@ -79,9 +86,8 @@ def join_elsewhere(
     # The other table's rows as that table counts them: its rules, its partitions.
     read = rows.names("x")
     keys: list[exp.Expression] = [exp.alias_(col(read, child), "k")]
-    on: list[exp.Expression] = [
-        exp.EQ(this=col(alias, "k"), expression=rows.column(tied.table, tied.column))
-    ]
+    mine = rows.column(tied.table, tied.column)
+    on: list[exp.Expression] = [exp.EQ(this=col(alias, "k"), expression=mine)]
     later: Note | str = ""
     if elsewhere.date:
         if elsewhere.of is None:
@@ -91,7 +97,7 @@ def join_elsewhere(
             exp.alias_(bucket(grain, as_day(other, elsewhere.date, col(read, elsewhere.date))), "p")
         )
         own = elsewhere.of
-        mine = as_day(snapshot.table(own.table), own.column, rows.column(own.table, own.column))
+        day = as_day(snapshot.table(own.table), own.column, rows.column(own.table, own.column))
         on.append(
             exp.EQ(
                 this=col(alias, "p"),
@@ -99,7 +105,7 @@ def join_elsewhere(
                     "date_add(:g, :n, :d)",
                     g=string(grain),
                     n=number(elsewhere.after),
-                    d=bucket(grain, mine),
+                    d=bucket(grain, day),
                 ),
             )
         )
@@ -122,25 +128,27 @@ def join_elsewhere(
                 newest=str(newest),
             )
     if not elsewhere.date:
-        if period and elsewhere.within == "question":
+        named = table_label(snapshot, other.id)
+        if elsewhere.within == "ever":
+            # Every row, a snapshot's every day too, whatever the question's period.
+            if period or (other.role == "snapshot" and other.latest_partition):
+                said = note("rows_in.ever", other=named)
+        elif period:
             day = date_of(snapshot, other, period)
-            if day:
-                kept.append(within(other, read, day, period.start, period.end))
-            kept += [
+            dated = [within(other, read, day, period.start, period.end)] if day else []
+            dated += [
                 partitions_within(other, read, key, period.start, period.end)
                 for key in other.temporal_partition_keys
                 if key != day
             ]
-            said = note(
-                "rows_in.within",
-                other=table_label(snapshot, other.id),
-                start=str(period.start),
-                end=str(period.end),
+            kept += dated
+            said = (
+                note("rows_in.within", other=named, start=str(period.start), end=str(period.end))
+                if dated
+                else note("rows_in.undated", other=named)
             )
         elif other.role == "snapshot" and other.latest_partition:
             kept += newest_partition(other, read)
-        elif period:
-            said = note("rows_in.ever", other=table_label(snapshot, other.id))
     subjects = (
         select(*keys)
         .distinct()
@@ -149,11 +157,22 @@ def join_elsewhere(
     )
     rows.join(subquery(subjects, alias), on, "LEFT")
     found = exp.not_(exp.Is(this=col(alias, "k"), expression=exp.Null()))
+    known = exp.not_(exp.Is(this=mine.copy(), expression=exp.Null()))
+    unknown = None
+    if may_be_empty(snapshot.table(tied.table), tied.column):
+        unknown = note(
+            "rows_in.no_subject",
+            column=labelled(snapshot, tied.table, tied.column),
+            other=table_label(snapshot, other.id),
+        )
+    lacks = all_of([exp.Is(this=col(alias, "k"), expression=exp.Null()), known.copy()])
     return Found(
-        has=found if elsewhere.present else exp.Is(this=col(alias, "k"), expression=exp.Null()),
+        has=found if elsewhere.present else lacks,
+        known=known,
         subject=tied.entity,
         later=later,
         said=said,
+        unknown=unknown,
     )
 
 

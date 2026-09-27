@@ -421,3 +421,12 @@ def own_name(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> str | N
         j.parent_table == table_id and column in dict(j.pairs).values() for j in snapshot.joins
     )
     return table.names.get(column) if keyed else None
+
+
+def may_be_empty(table: TableKnowledge, column: str) -> bool:
+    """Whether rows may hold no value in `column`: any but a dated partition's or a
+    verified key's."""
+    found = next((c for c in table.columns if c.name == column), None)
+    if found is None or found.partition_key or column in table.temporal_partition_keys:
+        return False
+    return not (table.key_verified and column in table.key_columns)
