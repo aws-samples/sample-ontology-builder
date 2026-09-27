@@ -1,0 +1,547 @@
+"""The interpreter itself, held to the hand-computed values of the 1단계 semantic tests
+(test_query_semantics.py: the same knowledge and rows, the values written there by hand)
+and to the doc's definition tables. It runs no compiler; it is part of the normal suite."""
+
+import importlib.util
+from datetime import date, datetime
+from pathlib import Path
+
+import pytest
+
+from knoria_core.query.spec import (
+    ColumnRef,
+    Condition,
+    Derived,
+    Dimension,
+    Funnel,
+    Gap,
+    Measure,
+    Period,
+    QuerySpec,
+    RowsIn,
+    Step,
+    Top,
+    TopPerGroup,
+)
+from oracle.interpreter import (
+    EMPTY,
+    Data,
+    Undefined,
+    bucket,
+    holds,
+    interpret,
+    kept_by_rules,
+)
+
+_SEMANTICS = Path(__file__).resolve().parent.parent / "test_query_semantics.py"
+_loader = importlib.util.spec_from_file_location("_semantics_fixtures", _SEMANTICS)
+S = importlib.util.module_from_spec(_loader)
+_loader.loader.exec_module(S)
+
+
+def values(snapshot, spec, rows):
+    return [
+        tuple(0.0 if v is EMPTY else v for v in r.values)
+        for r in interpret(snapshot, spec, rows).rows
+        if r.required
+    ]
+
+
+def q(**fields):
+    return QuerySpec(answerable=True, **fields)
+
+
+def test_a_breakdown_through_a_parent_counts_each_row_once():
+    spec = q(
+        measures=[Measure(metric="dw.sales.revenue", label="매출")],
+        dimensions=[Dimension(table="meta.country", column="continent_nm", label="대륙")],
+    )
+    assert sorted(values(S.SHOP, spec, S.SHOP_ROWS), key=str) == sorted(
+        [("아시아", 21.0), ("북미", 3.0), (None, 2.0)], key=str
+    )
+
+
+def test_a_period_reads_the_partitions_it_names():
+    spec = q(
+        measures=[Measure(metric="dw.sales.revenue", label="매출")],
+        period=Period(start=date(2026, 7, 28), end=date(2026, 7, 29)),
+    )
+    assert values(S.SHOP, spec, S.SHOP_ROWS) == [(76.0,)]
+
+
+def test_distinct_payers_and_shares():
+    spec = q(
+        measures=[
+            Measure(metric="dw.sales.payers", label="결제자"),
+            Measure(metric="dw.sales.revenue", label="매출"),
+            Measure(label="비중", derive=Derived(op="share", of=1)),
+        ],
+        dimensions=[Dimension(table="dw.sales", column="country_cd", label="국가")],
+    )
+    found = {r[0]: r[1:] for r in values(S.SHOP, spec, S.SHOP_ROWS)}
+    assert found["KR"][:2] == (2, 14.0)
+    assert sum(r[2] for r in found.values()) == pytest.approx(1.0)
+
+
+def test_figures_of_two_tables_meet_on_the_month():
+    spec = q(
+        measures=[
+            Measure(metric="g.purchases.revenue", label="매출", divide_by="g.campaigns.spend")
+        ],
+        dimensions=[
+            Dimension(table="g.purchases", column="paid_on", label="월", time_grain="month")
+        ],
+    )
+    assert values(S.MARKET, spec, S.MARKET_ROWS) == [
+        (date(2026, 7, 1), 2.0),
+        (date(2026, 8, 1), 0.5),
+    ]
+
+
+def test_a_funnel_counts_a_step_only_after_the_one_before_it():
+    def step(label, action):
+        return Step(
+            label=label,
+            filters=[Condition(table="f.actions", column="action", op="=", value=action)],
+        )
+
+    spec = q(
+        funnel=Funnel(
+            table="f.actions",
+            subject="player_id",
+            time="done_on",
+            steps=[step("가입", "signup"), step("로그인", "login"), step("결제", "pay")],
+        ),
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+    )
+    got = values(S.PLAY, spec, S.PLAY_ROWS)
+    assert [(r[0], r[1], r[2]) for r in got] == [(1, "가입", 3), (2, "로그인", 2), (3, "결제", 1)]
+
+
+def test_days_without_rows_are_zero_when_filled():
+    spec = q(
+        measures=[Measure(aggregation="sum", table="f.actions", column="amount", label="매출")],
+        dimensions=[
+            Dimension(table="f.actions", column="done_on", label="일", time_grain="day", fill=True)
+        ],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 7)),
+    )
+    got = sorted(values(S.PLAY, spec, S.PLAY_ROWS))
+    assert [r[1] for r in got] == [0.0, 5.0, 9.0, 0.0, 0.0, 8.0, 0.0]
+
+
+def test_the_first_n_of_each_group():
+    spec = q(
+        measures=[Measure(aggregation="sum", table="f.actions", column="amount", label="매출")],
+        dimensions=[
+            Dimension(table="f.actions", column="game", label="게임"),
+            Dimension(table="f.actions", column="item", label="아이템"),
+        ],
+        filters=[Condition(table="f.actions", column="action", op="=", value="pay")],
+        top_per_group=TopPerGroup(dimension=0, n=1),
+    )
+    assert sorted(values(S.PLAY, spec, S.PLAY_ROWS)) == [("a", "sword", 9.0), ("b", "bow", 7.0)]
+
+
+def test_the_top_days_are_the_highest_shown_in_time_order():
+    spec = q(
+        measures=[Measure(metric="dw.sales.revenue", label="매출")],
+        dimensions=[S.BY_DAY],
+        period=S.JULY_FIRST_DAYS,
+        top=Top(n=2),
+    )
+    got = values(S.SHOP, spec, S.DAYS)
+    assert sorted(got) == [(date(2026, 7, 2), 100.0), (date(2026, 7, 4), 200.0)]
+    lowest = spec.model_copy(update={"top": Top(n=2, lowest=True)})
+    assert sorted(r[1] for r in values(S.SHOP, lowest, S.DAYS)) == [1.0, 2.0]
+    second = spec.model_copy(update={"top": Top(n=1), "offset": 1})
+    assert [r[1] for r in values(S.SHOP, second, S.DAYS)] == [100.0]
+
+
+def test_two_figures_of_one_table_each_by_its_own_date():
+    spec = q(
+        measures=[
+            Measure(metric="dw.orders.ordered", label="주문액"),
+            Measure(metric="dw.orders.shipped", label="출고 건수"),
+        ],
+        period=S.JULY,
+    )
+    assert values(S.TRADE, spec, S.TRADE_ROWS) == [(60.0, 3)]
+
+
+def test_a_count_on_a_table_of_several_dates_needs_the_date():
+    count = q(
+        measures=[Measure(table="dw.orders", aggregation="count", label="건수")], period=S.JULY
+    )
+    with pytest.raises(Undefined, match=r"time\.ambiguous"):
+        interpret(S.TRADE, count, S.TRADE_ROWS)
+    said = count.model_copy(
+        update={
+            "period": S.JULY.model_copy(
+                update={"column": ColumnRef(table="dw.orders", column="shipped_on")}
+            )
+        }
+    )
+    assert values(S.TRADE, said, S.TRADE_ROWS) == [(3,)]
+    by_month = count.model_copy(
+        update={
+            "dimensions": [
+                Dimension(
+                    table="dw.orders", column="ordered_on", label="주문일", time_grain="month"
+                )
+            ]
+        }
+    )
+    assert values(S.TRADE, by_month, S.TRADE_ROWS) == [(date(2026, 7, 1), 2)]
+
+
+@pytest.mark.parametrize("present, players", [(True, 2), (False, 0)])
+def test_rows_elsewhere_do_not_hang_on_the_master_row(present, players):
+    spec = q(
+        measures=[
+            Measure(table="g.logins", column="player_id", aggregation="count_distinct", label="n")
+        ],
+        rows_in=[RowsIn(table="g.purchases", present=present)],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+    )
+    assert values(S.PLAYED, spec, S.PLAYED_ROWS) == [(players,)]
+
+
+@pytest.mark.parametrize("within, buyers", [("question", 1), ("ever", 2)])
+def test_rows_elsewhere_by_that_table_s_rules_and_the_period(within, buyers):
+    spec = q(
+        measures=[
+            Measure(table="g.logins", column="player_id", aggregation="count_distinct", label="n")
+        ],
+        rows_in=[RowsIn(table="g.purchases", within=within)],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+    )
+    assert values(S.SHOPPING, spec, S.SHOPPING_ROWS) == [(buyers,)]
+
+
+def _pay(*measures, dimensions=None):
+    return q(
+        measures=list(measures),
+        dimensions=list(dimensions if dimensions is not None else (S.PAY_BY_DAY,)),
+        period=S.PAY_DAYS,
+    )
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        _pay(
+            Measure(metric="dw.pay.payers", label="결제자"),
+            Measure(label="누적", derive=Derived(op="running_total", of=0)),
+        ),
+        _pay(
+            Measure(table="dw.pay", column="guid", aggregation="count_distinct", label="결제자"),
+            Measure(label="비중", derive=Derived(op="share", of=0)),
+            dimensions=(S.PAY_BY_PLATFORM,),
+        ),
+        _pay(
+            Measure(metric="dw.pay.arppu", label="ARPPU"),
+            Measure(label="비중", derive=Derived(op="share", of=0)),
+            dimensions=(S.PAY_BY_PLATFORM,),
+        ),
+        _pay(
+            Measure(metric="dw.pay.payers", label="AOS"),
+            Measure(metric="dw.pay.payers", label="iOS"),
+            Measure(label="합", derive=Derived(op="sum", of=0, other=1)),
+        ),
+    ],
+)
+def test_a_figure_that_does_not_add_up_is_refused(spec):
+    with pytest.raises(Undefined, match=r"derive\.not_additive"):
+        interpret(S.PAYING, spec, S.PAY_ROWS)
+
+
+def test_shares_running_totals_and_filled_days():
+    shares = _pay(
+        Measure(metric="dw.pay.revenue", label="매출"),
+        Measure(label="비중", derive=Derived(op="share", of=0)),
+        dimensions=(S.PAY_BY_PLATFORM,),
+    )
+    got = sorted(values(S.PAYING, shares, S.PAY_ROWS))
+    assert [(r[0], r[1]) for r in got] == [("aos", 100.0), ("ios", 200.0)]
+    assert [r[2] for r in got] == pytest.approx([1 / 3, 2 / 3])
+    running = _pay(
+        Measure(metric="dw.pay.revenue", label="매출"),
+        Measure(label="누적", derive=Derived(op="running_total", of=0)),
+    )
+    assert [r[-1] for r in sorted(values(S.PAYING, running, S.PAY_ROWS))] == [200.0, 300.0]
+    filled = Dimension(table="dw.pay", column="paid_on", label="일", time_grain="day", fill=True)
+    payers = _pay(Measure(metric="dw.pay.payers", label="결제자"), dimensions=(filled,))
+    assert [r[1] for r in sorted(values(S.PAYING, payers, S.PAY_ROWS))] == [2, 0, 1]
+    average = _pay(
+        Measure(table="dw.pay", column="amt", aggregation="avg", label="평균"),
+        dimensions=(filled,),
+    )
+    assert [r[1] for r in sorted(values(S.PAYING, average, S.PAY_ROWS))] == [100.0, None, 100.0]
+
+
+def _monthly(derived, dimensions=(S.BY_MONTH,)):
+    return q(
+        measures=[Measure(metric="dw.pay.revenue", label="매출"), derived],
+        dimensions=list(dimensions),
+        period=S.FEB_TO_APR,
+    )
+
+
+def test_the_month_before_is_the_calendar_month_before():
+    spec = _monthly(Measure(label="전월", derive=Derived(op="previous", of=0)))
+    assert sorted(values(S.PAYING, spec, S.MONTHLY)) == [
+        (date(2026, 2, 1), 100.0, 50.0),
+        (date(2026, 3, 1), 0.0, 100.0),
+        (date(2026, 4, 1), 330.0, 0.0),
+    ]
+
+
+def test_a_moving_average_reads_before_the_period_and_the_empty_months():
+    spec = _monthly(Measure(label="2", derive=Derived(op="moving_average", of=0, periods=2)))
+    assert [r[-1] for r in sorted(values(S.PAYING, spec, S.MONTHLY))] == [75.0, 50.0, 165.0]
+
+
+def test_the_month_before_within_each_group():
+    spec = _monthly(
+        Measure(label="전월", derive=Derived(op="previous", of=0)),
+        dimensions=(S.BY_MONTH, S.PAY_BY_PLATFORM),
+    )
+    got = interpret(S.PAYING, spec, S.MONTHLY).rows
+    aos = sorted((r.values[0], r.values[2], r.values[3]) for r in got if r.values[1] == "aos")
+    assert [(m, 0.0 if a is EMPTY else a, 0.0 if b is EMPTY else b) for m, a, b in aos] == [
+        (date(2026, 2, 1), 100.0, 50.0),
+        (date(2026, 3, 1), 0.0, 100.0),
+        (date(2026, 4, 1), 300.0, 0.0),
+    ]
+
+
+def test_running_totals_start_with_the_period():
+    spec = q(
+        measures=[
+            Measure(metric="dw.pay.revenue", label="매출"),
+            Measure(label="누적", derive=Derived(op="running_total", of=0)),
+            Measure(label="2", derive=Derived(op="moving_average", of=0, periods=2)),
+        ],
+        dimensions=[S.BY_MONTH],
+        period=S.FEB_TO_APR,
+    )
+    got = sorted(values(S.PAYING, spec, S.MONTHLY))
+    assert [r[2] for r in got] == [100.0, 100.0, 430.0]
+    assert [r[3] for r in got] == [75.0, 50.0, 165.0]
+
+
+def test_days_written_without_dashes():
+    july = q(
+        measures=[Measure(metric="dw.csales.revenue", label="매출")],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+    )
+    assert values(S.COMPACT_SHOP, july, S.COMPACT_ROWS) == [(30.0,)]
+    daily = q(
+        measures=[
+            Measure(metric="dw.csales.revenue", label="매출"),
+            Measure(label="2일", derive=Derived(op="moving_average", of=0, periods=2)),
+        ],
+        dimensions=[Dimension(table="dw.csales", column="paymt_dt", label="일", time_grain="day")],
+        period=Period(start=date(2026, 7, 2), end=date(2026, 7, 3)),
+    )
+    assert sorted(values(S.COMPACT_SHOP, daily, S.COMPACT_ROWS)) == [
+        (date(2026, 7, 2), 20.0, 15.0),
+        (date(2026, 7, 3), 0.0, 10.0),
+    ]
+
+
+def test_a_snapshot_counts_its_rows_once_not_once_a_day():
+    signups = q(
+        measures=[Measure(table="dw.daily_users", aggregation="count", label="가입자")],
+        dimensions=[
+            Dimension(table="dw.daily_users", column="signup_date", label="m", time_grain="month")
+        ],
+    )
+    assert values(S.SNAP, signups, S.SNAP_ROWS) == [(date(2026, 6, 1), 2)]
+    vip = q(
+        measures=[Measure(table="dw.daily_users", aggregation="count", label="VIP")],
+        filters=[Condition(table="dw.daily_users", column="grade", op="=", value="VIP")],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+    )
+    assert values(S.SNAP, vip, S.SNAP_ROWS) == [(2,)]
+    by_month = vip.model_copy(
+        update={
+            "dimensions": [
+                Dimension(table="dw.daily_users", column="base_dt", label="월", time_grain="month")
+            ]
+        }
+    )
+    assert values(S.SNAP, by_month, S.SNAP_ROWS) == [(date(2026, 7, 1), 2)]
+    users = q(
+        measures=[
+            Measure(table="dw.daily_users", column="guid", aggregation="count_distinct", label="u")
+        ],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+    )
+    assert values(S.SNAP, users, S.SNAP_ROWS) == [(2,)]
+
+
+def test_a_funnel_step_is_its_first_row_after_the_step_before_and_repeats_need_another():
+    rows = {
+        "f.events": [
+            (datetime(2026, 7, 1, 9), "u1", "view"),
+            (datetime(2026, 7, 1, 10), "u1", "signup"),
+            (datetime(2026, 7, 1, 11), "u1", "view"),
+            (datetime(2026, 7, 1, 12), "u1", "purchase"),
+            (datetime(2026, 7, 1, 10), "u2", "signup"),
+            (datetime(2026, 7, 1, 11), "u2", "view"),
+            (datetime(2026, 7, 1, 12), "u2", "purchase"),
+            (datetime(2026, 7, 1, 8), "u3", "purchase"),
+            (datetime(2026, 7, 1, 10), "u3", "signup"),
+        ]
+    }
+    got = values(S.EVENTED, S._funnel("signup", "view", "purchase"), rows)
+    assert [r[2] for r in got] == [3, 2, 2]
+    again = {
+        "f.events": [
+            (datetime(2026, 7, 1, 10), "u1", "purchase"),
+            (datetime(2026, 7, 2, 10), "u1", "purchase"),
+            (datetime(2026, 7, 1, 10), "u2", "purchase"),
+        ]
+    }
+    assert [r[2] for r in values(S.EVENTED, S._funnel("purchase", "purchase"), again)] == [2, 1]
+
+
+def test_equals_a_list_and_its_complement():
+    spec = q(
+        measures=[Measure(metric="dw.pay.revenue", label="매출")],
+        filters=[Condition(table="dw.pay", column="platform", op="=", value=["aos", "ios"])],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 3)),
+    )
+    assert values(S.PAYING, spec, S.PAY_ROWS) == [(300.0,)]
+    apart = spec.model_copy(
+        update={
+            "filters": [Condition(table="dw.pay", column="platform", op="!=", value=["aos", "ios"])]
+        }
+    )
+    assert interpret(S.PAYING, apart, S.PAY_ROWS).rows[0].values == (EMPTY,)
+
+
+def test_a_drill_across_moving_average_reads_the_month_before():
+    spec = S.TWO_FIGURES.model_copy(
+        update={
+            "measures": [
+                *S.TWO_FIGURES.measures,
+                Measure(label="환불 2", derive=Derived(op="moving_average", of=1, periods=2)),
+            ]
+        }
+    )
+    got = sorted(values(S.BOTH, spec, S.BOTH_ROWS))
+    assert [r[-1] for r in got] == [2.5, 0.0, 3.5]
+    top = S.TWO_FIGURES.model_copy(update={"top": Top(n=1)})
+    assert [(r[1], r[2]) for r in values(S.BOTH, top, S.BOTH_ROWS)] == [(330.0, 7.0)]
+
+
+def test_a_breakdown_by_rows_elsewhere():
+    spec = q(
+        measures=[
+            Measure(table="g.logins", column="player_id", aggregation="count_distinct", label="n")
+        ],
+        dimensions=[
+            Dimension(
+                table="g.logins",
+                column="player_id",
+                label="구매",
+                rows_in=RowsIn(table="g.purchases"),
+            )
+        ],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+    )
+    assert values(S.PLAYED, spec, S.PLAYED_ROWS) == [("있음", 2)]
+
+
+# The definition tables themselves (§2.1 grains, §2.3 predicates, §2.3 order).
+
+
+def test_the_grains_of_the_calendar():
+    d = date(2026, 7, 5)  # a Sunday
+    assert bucket(d, "day") == d
+    assert bucket(d, "week") == date(2026, 6, 29)
+    assert bucket(d, "month") == date(2026, 7, 1)
+    assert bucket(d, "year") == date(2026, 1, 1)
+
+
+@pytest.mark.parametrize(
+    "op, value, literal, kept",
+    [
+        ("=", "KR", "KR", True),
+        ("=", None, "KR", False),
+        ("!=", None, "KR", True),  # §2.3: the complement keeps NULL
+        ("!=", "KR", "KR", False),
+        ("in", None, ["KR"], False),
+        ("not in", None, ["KR"], True),
+        ("in", "KR", [], False),
+        ("not in", "KR", [], True),
+        ("like", None, "K%", False),
+        ("not like", None, "K%", True),
+        ("not like", "KR", "K%", False),
+        ("is null", None, None, True),
+        ("is not null", None, None, False),
+    ],
+)
+def test_the_predicate_table(op, value, literal, kept):
+    from knoria_core.knowledge.model import ColumnKnowledge
+
+    col = ColumnKnowledge(name="c", type="string", role="code")
+    assert holds(op, col, value, literal) is kept
+
+
+def test_a_rule_inherited_from_a_parent_leaves_the_child_row_out_and_keeps_an_orphan():
+    from knoria_core.knowledge.model import ColumnKnowledge
+
+    players = S.table(
+        "g.players",
+        [
+            S.column("player_id", "string", "identifier"),
+            ColumnKnowledge(name="test_yn", type="string", role="code", excludes_rows_when="Y"),
+        ],
+        role="dimension",
+    )
+    buys = S.table(
+        "g.buys",
+        [S.column("player_id", "string", "identifier"), S.column("amt", "double", "measure")],
+    )
+    snap = S.snapshot([players, buys], [S.join("g.buys", "g.players", ("player_id", "player_id"))])
+    data = Data(snap, {"g.players": [("u1", "Y"), ("u2", "N")], "g.buys": []})
+    assert not kept_by_rules(data, "g.buys", {"player_id": "u1", "amt": 1.0})
+    assert kept_by_rules(data, "g.buys", {"player_id": "u2", "amt": 1.0})
+    assert kept_by_rules(data, "g.buys", {"player_id": "u9", "amt": 1.0})
+
+
+def test_rules_come_before_gaps():
+    """§2.3 order 1 (k_gap): a row a rule leaves out is never the previous row."""
+    from knoria_core.knowledge.model import ColumnKnowledge
+
+    pay = S.table(
+        "g.pay",
+        [
+            S.column("paid_on", "date", "time"),
+            S.column("player_id", "string", "identifier"),
+            ColumnKnowledge(name="status", type="string", role="code", excludes_rows_when="REFUND"),
+        ],
+    )
+    spec = q(
+        measures=[
+            Measure(
+                table="g.pay",
+                aggregation="avg",
+                label="간격",
+                gap=Gap(by="paid_on", per="player_id"),
+            )
+        ],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+    )
+    rows = {
+        "g.pay": [
+            (date(2026, 6, 25), "u1", "PAID"),
+            (date(2026, 7, 1), "u1", "REFUND"),
+            (date(2026, 7, 5), "u1", "PAID"),
+        ]
+    }
+    assert values(S.snapshot([pay]), spec, rows) == [(10.0,)]
