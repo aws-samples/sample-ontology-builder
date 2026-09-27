@@ -1,0 +1,470 @@
+# QuerySpec 컴파일러 설계 (2단계): 논리 계획, 불변식, 독립 검증
+
+`QuerySpec → resolve → plan → check → rewrite → lower → render`. 지금의 컴파일러는 안전한 SQL
+빌더다. 주입 경로가 없고, N:1 조인과 drill-across로 fan/chasm trap을 막는다. 그러나 계획(IR)도
+불변식도 없어서 **틀린 조합이 구조적으로 불가능하지 않다**. 1단계에서 고친 결함 16건(top+시간,
+지표별 날짜, rows_in 키·규칙, 비가산 재집계, 빈 기간, 스냅샷, 퍼널, 버려지는 필드)은 각각 따로 생긴
+버그가 아니라 이 한 가지의 증상이다. 이 문서는 그 증상들을 **불가능하게** 만드는 구조를 정한다.
+
+목표는 두 문장으로 말할 수 있어야 한다.
+
+1. 모든 spec은 불변식을 통과한 계획이 되거나, 코드가 붙은 거절을 받는다. 불변식 중 넷은 타입이라서
+   어기는 계획을 만들 수조차 없다.
+2. 생성한 spec 1만 건(그중 60% 이상은 거절되지 않고 컴파일됨)에서, 컴파일된 SQL의 실행 결과와
+   **계획을 거치지 않고 spec의 정의대로 직접 센 결과**가 한 건도 다르지 않다.
+
+비목표: 모델이 쓰는 QuerySpec의 모양을 크게 바꾸는 것(계약은 유지하고 좁히기만 한다), SQL 엔진을
+바꾸는 것(Athena/Trino 유지), Ontop·직접 SQL 경로를 이 계획으로 옮기는 것(그 경로의 권한 강제는
+4단계의 엔진 수준 범위 뷰로 푼다).
+
+## 1. 진단: 지금 무엇이 틀린 조합을 허락하나
+
+| 지금 | 결과 |
+|---|---|
+| QuerySpec(LLM 계약)을 `model_copy`로 고쳐 쓰며 내부 표현으로도 쓴다 | 한 경로가 고친 필드를 다른 경로가 모른다(over의 기간, 파생값의 기간 이동) |
+| 가변 빌더(`OneTable`)가 단계 사이에 숨은 상태를 넘긴다(`period_time`, `rows.beside`, `gaps`, `positions`, `snapshot_last`) | 단계 순서가 의미를 바꾼다. 출력 위치(1-based)를 문자열 계산으로 맞춘다 |
+| 측정값에 집계 시간 차원·가산성이 없다 | 두 번째 지표가 첫 지표의 날짜로 기간을 받았고, 고유 수를 누적했다 |
+| 정렬·자르기가 모양마다 따로 있었다 | top + 시간 차원이 "시간순 첫 n개"였다 |
+| 조합 검사가 없다 | 필드가 조용히 버려졌다(1단계 `compiler/fields.py`가 알려진 조합만 막는다) |
+| 노트를 SQL을 만드는 코드 옆에서 손으로 붙인다 | 계산과 설명이 어긋날 수 있다(기간을 걸었는데 "기간을 지정하지 않아") |
+| 술어의 NULL 의미와 규칙 적용 순서가 정의되지 않았다 | `= KR` + `!= KR` ≠ 전체(j_null), 규칙이 뺀 행이 "이전 결제"가 된다(k_gap) |
+| 골든이 자기 출력을 기록한다 | 변이 22개 중 10개가 살아남았다. 부모 중복으로 부푼 값을 정답으로 저장했다 |
+
+1단계의 수정은 이 구조 위의 절차적 방어다. 2단계에서 다시 짜지만, 1단계의 의미 테스트
+(`test_query_semantics.py`의 41건과 각 수정의 red→green 테스트)는 **그대로 합격 기준**이 된다.
+
+## 2. 파이프라인과 단계별 타입
+
+```
+QuerySpec (계약, 불변, 모델이 쓴다)
+  │ resolve   이름·경로·날짜·단위를 지식에 묶는다. 모호하면 코드 붙은 ResolveError
+  ▼
+BoundSpec (불변, 모든 참조가 지식 객체)          ← 명세 해석기(5장)가 읽는 것도 이것
+  │ plan      모양별 순수 함수가 LogicalPlan DAG를 만든다
+  ▼
+LogicalPlan (불변 DAG, 노드마다 출처 spec 필드 경로)
+  │ check     노드를 가로지르는 불변식. 어기면 코드 붙은 PlanError
+  │ rewrite   술어 내리기, 스캔 공유, 파티션 가지치기 보장
+  ▼
+LogicalPlan (정규형)
+  │ lower     노드 → sqlglot 트리 (결정적 별칭)
+  │ render    Trino SQL + explain 트리 + 노트(계획 노드에서 파생)
+  ▼
+Compiled { sql, checked_sql, explain, notes, reads, cost }
+```
+
+모든 단계의 입력과 출력은 `frozen` dataclass다. 단계 사이에 넘기는 것은 그 값뿐이다.
+빌더 객체와 숨은 상태는 없다.
+
+### 2.1 resolve
+
+```python
+@dataclass(frozen=True)
+class BoundColumn:
+    table: TableKnowledge
+    name: str
+    type: str                 # varchar, date, timestamp, bigint ...
+    form: DateForm | None     # 텍스트 날짜의 형식: iso_date, iso_time, compact_date, compact_time
+    nullable: bool            # profile의 NULL 비율 > 0
+
+@dataclass(frozen=True)
+class TimedMeasure:                      # 기간이 걸리는 측정값: 시간 차원이 필수
+    label: str
+    agg: Aggregation
+    target: BoundColumn | None
+    filters: tuple[BoundPredicate, ...]
+    table: TableKnowledge
+    time: BoundColumn                    # 집계 시간 차원(agg_time_dimension). Optional이 아니다
+    additivity: Additivity               # additive | semi_additive(time) | non_additive
+
+@dataclass(frozen=True)
+class TimelessMeasure:                   # 시간 컬럼이 없는 테이블의 측정값. 기간을 받을 수 없다
+    label: str
+    agg: Aggregation
+    target: BoundColumn | None
+    filters: tuple[BoundPredicate, ...]
+    table: TableKnowledge
+    additivity: Additivity
+
+BoundMeasure = TimedMeasure | TimelessMeasure
+
+@dataclass(frozen=True)
+class BoundPeriod:
+    start: date
+    end: date
+    asked: RelativeKind | None           # 상대 표현이었으면 그 종류
+    clock: date                          # 이 기간을 푼 시계 (아래)
+    covered_until: date                  # 읽는 테이블들이 실제로 덮는 마지막 날
+```
+
+`BoundSpec`에 기간이 있고 측정값이 `TimelessMeasure`면 resolve가 `ResolveError("period.no_time")`을
+낸다. 계획 단계에는 "기간은 있는데 시간 차원이 없는 측정값"이 존재하지 않는다.
+
+resolve가 정하는 것과 그 규칙은 1단계에서 절차로 넣은 것을 옮긴다.
+
+- 측정값의 시간 차원: 지표의 `time_column` → spec의 `Period.column` → 같은 테이블의 시간 차원 →
+  스냅샷의 기준일 → 테이블의 유일한 날짜. 여럿이면 `ResolveError("time.ambiguous", candidates)`.
+  **파티션 키는 다른 시간 컬럼이 없을 때만 의미의 날짜다.** 파티션 키와 이벤트 날짜가 하나씩이면
+  기간의 뜻은 이벤트 날짜이고, 파티션 키는 가지치기에만 쓴다. 날짜 두 개로 각각 버킷을 나누는데 자기
+  날짜가 없는 임시 측정값에 기간을 걸면 거절하고 두 후보를 알린다.
+- 조인 경로: `join_path`의 증거 점수(가장 약한 조인의 포함도가 가장 높은 가장 짧은 사슬). 동률이면
+  `ResolveError("path.ambiguous", chains)`. 테이블 이름 순서로 고르는 일은 없다.
+- rows_in·during·point의 연결 키: 세는 행 자신의 컬럼(`Tie`).
+- 가산성: 아래 3장의 의미 모델에서 읽는다.
+
+#### 기간: 상대 표현은 코드가 달력으로 푼다
+
+QuerySpec의 기간은 두 가지 중 하나다.
+
+```python
+class Period(BaseModel):                 # 절대 기간
+    start: date
+    end: date
+    quote: str                           # 질문 원문에서 이 날짜를 말한 부분 (필수)
+    column: ColumnRef | None = None
+
+class RelativePeriod(BaseModel):         # 모델은 날짜를 계산하지 않는다
+    relative: Literal["today", "yesterday", "this_week", "last_week", "this_month",
+                      "last_month", "this_year", "last_year", "last_n_days",
+                      "named"]                  # 연도 없이 부른 달·날("7월", "7월 3일")
+    n: int | None = None
+    month: int | None = None                    # named일 때
+    day: int | None = None                      # named일 때, 없으면 그 달 전체
+    column: ColumnRef | None = None
+```
+
+- 연도 없는 날짜는 `named`로만 쓴다. 절대 `Period`의 `quote`에 연도가 없으면(작은 날짜 표현 파서로
+  확인) `named`로 다시 쓰게 돌려보낸다. 부분 문자열 검사만으로는 연도를 여전히 모델이 정하기 때문이다.
+
+- 절대 `Period`는 `quote`가 질문 원문의 부분 문자열이어야 한다(코드가 확인한다, 결정적). 아니면
+  "RelativePeriod로 다시 쓰라"는 코드 붙은 거절을 모델 재시도에 돌려보낸다. 질문에 없는 날짜를 모델이
+  지어내는 경로가 닫힌다.
+- `RelativePeriod`는 **달력**으로 푼다. 시계는 오늘(`LOCAL_ZONE`, 지금 `Asia/Seoul`)이다.
+  오늘이 9/27이면 "지난달"은 데이터가 어디까지 있든 8월이다. 질문의 뜻을 바꾸지 않는다.
+- 데이터가 그 기간을 다 덮지 못하면(`covered_until < end`) 끝까지 덮은 만큼으로 답하고, 그 사실을
+  **답의 머리**에 둔다(노트 목록에 묻지 않는다). 전혀 덮지 못하면 지금의 `period.no_data`처럼 "요청
+  기간에는 데이터가 없습니다. 최신 데이터는 {newest}까지입니다"로 답한다.
+- 창고가 원래 며칠씩 늦게 채워지는 프로젝트는 설정 `as_of = data_clock`으로 시계를 데이터의 최신
+  날로 바꾼다. 명시적인 프로젝트 설정이고 기본값이 아니다. 이 설정이 켜진 답에는 머리에 "데이터 기준
+  {clock}"을 둔다.
+- 여러 테이블을 읽을 때 `covered_until`은 **읽는 테이블들 최신일의 최솟값**이다(drill-across,
+  rows_in, 퍼널). 테이블마다 최신일이 다르면 노트 `period.clock_of(tables, newest_each)`를 남긴다.
+  최신일은 1단계 `with_newest`(파티션 메타데이터, 1시간 TTL)에서 온다.
+
+상대 표현의 정의표. 테스트가 표의 각 줄을 고정한다(오늘 = T, 주의 시작 = 월요일).
+
+| relative | start | end | 오늘 포함 |
+|---|---|---|---|
+| today | T | T | 예 |
+| yesterday | T-1 | T-1 | 아니오 |
+| this_week | T가 속한 주의 월요일 | T | 예 |
+| last_week | 지난주 월요일 | 지난주 일요일 | 아니오 |
+| this_month | T가 속한 달 1일 | T | 예 |
+| last_month | 지난달 1일 | 지난달 말일 | 아니오 |
+| this_year | 1월 1일 | T | 예 |
+| last_year | 작년 1월 1일 | 작년 12월 31일 | 아니오 |
+| last_n_days(n) | T-n | T-1 | 아니오 (끝난 n일) |
+| named(month) | 오늘 기준 가장 최근에 지나갔거나 진행 중인 그 달의 1일 | 그 달 말일 (진행 중이면 T) | 진행 중이면 예 |
+| named(month, day) | 오늘 이하인 가장 최근의 그 날 | 같은 날 | 오늘이면 예 |
+
+예: T = 2026-01-10이면 "12월"은 2025-12-01 ~ 2025-12-31이고, "1월"은 2026-01-01 ~ 2026-01-10이다.
+T = 2026-09-27이면 "7월 3일"은 2026-07-03이다.
+
+주는 월요일에 시작하고 "최근 n일"은 오늘을 빼고 센다(사용자 결정). 답의 머리에 푼 날짜 범위가 항상
+나온다.
+
+### 2.2 plan: 노드
+
+생성자가 조합을 제한한다. 아래 넷은 타입으로 막는 불변식이다(I2, I4, I7, I8).
+
+```python
+Scan(table, alias, days: DaySelection)          # days는 기본값 없는 필수 인자
+    # 스냅샷: newest | within(period) | last_per(bucket) | each
+    # 스냅샷이 아닌 테이블: DaySelection.NOT_SNAPSHOT (명시)
+JoinN1(left, right, pairs, evidence: JoinEvidence, conditions)   # 부모는 전체 유일성이 측정된 것만
+SemiJoin(input, other: Plan, keys, present: bool, window)        # rows_in, during
+Filter(input, predicate, scope: Literal["row", "rule", "partition"])
+Aggregate(input, grain: tuple[GrainKey, ...], measures: tuple[AggMeasure, ...])
+    # AggMeasure = TimedAgg(time_dim: BoundColumn, ...) | TimelessAgg(...)
+Combine(parts: tuple[Plan, ...], on: tuple[GrainKey, ...])       # drill-across
+TimeSpine(grain, range: DateRange, groups: Plan | None) -> SpineAligned
+Window(input: SpineAligned, op: WindowOp, ...)                   # 시간 순서 창은 SpineAligned만 받는다
+Rank(input, by: MeasureRef, direction, per: GrainKey | None)
+Sort(input, keys: TotalOrder)                                    # TotalOrder는 유일 키로 끝나야 생성된다
+Limit(input: Sort, n, offset)                                    # Sort만 받는다
+Project(input, outputs: tuple[Output, ...])                      # Output은 이름·라벨·SQL 타입을 선언
+Funnel(steps: tuple[FunnelStep, ...])                            # 앞 단계 뒤의 첫 행 사슬
+```
+
+**출처(provenance).** 모든 노드는 `source: frozenset[SpecPath]`를 가진다. 이 노드를 만든 spec
+필드의 경로다(예: `measures[1].filters[0]`, `period`, `order_by[0]`). `consumed(plan)`은 이것을
+모아 계산한다. 손으로 관리하는 "소비한 필드 목록"은 없다. 노드를 만들면서 출처를 빠뜨리면 그 필드가
+I1에서 걸리므로, 실수는 조용히 넘어가지 않고 시끄럽게 드러난다.
+
+각 모양(단일 테이블, drill-across, 파생값, over, 퍼널)은 `BoundSpec → LogicalPlan`인 순수 함수
+하나다. 파생값은 `Aggregate` 위의 `TimeSpine`과 `Window`로 표현되고, 앞쪽 기간 읽기는
+`Combine(question_part, lookback_part)`와 마지막 `Filter(period)`로 표현된다(1단계 0899a59와
+같은 의미를 노드로).
+
+### 2.3 술어와 순서의 의미 (정의)
+
+명세 해석기(5장)와 lower가 같은 정의를 따른다. 정의가 여기 한 곳에만 있다.
+
+| 술어 | 의미 | NULL 행 | 노트 |
+|---|---|---|---|
+| `=`, `in`, `like`, 비교 | SQL과 같다 | 들지 않는다 | 없음 |
+| `!=` | `=`의 여집합 (`IS DISTINCT FROM`) | **든다** | 컬럼이 nullable이면 `filter.null_kept(column)` |
+| `not in` | `in`의 여집합 | **든다** | 같음 |
+| `not like` | `like`의 여집합 | **든다** | 같음 |
+| `is null` / `is not null` | 그대로 | 각각 | 없음 |
+
+`=`와 `!=`를 합치면 항상 전체가 된다(메타모픽 관계 M1). 사용자가 "KR이 아닌"이라고 말하면 국가가
+빈 행도 KR이 아니다. 빈 행을 빼고 싶은 질문은 `is not null`을 함께 쓰고, 노트가 그렇게 할 수 있음을
+알린다.
+
+규칙과 rows_in:
+
+- **테이블 규칙은 N:1 조인을 따라 전이적으로 상속한다.** 자기 규칙이 있어도 부모(와 조부모)의 규칙은
+  사라지지 않는다. "테스트 사용자는 모든 수치에서 뺀다"는 결제 테이블에 자기 status 규칙이 있든 없든
+  적용된다.
+- 기간 없는 `rows_in(within="question")`의 대상은 질문의 기본 범위(최신 파티션)를 따르고, 같은 노트를
+  단다. `within="ever"`는 전체다.
+- 연결 키가 NULL인 행은 있음도 없음도 아니다. rows_in으로 나눈 기준에서도 어느 그룹에도 넣지 않고
+  빼며 노트를 단다(NULL 그룹을 만들지 않는다).
+- DATE 퍼널 단계는 날짜로 비교한다. 같은 날이면 도달하고, 같은 조건의 반복이면 다른 날이어야 한다.
+
+순서:
+
+1. 테이블 규칙(`scope="rule"`)과 행 조건은 **모든 창·간격·순위 계산보다 먼저** 적용한다. 규칙이 뺀
+   행은 "이전 결제"도 "첫 행"도 될 수 없다(k_gap: 기대 10일).
+2. 질문 기간은 계산의 **보고 범위**다. 간격·전기 대비·누적처럼 앞쪽 행이 필요한 계산은 앞쪽 기간을
+   읽고, 보고할 행만 기간으로 거른다(1단계 lookback과 같다).
+3. 파티션 가지치기는 읽는 범위(보고 범위 ∪ 앞쪽 범위)에서 도출한다.
+
+지표의 날짜:
+
+- 지표는 자기 시간 차원(`metric.time_column`)으로 기간을 받고, **시간 버킷도 그것으로** 한다. 추이
+  차원이 같은 테이블의 다른 날짜여도 그렇다(1단계 p1-period). 자기 날짜가 없는 임시 측정값은 차원의
+  컬럼으로 버킷한다.
+- 사용자가 지정한 `Period.column`을 지표의 날짜가 이겨서 쓰이지 않게 되면, 조용히 무시하지 않고
+  거절한다(`period.column_unused`).
+
+빈 값과 0:
+
+- **데이터가 없는 것은 0이 아니다.** 0은 데이터가 그 기간을 덮는데 행이 없을 때만이다. 시간 버킷이
+  없는 그룹과 합계도 같다: 질문 기간을 데이터가 덮으면 행이 없는 sum/count/count_distinct는 0,
+  avg 등은 NULL이다. 덮지 않으면(최신일 뒤) NULL이고 노트를 남긴다.
+- 행은 있는데 값이 모두 NULL인 sum은 NULL이다("행이 없다"와 "값을 모른다"는 다르다). 모든 경로가 같다.
+- 달력(`TimeSpine`)은 그 테이블의 데이터가 덮는 범위(지식의 최초일 또는 파티션 범위) 밖으로
+  늘어나지 않는다. 밖의 기간은 NULL이고 노트를 남긴다.
+- 스냅샷의 파티션이 없는 날은 NULL이다(그날 0명이 아니다).
+- 이동평균은 n개 기간이 모두 덮일 때만 값이 있고, 아니면 NULL이다.
+
+퍼널 단계와 행:
+
+- **한 행은 두 단계가 아니다.** 각 단계는 앞 단계의 시각 이후(같은 시각 포함)의 행 중에서 앞
+  단계들이 고른 행이 아닌 첫 행을 고른다. 행은 조건의 글자가 아니라 **행 식별자**(검증된 키, 없으면
+  모든 컬럼 순서의 행 번호)로 구별한다. 조건이 겹치는지는 일반적으로 판정할 수 없기 때문이다.
+- 같은 시각의 다른 행(view@10과 signup@10)은 도달한다.
+- 결과로, 조건이 겹치는 퍼널("전체 이벤트 → 구매")은 행의 단위에 따라 도달이 갈린다. 품목 단위
+  결제에서 여러 품목을 산 대상은 한 품목이 1단계, 다른 품목이 2단계를 채워 도달하고, 한 행뿐인
+  대상은 도달하지 못한다(검토 f4_check: [4,3]). 1단계는 노트로 말한다.
+- **같은 조건의 반복은 "다시"다.** 앞 단계와 조건 집합이 같은 단계(같은 테이블, 정규화한 조건:
+  `=` 목록과 `in`은 같고 값은 정렬)는 다른 행이면서 그 단계보다 **엄격히 늦어야** 한다. 상품 단위
+  결제 행처럼 한 주문이 같은 시각의 여러 행이면, 그 주문은 재구매가 아니다.
+- 알려진 한계(1단계): 지식에 테이블의 최초일이 없어서, 첫 데이터 이전 기간은 "덮음"(0)으로 센다.
+  최초일(`PartitionPin.first`)을 지식에 실으면 NULL이 된다(후보 지식 버전으로).
+
+### 2.4 check: 불변식
+
+타입으로 막는 것(생성자에서 만들 수 없다):
+
+| 불변식 | 막았을 결함 (재현) | 1단계 테스트 |
+|---|---|---|
+| I2 기간을 받는 측정값은 시간 차원을 가지며, 기간 `Filter`는 그 측정값의 시간 차원에만 걸린다 (`TimedAgg.time_dim` 필수) | 두 번째 지표의 기간 컬럼 (exp4 E, q_timecol, p_time) | `test_two_figures_of_one_table_are_each_counted_by_their_own_date` |
+| I4 `Limit`은 `Sort(TotalOrder)` 위에만 온다. top은 측정값 `Rank`로 자른 뒤 표시 순서를 정한다 | top + 시간 (exp1) | `test_the_top_days_are_the_highest_ones_shown_in_time_order` |
+| I7 시간 순서 `Window`는 `SpineAligned`만 받는다 | 빈 기간을 건너뛴 전월 대비 (d_gaps) | `test_the_month_before_is_the_calendar_month_before_even_when_it_is_empty_or_outside` |
+| I8 스냅샷 `Scan`은 `DaySelection`을 반드시 받고, 건수 측정값은 `each`로 여러 날을 더하지 않는다 | 스냅샷 부풀림 (e_snapshot) | `test_a_snapshot_counts_its_rows_once_not_once_a_day` |
+
+I8의 뒷부분(건수 × `each`)은 두 노드에 걸치므로 check도 한다. 타입 불변식마다 "그 계획을 만들려고
+하면 생성자가 거절한다"는 테스트를 하나씩 둔다.
+
+check가 하는 것(노드를 가로지른다):
+
+| 불변식 | 막았을 결함 (재현) | 1단계 테스트 |
+|---|---|---|
+| I1 `consumed(plan) ⊇ set_fields(spec)`. 출처에서 계산한다 | 필드 무시, 퍼널·over의 조건 탈락 (exp3, exp5) | `test_a_measure_whose_fields_would_be_left_out_is_refused`, `test_a_funnel_refuses_what_it_would_leave_out` |
+| I3 `Combine` 입력은 grain과 조건 집합(기간, 창, 규칙 외 행 조건)이 같다 | drill-across에서 한쪽만 기간·창이 걸림 | `test_figures_of_two_tables_are_ranked_and_read_along_time_like_one` |
+| I5 `non_additive` 측정값은 `Window(sum)`·`share`·`sum` 파생의 입력이 되지 않는다. `semi_additive(time)`은 시간 방향으로만 막는다 | 고유 수 누적·비중 (a_running_distinct, m_share) | `test_a_figure_that_does_not_add_up_is_not_added_up_again` |
+| I6 목표 테이블로 가는 조인 경로가 유일하다 | 거짓 조인 경로 선택 (TPC-H 문자열 키) | p1-link의 `AmbiguousPath` 테스트(병합 후), 계획 수준 테스트는 새로 추가 |
+| I9 날짜 형식을 모르는 텍스트 컬럼은 `Filter`·`bucket`의 입력이 되지 않는다 | yyyymmdd NULL (g_compact, g2_compact) | `test_days_written_without_dashes_are_read_as_days_in_a_period_and_a_trend` |
+| I10 `SemiJoin(other)`의 `other` 계획은 그 테이블의 규칙 `Filter`를 가진다 | rows_in 대상의 제외 규칙 누락 (b_rows_in_excl) | `test_rows_elsewhere_are_counted_by_that_table_s_rules_and_the_question_s_period` |
+| I11 `compiled.sql`과 `checked_sql`은 `scope="rule"`인 `Filter` 노드만 다르고, 계획의 `reads`와 `guard_sql`이 SQL에서 찾은 읽기 집합이 같다 | (방어) 숨은 규칙 외의 읽기 확대 | `test_what_a_member_asked_is_checked_against_their_scope_the_rules_apart` |
+| I12 모든 노트는 그것을 만든 노드에서 파생되고, 의미를 바꾼 노드(기간, 규칙, 스냅샷 날, 앞쪽 읽기, NULL 포함)는 노트를 남긴다 | "기간을 지정하지 않아"가 기간 있는 질의에 붙음 (exp3) | `test_a_question_over_an_inner_one_keeps_its_period` |
+| I13 파티션이 있는 `Scan`은 파티션 `Filter`를 갖거나, 전체 읽기를 명시하고 노트를 남긴다 | 조용한 전체 읽기 | (새로 추가) |
+| I14 출력 컬럼의 SQL 타입은 `Project`가 선언하고, lower된 SQL의 타입이 선언과 같다 | drill-across의 시간이 TIMESTAMP 문자열로 나옴 | (새로 추가) |
+| I15 계획에서 읽을 파티션 수와 추정 스캔 바이트(profile의 파티션 크기)를 계산하고, 프로젝트 예산을 넘으면 코드 붙은 거절 `cost.over_budget`을 낸다. 거절에는 "기간을 {n}일로 좁히면 {bytes}"처럼 계획에서 계산한 대안을 함께 보인다 | 비용 상한 없음 | (새로 추가) |
+
+`check`가 실패하는 것은 두 종류다. 지원하지 않는 조합(`Unsupported`: 사용자에게 코드 붙은 거절)과,
+계획 함수의 버그(`PlanBug`: 계획 함수가 불변식을 어긴 계획을 만들었다. 테스트가 잡아야 하고, 운영에서
+나오면 알람). 둘은 다른 예외 타입이다.
+
+### 2.5 rewrite
+
+- 술어 내리기: 행 조건은 `Scan` 바로 위로, 측정값 조건은 `AggMeasure.filters`로. 2.3의 순서를
+  바꾸지 않는 이동만 한다(규칙과 행 조건은 창보다 아래에 남는다).
+- 스캔 공유: 같은 테이블·같은 `DaySelection`을 두 번 읽는 계획(앞쪽 읽기와 질문 기간, 퍼널 단계)은
+  한 번의 스캔과 조건부 집계로 합칠 수 있을 때만 합친다. **의미가 같음을 보이는 규칙만** 쓴다
+  (예: 파티션 가지치기 범위가 달라지면 합치지 않는다. 1단계에서 lookback 확장이 7월 값을 바꾼 사례).
+  모든 재작성 규칙은 명세 해석기와의 차등 검사를 재작성 켜고/끄고 두 번 통과해야 한다.
+- 파티션 가지치기: 2.3의 읽는 범위에서 파티션 키 범위를 도출해 `Filter(scope="partition")`로 붙인다.
+
+### 2.6 lower와 render
+
+- 노드마다 sqlglot 생성 함수 하나. 별칭은 계획의 위치에서 결정적으로 만든다(같은 계획 → 같은 SQL).
+- 출력 위치(1-based ORDER BY)는 `Project`의 출력 목록에서 계산한다. 지금처럼 문자열 위치를 맞추지
+  않는다. 출력 타입은 `Project`의 선언대로 CAST한다(I14).
+- `explain`: 계획 트리를 사람이 읽는 텍스트와 웹이 그리는 JSON으로 낸다. 노드마다 무엇을 읽고
+  (`reads`: 테이블·컬럼·날), 왜 이 경로를 골랐는지(`JoinEvidence`), 어떤 spec 필드에서 왔는지
+  (`source`) 적는다.
+  - 웹의 "이 답은 이렇게 나왔습니다" 화면은 explain을 기본으로 보이고 SQL은 펼치기로 둔다.
+  - 답을 다시 읽는 review 단계도 SQL 대신 explain JSON을 읽는다. 모델은 SQL보다 계획을 더 정확하게
+    검토한다. 이 효과는 평가 세트에서 review 판정 정확도로 잰다(N≥3).
+- 권한은 두 겹으로 건다. 계획의 `reads`로 범위를 검사하고, lower된 SQL에도 지금처럼 `guard_sql`을
+  **계속** 건다. I11이 두 읽기 집합이 같음을 검사한다. 한쪽이 틀려도 다른 쪽이 막는다.
+
+## 3. 의미 모델: 지식에 더할 것
+
+| 더할 것 | 어디서 | 측정 방법 (하드코딩 없음) |
+|---|---|---|
+| `MetricKnowledge.additivity` | assemble | 집계로 도출: sum·count는 additive, count_distinct는 대상이 한 행씩인 테이블(검증된 단일 키)에서만 additive, 비율·백분위는 non_additive |
+| `ColumnKnowledge.carry_over` (잔액 대 흐름) | profile (스냅샷) | 같은 대상의 이웃한 두 기준일 값이 같은 비율(carry-over rate)을 **저장**하고 화면에 보인다. 문턱은 참값이 있는 합성 스냅샷(잔액·흐름·섞임 변형)으로 정밀도를 재서 정한다. 두 문턱 사이는 "모름"(지금처럼 더하고 노트) |
+| `ColumnKnowledge.date_form` | profile | 텍스트 time 컬럼 표본의 형식 판정(iso_date, iso_time, compact_date, compact_time). 섞이면 형식 없음(I9로 거절) |
+| `ColumnKnowledge.nullable` | profile | NULL 비율 > 0. 2.3의 `filter.null_kept` 노트가 읽는다 |
+| `MetricKnowledge.kind` | interpret + assemble | simple, ratio(divide_by), derived, cumulative, conversion |
+| `JoinKnowledge.evidence` | link | 포함도, 전체 부모 유일성, 이름 일치 여부, 사전 그룹 조건. 경로 점수와 explain이 읽는다 |
+| `TableKnowledge.partition_bytes` | profile | 파티션당 평균 바이트(메타데이터). I15의 비용 추정이 읽는다 |
+| 시점 속성(as-of) | assemble | 스냅샷의 속성 컬럼(등급, 레벨)이 날마다 바뀌는지를 이웃한 기준일 비교로 잰다. 바뀌는 속성으로 여러 날을 나눌 때는 "마지막 날의 등급" 또는 "기준일별"로 풀어야 한다. 1단계는 거절하고 두 대안을 안내한다 |
+
+모두 재분석으로 채워진다. 그 전의 지식은 값이 없으므로 resolve는 1단계와 같은 보수적 기본값을
+쓴다(잔액 여부 모름 → 더하고 노트, 날짜 형식 모름 → ISO와 compact를 모두 시도, 크기 모름 → 비용
+거절 없이 노트). 기본값을 쓸 때마다 노트가 남아, 재분석이 필요한 지식을 셀 수 있다. 재분석은 후보
+지식 버전(4단계)으로만 반영한다.
+
+## 4. 오류와 설명
+
+- `ResolveError`, `Unsupported`, `PlanBug`는 노트처럼 `code + params`다(`query/notes.py`의 체계를
+  공유). 웹은 코드로 번역하고, 모델 재시도에는 한국어 문장과 코드를 함께 보낸다.
+- 거절 코드 목록은 닫힌 집합이고 테스트가 전부를 한 번씩 만든다(코드 없는 `CompileError` 금지).
+- **읽기는 관대하게, 쓰기는 엄격하게.** 저장하는 코드와 열거값(노트 코드, 거절 코드)은 모르는 릴리스도
+  보일 수 있는 대체값(렌더된 text)과 함께 저장하고, 읽을 때 모르는 코드는 그 대체값으로 읽는다. 새
+  릴리스가 쓴 모든 저장 객체를 직전 배포본의 읽기 경로가 읽는지 `rollback-check`가 병합마다 확인한다.
+- fallthrough 기록과 probe가 코드별로 집계한다. "어떤 모양이 얼마나 거절되나"가 대시보드가 된다.
+
+## 5. 검증: 무엇이 "맞다"를 보이나
+
+### 5.1 오라클은 계획보다 한 층 위에 둔다
+
+1단계의 결함 대부분(top+시간, 두 번째 지표의 날짜, rows_in 키, 스냅샷 부풀림)은 **plan**이 의미를
+잘못 고른 것이다. 계획을 해석하는 오라클은 lower만 검증한다. plan이 틀리면 계획 해석기와 SQL이
+똑같이 틀린다. 그래서 오라클은 **BoundSpec의 의미를 계획 없이 직접 세는 명세 해석기**다.
+
+- 순수 Python으로 쓰고, 느리고 단순하게 둔다. 라이브러리는 표준 라이브러리만 쓴다. DuckDB나
+  Polars와 NULL·날짜 의미를 공유하지 않게 해서 독립성을 지킨다. 테스트 데이터는 수십~수백 행이라
+  속도는 문제가 되지 않는다.
+- 필드마다 정의대로 센다. 그룹마다 행을 열거하고, 규칙을 먼저 적용하고(2.3), 달력을 하루씩 돌리고,
+  간격은 대상마다 정렬해 앞 행과 빼고, 퍼널은 대상마다 사슬을 직접 따라가고, 스냅샷은 `DaySelection`
+  정의대로 날을 고른다. 조인은 N:1 부모 사전 조회로 한다.
+- 이 해석기가 2.1(기간 정의표), 2.3(술어·순서), 3(가산성)의 **실행 가능한 명세**다. 정의를 바꾸려면
+  이 코드를 바꿔야 한다.
+- 계획 해석기는 만들지 않는다. lower 디버깅이 필요해지면 그때 추가한다.
+
+### 5.2 검증 층
+
+1. **엔진 실행**: 모든 의미 테스트는 SQL을 DuckDB에서 실행해 값을 본다(지금과 같다).
+2. **차등 검사**: Hypothesis가 합성 지식(테이블 역할, 날짜 형식, 스냅샷, 복합 키, 부모 없는 행,
+   NULL 그룹, nullable 코드, 규칙 컬럼을 섞은) 위에서 **문법 기반으로 spec을 생성**한다. 각 spec은
+   (a) 코드 붙은 거절이거나 (b) 명세 해석기 결과 == DuckDB 실행 결과여야 한다. 목표는 1만 건에서
+   차이 0이다. 거절도 명세 해석기와 맞아야 한다. 해석기가 정의할 수 있는 spec을 컴파일러가 거절하면
+   "지원 안 함" 목록에 올라가고 비율을 보고한다.
+3. **생성기 커버리지 기준**: 이것이 없으면 "차이 0"은 공허하다.
+   - 생성한 spec 중 거절되지 않고 컴파일되는 비율 60% 이상.
+   - 노드 종류마다, spec 필드마다, 불변식마다(타입 불변식은 생성자 거절로) 최소 50건. 실행마다
+     표로 보고하고, 기준에 못 미치면 테스트가 실패한다.
+4. **메타모픽 관계** (명세 해석기 없이도 SQL만으로 확인):
+   - M1 `= v` + `!= v` = 전체 (NULL 포함, 2.3)
+   - M2 가산 측정값의 기준별 합 = 기준 없는 합계
+   - M3 측정값을 더해도 기존 측정값의 값은 그대로 (1단계 `test_what_is_read_back_for_one_figure_changes_no_other`)
+   - M4 측정값 순서를 바꿔도 결과는 같다(열 순서만 다름)
+   - M5 `settle`은 멱등
+   - M6 기간을 둘로 나눠 더한 값 = 합친 기간의 값 (가산 측정값)
+   - M7 스냅샷의 고유 수는 기간을 넓혀도 줄지 않는다
+   - M8 규칙이 빼는 행을 데이터에서 지워도 결과는 같다(k_gap 클래스)
+5. **변이 점수 게이트**: `query/compiler`와 `plan`에 mutmut을 건다. 살아남은 변이 비율로
+   게이트한다(목표 90% 이상). 지금 골든만으로는 22개 중 10개가 살아남는다.
+6. **골든의 역할 변경**: 골든 기대값을 컴파일러 출력이 아니라 **명세 해석기 결과**로 기록한다.
+   컴파일러가 바뀌어도 골든을 다시 기록할 일이 없어진다. 바뀌면 둘 중 하나가 틀린 것이다. 라이브
+   코퍼스(고객 데이터, 로컬)는 행이 없으므로 지금처럼 SQL 비교로 두되, 바뀐 항목은 명세 해석기로 만든
+   작은 재현으로 설명한다.
+7. **조인 탐색 벤치마크**: 명명 규칙·시드·코드 테이블 변형의 정밀도 게이트(1단계 p1-link)를 유지한다.
+
+## 6. 이행: 오라클 먼저, 그림자 실행, 옛 경로 삭제
+
+1. **M0 오라클** (1주, 1단계 수정과 병행): 명세 해석기, Hypothesis 생성기와 커버리지 보고, 메타모픽 관계를 만들어
+   **옛 컴파일러에 먼저** 돌린다. 여기서 찾은 결함은 결함 목록에 올리고, 1단계 전후(37af215 대
+   7bb17cb)의 차이 비율로 1단계의 가치를 잰다. BoundSpec이 아직 없으므로 M0의 해석기는 QuerySpec +
+   KnowledgeSnapshot을 읽고, M1에서 BoundSpec을 읽도록 옮긴다(해석 규칙은 그대로). M0는 테스트
+   코드뿐이므로 1단계 수정의 게이트로도 쓴다(1단계 수정 → 명세 해석기 == DuckDB).
+2. **M1** resolve + 단일 테이블 계획 + lower. 1단계 의미 테스트 41건과 M0 차등 검사 통과.
+3. **M2** 파생값: TimeSpine, Window, Rank, Combine(lookback).
+4. **M3** drill-across Combine, over, rows_in(SemiJoin), 퍼널. M1–M3의 각 모양은 도착할 때마다
+   차등 검사를 통과해야 병합한다. 변이 게이트는 M3 끝에 CI로 켠다.
+5. **M4 그림자 실행**: 배포된 워커에서 질문을 옛 경로로 답하면서 새 경로로도 컴파일한다. 컴파일
+   결과(거절 여부, 계획, SQL)는 모든 질문에서 기록한다(비용 0). **Athena 실행 비교**는 평가·점검
+   세트와 운영 질문의 표본(하루 최대 50건, 스캔 예산 하루 20 GB)으로 한정한다.
+6. **M5 모양별 전환과 삭제**. 모양 하나를 새 경로로 바꾸는 기준은 셋이다.
+   - N≥3 평가 실행에서 EX 평균이 옛 경로 범위 안에 있거나 더 높다(검토 원칙 8. 금 기준은 스스로 쓴
+     것이라는 한계를 함께 적는다).
+   - 골든 코퍼스와 점검에서 결과 차이가 0이거나, 차이마다 명세 해석기로 만든 설명이 있다.
+   - 그림자 기간 1주 동안 그 모양의 `PlanBug`가 0건이다.
+   모든 모양을 전환한 뒤 옛 `compiler/` 모듈과 `fields.py` 같은 절차적 방어를 **삭제**한다(정리
+   기준 3: 이중 경로 금지).
+7. **기간 기준의 전환(사용자 가시 변화)**: 1단계는 상대 날짜를 데이터 최신일 기준으로 풀고, 2단계는
+   달력(오늘) 기준으로 푼다. 같은 질문의 답이 바뀐다. M1 전환 보고에는 데이터가 7/29까지인 상태에서
+   "지난달"과 "최근 7일"을 물었을 때의 전과 후를 평가 케이스로 나란히 보이고, 사용자 변경 요약에 넣는다.
+8. **RelativePeriod 뒤의 최신일 측정**: 모델이 날짜를 보지 않게 되면(2.1) 최신일은 해석 **뒤에**
+   그 질문이 읽는 테이블만 잰다. 1단계는 모델이 해석 전에 최신일을 보므로 질문자 범위 안의 테이블을
+   잰다(p1-newest). 테이블 크기는 `TableKnowledge.partition_bytes`로 옮긴다(I15).
+
+일정 추정: M0 1주, M1–M3 2주, M4–M5 1주(그림자 기간 포함). 모두 4주.
+
+## 7. 비용과 위험
+
+- 코드량: 계획·검사·명세 해석기가 늘고 옛 빌더가 준다. 지금 `query/compiler`가 약 2,900줄이고,
+  새 경로는 비슷하거나 약간 늘 것으로 본다. 명세 해석기는 테스트 코드로 약 1,000줄을 추정한다.
+- 성능: 컴파일은 ms 단위다. 명세 해석기와 Hypothesis는 테스트에서만 돈다. CI 시간이 늘어나며,
+  목표는 5분 이내다(생성 건수는 CI 1천 건, 야간 1만 건).
+- 위험: 명세 해석기 자체가 틀릴 수 있다. 그래서 해석기는 정의표와 1:1로 대응하게 쓰고, 1단계의
+  손 계산 재현(검토 재현 스크립트)을 해석기 테스트로 옮긴다. 컴파일러와 다르게 나오면 둘 다 의심한다.
+- 위험: 옛 컴파일러가 우연히 맞던 경우를 새 경로가 다르게 풀 수 있다. 그래서 그림자 실행으로 먼저
+  본다.
+- 위험: `!=`의 NULL 포함은 지금 동작을 바꾼다. 그래서 M0에서 옛 컴파일러에 대해 차이 목록을 만들고,
+  노트와 함께 한 번에 바꾼다.
+- 위험: 절대 `Period`의 `quote` 필수는 모델 계약을 바꾼다. 그래서 M1 전에 평가 세트로 거절률을
+  재고(N≥3), 프롬프트를 고친다.
+
+## 8. 결정한 것과 남은 질문
+
+결정(검토 반영):
+
+1. 절대 `Period`는 허용하되 `quote`(질문 원문의 날짜 부분)가 필수다. 확인은 코드로 한다.
+2. 오라클은 순수 Python 명세 해석기다(5.1).
+3. explain을 기본 화면으로 보이고, review 단계도 explain을 읽는다(2.6).
+4. carry-over 문턱은 합성 스냅샷으로 정하고, 가운데 구간은 "모름"으로 둔다. 비율은 저장하고 보인다(3).
+5. 상대 기간은 달력으로 풀고, 데이터 시계 기준은 명시적인 프로젝트 설정으로만 쓴다(2.1).
+6. 연도 없는 날짜는 `RelativePeriod(named)`이고 연도는 코드가 정한다(2.1).
+7. I15 예산 기본값은 지난 30일 운영 질문의 스캔 분포 p99 × 2이고, 프로젝트 설정으로 바꾼다.
+8. 주는 월요일에 시작하고, "최근 n일"(`last_n_days`)은 오늘을 빼고 T-n ~ T-1이다(사용자 결정,
+   2026-09-27). 2.1의 정의표가 이것이다.
+
+남은 질문: 없음.
