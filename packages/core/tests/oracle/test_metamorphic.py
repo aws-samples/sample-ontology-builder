@@ -5,7 +5,9 @@ interpreter in the verdict. M1-M8 of the doc, and M9: a figure read back along t
 Carries the `oracle` marker (KNORIA_ORACLE=1). On 8fbfd15 M6 fails (a period on one
 date prunes the partitions of another), M8 fails (a table's own rule hides the rule it
 inherits: this module deletes rows by the interpreter's D3) and M9 fails (a sum over rows
-of no value is NULL off the calendar and 0 on it).
+of no value is NULL off the calendar and 0 on it). Release 1.1 closes M8 and M9; M6 stays:
+the pruning by another date's range is kept, and said, until the partitions' lag behind
+the dates is measured (a pending definition, not a 1.1 defect).
 """
 
 import os

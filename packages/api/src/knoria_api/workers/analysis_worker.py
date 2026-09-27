@@ -144,6 +144,7 @@ def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
         "by_path": report.by_path,
         "scored": report.scored,
         "gold_by": report.gold_by,
+        "scanned_bytes": report.scanned_bytes,
         **report.model_dump(mode="json"),
     }
 

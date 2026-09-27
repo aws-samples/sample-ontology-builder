@@ -13,6 +13,7 @@ from datetime import timedelta
 
 from sqlglot import exp
 
+from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.sql import (
     exclusions,
     inherited_exclusion_conditions,
@@ -58,14 +59,22 @@ class Found:
     later: Note | str
     # Which of the other table's rows were read: the question's period, or every one.
     said: Note | None = None
+    # The other table's partitions read by the range of the period on another date.
+    pruned: Note | None = None
     # The rows of no subject, left out of those without rows there (and of a breakdown).
     unknown: Note | None = None
 
 
 def join_elsewhere(
-    rows: Rows, elsewhere: RowsIn, counted: set[str], period: Period | None = None
+    rows: Rows,
+    elsewhere: RowsIn,
+    counted: set[str],
+    period: Period | None = None,
+    along: frozenset[str] = frozenset(),
 ) -> Found:
-    """Join the other table's subjects beside the counted rows; `has` tells them apart."""
+    """Join the other table's subjects beside the counted rows; `has` tells them apart.
+    `along`: the other table's columns the question's time buckets group by (a question
+    along its partition key reads every partition of it)."""
     snapshot = rows.snapshot
     other = snapshot.table(elsewhere.table)
     newest = newest_day(other)
@@ -116,7 +125,7 @@ def join_elsewhere(
         *exclusions(snapshot, other, read),
         *inherited_exclusion_conditions(snapshot, other, read, rows.names),
     ]
-    said = None
+    said = pruned = None
     if elsewhere.date and period and newest:
         # The periods after the question's the data holds only in part: fewer come back.
         last = grain_start(period.end, elsewhere.grain, elsewhere.after + 1) - timedelta(days=1)
@@ -136,19 +145,24 @@ def join_elsewhere(
         elif period:
             day = date_of(snapshot, other, period)
             dated = [within(other, read, day, period.start, period.end)] if day else []
-            dated += [
-                partitions_within(other, read, key, period.start, period.end)
-                for key in other.temporal_partition_keys
-                if key != day
-            ]
+            parts = [k for k in other.temporal_partition_keys if k != day]
+            dated += [partitions_within(other, read, k, period.start, period.end) for k in parts]
             kept += dated
+            lagging = [
+                n for k in parts for n in pruned_by(snapshot, other, k, [day] if day else [])
+            ]
+            pruned = lagging[0] if lagging else None
             said = (
                 note("rows_in.within", other=named, start=str(period.start), end=str(period.end))
                 if dated
                 else note("rows_in.undated", other=named)
             )
-        elif other.role == "snapshot" and other.latest_partition:
+        elif other.latest_partition and not set(other.temporal_partition_keys) & along:
+            # No period: the question's own scope, the newest partition, as it is said.
             kept += newest_partition(other, read)
+            if other.role != "snapshot":
+                latest = ", ".join(f"{k}={v}" for k, v in other.latest_partition.items())
+                said = note("rows_in.latest", other=named, latest=latest)
     subjects = (
         select(*keys)
         .distinct()
@@ -172,8 +186,31 @@ def join_elsewhere(
         subject=tied.entity,
         later=later,
         said=said,
+        pruned=pruned,
         unknown=unknown,
     )
+
+
+def pruned_by(
+    snapshot: KnowledgeSnapshot, table: TableKnowledge, key: str, dates: list[str]
+) -> list[Note]:
+    """What reading a partition key by the range of a period on another date says: a
+    row whose partition is of another day than its date (loaded late) can be missed.
+    Said once for the whole answer (compile_spec gathers them)."""
+    if not [d for d in dates if d != key]:
+        return []
+    return [note("period.partition_other", tables=table_label(snapshot, table.id))]
+
+
+def one_partition_note(notes: list[Note]) -> list[Note]:
+    """The notes with every period.partition_other said once, naming each table once."""
+    said = [n for n in notes if n.code == "period.partition_other"]
+    if len(said) < 2:
+        return notes
+    tables = ", ".join(dict.fromkeys(t for n in said for t in n.params["tables"].split(", ")))
+    first = notes.index(said[0])
+    rest = [n for n in notes if n.code != "period.partition_other"]
+    return [*rest[:first], note("period.partition_other", tables=tables), *rest[first:]]
 
 
 def two_groups(found: Found) -> exp.Expression:

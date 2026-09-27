@@ -21,10 +21,10 @@ from datetime import date
 import pytest
 from hypothesis import HealthCheck, Phase, given, settings
 
-from knoria_core.query.spec import Dimension, Measure, Period, QuerySpec
-from oracle.causes import diagnose
+from knoria_core.query.spec import Dimension, Gap, Measure, Period, QuerySpec
+from oracle.causes import READINGS, diagnose
 from oracle.engine import differ, execute
-from oracle.generator import RandomChooser, _col, _table, examples, world
+from oracle.generator import Example, RandomChooser, _col, _join, _table, examples, world
 from oracle.interpreter import interpret
 from oracle.show import show, spec_text
 from oracle.survey import FAILURES, survey
@@ -178,3 +178,58 @@ def test_a_series_longer_than_the_rows_shown_keeps_its_newest_buckets(monkeypatc
     assert want == [date(2026, 7, 4), date(2026, 7, 5), date(2026, 7, 6)]
     got, _, _ = execute(snap, spec, rows)
     assert sorted(r[0] for r in got) == want
+
+
+def test_a_gap_of_a_partition_key_beside_the_period_s_date_differs_by_the_pending_pruning():
+    """Regression (hypothesis, 1.1 gate): a gap by the partition key paid_on, the period on
+    the one event date shipped_on (C3b). The compiler reads the partitions by the
+    period's range until their lag is measured, so a July shipment paid in June is not
+    reported: the difference is that reading and no other."""
+    pay = _table(
+        "o.pay",
+        [
+            _col("paid_on", "string", "time", partition_key=True),
+            _col("player_id", "string", "identifier"),
+            _col("shipped_on", "date", "time"),
+        ],
+        temporal_partition_keys=["paid_on"],
+        latest_partition={"paid_on": "2026-07-02"},
+    )
+    players = _table(
+        "o.players",
+        [_col("player_id", "string", "identifier")],
+        role="dimension",
+        key_columns=["player_id"],
+        key_verified=True,
+    )
+    w = world(RandomChooser(0))
+    snap = w.snapshot.model_copy(
+        update={
+            "tables": [players, pay],
+            "joins": [_join("o.pay", "o.players", [("player_id", "player_id")], False)],
+            "metrics": [],
+        }
+    )
+    # Paid 8 and then 4 days after the payment before; the first of the two shipped in
+    # July but paid in June's partition, which the period's range does not read.
+    rows = {
+        "o.players": [("p1",)],
+        "o.pay": [
+            ("2026-06-20", "p1", date(2026, 6, 21)),
+            ("2026-06-28", "p1", date(2026, 7, 18)),
+            ("2026-07-02", "p1", date(2026, 7, 3)),
+        ],
+    }
+    gap = Gap(by="paid_on", per="player_id")
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="o.pay", aggregation="avg", label="간격", gap=gap)],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+    )
+    assert [r.values for r in interpret(snap, spec, rows).rows] == [(6.0,)]
+    out = differ(snap, spec, rows)
+    assert (out.kind, out.actual) == ("mismatch", [(4.0,)])
+    ex = Example(
+        world=type(w)(**{**w.__dict__, "snapshot": snap, "rows": rows}), spec=spec, features=set()
+    )
+    assert diagnose(ex, out) == READINGS["prune_by_other_date"]

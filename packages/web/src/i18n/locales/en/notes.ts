@@ -47,6 +47,8 @@ export default {
     bucket_on: '{{measure}}: {{dimension}} is read by {{column}}, its own date.',
     window: '{{measure}}: counted only rows where {{window}}.',
     gap: '{{measure}}: {{unit}} since the previous row of the same {{per}}, for each row (a subject’s first row left out).',
+    gap_no_subject:
+      '{{measure}}: rows without a {{per}} belong to no subject, so no gap was counted for them.',
     between: '{{measure}}: {{between}}, for each row.',
   },
   rows: {
@@ -59,6 +61,8 @@ export default {
       'The next period in {{other}} runs to {{end}} but the data ends on {{newest}}: fewer may show as returning.',
     within: "Rows of {{other}} are read within the question's period ({{start}}–{{end}}) only.",
     ever: 'Rows of {{other}} are read whatever their period.',
+    latest:
+      'Rows of {{other}}: no period was given, so only the newest data ({{latest}}) was read.',
     undated: '{{other}} has no date, so every row of it was read, whatever the period.',
     no_subject:
       'Rows without a {{column}}, if any, belong to no subject, so whether they have rows in {{other}} is unknown: they were left out.',
@@ -77,6 +81,8 @@ export default {
     no_data: 'There is no data for {{start}}–{{end}}. The newest data is from {{newest}}.',
     whole: 'No period was given, so every period there is was read.',
     latest: 'No period was given: this is the newest data ({{latest}}).',
+    partition_other:
+      "{{tables}}: partitions read over the period's dates only; rows loaded late may be missing.",
     newest_unmeasured:
       '{{table}} is too large to measure its newest day again (about {{size}} GB to scan): how far its data goes is as of analysis.',
     newest_unsized:

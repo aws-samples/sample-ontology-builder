@@ -177,6 +177,13 @@ def test_proposals_are_accepted_or_rejected():
         )
         assert (yn.excludes_rows_when, yn.proposed_exclusion) == (rule, None)
         assert yn.proposed_exclusion_by is None
+    # Whom it is about, confirmed with it; unconfirmed, knowledge/sql.rule_scope proposes.
+    for scope in ("entity", "row", None):
+        change = ExclusionSet(table="dw.sales", column="yn", value="Y", scope=scope)
+        yn = next(
+            c for c in apply_changes(flagged, [change]).table("dw.sales").columns if c.name == "yn"
+        )
+        assert yn.exclusion_scope == scope
 
 
 def test_terms_and_joins():

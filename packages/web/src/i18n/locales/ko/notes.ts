@@ -62,6 +62,7 @@ export default {
     bucket_on: '{{measure}}: {{dimension}}은(는) 제 날짜인 {{column}} 기준으로 나눴습니다.',
     window: '{{measure}}: {{window}}인 행만 셌습니다.',
     gap: '{{measure}}: 같은 {{per}}의 직전 행부터 이 행까지 {{unit}} 수를 행마다 계산했습니다 (대상의 첫 행은 빼고).',
+    gap_no_subject: '{{measure}}: {{per}} 값이 없는 행은 어느 대상의 행도 아니라 간격을 세지 않았습니다.',
     between: '{{measure}}: {{between}}를 행마다 계산했습니다.',
   },
   rows: {
@@ -74,6 +75,7 @@ export default {
       '{{other}}의 다음 기간은 {{end}}까지인데 데이터가 {{newest}}까지만 있어, 돌아온 대상이 적게 잡힐 수 있습니다.',
     within: '{{other}}의 행은 질문 기간({{start}}~{{end}}) 안의 것만 봤습니다.',
     ever: '{{other}}의 행은 기간과 상관없이 모두 봤습니다.',
+    latest: '{{other}}의 행은 기간을 지정하지 않아 최신 데이터({{latest}})만 봤습니다.',
     undated: '{{other}}에는 날짜가 없어 기간으로 거르지 않고 모든 행을 봤습니다.',
     no_subject:
       '{{column}}이(가) 비어 있는 행이 있다면 {{other}}에 행이 있는지 알 수 없어 뺐습니다.',
@@ -94,6 +96,8 @@ export default {
       '요청 기간({{start}}~{{end}})에는 데이터가 없습니다. 최신 데이터는 {{newest}}까지입니다.',
     whole: '기간을 지정하지 않아 전체 기간을 읽었습니다.',
     latest: '기간을 지정하지 않아 최신 데이터({{latest}}) 기준입니다.',
+    partition_other:
+      '{{tables}}: 파티션은 기간의 날짜 범위로만 읽어, 늦게 적재된 행은 빠졌을 수 있습니다.',
     newest_unmeasured:
       '{{table}}은(는) 커서(스캔 약 {{size}}GB) 최신 날짜를 새로 재지 않았습니다. 데이터가 어디까지 있는지는 분석 때 기준입니다.',
     newest_unsized:

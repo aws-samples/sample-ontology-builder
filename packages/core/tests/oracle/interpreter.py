@@ -50,15 +50,23 @@ WEEK_START = 0
 NULL_KEPT = frozenset({"!=", "not in", "not like"})
 EMPTY_LIST_OPS = frozenset({"=", "!=", "in", "not in"})
 # D3 (§2.3.1) Table rules: a row holding a column's `excludes_rows_when` value is out; a
-# NULL is not that value. A rule is inherited through N:1 joins, transitively: a row whose
-# parent row is out is out. A row with no parent
-# row (an orphan) keeps. Rules come before gaps, windows and ranks (decided).
+# NULL is not that value. An entity rule (a test account: `exclusion_scope`, else a
+# master's attribute, no event table's) is inherited through N:1 references,
+# transitively, along every path: a row referring to an excluded entity is out. A row
+# rule (a refund) stays with its table. Rules pass down N:1 only (many rows to one); a
+# reference unique on both sides (a user's top character) is an attribute and carries
+# none; tables joined key to key 1:1 are one entity. A join to what is not the parent's
+# key (a character to the user whose top character it is) is no reference. A row with no parent
+# row (an orphan) keeps. Rules come before gaps, windows and ranks (decided). The compiler
+# reads tables joined key to key as one entity in one check (cost, 1.1): a reference to
+# it by the same columns through two of its tables is one path there, the same rows.
 # D4 A table with temporal partition keys is read on its newest partition
 # (`latest_partition`, else the newest value present) unless the question has a period
 # (on whichever date: pruning partitions is an optimisation and never changes a value,
 # §2.3.3), a time bucket groups by the key, or (event tables) any time bucket groups
 # the table's rows: a series of events is read in full. A snapshot bucketed by another
-# date (a signup month) describes its newest day (1단계).
+# date (a signup month) describes its newest day (1단계). A table of a partition key and
+# one event date is counted by the event date; the key only prunes (§2.1, decided C3b).
 # D5 (§2.2 DaySelection, I8, §3) A snapshot measure whose time is the snapshot's day:
 #   count reads ONE day per bucket (the newest day the table has rows in bucket ∩ period,
 #   the same day for every group): a count is not added over days (I8). sum, avg, min,
@@ -74,12 +82,11 @@ LAST_DAY_AGGREGATIONS = frozenset({"count"})
 # holding one of its days (a partition). The knowledge has no first day: a bucket before
 # the data is covered (accepted limitation). A group of no time bucket (a country beside
 # another table's figure, a figure's own filter, a total) is read by the same rule, the
-# question's period its bucket (no period: covered); this module's extension of F2,
-# pending a decision (the compiler gives SQL's NULL for a sum, and for any figure of a
-# drill-across). Open, and the only loose cells: with no period, a bucket before the
-# first bucket with rows (outside the calendar) is BEFORE (0 or NULL), and a sum over
-# rows whose values are all NULL is NULL or 0. A derived figure over a loose cell is
-# computed both ways and either is accepted.
+# question's period its bucket (no period: covered), decided (§2.3 빈 값과 0). A sum over
+# rows whose values are all NULL is NULL on every path (decided, C5). Open, and the only
+# loose cells: with no period, a bucket before the first bucket with rows (outside the
+# calendar) is BEFORE (0 or NULL). A derived figure over a loose cell is computed both
+# ways and either is accepted.
 ADDING = frozenset({"sum", "count", "count_distinct"})
 # D7 = R1 (decided) A funnel step is reached by the first row, at or after (>=) the time
 # of the row that reached the step before, that no step before picked (row identity);
@@ -89,14 +96,16 @@ ADDING = frozenset({"sum", "count", "count_distinct"})
 # key, else all columns in order). Rows with a NULL subject or time take no step. A
 # step may read another table (its table, time, subject); a row one step took is no
 # later step's of the same table. A question condition narrows the rows of its step
-# table (O4); on no step table it is refused. A step written as a day (a DATE) after a
-# step of a time is reached on the day of the step before, not before it (the
-# compiler's a4e054b, adopted, not yet reviewed).
+# table (O4); on no step table it is refused. A step written as a day (a DATE) is
+# reached on the day of the step before, not before it, whatever that step is written
+# as; a repeat of it needs another day (decided, §2.3, C9). A list of values is the set
+# of them (`= [buy, gift, buy]` is `in [gift, buy]`).
 # D8 rows_in: the counted row and the other table's rows are tied by the key of their
 # common N:1 parent (the subject). A counted row whose key has a NULL is neither present
-# nor absent (decided): `present=false` does not keep it; as a breakdown it is its own
-# (NULL) group or none (an optional row: the reviewer accepts either). within="ever"
-# reads every row of every day, a snapshot's too (decided).
+# nor absent (decided): `present=false` does not keep it; as a breakdown it is in no
+# group (decided, §2.3, C8: no NULL group; the compiler says so). A rows_in with no
+# period reads the other table's newest partition, the question's own scope (C4).
+# within="ever" reads every row of every day, a snapshot's too (decided).
 # D9 = F3 (decided) Answer rows of a time bucket dimension. With fill: every calendar
 # bucket of the period (no period: from the first to the last bucket with rows). Without
 # fill: exactly the buckets that have rows in the question's period, the same set with
@@ -126,13 +135,16 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # another table's axis meets it on). A same-table denominator of another date is
 # counted on its own date. On a parent table's date (a signup month) it is that column,
 # joined, and no axis.
-# D13 A gap measure's time is resolved as any figure's (§2.1), its `by` column standing in
-# for "the table's only time column"; the previous row is the subject's previous
+# D13 A gap measure's time is resolved as any figure's (§2.1): its `by` column is not the
+# period's date where the table has two (asked, as phase 1 does, C7); the previous row is
+# the subject's previous
 # row among the rows the rules and conditions keep, before the period (lookback) and
 # before the breakdown. A row of NULL subject has no previous row. count counts the gaps.
 # D14 = P1 (decided) Period.column must name a time column of a measured table (a
-# parent's date is refused), and some figure must take its time from it; otherwise the
-# spec is refused (I1, M6).
+# parent's date, a date only a rows_in reads, is refused), and some figure must take its
+# time from it (a metric of its own date does not); otherwise the spec is refused (I1,
+# M6). The period means the figures' dates; the partitions are read in full (the
+# compiler's same-range pruning of another date is a pending definition, a reading).
 # D15 A question condition on a table a measure cannot reach through N:1 joins: not
 # covered (the doc does not say whether it applies to the other measures only).
 # D16 = H4 (decided) Snapshot additivity (§3): a running total along the snapshot's day of
@@ -140,6 +152,9 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # refused; a period of one day is one day.
 # D17 (O6, compiler/fields.py) A derived figure takes no filters, rows_in or window of its
 # own in phase 1 (they belong on the figure it derives from): refused.
+# D18 = C7 (decided) The interpreter refuses strictly what phase 1 refuses of the fields
+# it reads: two measures equal but for their labels, a rows_in condition on another
+# table than its own.
 
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
@@ -315,21 +330,47 @@ class Data:
 
 
 def kept_by_rules(data: Data, table_id: str, row: dict, seen: frozenset = frozenset()) -> bool:
-    """§2.3 order 1 and D3: the table's exclusion columns, then its parents' (inherited)."""
+    """§2.3 order 1 and D3: the table's own exclusion columns, then the entity rules of
+    what it refers to (inherited)."""
     for c in data.table(table_id).columns:
-        when = c.excludes_rows_when
-        if when is not None and row.get(c.name) is not None and str(row[c.name]) == when:
+        if _marked(c, row):
             return False
-    own_rule = any(c.excludes_rows_when is not None for c in data.table(table_id).columns)
+    return _refers_kept(data, table_id, row, seen | {table_id})
+
+
+def _marked(c: ColumnKnowledge, row: dict) -> bool:
+    when = c.excludes_rows_when
+    return when is not None and row.get(c.name) is not None and str(row[c.name]) == when
+
+
+def _keys(t: TableKnowledge) -> list[set]:
+    key = set(t.key_columns) - set(t.temporal_partition_keys)
+    return [k for k in [key, *(set(u) for u in t.unique_sets)] if k]
+
+
+def entity_scope(t: TableKnowledge, c: ColumnKnowledge) -> bool:
+    """D3: whether the rule is about what the row is (passes down) or about the row."""
+    if c.exclusion_scope is not None:
+        return c.exclusion_scope == "entity"
+    return t.role != "event" and not any(c.name in k for k in _keys(t))
+
+
+def _refers_kept(data: Data, table_id: str, row: dict, seen: frozenset) -> bool:
     for j in data.parents(table_id):
-        if j.parent_table in seen or j.parent_table == table_id:
-            continue
-        if own_rule and "own_rule_hides_inherited" in data.readings:
-            continue
+        parent_t = data.table(j.parent_table)
+        keys = _keys(parent_t)
+        if j.parent_table in seen or (keys and not any(k <= {p for _, p in j.pairs} for k in keys)):
+            continue  # a table already on the way, or no reference to the parent's rows
+        own = _keys(data.table(table_id))
+        one_entity = any(k <= {c for c, _ in j.pairs} for k in own)
+        if j.cardinality == "1:1" and not one_entity:
+            continue  # unique on both sides: an attribute pointing elsewhere, no rule
         parent = data.parent_row(j, row)
-        if parent is not None and not kept_by_rules(
-            data, j.parent_table, parent, seen | {table_id}
-        ):
+        if parent is None:
+            continue
+        if any(_marked(c, parent) and entity_scope(parent_t, c) for c in parent_t.columns):
+            return False
+        if not _refers_kept(data, j.parent_table, parent, seen | {j.parent_table}):
             return False
     return True
 
@@ -583,11 +624,12 @@ def _as_conditions(table: str, filters: Iterable[Filter]) -> list[Condition]:
 
 
 def resolve_time(
-    data: Data, spec: QuerySpec, table_id: str, *, metric_time: str | None, gap_by: str | None
+    data: Data, spec: QuerySpec, table_id: str, *, metric_time: str | None
 ) -> tuple[str | None, list[str]]:
     """§2.1: metric time_column -> Period.column -> the time bucket dimension of the same
-    table -> the snapshot's day -> the table's only time column (a gap's `by`, D13).
-    Returns (column, candidates when ambiguous)."""
+    table -> the snapshot's day -> the table's only time column (a gap's `by` is not one:
+    of two dates, which the period is on is asked, D13, C7). Returns (column, candidates
+    when ambiguous)."""
     t = data.table(table_id)
     if metric_time:
         data.column(table_id, metric_time)
@@ -605,11 +647,19 @@ def resolve_time(
         return None, own
     if snapshot_day(t):
         return snapshot_day(t), []
-    if gap_by:
-        return gap_by, []
+    return meant_date(t)
+
+
+def meant_date(t: TableKnowledge) -> tuple[str | None, list[str]]:
+    """§2.1 (C3b): the table's one time column; a partition key and one event date mean
+    the event date (the partition key only prunes). Else no date, and the candidates."""
     times = time_columns(t)
     if len(times) == 1:
         return times[0], []
+    partitions = {*t.temporal_partition_keys, *(c.name for c in t.columns if c.partition_key)}
+    events = [c for c in times if c not in partitions]
+    if len(events) == 1:
+        return events[0], []
     return None, times
 
 
@@ -688,9 +738,7 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
         data.column(table, m.gap.by)
         data.column(table, m.gap.per)
         column = None
-    time, candidates = resolve_time(
-        data, spec, table, metric_time=metric_time, gap_by=m.gap.by if m.gap else None
-    )
+    time, candidates = resolve_time(data, spec, table, metric_time=metric_time)
     figure = Figure(
         index=i,
         label=m.label,
@@ -794,7 +842,8 @@ class Presence:
         self.mine = self._tie(counted, subject)
         theirs = self._tie(other, subject)
         for c in rows_in.filters:
-            if not data.reaches(other, c.table):
+            # D18 (C7): a rows_in's conditions are on its own table's columns (phase 1).
+            if c.table != other:
                 raise Undefined("rows_in.filter_table", c.table)
         kept = [
             r
@@ -862,7 +911,13 @@ class Presence:
         if ctx.period is None and "target_all_partitions" in data.readings:
             return data.rows[other]
         if ctx.period is None:
-            # No period: the newest partition, unless the question reads every one (D4).
+            # No period (C4): the question's own scope, the newest partition, unless the
+            # question reads every one of that table (D4: a series along it, the table's
+            # own figures read along the time axis).
+            t = data.table(other)
+            if other in ctx.figure_tables:
+                time = snapshot_day(t) or meant_date(t)[0]
+                return pinned_rows(data, other, None, _bucketed(ctx, other, time))
             own = frozenset(
                 d.column for d in ctx.spec.dimensions if d.time_grain and d.table == other
             )
@@ -870,11 +925,13 @@ class Presence:
         t = data.table(other)
         on = snapshot_day(t)
         if on is None:
-            times = time_columns(t)
-            if len(times) != 1:
+            on, times = meant_date(t)
+            if on is None:
                 raise uncovered("rows_in.time", f"{other}: {times}")
-            on = times[0]
-        return [r for r in pinned_rows(data, other, on) if ctx.period.holds(day(r.get(on)))]
+        rows = [r for r in pinned_rows(data, other, on) if ctx.period.holds(day(r.get(on)))]
+        if "prune_by_other_date" in data.readings:
+            rows = _pruned(data, other, rows, on, ctx.period)
+        return rows
 
     def of(self, row: dict) -> bool | None:
         if (
@@ -896,6 +953,13 @@ class Presence:
         return k in self.keys
 
 
+def _pruned(data: Data, table_id: str, rows: list[dict], on: str | None, period: Range) -> list:
+    """Diagnosis (prune_by_other_date): the compiler's reading until the lag of partitions
+    behind dates is measured, each partition key of another date cut by the period's range."""
+    keys = [k for k in data.table(table_id).temporal_partition_keys if k != on]
+    return [r for r in rows if all(period.holds(day(r.get(k))) for k in keys)]
+
+
 def _bucketed(ctx: Context, table_id: str, time: str | None) -> frozenset:
     """The columns of a table the question's time buckets group by (D4, D12)."""
     t = ctx.data.table(table_id)
@@ -908,11 +972,16 @@ def _bucketed(ctx: Context, table_id: str, time: str | None) -> frozenset:
         # event table reads every partition (D4). A snapshot's other date (a signup
         # month) describes its newest day and stays pinned (1단계).
         return frozenset(t.temporal_partition_keys)
-    return frozenset(
+    along = frozenset(
         time if d.table != table_id else d.column
         for d in ctx.spec.dimensions
         if d.time_grain and d.column and (d.table == table_id or d.table in ctx.figure_tables)
     )
+    if along and t.temporal_partition_keys and t.role != "snapshot":
+        # An event table's rows bucketed along another figure table's time axis are a
+        # series too (D4): read on every partition.
+        return along | frozenset(t.temporal_partition_keys)
+    return along
 
 
 @dataclass
@@ -935,6 +1004,9 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
     period_on = f.time if ctx.period is not None else None
     bucketed = _bucketed(ctx, f.table, f.time)
     rows = pinned_rows(data, f.table, period_on, bucketed)
+    if "prune_by_other_date" in data.readings and ctx.period is not None:
+        # The rows reported; a gap's row before is read on every partition (the compiler's).
+        rows = _pruned(data, f.table, rows, f.time, ctx.period)
     if f.gap is not None:
         # §2.3.2: a gap reads the rows before the reporting range; the newest partition
         # is that range here (D4), so every partition is read and the pin applied after.
@@ -1036,8 +1108,9 @@ def aggregate(f: Figure, counted: list[Counted]) -> Any:
     if agg == "count_distinct":
         return len(set(values))
     if not values:
-        # D6: rows whose values are all NULL sum to NULL, or 0 where a series fills.
-        return Loose((None, 0.0)) if agg == "sum" else None
+        # D6 (§2.3): rows whose values are all NULL sum to NULL on every path; "no rows"
+        # and "values not known" differ.
+        return None
     nums = [float(v) for v in values] if agg in ("sum", "avg") else values
     if agg == "sum":
         return sum(nums)
@@ -1159,7 +1232,16 @@ def interpret(
         return funnel_answer(ctx)
     if not spec.measures:
         raise Undefined("measures.none")
+    _refuse_twice_asked(spec)
     return aggregated_answer(ctx)
+
+
+def _refuse_twice_asked(spec: QuerySpec) -> None:
+    """D18 (C7): two measures that differ only in their label are one figure asked twice;
+    phase 1 refuses them (a comparison of groups is a breakdown), and so does this."""
+    computed = [m.model_dump(exclude={"label"}) for m in spec.measures]
+    if any(m in computed[:i] for i, m in enumerate(computed)):
+        raise Undefined("measures.twice", "measures equal but for their labels")
 
 
 def spec_conditions(spec: QuerySpec) -> Iterable[Condition]:
@@ -1217,6 +1299,11 @@ def _check_period_column(ctx: Context, figures: list[Figure]) -> None:
         raise Undefined("period.column_not_time", f"{ref.table}.{ref.column}")
     if not any(f.table == ref.table and f.time == ref.column for f in figures):
         raise Undefined("period.column_unused", f"{ref.table}.{ref.column}")
+    for f in figures:
+        # D18 (C7, O5): a metric of its own date on that table would not use it, beside
+        # a figure that does: refused as phase 1 refuses it, not left unused for one.
+        if f.own_date and f.table == ref.table and f.own_date != ref.column:
+            raise Undefined("period.column_unused", f"{f.label}: {f.own_date}")
 
 
 def aggregated_answer(ctx: Context) -> Answer:
@@ -1408,11 +1495,10 @@ def aggregated_answer(ctx: Context) -> Answer:
                         keys[key] = False
     for i, dr in enumerate(dims):
         if dr.kind == "rows_in":
-            # D8: rows of a NULL key are neither with nor without rows elsewhere; as a
-            # breakdown they are their own group or no group (the reviewer accepts either).
-            for key in keys:
-                if key[i] is None:
-                    keys[key] = False
+            # D8 (C8): rows of a NULL key are neither with nor without rows elsewhere; as a
+            # breakdown they are in no group (decided, §2.3: no NULL group, a note).
+            for key in [k for k in keys if k[i] is None]:
+                del keys[key]
     first = (  # with no period, the calendar's first bucket: of the figures' rows, else of
         # the question's (the buckets between the two are BEFORE, read either way)
         min((k[t_i] for k, r in keys.items() if r and k[t_i] is not None), default=None)
@@ -1774,7 +1860,7 @@ def _normalised(table: str, conditions: list[Condition]) -> tuple[str, frozenset
         op, value = c.op, c.value
         if op in ("=", "in", "!=", "not in"):
             op = "in" if op in ("=", "in") else "not in"
-            value = tuple(sorted(value if isinstance(value, list) else [value]))
+            value = tuple(sorted(set(value if isinstance(value, list) else [value])))
         elif isinstance(value, list):
             value = tuple(value)
         out.add((c.table, c.column, op, value))
@@ -1860,8 +1946,10 @@ def funnel_answer(ctx: Context) -> Answer:
                 again = None
             candidates = []
             for moment, ident, i, _ in per_step[n].get(who, []):
-                if after is not None and n and by_day[n] and not by_day[n - 1]:
-                    # A step written as a day is reached on the day of the step before.
+                if after is not None and n and by_day[n]:
+                    # A step written as a day is reached on the day of the step before,
+                    # whatever the step before is written as (C9: DATE steps compare by
+                    # date); a repeat of it is still strictly later: another day.
                     if moment.date() < after.date():
                         continue
                     moment = max(moment, after)

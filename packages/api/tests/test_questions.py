@@ -139,6 +139,37 @@ def test_an_evaluation_runs_each_question_and_its_gold_query(
     assert gold in source_queries.sql
 
 
+def test_an_evaluation_keeps_what_each_answer_and_each_gold_query_scanned(
+    app, client, project_id, as_user, model, source_queries
+):
+    from knoria_api.evaluation import EvalCase, evaluate
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.query.path import PathAnswer
+
+    client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "DW", "config": CONFIG},
+        headers=as_user("alice"),
+    )
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "건수"}]}
+    source_queries.result = QueryResult(["n"], [["3"]], 1_000)
+    gold = "SELECT count(*) FROM game_dw.sales_txn"
+    report = evaluate(
+        app.state.question_starter._runner,
+        project_id,
+        [EvalCase(id="a", question="결제 건수", gold_sql=gold)],
+        workers=1,
+        direct=lambda *_: PathAnswer(
+            status="answered", columns=["n"], rows=[["3"]], scanned_bytes=7
+        ),
+    )
+    [case] = report.cases
+    # The answer's own query and the gold's, each as Athena counted it; a later path's apart.
+    assert (case.answer_scanned_bytes, case.gold_scanned_bytes) == (1_000, 1_000)
+    assert case.direct.scanned_bytes == 7
+    assert report.scanned_bytes == {"answer": 1_000, "gold": 1_000}
+
+
 CLARIFY = {
     "answerable": False,
     "clarify": {

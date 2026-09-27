@@ -756,7 +756,7 @@ def test_rows_of_what_another_table_excludes_leave_a_table_that_marks_none():
     )
 
 
-def test_a_key_several_tables_exclude_by_is_checked_once_against_the_fullest():
+def test_a_key_several_tables_exclude_by_is_checked_against_each_of_them():
     from knoria_core.knowledge.sql import inherited_exclusions
 
     def users(name):
@@ -791,8 +791,8 @@ def test_a_key_several_tables_exclude_by_is_checked_once_against_the_fullest():
             "joins": [join("biz_users", 0.4), join("user_mst", 0.99)],
         }
     )
-    [only] = inherited_exclusions(snapshot, snapshot.table("dw.sales"))
-    assert only.parent_table == "dw.user_mst"
+    found = inherited_exclusions(snapshot, snapshot.table("dw.sales"))
+    assert sorted(j.parent_table for j in found) == ["dw.biz_users", "dw.user_mst"]
 
 
 def test_a_person_sees_the_knowledge_without_what_their_scope_keeps_from_them():

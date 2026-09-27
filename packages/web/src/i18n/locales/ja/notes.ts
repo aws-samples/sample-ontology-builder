@@ -47,6 +47,7 @@ export default {
     bucket_on: '{{measure}}：{{dimension}}は自身の日付である{{column}}基準で分けました。',
     window: '{{measure}}: {{window}}の行だけを数えました。',
     gap: '{{measure}}: 同じ{{per}}の直前の行からこの行までの{{unit}}数を行ごとに計算しました（対象の最初の行は除く）。',
+    gap_no_subject: '{{measure}}: {{per}}の値がない行はどの対象の行でもないため、間隔を数えませんでした。',
     between: '{{measure}}: {{between}}を行ごとに計算しました。',
   },
   rows: {
@@ -59,6 +60,7 @@ export default {
       '{{other}}の次の期間は{{end}}までですが、データが{{newest}}までしかないため、戻った対象が少なく出ることがあります。',
     within: '{{other}}の行は質問期間（{{start}}〜{{end}}）内のものだけを見ました。',
     ever: '{{other}}の行は期間に関係なくすべて見ました。',
+    latest: '{{other}}の行は、期間の指定がないため最新データ（{{latest}}）のみを見ました。',
     undated: '{{other}}には日付がないため、期間で絞らずすべての行を見ました。',
     no_subject: '{{column}}が空の行があれば、{{other}}に行があるか分からないため除きました。',
   },
@@ -77,6 +79,8 @@ export default {
     no_data: '指定期間（{{start}}〜{{end}}）のデータはありません。最新データは{{newest}}までです。',
     whole: '期間の指定がないため全期間を読みました。',
     latest: '期間の指定がないため最新データ（{{latest}}）基準です。',
+    partition_other:
+      '{{tables}}: パーティションは期間の日付の範囲だけを読んだため、遅れて取り込まれた行は漏れている可能性があります。',
     newest_unmeasured:
       '{{table}}は大きいため（スキャン約{{size}}GB）最新日を測り直していません。データがどこまであるかは分析時点の基準です。',
     newest_unsized:

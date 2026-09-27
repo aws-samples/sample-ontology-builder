@@ -16,7 +16,15 @@ the parts meet on the bucket.
 from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
-from knoria_core.query.compiler.empty import ADDING, Covered, when_empty
+from knoria_core.query.compiler.empty import (
+    ADDING,
+    Covered,
+    absent,
+    dated,
+    marked,
+    period_covered,
+    when_empty,
+)
 from knoria_core.query.compiler.knowledge import (
     column_label,
     denominator,
@@ -36,7 +44,7 @@ from knoria_core.query.compiler.result import Compiled, CompileError
 from knoria_core.query.compiler.single import OneTable, ratio
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Condition, Dimension, Measure, QuerySpec
-from knoria_core.sqltree import Names, aliased, fragment
+from knoria_core.sqltree import Names, aliased, all_of, fragment
 from knoria_core.sqltree import column as col
 
 
@@ -232,14 +240,19 @@ def across_query(
                 "windows": windows,
             }
         )
-        table = OneTable(snapshot, side, part, names, part=True, divided=divided[(part, date)])
+        table = OneTable(
+            snapshot, side, part, names, part=True, divided=divided[(part, date)], question=spec
+        )
         built[(part, date)] = (table.build(), table)
         notes.extend(n for n in table.notes if n not in notes)
 
     aliases = {part: names("p") for part in built}
     order = list(built)
     count = len(spec.dimensions)
-    query = meet([(aliases[p], built[p][0]) for p in order], count)
+    # Each part's groups marked, a group one part lacks told from its figure unknown.
+    query = meet(
+        [(aliases[p], marked(built[p][0]) if count else built[p][0]) for p in order], count
+    )
     everyone = [aliases[p] for p in order]
     select: list[exp.Expression] = []
     code_columns: dict[str, str] = {}
@@ -266,26 +279,29 @@ def across_query(
 
     def figure(at: tuple[Part, int]) -> exp.Expression:
         value = col(aliases[at[0]], f"m{at[1]}")
-        if covered is None:
-            # Groups of no time: what one part lacks is not known to be none.
-            return value
-        # A period a part has no rows of counts none of them where its data covers it.
+        if not count:
+            return value  # each part is one row, its own total
+        # A group a part has no rows of counts none of them where its data covers it.
         measure = parts[at[0]][at[1]]
         metric = metric_of(snapshot, measure)
         aggregation = metric.aggregation if metric else measure.aggregation
         a_ratio = denominator(measure, metric) is not None and at[1] not in divided[at[0]]
-        along = built[at[0]][1].spec.dimensions[time_at[0]]
-        bucket = fragment(
-            "try(date(substr(CAST(:r AS VARCHAR), 1, 10)))",
-            r=merged(f"d{time_at[0]}", everyone, len(order)),
-        )
+        adds = aggregation in ADDING and not a_ratio
+        if not period_covered(snapshot, at[0][0], spec.period):
+            return when_empty(value, adds, exp.false(), absent(aliases[at[0]]))
         # A row of no period (no date) is in no period the data covers.
-        known = exp.not_(exp.Is(this=bucket, expression=exp.Null()))
-        within = covered.of(at[0][0], along, bucket)
+        buckets = [(spec.dimensions[i], merged(f"d{i}", everyone, len(order))) for i in time_at]
+        known = [dated(snapshot, set(tables), buckets)]
+        if covered is not None:
+            along = built[at[0]][1].spec.dimensions[time_at[0]]
+            bucket = fragment(
+                "try(date(substr(CAST(:r AS VARCHAR), 1, 10)))",
+                r=merged(f"d{time_at[0]}", everyone, len(order)),
+            )
+            known.append(exp.not_(exp.Is(this=bucket, expression=exp.Null())))
+            known.append(covered.of(at[0][0], along, bucket))
         return when_empty(
-            value,
-            aggregation in ADDING and not a_ratio,
-            known if within is None else exp.and_(known, within),
+            value, adds, all_of([k for k in known if k is not None]), absent(aliases[at[0]])
         )
 
     for index, (value, below) in enumerate(outputs):

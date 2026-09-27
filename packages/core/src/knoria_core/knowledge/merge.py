@@ -145,6 +145,12 @@ def _carried(column: ColumnKnowledge, old: ColumnKnowledge | None) -> ColumnKnow
         return column
     declined = old.declined_exclusions
     update: dict = {"declined_exclusions": declined}
+    if old.excludes_rows_when is not None and old.excludes_rows_when in (
+        column.excludes_rows_when,
+        column.proposed_exclusion,
+    ):
+        # Whom a rule is about, as a person confirmed it, holds while the rule does.
+        update["exclusion_scope"] = old.exclusion_scope
     if column.excludes_rows_when in declined:
         update["excludes_rows_when"] = None
     if column.proposed_exclusion in declined:

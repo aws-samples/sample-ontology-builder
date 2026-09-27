@@ -19,7 +19,14 @@ from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from knoria_core.query.compiler.dates import grain_start, shifted
-from knoria_core.query.compiler.empty import Covered, counts, when_empty
+from knoria_core.query.compiler.empty import (
+    Covered,
+    absent,
+    counts,
+    marked,
+    period_covered,
+    when_empty,
+)
 from knoria_core.query.compiler.knowledge import labelled, metric_of, table_label
 from knoria_core.query.compiler.meet import meet, merged
 from knoria_core.query.compiler.order import finished
@@ -232,6 +239,13 @@ def _calendar(
     return days
 
 
+def _flag(covered: exp.Expression | None) -> exp.Expression:
+    """1 where `covered` holds (None: everywhere), else 0."""
+    if covered is None:
+        return number(1)
+    return exp.Case(ifs=[exp.If(this=covered, true=number(1))], default=number(0))
+
+
 def post_query(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names, inner: Inner
 ) -> tuple[exp.Select, Compiled]:
@@ -424,21 +438,39 @@ def post_query(
         level1 += [aliased(col(groups, c), c) for c in side]
         covered = Covered(snapshot, names, grain, read, counted=True)
     else:
-        source = meet([(aliases[k], p[2]) for k, p in enumerate(parts)], count)
-    for k, (_, indices, _, _) in enumerate(parts):
+        # Each period's groups marked, when they meet: a group one lacks is of no rows.
+        apart = count and len(parts) > 1
+        source = meet(
+            [(aliases[k], marked(p[2]) if apart else p[2]) for k, p in enumerate(parts)], count
+        )
+    for k, (shift, indices, _, _) in enumerate(parts):
         for j, i in enumerate(indices):
             value: exp.Expression = col(aliases[k], f"m{j}")
             if covered is not None and time_at is not None:
                 # A period without rows counts nothing where the data covers it; its
                 # average or ratio is not zero.
+                within = covered.of(
+                    _counted_on(snapshot, measures[i]),
+                    spec.dimensions[time_at],
+                    col(periods, "d"),
+                )
+                none = exp.Is(this=col(aliases[0], f"d{time_at}"), expression=exp.Null())
+                value = when_empty(value, counts(snapshot, measures[i]), within, none)
+                if counts(snapshot, measures[i]):
+                    # Whether the data covers the period, told apart from a sum not known:
+                    # what a moving average of whole windows counts.
+                    seen = exp.Case(
+                        ifs=[exp.If(this=none.copy(), true=_flag(within))], default=number(1)
+                    )
+                    level1.append(aliased(seen, f"cv{i}"))
+            elif apart:
+                period = shifted(spec.period, shift) if shift and spec.period else spec.period
+                seen = period_covered(snapshot, _counted_on(snapshot, measures[i]), period)
                 value = when_empty(
                     value,
                     counts(snapshot, measures[i]),
-                    covered.of(
-                        _counted_on(snapshot, measures[i]),
-                        spec.dimensions[time_at],
-                        col(periods, "d"),
-                    ),
+                    None if seen else exp.false(),
+                    absent(aliases[k]),
                 )
             level1.append(aliased(value, f"b{i}"))
     # The snapshots read along their days: whether each period was taken, counted over the
@@ -557,8 +589,8 @@ def post_query(
             # before them, as its first has no period before; a count's period the data
             # does not cover is none either.
             held = windowed(
-                fragment("count(:a)", a=of)
-                if counts(snapshot, measures[d.of])
+                fragment("sum(:a)", a=col(None, f"cv{d.of}"))
+                if counts(snapshot, measures[d.of]) and spine
                 else fragment("count(*)"),
                 **over(along_time=True, frame=rows_frame(number(d.periods - 1), "CURRENT ROW")),
             )

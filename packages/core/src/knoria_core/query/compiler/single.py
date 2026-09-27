@@ -22,6 +22,7 @@ from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, Tabl
 from knoria_core.knowledge.sql import (
     aggregate,
     condition,
+    entity_rules,
     exclusions,
     inherited_exclusion_conditions,
     newest_partition,
@@ -34,12 +35,20 @@ from knoria_core.query.compiler.dates import (
     partitions_within,
     within,
 )
-from knoria_core.query.compiler.elsewhere import join_elsewhere, two_groups
+from knoria_core.query.compiler.elsewhere import join_elsewhere, pruned_by, two_groups
+from knoria_core.query.compiler.empty import (
+    ADDING,
+    dated,
+    had_none,
+    period_covered,
+    when_empty,
+)
 from knoria_core.query.compiler.knowledge import (
     denominator,
     has_column,
     join_path,
     labelled,
+    may_be_empty,
     metric_by_id,
     metric_of,
     name_lookup,
@@ -56,7 +65,7 @@ from knoria_core.query.compiler.order import finished, newest_kept
 from knoria_core.query.compiler.result import Compiled, CompileError
 from knoria_core.query.compiler.rows import Rows
 from knoria_core.query.notes import Note, note
-from knoria_core.query.spec import Between, Condition, Gap, Measure, QuerySpec, Window
+from knoria_core.query.spec import Between, Condition, Dimension, Gap, Measure, QuerySpec, Window
 from knoria_core.sqltree import (
     Names,
     aliased,
@@ -116,9 +125,13 @@ class OneTable:
         *,
         part: bool = False,
         divided: set[int] | None = None,
+        question: QuerySpec | None = None,
     ) -> None:
         self.snapshot = snapshot
         self.spec = spec
+        # The question this part is of, its breakdown as asked (a part reads it along its
+        # own columns).
+        self.question = question or spec
         self.base: TableKnowledge = snapshot.table(base_id)
         self.part = part
         # The measures whose denominator a drill-across aggregates in another part.
@@ -134,11 +147,15 @@ class OneTable:
         # SELECT position of each dimension (name columns interleave).
         self.positions: list[int] = []
         self.bin_order: exp.Expression | None = None
+        # The time buckets of the breakdown: a group of none is of no period the data covers.
+        self.buckets: list[tuple[Dimension, exp.Expression]] = []
         # The date the question's period is on, when every figure is counted by one;
         # figures of different dates keep the period inside their own aggregates.
         self.period_time: str | None = None
         # A snapshot's figures read on the last day of each period (_snapshot_last).
         self.snapshot_last = False
+        # The dates figures of different dates are each counted by in the period.
+        self.times: list[str] = []
         # Each gap and the measure's own conditions, the rows it is counted between.
         self.gaps: list[tuple[str, Gap, list[Condition]]] = []
         # The columns the figures count: what "players with no purchase" is about.
@@ -312,6 +329,15 @@ class OneTable:
             note("between", start=said_start, end=said_end, unit=note(f"unit.{between.unit}")),
         )
 
+    def _along(self, table_id: str) -> frozenset[str]:
+        """The columns of a table the question's time buckets group by, as asked or as
+        this part reads them."""
+        return frozenset(
+            d.column
+            for d in [*self.question.dimensions, *self.spec.dimensions]
+            if d.time_grain and d.table == table_id
+        )
+
     # 2. breakdown ---------------------------------------------------------------------
 
     def dimensions(self) -> None:
@@ -320,14 +346,16 @@ class OneTable:
             if dimension.rows_in:
                 # Two groups, those with rows in the other table and those without.
                 both = dimension.rows_in.model_copy(update={"present": True})
-                found = join_elsewhere(self.rows, both, self.counted, self.spec.period)
+                found = join_elsewhere(
+                    self.rows, both, self.counted, self.spec.period, self._along(both.table)
+                )
                 self._output(two_groups(found), name)
                 self.positions.append(len(self.group))
                 # A row of no subject is in neither group.
                 self.where.append(found.known)
                 other = table_label(self.snapshot, dimension.rows_in.table)
                 self.notes.append(note("groups.elsewhere", label=dimension.label, other=other))
-                self.notes += [n for n in (found.said, found.unknown) if n]
+                self.notes += [n for n in (found.said, found.pruned, found.unknown) if n]
                 continue
             if not dimension.column:
                 raise CompileError(f"{dimension.label}: 나눌 컬럼이 없습니다.")
@@ -343,6 +371,7 @@ class OneTable:
                     dimension.column,
                     dimension.time_grain,
                 )
+                self.buckets.append((dimension, ref))
             self._output(ref, name)
             self.positions.append(len(self.group))
             column = next(
@@ -389,7 +418,10 @@ class OneTable:
             return None
         return found
 
-    def metric_value(self, metric: MetricKnowledge, own: list[exp.Expression], alone: bool):
+    def metric_value(
+        self, metric: MetricKnowledge, own: list[exp.Expression], alone: bool
+    ) -> tuple[exp.Expression, list[exp.Expression]]:
+        """The metric's aggregate, and the conditions inside it: which rows it counts."""
         target = (
             self.rows.column(self.base.id, metric.target_column) if metric.target_column else None
         )
@@ -407,9 +439,33 @@ class OneTable:
             conditions += own
         elif alone or not conditions:
             self.where.extend(conditions)
-            return aggregate(metric.aggregation, target)
+            return aggregate(metric.aggregation, target), []
         # Beside other metrics, a metric keeps its filters to itself.
-        return aggregate(metric.aggregation, kept_by(conditions, target))
+        return aggregate(metric.aggregation, kept_by(conditions, target)), conditions
+
+    def when_empty(
+        self, index: int, value: exp.Expression, kept: list[exp.Expression]
+    ) -> exp.Expression:
+        """The figure in a group none of whose rows it counts (`kept`: its own conditions),
+        as every path has it (empty.py): 0 for a count or a sum where the data covers the
+        period, nothing where it does not; a sum of rows of no value stays unknown."""
+        measure = self.spec.measures[index]
+        metric = metric_of(self.snapshot, measure)
+        aggregation = metric.aggregation if metric else measure.aggregation
+        if aggregation not in ADDING or self._denominator(index):
+            return value
+        if not period_covered(self.snapshot, self.base.id, self.spec.period):
+            covered: exp.Expression | None = exp.false()
+        else:
+            counted = {
+                m.table if (m := metric_of(self.snapshot, x)) else x.table
+                for x in self.spec.measures
+            }
+            covered = dated(self.snapshot, {t for t in counted if t}, self.buckets)
+        if covered is None and aggregation != "sum":
+            return value  # a count of no rows is 0 already
+        rows = aggregate("count", kept_by(kept, None)) if kept else fragment("count(*)")
+        return when_empty(value, True, covered, had_none(rows))
 
     def _counts_rows(self, measure: Measure, metric) -> bool:
         """A count of a snapshot's rows counts its subjects once a day. Distinct subjects
@@ -480,6 +536,7 @@ class OneTable:
             else []
         )
         apart = len(set(times)) > 1
+        self.times = [t for t in times if t] if apart else []
         needs = any(self._counts_rows(m, metric_of(self.snapshot, m)) for m in spec.measures)
         last = self._snapshot_last() if needs else None
         if spec.period and not spec.measures:
@@ -499,7 +556,9 @@ class OneTable:
                 for c in measure.filters
             ]
             for presence in measure.rows_in:
-                found = join_elsewhere(self.rows, presence, self.counted, spec.period)
+                found = join_elsewhere(
+                    self.rows, presence, self.counted, spec.period, self._along(presence.table)
+                )
                 own.append(found.has)
                 self.notes.append(
                     note(
@@ -510,7 +569,13 @@ class OneTable:
                     )
                 )
                 self.notes += [
-                    n for n in (found.said, found.unknown if not presence.present else None) if n
+                    n
+                    for n in (
+                        found.said,
+                        found.pruned,
+                        found.unknown if not presence.present else None,
+                    )
+                    if n
                 ]
             if measure.window:
                 kept, said = self.window(measure.window)
@@ -539,15 +604,16 @@ class OneTable:
                     )
                 )
             if metric:
-                value = self.metric_value(metric, own, alone)
+                value, kept = self.metric_value(metric, own, alone)
                 below = self._denominator(index)
                 if below:
                     value = ratio(
-                        value, self.metric_value(metric_by_id(self.snapshot, below), own, alone)
+                        value,
+                        self.metric_value(metric_by_id(self.snapshot, below), own, alone)[0],
                     )
             else:
-                value = self.ad_hoc(measure, own)
-            self.select.append(aliased(value, f"m{index}"))
+                value, kept = self.ad_hoc(measure, own), own
+            self.select.append(aliased(self.when_empty(index, value, kept), f"m{index}"))
 
     def ad_hoc(self, measure: Measure, own: list[exp.Expression]) -> exp.Expression:
         if measure.aggregation is None:
@@ -570,6 +636,10 @@ class OneTable:
                     unit=note(f"unit.{measure.gap.unit}"),
                 )
             )
+            if may_be_empty(self.base, measure.gap.per):
+                self.notes.append(
+                    note("measure.gap_no_subject", measure=measure.label, per=measure.gap.per)
+                )
         if measure.between:
             target, said = self.between(measure.between)
             self.notes.append(note("measure.between", measure=measure.label, between=said))
@@ -590,25 +660,29 @@ class OneTable:
         """A table-wide rule, not a choice per question: every figure leaves these rows out."""
         base = self.base
         rules = row_rules(self.snapshot, base)
-        self.where += exclusions(self.snapshot, base, self.rows.alias)
+        # The rows a gap reads are those the rules keep already (source): not checked twice.
+        checked = not self.gaps
+        self.where += exclusions(self.snapshot, base, self.rows.alias) if checked else []
         self.notes += [
             note("rows.excluded", column=c.label or c.name, value=c.excludes_rows_when)
             for c, hidden in rules.own
             if not hidden
         ]
-        self.where += inherited_exclusion_conditions(
-            self.snapshot, base, self.rows.alias, self.names
-        )
+        if checked:
+            self.where += inherited_exclusion_conditions(
+                self.snapshot, base, self.rows.alias, self.names
+            )
+        # Each table whose rule reaches these rows, a grandparent's too, said once.
         for inherited in rules.inherited:
             if inherited.hidden:
                 continue
-            parent = inherited.parent
-            rule = ", ".join(
-                f"{c.label or c.name} = {c.excludes_rows_when}"
-                for c in parent.columns
-                if c.excludes_rows_when is not None
-            )
-            self.notes.append(note("rows.inherited", table=parent.label or parent.name, rule=rule))
+            for parent in inherited.marks:
+                rule = ", ".join(
+                    f"{c.label or c.name} = {c.excludes_rows_when}" for c in entity_rules(parent)
+                )
+                said = note("rows.inherited", table=parent.label or parent.name, rule=rule)
+                if said not in self.notes:
+                    self.notes.append(said)
         if rules.hidden:
             # Applied all the same: what the person may not see is not named.
             self.notes.append(note("rows.hidden_rule"))
@@ -633,17 +707,20 @@ class OneTable:
                 "그 테이블의 rows_in으로 나누는 기준(dimension)을 쓰세요."
             )
         for rows_in in spec.rows_in:
-            mine = rows_in.table == self.base.id and not rows_in.filters and not rows_in.date
-            if mine and rows_in.present:
-                continue  # every counted row has its own
-            found = join_elsewhere(self.rows, rows_in, self.counted, spec.period)
+            # Of the counted table itself too: a row of no subject is neither with rows
+            # nor without, and is left out.
+            found = join_elsewhere(
+                self.rows, rows_in, self.counted, spec.period, self._along(rows_in.table)
+            )
             self.where.append(found.has)
             other = table_label(self.snapshot, rows_in.table)
             subject = table_label(self.snapshot, found.subject)
             code = "membership.has" if rows_in.present else "membership.lacks"
             self.notes.append(note(code, other=other, subject=subject, later=found.later))
             self.notes += [
-                n for n in (found.said, found.unknown if not rows_in.present else None) if n
+                n
+                for n in (found.said, found.pruned, found.unknown if not rows_in.present else None)
+                if n
             ]
         for window in spec.windows:
             # Each row's own period: its date from its anchor's date (a purchase from signup).
@@ -665,9 +742,24 @@ class OneTable:
                     self.notes.append(
                         note("period.on", column=labelled(self.snapshot, base.id, time))
                     )
+            elif self.times:
+                # Figures of different dates each keep the period on theirs; a row in no
+                # figure's period is in no group.
+                self.where.append(
+                    exp.paren(
+                        exp.or_(
+                            *(within(base, alias, t, start, end) for t in dict.fromkeys(self.times))
+                        )
+                    )
+                )
+            dates = [time] if time else list(dict.fromkeys(self.times))
             for key in base.temporal_partition_keys:
                 if key != time:
+                    # Read by the period's range too, until how far the partitions lag the
+                    # dates is measured: a row whose partition is of another day than its
+                    # date can be missed, and the answer says so.
                     self.where.append(partitions_within(base, alias, key, start, end))
+                    self.notes += pruned_by(self.snapshot, base, key, dates)
             summed = any(
                 (
                     metric_of(self.snapshot, m).aggregation
@@ -725,10 +817,10 @@ class OneTable:
             for c in spec.filters
         ]
         for rows_in in spec.rows_in:
-            mine = rows_in.table == base.id and not rows_in.filters and not rows_in.date
-            if mine and rows_in.present:
-                continue
-            kept.append(join_elsewhere(read, rows_in, self.counted, spec.period).has)
+            found = join_elsewhere(
+                read, rows_in, self.counted, spec.period, self._along(rows_in.table)
+            )
+            kept.append(found.has)
         between = []
         for name, gap, filters in self.gaps:
             for c in (gap.by, gap.per):
@@ -747,12 +839,14 @@ class OneTable:
                     for c in filters
                 ]
             )
-            # A measure's own conditions: the rows before it are those they keep too.
+            # A measure's own conditions: the rows before it are those they keep too. A row
+            # of no subject is no one's row before or after: it has no gap.
             partition = "PARTITION BY :p" if own is None else "PARTITION BY :p, :o"
             between.append(
                 aliased(
                     fragment(
-                        f"date_diff(:u, lag(:m) OVER ({partition} ORDER BY :m), :m)",
+                        f"CASE WHEN :p IS NOT NULL THEN date_diff(:u, lag(:m) OVER "
+                        f"({partition} ORDER BY :m), :m) END",
                         u=string(gap.unit),
                         m=moment,
                         p=col(read.alias, gap.per),
