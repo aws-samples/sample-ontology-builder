@@ -386,8 +386,13 @@ def test_a_day_a_snapshot_was_not_taken_is_empty_and_so_is_what_reads_it():
         (date(2026, 7, 2), None, 2, None),
         (date(2026, 7, 3), 3, None, None),
     ]
-    said = texts(compile_spec(TAKEN, asked).notes)
-    assert any("스냅샷이 없는" in n for n in said)
+    # Said from the days the snapshot was taken, of the four read from 6/30.
+    said = [n.text for n in answered(TAKEN, asked, GAPPED).notes if n.code.startswith("empty.")]
+    assert said == [
+        "이동: daily_users은(는) 날마다 찍은 스냅샷인데 2026-06-30~2026-07-03의 4일 중 "
+        "스냅샷이 있는 것은 2일뿐이라 2일 이동 평균을 낼 수 없습니다. 날짜별 값이나 더 짧은 "
+        "창으로 물어 보세요."
+    ]
     # A day taken with none of the rows asked for is 0: 7/3 has no VIP.
     vips = asked.model_copy(update={"filters": [VIP]})
     assert run(TAKEN, vips, GAPPED) == [
@@ -395,6 +400,44 @@ def test_a_day_a_snapshot_was_not_taken_is_empty_and_so_is_what_reads_it():
         (date(2026, 7, 2), None, 2, None),
         (date(2026, 7, 3), 0, None, None),
     ]
+
+
+def _taken_on(*days):
+    return {"dw.daily_users": [(d, "u1", date(2026, 6, 20), "VIP") for d in days]}
+
+
+def test_a_snapshot_s_moving_average_of_no_whole_window_says_how_many_days_it_was_taken():
+    averaged = taken([ROWS, derived("moving_average", "이동", periods=2)], [DAY])
+    said = answered(TAKEN, averaged, GAPPED)
+    # Read from 6/30 for 7/1's window: of its four days, 7/1 and 7/3 were taken.
+    assert said.rows == [["2026-07-01", "2", None], ["2026-07-03", "3", None]]
+    assert len(said.columns) == 3
+    [empty] = [n for n in said.notes if n.code.startswith("empty.")]
+    assert empty.text == (
+        "이동: daily_users은(는) 날마다 찍은 스냅샷인데 2026-06-30~2026-07-03의 4일 중 "
+        "스냅샷이 있는 것은 2일뿐이라 2일 이동 평균을 낼 수 없습니다. 날짜별 값이나 더 짧은 "
+        "창으로 물어 보세요."
+    )
+    # A window of days all taken has its average: the days are said, not that none can be.
+    some = answered(TAKEN, averaged, _taken_on("2026-06-30", "2026-07-01", "2026-07-03"))
+    assert some.rows == [["2026-07-01", "1", "1.0"], ["2026-07-03", "1", None]]
+    [empty] = [n for n in some.notes if n.code.startswith("empty.")]
+    assert empty.text == (
+        "daily_users은(는) 날마다 찍은 스냅샷인데 2026-06-30~2026-07-03의 4일 중 스냅샷이 "
+        "있는 것은 3일입니다. 스냅샷이 없는 기간의 값은 0이 아니라 빈칸이고, 그 기간을 읽는 "
+        "값(직전 값, 이동 평균)도 빈칸입니다."
+    )
+
+
+def test_a_snapshot_taken_on_every_day_read_says_nothing_of_days_without_one():
+    every = _taken_on("2026-06-30", "2026-07-01", "2026-07-02", "2026-07-03")
+    for asked in (
+        taken([ROWS, derived("moving_average", "이동", periods=2)], [DAY]),
+        taken([ROWS, derived("previous", "직전")], [DAY]),
+    ):
+        said = answered(TAKEN, asked, every)
+        assert len(said.rows) == 3 and None not in said.rows[-1]
+        assert not [n for n in said.notes if n.code.startswith("empty.")]
 
 
 # CN, DE, FR and GB have sales only in December, read back for January's previous.

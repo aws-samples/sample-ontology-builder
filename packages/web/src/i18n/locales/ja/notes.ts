@@ -25,6 +25,7 @@ export default {
   },
   between: '{{start}}から{{end}}までの{{unit}}数',
   later: { day: '{{n}}日後に', week: '{{n}}週後に', month: '{{n}}か月後に' },
+  periods: { day: '{{n}}日', week: '{{n}}週', month: '{{n}}か月', year: '{{n}}年' },
   during: {
     each: '{{column}}が{{whose}}{{periods}}の期間（{{start}}〜{{end}}）に入る行だけを数えました。期間が重なると期間ごとに1回ずつ数えます。',
     once: '{{column}}が{{whose}}{{periods}}の期間（{{start}}〜{{end}}）に入る行だけを数えました。複数の期間に入る行も1回だけ数えます。',
@@ -59,8 +60,7 @@ export default {
     within: '{{other}}の行は質問期間（{{start}}〜{{end}}）内のものだけを見ました。',
     ever: '{{other}}の行は期間に関係なくすべて見ました。',
     undated: '{{other}}には日付がないため、期間で絞らずすべての行を見ました。',
-    no_subject:
-      '{{column}}が空の行があれば、{{other}}に行があるか分からないため除きました。',
+    no_subject: '{{column}}が空の行があれば、{{other}}に行があるか分からないため除きました。',
   },
   membership: {
     has: '{{other}}に{{later}}行がある{{subject}}だけを数えました。',
@@ -91,6 +91,10 @@ export default {
   empty: {
     snapshot:
       '{{table}}は毎日のスナップショットのため、スナップショットがない期間があればその値は0ではなく空欄で、その期間を読む値（直前の値、移動平均）も空欄です。',
+    snapshot_days:
+      '{{table}}は毎日のスナップショットで、{{start}}〜{{end}}の{{all}}のうちスナップショットがあるのは{{taken}}です。スナップショットがない期間の値は0ではなく空欄で、その期間を読む値（直前の値、移動平均）も空欄です。',
+    snapshot_average:
+      '{{measure}}: {{table}}は毎日のスナップショットで、{{start}}〜{{end}}の{{all}}のうちスナップショットがあるのは{{taken}}だけのため、{{window}}の移動平均を出せません。日付ごとの値か、より短い期間で聞いてください。',
     after_newest:
       '{{table}}のデータは{{newest}}までのため、それ以降の期間の値は0ではなく空欄です。',
   },

@@ -25,6 +25,7 @@ export default {
   },
   between: '{{unit}} from {{start}} to {{end}}',
   later: { day: ' {{n}} days later', week: ' {{n}} weeks later', month: ' {{n}} months later' },
+  periods: { day: '{{n}} days', week: '{{n}} weeks', month: '{{n}} months', year: '{{n}} years' },
   during: {
     each: 'Counted only rows whose {{column}} falls within a {{whose}}{{periods}} period ({{start}}–{{end}}). A row in overlapping periods counts once for each.',
     once: 'Counted only rows whose {{column}} falls within a {{whose}}{{periods}} period ({{start}}–{{end}}). A row in several periods counts once.',
@@ -90,6 +91,10 @@ export default {
   empty: {
     snapshot:
       '{{table}} is a daily snapshot: a period with no snapshot, if any, is left empty rather than 0, and so is what reads it (the previous value, a moving average).',
+    snapshot_days:
+      '{{table}} is a daily snapshot: of the {{all}} from {{start}} to {{end}}, {{taken}} have a snapshot. A period with no snapshot is left empty rather than 0, and so is what reads it (the previous value, a moving average).',
+    snapshot_average:
+      '{{measure}}: {{table}} is a daily snapshot, and of the {{all}} from {{start}} to {{end}} only {{taken}} have a snapshot, so no {{window}} moving average can be computed. Ask for the values by date or for a shorter window.',
     after_newest:
       'The data of {{table}} goes up to {{newest}}: periods after it are left empty rather than 0.',
   },

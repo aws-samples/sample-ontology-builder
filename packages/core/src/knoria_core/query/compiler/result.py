@@ -8,6 +8,10 @@ from knoria_core.query.notes import Note, note
 # The columns after an answer's own when it reads periods back (post.py): the first three
 # groups those periods alone hold, by name, and how many they are.
 LOOKBACK_ONLY = ["lb0", "lb1", "lb2", "lbn"]
+# After those, when a snapshot is read along its days over a calendar: how many of the
+# calendar's periods each was taken in (sd0..), how many periods there are, the first and
+# the last.
+PERIODS_READ = ["sdn", "sdf", "sdl"]
 
 
 class CompileError(ValueError):
@@ -19,6 +23,16 @@ def refused_value(error: LiteralError) -> CompileError:
     if isinstance(error, NoValueError):
         return CompileError(f"조건에 값이 없습니다(빈 목록): {error}. 값을 하나 이상 주세요.")
     return CompileError(f"조건 값이 컬럼의 타입에 맞지 않습니다: {error}")
+
+
+@dataclass
+class Taken:
+    """A snapshot read along its days over a calendar (post.py), and the moving averages of
+    it: (their column among the answer's own, label, periods)."""
+
+    table: str
+    grain: str
+    averages: list[tuple[int, str, int]] = field(default_factory=list)
 
 
 @dataclass
@@ -41,21 +55,64 @@ class Compiled:
     # The first period read back, when the rows carry the groups only those periods hold
     # (LOOKBACK_ONLY after the answer's columns).
     lookback_only: str = ""
+    # The snapshots read along their days over a calendar, how many periods each was taken
+    # in carried after the answer's columns (sd0.., PERIODS_READ).
+    taken: list[Taken] = field(default_factory=list)
+
+
+def carried(compiled: Compiled) -> list[str]:
+    """The columns after the answer's own, which say something beside it."""
+    taken = [f"sd{j}" for j in range(len(compiled.taken))]
+    return [
+        *(LOOKBACK_ONLY if compiled.lookback_only else []),
+        *([*taken, *PERIODS_READ] if taken else []),
+    ]
 
 
 def answer_rows(compiled: Compiled, rows: list[list]) -> tuple[list[list], list[Note]]:
     """The answer's own rows, and what the columns after them say: the groups left out
-    because only the periods read back hold them, and when to start to see them."""
-    if not compiled.lookback_only:
+    because only the periods read back hold them, and when to start to see them; the
+    periods a snapshot read along its days was not taken in."""
+    width = len(carried(compiled))
+    if not width:
         return rows, []
-    width = len(LOOKBACK_ONLY)
     own = [list(row[:-width]) for row in rows]
     if not rows:
         return own, []
-    *first, many = rows[0][-width:]
-    count = int(float(many or 0))
-    named = [str(v) for v in first if v is not None]
-    if not count or not named:
-        return own, []
-    code = "groups.lookback_only" if count <= len(named) else "groups.lookback_only_more"
-    return own, [note(code, names=", ".join(named), n=count, start=compiled.lookback_only)]
+    side = dict(zip(carried(compiled), rows[0][-width:], strict=True))
+    said: list[Note] = []
+    if compiled.lookback_only:
+        count = int(float(side["lbn"] or 0))
+        named = [str(side[c]) for c in LOOKBACK_ONLY[:-1] if side[c] is not None]
+        if count and named:
+            code = "groups.lookback_only" if count <= len(named) else "groups.lookback_only_more"
+            said.append(note(code, names=", ".join(named), n=count, start=compiled.lookback_only))
+    for j, taken in enumerate(compiled.taken):
+        said += _not_taken(taken, own, side, f"sd{j}")
+    return own, said
+
+
+def _not_taken(taken: Taken, own: list[list], side: dict, column: str) -> list[Note]:
+    """What a snapshot's periods without one leave empty: every moving average of it that
+    has no window of periods all taken, else that its periods without one are empty."""
+    total, days = int(float(side["sdn"] or 0)), int(float(side[column] or 0))
+    if days >= total:
+        return []
+    read = {
+        "table": taken.table,
+        "start": str(side["sdf"])[:10],
+        "end": str(side["sdl"])[:10],
+        "all": note(f"periods.{taken.grain}", n=total),
+        "taken": note(f"periods.{taken.grain}", n=days),
+    }
+    empty = [
+        note(
+            "empty.snapshot_average",
+            measure=label,
+            window=note(f"periods.{taken.grain}", n=periods),
+            **read,
+        )
+        for at, label, periods in taken.averages
+        if all(row[at] is None for row in own)
+    ]
+    return empty or [note("empty.snapshot_days", **read)]
