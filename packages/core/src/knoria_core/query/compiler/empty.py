@@ -3,9 +3,17 @@ table's data covers the period, nothing where it does not.
 
 A snapshot covers the periods it was taken in (its dated partitions); another table, of a
 question's period, the periods up to the newest day the knowledge holds of it, and without
-one the periods between its rows. Its first day is not held yet: a period before its data
-is taken to be covered. A figure that is no count or sum (an average, a percentile, a
-ratio) has no value of no rows anywhere.
+one the periods between its rows. Each figure is covered by its own table's data, so the
+figures of two tables met on their periods may end on different ones. A figure that is no
+count or sum (an average, a percentile, a ratio) has no value of no rows anywhere.
+
+Over a calendar (post.py), how many of the periods read each snapshot was taken in is
+counted in the query and said from its rows (result.Taken); elsewhere a snapshot's periods
+without one are said to be empty if there are any.
+
+A limitation, accepted: the knowledge holds a table's newest day, not its first, so a
+period before a table's first data is taken to be covered, and a count or sum there is 0,
+not empty (a table whose rows start in March has January and February as 0).
 """
 
 from datetime import date
