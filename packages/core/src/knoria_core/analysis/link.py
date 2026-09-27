@@ -215,8 +215,18 @@ def candidate_columns(
     return columns
 
 
+# A sketch keeps at most this many values of a column, the lowest hashes: a column whose
+# values the sample underestimated (device ids seen twice each) would otherwise return
+# thousands and cut the others short at the rows a source query returns (50,000,
+# knoria_api.analysis.source_query). SKETCH_COLUMNS: columns per sketch query, so a
+# query's rows stay under it.
+SKETCH_CAP = 4096
+SKETCH_COLUMNS = 11
+
+
 def sketch_sql(database: str, table: str, where: str, columns: list[Column]) -> str:
-    """Per column, the values whose hash falls under its level, over the whole partition."""
+    """Per column, the values whose hash falls under its level, over the whole partition:
+    the SKETCH_CAP lowest of them."""
     keys = ", ".join(literal(c.name) for c in columns)
     casts = ", ".join(f"CAST({ident(c.name)} AS VARCHAR)" for c in columns)
     selected = ", ".join(ident(c.name) for c in columns)
@@ -225,10 +235,25 @@ def sketch_sql(database: str, table: str, where: str, columns: list[Column]) -> 
         f"WITH s AS (SELECT {selected} FROM {ident(database)}.{ident(table)}{where}), "
         "u AS (SELECT k, v FROM s "
         f"CROSS JOIN UNNEST(MAP(ARRAY[{keys}], ARRAY[{casts}])) AS m(k, v) "
-        "WHERE v IS NOT NULL AND length(v) BETWEEN 1 AND 100) "
-        "SELECT DISTINCT k, v FROM u "
-        f"WHERE from_big_endian_64(substr(md5(to_utf8(v)), 1, 8)) <= CASE k {limits} END"
+        "WHERE v IS NOT NULL AND length(v) BETWEEN 1 AND 100), "
+        "hashed AS (SELECT DISTINCT k, v, "
+        "from_big_endian_64(substr(md5(to_utf8(v)), 1, 8)) AS h FROM u), "
+        f"kept AS (SELECT k, v, h FROM hashed WHERE h <= CASE k {limits} END) "
+        "SELECT k, v FROM (SELECT k, v, row_number() OVER (PARTITION BY k ORDER BY h) AS n "
+        f"FROM kept) WHERE n <= {SKETCH_CAP}"
     )
+
+
+def _coarsened(column: Column) -> None:
+    """A sketch that came back full holds the lowest hashes only: kept at the finest level
+    all of whose values it holds (levels nest, so it compares as any other)."""
+    highest = max(hash64(v) for v in column.values)
+    shift = column.shift + 1
+    while sketch_limit(shift) > highest:
+        shift += 1
+    column.shift = shift
+    column.values = {v for v in column.values if hash64(v) <= sketch_limit(shift)}
+    column.distinct = max(len(column.values), 1) << shift
 
 
 def fill_sketches(
@@ -236,6 +261,7 @@ def fill_sketches(
 ) -> list[str]:
     """Read the hash sketch of every large column, one query per table, in parallel."""
     errors: list[str] = []
+    unread: set[str] = set()  # columns whose sketch query failed: not read again
 
     def read(group: list[Column]) -> None:
         table_id = group[0].table_id
@@ -243,7 +269,8 @@ def fill_sketches(
         try:
             result = query(sketch_sql(database, table, filters.get(table_id, ""), group))
         except QueryFailed as error:
-            errors.append(f"{table_id}: {error}")
+            errors.append(f"sketch {table_id}: {error}")
+            unread.update(str(c) for c in group)
             return
         found: dict[str, set[str]] = defaultdict(set)
         of = {c.name: c for c in group}
@@ -252,13 +279,20 @@ def fill_sketches(
                 found[name].add(value)
         for column in group:
             column.values = found[column.name]
+            if len(column.values) >= SKETCH_CAP:
+                _coarsened(column)
 
     def read_all(chosen: list[Column]) -> None:
         by_table: dict[str, list[Column]] = defaultdict(list)
         for column in chosen:
             by_table[column.table_id].append(column)
+        groups = [
+            group[start : start + SKETCH_COLUMNS]
+            for group in by_table.values()
+            for start in range(0, len(group), SKETCH_COLUMNS)
+        ]
         with ThreadPoolExecutor(max_workers=6) as pool:
-            list(pool.map(read, by_table.values()))
+            list(pool.map(read, groups))
 
     read_all([c for c in columns if not c.complete])
     # A sample that saw no value twice (a player per row of a table of holdings) estimates
@@ -267,6 +301,8 @@ def fill_sketches(
     thin = []
     for column in columns:
         if column.complete or not column.shift or len(column.values) >= THIN_SKETCH:
+            continue
+        if str(column) in unread:
             continue
         held = max(len(column.values), 1) << column.shift
         finer = sketch_shift(held)
@@ -347,7 +383,7 @@ def look_up_thin(
             try:
                 rows = query(sql).rows
             except QueryFailed as error:
-                errors.append(f"{table_id}: {error}")
+                errors.append(f"lookup {table_id}: {error}")
                 return
             for name, value in rows:
                 held[f"{table_id}.{name}"].add(value)
