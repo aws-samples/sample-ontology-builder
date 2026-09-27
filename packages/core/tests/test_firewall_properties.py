@@ -87,3 +87,25 @@ def test_a_join_by_a_denied_name_is_refused_and_by_an_allowed_one_read():
     with pytest.raises(Refused):
         guard_sql("SELECT s.amt FROM dw.sales s JOIN dw.users u USING (email)", TABLES, SCOPE)
     guard_sql("SELECT s.amt FROM dw.sales s JOIN dw.users u USING (guid)", TABLES, SCOPE)
+
+
+DEEPER = [
+    "(SELECT 1 AS z) {a}",
+    "dw.sales {a}",
+    "(VALUES 1) AS {a}(email)",
+    "(VALUES 1) AS v({c})",
+]
+
+
+@settings(max_examples=200, deadline=None)
+@given(st.sampled_from(DEEPER), st.sampled_from(["email", "profile"]), st.booleans())
+def test_a_denied_column_read_by_correlation_is_refused_whatever_is_named_deeper(
+    deeper, column, qualified
+):
+    named = f"u.{column}" if qualified else column
+    sql = (
+        "SELECT count(*) FROM dw.users u WHERE EXISTS (SELECT 1 FROM dw.sales s "
+        f"WHERE {named} IS NOT NULL AND EXISTS (SELECT 1 FROM {deeper.format(a='u', c=column)}))"
+    )
+    with pytest.raises(Refused):
+        guard_sql(sql, TABLES, SCOPE)
