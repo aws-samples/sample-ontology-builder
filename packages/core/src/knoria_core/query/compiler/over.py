@@ -198,6 +198,7 @@ def over_query(
         query = finished(
             query,
             spec,
+            names,
             rank=len(select) - len(spec.measures) + 1 if spec.measures else None,
             time=time_at,
             fallback=[order] if order is not None else None,

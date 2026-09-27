@@ -112,6 +112,7 @@ def _calendar(
     """Every period of the grain from the question's start to its end, or from the rows'
     first to their last: one row `d` (a DATE) each."""
     step = _STEPS[grain]
+    unnested = names("u")
     if period:
         first, last = (
             fragment(
@@ -122,16 +123,22 @@ def _calendar(
             for day in (period.start, period.end)
         )
         return fragment(
-            f"SELECT u.d FROM UNNEST(sequence(:lo, :hi, {step})) AS u(d)", lo=first, hi=last
+            f"SELECT {unnested}.d FROM UNNEST(sequence(:lo, :hi, {step})) AS {unnested}(d)",
+            lo=first,
+            hi=last,
         )
     alias = names("r")
     bounds = exp.select(
         exp.alias_(fragment("min(CAST(:d AS DATE))", d=col(alias, time)), "low"),
         exp.alias_(fragment("max(CAST(:d AS DATE))", d=col(alias, time)), "high"),
     ).from_(subquery(rows, alias))
-    days = fragment(f"SELECT u.d FROM b CROSS JOIN UNNEST(sequence(b.low, b.high, {step})) AS u(d)")
+    ends = names("b")
+    days = fragment(
+        f"SELECT {unnested}.d FROM {ends} CROSS JOIN "
+        f"UNNEST(sequence({ends}.low, {ends}.high, {step})) AS {unnested}(d)"
+    )
     table = days.find(exp.Table)
-    table.replace(subquery(bounds, "b"))
+    table.replace(subquery(bounds, ends))
     return days
 
 
@@ -264,9 +271,10 @@ def post_query(
         calendar = _calendar(grain, read, first[2], names, time)
         others = [d for d in dims if d != time]
         groups = ""
-        source = exp.Select().from_(subquery(calendar, "c"))
+        periods = names("c")
+        source = exp.Select().from_(subquery(calendar, periods))
         on: list[exp.Expression] = [
-            exp.EQ(this=cast(col(rows, time), "DATE"), expression=col("c", "d"))
+            exp.EQ(this=cast(col(rows, time), "DATE"), expression=col(periods, "d"))
         ]
         if others:
             # Every group of the rest of the breakdown has every period.
@@ -277,7 +285,7 @@ def post_query(
             )
             on += [exp.NullSafeEQ(this=col(rows, d), expression=col(groups, d)) for d in others]
         source = source.join(subquery(first[2], rows), on=exp.and_(*on), join_type="LEFT")
-        level1 = [aliased(col("c", "d") if d == time else col(groups, d), d) for d in dims]
+        level1 = [aliased(col(periods, "d") if d == time else col(groups, d), d) for d in dims]
     else:
         extended = False
         source = meet([(aliases[k], p[2]) for k, p in enumerate(parts)], count)
@@ -416,10 +424,10 @@ def post_query(
         notes.append(note("compare.kept", measure=measures[c.measure].label, op=c.op, other=said))
 
     level1_query = source.select(*level1)
-    level2_query = exp.Select(expressions=level2).from_(subquery(level1_query, "b"))
-    level3_query = exp.Select(expressions=level3).from_(subquery(level2_query, "v"))
+    level2_query = exp.Select(expressions=level2).from_(subquery(level1_query, names("b")))
+    level3_query = exp.Select(expressions=level3).from_(subquery(level2_query, names("v")))
     query = exp.Select(expressions=[col(None, o) for o in outputs]).from_(
-        subquery(level3_query, "w")
+        subquery(level3_query, names("w"))
     )
     if extended and question_start is not None and time_at is not None:
         # The periods read before the question's were for what follows them only.
@@ -429,6 +437,7 @@ def post_query(
     query = finished(
         query,
         spec,
+        names,
         rank=len(dims) + 1 if count else None,
         time=dims.index(f"d{time_at}") + 1 if time_at is not None else None,
         fallback=(

@@ -18,7 +18,17 @@ from knoria_core.query.compiler.knowledge import has_column, table_label
 from knoria_core.query.compiler.result import Compiled, CompileError
 from knoria_core.query.notes import note
 from knoria_core.query.spec import QuerySpec
-from knoria_core.sqltree import Names, aliased, all_of, cast, fragment, number, render, string
+from knoria_core.sqltree import (
+    Names,
+    aliased,
+    all_of,
+    cast,
+    fragment,
+    number,
+    render,
+    string,
+    subquery,
+)
 from knoria_core.sqltree import column as col
 from knoria_core.sqltree import table as table_ref
 
@@ -40,7 +50,7 @@ def compile_funnel(snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names) -
     ctes: list[tuple[str, exp.Select]] = []
     used: list[str] = []
     before: tuple[str, str, str] | None = None  # (the step before's CTE, its table, filters)
-    for index, step in enumerate(funnel.steps, start=1):
+    for step in funnel.steps:
         table = snapshot.table(step.table or funnel.table)
         subject = step.subject or funnel.subject
         time = step.time or (funnel.time if table.id == funnel.table else None)
@@ -57,7 +67,7 @@ def compile_funnel(snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names) -
         where: list[exp.Expression] = [
             exp.not_(exp.Is(this=col(alias, subject), expression=exp.Null())),
             *exclusions(snapshot, table, alias),
-            *inherited_exclusion_conditions(snapshot, table, alias),
+            *inherited_exclusion_conditions(snapshot, table, alias, names),
         ]
         conditions = step.filters + [f for f in spec.filters if f.table == table.id]
         for c in conditions:
@@ -74,7 +84,7 @@ def compile_funnel(snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names) -
         reached = exp.select(
             exp.alias_(key, "k"), exp.alias_(fragment("min(:m)", m=moment), "s")
         ).from_(table_ref(table.database, table.name, alias))
-        name = f"f{index}"
+        name = names("f")
         said = repr(sorted((c.table, c.column, c.op, str(c.value)) for c in step.filters))
         if before is not None:
             prior, prior_table, prior_filters = before
@@ -96,8 +106,8 @@ def compile_funnel(snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names) -
                     aliased(number(i), "i"),
                     aliased(string(step.label), "label"),
                     exp.alias_(fragment("count(*)"), "n"),
-                ).from_(exp.to_table(f"f{i}"))
-                for i, step in enumerate(funnel.steps, start=1)
+                ).from_(exp.to_table(name))
+                for i, (step, (name, _)) in enumerate(zip(funnel.steps, ctes, strict=True), start=1)
             ),
             distinct=False,
         )
@@ -106,12 +116,12 @@ def compile_funnel(snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names) -
             aliased(number(1), "i"),
             aliased(string(funnel.steps[0].label), "label"),
             exp.alias_(fragment("count(*)"), "n"),
-        ).from_(exp.to_table("f1"))
+        ).from_(exp.to_table(ctes[0][0]))
     )
     share = fragment("CAST(n AS DOUBLE) / nullif(first_value(n) OVER (ORDER BY i), 0)")
     query = (
         exp.select(col(None, "i"), col(None, "label"), col(None, "n"), share)
-        .from_(exp.Subquery(this=counts, alias=exp.TableAlias(this=exp.to_identifier("c"))))
+        .from_(subquery(counts, names("c")))
         .order_by(col(None, "i"))
     )
     for name, reached in ctes:

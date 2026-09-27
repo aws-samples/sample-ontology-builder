@@ -10,12 +10,13 @@ from sqlglot import exp
 
 from knoria_core.query.compiler.result import CompileError
 from knoria_core.query.spec import ROWS_SHOWN, QuerySpec
-from knoria_core.sqltree import number, subquery
+from knoria_core.sqltree import Names, number, subquery
 
 
 def finished(
     query: exp.Select,
     spec: QuerySpec,
+    names: Names,
     *,
     rank: int | None,
     time: int | None = None,
@@ -42,7 +43,7 @@ def finished(
         cut = cut.limit(spec.limit)
         if time is None:
             return cut
-        shown = exp.select(exp.Star()).from_(subquery(cut, "ranked"))
+        shown = exp.select(exp.Star()).from_(subquery(cut, names("ranked")))
         return shown.order_by(exp.Ordered(this=number(time)))
     if time is not None:
         ordered = query.order_by(exp.Ordered(this=number(time)))

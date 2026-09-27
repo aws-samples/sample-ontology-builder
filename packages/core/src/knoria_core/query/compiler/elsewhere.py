@@ -108,7 +108,7 @@ def join_elsewhere(
         exp.not_(exp.Is(this=col(read, child), expression=exp.Null())),
         *own_conditions(snapshot, other.id, elsewhere.filters, read),
         *exclusions(snapshot, other, read),
-        *inherited_exclusion_conditions(snapshot, other, read),
+        *inherited_exclusion_conditions(snapshot, other, read, rows.names),
     ]
     said = None
     if elsewhere.date and period and newest:

@@ -586,7 +586,9 @@ class OneTable:
             for c, hidden in rules.own
             if not hidden
         ]
-        self.where += inherited_exclusion_conditions(self.snapshot, base, self.rows.alias)
+        self.where += inherited_exclusion_conditions(
+            self.snapshot, base, self.rows.alias, self.names
+        )
         for inherited in rules.inherited:
             if inherited.hidden:
                 continue
@@ -694,24 +696,25 @@ class OneTable:
         if not self.gaps:
             return self.rows.source()
         between = []
+        read = self.names("g")
         for name, gap in self.gaps:
             for c in (gap.by, gap.per):
                 has_column(self.snapshot, base.id, c)
             convert = as_day if gap.unit == "day" else as_time
-            moment = convert(base, gap.by, col("g", gap.by))
+            moment = convert(base, gap.by, col(read, gap.by))
             between.append(
                 aliased(
                     fragment(
                         "date_diff(:u, lag(:m) OVER (PARTITION BY :p ORDER BY :m), :m)",
                         u=string(gap.unit),
                         m=moment,
-                        p=col("g", gap.per),
+                        p=col(read, gap.per),
                     ),
                     name,
                 )
             )
-        rows = select(exp.Column(this=exp.Star(), table=exp.to_identifier("g")), *between).from_(
-            table_ref(base.database, base.name, "g")
+        rows = select(exp.Column(this=exp.Star(), table=exp.to_identifier(read)), *between).from_(
+            table_ref(base.database, base.name, read)
         )
         return subquery(rows, self.rows.alias)
 
@@ -731,6 +734,7 @@ class OneTable:
         return finished(
             query,
             spec,
+            self.names,
             # The first measure follows every dimension and name column.
             rank=len(self.group) + 1 if spec.measures else None,
             time=time_positions[0] if time_positions else None,
