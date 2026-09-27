@@ -99,6 +99,18 @@ def _mark(value) -> str:
     return "-" if value is None else ("=" if value else "X")
 
 
+def version_line(v, status: str) -> str:
+    """A knowledge version as `versions` lists it, with its last decision when it has one."""
+    last = v.decisions[-1] if v.decisions else None
+    said = f"  {last.action} by {last.by} {last.at:%Y-%m-%d %H:%M}: {last.reason}" if last else ""
+    base = f"v{v.base_version}" if v.base_version else "-"
+    return (
+        f"v{v.version:<4} {status:<9} {v.created_at:%Y-%m-%d %H:%M}"
+        f"  from {base:<5} {v.origin:<36} tables {v.tables} joins {v.joins}"
+        f" metrics {v.valid_metrics}/{v.metrics}{said}"
+    )
+
+
 def replay_lines(report: dict) -> str:
     """A replay per case: spec hash, SQL and result as recorded (= same, X differs, -
     unknown), the gold now, and what it scanned."""
@@ -622,14 +634,7 @@ def main() -> None:
         if args.command == "versions":
             active = knowledge.active(args.project_id)
             for v in sorted(knowledge.list(args.project_id), key=lambda v: v.version):
-                last = v.decisions[-1] if v.decisions else None
-                said = f"  {last.action} by {last.by} {last.at:%Y-%m-%d %H:%M}: {last.reason}"
-                base = f"v{v.base_version}" if v.base_version else "-"
-                print(
-                    f"v{v.version:<4} {version_status(v, active):<9} {v.created_at:%Y-%m-%d %H:%M}"
-                    f"  from {base:<5} {v.origin:<36} tables {v.tables} joins {v.joins}"
-                    f" metrics {v.valid_metrics}/{v.metrics}" + (said if last else "")
-                )
+                print(version_line(v, version_status(v, active)))
             return
         snapshots = []
         for number in (args.before, args.after):
