@@ -735,11 +735,18 @@ class QuestionRunner:
 
     def sql_runner(
         self, project_id: str, snapshot: KnowledgeSnapshot, scope: DataScope = EVERYTHING
-    ) -> Callable[[str, str], QueryResult]:
+    ) -> Callable[..., QueryResult]:
         """`run(table, sql)` runs `sql` where the source of `table` lives, if it only
-        reads that source's tables and what `scope` lets the person see."""
+        reads that source's tables and what `scope` lets the person see; stopped past
+        `max_scanned_bytes` when given, within the question's own limit."""
 
-        def run(table: str, sql: str, checked: str | None = None) -> QueryResult:
+        def run(
+            table: str,
+            sql: str,
+            checked: str | None = None,
+            *,
+            max_scanned_bytes: int | None = None,
+        ) -> QueryResult:
             source_id = snapshot.table(table).source_id
             source = self.sources.get(project_id, source_id)
             if source is None:
@@ -757,6 +764,8 @@ class QuestionRunner:
                 # `checked` is `sql` without the row rules the person may not see: what
                 # they asked is theirs to read; the rules may read those columns too.
                 guard_sql(sql, *_with_rules(snapshot, source_id, columns, scope))
+            if max_scanned_bytes is not None:
+                return self.query_factory(source, lambda _: None, max_scanned_bytes)(sql)
             return self.query_factory(source, lambda _: None)(sql)
 
         return run

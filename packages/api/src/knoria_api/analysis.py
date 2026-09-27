@@ -63,8 +63,23 @@ ProfileFn = Callable[[Source, Table, ScanMeter], TableProfile]
 InterpretFn = Callable[
     [Table, TableProfile, list[Relationship], dict[str, Table]], InterpretationResult
 ]
-# Runs SQL where the source lives; returns the result and bills the scan to the run.
-QueryFactory = Callable[[Source, Callable[[int], None]], Callable[[str], QueryResult]]
+
+
+class QueryFactory(Protocol):
+    """Runs SQL where the source lives; returns the result and bills the scan to the run.
+    `max_scanned_bytes`: a query is stopped past it (within a factory's own limit)."""
+
+    def __call__(
+        self,
+        source: Source,
+        consume: Callable[[int], None],
+        max_scanned_bytes: int | None = None,
+        /,
+    ) -> Callable[[str], QueryResult]: ...
+
+
+def _within(limit: int | None, asked: int | None) -> int | None:
+    return min(c for c in (limit, asked) if c is not None) if limit or asked else None
 
 
 def profile_source_table(source: Source, table: Table, meter: ScanMeter) -> TableProfile:
@@ -116,13 +131,21 @@ def source_query(
 def capped_query(max_scanned_bytes: int) -> QueryFactory:
     """source_query that stops a query scanning past `max_scanned_bytes`: for the SQL
     written at question time (an answer, SQL the model wrote, a measurement)."""
-    return lambda source, consume: source_query(source, consume, max_scanned_bytes)
+
+    def factory(
+        source: Source, consume: Callable[[int], None], asked: int | None = None, /
+    ) -> Callable[[str], QueryResult]:
+        return source_query(source, consume, _within(max_scanned_bytes, asked))
+
+    return factory
 
 
 def worker_query(function_name: str, max_scanned_bytes: int | None = None) -> QueryFactory:
     """source_query, run in the worker: the API's own role cannot reach customer accounts."""
 
-    def factory(source: Source, consume: Callable[[int], None]) -> Callable[[str], QueryResult]:
+    def factory(
+        source: Source, consume: Callable[[int], None], asked: int | None = None, /
+    ) -> Callable[[str], QueryResult]:
         def query(sql: str) -> QueryResult:
             body = lambdas.call(
                 function_name,
@@ -131,7 +154,7 @@ def worker_query(function_name: str, max_scanned_bytes: int | None = None) -> Qu
                     "project_id": source.project_id,
                     "source_id": source.id,
                     "sql": sql,
-                    "max_scanned_bytes": max_scanned_bytes,
+                    "max_scanned_bytes": _within(max_scanned_bytes, asked),
                 },
                 read_timeout=300,
             )
