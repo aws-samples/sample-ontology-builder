@@ -7,6 +7,9 @@ export default {
     exclusionCleared: '{{table}}: {{column}} 제외 규칙 해제',
     exclusionSet: '{{table}}: {{column}} = {{value}}인 행을 모든 집계에서 뺌',
     exclusionRejected: '{{table}}: {{column}} 제외 제안 거절',
+    exclusionScope: '{{scope}}',
+    noValueSet: '값 없음 표시 → "{{value}}"',
+    noValueDeclined: '값 없음 표시 "{{value}}" 거절',
     aggregationTo: '계산 → {{aggregation}}',
     targetTo: '대상 → {{column}}',
     filtersTo: '조건 → {{filters}}',
@@ -67,6 +70,10 @@ export default {
     time: '시간 기준',
     rows: '행',
     none: '없음',
+  },
+  scope: {
+    entity: '대상 전체에 대한 규칙 (그 대상을 가리키는 다른 테이블의 행도 뺌)',
+    row: '이 행에 대한 규칙 (이 테이블의 해당 행만 뺌)',
   },
   heldBack: {
     reference: '기준정보 표는 이름을 주는 표라 행을 빼지 않습니다.',
@@ -185,6 +192,19 @@ export default {
     whyHeldBack: '자동으로 적용하지 않은 이유: {{reason}}',
     apply: '적용',
     reject: '거절',
+    noValue: '값 없음 표시 · {{table}}',
+    noValueMeans: '{{column}}의 "{{value}}"는 값 없음',
+    noValueShare: '표본 값의 {{share}}',
+    noValueWhy:
+      '이 컬럼 표본에서 여러 번 쓰인 값으로, 글자·숫자가 없는 짧은 값이거나 다른 값들과 모양이 다릅니다(숫자만 쓰는 컬럼의 글자 값처럼). 확인해야 값 없음(NULL)으로 읽습니다.',
+    noValueKept:
+      '쓰던 값 없음 표시인데 이번 분석은 재지 못했습니다. 확인해야 계속 값 없음으로 읽습니다.',
+    confirm: '확인',
+    exclusionScope: '제외 범위 · {{table}}',
+    scopeOf: '{{column}} = {{value}}: {{scope}}',
+    scopeSaid: '분석이 본 범위: {{scope}}.',
+    scopeReason: '근거: {{reason}}',
+    scopeInstead: '다르게: {{scope}}',
   },
   impact: {
     reading: '적용하면 무엇이 바뀌는지 읽는 중',

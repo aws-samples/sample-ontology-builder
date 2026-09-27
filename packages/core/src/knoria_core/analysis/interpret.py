@@ -20,8 +20,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
-from knoria_core.analysis.link import SENTINELS, Relationship
-from knoria_core.analysis.profile import ColumnProfile, TableProfile
+from knoria_core.analysis.link import Relationship
+from knoria_core.analysis.profile import ColumnProfile, TableProfile, no_value_marker
 from knoria_core.sources.catalog import Table
 from knoria_core.untrusted import BLOCK
 
@@ -55,14 +55,22 @@ class ColumnMeaning(BaseModel):
     description: str = Field(description="한국어 설명. 근거가 없는 추측은 쓰지 않는다")
     role: ColumnRole
     synonyms: list[str] = Field(default=[], description="사용자가 이 컬럼을 부를 만한 다른 말")
-    unit: str | None = Field(default=None, description="금액 통화, 시간 단위 등. 모르면 null")
-    no_value_marker: str | None = Field(
-        default=None, description="값 없음을 뜻하는 표시값(예: '_')이 쓰이면 그 값"
+    unit: str | None = Field(
+        default=None, description="값의 단위. 출처 설명이나 값이 말해 줄 때만, 모르면 null"
     )
     excludes_rows_when: str | None = Field(
         default=None,
-        description="이 컬럼의 뜻이 '공식 집계에서 뺄 행'(제외 대상, 테스트·내부 계정)일 때만, "
-        "빼야 하는 행의 값(예: 'Y'). 무료·표준·사용 여부 같은 상태 구분은 해당하지 않는다",
+        description="이 컬럼의 뜻이 '공식 집계에서 뺄 행을 표시한다'일 때만, 빼야 하는 행이 "
+        "갖는 값(프로필에 보인 값 그대로). 행을 나누는 일반 구분값은 해당하지 않는다",
+    )
+    exclusion_scope: Literal["entity", "row"] | None = Field(
+        default=None,
+        description="excludes_rows_when을 줄 때만: 그 표시가 무엇에 대한 것인지. "
+        "entity=행이 가리키는 대상(계정·개체)에 붙은 표시라 그 대상을 가리키는 다른 테이블의 "
+        "행도 뺀다, row=이 행 자체의 상태라 이 행만 뺀다",
+    )
+    exclusion_scope_reason: str | None = Field(
+        default=None, description="exclusion_scope를 그렇게 본 근거, 한국어 한 문장"
     )
 
 
@@ -91,15 +99,15 @@ class Metric(BaseModel):
     divide_by: str | None = Field(
         default=None,
         description="비율 지표일 때 분모가 되는 이 테이블의 다른 지표 name. "
-        "예: 대상 1인당 값은 합계(sum) 지표를 대상 수(count_distinct) 지표로 나눈다",
+        "대상 하나당 값은 합계 지표를 대상 수(count_distinct) 지표로 나눈다",
     )
     unknowns: list[str] = Field(
-        default=[], description="확정하지 못한 점(예: VAT 포함 여부, 제외 대상 유저 조건)"
+        default=[], description="확정하지 못한 점(포함 범위, 적용해야 할지 모르는 조건 등)"
     )
 
 
 class Concept(BaseModel):
-    name: str = Field(description="영문 snake_case, 예: person, account, order")
+    name: str = Field(description="영문 snake_case, 개념의 일반 명사 단수형")
     label: str = Field(description="한국어 이름")
     identifier_columns: list[str] = Field(
         description="이 테이블에서 이 개념의 한 개체를 가리키는 컬럼"
@@ -108,13 +116,13 @@ class Concept(BaseModel):
 
 
 class TableInterpretation(BaseModel):
-    label: str = Field(default="", description="짧은 한국어 이름, 예: 매출 거래")
+    label: str = Field(default="", description="짧은 한국어 이름")
     description: str = Field(description="이 테이블이 담는 것, 한국어 1~3문장")
     role: TableRole = Field(
         description="event=사건마다 한 행, snapshot=기준일마다 상태, dimension=참조 대상, "
         "dictionary=코드와 이름 사전"
     )
-    grain: str = Field(description="한 행이 무엇인지, 예: '기준일별 유저 1명'")
+    grain: str = Field(description="한 행이 무엇인지, 한국어 한 구절")
     grain_columns: list[str] = Field(description="한 행을 식별하는 컬럼 조합")
     concepts: list[Concept]
     columns: list[ColumnMeaning]
@@ -153,26 +161,34 @@ Rules:
 - Write labels and descriptions in Korean. Keep the source's own abbreviations as they are.
 - Do not invent meaning. If a description or the values do not support something,
   leave it out or record it under `unknowns`. Prefer fewer, correct statements.
-- A column repeating one value like "_" marks "no value"; report it as no_value_marker.
-- A column whose meaning is "leave these rows out of official figures" (rows marked for
-  exclusion, test or internal records) gets excludes_rows_when = the marking value, even when the
-  sample holds none. It then applies to every figure from the table: do not repeat it
-  as a metric filter. A flag that describes the row (whether it is free, new,
-  standard, in use) is not an exclusion: it is a dimension a question may filter on.
+- A value a column's profile names as `no_value_marker` is written there instead of
+  NULL (measured, not a guess): it is not one of the column's values or codes.
+- A column whose meaning is "leave these rows out of official figures" (its source
+  description or name says the marked rows are not to be counted) gets
+  excludes_rows_when = the marking value, even when the sample holds none. It then
+  applies to every figure from the table: do not repeat it as a metric filter. A flag
+  that only describes or divides the rows is not an exclusion: it is a dimension a
+  question may filter on.
+- With excludes_rows_when, say whom the exclusion is about in exclusion_scope, and
+  why in exclusion_scope_reason (one sentence citing the evidence): "entity" when the
+  mark is a flag on the account or entity the rows refer to (everything about it is
+  left out, rows of other tables referring to it too); "row" when it is a state of the
+  row itself (only these rows are left out, and rows referring to them keep theirs).
+  It is a proposal a person confirms; leave both null without an exclusion.
 - Metrics must be computable from this table alone: an aggregation of one column
   (or count of rows), optional filters, and the time column that scopes a period.
   Filters use values seen in the profile. Do not turn every number into a metric:
   pick the measures a business user would ask about.
 - Count what the business counts. When the grain is finer than the thing counted
-  (one row per line of an order), a count of orders is count_distinct of the
-  order id, not a count of rows; name the metric after what it counts.
-- A per-entity figure (a total per entity, a conversion rate, any 비율) is a ratio of
+  (several rows per thing), a count of those things is count_distinct of their id,
+  not a count of rows; name the metric after what it counts.
+- A per-entity figure (a total per entity, a rate, any 비율) is a ratio of
   two metrics: give the numerator as its aggregation, column and filters, and the
   denominator metric's name in `divide_by` (that metric defined too). It is never avg()
   of a column: the average over rows is per row, not per entity.
 - A snapshot table repeats each entity every day; its measures are usually states,
   and summing them across days is wrong. Say so in `unknowns` when it matters.
-- Keys: identifier columns point at one entity (a person, an account, an order). Codes
+- Keys: identifier columns point at one entity. Codes
   point into a code list. Say which concept an identifier belongs to.
 - Synonyms matter: users ask in their own words. Give each metric 2-5 Korean
   synonyms (the other words people use for the same figure) and give synonyms for columns a
@@ -188,9 +204,10 @@ def _value_summary(profile: ColumnProfile, limit: int) -> dict[str, Any]:
         "all_values_seen": profile.values_complete,
         "frequent_values": values,
     }
-    sentinel = next((v for v in profile.values if v.value in SENTINELS), None)
-    if sentinel and profile.non_null:
-        summary["no_value_share"] = round(sentinel.count / profile.non_null, 3)
+    marker = no_value_marker(profile)
+    if marker and profile.non_null:
+        summary["no_value_marker"] = marker.value
+        summary["no_value_share"] = round(marker.count / profile.non_null, 3)
     return summary
 
 
@@ -290,6 +307,10 @@ def check(result: TableInterpretation, table: Table, profile: TableProfile) -> l
             known(f"concept {concept.name}", name)
     for meaning in result.columns:
         known("columns", meaning.column)
+        if meaning.exclusion_scope is not None and meaning.excludes_rows_when is None:
+            issues.append(
+                Issue(where=f"column {meaning.column}", problem="제외 값 없이 제외 범위만 있음")
+            )
     for metric in result.metrics:
         where = f"metric {metric.name}"
         if known(where, metric.target_column) and metric.target_column:

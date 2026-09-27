@@ -184,7 +184,20 @@ def _snapshot() -> Any:
                 [
                     column("user_id", "bigint", "identifier"),
                     column("country", "string", "code", code_domain="game.countries.code"),
-                    column("channel", "string", "dimension", values=["ad", "organic"]),
+                    column(
+                        "channel",
+                        "string",
+                        "dimension",
+                        values=["ad", "organic"],
+                        # Known to a newer tree only: a measured "no value" proposal.
+                        proposed_no_value_marker="-",
+                        proposed_no_value_share=0.25,
+                        proposed_no_value_marker_by=RUN,
+                        # And whom an exclusion is about, as the model proposed it.
+                        proposed_exclusion_scope="row",
+                        proposed_exclusion_scope_reason="행의 상태",
+                        proposed_exclusion_scope_by=RUN,
+                    ),
                     column("joined_at", "date", "time"),
                 ],
                 grain="유저 1명",
@@ -202,7 +215,20 @@ def _snapshot() -> Any:
                     column("user_id", "bigint", "identifier"),
                     column("amount", "double", "measure", unit="원"),
                     column("status", "string", "code", values=["paid", "refunded", "test"]),
-                    column("channel", "string", "dimension", values=["ad", "organic"]),
+                    column(
+                        "channel",
+                        "string",
+                        "dimension",
+                        values=["ad", "organic"],
+                        # Known to a newer tree only: a measured "no value" proposal.
+                        proposed_no_value_marker="-",
+                        proposed_no_value_share=0.25,
+                        proposed_no_value_marker_by=RUN,
+                        # And whom an exclusion is about, as the model proposed it.
+                        proposed_exclusion_scope="row",
+                        proposed_exclusion_scope_reason="행의 상태",
+                        proposed_exclusion_scope_by=RUN,
+                    ),
                     column("paid_at", "timestamp", "time"),
                     column("dt", "string", "time", partition_key=True),
                 ],
@@ -427,7 +453,12 @@ def _write() -> dict[str, Any]:
     from knoria_api.questions import Pins, QuestionRunner, TablePin
     from knoria_api.source_store import DynamoSourceRepository, Source, catalog_key, save_catalog
     from knoria_api.verified_store import DynamoVerifiedRepository, VerifiedQuery
-    from knoria_core.analysis.interpret import InterpretationResult, Issue
+    from knoria_core.analysis.interpret import (
+        ColumnMeaning,
+        InterpretationResult,
+        Issue,
+        TableInterpretation,
+    )
     from knoria_core.analysis.link import Axis, Evidence, Measurement, Pair, Relationship
     from knoria_core.analysis.profile import ColumnProfile, TableProfile, ValueCount
     from knoria_core.knowledge.edit import (
@@ -457,6 +488,7 @@ def _write() -> dict[str, Any]:
         [
             ProposalAccept(metric="game.payments.revenue"),
             ColumnUpdate(table="game.payments", column="amount", label="결제 금액"),
+            ColumnUpdate(table="game.payments", column="status", no_value_marker="?"),
             TermUpdate(term="주요 국가", synonyms=["핵심 국가"]),
         ],
     )
@@ -514,6 +546,7 @@ def _write() -> dict[str, Any]:
     )
     changes = [
         MetricUpdate(metric="game.payments.payers", label="결제자 수", clear_divide_by=True),
+        ColumnUpdate(table="game.payments", column="channel", declined_no_value_marker="-"),
         TermAdd(term=term),
     ]
     change = new_change_set(
@@ -701,9 +734,26 @@ def _write() -> dict[str, Any]:
         InterpretationResult(
             database="game",
             table="payments",
-            status="failed",
+            status="interpreted",
+            interpretation=TableInterpretation(
+                description="결제",
+                role="event",
+                grain="결제 1건",
+                grain_columns=["payment_id"],
+                concepts=[],
+                columns=[
+                    ColumnMeaning(
+                        column="status",
+                        label="상태",
+                        description="결제 상태",
+                        role="code",
+                        excludes_rows_when="test",
+                        exclusion_scope="row",
+                        exclusion_scope_reason="행마다 붙는 상태",
+                    )
+                ],
+            ),
             issues=[Issue(where="amount", problem="단위를 모름")],
-            error="model refused",
         ).model_dump_json(),
     )
 
@@ -755,7 +805,11 @@ def _write() -> dict[str, Any]:
     runner.artifacts = artifacts
     measured = {
         "game.daily_users": {"date": "2026-09-19", "scanned_bytes": 2048},
-        "game.payments": {"partition": {"dt": "2026-09-19"}, "scanned_bytes": 0},
+        "game.payments": {
+            "partition": {"dt": "2026-09-19"},
+            "earliest": {"dt": "2026-03-01"},
+            "scanned_bytes": 0,
+        },
     }
 
     def measure(*args: Any) -> dict[str, Any]:

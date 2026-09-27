@@ -43,7 +43,7 @@ from knoria_api.source_store import Source, SourceRepository, load_catalog
 from knoria_core.analysis.athena import QueryFailed, QueryResult, run_query
 from knoria_core.analysis.interpret import InterpretationResult, bedrock_invoke, interpret
 from knoria_core.analysis.lag import measure_lags
-from knoria_core.analysis.link import Axis, Relationship, discover
+from knoria_core.analysis.link import Axis, Markers, Relationship, discover
 from knoria_core.analysis.profile import ScanMeter, TableProfile, partition_filter, profile_table
 from knoria_core.knowledge.assemble import assemble
 from knoria_core.knowledge.edit import replay
@@ -213,6 +213,7 @@ class Pipeline:
             profiles,
             filters,
             self.query_factory(source, consume),
+            markers=self._markers(run.project_id, run.source_id),
         )
         self.artifacts.put_json(
             relationships_key(run),
@@ -231,6 +232,27 @@ class Pipeline:
         for rel in result.relationships:
             counts[rel.status] = counts.get(rel.status, 0) + 1
         return {"relationships": counts}
+
+    def _markers(self, project_id: str, source_id: str) -> Markers:
+        """Each column's "no value" markers the knowledge in force knows for the source:
+        the one a person confirmed and the one an analysis proposed."""
+        active = self.knowledge.active(project_id)
+        if active is None:
+            return {}
+        snapshot = load_snapshot(self.artifacts, active)
+        markers: Markers = {}
+        for table in snapshot.tables:
+            if table.source_id != source_id:
+                continue
+            for column in table.columns:
+                known = frozenset(
+                    v
+                    for v in (column.no_value_marker, column.proposed_no_value_marker)
+                    if v is not None
+                )
+                if known:
+                    markers.setdefault(table.id, {})[column.name] = known
+        return markers
 
     def interpret(self, event: dict[str, Any]) -> dict[str, Any]:
         """Explain one table with the model, grounded in its profile and measured joins."""

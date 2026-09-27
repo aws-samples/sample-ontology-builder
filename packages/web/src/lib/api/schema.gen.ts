@@ -1670,6 +1670,17 @@ export interface components {
             unit?: string | null;
             /** No Value Marker */
             no_value_marker?: string | null;
+            /** Proposed No Value Marker */
+            proposed_no_value_marker?: string | null;
+            /** Proposed No Value Share */
+            proposed_no_value_share?: number | null;
+            /** Proposed No Value Marker By */
+            proposed_no_value_marker_by?: string | null;
+            /**
+             * Declined No Value Markers
+             * @default []
+             */
+            declined_no_value_markers: string[];
             /**
              * Partition Key
              * @default false
@@ -1692,6 +1703,12 @@ export interface components {
             declined_exclusions: string[];
             /** Exclusion Scope */
             exclusion_scope?: ("entity" | "row") | null;
+            /** Proposed Exclusion Scope */
+            proposed_exclusion_scope?: ("entity" | "row") | null;
+            /** Proposed Exclusion Scope Reason */
+            proposed_exclusion_scope_reason?: string | null;
+            /** Proposed Exclusion Scope By */
+            proposed_exclusion_scope_by?: string | null;
             /**
              * Values
              * @default []
@@ -1740,6 +1757,10 @@ export interface components {
             description?: string | null;
             /** Synonyms */
             synonyms?: string[] | null;
+            /** No Value Marker */
+            no_value_marker?: string | null;
+            /** Declined No Value Marker */
+            declined_no_value_marker?: string | null;
         };
         /** Compared */
         Compared: {
@@ -4122,6 +4143,13 @@ export interface components {
              * @default {}
              */
             latest_partition: {
+                [key: string]: string;
+            };
+            /**
+             * Earliest Partition
+             * @default {}
+             */
+            earliest_partition: {
                 [key: string]: string;
             };
             /** Rows */
