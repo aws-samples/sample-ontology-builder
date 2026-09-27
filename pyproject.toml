@@ -5,6 +5,7 @@ members = ["packages/core", "packages/api", "packages/steward", "packages/mcp"]
 dev = [
     "duckdb>=1.5.5",
     "hypothesis>=6.168.1",
+    "mypy>=2.3.1",
     "pytest>=9.1.1",
     "ruff>=0.16.8",
 ]
@@ -20,6 +21,16 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 addopts = "--import-mode=importlib"
 # cdk.out holds copies of the sources inside build assets; they are not the tests.
 norecursedirs = ["cdk.out", "node_modules", ".venv", "dist", ".hypothesis", "docs"]
+
+[tool.mypy]
+# The plan compiler is typed strictly: its invariants are types (query/plan/nodes.py).
+python_version = "3.14"
+strict = true
+files = ["packages/core/src/knoria_core/query/plan"]
+mypy_path = "packages/core/src"
+explicit_package_bases = true
+# Modules around it are read for their types, their own errors not reported.
+follow_imports = "silent"
 
 [tool.ruff.lint.isort]
 known-first-party = ["knoria_core", "knoria_api", "knoria_steward", "knoria_mcp"]

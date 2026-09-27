@@ -1,0 +1,800 @@
+"""resolve: QuerySpec + KnowledgeSnapshot -> BoundSpec (COMPILER-DESIGN.md §2.1).
+
+Every name becomes a knowledge object; what the knowledge does not bind to one thing is
+a coded ResolveError, never a guess. A measure's time dimension is its metric's own
+date, else the date the period is named on, else the time bucket of its table, else a
+snapshot's day, else the table's one date: a dated partition is the meaning of a period
+only when the table has no other date. Joins are followed by evidence: the shortest
+chain whose weakest join found most of its parents; two alike are asked about.
+
+The shapes the plan does not compute yet are refused here, before anything is bound
+(`plan.unplanned`, naming the field).
+"""
+
+import re
+from collections.abc import Iterable, Sequence
+from dataclasses import replace
+from datetime import date
+from typing import Any
+
+from pydantic import BaseModel
+
+from knoria_core.knowledge.model import (
+    ColumnKnowledge,
+    JoinKnowledge,
+    KnowledgeSnapshot,
+    MetricKnowledge,
+    TableKnowledge,
+)
+from knoria_core.query.plan.bound import (
+    Additivity,
+    BoundColumn,
+    BoundDimension,
+    BoundJoin,
+    BoundMeasure,
+    BoundPeriod,
+    BoundPredicate,
+    BoundRule,
+    BoundSpec,
+    BoundTable,
+    DateForm,
+    JoinEvidence,
+    OwnRule,
+    ParentRule,
+    SpecPath,
+    TimedMeasure,
+    TimelessMeasure,
+)
+from knoria_core.query.plan.errors import ResolveError, Unsupported
+from knoria_core.query.plan.periods import check_quote, relative_days
+from knoria_core.query.spec import (
+    ColumnRef,
+    Condition,
+    Dimension,
+    Measure,
+    Period,
+    QuerySpec,
+    RelativePeriod,
+)
+
+# The fields a QuerySpec carries about its answer, not what it computes: no plan node
+# consumes them (I1 leaves them out).
+ANSWER_FIELDS = frozenset(
+    {"answerable", "reason", "chat", "unsupported", "used_terms", "assumed_terms", "clarify"}
+)
+
+# Chains of joins looked at, at most, to choose one.
+_MOST_CHAINS = 64
+
+_NUMERIC = re.compile(r"^(tinyint|smallint|int|integer|bigint|float|real|double|decimal)")
+_ISO_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_ISO_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}")
+_COMPACT_DAY = re.compile(r"^\d{8}$")
+_COMPACT_TIME = re.compile(r"^\d{14}$")
+
+_VALUE_LISTS = frozenset({"=", "!=", "in", "not in", "between"})
+_ONE_VALUE = frozenset({">", ">=", "<", "<=", "like", "not like"})
+_EMPTY_LIST = frozenset({"=", "!=", "in", "not in"})
+
+
+# ======================================================================================
+# What a spec sets (I1) and the shapes not planned yet
+# ======================================================================================
+
+
+def set_fields(spec: QuerySpec) -> frozenset[SpecPath]:
+    """The paths of every field the spec sets to other than its default, down to the
+    leaves: what the plan's nodes must consume."""
+    found: set[SpecPath] = set()
+
+    def walk(model: BaseModel, prefix: str) -> None:
+        for name, info in type(model).model_fields.items():
+            if not prefix and name in ANSWER_FIELDS:
+                continue
+            value = getattr(model, name)
+            if value == info.get_default(call_default_factory=True):
+                continue
+            path = f"{prefix}{name}"
+            if isinstance(value, BaseModel):
+                walk(value, f"{path}.")
+            elif isinstance(value, list) and value and isinstance(value[0], BaseModel):
+                for i, inner in enumerate(value):
+                    walk(inner, f"{path}[{i}].")
+            else:
+                found.add(path)
+
+    walk(spec, "")
+    return frozenset(found)
+
+
+def _unplanned(spec: QuerySpec) -> None:
+    for name in ("over", "during", "windows", "funnel", "rows_in", "top_per_group", "compare"):
+        if getattr(spec, name):
+            raise Unsupported("plan.unplanned", field=name)
+    for i, m in enumerate(spec.measures):
+        for name in ("derive", "rows_in", "gap", "between", "window", "period_shift"):
+            if getattr(m, name):
+                raise Unsupported("plan.unplanned", field=f"measures[{i}].{name}")
+        if m.aggregation in ("first", "last"):
+            raise Unsupported("plan.unplanned", field=f"measures[{i}].aggregation")
+    for i, d in enumerate(spec.dimensions):
+        for name in ("rows_in", "bins", "fill"):
+            if getattr(d, name):
+                raise Unsupported("plan.unplanned", field=f"dimensions[{i}].{name}")
+
+
+# ======================================================================================
+# Tables, columns and joins
+# ======================================================================================
+
+
+def _day(text: str) -> date | None:
+    if _ISO_DAY.match(text[:10]) and (len(text) == 10 or not text[10:11].isdigit()):
+        return date.fromisoformat(text[:10])
+    if _COMPACT_DAY.match(text[:8]) and (len(text) in (8, 14)):
+        return date(int(text[:4]), int(text[4:6]), int(text[6:8]))
+    return None
+
+
+def newest_day(table: TableKnowledge) -> date | None:
+    """The newest day the table holds: its dated partition's, or its time column's."""
+    for key in table.temporal_partition_keys:
+        found = _day(table.latest_partition.get(key, ""))
+        if found:
+            return found
+    return _day(table.newest_date) if table.newest_date else None
+
+
+def bound_table(table: TableKnowledge) -> BoundTable:
+    return BoundTable(
+        id=table.id,
+        database=table.database,
+        name=table.name,
+        role=table.role,
+        label=table.label,
+        partition_keys=tuple(table.temporal_partition_keys),
+        latest=tuple(table.latest_partition.items()),
+        newest=newest_day(table),
+        knowledge=table,
+    )
+
+
+def _is_time(column: ColumnKnowledge) -> bool:
+    return column.role == "time" or column.type.lower().startswith(("date", "timestamp"))
+
+
+def _form(table: TableKnowledge, column: ColumnKnowledge) -> DateForm | None:
+    """How a text date writes days: its partition's newest value, else its sampled
+    values, else not measured (read as ISO or yyyymmdd)."""
+    if column.type.lower().startswith(("date", "timestamp")) or not _is_time(column):
+        return None
+    samples = [table.latest_partition[column.name]] if column.name in table.latest_partition else []
+    samples = samples or [v for v in column.values if v]
+    for form, pattern in (
+        ("iso_date", _ISO_DAY),
+        ("iso_time", _ISO_TIME),
+        ("compact_date", _COMPACT_DAY),
+        ("compact_time", _COMPACT_TIME),
+    ):
+        if samples and all(pattern.match(v) for v in samples):
+            return form  # type: ignore[return-value]
+    if column.name in table.latest_partition:
+        return None  # a partition of months, or another form: not a day
+    return "iso_or_compact"
+
+
+def _nullable(table: TableKnowledge, column: ColumnKnowledge) -> bool:
+    """Rows may hold no value: any column but a dated partition or a verified key's.
+    (The knowledge measures no NULL share yet: unknown is nullable.)"""
+    if column.partition_key or column.name in table.temporal_partition_keys:
+        return False
+    return not (table.key_verified and column.name in table.key_columns)
+
+
+def bound_column(
+    table: TableKnowledge,
+    name: str,
+    via: tuple[BoundJoin, ...] = (),
+    known: ColumnKnowledge | None = None,
+) -> BoundColumn:
+    column = known or next((c for c in table.columns if c.name == name), None)
+    if column is None:
+        raise ResolveError("column.unknown", table=table.id, column=name)
+    return BoundColumn(
+        table=via[-1].parent if via else bound_table(table),
+        name=column.name,
+        type=column.type,
+        label=column.label or column.name,
+        form=_form(table, column),
+        nullable=_nullable(table, column),
+        partition_key=column.partition_key or column.name in table.temporal_partition_keys,
+        via=via,
+    )
+
+
+def _bound_join(
+    snapshot: KnowledgeSnapshot,
+    join: JoinKnowledge,
+    beaten: Iterable[str] = (),
+    parent: TableKnowledge | None = None,
+) -> BoundJoin:
+    parent_table = parent or snapshot.table(join.parent_table)
+    types = {c.name: c.type for c in parent_table.columns}
+    return BoundJoin(
+        id=join.id,
+        child=join.child_table,
+        parent=bound_table(parent_table),
+        pairs=tuple((child, parent_column) for child, parent_column in join.pairs),
+        parent_conditions=tuple((c, v, types.get(c, "string")) for c, v in join.parent_conditions),
+        aligned_on=(join.aligned_on[0], join.aligned_on[1]) if join.aligned_on else None,
+        evidence=JoinEvidence(
+            cardinality=join.cardinality,
+            coverage=join.coverage,
+            parent_unique=join.parent_unique,
+            inner_safe=join.inner_safe,
+            beaten=tuple(beaten),
+        ),
+    )
+
+
+def _followed(join: JoinKnowledge) -> bool:
+    """An N:1 join whose parent was not measured to repeat its key."""
+    return join.cardinality in ("N:1", "1:1") and join.parent_unique is not False
+
+
+def _chain_text(start: str, chain: list[JoinKnowledge]) -> str:
+    return " → ".join(
+        [start, *(f"{j.parent_table}({'+'.join(c for c, _ in j.pairs)})" for j in chain)]
+    )
+
+
+def join_path(snapshot: KnowledgeSnapshot, start: str, goal: str) -> tuple[BoundJoin, ...]:
+    """The chain of N:1 joins from `start` to `goal`: the shortest, and among those the
+    one whose weakest join was measured strongest. Two alike: path.ambiguous."""
+    if start == goal:
+        return ()
+    outgoing: dict[str, list[JoinKnowledge]] = {}
+    for join in snapshot.joins:
+        if _followed(join):
+            outgoing.setdefault(join.child_table, []).append(join)
+    distance = {start: 0}
+    arriving: dict[str, list[JoinKnowledge]] = {}
+    frontier = [start]
+    while frontier and goal not in distance:
+        reached: list[str] = []
+        for table in frontier:
+            for join in outgoing.get(table, []):
+                parent = join.parent_table
+                if parent not in distance:
+                    distance[parent] = distance[table] + 1
+                    reached.append(parent)
+                if distance[parent] == distance[table] + 1:
+                    arriving.setdefault(parent, []).append(join)
+        frontier = reached
+    if goal not in distance:
+        raise ResolveError("path.none", start=start, goal=goal)
+
+    def chains(table: str) -> list[list[JoinKnowledge]]:
+        if table == start:
+            return [[]]
+        found = []
+        for join in arriving.get(table, []):
+            for chain in chains(join.child_table):
+                found.append([*chain, join])
+                if len(found) > _MOST_CHAINS:
+                    return found
+        return found
+
+    def strength(chain: list[JoinKnowledge]) -> float:
+        return min((j.coverage or 0.0) for j in chain)
+
+    ranked = sorted(chains(goal), key=strength, reverse=True)
+    best = [c for c in ranked if strength(c) == strength(ranked[0])]
+    if len(best) > 1:
+        raise ResolveError(
+            "path.ambiguous",
+            start=start,
+            goal=goal,
+            chains=", ".join(_chain_text(start, c) for c in best[:4]),
+        )
+    beaten = [_chain_text(start, c) for c in ranked if c is not best[0]]
+    return tuple(_bound_join(snapshot, j, beaten if i == 0 else ()) for i, j in enumerate(best[0]))
+
+
+def _table(snapshot: KnowledgeSnapshot, table_id: str) -> TableKnowledge:
+    found = next((t for t in snapshot.tables if t.id == table_id), None)
+    if found is None:
+        raise ResolveError("table.unknown", table=table_id)
+    return found
+
+
+def _reached(snapshot: KnowledgeSnapshot, counted: str, table_id: str, column: str) -> BoundColumn:
+    """`table_id`.`column` as read from a row of `counted`."""
+    table = _table(snapshot, table_id)
+    return bound_column(table, column, join_path(snapshot, counted, table_id))
+
+
+# ======================================================================================
+# Conditions
+# ======================================================================================
+
+
+def _typed_check(column: BoundColumn, value: str) -> None:
+    kind = column.type.lower()
+    try:
+        if _NUMERIC.match(kind):
+            float(value)
+        elif kind.startswith("boolean"):
+            if value.lower() not in ("true", "false"):
+                raise ValueError(value)
+        elif kind.startswith("date"):
+            date.fromisoformat(value)
+        elif kind.startswith("timestamp"):
+            from datetime import datetime
+
+            datetime.fromisoformat(value)
+    except ValueError as error:
+        raise ResolveError(
+            "filter.value_type", value=value, column=column.name, type=column.type
+        ) from error
+
+
+def predicate(column: BoundColumn, op: str, value: str | list[str]) -> BoundPredicate:
+    """A condition as §2.3 reads it, its values checked against the column's type."""
+    if op in ("is null", "is not null"):
+        return BoundPredicate(column, op, ())
+    if isinstance(value, list):
+        if op in _EMPTY_LIST and not value:
+            raise ResolveError("filter.empty_list", column=column.name, op=op)
+        if op not in _VALUE_LISTS:
+            raise ResolveError("filter.one_value", column=column.name, op=op)
+        values = tuple(value)
+    else:
+        values = (value,)
+    if op == "between" and len(values) != 2:
+        raise ResolveError("filter.between", column=column.name)
+    if op in _ONE_VALUE and values == ("",):
+        raise ResolveError("filter.no_value", column=column.name, op=op)
+    if op not in ("like", "not like"):
+        for v in values:
+            _typed_check(column, v)
+    return BoundPredicate(column, op, values)
+
+
+def _condition(snapshot: KnowledgeSnapshot, counted: str, c: Condition) -> BoundPredicate:
+    return predicate(_reached(snapshot, counted, c.table, c.column), c.op, c.value)
+
+
+# ======================================================================================
+# Rules (§2.3): a table's own, and its parents' through N:1 joins, transitively
+# ======================================================================================
+
+
+def _rules(
+    snapshot: KnowledgeSnapshot, table: TableKnowledge, seen: frozenset[str] = frozenset()
+) -> tuple[BoundRule, ...]:
+    found: list[BoundRule] = [
+        OwnRule(bound_column(table, c.name), c.excludes_rows_when)
+        for c in table.columns
+        if c.excludes_rows_when is not None
+    ]
+    for join in snapshot.joins:
+        if (
+            join.child_table != table.id
+            or join.parent_table in seen | {table.id}
+            or join.parent_conditions
+            or not _followed(join)
+        ):
+            continue
+        parent = next((t for t in snapshot.tables if t.id == join.parent_table), None)
+        if parent is None:
+            continue
+        inherited = _rules(snapshot, parent, seen | {table.id})
+        if inherited:
+            found.append(ParentRule(_bound_join(snapshot, join), inherited))
+    return tuple(found)
+
+
+def _hidden_rules(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> tuple[BoundRule, ...]:
+    """The rules one person's view keeps without showing (firewall.visible): worked out
+    on the whole knowledge, applied all the same."""
+    kept = snapshot._row_rules
+    if kept is None or table.id not in kept:
+        return ()
+    rules = kept[table.id]
+    found: list[BoundRule] = [
+        OwnRule(bound_column(table, c.name, known=c), c.excludes_rows_when, hidden=True)
+        for c, hidden in rules.own
+        if hidden
+    ]
+    for inherited in rules.inherited:
+        if not inherited.hidden:
+            continue
+        parent = inherited.parent
+        flags = tuple(
+            OwnRule(bound_column(parent, c.name, known=c), c.excludes_rows_when, hidden=True)
+            for c in parent.columns
+            if c.excludes_rows_when is not None
+        )
+        join = _bound_join(snapshot, inherited.join, parent=parent)
+        found.append(ParentRule(join, flags, hidden=True))
+    return tuple(found)
+
+
+def table_rules(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> tuple[BoundRule, ...]:
+    return _rules(snapshot, table) + _hidden_rules(snapshot, table)
+
+
+# ======================================================================================
+# Measures and their time (§2.1)
+# ======================================================================================
+
+
+def _metric(snapshot: KnowledgeSnapshot, metric_id: str) -> MetricKnowledge:
+    for metric in snapshot.metrics:
+        if metric.id == metric_id:
+            if metric.status != "valid":
+                raise ResolveError(
+                    "metric.invalid", metric=metric.label, problems="; ".join(metric.problems)
+                )
+            return metric
+    raise ResolveError("metric.unknown", metric=metric_id)
+
+
+def _own_dates(table: TableKnowledge) -> list[str]:
+    """A table's dates, its dated partition apart."""
+    return [
+        c.name
+        for c in table.columns
+        if _is_time(c) and not c.partition_key and c.name not in table.temporal_partition_keys
+    ]
+
+
+def _time_columns(table: TableKnowledge) -> set[str]:
+    return {c.name for c in table.columns if _is_time(c)}
+
+
+def _period_column(spec: QuerySpec) -> ColumnRef | None:
+    return spec.period.column if spec.period is not None else None
+
+
+def time_of(
+    spec: QuerySpec, table: TableKnowledge, metric_time: str | None
+) -> tuple[str | None, list[str]]:
+    """The time dimension a figure of `table` is aggregated along, or (None, the
+    candidates) when the knowledge leaves it open."""
+    if metric_time:
+        return metric_time, []
+    named = _period_column(spec)
+    if named is not None and named.table == table.id:
+        return named.column, []
+    grained = sorted(
+        {d.column for d in spec.dimensions if d.time_grain and d.table == table.id and d.column}
+        & _time_columns(table)
+    )
+    if len(grained) == 1:
+        return grained[0], []
+    if grained:
+        return None, grained
+    if table.role == "snapshot" and table.temporal_partition_keys:
+        return table.temporal_partition_keys[0], []
+    dates = _own_dates(table)
+    if len(dates) == 1:
+        return dates[0], []
+    if not dates:
+        return (table.temporal_partition_keys[0] if table.temporal_partition_keys else None), []
+    return None, dates
+
+
+def _key_target(table: TableKnowledge, column: str | None) -> bool:
+    if column is None or not table.key_verified:
+        return False
+    return [c for c in table.key_columns if c not in table.temporal_partition_keys] == [column]
+
+
+def additivity(table: TableKnowledge, agg: str, column: str | None, ratio: bool) -> Additivity:
+    """§3, measured from the aggregation: sum and count add up; count_distinct only over
+    a verified one-column key; ratios and the rest never. A snapshot's counts do not add
+    up along its day."""
+    day = table.temporal_partition_keys[0] if table.role == "snapshot" else None
+    if ratio:
+        return Additivity("non_additive")
+    if agg == "sum":
+        return Additivity("additive")
+    if agg == "count" or (agg == "count_distinct" and _key_target(table, column)):
+        return Additivity("semi_additive", day) if day else Additivity("additive")
+    return Additivity("non_additive")
+
+
+def _measure(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    index: int,
+    m: Measure,
+    period: bool,
+    *,
+    metric: MetricKnowledge | None = None,
+    source: SpecPath | None = None,
+) -> BoundMeasure:
+    source = source or f"measures[{index}]"
+    metric = metric or (_metric(snapshot, m.metric) if m.metric else None)
+    if metric is not None:
+        table = _table(snapshot, metric.table)
+        agg, column, metric_time = metric.aggregation, metric.target_column, metric.time_column
+        metric_conditions = [
+            Condition(table=table.id, column=f.column, op=f.op, value=f.value)
+            for f in metric.filters
+        ]
+        conditions = list(m.filters)
+        below = m.divide_by or metric.divide_by
+        caveats = tuple(metric.unknowns)
+    else:
+        if not m.table or not m.aggregation:
+            raise ResolveError("measure.incomplete", measure=m.label)
+        table = _table(snapshot, m.table)
+        aggregation = m.aggregation
+        if aggregation == "first" or aggregation == "last":
+            raise Unsupported("plan.unplanned", field=f"{source}.aggregation")
+        agg, column, metric_time = aggregation, m.column, None
+        conditions, below, caveats = list(m.filters), m.divide_by, ()
+        metric_conditions = []
+        if column is None and agg != "count":
+            raise ResolveError("measure.needs_column", measure=m.label, aggregation=agg)
+    target = bound_column(table, column) if column else None
+    filters = tuple(_condition(snapshot, table.id, c) for c in conditions)
+    metric_filters = tuple(_condition(snapshot, table.id, c) for c in metric_conditions)
+    divided = None
+    if below:
+        other = _metric(snapshot, below)
+        if other.table != table.id:
+            raise Unsupported("plan.unplanned", field=f"{source}.divide_by")
+        divided = _measure(
+            snapshot, spec, index, Measure(label=f"{m.label}/"), period, metric=other, source=source
+        )
+    time, candidates = time_of(spec, table, metric_time)
+    common: dict[str, Any] = dict(
+        label=m.label,
+        agg=agg,
+        target=target,
+        filters=filters,
+        table=bound_table(table),
+        additivity=additivity(table, agg, column, divided is not None),
+        source=source,
+        metric=metric.id if metric else None,
+        metric_filters=metric_filters,
+        own_date=bound_column(table, metric_time) if metric_time else None,
+        caveats=caveats,
+        divided_by=divided,
+    )
+    if time is not None:
+        return TimedMeasure(time=bound_column(table, time), **common)
+    if period:
+        if candidates:
+            raise ResolveError(
+                "time.ambiguous", table=table.label or table.id, candidates=", ".join(candidates)
+            )
+        raise ResolveError("period.no_time", measure=m.label, table=table.label or table.id)
+    return TimelessMeasure(**common)
+
+
+# ======================================================================================
+# Breakdowns
+# ======================================================================================
+
+
+def _name_beside(
+    snapshot: KnowledgeSnapshot, d: Dimension, column: BoundColumn, grouped: set[str]
+) -> BoundColumn | None:
+    """The name shown beside a code: that of a table of names its column joins (through
+    a composite key only when the rows are grouped by every part of it: `grouped`, the
+    table's columns the rows are grouped by), else the row's own name of its key."""
+    table = _table(snapshot, d.table)
+    for join in snapshot.joins:
+        if join.child_table != d.table or join.parent_conditions or not _followed(join):
+            continue
+        keys = dict(join.pairs)
+        if d.column not in keys or not set(keys) - {d.column} <= grouped:
+            continue
+        parent = _table(snapshot, join.parent_table)
+        if parent.role not in ("dictionary", "dimension"):
+            continue
+        name = parent.names.get(keys[d.column])
+        if name:
+            return bound_column(parent, name, (*column.via, _bound_join(snapshot, join)))
+    keyed = d.column in table.key_columns or any(
+        j.parent_table == d.table and d.column in dict(j.pairs).values() for j in snapshot.joins
+    )
+    own = table.names.get(d.column) if keyed else None
+    return bound_column(table, own, column.via) if own else None
+
+
+def _dimension(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, counted: str, i: int, d: Dimension
+) -> BoundDimension:
+    if not d.column:
+        raise ResolveError("column.unknown", table=d.table, column="")
+    column = _reached(snapshot, counted, d.table, d.column)
+    table = _table(snapshot, d.table)
+    known = next(c for c in table.columns if c.name == d.column)
+    source = f"dimensions[{i}]"
+    if d.time_grain:
+        if not _is_time(known):
+            raise ResolveError("time.not_time", column=column.label)
+        return BoundDimension(i, d.label, column, d.time_grain, d.table == counted, source)
+    name = None
+    if known.code_domain is None:
+        grouped = {x.column for x in spec.dimensions if x.table == d.table and x.column}
+        name = _name_beside(snapshot, d, column, grouped)
+    return BoundDimension(
+        i, d.label, column, None, False, source, name=name, code_domain=known.code_domain
+    )
+
+
+# ======================================================================================
+# The period (§2.1)
+# ======================================================================================
+
+
+def _covered_until(tables: list[TableKnowledge]) -> date | None:
+    newest = [d for d in (newest_day(t) for t in tables) if d is not None]
+    return min(newest) if newest else None
+
+
+def _period(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    counted: list[TableKnowledge],
+    today: date,
+    question: str | None,
+) -> BoundPeriod | None:
+    asked = spec.period
+    if asked is None:
+        return None
+    covered = _covered_until(counted)
+    if isinstance(asked, RelativePeriod):
+        start, end = relative_days(asked, today)
+        kind, relative = asked.relative, asked
+    else:
+        assert isinstance(asked, Period)
+        check_quote(asked.quote, question)
+        start, end, kind, relative = asked.start, asked.end, None, None
+        if start > end:
+            raise ResolveError("period.order", start=str(start), end=str(end))
+    named = _named_column(snapshot, spec, [t.id for t in counted])
+    return BoundPeriod(
+        start=start,
+        end=end,
+        asked=kind,
+        clock=today,
+        relative=relative,
+        covered_until=covered,
+        column=named,
+    )
+
+
+def _named_column(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, counted: list[str]
+) -> BoundColumn | None:
+    """The date a period is named on: a date of the counted rows."""
+    ref = spec.period.column if spec.period is not None else None
+    if ref is None:
+        return None
+    if ref.table not in counted:
+        raise ResolveError("period.column_elsewhere", column=f"{ref.table}.{ref.column}")
+    table = _table(snapshot, ref.table)
+    known = next((c for c in table.columns if c.name == ref.column), None)
+    if known is None:
+        raise ResolveError("column.unknown", table=ref.table, column=ref.column)
+    if not (_is_time(known) or known.name in table.temporal_partition_keys):
+        raise ResolveError(
+            "period.column_not_time",
+            column=known.label or known.name,
+            dates=", ".join(sorted(_time_columns(table))),
+        )
+    return bound_column(table, ref.column)
+
+
+def _counted(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[str]:
+    """The tables the measures count rows of, in order (a spec of no measures: the
+    table of its first breakdown)."""
+    tables = [
+        (_metric(snapshot, m.metric).table if m.metric else m.table) or "" for m in spec.measures
+    ]
+    found = list(dict.fromkeys(t for t in tables if t))
+    if not found and not spec.measures and spec.dimensions:
+        return [spec.dimensions[0].table]
+    return found
+
+
+def _period_column_used(
+    spec: QuerySpec, period: BoundPeriod, measures: Sequence[BoundMeasure]
+) -> None:
+    """P1 (§2.3): a period named on a date is the time of the figures of its table; a
+    metric counted by a date of its own would leave it unused, and is refused, naming
+    that date, rather than counted by one and said to be by the other."""
+    named = period.column
+    if named is None or not measures:
+        return
+    everything = [*measures, *(m.divided_by for m in measures if m.divided_by)]
+    for m in everything:
+        own = m.own_date
+        if own is not None and m.table.id == named.table.id and own.name != named.name:
+            raise ResolveError(
+                "period.column_unused", column=named.label, measure=m.label, own=own.label
+            )
+    if not any(
+        isinstance(m, TimedMeasure) and m.time.name == named.name and m.table.id == named.table.id
+        for m in everything
+    ):
+        other = everything[0]
+        its = other.time.label if isinstance(other, TimedMeasure) else "-"
+        raise ResolveError("period.column_unused", column=named.label, measure=other.label, own=its)
+
+
+# ======================================================================================
+# resolve
+# ======================================================================================
+
+
+def resolve(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    *,
+    today: date,
+    question: str | None = None,
+) -> BoundSpec:
+    if not spec.answerable:
+        raise ResolveError("answer.unanswerable", reason=spec.reason or "답할 수 없는 질문입니다.")
+    _unplanned(spec)
+    if not (spec.measures or spec.dimensions):
+        raise ResolveError("answer.nothing")
+    computed = [m.model_dump(exclude={"label"}) for m in spec.measures]
+    if any(m in computed[:i] for i, m in enumerate(computed)):
+        raise ResolveError("measure.duplicate")
+    if (spec.top or spec.offset) and not spec.measures:
+        raise ResolveError("top.no_measure")
+    counted_ids = _counted(snapshot, spec)
+    if len(counted_ids) > 1:
+        # Figures of two tables meet on their breakdown (drill-across, M3).
+        tables = [_metric(snapshot, m.metric).table if m.metric else m.table for m in spec.measures]
+        other = next(i for i, t in enumerate(tables) if t and t != counted_ids[0])
+        raise Unsupported("plan.unplanned", field=f"measures[{other}]")
+    if counted_ids:
+        _named_column(snapshot, spec, counted_ids)
+    period_asked = spec.period is not None
+    measures = tuple(
+        _measure(snapshot, spec, i, m, period_asked) for i, m in enumerate(spec.measures)
+    )
+    counted = [_table(snapshot, t) for t in counted_ids]
+    base = counted_ids[0]
+    dimensions = tuple(
+        _dimension(snapshot, spec, base, i, d) for i, d in enumerate(spec.dimensions)
+    )
+    filters = tuple(
+        (f"filters[{i}]", _condition(snapshot, base, c)) for i, c in enumerate(spec.filters)
+    )
+    period = _period(snapshot, spec, counted, today, question)
+    if period is not None:
+        _period_column_used(spec, period, measures)
+        if not measures:
+            time, candidates = time_of(spec, counted[0], None)
+            if time is None:
+                if candidates:
+                    raise ResolveError(
+                        "time.ambiguous", table=counted[0].id, candidates=", ".join(candidates)
+                    )
+                raise ResolveError("period.no_time", measure="-", table=counted[0].id)
+            if period.column is None:
+                period = replace(period, column=bound_column(counted[0], time))
+    return BoundSpec(
+        tables=tuple(bound_table(t) for t in counted),
+        measures=measures,
+        dimensions=dimensions,
+        filters=filters,
+        period=period,
+        rules=tuple((t.id, table_rules(snapshot, t)) for t in counted),
+        top=spec.top.n if spec.top else None,
+        lowest=bool(spec.top and spec.top.lowest),
+        offset=spec.offset,
+        set_fields=set_fields(spec),
+    )

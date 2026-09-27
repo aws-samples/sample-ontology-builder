@@ -3434,6 +3434,26 @@ export interface components {
             model: string;
         };
         /**
+         * PartitionLag
+         * @description How far a date of a table's rows is from the dated partition they sit in:
+         *     date(column) - partition day, from `min_days` to `max_days`, measured exactly over
+         *     the partitions `first` to `last` (the newest ones, at analysis) on `rows` rows. A
+         *     row arriving later than that window can be further away; it is measured again at
+         *     every analysis. A period on the column reads the partitions it can be in.
+         */
+        PartitionLag: {
+            /** Min Days */
+            min_days: number;
+            /** Max Days */
+            max_days: number;
+            /** First */
+            first: string;
+            /** Last */
+            last: string;
+            /** Rows */
+            rows: number;
+        };
+        /**
          * PartitionPin
          * @description The partition the sample was read from, plus the table's partition range.
          *
@@ -3460,6 +3480,11 @@ export interface components {
              * @default []
              */
             temporal_keys: string[];
+            /**
+             * Recent
+             * @default []
+             */
+            recent: string[];
         };
         /** Period */
         Period: {
@@ -4109,6 +4134,13 @@ export interface components {
              */
             names: {
                 [key: string]: string;
+            };
+            /**
+             * Partition Lag
+             * @default {}
+             */
+            partition_lag: {
+                [key: string]: components["schemas"]["PartitionLag"];
             };
         };
         /** TableProfile */

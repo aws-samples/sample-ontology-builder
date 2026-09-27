@@ -63,22 +63,24 @@ Compiled { sql, checked_sql, explain, notes, reads, cost }
 class BoundColumn:
     table: TableKnowledge
     name: str
-    type: str                 # varchar, date, timestamp, bigint ...
-    form: DateForm | None     # 텍스트 날짜의 형식: iso_date, iso_time, compact_date, compact_time
-    nullable: bool            # profile의 NULL 비율 > 0
+    type: str  # varchar, date, timestamp, bigint ...
+    form: DateForm | None  # 텍스트 날짜의 형식: iso_date, iso_time, compact_date, compact_time
+    nullable: bool  # profile의 NULL 비율 > 0
+
 
 @dataclass(frozen=True)
-class TimedMeasure:                      # 기간이 걸리는 측정값: 시간 차원이 필수
+class TimedMeasure:  # 기간이 걸리는 측정값: 시간 차원이 필수
     label: str
     agg: Aggregation
     target: BoundColumn | None
     filters: tuple[BoundPredicate, ...]
     table: TableKnowledge
-    time: BoundColumn                    # 집계 시간 차원(agg_time_dimension). Optional이 아니다
-    additivity: Additivity               # additive | semi_additive(time) | non_additive
+    time: BoundColumn  # 집계 시간 차원(agg_time_dimension). Optional이 아니다
+    additivity: Additivity  # additive | semi_additive(time) | non_additive
+
 
 @dataclass(frozen=True)
-class TimelessMeasure:                   # 시간 컬럼이 없는 테이블의 측정값. 기간을 받을 수 없다
+class TimelessMeasure:  # 시간 컬럼이 없는 테이블의 측정값. 기간을 받을 수 없다
     label: str
     agg: Aggregation
     target: BoundColumn | None
@@ -86,15 +88,17 @@ class TimelessMeasure:                   # 시간 컬럼이 없는 테이블의 
     table: TableKnowledge
     additivity: Additivity
 
+
 BoundMeasure = TimedMeasure | TimelessMeasure
+
 
 @dataclass(frozen=True)
 class BoundPeriod:
     start: date
     end: date
-    asked: RelativeKind | None           # 상대 표현이었으면 그 종류
-    clock: date                          # 이 기간을 푼 시계 (아래)
-    covered_until: date                  # 읽는 테이블들이 실제로 덮는 마지막 날
+    asked: RelativeKind | None  # 상대 표현이었으면 그 종류
+    clock: date  # 이 기간을 푼 시계 (아래)
+    covered_until: date  # 읽는 테이블들이 실제로 덮는 마지막 날
 ```
 
 `BoundSpec`에 기간이 있고 측정값이 `TimelessMeasure`면 resolve가 `ResolveError("period.no_time")`을
@@ -117,19 +121,29 @@ resolve가 정하는 것과 그 규칙은 1단계에서 절차로 넣은 것을 
 QuerySpec의 기간은 두 가지 중 하나다.
 
 ```python
-class Period(BaseModel):                 # 절대 기간
+class Period(BaseModel):  # 절대 기간
     start: date
     end: date
-    quote: str                           # 질문 원문에서 이 날짜를 말한 부분 (필수)
+    quote: str  # 질문 원문에서 이 날짜를 말한 부분 (필수)
     column: ColumnRef | None = None
 
-class RelativePeriod(BaseModel):         # 모델은 날짜를 계산하지 않는다
-    relative: Literal["today", "yesterday", "this_week", "last_week", "this_month",
-                      "last_month", "this_year", "last_year", "last_n_days",
-                      "named"]                  # 연도 없이 부른 달·날("7월", "7월 3일")
+
+class RelativePeriod(BaseModel):  # 모델은 날짜를 계산하지 않는다
+    relative: Literal[
+        "today",
+        "yesterday",
+        "this_week",
+        "last_week",
+        "this_month",
+        "last_month",
+        "this_year",
+        "last_year",
+        "last_n_days",
+        "named",
+    ]  # 연도 없이 부른 달·날("7월", "7월 3일")
     n: int | None = None
-    month: int | None = None                    # named일 때
-    day: int | None = None                      # named일 때, 없으면 그 달 전체
+    month: int | None = None  # named일 때
+    day: int | None = None  # named일 때, 없으면 그 달 전체
     column: ColumnRef | None = None
 ```
 
@@ -143,10 +157,9 @@ class RelativePeriod(BaseModel):         # 모델은 날짜를 계산하지 않�
   오늘이 9/27이면 "지난달"은 데이터가 어디까지 있든 8월이다. 질문의 뜻을 바꾸지 않는다.
 - 데이터가 그 기간을 다 덮지 못하면(`covered_until < end`) 끝까지 덮은 만큼으로 답하고, 그 사실을
   **답의 머리**에 둔다(노트 목록에 묻지 않는다). 전혀 덮지 못하면 지금의 `period.no_data`처럼 "요청
-  기간에는 데이터가 없습니다. 최신 데이터는 {newest}까지입니다"로 답한다.
-- 창고가 원래 며칠씩 늦게 채워지는 프로젝트는 설정 `as_of = data_clock`으로 시계를 데이터의 최신
-  날로 바꾼다. 명시적인 프로젝트 설정이고 기본값이 아니다. 이 설정이 켜진 답에는 머리에 "데이터 기준
-  {clock}"을 둔다.
+  기간에는 데이터가 없습니다. 최신 데이터는 {newest}까지입니다"를 머리에 두고 답한다(값은 NULL 또는 행
+  없음). 덮지 못한 기간의 빈 값에는 노트 `empty.after_newest`를 남긴다(I12).
+- `as_of`는 달력 하나다(사용자 결정 2026-09-27). 데이터 최신일을 시계로 쓰는 프로젝트 설정은 두지 않는다.
 - 여러 테이블을 읽을 때 `covered_until`은 **읽는 테이블들 최신일의 최솟값**이다(drill-across,
   rows_in, 퍼널). 테이블마다 최신일이 다르면 노트 `period.clock_of(tables, newest_each)`를 남긴다.
   최신일은 1단계 `with_newest`(파티션 메타데이터, 1시간 TTL)에서 온다.
@@ -168,7 +181,9 @@ class RelativePeriod(BaseModel):         # 모델은 날짜를 계산하지 않�
 | named(month, day) | 오늘 이하인 가장 최근의 그 날 | 같은 날 | 오늘이면 예 |
 
 예: T = 2026-01-10이면 "12월"은 2025-12-01 ~ 2025-12-31이고, "1월"은 2026-01-01 ~ 2026-01-10이다.
-T = 2026-09-27이면 "7월 3일"은 2026-07-03이다.
+T = 2026-09-27이면 "7월 3일"은 2026-07-03이다. 시계(T)는 모든 프로젝트에서 달력의 오늘이다: `as_of`는
+달력 하나(사용자 결정 2026-09-27). 데이터가 2026-07-29까지여도 T = 2026-09-27이면 "최근 7일"은
+2026-09-20 ~ 2026-09-26이다.
 
 주는 월요일에 시작하고 "최근 n일"은 오늘을 빼고 센다(사용자 결정). 답의 머리에 푼 날짜 범위가 항상
 나온다.
@@ -354,6 +369,7 @@ check가 하는 것(노드를 가로지른다):
 | `MetricKnowledge.kind` | interpret + assemble | simple, ratio(divide_by), derived, cumulative, conversion |
 | `JoinKnowledge.evidence` | link | 포함도, 전체 부모 유일성, 이름 일치 여부, 사전 그룹 조건. 경로 점수와 explain이 읽는다 |
 | `TableKnowledge.partition_bytes` | profile | 파티션당 평균 바이트(메타데이터). I15의 비용 추정이 읽는다 |
+| `TableKnowledge.partition_lag` | analysis (`analysis/lag.py`) | 파티션 키가 있는 테이블마다 날짜 컬럼의 `date(컬럼) - 파티션일` 최소·최대를 최신 14개 파티션에서 정확히 센다(표본 아님, 테이블당 쿼리 1개, 키로 가지치기). 측정 범위와 행 수를 함께 저장한다. 파티션 키가 아닌 날짜에 걸린 기간은 `[start - max, end - min]`의 파티션을 읽고, 측정이 없으면 기간과 같은 파티션을 읽으며 노트를 남긴다. I15의 비용 추정은 이 측정 창에서 파티션 수를 센다 |
 | 시점 속성(as-of) | assemble | 스냅샷의 속성 컬럼(등급, 레벨)이 날마다 바뀌는지를 이웃한 기준일 비교로 잰다. 바뀌는 속성으로 여러 날을 나눌 때는 "마지막 날의 등급" 또는 "기준일별"로 풀어야 한다. 1단계는 거절하고 두 대안을 안내한다 |
 
 모두 재분석으로 채워진다. 그 전의 지식은 값이 없으므로 resolve는 1단계와 같은 보수적 기본값을
@@ -471,7 +487,8 @@ check가 하는 것(노드를 가로지른다):
 2. 오라클은 순수 Python 명세 해석기다(5.1).
 3. explain을 기본 화면으로 보이고, review 단계도 explain을 읽는다(2.6).
 4. carry-over 문턱은 합성 스냅샷으로 정하고, 가운데 구간은 "모름"으로 둔다. 비율은 저장하고 보인다(3).
-5. 상대 기간은 달력으로 풀고, 데이터 시계 기준은 명시적인 프로젝트 설정으로만 쓴다(2.1).
+5. 상대 기간은 달력으로 푼다. `as_of`는 달력 하나다(사용자 결정 2026-09-27): 데이터 시계 설정은
+   두지 않는다(2.1).
 6. 연도 없는 날짜는 `RelativePeriod(named)`이고 연도는 코드가 정한다(2.1).
 7. I15 예산 기본값은 지난 30일 운영 질문의 스캔 분포 p99 × 2이고, 프로젝트 설정으로 바꾼다.
 8. 주는 월요일에 시작하고, "최근 n일"(`last_n_days`)은 오늘을 빼고 T-n ~ T-1이다(사용자 결정,

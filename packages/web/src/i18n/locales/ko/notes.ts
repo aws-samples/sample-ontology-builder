@@ -85,6 +85,9 @@ export default {
     lacks: '{{other}}에{{later}} 행이 없는 {{subject}}만 셌습니다.',
   },
   period: {
+    range: '{{start}}~{{end}} 기준입니다.',
+    relative: '{{asked}}({{start}}~{{end}}) 기준입니다.',
+    covered_until: '데이터가 {{newest}}까지만 있어 {{start}}~{{newest}}의 값입니다.',
     snapshot_last:
       '{{table}}은(는) 날마다 찍은 스냅샷이라, 건수는 {{each}} 마지막 기준일의 행으로 셌습니다.',
     each_bucket: '구간마다',
@@ -139,6 +142,31 @@ export default {
   filter: {
     null_kept:
       '{{column}} {{op}} {{value}}: {{column}} 값이 없는 행이 있다면 그 값이 아니므로 남겼습니다. 빼려면 {{column}} 값이 있는 행만 보라고 해 주세요.',
+  },
+  relative: {
+    today: '오늘',
+    yesterday: '어제',
+    this_week: '이번 주',
+    last_week: '지난주',
+    this_month: '이번 달',
+    last_month: '지난달',
+    this_year: '올해',
+    last_year: '작년',
+    last_n_days: '최근 {{n}}일',
+    named_month: '{{month}}월',
+    named_day: '{{month}}월 {{day}}일',
+  },
+  scan: {
+    all_partitions:
+      '{{table}}은(는) 기간을 {{column}} 기준으로 세어, 파티션({{key}})으로 거르지 않고 모두 읽었습니다.',
+    no_newest: '{{table}}의 최신 파티션을 몰라 모든 파티션을 읽었습니다.',
+    lag: '{{table}}: 최근 파티션({{first}}~{{last}}, {{rows}}행) 기준 {{column}}과(와) 파티션({{key}})의 시차 {{low}}~{{high}}일로 파티션 {{start}}~{{end}}를 읽었습니다. 그보다 늦게 도착한 행은 빠질 수 있으며, 시차는 분석할 때마다 다시 잽니다.',
+    lag_unmeasured:
+      '{{table}}: {{column}}과(와) 파티션({{key}})의 시차를 재지 않아 파티션을 기간과 같은 {{start}}~{{end}}로 읽었습니다. 파티션 날짜와 {{column}}이(가) 다른 행은 빠질 수 있습니다.',
+  },
+  date: {
+    form_unmeasured:
+      '{{column}}의 날짜 형식을 재지 않아 YYYY-MM-DD와 YYYYMMDD 두 형식으로 읽었습니다.',
   },
   answer: {
     retried: '첫 해석이 실패해 다시 해석했습니다: {{reason}}',

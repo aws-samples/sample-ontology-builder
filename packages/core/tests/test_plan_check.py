@@ -1,0 +1,382 @@
+"""check: the invariants that cross nodes (COMPILER-DESIGN.md §2.4), each shown to catch
+the plan that breaks it; and every refusal code, made once."""
+
+import sys
+from dataclasses import replace
+from datetime import date
+from pathlib import Path
+
+import pytest
+from sqlglot import exp
+
+from knoria_core.query.plan import compile_plan
+from knoria_core.query.plan.check import (
+    check_i1,
+    check_i2,
+    check_i6,
+    check_i8,
+    check_i9,
+    check_i11,
+    check_i12,
+    check_i13,
+    check_i14,
+    project_of,
+)
+from knoria_core.query.plan.errors import CODES, PlanBug, PlanRefusal, ResolveError, Unsupported
+from knoria_core.query.plan.lower import lower
+from knoria_core.query.plan.nodes import (
+    Aggregate,
+    Filter,
+    InPeriod,
+    Limit,
+    Sort,
+    TimedAgg,
+    walk,
+)
+from knoria_core.query.plan.resolve import resolve
+from knoria_core.query.plan.single import plan_single
+from knoria_core.query.spec import (
+    ColumnRef,
+    Condition,
+    Derived,
+    Dimension,
+    Measure,
+    Period,
+    PlanSpec,
+    QuerySpec,
+    RelativePeriod,
+    Top,
+)
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_plan_resolve import SHOP, T, _two_ways
+from test_query_semantics import column, snapshot, table
+
+JULY = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+ORDERED_ON = ColumnRef(table="dw.orders", column="ordered_on")
+
+
+def planned(**fields):
+    bound = resolve(SHOP, QuerySpec(answerable=True, **fields), today=T)
+    return bound, plan_single(bound)
+
+
+def amount(**extra):
+    return Measure(table="dw.orders", aggregation="sum", column="amt", label="금액", **extra)
+
+
+def bug(code, check, *args):
+    with pytest.raises(PlanBug) as found:
+        check(*args)
+    assert found.value.code == code, found.value
+    return found.value
+
+
+def test_refusals_and_plan_bugs_are_different_kinds():
+    assert issubclass(ResolveError, PlanRefusal) and issubclass(Unsupported, PlanRefusal)
+    assert not issubclass(PlanBug, PlanRefusal) and not issubclass(PlanRefusal, PlanBug)
+
+
+def test_i1_a_plan_that_leaves_a_set_field_out_is_a_bug():
+    bound, plan = planned(
+        measures=[amount()],
+        dimensions=[
+            Dimension(table="dw.orders", column="ordered_on", label="일", time_grain="day")
+        ],
+        top=Top(n=2),
+    )
+    check_i1(plan, bound)
+    assert isinstance(plan, Sort) and isinstance(plan.input, Limit)
+    forgot = replace(plan, input=replace(plan.input, source=frozenset()))
+    assert "top.n" in bug("bug.unconsumed", check_i1, forgot, bound).text
+
+
+def _replace_node(plan, old, new):
+    if plan is old:
+        return new
+    inner = getattr(plan, "input", None)
+    return replace(plan, input=_replace_node(inner, old, new)) if inner is not None else plan
+
+
+def test_i2_a_period_off_the_measures_time_or_a_measure_without_its_period_is_a_bug():
+    bound, plan = planned(
+        measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON})
+    )
+    check_i2(plan, bound)
+    period = next(
+        n for n in walk(plan) if isinstance(n, Filter) and isinstance(n.predicate, InPeriod)
+    )
+    shipped = replace(period.predicate.column, name="shipped_on")
+    moved = _replace_node(
+        plan, period, replace(period, predicate=replace(period.predicate, column=shipped))
+    )
+    bug("bug.period_column", check_i2, moved, bound)
+    dropped = _replace_node(plan, period, period.input)
+    bug("bug.period_column", check_i2, dropped, bound)
+
+
+def test_i6_a_table_reached_two_ways_in_one_plan_is_a_bug():
+    knowledge = _two_ways(0.99, 0.6)
+    bound = resolve(
+        knowledge,
+        QuerySpec(
+            answerable=True,
+            measures=[amount()],
+            dimensions=[Dimension(table="dw.guilds", column="guild_id", label="길드")],
+        ),
+        today=T,
+    )
+    plan = plan_single(bound)
+    check_i6(plan)
+    other = (
+        resolve(
+            knowledge,
+            QuerySpec(
+                answerable=True,
+                measures=[amount()],
+                dimensions=[Dimension(table="dw.users2", column="guild_id", label="길드")],
+            ),
+            today=T,
+        )
+        .dimensions[0]
+        .column.via
+    )
+    [through_copy] = other
+    grouped = next(n for n in walk(plan) if isinstance(n, Aggregate))
+    key = grouped.grain[0]
+    guilds = replace(key.column, via=(through_copy, replace(key.column.via[1], child="dw.users2")))
+    two = replace(grouped, grain=(key, replace(key, name="d1", column=guilds)))
+    bug("bug.path", check_i6, _replace_node(plan, grouped, two))
+
+
+def test_i8_a_snapshot_count_over_several_days_without_one_day_each_is_a_bug():
+    _, plan = planned(
+        measures=[Measure(table="dw.daily", aggregation="count", label="유저")], period=JULY
+    )
+    check_i8(plan)
+    grouped = next(n for n in walk(plan) if isinstance(n, Aggregate))
+    [counted] = grouped.measures
+    assert isinstance(counted, TimedAgg) and counted.pick is not None
+    every_day = replace(grouped, measures=(replace(counted, pick=None),))
+    bug("bug.snapshot_days", check_i8, _replace_node(plan, grouped, every_day))
+
+
+def test_i9_a_text_date_of_unknown_form_is_no_period_s_and_no_bucket_s():
+    monthly = table(
+        "dw.monthly",
+        [
+            column("base_ym", "string", "time", partition_key=True),
+            column("amt", "double", "measure"),
+        ],
+        temporal_partition_keys=["base_ym"],
+        latest_partition={"base_ym": "202607"},
+    )
+    asked = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.monthly", aggregation="sum", column="amt", label="금액")],
+        period=JULY,
+    )
+    with pytest.raises(Unsupported) as refused:
+        compile_plan(snapshot([monthly]), asked, today_is=T)
+    assert refused.value.code == "date.form_unknown"
+    _, plan = planned(measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON}))
+    check_i9(plan)
+
+
+def test_i11_sql_and_its_checked_query_read_what_the_plan_reads():
+    _, plan = planned(
+        measures=[amount()],
+        dimensions=[Dimension(table="dw.users", column="guild_id", label="길드")],
+    )
+    lowered = lower(plan)
+    check_i11(SHOP, lowered, None, None)
+    short = replace(lowered, reads=frozenset({"dw.orders"}))
+    bug("bug.reads", check_i11, SHOP, short, None, None)
+    unlike = lower(replace(plan, n=5))
+    bug("bug.scope", check_i11, SHOP, lowered, lowered, unlike)
+
+
+def test_i12_a_node_that_changes_what_is_counted_without_a_note_is_a_bug():
+    _, plan = planned(measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON}))
+    bug("bug.note", check_i12, plan, set())
+
+
+def test_i13_a_partitioned_scan_neither_pinned_ranged_nor_said_to_be_read_whole_is_a_bug():
+    _, plan = planned(measures=[amount()])
+    check_i13(plan)
+    pin = next(n for n in walk(plan) if isinstance(n, Filter) and n.scope == "partition")
+    bug("bug.partition", check_i13, _replace_node(plan, pin, pin.input))
+
+
+def test_i14_an_output_lowered_to_another_type_than_declared_is_a_bug():
+    _, plan = planned(measures=[amount()])
+    lowered = lower(plan)
+    check_i14(project_of(plan), lowered)
+    select = lowered.select.copy()
+    select.expressions[0].set("this", exp.column("amt"))
+    bug("bug.output_type", check_i14, project_of(plan), replace(lowered, select=select))
+
+
+def _refusal(spec, knowledge=SHOP, **options):
+    try:
+        compile_plan(knowledge, spec, today_is=T, **options)
+    except PlanRefusal as error:
+        return error.code
+    raise AssertionError("compiled")
+
+
+def _bugs() -> set[str]:
+    """The plan bugs the tests above each make (bug.node: test_plan_nodes)."""
+    return {
+        "bug.unconsumed",
+        "bug.period_column",
+        "bug.path",
+        "bug.snapshot_days",
+        "bug.reads",
+        "bug.scope",
+        "bug.note",
+        "bug.partition",
+        "bug.output_type",
+        "bug.node",
+    }
+
+
+def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
+    orders = "dw.orders"
+    spec = lambda **f: QuerySpec(answerable=True, **f)  # noqa: E731
+    condition = lambda op, value, col="amt": Condition(table=orders, column=col, op=op, value=value)  # noqa: E731
+    made = {
+        _refusal(QuerySpec(answerable=False, reason="모름")),
+        _refusal(spec()),
+        _refusal(spec(measures=[Measure(table="dw.nothing", aggregation="count", label="x")])),
+        _refusal(
+            spec(measures=[Measure(table=orders, aggregation="sum", column="nope", label="x")])
+        ),
+        _refusal(spec(measures=[Measure(metric="nope", label="x")])),
+        _refusal(spec(measures=[Measure(label="x")])),
+        _refusal(spec(measures=[Measure(table=orders, aggregation="sum", label="x")])),
+        _refusal(spec(measures=[amount(), amount().model_copy(update={"label": "또"})])),
+        _refusal(spec(measures=[amount()], period=JULY)),
+        _refusal(
+            spec(
+                measures=[amount()],
+                dimensions=[Dimension(table=orders, column="amt", label="x", time_grain="month")],
+            )
+        ),
+        _refusal(
+            spec(measures=[Measure(table="dw.users", aggregation="count", label="x")], period=JULY),
+            snapshot(
+                [table("dw.users", [column("user_id", "string", "identifier")], role="dimension")]
+            ),
+        ),
+        _refusal(
+            spec(
+                measures=[amount()],
+                period=Period(start=date(2026, 8, 1), end=date(2026, 7, 1), column=ORDERED_ON),
+            )
+        ),
+        _refusal(
+            spec(measures=[Measure(metric="dw.orders.ordered", label="x")]),
+            SHOP.model_copy(
+                update={"metrics": [SHOP.metrics[0].model_copy(update={"status": "invalid"})]}
+            ),
+        ),
+        _refusal(
+            spec(
+                measures=[amount()],
+                period=JULY.model_copy(update={"column": ColumnRef(table=orders, column="amt")}),
+            )
+        ),
+        _refusal(
+            spec(
+                measures=[amount()],
+                period=JULY.model_copy(
+                    update={"column": ColumnRef(table="dw.users", column="signup_on")}
+                ),
+            )
+        ),
+        _refusal(
+            spec(
+                measures=[Measure(metric="dw.orders.ordered", label="x")],
+                period=JULY.model_copy(
+                    update={"column": ColumnRef(table=orders, column="shipped_on")}
+                ),
+            )
+        ),
+        _refusal(
+            spec(
+                measures=[amount()],
+                period=JULY.model_copy(update={"column": ORDERED_ON, "quote": "2026년 7월"}),
+            ),
+            question="지난달",
+        ),
+        _refusal(
+            spec(
+                measures=[amount()],
+                period=JULY.model_copy(update={"column": ORDERED_ON, "quote": "7월"}),
+            ),
+            question="7월",
+        ),
+        _refusal(
+            PlanSpec(
+                answerable=True,
+                measures=[amount()],
+                period=RelativePeriod(relative="last_n_days", column=ORDERED_ON),
+            )
+        ),
+        _refusal(
+            PlanSpec(
+                answerable=True,
+                measures=[amount()],
+                period=RelativePeriod(relative="named", month=4, day=31, column=ORDERED_ON),
+            )
+        ),
+        _refusal(
+            spec(
+                measures=[Measure(table="dw.logs", aggregation="count", label="x")],
+                dimensions=[Dimension(table="dw.guilds", column="guild_id", label="x")],
+            ).model_copy(),
+            snapshot([SHOP.table("dw.logs"), SHOP.table("dw.guilds")]),
+        ),
+        _refusal(
+            spec(
+                measures=[amount()],
+                dimensions=[Dimension(table="dw.guilds", column="guild_id", label="x")],
+            ),
+            _two_ways(0.9, 0.9),
+        ),
+        _refusal(spec(measures=[amount()], filters=[condition("in", [])])),
+        _refusal(spec(measures=[amount()], filters=[condition(">", ["1", "2"])])),
+        _refusal(spec(measures=[amount()], filters=[condition("like", "", "status")])),
+        _refusal(spec(measures=[amount()], filters=[condition("between", ["1"])])),
+        _refusal(spec(measures=[amount()], filters=[condition(">", "many")])),
+        _refusal(
+            spec(dimensions=[Dimension(table=orders, column="status", label="x")], top=Top(n=1))
+        ),
+        _refusal(spec(measures=[amount(), Measure(label="x", derive=Derived(op="share", of=0))])),
+        _refusal(
+            spec(
+                measures=[Measure(table="dw.monthly", aggregation="count", label="x")], period=JULY
+            ),
+            snapshot(
+                [
+                    table(
+                        "dw.monthly",
+                        [column("base_ym", "string", "time", partition_key=True)],
+                        temporal_partition_keys=["base_ym"],
+                        latest_partition={"base_ym": "202607"},
+                    )
+                ]
+            ),
+        ),
+    }
+    refusals = {c for c in CODES if not c.startswith("bug.")}
+    assert made == refusals, (refusals - made, made - refusals)
+    assert _bugs() == {c for c in CODES if c.startswith("bug.")} - {"bug.date_form"}
+    # bug.date_form: lower's own guard, behind I9 (a text date of no form never reaches it).
+    bound, _ = planned(measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON}))
+    from knoria_core.query.plan.lower import as_day
+
+    with pytest.raises(PlanBug) as guarded:
+        as_day(replace(bound.measures[0].time, type="string", form=None), exp.column("x"))
+    assert guarded.value.code == "bug.date_form"

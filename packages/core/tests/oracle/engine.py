@@ -1,9 +1,14 @@
 """The compiled side: compile a spec, run its SQL in DuckDB over the rows, and compare the
 result with the interpreter's (test_query_semantics.py's `run`, kept apart so the
-interpreter shares nothing with it)."""
+interpreter shares nothing with it).
+
+KNORIA_ORACLE_COMPILER=plan compiles with the phase 2 plan compiler (query/plan) instead
+of the phase 1 one; a shape it does not plan yet is `unplanned`, neither a refusal nor a
+failure."""
 
 import itertools
 import math
+import os
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -16,6 +21,7 @@ import sqlglot
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.compiler.result import answer_rows
+from knoria_core.query.plan import PlanRefusal, compile_plan
 from knoria_core.query.spec import QuerySpec
 from oracle.interpreter import Answer, Loose, Undefined, interpret
 
@@ -84,25 +90,56 @@ class Outcome:
     notes: list[str] = field(default_factory=list)
 
 
-def execute(snapshot, spec, rows) -> tuple[list[tuple], str, list[str]]:
+# phase1 (query/compiler) or plan (query/plan).
+COMPILER = os.environ.get("KNORIA_ORACLE_COMPILER", "phase1")
+
+
+class Unplanned(Exception):
+    """A shape the plan compiler does not plan yet (M1: the single-table shape only)."""
+
+
+def _ran(snapshot, rows, sql: str) -> list[list]:
+    [duck] = sqlglot.transpile(sql, read="trino", write="duckdb")
+    db = database(snapshot, rows)
+    try:
+        return [list(r) for r in db.sql(duck).fetchall()]
+    finally:
+        db.close()
+
+
+def execute(
+    snapshot, spec, rows, compiler: str | None = None
+) -> tuple[list[tuple], str, list[str]]:
     """The compiled answer as the answer path shows it (query/answer.py): the SQL's rows,
     the columns carried after them taken off (answer_rows), and cut to spec.limit (T3:
     a series keeps its newest rows)."""
-    compiled = compile_spec(snapshot, spec)
-    [duck] = sqlglot.transpile(compiled.sql, read="trino", write="duckdb")
-    db = database(snapshot, rows)
-    try:
-        read = [list(r) for r in db.sql(duck).fetchall()]
-    finally:
-        db.close()
-    own, said = answer_rows(compiled, read)
+    if (compiler or COMPILER) == "plan":
+        try:
+            planned = compile_plan(snapshot, spec, today_is=date(2026, 9, 27))
+        except PlanRefusal as error:
+            if error.code == "plan.unplanned":
+                raise Unplanned(error.params["field"]) from error
+            raise CompileError(f"{error.code}: {error.text}") from error
+        own = _ran(snapshot, rows, planned.sql)
+        said_codes = [n.code for n in [*planned.head, *planned.notes]]
+        newest_kept, sql = planned.newest_kept, planned.sql
+    else:
+        compiled = compile_spec(snapshot, spec)
+        own, said = answer_rows(compiled, _ran(snapshot, rows, compiled.sql))
+        said_codes = [n.code for n in [*compiled.notes, *said]]
+        newest_kept, sql = compiled.newest_kept, compiled.sql
     if len(own) > spec.limit:
-        own = own[-spec.limit :] if compiled.newest_kept else own[: spec.limit]
+        own = own[-spec.limit :] if newest_kept else own[: spec.limit]
     got = [tuple(plain(v) for v in r) for r in own]
-    return got, compiled.sql, [n.code for n in [*compiled.notes, *said]]
+    return got, sql, said_codes
 
 
-def differ(snapshot: KnowledgeSnapshot, spec: QuerySpec, rows: dict[str, list[tuple]]) -> Outcome:
+def differ(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    rows: dict[str, list[tuple]],
+    compiler: str | None = None,
+) -> Outcome:
     """§5.2 item 2: a coded refusal, or interpreter == DuckDB."""
     try:
         expected: Answer | None = interpret(snapshot, spec, rows)
@@ -110,8 +147,10 @@ def differ(snapshot: KnowledgeSnapshot, spec: QuerySpec, rows: dict[str, list[tu
     except Undefined as error:
         expected, undefined = None, error
     try:
-        actual, sql, notes = execute(snapshot, spec, rows)
+        actual, sql, notes = execute(snapshot, spec, rows, compiler)
         refusal = None
+    except Unplanned as error:
+        return Outcome("unplanned", str(error), undefined=undefined.code if undefined else "")
     except CompileError as error:
         actual, sql, notes, refusal = None, "", [], str(error)
     except Exception as error:  # a crash is never a refusal
