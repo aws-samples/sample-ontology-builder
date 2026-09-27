@@ -665,10 +665,12 @@ def test_no_value_is_no_key_repeated_in_a_parent_or_named_by_a_child():
 def test_two_tables_own_keys_of_one_name_join_only_when_each_holds_the_others():
     from knoria_core.analysis.link import two_own_keys
 
-    def measured(child_rows, parent_rows, matched_child, matched_parent):
+    def measured(
+        child_rows, parent_rows, matched_child, matched_parent, tables=("region", "nation")
+    ):
         rel = Relationship(
-            child_table="db.region",
-            parent_table="db.nation",
+            child_table=f"db.{tables[0]}",
+            parent_table=f"db.{tables[1]}",
             pairs=[Pair(child="seq", parent="seq")],
             evidence=[],
         )
@@ -692,8 +694,12 @@ def test_two_tables_own_keys_of_one_name_join_only_when_each_holds_the_others():
     alike = measured(5, 25, 5, 5)
     assert (alike.status, alike.cardinality) == ("shared_domain", "1:1") and "seq" in alike.why
     # A user and its 1:1 extension hold each other's keys: one subject's rows.
-    extension = measured(1000, 1000, 1000, 998)
+    extension = measured(1000, 1000, 1000, 998, ("user_detail", "users"))
     assert extension.status == "join"
+    # Two lists numbered 1 to 5 hold each other's keys too: no name says one extends
+    # the other, so a person decides.
+    lists = measured(5, 5, 5, 5, ("status", "grade"))
+    assert lists.status == "shared_domain" and "사람이 정해" in lists.why
 
 
 def test_a_key_into_a_dictionary_repeated_across_its_groups_joins_within_its_own_group():
