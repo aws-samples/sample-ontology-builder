@@ -1,0 +1,393 @@
+"""render: what an answer says about how it was computed, derived from the plan's nodes
+(COMPILER-DESIGN.md §2.6, I12), and the plan explained for a person and for the web.
+
+The head of an answer says the days it was counted over (always, when there is a
+period), how far the data covers them, and the clock a relative period was found by.
+The notes say what each node that changed the count did. Nothing is said beside the SQL
+by hand: a note comes from the node that made it so.
+"""
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from knoria_core.query.notes import Note, note
+from knoria_core.query.plan.bound import (
+    BoundColumn,
+    BoundPeriod,
+    BoundPredicate,
+    BoundSpec,
+    OwnRule,
+    ParentRule,
+)
+from knoria_core.query.plan.check import keeps_null
+from knoria_core.query.plan.nodes import (
+    Aggregate,
+    AnyInPeriod,
+    Each,
+    EveryPartition,
+    Filter,
+    GrainKey,
+    InPeriod,
+    JoinN1,
+    Limit,
+    Part,
+    Pin,
+    Plan,
+    Project,
+    Scan,
+    Sort,
+    TimedAgg,
+    TimelessAgg,
+    Within,
+    scans,
+    walk,
+)
+
+
+def _table_label(column: BoundColumn) -> str:
+    return column.table.label if 0 < len(column.table.label) <= 24 else column.table.name
+
+
+def _column_label(column: BoundColumn) -> str:
+    return f"{_table_label(column)}.{column.label}"
+
+
+def _value(values: tuple[str, ...]) -> str:
+    return ", ".join(values)
+
+
+def _asked(period: BoundPeriod, spec_period) -> Note | None:
+    if period.asked is None:
+        return None
+    if period.asked == "last_n_days":
+        return note("relative.last_n_days", n=spec_period.n)
+    if period.asked == "named":
+        if spec_period.day is None:
+            return note("relative.named_month", month=spec_period.month)
+        return note("relative.named_day", month=spec_period.month, day=spec_period.day)
+    return note(f"relative.{period.asked}")
+
+
+def head_of(period: BoundPeriod, asked_period) -> list[Note]:
+    """The days counted, the data's coverage of them, and the clock."""
+    said: list[Note] = []
+    days = {"start": str(period.start), "end": str(period.end)}
+    asked = _asked(period, asked_period)
+    said.append(
+        note("period.relative", asked=asked, **days) if asked else note("period.range", **days)
+    )
+    until = period.covered_until
+    if until is not None and until < period.start:
+        said.append(note("period.no_data", newest=str(until), **days))
+    elif until is not None and until < period.end:
+        said.append(note("period.covered_until", start=str(period.start), newest=str(until)))
+    if period.data_clock:
+        said.append(note("period.data_clock", clock=str(period.clock)))
+    return said
+
+
+def _rule_text(rule: ParentRule) -> str:
+    own = [r for r in rule.rules if isinstance(r, OwnRule)]
+    said = [f"{r.column.label} = {r.value}" for r in own]
+    said += [
+        f"{r.join.parent.label or r.join.parent.name}에서 {_rule_text(r)}"
+        for r in rule.rules
+        if isinstance(r, ParentRule)
+    ]
+    return ", ".join(said)
+
+
+@dataclass
+class Said:
+    head: list[Note] = field(default_factory=list)
+    notes: list[Note] = field(default_factory=list)
+    # The nodes a note was derived from (I12).
+    noted: set[int] = field(default_factory=set)
+
+    def add(self, node: Part, n: Note, *, head: bool = False) -> None:
+        self.noted.add(id(node))
+        into = self.head if head else self.notes
+        if n not in into:
+            into.append(n)
+
+
+def _null_kept(said: Said, node: Part, p: BoundPredicate) -> None:
+    if keeps_null(p):
+        said.add(
+            node,
+            note(
+                "filter.null_kept", column=_column_label(p.column), op=p.op, value=_value(p.values)
+            ),
+        )
+
+
+def _unmeasured(said: Said, node: Part, column: BoundColumn) -> None:
+    if column.form == "iso_or_compact":
+        said.add(node, note("date.form_unmeasured", column=_column_label(column)))
+
+
+def derive_notes(plan: Plan, spec: BoundSpec, asked_period) -> Said:
+    said = Said()
+    days = {s.table.id: s.days for s in scans(plan)}
+    table = spec.tables[0]
+    period = spec.period
+    dimensions = {d.index: d for d in spec.dimensions}
+    for n in reversed(list(walk(plan))):
+        if isinstance(n, Filter):
+            p = n.predicate
+            if n.scope == "rule":
+                if n.hidden:
+                    said.add(n, note("rows.hidden_rule"))
+                elif isinstance(p, OwnRule):
+                    said.add(n, note("rows.excluded", column=p.column.label, value=p.value))
+                elif isinstance(p, ParentRule):
+                    parent = p.join.parent
+                    said.add(
+                        n,
+                        note(
+                            "rows.inherited", table=parent.label or parent.name, rule=_rule_text(p)
+                        ),
+                    )
+            elif isinstance(p, Pin):
+                latest = ", ".join(f"{c.name}={v}" for c, v in p.values)
+                said.add(n, note("period.latest", latest=latest))
+            elif isinstance(p, EveryPartition):
+                if p.reason == "series":
+                    said.add(n, note("period.whole"))
+                elif p.reason == "no_newest":
+                    said.add(n, note("scan.no_newest", table=p.table.label or p.table.name))
+                else:
+                    columns = sorted({t.label for t in _period_columns(plan)})
+                    said.add(
+                        n,
+                        note(
+                            "scan.all_partitions",
+                            table=p.table.label or p.table.name,
+                            column=", ".join(columns),
+                            key=", ".join(p.table.partition_keys),
+                        ),
+                    )
+            if isinstance(p, InPeriod | AnyInPeriod):
+                assert period is not None
+                for h in head_of(period, asked_period):
+                    said.add(n, h, head=True)
+                parts = [p] if isinstance(p, InPeriod) else list(p.parts)
+                for part in parts:
+                    _unmeasured(said, n, part.column)
+                if isinstance(p, InPeriod) and len(_own_dates(table)) > 1:
+                    said.add(n, note("period.on", column=p.column.label))
+            if isinstance(p, BoundPredicate):
+                _null_kept(said, n, p)
+        elif isinstance(n, TimedAgg | TimelessAgg):
+            m = n.measure
+            for text in m.caveats:
+                said.add(n, note("metric.caveat", metric=m.label, text=text))
+            for p in n.own:
+                _null_kept(said, n, p)
+            if isinstance(n, TimedAgg) and n.period is not None:
+                said.add(n, note("measure.period_on", measure=m.label, column=n.time_dim.label))
+            if isinstance(n, TimedAgg) and n.pick is not None:
+                each = note("period.each_bucket") if n.pick.bucket else note("period.the_period")
+                said.add(
+                    n, note("period.snapshot_last", table=m.table.label or m.table.name, each=each)
+                )
+        elif isinstance(n, GrainKey) and n.grain:
+            _unmeasured(said, n, n.column)
+            asked = dimensions[n.dimension].column
+            if n.column.name != asked.name:
+                figures = [m.label for m in spec.measures]
+                said.add(
+                    n,
+                    note(
+                        "measure.bucket_on",
+                        measure=", ".join(figures),
+                        dimension=dimensions[n.dimension].label,
+                        column=n.column.label,
+                    ),
+                )
+        elif isinstance(n, Aggregate):
+            several = isinstance(days.get(table.id), Within | Each)
+            summed = any(m.measure.agg not in ("count", "count_distinct") for m in n.measures)
+            if table.day_key and several and summed:
+                said.add(n, note("period.snapshot"))
+    return said
+
+
+def _own_dates(table) -> list[str]:
+    known = table.knowledge
+    return [
+        c.name
+        for c in known.columns
+        if (c.role == "time" or c.type.lower().startswith(("date", "timestamp")))
+        and not c.partition_key
+        and c.name not in known.temporal_partition_keys
+    ]
+
+
+def _period_columns(plan: Plan) -> list[BoundColumn]:
+    found = []
+    for n in walk(plan):
+        if isinstance(n, Filter) and isinstance(n.predicate, InPeriod):
+            found.append(n.predicate.column)
+        elif isinstance(n, Filter) and isinstance(n.predicate, AnyInPeriod):
+            found += [p.column for p in n.predicate.parts]
+        elif isinstance(n, TimedAgg) and n.period is not None:
+            found.append(n.period.column)
+    return found
+
+
+# ======================================================================================
+# explain
+# ======================================================================================
+
+
+def _column(c: BoundColumn) -> str:
+    return f"{c.table.id}.{c.name}"
+
+
+def _predicate(p: Any) -> str:
+    if isinstance(p, BoundPredicate):
+        return f"{_column(p.column)} {p.op} {_value(p.values)}".strip()
+    if isinstance(p, InPeriod):
+        return f"{_column(p.column)} in {p.start}~{p.end}"
+    if isinstance(p, AnyInPeriod):
+        return " or ".join(_predicate(x) for x in p.parts)
+    if isinstance(p, Pin):
+        return "newest " + ", ".join(f"{c.name}={v}" for c, v in p.values)
+    if isinstance(p, EveryPartition):
+        return f"every partition ({p.reason})"
+    if isinstance(p, OwnRule):
+        return f"not {_column(p.column)} = {p.value}"
+    if isinstance(p, ParentRule):
+        inner = " or ".join(_predicate(r).removeprefix("not ") for r in p.rules)
+        return f"not a parent {p.join.parent.id} row with {inner}"
+    return type(p).__name__
+
+
+def _days(d: Any) -> str:
+    if isinstance(d, Within):
+        return f"within {d.start}~{d.end}"
+    return type(d).__name__.lower()
+
+
+def _agg(m: TimedAgg | TimelessAgg) -> dict[str, Any]:
+    measure = m.measure
+    out: dict[str, Any] = {
+        "name": m.name,
+        "label": measure.label,
+        "aggregation": measure.agg,
+        "target": _column(measure.target) if measure.target else "*",
+        "additivity": measure.additivity.kind,
+        "source": sorted(m.source),
+    }
+    if measure.metric:
+        out["metric"] = measure.metric
+    if m.own:
+        out["filters"] = [_predicate(p) for p in m.own]
+    if isinstance(m, TimedAgg):
+        out["time"] = _column(m.time_dim)
+        if m.period:
+            out["period"] = _predicate(m.period)
+        if m.pick:
+            out["day"] = f"last {m.pick.day.name} per {m.pick.bucket or 'period'}"
+    if not m.shown:
+        out["shown"] = False
+    return out
+
+
+def describe(node: Part) -> dict[str, Any]:
+    """The plan as the web draws it: each node, what it reads, why, and from which field."""
+    out: dict[str, Any] = {"node": type(node).__name__, "source": sorted(node.source)}
+    if isinstance(node, Scan):
+        out.update(table=node.table.id, days=_days(node.days), reads=[node.table.id])
+    elif isinstance(node, JoinN1):
+        join = node.via[-1]
+        out.update(
+            table=join.parent.id,
+            on=[f"{c} = {p}" for c, p in join.pairs],
+            evidence={
+                "coverage": join.evidence.coverage,
+                "parent_unique": join.evidence.parent_unique,
+                "beaten": list(join.evidence.beaten),
+            },
+            reads=[join.parent.id],
+        )
+    elif isinstance(node, Filter):
+        out.update(scope=node.scope, predicate=_predicate(node.predicate))
+        if node.hidden:
+            out["hidden"] = True
+    elif isinstance(node, Aggregate):
+        out.update(
+            grain=[
+                {
+                    "name": k.name,
+                    "column": _column(k.column),
+                    **({"grain": k.grain} if k.grain else {}),
+                    "source": sorted(k.source),
+                }
+                for k in node.grain
+            ],
+            measures=[_agg(m) for m in node.measures],
+        )
+    elif isinstance(node, Project):
+        out.update(
+            outputs=[
+                {
+                    "name": o.name,
+                    "label": o.label,
+                    "type": o.sql_type,
+                    "value": o.value
+                    if isinstance(o.value, str)
+                    else f"{o.value.above} / {o.value.below}",
+                }
+                for o in node.outputs
+            ]
+        )
+    elif isinstance(node, Sort):
+        out.update(
+            keys=[
+                f"{k.output} {'desc' if k.desc else 'asc'}"
+                f" nulls {'first' if k.nulls_first else 'last'}"
+                for k in node.keys.keys
+            ]
+        )
+    elif isinstance(node, Limit):
+        out.update(n=node.n, offset=node.offset)
+    child = getattr(node, "input", None)
+    if isinstance(child, Part):
+        out["input"] = describe(child)
+    return out
+
+
+def explain_text(tree: dict[str, Any], depth: int = 0) -> str:
+    skip = {"node", "input", "source"}
+    details = []
+    for key, value in tree.items():
+        if key in skip or value in ([], {}, None):
+            continue
+        if key == "measures":
+            value = "; ".join(
+                f"{m['name']}={m['aggregation']}({m['target']})"
+                + (f" by {m['time']}" if "time" in m else "")
+                + (f" [{', '.join(m['filters'])}]" if "filters" in m else "")
+                + (f" {m['period']}" if "period" in m else "")
+                + (f" {m['day']}" if "day" in m else "")
+                + (f" <- {', '.join(m['source'])}" if m["source"] else "")
+                for m in value
+            )
+        elif key == "grain":
+            value = "; ".join(
+                f"{g['name']}="
+                + (f"{g['grain']}({g['column']})" if "grain" in g else g["column"])
+                + (f" <- {', '.join(g['source'])}" if g["source"] else "")
+                for g in value
+            )
+        elif key == "outputs":
+            value = ", ".join(f"{o['name']} {o['type']}" for o in value)
+        elif isinstance(value, list):
+            value = ", ".join(map(str, value))
+        details.append(f"{key}: {value}")
+    source = f"  <- {', '.join(tree['source'])}" if tree.get("source") else ""
+    line = "  " * depth + tree["node"] + (" " + "; ".join(details) if details else "") + source
+    below = tree.get("input")
+    return line + ("\n" + explain_text(below, depth + 1) if below else "")
