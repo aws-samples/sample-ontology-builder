@@ -241,8 +241,8 @@ def names_nothing(value: str) -> bool:
 NAMES_NOTHING_PATTERN = f"^[^\\p{{L}}\\p{{N}}]{{0,{NO_VALUE_MAX_LENGTH}}}$"
 
 
-# A column has a shape when the values holding a kind of content (a letter, a digit)
-# are at least DOMINANT_SHARE of its sample. Of the large column's listed values, each
+# A column has a shape when the values holding a digit are at least DOMINANT_SHARE of
+# its sample. Of the large column's listed values, each
 # once: they are a sample of its distinct values, where one frequent value would weigh
 # as much as the rows of hundreds. Of a column whose every value is listed, of its
 # distinct values or of its rows, the other at least HALF_SHARE: a few codes and one
@@ -266,12 +266,12 @@ def kinds(value: str) -> frozenset[str]:
 
 @dataclass(frozen=True)
 class Shape:
-    """What a column's values hold, as its sample measures it: the kinds of content
-    (letters, digits) nearly every one of them contains. A value missing one of them (a
-    word among numbers or among ids like U12345 or A-0012, a number among letter codes)
-    does not fit. Punctuation and length are not part of it: codes of one list are
-    written with and without a separator or a digit (a prefix, a version), and ids of one
-    kind with and without dashes; measured on stored profiles, both held real values."""
+    """What a column's values hold, as its sample measures it: a digit, when nearly every
+    one of them contains one (numbers, and ids like U12345 or A-0012). A value with no
+    digit (a word among them) does not fit. Letters are not part of it: codes and names
+    of letters are also written as numbers (a numbered category, a server called 1),
+    measured on stored profiles; nor are punctuation and length: codes of one list are
+    written with and without a separator, ids of one kind with and without dashes."""
 
     kinds: frozenset[str]
 
@@ -284,9 +284,8 @@ class Shape:
 
 
 def dominant_shape(column: ColumnProfile) -> Shape | None:
-    """The column's shape: each kind of content (a letter, a digit) that values holding
-    it are DOMINANT_SHARE of its sample. None when neither is (free text, a mixture):
-    then no value is out of shape."""
+    """The column's shape: a digit, when values holding one are DOMINANT_SHARE of its
+    sample. None otherwise (words, free text, a mixture): then no value is out of shape."""
     values, rows = len(column.values), sum(v.count for v in column.values)
     if not values or not rows:
         return None
@@ -299,8 +298,7 @@ def dominant_shape(column: ColumnProfile) -> Shape | None:
         by_row = sum(v.count for v in holding) / rows
         return max(by_value, by_row) >= DOMINANT_SHARE and min(by_value, by_row) >= HALF_SHARE
 
-    held = frozenset(k for k in ("a", "9") if dominant(k))
-    return Shape(held) if held else None
+    return Shape(frozenset({"9"})) if dominant("9") else None
 
 
 def out_of_shape(column: ColumnProfile, shape: Shape | None = None) -> list[ValueCount]:
