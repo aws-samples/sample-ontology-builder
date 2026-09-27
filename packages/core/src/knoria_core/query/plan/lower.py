@@ -393,6 +393,8 @@ def _rows(q: _Query, plan: Plan) -> exp.Expr:
     below: list[Plan] = []
     node = plan
     while not isinstance(node, Scan):
+        if not isinstance(node, JoinN1 | Filter):
+            raise Unsupported("plan.unplanned", field=type(node).__name__)
         below.append(node)
         node = node.input
     q.base = q.names("t")
