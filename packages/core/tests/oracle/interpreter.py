@@ -158,6 +158,12 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # `date` is from start_days (in) to end_days (out) days after the counted row's `of` (its
 # own date or a parent's it reaches N:1), every row of that table read; a row whose `of`
 # or key is NULL is neither with nor without (D8).
+# D20 (정의 표 over.inner) A question over an inner one: the inner query counted first by
+# these definitions (its rules, conditions and period: over.period, else the question's;
+# two different periods are refused), its rows a table of columns d0… (its dimensions)
+# and m0… (its measures) the outer question counts again, with no period of its own. An
+# inner cell of two readings (Loose) or an inner period the data does not cover is not
+# covered here.
 # D18 = C7 (decided) The interpreter refuses strictly what phase 1 refuses of the fields
 # it reads: two measures equal but for their labels, a rows_in condition on another
 # table than its own.
@@ -1276,12 +1282,114 @@ def interpret(
             raise Undefined("period.order", "start after end")
         period = Range(spec.period.start, spec.period.end)
     ctx = Context(data, spec, period)
+    if spec.over is not None:
+        return over_answer(ctx)
     if spec.funnel is not None:
         return funnel_answer(ctx)
     if not spec.measures:
         raise Undefined("measures.none")
     _refuse_twice_asked(spec)
     return aggregated_answer(ctx)
+
+
+def _inner_type(data: Data, over: contract.InnerQuery, column: str) -> str:
+    """The type of an inner result's column, as the outer question reads it."""
+    index = int(column[1:])
+    if column.startswith("d"):
+        d = over.dimensions[index]
+        return "date" if d.time_grain else data.column(d.table, d.column).type
+    m = over.measures[index]
+    if m.metric:
+        metric = _metric(data.snapshot, m.metric)
+        agg, table, target = metric.aggregation, metric.table, metric.target_column
+    else:
+        agg, table, target = m.aggregation, m.table, m.column
+    if agg in ("count", "count_distinct"):
+        return "bigint"
+    if agg in ("min", "max") and table and target:
+        return data.column(table, target).type
+    return "double"
+
+
+def over_answer(ctx: Context) -> Answer:
+    """D20: the inner query's rows, counted again by the outer question."""
+    data, spec = ctx.data, ctx.spec
+    over = spec.over
+    assert over is not None
+    if not over.measures or any(m.derive for m in over.measures):
+        raise Undefined("over.measures", "an inner query of aggregates only")
+    if spec.rows_in or spec.windows or any(d.rows_in for d in spec.dimensions):
+        raise uncovered("over.outer_rows_in")
+    if any(m.derive or m.rows_in or m.gap or m.between or m.window for m in spec.measures):
+        raise uncovered("over.outer_figure")
+    if any(d.bins for d in spec.dimensions):
+        raise uncovered("dimension.bins")
+    if spec.period and over.period and spec.period != over.period:
+        raise Undefined("over.period", "two periods")
+    inner_spec = QuerySpec(
+        answerable=True,
+        measures=over.measures,
+        dimensions=over.dimensions,
+        filters=over.filters,
+        period=over.period or spec.period,
+        windows=over.windows,
+        rows_in=over.rows_in,
+    )
+    inner = interpret(data.snapshot, inner_spec, _tuples(data), data.readings)
+    if any(not r.required or any(isinstance(v, Loose) for v in r.values) for r in inner.rows):
+        raise uncovered("over.loose")
+    if inner_spec.period is not None:
+        for m in over.measures:
+            table = _metric(data.snapshot, m.metric).table if m.metric else m.table
+            t = data.table(table or "")
+            end, start = coverage_end(t), coverage_start(t)
+            if (end is not None and inner_spec.period.start > end) or (
+                start is not None and inner_spec.period.end < start
+            ):
+                raise uncovered("over.uncovered_period")
+    names = [f"d{i}" for i in range(len(over.dimensions))] + [
+        f"m{i}" for i in range(len(over.measures))
+    ]
+    for used in [
+        *(m.column for m in spec.measures if m.column),
+        *(d.column for d in spec.dimensions),
+        *(c.column for c in spec.filters),
+        *(c.column for m in spec.measures for c in m.filters),
+    ]:
+        if used not in names:
+            raise Undefined("over.column", used)
+    for m in spec.measures:
+        if m.metric or not m.aggregation:
+            raise Undefined("over.aggregation", m.label)
+        if m.table != "over" or any(c.table != "over" for c in m.filters):
+            raise Undefined("over.table", m.label)
+    if any(d.table != "over" for d in spec.dimensions) or any(
+        c.table != "over" for c in spec.filters
+    ):
+        raise Undefined("over.table", "a column of another table than the inner result")
+    rows_table = TableKnowledge(
+        id="over",
+        source_id="",
+        database="over",
+        name="over",
+        role="event",
+        columns=[
+            ColumnKnowledge(name=n, type=_inner_type(data, over, n), role="dimension")
+            for n in names
+        ],
+    )
+    known = data.snapshot.model_copy(update={"tables": [*data.snapshot.tables, rows_table]})
+    rows = {**_tuples(data), "over": [r.values for r in inner.rows]}
+    outer = spec.model_copy(update={"over": None, "period": None})
+    return aggregated_answer(Context(Data(known, rows, data.readings), outer, None))
+
+
+def _tuples(data: Data) -> dict[str, list[tuple]]:
+    """The rows as tuples again, each table's in its columns' order."""
+    return {
+        t.id: [tuple(r[c.name] for c in t.columns) for r in data.rows[t.id]]
+        for t in data.snapshot.tables
+    }
 
 
 def _refuse_twice_asked(spec: QuerySpec) -> None:
@@ -1326,8 +1434,6 @@ def _refuse_derived_fields(spec: QuerySpec) -> None:
 
 def _refuse_unread(spec: QuerySpec) -> None:
     """Fields this M0 interpreter does not read yet: not covered, never guessed."""
-    if spec.over is not None:
-        raise uncovered("over")
     if spec.during is not None:
         raise uncovered("during")
     if spec.windows:

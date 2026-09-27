@@ -673,3 +673,34 @@ def test_rows_in_over_a_range_of_days_counts_the_subjects_with_rows_in_it():
             ),
             RANGED_ROWS,
         )
+
+
+def test_a_question_over_an_inner_one_counts_the_inner_rows_again():
+    """정의 표 over.inner (D20): the 1단계 case, and a count of the inner rows kept."""
+    from knoria_core.query.spec import InnerQuery
+
+    per_payer = InnerQuery(
+        measures=[Measure(table="dw.pay", column="amt", aggregation="sum", label="결제액")],
+        dimensions=[Dimension(table="dw.pay", column="guid", label="결제자")],
+    )
+    averaged = q(
+        over=per_payer,
+        measures=[Measure(table="over", column="m0", aggregation="avg", label="1인당")],
+        period=Period(start=date(2026, 7, 3), end=date(2026, 7, 3)),
+    )
+    assert values(S.PAYING, averaged, S.PAY_ROWS) == [(100.0,)]
+    # Over the three days, u1 paid 200 and u2 100: one payer paid more than 150.
+    over_150 = q(
+        over=per_payer.model_copy(update={"period": S.PAY_DAYS}),
+        measures=[Measure(table="over", aggregation="count", label="대상")],
+        filters=[Condition(table="over", column="m0", op=">", value="150")],
+    )
+    assert values(S.PAYING, over_150, S.PAY_ROWS) == [(1,)]
+    with pytest.raises(Undefined, match=r"over\.period"):
+        interpret(
+            S.PAYING,
+            over_150.model_copy(
+                update={"period": Period(start=date(2026, 7, 1), end=date(2026, 7, 1))}
+            ),
+            S.PAY_ROWS,
+        )
