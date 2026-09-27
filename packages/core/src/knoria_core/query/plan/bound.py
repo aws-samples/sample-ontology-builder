@@ -136,6 +136,8 @@ class TimedMeasure:
     divided_by: BoundMeasure | None = None
     # Its place among the spec's measures (derived figures take the others).
     index: int = 0
+    # Its output's name when not m{index}: a ratio's two sides met from two parts.
+    name: str = ""
 
 
 @dataclass(frozen=True)
@@ -156,6 +158,7 @@ class TimelessMeasure:
     caveats: tuple[str, ...] = ()
     divided_by: BoundMeasure | None = None
     index: int = 0
+    name: str = ""
 
 
 BoundMeasure = TimedMeasure | TimelessMeasure
@@ -276,6 +279,15 @@ class BoundSpec:
     derived: tuple[BoundDerived, ...] = ()
     top_per_group: BoundTopPerGroup | None = None
     compare: tuple[BoundCompare, ...] = ()
+    # Figures of several tables, or of one table bucketed by several of its dates: each
+    # part a spec of one table and one date, met on the breakdown (drill-across, M3).
+    parts: tuple[BoundSpec, ...] = ()
+    # A breakdown or a condition read on another table's column of the same values (a
+    # shared axis the analysis measured): (the asked column, the column read, values).
+    axes: tuple[tuple[str, str, int], ...] = ()
+
+    def output_of(self, m: BoundMeasure) -> str:
+        return m.name or f"m{m.index}"
 
     @property
     def outputs(self) -> int:

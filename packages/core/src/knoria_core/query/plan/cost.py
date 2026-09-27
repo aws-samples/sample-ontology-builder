@@ -22,10 +22,8 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import date
 
-from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.plan.bound import BoundJoin, BoundPeriod, BoundTable, OwnRule, ParentRule
-from knoria_core.query.plan.derived import made_after, plan_derived
-from knoria_core.query.plan.errors import PlanRefusal, Unsupported
+from knoria_core.query.plan.errors import Unsupported
 from knoria_core.query.plan.nodes import (
     Aggregate,
     EveryPartition,
@@ -38,11 +36,6 @@ from knoria_core.query.plan.nodes import (
     Scan,
     walk,
 )
-from knoria_core.query.plan.periods import relative_days
-from knoria_core.query.plan.resolve import counted_tables, join_path, resolve
-from knoria_core.query.plan.rewrite import share_scans
-from knoria_core.query.plan.single import plan_single
-from knoria_core.query.spec import Measure, QuerySpec, RelativePeriod
 
 # The bytes a question's query may scan: the answer path stops a query scanning more
 # while it runs (knoria_api.settings.question_scan_limit_bytes, the same default); the
@@ -190,76 +183,3 @@ def check_i15(cost: Cost, period: BoundPeriod | None, budget: int) -> None:
         tables=tables,
         alternative=alternative,
     )
-
-
-# ======================================================================================
-# Figures of several tables (drill-across): not planned yet (M3), estimated all the same
-# ======================================================================================
-
-
-def _table_of(snapshot: KnowledgeSnapshot, m: Measure) -> str | None:
-    if m.metric:
-        found = next((x for x in snapshot.metrics if x.id == m.metric), None)
-        return found.table if found else None
-    return m.table
-
-
-def _reaches(snapshot: KnowledgeSnapshot, start: str, goal: str) -> bool:
-    try:
-        join_path(snapshot, start, goal)
-    except PlanRefusal:
-        return False
-    return True
-
-
-def table_parts(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[QuerySpec]:
-    """Each counted table's part of a spec of several: its measures, and the conditions
-    and breakdowns its rows reach (what that table's scan reads by)."""
-    parts = []
-    for table in counted_tables(snapshot, spec):
-        measures = [
-            m for m in spec.measures if m.derive is None and _table_of(snapshot, m) == table
-        ]
-        parts.append(
-            spec.model_copy(
-                update={
-                    "measures": measures,
-                    "filters": [c for c in spec.filters if _reaches(snapshot, table, c.table)],
-                    "dimensions": [
-                        d for d in spec.dimensions if _reaches(snapshot, table, d.table)
-                    ],
-                    "top": None,
-                    "offset": 0,
-                    "top_per_group": None,
-                    "compare": [],
-                }
-            )
-        )
-    return parts
-
-
-def across_cost(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec, today: date, sizes: Mapping[str, int]
-) -> Cost:
-    """The reads of each table's part, each planned as one table's (a part the plan
-    refuses reads nothing counted)."""
-    reads: list[Read] = []
-    for asked in table_parts(snapshot, spec):
-        try:
-            bound = resolve(snapshot, asked, today=today)
-            plan = plan_derived(bound) if made_after(bound) else plan_single(bound)
-        except PlanRefusal:
-            continue
-        reads += estimate(share_scans(plan), sizes).reads
-    return Cost(tuple(reads))
-
-
-def asked_period(snapshot: KnowledgeSnapshot, spec: QuerySpec, today: date) -> BoundPeriod | None:
-    """The spec's period on the calendar, for how far it can be narrowed."""
-    if spec.period is None:
-        return None
-    if isinstance(spec.period, RelativePeriod):
-        start, end = relative_days(spec.period, today)
-    else:
-        start, end = spec.period.start, spec.period.end
-    return BoundPeriod(start=start, end=end, asked=None, clock=today, covered_until=None)

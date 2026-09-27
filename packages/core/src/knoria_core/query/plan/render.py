@@ -35,6 +35,7 @@ from knoria_core.query.plan.nodes import (
     JoinN1,
     Keep,
     Limit,
+    Meet,
     Part,
     PartitionWindow,
     Pin,
@@ -232,6 +233,15 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                 said.add(n, note("period.snapshot"))
         elif isinstance(n, TimeSpine):
             _spine_notes(said, n, spec)
+        elif isinstance(n, Meet):
+            for named, read, shared in n.axes:
+                said.add(n, note("across.axis", a=named, b=read, n=shared))
+            if len(n.tables) > 1:
+                code = "across.met_along" if n.axis is not None else "across.met"
+                breakdown: Note | str = ", ".join(n.breakdown) or note("all")
+                said.add(n, note(code, tables=", ".join(n.tables), breakdown=breakdown))
+            else:
+                said.add(n, note("across.dates", table=n.tables[0] if n.tables else ""))
         elif isinstance(n, Rank):
             labels = _output_labels(plan)
             said.add(
@@ -510,7 +520,16 @@ def describe(node: Part) -> dict[str, Any]:
         )
     elif isinstance(node, Rows):
         out.update(kept="the buckets of the question's rows")
-    if isinstance(node, Combine):
+    elif isinstance(node, Meet):
+        out.update(
+            on=list(node.on),
+            empty=[
+                f"{f.name}: " + ("0" if f.adds else "NULL") + " where a part has no row"
+                for f in node.figures
+            ],
+            ratios=[f"{r.name}={r.above} / {r.below}" for r in node.ratios],
+        )
+    if isinstance(node, Combine | Meet):
         out["parts"] = [describe(p) for p in node.parts]
     child = getattr(node, "input", None)
     if isinstance(child, Part):

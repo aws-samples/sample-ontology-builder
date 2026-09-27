@@ -399,6 +399,63 @@ class Combine(Part):
 
 
 @dataclass(frozen=True)
+class MetFigure:
+    """A figure of one part where the parts meet: in a group that part holds no row of,
+    an adding figure is 0 where its table's data covers the group, else NULL (§2.3):
+    along the trend (`coverage` of the axis bucket), else `covered` (the period's), and
+    never in a group of no date (`dated`: the time buckets a group needs)."""
+
+    name: str
+    adds: bool
+    covered: bool = True
+    coverage: Coverage | None = None
+    dated: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class MetRatio:
+    """A figure divided by one of another part, computed once they meet."""
+
+    name: str
+    above: str
+    below: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class Meet(Part):
+    """Figures aggregated apart (tables, or dates of one table along a trend), met on the
+    whole grain: every group any part holds, each part's figures where it holds none by
+    §2.3's rule (drill-across). That the parts are alike but for their tables is I3."""
+
+    parts: tuple[Project | Combine, ...]
+    on: tuple[str, ...]
+    axis: str | None
+    figures: tuple[MetFigure, ...]
+    ratios: tuple[MetRatio, ...] = ()
+    tables: tuple[str, ...] = ()  # the tables met, as named (for the note)
+    breakdown: tuple[str, ...] = ()  # the breakdown's labels (for the note)
+    axes: tuple[tuple[str, str, int], ...] = ()
+
+    def __post_init__(self) -> None:
+        if len(self.parts) < 2:
+            _refuse(self, "a Meet joins two or more parts")
+        for p in self.parts:
+            if not isinstance(p, Combine) and not is_part(p):
+                _refuse(self, "a Meet joins parts, or a part combined with its lookback")
+        grains = {tuple(o.name for o in _first(p).outputs if o.name in self.on) for p in self.parts}
+        if len(grains) != 1 or set(next(iter(grains))) != set(self.on):
+            _refuse(self, "the parts of a Meet hold the same grain")
+
+    @property
+    def read_back(self) -> bool:
+        return any(isinstance(p, Combine) for p in self.parts)
+
+
+def _first(p: Project | Combine) -> Project:
+    return p.question if isinstance(p, Combine) else p
+
+
+@dataclass(frozen=True)
 class Coverage:
     """How far a figure's data covers the calendar (§2.3 empty values): from the bucket of
     `since` (its first partition) to the bucket of `until` (the data's newest day; None:
@@ -434,7 +491,7 @@ class TimeSpine(Part):
     a Combine of the question's part and the lookback's, or from one part reading both
     (rewrite.share_scans). A row of no date is kept, off the calendar."""
 
-    input: Project | Combine
+    input: Project | Combine | Meet
     axis: str
     grain: Grain
     start: date | None
@@ -444,9 +501,12 @@ class TimeSpine(Part):
     question_start: date | None = None
 
     def __post_init__(self) -> None:
-        if not isinstance(self.input, Combine) and not is_part(self.input):
-            _refuse(self, "a calendar aligns a part or a Combine of parts")
-        if isinstance(self.input, Combine) and self.question_start is None:
+        if not isinstance(self.input, Combine | Meet) and not is_part(self.input):
+            _refuse(self, "a calendar aligns a part, a Combine or a Meet of parts")
+        combined = isinstance(self.input, Combine) or (
+            isinstance(self.input, Meet) and self.input.read_back
+        )
+        if combined and self.question_start is None:
             _refuse(self, "a Combine is of the buckets read back before the question's")
         if self.question_start is not None and not (
             self.start is not None and self.start < self.question_start
@@ -524,7 +584,7 @@ def _answers_only(node: object, what: Part) -> None:
     """A figure of the answer's rows (a share, a rank, a comparison) reads no bucket
     read back only: over a lookback, the calendar is trimmed first (§2.3 order)."""
     below = node
-    while isinstance(below, Part) and not isinstance(below, TimeSpine | Combine):
+    while isinstance(below, Part) and not isinstance(below, TimeSpine | Combine | Meet):
         if isinstance(below, Trim):
             return
         below = getattr(below, "input", None)
@@ -615,8 +675,8 @@ class Keep(Part):
         _answers_only(self.input, self)
 
 
-Relation = Project | Combine | TimeSpine | Window | Trim | Rows | Derive | Rank | Keep
-_RELATIONS = (Project, Combine, TimeSpine, Window, Trim, Rows, Derive, Rank, Keep)
+Relation = Project | Combine | Meet | TimeSpine | Window | Trim | Rows | Derive | Rank | Keep
+_RELATIONS = (Project, Combine, Meet, TimeSpine, Window, Trim, Rows, Derive, Rank, Keep)
 
 Plan = (
     Scan
@@ -627,6 +687,7 @@ Plan = (
     | Sort
     | Limit
     | Combine
+    | Meet
     | TimeSpine
     | Window
     | Trim

@@ -1,10 +1,13 @@
 """Figures made from aggregated ones: BoundSpec -> LogicalPlan, a pure function over the
-single-table part (COMPILER-DESIGN.md §2.2, §2.3; M2).
+single-table part, or over parts met on the breakdown (COMPILER-DESIGN.md §2.2, §2.3;
+M2, M3).
 
 §2.3's order is the plan's shape, and the node types keep it:
 
 1. the part: rules and row conditions first, then the measures by the grain over the
-   question's period;
+   question's period; figures of several tables (or of several dates of one along a
+   trend) are each a part of their own, met on the whole grain (Meet: drill-across), a
+   group one part lacks 0 or NULL by the same rule as a bucket of none;
 2. for a figure read back along time (the bucket before, the change from it, a moving
    average), the same part over the buckets before the period, the two combined (I3):
    the lookback is computation only (F3);
@@ -22,7 +25,7 @@ figure that is no sum or count of rows is refused, and a snapshot's counts are n
 across its days.
 """
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
 from knoria_core.query.plan.bound import (
@@ -35,6 +38,7 @@ from knoria_core.query.plan.bound import (
 from knoria_core.query.plan.errors import Unsupported
 from knoria_core.query.plan.lower import LOOKBACK_ONLY
 from knoria_core.query.plan.nodes import (
+    Aggregate,
     Combine,
     Compared,
     Coverage,
@@ -43,6 +47,9 @@ from knoria_core.query.plan.nodes import (
     DeriveOp,
     GrainKey,
     Keep,
+    Meet,
+    MetFigure,
+    MetRatio,
     Output,
     Plan,
     Project,
@@ -78,9 +85,14 @@ _ROW_OPS: dict[str, DeriveOp] = {
 
 
 def made_after(spec: BoundSpec) -> bool:
-    """The spec asks for figures made after aggregating, or for groups kept after."""
+    """The spec asks for figures made after aggregating, groups kept after, or figures
+    aggregated apart and met."""
     return bool(
-        spec.derived or spec.top_per_group or spec.compare or any(d.fill for d in spec.dimensions)
+        spec.parts
+        or spec.derived
+        or spec.top_per_group
+        or spec.compare
+        or any(d.fill for d in spec.dimensions)
     )
 
 
@@ -92,18 +104,131 @@ def _labels(spec: BoundSpec) -> dict[int, str]:
     return {**{m.index: m.label for m in spec.measures}, **{d.index: d.label for d in spec.derived}}
 
 
+@dataclass(frozen=True)
+class _Aggregated:
+    """What the figures made after aggregating are made from: one part, or parts met."""
+
+    rows: Project | Meet
+    keys: list[GrainKey]
+    axis: GrainKey | None
+    types: dict[str, str]
+    # Each part: its spec (its own table's period and coverage) and its grain.
+    parts: tuple[tuple[BoundSpec, list[GrainKey]], ...]
+
+    def part_of(self, index: int) -> tuple[BoundSpec, list[GrainKey]]:
+        """The part a base measure (its numerator, when split) is aggregated in."""
+        for bound, keys in self.parts:
+            if any(m.index == index and not m.name.endswith("_below") for m in bound.measures):
+                return bound, keys
+        return self.parts[0]
+
+
+def _single(spec: BoundSpec) -> _Aggregated:
+    question, keys = part(spec)
+    return _Aggregated(
+        rows=question,
+        keys=keys,
+        axis=axis_of(spec, keys),
+        types={o.name: o.sql_type for o in question.outputs},
+        parts=((spec, keys),),
+    )
+
+
+def _met_figures(bound: BoundSpec, shown: Project, axis: GrainKey | None) -> list[MetFigure]:
+    """Each figure of a part as §2.3 reads it in a group the part holds no row of: the
+    part's own coverage (its table's newest day and first partition, its period)."""
+    grouped = shown.input
+    assert isinstance(grouped, Aggregate)
+    empties = {m.name: m.empty for m in grouped.measures}
+    if axis is not None:
+        # The part's own time bucket: its own date's.
+        axis = next(k for k in grouped.grain if k.name == axis.name)
+    found = []
+    for m in bound.measures:
+        name = bound.output_of(m)
+        empty = empties[name]
+        adds = m.agg in _ADDING and m.divided_by is None
+        day = m.table.day_key
+        if axis is not None and empty.bucket is not None:
+            period = bound.period
+            days = ((period.start, period.end),) if period is not None else ()
+            coverage = (
+                Coverage(taken=axis.column, days=days)
+                if day is not None and axis.column.name == day and not axis.column.via
+                else Coverage(until=empty.covered_until, since=empty.covered_from)
+            )
+            found.append(MetFigure(name=name, adds=adds, coverage=coverage, dated=(axis.name,)))
+        else:
+            found.append(MetFigure(name=name, adds=adds, covered=empty.covered, dated=empty.dated))
+    return found
+
+
+def _meet(
+    spec: BoundSpec,
+    parts: list[tuple[BoundSpec, Project | Combine]],
+    keys: list[GrainKey],
+    axis: GrainKey | None,
+) -> Meet:
+    figures: list[MetFigure] = []
+    for bound, rows in parts:
+        question = rows.question if isinstance(rows, Combine) else rows
+        figures += _met_figures(bound, question, axis)
+    ratios = tuple(
+        MetRatio(name=f"m{m.index}", above=f"m{m.index}_above", below=f"m{m.index}_below")
+        for m in spec.measures
+        if any(x.name == f"m{m.index}_below" for b, _ in parts for x in b.measures)
+    )
+    tables = tuple(dict.fromkeys(t.label or t.name for t in spec.tables))
+    return Meet(
+        parts=tuple(rows for _, rows in parts),
+        on=tuple(k.name for k in keys),
+        axis=axis.name if axis is not None else None,
+        figures=tuple(figures),
+        ratios=ratios,
+        tables=tables,
+        breakdown=tuple(d.label for d in spec.dimensions),
+        axes=spec.axes,
+    )
+
+
+def _across(spec: BoundSpec) -> _Aggregated:
+    built = [(p, *part(p)) for p in spec.parts]
+    first = built[0][2]
+    names = [k.name for k in first]
+    for _, shown, keys in built:
+        if [k.name for k in keys] != names:
+            raise Unsupported("plan.unplanned", field="dimensions")
+        typed = {o.name: o.sql_type for o in shown.outputs}
+        if any(typed[n] != o.sql_type for n, o in zip(names, built[0][1].outputs, strict=False)):
+            raise Unsupported("plan.unplanned", field="dimensions")
+    axis = axis_of(built[0][0], first)
+    types: dict[str, str] = {}
+    for _, shown, _ in built:
+        types.update({o.name: o.sql_type for o in shown.outputs})
+    for m in spec.measures:
+        if f"m{m.index}_below" in types:
+            types[f"m{m.index}"] = "DOUBLE"
+    rows = _meet(spec, [(p, shown) for p, shown, _ in built], first, axis)
+    return _Aggregated(
+        rows=rows,
+        keys=first,
+        axis=axis,
+        types=types,
+        parts=tuple((p, keys) for p, _, keys in built),
+    )
+
+
 # ======================================================================================
 # What is not computed, and what does not add up (I5)
 # ======================================================================================
 
 
-def _unplanned(
-    spec: BoundSpec, keys: list[GrainKey], axis: GrainKey | None, calendar: bool
-) -> None:
+def _unplanned(spec: BoundSpec, base: _Aggregated, calendar: bool) -> None:
     """A figure read along time needs the table's own time bucket; a calendar over two
     time buckets, or over a date its figures are not counted by, is not planned yet."""
     along = [d for d in spec.derived if d.along_time]
     fill = [d for d in spec.dimensions if d.fill]
+    keys, axis = base.keys, base.axis
     if axis is None:
         timed = [k for k in keys if k.grain]
         if along and timed:
@@ -118,9 +243,11 @@ def _unplanned(
     second = next((k for k in keys if k.grain and k is not axis), None)
     if second is not None:
         raise Unsupported("plan.unplanned", field=f"dimensions[{second.dimension}]")
-    for m in [*spec.measures, *(m.divided_by for m in spec.measures if m.divided_by)]:
-        if not isinstance(m, TimedMeasure) or m.time.name != axis.column.name or m.time.via:
-            raise Unsupported("plan.unplanned", field=f"{m.source}")
+    for bound, part_keys in base.parts:
+        along_on = next(k for k in part_keys if k.name == axis.name).column
+        for m in [*bound.measures, *(m.divided_by for m in bound.measures if m.divided_by)]:
+            if not isinstance(m, TimedMeasure) or m.time.name != along_on.name or m.time.via:
+                raise Unsupported("plan.unplanned", field=f"{m.source}")
 
 
 def _one_day_each(spec: BoundSpec, day_keys: list[GrainKey]) -> bool:
@@ -131,17 +258,17 @@ def _one_day_each(spec: BoundSpec, day_keys: list[GrainKey]) -> bool:
     return spec.period is None or spec.period.start == spec.period.end
 
 
-def _refuse_readding(spec: BoundSpec, keys: list[GrainKey], axis: GrainKey | None) -> None:
+def _refuse_readding(spec: BoundSpec, base: _Aggregated) -> None:
     """I5 (§3): a share, a running total or a sum reads only figures that add up across
     groups; a snapshot's (semi-additive along its day) are not added across its days, and
     its distinct subjects only where each group is of one day (phase 1's rule, H4)."""
-    base = _base(spec)
+    measures = _base(spec)
     for d in spec.derived:
         if d.op not in _WHAT:
             continue
         refs = [d.of, *([d.other] if d.op == "sum" and d.other is not None else [])]
         for ref in refs:
-            m = base[ref]
+            m = measures[ref]
             kind = "non_additive" if m.divided_by is not None else m.additivity.kind
             said = {"measure": d.label, "of": m.label, "what": _WHAT[d.op]}
             if kind == "non_additive":
@@ -149,9 +276,11 @@ def _refuse_readding(spec: BoundSpec, keys: list[GrainKey], axis: GrainKey | Non
             if kind != "semi_additive":
                 continue
             day = m.additivity.along
+            bound, keys = base.part_of(m.index)
             day_keys = [k for k in keys if k.grain and k.column.name == day and not k.column.via]
+            axis = next((k for k in keys if base.axis and k.name == base.axis.name), None)
             table = m.table.label or m.table.name
-            if m.agg == "count_distinct" and not _one_day_each(spec, day_keys):
+            if m.agg == "count_distinct" and not _one_day_each(bound, day_keys):
                 raise Unsupported("derive.snapshot_days", table=table, **said)
             if d.op == "running_total" and axis is not None and axis in day_keys:
                 raise Unsupported("derive.snapshot_days", table=table, **said)
@@ -175,67 +304,88 @@ def _lookback(spec: BoundSpec) -> int:
 
 
 def _spine_figures(
-    spec: BoundSpec, axis: GrainKey, days: tuple[tuple[date, date], ...]
+    base: _Aggregated, days_of: dict[int, tuple[tuple[date, date], ...]]
 ) -> tuple[SpineFigure, ...]:
-    period = spec.period
-    until = period.covered_until if period is not None else None
-    if period is not None and until is not None and until >= period.end:
-        until = None  # the data covers every bucket asked
-    since = period.covered_from if period is not None else None
-    reads_from = days[0][0] if days else None
-    if since is not None and reads_from is not None and reads_from >= since:
-        since = None  # the data covers every bucket from the first read
+    """Each figure on the calendar, covered by its own table's data: from its first
+    partition to its newest day in its part's period, or a snapshot's days taken."""
+    assert base.axis is not None
     figures = []
-    for m in spec.measures:
-        snapshot_day = m.table.day_key is not None and axis.column.name == m.table.day_key
-        coverage = (
-            Coverage(taken=axis.column, days=days)
-            if snapshot_day and not axis.column.via
-            else Coverage(until=until, since=since)
-        )
-        figures.append(
-            SpineFigure(
-                name=f"m{m.index}",
-                label=m.label,
-                adds=m.agg in _ADDING and m.divided_by is None,
-                coverage=coverage,
-                table=m.table,
+    for n, (bound, keys) in enumerate(base.parts):
+        axis = next(k for k in keys if k.name == base.axis.name)
+        period = bound.period
+        days = days_of[n]
+        until = period.covered_until if period is not None else None
+        if period is not None and until is not None and until >= period.end:
+            until = None  # the data covers every bucket asked
+        since = period.covered_from if period is not None else None
+        reads_from = days[0][0] if days else None
+        if since is not None and reads_from is not None and reads_from >= since:
+            since = None  # the data covers every bucket from the first read
+        for m in bound.measures:
+            snapshot_day = m.table.day_key is not None and axis.column.name == m.table.day_key
+            coverage = (
+                Coverage(taken=axis.column, days=days)
+                if snapshot_day and not axis.column.via
+                else Coverage(until=until, since=since)
             )
-        )
+            figures.append(
+                SpineFigure(
+                    name=bound.output_of(m),
+                    label=m.label,
+                    adds=m.agg in _ADDING and m.divided_by is None,
+                    coverage=coverage,
+                    table=m.table,
+                )
+            )
+    if isinstance(base.rows, Meet):
+        # The met figures, a ratio of two parts' among them, are the calendar's.
+        sides = {x for r in base.rows.ratios for x in (r.above, r.below)}
+        met = {f.name: f for f in figures}
+        figures = [f for f in figures if f.name not in sides]
+        for r in base.rows.ratios:
+            figures.append(replace(met[r.above], name=r.name, adds=False))
     return tuple(figures)
 
 
-def _calendar(
-    spec: BoundSpec, question: Project, keys: list[GrainKey], axis: GrainKey
-) -> tuple[Relation, tuple[str, ...]]:
-    assert axis.grain is not None
+def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, ...]]:
+    axis = base.axis
+    assert axis is not None and axis.grain is not None
     grain = axis.grain
     period = spec.period
     back = _lookback(spec)
     along = [d for d in spec.derived if d.along_time]
     reading = frozenset(d.source for d in along)
     filled = frozenset(f"{d.source}.fill" for d in spec.dimensions if d.fill)
-    rows: Project | Combine = question
+    rows: Project | Combine | Meet = base.rows
     question_start = None
     start = end = None
-    days: tuple[tuple[date, date], ...] = ()
+    days_of: dict[int, tuple[tuple[date, date], ...]] = {n: () for n in range(len(base.parts))}
     if period is not None:
         first = bucket_start(period.start, grain)
         start, end = first, bucket_start(period.end, grain)
-        days = ((period.start, period.end),)
+        for n, (bound, _) in enumerate(base.parts):
+            asked = bound.period or period
+            days_of[n] = ((asked.start, asked.end),)
         if back:
             # The buckets before the question's, each counted as the same question asked
             # of that bucket; set before it, cut away once read.
             start = shifted_bucket(first, grain, -back)
-            before = replace(period, start=start, end=first - timedelta(days=1))
-            earlier, _ = part(replace(spec, period=before))
-            rows = Combine(
-                parts=(question, earlier),
-                source=frozenset(d.source for d in along if d.reads_back),
-            )
+            last = first - timedelta(days=1)
+            source = frozenset(d.source for d in along if d.reads_back)
+            combined: list[tuple[BoundSpec, Project | Combine]] = []
+            for n, (bound, _) in enumerate(base.parts):
+                asked = bound.period or period
+                earlier, _ = part(replace(bound, period=replace(asked, start=start, end=last)))
+                own = base.rows if isinstance(base.rows, Project) else base.rows.parts[n]
+                assert isinstance(own, Project)
+                combined.append((bound, Combine(parts=(own, earlier), source=source)))
+                days_of[n] = ((start, last), *days_of[n])
+            if isinstance(base.rows, Project):
+                rows = combined[0][1]
+            else:
+                rows = _meet(spec, combined, base.keys, axis)
             question_start = first
-            days = ((before.start, before.end), *days)
-    groups = tuple(k.name for k in keys if k is not axis)
+    groups = tuple(k.name for k in base.keys if k is not axis)
     spine = TimeSpine(
         input=rows,
         axis=axis.name,
@@ -243,7 +393,7 @@ def _calendar(
         start=start,
         end=end,
         groups=groups,
-        figures=_spine_figures(spec, axis, days),
+        figures=_spine_figures(base, days_of),
         question_start=question_start,
         source=reading | filled,
     )
@@ -301,19 +451,17 @@ def _within(spec: BoundSpec, d: BoundDerived) -> tuple[str, ...]:
 
 
 def plan_derived(spec: BoundSpec) -> Plan:
-    question, keys = part(spec)
-    axis = axis_of(spec, keys)
+    base = _across(spec) if spec.parts else _single(spec)
+    keys, axis, types = base.keys, base.axis, base.types
     calendar = axis is not None and (
         any(d.along_time for d in spec.derived) or any(d.fill for d in spec.dimensions)
     )
-    _unplanned(spec, keys, axis, calendar)
-    _refuse_readding(spec, keys, axis)
-    types = {o.name: o.sql_type for o in question.outputs}
-    rel: Relation = question
+    _unplanned(spec, base, calendar)
+    _refuse_readding(spec, base)
+    rel: Relation = base.rows
     carried: tuple[str, ...] = ()
     if calendar:
-        assert axis is not None
-        rel, carried = _calendar(spec, question, keys, axis)
+        rel, carried = _calendar(spec, base)
     each = [d for d in spec.derived if not d.along_time]
     if each:
         rel = Derive(

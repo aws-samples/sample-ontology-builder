@@ -26,6 +26,7 @@ from knoria_core.query.plan.nodes import (
     Filter,
     InPeriod,
     LastPer,
+    Meet,
     Part,
     PartitionWindow,
     Plan,
@@ -102,13 +103,19 @@ def shared(combine: Combine) -> Project | None:
     return one if isinstance(one, Project) else None
 
 
+def _shared_rows(rows: Project | Combine | Meet) -> Project | Combine | Meet:
+    if isinstance(rows, Combine):
+        return shared(rows) or rows
+    if isinstance(rows, Meet):
+        parts = tuple(_shared_rows(p) for p in rows.parts)
+        return replace(rows, parts=parts)  # type: ignore[arg-type]
+    return rows
+
+
 def share_scans(plan: Plan) -> Plan:
     """The plan with every lookback read in one scan where it computes the same."""
-    if isinstance(plan, TimeSpine) and isinstance(plan.input, Combine):
-        one = shared(plan.input)
-        if one is not None:
-            return replace(plan, input=one)
-        return plan
+    if isinstance(plan, TimeSpine):
+        return replace(plan, input=_shared_rows(plan.input))
     inner: Any = getattr(plan, "input", None)
     if inner is None or isinstance(plan, Combine):
         return plan

@@ -19,6 +19,7 @@ from knoria_core.query.plan.nodes import (
     AnyInPeriod,
     Combine,
     Compared,
+    Coverage,
     Derive,
     DerivedFigure,
     EveryPartition,
@@ -29,6 +30,7 @@ from knoria_core.query.plan.nodes import (
     Keep,
     LastPer,
     Limit,
+    Meet,
     PartitionWindow,
     Pin,
     Plan,
@@ -567,6 +569,8 @@ def _relation(ctx: _Lowering, node: Relation) -> _Rel:
         for other in parts[1:]:
             query = exp.union(query, other.query, distinct=False)
         return _Rel(query, parts[0].columns)
+    if isinstance(node, Meet):
+        return _met(ctx, node)
     if isinstance(node, TimeSpine):
         return _spine(ctx, node)
     if isinstance(node, Window):
@@ -771,18 +775,18 @@ def _exploded(ctx: _Lowering, spine: TimeSpine, rows: _Rel) -> tuple[_Rel, tuple
     return _Rel(query, columns), carried
 
 
-def _taken(ctx: _Lowering, spine: TimeSpine, figure: SpineFigure) -> exp.Query:
+def _taken(ctx: _Lowering, grain: str, coverage: Coverage) -> exp.Query:
     """The buckets a snapshot was taken in (its days), within the days read."""
-    day = figure.coverage.taken
+    day = coverage.taken
     assert day is not None
     table = day.table
     ctx.reads.add(table.id)
     ref = col(None, day.name)
-    bucketed = cast(bucket(spine.grain, as_day(day, ref)), "DATE")
+    bucketed = cast(bucket(grain, as_day(day, ref)), "DATE")
     taken = (
         exp.select(aliased(bucketed, "d")).distinct().from_(table_ref(table.database, table.name))
     )
-    ranges = [in_period(day, ref, start, end) for start, end in figure.coverage.days]
+    ranges = [in_period(day, ref, start, end) for start, end in coverage.days]
     if ranges:
         taken = taken.where(any_of(ranges) if len(ranges) > 1 else ranges[0])
     return taken
@@ -806,7 +810,7 @@ def _spine(ctx: _Lowering, spine: TimeSpine) -> _Rel:
         if day is not None and day.table.id not in taken:
             alias = taken[day.table.id] = ctx.names("k")
             source = source.join(
-                subquery(_taken(ctx, spine, f), alias),
+                subquery(_taken(ctx, spine.grain, f.coverage), alias),
                 on=exp.EQ(this=col(alias, "d"), expression=col(a, axis)),
                 join_type="LEFT",
             )
@@ -845,11 +849,116 @@ def _spine(ctx: _Lowering, spine: TimeSpine) -> _Rel:
     return _Rel(source.select(*items), columns)
 
 
+PRESENT = "present"
+# Stands for no value when the groups of two parts are joined: NULL meets NULL.
+_MISSING = "∅"
+
+
+def _axis_grain(meet: Meet) -> str | None:
+    """The grain of the time bucket the parts meet on."""
+    for p in meet.parts:
+        grouped = (p.question if isinstance(p, Combine) else p).input
+        if isinstance(grouped, Aggregate):
+            for k in grouped.grain:
+                if k.name == meet.axis:
+                    return k.grain
+    return None
+
+
+def _met(ctx: _Lowering, meet: Meet) -> _Rel:
+    """The parts FULL OUTER JOINed on the whole grain (each marked, so a group a part
+    lacks is told from its figure unknown), each part's figures where it has no row by
+    §2.3's rule, then the ratios of two parts' figures."""
+    rels = [_relation(ctx, p) for p in meet.parts]
+    marked = [_extended(ctx, r, [(PRESENT, number(1))]) for r in rels]
+    aliases = [ctx.names("p") for _ in rels]
+
+    def key(name: str, upto: int) -> exp.Expr:
+        values = [col(a, name) for a in aliases[:upto]]
+        return (
+            values[0] if len(values) == 1 else exp.Coalesce(this=values[0], expressions=values[1:])
+        )
+
+    def joined(value: exp.Expr) -> exp.Expr:
+        return exp.Coalesce(this=cast(value, "VARCHAR"), expressions=[string(_MISSING)])
+
+    source = exp.Select().from_(subquery(marked[0].query, aliases[0]))
+    for k in range(1, len(marked)):
+        part = subquery(marked[k].query, aliases[k])
+        if meet.on:
+            on = all_of(
+                [
+                    exp.EQ(this=joined(key(n, k)), expression=joined(col(aliases[k], n)))
+                    for n in meet.on
+                ]
+            )
+            source = source.join(exp.Join(this=part, on=on, side="FULL", kind="OUTER"))
+        else:
+            source = source.join(part, join_type="CROSS")
+    grain = _axis_grain(meet)
+    owner = {c: aliases[i] for i, r in enumerate(rels) for c in r.columns if c not in meet.on}
+    taken: dict[str, str] = {}
+    axis_value = key(meet.axis, len(aliases)) if meet.axis else None
+    for f in meet.figures:
+        day = f.coverage.taken if f.coverage is not None else None
+        if day is not None and day.table.id not in taken and grain is not None:
+            assert axis_value is not None and f.coverage is not None
+            alias = taken[day.table.id] = ctx.names("k")
+            source = source.join(
+                subquery(_taken(ctx, grain, f.coverage), alias),
+                on=exp.EQ(this=col(alias, "d"), expression=axis_value.copy()),
+                join_type="LEFT",
+            )
+    items: list[exp.Expr] = [aliased(key(n, len(aliases)), n) for n in meet.on]
+    names: list[str] = list(meet.on)
+    for f in meet.figures:
+        here = owner[f.name]
+        absent = exp.Is(this=col(here, PRESENT), expression=exp.Null())
+        empty: exp.Expr = exp.Null()
+        if f.adds:
+            kept: list[exp.Expr] = [
+                exp.not_(exp.Is(this=key(n, len(aliases)), expression=exp.Null())) for n in f.dated
+            ]
+            if f.coverage is not None and axis_value is not None and grain is not None:
+                covered = _covered(f.coverage, axis_value, taken, grain)
+                if covered is not None:
+                    kept.append(covered)
+            if not f.covered:
+                empty = exp.Null()
+            elif kept:
+                empty = exp.Case(ifs=[exp.If(this=all_of(kept), true=number(0))])
+            else:
+                empty = number(0)
+        value = exp.Case(ifs=[exp.If(this=absent, true=empty)], default=col(here, f.name))
+        items.append(aliased(value, f.name))
+        names.append(f.name)
+    met = _Rel(source.select(*items), tuple(names))
+    if not meet.ratios:
+        return met
+    divided = _extended(
+        ctx,
+        met,
+        [
+            (
+                r.name,
+                fragment(
+                    "CAST(:a AS DOUBLE) / nullif(:b, 0)", a=col(None, r.above), b=col(None, r.below)
+                ),
+            )
+            for r in meet.ratios
+        ],
+    )
+    sides = {x for r in meet.ratios for x in (r.above, r.below)}
+    shown = tuple(c for c in divided.columns if c not in sides)
+    _, below = _over(ctx, divided)
+    return _Rel(exp.Select(expressions=_named(shown)).from_(below), shown)
+
+
 def _covered(
-    f: SpineFigure, bucket_day: exp.Expr, taken: dict[str, str], grain: str
+    f: SpineFigure | Coverage, bucket_day: exp.Expr, taken: dict[str, str], grain: str
 ) -> exp.Expr | None:
     """Whether the data covers the bucket (None: every bucket)."""
-    coverage = f.coverage
+    coverage = f.coverage if isinstance(f, SpineFigure) else f
     if coverage.taken is not None:
         alias = taken[coverage.taken.table.id]
         return exp.not_(exp.Is(this=col(alias, "d"), expression=exp.Null()))

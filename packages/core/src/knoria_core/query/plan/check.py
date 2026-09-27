@@ -43,6 +43,7 @@ from knoria_core.query.plan.nodes import (
     GrainKey,
     InPeriod,
     Keep,
+    Meet,
     Part,
     PartitionWindow,
     Pin,
@@ -135,6 +136,13 @@ def _read_columns(plan: Part) -> Iterable[BoundColumn]:
 
 
 def check_i6(plan: Part) -> None:
+    """Within each aggregation: parts of other tables reach a table their own way."""
+    found: list[Part] = [*_aggregates(plan)]
+    for grouped in found or [plan]:
+        _check_i6(grouped)
+
+
+def _check_i6(plan: Part) -> None:
     chains: dict[str, set[tuple[str, ...]]] = {}
     for c in _read_columns(plan):
         if c.via:
@@ -258,6 +266,31 @@ def check_i3(plan: Part) -> None:
         spans = sorted(p for p in periods if p is not None)
         if any(a[1] >= b[0] for a, b in pairwise(spans)):
             raise PlanBug("bug.combine", detail="periods, which overlap")
+    for meet in (n for n in walk(plan) if isinstance(n, Meet)):
+        shown = [p.question if isinstance(p, Combine) else p for p in meet.parts]
+        grains = []
+        for s in shown:
+            assert isinstance(s.input, Aggregate)
+            grains.append([(k.name, k.grain) for k in s.input.grain])
+        if any(g != grains[0] for g in grains[1:]):
+            raise PlanBug("bug.meet", detail="grain")
+        periods = [_period_of(s) for s in shown]
+        if any(p != periods[0] for p in periods[1:]):
+            raise PlanBug("bug.meet", detail="periods")
+        asked = [_asked_conditions(s) for s in shown]
+        if any(a != asked[0] for a in asked[1:]):
+            raise PlanBug("bug.meet", detail="question's conditions")
+
+
+def _asked_conditions(part: Part) -> frozenset[str]:
+    """The question's conditions a part's rows are kept by (each read on its table)."""
+    return frozenset(
+        path
+        for n in walk(part)
+        if isinstance(n, Filter) and n.scope == "row"
+        for path in n.source
+        if path.startswith("filters[")
+    )
 
 
 # ======================================================================================
@@ -329,11 +362,14 @@ def check_i5(plan: Part) -> None:
                         readd(d.other, "sum", [])
 
 
-def check_plan(plan: Part, spec: BoundSpec) -> None:
-    """The invariants read on the plan alone, before it is lowered."""
+def check_plan(plan: Part, spec: BoundSpec, *, rewritten: bool = False) -> None:
+    """The invariants read on the plan alone, before it is lowered. `rewritten`: after
+    rewrite, which merges only parts it shows alike (I3 held of the plan it began from;
+    a merged part's period is both its readings')."""
     check_i1(plan, spec)
     check_i2(plan, spec)
-    check_i3(plan)
+    if not rewritten:
+        check_i3(plan)
     check_i5(plan)
     check_i6(plan)
     check_i8(plan)
@@ -410,7 +446,7 @@ def changes_meaning(n: Part) -> bool:
             or f.coverage.since is not None
             for f in n.figures
         )
-    return isinstance(n, Rank | Keep)
+    return isinstance(n, Rank | Keep | Meet)
 
 
 def keeps_null(p: BoundPredicate) -> bool:
