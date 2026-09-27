@@ -561,6 +561,32 @@ def test_keys_counted_from_one_held_by_a_part_of_their_table_join_only_where_nam
     assert ("db.player_daily", "player_id", "db.players", "player_id") in found
 
 
+def test_a_sparse_part_of_a_counted_key_is_joined_where_a_name_points_at_it():
+    """The other side of the rule above: a reference named for the sparse key (a guild's
+    log of its members) still joins it; only the values alone are no evidence."""
+    n = 60
+    players = table("players", [column("player_id", [str(i) for i in range(1, n + 1)])], rows=n)
+    in_guilds = [str(i) for i in range(3, n + 1, 3)]
+    members = table("guild_members", [column("member_id", in_guilds)], rows=len(in_guilds))
+    logs = table(
+        "guild_logs",
+        [
+            column("member_id", in_guilds[:12], counts=[3] * 12),
+            column("playtime_min", [str(i) for i in range(3, 46, 3)], counts=[2] * 15),
+        ],
+        rows=36,
+    )
+    for profile in (players, members, logs):
+        for c in profile.columns:
+            c.type = "bigint"
+    found = {
+        (r.child_table, r.pairs[0].child, r.parent_table, r.pairs[0].parent)
+        for r in discover([players, members, logs], {}, no_query, measure=False).relationships
+    }
+    assert ("db.guild_logs", "member_id", "db.guild_members", "member_id") in found
+    assert ("db.guild_logs", "playtime_min", "db.guild_members", "member_id") not in found
+
+
 def test_columns_of_two_tables_holding_the_same_values_are_one_breakdown():
     channels = ["google_ads", "meta_ads", "influencer", "organic"]
     campaigns = table(
