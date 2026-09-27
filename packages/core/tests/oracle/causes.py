@@ -159,6 +159,7 @@ READINGS = {
     "axis_own_time": "H2 a time bucket on a second date groups by the figure's own date",
     "rows_in_self_dropped": "rows_in on the counted table itself is dropped (NULL keys kept)",
     "period_on_every_date": "H2 two dates: the period is put on both date columns",
+    "missing_as_zero": "missing data shown as 0 (a snapshot bucket with no day, past the newest)",
     "target_all_partitions": "(definition) rows_in with no period reads every partition",
 }
 

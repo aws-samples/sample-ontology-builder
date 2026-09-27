@@ -57,15 +57,20 @@ NULL_KEPT = frozenset({"!=", "not in", "not like"})
 #   max and count_distinct read every day of the range: a sum adds up over days while
 #   carry-over is unknown (§3's default), a subject of any day counts once.
 LAST_DAY_AGGREGATIONS = frozenset({"count"})
-# D6 Empty cells. A calendar bucket (spine, lookback) with no rows of any figure: count,
-# count_distinct and sum are 0 (1단계: "an empty day is zero only for counts"); avg, min,
-# max are NULL. A group that has rows of another figure but none of this one (the other
-# table of a drill-across, a figure's own filter): count, count_distinct and sum are EMPTY,
-# 0 or NULL (the doc does not fix it; a full outer join gives NULL). A total with no
+# D6 Empty cells (§2.3 "빈 값과 0": missing data is not zero). A calendar bucket (spine,
+# lookback) with no rows of any figure: count, count_distinct and sum are 0 when the
+# table's data covers the bucket, NULL when it does not; avg, min, max are NULL. Coverage
+# ends at the knowledge's newest day (`latest_partition`, else `newest_date`); the model
+# has no first day, so coverage has no start in M0. A snapshot bucket holding none of its
+# days (no partition) is NULL. A moving average is NULL unless all its buckets are
+# covered. A group that has rows of another figure but none of this one (the other table
+# of a drill-across, a figure's own filter): count, count_distinct and sum are EMPTY, 0 or
+# NULL (the doc does not fix it; a full outer join gives NULL). A total with no
 # breakdown over no rows: count 0, sum EMPTY. A derived figure over an EMPTY cell is
 # computed both ways (EMPTY read as 0, and as SQL's NULL) and either is accepted.
-# D7 A funnel step is reached by the first row matching it strictly after (>) the time of
-# the row that reached the step before; a repeated step therefore needs another row.
+# D7 (§2.3 "퍼널 단계와 행") A funnel step is reached by the first row, at or after (>=)
+# the time of the row that reached the step before, that no step before picked; rows are
+# ordered by time, then by row identity (the verified key, else all columns in order).
 # Rows with a NULL subject or time take no step.
 # D8 rows_in: the counted row and the other table's rows are tied by the key of their
 # common N:1 parent (the subject). A counted row whose key has a NULL is neither present
@@ -670,6 +675,13 @@ def need_time(f: Figure) -> str:
 # ======================================================================================
 
 
+def coverage_end(t: TableKnowledge) -> date | None:
+    """D6: the newest day the knowledge says the table holds."""
+    if t.temporal_partition_keys and t.latest_partition.get(t.temporal_partition_keys[0]):
+        return day(t.latest_partition[t.temporal_partition_keys[0]])
+    return day(t.newest_date) if t.newest_date else None
+
+
 def pinned_rows(
     data: Data, table_id: str, period_on: str | None, bucketed: frozenset = frozenset()
 ) -> list[dict]:
@@ -1190,13 +1202,34 @@ def aggregated_answer(ctx: Context) -> Answer:
     def has_rows(key: tuple) -> bool:
         return any(chosen(g, key, own=False) for g in everything)
 
+    def covered(f: Figure, key: tuple) -> bool:
+        """D6: the figure's table has data for the key's bucket."""
+        if "missing_as_zero" in VARIANTS:
+            return True
+        if t_i is None or key[t_i] is None or not on_time(f):
+            return True
+        b = key[t_i]
+        within = Range(b, bucket_end(b, grain))
+        if ctx.period is not None and not lookback(key, f):
+            within = within.meet(ctx.period)
+        t = data.table(f.table)
+        day_col = snapshot_day(t)
+        if day_col is not None and _bucket_column(dims[t_i], f) == day_col:
+            return any(within.holds(day(r.get(day_col))) for r in data.rows[f.table])
+        end = coverage_end(t)
+        return end is None or b <= end
+
     def cell(f: Figure, key: tuple) -> Any:
         value = aggregate(f, chosen(f, key))
+        if f.gap is None and snapshot_day(data.table(f.table)) and not covered(f, key):
+            value = None  # D6: a snapshot bucket with none of its days
         if value is EMPTY:
             # D6: a group with rows elsewhere is 0 or NULL; a bucket of the calendar with
             # no rows at all is 0; a total over nothing counts 0 and sums to 0 or NULL.
             if not dims:
                 value = 0 if f.agg != "sum" else EMPTY
+            elif not has_rows(key) and not covered(f, key):
+                value = None
             elif not has_rows(key):
                 before_data = (
                     ctx.period is None
@@ -1428,6 +1461,12 @@ def _derived_value(d, values, key, required, t_i, grain, series, ctx, zero: bool
             v if n == 0 else series(figure, key, shift(b, grain, -n))
             for n in range(d.derive.periods)
         ]
+        if (
+            any(r is None for r in raw)
+            and figure.agg in ("count", "count_distinct", "sum")
+            and "missing_as_zero" not in VARIANTS
+        ):
+            return None  # D6: a bucket the data does not cover
         window = [x for x in (num(r) for r in raw) if x is not None]
         return _loosened(sum(window) / len(window) if window else None, raw)
     raise uncovered("derive.op", op)
@@ -1596,27 +1635,45 @@ def funnel_answer(ctx: Context) -> Answer:
         if subject is None or moment is None:
             continue
         per.setdefault(subject, []).append((moment, i, r))
+    t = data.table(fun.table)
+    identity = t.key_columns if t.key_verified and t.key_columns else [c.name for c in t.columns]
+
+    def order(item):
+        moment, _, r = item
+        return (moment, tuple((r.get(c) is None, str(r.get(c))) for c in identity))
+
     reached = [0] * len(fun.steps)
     for seq in per.values():
-        seq.sort(key=lambda x: (x[0], x[1]))
+        seq.sort(key=order)
         after: datetime | None = None
+        used: set[int] = set()
         for n, step in enumerate(fun.steps):
-            reuse = (
-                "funnel_reuse" in VARIANTS and n > 0 and step.filters != fun.steps[n - 1].filters
-            )
+            if "funnel_reuse" in VARIANTS:
+                # The compiler's reading: strictly after for a step written like the one
+                # before, at or after otherwise, and a row may take two steps.
+                strict = n > 0 and step.filters == fun.steps[n - 1].filters
+                candidates = [
+                    (m, i, r)
+                    for m, i, r in seq
+                    if after is None or m > after or (not strict and m == after)
+                ]
+            else:
+                candidates = [
+                    (m, i, r) for m, i, r in seq if (after is None or m >= after) and i not in used
+                ]
             hit = next(
                 (
-                    m
-                    for m, _, r in seq
-                    if (after is None or m > after or (reuse and m == after))
-                    and all(condition_holds(data, fun.table, r, c) for c in step.filters)
+                    (m, i)
+                    for m, i, r in candidates
+                    if all(condition_holds(data, fun.table, r, c) for c in step.filters)
                 ),
                 None,
             )
             if hit is None:
                 break
             reached[n] += 1
-            after = hit
+            after = hit[0]
+            used.add(hit[1])
     first = reached[0]
     out = [
         Row((n + 1, s.label, reached[n], (reached[n] / first) if first else None))
