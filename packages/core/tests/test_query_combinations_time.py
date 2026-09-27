@@ -330,6 +330,20 @@ def test_a_snapshot_s_users_are_not_added_up_across_its_days(asked):
         compile_spec(TAKEN, asked)
 
 
+def test_a_snapshot_s_share_refused_across_days_says_the_two_ways_to_ask_it():
+    asked = taken([USERS, derived("share", "비중")], [GRADE])
+    with pytest.raises(CompileError) as refused:
+        compile_spec(TAKEN, asked)
+    said = str(refused.value)
+    assert "(1) 기간의 마지막 날(2026-07-03) 하루로" in said and "등급별 비중" in said
+    assert "(2) base_dt을(를) 일 단위 기준으로도 넣어" in said
+    # Asked either way, it is answered: the grades of the last day, or of each day.
+    last = asked.model_copy(update={"period": Period(start=date(2026, 7, 3), end=date(2026, 7, 3))})
+    assert sorted(run(TAKEN, last, MOVED)) == [("NEW", 2, 0.666667), ("VIP", 1, 0.333333)]
+    daily = taken([USERS, derived("share", "비중", within=0)], [DAY, GRADE])
+    assert len(run(TAKEN, daily, MOVED)) == 4
+
+
 def test_a_snapshot_s_users_of_one_day_add_up_across_its_groups():
     # The newest day (7/3): u2 is a VIP, u1 and u3 are NEW.
     newest = taken([USERS, derived("share", "비중")], [GRADE], period=None)
