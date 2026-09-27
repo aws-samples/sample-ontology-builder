@@ -385,8 +385,19 @@ def post_query(
         elif d.op == "moving_average":
             if not d.periods or d.periods < 1:
                 raise CompileError(f"{m.label}: 이동 평균에는 행 수(periods)가 필요합니다.")
-            frame = rows_frame(number(d.periods - 1), "CURRENT ROW")
-            value = windowed(fragment("avg(:a)", a=of), **over(along_time=True, frame=frame))
+            average = windowed(
+                fragment("avg(:a)", a=of),
+                **over(along_time=True, frame=rows_frame(number(d.periods - 1), "CURRENT ROW")),
+            )
+            # Of as many periods as it says, or none: a calendar's first periods have fewer
+            # before them, as its first has no period before.
+            held = windowed(
+                fragment("count(*)"),
+                **over(along_time=True, frame=rows_frame(number(d.periods - 1), "CURRENT ROW")),
+            )
+            value = exp.Case(
+                ifs=[exp.If(this=exp.EQ(this=held, expression=number(d.periods)), true=average)]
+            )
         else:  # previous
             value = windowed(fragment("lag(:a)", a=of), **over(along_time=True))
         if _reads_back(d):
