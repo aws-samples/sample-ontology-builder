@@ -22,14 +22,7 @@ from knoria_core.query.plan.check import (
     check_plan,
     project_of,
 )
-from knoria_core.query.plan.cost import (
-    QUESTION_SCAN_BUDGET_BYTES,
-    Cost,
-    across_cost,
-    asked_period,
-    check_i15,
-    estimate,
-)
+from knoria_core.query.plan.cost import QUESTION_SCAN_BUDGET_BYTES, Cost, check_i15, estimate
 from knoria_core.query.plan.derived import made_after, plan_derived
 from knoria_core.query.plan.errors import PlanBug, PlanRefusal, ResolveError, Unsupported
 from knoria_core.query.plan.lower import LOOKBACK_ONLY, lower
@@ -119,21 +112,12 @@ def compile_plan(
     (every rewrite is checked with it on and off); `scan_sizes`: the bytes of one
     partition of each table (of the table when it has none), the profiles', which the
     reads are estimated with and refused over `budget_bytes` (I15)."""
-    clock = today_is or today()
-    try:
-        bound = resolve(snapshot, spec, today=clock, question=question)
-    except Unsupported as unplanned:
-        if unplanned.code == "plan.unplanned" and scan_sizes is not None:
-            # Figures of several tables (drill-across) are not planned yet; what they would
-            # read is estimated all the same, and refused before anything runs.
-            cost = across_cost(snapshot, spec, clock, scan_sizes)
-            check_i15(cost, asked_period(snapshot, spec, clock), budget_bytes)
-        raise
+    bound = resolve(snapshot, spec, today=today_is or today(), question=question)
     plan = plan_derived(bound) if made_after(bound) else plan_single(bound)
     check_plan(plan, bound)
     if rewrite:
         plan = share_scans(plan)
-        check_plan(plan, bound)
+        check_plan(plan, bound, rewritten=True)
     cost = estimate(plan, scan_sizes or {})
     check_i15(cost, bound.period, budget_bytes)
     lowered = lower(plan)

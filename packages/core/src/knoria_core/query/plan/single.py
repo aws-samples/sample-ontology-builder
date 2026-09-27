@@ -394,16 +394,16 @@ def part(spec: BoundSpec) -> tuple[Project, list[GrainKey]]:
             Output(name=k.name, label=k.label, sql_type=kind, value=k.name, source=k.source)
         )
     for m in spec.measures:
-        i = m.index
-        measures.append(_agg(f"m{i}", m, spec, apart, days, keys, axis))
-        value: str | Ratio = f"m{i}"
+        name = spec.output_of(m)
+        measures.append(_agg(name, m, spec, apart, days, keys, axis))
+        value: str | Ratio = name
         if m.divided_by is not None:
-            below = f"m{i}_below"
+            below = f"{name}_below"
             measures.append(_agg(below, m.divided_by, spec, apart, days, keys, axis, shown=False))
-            value = Ratio(f"m{i}", below)
+            value = Ratio(name, below)
         outputs.append(
             Output(
-                name=f"m{i}",
+                name=name,
                 label=m.label,
                 sql_type=_measure_type(m),
                 value=value,

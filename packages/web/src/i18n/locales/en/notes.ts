@@ -97,6 +97,8 @@ export default {
       'The size of {{table}} is unknown, so its newest day was not measured again: how far its data goes is as of analysis.',
   },
   across: {
+    dates:
+      'The figures of {{table}} were each counted by their own date and met on the time breakdown.',
     axis: '{{a}} and {{b}} were taken as the same breakdown ({{n}} values in common).',
     met: 'The figures of {{tables}} were aggregated apart and met on {{breakdown}}. A value only one side has is left empty.',
     met_along:

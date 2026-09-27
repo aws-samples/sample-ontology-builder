@@ -86,6 +86,11 @@ _KO = {
     "fill.no_time": "{dimension}: 빈 기간 채우기(fill)는 시간 단위로 나눈 기준에만 씁니다.",
     # unsupported
     "plan.unplanned": "{field}: 이 모양은 새 컴파일러가 아직 계산하지 않습니다.",
+    "across.unreachable": (
+        "{table}의 수치를 {what}(으)로 나누거나 거를 방법이 없습니다: 이어지는 조인도, 같은 값을 "
+        "가진 컬럼도 없습니다."
+    ),
+    "across.sources": "서로 다른 소스의 테이블({tables})은 한 질문에서 함께 계산하지 않습니다.",
     "date.form_unknown": "{column}의 날짜 형식을 몰라 {use}(으)로 읽을 수 없습니다.",
     "cost.over_budget": (
         "이 질문은 {tables}에서 파티션 {partitions}개, 약 {estimate}를 읽을 것으로 추정되어 "
@@ -114,6 +119,7 @@ _KO = {
     "bug.output_type": "출력 {output}의 SQL 타입이 선언({declared})과 다릅니다: {lowered}",
     "bug.combine": "합치는 계산들의 {detail}이(가) 서로 다릅니다.",
     "bug.additive": "{measure}: 더할 수 없는 값을 {what}(으)로 다시 더합니다.",
+    "bug.meet": "만나는 계산들의 {detail}이(가) 서로 다릅니다.",
     "bug.node": "{node}: {detail}",
 }
 
