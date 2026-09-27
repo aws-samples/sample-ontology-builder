@@ -133,8 +133,10 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # row among the rows the rules and conditions keep, before the period (lookback) and
 # before the breakdown. A row of NULL subject has no previous row. count counts the gaps.
 # D14 = P1 (decided) Period.column must name a time column of a measured table (a
-# parent's date is refused), and some figure must take its time from it; otherwise the
-# spec is refused (I1, M6).
+# parent's date, a date only a rows_in reads, is refused), and some figure must take its
+# time from it (a metric of its own date does not); otherwise the spec is refused (I1,
+# M6). The period means the figures' dates; the partitions are read in full (the
+# compiler's same-range pruning of another date is a pending definition, a reading).
 # D15 A question condition on a table a measure cannot reach through N:1 joins: not
 # covered (the doc does not say whether it applies to the other measures only).
 # D16 = H4 (decided) Snapshot additivity (§3): a running total along the snapshot's day of
@@ -886,7 +888,10 @@ class Presence:
             on, times = meant_date(t)
             if on is None:
                 raise uncovered("rows_in.time", f"{other}: {times}")
-        return [r for r in pinned_rows(data, other, on) if ctx.period.holds(day(r.get(on)))]
+        rows = [r for r in pinned_rows(data, other, on) if ctx.period.holds(day(r.get(on)))]
+        if "prune_by_other_date" in data.readings:
+            rows = _pruned(data, other, rows, on, ctx.period)
+        return rows
 
     def of(self, row: dict) -> bool | None:
         if (
@@ -906,6 +911,13 @@ class Presence:
             wanted = shift(bucket(d, self.rows_in.grain), self.rows_in.grain, self.rows_in.after)
             return (k, wanted) in self.later
         return k in self.keys
+
+
+def _pruned(data: Data, table_id: str, rows: list[dict], on: str | None, period: Range) -> list:
+    """Diagnosis (prune_by_other_date): the compiler's reading until the lag of partitions
+    behind dates is measured, each partition key of another date cut by the period's range."""
+    keys = [k for k in data.table(table_id).temporal_partition_keys if k != on]
+    return [r for r in rows if all(period.holds(day(r.get(k))) for k in keys)]
 
 
 def _bucketed(ctx: Context, table_id: str, time: str | None) -> frozenset:
@@ -952,6 +964,8 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
         # is that range here (D4), so every partition is read and the pin applied after.
         report = {id(r) for r in rows}
         rows = data.rows[f.table]
+    if "prune_by_other_date" in data.readings and ctx.period is not None:
+        rows = _pruned(data, f.table, rows, f.time, ctx.period)
     rows = [r for r in rows if kept_by_rules(data, f.table, r)]
     for c in spec.filters:
         if not data.reaches(f.table, c.table):

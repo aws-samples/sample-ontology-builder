@@ -81,6 +81,8 @@ export default {
     no_data: 'There is no data for {{start}}–{{end}}. The newest data is from {{newest}}.',
     whole: 'No period was given, so every period there is was read.',
     latest: 'No period was given: this is the newest data ({{latest}}).',
+    partition_other:
+      '{{table}}: its partitions ({{partition}}) were read over the same range as {{column}}, the date the period is on. Rows whose {{partition}} day differs from their {{column}} day (loaded late, for one) may be missing.',
     newest_unmeasured:
       '{{table}} is too large to measure its newest day again (about {{size}} GB to scan): how far its data goes is as of analysis.',
     newest_unsized:

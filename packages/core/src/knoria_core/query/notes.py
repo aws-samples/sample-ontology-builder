@@ -96,6 +96,10 @@ _KO = {
     ),
     "period.whole": "기간을 지정하지 않아 전체 기간을 읽었습니다.",
     "period.latest": "기간을 지정하지 않아 최신 데이터({latest}) 기준입니다.",
+    "period.partition_other": (
+        "{table}의 파티션({partition})은 기간을 건 {column}의 범위로만 읽었습니다. "
+        "{partition}의 날과 {column}의 날이 다른 행(늦게 적재된 행 등)은 빠졌을 수 있습니다."
+    ),
     "period.newest_unmeasured": (
         "{table}은(는) 커서(스캔 약 {size}GB) 최신 날짜를 새로 재지 않았습니다. "
         "데이터가 어디까지 있는지는 분석 때 기준입니다."
