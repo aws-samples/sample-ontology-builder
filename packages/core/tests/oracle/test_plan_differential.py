@@ -1,6 +1,7 @@
 """§5.2 item 2 for the plan compiler, on the shapes it plans (M1: one table and its
-parents): every generated single-table spec is a coded refusal or answers as the
-interpreter counts, and the phase 1 compiler is run on the same examples beside it.
+parents; M2: the figures made from its aggregated ones): every generated spec of those
+shapes is a coded refusal or answers as the interpreter counts, and the phase 1 compiler
+is run on the same examples beside it.
 
     KNORIA_ORACLE=1 KNORIA_ORACLE_EXAMPLES=10000 mise exec -- uv run pytest \\
         packages/core/tests/oracle/test_plan_differential.py -m oracle -s
