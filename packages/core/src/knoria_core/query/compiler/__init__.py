@@ -18,10 +18,10 @@ from knoria_core.knowledge.sql import LiteralError, row_rules, without_hidden_ru
 from knoria_core.query.compiler.across import across_query
 from knoria_core.query.compiler.fields import refuse_left_out
 from knoria_core.query.compiler.funnel import compile_funnel
-from knoria_core.query.compiler.knowledge import join_path, measure_tables
+from knoria_core.query.compiler.knowledge import join_path, kept_without_value, measure_tables
 from knoria_core.query.compiler.over import over_query
 from knoria_core.query.compiler.post import needs_post, post_query
-from knoria_core.query.compiler.result import Compiled, CompileError
+from knoria_core.query.compiler.result import Compiled, CompileError, refused_value
 from knoria_core.query.compiler.single import OneTable
 from knoria_core.query.spec import QuerySpec
 from knoria_core.sqltree import Names, render
@@ -38,10 +38,11 @@ def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
             # query without the rules only the compiler writes.
             checked = _compile(without_hidden_rules(snapshot), spec, Names())
             compiled = replace(compiled, checked_sql=checked.sql)
-        return compiled
     except LiteralError as error:
-        # A value that does not fit its column (a word for a number): sent back, not run.
-        raise CompileError(f"조건 값이 컬럼의 타입에 맞지 않습니다: {error}") from error
+        # A value that does not fit its column (a word for a number), or no value at all:
+        # sent back, not run.
+        raise refused_value(error) from error
+    return replace(compiled, notes=[*compiled.notes, *kept_without_value(snapshot, spec)])
 
 
 def _finished(built: tuple[exp.Select, Compiled]) -> Compiled:
