@@ -7,6 +7,7 @@ Not on the answer path yet: the phase 1 compiler (query/compiler) answers, and t
 is compiled beside it in tests and the oracle until the shadow run (M4).
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field, fields, replace
 from datetime import date
 from typing import Any
@@ -20,6 +21,14 @@ from knoria_core.query.plan.check import (
     check_i14,
     check_plan,
     project_of,
+)
+from knoria_core.query.plan.cost import (
+    QUESTION_SCAN_BUDGET_BYTES,
+    Cost,
+    across_cost,
+    asked_period,
+    check_i15,
+    estimate,
 )
 from knoria_core.query.plan.derived import made_after, plan_derived
 from knoria_core.query.plan.errors import PlanBug, PlanRefusal, ResolveError, Unsupported
@@ -35,6 +44,7 @@ from knoria_core.sqltree import render
 
 __all__ = [
     "LOCAL_ZONE",
+    "QUESTION_SCAN_BUDGET_BYTES",
     "PlanBug",
     "PlanCompiled",
     "PlanRefusal",
@@ -66,6 +76,8 @@ class PlanCompiled:
     # read back when they name the groups only the buckets read back hold.
     carried: tuple[str, ...] = ()
     lookback_only: str = ""
+    # What the plan reads, estimated before it runs (I15).
+    cost: Cost | None = field(default=None, compare=False, repr=False)
     plan: Plan | None = field(default=None, compare=False, repr=False)
     bound: BoundSpec | None = field(default=None, compare=False, repr=False)
 
@@ -99,16 +111,31 @@ def compile_plan(
     today_is: date | None = None,
     question: str | None = None,
     rewrite: bool = True,
+    scan_sizes: Mapping[str, int] | None = None,
+    budget_bytes: int = QUESTION_SCAN_BUDGET_BYTES,
 ) -> PlanCompiled:
     """`today_is`: the calendar's today (default: today in LOCAL_ZONE); `question`: the
     words a stated period's quote must be in; `rewrite`: off, the plan as it was made
-    (every rewrite is checked with it on and off)."""
-    bound = resolve(snapshot, spec, today=today_is or today(), question=question)
+    (every rewrite is checked with it on and off); `scan_sizes`: the bytes of one
+    partition of each table (of the table when it has none), the profiles', which the
+    reads are estimated with and refused over `budget_bytes` (I15)."""
+    clock = today_is or today()
+    try:
+        bound = resolve(snapshot, spec, today=clock, question=question)
+    except Unsupported as unplanned:
+        if unplanned.code == "plan.unplanned" and scan_sizes is not None:
+            # Figures of several tables (drill-across) are not planned yet; what they would
+            # read is estimated all the same, and refused before anything runs.
+            cost = across_cost(snapshot, spec, clock, scan_sizes)
+            check_i15(cost, asked_period(snapshot, spec, clock), budget_bytes)
+        raise
     plan = plan_derived(bound) if made_after(bound) else plan_single(bound)
     check_plan(plan, bound)
     if rewrite:
         plan = share_scans(plan)
         check_plan(plan, bound)
+    cost = estimate(plan, scan_sizes or {})
+    check_i15(cost, bound.period, budget_bytes)
     lowered = lower(plan)
     hidden = any(f.hidden for f in _filters(plan))
     checked = lower(plan, drop_hidden=True) if hidden else None
@@ -118,6 +145,8 @@ def compile_plan(
     check_i14(shown, lowered)
     said = derive_notes(plan, bound)
     check_i12(plan, said.noted)
+    if scan_sizes is not None and cost.unsized:
+        said.notes.append(note("scan.unsized", tables=", ".join(cost.unsized)))
     tree = describe(plan)
     dims = {d.index: d for d in bound.dimensions}
     spine = next((n for n in walk(plan) if isinstance(n, TimeSpine)), None)
@@ -136,6 +165,7 @@ def compile_plan(
         newest_kept=_newest_kept(plan),
         carried=shown.carried,
         lookback_only=str(spine.start) if spine and spine.read_back and shown.carried else "",
+        cost=cost,
         plan=plan,
         bound=bound,
     )

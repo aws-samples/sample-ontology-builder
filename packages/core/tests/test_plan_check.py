@@ -496,6 +496,11 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
         _refusal(spec(measures=[amount(gap=Gap(by="ordered_on", per="user_id"))])),
         *_derived_refusals(),
         _refusal(
+            spec(measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON})),
+            scan_sizes={"dw.orders": 1024**3},
+            budget_bytes=1024**2,
+        ),
+        _refusal(
             spec(
                 measures=[Measure(table="dw.monthly", aggregation="count", label="x")], period=JULY
             ),
