@@ -613,3 +613,6 @@
 | us-east-1 CDK 부트스트랩(CDKToolkit) | CloudFront용 WAF는 us-east-1에만 만들 수 있음 | – |
 | 첫 Edge/App 배포만 `--require-approval never` | 보안 diff를 검토 세션이 확인: 크로스 리전 export 커스텀 리소스 Role 2개와 `/cdk/exports/*` SSM 권한뿐 | – |
 | 태그: `deployed-app`은 1시간 점검 뒤 efdeeb4로. 되돌리기 전용 `rollback-target` = a7d64f8, 이전 배포 `candidate-20260927` = 53794e8, `candidate-20260928` = 55d9439 | 되돌릴 목표를 SHA로 분명히 | – |
+| e561401 배포(cand-versions + deletion + CSP report-uri, 17:29–17:38Z). Edge, App, Data 순서 | 게이트 통과. App은 broadening 한 줄 때문에 한 번만 `--require-approval never`: `+ arn:aws:athena:ap-northeast-2:111122223333:workgroup/knoria Allow athena:BatchGetQueryExecution, athena:ListQueryExecutions → text2sql-api-role`(deletion 검토에서 본 IAM 그대로). Data는 data-diff-check "lifecycle rules only" | `mise run rollback-to <deployed-app> <tree>` |
+| 삭제된 프로젝트 2개의 남은 데이터 삭제(객체 버전 2, 삭제 마커 2, 6 B). 어느 프로젝트의 것인지 모르는 athena-results 2개(74 B)는 유지 | 직전 드라이런 매니페스트가 앞선 보고와 같음을 확인한 뒤 `delete-leftovers --confirm`. 로그는 docs/local/deletion-log-2026-09-28.jsonl | 없음(영구 삭제) |
+| 절차: `--require-approval never`를 쓰기 전에는 늘 그 보안 diff를 이 표에 붙인다 | 사람이 없는 동안의 예외는 기록이 곧 승인 | – |
