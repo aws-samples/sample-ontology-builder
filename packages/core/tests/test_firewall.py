@@ -179,3 +179,35 @@ def test_a_column_is_not_made_readable_by_naming_its_output_after_itself():
             guard_sql(sql, ROWS)
     # An output alias is read where it may be: ordering by it.
     guard_sql("SELECT amt AS secret FROM dw.sales ORDER BY secret", ROWS)
+
+
+NESTED = {"dw.users": {"id", "name", "secret"}, "dw.orders": {"id", "user_id", "amt"}}
+NO_SECRET = DataScope(denied_columns=frozenset({"dw.users.secret"}))
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # A deeper level's alias or column list does not stand for anything at the level
+        # above it: u.secret there is the outer users table's.
+        "SELECT count(*) FROM dw.users u WHERE EXISTS (SELECT 1 FROM dw.orders o "
+        "WHERE u.secret LIKE 'a%' AND EXISTS (SELECT 1 FROM (SELECT 1 AS z) u))",
+        "SELECT count(*) FROM dw.users u WHERE EXISTS (SELECT 1 FROM dw.orders o "
+        "WHERE u.secret LIKE 'a%' AND EXISTS (SELECT 1 FROM dw.orders u))",
+        "SELECT count(*) FROM dw.users u WHERE EXISTS (SELECT 1 FROM dw.orders o "
+        "WHERE secret LIKE 'a%' AND EXISTS (SELECT 1 FROM (VALUES 1) AS v(secret)))",
+    ],
+)
+def test_a_name_made_deeper_does_not_hide_the_outer_table_s_column(sql):
+    with pytest.raises(Refused):
+        guard_sql(sql, NESTED, NO_SECRET)
+
+
+def test_a_column_no_query_level_reads_is_refused():
+    # A table function's query is text no level of the statement reads.
+    with pytest.raises(Refused):
+        guard_sql(
+            "SELECT * FROM TABLE(system.query(query => 'SELECT secret FROM users'))",
+            NESTED,
+            NO_SECRET,
+        )

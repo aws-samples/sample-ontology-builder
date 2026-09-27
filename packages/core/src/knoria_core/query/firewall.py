@@ -148,6 +148,10 @@ def _level(at: Scope, known: dict[str, str]) -> _Level:
         if isinstance(query, exp.Query):
             made |= {n.lower() for n in query.named_selects}
     for alias in at.expression.find_all(exp.TableAlias):
+        # Only what this level names itself: an alias or a column list a deeper level
+        # defines stands for nothing here.
+        if not _owned(alias, at.expression):
+            continue
         if alias.name and alias.name.lower() not in tables:
             derived.add(alias.name.lower())
         made |= {c.name.lower() for c in alias.columns}
@@ -206,6 +210,7 @@ def _check_columns(
         if denied[table] or table in scope.no_star:
             raise Refused(f"{table}의 행 전체는 읽지 않습니다.")
 
+    read: set[int] = set()
     for level in scopes:
         chain: list[_Level] = []
         at: Scope | None = level
@@ -237,13 +242,20 @@ def _check_columns(
                     for table in holders:
                         column_of(table, name)
         for column in root.find_all(exp.Column):
-            if isinstance(column.this, exp.Star) or not _owned(column, root):
+            if not _owned(column, root) or id(column) in read:
+                continue
+            read.add(id(column))
+            if isinstance(column.this, exp.Star):
                 continue
             parts = [p.name.lower() for p in column.parts]
             if any(p.startswith("$") for p in parts):
                 raise Refused("파일의 숨은 컬럼($path 등)은 읽지 않습니다.")
             aliases = set() if _in_projection(column, root) else here.outputs
             _resolve(parts, chain, aliases, columns, column_of, whole_row)
+    # Every column of the statement was read by exactly one of its levels: one no level
+    # reads (inside a construct the scopes do not reach) is not let through unchecked.
+    if any(id(c) not in read for c in statement.find_all(exp.Column)):
+        raise Refused("SQL의 일부 컬럼이 어느 쿼리 단계에 속하는지 읽지 못했습니다.")
 
 
 def _resolve(parts, chain, aliases, columns, column_of, whole_row) -> None:
