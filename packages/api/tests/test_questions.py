@@ -384,6 +384,7 @@ def test_sql_that_writes_or_reads_beyond_the_knowledge_never_reaches_the_source(
     table = ROWS_METRIC.rsplit(".", 1)[0]
     run = runner.sql_runner(project_id, snapshot)
     source_queries.sql.clear()
+    source_queries.limits.clear()
     for sql in [f"DROP TABLE {table}", "SELECT * FROM information_schema.tables"]:
         with pytest.raises(QueryFailed):
             run(table, sql)
@@ -393,6 +394,23 @@ def test_sql_that_writes_or_reads_beyond_the_knowledge_never_reaches_the_source(
     assert source_queries.sql == []
     run(table, f"SELECT count(*) FROM {table}")
     assert len(source_queries.sql) == 1
+    # A query asked to stay within fewer bytes (a check of an answer) is stopped there.
+    run(table, f"SELECT count(*) FROM {table}", max_scanned_bytes=4096)
+    assert source_queries.limits == [None, 4096]
+
+
+def test_a_query_asked_to_stay_within_fewer_bytes_keeps_the_question_limit_too(monkeypatch):
+    from knoria_api import analysis
+
+    asked = []
+    monkeypatch.setattr(
+        analysis, "source_query", lambda source, consume, limit=None: asked.append(limit)
+    )
+    capped = analysis.capped_query(20)
+    capped("source", print)
+    capped("source", print, 4)
+    capped("source", print, 40)
+    assert asked == [20, 4, 20]
 
 
 def test_owners_decide_what_of_the_data_each_member_reads(

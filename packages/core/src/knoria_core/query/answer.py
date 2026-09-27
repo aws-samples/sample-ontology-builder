@@ -155,7 +155,7 @@ def _by_spec(
         result.elapsed_ms["query"] = int((time.monotonic() - started) * 1000)
         own, said = answer_rows(compiled, rows.rows)
         rows = replace(rows, rows=own)
-        none = _picked_none(compiled, rows.rows, len(spec.measures), run_sql)
+        none = _picked_none(compiled, rows, len(spec.measures), run_sql)
         if none:
             # A date picked among no row leaves every row without one: not an answer of
             # empty values, but a spec to read again with the conditions that chose none.
@@ -290,23 +290,33 @@ def _fell(kind: str, reason: str, *, shape: str = "", sql: str = "") -> Fallthro
 
 def _picked_none(
     compiled: Compiled,
-    rows: Sequence[Sequence[str | None]],
+    ran: QueryResult,
     measures: int,
     run_sql: Callable[..., QueryResult],
 ) -> str | None:
     """Why no date could be picked, when the answer's rows say nothing of some figure (no
     rows, or it is empty or 0 in all of them) and a date it picks among another table's
     rows has no row to be picked from (compiled.points); None otherwise. A check that
-    fails to run is no reason."""
-    if not compiled.points or not _says_nothing(rows, measures):
+    fails to run is no reason.
+
+    A check reads the rows the answer's own pick read (the same table, conditions and
+    rules, fewer columns): it scans no more than the answer did, and is stopped past it."""
+    if not compiled.points or not _says_nothing(ran.rows, measures):
         return None
+    limit = {"max_scanned_bytes": ran.scanned_bytes} if ran.scanned_bytes else {}
     for point in compiled.points:
         checked = [point.checked_sql] if point.checked_sql else []
         try:
-            found = run_sql(point.table, point.sql, *checked)
+            found = run_sql(point.table, point.sql, *checked, **limit)
         except QueryFailed:
             log.warning("point check failed: %s", point.table)
             continue
+        log.info(
+            "point check %s scanned %d bytes (answer %d)",
+            point.table,
+            found.scanned_bytes,
+            ran.scanned_bytes,
+        )
         if not found.rows or found.rows[0][0] in (None, "0"):
             return point.said.text
     return None

@@ -5,7 +5,9 @@ beside a breakdown by the partition key, the time axis of figures met across tab
 periods before a table's first partition, and specs that ask what cannot be counted.
 """
 
+import logging
 import sys
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -658,3 +660,29 @@ def test_a_snapshot_s_group_of_no_row_on_the_last_day_is_still_a_group_of_0():
     rows = {"s.tiers": [("2026-07-01", "a", "gold"), ("2026-07-02", "b", "silver")]}
     # Counted on the period's last day, grouped over every day's rows.
     assert sorted(run(snapshot([tiers]), spec, rows)) == [("gold", 0), ("silver", 1)]
+
+
+def test_a_date_picked_among_no_row_is_checked_within_what_the_answer_scanned(caplog):
+    """The check runs only when an answer says nothing; it reads a part of what the
+    answer's own pick read, so it may not scan more than the answer did."""
+    duck = on_duck(MEMBERS_SHOP, MEMBER_ROWS)
+    calls = []
+
+    def run_sql(table: str, sql: str, *checked: str, max_scanned_bytes: int | None = None):
+        found = duck(table, sql, *checked)
+        calls.append(max_scanned_bytes)
+        return replace(found, scanned_bytes=4096 if max_scanned_bytes is None else 512)
+
+    model = Retrying(_after_first("promotion"), _after_first("promo"))
+    with caplog.at_level(logging.INFO, logger="knoria_core.query.answer"):
+        answer(
+            "이벤트 뒤 7일 안의 주문",
+            MEMBERS_SHOP,
+            client=model,
+            model_id="m",
+            run_sql=run_sql,
+            today=date(2026, 9, 28),
+        )
+    # The answer, its check (capped at the answer's 4096 bytes), the answer read again.
+    assert calls == [None, 4096, None]
+    assert "point check s.events scanned 512 bytes (answer 4096)" in caplog.text
