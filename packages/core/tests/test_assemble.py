@@ -99,3 +99,44 @@ def test_a_tables_knowledge_holds_the_profiled_bytes_of_one_partition():
     assert table.partition_bytes == 2048
     [unsized] = assembled(profile.model_copy(update={"partition_bytes": None}), ["amount"]).tables
     assert unsized.partition_bytes is None
+
+
+def test_a_table_the_model_named_nothing_is_named_by_its_own_name_not_a_sentence():
+    from datetime import UTC, datetime
+
+    from knoria_core.analysis.interpret import InterpretationResult, TableInterpretation
+    from knoria_core.knowledge.assemble import assemble
+    from knoria_core.sources.catalog import Catalog, Column, Table
+
+    profile = TableProfile(database="d", table="sales_txn", status="profiled")
+    table = Table(database="d", name="sales_txn", columns=[Column(name="n", type="string")])
+
+    def named(label, description):
+        meaning = TableInterpretation(
+            label=label,
+            description=description,
+            role="event",
+            grain="1건",
+            grain_columns=[],
+            concepts=[],
+            columns=[],
+        )
+        result = InterpretationResult(
+            database="d", table="sales_txn", status="interpreted", interpretation=meaning
+        )
+        [known] = assemble(
+            project_id="p",
+            version=1,
+            source_id="s",
+            run_id="r",
+            catalog=Catalog(captured_at=datetime.now(UTC), databases=["d"], tables=[table]),
+            profiles={"d.sales_txn": profile},
+            relationships=[],
+            interpretations={"d.sales_txn": result},
+        ).tables
+        return known.label
+
+    assert named("매출 거래", "게임별 결제 거래 한 건씩.") == "매출 거래"
+    assert named("", "매출 거래 — 게임별 결제 거래 한 건씩.") == "매출 거래"
+    sentence = "게임별 결제 트랜잭션 건별 매출 데이터. 결제일시, 결제금액을 담는다."
+    assert named("", sentence) == "sales_txn"
