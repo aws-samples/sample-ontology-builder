@@ -200,6 +200,10 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                 named = m.table.label or m.table.name
                 newest = str(n.empty.past_data)
                 said.add(n, note("empty.after_newest", table=named, newest=newest))
+            if n.empty.before_data is not None:
+                named = m.table.label or m.table.name
+                earliest = str(n.empty.before_data)
+                said.add(n, note("empty.before_earliest", table=named, earliest=earliest))
             if isinstance(n, TimedAgg) and n.period is not None:
                 said.add(n, note("measure.period_on", measure=m.label, column=n.time_dim.label))
             if isinstance(n, TimedAgg) and n.pick is not None:
@@ -280,8 +284,12 @@ def _spine_notes(said: Said, spine: TimeSpine, spec: BoundSpec) -> None:
         named = f.table.label or f.table.name
         if f.coverage.taken is not None:
             said.add(spine, note("empty.snapshot", table=named))
-        elif f.coverage.until is not None:
+        if f.coverage.until is not None:
             said.add(spine, note("empty.after_newest", table=named, newest=str(f.coverage.until)))
+        if f.coverage.since is not None:
+            said.add(
+                spine, note("empty.before_earliest", table=named, earliest=str(f.coverage.since))
+            )
 
 
 def _signed(days: int) -> str:

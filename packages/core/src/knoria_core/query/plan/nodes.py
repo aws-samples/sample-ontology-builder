@@ -243,6 +243,11 @@ class Empty:
     # The question's period runs past the data's newest day: a value there is NULL, and
     # the answer says so.
     past_data: date | None = None
+    # The first bucket the data covers (the bucket of its first partition): a bucket
+    # before it is NULL, and `before_data` (that first day, when the period reads before
+    # it) is said.
+    covered_from: date | None = None
+    before_data: date | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -395,13 +400,16 @@ class Combine(Part):
 
 @dataclass(frozen=True)
 class Coverage:
-    """How far a figure's data covers the calendar (§2.3 empty values): up to the bucket
-    of `until` (the data's newest day; None: every bucket), or, for a snapshot read along
-    its day (`taken`), the buckets holding a day it was taken on within `days`."""
+    """How far a figure's data covers the calendar (§2.3 empty values): from the bucket of
+    `since` (its first partition) to the bucket of `until` (the data's newest day; None:
+    no end), or, for a snapshot read along its day (`taken`), the buckets holding a day
+    it was taken on within `days`."""
 
     until: date | None = None
     taken: BoundColumn | None = None
     days: tuple[tuple[date, date], ...] = ()
+    # The data's first day (its first partition): a bucket ending before it is not covered.
+    since: date | None = None
 
 
 @dataclass(frozen=True)

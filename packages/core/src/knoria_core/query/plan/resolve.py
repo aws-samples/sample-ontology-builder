@@ -170,6 +170,15 @@ def newest_day(table: TableKnowledge) -> date | None:
     return _day(table.newest_date) if table.newest_date else None
 
 
+def earliest_day(table: TableKnowledge) -> date | None:
+    """The first day the table holds, when its first dated partition is known."""
+    for key in table.temporal_partition_keys:
+        found = _day(table.earliest_partition.get(key, ""))
+        if found:
+            return found
+    return None
+
+
 def bound_table(table: TableKnowledge) -> BoundTable:
     return BoundTable(
         id=table.id,
@@ -181,6 +190,7 @@ def bound_table(table: TableKnowledge) -> BoundTable:
         latest=tuple(table.latest_partition.items()),
         newest=newest_day(table),
         knowledge=table,
+        earliest=earliest_day(table),
     )
 
 
@@ -691,6 +701,7 @@ def _period(
         if start > end:
             raise ResolveError("period.order", start=str(start), end=str(end))
     named = _named_column(snapshot, spec, [t.id for t in counted])
+    firsts = [earliest_day(t) for t in counted]
     return BoundPeriod(
         start=start,
         end=end,
@@ -699,6 +710,7 @@ def _period(
         relative=relative,
         covered_until=covered,
         column=named,
+        covered_from=max(firsts) if firsts and all(firsts) else None,  # type: ignore[type-var]
     )
 
 

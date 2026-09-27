@@ -47,6 +47,8 @@ class BoundTable:
     # The newest day the table holds (its newest partition's, else its time column's).
     newest: date | None
     knowledge: TableKnowledge = field(compare=False, repr=False)
+    # The first day it holds, when its first dated partition is known.
+    earliest: date | None = None
 
     @property
     def day_key(self) -> str | None:
@@ -231,6 +233,8 @@ class BoundPeriod:
     covered_until: date | None  # the newest day the tables read hold (None: not known)
     column: BoundColumn | None = None  # Period.column
     relative: RelativePeriod | None = None  # as it was asked, when relative
+    # The first day the tables read all hold (their first partitions'; None: not known).
+    covered_from: date | None = None
 
 
 @dataclass(frozen=True)

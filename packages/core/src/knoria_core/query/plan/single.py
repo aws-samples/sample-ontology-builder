@@ -57,6 +57,7 @@ from knoria_core.query.plan.nodes import (
     TotalOrder,
     Within,
 )
+from knoria_core.query.plan.periods import bucket_start
 from knoria_core.query.plan.resolve import bound_column
 from knoria_core.query.spec import ROWS_SHOWN
 
@@ -229,20 +230,29 @@ def _empty(
     """§2.3 empty values and 0, for an adding figure: 0 where the data covers its group,
     NULL where it does not."""
     until = period.covered_until if period is not None else None
+    since = period.covered_from if period is not None else None
     past = until if period is not None and until is not None and until < period.end else None
+    before = since if period is not None and since is not None and period.start < since else None
     if m.agg not in _ADDING:
-        return Empty(covered=False, past_data=past)
+        return Empty(covered=False, past_data=past, before_data=before)
     if axis is not None:
         snapshot_day = m.table.day_key is not None and axis.column.name == m.table.day_key
+        assert axis.grain is not None
+        first = bucket_start(since, axis.grain) if since is not None and before else None
         return Empty(
             bucket=axis.name,
             covered_until=None if snapshot_day else until,
+            covered_from=None if snapshot_day else first,
             dated=(axis.name,),
             past_data=past,
+            before_data=before,
         )
     dated = tuple(k.name for k in keys if k.grain)
-    if period is not None and until is not None:
-        return Empty(covered=period.start <= until, dated=dated, past_data=past)
+    if period is not None and (until is not None or since is not None):
+        covered = (until is None or period.start <= until) and (
+            since is None or period.end >= since
+        )
+        return Empty(covered=covered, dated=dated, past_data=past, before_data=before)
     return Empty(dated=dated)
 
 

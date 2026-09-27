@@ -395,7 +395,9 @@ def changes_meaning(n: Part) -> bool:
             return True
         p = n.predicate
         return isinstance(p, BoundPredicate) and keeps_null(p)
-    if isinstance(n, TimedAgg | TimelessAgg) and n.empty.past_data is not None:
+    if isinstance(n, TimedAgg | TimelessAgg) and (
+        n.empty.past_data is not None or n.empty.before_data is not None
+    ):
         return True
     if isinstance(n, TimedAgg):
         return n.pick is not None or n.period is not None
@@ -403,7 +405,10 @@ def changes_meaning(n: Part) -> bool:
         # Buckets read back before the question's, a snapshot's days without one, the
         # buckets after the data's newest day.
         return n.read_back or any(
-            f.coverage.taken is not None or f.coverage.until is not None for f in n.figures
+            f.coverage.taken is not None
+            or f.coverage.until is not None
+            or f.coverage.since is not None
+            for f in n.figures
         )
     return isinstance(n, Rank | Keep)
 
