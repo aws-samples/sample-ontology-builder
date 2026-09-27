@@ -9,6 +9,8 @@
     uv run python scripts/knoria_ops.py evaluate <project_id> <cases.jsonl> [--out results.json]
         [--version <n>]
     uv run python scripts/knoria_ops.py probe <project_id> [--out r.json] [--version <n>]
+    uv run python scripts/knoria_ops.py replay <report.json> [--version <n>] [--cases c.jsonl]
+        [--out replay.json]
     uv run python scripts/knoria_ops.py versions <project_id>
     uv run python scripts/knoria_ops.py diff-versions <project_id> <a> <b>
     uv run python scripts/knoria_ops.py promote <project_id> <version> --reason "<why>"
@@ -18,6 +20,12 @@
     uv run python scripts/knoria_ops.py accept-proposal <project_id> <metric_id> [--by <who>]
     uv run python scripts/knoria_ops.py golden-capture <project_id>... --out <capture.jsonl>
     uv run python scripts/knoria_ops.py document <project_id> <file> [--by <sub>]
+
+replay compiles the QuerySpecs an evaluation (or probe) report kept with the deployed
+code, over the knowledge version the report read (or --version), runs them read-only
+within the question scan limit, and compares each with the recorded answer and the gold
+run now: "same spec, different result" is what changed since the report. A report that
+kept no gold SQL takes it from --cases.
 
 A candidate (analyze --candidate) is published beside the active version: questions keep
 the active one while evaluate/probe --version read the candidate. promote makes it active
@@ -71,6 +79,34 @@ def load_deployed_settings() -> None:
         "Variables"
     ]
     os.environ.update({k: v for k, v in env.items() if k.startswith("KNORIA_")})
+
+
+def _mark(value) -> str:
+    return "-" if value is None else ("=" if value else "X")
+
+
+def replay_lines(report: dict) -> str:
+    """A replay per case: spec hash, SQL and result as recorded (= same, X differs, -
+    unknown), the gold now, and what it scanned."""
+    lines = ["spec sql result gold | id                         status          bytes"]
+    for case in report["cases"]:
+        scanned = case["answer_scanned_bytes"] + case["gold_scanned_bytes"]
+        marks = [_mark(case[k]) for k in ("same_spec", "same_sql", "same_result")]
+        gold = "-" if case["match"] is None else ("O" if case["match"] else "X")
+        lines.append(
+            f"  {marks[0]}   {marks[1]}    {marks[2]}     {gold}  | {case['id']:<26} "
+            f"{case['status']:<15} {scanned / 1e6:>9.1f} MB {case['message'][:60]}"
+        )
+    scanned = report["scanned_bytes"]
+    lines.append(
+        f"same spec, different result: {report['same_spec_different_result']}"
+        f" of {len(report['cases'])}"
+        f" (knowledge v{report['knowledge_version']}, {report.get('key', '')})"
+    )
+    lines.append(
+        f"Scanned: answers {scanned['answer'] / 1e9:.3f} GB, gold {scanned['gold'] / 1e9:.3f} GB"
+    )
+    return "\n".join(lines)
 
 
 def main() -> None:
@@ -134,6 +170,11 @@ def main() -> None:
             decide.add_argument(
                 "--force", action="store_true", help="drop versions published since it was made"
             )
+    replaying = commands.add_parser("replay")
+    replaying.add_argument("report")
+    replaying.add_argument("--version", type=int, help="default: the version the report read")
+    replaying.add_argument("--cases", help="the cases' gold SQL, for a report without it")
+    replaying.add_argument("--out")
     listing = commands.add_parser("versions")
     listing.add_argument("project_id")
     differ = commands.add_parser("diff-versions")
@@ -141,6 +182,36 @@ def main() -> None:
     differ.add_argument("before", type=int)
     differ.add_argument("after", type=int)
     args = parser.parse_args()
+
+    if args.command == "replay":
+        from knoria_api.replay import cases_of
+
+        with open(args.report, encoding="utf-8") as found:
+            recorded = json.load(found)
+        gold = {}
+        if args.cases:
+            with open(args.cases, encoding="utf-8") as lines:
+                gold = {
+                    c["id"]: c.get("gold_sql", "")
+                    for c in (json.loads(line) for line in lines if line.strip())
+                }
+        cases = [c.model_dump(mode="json") for c in cases_of(recorded, gold)]
+        version = args.version or recorded["knowledge_version"]
+        report = invoke(
+            deployed_function("AnalysisWorker"),
+            {
+                "action": "replay",
+                "project_id": recorded["project_id"],
+                "version": version,
+                "cases": cases,
+                "replayed": recorded.get("key") or args.report,
+            },
+        )
+        if args.out:
+            with open(args.out, "w", encoding="utf-8") as out:
+                json.dump(report, out, ensure_ascii=False, indent=1)
+        print(replay_lines(report))
+        return
 
     if args.command in ("promote", "discard"):
         decided = invoke(

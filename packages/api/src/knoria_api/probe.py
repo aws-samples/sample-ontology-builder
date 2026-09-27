@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from knoria_api.questions import QuestionRunner
 from knoria_core.query.intent import catalog
 from knoria_core.query.shapes import SHAPES, write_probes
-from knoria_core.query.spec import QuerySpec
+from knoria_core.query.spec import QuerySpec, spec_hash
 
 
 class ShapeResult(BaseModel):
@@ -25,6 +25,7 @@ class ShapeResult(BaseModel):
     rows: int = 0
     # The QuerySpec it was read as: what a reading that changes between runs changed.
     spec: QuerySpec | None = None
+    spec_hash: str = ""
 
 
 class ProbeReport(BaseModel):
@@ -82,6 +83,7 @@ def probe(
             sql=found.sql,
             rows=len(found.rows),
             spec=found.spec,
+            spec_hash=spec_hash(found.spec) if found.spec else "",
         )
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
