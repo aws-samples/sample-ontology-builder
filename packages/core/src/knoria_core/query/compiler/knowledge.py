@@ -3,7 +3,6 @@ the joins between tables, time columns, labels, and how another table's rows bel
 the counted rows' subject."""
 
 import re
-from collections import deque
 from datetime import date
 
 from sqlglot import exp
@@ -15,7 +14,7 @@ from knoria_core.knowledge.model import (
     TableKnowledge,
 )
 from knoria_core.knowledge.sql import condition
-from knoria_core.query.compiler.result import CompileError
+from knoria_core.query.compiler.result import AmbiguousPath, CompileError
 from knoria_core.query.spec import Condition, Measure, QuerySpec
 from knoria_core.sqltree import column as col
 
@@ -63,30 +62,83 @@ def measure_tables(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[str]:
     return list(dict.fromkeys(tables))
 
 
+# Chains of joins looked at, at most, to choose one: beyond them the knowledge is too
+# tangled to choose by measurement.
+_MOST_CHAINS = 64
+
+
 def join_path(snapshot: KnowledgeSnapshot, start: str, goal: str) -> list[JoinKnowledge]:
-    """Shortest chain of N:1 joins from `start` to `goal`."""
+    """The chain of N:1 joins from `start` to `goal` a figure follows: the shortest, and
+    among the shortest the one whose weakest join was measured strongest (the share of
+    child rows that found their parent). Never the one that happens to sort first: two
+    chains standing equal are not chosen between, and the refusal names them.
+    """
     if start == goal:
         return []
     outgoing: dict[str, list[JoinKnowledge]] = {}
     for join in snapshot.joins:
         outgoing.setdefault(join.child_table, []).append(join)
-    queue: deque[tuple[str, list[JoinKnowledge]]] = deque([(start, [])])
-    seen = {start}
-    while queue:
-        table, path = queue.popleft()
-        for join in outgoing.get(table, []):
-            if join.parent_table in seen:
-                continue
-            if join.parent_table == goal:
-                return [*path, join]
-            seen.add(join.parent_table)
-            queue.append((join.parent_table, [*path, join]))
-    raise CompileError(f"{start}에서 {goal}(으)로 이어지는 확인된 조인이 없습니다.")
+    # Breadth first, keeping every join that reaches a table at its shortest distance.
+    distance = {start: 0}
+    arriving: dict[str, list[JoinKnowledge]] = {}
+    frontier = [start]
+    while frontier and goal not in distance:
+        reached: list[str] = []
+        for table in frontier:
+            for join in outgoing.get(table, []):
+                parent = join.parent_table
+                if parent not in distance:
+                    distance[parent] = distance[table] + 1
+                    reached.append(parent)
+                if distance[parent] == distance[table] + 1:
+                    arriving.setdefault(parent, []).append(join)
+        frontier = reached
+    if goal not in distance:
+        raise CompileError(f"{start}에서 {goal}(으)로 이어지는 확인된 조인이 없습니다.")
+
+    def chains(table: str) -> list[list[JoinKnowledge]]:
+        if table == start:
+            return [[]]
+        found = []
+        for join in arriving.get(table, []):
+            for chain in chains(join.child_table):
+                found.append([*chain, join])
+                if len(found) > _MOST_CHAINS:
+                    return found
+        return found
+
+    def strength(chain: list[JoinKnowledge]) -> float:
+        return min((j.coverage or 0.0) for j in chain)
+
+    ranked = sorted(chains(goal), key=strength, reverse=True)
+    best = [c for c in ranked if strength(c) == strength(ranked[0])]
+    if len(best) > 1:
+        said = ", ".join(
+            " → ".join(
+                [start, *(f"{j.parent_table}({'+'.join(c for c, _ in j.pairs)})" for j in c)]
+            )
+            for c in best[:4]
+        )
+        through = sorted({c[0].parent_table for c in best if len(c) > 1})
+        choose = (
+            f" 어느 쪽인지 {', '.join(through)}의 컬럼으로 나누거나 조건을 걸어 정해 주세요."
+            if through
+            else " 지식에서 맞지 않는 조인을 빼 주세요."
+        )
+        raise AmbiguousPath(
+            f"{start}에서 {goal}(으)로 가는 조인 경로가 여럿이고 측정으로 가려지지 "
+            f"않습니다: {said}.{choose}"
+        )
+    return best[0]
 
 
 def reaches(snapshot: KnowledgeSnapshot, start: str, goal: str) -> bool:
+    """Whether a chain of joins leads there; one reached two ways alike is not guessed
+    at, and says so (AmbiguousPath)."""
     try:
         join_path(snapshot, start, goal)
+    except AmbiguousPath:
+        raise
     except CompileError:
         return False
     return True

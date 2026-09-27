@@ -9,6 +9,11 @@ class CompileError(ValueError):
     """The spec cannot be compiled; the message says why, for the user."""
 
 
+class AmbiguousPath(CompileError):
+    """Two chains of joins lead to a table and nothing measured tells them apart: the
+    table is reached, but which way is the spec's to say."""
+
+
 @dataclass
 class Compiled:
     sql: str

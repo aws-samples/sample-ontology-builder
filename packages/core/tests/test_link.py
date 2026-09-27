@@ -1,3 +1,5 @@
+import re
+
 import sqlglot
 
 from knoria_core.analysis.athena import QueryResult
@@ -120,7 +122,7 @@ def test_codes_of_one_group_in_a_dictionary_table():
     def query(sql):
         if sql.startswith("SELECT CAST"):
             return QueryResult(["group_id", "code", "label"], rows, 0)
-        return QueryResult([], [["0"] * 8], 0)
+        return QueryResult([], [["0"] * 10], 0)
 
     rels = discover([dictionary, fact], {}, query).relationships
     [scoped] = [r for r in rels if r.parent_conditions]
@@ -203,7 +205,10 @@ def test_a_key_that_repeats_across_games_joins_together_with_the_game():
         if sql.startswith("SELECT CAST"):
             return QueryResult([], [], 0)
         repeats = "1" if "concat_ws" in sql else "2"
-        return QueryResult([], [["100", "51", "100", "10", "100", repeats, "10", "0"]], 0)
+        duplicated = "1" if repeats == "2" else "0"
+        return QueryResult(
+            [], [["100", "51", "100", "10", "100", repeats, "10", "0", repeats, duplicated]], 0
+        )
 
     rels = [r for r in discover([products, sales], {}, query).relationships]
     joins = [r for r in rels if r.status == "join" and r.child_table == "db.sales"]
@@ -334,7 +339,7 @@ def test_a_small_dated_dimension_is_read_as_a_dictionary_of_its_newest_day():
         asked.append(sql)
         if sql.startswith("SELECT CAST"):
             return QueryResult(["dim_type", "dim_cd", "dim_nm"], rows, 0)
-        return QueryResult([], [["0"] * 8], 0)
+        return QueryResult([], [["0"] * 10], 0)
 
     # A pinned partition's filter, as profile.partition_filter writes it.
     filters = {"db.svc_dim": " WHERE \"dt\" = '2026-09-01'"}
@@ -421,12 +426,13 @@ def test_integer_keys_counted_from_one_join_only_where_their_names_point():
 
     from knoria_core.analysis.link import names_agree
 
-    def col(name, table_name):
-        return type("C", (), {"name": name, "table": table_name})()
+    def col(name, table_name, unique=False):
+        return type("C", (), {"name": name, "table": table_name, "unique": unique})()
 
     assert names_agree(col("buyer_player_id", "t"), col("player_id", "players"))
     assert names_agree(col("guild_member_id", "t"), col("id", "guild_members"))
-    assert not names_agree(col("id", "guild_members"), col("id", "player_daily"))
+    # Two tables' own keys: each its own table's row number.
+    assert not names_agree(col("id", "guild_members", unique=True), col("id", "player_daily"))
     assert not names_agree(col("playtime_min", "t"), col("player_id", "players"))
 
 
@@ -455,3 +461,320 @@ def test_columns_of_two_tables_holding_the_same_values_are_one_breakdown():
     assert [(a.column, a.other_column, a.shared) for a in axes] == [
         ("channel", "acquisition_channel", 3)
     ]
+
+
+def _measured(db, rel):
+    """The relationship as fanout_sql measures it, run on DuckDB, and judged."""
+    values = [int(v or 0) for v in db.execute(fanout_sql(rel, "", "")).fetchone()]
+    fields = list(Measurement.model_fields)[: len(values)]
+    judge(rel, Measurement(**dict(zip(fields, values, strict=True))))
+    return rel
+
+
+def test_a_parent_whose_key_repeats_anywhere_is_not_one_row_per_reference():
+    import duckdb
+
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA d")
+    # P9 was reissued: two rows, and no order names it.
+    db.execute(
+        "CREATE TABLE d.products AS SELECT * FROM (VALUES ('P1', 'a'), ('P2', 'b'), "
+        "('P3', 'c'), ('P9', 'old'), ('P9', 'new')) t(code, name)"
+    )
+    db.execute(
+        "CREATE TABLE d.orders AS SELECT * FROM (VALUES ('P1'), ('P2'), ('P2'), ('P3')) t(code)"
+    )
+    rel = Relationship(
+        child_table="d.orders",
+        parent_table="d.products",
+        pairs=[Pair(child="code", parent="code")],
+        evidence=[],
+    )
+    judged = _measured(db, rel)
+    assert judged.status != "join"
+    # It says why: the keys that repeat in the parent, counted.
+    assert judged.measurement.parent_duplicate_keys == 1
+    assert "1" in judged.why and "products" in judged.why
+
+
+def test_an_optional_reference_is_judged_on_the_rows_that_name_one():
+    import duckdb
+
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA g")
+    db.execute("CREATE TABLE g.guilds AS SELECT i AS guild_id FROM range(1, 41) t(i)")
+    # Three players in four are in no guild; every guild named is one.
+    db.execute(
+        "CREATE TABLE g.players AS SELECT i AS player_id, "
+        "CASE WHEN i % 4 = 0 THEN (i % 40) + 1 END AS guild_id FROM range(1, 1001) t(i)"
+    )
+    rel = Relationship(
+        child_table="g.players",
+        parent_table="g.guilds",
+        pairs=[Pair(child="guild_id", parent="guild_id")],
+        evidence=[],
+    )
+    judged = _measured(db, rel)
+    assert (judged.status, judged.cardinality) == ("join", "N:1")
+    # Joined inner, the players in no guild would be lost: it is not safe.
+    assert judged.inner_safe is False
+
+
+def _sampled(draws, partition_rows, sample_rows=5000):
+    """A column's profile as profile_sql reads it: a sample's distinct count and the
+    counts of its values of lowest md5."""
+    import hashlib
+
+    from knoria_core.analysis.profile import VALUES_PER_COLUMN, sample_percent
+
+    counts: dict[str, int] = {}
+    for v in draws:
+        counts[v] = counts.get(v, 0) + 1
+    kept = sorted(counts, key=lambda v: hashlib.md5(v.encode()).digest())[:VALUES_PER_COLUMN]
+    profile = ColumnProfile(
+        name="code",
+        type="string",
+        non_null=len(draws),
+        distinct=len(counts),
+        values_complete=len(counts) <= VALUES_PER_COLUMN,
+        values=[ValueCount(value=v, count=counts[v]) for v in kept],
+    )
+    table = TableProfile(
+        database="d",
+        table="t",
+        status="profiled",
+        partition_rows=partition_rows,
+        sample_percent=sample_percent(partition_rows, sample_rows),
+        sample_rows=len(draws),
+        columns=[profile],
+    )
+    return profile, table
+
+
+def test_a_column_repeating_a_hundred_thousand_values_is_not_counted_as_tens_of_millions():
+    import random
+
+    from knoria_core.analysis.link import estimated_distinct
+
+    rng = random.Random(3)
+    products = [f"P{i:07d}" for i in range(100_000)]
+    # 50 million orders naming the products: 5,000 sampled.
+    orders = _sampled([rng.choice(products) for _ in range(5000)], 50_000_000)
+    assert 50_000 <= estimated_distinct(*orders) <= 200_000
+    # A key naming each of 36 million rows once is still counted as such.
+    users = _sampled([f"u{i}" for i in rng.sample(range(36_000_000), 5000)], 36_000_000)
+    assert estimated_distinct(*users) >= 20_000_000
+
+
+def test_orders_find_the_products_they_name_among_a_hundred_thousand():
+    import random
+
+    rng = random.Random(5)
+    products = [f"P{i:07d}" for i in range(100_000)]
+    _, parent_table = _sampled(rng.sample(products, 5000), 100_000)
+    _, child_table = _sampled([rng.choice(products) for _ in range(5000)], 20_000_000)
+    parent_table = parent_table.model_copy(update={"table": "products"})
+    child_table = child_table.model_copy(update={"table": "orders"})
+    columns = candidate_columns([parent_table, child_table])
+
+    def sketch(sql):
+        # Every product is named by some order: both sketches read the product codes.
+        limits = [int(v) for v in re.findall(r"THEN (-?\d+)", sql)]
+        return QueryResult([], [["code", v] for v in products if hash64(v) <= limits[0]], 0)
+
+    from knoria_core.analysis.link import fill_sketches, find_candidates
+
+    fill_sketches(columns, {}, sketch)
+    keyed, _ = find_candidates(columns)
+    assert [(str(c), str(p)) for c, p, _ in keyed] == [("d.orders.code", "d.products.code")]
+
+
+def test_a_name_every_table_gives_its_own_row_number_is_learned_not_assumed():
+    from knoria_core.analysis.link import names_agree, row_numbers
+
+    def keyed(name, key, rows, others=()):
+        return table(name, [column(key, [str(i) for i in range(1, rows + 1)]), *others])
+
+    customers = keyed("customer", "seq", 300)
+    # Numbered from a seed: a row number all the same.
+    parts = table("part", [column("seq", [str(100_000 + i) for i in range(400)])])
+    # A subject's id two tables issue and keep 1:1 may read as one; a column repeating it
+    # (each event of a user) is still a reference, a line's number is not. A name naming
+    # a table (member_id of members and of member_profiles) is a reference's.
+    guids = [str(20_025_000_000 + i) for i in range(300)]
+    users = table("users", [column("guid", guids)])
+    profiles = table("profiles", [column("guid", guids)])
+    members = keyed("members", "member_id", 300)
+    member_profiles = keyed("member_profiles", "member_id", 300)
+    events = table(
+        "events",
+        [
+            column("guid", guids[::7], counts=[5] * len(guids[::7])),
+            column("seq", [str(i) for i in range(1, 8)], counts=[20] * 7),
+        ],
+    )
+    columns = candidate_columns(
+        [customers, parts, users, profiles, members, member_profiles, events]
+    )
+    own = row_numbers(columns)
+    assert "seq" in own and "id" in own and "member_id" not in own
+    by = {str(c): c for c in columns}
+    seq = by["db.customer.seq"]
+    assert names_agree(by["db.events.guid"], by["db.users.guid"], own)
+    # Two unique keys of the name are left to the measurement (two_own_keys).
+    assert names_agree(by["db.profiles.guid"], by["db.users.guid"], own)
+    assert not names_agree(by["db.events.seq"], seq, own)
+
+    def named(name, table_name="orders"):
+        return candidate_columns([table(table_name, [column(name, ["1", "2", "3"])])])[0]
+
+    assert not names_agree(by["db.part.seq"], seq, own)
+    assert names_agree(named("customer_seq"), seq, own)
+    assert names_agree(named("buyer_customer_seq"), seq, own)
+    assert not names_agree(named("part_seq"), seq, own)
+    assert not names_agree(named("supplier_customer_seq_x"), seq, own)
+
+
+def test_no_value_is_no_key_repeated_in_a_parent_or_named_by_a_child():
+    import duckdb
+
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA u")
+    # Users with no character yet mark it "_": many rows, and no key of any character.
+    db.execute(
+        "CREATE TABLE u.users AS SELECT * FROM (VALUES ('c1'), ('c2'), ('c3'), ('_'), ('_'), "
+        "(''), (NULL)) t(best_character)"
+    )
+    db.execute(
+        "CREATE TABLE u.characters AS SELECT * FROM (VALUES ('c1'), ('c2'), ('c3'), ('_')) "
+        "t(character_id)"
+    )
+    rel = Relationship(
+        child_table="u.characters",
+        parent_table="u.users",
+        pairs=[Pair(child="character_id", parent="best_character")],
+        evidence=[],
+    )
+    judged = _measured(db, rel)
+    assert (judged.status, judged.cardinality) == ("join", "1:1")
+    assert judged.measurement.parent_duplicate_keys == 0
+    # The child's "_" names no parent: a row without a key, not a match.
+    assert judged.measurement.child_null_key_rows == 1
+
+
+def test_two_tables_own_keys_of_one_name_join_only_when_each_holds_the_others():
+    from knoria_core.analysis.link import two_own_keys
+
+    def measured(
+        child_rows, parent_rows, matched_child, matched_parent, tables=("region", "nation")
+    ):
+        rel = Relationship(
+            child_table=f"db.{tables[0]}",
+            parent_table=f"db.{tables[1]}",
+            pairs=[Pair(child="seq", parent="seq")],
+            evidence=[],
+        )
+        judge(
+            rel,
+            Measurement(
+                child_rows=child_rows,
+                parent_rows=parent_rows,
+                child_matched_rows=matched_child,
+                parent_matched_rows=matched_parent,
+                joined_rows=matched_child,
+                max_parent_rows_per_child_key=1,
+                max_child_rows_per_parent_key=1,
+                child_null_key_rows=0,
+            ),
+        )
+        two_own_keys(rel, frozenset({"id", "seq"}))
+        return rel
+
+    # Five regions numbered as five of twenty-five nations are: no reference.
+    alike = measured(5, 25, 5, 5)
+    assert (alike.status, alike.cardinality) == ("shared_domain", "1:1") and "seq" in alike.why
+    # A user and its 1:1 extension hold each other's keys: one subject's rows.
+    extension = measured(1000, 1000, 1000, 998, ("user_detail", "users"))
+    assert extension.status == "join"
+    # Two lists numbered 1 to 5 hold each other's keys too: no name says one extends
+    # the other, so a person decides.
+    lists = measured(5, 5, 5, 5, ("status", "grade"))
+    assert lists.status == "shared_domain" and "사람이 정해" in lists.why
+
+
+def test_a_key_into_a_dictionary_repeated_across_its_groups_joins_within_its_own_group():
+    import sys
+    from pathlib import Path
+
+    import duckdb
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    import linkbench
+
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA tpch")
+    # Codes of several groups: markets per game (one group), and country codes per
+    # game (two groups share some): (name, game) repeats across the country groups.
+    markets = ["PC_MARKET", "GOOGLE_PLAY", "APPLE_APP_STORE", "PLAYPARK"]
+    games = ["G1", "G2", "G3"]
+    rows = [("MKT", m, g) for m in markets for g in games]
+    rows += [(grp, c, g) for grp in ("CTRY_A", "CTRY_B") for c in ("PH", "JP", "TH") for g in games]
+    rows += [("OTHER", f"x{i}", "_") for i in range(40)]
+    db.execute("CREATE TABLE tpch.codes (group_id VARCHAR, en_nm VARCHAR, svc VARCHAR)")
+    db.executemany("INSERT INTO tpch.codes VALUES (?, ?, ?)", rows)
+    db.execute(
+        "CREATE TABLE tpch.sales AS SELECT i AS sale_no, "
+        f"(ARRAY{markets})[CAST(1 + hash(i, 'm') % {len(markets)} AS BIGINT)] AS market, "
+        f"(ARRAY{games})[CAST(1 + hash(i, 'g') % {len(games)} AS BIGINT)] AS game, "
+        "hash(i, 'a') % 100 AS amount FROM range(3000) t(i)"
+    )
+    result = discover(linkbench.profiles(db), {}, linkbench.querier(db))
+    [rel] = [
+        r
+        for r in result.relationships
+        if r.child_table == "tpch.sales" and r.parent_table == "tpch.codes" and len(r.pairs) == 2
+    ]
+    assert rel.status == "join", rel.why
+    assert [(c.column, c.value) for c in rel.parent_conditions] == [("group_id", "MKT")]
+
+
+def test_a_key_repeated_within_every_group_or_held_by_two_groups_alike_is_not_grouped():
+    import sys
+    from pathlib import Path
+
+    import duckdb
+
+    from knoria_core.analysis.link import candidate_columns, group_of
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    import linkbench
+
+    def grouped(rows):
+        db = duckdb.connect()
+        db.execute("CREATE SCHEMA tpch")
+        db.execute("CREATE TABLE tpch.codes (group_id VARCHAR, group_nm VARCHAR, code VARCHAR)")
+        db.executemany("INSERT INTO tpch.codes VALUES (?, ?, ?)", rows)
+        db.execute(
+            "CREATE TABLE tpch.sales AS SELECT i AS n, "
+            "(ARRAY['a', 'b', 'c'])[CAST(1 + hash(i) % 3 AS BIGINT)] AS code FROM range(900) t(i)"
+        )
+        profiles = linkbench.profiles(db)
+        codes = next(p for p in profiles if p.table == "codes")
+        table_rows = [list(r) for r in db.execute("SELECT * FROM tpch.codes").fetchall()]
+        rel = Relationship(
+            child_table="tpch.sales",
+            parent_table="tpch.codes",
+            pairs=[Pair(child="code", parent="code")],
+            evidence=[],
+        )
+        return group_of(rel, codes, table_rows, candidate_columns(profiles))
+
+    # One group holds the codes: that group (its id, not its name, both one group).
+    one = [("G1", "one", c) for c in "abc"] + [("G2", "two", c) for c in "ab"] * 2
+    assert (grouped(one).column, grouped(one).value) in {("group_id", "G1"), ("group_nm", "one")}
+    # Two groups hold every code once each: which one is not guessed.
+    two = [("G1", "one", c) for c in "abc"] + [("G2", "two", c) for c in "abc"]
+    assert grouped(two) is None
+    # A code repeated within its only group: no group makes it a key.
+    within = [("G1", "one", c) for c in "abcab"]
+    assert grouped(within) is None
