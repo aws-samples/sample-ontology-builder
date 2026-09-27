@@ -2372,18 +2372,18 @@ def test_periods_without_rows_are_filled_with_zero_and_carried_by_running_totals
     compile_spec(SNAPSHOT, spec)
     # With no period, from the first period the rows hold to the last.
     compile_spec(SNAPSHOT, spec.model_copy(update={"period": None}))
-    with pytest.raises(CompileError, match="시간 기준 하나로만"):
-        compile_spec(
-            SNAPSHOT,
-            spec.model_copy(
-                update={
-                    "dimensions": [
-                        daily,
-                        Dimension(table="dw.sales", column="country_cd", label="국가"),
-                    ]
-                }
-            ),
-        )
+    # With another breakdown too: every group has every day (test_query_semantics).
+    compile_spec(
+        SNAPSHOT,
+        spec.model_copy(
+            update={
+                "dimensions": [
+                    daily,
+                    Dimension(table="dw.sales", column="country_cd", label="국가"),
+                ]
+            }
+        ),
+    )
 
 
 def test_the_time_between_each_subjects_consecutive_rows_is_aggregated():
