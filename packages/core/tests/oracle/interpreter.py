@@ -50,12 +50,14 @@ WEEK_START = 0
 NULL_KEPT = frozenset({"!=", "not in", "not like"})
 EMPTY_LIST_OPS = frozenset({"=", "!=", "in", "not in"})
 # D3 (§2.3.1) Table rules: a row holding a column's `excludes_rows_when` value is out; a
-# NULL is not that value. A rule is inherited through N:1 joins, transitively: a row whose
-# parent row is out is out. A row with no parent
+# NULL is not that value. An entity rule (a test account: `exclusion_scope`, else a
+# master's attribute, no event table's) is inherited through N:1 references,
+# transitively, along every path: a row referring to an excluded entity is out. A row
+# rule (a refund) stays with its table. A join to what is not the parent's key (a
+# character to the user whose top character it is) is no reference. A row with no parent
 # row (an orphan) keeps. Rules come before gaps, windows and ranks (decided). The compiler
-# checks each ancestor once, along its shortest chain, the strongest join first, tables
-# joined one to one both ways as one entity (cost, 1.1); this module follows every path,
-# the same rows wherever two paths reach one ancestor's same row (every world here).
+# reads tables joined key to key as one entity in one check (cost, 1.1): a reference to
+# it by the same columns through two of its tables is one path there, the same rows.
 # D4 A table with temporal partition keys is read on its newest partition
 # (`latest_partition`, else the newest value present) unless the question has a period
 # (on whichever date: pruning partitions is an optimisation and never changes a value,
@@ -326,21 +328,43 @@ class Data:
 
 
 def kept_by_rules(data: Data, table_id: str, row: dict, seen: frozenset = frozenset()) -> bool:
-    """§2.3 order 1 and D3: the table's exclusion columns, then its parents' (inherited)."""
+    """§2.3 order 1 and D3: the table's own exclusion columns, then the entity rules of
+    what it refers to (inherited)."""
     for c in data.table(table_id).columns:
-        when = c.excludes_rows_when
-        if when is not None and row.get(c.name) is not None and str(row[c.name]) == when:
+        if _marked(c, row):
             return False
-    own_rule = any(c.excludes_rows_when is not None for c in data.table(table_id).columns)
+    return _refers_kept(data, table_id, row, seen | {table_id})
+
+
+def _marked(c: ColumnKnowledge, row: dict) -> bool:
+    when = c.excludes_rows_when
+    return when is not None and row.get(c.name) is not None and str(row[c.name]) == when
+
+
+def _keys(t: TableKnowledge) -> list[set]:
+    key = set(t.key_columns) - set(t.temporal_partition_keys)
+    return [k for k in [key, *(set(u) for u in t.unique_sets)] if k]
+
+
+def entity_scope(t: TableKnowledge, c: ColumnKnowledge) -> bool:
+    """D3: whether the rule is about what the row is (passes down) or about the row."""
+    if c.exclusion_scope is not None:
+        return c.exclusion_scope == "entity"
+    return t.role != "event" and not any(c.name in k for k in _keys(t))
+
+
+def _refers_kept(data: Data, table_id: str, row: dict, seen: frozenset) -> bool:
     for j in data.parents(table_id):
-        if j.parent_table in seen or j.parent_table == table_id:
-            continue
-        if own_rule and "own_rule_hides_inherited" in data.readings:
-            continue
+        parent_t = data.table(j.parent_table)
+        keys = _keys(parent_t)
+        if j.parent_table in seen or (keys and not any(k <= {p for _, p in j.pairs} for k in keys)):
+            continue  # a table already on the way, or no reference to the parent's rows
         parent = data.parent_row(j, row)
-        if parent is not None and not kept_by_rules(
-            data, j.parent_table, parent, seen | {table_id}
-        ):
+        if parent is None:
+            continue
+        if any(_marked(c, parent) and entity_scope(parent_t, c) for c in parent_t.columns):
+            return False
+        if not _refers_kept(data, j.parent_table, parent, seen | {j.parent_table}):
             return False
     return True
 

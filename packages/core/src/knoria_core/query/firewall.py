@@ -17,7 +17,7 @@ from sqlglot.optimizer.scope import Scope, traverse_scope
 
 from knoria_core.analysis.athena import QueryFailed
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
-from knoria_core.knowledge.sql import Inherited, TableRules, row_rules
+from knoria_core.knowledge.sql import Inherited, TableRules, entity_rules, row_rules
 
 # Statements that change something, wherever they appear in the tree.
 _WRITES = (
@@ -582,7 +582,7 @@ def _rules_seen(whole: KnowledgeSnapshot, seen: dict[str, TableKnowledge]) -> di
             parent += aligned[1:]
             read = read and shows(join.child_table, *child) and shows(join.parent_table, *parent)
         for t in i.marks:
-            read = read and shows(t.id, *(c.name for c in t.columns if c.excludes_rows_when))
+            read = read and shows(t.id, *(c.name for c in entity_rules(t)))
         return replace(i, hidden=not read)
 
     found = {}

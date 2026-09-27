@@ -654,3 +654,157 @@ def test_each_ancestor_entity_s_rule_is_checked_once_along_its_shortest_chain(
     sql = compile_spec(ENTITIES, spec).sql
     assert sql.count("EXISTS") == checks
     assert not repeated_checks(sql)
+
+
+# Purchases, marked refunded row by row, of players marked test; refunds refer to the
+# purchase they return.
+BUYERS = table(
+    "s.players",
+    [
+        column("player_id", "string", "identifier"),
+        column("is_test", "string", "code", excludes_rows_when="Y"),
+    ],
+    role="dimension",
+    key_columns=["player_id"],
+    key_verified=True,
+)
+BOUGHT = table(
+    "s.purchases",
+    [
+        column("purchase_id", "string", "identifier"),
+        column("player_id", "string", "identifier"),
+        column("status", "string", "code", excludes_rows_when="REFUND"),
+    ],
+    key_columns=["purchase_id"],
+    key_verified=True,
+)
+REFUNDS = table(
+    "s.refunds",
+    [column("refund_id", "string", "identifier"), column("purchase_id", "string", "identifier")],
+    key_columns=["refund_id"],
+    key_verified=True,
+)
+
+
+def test_a_row_rule_stays_with_its_table_and_an_entity_rule_passes_through_it():
+    shop = snapshot(
+        [BUYERS, BOUGHT, REFUNDS],
+        [
+            join("s.purchases", "s.players", ("player_id", "player_id")),
+            join("s.refunds", "s.purchases", ("purchase_id", "purchase_id")),
+        ],
+    )
+    rows = {
+        "s.players": [("u1", "N"), ("qa", "Y")],
+        "s.purchases": [("b1", "u1", "REFUND"), ("b2", "u1", "REFUND"), ("b3", "qa", "REFUND")],
+        "s.refunds": [("r1", "b1"), ("r2", "b2"), ("r3", "b3")],
+    }
+    spec = QuerySpec(
+        answerable=True, measures=[Measure(table="s.refunds", aggregation="count", label="환불")]
+    )
+    # A refunded purchase is left out of purchases, not its refund; a test player's
+    # refund is left out through its purchase.
+    assert run(shop, spec, rows) == [(2,)]
+
+
+PRODUCTS = table(
+    "s.products",
+    [
+        column("product_id", "string", "identifier"),
+        column("discontinued", "string", "code", excludes_rows_when="Y"),
+    ],
+    role="dimension",
+    key_columns=["product_id"],
+    key_verified=True,
+)
+SALES = table(
+    "s.sales",
+    [column("product_id", "string", "identifier"), column("amt", "double", "measure")],
+)
+
+
+@pytest.mark.parametrize("scope, revenue", [(None, 10.0), ("entity", 10.0), ("row", 15.0)])
+def test_a_master_s_rule_passes_down_unless_a_person_confirmed_it_is_of_its_rows(scope, revenue):
+    products = PRODUCTS.model_copy(
+        update={
+            "columns": [
+                c.model_copy(update={"exclusion_scope": scope}) if c.excludes_rows_when else c
+                for c in PRODUCTS.columns
+            ]
+        }
+    )
+    shop = snapshot(
+        [products, SALES], [join("s.sales", "s.products", ("product_id", "product_id"))]
+    )
+    rows = {"s.products": [("p1", "N"), ("p2", "Y")], "s.sales": [("p1", 10.0), ("p2", 5.0)]}
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="s.sales", aggregation="sum", column="amt", label="매출")],
+    )
+    # Proposed: a master's attribute is about the product, so its sales go; a person who
+    # says a discontinued product is a state of its row keeps its past sales.
+    assert run(shop, spec, rows) == [(revenue,)]
+
+
+@pytest.mark.parametrize("counted, checks", [("g.characters", 1), ("g.users", 2)])
+def test_a_key_to_key_pair_is_one_entity_and_a_unique_reference_is_walked_one_way(counted, checks):
+    # Users name their top character; characters their user. Only the user and its
+    # business record are one entity (key to key).
+    users = USERS.model_copy(
+        update={"columns": [*USERS.columns, column("top_cuid", "string", "identifier")]}
+    )
+    shop = ENTITIES.model_copy(
+        update={
+            "tables": [CHARACTERS, users, BUSINESS],
+            "joins": [
+                *(j for j in ENTITIES.joins if "groups" not in j.parent_table),
+                join("g.users", "g.characters", ("top_cuid", "client_ref")),
+                join("g.characters", "g.users", ("client_ref", "top_cuid")),
+            ],
+        }
+    )
+    sql = compile_spec(
+        shop,
+        QuerySpec(
+            answerable=True, measures=[Measure(table=counted, aggregation="count", label="수")]
+        ),
+    ).sql
+    # Characters: their user entity (the user and its business record), one check; the
+    # join from a character to the user whose top character it is is no reference and
+    # is not walked back. Users: their business record, and their top character (a
+    # reference: that character's rule is the user's too).
+    assert sql.count("EXISTS") == checks
+    assert not repeated_checks(sql)
+
+
+def test_every_reference_to_one_entity_is_a_path_of_its_own():
+    trades = table(
+        "s.trades",
+        [
+            column("buyer_id", "string", "identifier"),
+            column("seller_id", "string", "identifier"),
+            column("amt", "double", "measure"),
+        ],
+    )
+    shop = snapshot(
+        [BUYERS, trades],
+        [
+            join("s.trades", "s.players", ("buyer_id", "player_id")),
+            join("s.trades", "s.players", ("seller_id", "player_id")),
+        ],
+    )
+    shop = shop.model_copy(
+        update={
+            "joins": [j.model_copy(update={"id": f"{j.id}.{j.pairs[0][0]}"}) for j in shop.joins]
+        }
+    )
+    rows = {
+        "s.players": [("u1", "N"), ("u2", "N"), ("qa", "Y")],
+        "s.trades": [("u1", "u2", 1.0), ("u1", "qa", 10.0), ("qa", "u2", 100.0)],
+    }
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="s.trades", aggregation="sum", column="amt", label="거래액")],
+    )
+    # A test player buying or selling: either way the trade is left out.
+    assert run(shop, spec, rows) == [(1.0,)]

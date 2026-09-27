@@ -75,6 +75,10 @@ class ColumnKnowledge(Persisted):
     proposed_exclusion_by: str | None = None
     # Values a person declined to exclude by: no later analysis proposes them again.
     declined_exclusions: list[str] = []
+    # Whom the exclusion is about, as a person confirmed it: "entity" (a test account: the
+    # rows referring to it are left out too) or "row" (a refund: only this table's rows).
+    # None: not confirmed; knowledge/sql.rule_scope proposes one.
+    exclusion_scope: Literal["entity", "row"] | None = None
     # Values seen in the profile sample, most frequent first, for a column with few of
     # them. Lets a question's words ("모바일") meet the stored values ("MOBILE").
     values: list[str] = []
