@@ -573,7 +573,7 @@ def _period(c: Chooser, w: World, table: str, feats: set[str]) -> Period:
     p = Period(start=start, end=end)
     if c.chance(0.15):
         feats.add("period.column")
-        choice = c.pick(["own", "own", "second", "not_time", "other_table"])
+        choice = c.pick(["own", "second", "second", "not_time", "other_table"])
         if choice == "own" or (choice == "second" and not w.second_date):
             ref = ColumnRef(table=table, column=_time_column(w, table))
         elif choice == "second":
@@ -632,6 +632,8 @@ def example(c: Chooser) -> Example:
         return Example(w, _funnel(c, w, feats), feats)
     if shape == "gap":
         return Example(w, _gap(c, w, feats), feats)
+    if shape == "across" and w.second_date and c.chance(0.4):
+        return Example(w, _across_dates(c, w, feats), feats)
     if shape == "across":
         tables = [PAY, LOGINS] if c.chance(0.7) else [PAY, DAILY]
     elif shape == "snapshot":
@@ -648,7 +650,7 @@ def example(c: Chooser) -> Example:
         measures.append(_measure(c, w, tables[0], feats))
     dims: list[Dimension] = []
     for _ in range(c.pick([0, 1, 1, 1, 2])):
-        d = _dimension(c, w, tables[0], feats, across=len(tables) > 1)
+        d = _dimension(c, w, c.pick(tables), feats, across=len(tables) > 1)
         if all(
             (d.table, d.column, d.time_grain) != (x.table, x.column, x.time_grain) for x in dims
         ):
@@ -759,6 +761,34 @@ def _lookback(c: Chooser, w: World, feats: set[str]) -> QuerySpec:
         dimensions=dims,
         period=Period(start=start, end=end),
         **spec,
+    )
+
+
+def _across_dates(c: Chooser, w: World, feats: set[str]) -> QuerySpec:
+    """Two tables' figures met on time, one of a table with two dates whose period names
+    the second (H2: the period's date and the bucket's date must be the same)."""
+    feats.update({"shape.across", "period", "period.column", "period.column.second_date"})
+    pay = Measure(
+        table=PAY,
+        aggregation=c.pick(["count", "sum"]),
+        column=None,
+        label="출고",
+    )
+    if pay.aggregation == "sum":
+        pay = pay.model_copy(update={"column": "amt"})
+    other = Measure(metric=c.pick(["o.logins.logins", "o.logins.dau"]), label="접속")
+    dims = []
+    if c.chance(0.8):
+        grain = c.pick(["month", "week", "day"])
+        on = c.pick([(LOGINS, "login_on"), (PAY, "shipped_on"), (PAY, "paid_on")])
+        dims.append(Dimension(table=on[0], column=on[1], label=f"t_{grain}", time_grain=grain))
+        feats.update({"dimension.time", "dimensions", f"grain.{grain}"})
+    start, end = c.pick(PERIODS[:5])
+    return QuerySpec(
+        answerable=True,
+        measures=[pay, other],
+        dimensions=dims,
+        period=Period(start=start, end=end, column=ColumnRef(table=PAY, column="shipped_on")),
     )
 
 
