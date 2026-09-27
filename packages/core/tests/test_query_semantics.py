@@ -489,3 +489,73 @@ def test_a_name_through_a_composite_key_never_splits_one_code_into_groups():
         }
     )
     assert set(run(shop, both, rows)) == {("PC", None, "b", 2.0), ("PC", "PC 마켓", "a", 1.0)}
+
+
+# Days of July's first week: revenue 1, 100, 2, 200.
+DAYS = {
+    "dw.sales": [
+        ("2026-07-01", "KR", "u1", "N", 1.0),
+        ("2026-07-02", "KR", "u1", "N", 100.0),
+        ("2026-07-03", "KR", "u1", "N", 2.0),
+        ("2026-07-04", "KR", "u1", "N", 200.0),
+    ],
+    "meta.country": [],
+}
+BY_DAY = Dimension(table="dw.sales", column="base_dt", label="일", time_grain="day")
+JULY_FIRST_DAYS = Period(start=date(2026, 7, 1), end=date(2026, 7, 4))
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        [],
+        # A figure made after aggregating goes through the query around it.
+        [Measure(label="비중", derive=Derived(op="share", of=0))],
+    ],
+)
+def test_the_top_days_are_the_highest_ones_shown_in_time_order(extra):
+    from knoria_core.query.spec import Top
+
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.sales.revenue", label="매출"), *extra],
+        dimensions=[BY_DAY],
+        period=JULY_FIRST_DAYS,
+        top=Top(n=2),
+    )
+    found = run(SHOP, spec, DAYS)
+    assert [(row[0], row[1]) for row in found] == [
+        (date(2026, 7, 2), 100.0),
+        (date(2026, 7, 4), 200.0),
+    ]
+
+
+def test_the_lowest_days_are_the_lowest_ones_and_offset_skips_by_rank():
+    from knoria_core.query.spec import Top
+
+    lowest = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.sales.revenue", label="매출")],
+        dimensions=[BY_DAY],
+        period=JULY_FIRST_DAYS,
+        top=Top(n=2, lowest=True),
+    )
+    assert [row[1] for row in run(SHOP, lowest, DAYS)] == [1.0, 2.0]
+    second = lowest.model_copy(update={"top": Top(n=1), "offset": 1})
+    assert [row[1] for row in run(SHOP, second, DAYS)] == [100.0]
+
+
+def test_without_top_a_breakdown_reads_by_rank_and_a_series_by_time():
+    by_country = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.sales.revenue", label="매출")],
+        dimensions=[Dimension(table="dw.sales", column="country_cd", label="국가")],
+    )
+    assert [row[-1] for row in run(SHOP, by_country, SHOP_ROWS)] == [14.0, 7.0, 3.0, 2.0]
+    series = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.sales.revenue", label="매출")],
+        dimensions=[BY_DAY],
+        period=JULY_FIRST_DAYS,
+    )
+    assert [row[0] for row in run(SHOP, series, DAYS)] == [date(2026, 7, d) for d in range(1, 5)]

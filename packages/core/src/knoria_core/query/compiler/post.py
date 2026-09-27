@@ -15,6 +15,7 @@ from sqlglot import exp
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.compiler.dates import shifted
 from knoria_core.query.compiler.meet import meet, merged
+from knoria_core.query.compiler.order import finished
 from knoria_core.query.compiler.result import Compiled, CompileError
 from knoria_core.query.compiler.single import ratio
 from knoria_core.query.notes import Note, note
@@ -299,21 +300,21 @@ def post_query(
     )
     if conditions:
         query = query.where(exp.and_(*conditions))
-    if time_at is not None:
-        query = query.order_by(exp.Ordered(this=number(dims.index(f"d{time_at}") + 1)))
-    elif top:
-        # Each group's first n together, best first.
-        query = query.order_by(
-            exp.Ordered(this=number(dims.index(f"d{top.dimension}") + 1)),
-            exp.Ordered(this=number(len(dims) + top.measure + 1), desc=True, nulls_first=False),
-        )
-    elif count:
-        query = query.order_by(
-            exp.Ordered(this=number(len(dims) + 1), desc=spec.order == "desc", nulls_first=False)
-        )
-    if spec.offset:
-        query = query.offset(spec.offset)
-    query = query.limit(spec.limit)
+    query = finished(
+        query,
+        spec,
+        rank=len(dims) + 1 if count else None,
+        time=dims.index(f"d{time_at}") + 1 if time_at is not None else None,
+        fallback=(
+            # Each group's first n together, best first.
+            [
+                exp.Ordered(this=number(dims.index(f"d{top.dimension}") + 1)),
+                exp.Ordered(this=number(len(dims) + top.measure + 1), desc=True, nulls_first=False),
+            ]
+            if top
+            else None
+        ),
+    )
     return query, Compiled(
         sql="",
         base_table=first[3].base_table,

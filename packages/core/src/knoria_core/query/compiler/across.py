@@ -22,11 +22,12 @@ from knoria_core.query.compiler.knowledge import (
     time_column,
 )
 from knoria_core.query.compiler.meet import meet, merged
+from knoria_core.query.compiler.order import finished
 from knoria_core.query.compiler.result import Compiled, CompileError
 from knoria_core.query.compiler.single import OneTable, ratio
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Condition, Dimension, Measure, QuerySpec
-from knoria_core.sqltree import Names, aliased, number
+from knoria_core.sqltree import Names, aliased
 from knoria_core.sqltree import column as col
 
 
@@ -183,17 +184,17 @@ def across_query(
         select.append(aliased(expression, f"m{index}"))
     query = query.select(*select)
     time_at = [i for i, d in enumerate(spec.dimensions) if d.time_grain]
-    if whole and time_at:
-        position = 1 + sum(2 if f"d{i}" in name_columns else 1 for i in range(time_at[0]))
-        query = query.order_by(exp.Ordered(this=number(position)))
-    elif whole and count:
-        query = query.order_by(
-            exp.Ordered(
-                this=number(dimension_columns + 1), desc=spec.order == "desc", nulls_first=False
-            )
-        )
     if whole:
-        query = query.limit(spec.limit)
+        query = finished(
+            query,
+            spec,
+            rank=dimension_columns + 1 if count else None,
+            time=(
+                1 + sum(2 if f"d{i}" in name_columns else 1 for i in range(time_at[0]))
+                if time_at
+                else None
+            ),
+        )
     notes.insert(
         0,
         note(

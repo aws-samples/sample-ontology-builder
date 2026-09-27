@@ -51,6 +51,7 @@ from knoria_core.query.compiler.knowledge import (
     tie,
     time_column,
 )
+from knoria_core.query.compiler.order import finished
 from knoria_core.query.compiler.result import Compiled, CompileError
 from knoria_core.query.compiler.rows import Rows
 from knoria_core.query.notes import Note, note
@@ -595,19 +596,20 @@ class OneTable:
         time_positions = [self.positions[i] for i, d in enumerate(spec.dimensions) if d.time_grain]
         if self.part:
             return query
-        if time_positions:
-            # A time series always reads in time order.
-            query = query.order_by(exp.Ordered(this=number(time_positions[0])))
-        elif self.bin_order is not None:
-            query = query.order_by(exp.Ordered(this=self.bin_order))
-        elif not spec.measures:
-            query = query.order_by(exp.Ordered(this=number(1)))
-        elif spec.dimensions:
-            # Rank by the first measure, which follows every dimension and name column.
-            query = query.order_by(
-                exp.Ordered(this=number(len(self.group) + 1), desc=spec.order == "desc")
-            )
-        return query.limit(spec.limit)
+        return finished(
+            query,
+            spec,
+            # The first measure follows every dimension and name column.
+            rank=len(self.group) + 1 if spec.measures else None,
+            time=time_positions[0] if time_positions else None,
+            fallback=(
+                [exp.Ordered(this=self.bin_order)]
+                if self.bin_order is not None
+                else [exp.Ordered(this=number(1))]
+                if not spec.measures
+                else None
+            ),
+        )
 
     def build(self) -> exp.Select:
         """The stages in order; the query as a tree, for a query around it."""
