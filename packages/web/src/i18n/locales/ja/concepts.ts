@@ -47,6 +47,8 @@ export default {
     litClear: '強調を解除',
     versionPick: 'バージョンを選ぶ',
     current: '現在',
+    candidate: '候補',
+    discarded: '破棄済み',
     pastNote:
       'ナレッジ v{{version}} を表示しています(テーブル {{tables}}、検証済み指標 {{metrics}})。現在は v{{current}} です(テーブル {{currentTables}}、検証済み指標 {{currentMetrics}})。過去のバージョンは閲覧のみです。',
     backToCurrent: '現在のバージョンに戻る',

@@ -166,6 +166,8 @@ export type KnowledgeVersion = {
   metrics: number;
   valid_metrics: number;
   graph_loaded: boolean;
+  /** A candidate waits for an operator to promote or discard it; it was never active. */
+  status?: 'published' | 'candidate' | 'discarded';
 };
 
 export type Change =

@@ -3342,6 +3342,11 @@
       "title": "Skipped Edits",
       "default": []
      },
+     "candidate": {
+      "type": "boolean",
+      "title": "Candidate",
+      "default": false
+     },
      "started_at": {
       "type": "string",
       "format": "date-time",
@@ -7666,6 +7671,30 @@
       "type": "integer",
       "title": "Schema Version",
       "default": 1
+     },
+     "status": {
+      "type": "string",
+      "title": "Status",
+      "default": "published"
+     },
+     "base_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Base Version"
+     },
+     "decisions": {
+      "items": {
+       "$ref": "#/components/schemas/VersionDecision"
+      },
+      "type": "array",
+      "title": "Decisions",
+      "default": []
      }
     },
     "additionalProperties": true,
@@ -10989,6 +11018,61 @@
      "reached"
     ],
     "title": "VersionChanges"
+   },
+   "VersionDecision": {
+    "properties": {
+     "action": {
+      "type": "string",
+      "title": "Action"
+     },
+     "by": {
+      "type": "string",
+      "title": "By"
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "At"
+     },
+     "reason": {
+      "type": "string",
+      "title": "Reason"
+     },
+     "evaluations": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Evaluations",
+      "default": []
+     },
+     "replaced": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Replaced"
+     },
+     "forced": {
+      "type": "boolean",
+      "title": "Forced",
+      "default": false
+     }
+    },
+    "additionalProperties": true,
+    "type": "object",
+    "required": [
+     "action",
+     "by",
+     "at",
+     "reason"
+    ],
+    "title": "VersionDecision",
+    "description": "An operator's promotion or discarding of a version: who, when, why, on what."
    },
    "VersionList": {
     "properties": {

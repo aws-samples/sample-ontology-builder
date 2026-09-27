@@ -16,7 +16,7 @@ import threading
 import uuid
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any, Protocol
 from zoneinfo import ZoneInfo
@@ -40,7 +40,12 @@ from knoria_api.change_store import (
 from knoria_api.evidence import Evidence
 from knoria_api.fallthroughs import FallthroughReport, report
 from knoria_api.knowledge import Knowledge
-from knoria_api.knowledge_store import KnowledgeRepository, load_snapshot
+from knoria_api.knowledge_store import (
+    KnowledgeRepository,
+    find_version,
+    load_snapshot,
+    version_prefix,
+)
 from knoria_api.paths import Translate, sparql_path
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.question_store import (
@@ -139,6 +144,13 @@ class QuestionRunner:
     spec_engine: str = DEFAULT_ENGINE
     # What the documents say about an answer, from the graph; None: no graph here.
     evidence: Evidence | None = None
+    # The knowledge version questions are read with; None: the active one. Another is
+    # an operator's (a candidate evaluated before it is promoted): see `at`.
+    version: int | None = None
+
+    def at(self, version: int | None) -> QuestionRunner:
+        """This runner over knowledge version `version` (None: the active one)."""
+        return replace(self, version=version)
 
     def run(self, event: dict[str, Any]) -> dict[str, Any]:
         question = self.questions.get(event["project_id"], event["question_id"])
@@ -311,9 +323,17 @@ class QuestionRunner:
     def snapshot(self, project_id: str, user: str | None = None) -> KnowledgeSnapshot:
         """The active knowledge; for `user`, as their scope lets them see it, with the
         words they taught that wait for review."""
-        version = self.knowledge.active(project_id)
+        version = (
+            self.knowledge.active(project_id)
+            if self.version is None
+            else find_version(self.knowledge, project_id, self.version)
+        )
         if version is None:
-            raise LookupError("아직 적용된 지식이 없습니다.")
+            raise LookupError(
+                "아직 적용된 지식이 없습니다."
+                if self.version is None
+                else f"지식 v{self.version}이(가) 없습니다."
+            )
         snapshot = load_snapshot(self.artifacts, version)
         if user is None:
             return snapshot
@@ -378,7 +398,13 @@ class QuestionRunner:
         """table -> what was measured newest of it, for the tables of `snapshot` (the ones
         its question may read), each measured again once stale: by one question at a
         time, the others reading what it measured."""
-        key = f"projects/{project_id}/knowledge/newest.json"
+        # Another version's is kept beside it: the active version's is not measured again
+        # for it, nor its tables measured with the active version's.
+        key = (
+            f"projects/{project_id}/knowledge/newest.json"
+            if self.version is None
+            else f"{version_prefix(project_id, self.version)}/newest.json"
+        )
 
         def stored() -> dict[str, dict[str, Any]]:
             with contextlib.suppress(Exception):  # not measured yet
