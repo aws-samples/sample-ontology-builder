@@ -299,3 +299,36 @@ test('too many groups for lines to be told apart are shown as the table', () => 
   expect(container.querySelector('.answer-chart')).toBeNull();
   expect(screen.getByRole('table')).toBeInTheDocument();
 });
+
+const daily = (days: number, measures: string[]) =>
+  answered({
+    spec: {
+      measures: measures.map((label) => ({ metric: null, label, divide_by: null })),
+      dimensions: [{ table: 'db.items', column: 'made_at', label: '일', time_grain: 'day' }],
+      period: null,
+      reason: '',
+    },
+    columns: ['일', ...measures],
+    rows: Array.from({ length: days }, (_, d) => [
+      `2026-01-${String(d + 1).padStart(2, '0')}`,
+      ...measures.map((_, m) => String(d * 10 + m)),
+    ]),
+  });
+
+test('the table is open under a chart when it is the answer: few rows, or measures the chart does not draw', async () => {
+  const { default: userEvent } = await import('@testing-library/user-event');
+  const { rerender } = render(<AnswerCard question={daily(3, ['건수'])} />);
+  expect(screen.getByRole('img')).toBeInTheDocument();
+  expect(screen.getByRole('table')).toBeInTheDocument();
+  // The toggle stays: the table folds away under the chart.
+  await userEvent.click(screen.getByRole('button', { name: '표 접기' }));
+  expect(screen.queryByRole('table')).not.toBeInTheDocument();
+
+  rerender(<AnswerCard key="two" question={daily(30, ['건수', '금액'])} />);
+  expect(screen.getByRole('table')).toBeInTheDocument();
+
+  // A long series of one measure: the chart says it, the table waits behind the toggle.
+  rerender(<AnswerCard key="long" question={daily(30, ['건수'])} />);
+  expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /표로 보기/ })).toBeInTheDocument();
+});
