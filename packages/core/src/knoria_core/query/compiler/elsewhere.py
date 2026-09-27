@@ -149,8 +149,12 @@ def join_elsewhere(
                 if dated
                 else note("rows_in.undated", other=named)
             )
-        elif other.role == "snapshot" and other.latest_partition:
+        elif other.latest_partition and not set(other.temporal_partition_keys) & along:
+            # No period: the question's own scope, the newest partition, as it is said.
             kept += newest_partition(other, read)
+            if other.role != "snapshot":
+                latest = ", ".join(f"{k}={v}" for k, v in other.latest_partition.items())
+                said = note("rows_in.latest", other=named, latest=latest)
     subjects = (
         select(*keys)
         .distinct()

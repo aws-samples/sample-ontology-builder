@@ -61,6 +61,8 @@ export default {
       'The next period in {{other}} runs to {{end}} but the data ends on {{newest}}: fewer may show as returning.',
     within: "Rows of {{other}} are read within the question's period ({{start}}–{{end}}) only.",
     ever: 'Rows of {{other}} are read whatever their period.',
+    latest:
+      'Rows of {{other}}: no period was given, so only the newest data ({{latest}}) was read.',
     undated: '{{other}} has no date, so every row of it was read, whatever the period.',
     no_subject:
       'Rows without a {{column}}, if any, belong to no subject, so whether they have rows in {{other}} is unknown: they were left out.',
