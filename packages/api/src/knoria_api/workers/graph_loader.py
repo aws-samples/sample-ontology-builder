@@ -82,6 +82,10 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         drop_others(endpoint, prefix, {name})
         return {"loaded": True, "graph": name, "triples": triples}
     version = next(v for v in repo.list(project_id) if v.version == event["version"])
+    if version.status != "published":
+        # A candidate is not what questions read: its graph is loaded when it is promoted,
+        # and loading it now would drop the active version's.
+        return {"loaded": False, "skipped": version.status}
     counts = {}
     try:
         for kind, key in (("ontology", version.ontology_key), ("mapping", version.mapping_key)):

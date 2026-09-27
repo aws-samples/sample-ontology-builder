@@ -1,0 +1,324 @@
+"""Candidate knowledge versions: published beside the active one, evaluated and probed
+on their own, then promoted (rolled back by promoting the one replaced) or discarded."""
+
+import json
+
+import pytest
+
+from knoria_api.analysis import start_run
+from knoria_api.knowledge_store import (
+    DecisionRefused,
+    discard_version,
+    find_version,
+    load_snapshot,
+    promote_version,
+)
+
+CONFIG = {
+    "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
+    "region": "ap-northeast-2",
+    "databases": ["game_dw"],
+    "output_location": "s3://results/athena/",
+}
+RELABEL = {"kind": "table.update", "table": "game_dw.sales_txn", "label": "공통 매출"}
+REFUNDS = "game_dw.refund_txn.refund_txn_rows"
+
+
+@pytest.fixture
+def project_id(client, as_user):
+    project = client.post("/projects", json={"name": "p"}, headers=as_user("alice")).json()["id"]
+    client.post(
+        f"/projects/{project}/sources",
+        json={"name": "DW", "config": CONFIG},
+        headers=as_user("alice"),
+    )
+    return project
+
+
+def _source(app, project_id):
+    [source] = app.state.sources.list(project_id)
+    return source
+
+
+def candidate(app, client, project_id, as_user, connector):
+    """A table more in the source, analysed as a candidate: the run."""
+    connector.tables = ["sales_txn", "user_mst", "refund_txn"]
+    source = _source(app, project_id)
+    client.post(f"/projects/{project_id}/sources/{source.id}/capture", headers=as_user("alice"))
+    return start_run(
+        app.state.analyses,
+        app.state.analysis_starter,
+        _source(app, project_id),
+        app.state.analysis_budget_bytes,
+        candidate=True,
+    )
+
+
+def versions(app, project_id):
+    return {v.version: v for v in app.state.knowledge.list(project_id)}
+
+
+def test_a_candidate_analysis_publishes_beside_the_active_version_and_questions_keep_it(
+    app, client, project_id, as_user, connector, model
+):
+    run = candidate(app, client, project_id, as_user, connector)
+
+    assert run.candidate and run.knowledge_version == 2
+    found = versions(app, project_id)
+    assert (found[2].status, found[2].base_version) == ("candidate", 1)
+    assert app.state.knowledge.active(project_id).version == 1
+    tables = {t.name for t in load_snapshot(app.state.artifacts, found[2]).tables}
+    assert "refund_txn" in tables
+    # The screen and every question read the active version still.
+    body = client.get(f"/projects/{project_id}/knowledge", headers=as_user("alice")).json()
+    assert body["version"]["version"] == 1
+    assert "refund_txn" not in {t["name"] for t in body["snapshot"]["tables"]}
+    model.spec = {"answerable": True, "measures": [{"metric": REFUNDS, "label": "환불 건수"}]}
+    asked = client.post(
+        f"/projects/{project_id}/questions",
+        json={"question": "환불 건수"},
+        headers=as_user("alice"),
+    ).json()
+    question = client.get(
+        f"/projects/{project_id}/questions/{asked['id']}", headers=as_user("alice")
+    ).json()
+    assert question["status"] != "answered"
+    listed = client.get(
+        f"/projects/{project_id}/knowledge/versions", headers=as_user("alice")
+    ).json()["versions"]
+    assert [(v["version"], v["status"]) for v in listed] == [(2, "candidate"), (1, "published")]
+    # A candidate is not restored by an editor: an operator promotes it.
+    restored = client.post(
+        f"/projects/{project_id}/knowledge/versions/2/restore", headers=as_user("alice")
+    )
+    assert restored.status_code == 409
+
+
+def test_an_edit_applied_while_a_candidate_waits_is_not_lost_at_promotion(
+    app, client, project_id, as_user, connector
+):
+    run = candidate(app, client, project_id, as_user, connector)
+    # An editor's edit on the active version while v2 waits: v3, made from v1.
+    applied = client.post(
+        f"/projects/{project_id}/knowledge/changes",
+        json={"changes": [RELABEL], "apply": True},
+        headers=as_user("alice"),
+    )
+    assert applied.status_code == 201
+    active = app.state.knowledge.active(project_id)
+    assert (active.version, active.base_version) == (3, 1)
+    changes = client.get(
+        f"/projects/{project_id}/knowledge/versions/3/changes", headers=as_user("alice")
+    ).json()
+    assert changes["previous"] == 1  # what it was made from, not the candidate numbered before
+
+    knowledge, artifacts = app.state.knowledge, app.state.artifacts
+    with pytest.raises(DecisionRefused, match="republish"):
+        promote_version(artifacts, knowledge, project_id, 2, by="ops", reason="평가 통과")
+    assert knowledge.active(project_id).version == 3
+
+    # The candidate's analysis published again over the active version: the edit replays.
+    published = app.state.analysis_starter._pipeline.publish(
+        {"project_id": project_id, "run_id": run.id}
+    )
+    assert published["version"] == 4
+    found = versions(app, project_id)
+    assert (found[4].status, found[4].base_version) == ("candidate", 3)
+    assert found[2].status == "discarded" and found[2].decisions[-1].by == "analysis"
+    promoted = promote_version(artifacts, knowledge, project_id, 4, by="ops", reason="평가 통과")
+    assert (promoted.status, promoted.decisions[-1].replaced) == ("published", 3)
+    snapshot = load_snapshot(artifacts, knowledge.active(project_id))
+    assert "refund_txn" in {t.name for t in snapshot.tables}
+    assert snapshot.table("game_dw.sales_txn").label == "공통 매출"
+
+
+def test_a_promotion_is_recorded_and_rolled_back_by_promoting_the_version_it_replaced(
+    app, client, project_id, as_user, connector
+):
+    candidate(app, client, project_id, as_user, connector)
+    knowledge, artifacts = app.state.knowledge, app.state.artifacts
+    report = f"projects/{project_id}/evaluations/20260928T000000.json"
+    artifacts.put_json(report, json.dumps({"project_id": project_id, "knowledge_version": 2}))
+    other = f"projects/{project_id}/evaluations/20260927T000000.json"
+    artifacts.put_json(other, json.dumps({"project_id": project_id, "knowledge_version": 1}))
+    with pytest.raises(DecisionRefused):
+        promote_version(artifacts, knowledge, project_id, 2, by="ops", reason=" ")
+    with pytest.raises(DecisionRefused, match="평가가 아닙니다"):
+        promote_version(
+            artifacts, knowledge, project_id, 2, by="ops", reason="EX 81%", evaluations=[other]
+        )
+
+    promoted = promote_version(
+        artifacts, knowledge, project_id, 2, by="ops", reason="EX 81%", evaluations=[report]
+    )
+    [decision] = promoted.decisions
+    assert (decision.action, decision.by, decision.reason) == ("promote", "ops", "EX 81%")
+    assert (decision.evaluations, decision.replaced, decision.forced) == ([report], 1, False)
+    assert knowledge.active(project_id).version == 2
+    assert find_version(knowledge, project_id, 1).status == "published"  # the rollback point
+    with pytest.raises(DecisionRefused, match="이미"):
+        promote_version(artifacts, knowledge, project_id, 2, by="ops", reason="again")
+
+    # Rolled back, and forward again: the same action each way.
+    back = promote_version(artifacts, knowledge, project_id, 1, by="ops", reason="회귀 발견")
+    assert (knowledge.active(project_id).version, back.decisions[-1].replaced) == (1, 2)
+    promote_version(artifacts, knowledge, project_id, 2, by="ops", reason="고침 확인")
+    assert knowledge.active(project_id).version == 2
+    assert [d.reason for d in find_version(knowledge, project_id, 2).decisions] == [
+        "EX 81%",
+        "고침 확인",
+    ]
+
+
+def test_a_promotion_past_versions_published_since_drops_them_only_when_forced(
+    app, client, project_id, as_user, connector
+):
+    candidate(app, client, project_id, as_user, connector)
+    client.post(
+        f"/projects/{project_id}/knowledge/changes",
+        json={"changes": [RELABEL], "apply": True},
+        headers=as_user("alice"),
+    )
+    knowledge, artifacts = app.state.knowledge, app.state.artifacts
+    forced = promote_version(
+        artifacts, knowledge, project_id, 2, by="ops", reason="편집 버림", force=True
+    )
+    assert forced.decisions[-1].forced and forced.decisions[-1].replaced == 3
+    assert knowledge.active(project_id).version == 2
+
+
+def test_a_discarded_candidate_keeps_its_files_and_is_never_made_active(
+    app, client, project_id, as_user, connector
+):
+    candidate(app, client, project_id, as_user, connector)
+    knowledge, artifacts = app.state.knowledge, app.state.artifacts
+    with pytest.raises(DecisionRefused, match="후보가 아닙니다"):
+        discard_version(knowledge, project_id, 1, by="ops", reason="x")
+    discarded = discard_version(knowledge, project_id, 2, by="ops", reason="조인 회귀")
+    assert discarded.status == "discarded" and discarded.decisions[-1].action == "discard"
+    assert load_snapshot(artifacts, discarded).version == 2
+    with pytest.raises(DecisionRefused, match="폐기"):
+        promote_version(artifacts, knowledge, project_id, 2, by="ops", reason="x")
+    assert knowledge.active(project_id).version == 1
+    # The next version takes the number after it.
+    client.post(
+        f"/projects/{project_id}/knowledge/changes",
+        json={"changes": [RELABEL], "apply": True},
+        headers=as_user("alice"),
+    )
+    assert knowledge.active(project_id).version == 3
+
+
+@pytest.fixture
+def worker(app, settings, monkeypatch):
+    from knoria_api.workers import analysis_worker
+
+    monkeypatch.setattr(analysis_worker, "_questions", lambda: app.state.question_runner)
+    monkeypatch.setattr(analysis_worker, "get_settings", lambda: settings)
+    return lambda event: analysis_worker.handler(event, None)
+
+
+def test_a_candidate_is_evaluated_and_probed_read_only_by_the_worker(
+    app, client, project_id, as_user, connector, model, worker
+):
+    candidate(app, client, project_id, as_user, connector)
+    model.spec = {"answerable": True, "measures": [{"metric": REFUNDS, "label": "환불 건수"}]}
+    artifacts, knowledge = app.state.artifacts, app.state.knowledge
+    newest = f"projects/{project_id}/knowledge/newest.json"
+    app.state.question_runner.with_newest(
+        project_id, app.state.question_runner.snapshot(project_id)
+    )
+    kept = artifacts.get_json(newest)
+    before = [v.model_dump() for v in knowledge.list(project_id)]
+    case = {
+        "id": "refunds",
+        "question": "환불 건수",
+        "gold_sql": "SELECT count(*) FROM game_dw.refund_txn",
+    }
+
+    report = worker({"action": "evaluate", "project_id": project_id, "cases": [case], "version": 2})
+    assert report["knowledge_version"] == 2
+    [scored] = report["cases"]
+    assert (scored["status"], scored["match"]) == ("answered", True)
+    # The active version cannot answer it: the refunds table is the candidate's.
+    active = worker({"action": "evaluate", "project_id": project_id, "cases": [case]})
+    assert active["knowledge_version"] == 1 and active["cases"][0]["status"] == "gold_failed"
+
+    probed = worker(
+        {
+            "action": "probe",
+            "project_id": project_id,
+            "version": 2,
+            "questions": {"total": "환불 건수"},
+        }
+    )
+    assert probed["knowledge_version"] == 2
+    assert {s["shape"]: s["outcome"] for s in probed["shapes"]}["total"] == "held"
+
+    # Nothing of it is a question in anyone's history, and the knowledge is as it was.
+    assert app.state.questions.list(project_id, 50) == []
+    assert [v.model_dump() for v in knowledge.list(project_id)] == before
+    assert knowledge.active(project_id).version == 1
+    assert artifacts.get_json(newest) == kept
+    stored = json.loads(artifacts.get_json(report["key"]))
+    assert stored["knowledge_version"] == 2
+
+
+def test_the_worker_promotes_and_discards_and_says_why_it_refuses(
+    app, client, project_id, as_user, connector, worker
+):
+    candidate(app, client, project_id, as_user, connector)
+    refused = worker({"action": "promote_version", "project_id": project_id, "version": 9})
+    assert "refused" in refused
+    promoted = worker(
+        {
+            "action": "promote_version",
+            "project_id": project_id,
+            "version": 2,
+            "by": "yun",
+            "reason": "EX 81%",
+        }
+    )
+    assert (promoted["version"], promoted["replaced"], promoted["by"]) == (2, 1, "yun")
+    assert app.state.knowledge.active(project_id).version == 2
+    refused = worker(
+        {"action": "discard_version", "project_id": project_id, "version": 2, "reason": "x"}
+    )
+    assert "후보가 아닙니다" in refused["refused"]
+
+
+def test_the_graph_is_not_loaded_for_a_candidate(
+    app, client, project_id, as_user, connector, settings
+):
+    from knoria_api.workers import graph_loader
+
+    candidate(app, client, project_id, as_user, connector)
+    loaded: list[str] = []
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("KNORIA_GRAPH_ENDPOINT", "https://graph.test")
+        patch.setattr(graph_loader, "get_settings", lambda: settings)
+        patch.setattr(graph_loader, "DynamoKnowledgeRepository", lambda _: app.state.knowledge)
+        patch.setattr(graph_loader, "S3ArtifactStore", lambda _: app.state.artifacts)
+        patch.setattr(graph_loader, "load", lambda *a: loaded.append(a[1]) or 0)
+        patch.setattr(graph_loader, "drop_others", lambda *a: [])
+        skipped = graph_loader.handler({"project_id": project_id, "version": 2}, None)
+        assert skipped == {"loaded": False, "skipped": "candidate"} and loaded == []
+        assert graph_loader.handler({"project_id": project_id, "version": 1}, None)["loaded"]
+    assert len(loaded) == 2  # the active version's ontology and mapping
+
+
+def test_a_version_diff_reads_what_the_newest_analysis_of_each_source_measured():
+    from knoria_api.analysis_store import measured_relationships, relationships_path
+    from knoria_api.artifacts import InMemoryArtifactStore
+
+    store = InMemoryArtifactStore()
+
+    def linked(source, run, status):
+        pair = {"child_table": "db.a", "parent_table": "db.b", "status": status}
+        store.put_json(relationships_path("p", source, run), json.dumps({"relationships": [pair]}))
+
+    linked("s1", "run1", "join")
+    linked("s1", "run3", "failed")
+    linked("s2", "run2", "shared_domain")
+    found = measured_relationships(store, "p", {"s1", "s2"}, ["run1", "run2", "run3"])
+    assert [r["status"] for r in found] == ["failed", "shared_domain"]

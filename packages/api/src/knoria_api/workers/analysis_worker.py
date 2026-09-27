@@ -18,7 +18,12 @@ from knoria_api.document_pipeline import DocumentPipeline, lambda_graph_loader, 
 from knoria_api.document_store import DynamoDocumentRepository, S3DocumentFiles
 from knoria_api.evaluation import EvalCase, evaluate
 from knoria_api.evidence import graph_evidence, with_evidence
-from knoria_api.knowledge_store import DynamoKnowledgeRepository
+from knoria_api.knowledge_store import (
+    DecisionRefused,
+    DynamoKnowledgeRepository,
+    discard_version,
+    promote_version,
+)
 from knoria_api.ontop_engine import ontop_engine
 from knoria_api.paths import lambda_translator, sparql_path
 from knoria_api.probe import probe
@@ -30,7 +35,7 @@ from knoria_api.project_deletion import (
     graph_dropper,
 )
 from knoria_api.question_store import DynamoQuestionRepository, OntopRun
-from knoria_api.questions import LOCAL_ZONE, QuestionRunner
+from knoria_api.questions import LOCAL_ZONE, QuestionRunner, graph_loader
 from knoria_api.repository import DynamoProjectRepository
 from knoria_api.settings import get_settings
 from knoria_api.source_store import DynamoSourceRepository
@@ -120,21 +125,40 @@ def _questions() -> QuestionRunner:
     )
 
 
+def _runner_at(project_id: str, version: int | None) -> QuestionRunner:
+    """The question runner over knowledge `version`; None, or the active one: as users'
+    questions are answered. Another is read only: nothing it answers is kept as a
+    question, and no knowledge is written."""
+    runner = _questions()
+    active = runner.knowledge.active(project_id)
+    if version is None or (active is not None and active.version == version):
+        return runner
+    return runner.at(int(version))
+
+
 def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
-    """Operators only (scripts/knoria_ops.py evaluate); the report is also kept in S3."""
+    """Operators only (scripts/knoria_ops.py evaluate); the report is also kept in S3.
+
+    `version`: the knowledge to evaluate (default: the active one), a candidate before it
+    is promoted. Ontop serves the active version's mapping only: another is evaluated
+    without it."""
     project_id = event["project_id"]
     cases = [EvalCase.model_validate(c) for c in event["cases"]]
     settings = get_settings()
+    runner = _runner_at(project_id, event.get("version"))
     ontop = (
-        ontop_engine(_questions(), project_id, settings.ontop_function_name)
-        if _questions().translate is not None
+        ontop_engine(runner, project_id, settings.ontop_function_name)
+        if runner.translate is not None and runner.version is None
         else None
     )
-    runner = _questions()
     [direct] = [p.run for p in runner.later(project_id, EVERYTHING) if p.engine == "direct"]
     report = evaluate(runner, project_id, cases, ontop=ontop, direct=direct)
-    key = f"projects/{project_id}/evaluations/{report.started_at:%Y%m%dT%H%M%S}.json"
-    _questions().artifacts.put_json(key, report.model_dump_json())
+    # Named by the version too: an operator evaluates the active one and a candidate.
+    key = (
+        f"projects/{project_id}/evaluations/"
+        f"{report.started_at:%Y%m%dT%H%M%S}-v{report.knowledge_version:04d}.json"
+    )
+    runner.artifacts.put_json(key, report.model_dump_json())
     return {
         "key": key,
         "matched": report.matched,
@@ -232,17 +256,62 @@ def _compare(event: dict[str, Any]) -> dict[str, Any]:
 
 
 def _probe(event: dict[str, Any]) -> dict[str, Any]:
-    """Operators only (scripts/knoria_ops.py probe): the report is also kept in S3."""
+    """Operators only (scripts/knoria_ops.py probe): the report is also kept in S3.
+    `version`: as for `evaluate`."""
     project_id = event["project_id"]
-    report = probe(_questions(), project_id, questions=event.get("questions"))
-    key = f"projects/{project_id}/probes/{report.started_at:%Y%m%dT%H%M%S}.json"
-    _questions().artifacts.put_json(key, report.model_dump_json())
+    runner = _runner_at(project_id, event.get("version"))
+    report = probe(runner, project_id, questions=event.get("questions"))
+    key = (
+        f"projects/{project_id}/probes/"
+        f"{report.started_at:%Y%m%dT%H%M%S}-v{report.knowledge_version:04d}.json"
+    )
+    runner.artifacts.put_json(key, report.model_dump_json())
     return {
         "key": key,
         "held": report.held,
         "asked": report.asked,
         **report.model_dump(mode="json"),
     }
+
+
+def _promote_version(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (scripts/knoria_ops.py promote): make a version active, recorded,
+    and load its graph. Promoting the version it replaced rolls it back."""
+    runner = _questions()
+    project_id = event["project_id"]
+    try:
+        promoted = promote_version(
+            runner.artifacts,
+            runner.knowledge,
+            project_id,
+            int(event["version"]),
+            by=event.get("by") or "ops",
+            reason=event.get("reason") or "",
+            evaluations=list(event.get("evaluations") or []),
+            force=bool(event.get("force")),
+        )
+    except DecisionRefused as error:
+        return {"refused": str(error)}
+    graph_loader(get_settings().graph_loader_function_name)(project_id, promoted.version)
+    return {"version": promoted.version, **promoted.decisions[-1].model_dump(mode="json")}
+
+
+def _discard_version(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only (scripts/knoria_ops.py discard): a candidate marked discarded,
+    recorded; its files are kept."""
+    runner = _questions()
+    try:
+        discarded = discard_version(
+            runner.knowledge,
+            event["project_id"],
+            int(event["version"]),
+            by=event.get("by") or "ops",
+            reason=event.get("reason") or "",
+            evaluations=list(event.get("evaluations") or []),
+        )
+    except DecisionRefused as error:
+        return {"refused": str(error)}
+    return {"version": discarded.version, **discarded.decisions[-1].model_dump(mode="json")}
 
 
 def _athena_glue(event: dict[str, Any]) -> dict[str, Any]:
@@ -290,6 +359,8 @@ ACTIONS = {
     "compare": lambda: _compare,
     "evaluate": lambda: _evaluate,
     "probe": lambda: _probe,
+    "promote_version": lambda: _promote_version,
+    "discard_version": lambda: _discard_version,
     "athena_glue": lambda: _athena_glue,
     "source_query": lambda: _source_query,
 }

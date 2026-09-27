@@ -32,7 +32,9 @@ from knoria_api.artifacts import ArtifactStore
 from knoria_api.knowledge_store import (
     InMemoryKnowledgeRepository,
     KnowledgeRepository,
+    discard_version,
     load_snapshot,
+    next_version,
     publish_version,
 )
 from knoria_api.settings import get_settings
@@ -278,7 +280,9 @@ class Pipeline:
         """Assemble, check every metric against the source, and activate a new version.
 
         The first knowledge of a project is applied automatically; so is the initial
-        analysis of a newly connected source.
+        analysis of a newly connected source. A candidate run publishes its version
+        beside the active one instead, and a candidate it published before (from an
+        active version since replaced) is discarded for it.
         """
         run = self._run(event)
         self.runs.put(run.model_copy(update={"stage": "publish"}))
@@ -299,7 +303,8 @@ class Pipeline:
             for i in ids
         }
         active = self.knowledge.active(run.project_id)
-        number = (active.version if active else 0) + 1
+        # After every version: a candidate may wait above the active one.
+        number = next_version(self.knowledge, run.project_id)
         fresh = assemble(
             project_id=run.project_id,
             version=number,
@@ -333,7 +338,11 @@ class Pipeline:
             origin=run.id,
             applied="automatic",
             replaces=active.version if active else None,
+            # The first knowledge of a project has nothing to be a candidate beside.
+            candidate=run.candidate and active is not None,
         )
+        if version.status == "candidate":
+            self._supersede(run, version.version)
         # A republish moves the run's version too, so its record names what is active;
         # one that changed nothing keeps the active version.
         self.runs.put(
@@ -346,6 +355,19 @@ class Pipeline:
             "metrics": version.metrics,
             "valid": version.valid_metrics,
         }
+
+    def _supersede(self, run: AnalysisRun, number: int) -> None:
+        """The run's earlier candidates, made from an active version since replaced."""
+        for earlier in self.knowledge.list(run.project_id):
+            stale = earlier.status == "candidate" and earlier.version != number
+            if stale and earlier.origin == run.id:
+                discard_version(
+                    self.knowledge,
+                    run.project_id,
+                    earlier.version,
+                    by="analysis",
+                    reason=f"같은 분석을 v{number}(으)로 다시 게시했습니다.",
+                )
 
     def finalize(self, event: dict[str, Any]) -> dict[str, Any]:
         run = self._run(event)
@@ -441,8 +463,14 @@ class AlreadyRunning(Exception):
 
 
 def start_run(
-    runs: AnalysisRepository, starter: Starter, source: Source, budget_bytes: int
+    runs: AnalysisRepository,
+    starter: Starter,
+    source: Source,
+    budget_bytes: int,
+    *,
+    candidate: bool = False,
 ) -> AnalysisRun:
+    """`candidate`: the run publishes its knowledge without making it active."""
     if source.capture is None:
         raise ValueError(f"source {source.id} has no captured catalog yet")
     if any(r.status == "running" for r in runs.list(source.project_id, source.id)):
@@ -457,6 +485,7 @@ def start_run(
         budget_bytes=budget_bytes,
         table_count=source.capture.table_count,
         started_at=datetime.now(UTC),
+        candidate=candidate,
     )
     runs.put(run)
     try:

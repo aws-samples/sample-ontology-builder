@@ -1111,6 +1111,11 @@ export interface components {
              */
             skipped_edits: string[];
             /**
+             * Candidate
+             * @default false
+             */
+            candidate: boolean;
+            /**
              * Started At
              * Format: date-time
              */
@@ -2966,6 +2971,18 @@ export interface components {
              * @default 1
              */
             schema_version: number;
+            /**
+             * Status
+             * @default published
+             */
+            status: string;
+            /** Base Version */
+            base_version?: number | null;
+            /**
+             * Decisions
+             * @default []
+             */
+            decisions: components["schemas"]["VersionDecision"][];
         } & {
             [key: string]: unknown;
         };
@@ -4457,6 +4474,37 @@ export interface components {
             sources: components["schemas"]["ChangeSource"][];
             /** Reached */
             reached: components["schemas"]["Reached"][];
+        };
+        /**
+         * VersionDecision
+         * @description An operator's promotion or discarding of a version: who, when, why, on what.
+         */
+        VersionDecision: {
+            /** Action */
+            action: string;
+            /** By */
+            by: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Reason */
+            reason: string;
+            /**
+             * Evaluations
+             * @default []
+             */
+            evaluations: string[];
+            /** Replaced */
+            replaced?: number | null;
+            /**
+             * Forced
+             * @default false
+             */
+            forced: boolean;
+        } & {
+            [key: string]: unknown;
         };
         /** VersionList */
         VersionList: {
