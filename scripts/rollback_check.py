@@ -236,6 +236,8 @@ def _snapshot() -> Any:
                 latest_partition={"dt": "2026-09-19"},
                 earliest_partition={"dt": "2025-01-01"},
                 key_columns=["payment_id"],
+                # Known to a newer tree only: the bytes of one partition, as profiled.
+                partition_bytes=52_428_800,
                 # Known to a newer tree only: kept as it was by one that does not know it.
                 partition_lag={
                     "paid_at": PartitionLag(
@@ -665,6 +667,8 @@ def _write() -> dict[str, Any]:
             table="payments",
             status="profiled",
             partition_rows=5000,
+            # Known to a newer tree only: the bytes of one partition, from metadata.
+            partition_bytes=52_428_800,
             sample_percent=10.0,
             sample_rows=500,
             columns=[

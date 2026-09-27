@@ -141,6 +141,10 @@ class TableKnowledge(Persisted):
     earliest_partition: dict[str, str] = {}
     # Rows in the newest partition (or the table), as profiled.
     rows: int | None = None
+    # Bytes of one partition of the first dated key (every part under it), averaged over
+    # the newest ones; of the whole table when it has no dated partition. Read from
+    # metadata as profiled (analysis/size.py), for the cost of a plan. None: not measured.
+    partition_bytes: int | None = None
     # A table with no dated partition: its time column's newest day, measured when its
     # questions are read (not kept in the knowledge), for "last month" to mean its own.
     newest_date: str | None = None
