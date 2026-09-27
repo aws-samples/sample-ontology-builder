@@ -1004,13 +1004,14 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
     period_on = f.time if ctx.period is not None else None
     bucketed = _bucketed(ctx, f.table, f.time)
     rows = pinned_rows(data, f.table, period_on, bucketed)
+    if "prune_by_other_date" in data.readings and ctx.period is not None:
+        # The rows reported; a gap's row before is read on every partition (the compiler's).
+        rows = _pruned(data, f.table, rows, f.time, ctx.period)
     if f.gap is not None:
         # §2.3.2: a gap reads the rows before the reporting range; the newest partition
         # is that range here (D4), so every partition is read and the pin applied after.
         report = {id(r) for r in rows}
         rows = data.rows[f.table]
-    if "prune_by_other_date" in data.readings and ctx.period is not None:
-        rows = _pruned(data, f.table, rows, f.time, ctx.period)
     rows = [r for r in rows if kept_by_rules(data, f.table, r)]
     for c in spec.filters:
         if not data.reaches(f.table, c.table):
