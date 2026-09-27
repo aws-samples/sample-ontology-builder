@@ -136,7 +136,8 @@ class OneTable:
         self.period_time: str | None = None
         # A snapshot's figures read on the last day of each period (_snapshot_last).
         self.snapshot_last = False
-        self.gaps: list[tuple[str, Gap]] = []
+        # Each gap and the measure's own conditions, the rows it is counted between.
+        self.gaps: list[tuple[str, Gap, list[Condition]]] = []
         # The columns the figures count: what "players with no purchase" is about.
         self.counted = {d.column for d in spec.dimensions if d.table == base_id and d.column} | {
             column
@@ -245,6 +246,9 @@ class OneTable:
             )
             whose = note("whose.each", subject=table_label(self.snapshot, found.entity))
         conditions += own_conditions(self.snapshot, table.id, filters, alias)
+        # Picked among the rows the table counts: a row its rules exclude is none of them.
+        conditions += exclusions(self.snapshot, table, alias)
+        conditions += inherited_exclusion_conditions(self.snapshot, table, alias, self.names)
         value = convert(table, column, col(alias, column))
         picked = fragment("max(:v)" if pick == "latest" else "min(:v)", v=value)
         query = exp.select(picked).from_(table_ref(table.database, table.name, alias))
@@ -552,7 +556,7 @@ class OneTable:
             if measure.table != self.base.id:
                 raise CompileError(f"{measure.label}: 간격은 측정값 테이블의 행 사이에서 셉니다.")
             name = f"gap{len(self.gaps)}"
-            self.gaps.append((name, measure.gap))
+            self.gaps.append((name, measure.gap, measure.filters))
             target = col(self.rows.alias, name)
             self.notes.append(
                 note(
@@ -694,32 +698,72 @@ class OneTable:
     # 5. the query --------------------------------------------------------------------
 
     def source(self) -> exp.Expression:
-        """The table, or its rows each with the time since its subject's row before."""
-        base = self.base
+        """The table, or its rows each with the time since its subject's row before: the
+        row before among those the table's rules and the question's conditions keep (a
+        row they leave out is no row before). The question's period is what is reported,
+        not what is read: the row before may be earlier."""
+        base, spec, snapshot = self.base, self.spec, self.snapshot
         if not self.gaps:
             return self.rows.source()
+        if spec.during or spec.windows or any(m.window for m in spec.measures):
+            raise CompileError(
+                "간격(gap)은 기간 테이블(during)이나 창(window)과 함께 아직 셀 수 없습니다."
+            )
+        read = Rows(snapshot, base, self.names, alias=self.names("g"))
+        kept = [
+            *exclusions(snapshot, base, read.alias),
+            *inherited_exclusion_conditions(snapshot, base, read.alias, self.names),
+        ]
+        kept += [
+            condition(
+                snapshot.table(c.table), c.column, c.op, c.value, ref=read.column(c.table, c.column)
+            )
+            for c in spec.filters
+        ]
+        for rows_in in spec.rows_in:
+            mine = rows_in.table == base.id and not rows_in.filters and not rows_in.date
+            if mine and rows_in.present:
+                continue
+            kept.append(join_elsewhere(read, rows_in, self.counted, spec.period).has)
         between = []
-        read = self.names("g")
-        for name, gap in self.gaps:
+        for name, gap, filters in self.gaps:
             for c in (gap.by, gap.per):
-                has_column(self.snapshot, base.id, c)
+                has_column(snapshot, base.id, c)
             convert = as_day if gap.unit == "day" else as_time
-            moment = convert(base, gap.by, col(read, gap.by))
+            moment = convert(base, gap.by, col(read.alias, gap.by))
+            own = all_of(
+                [
+                    condition(
+                        snapshot.table(c.table),
+                        c.column,
+                        c.op,
+                        c.value,
+                        ref=read.column(c.table, c.column),
+                    )
+                    for c in filters
+                ]
+            )
+            # A measure's own conditions: the rows before it are those they keep too.
+            partition = "PARTITION BY :p" if own is None else "PARTITION BY :p, :o"
             between.append(
                 aliased(
                     fragment(
-                        "date_diff(:u, lag(:m) OVER (PARTITION BY :p ORDER BY :m), :m)",
+                        f"date_diff(:u, lag(:m) OVER ({partition} ORDER BY :m), :m)",
                         u=string(gap.unit),
                         m=moment,
-                        p=col(read, gap.per),
+                        p=col(read.alias, gap.per),
+                        **({} if own is None else {"o": own}),
                     ),
                     name,
                 )
             )
-        rows = select(exp.Column(this=exp.Star(), table=exp.to_identifier(read)), *between).from_(
-            table_ref(base.database, base.name, read)
-        )
-        return subquery(rows, self.rows.alias)
+        rows = select(
+            exp.Column(this=exp.Star(), table=exp.to_identifier(read.alias)), *between
+        ).from_(read.source())
+        for join in read.joins:
+            rows = rows.join(join)
+        where = all_of(kept)
+        return subquery(rows.where(where) if where is not None else rows, self.rows.alias)
 
     def query(self) -> exp.Select:
         spec = self.spec
