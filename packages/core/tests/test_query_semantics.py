@@ -859,6 +859,7 @@ def test_figures_that_add_up_are_shared_and_run_and_an_empty_day_is_zero_only_fo
         Measure(metric="dw.pay.revenue", label="매출"),
         Measure(label="누적", derive=Derived(op="running_total", of=0)),
     )
+    # A running total alone is shown on the days it has rows: it is the same there.
     assert [row[-1] for row in run(PAYING, running, PAY_ROWS)] == [200.0, 300.0]
     filled = Dimension(table="dw.pay", column="paid_on", label="일", time_grain="day", fill=True)
     payers = _pay(Measure(metric="dw.pay.payers", label="결제자"), dimensions=(filled,))
@@ -890,3 +891,97 @@ def test_distinct_subjects_each_on_one_row_add_up_and_are_shared():
     )
     rows = {"dw.members": [("u1", "ads"), ("u2", "ads"), ("u3", "organic"), ("u4", "ads")]}
     assert sorted(run(snapshot([members]), spec, rows)) == [("ads", 3, 0.75), ("organic", 1, 0.25)]
+
+
+# Monthly revenue with an empty March, and a month before the question's period.
+MONTHLY = {
+    "dw.pay": [
+        (date(2026, 1, 10), "u1", "aos", 50.0),  # before the period: what February follows
+        (date(2026, 2, 10), "u1", "aos", 100.0),
+        (date(2026, 4, 10), "u1", "aos", 300.0),  # March has nothing
+        (date(2026, 4, 11), "u2", "ios", 30.0),
+    ]
+}
+FEB_TO_APR = Period(start=date(2026, 2, 1), end=date(2026, 4, 30))
+BY_MONTH = Dimension(table="dw.pay", column="paid_on", label="월", time_grain="month")
+
+
+def _monthly(derived, dimensions=(BY_MONTH,)):
+    return QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.pay.revenue", label="매출"), derived],
+        dimensions=list(dimensions),
+        period=FEB_TO_APR,
+    )
+
+
+def test_the_month_before_is_the_calendar_month_before_even_when_it_is_empty_or_outside():
+    previous = run(
+        PAYING, _monthly(Measure(label="전월", derive=Derived(op="previous", of=0))), MONTHLY
+    )
+    # February follows January (outside the period); April follows an empty March.
+    assert previous == [
+        (date(2026, 2, 1), 100.0, 50.0),
+        (date(2026, 3, 1), 0.0, 100.0),
+        (date(2026, 4, 1), 330.0, 0.0),
+    ]
+
+
+def test_a_moving_average_reads_the_months_before_the_period_and_the_empty_ones():
+    moving = run(
+        PAYING,
+        _monthly(Measure(label="2개월 평균", derive=Derived(op="moving_average", of=0, periods=2))),
+        MONTHLY,
+    )
+    assert [row[-1] for row in moving] == [75.0, 50.0, 165.0]
+
+
+def test_the_month_before_is_found_within_each_group_of_another_breakdown():
+    by_platform = run(
+        PAYING,
+        _monthly(
+            Measure(label="전월", derive=Derived(op="previous", of=0)),
+            dimensions=(BY_MONTH, PAY_BY_PLATFORM),
+        ),
+        MONTHLY,
+    )
+    aos = [row for row in by_platform if row[1] == "aos"]
+    assert [(row[0], row[2], row[3]) for row in aos] == [
+        (date(2026, 2, 1), 100.0, 50.0),
+        (date(2026, 3, 1), 0.0, 100.0),
+        (date(2026, 4, 1), 300.0, 0.0),
+    ]
+
+
+def test_what_is_read_back_for_one_figure_changes_no_other():
+    plain = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.pay.revenue", label="매출")],
+        dimensions=[BY_MONTH],
+        period=FEB_TO_APR,
+    )
+    alone = run(PAYING, plain, MONTHLY)
+    with_more = run(
+        PAYING,
+        plain.model_copy(
+            update={
+                "measures": [
+                    *plain.measures,
+                    Measure(label="누적", derive=Derived(op="running_total", of=0)),
+                    Measure(
+                        label="2개월 평균", derive=Derived(op="moving_average", of=0, periods=2)
+                    ),
+                ]
+            }
+        ),
+        MONTHLY,
+    )
+    # The months and their revenue are the same; the running total starts with February.
+    assert [(row[0], row[1]) for row in with_more] == [
+        (date(2026, 2, 1), 100.0),
+        (date(2026, 3, 1), 0.0),
+        (date(2026, 4, 1), 330.0),
+    ]
+    assert {(row[0], row[1]) for row in alone} <= {(row[0], row[1]) for row in with_more}
+    assert [row[2] for row in with_more] == [100.0, 100.0, 430.0]
+    assert [row[3] for row in with_more] == [75.0, 50.0, 165.0]

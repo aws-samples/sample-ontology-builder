@@ -100,7 +100,10 @@ def grain_of(table: TableKnowledge, ref: exp.Expression, column: str, grain: str
 
 
 def grain_start(day: date, grain: str, after: int) -> date:
-    """The first day of the period `after` grains past the one `day` is in."""
+    """The first day of the period `after` grains past (before, when negative) the one
+    `day` is in."""
+    if grain == "year":
+        return date(day.year + after, 1, 1)
     if grain == "day":
         return day + timedelta(days=after)
     if grain == "week":

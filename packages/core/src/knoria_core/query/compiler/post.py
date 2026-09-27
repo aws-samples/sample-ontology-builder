@@ -9,11 +9,12 @@ group, then the ranking and the rows kept.
 """
 
 from collections.abc import Callable
+from datetime import timedelta
 
 from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.compiler.dates import shifted
+from knoria_core.query.compiler.dates import grain_start, shifted
 from knoria_core.query.compiler.knowledge import metric_of
 from knoria_core.query.compiler.meet import meet, merged
 from knoria_core.query.compiler.order import finished
@@ -105,7 +106,9 @@ def needs_post(spec: QuerySpec) -> bool:
     )
 
 
-def _calendar(grain: str, period: Period | None, rows: exp.Select, names: Names) -> exp.Select:
+def _calendar(
+    grain: str, period: Period | None, rows: exp.Select, names: Names, time: str = "d0"
+) -> exp.Select:
     """Every period of the grain from the question's start to its end, or from the rows'
     first to their last: one row `d` (a DATE) each."""
     step = _STEPS[grain]
@@ -123,8 +126,8 @@ def _calendar(grain: str, period: Period | None, rows: exp.Select, names: Names)
         )
     alias = names("r")
     bounds = exp.select(
-        exp.alias_(fragment("min(CAST(:d AS DATE))", d=col(alias, "d0")), "low"),
-        exp.alias_(fragment("max(CAST(:d AS DATE))", d=col(alias, "d0")), "high"),
+        exp.alias_(fragment("min(CAST(:d AS DATE))", d=col(alias, time)), "low"),
+        exp.alias_(fragment("max(CAST(:d AS DATE))", d=col(alias, time)), "high"),
     ).from_(subquery(rows, alias))
     days = fragment(f"SELECT u.d FROM b CROSS JOIN UNNEST(sequence(b.low, b.high, {step})) AS u(d)")
     table = days.find(exp.Table)
@@ -171,6 +174,22 @@ def post_query(
         raise CompileError(
             f"{along[0].label}: 누적·이동 평균·직전 값은 일·주·월 같은 시간 기준이 있어야 합니다."
         )
+    # Figures read along time are read over a calendar (a time spine): every period is a
+    # row, an empty one too, and a moving average or the period before reads back past
+    # the question's start as far as it needs, cut to the question's period after.
+    grain = spec.dimensions[time_at].time_grain if time_at is not None else None
+    # A running total alone is the same on the days it has rows: only these read a period
+    # that may have none.
+    reads_back = [m for m in along if m.derive.op != "running_total"]
+    spine = grain is not None and (bool(reads_back) or any(d.fill for d in spec.dimensions))
+    lookback = max(
+        [
+            (m.derive.periods or 1) - 1 if m.derive.op == "moving_average" else 1
+            for m in along
+            if m.derive.op in {"moving_average", "previous", "change_rate"}
+        ],
+        default=0,
+    )
     shifts = sorted({measures[i].period_shift for i in base if measures[i].period_shift})
     if shifts and spec.over is not None:
         raise CompileError("안쪽 질의 위에서는 기간을 옮겨 비교하는 것을 아직 지원하지 않습니다.")
@@ -201,6 +220,18 @@ def post_query(
             }
         )
         query, said = inner(side)
+        if spine and lookback and period and grain:
+            # The periods before the question's, aggregated on their own and set before
+            # it: the question's periods are computed as they would be alone.
+            first_bucket = grain_start(period.start, grain, 0)
+            before = period.model_copy(
+                update={
+                    "start": grain_start(period.start, grain, -lookback),
+                    "end": first_bucket - timedelta(days=1),
+                }
+            )
+            earlier, _ = inner(side.model_copy(update={"period": before}))
+            query = exp.union(query, earlier, distinct=False)
         parts.append((shift, indices, query, said))
         notes.extend(n for n in said.notes if n not in notes)
         if shift and period:
@@ -212,38 +243,58 @@ def post_query(
     name_columns = {d: c for *_, p in parts for d, c in p.name_columns.items()}
     code_columns = {d: c for *_, p in reversed(parts) for d, c in p.code_columns.items()}
 
-    filled = any(d.fill for d in spec.dimensions)
-    if filled:
-        # Every period between the first and the last, those without rows as zero.
-        only = spec.dimensions[0]
-        if count != 1 or not only.time_grain or len(parts) != 1:
-            raise CompileError("빈 구간 채우기는 시간 기준 하나로만 나눌 때 합니다.")
-        rows = aliases[0]
-        calendar = _calendar(only.time_grain, spec.period, first[2], names)
-        source = (
-            exp.Select()
-            .from_(subquery(calendar, "c"))
-            .join(
-                subquery(first[2], rows),
-                on=exp.EQ(this=cast(col(rows, "d0"), "DATE"), expression=col("c", "d")),
-                join_type="LEFT",
-            )
-        )
-    else:
-        source = meet([(aliases[k], p[2]) for k, p in enumerate(parts)], count)
-
     dims: list[str] = []
     for i in range(count):
         dims.append(f"d{i}")
         if f"d{i}" in name_columns:
             dims.append(f"d{i}_name")
     level1: list[exp.Expression] = [aliased(merged(d, aliases, len(parts)), d) for d in dims]
-    if filled:
-        level1 = [aliased(col("c", "d"), "d0")]
+    if spine and grain is not None:
+        if len(parts) != 1:
+            raise CompileError("시간 축 위의 값은 기간을 옮긴 비교와 함께 구하지 않습니다.")
+        rows, time = aliases[0], f"d{time_at}"
+        extended = bool(spec.period and lookback)
+        read = (
+            spec.period.model_copy(
+                update={"start": grain_start(spec.period.start, grain, -lookback)}
+            )
+            if spec.period
+            else None
+        )
+        calendar = _calendar(grain, read, first[2], names, time)
+        others = [d for d in dims if d != time]
+        groups = ""
+        source = exp.Select().from_(subquery(calendar, "c"))
+        on: list[exp.Expression] = [
+            exp.EQ(this=cast(col(rows, time), "DATE"), expression=col("c", "d"))
+        ]
+        if others:
+            # Every group of the rest of the breakdown has every period.
+            groups = names("o")
+            values = exp.select(*(col(None, d) for d in others)).distinct()
+            source = source.join(
+                subquery(values.from_(subquery(first[2], names("q"))), groups), join_type="CROSS"
+            )
+            on += [exp.NullSafeEQ(this=col(rows, d), expression=col(groups, d)) for d in others]
+        source = source.join(subquery(first[2], rows), on=exp.and_(*on), join_type="LEFT")
+        level1 = [aliased(col("c", "d") if d == time else col(groups, d), d) for d in dims]
+    else:
+        extended = False
+        source = meet([(aliases[k], p[2]) for k, p in enumerate(parts)], count)
+    # The first period of the question's, where what was read back before it ends.
+    question_start = (
+        fragment(
+            "CAST(date_trunc(:g, CAST(:d AS DATE)) AS DATE)",
+            g=string(grain),
+            d=string(str(spec.period.start)),
+        )
+        if extended and spec.period and grain
+        else None
+    )
     for k, (_, indices, _, _) in enumerate(parts):
         for j, i in enumerate(indices):
             value: exp.Expression = col(aliases[k], f"m{j}")
-            if filled and counts(snapshot, measures[i]):
+            if spine and counts(snapshot, measures[i]):
                 # A period without rows counts nothing; its average or ratio is not zero.
                 value = exp.Coalesce(this=value, expressions=[number(0)])
             level1.append(aliased(value, f"b{i}"))
@@ -304,6 +355,16 @@ def post_query(
             value = ratio(of, total)
         elif d.op == "running_total":
             frame = rows_frame("UNBOUNDED", "CURRENT ROW")
+            if extended and question_start is not None:
+                # Read back for another figure: the running total starts with the question.
+                of = exp.Case(
+                    ifs=[
+                        exp.If(
+                            this=exp.GTE(this=col(None, f"d{time_at}"), expression=question_start),
+                            true=of,
+                        )
+                    ]
+                )
             value = windowed(fragment("sum(:a)", a=of), **over(along_time=True, frame=frame))
         elif d.op == "moving_average":
             if not d.periods or d.periods < 1:
@@ -360,6 +421,9 @@ def post_query(
     query = exp.Select(expressions=[col(None, o) for o in outputs]).from_(
         subquery(level3_query, "w")
     )
+    if extended and question_start is not None and time_at is not None:
+        # The periods read before the question's were for what follows them only.
+        conditions.append(exp.GTE(this=col(None, f"d{time_at}"), expression=question_start))
     if conditions:
         query = query.where(exp.and_(*conditions))
     query = finished(
