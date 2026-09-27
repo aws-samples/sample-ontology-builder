@@ -1,0 +1,858 @@
+"""A grammar of synthetic knowledge, rows and specs (COMPILER-DESIGN.md §5.2 item 2).
+
+One grammar, two ways to draw from it: a seeded `random.Random` for the survey (fast,
+reproducible) and Hypothesis `draw` for search and shrinking. Options are listed
+simplest first, so Hypothesis shrinks toward the plain case.
+
+The world: players (the subject, a dimension with a verified key), their purchases (an
+event table whose day is a DATE, a TIMESTAMP, text iso or compact, or a text partition),
+logins, a daily snapshot of players (its key with or without its day) and servers (a
+composite key). Mixed in: rule columns (own and inherited through the player), orphan
+child rows, NULL keys, nullable codes, a second date column.
+"""
+
+import random
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta
+from typing import Any, TypeVar
+
+from knoria_core.analysis.interpret import Filter
+from knoria_core.knowledge.model import (
+    ColumnKnowledge,
+    JoinKnowledge,
+    KnowledgeSnapshot,
+    MetricKnowledge,
+    TableKnowledge,
+)
+from knoria_core.query.spec import (
+    ColumnRef,
+    Condition,
+    Derived,
+    Dimension,
+    Funnel,
+    Gap,
+    Measure,
+    MeasureCompare,
+    Period,
+    QuerySpec,
+    RowsIn,
+    Step,
+    Top,
+    TopPerGroup,
+)
+
+T = TypeVar("T")
+
+
+class Chooser:
+    def pick(self, options: Sequence[T]) -> T:
+        raise NotImplementedError
+
+    def chance(self, p: float) -> bool:
+        raise NotImplementedError
+
+    def int(self, lo: int, hi: int) -> int:
+        raise NotImplementedError
+
+    def subset(self, options: Sequence[T], lo: int, hi: int) -> list[T]:
+        n = self.int(lo, min(hi, len(options)))
+        pool = list(options)
+        out = []
+        for _ in range(n):
+            out.append(pool.pop(self.int(0, len(pool) - 1)))
+        return out
+
+
+class RandomChooser(Chooser):
+    def __init__(self, seed: int):
+        self.r = random.Random(seed)
+
+    def pick(self, options):
+        return options[self.r.randrange(len(options))]
+
+    def chance(self, p):
+        return self.r.random() < p
+
+    def int(self, lo, hi):
+        return self.r.randint(lo, hi)
+
+
+class DrawChooser(Chooser):
+    def __init__(self, draw):
+        from hypothesis import strategies as st
+
+        self.draw, self.st = draw, st
+
+    def pick(self, options):
+        return self.draw(self.st.sampled_from(list(options)))
+
+    def chance(self, p):
+        return self.draw(self.st.booleans())
+
+    def int(self, lo, hi):
+        return self.draw(self.st.integers(lo, hi))
+
+
+# ======================================================================================
+# The world
+# ======================================================================================
+
+DB = "o"
+PLAYERS, PAY, LOGINS, DAILY, SERVERS = "o.players", "o.pay", "o.logins", "o.daily", "o.servers"
+
+DAYS = [
+    date(2026, 7, 1),
+    date(2026, 7, 2),
+    date(2026, 7, 5),  # a Sunday
+    date(2026, 7, 6),  # a Monday
+    date(2026, 6, 30),
+    date(2026, 7, 15),
+    date(2026, 7, 31),
+    date(2026, 8, 1),
+    date(2026, 6, 28),
+    date(2026, 8, 3),
+    date(2026, 5, 20),
+    date(2025, 12, 31),
+]
+PERIODS = [
+    (date(2026, 7, 1), date(2026, 7, 31)),
+    (date(2026, 7, 1), date(2026, 8, 31)),
+    (date(2026, 6, 29), date(2026, 7, 12)),  # two whole weeks
+    (date(2026, 7, 2), date(2026, 7, 15)),  # cut buckets
+    (date(2026, 6, 1), date(2026, 8, 31)),
+    (date(2026, 7, 5), date(2026, 7, 5)),
+    (date(2026, 1, 1), date(2026, 12, 31)),
+    (date(2025, 12, 1), date(2026, 7, 31)),
+    (date(2026, 8, 1), date(2026, 8, 31)),
+]
+PLAYER_IDS = ["p1", "p2", "p3", "p4", "p5"]
+
+
+@dataclass
+class World:
+    snapshot: KnowledgeSnapshot
+    rows: dict[str, list[tuple]]
+    features: set[str] = field(default_factory=set)
+    pay_time: str = "date"  # date | timestamp | iso | compact | partition
+    pay_day_column: str = "paid_on"
+    second_date: bool = False
+    pay_rule: bool = False
+    player_rule: bool = False
+    snapshot_key_dropped: bool = False
+    composite: bool = False
+
+
+def _col(name, type_, role, **extra) -> ColumnKnowledge:
+    return ColumnKnowledge(name=name, type=type_, role=role, **extra)
+
+
+def _table(id_, columns, role="event", **extra) -> TableKnowledge:
+    database, name = id_.split(".")
+    return TableKnowledge(
+        id=id_, source_id="s", database=database, name=name, role=role, columns=columns, **extra
+    )
+
+
+def _join(child, parent, pairs, inner_safe) -> JoinKnowledge:
+    return JoinKnowledge(
+        id=f"{child}->{parent}",
+        child_table=child,
+        parent_table=parent,
+        pairs=list(pairs),
+        cardinality="N:1",
+        inner_safe=inner_safe,
+    )
+
+
+def _text_day(d: date, form: str) -> str:
+    return d.strftime("%Y%m%d") if form == "compact" else d.isoformat()
+
+
+def world(c: Chooser) -> World:
+    pay_time = c.pick(["date", "iso", "compact", "partition", "timestamp"])
+    second_date = c.chance(0.25)
+    pay_rule = c.chance(0.35)
+    player_rule = c.chance(0.35)
+    key_dropped = c.chance(0.4)
+    composite = c.chance(0.2)
+    orphans = c.chance(0.4)
+    null_keys = c.chance(0.35)
+    features = {f"pay_time.{pay_time}"}
+    for flag, name in [
+        (second_date, "two_dates"),
+        (pay_rule, "rule"),
+        (player_rule, "inherited_rule"),
+        (key_dropped, "snapshot_key_dropped"),
+        (composite, "composite_key"),
+        (orphans, "orphans"),
+        (null_keys, "null_keys"),
+    ]:
+        if flag:
+            features.add(name)
+
+    # Players: the subject.
+    n_players = c.int(0, 5)
+    player_rows = []
+    for pid in PLAYER_IDS[:n_players]:
+        player_rows.append(
+            (
+                pid,
+                c.pick(["KR", "JP", None]),
+                c.pick(["N", "Y", None]) if player_rule else "N",
+                c.pick(DAYS),
+            )
+        )
+    players = _table(
+        PLAYERS,
+        [
+            _col("player_id", "string", "identifier"),
+            _col("country", "string", "code"),
+            _col("test_yn", "string", "code", excludes_rows_when="Y" if player_rule else None),
+            _col("signup_on", "date", "time"),
+        ],
+        role="dimension",
+        key_columns=["player_id"],
+        key_verified=True,
+    )
+
+    ids = (
+        PLAYER_IDS[: max(n_players, 1)]
+        + (["p9"] if orphans else [])
+        + ([None] if null_keys else [])
+    )
+
+    # Purchases.
+    time_type = {"date": "date", "timestamp": "timestamp"}.get(pay_time, "string")
+    pay_columns = [
+        _col("paid_on", time_type, "time", partition_key=pay_time == "partition"),
+        _col("player_id", "string", "identifier"),
+        _col("platform", "string", "code"),
+        _col("status", "string", "code", excludes_rows_when="REFUND" if pay_rule else None),
+        _col("amt", "double", "measure"),
+    ]
+    if second_date:
+        pay_columns.append(_col("shipped_on", "date", "time"))
+    if composite:
+        pay_columns += [_col("server_id", "string", "code"), _col("region", "string", "code")]
+    pay_rows = []
+    for _ in range(c.int(0, 14)):
+        d = c.pick(DAYS)
+        if pay_time == "date":
+            when: Any = d
+        elif pay_time == "timestamp":
+            when = datetime(d.year, d.month, d.day, c.pick([0, 9, 23]), c.pick([0, 30]))
+        else:
+            when = _text_day(d, "compact" if pay_time == "compact" else "iso")
+        row = [
+            when,
+            c.pick(ids),
+            c.pick(["aos", "ios", None]),
+            c.pick(["PAID", "REFUND", None]) if pay_rule else c.pick(["PAID", None]),
+            c.pick([1.0, 2.0, 5.0, 10.0, None]),
+        ]
+        if second_date:
+            row.append(d + timedelta(days=c.pick([0, 1, 3, 20])))
+        if composite:
+            row += [c.pick(["s1", "s2"]), c.pick(["kr", "jp"])]
+        pay_rows.append(tuple(row))
+    pay_extra: dict[str, Any] = {}
+    if pay_time == "partition":
+        newest = max((day_of(r[0]) for r in pay_rows), default=DAYS[0])
+        pay_extra = {
+            "temporal_partition_keys": ["paid_on"],
+            "latest_partition": {"paid_on": newest.isoformat()},
+        }
+    pay = _table(PAY, pay_columns, **pay_extra)
+
+    # Logins.
+    login_rows = [(c.pick(DAYS), c.pick(ids)) for _ in range(c.int(0, 10))]
+    logins = _table(
+        LOGINS, [_col("login_on", "date", "time"), _col("player_id", "string", "identifier")]
+    )
+
+    # A daily snapshot of players.
+    snap_days = sorted(c.subset(DAYS[:10], 1, 4))
+    daily_rows = []
+    for d in snap_days:
+        for pid in c.subset(PLAYER_IDS[: max(n_players, 1)] + (["p9"] if orphans else []), 0, 4):
+            daily_rows.append((d.isoformat(), pid, c.pick(["VIP", "STD", None]), c.pick([1, 2, 5])))
+    daily = _table(
+        DAILY,
+        [
+            _col("base_dt", "string", "time", partition_key=True),
+            _col("player_id", "string", "identifier"),
+            _col("grade", "string", "code"),
+            _col("level", "bigint", "measure"),
+        ],
+        role="snapshot",
+        temporal_partition_keys=["base_dt"],
+        latest_partition={"base_dt": snap_days[-1].isoformat()},
+        key_columns=["player_id"] if key_dropped else ["base_dt", "player_id"],
+        key_verified=True,
+    )
+
+    tables = [players, pay, logins, daily]
+    joins = [
+        _join(PAY, PLAYERS, [("player_id", "player_id")], not orphans and not null_keys),
+        _join(LOGINS, PLAYERS, [("player_id", "player_id")], not orphans and not null_keys),
+        _join(DAILY, PLAYERS, [("player_id", "player_id")], not orphans),
+    ]
+    rows = {
+        PLAYERS: player_rows,
+        PAY: pay_rows,
+        LOGINS: login_rows,
+        DAILY: daily_rows,
+    }
+    if composite:
+        servers = _table(
+            SERVERS,
+            [
+                _col("server_id", "string", "identifier"),
+                _col("region", "string", "identifier"),
+                _col("server_nm", "string", "attribute"),
+            ],
+            role="dimension",
+            key_columns=["server_id", "region"],
+            key_verified=True,
+        )
+        tables.append(servers)
+        pairs = [("s1", "kr"), ("s1", "jp"), ("s2", "kr")]
+        rows[SERVERS] = [(s, r, c.pick(["alpha", "beta"])) for s, r in c.subset(pairs, 1, 3)]
+        joins.append(_join(PAY, SERVERS, [("server_id", "server_id"), ("region", "region")], False))
+
+    metrics = [
+        MetricKnowledge(
+            id="o.pay.revenue",
+            name="revenue",
+            label="매출",
+            table=PAY,
+            aggregation="sum",
+            target_column="amt",
+            time_column="paid_on",
+        ),
+        MetricKnowledge(
+            id="o.pay.payers",
+            name="payers",
+            label="결제자",
+            table=PAY,
+            aggregation="count_distinct",
+            target_column="player_id",
+            time_column="paid_on",
+        ),
+        MetricKnowledge(
+            id="o.pay.paid",
+            name="paid",
+            label="결제 매출",
+            table=PAY,
+            aggregation="sum",
+            target_column="amt",
+            time_column="paid_on",
+            filters=[Filter(column="platform", op="=", value="aos")],
+        ),
+        MetricKnowledge(
+            id="o.logins.logins",
+            name="logins",
+            label="접속",
+            table=LOGINS,
+            aggregation="count",
+            target_column=None,
+            time_column="login_on",
+        ),
+        MetricKnowledge(
+            id="o.logins.dau",
+            name="dau",
+            label="접속자",
+            table=LOGINS,
+            aggregation="count_distinct",
+            target_column="player_id",
+            time_column="login_on",
+        ),
+    ]
+    if second_date:
+        metrics.append(
+            MetricKnowledge(
+                id="o.pay.shipped",
+                name="shipped",
+                label="출고",
+                table=PAY,
+                aggregation="count",
+                target_column=None,
+                time_column="shipped_on",
+            )
+        )
+    snapshot = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=datetime(2026, 9, 27, tzinfo=UTC),
+        analysis_runs=[],
+        tables=tables,
+        joins=joins,
+        code_domains=[],
+        concepts=[],
+        metrics=metrics,
+    )
+    return World(
+        snapshot,
+        rows,
+        features,
+        pay_time=pay_time,
+        second_date=second_date,
+        pay_rule=pay_rule,
+        player_rule=player_rule,
+        snapshot_key_dropped=key_dropped,
+        composite=composite,
+    )
+
+
+def day_of(value: Any) -> date:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    text = str(value)
+    if len(text) == 8:
+        return date(int(text[:4]), int(text[4:6]), int(text[6:]))
+    return date.fromisoformat(text[:10])
+
+
+# ======================================================================================
+# Specs
+# ======================================================================================
+
+
+@dataclass
+class Example:
+    world: World
+    spec: QuerySpec
+    features: set[str]
+
+
+def _cond(c: Chooser, table: str, column: str, kind: str) -> Condition:
+    """A row condition on a column: its op drawn over the whole §2.3 table."""
+    if kind == "number":
+        op = c.pick([">", "=", "!=", ">=", "<", "<=", "between", "is null", "is not null"])
+        if op == "between":
+            return Condition(table=table, column=column, op=op, value=["2", "5"])
+        return Condition(table=table, column=column, op=op, value=c.pick(["2", "5"]))
+    values = {
+        "platform": ["aos", "ios"],
+        "status": ["PAID", "REFUND"],
+        "country": ["KR", "JP"],
+        "grade": ["VIP", "STD"],
+        "test_yn": ["N", "Y"],
+    }.get(column, ["a", "b"])
+    op = c.pick(["=", "!=", "in", "not in", "like", "not like", "is null", "is not null"])
+    if op in ("in", "not in"):
+        return Condition(table=table, column=column, op=op, value=c.subset(values, 0, 2))
+    if op in ("like", "not like"):
+        return Condition(table=table, column=column, op=op, value=values[0][0] + "%")
+    if op in ("is null", "is not null"):
+        return Condition(table=table, column=column, op=op, value="")
+    if c.chance(0.15):
+        return Condition(table=table, column=column, op=op, value=list(values))
+    return Condition(table=table, column=column, op=op, value=c.pick(values))
+
+
+def _conditions_for(w: World, table: str) -> list[tuple[str, str, str]]:
+    """(table, column, kind) a row of `table` can be conditioned on (own or parent)."""
+    own = {
+        PAY: [(PAY, "platform", "code"), (PAY, "status", "code"), (PAY, "amt", "number")],
+        LOGINS: [],
+        DAILY: [(DAILY, "grade", "code"), (DAILY, "level", "number")],
+    }[table]
+    return [*own, (PLAYERS, "country", "code"), (PLAYERS, "test_yn", "code")]
+
+
+def _time_column(w: World, table: str) -> str:
+    return {PAY: "paid_on", LOGINS: "login_on", DAILY: "base_dt"}[table]
+
+
+def _measure(c: Chooser, w: World, table: str, feats: set[str], *, allow_rows_in=True) -> Measure:
+    label = f"m{c.int(0, 999)}"
+    if table == PAY and c.chance(0.4):
+        options = ["o.pay.revenue", "o.pay.payers", "o.pay.paid"]
+        if w.second_date:
+            options.append("o.pay.shipped")
+        metric = c.pick(options)
+        feats.add("measure.metric")
+        m = Measure(metric=metric, label=label)
+    elif table == LOGINS and c.chance(0.4):
+        m = Measure(metric=c.pick(["o.logins.logins", "o.logins.dau"]), label=label)
+        feats.add("measure.metric")
+    else:
+        agg = c.pick(["sum", "count", "count_distinct", "avg", "min", "max"])
+        column = {
+            PAY: {
+                "sum": "amt",
+                "avg": "amt",
+                "min": "amt",
+                "max": "amt",
+                "count_distinct": "player_id",
+            },
+            LOGINS: {"count_distinct": "player_id"},
+            DAILY: {
+                "sum": "level",
+                "avg": "level",
+                "min": "level",
+                "max": "level",
+                "count_distinct": "player_id",
+            },
+        }[table].get(agg)
+        if column is None and agg != "count":
+            agg, column = "count", None
+        if agg == "count" and table == PAY and c.chance(0.3):
+            column = "amt"
+        m = Measure(table=table, aggregation=agg, column=column, label=label)
+        feats.add(f"agg.{agg}")
+    if c.chance(0.2):
+        t, col, kind = c.pick(_conditions_for(w, table))
+        m = m.model_copy(update={"filters": [_cond(c, t, col, kind)]})
+        feats.add("measure.filters")
+    if allow_rows_in and c.chance(0.12):
+        m = m.model_copy(update={"rows_in": [_rows_in(c, w, table, feats)]})
+        feats.add("measure.rows_in")
+    return m
+
+
+def _rows_in(c: Chooser, w: World, counted: str, feats: set[str]) -> RowsIn:
+    other = c.pick([t for t in (PAY, LOGINS, DAILY)])
+    ri = RowsIn(table=other, present=c.chance(0.6), within=c.pick(["question", "ever"]))
+    if c.chance(0.3):
+        t, col, kind = c.pick(_conditions_for(w, other))
+        ri = ri.model_copy(update={"filters": [_cond(c, t, col, kind)]})
+        feats.add("rows_in.filters")
+    if other == counted and counted == LOGINS and c.chance(0.4):
+        ri = RowsIn(
+            table=LOGINS,
+            date="login_on",
+            of=ColumnRef(table=LOGINS, column="login_on"),
+            grain=c.pick(["month", "week", "day"]),
+            after=1,
+            present=c.chance(0.7),
+        )
+        feats.add("rows_in.next_period")
+    feats.add("rows_in.has" if ri.present else "rows_in.lacks")
+    feats.add(f"rows_in.within.{ri.within}")
+    if other == DAILY:
+        feats.add("rows_in.snapshot")
+    return ri
+
+
+def _dimension(c: Chooser, w: World, table: str, feats: set[str], *, across: bool) -> Dimension:
+    kinds = ["time", "parent", "own"]
+    if across:
+        kinds = ["time", "parent"]
+    if table == LOGINS:
+        kinds = [k for k in kinds if k != "own"]
+    kind = c.pick([*kinds, "time"])
+    if kind == "time":
+        grain = c.pick(["month", "day", "week", "year"])
+        column = _time_column(w, table)
+        if table == PAY and w.second_date and c.chance(0.4):
+            column = "shipped_on"
+            feats.add("dimension.second_date")
+        feats.add(f"grain.{grain}")
+        return Dimension(table=table, column=column, label=f"t_{grain}", time_grain=grain)
+    if kind == "parent":
+        if c.chance(0.25):
+            feats.add("dimension.parent_bucket")
+            return Dimension(table=PLAYERS, column="signup_on", label="가입월", time_grain="month")
+        if table == PAY and w.composite and c.chance(0.5):
+            feats.add("dimension.composite")
+            return Dimension(table=SERVERS, column="server_nm", label="서버")
+        feats.add("dimension.parent")
+        return Dimension(table=PLAYERS, column="country", label="국가")
+    feats.add("dimension.own")
+    column = {PAY: c.pick(["platform", "status"]), DAILY: "grade"}[table]
+    return Dimension(table=table, column=column, label=column)
+
+
+def _period(c: Chooser, w: World, table: str, feats: set[str]) -> Period:
+    start, end = c.pick(PERIODS)
+    p = Period(start=start, end=end)
+    if c.chance(0.15):
+        feats.add("period.column")
+        choice = c.pick(["own", "second", "second", "not_time", "other_table"])
+        if choice == "own" or (choice == "second" and not w.second_date):
+            ref = ColumnRef(table=table, column=_time_column(w, table))
+        elif choice == "second":
+            ref = ColumnRef(table=PAY, column="shipped_on")
+            feats.add("period.column.second_date")
+        elif choice == "not_time":
+            ref = ColumnRef(table=table, column="player_id")
+            feats.add("period.column.invalid")
+        else:
+            ref = ColumnRef(table=PLAYERS, column="signup_on")
+            feats.add("period.column.invalid")
+        p = p.model_copy(update={"column": ref})
+    return p
+
+
+def _derived(c: Chooser, n_base: int, n_dims: int, feats: set[str]) -> Measure:
+    op = c.pick(
+        [
+            "share",
+            "previous",
+            "moving_average",
+            "running_total",
+            "change_rate",
+            "difference",
+            "ratio",
+            "sum",
+        ]
+    )
+    of = c.int(0, n_base - 1)
+    d = Derived(op=op, of=of)
+    if op in ("difference", "ratio", "sum") or (op == "change_rate" and c.chance(0.3)):
+        if n_base < 2:
+            op = "share"
+            d = Derived(op="share", of=of)
+        else:
+            d = d.model_copy(update={"other": (of + 1) % n_base})
+    if op == "share" and n_dims >= 2 and c.chance(0.5):
+        d = d.model_copy(update={"within": c.int(0, n_dims - 1)})
+        feats.add("share.within")
+    if op == "moving_average":
+        d = d.model_copy(update={"periods": c.pick([2, 3])})
+    feats.add(f"derive.{d.op}")
+    return Measure(label=f"d_{d.op}", derive=d)
+
+
+def example(c: Chooser) -> Example:
+    w = world(c)
+    feats = set(w.features)
+    shape = c.pick(
+        ["single", "single", "single", "snapshot", "across", "gap", "funnel", "lookback"]
+    )
+    feats.add(f"shape.{shape}")
+    if shape == "lookback":
+        return Example(w, _lookback(c, w, feats), feats)
+    if shape == "funnel":
+        return Example(w, _funnel(c, w, feats), feats)
+    if shape == "gap":
+        return Example(w, _gap(c, w, feats), feats)
+    if shape == "across" and w.second_date and c.chance(0.4):
+        return Example(w, _across_dates(c, w, feats), feats)
+    if shape == "across":
+        tables = [PAY, LOGINS] if c.chance(0.7) else [PAY, DAILY]
+    elif shape == "snapshot":
+        tables = [DAILY]
+        feats.add("snapshot")
+    else:
+        tables = [c.pick([PAY, PAY, LOGINS])]
+    if DAILY in tables:
+        feats.add("snapshot")
+    measures = [_measure(c, w, tables[0], feats)]
+    if len(tables) > 1:
+        measures.append(_measure(c, w, tables[1], feats))
+    elif c.chance(0.35):
+        measures.append(_measure(c, w, tables[0], feats))
+    dims: list[Dimension] = []
+    for _ in range(c.pick([0, 1, 1, 1, 2])):
+        d = _dimension(c, w, c.pick(tables), feats, across=len(tables) > 1)
+        if all(
+            (d.table, d.column, d.time_grain) != (x.table, x.column, x.time_grain) for x in dims
+        ):
+            dims.append(d)
+    if c.chance(0.08):
+        dims.append(
+            Dimension(
+                table=tables[0],
+                column="player_id",
+                label="rows_in",
+                rows_in=_rows_in(c, w, tables[0], feats),
+            )
+        )
+        feats.add("dimension.rows_in")
+    period = _period(c, w, tables[0], feats) if c.chance(0.65) else None
+    if period is not None:
+        feats.add("period")
+    spec: dict[str, Any] = {}
+    if c.chance(0.35):
+        spec["filters"] = [
+            _cond(c, t, col, kind) for t, col, kind in c.subset(_conditions_for(w, tables[0]), 1, 2)
+        ]
+        feats.update(f"filter.{f.op}" for f in spec["filters"])
+        if any(f.op in ("in", "not in") and f.value == [] for f in spec["filters"]):
+            feats.add("filter.empty_list")
+    if c.chance(0.15):
+        spec["rows_in"] = [_rows_in(c, w, tables[0], feats)]
+        feats.add("rows_in")
+    n_base = len(measures)
+    if c.chance(0.4):
+        measures.append(_derived(c, n_base, len(dims), feats))
+        if c.chance(0.35):
+            # A lookback figure beside a share, a rank or a running total (H3).
+            extra = _derived(c, n_base, len(dims), feats)
+            if extra.derive != measures[-1].derive:
+                measures.append(extra)
+    time_dims = [d for d in dims if d.time_grain and d.table in tables]
+    if time_dims and len(dims) == 1 and c.chance(0.15):
+        dims = [dims[0].model_copy(update={"fill": True})]
+        feats.add("dimension.fill")
+    if dims and c.chance(0.25):
+        spec["top"] = Top(n=c.int(1, 3), lowest=c.chance(0.3))
+        feats.add("top")
+        if spec["top"].lowest:
+            feats.add("top.lowest")
+    if dims and c.chance(0.1):
+        spec["offset"] = c.int(1, 2)
+        feats.add("offset")
+    if len(dims) >= 2 and c.chance(0.3):
+        spec["top_per_group"] = TopPerGroup(dimension=c.int(0, len(dims) - 1), n=c.int(1, 2))
+        feats.add("top_per_group")
+    if dims and c.chance(0.08):
+        spec["compare"] = [MeasureCompare(measure=0, op=c.pick([">", "<="]), value=2.0)]
+        feats.add("compare")
+    if dims:
+        feats.add("dimensions")
+        for d in dims:
+            if d.time_grain and d.table in tables:
+                feats.add("dimension.time")
+    feats.add(f"measures.{len(measures)}")
+    q = QuerySpec(answerable=True, measures=measures, dimensions=dims, period=period, **spec)
+    return Example(w, q, feats)
+
+
+def _lookback(c: Chooser, w: World, feats: set[str]) -> QuerySpec:
+    """A period, a time bucket, a figure read back before the period (previous, moving
+    average, change rate) beside what must NOT read back: a share, a rank, a per-group
+    top (H3)."""
+    table = c.pick([PAY, LOGINS, DAILY])
+    if table == DAILY:
+        feats.add("snapshot")
+    feats.add("lookback")
+    base = _measure(c, w, table, feats, allow_rows_in=False)
+    grain = c.pick(["month", "week", "day"])
+    feats.add(f"grain.{grain}")
+    dims = [
+        Dimension(table=table, column=_time_column(w, table), label=f"t_{grain}", time_grain=grain)
+    ]
+    feats.update({"dimension.time", "dimensions", "period"})
+    other = c.pick(["none", "own", "parent"])
+    if other == "own" and table != LOGINS:
+        dims.append(_dimension(c, w, table, feats, across=False))
+    elif other == "parent":
+        dims.append(Dimension(table=PLAYERS, column="country", label="국가"))
+        feats.add("dimension.parent")
+    op = c.pick(["previous", "moving_average", "change_rate"])
+    feats.add(f"derive.{op}")
+    back = Measure(
+        label=f"d_{op}",
+        derive=Derived(op=op, of=0, periods=c.pick([2, 3]) if op == "moving_average" else None),
+    )
+    measures = [base, back]
+    spec: dict[str, Any] = {}
+    beside = c.pick(["share", "top", "top_per_group", "share"])
+    if beside == "share":
+        measures.insert(1, Measure(label="d_share", derive=Derived(op="share", of=0)))
+        feats.add("derive.share")
+    elif beside == "top":
+        spec["top"] = Top(n=c.int(1, 2), lowest=c.chance(0.3))
+        feats.add("top")
+    elif len(dims) > 1:
+        spec["top_per_group"] = TopPerGroup(dimension=1, n=1)
+        feats.add("top_per_group")
+    start, end = c.pick(PERIODS[:5])
+    return QuerySpec(
+        answerable=True,
+        measures=measures,
+        dimensions=dims,
+        period=Period(start=start, end=end),
+        **spec,
+    )
+
+
+def _across_dates(c: Chooser, w: World, feats: set[str]) -> QuerySpec:
+    """Two tables' figures met on time, one of a table with two dates whose period names
+    the second (H2: the period's date and the bucket's date must be the same)."""
+    feats.update({"shape.across", "period", "period.column", "period.column.second_date"})
+    pay = Measure(
+        table=PAY,
+        aggregation=c.pick(["count", "sum"]),
+        column=None,
+        label="출고",
+    )
+    if pay.aggregation == "sum":
+        pay = pay.model_copy(update={"column": "amt"})
+    other = Measure(metric=c.pick(["o.logins.logins", "o.logins.dau"]), label="접속")
+    dims = []
+    if c.chance(0.8):
+        grain = c.pick(["month", "week", "day"])
+        on = c.pick([(LOGINS, "login_on"), (PAY, "shipped_on"), (PAY, "paid_on")])
+        dims.append(Dimension(table=on[0], column=on[1], label=f"t_{grain}", time_grain=grain))
+        feats.update({"dimension.time", "dimensions", f"grain.{grain}"})
+    start, end = c.pick(PERIODS[:5])
+    return QuerySpec(
+        answerable=True,
+        measures=[pay, other],
+        dimensions=dims,
+        period=Period(start=start, end=end, column=ColumnRef(table=PAY, column="shipped_on")),
+    )
+
+
+def _gap(c: Chooser, w: World, feats: set[str]) -> QuerySpec:
+    table = PAY if w.pay_time != "timestamp" and c.chance(0.7) else LOGINS
+    by = _time_column(w, table)
+    m = Measure(
+        table=table,
+        aggregation=c.pick(["avg", "min", "max", "count"]),
+        label="간격",
+        gap=Gap(by=by, per="player_id", unit=c.pick(["day", "day", "hour"])),
+    )
+    feats.add("measure.gap")
+    dims = []
+    if c.chance(0.4):
+        dims.append(_dimension(c, w, table, feats, across=False))
+    spec: dict[str, Any] = {}
+    if c.chance(0.4) and table == PAY:
+        t, col, kind = c.pick(_conditions_for(w, table))
+        spec["filters"] = [_cond(c, t, col, kind)]
+        feats.add(f"filter.{spec['filters'][0].op}")
+    if c.chance(0.15):
+        spec["rows_in"] = [_rows_in(c, w, table, feats)]
+        feats.add("rows_in")
+    period = _period(c, w, table, feats) if c.chance(0.7) else None
+    if period:
+        feats.add("period")
+    return QuerySpec(answerable=True, measures=[m], dimensions=dims, period=period, **spec)
+
+
+def _funnel(c: Chooser, w: World, feats: set[str]) -> QuerySpec:
+    table = c.pick([PAY, LOGINS]) if w.pay_time != "partition" else LOGINS
+    feats.add("funnel")
+    steps = []
+    options: list[list[Condition]] = [[]]
+    if table == PAY:
+        options += [
+            [Condition(table=PAY, column="platform", op="=", value="aos")],
+            [Condition(table=PAY, column="platform", op="=", value="ios")],
+            [Condition(table=PAY, column="amt", op=">=", value="5")],
+        ]
+    for n in range(c.int(2, 4)):
+        steps.append(Step(label=f"s{n}", filters=c.pick(options)))
+    labels = [tuple((f.column, f.value) for f in s.filters) for s in steps]
+    if len(set(labels)) < len(labels):
+        feats.add("funnel.repeated_step")
+    period = None
+    if c.chance(0.6):
+        start, end = c.pick(PERIODS)
+        period = Period(start=start, end=end)
+        feats.add("period")
+    return QuerySpec(
+        answerable=True,
+        funnel=Funnel(table=table, subject="player_id", time=_time_column(w, table), steps=steps),
+        period=period,
+    )
+
+
+def examples():
+    """The Hypothesis strategy of the same grammar."""
+    from hypothesis import strategies as st
+
+    @st.composite
+    def draw_example(draw):
+        return example(DrawChooser(draw))
+
+    return draw_example()
