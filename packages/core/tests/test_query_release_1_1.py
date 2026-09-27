@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from knoria_core.knowledge.model import MetricKnowledge
-from knoria_core.query.compiler import compile_spec
+from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.spec import (
     ColumnRef,
     Condition,
@@ -470,3 +470,16 @@ def test_rows_of_the_counted_table_itself_keep_only_rows_of_a_subject(gap):
     )
     # A purchase of no player is neither a player's with purchases nor one's without.
     assert run(PAYING, spec, rows) == ([(2, 2)] if gap else [(2.0,)])
+
+
+def test_a_period_named_on_a_date_no_figure_is_counted_by_is_refused():
+    on_logins = JULY.model_copy(update={"column": ColumnRef(table="g.logins", column="login_on")})
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="g.pay", aggregation="count", label="건수")],
+        rows_in=[RowsIn(table="g.logins")],
+        period=on_logins,
+    )
+    # Purchases would be counted in every period, the logins' date left to the rows_in.
+    with pytest.raises(CompileError, match="세는 행"):
+        compile_spec(PAYING, spec)
