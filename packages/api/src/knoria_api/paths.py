@@ -54,8 +54,17 @@ def sparql_path(
             )
         try:
             tables = sorted(read_only_tables(sql))
+            if not tables:
+                # A query of no table (SELECT 1 AS uselessVariable FROM (SELECT 1) tdummy):
+                # Ontop's way of saying the answer is empty.
+                return PathAnswer(
+                    status="answered",
+                    source=written.sparql,
+                    message="Ontop: 빈 결과",
+                    tokens=tokens,
+                )
             found = run_sql(snapshot)(tables[0], sql)
-        except (NotReadOnly, QueryFailed, IndexError, LookupError) as error:
+        except (NotReadOnly, QueryFailed, LookupError) as error:
             return PathAnswer(
                 status="failed",
                 source=written.sparql,

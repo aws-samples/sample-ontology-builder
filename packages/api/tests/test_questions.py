@@ -856,3 +856,41 @@ def test_a_scope_naming_data_waits_for_the_knowledge(client, project_id, as_user
     ).status_code == 409
     nothing = client.put(scope, json={"tables": []}, headers=as_user("alice"))
     assert nothing.status_code == 200 and nothing.json()["tables"] == []
+
+
+def test_a_query_of_no_table_from_ontop_is_an_empty_answer_not_a_failure():
+    from datetime import date
+
+    from knoria_api.paths import sparql_path
+    from knoria_core.knowledge.model import KnowledgeSnapshot
+
+    class Model:
+        def converse(self, **_):
+            written = {"answerable": True, "sparql": "SELECT ?x WHERE { ?x a <urn:t> }"}
+            return {
+                "output": {"message": {"content": [{"toolUse": {"input": written}}]}},
+                "usage": {"inputTokens": 1, "outputTokens": 1},
+            }
+
+    ran: list[str] = []
+    path = sparql_path(
+        project_id="p",
+        client=Model(),
+        model_id="m",
+        today=date(2026, 7, 30),
+        translate=lambda *_: {"sql": "SELECT 1 AS uselessVariable FROM (SELECT 1) tdummy"},
+        run_sql=lambda _: lambda table, sql: ran.append(sql),
+    )
+    snapshot = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at="2026-07-30T00:00:00Z",
+        analysis_runs=[],
+        tables=[],
+        joins=[],
+        code_domains=[],
+        concepts=[],
+        metrics=[],
+    )
+    got = path("질문", snapshot)
+    assert (got.status, got.message, ran) == ("answered", "Ontop: 빈 결과", [])
