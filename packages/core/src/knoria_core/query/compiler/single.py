@@ -416,6 +416,7 @@ class OneTable:
                 self.bin_order = self.bin_order or fragment("min(:r)", r=ref)
                 ref = bins(ref, dimension.bins)
             if dimension.time_grain:
+                self._timed(dimension)
                 ref = grain_of(
                     self.snapshot.table(dimension.table),
                     ref,
@@ -451,6 +452,18 @@ class OneTable:
             if own:
                 self._output(self.rows.column(dimension.table, own), f"{name}_name")
                 self.name_columns[name] = own
+
+    def _timed(self, dimension: Dimension) -> None:
+        """A time bucket is of a date or a time: another column has no periods to cut."""
+        column = next(
+            c for c in self.snapshot.table(dimension.table).columns if c.name == dimension.column
+        )
+        if column.role != "time" and not column.type.lower().startswith(("date", "timestamp")):
+            said = labelled(self.snapshot, dimension.table, dimension.column)
+            raise CompileError(
+                f"{dimension.label}: {said}은(는) 날짜가 아니라 시간 단위(time_grain)로 나누지 "
+                "않습니다. 날짜 컬럼을 고르거나 time_grain을 비우세요."
+            )
 
     def _output(self, value: exp.Expression, name: str) -> None:
         """A grouped output column."""

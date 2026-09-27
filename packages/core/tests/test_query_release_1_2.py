@@ -15,14 +15,17 @@ from knoria_core.knowledge.model import MetricKnowledge
 from knoria_core.query.answer import Answer, answer
 from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.spec import (
+    Clarification,
     ColumnRef,
     Condition,
     Derived,
     Dimension,
+    Funnel,
     Measure,
     Period,
     QuerySpec,
     RowsIn,
+    Step,
     Window,
 )
 
@@ -471,4 +474,71 @@ def test_an_aggregate_of_a_value_without_its_column_is_refused_not_counted_as_1(
             ],
         )
         with pytest.raises(CompileError, match="컬럼\\(column\\)이 필요합니다"):
+            compile_spec(snapshot([TICKETS]), spec)
+
+
+def _refused(spec: QuerySpec, said: str) -> None:
+    with pytest.raises(CompileError, match=said):
+        compile_spec(MEMBERS_SHOP, spec)
+
+
+def test_specs_that_say_two_things_at_once_or_an_empty_range_are_refused():
+    count = [Measure(table="s.orders", aggregation="count", label="주문")]
+    _refused(
+        QuerySpec(
+            answerable=True,
+            measures=count,
+            period=Period(start=date(2026, 7, 31), end=date(2026, 7, 1)),
+        ),
+        "기간의 시작",
+    )
+    backwards = Window(
+        column=ColumnRef(table="s.orders", column="ordered_on"),
+        anchor=ColumnRef(table="s.members", column="joined_on"),
+        start_days=10,
+        end_days=0,
+    )
+    _refused(QuerySpec(answerable=True, measures=count, windows=[backwards]), "창의 시작")
+    _refused(
+        QuerySpec(
+            answerable=True,
+            measures=[count[0].model_copy(update={"window": backwards})],
+        ),
+        "창의 시작",
+    )
+    _refused(
+        QuerySpec(
+            answerable=True,
+            measures=count,
+            clarify=Clarification(term="주문", question="어느 주문인가요?"),
+        ),
+        "clarify",
+    )
+    funnel = Funnel(
+        table="s.events",
+        subject="member_id",
+        time="happened_on",
+        steps=[Step(label="a"), Step(label="b")],
+    )
+    _refused(QuerySpec(answerable=True, measures=count, funnel=funnel), "measures")
+    _refused(
+        QuerySpec(
+            answerable=True,
+            measures=count,
+            dimensions=[
+                Dimension(table="s.orders", column="member_id", label="회원", time_grain="month")
+            ],
+        ),
+        "날짜가 아니라",
+    )
+
+
+def test_a_pattern_or_a_bound_given_several_values_is_refused_not_read_as_the_first():
+    for op in ["like", "not like", ">", "<="]:
+        spec = QuerySpec(
+            answerable=True,
+            measures=[Measure(table="s.tickets", aggregation="count", label="n")],
+            filters=[Condition(table="s.tickets", column="kind", op=op, value=["b%", "a%"])],
+        )
+        with pytest.raises(CompileError, match="값 하나만"):
             compile_spec(snapshot([TICKETS]), spec)
