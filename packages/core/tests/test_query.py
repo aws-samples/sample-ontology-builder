@@ -21,6 +21,7 @@ from knoria_core.query.intent import to_spec
 from knoria_core.query.notes import texts
 from knoria_core.query.path import Path, PathAnswer
 from knoria_core.query.spec import (
+    ROWS_SHOWN,
     Condition,
     Derived,
     Dimension,
@@ -1782,20 +1783,27 @@ def test_a_share_within_the_only_breakdown_is_sent_back_and_a_cut_answer_says_so
                 ]
             ),
         )
-    many = QueryResult(
-        columns=["d0", "d0_name", "m0"],
-        rows=[["KR", "대한민국", "1"]] * 2,
-        scanned_bytes=0,
-    )
-    result = answer(
-        "국가별 매출",
-        SNAPSHOT,
-        client=FakeModel(by_country(top=Top(n=2)).model_dump(mode="json")),
-        model_id="m",
-        run_sql=lambda *_: many,
-        today=date(2026, 9, 24),
-    )
-    assert any("2행에서 잘렸습니다" in n for n in texts(result.notes))
+
+    def asked(spec: QuerySpec, rows: int):
+        many = QueryResult(
+            columns=["d0", "d0_name", "m0"], rows=[["KR", "대한민국", "1"]] * rows, scanned_bytes=0
+        )
+        return answer(
+            "국가별 매출",
+            SNAPSHOT,
+            client=FakeModel(spec.model_dump(mode="json")),
+            model_id="m",
+            run_sql=lambda *_: many,
+            today=date(2026, 9, 24),
+        )
+
+    # One row beyond those an answer shows came back: there were more.
+    result = asked(by_country(), ROWS_SHOWN + 1)
+    assert len(result.rows) == ROWS_SHOWN
+    assert any(f"{ROWS_SHOWN}행에서 잘렸습니다" in n for n in texts(result.notes))
+    # The top two asked are the answer, not a cut one.
+    result = asked(by_country(top=Top(n=2)), 2)
+    assert not any("잘렸습니다" in n for n in texts(result.notes))
 
 
 def test_a_query_over_another_aggregates_the_rows_the_inner_one_made():

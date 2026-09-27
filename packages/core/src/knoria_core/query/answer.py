@@ -3,6 +3,7 @@
 import logging
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import date
 from typing import Any
 
@@ -158,7 +159,11 @@ def _by_spec(
             continue
         if attempt and failed:
             result.notes.append(note("answer.retried", reason=failed[1]))
-        if len(rows.rows) >= spec.limit:
+        if len(rows.rows) > spec.limit:
+            # Read one row beyond those shown: cut only when there were more. A series
+            # keeps its newest rows, the one beyond them read first.
+            kept = rows.rows[-spec.limit :] if compiled.newest_kept else rows.rows[: spec.limit]
+            rows = replace(rows, rows=kept)
             cut = "answer.truncated_newest" if compiled.newest_kept else "answer.truncated"
             result.notes.append(note(cut, limit=spec.limit))
         columns, rendered = _render(spec, compiled, rows, snapshot)
