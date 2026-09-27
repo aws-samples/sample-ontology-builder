@@ -26,6 +26,8 @@ from knoria_core.sources.catalog import Column, Table
 log = logging.getLogger(__name__)
 
 SAMPLE_ROWS = 5000
+# The newest partitions a date's lag behind its partition is measured over.
+RECENT_PARTITIONS = 14
 VALUES_PER_COLUMN = 250
 MAX_VALUE_LENGTH = 100
 MAX_QUERIES_PER_TABLE = 24
@@ -48,6 +50,9 @@ class PartitionPin(BaseModel):
     first: dict[str, str]
     last: dict[str, str]
     temporal_keys: list[str] = []
+    # The newest values of the first temporal key, newest last (at most RECENT_PARTITIONS):
+    # the window a date's distance from its partition is measured over (analysis/lag.py).
+    recent: list[str] = []
 
 
 class ValueCount(BaseModel):
@@ -127,6 +132,9 @@ def pin_partition(session: boto3.Session, table: Table) -> PartitionPin | None:
         else as_map(partitions[0]),
         last=as_map(newest) if temporal else as_map(partitions[-1]),
         temporal_keys=[keys[i] for i in temporal],
+        recent=sorted({p[temporal[0]] for p in partitions})[-RECENT_PARTITIONS:]
+        if temporal
+        else [],
     )
 
 

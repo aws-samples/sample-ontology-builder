@@ -40,6 +40,7 @@ from knoria_api.source_access import session_for, target_for
 from knoria_api.source_store import Source, SourceRepository, load_catalog
 from knoria_core.analysis.athena import QueryFailed, QueryResult, run_query
 from knoria_core.analysis.interpret import InterpretationResult, bedrock_invoke, interpret
+from knoria_core.analysis.lag import measure_lags
 from knoria_core.analysis.link import Axis, Relationship, discover
 from knoria_core.analysis.profile import ScanMeter, TableProfile, partition_filter, profile_table
 from knoria_core.knowledge.assemble import assemble
@@ -313,6 +314,8 @@ class Pipeline:
         )
         consume = lambda n: self.runs.add_scanned(run.project_id, run.id, n)  # noqa: E731
         query = self.query_factory(source, consume)
+        # How far each date is from its partition: one pruned query per partitioned table.
+        fresh = measure_lags(fresh, profiles, query)
         fresh = verify_keys(verify_metrics(fresh, query), query)
         fresh = verify_identities(verify_exclusions(fresh, query), query)
         snapshot = replace_source(
