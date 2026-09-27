@@ -1,0 +1,288 @@
+"""A benchmark of join discovery on a TPC-H shaped schema, run offline in DuckDB.
+
+Eight tables with TPC-H's keys: dense surrogates counted from 1 (every small integer is
+some table's key), the eight foreign keys between them, and integer columns that are not
+keys (sizes, quantities, line numbers) whose values those keys also hold. Keys are
+integers, or the same numbers written as text, as a warehouse loading everything as
+strings keeps them.
+
+Athena's two table reads the link stage relies on (the profile's sample and the hash
+sketch) are emulated as the reviewer's reproduction did (a Bernoulli sample of at most
+SAMPLE_ROWS rows, the values of lowest md5); every other query the stage writes runs as
+written, read into DuckDB by sqlglot.
+"""
+
+import hashlib
+import re
+import threading
+
+import duckdb
+import sqlglot
+
+from knoria_core.analysis import link
+from knoria_core.analysis.athena import QueryResult
+from knoria_core.analysis.profile import (
+    MAX_VALUE_LENGTH,
+    SAMPLE_ROWS,
+    VALUES_PER_COLUMN,
+    ColumnProfile,
+    TableProfile,
+    ValueCount,
+    sample_percent,
+)
+
+# The eight foreign keys, (child table, child columns) -> (parent table, parent columns).
+TRUTH = {
+    ("lineitem", ("l_orderkey",), "orders", ("o_orderkey",)),
+    ("lineitem", ("l_partkey", "l_suppkey"), "partsupp", ("ps_partkey", "ps_suppkey")),
+    ("partsupp", ("ps_partkey",), "part", ("p_partkey",)),
+    ("partsupp", ("ps_suppkey",), "supplier", ("s_suppkey",)),
+    ("orders", ("o_custkey",), "customer", ("c_custkey",)),
+    ("customer", ("c_nationkey",), "nation", ("n_nationkey",)),
+    ("supplier", ("s_nationkey",), "nation", ("n_nationkey",)),
+    ("nation", ("n_regionkey",), "region", ("r_regionkey",)),
+}
+# True as well, implied by the composite: a line's part and its supplier.
+IMPLIED = {
+    ("lineitem", ("l_partkey",), "part", ("p_partkey",)),
+    ("lineitem", ("l_suppkey",), "supplier", ("s_suppkey",)),
+}
+
+
+def generate(db: duckdb.DuckDBPyConnection, *, text_keys: bool, scale: int = 1) -> None:
+    """TPC-H's shape at about a hundredth of scale factor 1 (`scale` multiplies it), its
+    choices drawn from a hash of the row number so that every run is the same."""
+    parts, suppliers, customers, orders = 2000 * scale, 100 * scale, 1500 * scale, 15000 * scale
+    key = "VARCHAR" if text_keys else "BIGINT"
+
+    def pick(salt: str, n: int, of: str = "i") -> str:
+        """0 .. n-1, drawn from the row."""
+        return f"(hash({of}, '{salt}') % {n})::BIGINT"
+
+    def k(value: str) -> str:
+        return f"CAST({value} AS {key})"
+
+    db.execute("CREATE SCHEMA IF NOT EXISTS tpch")
+    statements = [
+        f"CREATE TABLE tpch.region AS SELECT {k('i')} AS r_regionkey, 'R' || i AS r_name "
+        "FROM range(5) t(i)",
+        f"CREATE TABLE tpch.nation AS SELECT {k('i')} AS n_nationkey, 'N' || i AS n_name, "
+        f"{k('i % 5')} AS n_regionkey FROM range(25) t(i)",
+        f"CREATE TABLE tpch.supplier AS SELECT {k('i')} AS s_suppkey, 'S' || i AS s_name, "
+        f"{k(pick('sn', 25))} AS s_nationkey, {pick('sa', 10000)} - 999.5 AS s_acctbal "
+        f"FROM range(1, {suppliers + 1}) t(i)",
+        f"CREATE TABLE tpch.customer AS SELECT {k('i')} AS c_custkey, 'C' || i AS c_name, "
+        f"{k(pick('cn', 25))} AS c_nationkey, {pick('ca', 10000)} - 999.5 AS c_acctbal "
+        f"FROM range(1, {customers + 1}) t(i)",
+        f"CREATE TABLE tpch.part AS SELECT {k('i')} AS p_partkey, 'part ' || i AS p_name, "
+        f"1 + {pick('ps', 50)} AS p_size, 900 + i / 10 AS p_retailprice "
+        f"FROM range(1, {parts + 1}) t(i)",
+        # Four suppliers for each part, spread as TPC-H spreads them.
+        f"CREATE TABLE tpch.partsupp AS SELECT {k('p')} AS ps_partkey, "
+        f"{k(f'(p + j * ({suppliers} // 4 + (p - 1) // {suppliers})) % {suppliers} + 1')} "
+        "AS ps_suppkey, "
+        f"1 + {pick('pa', 9999, 'p * 4 + j')} AS ps_availqty, "
+        f"1 + {pick('pc', 1000, 'p * 4 + j')} AS ps_supplycost "
+        f"FROM range(1, {parts + 1}) a(p), range(4) b(j)",
+        # Two customers in three place orders, as in TPC-H.
+        f"CREATE TABLE tpch.orders AS SELECT {k('i')} AS o_orderkey, "
+        f"{k('c + (c - 1) // 2')} AS o_custkey, "
+        f"900 + {pick('ot', 500000)} AS o_totalprice, 0 AS o_shippriority "
+        f"FROM (SELECT i, 1 + {pick('oc', customers * 2 // 3)} AS c "
+        f"FROM range(1, {orders + 1}) t(i))",
+        f"CREATE TABLE tpch.lineitem AS SELECT {k('o')} AS l_orderkey, ps_partkey AS l_partkey, "
+        "ps_suppkey AS l_suppkey, n AS l_linenumber, "
+        f"1 + {pick('lq', 50, 'o * 8 + n')} AS l_quantity, "
+        f"900 + {pick('le', 100000, 'o * 8 + n')} AS l_extendedprice "
+        f"FROM range(1, {orders + 1}) a(o), range(1, 8) b(n), "
+        "(SELECT *, row_number() OVER (ORDER BY ps_partkey, ps_suppkey) - 1 AS offer "
+        "FROM tpch.partsupp) s "
+        f"WHERE n <= 1 + {pick('ln', 7, 'o')} AND s.offer = {pick('lp', parts * 4, 'o * 8 + n')}",
+    ]
+    for statement in statements:
+        db.execute(statement)
+
+
+def dbgen(db: duckdb.DuckDBPyConnection, *, text_keys: bool, sf: float = 0.01) -> None:
+    """TPC-H itself, from DuckDB's tpch extension (when it can be loaded)."""
+    db.execute("LOAD tpch")
+    db.execute(f"CALL dbgen(sf={sf})")
+    db.execute("CREATE SCHEMA IF NOT EXISTS tpch")
+    for (name,) in db.execute(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main'"
+    ).fetchall():
+        columns = [
+            c
+            for (c,) in db.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_schema = 'main' "
+                f"AND table_name = '{name}' ORDER BY ordinal_position"
+            ).fetchall()
+        ]
+        chosen = ", ".join(
+            f"CAST({c} AS VARCHAR) AS {c}" if text_keys and c.endswith("key") else c
+            for c in columns
+        )
+        db.execute(f"CREATE TABLE tpch.{name} AS SELECT {chosen} FROM main.{name}")
+
+
+def _athena_type(duck: str) -> str:
+    d = duck.upper()
+    if d in {"INTEGER", "BIGINT"}:
+        return "bigint"
+    if d.startswith("DECIMAL"):
+        return d.lower()
+    if d in {"DATE", "DOUBLE"}:
+        return d.lower()
+    return "string"
+
+
+def profiles(db: duckdb.DuckDBPyConnection) -> list[TableProfile]:
+    found = []
+    names = [
+        n
+        for (n,) in db.execute(
+            "SELECT table_name FROM information_schema.tables "
+            "WHERE table_schema = 'tpch' ORDER BY 1"
+        ).fetchall()
+    ]
+    for table in names:
+        columns = db.execute(
+            "SELECT column_name, data_type FROM information_schema.columns "
+            "WHERE table_schema = 'tpch' "
+            f"AND table_name = '{table}' ORDER BY ordinal_position"
+        ).fetchall()
+        rows = db.execute(f"SELECT count(*) FROM tpch.{table}").fetchone()[0]
+        percent = sample_percent(rows, SAMPLE_ROWS)
+        sample = f" USING SAMPLE {percent}% (bernoulli, 7)" if percent < 100 else ""
+        read = ", ".join(f"CAST({c} AS VARCHAR)" for c, _ in columns)
+        data = db.execute(f"SELECT {read} FROM tpch.{table}{sample} LIMIT {SAMPLE_ROWS}").fetchall()
+        out = []
+        for i, (name, kind) in enumerate(columns):
+            counts: dict[str, int] = {}
+            for row in data:
+                v = row[i]
+                if v is not None and 1 <= len(v) <= MAX_VALUE_LENGTH:
+                    counts[v] = counts.get(v, 0) + 1
+            kept = sorted(counts, key=lambda v: hashlib.md5(v.encode()).digest())[
+                :VALUES_PER_COLUMN
+            ]
+            out.append(
+                ColumnProfile(
+                    name=name,
+                    type=_athena_type(kind),
+                    non_null=sum(counts.values()),
+                    distinct=len(counts),
+                    values_complete=len(counts) <= VALUES_PER_COLUMN,
+                    values=sorted(
+                        (ValueCount(value=v, count=counts[v]) for v in kept),
+                        key=lambda v: (-v.count, v.value),
+                    ),
+                )
+            )
+        found.append(
+            TableProfile(
+                database="tpch",
+                table=table,
+                status="profiled",
+                partition_rows=rows,
+                sample_percent=percent,
+                sample_rows=len(data),
+                columns=out,
+            )
+        )
+    return found
+
+
+def querier(db: duckdb.DuckDBPyConnection):
+    """The link stage's queries, as Athena would answer them."""
+    lock = threading.Lock()
+
+    def query(sql: str) -> QueryResult:
+        with lock:
+            if "from_big_endian_64" in sql:
+                table = re.search(r'FROM "tpch"\."(\w+)"', sql).group(1)
+                rows = []
+                for column, limit in re.findall(r"WHEN '(\w+)' THEN (-?\d+)", sql):
+                    for (v,) in db.execute(
+                        f"SELECT DISTINCT CAST({column} AS VARCHAR) FROM tpch.{table} "
+                        f"WHERE {column} IS NOT NULL"
+                    ).fetchall():
+                        if 1 <= len(v) <= 100 and link.hash64(v) <= int(limit):
+                            rows.append([column, v])
+                return QueryResult(["k", "v"], rows, 0)
+            [duck] = sqlglot.transpile(sql, read="trino", write="duckdb")
+            result = db.execute(duck)
+            return QueryResult(
+                [d[0] for d in result.description],
+                [[None if v is None else str(v) for v in r] for r in result.fetchall()],
+                0,
+            )
+
+    return query
+
+
+def score(result: link.LinkResult) -> dict[str, object]:
+    """Precision over every join found, recall over the eight foreign keys."""
+
+    def key(r):
+        pairs = sorted((p.child, p.parent) for p in r.pairs)
+        return (
+            r.child_table.split(".")[1],
+            tuple(c for c, _ in pairs),
+            r.parent_table.split(".")[1],
+            tuple(p for _, p in pairs),
+        )
+
+    def norm(t):
+        child, cs, parent, ps = t
+        pairs = sorted(zip(cs, ps, strict=True))
+        return (child, tuple(c for c, _ in pairs), parent, tuple(p for _, p in pairs))
+
+    truth = {norm(t) for t in TRUTH}
+    right = truth | {norm(t) for t in IMPLIED}
+    joins = {key(r) for r in result.relationships if r.status == "join"}
+    good = joins & right
+    return {
+        "joins": len(joins),
+        "precision": len(good) / len(joins) if joins else 1.0,
+        "recall": len(joins & truth) / len(truth),
+        "false": sorted(joins - right),
+        "missed": sorted(truth - joins),
+    }
+
+
+# The foreign keys under names that say nothing: only their values are left to read.
+OPAQUE = {
+    ("lineitem", "l_orderkey"): "l_ref_a",
+    ("lineitem", "l_partkey"): "l_ref_b",
+    ("lineitem", "l_suppkey"): "l_ref_c",
+    ("partsupp", "ps_partkey"): "ps_ref_a",
+    ("partsupp", "ps_suppkey"): "ps_ref_b",
+    ("orders", "o_custkey"): "o_ref_a",
+    ("customer", "c_nationkey"): "c_ref_a",
+    ("supplier", "s_nationkey"): "s_ref_a",
+    ("nation", "n_regionkey"): "n_ref_a",
+}
+
+
+def run(
+    *, text_keys: bool, source: str = "shaped", opaque: bool = False
+) -> tuple[dict[str, object], link.LinkResult, list[TableProfile]]:
+    db = duckdb.connect()
+    if source == "dbgen":
+        dbgen(db, text_keys=text_keys)
+    else:
+        generate(db, text_keys=text_keys)
+    if opaque:
+        for (table, column), name in OPAQUE.items():
+            db.execute(f"ALTER TABLE tpch.{table} RENAME COLUMN {column} TO {name}")
+    found = profiles(db)
+    result = link.discover(found, {}, querier(db))
+    if opaque:
+        back = {(f"tpch.{t}", n): c for (t, c), n in OPAQUE.items()}
+        for r in result.relationships:
+            r.pairs = [
+                p.model_copy(update={"child": back.get((r.child_table, p.child), p.child)})
+                for p in r.pairs
+            ]
+    return score(result), result, found
