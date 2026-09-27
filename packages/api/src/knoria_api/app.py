@@ -51,6 +51,7 @@ from knoria_api.document_store import (
 from knoria_api.knowledge_store import (
     DynamoKnowledgeRepository,
     InMemoryKnowledgeRepository,
+    NewerKnowledge,
     VersionConflict,
 )
 from knoria_api.project_deletion import (
@@ -271,6 +272,11 @@ def create_app(
             {"detail": "지식이 방금 다른 변경으로 바뀌었습니다. 새 지식에서 다시 시도하세요."},
             status_code=409,
         )
+
+    @app.exception_handler(NewerKnowledge)
+    def _newer(_request: Request, error: NewerKnowledge) -> JSONResponse:
+        # Rolled back to: the knowledge stays as the newer release wrote it.
+        return JSONResponse({"detail": str(error)}, status_code=409)
 
     @app.get("/health")
     def health() -> dict[str, str]:

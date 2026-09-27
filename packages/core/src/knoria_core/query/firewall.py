@@ -9,6 +9,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
 import sqlglot
+from pydantic import BaseModel
 from sqlglot import exp
 from sqlglot.errors import OptimizeError, SqlglotError
 from sqlglot.optimizer.qualify import qualify
@@ -508,8 +509,23 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
             "edits": [],
         }
     )
+    # A field a newer release wrote is kept for those who read everything; here it is
+    # not decided, so it is not shown.
+    seen = _known_only(seen)
     seen._row_rules = _rules_seen(snapshot, {t.id: t for t in tables})
     return seen
+
+
+def _known_only(value):
+    """`value` without the fields its models do not know, however deep."""
+    if isinstance(value, list):
+        return [_known_only(v) for v in value]
+    if not isinstance(value, BaseModel):
+        return value
+    return type(value).model_construct(
+        _fields_set=value.model_fields_set & set(type(value).model_fields),
+        **{name: _known_only(getattr(value, name)) for name in type(value).model_fields},
+    )
 
 
 def _rules_seen(whole: KnowledgeSnapshot, seen: dict[str, TableKnowledge]) -> dict[str, TableRules]:
