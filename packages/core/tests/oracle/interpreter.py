@@ -154,6 +154,10 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # refused; a period of one day is one day.
 # D17 (O6, compiler/fields.py) A derived figure takes no filters, rows_in or window of its
 # own in phase 1 (they belong on the figure it derives from): refused.
+# D19 (정의 표 rows_in.range) rows_in over a range of days: the other table's rows whose
+# `date` is from start_days (in) to end_days (out) days after the counted row's `of` (its
+# own date or a parent's it reaches N:1), every row of that table read; a row whose `of`
+# or key is NULL is neither with nor without (D8).
 # D18 = C7 (decided) The interpreter refuses strictly what phase 1 refuses of the fields
 # it reads: two measures equal but for their labels, a rows_in condition on another
 # table than its own.
@@ -862,6 +866,31 @@ class Presence:
         ]
         if "h1_alias" in data.readings and _any_parent_excluded(data, other):
             kept = []
+        self.span: dict[tuple, list[date]] | None = None
+        if rows_in.start_days is not None or rows_in.end_days is not None:
+            # D19 (정의 표 rows_in.range): rows of the other table whose date is from
+            # start_days (in) to end_days (out) days after the counted row's `of`, a date
+            # of the row or of a parent it reaches; every row of the other table is read.
+            if rows_in.start_days is None or rows_in.end_days is None:
+                raise Undefined("rows_in.range_fields", "start_days and end_days")
+            if not rows_in.date or rows_in.of is None:
+                raise Undefined("rows_in.range_fields", "date and of")
+            if rows_in.start_days >= rows_in.end_days:
+                raise Undefined("rows_in.range_order", f"{rows_in.start_days}..{rows_in.end_days}")
+            if rows_in.grain != "month" or rows_in.after != 1:
+                raise Undefined("rows_in.range_fields", "a range takes no grain or after")
+            data.column(other, rows_in.date)
+            data.column(rows_in.of.table, rows_in.of.column)
+            if not data.reaches(counted, rows_in.of.table):
+                raise Undefined("rows_in.of_unreachable", rows_in.of.table)
+            self.span = {}
+            for r in kept:
+                k, d = theirs(r), day(r.get(rows_in.date))
+                if None not in k and d is not None:
+                    self.span.setdefault(k, []).append(d)
+            self.later = None
+            self.keys = set()
+            return
         if rows_in.date:
             if rows_in.of is None:
                 raise Undefined("rows_in.of", "date without of")
@@ -911,7 +940,8 @@ class Presence:
 
     def _target_rows(self, ctx: Context, other: str) -> list[dict]:
         """within='ever': every row of every day. 'question': the question's period on the
-        table's own time (none: its newest partition, D4). A next period reads all."""
+        table's own time (none: its newest partition, D4). A next period, or a range of
+        days, reads all."""
         data = self.data
         if self.rows_in.date or self.rows_in.within == "ever":
             if "ever_newest" in data.readings and not self.rows_in.date:
@@ -953,6 +983,15 @@ class Presence:
         k = self.mine(row)
         if None in k:
             return False if "null_key_absent" in self.data.readings else None
+        if self.span is not None:
+            of = self.rows_in.of
+            assert of is not None and self.rows_in.start_days is not None
+            anchor = day(self.data.value(self.counted, row, of.table, of.column))
+            if anchor is None:
+                return None  # a subject of no date is neither (정의 표 rows_in.range)
+            low = anchor + timedelta(days=self.rows_in.start_days)
+            high = anchor + timedelta(days=self.rows_in.end_days or 0)
+            return any(low <= d < high for d in self.span.get(k, []))
         if self.later is not None:
             d = day(row.get(self.rows_in.of.column))
             if d is None:
