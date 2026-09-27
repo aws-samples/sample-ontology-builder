@@ -22,7 +22,7 @@ from hypothesis import strategies as st
 
 from knoria_core.query.compiler import CompileError
 from knoria_core.query.settle import settle
-from knoria_core.query.spec import Condition, Dimension, Measure, Period, QuerySpec
+from knoria_core.query.spec import ColumnRef, Condition, Dimension, Measure, Period, QuerySpec
 from oracle.causes import without_lookback
 from oracle.engine import Unplanned, execute, same
 from oracle.generator import (
@@ -56,8 +56,9 @@ _SETTINGS = settings(
     # Shrinking this grammar takes minutes; KNORIA_ORACLE_SHRINK=1 turns it on.
     phases=[Phase.generate, *([Phase.shrink] if os.environ.get("KNORIA_ORACLE_SHRINK") else [])],
 )
-# The specs one example asked, in order, with the rows they ran on (written on failure).
+# The specs one example asked, in order, and the world they ran on (written on failure).
 _ASKED: list[dict] = []
+_WORLD: list = []
 
 
 def RUNS(test):
@@ -71,6 +72,7 @@ def recorded(test):
     @functools.wraps(test)
     def run(*args, **kwargs):
         _ASKED.clear()
+        _WORLD.clear()
         try:
             return test(*args, **kwargs)
         except AssertionError as failure:
@@ -82,6 +84,8 @@ def recorded(test):
                 "compiler": os.environ.get("KNORIA_ORACLE_COMPILER", "phase1"),
                 "failure": str(failure)[:2000],
                 "asked": _ASKED,
+                "knowledge": _WORLD[-1].snapshot.model_dump(mode="json") if _WORLD else None,
+                "rows": _WORLD[-1].rows if _WORLD else None,
             }
             out.write_text(json.dumps(said, ensure_ascii=False, indent=1, default=str))
             raise
@@ -100,10 +104,14 @@ def answer(w, spec, compiler=None):
     """`compiler`: "plan" or "phase1" (default: KNORIA_ORACLE_COMPILER); a shape the plan
     compiler does not plan yet is no example."""
     assume(not _empty_lists(spec))
+    asked = {"compiler": compiler, "spec": spec.model_dump(mode="json", exclude_defaults=True)}
+    _ASKED.append(asked)
+    _WORLD.append(w)
     try:
-        got, _, _ = execute(w.snapshot, spec, w.rows, compiler)
+        got, sql, _ = execute(w.snapshot, spec, w.rows, compiler)
     except CompileError, Unplanned:
         assume(False)
+    asked.update(sql=sql, got=got, same_world=w is _WORLD[0])
     return got
 
 
@@ -159,9 +167,15 @@ BREAKDOWNS = [
 @given(st.data(), st.sampled_from(BREAKDOWNS), st.sampled_from([COUNT_PAY, SUM_PAY]))
 @recorded
 def test_m2_an_additive_figure_by_a_breakdown_sums_to_its_total(data, dim, measure):
-    """M2: the groups of an additive figure add up to the figure with no breakdown."""
+    """M2: the groups of an additive figure add up to the figure with no breakdown.
+
+    Counted by the same date: a time bucket of the figure's table is the date its period
+    is on (§2.1, D12), so where the table has two (a partition key and an event date,
+    the total counted by the event date, C3b) the total names the bucket's date too."""
     w = world(DrawChooser(data.draw))
     p = Period(start=date(2026, 6, 1), end=date(2026, 8, 31))
+    if dim.time_grain and dim.table == measure.table:
+        p = p.model_copy(update={"column": ColumnRef(table=dim.table, column=dim.column)})
     whole = answer(w, q(measures=[measure], period=p))
     split = answer(w, q(measures=[measure], dimensions=[dim], period=p))
     assert same(total(split), total(whole))
