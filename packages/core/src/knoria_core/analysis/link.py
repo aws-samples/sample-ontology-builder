@@ -267,6 +267,8 @@ class Measurement(BaseModel):
     # parent is one row per key only if no key repeats anywhere in it. None: measured
     # before this was.
     max_rows_per_parent_key: int | None = None
+    # How many keys have more than one row in the whole parent. None: not measured.
+    parent_duplicate_keys: int | None = None
 
     @property
     def child_containment(self) -> float:
@@ -300,6 +302,8 @@ class Relationship(BaseModel):
     aligned_on: Pair | None = None
     aligned_coverage: float | None = None
     error: str = ""
+    # Why a pair holding the same values is not a join, when a measurement said so.
+    why: str = ""
 
 
 Candidate = tuple[Column, Column, Evidence]
@@ -635,7 +639,8 @@ def fanout_sql(rel: Relationship, where_child: str, where_parent: str) -> str:
         "coalesce(max(CASE WHEN c.k IS NOT NULL THEN p.f END), 0), "
         "coalesce(max(CASE WHEN p.k IS NOT NULL THEN c.f END), 0), "
         "coalesce(sum(c.nulls), 0), "
-        "coalesce(max(p.f), 0) "
+        "coalesce(max(p.f), 0), "
+        "coalesce(count_if(p.f > 1), 0) "
         "FROM c FULL OUTER JOIN p ON c.k = p.k"
     )
 
@@ -658,6 +663,14 @@ def judge(rel: Relationship, m: Measurement) -> None:
     )
     rel.status = "join" if one_parent and covered else "shared_domain"
     rel.inner_safe = m.child_containment >= INNER_SAFE
+    repeated = m.parent_duplicate_keys or 0
+    if covered and not one_parent and repeated:
+        rel.why = (
+            f"{rel.parent_table}의 키 {repeated}개가 두 행 이상이라 한 행에 하나의 부모로 "
+            f"잇지 않습니다 (한 키에 최대 {m.max_rows_per_parent_key}행)."
+        )
+    elif covered and not one_parent:
+        rel.why = "자식 행의 키 하나에 부모 행이 여럿이라 한 행에 하나의 부모로 잇지 않습니다."
 
 
 def _day(value: str) -> date | None:
@@ -1056,6 +1069,7 @@ def discover(
                     max_child_rows_per_parent_key=values[6],
                     child_null_key_rows=values[7],
                     max_rows_per_parent_key=values[8],
+                    parent_duplicate_keys=values[9],
                 ),
             )
 
