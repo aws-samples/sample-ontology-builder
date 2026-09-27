@@ -416,7 +416,7 @@ LOGINS_LANDED = table(
 )
 
 
-@pytest.mark.parametrize("period, buyers", [(JULY, 2)])
+@pytest.mark.parametrize("period, buyers", [(JULY, 2), (None, 1)])
 def test_players_with_logins_are_read_on_the_login_time_or_on_the_newest_partition(period, buyers):
     shop = snapshot(
         [MEMBERS, PAY, LOGINS_LANDED],
