@@ -46,6 +46,7 @@ class EngineResult(BaseModel):
     message: str = ""
     answer_rows: int = 0
     answer_sample: list[list[str | None]] = []
+    scanned_bytes: int = 0
 
 
 # A path after the QuerySpec, scored on its own: (question, snapshot) -> its answer.
@@ -67,6 +68,10 @@ class CaseResult(BaseModel):
     answer_rows: int = 0
     gold_sample: list[list[str | None]] = []
     answer_sample: list[list[str | None]] = []
+    # What Athena scanned for the answer's query and for the gold's, each on its own: a
+    # release's cost compared case by case with the one before.
+    answer_scanned_bytes: int = 0
+    gold_scanned_bytes: int = 0
     elapsed_ms: dict[str, int] = {}
     ontop: EngineResult | None = None
     direct: EngineResult | None = None
@@ -114,6 +119,14 @@ class EvaluationReport(BaseModel):
     @property
     def cascade_matched(self) -> int:
         return sum(c.cascade_match for c in self.cases)
+
+    @property
+    def scanned_bytes(self) -> dict[str, int]:
+        """What the run scanned in all: the answers' queries and the gold queries."""
+        return {
+            "answer": sum(c.answer_scanned_bytes for c in self.cases),
+            "gold": sum(c.gold_scanned_bytes for c in self.cases),
+        }
 
     @property
     def by_path(self) -> dict[str, dict[str, int]]:
@@ -210,6 +223,8 @@ def _case(
             "answer_rows": len(rows),
             "gold_sample": gold.rows[:SAMPLE_ROWS],
             "answer_sample": rows[:SAMPLE_ROWS],
+            "answer_scanned_bytes": answer.scanned_bytes,
+            "gold_scanned_bytes": gold.scanned_bytes,
             "elapsed_ms": answer.elapsed_ms,
         }
     )
@@ -231,4 +246,5 @@ def _engine_case(
         message=got.message[:500],
         answer_rows=len(got.rows),
         answer_sample=got.rows[:SAMPLE_ROWS],
+        scanned_bytes=got.scanned_bytes,
     )

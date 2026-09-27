@@ -203,6 +203,14 @@ def main() -> None:
             print(f"Direct EX {report['direct_matched']}/{total}")
         if report.get("cascade_matched") is not None:
             print(f"Cascade EX {report['cascade_matched']}/{total}")
+        scanned = report.get("scanned_bytes") or {}
+        if scanned:
+            # Per case in the report (answer_scanned_bytes, gold_scanned_bytes), to compare
+            # one release's cost with another's.
+            print(
+                f"Scanned: answers {scanned['answer'] / 1e9:.3f} GB, "
+                f"gold {scanned['gold'] / 1e9:.3f} GB"
+            )
         print(f"EX {report['matched']}/{total} = {report['matched'] / total:.1%}", end=" ")
         print(f"(knowledge v{report['knowledge_version']}, {report['key']})")
         return
