@@ -43,6 +43,9 @@ class ProjectRepository(Protocol):
     def close(self, project_id: str) -> None:
         """No one is a member any longer: the project leaves every list, before it is erased."""
 
+    def closed(self, project_id: str) -> bool:
+        """Its owner deleted it (close ran): what it made may be erased."""
+
     def forget(self, project_id: str) -> None:
         """The project's own record, gone."""
 
@@ -66,6 +69,7 @@ class InMemoryProjectRepository:
         self._projects: dict[str, Project] = {}
         self._roles: dict[tuple[str, str], Role] = {}
         self._scopes: dict[tuple[str, str], DataScope] = {}
+        self._closed: set[str] = set()
 
     def create(self, project: Project, owner_sub: str) -> None:
         self._projects[project.id] = project
@@ -89,10 +93,15 @@ class InMemoryProjectRepository:
         for key in [k for k in self._roles if k[0] == project_id]:
             self._roles.pop(key)
             self._scopes.pop(key, None)
+        self._closed.add(project_id)
+
+    def closed(self, project_id: str) -> bool:
+        return project_id in self._closed
 
     def forget(self, project_id: str) -> None:
         self.close(project_id)
         self._projects.pop(project_id, None)
+        self._closed.discard(project_id)
 
     def role_of(self, project_id: str, sub: str) -> Role | None:
         return self._roles.get((project_id, sub))
@@ -226,6 +235,10 @@ class DynamoProjectRepository:
             UpdateExpression="SET deleting_at = :at",
             ExpressionAttributeValues={":at": datetime.now(UTC).isoformat()},
         )
+
+    def closed(self, project_id: str) -> bool:
+        item = self._table.get_item(Key=_project_key(project_id), ConsistentRead=True).get("Item")
+        return bool(item) and "deleting_at" in item
 
     def forget(self, project_id: str) -> None:
         self._table.delete_item(Key=_project_key(project_id))

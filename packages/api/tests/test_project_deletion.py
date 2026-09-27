@@ -5,7 +5,15 @@ import pytest
 from moto import mock_aws
 
 from knoria_api.access import Role
-from knoria_api.project_deletion import DynamoRecords, S3Prefixes, glue_dropper
+from knoria_api.leftovers import Deleter, Stores, discover, render
+from knoria_api.project_deletion import (
+    DynamoRecords,
+    Execution,
+    Place,
+    S3Prefixes,
+    glue_dropper,
+    project_places,
+)
 from knoria_api.repository import DynamoProjectRepository, Project
 
 TABLE = "knoria-test"
@@ -171,3 +179,348 @@ def test_a_new_version_is_loaded_whole_before_the_ones_it_replaces_are_dropped(m
     inserted = next(i for i, u in enumerate(sent) if u.startswith("INSERT DATA"))
     first_old_drop = sent.index("DROP SILENT GRAPH <urn:knoria:p1:graph/document/d1>")
     assert inserted < first_old_drop
+
+
+def bucket(name: str, versioned: bool = True):
+    s3 = boto3.client("s3")
+    s3.create_bucket(
+        Bucket=name, CreateBucketConfiguration={"LocationConstraint": "ap-northeast-2"}
+    )
+    if versioned:
+        s3.put_bucket_versioning(Bucket=name, VersioningConfiguration={"Status": "Enabled"})
+    return s3
+
+
+def everything(name: str) -> list[tuple[str, bool]]:
+    """Every version and delete marker in the bucket, as (key, is a delete marker)."""
+    found = boto3.client("s3").list_object_versions(Bucket=name)
+    return sorted(
+        [(v["Key"], False) for v in found.get("Versions", [])]
+        + [(m["Key"], True) for m in found.get("DeleteMarkers", [])]
+    )
+
+
+def test_a_folder_goes_with_every_version_and_delete_marker_and_a_longer_id_stays(aws):
+    s3 = bucket("artifacts")
+    for body in (b"1", b"22"):
+        s3.put_object(Bucket="artifacts", Key="projects/project-ab/a.json", Body=body)
+    s3.delete_object(Bucket="artifacts", Key="projects/project-ab/a.json")  # a marker
+    s3.put_object(Bucket="artifacts", Key="projects/project-ab/b.json", Body=b"333")
+    s3.put_object(Bucket="artifacts", Key="projects/project-abc/x.json", Body=b"x")
+    s3.delete_object(Bucket="artifacts", Key="projects/project-abc/x.json")
+
+    removed = S3Prefixes("artifacts").delete_prefix("projects/project-ab/")
+    assert (removed.versions, removed.markers, removed.bytes) == (3, 1, 6)
+    assert everything("artifacts") == [
+        ("projects/project-abc/x.json", False),
+        ("projects/project-abc/x.json", True),
+    ]
+    again = S3Prefixes("artifacts").delete_prefix("projects/project-ab/")
+    assert (again.versions, again.markers) == (0, 0)
+    for not_a_folder in ("projects/", "projects/project-ab", ""):
+        with pytest.raises(ValueError):
+            S3Prefixes("artifacts").delete_prefix(not_a_folder)
+
+
+def test_a_folder_of_an_unversioned_bucket_goes_too(aws):
+    s3 = bucket("documents", versioned=False)
+    s3.put_object(Bucket="documents", Key="projects/project-ab/d1/original", Body=b"doc")
+    s3.put_object(Bucket="documents", Key="projects/project-abc/d2/original", Body=b"doc")
+    assert S3Prefixes("documents").delete_prefix("projects/project-ab/").versions == 1
+    assert everything("documents") == [("projects/project-abc/d2/original", False)]
+
+
+def test_a_project_id_is_a_folder_name_or_nothing_is_erased():
+    from knoria_api.project_deletion import checked, folder
+
+    assert folder("projects/", "project-ab") == "projects/project-ab/"
+    for bad in ("", "project-ab/", "../x", "project*", " project-ab"):
+        with pytest.raises(ValueError):
+            checked(bad)
+    with pytest.raises(ValueError):
+        folder("projects", "project-ab")
+
+
+QID = [f"{n:08x}-0000-4000-8000-00000000000{n}" for n in range(1, 6)]
+
+
+def test_the_eraser_refuses_an_active_project_and_erases_a_deleted_one_everywhere(aws):
+    from knoria_api.document_store import InMemoryDocumentRepository
+    from knoria_api.project_deletion import ProjectActive, ProjectEraser, SharedQueryResults
+    from knoria_api.source_store import InMemorySourceRepository
+
+    repo = DynamoProjectRepository(TABLE)
+    table = boto3.resource("dynamodb").Table(TABLE)
+    for p in ("project-ab", "project-abc"):
+        now = datetime(2026, 9, 25, tzinfo=UTC)
+        repo.create(Project(id=p, name=p, description="", created_at=now, updated_at=now), "alice")
+        table.put_item(Item={"PK": f"PROJECT#{p}", "SK": "QUESTION#q1"})
+    s3 = bucket("artifacts")
+    bucket("documents", versioned=False)
+    bucket("lake")
+    source = {"project-ab": "source-aaa", "project-abc": "source-bbb"}
+    for p in source:
+        for body in (b"v1", b"v2"):
+            s3.put_object(Bucket="artifacts", Key=f"projects/{p}/knowledge/v0001", Body=body)
+        s3.put_object(Bucket="documents", Key=f"projects/{p}/documents/d1/original", Body=b"d")
+        s3.put_object(Bucket="lake", Key=f"uploads/{p}/upload-1/sales.csv", Body=b"a,b")
+        s3.delete_object(Bucket="lake", Key=f"uploads/{p}/upload-1/sales.csv")  # expired
+        s3.put_object(Bucket="lake", Key=f"csv/{p}/{source[p]}/tables/t/1/x.parquet", Body=b"p")
+        s3.put_object(Bucket="lake", Key=f"athena-results/{p}/{QID[0]}.csv", Body=b"r")
+    # Before results had a folder per project: ab's, abc's, one forgotten, one read both.
+    shared = [f"athena-results/{q}.csv" for q in QID] + [
+        f"athena-results/tables/{QID[0]}-manifest.csv"
+    ]
+    for key in shared:
+        s3.put_object(Bucket="lake", Key=key, Body=b"r")
+    executions = [
+        Execution(QID[0], "SELECT * FROM knoria_source_aaa.t"),
+        Execution(QID[1], 'SELECT * FROM "knoria_source_bbb"."t"'),
+        Execution(QID[3], "SELECT * FROM knoria_source_aaa.t JOIN knoria_source_bbb.t"),
+    ]
+    glue = boto3.client("glue")
+    for s in source.values():
+        database = "knoria_" + s.replace("-", "_")
+        glue.create_database(DatabaseInput={"Name": database})
+        glue.create_table(DatabaseName=database, TableInput={"Name": "t"})
+
+    places = project_places("artifacts", "documents", "lake", "s3://lake/athena-results/")
+    lake = S3Prefixes("lake")
+    eraser = ProjectEraser(
+        sources=InMemorySourceRepository(),  # the records name no source: the lake does
+        documents=InMemoryDocumentRepository(),
+        records=DynamoRecords(TABLE),
+        files=[(S3Prefixes(p.bucket), p.parent) for p in places],
+        drop_database=glue_dropper(),
+        lake_sources=lambda p: lake.children(f"csv/{p}/"),
+        shared_results=SharedQueryResults(
+            Place("lake", "athena-results/"), "lake", lambda: executions
+        ),
+    )
+    before = {b: everything(b) for b in ("artifacts", "documents", "lake")}
+    with pytest.raises(ProjectActive):
+        eraser.erase("project-ab")
+    assert {b: everything(b) for b in before} == before
+
+    repo.close("project-ab")
+    erased = eraser.erase("project-ab")
+    assert erased[0] == "project project-ab (deleting)"
+    assert "glue: knoria_source_aaa (1 tables)" in erased
+    assert "query results before project folders: 2 versions, 0 delete markers, 2 bytes" in erased
+    assert "files: uploads/project-ab/ 1 versions, 1 delete markers, 3 bytes" in erased
+    assert erased[-1] == "records: 2"
+    for name in ("artifacts", "documents", "lake"):
+        assert not [k for k, _ in everything(name) if "project-ab/" in k], name
+    assert [k for k, _ in everything("lake") if k.count("/") == 1] == [
+        f"athena-results/{q}.csv" for q in QID[1:]
+    ]
+    assert len([k for k, _ in everything("artifacts") if "project-abc/" in k]) == 2
+    assert [d["Name"] for d in glue.get_databases()["DatabaseList"]] == ["knoria_source_bbb"]
+    assert {i["PK"] for i in table.scan()["Items"]} == {"PROJECT#project-abc"}
+
+    again = eraser.erase("project-ab")  # a run that stopped runs again
+    assert again[0] == "project project-ab (gone)" and again[-1] == "records: 0"
+
+
+def test_csv_queries_write_their_results_in_the_projects_folder(monkeypatch):
+    from knoria_api import csv_warehouse
+    from knoria_api.settings import Settings
+    from knoria_api.source_access import target_for
+    from knoria_api.source_store import CsvConfig, Source
+    from knoria_core.analysis.athena import AthenaTarget, QueryResult
+
+    settings = Settings(csv_query_output="s3://lake/athena-results/", auth_mode="dev")
+    now = datetime(2026, 9, 25, tzinfo=UTC)
+    source = Source(
+        id="source-aaa",
+        project_id="project-ab",
+        kind="csv_upload",
+        name="csv",
+        config=CsvConfig(glue_database="knoria_source_aaa", tables=[]),
+        created_at=now,
+        updated_at=now,
+    )
+    assert target_for(source, settings).output_location == "s3://lake/athena-results/project-ab/"
+
+    ran: list[AthenaTarget] = []
+    monkeypatch.setattr(
+        csv_warehouse,
+        "run_query",
+        lambda s, target, sql: ran.append(target) or QueryResult([], [], 0),
+    )
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")
+    warehouse = csv_warehouse.AwsCsvWarehouse(
+        "lake", AthenaTarget("knoria", "s3://lake/athena-results/")
+    )
+    warehouse.query("SELECT 1", "project-ab")
+    assert ran[0].output_location == "s3://lake/athena-results/project-ab/"
+
+
+# What deleted projects left behind: the operator's dry run, and the deletion of exactly
+# what it listed.
+STORES = Stores(
+    account="111122223333",
+    region="ap-northeast-2",
+    table=TABLE,
+    artifact_bucket="artifacts",
+    document_bucket="documents",
+    datalake_bucket="lake",
+    csv_query_output="s3://lake/athena-results/",
+    workgroup="knoria",
+)
+
+
+def listed():
+    s3 = boto3.client("s3")
+    places = project_places("artifacts", "documents", "lake", STORES.csv_query_output)
+    return discover(
+        STORES,
+        places,
+        Place("lake", "athena-results/"),
+        s3,
+        boto3.resource("dynamodb").Table(TABLE),
+        boto3.client("glue"),
+        [
+            Execution(QID[0], "SELECT * FROM knoria_source_ccc.t"),  # the deleted one's
+            Execution(QID[1], "SELECT * FROM knoria_source_aaa.t"),  # the active one's
+            Execution(QID[2], "SELECT * FROM knoria_source_aaa.t JOIN knoria_source_ccc.t"),
+            Execution(QID[3], "SELECT * FROM knoria_source_zzz.t"),  # nobody's database
+        ],
+    )
+
+
+@pytest.fixture
+def stores(aws):
+    """project-ab active; project-abc deleted, its files hidden by delete markers;
+    project-dd being deleted; and data no project can be told from."""
+    table = boto3.resource("dynamodb").Table(TABLE)
+    now = datetime(2026, 9, 25, tzinfo=UTC).isoformat()
+    table.put_item(Item={"PK": "PROJECT#project-ab", "SK": "META", "id": "project-ab"})
+    table.put_item(Item={"PK": "PROJECT#project-ab", "SK": "SOURCE#source-aaa"})
+    table.put_item(Item={"PK": "PROJECT#project-dd", "SK": "META", "deleting_at": now})
+    table.put_item(Item={"PK": "PROJECT#project-dd", "SK": "QUESTION#q1"})
+    table.put_item(Item={"PK": "SETTINGS", "SK": "GLOBAL"})
+    s3 = bucket("artifacts")
+    bucket("documents", versioned=False)
+    bucket("lake")
+    for p in ("project-ab", "project-abc"):
+        for body in (b"v1", b"v22"):
+            s3.put_object(Bucket="artifacts", Key=f"projects/{p}/knowledge/v0001", Body=body)
+    s3.delete_object(Bucket="artifacts", Key="projects/project-abc/knowledge/v0001")
+    s3.put_object(Bucket="artifacts", Key="projects/project-dd/x.json", Body=b"x")
+    s3.put_object(Bucket="artifacts", Key="projects/notes.txt", Body=b"?")
+    s3.put_object(Bucket="artifacts", Key="projects/tmp/x", Body=b"?")
+    s3.put_object(Bucket="documents", Key="projects/project-ab/d1/original", Body=b"d")
+    s3.put_object(Bucket="lake", Key="csv/project-ab/source-aaa/tables/t/1/x", Body=b"p")
+    s3.put_object(Bucket="lake", Key="csv/project-abc/source-ccc/tables/t/1/x", Body=b"p")
+    s3.delete_object(Bucket="lake", Key="csv/project-abc/source-ccc/tables/t/1/x")
+    s3.put_object(Bucket="lake", Key="athena-results/project-abc/q.csv", Body=b"r")
+    for q in QID:  # the last one Athena no longer remembers
+        s3.put_object(Bucket="lake", Key=f"athena-results/{q}.csv", Body=b"r")
+    glue = boto3.client("glue")
+    for database, location in (
+        ("knoria_source_aaa", "s3://lake/csv/project-ab/source-aaa/tables/t/1/"),
+        ("knoria_source_ccc", "s3://lake/csv/project-abc/source-ccc/tables/t/1/"),
+        ("knoria_source_zzz", ""),
+    ):
+        glue.create_database(DatabaseInput={"Name": database})
+        descriptor = {"Location": location} if location else {}
+        glue.create_table(
+            DatabaseName=database, TableInput={"Name": "t", "StorageDescriptor": descriptor}
+        )
+    return s3
+
+
+def test_the_dry_run_lists_what_projects_no_longer_active_left_and_changes_nothing(stores):
+    before = {b: everything(b) for b in ("artifacts", "documents", "lake")}
+    manifest = listed()
+    assert {b: everything(b) for b in before} == before
+
+    found = {p["project_id"]: p for p in manifest["projects"]}
+    assert sorted(found) == ["project-abc", "project-dd"]
+    assert found["project-dd"]["state"] == "deleting"
+    abc = found["project-abc"]
+    assert abc["state"] == "gone"
+    by_prefix = {f"{f['bucket']}/{f['prefix']}": f["versions"] for f in abc["files"]}
+    assert sorted(by_prefix) == [
+        "artifacts/projects/project-abc/",
+        "lake/athena-results/project-abc/",
+        "lake/csv/project-abc/",
+    ]
+    assert len(by_prefix["artifacts/projects/project-abc/"]) == 3  # two versions, a marker
+    assert [r[0] for r in abc["results"]] == [f"athena-results/{QID[0]}.csv"]
+    assert abc["databases"] == {"knoria_source_ccc": ["t"]}
+    assert abc["records"] == []
+    assert sorted(r["SK"] for r in found["project-dd"]["records"]) == ["META", "QUESTION#q1"]
+
+    assert list(manifest["kept"]) == ["project-ab"]
+    assert manifest["kept"]["project-ab"]["databases"] == ["knoria_source_aaa"]
+    assert sorted((a["what"], a["where"], a["why"], a["count"]) for a in manifest["ambiguous"]) == [
+        ("files", "s3://artifacts/projects/", "not in a folder named as a project", 1),
+        ("files", "s3://artifacts/projects/tmp/", "not in a folder named as a project", 1),
+        ("glue", "knoria_source_zzz", "no project owns it", 1),
+        ("query results", "s3://lake/athena-results/", "Athena no longer remembers the query", 1),
+        (
+            "query results",
+            "s3://lake/athena-results/",
+            "the query names a database no project owns",
+            1,
+        ),
+        ("query results", "s3://lake/athena-results/", "the query read several projects' data", 1),
+        ("records", "SETTINGS", "no project in the key", 1),
+    ]
+    report = render(manifest, "docs/local/deletion-dryrun.json")
+    assert "DRY RUN" in report and "project-abc" in report and "project-ab]" in report
+
+
+def test_the_listed_deletion_takes_exactly_what_was_listed(stores):
+    manifest = listed()
+    # Made after the listing: not listed, so not deleted.
+    stores.put_object(Bucket="artifacts", Key="projects/project-abc/new.json", Body=b"n")
+    boto3.client("glue").create_table(
+        DatabaseName="knoria_source_ccc", TableInput={"Name": "later"}
+    )
+    # project-dd is active again: refused whole.
+    table = boto3.resource("dynamodb").Table(TABLE)
+    table.put_item(Item={"PK": "PROJECT#project-dd", "SK": "META", "id": "project-dd"})
+    written: list[dict] = []
+    dropped: list[str] = []
+    Deleter(
+        "111122223333",
+        boto3.client("s3"),
+        table,
+        boto3.client("glue"),
+        written.append,
+        dropped.append,
+    ).run(manifest)
+
+    assert everything("artifacts") == [
+        ("projects/notes.txt", False),
+        ("projects/project-ab/knowledge/v0001", False),
+        ("projects/project-ab/knowledge/v0001", False),
+        ("projects/project-abc/new.json", False),
+        ("projects/project-dd/x.json", False),
+        ("projects/tmp/x", False),
+    ]
+    lake = [k for k, _ in everything("lake")]
+    assert "athena-results/project-abc/q.csv" not in lake
+    assert not [k for k in lake if k.startswith("csv/project-abc/")]
+    assert f"athena-results/{QID[0]}.csv" not in lake
+    assert [f"athena-results/{q}.csv" for q in QID[1:]] == [k for k in lake if k.count("/") == 1]
+    tables = boto3.client("glue").get_tables(DatabaseName="knoria_source_ccc")["TableList"]
+    assert [t["Name"] for t in tables] == ["later"]
+    assert {i["PK"] for i in table.scan()["Items"]} == {
+        "PROJECT#project-ab",
+        "PROJECT#project-dd",
+        "SETTINGS",
+    }
+    assert dropped == ["project-abc"]
+    steps = [(w["project"], w["step"]) for w in written]
+    assert ("project-dd", "refused") in steps
+    assert steps[:2] == [("project-abc", "graphs"), ("project-abc", "shared query results")]
+
+
+def test_a_manifest_of_another_account_is_refused(stores):
+    manifest = listed()
+    with pytest.raises(ValueError):
+        Deleter("999999999999", None, None, None, print).run(manifest)
