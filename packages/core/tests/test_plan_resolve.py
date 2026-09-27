@@ -282,21 +282,14 @@ def test_a_relative_period_is_found_on_the_calendar_and_its_coverage_measured():
         measures=[Measure(metric="dw.orders.ordered", label="주문액")],
         period=RelativePeriod(relative="last_month"),
     )
+    # August, whatever day the data reaches: it holds up to 07-29.
     period = bound(spec).period
     assert (period.start, period.end, period.asked) == (
         date(2026, 8, 1),
         date(2026, 8, 31),
         "last_month",
     )
-    assert (period.clock, period.covered_until, period.data_clock) == (T, date(2026, 7, 29), False)
-    clocked = bound(spec, as_of="data_clock").period
-    assert (clocked.start, clocked.end, clocked.clock) == (
-        date(2026, 6, 1),
-        date(2026, 6, 30),
-        date(2026, 7, 29),
-    )
-    unknown = snapshot([ORDERS.model_copy(update={"latest_partition": {}})], metrics=[ORDERED])
-    refused("period.clock_unknown", spec, unknown, as_of="data_clock")
+    assert (period.clock, period.covered_until) == (T, date(2026, 7, 29))
 
 
 def test_a_period_named_on_a_date_is_a_date_of_the_counted_rows_that_a_figure_counts_by():

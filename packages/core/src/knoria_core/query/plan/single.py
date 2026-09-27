@@ -13,6 +13,7 @@ shown. What the rows are read over is decided here once:
   each inside its own aggregate when they do not.
 """
 
+from datetime import timedelta
 from typing import Literal
 
 from knoria_core.query.plan.bound import (
@@ -38,10 +39,12 @@ from knoria_core.query.plan.nodes import (
     GrainKey,
     InPeriod,
     JoinN1,
+    Lagged,
     LastPer,
     Limit,
     Newest,
     Output,
+    PartitionWindow,
     Pin,
     Plan,
     Project,
@@ -163,22 +166,48 @@ def _days(spec: BoundSpec, times: list[BoundColumn], keys: list[GrainKey]) -> Da
     return Newest()
 
 
+def _window(spec: BoundSpec, key: str, times: list[BoundColumn]) -> PartitionWindow | None:
+    """The partitions a period on dates other than the key can be in: a date measured to
+    be [a, b] days from its partition (date - partition) is in the partitions from
+    start - b to end - a, a row arriving late (a < 0) caught; a date not measured is read
+    as phase 1 reads it, on the period's own days, and said so."""
+    period = spec.period
+    assert period is not None
+    table = spec.tables[0]
+    lagged = tuple(
+        Lagged(t, table.knowledge.partition_lag.get(t.name)) for t in times if t.name != key
+    )
+    if not lagged:
+        return None
+    starts, ends = [], []
+    for t in times:
+        lag = None if t.name == key else table.knowledge.partition_lag.get(t.name)
+        starts.append(period.start - timedelta(days=lag.max_days if lag else 0))
+        ends.append(period.end - timedelta(days=lag.min_days if lag else 0))
+    return PartitionWindow(bound_column(table.knowledge, key), min(starts), max(ends), lagged)
+
+
 def _partition(
     spec: BoundSpec, rows: Plan, days: DaySelection, times: list[BoundColumn], keys: list[GrainKey]
 ) -> tuple[Plan, bool]:
-    """The partitions read, said by a node over `rows`: pinned, ranged by the period, or
-    all; and whether that range is the period itself."""
+    """The partitions read, said by a node over `rows`: pinned, ranged by the period (on
+    the key, or widened by the lag of the dates it is on), or all; and whether that range
+    is the period itself."""
     table = spec.tables[0]
     if not table.partition_keys:
         return rows, False
     key = table.partition_keys[0]
     period = spec.period
     reason: Literal["series", "period_elsewhere", "no_newest"]
+    source = frozenset({"period"})
     if isinstance(days, Within) or (period is not None and [t.name for t in times] == [key]):
         assert period is not None
         ranged = InPeriod(bound_column(table.knowledge, key), period.start, period.end)
-        source = frozenset({"period"})
         return Filter(input=rows, predicate=ranged, scope="partition", source=source), True
+    if period is not None and table.day_key is None:
+        window = _window(spec, key, times)
+        assert window is not None
+        return Filter(input=rows, predicate=window, scope="partition", source=source), False
     if period is not None:
         reason = "period_elsewhere"
     elif isinstance(days, Each) or (
@@ -199,15 +228,21 @@ def _empty(
 ) -> Empty:
     """§2.3 empty values and 0, for an adding figure: 0 where the data covers its group,
     NULL where it does not."""
+    until = period.covered_until if period is not None else None
+    past = until if period is not None and until is not None and until < period.end else None
     if m.agg not in _ADDING:
-        return Empty(covered=False)
+        return Empty(covered=False, past_data=past)
     if axis is not None:
         snapshot_day = m.table.day_key is not None and axis.column.name == m.table.day_key
-        until = period.covered_until if period is not None and not snapshot_day else None
-        return Empty(bucket=axis.name, covered_until=until, dated=(axis.name,))
+        return Empty(
+            bucket=axis.name,
+            covered_until=None if snapshot_day else until,
+            dated=(axis.name,),
+            past_data=past,
+        )
     dated = tuple(k.name for k in keys if k.grain)
-    if period is not None and period.covered_until is not None:
-        return Empty(covered=period.start <= period.covered_until, dated=dated)
+    if period is not None and until is not None:
+        return Empty(covered=period.start <= until, dated=dated, past_data=past)
     return Empty(dated=dated)
 
 
@@ -320,8 +355,8 @@ def plan_single(spec: BoundSpec) -> Plan:
     if spec.period is not None and not partition_period:
         period = spec.period
         parts = tuple(InPeriod(t, period.start, period.end) for t in times)
-        predicate = parts[0] if len(parts) == 1 else AnyInPeriod(parts)
-        plan = Filter(input=plan, predicate=predicate, scope="row", source=frozenset({"period"}))
+        ranged: InPeriod | AnyInPeriod = parts[0] if len(parts) == 1 else AnyInPeriod(parts)
+        plan = Filter(input=plan, predicate=ranged, scope="row", source=frozenset({"period"}))
     measures: list[AggMeasure] = []
     outputs: list[Output] = []
     for k in keys:

@@ -12,6 +12,7 @@ The shapes the plan does not compute yet are refused here, before anything is bo
 """
 
 import re
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from datetime import date
 from typing import Any
@@ -45,8 +46,9 @@ from knoria_core.query.plan.bound import (
     TimelessMeasure,
 )
 from knoria_core.query.plan.errors import ResolveError, Unsupported
-from knoria_core.query.plan.periods import AsOf, check_quote, relative_days
+from knoria_core.query.plan.periods import check_quote, relative_days
 from knoria_core.query.spec import (
+    ColumnRef,
     Condition,
     Dimension,
     Measure,
@@ -190,7 +192,10 @@ def _nullable(table: TableKnowledge, column: ColumnKnowledge) -> bool:
 
 
 def bound_column(
-    table: TableKnowledge, name: str, via: tuple[BoundJoin, ...] = (), known=None
+    table: TableKnowledge,
+    name: str,
+    via: tuple[BoundJoin, ...] = (),
+    known: ColumnKnowledge | None = None,
 ) -> BoundColumn:
     column = known or next((c for c in table.columns if c.name == name), None)
     if column is None:
@@ -207,16 +212,21 @@ def bound_column(
     )
 
 
-def _bound_join(snapshot: KnowledgeSnapshot, join: JoinKnowledge, beaten=(), parent=None):
+def _bound_join(
+    snapshot: KnowledgeSnapshot,
+    join: JoinKnowledge,
+    beaten: Iterable[str] = (),
+    parent: TableKnowledge | None = None,
+) -> BoundJoin:
     parent_table = parent or snapshot.table(join.parent_table)
     types = {c.name: c.type for c in parent_table.columns}
     return BoundJoin(
         id=join.id,
         child=join.child_table,
         parent=bound_table(parent_table),
-        pairs=tuple(tuple(p) for p in join.pairs),
+        pairs=tuple((child, parent_column) for child, parent_column in join.pairs),
         parent_conditions=tuple((c, v, types.get(c, "string")) for c, v in join.parent_conditions),
-        aligned_on=tuple(join.aligned_on) if join.aligned_on else None,
+        aligned_on=(join.aligned_on[0], join.aligned_on[1]) if join.aligned_on else None,
         evidence=JoinEvidence(
             cardinality=join.cardinality,
             coverage=join.coverage,
@@ -444,7 +454,7 @@ def _time_columns(table: TableKnowledge) -> set[str]:
     return {c.name for c in table.columns if _is_time(c)}
 
 
-def _period_column(spec: QuerySpec):
+def _period_column(spec: QuerySpec) -> ColumnRef | None:
     return spec.period.column if spec.period is not None else None
 
 
@@ -472,7 +482,7 @@ def time_of(
     if len(dates) == 1:
         return dates[0], []
     if not dates:
-        return (table.temporal_partition_keys or [None])[0], []
+        return (table.temporal_partition_keys[0] if table.temporal_partition_keys else None), []
     return None, dates
 
 
@@ -522,7 +532,10 @@ def _measure(
         if not m.table or not m.aggregation:
             raise ResolveError("measure.incomplete", measure=m.label)
         table = _table(snapshot, m.table)
-        agg, column, metric_time = m.aggregation, m.column, None
+        aggregation = m.aggregation
+        if aggregation == "first" or aggregation == "last":
+            raise Unsupported("plan.unplanned", field=f"{source}.aggregation")
+        agg, column, metric_time = aggregation, m.column, None
         conditions, below, caveats = list(m.filters), m.divide_by, ()
         metric_conditions = []
         if column is None and agg != "count":
@@ -632,27 +645,19 @@ def _period(
     spec: QuerySpec,
     counted: list[TableKnowledge],
     today: date,
-    as_of: AsOf,
     question: str | None,
 ) -> BoundPeriod | None:
     asked = spec.period
     if asked is None:
         return None
     covered = _covered_until(counted)
-    clock = today
-    if as_of == "data_clock":
-        if covered is None:
-            raise ResolveError(
-                "period.clock_unknown", tables=", ".join(t.label or t.id for t in counted)
-            )
-        clock = covered
     if isinstance(asked, RelativePeriod):
-        start, end = relative_days(asked, clock)
-        kind = asked.relative
+        start, end = relative_days(asked, today)
+        kind, relative = asked.relative, asked
     else:
         assert isinstance(asked, Period)
         check_quote(asked.quote, question)
-        start, end, kind = asked.start, asked.end, None
+        start, end, kind, relative = asked.start, asked.end, None, None
         if start > end:
             raise ResolveError("period.order", start=str(start), end=str(end))
     named = _named_column(snapshot, spec, [t.id for t in counted])
@@ -660,10 +665,10 @@ def _period(
         start=start,
         end=end,
         asked=kind,
-        clock=clock,
+        clock=today,
+        relative=relative,
         covered_until=covered,
         column=named,
-        data_clock=as_of == "data_clock",
     )
 
 
@@ -701,7 +706,9 @@ def _counted(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[str]:
     return found
 
 
-def _period_column_used(spec: QuerySpec, period: BoundPeriod, measures) -> None:
+def _period_column_used(
+    spec: QuerySpec, period: BoundPeriod, measures: Sequence[BoundMeasure]
+) -> None:
     """P1 (§2.3): a period named on a date is the time of the figures of its table; a
     metric counted by a date of its own would leave it unused, and is refused, naming
     that date, rather than counted by one and said to be by the other."""
@@ -720,8 +727,8 @@ def _period_column_used(spec: QuerySpec, period: BoundPeriod, measures) -> None:
         for m in everything
     ):
         other = everything[0]
-        own = other.time.label if isinstance(other, TimedMeasure) else "-"
-        raise ResolveError("period.column_unused", column=named.label, measure=other.label, own=own)
+        its = other.time.label if isinstance(other, TimedMeasure) else "-"
+        raise ResolveError("period.column_unused", column=named.label, measure=other.label, own=its)
 
 
 # ======================================================================================
@@ -734,7 +741,6 @@ def resolve(
     spec: QuerySpec,
     *,
     today: date,
-    as_of: AsOf = "calendar",
     question: str | None = None,
 ) -> BoundSpec:
     if not spec.answerable:
@@ -767,7 +773,7 @@ def resolve(
     filters = tuple(
         (f"filters[{i}]", _condition(snapshot, base, c)) for i, c in enumerate(spec.filters)
     )
-    period = _period(snapshot, spec, counted, today, as_of, question)
+    period = _period(snapshot, spec, counted, today, question)
     if period is not None:
         _period_column_used(spec, period, measures)
         if not measures:

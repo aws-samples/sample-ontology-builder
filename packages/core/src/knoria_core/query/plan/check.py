@@ -34,6 +34,7 @@ from knoria_core.query.plan.nodes import (
     GrainKey,
     InPeriod,
     Part,
+    PartitionWindow,
     Project,
     Scan,
     TimedAgg,
@@ -134,6 +135,8 @@ def _dated_columns(plan: Part) -> Iterable[tuple[BoundColumn, str]]:
             p = n.predicate
             for part in [p] if isinstance(p, InPeriod) else getattr(p, "parts", ()):
                 yield part.column, "기간"
+            if isinstance(p, PartitionWindow):
+                yield p.key, "파티션"
         if isinstance(n, TimedAgg):
             if n.period is not None:
                 yield n.period.column, "기간"
@@ -223,6 +226,8 @@ def changes_meaning(n: Part) -> bool:
             return True
         p = n.predicate
         return isinstance(p, BoundPredicate) and keeps_null(p)
+    if isinstance(n, TimedAgg | TimelessAgg) and n.empty.past_data is not None:
+        return True
     if isinstance(n, TimedAgg):
         return n.pick is not None or n.period is not None
     return False

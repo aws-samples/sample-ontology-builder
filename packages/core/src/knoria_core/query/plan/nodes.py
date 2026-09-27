@@ -19,6 +19,7 @@ from dataclasses import dataclass, fields
 from datetime import date
 from typing import Literal
 
+from knoria_core.knowledge.model import PartitionLag
 from knoria_core.query.plan.bound import (
     BoundColumn,
     BoundJoin,
@@ -123,16 +124,46 @@ class Pin:
 
 @dataclass(frozen=True)
 class EveryPartition:
-    """Every partition read, said so: a series over all there is (`series`), or a period
-    on a date the partition key does not follow (`period_elsewhere`)."""
+    """Every partition read, said so: a series over all there is (`series`), a snapshot's
+    days read for a period on another of its dates (`period_elsewhere`), or a table whose
+    newest partition is not known (`no_newest`)."""
 
     table: BoundTable
     reason: Literal["series", "period_elsewhere", "no_newest"]
 
 
-Predicate = BoundPredicate | InPeriod | AnyInPeriod | Pin | EveryPartition | OwnRule | ParentRule
+@dataclass(frozen=True)
+class Lagged:
+    """A date a period is on, and how far it was measured from the partition day (None:
+    not measured, read as if they were the same day)."""
+
+    column: BoundColumn
+    lag: PartitionLag | None
+
+
+@dataclass(frozen=True)
+class PartitionWindow:
+    """The partitions a period on dates other than the key can be in: from `start` to
+    `end` on the key, widened by each date's measured lag behind its partition."""
+
+    key: BoundColumn
+    start: date
+    end: date
+    dates: tuple[Lagged, ...]
+
+
+Predicate = (
+    BoundPredicate
+    | InPeriod
+    | AnyInPeriod
+    | Pin
+    | EveryPartition
+    | PartitionWindow
+    | OwnRule
+    | ParentRule
+)
 _RULES = (OwnRule, ParentRule)
-_PARTITION = (Pin, EveryPartition, InPeriod)
+_PARTITION = (Pin, EveryPartition, InPeriod, PartitionWindow)
 
 
 # ======================================================================================
@@ -207,6 +238,9 @@ class Empty:
     bucket: str | None = None
     covered_until: date | None = None
     dated: tuple[str, ...] = ()
+    # The question's period runs past the data's newest day: a value there is NULL, and
+    # the answer says so.
+    past_data: date | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -340,7 +374,7 @@ Plan = Scan | JoinN1 | Filter | Aggregate | Project | Sort | Limit | TimeSpine |
 
 
 def children(node: Part) -> Iterator[Part]:
-    for f in fields(node):  # type: ignore[arg-type]
+    for f in fields(node):
         value = getattr(node, f.name)
         if isinstance(value, Part):
             yield value

@@ -54,9 +54,6 @@ _KO = {
     ),
     "period.relative_fields": "상대 기간 {relative}에는 {needs}을(를) 적고 {extra}은(는) 비웁니다.",
     "period.no_such_day": "{month}월 {day}일은 없는 날짜입니다.",
-    "period.clock_unknown": (
-        "이 프로젝트는 데이터의 최신일을 기준으로 기간을 푸는데, {tables}의 최신일을 모릅니다."
-    ),
     "path.none": "{start}에서 {goal}(으)로 이어지는 확인된 조인이 없습니다.",
     "path.ambiguous": (
         "{start}에서 {goal}(으)로 가는 조인 경로가 여럿이고 측정으로 가려지지 않습니다: {chains}."

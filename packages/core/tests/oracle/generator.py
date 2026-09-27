@@ -23,6 +23,7 @@ from knoria_core.knowledge.model import (
     JoinKnowledge,
     KnowledgeSnapshot,
     MetricKnowledge,
+    PartitionLag,
     TableKnowledge,
 )
 from knoria_core.query.spec import (
@@ -263,6 +264,20 @@ def world(c: Chooser) -> World:
             "temporal_partition_keys": ["paid_on"],
             "latest_partition": {"paid_on": newest.isoformat()},
         }
+        # The second date's lag behind its partition, measured as the analysis does
+        # (analysis/lag.py) over every partition: no generated row lies outside it.
+        lags = [(r[5] - day_of(r[0])).days for r in pay_rows if second_date]
+        if lags:
+            days = sorted({day_of(r[0]).isoformat() for r in pay_rows})
+            pay_extra["partition_lag"] = {
+                "shipped_on": PartitionLag(
+                    min_days=min(lags),
+                    max_days=max(lags),
+                    first=days[0],
+                    last=days[-1],
+                    rows=len(lags),
+                )
+            }
     pay = _table(PAY, pay_columns, **pay_extra)
 
     # Logins.

@@ -24,6 +24,7 @@ from knoria_core.query.plan.nodes import (
     JoinN1,
     LastPer,
     Limit,
+    PartitionWindow,
     Pin,
     Plan,
     Project,
@@ -32,7 +33,19 @@ from knoria_core.query.plan.nodes import (
     Sort,
     TimedAgg,
 )
-from knoria_core.sqltree import Names, aliased, all_of, any_of, cast, fragment, number, string
+from knoria_core.sqltree import (
+    Names,
+    aliased,
+    all_of,
+    any_of,
+    cast,
+    compact_day,
+    fragment,
+    iso_day,
+    number,
+    string,
+    text_day,
+)
 from knoria_core.sqltree import column as col
 from knoria_core.sqltree import table as table_ref
 
@@ -46,7 +59,7 @@ _POSITIVE = {"!=": "=", "not in": "in", "not like": "like"}
 # ======================================================================================
 
 
-def typed(kind: str, value: str) -> exp.Expression:
+def typed(kind: str, value: str) -> exp.Expr:
     """`value` as a literal of the column's type (resolve checked that it is one)."""
     kind = kind.lower()
     if kind.startswith(_NUMERIC):
@@ -60,17 +73,7 @@ def typed(kind: str, value: str) -> exp.Expression:
     return string(value)
 
 
-def _iso_day(ref: exp.Expression) -> exp.Expression:
-    return fragment("try(date(substr(CAST(:r AS VARCHAR), 1, 10)))", r=ref)
-
-
-def _compact_day(ref: exp.Expression) -> exp.Expression:
-    return fragment(
-        "try(CAST(date_parse(substr(CAST(:r AS VARCHAR), 1, 8), '%Y%m%d') AS DATE))", r=ref
-    )
-
-
-def as_day(column: BoundColumn, ref: exp.Expression) -> exp.Expression:
+def as_day(column: BoundColumn, ref: exp.Expr) -> exp.Expr:
     """A date or time column as a DATE, however its form writes days."""
     kind = column.type.lower()
     if kind.startswith("date"):
@@ -78,15 +81,15 @@ def as_day(column: BoundColumn, ref: exp.Expression) -> exp.Expression:
     if kind.startswith("timestamp"):
         return cast(ref, "DATE")
     if column.form in ("iso_date", "iso_time"):
-        return _iso_day(ref)
+        return iso_day(ref)
     if column.form in ("compact_date", "compact_time"):
-        return _compact_day(ref)
+        return compact_day(ref)
     if column.form == "iso_or_compact":
-        return fragment("coalesce(:a, :b)", a=_iso_day(ref), b=_compact_day(ref))
+        return text_day(ref)
     raise PlanBug("bug.date_form", column=column.name, use="day")
 
 
-def in_period(column: BoundColumn, ref: exp.Expression, start: date, end: date) -> exp.Expression:
+def in_period(column: BoundColumn, ref: exp.Expr, start: date, end: date) -> exp.Expr:
     """The rows whose day falls in [start, end]; a text date is compared as it writes days,
     so that a period on a dated partition prunes it."""
     kind = column.type.lower()
@@ -114,11 +117,11 @@ def in_period(column: BoundColumn, ref: exp.Expression, start: date, end: date) 
     )
 
 
-def bucket(grain: str, day: exp.Expression) -> exp.Expression:
+def bucket(grain: str, day: exp.Expr) -> exp.Expr:
     return fragment("date_trunc(:g, :d)", g=string(grain), d=day)
 
 
-def compare(p: BoundPredicate, ref: exp.Expression) -> exp.Expression:
+def compare(p: BoundPredicate, ref: exp.Expr) -> exp.Expr:
     """§2.3: `=`, `in`, `like` and comparisons as SQL (a NULL row is out); their
     complements keep the NULL rows; is null as is."""
     if p.op == "is null":
@@ -153,11 +156,11 @@ class _Query:
     base: str = ""
     # chain of join ids -> alias
     aliases: dict[tuple[str, ...], str] = field(default_factory=dict)
-    source: exp.Expression | None = None
+    source: exp.Expr | None = None
     joins: list[exp.Join] = field(default_factory=list)
-    where: list[exp.Expression] = field(default_factory=list)
-    keys: dict[str, exp.Expression] = field(default_factory=dict)
-    measures: dict[str, exp.Expression] = field(default_factory=dict)
+    where: list[exp.Expr] = field(default_factory=list)
+    keys: dict[str, exp.Expr] = field(default_factory=dict)
+    measures: dict[str, exp.Expr] = field(default_factory=dict)
     reads: set[str] = field(default_factory=set)
     # Without the rules the person may not see (checked_sql).
     drop_hidden: bool = False
@@ -169,8 +172,8 @@ class _Query:
         return col(self.aliases[chain], column.name)
 
 
-def _join_on(q: _Query, join: BoundJoin, child: str, parent: str) -> list[exp.Expression]:
-    on: list[exp.Expression] = [
+def _join_on(q: _Query, join: BoundJoin, child: str, parent: str) -> list[exp.Expr]:
+    on: list[exp.Expr] = [
         exp.EQ(this=col(child, c), expression=col(parent, p)) for c, p in join.pairs
     ]
     on += [
@@ -194,7 +197,7 @@ def _join_on(q: _Query, join: BoundJoin, child: str, parent: str) -> list[exp.Ex
     return on
 
 
-def _rule(q: _Query, rule: OwnRule | ParentRule, alias: str) -> exp.Expression:
+def _rule(q: _Query, rule: OwnRule | ParentRule, alias: str) -> exp.Expr:
     """A rule as the rows it keeps: a row holding no value in the rule's column is not
     the value (kept, as `!=` keeps it)."""
     if isinstance(rule, OwnRule):
@@ -203,7 +206,7 @@ def _rule(q: _Query, rule: OwnRule | ParentRule, alias: str) -> exp.Expression:
     return exp.not_(exp.paren(_excluded(q, rule, alias)))
 
 
-def _excluded(q: _Query, rule: OwnRule | ParentRule, alias: str) -> exp.Expression:
+def _excluded(q: _Query, rule: OwnRule | ParentRule, alias: str) -> exp.Expr:
     """The rows a rule leaves out: its column at the value, or a parent row left out by
     its own rules (transitively)."""
     if isinstance(rule, OwnRule):
@@ -222,7 +225,7 @@ def _excluded(q: _Query, rule: OwnRule | ParentRule, alias: str) -> exp.Expressi
     return exp.Exists(this=rows)
 
 
-def _predicate(q: _Query, f: Filter) -> exp.Expression | None:
+def _predicate(q: _Query, f: Filter) -> exp.Expr | None:
     p = f.predicate
     if isinstance(p, BoundPredicate):
         return compare(p, q.ref(p.column))
@@ -234,6 +237,8 @@ def _predicate(q: _Query, f: Filter) -> exp.Expression | None:
         )
     if isinstance(p, Pin):
         return all_of([exp.EQ(this=q.ref(c), expression=typed(c.type, v)) for c, v in p.values])
+    if isinstance(p, PartitionWindow):
+        return in_period(p.key, q.ref(p.key), p.start, p.end)
     if isinstance(p, EveryPartition):
         return None
     if isinstance(p, OwnRule | ParentRule):
@@ -241,13 +246,13 @@ def _predicate(q: _Query, f: Filter) -> exp.Expression | None:
     raise PlanBug("bug.node", node="Filter", detail=f"no lowering for {type(p).__name__}")
 
 
-def _key(q: _Query, k: GrainKey, output_type: str) -> exp.Expression:
+def _key(q: _Query, k: GrainKey, output_type: str) -> exp.Expr:
     ref = q.ref(k.column)
     value = bucket(k.grain, as_day(k.column, ref)) if k.grain else ref
     return cast(value, output_type)
 
 
-def _aggregate(kind: str, target: exp.Expression | None) -> exp.Expression:
+def _aggregate(kind: str, target: exp.Expr | None) -> exp.Expr:
     if target is None:
         return fragment("count(*)")
     if kind == "count_distinct":
@@ -259,14 +264,14 @@ def _aggregate(kind: str, target: exp.Expression | None) -> exp.Expression:
     return fragment(f"{kind}(:x)", x=target)
 
 
-def _last_day(q: _Query, pick: LastPer) -> exp.Expression:
+def _last_day(q: _Query, pick: LastPer) -> exp.Expr:
     """The rows of the newest day the snapshot was taken on in each bucket (in the
     period): joined beside, read as the row's own day."""
     table = pick.day.table
     alias = q.names("l")
     day = col(None, pick.day.name)
-    items: list[exp.Expression] = [exp.alias_(fragment("max(:k)", k=day), "last")]
-    on: list[exp.Expression] = []
+    items: list[exp.Expr] = [exp.alias_(fragment("max(:k)", k=day), "last")]
+    on: list[exp.Expr] = []
     if pick.bucket is not None:
         assert pick.grain is not None
         items.insert(0, exp.alias_(bucket(pick.grain, as_day(pick.day, day)), "b"))
@@ -293,7 +298,7 @@ def _last_day(q: _Query, pick: LastPer) -> exp.Expression:
     return exp.EQ(this=q.ref(pick.day), expression=col(alias, "last"))
 
 
-def _measure(q: _Query, m: AggMeasure) -> exp.Expression:
+def _measure(q: _Query, m: AggMeasure) -> exp.Expr:
     measure = m.measure
     own = [compare(p, q.ref(p.column)) for p in m.own]
     if isinstance(m, TimedAgg):
@@ -301,7 +306,7 @@ def _measure(q: _Query, m: AggMeasure) -> exp.Expression:
             own.append(in_period(m.time_dim, q.ref(m.time_dim), m.period.start, m.period.end))
         if m.pick is not None:
             own.append(_last_day(q, m.pick))
-    target = q.ref(measure.target) if measure.target else None
+    target: exp.Expr | None = q.ref(measure.target) if measure.target else None
     kept = all_of(own)
     if kept is not None:
         # A figure's own conditions stay inside its aggregate, beside the others.
@@ -309,16 +314,14 @@ def _measure(q: _Query, m: AggMeasure) -> exp.Expression:
     return _empty_as_said(q, m, _aggregate(measure.agg, target), kept)
 
 
-def _empty_as_said(
-    q: _Query, m: AggMeasure, figure: exp.Expression, kept: exp.Expression | None
-) -> exp.Expression:
+def _empty_as_said(q: _Query, m: AggMeasure, figure: exp.Expr, kept: exp.Expr | None) -> exp.Expr:
     """§2.3: an adding figure over no rows of its group is 0 where the data covers the
     group, NULL where it does not; SQL's own (NULL for a sum) is replaced."""
     empty = m.empty
     agg = m.measure.agg
     if agg not in ("sum", "count", "count_distinct") or (kept is None and q.grouped):
         return figure  # a group of no rows is none: every group has its rows
-    zero_when: list[exp.Expression] = [
+    zero_when: list[exp.Expr] = [
         exp.not_(exp.Is(this=q.keys[name].copy(), expression=exp.Null())) for name in empty.dated
     ]
     if empty.bucket is not None and empty.covered_until is not None:
@@ -331,7 +334,7 @@ def _empty_as_said(
     if empty.covered and not zero_when and agg != "sum":
         return figure  # SQL's count over no rows is 0 already
     if not empty.covered:
-        when_empty: exp.Expression = exp.Null()
+        when_empty: exp.Expr = exp.Null()
     elif zero_when:
         when_empty = exp.Case(ifs=[exp.If(this=all_of(zero_when), true=number(0))])
     else:
@@ -347,7 +350,7 @@ def _empty_as_said(
     )
 
 
-def _output(q: _Query, value: str | Ratio) -> exp.Expression:
+def _output(q: _Query, value: str | Ratio) -> exp.Expr:
     if isinstance(value, Ratio):
         return fragment(
             "CAST(:a AS DOUBLE) / nullif(:b, 0)",
@@ -385,13 +388,13 @@ def _select(q: _Query, shown: Project) -> exp.Select:
     return query
 
 
-def _rows(q: _Query, plan: Plan) -> exp.Expression:
+def _rows(q: _Query, plan: Plan) -> exp.Expr:
     """FROM, joins and WHERE of the rows below an Aggregate, in the plan's order."""
     below: list[Plan] = []
     node = plan
     while not isinstance(node, Scan):
         below.append(node)
-        node = node.input  # type: ignore[union-attr]
+        node = node.input
     q.base = q.names("t")
     q.aliases[()] = q.base
     q.reads.add(node.table.id)
