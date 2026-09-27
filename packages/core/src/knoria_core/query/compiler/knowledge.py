@@ -267,14 +267,14 @@ def own_trend_date(
 ) -> str | None:
     """The date of `table` a figure is read along when the question's trend is over
     another of the table's dates: its metric's own (a shipment in the month it shipped,
-    not the month it was ordered). None when the trend is the figure's date, or is not
-    over one date of the table."""
+    not the month it was ordered), whether the trend's date is the dated partition or
+    not. None when the trend is the figure's date, or is not over one date of the table."""
     along = {
         d.column for d in spec.dimensions if d.time_grain and not d.rows_in and d.table == table.id
     }
     own = metric.time_column if metric else None
-    dates = _dates(table)
-    if len(along) == 1 and own in dates and own not in along and along <= set(dates):
+    dates = {*_dates(table), *table.temporal_partition_keys}
+    if len(along) == 1 and own in dates and own not in along and along <= dates:
         return own
     return None
 
