@@ -332,6 +332,51 @@ describe('app', () => {
     }
   });
 
+  test('every response of the distribution carries the security headers', () => {
+    const [distribution] = Object.values(app.findResources('AWS::CloudFront::Distribution'));
+    const config = distribution.Properties.DistributionConfig;
+    const [policyId] = Object.keys(app.findResources('AWS::CloudFront::ResponseHeadersPolicy'));
+    for (const behavior of [config.DefaultCacheBehavior, ...config.CacheBehaviors]) {
+      expect(behavior.ResponseHeadersPolicyId).toEqual({ Ref: policyId });
+    }
+    app.hasResourceProperties('AWS::CloudFront::ResponseHeadersPolicy', {
+      ResponseHeadersPolicyConfig: Match.objectLike({
+        SecurityHeadersConfig: {
+          StrictTransportSecurity: {
+            AccessControlMaxAgeSec: 365 * 24 * 3600,
+            IncludeSubdomains: true,
+            Override: true,
+          },
+          ContentTypeOptions: { Override: true },
+          FrameOptions: { FrameOption: 'DENY', Override: true },
+          ReferrerPolicy: { ReferrerPolicy: 'strict-origin-when-cross-origin', Override: true },
+          ContentSecurityPolicy: { ContentSecurityPolicy: Match.anyValue(), Override: true },
+        },
+      }),
+    });
+  });
+
+  test('the content security policy is enforced and names what the app reaches', () => {
+    const [policy] = Object.values(app.findResources('AWS::CloudFront::ResponseHeadersPolicy'));
+    const config = policy.Properties.ResponseHeadersPolicyConfig;
+    // Enforced, not report-only: no custom header carries a second policy.
+    expect(config.CustomHeadersConfig).toBeUndefined();
+    const csp = JSON.stringify(config.SecurityHeadersConfig.ContentSecurityPolicy);
+    for (const directive of [
+      "script-src 'self';",
+      "style-src 'self';",
+      "frame-ancestors 'none';",
+      "object-src 'none';",
+      'https://cognito-idp.ap-northeast-2.amazonaws.com ',
+      '.auth.ap-northeast-2.amazoncognito.com',
+    ]) {
+      expect(csp).toContain(directive);
+    }
+    expect(csp).not.toContain('unsafe-inline');
+    expect(csp).not.toContain('unsafe-eval');
+    expect(csp).not.toContain('*');
+  });
+
   test('the local dev server is an allowed OAuth callback', () => {
     app.hasResourceProperties('AWS::Cognito::UserPoolClient', {
       CallbackURLs: Match.arrayWith(['http://localhost:4400/']),
