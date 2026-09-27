@@ -52,7 +52,7 @@ from knoria_core.query.compiler.knowledge import (
     table_label,
     tie,
 )
-from knoria_core.query.compiler.order import finished
+from knoria_core.query.compiler.order import finished, newest_kept
 from knoria_core.query.compiler.result import Compiled, CompileError
 from knoria_core.query.compiler.rows import Rows
 from knoria_core.query.notes import Note, note
@@ -764,6 +764,7 @@ class OneTable:
             notes=self.notes,
             code_columns=self.code_columns,
             name_columns=self.name_columns,
+            newest_kept=newest_kept(query),
         )
 
 

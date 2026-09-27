@@ -19,6 +19,7 @@ from knoria_core.query.compiler.across import across_query
 from knoria_core.query.compiler.fields import refuse_left_out
 from knoria_core.query.compiler.funnel import compile_funnel
 from knoria_core.query.compiler.knowledge import join_path, measure_tables
+from knoria_core.query.compiler.order import newest_kept
 from knoria_core.query.compiler.over import over_query
 from knoria_core.query.compiler.post import needs_post, post_query
 from knoria_core.query.compiler.result import Compiled, CompileError
@@ -46,7 +47,7 @@ def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
 
 def _finished(built: tuple[exp.Select, Compiled]) -> Compiled:
     query, said = built
-    return replace(said, sql=render(query))
+    return replace(said, sql=render(query), newest_kept=newest_kept(query))
 
 
 def _aggregated(

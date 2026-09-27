@@ -85,5 +85,7 @@ export default {
   answer: {
     retried: 'The first reading failed and the question was read again: {{reason}}',
     truncated: 'The result was cut at {{limit}} rows. Ask for all of them to see every row.',
+    truncated_newest:
+      'The result was cut at {{limit}} rows: the newest {{limit}} are shown. Ask with a period to see earlier ones.',
   },
 } satisfies Messages<typeof ko>;

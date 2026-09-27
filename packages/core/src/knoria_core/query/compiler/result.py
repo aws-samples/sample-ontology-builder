@@ -24,3 +24,5 @@ class Compiled:
     # The columns' names, for a query whose rows are not the spec's breakdown and
     # measures (a funnel's steps): the answer shows them as they are.
     labels: list[str] = field(default_factory=list)
+    # A time series longer than an answer keeps its newest periods: a cut one says so.
+    newest_kept: bool = False

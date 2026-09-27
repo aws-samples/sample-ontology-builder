@@ -110,5 +110,7 @@ export default {
   answer: {
     retried: '첫 해석이 실패해 다시 해석했습니다: {{reason}}',
     truncated: '결과가 {{limit}}행에서 잘렸습니다. 모두 보려면 전부 보여 달라고 물어 주세요.',
+    truncated_newest:
+      '결과가 {{limit}}행에서 잘려 가장 최근 {{limit}}행만 보였습니다. 그 전은 기간을 정해 물어 주세요.',
   },
 };
