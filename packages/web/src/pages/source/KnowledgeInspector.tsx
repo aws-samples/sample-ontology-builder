@@ -99,6 +99,7 @@ export function KnowledgeInspector({
           graph={scope.concepts}
           documents={scope.documents}
           tables={tables}
+          metrics={scope.snapshot.metrics}
           tab={focus.tab}
           drilled={drill?.kind === 'concept' && drill.id === focus.id}
           onFocus={onFocus}

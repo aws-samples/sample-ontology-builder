@@ -1,7 +1,12 @@
 import { ArrowLeft, ArrowRight, ChevronRight, Network, Sparkles } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { ConceptGraph, ConceptInfo, DocumentSource } from '../../lib/concept-graph';
-import { describeMetric, tableTitle, type TableKnowledge } from '../../lib/knowledge';
+import {
+  describeMetric,
+  tableTitle,
+  type MetricKnowledge,
+  type TableKnowledge,
+} from '../../lib/knowledge';
 import { useSteward } from '../project/StewardDock';
 import { ConceptBindButton, ConceptEdit, DraftButton } from './KnowledgeEditor';
 import type { ConceptTab, Drill, Focus } from './knowledge-focus';
@@ -14,6 +19,7 @@ export function ConceptDetail({
   graph,
   documents = [],
   tables,
+  metrics = [],
   tab = 'overview',
   drilled,
   onFocus,
@@ -23,6 +29,8 @@ export function ConceptDetail({
   graph: ConceptGraph;
   documents?: DocumentSource[];
   tables: Map<string, TableKnowledge>;
+  /** Every metric, for the ones a ratio is divided by. */
+  metrics?: MetricKnowledge[];
   tab?: ConceptTab;
   drilled: boolean;
   onFocus: Go;
@@ -248,7 +256,7 @@ export function ConceptDetail({
                     >
                       <span>
                         <strong>{metric.label}</strong>
-                        <small>{describeMetric(metric, table)}</small>
+                        <small>{describeMetric(metric, table, metrics)}</small>
                         <code>{title(metric.table)}</code>
                       </span>
                       <ChevronRight size={14} className="item-chevron" aria-hidden="true" />

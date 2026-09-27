@@ -176,6 +176,7 @@ export default {
     noMetrics: 'このテーブルから作られた指標はありません。',
     findMetric: '指標名・同義語で検索',
     computes: '計算',
+    dividedBy: '割る指標',
     conditions: '条件',
     timeColumn: '時間の基準',
     alsoAsked: '別の聞き方',
