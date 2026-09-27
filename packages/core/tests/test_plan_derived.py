@@ -1,0 +1,404 @@
+"""Figures made from aggregated ones through the plan compiler (M2), run on rows: the
+calendar and its empty buckets, what is read back and where it is cut, the figures of
+the answer's rows, the first n of each group, comparisons, and what does not add up
+(COMPILER-DESIGN.md §2.2-§2.4)."""
+
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+
+import pytest
+
+from knoria_core.query.plan import PlanCompiled, PlanRefusal, answer_rows, compile_plan
+from knoria_core.query.plan.check import project_of
+from knoria_core.query.plan.nodes import (
+    Combine,
+    Derive,
+    Keep,
+    Rank,
+    Rows,
+    TimeSpine,
+    Trim,
+    Window,
+    walk,
+)
+from knoria_core.query.spec import (
+    ROWS_SHOWN,
+    Derived,
+    Dimension,
+    Measure,
+    MeasureCompare,
+    Period,
+    QuerySpec,
+    Top,
+    TopPerGroup,
+)
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_query_semantics import _plain, _ran, column, loaded, snapshot, table
+
+T = date(2026, 9, 27)
+EVENTS = table(
+    "x.events",
+    [
+        column("day", "date", "time"),
+        column("kind", "string", "code"),
+        column("amount", "double", "measure"),
+        column("score", "double", "measure"),
+    ],
+)
+TAKEN = table(
+    "x.taken",
+    [
+        column("base_dt", "string", "time", partition_key=True),
+        column("member", "string", "identifier"),
+    ],
+    role="snapshot",
+    temporal_partition_keys=["base_dt"],
+    latest_partition={"base_dt": "2026-03-05"},
+    key_columns=["base_dt", "member"],
+    key_verified=True,
+)
+KNOWN = snapshot([EVENTS, TAKEN])
+TOTAL = Measure(table="x.events", aggregation="sum", column="amount", label="합계")
+ROWS = Measure(table="x.events", aggregation="count", label="건수")
+AVERAGE = Measure(table="x.events", aggregation="avg", column="score", label="평균")
+KIND = Dimension(table="x.events", column="kind", label="종류")
+FEB_MAR = Period(start=date(2026, 2, 1), end=date(2026, 3, 31))
+
+
+def month(fill: bool = False) -> Dimension:
+    return Dimension(table="x.events", column="day", label="월", time_grain="month", fill=fill)
+
+
+def derived(op: str, **how) -> Measure:
+    return Measure(label=op, derive=Derived(op=op, **{"of": 0, **how}))
+
+
+def event(day: date, kind: str | None, amount: float | None, score: float | None = None):
+    return (day, kind, amount, score)
+
+
+# January is before the question (read back only); B has rows only then.
+ROWS_OF = {
+    "x.events": [
+        event(date(2026, 1, 10), "A", 100.0, 1.0),
+        event(date(2026, 1, 12), "B", 7.0, 1.0),
+        event(date(2026, 2, 3), "A", 10.0, 2.0),
+        event(date(2026, 3, 3), "A", 30.0, 4.0),
+        event(date(2026, 3, 9), "C", 5.0, None),
+    ]
+}
+
+
+def spec(measures, dimensions, period=FEB_MAR, **fields) -> QuerySpec:
+    return QuerySpec(
+        answerable=True, measures=measures, dimensions=dimensions, period=period, **fields
+    )
+
+
+def compiled(asked: QuerySpec, knowledge=KNOWN) -> PlanCompiled:
+    return compile_plan(knowledge, asked, today_is=T)
+
+
+def answer(asked: QuerySpec, rows=ROWS_OF, knowledge=KNOWN):
+    """The answer's rows and what the columns carried after them say."""
+    c = compiled(asked, knowledge)
+    ran = [list(r) for r in _ran(loaded(knowledge, rows), c.sql)]
+    own, said = answer_rows(c, ran)
+    return [tuple(_plain(v) for v in r) for r in own], said
+
+
+def nodes(c: PlanCompiled, kind) -> list:
+    assert c.plan is not None
+    return [n for n in walk(c.plan) if isinstance(n, kind)]
+
+
+def refused(asked: QuerySpec, knowledge=KNOWN) -> PlanRefusal:
+    with pytest.raises(PlanRefusal) as error:
+        compiled(asked, knowledge)
+    return error.value
+
+
+# ======================================================================================
+# The lookback: computed inside, cut to the question's buckets, then the rest
+# ======================================================================================
+
+
+def test_a_lookback_is_read_inside_and_cut_before_a_share_is_taken():
+    asked = spec([TOTAL, derived("share"), derived("previous")], [month(), KIND])
+    rows, said = answer(asked)
+    # February and March make 45: January's 100 is A's February previous, not a share's.
+    assert sorted(rows) == [
+        (date(2026, 2, 1), "A", 10.0, round(10 / 45, 6), 100.0),
+        (date(2026, 3, 1), "A", 30.0, round(30 / 45, 6), 10.0),
+        (date(2026, 3, 1), "C", 5.0, round(5 / 45, 6), 0.0),
+    ]
+    # B, of January only, is no answer row, and the answer says so.
+    assert [n.code for n in said] == ["groups.lookback_only"]
+    assert said[0].params["names"] == "B" and said[0].params["start"] == "2026-01-01"
+    c = compiled(asked)
+    # The shape is §2.3's order: Combine(question, lookback) -> calendar -> window -> trim
+    # -> the question's rows -> the share.
+    [combine] = nodes(c, Combine)
+    [spine] = nodes(c, TimeSpine)
+    [derive] = nodes(c, Derive)
+    assert spine.input is combine and spine.question_start == date(2026, 2, 1)
+    assert isinstance(derive.input, Rows) and isinstance(derive.input.input, Trim)
+    assert isinstance(derive.input.input.input, Window)
+    assert "period.read_back" in [n.code for n in c.notes]
+    assert c.carried and c.lookback_only == "2026-01-01"
+    assert "Combine" in c.explain and "Trim" in c.explain
+
+
+def test_a_figure_read_back_adds_no_row_and_leaves_the_others():
+    alone = spec([TOTAL, derived("share"), derived("running_total")], [month(), KIND])
+    beside = alone.model_copy(
+        update={"measures": [*alone.measures, derived("moving_average", periods=2)]}
+    )
+    without, _ = answer(alone)
+    within, _ = answer(beside)
+    assert sorted(r[:-1] for r in within) == sorted(without)
+
+
+def test_the_calendar_is_shown_only_when_filled():
+    asked = spec([TOTAL, derived("previous")], [month()], period=None)
+    far = {"x.events": [event(date(2026, 1, 5), "A", 1.0), event(date(2026, 4, 5), "A", 4.0)]}
+    rows, _ = answer(asked, far)
+    # February and March are read (April's previous is March's 0), not shown.
+    assert rows == [(date(2026, 1, 1), 1.0, None), (date(2026, 4, 1), 4.0, 0.0)]
+    filled = asked.model_copy(update={"dimensions": [month(fill=True)]})
+    rows, _ = answer(filled, far)
+    assert [r[0].month for r in rows] == [1, 2, 3, 4]
+    assert [r[1] for r in rows] == [1.0, 0.0, 0.0, 4.0]
+
+
+# ======================================================================================
+# Empty buckets: one rule (§2.3)
+# ======================================================================================
+
+
+def test_an_empty_bucket_the_data_covers_is_0_for_what_adds_up_and_null_for_the_rest():
+    asked = spec([TOTAL, ROWS, AVERAGE], [month(fill=True)], period=FEB_MAR)
+    rows, _ = answer(asked, {"x.events": [event(date(2026, 3, 3), "A", 30.0, 4.0)]})
+    assert rows == [(date(2026, 2, 1), 0.0, 0, None), (date(2026, 3, 1), 30.0, 1, 4.0)]
+
+
+def test_an_empty_bucket_after_the_data_s_newest_day_is_null_and_said():
+    held = snapshot([EVENTS.model_copy(update={"newest_date": "2026-02-10"}), TAKEN])
+    asked = spec([TOTAL, derived("previous")], [month(fill=True)], period=FEB_MAR)
+    rows, _ = answer(asked, {"x.events": [event(date(2026, 1, 5), "A", 1.0)]}, held)
+    assert rows == [(date(2026, 2, 1), 0.0, 1.0), (date(2026, 3, 1), None, 0.0)]
+    c = compiled(asked, held)
+    [spine] = nodes(c, TimeSpine)
+    assert spine.figures[0].coverage.until == date(2026, 2, 10)
+    assert any(n.code == "empty.after_newest" for n in c.notes)
+
+
+def test_a_day_a_snapshot_was_not_taken_is_null_and_reads_null_after():
+    members = Measure(table="x.taken", aggregation="count", label="인원")
+    by_day = Dimension(table="x.taken", column="base_dt", label="일", time_grain="day", fill=True)
+    asked = spec(
+        [members, derived("previous")],
+        [by_day],
+        period=Period(start=date(2026, 3, 2), end=date(2026, 3, 4)),
+    )
+    taken = {
+        "x.taken": [
+            ("2026-03-01", "p1"),
+            ("2026-03-02", "p1"),
+            ("2026-03-02", "p2"),
+            ("2026-03-04", "p1"),
+        ]
+    }
+    rows, _ = answer(asked, taken)
+    assert rows == [
+        (date(2026, 3, 2), 2, 1),
+        (date(2026, 3, 3), None, 2),
+        (date(2026, 3, 4), 1, None),
+    ]
+    assert "empty.snapshot" in [n.code for n in compiled(asked).notes]
+
+
+def test_a_moving_average_has_a_value_only_over_a_whole_covered_window():
+    three = derived("moving_average", periods=3)
+    rows = {
+        "x.events": [
+            event(date(2026, 2, 5), "A", 60.0, 6.0),
+            event(date(2026, 3, 5), "A", 30.0, 2.0),
+            event(date(2026, 5, 5), "A", 90.0, 10.0),
+        ]
+    }
+    # Without a period the calendar starts with the rows: two months have no whole window.
+    whole, _ = answer(spec([TOTAL, three], [month()], period=None), rows)
+    assert whole == [
+        (date(2026, 2, 1), 60.0, None),
+        (date(2026, 3, 1), 30.0, None),
+        (date(2026, 5, 1), 90.0, 40.0),
+    ]
+    # With one, it reads the months before; an average's empty month is not 0.
+    spring = Period(start=date(2026, 3, 1), end=date(2026, 5, 31))
+    scores, _ = answer(spec([AVERAGE, three], [month(fill=True)], spring), rows)
+    assert scores == [
+        (date(2026, 3, 1), 2.0, 4.0),
+        (date(2026, 4, 1), None, 4.0),
+        (date(2026, 5, 1), 10.0, 6.0),
+    ]
+    # A window reaching past the data's newest day is no whole window.
+    held = snapshot([EVENTS.model_copy(update={"newest_date": "2026-04-10"}), TAKEN])
+    past, _ = answer(spec([TOTAL, three], [month(fill=True)], spring), rows, held)
+    assert [r[2] for r in past] == [30.0, 30.0, None]
+
+
+# ======================================================================================
+# The answer's rows: derived values, n per group, comparisons, the cut
+# ======================================================================================
+
+
+def test_two_figures_make_a_difference_a_sum_a_ratio_and_a_change():
+    two = [TOTAL, ROWS]
+    asked = spec(
+        [
+            *two,
+            derived("difference", other=1),
+            derived("sum", other=1),
+            derived("ratio", other=1),
+            derived("change_rate", other=1),
+        ],
+        [KIND],
+    )
+    rows, _ = answer(asked)
+    assert sorted(rows, key=str) == [
+        ("A", 40.0, 2, 38.0, 42.0, 20.0, 19.0),
+        ("C", 5.0, 1, 4.0, 6.0, 5.0, 4.0),
+    ]
+    c = compiled(asked)
+    assert c.plan is not None
+    types = [o.sql_type for o in project_of(c.plan).outputs]
+    assert types == ["VARCHAR", "DOUBLE", "BIGINT", "DOUBLE", "DOUBLE", "DOUBLE", "DOUBLE"]
+
+
+def test_the_first_n_of_each_group_are_its_best_ties_broken_by_the_grain():
+    asked = spec(
+        [ROWS],
+        [month(), KIND],
+        top_per_group=TopPerGroup(dimension=0, n=1),
+    )
+    tied = {
+        "x.events": [
+            event(date(2026, 2, 3), "B", 1.0),
+            event(date(2026, 2, 4), "A", 1.0),
+            event(date(2026, 3, 3), "A", 1.0),
+            event(date(2026, 3, 4), "C", 1.0),
+            event(date(2026, 3, 5), "C", 1.0),
+        ]
+    }
+    rows, _ = answer(asked, tied)
+    # February's two are tied: the grain decides (A before B), every time.
+    assert rows == [(date(2026, 2, 1), "A", 1), (date(2026, 3, 1), "C", 2)]
+    c = compiled(asked)
+    assert nodes(c, Rank) and "top.per_group" in [n.code for n in c.notes]
+
+
+def test_a_comparison_keeps_the_rows_that_hold_and_none_of_no_value():
+    asked = spec(
+        [AVERAGE, ROWS],
+        [KIND],
+        compare=[MeasureCompare(measure=0, op="<", value=10.0)],
+    )
+    rows, _ = answer(asked)
+    # C's average is of no value: not less than 10, not kept.
+    assert rows == [("A", 3.0, 2)]
+    c = compiled(asked)
+    assert nodes(c, Keep) and "compare.kept" in [n.code for n in c.notes]
+
+
+def test_a_share_is_of_every_group_before_the_first_n_are_cut():
+    asked = spec([TOTAL, derived("share")], [KIND], top=Top(n=1, lowest=True))
+    rows, _ = answer(asked)
+    assert rows == [("C", 5.0, round(5 / 45, 6))]
+
+
+def test_a_long_calendar_keeps_its_newest_buckets_and_reads_one_more():
+    start = date(2023, 1, 1)
+    days = {"x.events": [event(start, "A", 1.0), event(start + timedelta(days=1100), "A", 2.0)]}
+    by_day = Dimension(table="x.events", column="day", label="일", time_grain="day", fill=True)
+    asked = spec([TOTAL, derived("previous")], [by_day], period=None)
+    c = compiled(asked)
+    assert c.newest_kept and f"LIMIT {ROWS_SHOWN + 1}" in c.sql
+    rows, _ = answer(asked, days)
+    assert len(rows) == ROWS_SHOWN + 1
+    assert rows[-1] == (start + timedelta(days=1100), 2.0, 0.0)
+
+
+# ======================================================================================
+# I5: what does not add up is not added up again
+# ======================================================================================
+
+
+def test_a_figure_that_does_not_add_up_is_neither_shared_run_nor_summed():
+    for asked in (
+        spec([AVERAGE, derived("share")], [KIND]),
+        spec([AVERAGE, derived("running_total")], [month()]),
+        spec([AVERAGE, ROWS, derived("sum", other=1)], [KIND]),
+    ):
+        assert refused(asked).code == "derive.not_additive"
+    # A difference or a ratio of them is no adding up.
+    rows, _ = answer(spec([AVERAGE, ROWS, derived("difference", other=1)], [KIND]))
+    assert ("A", 3.0, 2, 1.0) in rows
+
+
+def test_a_snapshot_s_counts_are_not_added_across_its_days():
+    members = Measure(table="x.taken", aggregation="count", label="인원")
+    distinct = Measure(table="x.taken", aggregation="count_distinct", column="member", label="고유")
+    by_day = Dimension(table="x.taken", column="base_dt", label="일", time_grain="day")
+    days = Period(start=date(2026, 3, 1), end=date(2026, 3, 3))
+    for asked in (
+        spec([members, derived("running_total")], [by_day], days),
+        spec(
+            [distinct, derived("share")],
+            [Dimension(table="x.taken", column="member", label="m")],
+            days,
+        ),
+        spec([members, derived("share")], [by_day], days),
+    ):
+        assert refused(asked).code == "derive.snapshot_days"
+    # Within each day, a share adds up that day's.
+    one = spec(
+        [distinct, derived("share", within=0)],
+        [by_day, Dimension(table="x.taken", column="member", label="m")],
+        days,
+    )
+    rows, _ = answer(one, {"x.taken": [("2026-03-01", "p1"), ("2026-03-01", "p2")]})
+    assert sorted(rows) == [
+        (date(2026, 3, 1), "p1", 1, 0.5),
+        (date(2026, 3, 1), "p2", 1, 0.5),
+    ]
+
+
+def test_a_figure_read_along_time_needs_the_table_s_own_time_bucket():
+    assert refused(spec([TOTAL, derived("previous")], [KIND])).code == "derive.no_time"
+
+
+def test_a_member_s_lookback_is_checked_without_the_rule_they_may_not_see_in_every_part():
+    from test_scope_rules import KEPT, REVENUE, WHOLE
+
+    from knoria_core.query.firewall import Refused, guard_sql, source_columns, visible
+
+    by_month = Dimension(table="dw.sales", column="base_dt", label="월", time_grain="month")
+    asked = REVENUE.model_copy(
+        update={
+            "measures": [*REVENUE.measures, derived("previous")],
+            "dimensions": [by_month],
+            "period": Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+        }
+    )
+    everyone = compile_plan(WHOLE, asked, today_is=T)
+    for scope in KEPT.values():
+        seen = visible(WHOLE, scope)
+        member = compile_plan(seen, asked, today_is=T)
+        assert member.sql == everyone.sql and member.sql.count("EXISTS") == 2
+        assert "EXISTS" not in member.checked_sql
+        guard_sql(member.checked_sql, source_columns(seen), scope)
+        with pytest.raises(Refused):
+            guard_sql(member.sql, source_columns(seen), scope)
