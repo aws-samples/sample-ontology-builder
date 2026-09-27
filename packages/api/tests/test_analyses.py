@@ -156,3 +156,33 @@ def test_an_edit_a_reanalysis_could_not_apply_is_recorded_on_the_run(
     client.post(base, headers=as_user("alice"))
     latest = analyses(client, source, as_user).json()["analyses"][0]
     assert latest["skipped_edits"] == ["metric.update: 없는 지표 dw.gone"]
+
+
+def test_a_reanalysis_links_with_the_no_value_markers_the_knowledge_knows(
+    client, source, as_user, monkeypatch
+):
+    from knoria_api import analysis
+
+    seen = []
+    found = analysis.discover
+    monkeypatch.setattr(
+        analysis,
+        "discover",
+        lambda *a, **k: seen.append(k.get("markers")) or found(*a, **k),
+    )
+    project = source["project_id"]
+    table = f"{CONFIG['databases'][0]}.sales_txn"
+    confirmed = client.post(
+        f"/projects/{project}/knowledge/changes",
+        json={
+            "title": "no value",
+            "changes": [
+                {"kind": "column.update", "table": table, "column": "guid", "no_value_marker": "~"}
+            ],
+            "apply": True,
+        },
+        headers=as_user("alice"),
+    )
+    assert confirmed.status_code == 201, confirmed.text
+    client.post(f"/projects/{project}/sources/{source['id']}/analyses", headers=as_user("alice"))
+    assert seen[-1] == {table: {"guid": frozenset({"~"})}}

@@ -7,12 +7,12 @@ from datetime import UTC, datetime
 from knoria_core.analysis.interpret import ColumnMeaning, InterpretationResult
 from knoria_core.analysis.link import (
     DATE_SHARE,
-    SENTINELS,
     Axis,
     Relationship,
     dated_share,
+    no_value,
 )
-from knoria_core.analysis.profile import TableProfile, no_value_marker
+from knoria_core.analysis.profile import ColumnProfile, TableProfile, no_value_marker
 from knoria_core.knowledge.model import (
     CodeDomain,
     ColumnKnowledge,
@@ -44,7 +44,7 @@ def _observed_values(profile: TableProfile | None, column: str) -> list[str]:
     values = [v.value for v in sorted(found.values, key=lambda v: -v.count)]
     if any(len(v) > MAX_LISTED_LENGTH for v in values):
         return []  # free text, not a set of codes
-    return [v for v in values if v not in SENTINELS]
+    return [v for v in values if not no_value(v, _measured(found))]
 
 
 def _scope_proposal(known: ColumnMeaning | None) -> dict[str, object]:
@@ -71,6 +71,12 @@ def _no_value_proposal(profile: TableProfile | None, column: str) -> dict[str, o
     }
 
 
+def _measured(column: ColumnProfile) -> frozenset[str]:
+    """The column's "no value" marker as its profile measures it."""
+    marker = no_value_marker(column)
+    return frozenset({marker.value}) if marker else frozenset()
+
+
 def label_column(
     dictionary: TableProfile, code_column: str, condition_columns: set[str]
 ) -> str | None:
@@ -79,7 +85,7 @@ def label_column(
     for column in dictionary.columns:
         if column.name in condition_columns or column.name == code_column:
             continue
-        values = [v.value for v in column.values if v.value not in SENTINELS]
+        values = [v.value for v in column.values if not no_value(v.value, _measured(column))]
         if not values or all(v.lstrip("-").replace(".", "").isdigit() for v in values):
             continue
         if dated_share(column) >= DATE_SHARE:
