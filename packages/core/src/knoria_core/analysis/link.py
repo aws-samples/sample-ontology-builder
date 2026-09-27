@@ -323,21 +323,82 @@ def _stem(name: str, table: str) -> str:
     return rest if all(ch in letters for ch in head) else name
 
 
-def names_agree(child: Column, parent: Column) -> bool:
+# A domain counted from its start begins within this share of its range from zero.
+START_SHARE = 0.02
+
+
+def _from_start(column: Column) -> bool:
+    """Whether the column's numbers begin near zero, as a table counting its own rows
+    (1, 2, 3 ...) does: a subject's id shared by several tables (a user's guid from
+    20,025,000,000 on) begins where its issuer's numbering began."""
+    numbers = [int(v.value) for v in column.profile.values if _INTEGER_TEXT.match(v.value)]
+    if not numbers:
+        return False
+    low, high = min(numbers), max(numbers)
+    return 0 <= low <= max(1, START_SHARE * (high - low + 1))
+
+
+def row_numbers(columns: Iterable[Column]) -> frozenset[str]:
+    """Names each table gives its own row number, read from the schema: a name that is
+    the unique, dense, single-column key counted from 1 of two or more tables (id, seq,
+    sn, no) says only which row of its own table it is. A name naming a table
+    (user_id) is a reference's, and a subject's id several tables hold (a guid) does
+    not start at 1. `id` always is."""
+    columns = list(columns)
+    stems = set()
+    for table in {c.table.lower() for c in columns}:
+        stem = _singular(table)
+        stems |= {stem, stem.rsplit("_", 1)[-1]}
+    tables: dict[str, set[str]] = defaultdict(set)
+    for column in columns:
+        name = column.name.lower()
+        if any(name.startswith(f"{stem}_") for stem in stems):
+            continue
+        if column.unique and _numeric(column) and _dense(column) and _from_start(column):
+            tables[name].add(column.table_id)
+    return frozenset({"id", *(name for name, held in tables.items() if len(held) >= 2)})
+
+
+def _names_parent(prefix: str, parent: Column) -> bool:
+    """Whether `prefix` names the parent's table, a role perhaps before it (buyer_customer
+    of customers, guild_member of guild_members)."""
+    stem = _singular(parent.table.lower())
+    names = {stem, stem.rsplit("_", 1)[-1], parent.table.lower()}
+    return any(prefix == n or prefix.endswith(f"_{n}") for n in names)
+
+
+def names_agree(child: Column, parent: Column, own: frozenset[str] = frozenset({"id"})) -> bool:
     """Whether the child column's name points at the parent column: the same name
     (player_id -> player_id), a role before it (buyer_player_id -> player_id), the
-    same name after each table's own prefix (l_orderkey -> o_orderkey), or the parent
-    table's name before `id` (guild_member_id -> guild_members.id). Two columns both
-    called `id` are each their own table's row number, not a reference."""
+    same name after each table's own prefix (l_orderkey -> o_orderkey), or, when the
+    parent's key is a name tables give their own row number (`own`: id, seq), the
+    parent table's name before it (guild_member_id -> guild_members.id,
+    buyer_customer_seq -> customer.seq). Two columns of such a name are each their
+    own table's row number, not a reference; nor is one merely ending in it (part_seq
+    is no customer's seq)."""
     c, p = child.name.lower(), parent.name.lower()
-    if p != "id" and (c == p or c.endswith(f"_{p}")):
+    if p in own:
+        for joint in ("_", ""):
+            if c != p and c.endswith(f"{joint}{p}"):
+                prefix = c[: len(c) - len(joint) - len(p)]
+                if prefix and _names_parent(prefix, parent):
+                    return True
+        return False
+    # Two references to one table's row number, whatever role each names it in
+    # (sold_part_seq of a line, offered_part_seq of an offer: both a part).
+    for number in own:
+        tail = f"_{number}"
+        referred = [
+            name[: -len(tail)].rsplit("_", 1)[-1]
+            for name in (c, p)
+            if name.endswith(tail) and len(name) > len(tail)
+        ]
+        if len(referred) == 2 and referred[0] == referred[1]:
+            return True
+    if c == p or c.endswith(f"_{p}"):
         return True
     cs, ps = _stem(c, child.table.lower()), _stem(p, parent.table.lower())
-    if (cs, ps) != (c, p) and ps != "id" and (cs == ps or cs.endswith(f"_{ps}")):
-        return True
-    stem = _singular(parent.table.lower())
-    names = {stem, stem.rsplit("_", 1)[-1]}
-    return p in {"id", f"{stem}_id"} and any(c in {f"{n}_id", f"{n}id"} for n in names)
+    return (cs, ps) != (c, p) and ps not in own and (cs == ps or cs.endswith(f"_{ps}"))
 
 
 _INTEGER_TEXT = re.compile(r"^-?\d{1,18}$")
@@ -364,16 +425,18 @@ def _dense(column: Column) -> bool:
     return max(column.distinct, len(numbers)) >= DENSE_SHARE * span
 
 
-def _by_value_alone(child: Column, parent: Column) -> bool:
+def _by_value_alone(child: Column, parent: Column, own: frozenset[str]) -> bool:
     """Whether holding the child's values is evidence of a reference to the parent: not
     between numbers when the parent fills its range, unless the names agree (and the
     measurement then decides)."""
     if _numeric(child) and _numeric(parent) and _dense(parent):
-        return names_agree(child, parent)
+        return names_agree(child, parent, own)
     return True
 
 
-def _name_candidates(columns: list[Column], known: set[tuple[int, int]]) -> list[tuple[int, int]]:
+def _name_candidates(
+    columns: list[Column], known: set[tuple[int, int]], own: frozenset[str]
+) -> list[tuple[int, int]]:
     """Integer keys whose names point at a parent key, compared on every value they
     hold: a small key (a game id of 1 to 4) holds values found everywhere, which the
     comparison by value set aside as widespread."""
@@ -386,7 +449,7 @@ def _name_candidates(columns: list[Column], known: set[tuple[int, int]]) -> list
                 and _numeric(child)
                 and _numeric(parent)
                 and parent.unique
-                and names_agree(child, parent)
+                and names_agree(child, parent, own)
             ):
                 found.append((i, j))
     return found
@@ -410,13 +473,14 @@ def find_candidates(columns: list[Column]) -> tuple[list[Candidate], list[Candid
                     pairs.add((i, j))
     keyed: list[Candidate] = []
     partial: list[Candidate] = []
-    named = set(_name_candidates(columns, pairs))
+    own = row_numbers(columns)
+    named = set(_name_candidates(columns, pairs, own))
     for i, j in sorted(pairs | named):
         child, parent = columns[i], columns[j]
         # Keys counted from 1 contain one another by value alone (player 1..4000 within
         # event 1..40000), whether written as integers or as text: in a dense domain only
         # a name pointing at the key is evidence, and the measurement then decides.
-        if not _by_value_alone(child, parent):
+        if not _by_value_alone(child, parent, own):
             continue
         if (i, j) in named:
             shared, share = _compare_all(child, parent)
@@ -441,6 +505,7 @@ def composites(
     reference: set[str],
     *,
     with_keys: bool = False,
+    own: frozenset[str] = frozenset({"id"}),
 ) -> list[Relationship]:
     """Two or more columns of one reference table matched by distinct child columns of
     one child table.
@@ -456,7 +521,7 @@ def composites(
     keyed_tables = {(c.table_id, p.table_id) for c, p, _ in keyed}
     groups: dict[tuple[str, str], list[Candidate]] = defaultdict(list)
     for child, parent, evidence in [*partial, *keyed] if with_keys else partial:
-        if not _by_value_alone(child, parent):
+        if not _by_value_alone(child, parent, own):
             continue  # counts and sequence numbers overlap without identifying anything
         tables = (child.table_id, parent.table_id)
         if parent.table_id in reference and (tables in keyed_tables) == with_keys:
@@ -952,12 +1017,13 @@ def discover(
     dictionary_rows: dict[str, list[list[str | None]]] = {}
     keyed, partial = find_candidates(columns)
     reference = {f"{p.database}.{p.table}" for p in profiles if is_reference(p)}
-    relationships = best_per_child(keyed) + composites(partial, keyed, reference)
+    own = row_numbers(columns)
+    relationships = best_per_child(keyed) + composites(partial, keyed, reference, own=own)
     if measure:
         joined = {
             (f"{r.child_table}.{p.child}", r.parent_table) for r in relationships for p in r.pairs
         }
-        relationships += composites(partial, keyed, reference, with_keys=True)
+        relationships += composites(partial, keyed, reference, with_keys=True, own=own)
         for dictionary in dictionary_tables(profiles):
             try:
                 table_id = f"{dictionary.database}.{dictionary.table}"

@@ -51,8 +51,20 @@ def test_every_join_found_is_a_foreign_key_of_the_schema(source, text_keys):
 def test_keys_whose_names_say_nothing_are_not_joined_by_their_values_alone(text_keys):
     # Every small integer is some table's key: holding one another's values, they are
     # not taken for references (the names were the only other evidence).
-    found, _, _ = linkbench.run(text_keys=text_keys, opaque=True)
+    found, _, _ = linkbench.run(text_keys=text_keys, convention="opaque")
     assert found["precision"] >= 0.95, found["false"]
+
+
+@pytest.mark.parametrize("source", SOURCES)
+@pytest.mark.parametrize("convention", ["id", "seq", "no", "role"])
+@pytest.mark.parametrize("text_keys", [True, False], ids=["text keys", "integer keys"])
+def test_every_join_found_is_a_foreign_key_however_keys_are_named(source, convention, text_keys):
+    # Every table's own key of one name (id, seq) is no reference to another's: a
+    # reference names its parent before it (customer_seq, buyer_customer_seq), or is
+    # named as the parent's key is (customer_no).
+    found, _, _ = linkbench.run(text_keys=text_keys, convention=convention, source=source)
+    assert found["precision"] >= 0.95, found["false"]
+    assert found["recall"] >= 0.95, found["missed"]
 
 
 def test_revenue_by_customer_reaches_the_customer_through_the_order():
