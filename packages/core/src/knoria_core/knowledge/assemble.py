@@ -220,6 +220,9 @@ def assemble(
                 grain_columns=meaning.grain_columns if meaning else [],
                 temporal_partition_keys=pin.temporal_keys if pin else [],
                 latest_partition=pin.values if pin else {},
+                earliest_partition={k: pin.first[k] for k in pin.values if k in pin.first}
+                if pin
+                else {},
                 rows=profile.partition_rows if profile else None,
                 columns=columns,
                 names=_names(profile, keyed.get(table_id, {}), columns, meaning),

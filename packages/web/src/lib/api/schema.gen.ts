@@ -4107,6 +4107,13 @@ export interface components {
             latest_partition: {
                 [key: string]: string;
             };
+            /**
+             * Earliest Partition
+             * @default {}
+             */
+            earliest_partition: {
+                [key: string]: string;
+            };
             /** Rows */
             rows?: number | null;
             /** Newest Date */

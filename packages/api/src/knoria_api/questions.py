@@ -86,7 +86,7 @@ from knoria_core.query.terms import (
     term_from_option,
     term_from_text,
 )
-from knoria_core.sqltree import all_of, cast, fragment, render, string
+from knoria_core.sqltree import all_of, any_of, cast, fragment, render, string, subquery
 from knoria_core.sqltree import column as col
 from knoria_core.sqltree import table as table_ref
 
@@ -371,7 +371,8 @@ class QuestionRunner:
         """`snapshot` with each table's newest data as it is now: a dated table's newest
         partition, another's newest day, measured at most once an hour (NEWEST_TTL) and
         kept beside the project. Only a date no later than today is the newest, and it
-        never moves back: not to the one analysed, nor to one older than kept."""
+        never moves back: not to the one analysed, nor to one older than kept. A dated
+        table's oldest partition is read in the same query, as it is now."""
         return _with_newest(snapshot, self._newest(project_id, snapshot))
 
     def _newest(self, project_id: str, snapshot: KnowledgeSnapshot) -> dict[str, dict[str, Any]]:
@@ -427,6 +428,8 @@ class QuestionRunner:
                     entry["date"] = day
                 if found := _newer_partition(before.get("partition"), got.get("partition"), today):
                     entry["partition"] = found
+                if oldest := _kept_earliest(before.get("earliest"), got.get("earliest"), today):
+                    entry["earliest"] = oldest
                 kept[table] = entry
             with contextlib.suppress(Exception):  # measured again next time
                 self.artifacts.put_json(key, json.dumps({"tables": kept}))
@@ -448,8 +451,10 @@ class QuestionRunner:
         today = _now().astimezone(LOCAL_ZONE).date()
 
         def newest_partition(table: TableKnowledge) -> dict[str, Any]:
-            # The newest partition the table has now, read from its metadata (the
-            # partitions table): a query the system writes itself, not a person's.
+            # The newest and the oldest partition the table has now, read from its
+            # metadata (the partitions table) in one query: each dated partition ranked
+            # by the time it names both ways, the first of either kept. A query the
+            # system writes itself, not a person's.
             source = self.sources.get(project_id, table.source_id)
             keys = _dated_keys(table)
             if not keys or source is None:
@@ -466,14 +471,25 @@ class QuestionRunner:
                 )
                 for v, d in zip(values, digits, strict=True)
             ]
-            sql = render(
+
+            def ranked(desc: bool) -> exp.Expr:
+                order = [exp.Ordered(this=d.copy(), desc=desc) for d in digits]
+                return exp.Window(this=exp.RowNumber(), order=exp.Order(expressions=order))
+
+            partitions = (
                 exp.select(
-                    *(exp.alias_(v, k, quoted=True) for v, k in zip(values, keys, strict=True))
+                    *(exp.alias_(v, k, quoted=True) for v, k in zip(values, keys, strict=True)),
+                    exp.alias_(ranked(True), _NEWEST_RANK, quoted=True),
+                    exp.alias_(ranked(False), _OLDEST_RANK, quoted=True),
                 )
                 .from_(table_ref(table.database, f"{table.name}$partitions"))
                 .where(all_of(dated))
-                .order_by(*(exp.Ordered(this=d, desc=True) for d in digits))
-                .limit(1)
+            )
+            first = [exp.EQ(this=col(None, r), expression=exp.Literal.number(1)) for r in _RANKS]
+            sql = render(
+                exp.select(*(col(None, k) for k in keys))
+                .from_(subquery(partitions, "p"))
+                .where(any_of(first))
             )
             try:
                 result = self.query_factory(source, lambda _: None)(sql)
@@ -493,10 +509,13 @@ class QuestionRunner:
                 for row in result.rows
                 if len(row) == len(keys) and all(v is not None for v in row)
             ]
-            newest = max((r for r in found if _dated_tuple(r, today)), key=_order, default=None)
+            dated_rows = [r for r in found if _dated_tuple(r, today)]
+            newest = max(dated_rows, key=_order, default=None)
+            oldest = min(dated_rows, key=_order, default=None)
             return {
                 "scanned_bytes": result.scanned_bytes,
                 **({"partition": dict(zip(keys, newest, strict=True))} if newest else {}),
+                **({"earliest": dict(zip(keys, oldest, strict=True))} if oldest else {}),
             }
 
         def newest_day(table: TableKnowledge) -> dict[str, Any]:
@@ -643,6 +662,10 @@ NEWEST_DAY_MAX_SCAN = 10 * 1024**3
 
 # A temporal partition value (profile.py's), as a regular expression Athena reads.
 _DATED = TEMPORAL_PARTITION.pattern.replace("\\d", "[0-9]")
+# A dated partition's rank by the time it names, newest and oldest first: names no
+# catalog column can have ($ is not a character Glue allows in one).
+_NEWEST_RANK, _OLDEST_RANK = "$newest", "$oldest"
+_RANKS = (_NEWEST_RANK, _OLDEST_RANK)
 
 _measurements: dict[str, threading.Lock] = {}
 _measurements_lock = threading.Lock()
@@ -685,6 +708,10 @@ def _with_newest(
                 **table.latest_partition,
                 **dict(zip(keys, found, strict=True)),
             }
+        latest = update.get("latest_partition", table.latest_partition)
+        oldest = _partition(entry.get("earliest") or {}, keys, today)
+        if oldest and _order(oldest) <= _order([latest[k] for k in keys]):
+            update["earliest_partition"] = dict(zip(keys, oldest, strict=True))
         tables.append(table.model_copy(update=update) if update else table)
     return snapshot.model_copy(update={"tables": tables})
 
@@ -752,6 +779,18 @@ def _newer_partition(
     keys = list(now or before or {})
     kept = [p for p in (before, now) if p and list(p) == keys and _partition(p, keys, today)]
     return max(kept, key=lambda p: _order(list(p.values()))) if kept else None
+
+
+def _kept_earliest(
+    before: dict[str, str] | None, now: dict[str, str] | None, today: date
+) -> dict[str, str] | None:
+    """The oldest partition to keep: now's, when it was measured dated no later than
+    today (it moves either way: old partitions expire, older ones are loaded), else the
+    one measured before."""
+    for found in (now, before):
+        if found and _partition(found, list(found), today):
+            return found
+    return None
 
 
 def _with_rules(

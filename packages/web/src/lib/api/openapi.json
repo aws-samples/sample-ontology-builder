@@ -10192,6 +10192,14 @@
       "title": "Latest Partition",
       "default": {}
      },
+     "earliest_partition": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Earliest Partition",
+      "default": {}
+     },
      "rows": {
       "anyOf": [
        {
