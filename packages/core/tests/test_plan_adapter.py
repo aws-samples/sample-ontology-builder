@@ -41,12 +41,17 @@ TODAY = date(2026, 9, 27)
 # phase 1 value (and its hand-computed assertion) is one the design's definition
 # superseded, and the spec interpreter counts as the plan does.
 # (Release 1.1 brought phase 1 to §2.3's empty values: none differ now.)
-DIFFERENT: dict[str, str] = {
-    "semantics::test_distinct_subjects_and_shares_add_up[0]": (
-        "§2.4 I4: rows tied on the first measure are in no order in phase 1; the plan "
-        "orders them by the whole grain (a NULL group last), so the same rows every time"
-    ),
-}
+DIFFERENT: dict[str, str] = {}
+
+# In-scope cases whose rows tie on what phase 1 orders them by: phase 1 leaves them in no
+# order (the same rows, in any order, run to run), the plan orders them by the whole grain
+# (§2.4 I4). Their answers are compared as the same rows in any order.
+TIES = frozenset(
+    {
+        "semantics::test_distinct_subjects_and_shares_add_up[0]",
+        "combinations_rows::test_a_breakdown_by_rows_elsewhere_leaves_out_the_rows_of_no_subject_and_says_so[0]",
+    }
+)
 
 
 # In-scope cases whose answers differ from phase 1's only by a time bucket phase 1 gives
@@ -233,7 +238,30 @@ M3_SCOPE = frozenset(
         "combinations_time::test_each_table_s_months_after_its_own_newest_day_are_empty_beside_another_s[1]",
     }
 )
-IN_SCOPE = M1_SCOPE | M2_SCOPE | M3_SCOPE
+# M3 part 4: rows elsewhere (rows_in) as a SemiJoin, on the question, a measure or a
+# breakdown.
+M3_ROWS_IN = frozenset(
+    {
+        "semantics::test_a_breakdown_by_rows_elsewhere_does_not_hang_on_the_master_row_either[0]",
+        "semantics::test_rows_elsewhere_are_counted_by_that_table_s_rules_and_the_question_s_period[0]",
+        "semantics::test_rows_elsewhere_are_counted_by_that_table_s_rules_and_the_question_s_period[1]",
+        "semantics::test_whether_a_subject_has_rows_elsewhere_does_not_hang_on_its_master_row[0]",
+        "semantics::test_whether_a_subject_has_rows_elsewhere_does_not_hang_on_its_master_row[1]",
+        "combinations_rows::test_a_breakdown_by_rows_elsewhere_leaves_out_the_rows_of_no_subject_and_says_so[0]",
+        "combinations_rows::test_a_row_without_a_subject_is_neither_with_nor_without_rows_elsewhere[0]",
+        "combinations_rows::test_a_row_without_a_subject_is_neither_with_nor_without_rows_elsewhere[1]",
+        "combinations_rows::test_a_snapshot_elsewhere_is_read_on_every_day_when_ever_is_asked[0]",
+        "combinations_rows::test_a_snapshot_elsewhere_is_read_on_every_day_when_ever_is_asked[1]",
+        "combinations_rows::test_a_snapshot_elsewhere_is_read_on_every_day_when_ever_is_asked[2]",
+        "combinations_rows::test_a_snapshot_elsewhere_is_read_on_every_day_when_ever_is_asked[3]",
+        "combinations_rows::test_players_back_a_month_later_leave_out_only_the_test_players[0]",
+        "combinations_rows::test_players_back_a_month_later_leave_out_only_the_test_players[1]",
+        "combinations_rows::test_rows_elsewhere_lose_only_the_rows_their_parent_excludes[0]",
+        "combinations_rows::test_rows_elsewhere_lose_only_the_rows_their_parent_excludes[1]",
+        "combinations_rows::test_rows_elsewhere_without_a_date_are_not_said_to_be_the_question_s_period[0]",
+    }
+)
+IN_SCOPE = M1_SCOPE | M2_SCOPE | M3_SCOPE | M3_ROWS_IN
 
 
 @dataclass
@@ -247,6 +275,8 @@ class Calls:
     # Answers equal but for a time bucket phase 1 gives as text and the plan as the DATE
     # its Project declares (§2.4 I14): the test reads the plan's values in phase 1's form.
     retyped: list[str] = field(default_factory=list)
+    # Answers equal but for the order of rows phase 1 leaves tied (TIES).
+    reordered: list[str] = field(default_factory=list)
 
 
 def _as_day(value):
@@ -302,6 +332,9 @@ def _patched(original, calls: Calls):
             calls.refused.append(f"phase 1 refused: {old_error}"[:120])
             return new
         if new != old:
+            if sorted(map(repr, new)) == sorted(map(repr, old)):
+                calls.reordered.append(f"plan {new!r} / phase 1 {old!r}"[:300])
+                return new
             shaped = _retyped(new, old)
             if shaped is not None:
                 calls.retyped.append(f"plan {new!r} / phase 1 {old!r}"[:300])
@@ -416,6 +449,7 @@ def test_a_single_table_case_answers_through_the_plan_as_it_was_computed_by_hand
     assert not calls.refused, calls.refused
     assert not calls.differ, calls.differ
     assert bool(calls.retyped) == (case in RETYPED), calls.retyped
+    assert not calls.reordered or case in TIES, calls.reordered
 
 
 def test_the_cases_in_scope_are_the_single_table_ones_listed():

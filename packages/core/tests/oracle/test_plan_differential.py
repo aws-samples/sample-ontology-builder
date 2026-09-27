@@ -18,6 +18,8 @@ from collections import Counter
 import pytest
 
 from oracle.causes import diagnose
+from oracle.engine import differ
+from oracle.generator import RandomChooser, ranged_example
 from oracle.plan_survey import survey_subset
 
 ON = os.environ.get("KNORIA_ORACLE") == "1"
@@ -73,3 +75,18 @@ def test_every_single_table_spec_is_refused_or_answers_as_the_interpreter_counts
 def test_the_plan_refuses_nothing_phase_1_answers_as_the_interpreter_counts(surveyed):
     assert not surveyed.pairs[("unsupported", "match")]
     assert not surveyed.pairs[("refused_both", "match")]
+
+
+def test_rows_in_over_a_range_of_days_answers_as_the_interpreter_counts():
+    """정의 표 rows_in.range, on the plan compiler (phase 1 does not read the range)."""
+    kinds: Counter = Counter()
+    wrong = []
+    for i in range(max(200, N // 5)):
+        ex = ranged_example(RandomChooser(SEED * 1_000_003 + i))
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows, "plan")
+        kinds[out.kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print("rows_in ranges:", dict(kinds))
+    assert kinds["match"] >= max(200, N // 5) // 2, dict(kinds)
+    assert not wrong, wrong[:5]
