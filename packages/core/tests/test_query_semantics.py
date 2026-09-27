@@ -1322,7 +1322,8 @@ def test_equals_a_list_keeps_every_value_listed():
             "filters": [Condition(table="dw.pay", column="platform", op="!=", value=["aos", "ios"])]
         }
     )
-    assert run(PAYING, apart, PAY_ROWS) == [(None,)]
+    # No payment is of neither: a sum of no rows of a period the data covers is 0.
+    assert run(PAYING, apart, PAY_ROWS) == [(0.0,)]
 
 
 def test_a_question_over_an_inner_one_keeps_its_period():

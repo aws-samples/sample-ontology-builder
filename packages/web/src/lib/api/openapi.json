@@ -4842,6 +4842,21 @@
       "title": "Declined Exclusions",
       "default": []
      },
+     "exclusion_scope": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "entity",
+         "row"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Exclusion Scope"
+     },
      "values": {
       "items": {
        "type": "string"
@@ -6643,6 +6658,21 @@
        }
       ],
       "title": "Value"
+     },
+     "scope": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "entity",
+         "row"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Scope"
      }
     },
     "type": "object",
@@ -6652,7 +6682,7 @@
      "value"
     ],
     "title": "ExclusionSet",
-    "description": "Leave rows holding `value` out of every figure from the table; `value=None` clears it."
+    "description": "Leave rows holding `value` out of every figure from the table; `value=None` clears it.\n`scope`: whom the rule is about, as confirmed: \"entity\" (rows referring to what is\nmarked are left out too) or \"row\" (this table's rows alone); None: as proposed."
    },
    "Fallthrough": {
     "properties": {

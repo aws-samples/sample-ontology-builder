@@ -7,7 +7,7 @@ from pathlib import Path
 import knoria_core.query.compiler as compiler
 
 sys.path.insert(0, str(Path(__file__).parent))
-from aliases import shared_aliases
+from aliases import repeated_checks, shared_aliases
 
 _compile = compiler._compile
 
@@ -16,6 +16,8 @@ def _checked(*args, **kwargs):
     compiled = _compile(*args, **kwargs)
     shared = shared_aliases(compiled.sql)
     assert not shared, f"{sorted(shared)} name two relations one scope sees: {compiled.sql}"
+    repeated = repeated_checks(compiled.sql)
+    assert not repeated, f"the same check made twice where one sees the other: {repeated[0]}"
     return compiled
 
 

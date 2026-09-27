@@ -1685,6 +1685,8 @@ export interface components {
              * @default []
              */
             declined_exclusions: string[];
+            /** Exclusion Scope */
+            exclusion_scope?: ("entity" | "row") | null;
             /**
              * Values
              * @default []
@@ -2527,6 +2529,8 @@ export interface components {
         /**
          * ExclusionSet
          * @description Leave rows holding `value` out of every figure from the table; `value=None` clears it.
+         *     `scope`: whom the rule is about, as confirmed: "entity" (rows referring to what is
+         *     marked are left out too) or "row" (this table's rows alone); None: as proposed.
          */
         ExclusionSet: {
             /**
@@ -2540,6 +2544,8 @@ export interface components {
             column: string;
             /** Value */
             value: string | null;
+            /** Scope */
+            scope?: ("entity" | "row") | null;
         };
         /**
          * Fallthrough
