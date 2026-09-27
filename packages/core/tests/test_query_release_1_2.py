@@ -577,3 +577,59 @@ def test_a_group_no_figure_counts_is_no_group_however_many_figures_are_asked():
     assert sorted(run(shop, alone, TICKET_ROWS)) == [("web", 1)]
     # The mail ticket is neither figure's: asking a second figure adds its own group, not it.
     assert sorted(run(shop, both, TICKET_ROWS)) == [("app", 0, 1), ("web", 1, 0)]
+
+
+# Visits in dated partitions, the newest the 31st; orders of members, one of no member.
+VISITS_DATED = table(
+    "s.visits",
+    [
+        column("seen_on", "string", "time", partition_key=True),
+        column("member_id", "string", "identifier"),
+    ],
+    temporal_partition_keys=["seen_on"],
+    latest_partition={"seen_on": "2026-07-31"},
+)
+PRESENCE_SHOP = snapshot(
+    [MEMBERS, ORDERS, CALLS, VISITS_DATED],
+    [
+        join("s.orders", "s.members", ("member_id", "member_id")),
+        join("s.calls", "s.members", ("member_id", "member_id")),
+        join("s.visits", "s.members", ("member_id", "member_id")),
+    ],
+)
+PRESENCE_ROWS = {
+    "s.members": [("m1", None), ("m2", None)],
+    "s.orders": [(date(2026, 7, 1), "m1"), (date(2026, 7, 2), None), (date(2026, 7, 3), "m2")],
+    "s.calls": [(date(2026, 7, 1), "m1")],
+    "s.visits": [("2026-07-31", "m1"), ("2026-07-30", "m2")],
+}
+ORDERED = Measure(table="s.orders", aggregation="count", label="주문")
+VISITED = Dimension(table="s.orders", label="방문", rows_in=RowsIn(table="s.visits"))
+
+
+def test_a_row_of_no_subject_is_in_no_group_of_rows_elsewhere_on_every_path():
+    for measures, want in [
+        ([ORDERED], [("없음", 1), ("있음", 1)]),
+        (
+            [ORDERED, Measure(label="비중", derive=Derived(op="share", of=0))],
+            [("없음", 1, 0.5), ("있음", 1, 0.5)],
+        ),
+        (
+            [ORDERED, Measure(table="s.calls", aggregation="count", label="문의")],
+            [("없음", 1, 0), ("있음", 1, 1)],
+        ),
+    ]:
+        spec = QuerySpec(answerable=True, measures=measures, dimensions=[VISITED])
+        # The order of no member is neither with visits nor without: no NULL group, said.
+        assert sorted(run(PRESENCE_SHOP, spec, PRESENCE_ROWS)) == want
+        said = [n.code for n in compile_spec(PRESENCE_SHOP, spec).notes]
+        assert "rows_in.no_subject" in said
+
+
+def test_rows_elsewhere_asked_with_no_period_are_read_on_that_table_s_newest_partition():
+    newest = QuerySpec(answerable=True, measures=[ORDERED], rows_in=[RowsIn(table="s.visits")])
+    # m2's visit is of the 30th: not the question's scope, the newest partition.
+    assert run(PRESENCE_SHOP, newest, PRESENCE_ROWS) == [(1,)]
+    assert "rows_in.latest" in [n.code for n in compile_spec(PRESENCE_SHOP, newest).notes]
+    ever = newest.model_copy(update={"rows_in": [RowsIn(table="s.visits", within="ever")]})
+    assert run(PRESENCE_SHOP, ever, PRESENCE_ROWS) == [(2,)]
