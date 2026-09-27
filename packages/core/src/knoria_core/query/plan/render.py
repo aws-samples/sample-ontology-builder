@@ -8,6 +8,7 @@ by hand: a note comes from the node that made it so.
 """
 
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any
 
 from knoria_core.query.notes import Note, note
@@ -24,22 +25,30 @@ from knoria_core.query.plan.check import keeps_null
 from knoria_core.query.plan.nodes import (
     Aggregate,
     AnyInPeriod,
+    Combine,
+    Derive,
     Each,
     EveryPartition,
     Filter,
     GrainKey,
     InPeriod,
     JoinN1,
+    Keep,
     Limit,
     Part,
     PartitionWindow,
     Pin,
     Plan,
     Project,
+    Rank,
+    Rows,
     Scan,
     Sort,
     TimedAgg,
     TimelessAgg,
+    TimeSpine,
+    Trim,
+    Window,
     Within,
     scans,
     walk,
@@ -217,7 +226,62 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
             summed = any(m.measure.agg not in ("count", "count_distinct") for m in n.measures)
             if table.day_key and several and summed:
                 said.add(n, note("period.snapshot"))
+        elif isinstance(n, TimeSpine):
+            _spine_notes(said, n, spec)
+        elif isinstance(n, Rank):
+            labels = _output_labels(plan)
+            said.add(
+                n,
+                note(
+                    "top.per_group",
+                    dimension=dimensions[int(n.per.removeprefix("d"))].label,
+                    measure=labels.get(n.by, n.by),
+                    n=n.n,
+                ),
+            )
+        elif isinstance(n, Keep):
+            labels = _output_labels(plan)
+            for c in n.compared:
+                other = labels.get(c.other, c.other) if c.other else f"{c.value:g}"
+                said.add(
+                    n,
+                    note(
+                        "compare.kept",
+                        measure=labels.get(c.measure, c.measure),
+                        op=c.op,
+                        other=other,
+                    ),
+                )
     return said
+
+
+def _output_labels(plan: Plan) -> dict[str, str]:
+    """The labels of the answer's outputs (the root Project's)."""
+    shown = next(n for n in walk(plan) if isinstance(n, Project))
+    return {o.name: o.label for o in shown.outputs}
+
+
+def _spine_notes(said: Said, spine: TimeSpine, spec: BoundSpec) -> None:
+    """What a calendar changed of what is counted: the buckets read back before the
+    question's (computation only), a snapshot's days without one, and the buckets after
+    the data's newest day, empty and not 0."""
+    if spine.read_back and spine.start is not None and spine.question_start is not None:
+        read = [d.label for d in spec.derived if d.reads_back]
+        said.add(
+            spine,
+            note(
+                "period.read_back",
+                measures=", ".join(read),
+                start=str(spine.start),
+                end=str(spine.question_start - timedelta(days=1)),
+            ),
+        )
+    for f in spine.figures:
+        named = f.table.label or f.table.name
+        if f.coverage.taken is not None:
+            said.add(spine, note("empty.snapshot", table=named))
+        elif f.coverage.until is not None:
+            said.add(spine, note("empty.after_newest", table=named, newest=str(f.coverage.until)))
 
 
 def _signed(days: int) -> str:
@@ -399,14 +463,64 @@ def describe(node: Part) -> dict[str, Any]:
         )
     elif isinstance(node, Limit):
         out.update(n=node.n, offset=node.offset)
+    elif isinstance(node, TimeSpine):
+        out.update(
+            bucket=f"{node.grain}({node.axis})",
+            buckets=f"{node.start or 'first'}~{node.end or 'last'}",
+            groups=list(node.groups),
+            empty=[_coverage(f) for f in node.figures],
+        )
+        if node.question_start:
+            out["answer_from"] = str(node.question_start)
+    elif isinstance(node, Window):
+        out.update(
+            figures=[
+                f"{f.name}={f.op}({f.of}" + (f", {f.periods})" if f.periods else ")")
+                for f in node.figures
+            ]
+        )
+    elif isinstance(node, Trim):
+        out.update(start=str(node.start))
+    elif isinstance(node, Derive):
+        out.update(
+            figures=[
+                f"{f.name}={f.op}({f.of}"
+                + (f", {f.other}" if f.other else "")
+                + (f" within {', '.join(f.within)}" if f.within else "")
+                + ")"
+                for f in node.figures
+            ]
+        )
+    elif isinstance(node, Rank):
+        out.update(by=f"{node.by} desc", per=node.per, n=node.n)
+    elif isinstance(node, Keep):
+        out.update(
+            compared=[
+                f"{c.measure} {c.op} {c.other if c.other else f'{c.value:g}'}"
+                for c in node.compared
+            ]
+        )
+    elif isinstance(node, Rows):
+        out.update(kept="the buckets of the question's rows")
+    if isinstance(node, Combine):
+        out["parts"] = [describe(p) for p in node.parts]
     child = getattr(node, "input", None)
     if isinstance(child, Part):
         out["input"] = describe(child)
     return out
 
 
+def _coverage(f: Any) -> str:
+    what = "0" if f.adds else "NULL"
+    if f.coverage.taken is not None:
+        return f"{f.name}: {what} on a day taken, else NULL"
+    if f.coverage.until is not None:
+        return f"{f.name}: {what} up to {f.coverage.until}, else NULL"
+    return f"{f.name}: {what}"
+
+
 def explain_text(tree: dict[str, Any], depth: int = 0) -> str:
-    skip = {"node", "input", "source"}
+    skip = {"node", "input", "source", "parts"}
     details = []
     for key, value in tree.items():
         if key in skip or value in ([], {}, None):
@@ -436,5 +550,5 @@ def explain_text(tree: dict[str, Any], depth: int = 0) -> str:
     source = f"  <- {', '.join(tree['source'])}" if tree.get("source") else ""
     node = str(tree["node"])
     line = "  " * depth + node + (" " + "; ".join(details) if details else "") + source
-    below = tree.get("input")
-    return line + (f"\n{explain_text(below, depth + 1)}" if below else "")
+    below = [*tree.get("parts", []), *([tree["input"]] if tree.get("input") else [])]
+    return "\n".join([line, *(explain_text(b, depth + 1) for b in below)])

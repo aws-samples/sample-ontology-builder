@@ -21,6 +21,17 @@ Grain = Literal["day", "week", "month", "year"]
 Aggregation = Literal[
     "sum", "count", "count_distinct", "avg", "min", "max", "median", "p90", "p95", "p99"
 ]
+DerivedOp = Literal[
+    "difference",
+    "sum",
+    "ratio",
+    "change_rate",
+    "share",
+    "running_total",
+    "moving_average",
+    "previous",
+]
+CompareOp = Literal["=", "!=", ">", ">=", "<", "<="]
 
 
 @dataclass(frozen=True)
@@ -121,6 +132,8 @@ class TimedMeasure:
     caveats: tuple[str, ...] = ()
     # A ratio's denominator, read on the same rows' table.
     divided_by: BoundMeasure | None = None
+    # Its place among the spec's measures (derived figures take the others).
+    index: int = 0
 
 
 @dataclass(frozen=True)
@@ -140,9 +153,57 @@ class TimelessMeasure:
     own_date: BoundColumn | None = None
     caveats: tuple[str, ...] = ()
     divided_by: BoundMeasure | None = None
+    index: int = 0
 
 
 BoundMeasure = TimedMeasure | TimelessMeasure
+
+
+@dataclass(frozen=True)
+class BoundDerived:
+    """A figure made from the aggregated ones: `of` and `other` are the places of base
+    measures among the spec's, `within` a dimension's."""
+
+    index: int
+    label: str
+    op: DerivedOp
+    of: int
+    other: int | None
+    within: int | None
+    periods: int | None
+    source: SpecPath
+
+    @property
+    def reads_back(self) -> bool:
+        """It reads the buckets before its own: the one before, the change from it, a
+        moving average."""
+        return self.op in ("previous", "moving_average") or (
+            self.op == "change_rate" and self.other is None
+        )
+
+    @property
+    def along_time(self) -> bool:
+        return self.reads_back or self.op == "running_total"
+
+
+@dataclass(frozen=True)
+class BoundTopPerGroup:
+    """The first n groups by a measure within each value of a dimension."""
+
+    dimension: int
+    n: int
+    measure: int
+
+
+@dataclass(frozen=True)
+class BoundCompare:
+    """Groups kept where a measure compares so with another or with a number."""
+
+    measure: int
+    op: CompareOp
+    other: int | None
+    value: float | None
+    source: SpecPath
 
 
 @dataclass(frozen=True)
@@ -157,6 +218,8 @@ class BoundDimension:
     # The name shown beside a code: through a join to a table of names, or the row's own.
     name: BoundColumn | None = None
     code_domain: str | None = None
+    # Every bucket of the calendar is a row, one of no rows too.
+    fill: bool = False
 
 
 @dataclass(frozen=True)
@@ -205,6 +268,15 @@ class BoundSpec:
     offset: int
     # The spec's fields that are set: what the plan must consume (I1).
     set_fields: frozenset[SpecPath]
+    # Figures made from the aggregated ones, groups kept after (M2).
+    derived: tuple[BoundDerived, ...] = ()
+    top_per_group: BoundTopPerGroup | None = None
+    compare: tuple[BoundCompare, ...] = ()
+
+    @property
+    def outputs(self) -> int:
+        """How many figures the answer shows: the measures and the derived ones."""
+        return len(self.measures) + len(self.derived)
 
     def rules_of(self, table_id: str) -> tuple[BoundRule, ...]:
         return dict(self.rules).get(table_id, ())

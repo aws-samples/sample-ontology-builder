@@ -129,3 +129,32 @@ def check_quote(quote: str | None, question: str | None) -> None:
         raise ResolveError("period.quote_not_asked", quote=quote)
     if not states_year(quote):
         raise ResolveError("period.quote_without_year", quote=quote)
+
+
+# ======================================================================================
+# Buckets of a calendar (a time grain's periods, each named by its first day)
+# ======================================================================================
+
+
+def bucket_start(day: date, grain: str) -> date:
+    """The first day of the bucket `day` is in: itself, its Monday, its month's or its
+    year's first day."""
+    if grain == "day":
+        return day
+    if grain == "week":
+        return monday(day)
+    if grain == "month":
+        return day.replace(day=1)
+    return day.replace(month=1, day=1)
+
+
+def shifted_bucket(start: date, grain: str, n: int) -> date:
+    """The bucket `n` buckets after the one starting on `start` (before it when n < 0)."""
+    if grain == "day":
+        return start + timedelta(days=n)
+    if grain == "week":
+        return start + timedelta(weeks=n)
+    if grain == "month":
+        months = start.year * 12 + start.month - 1 + n
+        return date(months // 12, months % 12 + 1, 1)
+    return date(start.year + n, 1, 1)

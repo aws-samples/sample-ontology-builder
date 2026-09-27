@@ -64,9 +64,39 @@ _KO = {
     "filter.between": "조건 {column} between에는 [낮은 값, 높은 값] 두 값을 씁니다.",
     "filter.value_type": "조건 값 {value!r}이(가) {column}의 타입({type})에 맞지 않습니다.",
     "top.no_measure": "상위 n개와 건너뛰기는 측정값의 순위로 정합니다: 측정값이 없습니다.",
+    "derive.fields": (
+        "{measure}: 파생 값에는 {fields}을(를) 쓰지 않습니다. 파생하는 측정값(of)에 적으세요."
+    ),
+    "derive.of": "{measure}: 파생 값은 집계한 측정값에서만 만듭니다(없는 순서 {ref}).",
+    "derive.two": "{measure}: {op}에는 두 측정값(of, other)이 필요합니다.",
+    "derive.periods": "{measure}: 이동 평균에는 1 이상의 행 수(periods)가 필요합니다.",
+    "derive.within": "{measure}: 비중을 셀 그룹 {within}은(는) 없는 기준입니다.",
+    "derive.within_whole": (
+        "{measure}: 유일한 기준 안에서 비중을 세면 모두 100%입니다. 전체 대비 비중이면 "
+        "within을 비우세요."
+    ),
+    "derive.no_time": (
+        "{measure}: 누적·이동 평균·직전 값은 일·주·월 같은 시간 기준이 있어야 합니다."
+    ),
+    "top_per_group.index": (
+        "그룹별 상위 조건이 없는 기준({dimension})이나 측정값({measure})을 가리킵니다."
+    ),
+    "compare.index": "비교 조건이 없는 측정값({measure})을 가리킵니다.",
+    "compare.value": "비교 조건에는 다른 측정값이나 숫자 하나가 필요합니다.",
+    "fill.no_time": "{dimension}: 빈 기간 채우기(fill)는 시간 단위로 나눈 기준에만 씁니다.",
     # unsupported
     "plan.unplanned": "{field}: 이 모양은 새 컴파일러가 아직 계산하지 않습니다.",
     "date.form_unknown": "{column}의 날짜 형식을 몰라 {use}(으)로 읽을 수 없습니다.",
+    "derive.not_additive": (
+        "{measure}: {of}은(는) 기준마다 더할 수 없는 값이라 {what}을(를) 구하지 않습니다. 고유 "
+        "대상의 누적은 대상마다 첫 날을 구한 뒤(over) 그 날로 세고, 비중은 전체를 따로 센 값과 "
+        "나눕니다."
+    ),
+    "derive.snapshot_days": (
+        "{measure}: {table}은(는) 날마다 찍은 스냅샷이라 같은 대상이 날마다 다시 한 행입니다. "
+        "여러 날의 {of}을(를) 더하면 같은 대상을 날마다 다시 세니 {what}을(를) 구하지 "
+        "않습니다. 하루로 묻거나, 날짜를 일 단위 기준으로 넣어 그날 안에서 구하세요."
+    ),
     # plan bugs
     "bug.unconsumed": "계획이 spec 필드를 쓰지 않았습니다: {fields}",
     "bug.period_column": "기간 필터가 측정값의 시간 차원이 아닌 {column}에 걸렸습니다.",

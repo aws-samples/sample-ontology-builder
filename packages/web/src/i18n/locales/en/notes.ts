@@ -75,6 +75,8 @@ export default {
     range: 'Counted over {{start}}–{{end}}.',
     relative: 'Counted over {{asked}} ({{start}}–{{end}}).',
     covered_until: 'The data goes up to {{newest}}: these are the values of {{start}}–{{newest}}.',
+    read_back:
+      '{{measures}}: {{start}}–{{end}}, before the period asked, was read to compute it. Only the period asked is shown.',
     snapshot_last: '{{table}} is a daily snapshot: counts are read on the last day of {{each}}.',
     each_bucket: 'each period',
     the_period: 'the period',

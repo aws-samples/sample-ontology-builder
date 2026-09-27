@@ -14,8 +14,8 @@ from knoria_core.query.plan.resolve import resolve, set_fields
 from knoria_core.query.spec import (
     ColumnRef,
     Condition,
-    Derived,
     Dimension,
+    Gap,
     Measure,
     Period,
     PlanSpec,
@@ -329,13 +329,19 @@ def test_a_condition_the_knowledge_cannot_read_as_written_is_refused(condition, 
 
 
 def test_a_shape_the_plan_does_not_compute_yet_is_refused_naming_its_field():
-    derived = QuerySpec(
+    gap = QuerySpec(
         answerable=True,
-        measures=[amount(), Measure(label="비중", derive=Derived(op="share", of=0))],
+        measures=[
+            amount(),
+            Measure(
+                table="dw.orders",
+                aggregation="avg",
+                label="간격",
+                gap=Gap(by="ordered_on", per="user_id"),
+            ),
+        ],
     )
-    assert refused("plan.unplanned", derived, kind=Unsupported).params == {
-        "field": "measures[1].derive"
-    }
+    assert refused("plan.unplanned", gap, kind=Unsupported).params == {"field": "measures[1].gap"}
     across = QuerySpec(
         answerable=True,
         measures=[amount(), Measure(table="dw.logs", aggregation="count", label="로그")],
