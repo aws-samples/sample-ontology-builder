@@ -4,6 +4,7 @@ The query engine reads it as JSON; the same content is published as RDF (SKOS
 concepts, an R2RML mapping, metric definitions) for the graph and for Ontop.
 """
 
+import logging
 from datetime import datetime
 from typing import Any, Literal
 
@@ -17,8 +18,12 @@ from knoria_core.analysis.interpret import Aggregation, ColumnRole, Filter, Tabl
 SNAPSHOT_SCHEMA = 1
 
 
+log = logging.getLogger(__name__)
+
 # The validation context of knowledge read back from where it is kept.
 STORED = {"stored": True}
+# The validation context of a model's (an LLM's) answer.
+MODEL = {"model": True}
 
 
 class Persisted(BaseModel):
@@ -26,15 +31,23 @@ class Persisted(BaseModel):
     kept as it was, read and written back: a rollback loses nothing.
 
     Only what is read back from storage (validated with context=STORED) may carry such a
-    field; anything else (a request, a model's answer) naming one is refused, and the
-    API's schema admits none."""
+    field. A model's answer (context=MODEL) naming one is read without it, and the field
+    logged: the model's stray key is not the answer. Anything else (a request) naming one
+    is refused, and the API's schema admits none."""
 
     model_config = ConfigDict(extra="allow", json_schema_extra={"additionalProperties": False})
 
     @model_validator(mode="after")
     def _known_unless_stored(self, info: ValidationInfo) -> Persisted:
-        if self.model_extra and not (info.context or {}).get("stored"):
-            raise ValueError(f"알 수 없는 필드입니다: {', '.join(sorted(self.model_extra))}")
+        extra = sorted(self.model_extra or {})
+        context = info.context or {}
+        if not extra or context.get("stored"):
+            return self
+        if not context.get("model"):
+            raise ValueError(f"알 수 없는 필드입니다: {', '.join(extra)}")
+        log.warning("model answer: %s dropped unknown fields %s", type(self).__name__, extra)
+        self.__pydantic_extra__ = {}
+        self.__pydantic_fields_set__.difference_update(extra)
         return self
 
 
