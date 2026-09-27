@@ -489,3 +489,38 @@ def code_tables(
         "false": sorted(joins - allowed),
         "missed": sorted(truth - found),
     }, result
+
+
+def one_day_of_events(
+    *, text_keys: bool, rows: int = 1_200_000, events: int = 300, step: int = 37
+) -> tuple[dict[str, object], link.LinkResult]:
+    """A day of events (a few hundred logins) naming a subject's id issued by a huge
+    table (users, `rows` ids from 20,025,000,000 up, every `step`-th number): the
+    events refer to the users, but the users' hash sketch keeps a few hundred of their
+    ids, and the day's few hundred rarely are among them."""
+    db = duckdb.connect()
+    kind = "VARCHAR" if text_keys else "BIGINT"
+    db.execute("CREATE SCHEMA tpch")
+    db.execute(
+        f"CREATE TABLE tpch.users AS SELECT CAST(20025000000 + i * {step} AS {kind}) AS guid, "
+        f"hash(i, 'nm') % 1000 AS score FROM range({rows}) t(i)"
+    )
+    db.execute(
+        f"CREATE TABLE tpch.logins AS SELECT i AS row_no, "
+        f"CAST(20025000000 + (hash(i, 'logins') % {rows}) * {step} AS {kind}) AS guid, "
+        f"hash(i, 'a') % 500 AS amount FROM range({events}) t(i)"
+    )
+    result = link.discover(profiles(db), {}, querier(db))
+    joins = {
+        (r.child_table.split(".")[1], r.parent_table.split(".")[1])
+        for r in result.relationships
+        if r.status == "join"
+    }
+    truth = {("logins", "users")}
+    return {
+        "joins": sorted(joins),
+        "precision": len(joins & truth) / len(joins) if joins else 1.0,
+        "recall": len(joins & truth) / len(truth),
+        "false": sorted(joins - truth),
+        "missed": sorted(truth - joins),
+    }, result
