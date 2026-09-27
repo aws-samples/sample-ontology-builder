@@ -67,6 +67,25 @@ describe('data', () => {
     });
   });
 
+  test('only uploads lose their old versions, 30 days after they expire', () => {
+    const rules = Object.values(data.findResources('AWS::S3::Bucket')).flatMap(
+      (b) => b.Properties.LifecycleConfiguration?.Rules ?? [],
+    );
+    const forgetting = rules.filter(
+      (r) => r.NoncurrentVersionExpiration || r.NoncurrentVersionExpirationInDays,
+    );
+    expect(forgetting).toEqual([
+      {
+        Prefix: 'uploads/',
+        ExpirationInDays: 7,
+        NoncurrentVersionExpiration: { NoncurrentDays: 30 },
+        Status: 'Enabled',
+      },
+    ]);
+    // Every rule is scoped to uploads/: none reaches the rest of the bucket.
+    expect(rules.map((r) => r.Prefix)).toEqual(['uploads/']);
+  });
+
   test('the table is protected and has the user index', () => {
     data.hasResource('AWS::DynamoDB::GlobalTable', {
       DeletionPolicy: 'Retain',
