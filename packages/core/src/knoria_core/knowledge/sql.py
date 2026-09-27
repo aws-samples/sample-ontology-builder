@@ -18,7 +18,7 @@ from knoria_core.knowledge.model import (
     MetricKnowledge,
     TableKnowledge,
 )
-from knoria_core.sqltree import all_of, any_of, cast, fragment, number, render, string
+from knoria_core.sqltree import Names, all_of, any_of, cast, fragment, number, render, string
 from knoria_core.sqltree import column as col
 from knoria_core.sqltree import table as table_ref
 
@@ -253,17 +253,18 @@ def _inherited_joins(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> list
 
 
 def inherited_exclusion_conditions(
-    snapshot: KnowledgeSnapshot, table: TableKnowledge, alias: str
+    snapshot: KnowledgeSnapshot, table: TableKnowledge, alias: str, names: Names
 ) -> list[exp.Expression]:
-    """One NOT EXISTS per inherited exclusion; `alias` names the table in the outer query.
+    """One NOT EXISTS per inherited exclusion; `alias` names the table in the outer query,
+    `names` the query's aliases, which each parent read inside takes one of.
 
     A daily parent is read on the child row's own day when the join is aligned by date,
     otherwise on its newest partition, as the join itself would be.
     """
     found = []
-    for index, rule in enumerate(row_rules(snapshot, table).inherited):
+    for rule in row_rules(snapshot, table).inherited:
         join, parent = rule.join, rule.parent
-        inner = f"x{index}"
+        inner = names("x")
         on: list[exp.Expression] = [
             exp.EQ(this=col(inner, p), expression=col(alias, c)) for c, p in join.pairs
         ]
@@ -308,15 +309,18 @@ def _ratio(above: exp.Expression, below: exp.Expression) -> exp.Expression:
     return fragment("CAST(:a AS DOUBLE) / nullif(:b, 0)", a=above, b=below)
 
 
-def metric_query(snapshot: KnowledgeSnapshot, metric: MetricKnowledge) -> exp.Query:
+def metric_query(
+    snapshot: KnowledgeSnapshot, metric: MetricKnowledge, names: Names | None = None
+) -> exp.Query:
+    names = names or Names()
     table = snapshot.table(metric.table)
     denominator = (
         next(m for m in snapshot.metrics if m.id == metric.divide_by) if metric.divide_by else None
     )
     if denominator and denominator.table != metric.table:
         # A ratio of two tables' figures (revenue over ad spend): each read on its own.
-        above = metric_query(snapshot, metric.model_copy(update={"divide_by": None}))
-        below = metric_query(snapshot, denominator)
+        above = metric_query(snapshot, metric.model_copy(update={"divide_by": None}), names)
+        below = metric_query(snapshot, denominator, names)
         return exp.select(
             exp.alias_(_ratio(exp.paren(above.subquery()), exp.paren(below.subquery())), "value")
         )
@@ -328,11 +332,12 @@ def metric_query(snapshot: KnowledgeSnapshot, metric: MetricKnowledge) -> exp.Qu
         value = aggregate(metric.aggregation, target)
         where = [condition(table, f.column, f.op, f.value) for f in metric.filters]
     where += [*exclusions(snapshot, table), *newest_partition(table)]
-    inherited = inherited_exclusion_conditions(snapshot, table, "t0")
-    where += inherited
     # Named only when a subquery must tell the table's columns from its parent's.
+    alias = names("t") if row_rules(snapshot, table).inherited else None
+    if alias:
+        where += inherited_exclusion_conditions(snapshot, table, alias, names)
     query = exp.select(exp.alias_(value, "value")).from_(
-        table_ref(table.database, table.name, "t0" if inherited else None)
+        table_ref(table.database, table.name, alias)
     )
     kept = all_of(where)
     return query.where(kept) if kept is not None else query

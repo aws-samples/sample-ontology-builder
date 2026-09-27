@@ -188,6 +188,7 @@ def across_query(
         query = finished(
             query,
             spec,
+            names,
             rank=dimension_columns + 1 if count else None,
             time=(
                 1 + sum(2 if f"d{i}" in name_columns else 1 for i in range(time_at[0]))
