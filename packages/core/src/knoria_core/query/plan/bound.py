@@ -115,6 +115,16 @@ class Additivity:
 
 
 @dataclass(frozen=True)
+class BoundGap:
+    """A measure of the time from each row to the one before it of the same subject
+    (D13): `by` the row's time, `per` the subject's column, in `unit`."""
+
+    by: BoundColumn
+    per: BoundColumn
+    unit: Literal["day", "hour", "minute"]
+
+
+@dataclass(frozen=True)
 class TimedMeasure:
     """A measure that takes a period: its time dimension is not optional."""
 
@@ -140,6 +150,8 @@ class TimedMeasure:
     name: str = ""
     # Its own rows_in: the rows it counts are those whose subject has (or lacks) rows.
     rows_in: tuple[BoundRowsIn, ...] = ()
+    # Aggregates each row's time since the subject's row before (D13).
+    gap: BoundGap | None = None
 
 
 @dataclass(frozen=True)
@@ -162,6 +174,7 @@ class TimelessMeasure:
     index: int = 0
     name: str = ""
     rows_in: tuple[BoundRowsIn, ...] = ()
+    gap: BoundGap | None = None
 
 
 BoundMeasure = TimedMeasure | TimelessMeasure

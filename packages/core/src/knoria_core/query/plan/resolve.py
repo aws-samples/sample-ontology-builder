@@ -32,6 +32,7 @@ from knoria_core.query.plan.bound import (
     BoundCompare,
     BoundDerived,
     BoundDimension,
+    BoundGap,
     BoundJoin,
     BoundLater,
     BoundMeasure,
@@ -149,7 +150,9 @@ def _unplanned(spec: QuerySpec) -> None:
             if extra:
                 raise ResolveError("derive.fields", measure=m.label, fields=", ".join(extra))
             continue
-        for name in ("gap", "between", "window", "period_shift"):
+        if m.gap is not None and m.between is not None:
+            raise ResolveError("gap.between", measure=m.label)
+        for name in ("between", "window", "period_shift"):
             if getattr(m, name):
                 raise Unsupported("plan.unplanned", field=f"measures[{i}].{name}")
         if m.aggregation in ("first", "last"):
@@ -590,8 +593,17 @@ def _measure(
         agg, column, metric_time = aggregation, m.column, None
         conditions, below, caveats = list(m.filters), m.divide_by if divide else None, ()
         metric_conditions = []
-        if column is None and agg != "count":
+        if column is None and agg != "count" and m.gap is None:
             raise ResolveError("measure.needs_column", measure=m.label, aggregation=agg)
+    gap = None
+    if m.gap is not None:
+        if metric is not None:
+            raise ResolveError("gap.metric", measure=m.label)
+        if m.between is not None:
+            raise ResolveError("gap.between", measure=m.label)
+        if column is not None:
+            raise ResolveError("gap.column", measure=m.label)
+        gap = BoundGap(bound_column(table, m.gap.by), bound_column(table, m.gap.per), m.gap.unit)
     target = bound_column(table, column) if column else None
     filters = tuple(_condition(snapshot, table.id, c) for c in conditions)
     presences = tuple(
@@ -617,7 +629,10 @@ def _measure(
         target=target,
         filters=filters,
         table=bound_table(table),
-        additivity=additivity(table, agg, column, divided is not None),
+        additivity=Additivity("non_additive")
+        if gap
+        else additivity(table, agg, column, divided is not None),
+        gap=gap,
         source=source,
         metric=metric.id if metric else None,
         metric_filters=metric_filters,

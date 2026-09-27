@@ -24,6 +24,7 @@ from typing import Any, Literal, NoReturn
 from knoria_core.knowledge.model import PartitionLag
 from knoria_core.query.plan.bound import (
     BoundColumn,
+    BoundGap,
     BoundJoin,
     BoundLater,
     BoundPredicate,
@@ -135,7 +136,9 @@ class EveryPartition:
     table: BoundTable
     # elsewhere: a rows_in's other table read in full (ever, a period later, a range),
     # said by its SemiJoin.
-    reason: Literal["series", "period_elsewhere", "no_newest", "elsewhere"]
+    # gap: every partition read for the row before each (a figure of gaps), the rows
+    # reported cut after.
+    reason: Literal["series", "period_elsewhere", "no_newest", "elsewhere", "gap"]
 
 
 @dataclass(frozen=True)
@@ -248,7 +251,7 @@ class SemiJoin(Part):
             _refuse(self, "a subject is tied by as many columns on each side")
         node: Any = self.other
         while not isinstance(node, Scan):
-            if not isinstance(node, JoinN1 | Filter):
+            if not isinstance(node, JoinN1 | Filter | Gaps):
                 _refuse(self, "the other rows are a table's rows, joined and kept")
             node = node.input
         if node.table.id != self.table.id:
@@ -258,6 +261,18 @@ class SemiJoin(Part):
 
 
 Predicate = _Predicates | SemiJoin
+
+
+@dataclass(frozen=True, kw_only=True)
+class Gaps(Part):
+    """Each row's time since its subject's row before among the rows below (D13): the
+    rules, the question's conditions and the figure's own come first, every partition is
+    read (the row before may be in an earlier one); the rows reported are cut after. A
+    row of no subject or no time has no gap and is no row before."""
+
+    input: Plan
+    gap: BoundGap
+    name: str = "gap"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -743,6 +758,7 @@ _RELATIONS = (Project, Combine, Meet, TimeSpine, Window, Trim, Rows, Derive, Ran
 Plan = (
     Scan
     | InnerRows
+    | Gaps
     | JoinN1
     | Filter
     | Aggregate

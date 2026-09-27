@@ -30,6 +30,7 @@ from knoria_core.query.plan.nodes import (
     Each,
     EveryPartition,
     Filter,
+    Gaps,
     GrainKey,
     InnerRows,
     InPeriod,
@@ -248,6 +249,19 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
     }
     for n in reversed(list(walk(plan))):
         if isinstance(n, Filter) and id(n) in elsewhere:
+            continue
+        if isinstance(n, Gaps):
+            m = next((x for x in spec.measures if x.gap == n.gap), None)
+            label = m.label if m else n.name
+            per = _column_label(n.gap.per)
+            said.add(
+                n, note("measure.gap", measure=label, per=per, unit=note(f"unit.{n.gap.unit}"))
+            )
+            if n.gap.per.nullable:
+                said.add(n, note("measure.gap_no_subject", measure=label, per=per))
+            for f in walk(n.input):
+                if isinstance(f, Filter) and isinstance(f.predicate, EveryPartition):
+                    said.noted.add(id(f))  # every partition, for the row before each
             continue
         if isinstance(n, InnerRows) and spec.inner is not None:
             inner = spec.inner

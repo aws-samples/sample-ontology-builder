@@ -85,6 +85,11 @@ _KO = {
     "rows_in.not_yet": (
         "{table}의 데이터가 {newest}까지라 그 다음 기간은 아직 없습니다. 끝난 기간으로 물어 주세요."
     ),
+    "gap.metric": (
+        "{measure}: 지표에는 간격(gap)을 붙이지 않습니다. 임시 집계로 table·aggregation을 적으세요."
+    ),
+    "gap.between": "{measure}: 간격(gap)과 사이(between)는 한 측정값에 하나만 씁니다.",
+    "gap.column": "{measure}: 간격(gap)을 세는 측정값에는 column을 비웁니다(간격이 값입니다).",
     "over.measures": "안쪽 질의에는 파생 값 없이 집계할 측정값을 둡니다.",
     "over.aggregation": "{measure}: 안쪽 결과를 다시 집계할 방법(aggregation)이 필요합니다.",
     "over.period": (

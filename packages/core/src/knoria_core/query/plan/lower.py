@@ -24,6 +24,7 @@ from knoria_core.query.plan.nodes import (
     DerivedFigure,
     EveryPartition,
     Filter,
+    Gaps,
     GrainKey,
     InnerRows,
     InPeriod,
@@ -399,6 +400,8 @@ def _measure(q: _Query, m: AggMeasure) -> exp.Expr:
         if m.pick is not None:
             own.append(_last_day(q, m.pick))
     target: exp.Expr | None = q.ref(measure.target) if measure.target else None
+    if measure.gap is not None:
+        target = col(q.base, GAP)
     kept = all_of(own)
     if kept is not None:
         # A figure's own conditions stay inside its aggregate, beside the others.
@@ -492,7 +495,7 @@ def _rows(q: _Query, plan: Plan) -> exp.Expr:
     below: list[Plan] = []
     node = plan
     while not isinstance(node, Scan | InnerRows):
-        if not isinstance(node, JoinN1 | Filter):
+        if not isinstance(node, JoinN1 | Filter | Gaps):
             raise Unsupported("plan.unplanned", field=type(node).__name__)
         below.append(node)
         node = node.input
@@ -510,8 +513,13 @@ def _rows(q: _Query, plan: Plan) -> exp.Expr:
         q.aliases[()] = q.base
         q.reads.add(node.table.id)
         source = table_ref(node.table.database, node.table.name, q.base)
+    joined: list[JoinN1] = []
     for n in reversed(below):
+        if isinstance(n, Gaps):
+            source = _with_gaps(q, source, n, joined)
+            continue
         if isinstance(n, JoinN1):
+            joined.append(n)
             chain = tuple(j.id for j in n.via)
             child = q.aliases[chain[:-1]]
             parent = q.names("t")
@@ -534,6 +542,85 @@ def _rows(q: _Query, plan: Plan) -> exp.Expr:
         else:
             raise Unsupported("plan.unplanned", field=type(n).__name__)
     return source
+
+
+GAP = "gap_value"
+_UNIT_SECONDS = {"day": 86400, "hour": 3600, "minute": 60}
+
+
+def _moment(column: BoundColumn, ref: exp.Expr) -> exp.Expr:
+    """A date or time column as a TIMESTAMP (a day at its midnight)."""
+    kind = column.type.lower()
+    if kind.startswith("timestamp"):
+        return ref.copy()
+    if column.form in ("iso_time", "compact_time"):
+        raise Unsupported("plan.unplanned", field=f"gap.by ({column.name})")
+    return cast(as_day(column, ref), "TIMESTAMP")
+
+
+def _join_again(q: _Query, n: JoinN1) -> None:
+    chain = tuple(j.id for j in n.via)
+    child = q.aliases[chain[:-1]]
+    parent = q.names("t")
+    q.aliases[chain] = parent
+    join = n.via[-1]
+    q.reads.add(join.parent.id)
+    q.joins.append(
+        exp.Join(
+            this=table_ref(join.parent.database, join.parent.name, parent),
+            on=all_of(_join_on(q, join, child, parent)),
+            side="LEFT",
+        )
+    )
+
+
+def _with_gaps(q: _Query, source: exp.Expr, n: Gaps, joined: list[JoinN1]) -> exp.Expr:
+    """The rows so far, each with its gap (D13), as a subquery the rest reads: every
+    column of the counted table and the gap; the joins made again after it."""
+    gap = n.gap
+    by, per = q.ref(gap.by), q.ref(gap.per)
+    moment = _moment(gap.by, by)
+    before = exp.Window(
+        this=fragment("lag(:m)", m=moment),
+        partition_by=[per.copy()],
+        order=exp.Order(expressions=[exp.Ordered(this=moment.copy(), nulls_first=False)]),
+    )
+    seconds = fragment(
+        "CAST(date_diff('second', :b, :m) AS DOUBLE) / :u",
+        b=before,
+        m=moment,
+        u=number(_UNIT_SECONDS[gap.unit]),
+    )
+    value = exp.Case(
+        ifs=[
+            exp.If(
+                this=exp.or_(
+                    exp.Is(this=per.copy(), expression=exp.Null()),
+                    exp.Is(this=moment.copy(), expression=exp.Null()),
+                ),
+                true=exp.Null(),
+            )
+        ],
+        default=seconds,
+    )
+    base = q.aliases[()]
+    table = n.gap.by.table
+    columns = [c.name for c in table.knowledge.columns]
+    inner = exp.Select(
+        expressions=[*(aliased(col(base, c), c) for c in columns), aliased(value, GAP)]
+    ).from_(source)
+    for join in q.joins:
+        inner = inner.join(join)
+    kept = all_of(q.where)
+    if kept is not None:
+        inner = inner.where(kept)
+    alias = q.names("g")
+    q.base = alias
+    q.aliases = {(): alias}
+    q.joins, q.where = [], []
+    for j in joined:
+        _join_again(q, j)
+    return subquery(inner, alias)
 
 
 @dataclass(frozen=True)

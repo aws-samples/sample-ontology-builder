@@ -40,6 +40,7 @@ from knoria_core.query.plan.nodes import (
     Each,
     EveryPartition,
     Filter,
+    Gaps,
     GrainKey,
     InPeriod,
     Keep,
@@ -464,6 +465,8 @@ def changes_meaning(n: Part) -> bool:
             return True
         return isinstance(p, BoundPredicate) and keeps_null(p)
     if isinstance(n, GrainKey) and n.presence is not None:
+        return True
+    if isinstance(n, Gaps):
         return True
     if isinstance(n, TimedAgg | TimelessAgg) and n.presence:
         return True
