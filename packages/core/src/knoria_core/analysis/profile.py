@@ -241,11 +241,15 @@ def names_nothing(value: str) -> bool:
 NAMES_NOTHING_PATTERN = f"^[^\\p{{L}}\\p{{N}}]{{0,{NO_VALUE_MAX_LENGTH}}}$"
 
 
-# A column has a shape when values of one set of character kinds are at least this share
-# of its sample: of its rows, when every distinct value is listed; of the values listed
-# otherwise (a sample of its distinct values, where one frequent value would weigh as
-# much as the rows of hundreds).
+# A column has a shape when the values holding a kind of content (a letter, a digit)
+# are at least DOMINANT_SHARE of its sample. Of the large column's listed values, each
+# once: they are a sample of its distinct values, where one frequent value would weigh
+# as much as the rows of hundreds. Of a column whose every value is listed, of its
+# distinct values or of its rows, the other at least HALF_SHARE: a few codes and one
+# placeholder among them, or many codes and one written on many rows, are not both a
+# rare value's share and a common value's.
 DOMINANT_SHARE = 0.9
+HALF_SHARE = 0.5
 
 
 def _kind(ch: str) -> str | None:
@@ -262,38 +266,41 @@ def kinds(value: str) -> frozenset[str]:
 
 @dataclass(frozen=True)
 class Shape:
-    """What a column's values are made of, as its sample measures it: nearly all of them
-    letters alone, or digits alone. A value holding none of that kind (a word among
-    numbers) does not fit. Punctuation and length are not part of it: codes of one list
-    are written with and without a separator or a digit (a prefix, a version), and ids
-    of one kind are written with and without dashes; measured on stored profiles, both
-    held real values."""
+    """What a column's values hold, as its sample measures it: the kinds of content
+    (letters, digits) nearly every one of them contains. A value missing one of them (a
+    word among numbers or among ids like U12345 or A-0012, a number among letter codes)
+    does not fit. Punctuation and length are not part of it: codes of one list are
+    written with and without a separator or a digit (a prefix, a version), and ids of one
+    kind with and without dashes; measured on stored profiles, both held real values."""
 
     kinds: frozenset[str]
 
     def fits(self, value: str) -> bool:
-        return bool(kinds(value) & self.kinds)
+        return self.kinds <= kinds(value)
 
-    def pattern(self) -> str:
-        """`fits` as a regular expression Athena (Trino) and DuckDB read."""
-        return "[" + "".join("\\p{L}" if k == "a" else "\\p{N}" for k in sorted(self.kinds)) + "]"
+    def patterns(self) -> list[str]:
+        """`fits` as regular expressions Athena (Trino) and DuckDB read, all to match."""
+        return ["\\p{L}" if k == "a" else "\\p{N}" for k in sorted(self.kinds)]
 
 
 def dominant_shape(column: ColumnProfile) -> Shape | None:
-    """The column's shape: letters alone or digits alone, when values made so are
-    DOMINANT_SHARE of its sample. None otherwise (free text, codes mixing letters and
-    digits, a mixture): then no value is out of shape."""
-    weight = (lambda v: v.count) if column.values_complete else (lambda v: 1)
-    total = sum(weight(v) for v in column.values)
-    if not total:
+    """The column's shape: each kind of content (a letter, a digit) that values holding
+    it are DOMINANT_SHARE of its sample. None when neither is (free text, a mixture):
+    then no value is out of shape."""
+    values, rows = len(column.values), sum(v.count for v in column.values)
+    if not values or not rows:
         return None
-    by_kinds: dict[frozenset[str], int] = {}
-    for v in column.values:
-        by_kinds[kinds(v.value)] = by_kinds.get(kinds(v.value), 0) + weight(v)
-    for found in (frozenset({"a"}), frozenset({"9"})):
-        if by_kinds.get(found, 0) >= DOMINANT_SHARE * total:
-            return Shape(found)
-    return None
+
+    def dominant(kind: str) -> bool:
+        holding = [v for v in column.values if kind in kinds(v.value)]
+        by_value = len(holding) / values
+        if not column.values_complete:
+            return by_value >= DOMINANT_SHARE
+        by_row = sum(v.count for v in holding) / rows
+        return max(by_value, by_row) >= DOMINANT_SHARE and min(by_value, by_row) >= HALF_SHARE
+
+    held = frozenset(k for k in ("a", "9") if dominant(k))
+    return Shape(held) if held else None
 
 
 def out_of_shape(column: ColumnProfile, shape: Shape | None = None) -> list[ValueCount]:
@@ -315,8 +322,8 @@ def no_value_marker(column: ColumnProfile) -> ValueCount | None:
       or spaces), and it is short (NO_VALUE_MAX_LENGTH); and it is the only such value
       the column holds: where several symbols appear (a sign, a direction), they are the
       column's codes, not the absence of one;
-    - or it is out of the column's shape (dominant_shape: its other values, nearly all
-      of one look, are digits and this one a word), the most frequent such value.
+    - or it is out of the column's shape (dominant_shape: nearly all its other values
+      hold a digit, and this one none), the most frequent such value.
 
     Either way it is repeated (NO_VALUE_MIN_ROWS sampled rows). A word in a column of
     words is never one: its counts cannot tell a code from a placeholder. What is found

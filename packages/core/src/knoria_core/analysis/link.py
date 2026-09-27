@@ -696,7 +696,8 @@ def _no_key(columns: list[str], marked: list[frozenset[str]], shapes: list[Shape
         if marks:
             part += f" OR {text} IN ({', '.join(literal(v) for v in sorted(marks))})"
         if shape is not None:
-            part += f" OR NOT regexp_like({text}, {literal(shape.pattern())})"
+            fits = " AND ".join(f"regexp_like({text}, {literal(p)})" for p in shape.patterns())
+            part += f" OR NOT ({fits})"
         parts.append(part)
     return " OR ".join(parts)
 
