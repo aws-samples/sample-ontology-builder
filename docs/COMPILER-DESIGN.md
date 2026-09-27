@@ -370,6 +370,9 @@ check가 하는 것(노드를 가로지른다):
 | `JoinKnowledge.evidence` | link | 포함도, 전체 부모 유일성, 이름 일치 여부, 사전 그룹 조건. 경로 점수와 explain이 읽는다 |
 | `TableKnowledge.partition_bytes` | profile | 파티션당 평균 바이트(메타데이터). I15의 비용 추정이 읽는다 |
 | `TableKnowledge.partition_lag` | analysis (`analysis/lag.py`) | 파티션 키가 있는 테이블마다 날짜 컬럼의 `date(컬럼) - 파티션일` 최소·최대를 최신 14개 파티션에서 정확히 센다(표본 아님, 테이블당 쿼리 1개, 키로 가지치기). 측정 범위와 행 수를 함께 저장한다. 파티션 키가 아닌 날짜에 걸린 기간은 `[start - max, end - min]`의 파티션을 읽고, 측정이 없으면 기간과 같은 파티션을 읽으며 노트를 남긴다. I15의 비용 추정은 이 측정 창에서 파티션 수를 센다 |
+| `TableKnowledge.earliest_partition` | assemble + 질문 시점(`questions.with_newest`) | `latest_partition`과 같은 날짜 키의 가장 오래된 파티션. 분석 때는 Glue 파티션 범위(`PartitionPin.first`)에서, 질문 때는 최신 파티션을 읽는 같은 `$partitions` 쿼리 하나에서(날짜가 나타내는 시각으로 양쪽 순위를 매겨 각 1위를 읽음, 추가 쿼리 없음) 채운다. 검증은 최신과 같다(TEMPORAL_PARTITION 형식, 오늘 이후 아님, 키 여럿은 튜플 순서). `newest.json`에 최신과 함께 1시간 캐시하고, 오래된 파티션 만료·백필로 어느 쪽으로든 움직이며, 읽기 실패 시 이전 측정값을 유지한다. 모르면 빈 값 |
+| `ColumnKnowledge.proposed_no_value_marker` (제안) | profile + assemble (`analysis/profile.no_value_marker`) | 표본 값만으로 판정하고 문자열 목록은 쓰지 않는다: 어떤 문자 체계의 글자·숫자도 없고(구두점·기호·공백만) 3자 이하이며, 컬럼에서 그런 값이 그것 하나뿐이고(기호가 여럿이면 부호·방향 같은 코드), 표본 2행 이상에 쓰였을 때. 표본 비중(`proposed_no_value_share`)을 함께 저장한다. 사람이 `column.update`(`no_value_marker` / `declined_no_value_marker`)로 확인해야 `no_value_marker`가 되고, 거절한 값은 다시 제안하지 않는다. 글자가 있는 값("N", 단어)은 제안하지 않는다(빈도로 코드와 구별할 수 없음) |
+| `ColumnKnowledge.proposed_exclusion_scope` (제안) | interpret (모델 도구 스키마) + assemble | 모델이 제안한 제외(`excludes_rows_when`)마다 범위(entity: 행이 가리키는 계정·개체에 붙은 표시, row: 행 자체의 상태)와 근거 한 문장을 받는다. 제안으로만 저장하고(`rule_scope`는 확인 전까지 구조 기반 기본값), 사람이 `ExclusionSet.scope`로 확인하면 `exclusion_scope`가 된다. 제외가 거절되거나 사라지면 제안도 지운다 |
 | 시점 속성(as-of) | assemble | 스냅샷의 속성 컬럼(등급, 레벨)이 날마다 바뀌는지를 이웃한 기준일 비교로 잰다. 바뀌는 속성으로 여러 날을 나눌 때는 "마지막 날의 등급" 또는 "기준일별"로 풀어야 한다. 1단계는 거절하고 두 대안을 안내한다 |
 
 모두 재분석으로 채워진다. 그 전의 지식은 값이 없으므로 resolve는 1단계와 같은 보수적 기본값을
