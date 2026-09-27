@@ -194,7 +194,8 @@ def write_sql(
         system=system,
         messages=messages,
         toolConfig={"tools": [tool_spec()], "toolChoice": {"tool": {"name": "record_sql"}}},
-        inferenceConfig={"maxTokens": 4000},
+        # Written the same way each time it is asked the same (phase 3 measures what varies).
+        inferenceConfig={"maxTokens": 4000, "temperature": 0},
     )
     usage = response.get("usage", {})
     tokens = {
