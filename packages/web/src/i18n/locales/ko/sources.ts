@@ -162,6 +162,11 @@ export default {
     noValueShare: '표본 값의 {{share}}',
     noValueHeld: '분석이 표본에서 잰 제안입니다. 확인하기 전에는 적용하지 않습니다.',
     confirmNoValue: '{{column}} 값 없음 표시 확인',
+    scope: {
+      entity: '대상 전체',
+      row: '이 행만',
+    },
+    scopeProposed: '{{column}} 규칙의 범위를 분석이 {{scope}}(으)로 보았습니다. 확인해 주세요.',
     noMetrics: '이 테이블에서 만든 지표가 없습니다.',
     findMetric: '지표 이름·동의어 찾기',
     computes: '계산',

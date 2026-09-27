@@ -197,6 +197,41 @@ test('a measured no-value marker waits for a person: confirmed or declined as a 
   expect(within(item as HTMLElement).getByRole('button', { name: /거절/ })).toBeInTheDocument();
 });
 
+test('whom an exclusion is about, as the analysis proposed it, waits to be confirmed', async () => {
+  const user = userEvent.setup();
+  const scoped = {
+    ...sales,
+    columns: [
+      ...sales.columns.filter((c) => c.name !== 'free_yn'),
+      {
+        ...column('mark_cd', '표시코드', 'code'),
+        excludes_rows_when: 'X',
+        proposed_exclusion_scope: 'row' as const,
+        proposed_exclusion_scope_reason: '행마다 바뀌는 상태',
+      },
+      {
+        ...column('held_cd', '보류코드', 'code'),
+        proposed_exclusion: 'Z',
+        proposed_exclusion_scope: 'entity' as const,
+        proposed_exclusion_scope_reason: '대상에 붙은 표시',
+      },
+    ],
+  };
+  renderView('tables', { ...snapshot, tables: [scoped, country] });
+  await user.click(await screen.findByRole('button', { name: '검토할 변경 제안 2' }));
+  const rule = within(inspector())
+    .getByText('표시코드 = X: 이 행에 대한 규칙 (이 테이블의 해당 행만 뺌)')
+    .closest('li') as HTMLElement;
+  expect(within(rule).getByText(/근거: 행마다 바뀌는 상태/)).toBeInTheDocument();
+  expect(within(rule).getByRole('button', { name: /확인/ })).toBeInTheDocument();
+  expect(within(rule).getByRole('button', { name: /다르게: 대상 전체/ })).toBeInTheDocument();
+  // A held-back exclusion says whom it would be about, applied with it.
+  const held = within(inspector())
+    .getByText('보류코드 = Z 인 행 빼기')
+    .closest('li') as HTMLElement;
+  expect(within(held).getByText(/분석이 본 범위: 대상 전체/)).toBeInTheDocument();
+});
+
 test('a card opens its table, a second click drills into its columns and their joins', async () => {
   const user = userEvent.setup();
   renderView();

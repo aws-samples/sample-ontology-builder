@@ -168,6 +168,11 @@ export default {
     noValueShare: 'サンプル値の {{share}}',
     noValueHeld: '分析がサンプルで測った提案です。確認するまで適用しません。',
     confirmNoValue: '{{column}} の値なし表示を確認',
+    scope: {
+      entity: '対象全体',
+      row: 'この行だけ',
+    },
+    scopeProposed: '分析は {{column}} ルールの範囲を{{scope}}と見ました。確認してください。',
     noMetrics: 'このテーブルから作られた指標はありません。',
     findMetric: '指標名・同義語で検索',
     computes: '計算',
