@@ -21,7 +21,7 @@ from knoria_core.query.compiler import CompileError
 from knoria_core.query.settle import settle
 from knoria_core.query.spec import Condition, Dimension, Measure, Period, QuerySpec
 from oracle.causes import without_lookback
-from oracle.engine import execute, same
+from oracle.engine import Unplanned, execute, same
 from oracle.generator import (
     DAILY,
     LOGINS,
@@ -57,11 +57,13 @@ def _empty_lists(spec) -> bool:
     return '"value":[]' in text.replace(" ", "")
 
 
-def answer(w, spec):
+def answer(w, spec, compiler=None):
+    """`compiler`: "plan" or "phase1" (default: KNORIA_ORACLE_COMPILER); a shape the plan
+    compiler does not plan yet is no example."""
     assume(not _empty_lists(spec))
     try:
-        got, _, _ = execute(w.snapshot, spec, w.rows)
-    except CompileError:
+        got, _, _ = execute(w.snapshot, spec, w.rows, compiler)
+    except CompileError, Unplanned:
         assume(False)
     return got
 
@@ -277,4 +279,25 @@ def test_m9_a_figure_read_back_along_time_leaves_every_other_value(data):
     plain = without_lookback(spec)
     assume(plain is not None and spec.top is None)
     problem = m9_difference(answer(w, spec), answer(w, plain), spec)
+    assert problem is None, problem
+
+
+@RUNS
+@given(st.data(), st.sampled_from([False, True]))
+def test_m9_through_the_plan_a_figure_read_back_leaves_every_other_value(data, filled):
+    """M9 on the plan compiler (M2), whichever compiler answers the rest: the lookback
+    is computed at an inner level and cut to the question's buckets, so a share, a
+    rank or a per-group top beside it is as it was without it, and no row is added;
+    with the calendar filled too."""
+    c = DrawChooser(data.draw)
+    w = world(c)
+    spec = _lookback(c, w, set())
+    if filled and len(spec.dimensions) == 1:
+        spec = spec.model_copy(
+            update={"dimensions": [spec.dimensions[0].model_copy(update={"fill": True})]}
+        )
+    plain = without_lookback(spec)
+    assume(plain is not None and spec.top is None)
+    full = answer(w, spec, "plan")
+    problem = m9_difference(full, answer(w, plain, "plan"), spec)
     assert problem is None, problem
