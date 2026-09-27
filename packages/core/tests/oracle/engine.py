@@ -31,6 +31,7 @@ def database(
     snapshot: KnowledgeSnapshot, rows: dict[str, list[tuple]]
 ) -> duckdb.DuckDBPyConnection:
     db = duckdb.connect()
+    db.execute("SET threads = 1")  # the same rows in the same order on every run (shrinking)
     for table in snapshot.tables:
         db.execute(f'CREATE SCHEMA IF NOT EXISTS "{table.database}"')
         columns = ", ".join(

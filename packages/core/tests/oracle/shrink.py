@@ -26,6 +26,7 @@ def smallest(
         failing,
         settings=settings(
             max_examples=tries,
+            deadline=None,
             database=None,
             derandomize=True,
             phases=[Phase.generate, Phase.shrink],
