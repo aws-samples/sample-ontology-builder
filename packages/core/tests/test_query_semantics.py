@@ -12,6 +12,7 @@ import duckdb
 import pytest
 import sqlglot
 
+from knoria_core.analysis.athena import QueryResult
 from knoria_core.analysis.interpret import Filter
 from knoria_core.knowledge.model import (
     ColumnKnowledge,
@@ -38,6 +39,28 @@ _TYPES = {"string": "VARCHAR", "double": "DOUBLE", "bigint": "BIGINT", "date": "
 
 def run(snapshot: KnowledgeSnapshot, spec: QuerySpec, rows: dict[str, list[tuple]]) -> list:
     """The spec's answer over `rows` (table id -> rows in column order), as DuckDB gives it."""
+    sql = compile_spec(snapshot, spec).sql
+    return [tuple(_plain(v) for v in row) for row in _ran(loaded(snapshot, rows), sql)]
+
+
+def on_duck(snapshot: KnowledgeSnapshot, rows: dict[str, list[tuple]]):
+    """`run_sql` for an answer: its SQL run over `rows` in DuckDB, values as text."""
+    db = loaded(snapshot, rows)
+
+    def run_sql(_table: str, sql: str, *_checked: str) -> QueryResult:
+        found = _ran(db, sql)
+        texts = [[None if v is None else str(_plain(v)) for v in row] for row in found]
+        return QueryResult(columns=[], rows=texts, scanned_bytes=0)
+
+    return run_sql
+
+
+def _ran(db, sql: str) -> list:
+    [duck] = sqlglot.transpile(sql, read="trino", write="duckdb")
+    return db.sql(duck).fetchall()
+
+
+def loaded(snapshot: KnowledgeSnapshot, rows: dict[str, list[tuple]]):
     db = duckdb.connect()
     for table in snapshot.tables:
         db.execute(f'CREATE SCHEMA IF NOT EXISTS "{table.database}"')
@@ -48,9 +71,7 @@ def run(snapshot: KnowledgeSnapshot, spec: QuerySpec, rows: dict[str, list[tuple
         for row in rows.get(table.id, []):
             marks = ", ".join("?" for _ in row)
             db.execute(f'INSERT INTO "{table.database}"."{table.name}" VALUES ({marks})', row)
-    sql = compile_spec(snapshot, spec).sql
-    [duck] = sqlglot.transpile(sql, read="trino", write="duckdb")
-    return [tuple(_plain(v) for v in row) for row in db.sql(duck).fetchall()]
+    return db
 
 
 def _plain(value):

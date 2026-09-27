@@ -9,7 +9,6 @@ from pathlib import Path
 
 import pytest
 
-from knoria_core.analysis.athena import QueryResult
 from knoria_core.knowledge.model import MetricKnowledge
 from knoria_core.query.answer import answer
 from knoria_core.query.compiler import CompileError, compile_spec
@@ -27,9 +26,8 @@ from knoria_core.query.spec import (
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_query import SNAPSHOT as SHOP
 from test_query import FakeModel
-from test_query_semantics import DAILY_USERS, column, run, snapshot, table
+from test_query_semantics import DAILY_USERS, column, on_duck, run, snapshot, table
 
 SALES = table(
     "x.sales",
@@ -253,36 +251,84 @@ def test_a_snapshot_s_users_of_one_day_add_up_across_its_groups():
     ]
 
 
+def answered(knowledge, asked: QuerySpec, rows):
+    return answer(
+        "질문",
+        knowledge,
+        client=FakeModel(asked.model_dump(mode="json")),
+        model_id="m",
+        run_sql=on_duck(knowledge, rows),
+        today=date(2026, 9, 27),
+    )
+
+
+def cut(said) -> list[str]:
+    return [n.code for n in said.notes if n.code.startswith("answer.truncated")]
+
+
 def test_a_series_longer_than_an_answer_keeps_its_newest_periods():
     days = [date(2023, 1, 1) + timedelta(days=i) for i in range(ROWS_SHOWN + 100)]
     rows = {"x.sales": [sale(day, "KR", 1.0) for day in days]}
-    found = run(SHOPPED, spec([REV], [by("day")], period=None), rows)
-    assert len(found) == ROWS_SHOWN
-    assert (found[0][0], found[-1][0]) == (days[100], days[-1])
+    said = answered(SHOPPED, spec([REV], [by("day")], period=None), rows)
+    assert len(said.rows) == ROWS_SHOWN
+    assert (said.rows[0][0], said.rows[-1][0]) == (str(days[100]), str(days[-1]))
     # A calendar from the first row to the last fills three years; the newest days stay.
     rows = {"x.sales": [sale(date(2023, 1, 1), "KR", 1.0), sale(date(2026, 1, 1), "KR", 2.0)]}
-    found = run(SHOPPED, spec([REV, derived("previous", "직전")], [by("day")], period=None), rows)
-    assert (len(found), found[-1]) == (ROWS_SHOWN, (date(2026, 1, 1), 2.0, 0.0))
+    asked = spec([REV, derived("previous", "직전")], [by("day")], period=None)
+    said = answered(SHOPPED, asked, rows)
+    assert (len(said.rows), said.rows[-1]) == (ROWS_SHOWN, ["2026-01-01", "2.0", "0.0"])
 
 
-def test_an_answer_cut_to_its_newest_periods_says_so():
-    series = QuerySpec(
-        answerable=True,
-        measures=[Measure(metric="dw.sales.revenue", label="매출")],
-        dimensions=[Dimension(table="dw.sales", column="base_dt", label="일", time_grain="day")],
+def test_an_answer_of_as_many_rows_as_it_shows_is_not_cut():
+    days = [date(2023, 1, 1) + timedelta(days=i) for i in range(ROWS_SHOWN)]
+    series = answered(
+        SHOPPED,
+        spec([REV], [by("day")], period=None),
+        {"x.sales": [sale(day, "KR", 1.0) for day in days]},
     )
-    many = QueryResult(
-        columns=["d0", "m0"], rows=[["2026-07-01", "1"]] * ROWS_SHOWN, scanned_bytes=0
+    assert (len(series.rows), series.rows[0][0], cut(series)) == (ROWS_SHOWN, "2023-01-01", [])
+    countries = [f"C{i:04d}" for i in range(ROWS_SHOWN)]
+    groups = answered(
+        SHOPPED,
+        spec([REV], [COUNTRY], period=None),
+        {"x.sales": [sale(date(2026, 1, 1), c, float(i)) for i, c in enumerate(countries)]},
     )
-    said = answer(
-        "일별 매출",
-        SHOP,
-        client=FakeModel(series.model_dump(mode="json")),
-        model_id="m",
-        run_sql=lambda *_: many,
-        today=date(2026, 9, 24),
+    assert (len(groups.rows), cut(groups)) == (ROWS_SHOWN, [])
+
+
+def test_an_answer_one_row_longer_than_it_shows_is_cut_and_says_so():
+    days = [date(2023, 1, 1) + timedelta(days=i) for i in range(ROWS_SHOWN + 1)]
+    series = answered(
+        SHOPPED,
+        spec([REV], [by("day")], period=None),
+        {"x.sales": [sale(day, "KR", 1.0) for day in days]},
     )
-    assert any(f"가장 최근 {ROWS_SHOWN}행" in n for n in texts(said.notes))
+    # The oldest day is the one cut: the newest stay, read in time order.
+    assert (len(series.rows), series.rows[0][0], series.rows[-1][0]) == (
+        ROWS_SHOWN,
+        str(days[1]),
+        str(days[-1]),
+    )
+    assert cut(series) == ["answer.truncated_newest"]
+    assert any(f"가장 최근 {ROWS_SHOWN}행" in n for n in texts(series.notes))
+    countries = [f"C{i:04d}" for i in range(ROWS_SHOWN + 1)]
+    groups = answered(
+        SHOPPED,
+        spec([REV], [COUNTRY], period=None),
+        {"x.sales": [sale(date(2026, 1, 1), c, float(i)) for i, c in enumerate(countries)]},
+    )
+    # By rank: the lowest one is cut.
+    assert (len(groups.rows), groups.rows[-1][0], cut(groups)) == (
+        ROWS_SHOWN,
+        "C0001",
+        ["answer.truncated"],
+    )
+
+
+def test_the_first_n_asked_are_not_said_to_be_cut():
+    rows = {"x.sales": [sale(date(2026, 1, 1), c, 1.0) for c in ("KR", "JP", "US")]}
+    said = answered(SHOPPED, spec([REV], [COUNTRY], period=None, top=Top(n=2)), rows)
+    assert (len(said.rows), cut(said)) == (2, [])
 
 
 def test_a_moving_average_is_of_as_many_periods_as_it_says_or_none():
