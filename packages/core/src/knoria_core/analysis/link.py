@@ -27,6 +27,7 @@ Names follow conventions only some warehouses keep (`col_04` joins
 import hashlib
 import math
 import re
+import threading
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
@@ -1434,6 +1435,9 @@ class LinkResult:
     # Every row of each small reference table read for code groups, keyed by table id;
     # columns follow that table's profile.
     dictionary_rows: dict[str, list[list[str | None]]] = field(default_factory=dict)
+    # What the stage scanned, by the kind of query: sketch, lookup, dictionary, fanout,
+    # align (the cost of each read, to be seen per analysis).
+    scanned: dict[str, int] = field(default_factory=dict)
 
 
 def discover(
@@ -1446,15 +1450,27 @@ def discover(
 ) -> LinkResult:
     """`markers`: each column's "no value" markers the knowledge in force knows (confirmed
     or proposed), beside the values that name nothing."""
+    scanned: dict[str, int] = defaultdict(int)
+    lock = threading.Lock()
+
+    def reading(kind: str) -> Callable[[str], QueryResult]:
+        def run_query(sql: str) -> QueryResult:
+            result = query(sql)
+            with lock:
+                scanned[kind] += result.scanned_bytes
+            return result
+
+        return run_query
+
     columns = candidate_columns(profiles, markers)
     shapes = {
         f"{p.database}.{p.table}.{c.name}": dominant_shape(c) for p in profiles for c in p.columns
     }
-    errors = fill_sketches(columns, filters, query) if measure else []
+    errors = fill_sketches(columns, filters, reading("sketch")) if measure else []
     widespread = drop_widespread(columns)
     looked_up: Lookups = {}
     if measure:
-        looked_up, missed = look_up_thin(columns, filters, query)
+        looked_up, missed = look_up_thin(columns, filters, reading("lookup"))
         errors += missed
     dictionary_rows: dict[str, list[list[str | None]]] = {}
     keyed, partial = find_candidates(columns, looked_up)
@@ -1469,7 +1485,9 @@ def discover(
         for dictionary in dictionary_tables(profiles):
             try:
                 table_id = f"{dictionary.database}.{dictionary.table}"
-                rows = query(dictionary_sql(dictionary, filters.get(table_id, ""))).rows
+                rows = reading("dictionary")(
+                    dictionary_sql(dictionary, filters.get(table_id, ""))
+                ).rows
             except QueryFailed as error:
                 errors.append(f"{dictionary.database}.{dictionary.table}: {error}")
                 continue
@@ -1486,7 +1504,7 @@ def discover(
                 shapes,
             )
             try:
-                values = [int(v or 0) for v in query(sql).rows[0]]
+                values = [int(v or 0) for v in reading("fanout")(sql).rows[0]]
             except QueryFailed as error:
                 rel.status, rel.error = "failed", str(error)[:500]
                 return
@@ -1568,7 +1586,7 @@ def discover(
         by_id = {f"{p.database}.{p.table}": p for p in profiles}
 
         def check(rel: Relationship) -> None:
-            align(rel, by_id, filters, query)
+            align(rel, by_id, filters, reading("align"))
 
         with ThreadPoolExecutor(max_workers=6) as pool:
             list(pool.map(check, relationships))
@@ -1579,4 +1597,5 @@ def discover(
         widespread_values=widespread[:200],
         errors=errors,
         dictionary_rows=dictionary_rows,
+        scanned=dict(scanned),
     )

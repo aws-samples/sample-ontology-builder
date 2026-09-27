@@ -207,7 +207,9 @@ class Pipeline:
         table = next(
             t for t in catalog.tables if (t.database, t.name) == (event["database"], event["table"])
         )
-        meter = ScanMeter(consume=lambda n: self.runs.add_scanned(run.project_id, run.id, n))
+        meter = ScanMeter(
+            consume=lambda n: self.runs.add_scanned(run.project_id, run.id, n, "profile")
+        )
         profile = self.profile_fn(source, table, meter)
         save_profile(self.artifacts, run, profile)
         self.runs.add_progress(run.project_id, run.id, "profiled")
@@ -236,7 +238,7 @@ class Pipeline:
             f"{p.database}.{p.table}": partition_filter(tables[(p.database, p.table)], p.partition)
             for p in profiles
         }
-        consume = lambda n: self.runs.add_scanned(run.project_id, run.id, n)  # noqa: E731
+        consume = lambda n: self.runs.add_scanned(run.project_id, run.id, n, "link")  # noqa: E731
         result = discover(
             profiles,
             filters,
@@ -253,6 +255,7 @@ class Pipeline:
                     "widespread_values": result.widespread_values,
                     "errors": result.errors,
                     "dictionary_rows": result.dictionary_rows,
+                    "scanned": result.scanned,
                 },
                 ensure_ascii=False,
             ),
@@ -368,7 +371,7 @@ class Pipeline:
             dictionary_rows=linked.get("dictionary_rows", {}),
             shared_axes=[Axis.model_validate(a) for a in linked.get("shared_axes", [])],
         )
-        consume = lambda n: self.runs.add_scanned(run.project_id, run.id, n)  # noqa: E731
+        consume = lambda n: self.runs.add_scanned(run.project_id, run.id, n, "publish")  # noqa: E731
         query = every_row(self.query_factory(source, consume))
         # How far each date is from its partition: one pruned query per partitioned table.
         fresh = measure_lags(fresh, profiles, query)

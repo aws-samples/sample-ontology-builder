@@ -23,6 +23,10 @@ class TableResult(BaseModel):
     error: str = ""
 
 
+# The stages whose queries scan: each keeps its own count beside the run's total.
+SCAN_STAGES = ("profile", "link", "publish")
+
+
 class AnalysisRun(BaseModel):
     id: str
     project_id: str
@@ -32,6 +36,8 @@ class AnalysisRun(BaseModel):
     stage: str
     budget_bytes: int
     scanned_bytes: int = 0
+    # The same bytes by the stage that scanned them (SCAN_STAGES).
+    scanned_by_stage: dict[str, int] = {}
     table_count: int
     # Tables done so far in the stages that run per table, counted as each one ends.
     profiled_done: int = 0
@@ -57,8 +63,9 @@ class AnalysisRepository(Protocol):
     def put(self, run: AnalysisRun) -> None: ...
     def get(self, project_id: str, run_id: str) -> AnalysisRun | None: ...
     def list(self, project_id: str, source_id: str) -> list[AnalysisRun]: ...
-    def add_scanned(self, project_id: str, run_id: str, scanned: int) -> int:
-        """Atomically add to the run's scanned bytes; returns the new total."""
+    def add_scanned(self, project_id: str, run_id: str, scanned: int, stage: str = "") -> int:
+        """Atomically add to the run's scanned bytes (and its stage's, one of
+        SCAN_STAGES); returns the new total."""
 
     def add_progress(self, project_id: str, run_id: str, stage: str) -> None:
         """Count one more table done in a per-table stage ("profiled" or "interpreted")."""
@@ -125,7 +132,12 @@ class InMemoryAnalysisRepository:
             run = run.model_copy(
                 update={
                     name: getattr(existing, name)
-                    for name in ("scanned_bytes", "profiled_done", "interpreted_done")
+                    for name in (
+                        "scanned_bytes",
+                        "scanned_by_stage",
+                        "profiled_done",
+                        "interpreted_done",
+                    )
                 }
             )
         self._runs[(run.project_id, run.id)] = run
@@ -138,9 +150,14 @@ class InMemoryAnalysisRepository:
             r for (p, _), r in self._runs.items() if p == project_id and r.source_id == source_id
         ]
 
-    def add_scanned(self, project_id: str, run_id: str, scanned: int) -> int:
+    def add_scanned(self, project_id: str, run_id: str, scanned: int, stage: str = "") -> int:
         run = self._runs[(project_id, run_id)]
         run.scanned_bytes += scanned
+        if stage:
+            run.scanned_by_stage = {
+                **run.scanned_by_stage,
+                stage: run.scanned_by_stage.get(stage, 0) + scanned,
+            }
         return run.scanned_bytes
 
     def add_progress(self, project_id: str, run_id: str, stage: str) -> None:
@@ -167,7 +184,8 @@ class DynamoAnalysisRepository:
             Key=self._key(run.project_id, run.id),
             UpdateExpression=(
                 "SET #run = :run, source_id = :source "
-                "ADD scanned_bytes :zero, profiled_done :zero, interpreted_done :zero"
+                "ADD scanned_bytes :zero, profiled_done :zero, interpreted_done :zero, "
+                + ", ".join(f"scanned_{stage} :zero" for stage in SCAN_STAGES)
             ),
             ExpressionAttributeNames={"#run": "run"},
             ExpressionAttributeValues={
@@ -181,8 +199,15 @@ class DynamoAnalysisRepository:
         run = AnalysisRun.model_validate_json(item["run"])
         return run.model_copy(
             update={
-                name: int(item.get(name, 0))
-                for name in ("scanned_bytes", "profiled_done", "interpreted_done")
+                **{
+                    name: int(item.get(name, 0))
+                    for name in ("scanned_bytes", "profiled_done", "interpreted_done")
+                },
+                "scanned_by_stage": {
+                    stage: int(item[f"scanned_{stage}"])
+                    for stage in SCAN_STAGES
+                    if f"scanned_{stage}" in item
+                },
             }
         )
 
@@ -204,10 +229,10 @@ class DynamoAnalysisRepository:
                 return runs
             query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 
-    def add_scanned(self, project_id: str, run_id: str, scanned: int) -> int:
+    def add_scanned(self, project_id: str, run_id: str, scanned: int, stage: str = "") -> int:
         response = self._table.update_item(
             Key=self._key(project_id, run_id),
-            UpdateExpression="ADD scanned_bytes :n",
+            UpdateExpression="ADD scanned_bytes :n" + (f", scanned_{stage} :n" if stage else ""),
             ExpressionAttributeValues={":n": scanned},
             ReturnValues="UPDATED_NEW",
         )
