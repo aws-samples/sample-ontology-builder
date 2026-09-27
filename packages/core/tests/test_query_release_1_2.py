@@ -18,7 +18,7 @@ from knoria_core.query.spec import (
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_query_semantics import column, run, snapshot, table
+from test_query_semantics import column, join, run, snapshot, table
 
 JULY = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
 
@@ -149,3 +149,49 @@ def test_a_snapshot_on_another_table_s_time_axis_is_covered_by_the_days_it_was_t
         (date(2026, 7, 1), 3.0, 1, None),
         (date(2026, 7, 2), 5.0, None, 1),
     ]
+
+
+MEMBERS = table(
+    "s.members",
+    [column("member_id", "string", "identifier"), column("joined_on", "date", "time")],
+    role="dimension",
+    key_columns=["member_id"],
+    key_verified=True,
+)
+ORDERS = table(
+    "s.orders",
+    [column("ordered_on", "date", "time"), column("member_id", "string", "identifier")],
+    newest_date="2026-07-31",
+)
+CALLS = table(
+    "s.calls",
+    [column("called_on", "date", "time"), column("member_id", "string", "identifier")],
+    newest_date="2026-07-31",
+)
+
+
+def test_figures_met_across_tables_are_covered_along_their_own_time_axis_not_a_parent_s_date():
+    shop = snapshot(
+        [MEMBERS, ORDERS, CALLS],
+        [
+            join("s.orders", "s.members", ("member_id", "member_id")),
+            join("s.calls", "s.members", ("member_id", "member_id")),
+        ],
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(table="s.orders", aggregation="count", label="주문"),
+            Measure(table="s.calls", aggregation="count", label="문의"),
+        ],
+        dimensions=[
+            Dimension(table="s.members", column="joined_on", label="가입월", time_grain="month"),
+            Dimension(table="s.orders", column="ordered_on", label="월", time_grain="month"),
+        ],
+        period=JULY,
+    )
+    rows = {"s.members": [("m1", None)], "s.orders": [(date(2026, 7, 1), "m1")], "s.calls": []}
+    # July is covered by the calls' data: none of them is 0, whatever the join month is
+    # (the parts meet on the month written as text).
+    found = [(joined, str(month)[:10], *rest) for joined, month, *rest in run(shop, spec, rows)]
+    assert found == [(None, "2026-07-01", 1, 0)]

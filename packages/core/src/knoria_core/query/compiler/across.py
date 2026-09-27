@@ -300,7 +300,21 @@ def across_query(
             code_columns[d] = coded
     dimension_columns = len(select)
     time_at = [i for i, d in enumerate(spec.dimensions) if d.time_grain]
-    grain = spec.dimensions[time_at[0]].time_grain if time_at else None
+    # The time axis the parts' periods are covered along: the first bucket of a counted
+    # table's time column, not a parent's date bucketed before it (a signup month).
+    axis = next(
+        (
+            i
+            for i in time_at
+            if spec.dimensions[i].table in tables
+            and any(
+                c.name == spec.dimensions[i].column and c.role == "time"
+                for c in snapshot.table(spec.dimensions[i].table).columns
+            )
+        ),
+        None,
+    )
+    grain = spec.dimensions[axis].time_grain if axis is not None else None
     covered = Covered(snapshot, names, grain, spec.period) if grain else None
 
     def figure(at: tuple[Part, int]) -> exp.Expression:
@@ -318,11 +332,11 @@ def across_query(
         # A row of no period (no date) is in no period the data covers.
         buckets = [(spec.dimensions[i], merged(f"d{i}", everyone, len(order))) for i in time_at]
         known = [dated(snapshot, set(tables), buckets)]
-        if covered is not None:
-            along = built[at[0]][1].spec.dimensions[time_at[0]]
+        if covered is not None and axis is not None:
+            along = built[at[0]][1].spec.dimensions[axis]
             bucket = fragment(
                 "try(date(substr(CAST(:r AS VARCHAR), 1, 10)))",
-                r=merged(f"d{time_at[0]}", everyone, len(order)),
+                r=merged(f"d{axis}", everyone, len(order)),
             )
             known.append(exp.not_(exp.Is(this=bucket, expression=exp.Null())))
             known.append(covered.of(at[0][0], along, bucket))
