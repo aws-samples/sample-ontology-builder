@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 
 from pydantic import BaseModel
 
-from knoria_api.questions import QuestionRunner
+from knoria_api.questions import Pins, QuestionRunner, tables_read
 from knoria_core.query.intent import catalog
 from knoria_core.query.shapes import SHAPES, write_probes
 from knoria_core.query.spec import QuerySpec, spec_hash
@@ -26,6 +26,8 @@ class ShapeResult(BaseModel):
     # The QuerySpec it was read as: what a reading that changes between runs changed.
     spec: QuerySpec | None = None
     spec_hash: str = ""
+    # The data clock it was read on (knoria_api.questions.Pins), for a replay.
+    pins: Pins | None = None
 
 
 class ProbeReport(BaseModel):
@@ -61,7 +63,8 @@ def probe(
         if not question:
             return ShapeResult(shape=shape, means=means, outcome="none")
         try:
-            found = runner.ask(project_id, question, snapshot)
+            pins = runner.pin(project_id, snapshot)
+            found = runner.ask(project_id, question, snapshot, pins=pins)
         except Exception as error:  # a throttled model call fails this shape, not the probe
             return ShapeResult(
                 shape=shape,
@@ -84,6 +87,7 @@ def probe(
             rows=len(found.rows),
             spec=found.spec,
             spec_hash=spec_hash(found.spec) if found.spec else "",
+            pins=pins.only(tables_read(found.sql)),
         )
 
     with ThreadPoolExecutor(max_workers=workers) as pool:

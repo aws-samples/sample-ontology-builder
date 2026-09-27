@@ -140,4 +140,93 @@ def test_the_worker_replays_over_a_named_version_and_the_ops_script_prints_it(
         sys.path.pop(0)
     printed = replay_lines(done)
     assert "same spec, different result: 0 of 1" in printed
-    assert "  =   =    =     O  | rows" in printed
+    assert "  =   =    =     O   P  | rows" in printed
+    assert "regressions (pinned, same spec, other SQL or result): 0" in printed
+
+
+def test_a_replay_reads_the_data_clock_the_evaluation_kept_and_an_old_report_says_it_did_not(
+    app, project_id, monkeypatch
+):
+    from datetime import UTC, datetime, timedelta
+
+    from knoria_api import questions as asked
+
+    runner = app.state.question_runner
+    snapshot = runner.snapshot(project_id)
+    table = snapshot.tables[0]
+    dated = table.model_copy(
+        update={
+            "temporal_partition_keys": ["base_dt"],
+            "latest_partition": {"base_dt": "2026-07-29"},
+            "columns": [
+                *table.columns,
+                type(table.columns[0])(
+                    name="base_dt", type="string", role="time", partition_key=True
+                ),
+            ],
+        }
+    )
+    # On the class: a replay reads with a copy of the runner.
+    monkeypatch.setattr(
+        asked.QuestionRunner,
+        "snapshot",
+        lambda *_a, **_k: snapshot.model_copy(update={"tables": [dated]}),
+    )
+    now = datetime(2026, 9, 27, 9, tzinfo=UTC)
+    monkeypatch.setattr(asked, "_now", lambda: now)
+    newest = {"day": "2026-09-26"}
+    ran: list[str] = []
+
+    def query_factory(source, consume):
+        def query(sql):
+            ran.append(sql)
+            if "$partitions" in sql:
+                return QueryResult(["base_dt"], [[newest["day"]]], 0)
+            return QueryResult(["n"], [["3"]], 10)
+
+        return query
+
+    runner.query_factory = query_factory
+    report = evaluated(app, project_id)
+    [case] = report["cases"]
+    assert case["pins"] == {
+        "today": "2026-09-27",
+        "tables": {
+            table.id: {
+                "latest_partition": {"base_dt": "2026-09-26"},
+                "newest_date": None,
+                "too_large": None,
+                "unsized": False,
+            }
+        },
+    }
+    assert "2026-09-26" in case["sql"]
+
+    # A day later the table has a newer partition; the replay reads the kept one, and
+    # measures nothing.
+    now += timedelta(days=1)
+    newest["day"] = "2026-09-27"
+    ran.clear()
+    [again] = replay(runner, project_id, cases_of(report), workers=1).cases
+    assert not any("$partitions" in sql for sql in ran)
+    assert (again.pinned, again.unpinned, again.same_sql, again.same_result) == (
+        True,
+        [],
+        True,
+        True,
+    )
+
+    # A report kept before pins is read on today's clock, and says so.
+    del report["cases"][0]["pins"]
+    replayed = replay(runner, project_id, cases_of(report), workers=1)
+    [old] = replayed.cases
+    assert (old.pinned, old.same_sql) == (False, False)
+    assert "2026-09-27" in old.sql and old.message.startswith("고정값 없는 보고서")
+    assert (replayed.unpinned_cases, replayed.regressions) == (1, 0)
+
+
+def test_a_pinned_case_compiled_to_other_sql_is_counted_as_a_regression(app, project_id):
+    report = evaluated(app, project_id)
+    report["cases"][0]["sql"] = "SELECT 'what an earlier compiler wrote'"
+    replayed = replay(app.state.question_runner, project_id, cases_of(report), workers=1)
+    assert replayed.cases[0].same_sql is False and replayed.regressions == 1

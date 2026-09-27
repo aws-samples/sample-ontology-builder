@@ -1,11 +1,13 @@
 """Spec replay: the QuerySpecs an evaluation kept, compiled again by this release and
 run, each compared with what the report recorded of it.
 
-The model is not asked again: a spec is given as it was (ReplayEngine), so what differs
-is this release's compiler, or the data. A case whose spec hash is the report's but
-whose result is not ("same spec, different result") is what a release after the report
-changed, or what its data did (the SQL says which: the same SQL over other rows is the
-data). Queries read only, each within the question scan limit of the runner.
+The model is not asked again: a spec is given as it was (ReplayEngine), and read on the
+data clock the report kept with it (Pins: the day, each table's newest data), so the
+SQL it compiles to depends on the compiler alone. A pinned case whose spec hash is the
+report's but whose SQL or result is not is a change of this release's code (a result
+alone differing over the same SQL: the rows under it changed). A report kept before
+pins is read on today's clock, and says so. Queries read only, each within the question
+scan limit of the runner.
 """
 
 from concurrent.futures import ThreadPoolExecutor
@@ -15,9 +17,9 @@ from datetime import UTC, date, datetime
 from pydantic import BaseModel
 
 from knoria_api.evaluation import GoldFailed, run_gold
-from knoria_api.questions import QuestionRunner
+from knoria_api.questions import Pins, QuestionRunner, tables_read
 from knoria_core.analysis.athena import QueryResult
-from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.knowledge.model import STORED, KnowledgeSnapshot
 from knoria_core.query.engines import ReplayEngine
 from knoria_core.query.evaluate import normalize, result_digest, same_result
 from knoria_core.query.spec import QuerySpec, spec_hash
@@ -37,6 +39,7 @@ class ReplayCase(BaseModel):
     answer_digest: str = ""
     gold_sql: str = ""
     as_of: date | None = None
+    pins: Pins | None = None
 
 
 class ReplayResult(BaseModel):
@@ -46,6 +49,11 @@ class ReplayResult(BaseModel):
     # The hash the report kept is the spec's now: None when the report kept none.
     same_spec: bool | None = None
     status: str  # the answer's status now, or "no_spec"
+    # Read on the report's data clock; False: the report kept none, read on today's.
+    pinned: bool = False
+    # Tables the SQL now reads that the report's pins do not hold (read as the knowledge
+    # holds them): a compiler reading another table than it did.
+    unpinned: list[str] = []
     sql: str = ""
     same_sql: bool | None = None
     # The result now against the one recorded: by digest, or by its rows' count and
@@ -72,6 +80,20 @@ class ReplayReport(BaseModel):
     @property
     def same_spec_different_result(self) -> int:
         return sum(c.same_spec is not False and c.same_result is False for c in self.cases)
+
+    @property
+    def regressions(self) -> int:
+        """Pinned cases with the report's spec whose SQL or result differs: the code."""
+        return sum(
+            c.pinned
+            and c.same_spec is not False
+            and (c.same_sql is False or c.same_result is False)
+            for c in self.cases
+        )
+
+    @property
+    def unpinned_cases(self) -> int:
+        return sum(not c.pinned and c.status != "no_spec" for c in self.cases)
 
     @property
     def scanned_bytes(self) -> dict[str, int]:
@@ -101,7 +123,12 @@ def _one(
     result.same_spec = result.spec_hash == case.spec_hash if case.spec_hash else None
     try:
         found = runner.ask(
-            project_id, case.question, snapshot, today=case.as_of, engine=ReplayEngine(case.spec)
+            project_id,
+            case.question,
+            snapshot,
+            today=case.as_of,
+            engine=ReplayEngine(case.spec),
+            pins=case.pins,
         )
     except Exception as error:  # one case fails, not the replay
         return result.model_copy(
@@ -119,7 +146,13 @@ def _one(
             "answer_digest": result_digest(rows) if found.status == "answered" else "",
             "answer_rows": len(rows),
             "answer_scanned_bytes": found.scanned_bytes,
-            "message": found.message[:500],
+            "pinned": case.pins is not None,
+            "unpinned": sorted(tables_read(found.sql) - set(case.pins.tables)) if case.pins else [],
+            "message": (
+                found.message
+                if case.pins
+                else f"고정값 없는 보고서: 오늘과 지금의 최신 데이터로 읽었습니다. {found.message}"
+            ).strip()[:500],
         }
     )
     if not case.gold_sql.strip():
@@ -163,21 +196,26 @@ def cases_of(report: dict, gold: dict[str, str] | None = None) -> list[ReplayCas
     for item in report.get("cases") or []:
         found.append(
             ReplayCase.model_validate(
-                {**item, "gold_sql": item.get("gold_sql") or (gold or {}).get(item["id"], "")}
+                {**item, "gold_sql": item.get("gold_sql") or (gold or {}).get(item["id"], "")},
+                context=STORED,
             )
         )
     for shape in report.get("shapes") or []:
         if shape.get("question"):
             answered = shape.get("outcome") == "held"
             found.append(
-                ReplayCase(
-                    id=shape["shape"],
-                    question=shape["question"],
-                    spec=shape.get("spec"),
-                    spec_hash=shape.get("spec_hash", ""),
-                    sql=shape.get("sql", ""),
-                    status="answered" if answered else "",
-                    answer_rows=shape.get("rows", 0),
+                ReplayCase.model_validate(
+                    {
+                        "id": shape["shape"],
+                        "question": shape["question"],
+                        "spec": shape.get("spec"),
+                        "spec_hash": shape.get("spec_hash", ""),
+                        "sql": shape.get("sql", ""),
+                        "status": "answered" if answered else "",
+                        "answer_rows": shape.get("rows", 0),
+                        "pins": shape.get("pins"),
+                    },
+                    context=STORED,
                 )
             )
     return found

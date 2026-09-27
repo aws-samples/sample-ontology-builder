@@ -424,7 +424,7 @@ def _write() -> dict[str, Any]:
         OntopRun,
         Question,
     )
-    from knoria_api.questions import QuestionRunner
+    from knoria_api.questions import Pins, QuestionRunner, TablePin
     from knoria_api.source_store import DynamoSourceRepository, Source, catalog_key, save_catalog
     from knoria_api.verified_store import DynamoVerifiedRepository, VerifiedQuery
     from knoria_core.analysis.interpret import InterpretationResult, Issue
@@ -722,6 +722,13 @@ def _write() -> dict[str, Any]:
         gold_sql="SELECT 1",
         answer_digest="fedcba9876543210",
         gold_digest="fedcba9876543210",
+        pins=Pins(
+            today=date(2026, 9, 20),
+            tables={
+                "game.payments": TablePin(latest_partition={"dt": "2026-09-19"}),
+                "game.daily_users": TablePin(newest_date="2026-09-19", too_large=None),
+            },
+        ),
         gold_rows=1,
         answer_rows=1,
         gold_sample=[["1"]],
@@ -735,7 +742,11 @@ def _write() -> dict[str, Any]:
     artifacts.put_json(
         evaluation,
         EvaluationReport(
-            project_id=PROJECT, knowledge_version=active.version, started_at=AT, cases=[case]
+            project_id=PROJECT,
+            knowledge_version=active.version,
+            started_at=AT,
+            cases=[case],
+            paths=["queryspec", "direct"],
         ).model_dump_json(),
     )
 

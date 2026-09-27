@@ -4503,6 +4503,10 @@ export interface components {
              * @default false
              */
             forced: boolean;
+            /** Comparison */
+            comparison?: {
+                [key: string]: unknown;
+            } | null;
         } & {
             [key: string]: unknown;
         };
