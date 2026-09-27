@@ -624,6 +624,8 @@
 | c1fc002(얇은 스케치 정확 조회 시도)를 닫음 | p12-link가 이름 게이트와 측정을 붙여 같은 일을 한다. linkbench의 알려진 한계 테스트가 recall 0 → 1.0, precision 1.0 | – |
 | 스케치를 컬럼마다 가장 낮은 해시 4,096개로 자르고, 쿼리 하나에 컬럼 11개까지(p12-sketch-cap) | 사용자 테이블의 스케치가 행 상한 50,000에서 조용히 잘려(기기 id 컬럼 둘이 42,685행) 그 테이블로 가는 참조가 모두 절반만 포함으로 읽혔다. 정정: 스케치 컬럼이 11개를 넘는 테이블은 묶음 수만큼 다시 스캔한다("스캔이 늘지 않음"은 틀림). 다음 분석에서 테이블별 묶음 수와 추가 바이트를 잰다. 크면 Athena 출력 파일(S3)을 직접 읽어 한 번에 | 21891e0 되돌림 |
 | 분석 경로의 쿼리는 행 상한에서 잘리면 실패한다(QueryResult.truncated, QueryTruncated) | 프로필, 링크, 게시(lag·검증), 최신 파티션 측정: 조용히 부분인 값보다 시끄러운 실패. 질문 경로는 LIMIT n+1로 이미 잘림을 안다 | – |
+| CSV v9 승격(21:26Z). 조인 v6과 같음, 지표 74 → 81 | compare-versions 3쌍 QuerySpec 평균 30.67 대 30.67(Ontop 제외), 뒤집힌 케이스는 v6끼리도 뒤집히는 것, 3/3 → 0/3 없음. 승격 뒤 graph_loaded, mapping v0009, Ontop 포함 N=3 QuerySpec 32/30/31 | `promote project-9546a7b3cec4 6` |
+| 정정: CSV v9 승격 사유의 "81 valid"는 틀렸다. 유효 지표는 79/81 | 결정 기록은 고치지 않고 이 줄을 덧붙인다 | – |
 | 재분석 후보를 승격한 뒤 되돌리는 명령(미리 적어 둠) | 승격은 바꾼 버전을 기록해, 그 버전을 다시 promote하면 된다 | `uv run python scripts/knoria_ops.py promote project-316b2e59f80a 22 --reason "rollback: candidate reverted"`, `... promote project-9546a7b3cec4 6 --reason "rollback: candidate reverted"`. 그 사이 다른 버전이 발행됐으면 `--force` 전에 diff-versions로 확인 |
 
 ### 사용자 전달 사항
