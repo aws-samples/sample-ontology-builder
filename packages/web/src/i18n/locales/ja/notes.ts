@@ -10,6 +10,9 @@ export default {
     column: '{{column}}',
     latest: '{{whose}}で最も遅い{{table}}の{{column}}',
     earliest: '{{whose}}で最も早い{{table}}の{{column}}',
+    none: '{{table}}に{{conditions}}の行がないため、基準時点（{{column}}）が見つかりませんでした。条件の値をカタログで確認して答え直してください。',
+    none_any:
+      '{{table}}に{{column}}の値がある行がないため、基準時点が見つかりませんでした。別の基準日で答え直してください。',
   },
   span: {
     before: '{{anchor}}の{{low}}日前まで',

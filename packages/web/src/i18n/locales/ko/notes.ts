@@ -19,6 +19,9 @@ export default {
     column: '{{column}}',
     latest: '{{whose}} 가장 늦은 {{table}}의 {{column}}',
     earliest: '{{whose}} 가장 이른 {{table}}의 {{column}}',
+    none: '{{table}}에서 {{conditions}}인 행이 없어 기준 시점({{column}})을 찾지 못했습니다. 조건의 값을 카탈로그에서 확인하고 다시 답하세요.',
+    none_any:
+      '{{table}}에 {{column}} 값이 있는 행이 없어 기준 시점을 찾지 못했습니다. 다른 기준 날짜로 다시 답하세요.',
   },
   span: {
     before: '{{anchor}} 전 {{low}}일',

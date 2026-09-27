@@ -10,6 +10,9 @@ export default {
     column: '{{column}}',
     latest: 'the latest {{column}} of {{table}} ({{whose}})',
     earliest: 'the earliest {{column}} of {{table}} ({{whose}})',
+    none: 'No row of {{table}} is {{conditions}}, so no reference date ({{column}}) was found. Check the values of the conditions in the catalog and answer again.',
+    none_any:
+      'No row of {{table}} has a {{column}}, so no reference date was found. Answer again with another reference date.',
   },
   span: {
     before: 'within {{low}} days before {{anchor}}',
