@@ -4,7 +4,7 @@ import re
 from collections import defaultdict
 from datetime import UTC, datetime
 
-from knoria_core.analysis.interpret import ColumnMeaning, InterpretationResult
+from knoria_core.analysis.interpret import ColumnMeaning, InterpretationResult, TableInterpretation
 from knoria_core.analysis.link import (
     DATE_SHARE,
     Axis,
@@ -75,6 +75,17 @@ def _measured(column: ColumnProfile) -> frozenset[str]:
     """The column's "no value" marker as its profile measures it."""
     marker = no_value_marker(column)
     return frozenset({marker.value}) if marker else frozenset()
+
+
+def _table_label(meaning: TableInterpretation | None, name: str) -> str:
+    """The table's short name: the model's, else the name before a description's dash
+    ("매출 거래 — ..."), else the table's own name, never a description's sentence."""
+    if meaning is None:
+        return ""
+    if meaning.label:
+        return meaning.label
+    head, dash, _ = meaning.description.partition(" — ")
+    return head if dash and head else name
 
 
 def label_column(
@@ -244,7 +255,7 @@ def assemble(
                 source_id=source_id,
                 database=source_table.database,
                 name=source_table.name,
-                label=(meaning.label or meaning.description.split(" — ")[0]) if meaning else "",
+                label=_table_label(meaning, source_table.name),
                 description=meaning.description if meaning else source_table.description,
                 role=meaning.role if meaning else "other",
                 grain=meaning.grain if meaning else "",
