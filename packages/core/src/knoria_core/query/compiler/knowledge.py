@@ -25,6 +25,40 @@ from knoria_core.sqltree import column as col
 _SHORT_LABEL = 24
 
 
+# The fields of a spec that name a table (database.table), by the model that holds them;
+# `table` is one wherever it is a field.
+_TABLE_FIELDS = {
+    "RowsIn": ("subject",),
+    "DatePoint": ("per",),
+    "Window": ("per",),
+    "During": ("per",),
+}
+
+
+def refuse_unknown_tables(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
+    """Every table the spec names is one the knowledge holds (an inner query's rows are
+    `over`): a name it does not hold is refused, not looked up and missed."""
+    known = {t.id for t in snapshot.tables} | ({"over"} if spec.over is not None else set())
+
+    def walk(value: object) -> None:
+        if isinstance(value, BaseModel):
+            names = ("table", *_TABLE_FIELDS.get(type(value).__name__, ()))
+            for name in type(value).model_fields:
+                inner = getattr(value, name)
+                if name in names and isinstance(inner, str) and inner and inner not in known:
+                    raise CompileError(
+                        f"없는 테이블 {inner}입니다. 카탈로그의 테이블(database.table)만 씁니다."
+                    )
+                walk(inner)
+        elif isinstance(value, list):
+            for inner in value:
+                walk(inner)
+
+    # What the spec says about its words (the terms it used, assumed or asks about) names
+    # no table it reads.
+    walk(spec.model_copy(update={"used_terms": [], "assumed_terms": [], "clarify": None}))
+
+
 def metric_of(snapshot: KnowledgeSnapshot, measure: Measure) -> MetricKnowledge | None:
     return None if measure.metric is None else metric_by_id(snapshot, measure.metric)
 
