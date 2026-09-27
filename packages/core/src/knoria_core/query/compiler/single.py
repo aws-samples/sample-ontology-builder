@@ -599,16 +599,22 @@ class OneTable:
         self.where += inherited_exclusion_conditions(
             self.snapshot, base, self.rows.alias, self.names
         )
-        for inherited in rules.inherited:
+        # Each table whose rule reaches these rows, a grandparent's too, said once.
+        reached = list(rules.inherited)
+        while reached:
+            inherited = reached.pop(0)
             if inherited.hidden:
                 continue
+            reached += inherited.above
             parent = inherited.parent
             rule = ", ".join(
                 f"{c.label or c.name} = {c.excludes_rows_when}"
                 for c in parent.columns
                 if c.excludes_rows_when is not None
             )
-            self.notes.append(note("rows.inherited", table=parent.label or parent.name, rule=rule))
+            said = note("rows.inherited", table=parent.label or parent.name, rule=rule)
+            if rule and said not in self.notes:
+                self.notes.append(said)
         if rules.hidden:
             # Applied all the same: what the person may not see is not named.
             self.notes.append(note("rows.hidden_rule"))

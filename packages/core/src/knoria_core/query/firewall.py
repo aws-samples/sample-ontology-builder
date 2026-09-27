@@ -572,19 +572,22 @@ def _rules_seen(whole: KnowledgeSnapshot, seen: dict[str, TableKnowledge]) -> di
         table = seen.get(table_id)
         return table is not None and set(columns) <= {c.name for c in table.columns}
 
+    def marked(i: Inherited, child_id: str) -> Inherited:
+        marks = [c.name for c in i.parent.columns if c.excludes_rows_when is not None]
+        aligned = list(i.join.aligned_on or ())
+        child = [c for c, _ in i.join.pairs] + aligned[:1]
+        parent = [p for _, p in i.join.pairs] + [c for c, _ in i.join.parent_conditions]
+        parent += aligned[1:]
+        hidden = not (shows(child_id, *child) and shows(i.parent.id, *parent, *marks))
+        above = tuple(marked(a, i.parent.id) for a in i.above)
+        return Inherited(i.join, i.parent, hidden, above)
+
     found = {}
     for table in whole.tables:
         if table.id not in seen:
             continue
         rules = row_rules(whole, table)
         own = tuple((c, not shows(table.id, c.name)) for c, _ in rules.own)
-        inherited = []
-        for i in rules.inherited:
-            marks = [c.name for c in i.parent.columns if c.excludes_rows_when is not None]
-            aligned = list(i.join.aligned_on or ())
-            child = [c for c, _ in i.join.pairs] + aligned[:1]
-            parent = [p for _, p in i.join.pairs] + aligned[1:]
-            hidden = not (shows(table.id, *child) and shows(i.parent.id, *parent, *marks))
-            inherited.append(Inherited(i.join, i.parent, hidden))
-        found[table.id] = TableRules(own, tuple(inherited))
+        inherited = tuple(marked(i, table.id) for i in rules.inherited)
+        found[table.id] = TableRules(own, inherited)
     return found
