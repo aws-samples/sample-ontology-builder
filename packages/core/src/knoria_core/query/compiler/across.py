@@ -240,7 +240,9 @@ def across_query(
                 "windows": windows,
             }
         )
-        table = OneTable(snapshot, side, part, names, part=True, divided=divided[(part, date)])
+        table = OneTable(
+            snapshot, side, part, names, part=True, divided=divided[(part, date)], question=spec
+        )
         built[(part, date)] = (table.build(), table)
         notes.extend(n for n in table.notes if n not in notes)
 

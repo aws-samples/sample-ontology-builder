@@ -882,8 +882,13 @@ class Presence:
             # question reads every one of that table (D4: a series along it, the table's
             # own figures read along the time axis).
             t = data.table(other)
-            time = snapshot_day(t) or meant_date(t)[0]
-            return pinned_rows(data, other, None, _bucketed(ctx, other, time))
+            if other in ctx.figure_tables:
+                time = snapshot_day(t) or meant_date(t)[0]
+                return pinned_rows(data, other, None, _bucketed(ctx, other, time))
+            own = frozenset(
+                d.column for d in ctx.spec.dimensions if d.time_grain and d.table == other
+            )
+            return pinned_rows(data, other, None, own)
         t = data.table(other)
         on = snapshot_day(t)
         if on is None:
