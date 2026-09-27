@@ -13,6 +13,8 @@ shown. What the rows are read over is decided here once:
   each inside its own aggregate when they do not.
 """
 
+from typing import Literal
+
 from knoria_core.query.plan.bound import (
     BoundColumn,
     BoundDimension,
@@ -162,33 +164,34 @@ def _days(spec: BoundSpec, times: list[BoundColumn], keys: list[GrainKey]) -> Da
 
 
 def _partition(
-    spec: BoundSpec, scan: Scan, times: list[BoundColumn], keys: list[GrainKey]
-) -> Filter | None:
-    """The partitions read, said by a node: pinned, ranged by the period, or all."""
-    table = scan.table
+    spec: BoundSpec, rows: Plan, days: DaySelection, times: list[BoundColumn], keys: list[GrainKey]
+) -> tuple[Plan, bool]:
+    """The partitions read, said by a node over `rows`: pinned, ranged by the period, or
+    all; and whether that range is the period itself."""
+    table = spec.tables[0]
     if not table.partition_keys:
-        return None
+        return rows, False
     key = table.partition_keys[0]
     period = spec.period
-    if isinstance(scan.days, Within) or (period is not None and [t.name for t in times] == [key]):
+    reason: Literal["series", "period_elsewhere", "no_newest"]
+    if isinstance(days, Within) or (period is not None and [t.name for t in times] == [key]):
         assert period is not None
-        column = bound_column(table.knowledge, key)
-        predicate = InPeriod(column, period.start, period.end)
-        return Filter(
-            input=scan, predicate=predicate, scope="partition", source=frozenset({"period"})
-        )
+        ranged = InPeriod(bound_column(table.knowledge, key), period.start, period.end)
+        source = frozenset({"period"})
+        return Filter(input=rows, predicate=ranged, scope="partition", source=source), True
     if period is not None:
         reason = "period_elsewhere"
-    elif isinstance(scan.days, Each) or (
+    elif isinstance(days, Each) or (
         table.day_key is None and any(k.grain and not k.column.via for k in keys)
     ):
         reason = "series"
     elif table.latest:
         values = tuple((bound_column(table.knowledge, k), v) for k, v in table.latest)
-        return Filter(input=scan, predicate=Pin(table, values), scope="partition")
+        return Filter(input=rows, predicate=Pin(table, values), scope="partition"), False
     else:
         reason = "no_newest"
-    return Filter(input=scan, predicate=EveryPartition(table, reason), scope="partition")
+    every = EveryPartition(table, reason)
+    return Filter(input=rows, predicate=every, scope="partition"), False
 
 
 def _empty(
@@ -302,14 +305,7 @@ def plan_single(spec: BoundSpec) -> Plan:
     )
     for chain in _chains(spec, keys):
         plan = JoinN1(input=plan, via=chain)
-    partition = _partition(spec, Scan(table=table, days=days), times, keys)
-    if partition is not None:
-        plan = Filter(
-            input=plan,
-            predicate=partition.predicate,
-            scope="partition",
-            source=partition.source,
-        )
+    plan, partition_period = _partition(spec, plan, days, times, keys)
     for rule in spec.rules_of(table.id):
         plan = Filter(input=plan, predicate=rule, scope="rule", hidden=rule.hidden)
     for path, predicate in spec.filters:
@@ -320,7 +316,6 @@ def plan_single(spec: BoundSpec) -> Plan:
             plan = Filter(
                 input=plan, predicate=predicate, scope="row", source=frozenset({alone.source})
             )
-    partition_period = isinstance(partition.predicate, InPeriod) if partition else False
     apart = len(times) > 1
     if spec.period is not None and not partition_period:
         period = spec.period
