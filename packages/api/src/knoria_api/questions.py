@@ -393,8 +393,14 @@ class QuestionRunner:
             due = {t.id for t in snapshot.tables if _due(kept.get(t.id), snapshot.version)}
             if not due:
                 return kept
+            # What profiling each table scanned, as kept for this version of the knowledge.
+            profiled = {
+                t: e["profiled"]["bytes"]
+                for t, e in kept.items()
+                if t in due and e.get("profiled", {}).get("version") == snapshot.version
+            }
             try:
-                measured = self._measure_newest(project_id, due)
+                measured = self._measure_newest(project_id, due, profiled)
             except Exception:
                 log.warning("newest data of project %s not measured", project_id, exc_info=True)
                 measured = {t: {"failed": True} for t in due}
@@ -406,8 +412,17 @@ class QuestionRunner:
                 entry = {
                     "version": snapshot.version,
                     "measured_at": now.isoformat(),
-                    **{k: got[k] for k in ("failed", "scanned_bytes", "too_large") if k in got},
+                    **{
+                        k: got[k]
+                        for k in ("failed", "scanned_bytes", "too_large", "unsized")
+                        if k in got
+                    },
                 }
+                if "profiled_bytes" in got:
+                    entry["profiled"] = {
+                        "version": snapshot.version,
+                        "bytes": got["profiled_bytes"],
+                    }
                 if day := _newer_day(before.get("date"), got.get("date"), today):
                     entry["date"] = day
                 if found := _newer_partition(before.get("partition"), got.get("partition"), today):
@@ -417,9 +432,14 @@ class QuestionRunner:
                 self.artifacts.put_json(key, json.dumps({"tables": kept}))
             return kept
 
-    def _measure_newest(self, project_id: str, only: set[str]) -> dict[str, dict[str, Any]]:
+    def _measure_newest(
+        self, project_id: str, only: set[str], profiled: dict[str, int | None]
+    ) -> dict[str, dict[str, Any]]:
         """table -> the newest data of each table in `only`: its `partition` or `date`, the
-        bytes that scanned, `failed` or, for a table too large to scan, `too_large`."""
+        bytes that scanned, or `failed`. A table with no dated partition is scanned only
+        when profiling it scanned no more than NEWEST_DAY_MAX_SCAN (`profiled_bytes`, read
+        from its profile unless `profiled` holds it): else `too_large`, or `unsized`
+        when no profile says."""
         whole = self.snapshot(project_id)
         run = self.sql_runner(project_id, whole)
         timed = {
@@ -485,12 +505,17 @@ class QuestionRunner:
             )
             if column is None:
                 return {}
-            size = self._profiled_bytes(whole, table)
-            if size is not None and size > NEWEST_DAY_MAX_SCAN:
+            size = (
+                profiled[table.id] if table.id in profiled else self._profiled_bytes(whole, table)
+            )
+            if size is None:
+                log.info("newest day of %s not measured: no profile says its size", table.id)
+                return {"unsized": True, "profiled_bytes": None}
+            if size > NEWEST_DAY_MAX_SCAN:
                 log.info(
                     "newest day of %s not measured: its profile scanned %d bytes", table.id, size
                 )
-                return {"too_large": size}
+                return {"too_large": size, "profiled_bytes": size}
             day = as_day(table, column, col(None, column))
             latest = exp.cast(exp.Max(this=day), "VARCHAR", dialect="trino")
             sql = render(
@@ -505,7 +530,11 @@ class QuestionRunner:
                 return {"failed": True}
             log.info("newest day of %s measured: %d bytes scanned", table.id, result.scanned_bytes)
             found = result.rows[0][0] if result.rows and result.rows[0] else None
-            return {"scanned_bytes": result.scanned_bytes, **({"date": found} if found else {})}
+            return {
+                "scanned_bytes": result.scanned_bytes,
+                "profiled_bytes": size,
+                **({"date": found} if found else {}),
+            }
 
         def newest(table: TableKnowledge) -> tuple[str, dict[str, Any]]:
             return table.id, newest_partition(table) if table.latest_partition else newest_day(
@@ -523,7 +552,11 @@ class QuestionRunner:
                 snapshot.project_id, table.source_id, run, table.database, table.name
             )
             with contextlib.suppress(Exception):  # another source's run
-                return int(json.loads(self.artifacts.get_json(key))["scanned_bytes"])
+                profile = json.loads(self.artifacts.get_json(key))
+                # A profile that failed read nothing of the table: it says no size.
+                if profile.get("status") in {"profiled", "partial"}:
+                    return int(profile["scanned_bytes"])
+                return None
         return None
 
     def later(
@@ -659,20 +692,23 @@ def _with_newest(
 def _with_unmeasured(
     found: Answer, snapshot: KnowledgeSnapshot, newest: dict[str, dict[str, Any]]
 ) -> Answer:
-    """`found`, saying which table it read had its newest day not measured, too large."""
+    """`found`, saying which table it read had its newest day not measured: too large,
+    or of a size no profile says."""
     try:
         read = read_only_tables(found.sql) if found.sql else set()
     except NotReadOnly:
         return found
-    said = [
-        note(
-            "period.newest_unmeasured",
-            table=table.label or table.name,
-            size=str(round(newest[table.id]["too_large"] / 1024**3)),
-        )
-        for table in snapshot.tables
-        if table.id in read and newest.get(table.id, {}).get("too_large")
-    ]
+    said = []
+    for table in snapshot.tables:
+        entry = newest.get(table.id, {})
+        if table.id not in read:
+            continue
+        name = table.label or table.name
+        if entry.get("too_large"):
+            size = str(round(entry["too_large"] / 1024**3))
+            said.append(note("period.newest_unmeasured", table=name, size=size))
+        elif entry.get("unsized"):
+            said.append(note("period.newest_unsized", table=name))
     return found.model_copy(update={"notes": [*found.notes, *said]}) if said else found
 
 

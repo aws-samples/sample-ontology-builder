@@ -1288,3 +1288,67 @@ def test_partition_values_written_two_ways_are_ordered_by_the_time_they_name(
     assert read.tables[0].latest_partition == {"base_dt": "2026-09-30"}
     [sql] = table.sql
     assert "ORDER BY REGEXP_REPLACE(" in sql
+
+
+def test_a_table_of_unknown_size_is_not_scanned_and_the_answer_says_so(
+    app, client, project_id, as_user, model, source_queries
+):
+    connected(client, project_id, as_user)
+    runner = app.state.question_runner
+    snapshot = runner.snapshot(project_id)
+    table = undated(snapshot.tables[0], snapshot.tables[0].name)
+    # No analysis run keeps a profile of it: how much finding its newest day reads is unknown.
+    unprofiled = snapshot.model_copy(update={"tables": [table], "analysis_runs": []})
+    runner.snapshot = lambda *_a, **_k: unprofiled
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
+    source_queries.sql.clear()
+
+    found = ask(client, project_id, as_user("alice")).json()
+    assert found["status"] == "answered"
+    assert not any("max(" in sql.lower() for sql in source_queries.sql)
+    assert [n["code"] for n in found["answer"]["notes"] if "newest" in n["code"]] == [
+        "period.newest_unsized"
+    ]
+
+
+def test_a_table_s_profile_is_read_once_a_knowledge_version(
+    app, client, project_id, as_user, source_queries, monkeypatch
+):
+    from datetime import UTC, datetime, timedelta
+
+    from knoria_api import questions as asked
+    from knoria_core.analysis.athena import QueryResult
+
+    connected(client, project_id, as_user)
+    runner = app.state.question_runner
+    snapshot = runner.snapshot(project_id)
+    table = undated(snapshot.tables[0], snapshot.tables[0].name)
+    current = {"snapshot": snapshot.model_copy(update={"tables": [table]})}
+    runner.snapshot = lambda *_a, **_k: current["snapshot"]
+    store, read = runner.artifacts, []
+
+    class Counted:
+        def get_json(self, key):
+            if "/profiles/" in key:
+                read.append(key)
+            return store.get_json(key)
+
+        def put_json(self, key, body):
+            store.put_json(key, body)
+
+    runner.artifacts = Counted()
+    source_queries.result = QueryResult(["newest"], [["2026-09-26"]], 0)
+    now = datetime(2026, 9, 27, 9, tzinfo=UTC)
+    monkeypatch.setattr(asked, "_now", lambda: now)
+
+    def newest():
+        return runner.with_newest(project_id, runner.snapshot(project_id)).tables[0].newest_date
+
+    assert newest() == "2026-09-26" and len(read) == 1
+    now += timedelta(hours=2)
+    assert newest() == "2026-09-26" and len(read) == 1
+    current["snapshot"] = current["snapshot"].model_copy(
+        update={"version": current["snapshot"].version + 1}
+    )
+    now += timedelta(hours=2)
+    assert newest() == "2026-09-26" and len(read) == 2
