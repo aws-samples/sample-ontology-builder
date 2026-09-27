@@ -7,6 +7,7 @@ from collections import deque
 from datetime import date
 from typing import NamedTuple
 
+from pydantic import BaseModel
 from sqlglot import exp
 
 from knoria_core.knowledge.model import (
@@ -15,8 +16,9 @@ from knoria_core.knowledge.model import (
     MetricKnowledge,
     TableKnowledge,
 )
-from knoria_core.knowledge.sql import condition
+from knoria_core.knowledge.sql import NEGATIVE, condition
 from knoria_core.query.compiler.result import CompileError
+from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Condition, Measure, Period, QuerySpec
 from knoria_core.sqltree import column as col
 
@@ -465,3 +467,45 @@ def own_name(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> str | N
         j.parent_table == table_id and column in dict(j.pairs).values() for j in snapshot.joins
     )
     return table.names.get(column) if keyed else None
+
+
+def may_be_empty(table: TableKnowledge, column: str) -> bool:
+    """Whether rows may hold no value in `column`: any but a dated partition's or a
+    verified key's."""
+    found = next((c for c in table.columns if c.name == column), None)
+    if found is None or found.partition_key or column in table.temporal_partition_keys:
+        return False
+    return not (table.key_verified and column in table.key_columns)
+
+
+def kept_without_value(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Note]:
+    """What each "is not" condition of the question keeps: the rows with no value in its
+    column, which are not the value either."""
+    found: list[Condition] = []
+
+    def walk(value: object) -> None:
+        if isinstance(value, Condition):
+            found.append(value)
+        elif isinstance(value, BaseModel):
+            for field in type(value).model_fields:
+                walk(getattr(value, field))
+        elif isinstance(value, list):
+            for inner in value:
+                walk(inner)
+
+    walk(spec)
+    tables = {t.id: t for t in snapshot.tables}
+    notes: list[Note] = []
+    for c in found:
+        table = tables.get(c.table)
+        if c.op not in NEGATIVE or table is None or not may_be_empty(table, c.column):
+            continue
+        said = note(
+            "filter.null_kept",
+            column=column_label(snapshot, c.table, c.column),
+            op=c.op,
+            value=", ".join(c.value) if isinstance(c.value, list) else c.value,
+        )
+        if said not in notes:
+            notes.append(said)
+    return notes

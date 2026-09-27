@@ -3,20 +3,27 @@ login, a first purchase), each step reached after the one before it; the steps' 
 may lie in different tables (a sign-up among the players, a purchase among purchases).
 
 A subject reaches the first step at its first row there, and each step after at its
-first row since it reached the one before (a later row than that one when the step is
-the same again: a second purchase); a row only before the step before is not reached
-in order. Each table's rules and
-the question's period hold for its rows, as for any figure.
+first row since it reached the one before; a row only before the step before is not
+reached in order. A step that is an earlier one again (a second purchase, a view after
+a signup after a view) is a later row than that step's, so one row is never two steps.
+A step written as a day (a DATE) is reached on the day of the step before, and not
+before it. Each table's rules and the question's period hold for its rows, as for any
+figure.
 """
 
 from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.knowledge.sql import condition, exclusions, inherited_exclusion_conditions
+from knoria_core.knowledge.sql import (
+    column_type,
+    condition,
+    exclusions,
+    inherited_exclusion_conditions,
+)
 from knoria_core.query.compiler.dates import as_time, within
 from knoria_core.query.compiler.knowledge import has_column, table_label
 from knoria_core.query.compiler.result import Compiled, CompileError
-from knoria_core.query.notes import note
+from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import QuerySpec
 from knoria_core.sqltree import (
     Names,
@@ -49,7 +56,11 @@ def compile_funnel(snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names) -
         )
     ctes: list[tuple[str, exp.Select]] = []
     used: list[str] = []
-    before: tuple[str, str, str] | None = None  # (the step before's CTE, its table, filters)
+    notes: list[Note] = []
+    # Each step's CTE, by the rows it reads (its table and filters): the latest one.
+    seen: dict[tuple[str, str], str] = {}
+    prior: str | None = None  # the step before's CTE
+    prior_by_day = True
     for step in funnel.steps:
         table = snapshot.table(step.table or funnel.table)
         subject = step.subject or funnel.subject
@@ -80,24 +91,37 @@ def compile_funnel(snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names) -
             where.append(within(table, alias, time, spec.period.start, spec.period.end))
         # Times of every table compared alike, as timestamps.
         moment = as_time(table, time, col(alias, time))
+        by_day = column_type(table, time).lower() == "date"
         key = cast(col(alias, subject), "VARCHAR")
-        reached = exp.select(
-            exp.alias_(key, "k"), exp.alias_(fragment("min(:m)", m=moment), "s")
-        ).from_(table_ref(table.database, table.name, alias))
+        first = fragment("min(:m)", m=moment)
         name = names("f")
-        said = repr(sorted((c.table, c.column, c.op, str(c.value)) for c in step.filters))
-        if before is not None:
-            prior, prior_table, prior_filters = before
-            # Reached after the step before: its first row since, a later one than that
-            # step's own row when it is the same step again (a second purchase).
-            again = prior_table == table.id and prior_filters == said
-            after = (exp.GT if again else exp.GTE)(this=moment.copy(), expression=col(prior, "s"))
-            reached = reached.join(
-                exp.to_table(prior),
-                on=all_of([exp.EQ(this=key.copy(), expression=col(prior, "k")), after]),
-            )
+        rows = (table.id, repr(sorted((c.column, c.op, str(c.value)) for c in conditions)))
+        # Each CTE joined, and on what: the step before, and the earlier step it repeats.
+        joins: dict[str, list[exp.Expression]] = {}
+        if prior is not None:
+            if by_day and not prior_by_day:
+                # A day's row is on the day of the step before, if not after its time:
+                # reached then, never before it.
+                since = fragment("CAST(:s AS DATE)", s=col(prior, "s"))
+                after = exp.GTE(this=cast(col(alias, time), "DATE"), expression=since)
+                first = fragment("greatest(:f, min(:s))", f=first, s=col(prior, "s"))
+                notes.append(note("funnel.same_day", step=step.label))
+            else:
+                after = exp.GTE(this=moment.copy(), expression=col(prior, "s"))
+            joins[prior] = [exp.EQ(this=key.copy(), expression=col(prior, "k")), after]
+        again = seen.get(rows)
+        if again is not None:
+            # The same rows as an earlier step: a later row than that step's own.
+            joins.setdefault(again, [exp.EQ(this=key.copy(), expression=col(again, "k"))])
+            joins[again].append(exp.GT(this=moment.copy(), expression=col(again, "s")))
+        reached = exp.select(exp.alias_(key, "k"), exp.alias_(first, "s")).from_(
+            table_ref(table.database, table.name, alias)
+        )
+        for cte, on in joins.items():
+            reached = reached.join(exp.to_table(cte), on=all_of(on))
         ctes.append((name, reached.where(all_of(where)).group_by(number(1))))
-        before = (name, table.id, said)
+        seen[rows] = prior = name
+        prior_by_day = by_day
         used.append(table_label(snapshot, table.id))
     counts = (
         exp.union(
@@ -131,6 +155,6 @@ def compile_funnel(snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names) -
     return Compiled(
         sql=render(query),
         base_table=funnel.table,
-        notes=[note("funnel.steps", tables=tables)],
+        notes=[note("funnel.steps", tables=tables), *notes],
         labels=["순서", "단계", counted, "첫 단계 대비"],
     )
