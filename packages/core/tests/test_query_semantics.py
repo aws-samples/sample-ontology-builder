@@ -1115,3 +1115,118 @@ def test_distinct_subjects_of_a_snapshot_over_days_are_the_subjects_of_any_day()
         period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
     )
     assert run(SNAP, spec, SNAP_ROWS) == [(2,)]
+
+
+EVENTS = table(
+    "f.events",
+    [
+        column("at", "timestamp", "time"),
+        column("user_id", "string", "identifier"),
+        column("name", "string", "code"),
+    ],
+)
+EVENTED = snapshot([EVENTS])
+
+
+def _funnel(*names):
+    from knoria_core.query.spec import Funnel, Step
+
+    return QuerySpec(
+        answerable=True,
+        funnel=Funnel(
+            table="f.events",
+            subject="user_id",
+            time="at",
+            steps=[
+                Step(label=n, filters=[Condition(table="f.events", column="name", op="=", value=n)])
+                for n in names
+            ],
+        ),
+    )
+
+
+def test_a_funnel_step_is_reached_by_its_first_row_after_the_step_before():
+    rows = {
+        "f.events": [
+            # u1 viewed before signing up, then again after: it reaches every step.
+            (datetime(2026, 7, 1, 9), "u1", "view"),
+            (datetime(2026, 7, 1, 10), "u1", "signup"),
+            (datetime(2026, 7, 1, 11), "u1", "view"),
+            (datetime(2026, 7, 1, 12), "u1", "purchase"),
+            (datetime(2026, 7, 1, 10), "u2", "signup"),
+            (datetime(2026, 7, 1, 11), "u2", "view"),
+            (datetime(2026, 7, 1, 12), "u2", "purchase"),
+            # u3 bought before signing up and never after: it stops at the sign-up.
+            (datetime(2026, 7, 1, 8), "u3", "purchase"),
+            (datetime(2026, 7, 1, 10), "u3", "signup"),
+        ]
+    }
+    got = run(EVENTED, _funnel("signup", "view", "purchase"), rows)
+    assert [row[2] for row in got] == [3, 2, 2]
+
+
+def test_a_step_repeating_the_one_before_is_another_row_after_it():
+    rows = {
+        "f.events": [
+            (datetime(2026, 7, 1, 10), "u1", "purchase"),
+            (datetime(2026, 7, 2, 10), "u1", "purchase"),  # a second purchase
+            (datetime(2026, 7, 1, 10), "u2", "purchase"),  # one only
+        ]
+    }
+    got = run(EVENTED, _funnel("purchase", "purchase"), rows)
+    assert [row[2] for row in got] == [2, 1]
+
+
+def test_a_funnel_refuses_what_it_would_leave_out():
+    from knoria_core.query.compiler import CompileError
+    from knoria_core.query.spec import RowsIn
+
+    spec = _funnel("signup", "purchase")
+    with pytest.raises(CompileError):
+        compile_spec(
+            EVENTED,
+            spec.model_copy(
+                update={"filters": [Condition(table="dw.sales", column="amt", op=">", value="0")]}
+            ),
+        )
+    with pytest.raises(CompileError):
+        compile_spec(EVENTED, spec.model_copy(update={"rows_in": [RowsIn(table="f.events")]}))
+
+
+def test_a_return_rate_over_a_next_period_the_data_holds_in_part_says_so():
+    from knoria_core.query.spec import ColumnRef, RowsIn
+
+    logins = table(
+        "g.logins",
+        [
+            column("base_dt", "string", "time", partition_key=True),
+            column("player_id", "string", "identifier"),
+        ],
+        temporal_partition_keys=["base_dt"],
+        latest_partition={"base_dt": "2026-08-02"},
+    )
+    back = RowsIn(
+        table="g.logins",
+        date="base_dt",
+        of=ColumnRef(table="g.logins", column="base_dt"),
+        grain="month",
+        after=1,
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                table="g.logins", column="player_id", aggregation="count_distinct", label="7월"
+            ),
+            Measure(
+                table="g.logins",
+                column="player_id",
+                aggregation="count_distinct",
+                label="8월 복귀",
+                rows_in=[back],
+            ),
+        ],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+    )
+    said = [n.code for n in compile_spec(snapshot([logins]), spec).notes]
+    assert "rows_in.partial" in said

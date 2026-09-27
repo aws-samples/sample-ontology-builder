@@ -58,6 +58,10 @@ _KO = {
     "membership.has": "{other}에{later} 행이 있는 {subject}만 셌습니다.",
     "rows_in.within": "{other}의 행은 질문 기간({start}~{end}) 안의 것만 봤습니다.",
     "rows_in.ever": "{other}의 행은 기간과 상관없이 모두 봤습니다.",
+    "rows_in.partial": (
+        "{other}의 다음 기간은 {end}까지인데 데이터가 {newest}까지만 있어, 돌아온 대상이 적게 "
+        "잡힐 수 있습니다."
+    ),
     "membership.lacks": "{other}에{later} 행이 없는 {subject}만 셌습니다.",
     "window.rows": "{window}인 행만 셌습니다.",
     "window.rows_partial": (

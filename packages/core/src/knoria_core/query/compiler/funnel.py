@@ -2,9 +2,10 @@
 login, a first purchase), each step reached after the one before it; the steps' rows
 may lie in different tables (a sign-up among the players, a purchase among purchases).
 
-Each subject's first time at each step is taken; a subject reaches a step when it
-reached every step before it and reached this one no earlier than the last. A step
-reached only before the one before it is not reached in order. Each table's rules and
+A subject reaches the first step at its first row there, and each step after at its
+first row since it reached the one before (a later row than that one when the step is
+the same again: a second purchase); a row only before the step before is not reached
+in order. Each table's rules and
 the question's period hold for its rows, as for any figure.
 """
 
@@ -17,7 +18,7 @@ from knoria_core.query.compiler.knowledge import has_column, table_label
 from knoria_core.query.compiler.result import Compiled, CompileError
 from knoria_core.query.notes import note
 from knoria_core.query.spec import QuerySpec
-from knoria_core.sqltree import Names, aliased, all_of, fragment, number, render, string, subquery
+from knoria_core.sqltree import Names, aliased, all_of, cast, fragment, number, render, string
 from knoria_core.sqltree import column as col
 from knoria_core.sqltree import table as table_ref
 
@@ -27,9 +28,19 @@ def compile_funnel(snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names) -
     assert funnel is not None
     if spec.dimensions:
         raise CompileError("퍼널을 다른 기준으로 나누는 것은 아직 지원하지 않습니다.")
-    firsts: list[tuple[str, exp.Select]] = []
+    if spec.rows_in:
+        raise CompileError("퍼널의 대상을 다른 테이블의 행으로 거르는 것은 아직 지원하지 않습니다.")
+    step_tables = {(s.table or funnel.table) for s in funnel.steps}
+    stray = [f for f in spec.filters if f.table not in step_tables]
+    if stray:
+        raise CompileError(
+            "퍼널의 조건은 단계 테이블의 컬럼에만 겁니다: "
+            + ", ".join(f"{f.table}.{f.column}" for f in stray)
+        )
+    ctes: list[tuple[str, exp.Select]] = []
     used: list[str] = []
-    for step in funnel.steps:
+    before: tuple[str, str, str] | None = None  # (the step before's CTE, its table, filters)
+    for index, step in enumerate(funnel.steps, start=1):
         table = snapshot.table(step.table or funnel.table)
         subject = step.subject or funnel.subject
         time = step.time or (funnel.time if table.id == funnel.table else None)
@@ -48,7 +59,8 @@ def compile_funnel(snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names) -
             *exclusions(snapshot, table, alias),
             *inherited_exclusion_conditions(snapshot, table, alias),
         ]
-        for c in step.filters + [f for f in spec.filters if f.table == table.id]:
+        conditions = step.filters + [f for f in spec.filters if f.table == table.id]
+        for c in conditions:
             if c.table != table.id:
                 raise CompileError(
                     f"{step.label}: 단계의 조건은 그 단계 테이블의 컬럼이어야 합니다."
@@ -58,68 +70,52 @@ def compile_funnel(snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names) -
             where.append(within(table, alias, time, spec.period.start, spec.period.end))
         # Times of every table compared alike, as timestamps.
         moment = as_time(table, time, col(alias, time))
-        first = (
-            exp.select(
-                exp.alias_(col(alias, subject), "k"), exp.alias_(fragment("min(:m)", m=moment), "s")
+        key = cast(col(alias, subject), "VARCHAR")
+        reached = exp.select(
+            exp.alias_(key, "k"), exp.alias_(fragment("min(:m)", m=moment), "s")
+        ).from_(table_ref(table.database, table.name, alias))
+        name = f"f{index}"
+        said = repr(sorted((c.table, c.column, c.op, str(c.value)) for c in step.filters))
+        if before is not None:
+            prior, prior_table, prior_filters = before
+            # Reached after the step before: its first row since, a later one than that
+            # step's own row when it is the same step again (a second purchase).
+            again = prior_table == table.id and prior_filters == said
+            after = (exp.GT if again else exp.GTE)(this=moment.copy(), expression=col(prior, "s"))
+            reached = reached.join(
+                exp.to_table(prior),
+                on=all_of([exp.EQ(this=key.copy(), expression=col(prior, "k")), after]),
             )
-            .from_(table_ref(table.database, table.name, alias))
-            .where(all_of(where))
-            .group_by(number(1))
-        )
-        firsts.append((names("f"), first))
+        ctes.append((name, reached.where(all_of(where)).group_by(number(1))))
+        before = (name, table.id, said)
         used.append(table_label(snapshot, table.id))
-    # Every subject that reached the first step, with its first time at each.
-    lead, _ = firsts[0]
-    reached = exp.select(
-        col(lead, "k"), *(aliased(col(f, "s"), f"s{i}") for i, (f, _) in enumerate(firsts, start=1))
-    ).from_(subquery(firsts[0][1], lead))
-    for f, query in firsts[1:]:
-        reached = reached.join(
-            subquery(query, f),
-            on=exp.EQ(this=col(f, "k"), expression=col(lead, "k")),
-            join_type="LEFT",
-        )
-    conditions = [
-        all_of(
-            [
-                exp.not_(exp.Is(this=col(None, f"s{i}"), expression=exp.Null()))
-                for i in range(1, n + 1)
-            ]
-            + [
-                exp.GTE(this=col(None, f"s{i}"), expression=col(None, f"s{i - 1}"))
-                for i in range(2, n + 1)
-            ]
-        )
-        for n in range(1, len(firsts) + 1)
-    ]
-    which = exp.Case(
-        this=col("u", "i"),
-        ifs=[exp.If(this=number(i), true=c) for i, c in enumerate(conditions, start=1)],
-    )
-    steps = exp.Values(
-        expressions=[
-            exp.Tuple(expressions=[number(i), string(step.label)])
-            for i, step in enumerate(funnel.steps, start=1)
-        ],
-        alias=exp.TableAlias(
-            this=exp.to_identifier("u"),
-            columns=[exp.to_identifier("i"), exp.to_identifier("label")],
-        ),
-    )
     counts = (
-        exp.select(
-            col("u", "i"), col("u", "label"), exp.alias_(fragment("count_if(:c)", c=which), "n")
+        exp.union(
+            *(
+                exp.select(
+                    aliased(number(i), "i"),
+                    aliased(string(step.label), "label"),
+                    exp.alias_(fragment("count(*)"), "n"),
+                ).from_(exp.to_table(f"f{i}"))
+                for i, step in enumerate(funnel.steps, start=1)
+            ),
+            distinct=False,
         )
-        .from_(subquery(reached, "f"))
-        .join(steps, join_type="CROSS")
-        .group_by(number(1), number(2))
+        if len(funnel.steps) > 1
+        else exp.select(
+            aliased(number(1), "i"),
+            aliased(string(funnel.steps[0].label), "label"),
+            exp.alias_(fragment("count(*)"), "n"),
+        ).from_(exp.to_table("f1"))
     )
     share = fragment("CAST(n AS DOUBLE) / nullif(first_value(n) OVER (ORDER BY i), 0)")
     query = (
         exp.select(col(None, "i"), col(None, "label"), col(None, "n"), share)
-        .from_(exp.Subquery(this=counts))
+        .from_(exp.Subquery(this=counts, alias=exp.TableAlias(this=exp.to_identifier("c"))))
         .order_by(col(None, "i"))
     )
+    for name, reached in ctes:
+        query = query.with_(name, as_=reached)
     counted = spec.measures[0].label if spec.measures else "도달한 대상"
     tables = ", ".join(dict.fromkeys(used))
     return Compiled(
