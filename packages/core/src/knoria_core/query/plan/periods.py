@@ -1,0 +1,135 @@
+"""A question's period on the calendar (COMPILER-DESIGN.md §2.1).
+
+A relative period is found from a clock: today in LOCAL_ZONE, or, for a project whose
+warehouse is filled days late and says so (`as_of = "data_clock"`), the newest day its
+data holds. A week starts on Monday; the last n days are the n whole days before today.
+A stated period's `quote` must be the question's own words and state a year: a month or
+a day said without one is a `named` relative period, whose year the calendar decides.
+"""
+
+import re
+from datetime import date, datetime, timedelta
+from typing import Literal
+from zoneinfo import ZoneInfo
+
+from knoria_core.query.plan.errors import ResolveError
+from knoria_core.query.spec import RelativePeriod
+
+LOCAL_ZONE = ZoneInfo("Asia/Seoul")
+
+# What a relative period is found from: today (the default), or the data's newest day.
+AsOf = Literal["calendar", "data_clock"]
+
+# How many years back a named day is looked for (a 29 February: the leap year before).
+_YEARS_BACK = 8
+
+
+def today() -> date:
+    return datetime.now(LOCAL_ZONE).date()
+
+
+def month_end(day: date) -> date:
+    return (day.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+
+
+def monday(day: date) -> date:
+    return day - timedelta(days=day.weekday())
+
+
+def _month_start(year: int, month: int) -> date:
+    return date(year, month, 1)
+
+
+def _previous_month(day: date) -> date:
+    return (day.replace(day=1) - timedelta(days=1)).replace(day=1)
+
+
+_NEEDS = {"last_n_days": ("n",), "named": ("month",)}
+_TAKES = {"last_n_days": {"n"}, "named": {"month", "day"}}
+
+
+def _fields_as_asked(period: RelativePeriod) -> None:
+    needs = _NEEDS.get(period.relative, ())
+    takes = _TAKES.get(period.relative, set())
+    given = {f for f in ("n", "month", "day") if getattr(period, f) is not None}
+    if any(getattr(period, f) is None for f in needs) or given - takes:
+        raise ResolveError(
+            "period.relative_fields",
+            relative=period.relative,
+            needs=", ".join(needs) or "없음",
+            extra=", ".join(sorted({"n", "month", "day"} - takes)) or "없음",
+        )
+
+
+def relative_days(period: RelativePeriod, clock: date) -> tuple[date, date]:
+    """The first and the last day (both included) of `period` with today = `clock`: the
+    definition table of §2.1, row by row."""
+    _fields_as_asked(period)
+    t = clock
+    match period.relative:
+        case "today":
+            return t, t
+        case "yesterday":
+            return t - timedelta(days=1), t - timedelta(days=1)
+        case "this_week":
+            return monday(t), t
+        case "last_week":
+            start = monday(t) - timedelta(days=7)
+            return start, start + timedelta(days=6)
+        case "this_month":
+            return t.replace(day=1), t
+        case "last_month":
+            start = _previous_month(t)
+            return start, month_end(start)
+        case "this_year":
+            return date(t.year, 1, 1), t
+        case "last_year":
+            return date(t.year - 1, 1, 1), date(t.year - 1, 12, 31)
+        case "last_n_days":
+            assert period.n is not None
+            return t - timedelta(days=period.n), t - timedelta(days=1)
+        case "named":
+            assert period.month is not None
+            if period.day is None:
+                year = t.year if period.month <= t.month else t.year - 1
+                start = _month_start(year, period.month)
+                return start, min(month_end(start), t)
+            return (named_day := _named_day(period.month, period.day, t)), named_day
+    raise AssertionError(period.relative)
+
+
+def _named_day(month: int, day: int, clock: date) -> date:
+    """The latest (month, day) on or before today."""
+    for year in range(clock.year, clock.year - _YEARS_BACK, -1):
+        try:
+            found = date(year, month, day)
+        except ValueError:
+            continue
+        if found <= clock:
+            return found
+    raise ResolveError("period.no_such_day", month=month, day=day)
+
+
+# A year in a date as people write it: 2026년, 2026-07, 2026.7, 2026/07, '26, 26년, and the
+# words that name one (올해, 작년 ...).
+_YEAR = re.compile(
+    r"(?<!\d)(19|20)\d{2}(?!\d)|'\d{2}(?!\d)|(?<!\d)\d{2}\s*년|올해|금년|작년|지난\s*해|전년|"
+    r"재작년|내년|this year|last year|\b(19|20)\d{2}\b",
+    re.IGNORECASE,
+)
+
+
+def states_year(quote: str) -> bool:
+    """Whether a date as the question says it names its year."""
+    return bool(_YEAR.search(quote))
+
+
+def check_quote(quote: str | None, question: str | None) -> None:
+    """A stated period is the question's own words (a substring of it) naming a year.
+    Without a quote (the model is not asked for one yet) nothing is checked."""
+    if quote is None:
+        return
+    if question is not None and quote not in question:
+        raise ResolveError("period.quote_not_asked", quote=quote)
+    if not states_year(quote):
+        raise ResolveError("period.quote_without_year", quote=quote)

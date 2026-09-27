@@ -1,0 +1,117 @@
+"""Why a spec is not compiled: a code and its values, as a note is (query/notes.py).
+
+Three kinds, three types. `ResolveError`: a name, a path or a date the knowledge does
+not bind to one thing. `Unsupported`: a combination the compiler does not compute; both
+are said to the person, and to the model on a retry, from the code. `PlanBug`: a plan
+function built a plan that breaks an invariant; never a refusal, a test must catch it
+and in operation it is an alarm.
+
+The codes are a closed set: a code not listed here cannot be raised.
+"""
+
+from typing import Any
+
+_KO = {
+    # resolve
+    "answer.unanswerable": "{reason}",
+    "answer.nothing": "무엇을 계산할지 정하지 못했습니다.",
+    "table.unknown": "없는 테이블 {table}",
+    "column.unknown": "{table}에 없는 컬럼 {column}",
+    "metric.unknown": "없는 지표 {metric}",
+    "metric.invalid": "지표 {metric}은(는) 검증되지 않았습니다: {problems}",
+    "measure.incomplete": "{measure}: 지표도, 테이블과 집계 방법도 없습니다.",
+    "measure.needs_column": "{measure}: {aggregation}에는 컬럼이 필요합니다.",
+    "measure.duplicate": (
+        "이름만 다르고 계산이 같은 측정값이 있습니다. 대상을 나눠 비교하려면 측정값이 아니라 "
+        "기준(dimension)으로 나누세요."
+    ),
+    "time.ambiguous": (
+        "{table}에는 날짜가 여럿이라 기간을 어느 날짜로 셀지 정해 주세요({candidates}): "
+        "period.column에 적습니다."
+    ),
+    "time.not_time": "{column}은(는) 날짜가 아니라 시간 단위로 나눌 수 없습니다.",
+    "period.no_time": "{measure}: {table}에는 날짜가 없어 기간을 걸 수 없습니다.",
+    "period.order": "기간의 시작({start})이 끝({end})보다 늦습니다.",
+    "period.column_not_time": (
+        "기간을 거는 컬럼 {column}은(는) 날짜가 아닙니다. 날짜 컬럼({dates}) 중에서 적어 주세요."
+    ),
+    "period.column_elsewhere": (
+        "기간을 거는 날짜 {column}은(는) 세는 행의 날짜가 아닙니다. 그 날짜로 거르려면 "
+        "period.column 대신 조건(filters)에 between으로 적으세요."
+    ),
+    "period.column_unused": (
+        "{measure}은(는) 제 날짜 {own}(으)로 기간을 세어, 기간을 건 {column}은(는) 쓰이지 "
+        "않습니다. {own}(으)로 세려면 period.column을 비우고, {column}(으)로 거르려면 조건에 "
+        "between으로 적으세요."
+    ),
+    "period.quote_not_asked": (
+        "기간의 원문 '{quote}'이(가) 질문에 없습니다. 질문이 날짜를 말하지 않았으면 "
+        "RelativePeriod로 다시 쓰세요."
+    ),
+    "period.quote_without_year": (
+        "기간의 원문 '{quote}'에는 연도가 없습니다. 연도 없이 부른 달·날은 "
+        "RelativePeriod(relative='named')로 쓰세요."
+    ),
+    "period.relative_fields": "상대 기간 {relative}에는 {needs}을(를) 적고 {extra}은(는) 비웁니다.",
+    "period.no_such_day": "{month}월 {day}일은 없는 날짜입니다.",
+    "period.clock_unknown": (
+        "이 프로젝트는 데이터의 최신일을 기준으로 기간을 푸는데, {tables}의 최신일을 모릅니다."
+    ),
+    "path.none": "{start}에서 {goal}(으)로 이어지는 확인된 조인이 없습니다.",
+    "path.ambiguous": (
+        "{start}에서 {goal}(으)로 가는 조인 경로가 여럿이고 측정으로 가려지지 않습니다: {chains}."
+    ),
+    "filter.empty_list": "조건 {column} {op}에 값이 없습니다(빈 목록). 값을 하나 이상 주세요.",
+    "filter.one_value": "조건 {column} {op}에는 값을 하나만 씁니다.",
+    "filter.no_value": "조건 {column} {op}에 값이 없습니다.",
+    "filter.between": "조건 {column} between에는 [낮은 값, 높은 값] 두 값을 씁니다.",
+    "filter.value_type": "조건 값 {value!r}이(가) {column}의 타입({type})에 맞지 않습니다.",
+    "top.no_measure": "상위 n개와 건너뛰기는 측정값의 순위로 정합니다: 측정값이 없습니다.",
+    # unsupported
+    "plan.unplanned": "{field}: 이 모양은 새 컴파일러가 아직 계산하지 않습니다.",
+    "date.form_unknown": "{column}의 날짜 형식을 몰라 {use}(으)로 읽을 수 없습니다.",
+    # plan bugs
+    "bug.unconsumed": "계획이 spec 필드를 쓰지 않았습니다: {fields}",
+    "bug.period_column": "기간 필터가 측정값의 시간 차원이 아닌 {column}에 걸렸습니다.",
+    "bug.path": "{table}에 가는 조인 경로가 계획 안에서 둘입니다: {chains}",
+    "bug.snapshot_days": "{measure}: 스냅샷의 건수를 여러 기준일에 걸쳐 더합니다.",
+    "bug.date_form": "날짜 형식을 모르는 {column}이(가) {use}에 쓰였습니다.",
+    "bug.scope": "sql과 checked_sql이 규칙 밖에서 다릅니다: {detail}",
+    "bug.reads": "계획의 읽기 {plan}와(과) SQL의 읽기 {sql}이(가) 다릅니다.",
+    "bug.note": "의미를 바꾼 노드 {node}에 노트가 없습니다.",
+    "bug.partition": "{table}의 파티션을 거르지도, 전체 읽기를 밝히지도 않았습니다.",
+    "bug.output_type": "출력 {output}의 SQL 타입이 선언({declared})과 다릅니다: {lowered}",
+    "bug.node": "{node}: {detail}",
+}
+
+CODES = frozenset(_KO)
+
+
+class _Coded(Exception):
+    def __init__(self, code: str, **params: Any) -> None:
+        if code not in _KO:
+            raise ValueError(f"unknown refusal {code!r}")
+        self.code = code
+        self.params = params
+        super().__init__(f"{code}: {self.text}")
+
+    @property
+    def text(self) -> str:
+        """In Korean, for the person and a model's retry."""
+        return _KO[self.code].format(**self.params)
+
+
+class PlanRefusal(_Coded):
+    """A spec refused with a code: what the person (or the model's retry) is told."""
+
+
+class ResolveError(PlanRefusal):
+    """A name, path or date the knowledge does not bind to one thing."""
+
+
+class Unsupported(PlanRefusal):
+    """A combination the compiler does not compute."""
+
+
+class PlanBug(_Coded):
+    """A plan that breaks an invariant: the plan function's mistake, never a refusal."""
