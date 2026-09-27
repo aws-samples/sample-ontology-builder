@@ -152,11 +152,13 @@ class FakeSourceQueries:
 
     def __init__(self):
         self.sql: list[str] = []
+        self.limits: list[int | None] = []
         self.result = QueryResult([], [], 0)
 
-    def __call__(self, source, consume):
+    def __call__(self, source, consume, max_scanned_bytes=None):
         def query(sql):
             self.sql.append(sql)
+            self.limits.append(max_scanned_bytes)
             return self.result
 
         return query
