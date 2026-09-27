@@ -1036,8 +1036,9 @@ def aggregate(f: Figure, counted: list[Counted]) -> Any:
     if agg == "count_distinct":
         return len(set(values))
     if not values:
-        # D6: rows whose values are all NULL sum to NULL, or 0 where a series fills.
-        return Loose((None, 0.0)) if agg == "sum" else None
+        # D6 (§2.3): rows whose values are all NULL sum to NULL on every path; "no rows"
+        # and "values not known" differ.
+        return None
     nums = [float(v) for v in values] if agg in ("sum", "avg") else values
     if agg == "sum":
         return sum(nums)
