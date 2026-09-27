@@ -65,6 +65,18 @@ run = [
   "cd packages/infra && pnpm exec cdk deploy Knoria-App --exclusively --require-approval broadening --outputs-file cdk-outputs.json < /dev/null",
 ]
 
+[tasks.deploy-data]
+description = "Deploy the data stack alone, from a clean commit, when its diff changes only the data lake's lifecycle rules"
+run = [
+  "test -z \"$(git status --porcelain --untracked-files=normal)\" || (echo 'deploy-data: files are uncommitted or untracked' && exit 1)",
+  # The app is synthesized with the data stack; its web assets are built for that.
+  "pnpm --filter @knoria/web build",
+  # The full diff, refused on a removal, a replacement or any change but the data lake's
+  # lifecycle rules (KNORIA_ALLOW_DATA_CHANGE=1 to deploy one on purpose).
+  "uv run python scripts/data_diff_check.py",
+  "cd packages/infra && pnpm exec cdk deploy Knoria-Data --exclusively --require-approval broadening < /dev/null",
+]
+
 [tasks.e2e]
 description = "Run the browser smoke tests (own in-memory API and web server)"
 run = "pnpm --filter @knoria/web e2e"
