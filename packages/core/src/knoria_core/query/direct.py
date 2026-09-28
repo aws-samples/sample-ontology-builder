@@ -49,11 +49,9 @@ Rules:
   multiply the rows; any other join can: aggregate each side first, then join.
 - Resolve relative dates against the newest data date of the table, not today.
 - A table with a `partition` is split into dated partitions on its `key`. A period on
-  a date of its rows filters that date, and reads only the partitions those days can be
-  in: the same days on `key`, widened by that date's `days_from_partition` [min, max]
-  where it is given (a row dated d sits in a partition from d - max to d - min). Never
-  read such a table on its newest partition alone; a snapshot's own `rules` pick its
-  newest partition.
+  a date of its rows filters that date, and reads the same days on `key`. Never read
+  such a table on its newest partition alone; a snapshot's own `rules` pick its newest
+  partition.
 - A median or percentile is approx_percentile(x, 1, p, 0.0001): Athena's default
   accuracy drifts between runs.
 - Name every output column in Korean for a reader (AS "국가", AS "매출").
@@ -75,16 +73,15 @@ class DirectError(ValueError):
 
 
 def _partition(table: TableKnowledge) -> dict[str, Any] | None:
-    """How a period reads a table split into dated partitions: its key, and how far each
-    date of its rows was measured from it (knowledge partition_lag), where it was. None
-    for a snapshot (its rules read its newest day) or a table not so split."""
+    """The key a table is split into dated partitions on, for a period to read the same
+    days on. None for a snapshot (its rules read its newest day) or a table not so split.
+
+    The measured distance of each date from it (partition_lag) is not given: told a
+    distance of [0, 0], the model read it as the newest partition in 8 of 12 answers (0
+    of 12 with the key alone), so the compiler alone widens by it."""
     if table.role == "snapshot" or not table.temporal_partition_keys:
         return None
-    dates = {
-        column: {"days_from_partition": [lag.min_days, lag.max_days]}
-        for column, lag in table.partition_lag.items()
-    }
-    return {"key": table.temporal_partition_keys[0], **({"dates": dates} if dates else {})}
+    return {"key": table.temporal_partition_keys[0]}
 
 
 def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
