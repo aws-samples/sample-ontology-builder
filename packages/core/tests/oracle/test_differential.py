@@ -23,7 +23,7 @@ from hypothesis import HealthCheck, Phase, given, settings
 
 from knoria_core.query.spec import Dimension, Gap, Measure, Period, QuerySpec
 from oracle.causes import READINGS, diagnose
-from oracle.engine import COMPILER, differ, execute
+from oracle.engine import differ, execute
 from oracle.generator import Example, RandomChooser, _col, _join, _table, examples, world
 from oracle.interpreter import interpret
 from oracle.show import show, spec_text
@@ -129,17 +129,6 @@ def test_every_generated_spec_is_refused_or_answers_as_the_interpreter_counts(su
     assert not surveyed.failures, f"{len(surveyed.failures)} differences: {dict(kinds)}"
 
 
-# On the plan compiler the shapes it does not plan yet are neither compiled nor a
-# refusal: the ratio and a phase 1 pin of one of them fail for that alone (checked at
-# 17fc3e5 and 2b22b01), and flip once they are planned.
-UNPLANNED_YET = pytest.mark.xfail(
-    COMPILER == "plan",
-    strict=True,
-    reason="unplanned: gap/rows_in/funnel — M3 part 4-5",
-)
-
-
-@UNPLANNED_YET
 def test_the_generator_compiles_enough_and_covers_every_field(surveyed):
     assert surveyed.compiled_ratio >= COMPILED_AT_LEAST
     floor = max(1, math.ceil(50 * surveyed.n / 10_000))
@@ -194,7 +183,6 @@ def test_a_series_longer_than_the_rows_shown_keeps_its_newest_buckets(monkeypatc
     assert sorted(r[0] for r in got) == want
 
 
-@UNPLANNED_YET
 def test_a_gap_of_a_partition_key_beside_the_period_s_date_differs_by_the_pending_pruning():
     """Regression (hypothesis, 1.1 gate): a gap by the partition key paid_on, the period on
     the one event date shipped_on (C3b). The compiler reads the partitions by the
