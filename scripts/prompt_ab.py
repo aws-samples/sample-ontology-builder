@@ -62,16 +62,6 @@ REPORTS = ROOT / "docs" / "local" / "prompt-ab"
 MODEL = "global.anthropic.claude-sonnet-5"
 
 PATHS = ("intent", "direct", "sparql", "review", "interpret")
-# The files whose change can change what a path sends: a staged diff in one is the commit
-# hook's cue to ask for a run.
-PROMPT_FILES = {
-    "packages/core/src/knoria_core/query/intent.py": "intent",
-    "packages/core/src/knoria_core/query/spec.py": "intent",
-    "packages/core/src/knoria_core/query/direct.py": "direct",
-    "packages/core/src/knoria_core/query/sparql.py": "sparql",
-    "packages/core/src/knoria_core/query/review.py": "review",
-    "packages/core/src/knoria_core/analysis/interpret.py": "interpret",
-}
 # Per path: the counts a rise in is worse, then the ones only shown.
 BAD = {
     "intent": ("invalid", "refused", "asked", "compile_error"),
