@@ -244,9 +244,24 @@ def interpretation(model: str) -> Check:
     def check(response: dict[str, Any]) -> str:
         prompt = interpret.evidence(TABLE, PROFILE, [], {})
         result = interpret._attempt(TABLE, PROFILE, prompt, lambda _: response, model)
-        return "" if result.status == "interpreted" else result.error
+        if result.status != "interpreted" or result.interpretation is None:
+            return result.error
+        return named(result.interpretation)
 
     return check
+
+
+def named(meaning: interpret.TableInterpretation) -> str:
+    """What the knowledge names the table and columns by, as the model answered: a short
+    name each, not left empty nor its description again ('' when so). A prompt edit that
+    drops a field's example can leave it empty with every request still accepted."""
+    names = [("table", meaning.label, meaning.description)]
+    names += [(c.column, c.label, c.description) for c in meaning.columns]
+    unnamed = [what for what, label, _ in names if not label.strip()]
+    described = [what for what, label, said in names if label.strip() and label == said]
+    if unnamed or described:
+        return f"unnamed {unnamed}, named by the description {described}"
+    return ""
 
 
 def text(response: dict[str, Any]) -> str:

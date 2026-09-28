@@ -133,9 +133,20 @@ def diff_versions(
         name: (len(getattr(before, name)), len(getattr(after, name)))
         for name in ("tables", "joins", "metrics", "terms", "concepts", "edits")
     }
+    counts["unnamed"] = (unnamed(before), unnamed(after))
     return VersionDiff(
         before=before.version, after=after.version, counts=counts, differences=differences
     )
+
+
+def unnamed(snapshot: KnowledgeSnapshot) -> int:
+    """Tables and columns whose name is empty or their description again: what every
+    prompt reads them by, left to the interpreting model's omission."""
+    found = 0
+    for table in snapshot.tables:
+        found += not table.label.strip() or table.label == table.description
+        found += sum(not c.label.strip() or c.label == c.description for c in table.columns)
+    return found
 
 
 def _value(value: Any, width: int = 70) -> str:
