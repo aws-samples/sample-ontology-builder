@@ -659,7 +659,7 @@ def _moment(column: BoundColumn, ref: exp.Expr) -> exp.Expr:
     if kind.startswith("timestamp"):
         return ref.copy()
     if column.form in ("iso_time", "compact_time"):
-        raise Unsupported("plan.unplanned", field=f"a time written as text ({column.name})")
+        raise Unsupported("plan.unplanned", field="time.text_form")
     return cast(as_day(column, ref), "TIMESTAMP")
 
 
