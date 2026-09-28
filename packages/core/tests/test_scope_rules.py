@@ -98,9 +98,30 @@ def test_everyone_sees_no_checked_query_and_no_hidden_rule():
 def test_sql_a_model_writes_for_a_member_is_not_offered_a_table_whose_rule_is_hidden(kept):
     seen = visible(WHOLE, KEPT[kept])
     assert "dw.sales" not in {t["table"] for t in catalog(seen)["tables"]}
-    assert all("sales" not in str(t) for t in vocabulary(seen)["tables"])
     # Everyone's catalog offers it, with its rule.
     assert "dw.sales" in {t["table"] for t in catalog(WHOLE)["tables"]}
+
+
+@pytest.mark.parametrize("kept", list(KEPT))
+def test_ontop_offers_a_member_a_table_whose_rule_is_hidden_and_names_no_rule(kept):
+    """Through Ontop the rule is the mapping's (its rows view), not the model's to write:
+    the table is offered, the rule and what it reads are not."""
+    counted = WHOLE.model_copy(
+        update={
+            "tables": [
+                t.model_copy(
+                    update={
+                        "key_verified": True,
+                        "key_columns": t.key_columns or [t.columns[0].name],
+                    }
+                )
+                for t in WHOLE.tables
+            ]
+        }
+    )
+    words = vocabulary(visible(counted, KEPT[kept]))
+    assert "dw.sales" in {t["table"] for t in words["tables"]}
+    assert "col_07" not in str(words) and "exclude_rows" not in str(words)
 
 
 def test_a_table_whose_partition_key_is_denied_is_kept_out_whole():

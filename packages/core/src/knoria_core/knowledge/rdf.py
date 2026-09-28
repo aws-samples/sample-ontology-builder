@@ -9,7 +9,9 @@ Two graphs, both Turtle:
   reference object maps; a join into one code group uses an R2RML view of that group.
   A concept instance has one IRI from every table holding its key: each row links to
   the instances it names, and a concept's identity table maps its instances and their
-  relations.
+  relations. Every map reads its table's rows view (knowledge/ontop_rows.py): the rows
+  its rules keep, each named by its counted key; a table with no counted key is not
+  mapped.
 """
 
 from urllib.parse import quote
@@ -20,6 +22,12 @@ from rdflib.namespace import OWL, SKOS, XSD
 
 from knoria_core.knowledge.concepts import entity_template
 from knoria_core.knowledge.model import ConceptBinding, KnowledgeSnapshot, TableKnowledge
+from knoria_core.knowledge.ontop_rows import (
+    key_columns,
+    mapped_tables,
+    relation_name,
+    relation_schema,
+)
 
 RR = Namespace("http://www.w3.org/ns/r2rml#")
 KN = Namespace("urn:knoria:vocab#")
@@ -254,16 +262,23 @@ def _quoted(column: str) -> str:
     return '"' + column.replace('"', '""') + '"'
 
 
-def _sql_table(table: TableKnowledge) -> str:
-    return f'"{table.database}"."{table.name}"'
+def _relation(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> str:
+    """The relation Ontop reads for the table: its rows view (knowledge/ontop_rows.py)."""
+    return f"{_quoted(relation_schema(snapshot))}.{_quoted(relation_name(table))}"
 
 
 def _template(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> str:
-    keys = table.key_columns or table.grain_columns
-    keys = keys or [c.name for c in table.columns if c.role == "identifier"][:1]
-    keys = keys or [table.columns[0].name]
-    parts = "/".join(f"{{{k}}}" for k in keys)
+    """A row's IRI: its counted key, each part as the count read it."""
+    parts = "/".join(f"{{{name}}}" for name, _ in key_columns(table))
     return f"urn:knoria:{snapshot.project_id}:row/{_local(table.id)}/{parts}"
+
+
+def _logical(
+    g: Graph, triples_map: URIRef, snapshot: KnowledgeSnapshot, table: TableKnowledge
+) -> None:
+    logical = BNode()
+    g.add((triples_map, RR.logicalTable, logical))
+    g.add((logical, RR.tableName, Literal(_relation(snapshot, table))))
 
 
 def _template_map(g: Graph, triples_map: URIRef, predicate: URIRef, template: str) -> None:
@@ -290,9 +305,7 @@ def _entity_maps(g: Graph, snapshot: KnowledgeSnapshot, maps: dict[str, URIRef])
             table = snapshot.table(binding.table)
             entity_map = ns[f"map/entity/{_segment(concept.name)}/{_local(table.id)}"]
             g.add((entity_map, RDF.type, RR.TriplesMap))
-            logical = BNode()
-            g.add((entity_map, RR.logicalTable, logical))
-            g.add((logical, RR.tableName, Literal(_sql_table(table))))
+            _logical(g, entity_map, snapshot, table)
             subject = BNode()
             g.add((entity_map, RR.subjectMap, subject))
             g.add((subject, RR.template, Literal(template)))
@@ -313,13 +326,12 @@ def mapping_graph(snapshot: KnowledgeSnapshot) -> Graph:
     g.bind("rr", RR)
     g.bind("p", ns)
     maps: dict[str, URIRef] = {}
-    for table in snapshot.tables:
+    # A table whose rows no counted key names is not mapped, nor any join of it.
+    for table in mapped_tables(snapshot):
         triples_map = ns[f"map/{_local(table.id)}"]
         maps[table.id] = triples_map
         g.add((triples_map, RDF.type, RR.TriplesMap))
-        logical = BNode()
-        g.add((triples_map, RR.logicalTable, logical))
-        g.add((logical, RR.tableName, Literal(_sql_table(table))))
+        _logical(g, triples_map, snapshot, table)
         subject = BNode()
         g.add((triples_map, RR.subjectMap, subject))
         g.add((subject, RR.template, Literal(_template(snapshot, table))))
@@ -347,7 +359,11 @@ def mapping_graph(snapshot: KnowledgeSnapshot) -> Graph:
                 f"""{_quoted(c)} = '{v.replace("'", "''")}'""" for c, v in join.parent_conditions
             )
             g.add(
-                (logical, RR.sqlQuery, Literal(f"SELECT * FROM {_sql_table(parent)} WHERE {where}"))
+                (
+                    logical,
+                    RR.sqlQuery,
+                    Literal(f"SELECT * FROM {_relation(snapshot, parent)} WHERE {where}"),
+                )
             )
             subject = BNode()
             g.add((view, RR.subjectMap, subject))

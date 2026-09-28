@@ -43,9 +43,10 @@ the active one while evaluate/probe --version read the candidate. promote makes 
 and keeps the version it replaced, which promoting again rolls back to; it refuses when a
 version was published since the candidate was made (republish its run first), unless
 --force. discard marks it discarded; its files stay. compare-versions scores the active
-version's evaluation and the candidate's under one condition (Ontop excluded: a candidate
-is evaluated without it), from report files or their S3 keys; promote --compare keeps that
-comparison, its condition included, in the promotion record.
+version's evaluation and the candidate's under one condition (the paths both ran for
+every case, Ontop among them: it serves a candidate's mapping too), from report files or
+their S3 keys; promote --compare keeps that comparison, its condition included, in the
+promotion record.
 
 An evaluation case is one JSON line: {"id", "question", "gold_sql", "gold_by", "as_of",
 "tags", "notes"} (docs/EVALUATION.md). A case without gold_sql is listed, not scored.

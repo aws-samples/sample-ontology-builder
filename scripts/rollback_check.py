@@ -1211,7 +1211,29 @@ def check(ref: str, tree: Path | None) -> int:
         f"{len(results) - len(failed)}/{len(results)} read"
         + (f"; failed: {failed}" if failed else "")
     )
+    _mapping_form(other, name)
     return 1 if failed else 0
+
+
+def _mapping_form(other: Path, name: str) -> None:
+    """Whether the other release answers through Ontop over a version this one publishes.
+    A new form is made on purpose, so it warns rather than fails: once a version of it is
+    active, rolling back needs that project promoted to an earlier one first (rollback-to
+    refuses until it is)."""
+    sys.path.insert(0, str(Path(__file__).parent))
+    from mapping_format import readable, written
+
+    form, reads = written(ROOT), readable(other)
+    if form in reads:
+        print(f"Ontop mapping form {form}: read by {name}")
+        return
+    print(
+        f"WARN Ontop mapping form {form}: {name} reads form {', '.join(map(str, reads))} only."
+        " A version published by this release answers nothing through Ontop on it. To roll"
+        " back once one is active: promote each such project to its earlier version first"
+        " (mise run rollback-to lists the promotes and refuses until they are done), then"
+        " roll back."
+    )
 
 
 def _writer() -> str:

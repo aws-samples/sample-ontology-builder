@@ -7,15 +7,21 @@ the same metric definitions so both paths share the business rules.
 
 import json
 import re
+import threading
+from collections.abc import Iterable, Iterator
 from datetime import date
 from typing import Any
 
 from pydantic import BaseModel, Field
+from rdflib import RDF, URIRef, Variable
 from rdflib.plugins.sparql import prepareQuery
+from rdflib.plugins.sparql.parserutils import CompValue
 
-from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
+from knoria_core.knowledge.ontop_rows import mapped_tables
 from knoria_core.knowledge.rdf import column_property, join_property, table_class
-from knoria_core.knowledge.sql import row_rules
+from knoria_core.knowledge.sql import entity_rules, row_rules
+from knoria_core.query.notes import Note, note, texts
 from knoria_core.untrusted import BLOCK
 
 SYSTEM = """You translate a business question into one SPARQL 1.1 SELECT query over a
@@ -40,13 +46,16 @@ Rules:
   tables hold one row per entity per day: without a period, read the `newest` day.
   A join into a snapshot table matches the entity on every day: filter its day too.
 - Periods: resolve relative dates against the newest data date, not today.
-- A table's `exclude_rows` are rows no figure counts: always leave them out (rows where
-  the column is unbound stay in).
+- Rows no figure counts (the knowledge's exclusion rules) are not in the graph: never
+  filter them out yourself.
 - A ratio (one figure per another) is one expression over two aggregates.
   No metric for what is asked is no reason to refuse: aggregate the column directly.
 - When one table answers the question as asked (a total over every value of a column
   the question does not narrow), answer from it and state the assumption in `reason`.
 - Group, order and limit as the question asks. Return codes, not names.
+- `unmapped` tables are not in the graph. A question about one of them or one of its
+  metrics is not answerable here: set answerable=false and name the table. Never answer
+  it from another table instead.
 - If the vocabulary cannot answer the question, set answerable=false and say why in Korean.
 """
 
@@ -58,14 +67,9 @@ class SparqlAnswer(BaseModel):
 
 
 def _named(snapshot: KnowledgeSnapshot) -> set[tuple[str, str]]:
-    """(table, column) of every column a rule, a metric or a term shown names: the model
-    needs its property whatever the column's role."""
-    named = {
-        (t.id, c.name)
-        for t in snapshot.tables
-        for c in t.columns
-        if c.excludes_rows_when is not None
-    }
+    """(table, column) of every column a metric or a term shown names: the model needs
+    its property whatever the column's role."""
+    named: set[tuple[str, str]] = set()
     for m in snapshot.metrics:
         if m.status == "valid":
             used = [m.target_column, m.time_column, *(f.column for f in m.filters)]
@@ -75,12 +79,15 @@ def _named(snapshot: KnowledgeSnapshot) -> set[tuple[str, str]]:
 
 
 def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
+    """What the mapping holds, as the model reads it: the tables mapped (a table whose
+    rows no counted key names is not, knowledge/ontop_rows.py), their joins to each other,
+    the metrics and terms over them. The rows the rules leave out are out of the mapping
+    already, whoever asks: a rule the person may not see is applied, and not named."""
+    offered = {t.id for t in mapped_tables(snapshot)}
     named = _named(snapshot)
     tables = []
     for table in snapshot.tables:
-        if row_rules(snapshot, table).hidden:
-            # Its rule reads what this person may not see: a query written for them
-            # could not leave those rows out, so the table is not offered.
+        if table.id not in offered:
             continue
         joins = [
             {
@@ -88,7 +95,7 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                 "to": str(table_class(snapshot, j.parent_table)),
             }
             for j in snapshot.joins
-            if j.child_table == table.id
+            if j.child_table == table.id and j.parent_table in offered
         ]
         tables.append(
             {
@@ -112,17 +119,6 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                     if c.role != "other" or (table.id, c.name) in named
                 ],
                 **({"joins": joins} if joins else {}),
-                **(
-                    {"exclude_rows": excluded}
-                    if (
-                        excluded := [
-                            f"{c.name} = {c.excludes_rows_when}"
-                            for c in table.columns
-                            if c.excludes_rows_when is not None
-                        ]
-                    )
-                    else {}
-                ),
             }
         )
     metrics = [
@@ -135,7 +131,7 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             "filters": [f"{f.column} {f.op} {f.value}" for f in m.filters],
         }
         for m in snapshot.metrics
-        if m.status == "valid"
+        if m.status == "valid" and m.table in offered
     ]
     terms = [
         {
@@ -152,11 +148,42 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                     **({"values": r.values} if r.values else {}),
                 }
                 for r in t.refers
+                if r.table is None or r.table in offered
             ],
         }
         for t in snapshot.terms
     ]
-    return {"terms": terms, "tables": tables, "metrics": metrics}
+    # What the graph cannot hold (no counted key names one of its rows): named, so a
+    # question about it is refused and passed on, not answered from another table.
+    unmapped = [
+        {
+            "table": t.id,
+            "label": t.label,
+            "metrics": [
+                m.label for m in snapshot.metrics if m.table == t.id and m.status == "valid"
+            ],
+        }
+        for t in snapshot.tables
+        if t.id not in offered
+    ]
+    return {
+        "terms": terms,
+        "tables": tables,
+        "metrics": metrics,
+        **({"unmapped": unmapped} if unmapped else {}),
+    }
+
+
+# rdflib's SPARQL parser (pyparsing) is not safe across threads: parsed at once in a
+# fresh process, 88 SPARQL queries of 88 failed ("Param.postParse2() missing ..."),
+# none one at a time. An evaluation asks its cases in threads.
+_PARSING = threading.Lock()
+
+
+def parse(sparql: str) -> Any:
+    """The SPARQL parsed, or the parser's error; one parse at a time."""
+    with _PARSING:
+        return prepareQuery(sparql)
 
 
 def tool_spec() -> dict[str, Any]:
@@ -194,7 +221,7 @@ def to_sparql(
         if not written.answerable:
             return written, tokens
         try:
-            prepareQuery(written.sparql)
+            parse(written.sparql)
         except Exception as error:  # the parser raises several kinds
             messages += [
                 {"role": "assistant", "content": [{"text": written.sparql}]},
@@ -235,6 +262,158 @@ def _write(
     if tool is None:
         return SparqlAnswer(answerable=False, reason="모델이 SPARQL을 쓰지 않았습니다."), tokens
     return SparqlAnswer.model_validate(tool["input"]), tokens
+
+
+class Unreadable(ValueError):
+    """SPARQL whose algebra could not be read for a check: the check fails closed."""
+
+
+def _nodes(node: Any) -> Iterator[CompValue]:
+    """Every algebra node under `node`, itself first."""
+    if isinstance(node, CompValue):
+        yield node
+        for key, value in node.items():
+            if not key.startswith("_"):
+                yield from _nodes(value)
+    elif isinstance(node, list | tuple):
+        for value in node:
+            yield from _nodes(value)
+
+
+def _variables(node: Any) -> set[Variable]:
+    """The variables an expression reads, through casts, functions and arithmetic."""
+    if isinstance(node, Variable):
+        return {node}
+    if isinstance(node, CompValue):
+        return set().union(
+            *(_variables(v) for k, v in node.items() if not k.startswith("_") and k != "res")
+        )
+    if isinstance(node, list | tuple):
+        return set().union(*(_variables(v) for v in node))
+    return set()
+
+
+# A metric's aggregation as the SPARQL aggregate computing it (a count, distinct or not,
+# is one: which the model writes for a count is not what the check turns on).
+_COMPUTED = {"sum": "SUM", "avg": "AVG", "min": "MIN", "max": "MAX"}
+_COUNTS = {"count", "count_distinct"}
+
+
+def unmapped_namesakes(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:
+    """The metrics the SPARQL computes whose name a metric of a table the mapping cannot
+    hold has too: the question may mean that one, which this path cannot read, so it is
+    not answered here but passed on. Read from the query's algebra: the aggregates, the
+    columns their expressions reach (through BIND too) and the rows a count counts. A
+    metric is computed when an aggregate of its kind reads its target column (any
+    aggregate for a percentile), or, for a count of rows, counts its table's rows. A
+    namesake only filtered on is not computed. Told so in the prompt, the model still
+    answered from the namesake (3 runs of 3): it is checked on what it wrote.
+    Unreadable when the algebra cannot be read: the check fails closed."""
+    offered = {t.id for t in mapped_tables(snapshot)}
+    names = {m.label for m in snapshot.metrics if m.status == "valid" and m.table not in offered}
+    candidates = [
+        m
+        for m in snapshot.metrics
+        if m.status == "valid" and m.table in offered and m.label in names
+    ]
+    if not candidates:
+        return []
+    try:
+        algebra = parse(sparql).algebra
+    except Exception as error:  # the parser raises several kinds
+        raise Unreadable(str(error)[:200]) from error
+    columns = {
+        URIRef(str(column_property(snapshot, t.id, c.name))): (t.id, c.name)
+        for t in snapshot.tables
+        if t.id in offered
+        for c in t.columns
+    }
+    classes = {URIRef(str(table_class(snapshot, t))): t for t in offered}
+    reads: dict[Variable, set[tuple[str, str]]] = {}
+    rows: dict[Variable, set[str]] = {}
+    derived: dict[Variable, set[Variable]] = {}
+    for node in _nodes(algebra):
+        if node.name in ("BGP", "TriplesBlock"):
+            for s, p, o in node["triples"]:
+                if p == RDF.type and o in classes and isinstance(s, Variable):
+                    rows.setdefault(s, set()).add(classes[o])
+                elif p in columns:
+                    table, column = columns[p]
+                    if isinstance(s, Variable):
+                        rows.setdefault(s, set()).add(table)
+                    if isinstance(o, Variable):
+                        reads.setdefault(o, set()).add((table, column))
+                elif not isinstance(p, URIRef):
+                    # A path or a variable: what the triple reads cannot be told.
+                    raise Unreadable(f"a triple's predicate is not an IRI: {p}")
+        elif node.name == "Extend":
+            derived.setdefault(node["var"], set()).update(_variables(node["expr"]))
+
+    def reach(found: set[Variable]) -> set[Variable]:
+        while True:
+            more = found | {w for v in found for w in derived.get(v, ())}
+            if more == found:
+                return found
+            found = more
+
+    computed: list[tuple[str, set[tuple[str, str]], set[str]]] = []
+    for node in _nodes(algebra):
+        if not node.name.startswith("Aggregate_") or node.name in (
+            "Aggregate_Sample",
+            "Aggregate_GroupConcat",
+        ):
+            continue
+        kind = node.name.removeprefix("Aggregate_").upper()
+        if node["vars"] == "*":
+            counted = set().union(*rows.values()) if rows else set()
+            computed.append((kind, set(), counted))
+            continue
+        found = reach(_variables(node["vars"]))
+        computed.append(
+            (
+                kind,
+                set().union(*(reads.get(v, set()) for v in found)),
+                set().union(*(rows.get(v, set()) for v in found)),
+            )
+        )
+    said = set()
+    for m in candidates:
+        for kind, read, counted in computed:
+            target = (m.table, m.target_column)
+            if m.target_column and target in read:
+                wanted = "COUNT" if m.aggregation in _COUNTS else _COMPUTED.get(m.aggregation)
+                if wanted is None or wanted == kind:
+                    said.add(m.label)
+            elif not m.target_column and kind == "COUNT" and m.table in counted:
+                said.add(m.label)
+    return sorted(said)
+
+
+def rule_notes(snapshot: KnowledgeSnapshot, tables: Iterable[TableKnowledge]) -> list[str]:
+    """What an answer reading `tables`' rows views left out, as the compiler says it: each
+    rule the person may see, and that one they may not was applied."""
+    said: list[Note] = []
+
+    def add(one: Note) -> None:
+        if one not in said:
+            said.append(one)
+
+    for table in tables:
+        rules = row_rules(snapshot, table)
+        for c, hidden in rules.own:
+            if not hidden:
+                add(note("rows.excluded", column=c.label or c.name, value=c.excludes_rows_when))
+        for inherited in rules.inherited:
+            if inherited.hidden:
+                continue
+            for parent in inherited.marks:
+                rule = ", ".join(
+                    f"{c.label or c.name} = {c.excludes_rows_when}" for c in entity_rules(parent)
+                )
+                add(note("rows.inherited", table=parent.label or parent.name, rule=rule))
+        if rules.hidden:
+            add(note("rows.hidden_rule"))
+    return texts(said)
 
 
 class TranslationError(ValueError):

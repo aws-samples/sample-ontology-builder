@@ -477,3 +477,27 @@ def test_a_commit_runs_the_tests_of_the_modules_it_changes(tmp_path):
     assert tests_for(["packages/core/tests/test_plain.py", "scripts/x.py"], tmp_path) == [
         "packages/core/tests/test_plain.py"
     ]
+
+
+def test_a_candidate_is_compared_with_ontop_in_both_when_both_ran_it():
+    """Ontop serves the version asked for: a candidate's evaluation runs it, and its
+    cascade (QuerySpec, then Ontop, then the SQL the model writes) is compared whole."""
+    from knoria_api.comparison import compare_reports, render
+
+    paths = ["queryspec", "ontop", "direct"]
+    active = _report("p", 1, [("a", True, True, True), ("b", False, False, False, True)], paths)
+    candidate = _report("p", 2, [("a", True, True, True), ("b", False, False, True, True)], paths)
+    compared = compare_reports(active, candidate, active_key="ka", candidate_key="jc")
+
+    assert compared.condition["paths"] == paths
+    assert compared.condition["ontop"] == "included"
+    assert compared.condition["cascade"] == "queryspec then ontop then direct"
+    assert (compared.active.ontop.matched, compared.candidate.ontop.matched) == (1, 2)
+    # "b" passed on by the QuerySpec: Ontop answers it first, before the model's SQL.
+    assert (compared.active.cascade.matched, compared.candidate.cascade.matched) == (1, 2)
+    assert {(f.id, f.path, f.candidate) for f in compared.flipped} == {
+        ("b", "ontop", True),
+        ("b", "cascade", True),
+    }
+    text = "\n".join(render(compared))
+    assert "Ontop included" in text and "ontop      EX   1/2 ->   2/2  (+1)" in text

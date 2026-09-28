@@ -26,6 +26,7 @@ from knoria_api.artifacts import ArtifactStore
 from knoria_core.knowledge.concepts import derive_concepts
 from knoria_core.knowledge.model import SNAPSHOT_SCHEMA, STORED, KnowledgeSnapshot
 from knoria_core.knowledge.ontop import db_metadata
+from knoria_core.knowledge.ontop_rows import MAPPING_FORMAT, MAPPING_FORMAT_FILE
 from knoria_core.knowledge.rdf import mapping_graph, ontology_graph
 
 log = logging.getLogger(__name__)
@@ -311,6 +312,10 @@ def publish_version(
         # Beside the mapping: what Ontop needs to translate without reading the database.
         artifacts.put_json(
             f"{prefix}/ontop-metadata.json", json.dumps(db_metadata(snapshot), ensure_ascii=False)
+        )
+        # The mapping's form: what a release rolled back to must read (rollback-to checks).
+        artifacts.put_json(
+            f"{prefix}/{MAPPING_FORMAT_FILE}", json.dumps({"format": MAPPING_FORMAT})
         )
         if not candidate:
             knowledge.activate(version, replaces)
