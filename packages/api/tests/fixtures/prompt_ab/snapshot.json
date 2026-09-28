@@ -338,6 +338,18 @@
      "type": "string",
      "label": "가입일자",
      "role": "time"
+    },
+    {
+     "name": "internal_yn",
+     "type": "string",
+     "label": "내부 계정 여부",
+     "role": "other",
+     "excludes_rows_when": "Y",
+     "exclusion_scope": "entity",
+     "values": [
+      "N",
+      "Y"
+     ]
     }
    ]
   },
