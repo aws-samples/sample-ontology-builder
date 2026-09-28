@@ -86,7 +86,9 @@ from knoria_core.query.firewall import (
 from knoria_core.query.notes import note
 from knoria_core.query.path import Path, PathAnswer
 from knoria_core.query.plan.shadow import OFF, PlanUse
+from knoria_core.query.row_cap import at_most
 from knoria_core.query.shapes import merge_shapes
+from knoria_core.query.spec import ROWS_SHOWN
 from knoria_core.query.terms import (
     term_from_assumption,
     term_from_option,
@@ -217,6 +219,9 @@ class QuestionRunner:
         question = self.questions.get(event["project_id"], event["question_id"])
         if question is None:
             raise LookupError(f"question {event['question_id']} not found")
+        if question.status != "running":
+            # Delivered again (an async invoke is at least once): answered once.
+            return {"status": question.status}
         try:
             finished = self._answer(question)
         except Exception as error:
@@ -224,7 +229,19 @@ class QuestionRunner:
             # Recorded, not raised: a retried question would run its query twice.
             finished = question.model_copy(update={"status": "failed", "error": str(error)[:1000]})
         finished.finished_at = datetime.now(UTC)
-        self.questions.put(finished)
+        try:
+            self.questions.put(finished)
+        except Exception as error:
+            # An answer that cannot be kept leaves the question failed, not running.
+            log.exception("answer not stored")
+            finished = question.model_copy(
+                update={
+                    "status": "failed",
+                    "error": f"답을 저장하지 못했습니다: {error}"[:1000],
+                    "finished_at": finished.finished_at,
+                }
+            )
+            self.questions.put(finished)
         return {"status": finished.status}
 
     def _answer(self, question: Question) -> Question:
@@ -701,8 +718,29 @@ class QuestionRunner:
         deployed, then SQL the model writes."""
         today = datetime.now(LOCAL_ZONE).date()
 
-        def run_sql(snapshot: KnowledgeSnapshot) -> Callable[[str, str], QueryResult]:
-            return self.sql_runner(project_id, snapshot, scope)
+        def capped(sql: str) -> str:
+            # SQL these paths write reads what it says: one row beyond those shown, so the
+            # answer says it was cut only when there were more.
+            return at_most(sql, ROWS_SHOWN + 1)
+
+        def run_sql(snapshot: KnowledgeSnapshot) -> Callable[..., QueryResult]:
+            run = self.sql_runner(project_id, snapshot, scope)
+
+            def limited(table: str, sql: str, *rest: Any, **options: Any) -> QueryResult:
+                return run(table, capped(sql), *rest, **options)
+
+            return limited
+
+        def shown(
+            run: Callable[[str, KnowledgeSnapshot], PathAnswer],
+        ) -> Callable[[str, KnowledgeSnapshot], PathAnswer]:
+            """The path, its answer showing the SQL as it ran: capped."""
+
+            def answered(text: str, snapshot: KnowledgeSnapshot) -> PathAnswer:
+                got = run(text, snapshot)
+                return got.model_copy(update={"sql": capped(got.sql)}) if got.sql else got
+
+            return answered
 
         paths = []
         if self.translate is not None:
@@ -714,7 +752,7 @@ class QuestionRunner:
                 translate=self.translate,
                 run_sql=run_sql,
             )
-            paths.append(Path("ontop", ontop))
+            paths.append(Path("ontop", shown(ontop)))
         if self.direct:
 
             def direct(text: str, snapshot: KnowledgeSnapshot) -> PathAnswer:
@@ -736,7 +774,7 @@ class QuestionRunner:
                     examples=examples,
                 )
 
-            paths.append(Path("direct", direct))
+            paths.append(Path("direct", shown(direct)))
         return paths
 
     def sql_runner(
