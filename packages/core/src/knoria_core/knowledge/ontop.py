@@ -13,8 +13,11 @@ from typing import Any
 
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.ontop_rows import (
+    day_columns,
     key_columns,
     mapped_tables,
+    newest_relation_name,
+    newest_tables,
     relation_name,
     relation_schema,
 )
@@ -72,9 +75,10 @@ def db_metadata(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                     },
                 }
             )
-    relations = [
-        {
-            "name": _relation(snapshot, table),
+
+    def relation(table: TableKnowledge, name: list[str], own: bool) -> dict[str, Any]:
+        return {
+            "name": name,
             "columns": [
                 *(
                     {"name": _quoted(c.name), "datatype": _datatype(c.type), "isNullable": True}
@@ -82,16 +86,21 @@ def db_metadata(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                 ),
                 # The key's parts as the IRI reads them: text, never NULL.
                 *(
-                    {"name": _quoted(name), "datatype": "VARCHAR", "isNullable": False}
-                    for name, _ in key_columns(table)
+                    {"name": _quoted(n), "datatype": "VARCHAR", "isNullable": False}
+                    for n, _ in key_columns(table)
+                ),
+                # The dates a join aligned by date meets, as text.
+                *(
+                    {"name": _quoted(n), "datatype": "VARCHAR", "isNullable": True}
+                    for n, _ in day_columns(snapshot, table)
                 ),
             ],
             "uniqueConstraints": [
                 # The counted row key lets Ontop read one row once instead of joining it
                 # to itself for each property.
                 {
-                    "name": f"{table.id}:row",
-                    "determinants": [_quoted(name) for name, _ in key_columns(table)],
+                    "name": f"{'.'.join(name)}:row",
+                    "determinants": [_quoted(n) for n, _ in key_columns(table)],
                     "isPrimaryKey": True,
                 },
                 *(
@@ -100,13 +109,19 @@ def db_metadata(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                         "determinants": [_quoted(c) for c in key],
                         "isPrimaryKey": False,
                     }
-                    for key in sorted(keys.get(table.id, ()))
+                    for key in (sorted(keys.get(table.id, ())) if own else [])
                 ),
             ],
             "otherFunctionalDependencies": [],
-            "foreignKeys": foreign.get(table.id, []),
+            "foreignKeys": foreign.get(table.id, []) if own else [],
         }
-        for table in tables.values()
+
+    relations = [relation(t, _relation(snapshot, t), True) for t in tables.values()]
+    # A dated table read on its newest partition: what a join into it not aligned by
+    # date meets (knowledge/ontop_rows.py NEWEST).
+    relations += [
+        relation(t, [_quoted(relation_schema(snapshot)), _quoted(newest_relation_name(t))], False)
+        for t in newest_tables(snapshot)
     ]
     return {
         "relations": relations,
