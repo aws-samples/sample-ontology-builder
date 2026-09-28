@@ -85,6 +85,7 @@ from knoria_core.query.firewall import (
 )
 from knoria_core.query.notes import note
 from knoria_core.query.path import Path, PathAnswer
+from knoria_core.query.plan.shadow import OFF, PlanUse
 from knoria_core.query.shapes import merge_shapes
 from knoria_core.query.terms import (
     term_from_assumption,
@@ -199,6 +200,9 @@ class QuestionRunner:
     review: bool = True
     # Who writes the QuerySpec (knoria_core.query.engines).
     spec_engine: str = DEFAULT_ENGINE
+    # The plan compiler beside phase 1: compiled and logged, answering the shapes it
+    # switches (knoria_core.query.plan.shadow). Off: phase 1 alone.
+    plan: PlanUse = OFF
     # What the documents say about an answer, from the graph; None: no graph here.
     evidence: Evidence | None = None
     # The knowledge version questions are read with; None: the active one. Another is
@@ -449,6 +453,7 @@ class QuestionRunner:
             on_path=on_path,
             on_step=on_step,
             check=self.review,
+            plan=self.plan,
         )
         return _with_unmeasured(found, snapshot, newest)
 

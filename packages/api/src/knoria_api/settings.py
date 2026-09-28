@@ -5,6 +5,7 @@ from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from knoria_core.query.engines import DEFAULT_ENGINE, ENGINES
+from knoria_core.query.plan.shadow import SHAPES, PlanUse
 
 
 class Settings(BaseSettings):
@@ -35,6 +36,11 @@ class Settings(BaseSettings):
     llm_model_id: str = "global.anthropic.claude-sonnet-5"
     # Who writes the QuerySpec from a question (knoria_core.query.engines).
     spec_engine: str = DEFAULT_ENGINE
+    # The plan compiler beside phase 1 (knoria_core.query.plan.shadow): every spec compiled
+    # by it too and the comparison logged (plan_shadow), and the specs of the listed
+    # shapes answered by it (plan_shapes, comma-separated). Off: phase 1 alone.
+    plan_shadow: bool = False
+    plan_shapes: Annotated[frozenset[str], NoDecode] = frozenset()
     # Uploaded CSV files and the Parquet tables made from them (our own account).
     datalake_bucket: str = ""
     csv_workgroup: str = "knoria"
@@ -75,6 +81,22 @@ class Settings(BaseSettings):
                 raise ValueError(f"신뢰 역할은 역할=프로젝트로 적습니다: {pair}")
             roles[role.strip()] = project.strip()
         return roles
+
+    @field_validator("plan_shapes", mode="before")
+    @classmethod
+    def _known_shapes(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        shapes = frozenset(s.strip() for s in value.split(",") if s.strip())
+        unknown = shapes - SHAPES
+        if unknown:
+            known = ", ".join(sorted(SHAPES))
+            raise ValueError(f"unknown plan shapes {sorted(unknown)}; known: {known}")
+        return shapes
+
+    @property
+    def plan(self) -> PlanUse:
+        return PlanUse(shadow=self.plan_shadow, shapes=self.plan_shapes)
 
     @field_validator("spec_engine")
     @classmethod
