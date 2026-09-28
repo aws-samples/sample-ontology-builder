@@ -18,7 +18,7 @@ import sqlglot
 from pydantic import BaseModel, Field, ValidationError
 
 from knoria_core.analysis.athena import QueryFailed, QueryResult
-from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.sql import (
     exclusions,
     inherited_exclusion_conditions,
@@ -48,6 +48,12 @@ Rules:
 - Join only on the listed keys. A join to a table with one row per key (N:1) does not
   multiply the rows; any other join can: aggregate each side first, then join.
 - Resolve relative dates against the newest data date of the table, not today.
+- A table with a `partition` is split by the day its rows were loaded (its `key`): a
+  period on a date of its rows filters that date and reads only the partitions the
+  period's days can be in, the days on `key` widened by that date's
+  `days_from_partition` [min, max] (a row dated d sits in a partition from d - max to
+  d - min). Never read such a table on its newest partition alone; a snapshot's own
+  `rules` pick its newest partition.
 - A median or percentile is approx_percentile(x, 1, p, 0.0001): Athena's default
   accuracy drifts between runs.
 - Name every output column in Korean for a reader (AS "국가", AS "매출").
@@ -66,6 +72,22 @@ class WrittenSql(BaseModel):
 
 class DirectError(ValueError):
     pass
+
+
+def _partition(table: TableKnowledge) -> dict[str, Any] | None:
+    """How a period reads a table split into dated partitions of the rows it loaded: its
+    key, and how far each date of its rows was measured from it (knowledge partition_lag).
+    None for a snapshot (its rules read its newest day) or a table not so split."""
+    if table.role == "snapshot" or not table.temporal_partition_keys:
+        return None
+    return {
+        "key": table.temporal_partition_keys[0],
+        "holds": "rows loaded that day",
+        "dates": {
+            column: {"days_from_partition": [lag.min_days, lag.max_days]}
+            for column, lag in table.partition_lag.items()
+        },
+    }
 
 
 def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
@@ -100,6 +122,7 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                     }
                     for c in table.columns
                 ],
+                **({"partition": partition} if (partition := _partition(table)) else {}),
                 # Written for an alias `t` of this table.
                 **({"rules": rules} if rules else {}),
             }
