@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
+from knoria_core.knowledge.names import metric_labels
 from knoria_core.knowledge.sql import (
     exclusions,
     inherited_exclusion_conditions,
@@ -153,6 +154,8 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
         if j.child_table in by_id and j.parent_table in by_id
     ]
     metrics = []
+    # Several metrics of one label are shown with their tables (knowledge/names.py).
+    shown = metric_labels(snapshot)
     for metric in snapshot.metrics:
         if metric.status != "valid":
             continue
@@ -160,7 +163,7 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             sql = metric_sql(snapshot, metric)
         except KeyError, StopIteration, ValueError:
             continue
-        metrics.append({"label": metric.label, "synonyms": metric.synonyms, "sql": sql})
+        metrics.append({"label": shown[metric.id], "synonyms": metric.synonyms, "sql": sql})
     return {
         "tables": tables,
         "joins": joins,

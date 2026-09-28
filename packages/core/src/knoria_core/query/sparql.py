@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from rdflib.plugins.sparql import prepareQuery
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.knowledge.names import metric_labels
 from knoria_core.knowledge.rdf import column_property, join_property, table_class
 from knoria_core.knowledge.sql import row_rules
 from knoria_core.untrusted import BLOCK
@@ -107,9 +108,11 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                 ),
             }
         )
+    # Several metrics of one label are shown with their tables (knowledge/names.py).
+    shown = metric_labels(snapshot)
     metrics = [
         {
-            "label": m.label,
+            "label": shown[m.id],
             "synonyms": m.synonyms,
             "table": m.table,
             "aggregation": m.aggregation,
