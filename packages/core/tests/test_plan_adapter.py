@@ -11,6 +11,7 @@ same rows: equal, or an expected difference named in DIFFERENT with why.
 
 import inspect
 import itertools
+import os
 import re
 import sys
 from dataclasses import dataclass, field
@@ -443,14 +444,17 @@ def _cases():
 CASES = dict(_cases())
 
 
-_RAN: dict[str, tuple[Calls, BaseException | None]] = {}
+_RAN: dict[tuple[int, str], tuple[Calls, BaseException | None]] = {}
 
 
 def ran(case: str) -> tuple[Calls, BaseException | None]:
-    """A case run once however many tests read it."""
-    if case not in _RAN:
-        _RAN[case] = run_case(*CASES[case])
-    return _RAN[case]
+    """A case run once however many tests read it, in this process: a process forked
+    from one that ran it (the mutation gate's, each mutant's) runs it again on its own
+    code."""
+    key = (os.getpid(), case)
+    if key not in _RAN:
+        _RAN[key] = run_case(*CASES[case])
+    return _RAN[key]
 
 
 def run_case(module, fn, kwargs) -> tuple[Calls, BaseException | None]:
