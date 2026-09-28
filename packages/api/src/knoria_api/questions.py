@@ -718,15 +718,29 @@ class QuestionRunner:
         deployed, then SQL the model writes."""
         today = datetime.now(LOCAL_ZONE).date()
 
+        def capped(sql: str) -> str:
+            # SQL these paths write reads what it says: one row beyond those shown, so the
+            # answer says it was cut only when there were more.
+            return at_most(sql, ROWS_SHOWN + 1)
+
         def run_sql(snapshot: KnowledgeSnapshot) -> Callable[..., QueryResult]:
             run = self.sql_runner(project_id, snapshot, scope)
 
             def limited(table: str, sql: str, *rest: Any, **options: Any) -> QueryResult:
-                # SQL these paths write reads what it says: one row beyond those shown,
-                # so the answer says it was cut only when there were more.
-                return run(table, at_most(sql, ROWS_SHOWN + 1), *rest, **options)
+                return run(table, capped(sql), *rest, **options)
 
             return limited
+
+        def shown(
+            run: Callable[[str, KnowledgeSnapshot], PathAnswer],
+        ) -> Callable[[str, KnowledgeSnapshot], PathAnswer]:
+            """The path, its answer showing the SQL as it ran: capped."""
+
+            def answered(text: str, snapshot: KnowledgeSnapshot) -> PathAnswer:
+                got = run(text, snapshot)
+                return got.model_copy(update={"sql": capped(got.sql)}) if got.sql else got
+
+            return answered
 
         paths = []
         if self.translate is not None:
@@ -738,7 +752,7 @@ class QuestionRunner:
                 translate=self.translate,
                 run_sql=run_sql,
             )
-            paths.append(Path("ontop", ontop))
+            paths.append(Path("ontop", shown(ontop)))
         if self.direct:
 
             def direct(text: str, snapshot: KnowledgeSnapshot) -> PathAnswer:
@@ -760,7 +774,7 @@ class QuestionRunner:
                     examples=examples,
                 )
 
-            paths.append(Path("direct", direct))
+            paths.append(Path("direct", shown(direct)))
         return paths
 
     def sql_runner(
