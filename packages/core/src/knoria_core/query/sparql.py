@@ -7,15 +7,18 @@ the same metric definitions so both paths share the business rules.
 
 import json
 import re
+from collections.abc import Iterable
 from datetime import date
 from typing import Any
 
 from pydantic import BaseModel, Field
 from rdflib.plugins.sparql import prepareQuery
 
-from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
+from knoria_core.knowledge.ontop_rows import mapped_tables
 from knoria_core.knowledge.rdf import column_property, join_property, table_class
-from knoria_core.knowledge.sql import row_rules
+from knoria_core.knowledge.sql import entity_rules, row_rules
+from knoria_core.query.notes import Note, note, texts
 from knoria_core.untrusted import BLOCK
 
 SYSTEM = """You translate a business question into one SPARQL 1.1 SELECT query over a
@@ -40,8 +43,8 @@ Rules:
   tables hold one row per entity per day: without a period, read the `newest` day.
   A join into a snapshot table matches the entity on every day: filter its day too.
 - Periods: resolve relative dates against the newest data date, not today.
-- A table's `exclude_rows` are rows no figure counts: always leave them out (rows where
-  the column is unbound stay in).
+- Rows no figure counts (the knowledge's exclusion rules) are not in the graph: never
+  filter them out yourself.
 - A ratio (one figure per another) is one expression over two aggregates.
   No metric for what is asked is no reason to refuse: aggregate the column directly.
 - When one table answers the question as asked (a total over every value of a column
@@ -58,14 +61,9 @@ class SparqlAnswer(BaseModel):
 
 
 def _named(snapshot: KnowledgeSnapshot) -> set[tuple[str, str]]:
-    """(table, column) of every column a rule, a metric or a term shown names: the model
-    needs its property whatever the column's role."""
-    named = {
-        (t.id, c.name)
-        for t in snapshot.tables
-        for c in t.columns
-        if c.excludes_rows_when is not None
-    }
+    """(table, column) of every column a metric or a term shown names: the model needs
+    its property whatever the column's role."""
+    named: set[tuple[str, str]] = set()
     for m in snapshot.metrics:
         if m.status == "valid":
             used = [m.target_column, m.time_column, *(f.column for f in m.filters)]
@@ -75,12 +73,15 @@ def _named(snapshot: KnowledgeSnapshot) -> set[tuple[str, str]]:
 
 
 def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
+    """What the mapping holds, as the model reads it: the tables mapped (a table whose
+    rows no counted key names is not, knowledge/ontop_rows.py), their joins to each other,
+    the metrics and terms over them. The rows the rules leave out are out of the mapping
+    already, whoever asks: a rule the person may not see is applied, and not named."""
+    offered = {t.id for t in mapped_tables(snapshot)}
     named = _named(snapshot)
     tables = []
     for table in snapshot.tables:
-        if row_rules(snapshot, table).hidden:
-            # Its rule reads what this person may not see: a query written for them
-            # could not leave those rows out, so the table is not offered.
+        if table.id not in offered:
             continue
         joins = [
             {
@@ -88,7 +89,7 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                 "to": str(table_class(snapshot, j.parent_table)),
             }
             for j in snapshot.joins
-            if j.child_table == table.id
+            if j.child_table == table.id and j.parent_table in offered
         ]
         tables.append(
             {
@@ -112,17 +113,6 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                     if c.role != "other" or (table.id, c.name) in named
                 ],
                 **({"joins": joins} if joins else {}),
-                **(
-                    {"exclude_rows": excluded}
-                    if (
-                        excluded := [
-                            f"{c.name} = {c.excludes_rows_when}"
-                            for c in table.columns
-                            if c.excludes_rows_when is not None
-                        ]
-                    )
-                    else {}
-                ),
             }
         )
     metrics = [
@@ -135,7 +125,7 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             "filters": [f"{f.column} {f.op} {f.value}" for f in m.filters],
         }
         for m in snapshot.metrics
-        if m.status == "valid"
+        if m.status == "valid" and m.table in offered
     ]
     terms = [
         {
@@ -152,6 +142,7 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                     **({"values": r.values} if r.values else {}),
                 }
                 for r in t.refers
+                if r.table is None or r.table in offered
             ],
         }
         for t in snapshot.terms
@@ -235,6 +226,33 @@ def _write(
     if tool is None:
         return SparqlAnswer(answerable=False, reason="모델이 SPARQL을 쓰지 않았습니다."), tokens
     return SparqlAnswer.model_validate(tool["input"]), tokens
+
+
+def rule_notes(snapshot: KnowledgeSnapshot, tables: Iterable[TableKnowledge]) -> list[str]:
+    """What an answer reading `tables`' rows views left out, as the compiler says it: each
+    rule the person may see, and that one they may not was applied."""
+    said: list[Note] = []
+
+    def add(one: Note) -> None:
+        if one not in said:
+            said.append(one)
+
+    for table in tables:
+        rules = row_rules(snapshot, table)
+        for c, hidden in rules.own:
+            if not hidden:
+                add(note("rows.excluded", column=c.label or c.name, value=c.excludes_rows_when))
+        for inherited in rules.inherited:
+            if inherited.hidden:
+                continue
+            for parent in inherited.marks:
+                rule = ", ".join(
+                    f"{c.label or c.name} = {c.excludes_rows_when}" for c in entity_rules(parent)
+                )
+                add(note("rows.inherited", table=parent.label or parent.name, rule=rule))
+        if rules.hidden:
+            add(note("rows.hidden_rule"))
+    return texts(said)
 
 
 class TranslationError(ValueError):

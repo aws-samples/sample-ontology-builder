@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""Routes SPARQL to the Ontop process of its project's active knowledge version.
+"""Routes SPARQL to the Ontop process of a project's knowledge version.
 
-Ontop holds one mapping per process. This router starts one for a project the first
-time it is asked about it (its active version's mapping, ontology and metadata, copied
-from S3), keeps a few, and lets the longest unused go. A project's active version is
-read again every little while: a newer version is served by a new process, so a
-published version needs no restart. Standard library only, and the AWS CLI.
+Ontop holds one mapping per process. This router starts one for a version the first
+time it is asked about it (the version's mapping, ontology and metadata, copied from
+S3), keeps a few, and lets the longest unused go. The version is the one the caller
+reads the question with (a candidate's too, for its evaluation), a published or
+candidate version of the project's own records; a caller naming none gets the active
+one, read again every little while, so a published version needs no restart. Standard
+library only, and the AWS CLI.
 """
 
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -62,21 +65,26 @@ class Served:
         self.port = port
         self.process = process
         self.used = time.monotonic()
-        self.checked = time.monotonic()
 
 
-served: dict[str, Served] = {}
+served: dict[tuple[str, int], Served] = {}
 guard = threading.Lock()
-starting: dict[str, threading.Lock] = {}
+starting: dict[tuple[str, int], threading.Lock] = {}
+# A project's active version as last read, and when (monotonic).
+active: dict[str, tuple[int, float]] = {}
 ports = iter(range(8101, 9000))
+# A project id as the API makes them: it names a record, an S3 folder and a local one.
+PROJECT = re.compile(r"[A-Za-z0-9_-]{1,64}")
+# The versions a caller may name: never a discarded one.
+SERVED_STATUSES = ("published", "candidate")
 
 
 def log(message: str) -> None:
     print(message, flush=True)
 
 
-def active_version(project: str) -> int:
-    key = json.dumps({"PK": {"S": f"PROJECT#{project}"}, "SK": {"S": "KNOWLEDGE#active"}})
+def _item(project: str, sk: str, query: str) -> str:
+    key = json.dumps({"PK": {"S": f"PROJECT#{project}"}, "SK": {"S": sk}})
     found = subprocess.run(
         [
             "aws",
@@ -87,7 +95,7 @@ def active_version(project: str) -> int:
             "--key",
             key,
             "--query",
-            "Item.version.N",
+            query,
             "--output",
             "text",
         ],
@@ -95,9 +103,35 @@ def active_version(project: str) -> int:
         text=True,
         check=True,
     ).stdout.strip()
-    if not found or found == "None":
+    return "" if found == "None" else found
+
+
+def active_version(project: str) -> int:
+    found = _item(project, "KNOWLEDGE#active", "Item.version.N")
+    if not found:
         raise LookupError(f"{project} has no active knowledge")
     return int(found)
+
+
+def check_version(project: str, version: int) -> None:
+    """LookupError unless `version` is one of the project's own, published or candidate."""
+    found = _item(project, f"KNOWLEDGE#v{version:06d}", "Item.knowledge.S")
+    status = json.loads(found).get("status") if found else None
+    if status not in SERVED_STATUSES:
+        raise LookupError(f"{project} has no version {version} to serve ({status or 'none'})")
+
+
+def wanted_version(project: str) -> int:
+    """The project's active version, read again past FRESH_SECONDS."""
+    now = time.monotonic()
+    with guard:
+        known = active.get(project)
+    if known and now - known[1] < FRESH_SECONDS:
+        return known[0]
+    version = active_version(project)
+    with guard:
+        active[project] = (version, now)
+    return version
 
 
 def wait_until_listening(port: int, process: subprocess.Popen) -> None:
@@ -114,7 +148,10 @@ def wait_until_listening(port: int, process: subprocess.Popen) -> None:
 
 
 def start(project: str, version: int) -> Served:
-    folder = f"{KNOWLEDGE}/{project}/v{version:04d}"
+    port = next(ports)
+    # A folder of its own: a process stopped later removes its own files, never those
+    # of another serving the same version.
+    folder = f"{KNOWLEDGE}/{project}/v{version:04d}-{port}"
     os.makedirs(folder, exist_ok=True)
     prefix = f"s3://{BUCKET}/projects/{project}/knowledge/v{version:04d}"
     for name in FILES:
@@ -124,7 +161,6 @@ def start(project: str, version: int) -> Served:
         )
     with open(f"{folder}/ontop.properties", "w", encoding="utf-8") as properties:
         properties.write(PROPERTIES)
-    port = next(ports)
     env = {**os.environ, "JAVA_TOOL_OPTIONS": f"-Xmx{HEAP}"}
     process = subprocess.Popen(
         [
@@ -155,31 +191,34 @@ def stop(old: Served) -> None:
         old.process.wait(timeout=20)
     except subprocess.TimeoutExpired:
         old.process.kill()
-    shutil.rmtree(f"{KNOWLEDGE}/{old.project}/v{old.version:04d}", ignore_errors=True)
+    shutil.rmtree(f"{KNOWLEDGE}/{old.project}/v{old.version:04d}-{old.port}", ignore_errors=True)
     log(f"stopped {old.project} v{old.version}")
 
 
-def endpoint(project: str) -> Served:
-    """The live process for the project's active version, started when there is none."""
+def endpoint(project: str, version: int | None = None) -> Served:
+    """The live process for the project's `version` (None: its active one), started when
+    there is none."""
+    if version is None:
+        version = wanted_version(project)
+    else:
+        check_version(project, version)
+    key = (project, version)
     with guard:
-        lock = starting.setdefault(project, threading.Lock())
+        lock = starting.setdefault(key, threading.Lock())
     with lock:
-        current = served.get(project)
-        now = time.monotonic()
-        if current and current.process.poll() is None and now - current.checked < FRESH_SECONDS:
-            current.used = now
-            return current
-        version = active_version(project)
-        if current and current.process.poll() is None and current.version == version:
-            current.checked = current.used = now
+        current = served.get(key)
+        if current and current.process.poll() is None:
+            current.used = time.monotonic()
             return current
         fresh = start(project, version)
         with guard:
-            served[project] = fresh
-            idle = sorted(served.values(), key=lambda s: s.used)
-            evicted = idle[: max(0, len(served) - MOST)]
+            served[key] = fresh
+            idle = sorted(served.items(), key=lambda s: s[1].used)
+            evicted = [s for k, s in idle[: max(0, len(served) - MOST)] if k != key]
             for old in evicted:
-                served.pop(old.project, None)
+                served.pop((old.project, old.version), None)
+        if evicted:
+            log(f"evicted {', '.join(f'{o.project} v{o.version}' for o in evicted)}")
         for old in [*evicted, *([current] if current else [])]:
             if old is not fresh:
                 stop(old)
@@ -195,11 +234,19 @@ class Handler(BaseHTTPRequestHandler):
         form = urllib.parse.parse_qs(body)
         project = (form.get("project") or [""])[0]
         query = (form.get("query") or [""])[0]
+        asked = (form.get("version") or [""])[0]
         if not project or not query:
             self.send_error(400, "project and query are required")
             return
+        if not PROJECT.fullmatch(project):
+            self.send_error(400, "not a project id")
+            return
+        # A version is a number, nothing else: it names a record and an S3 folder.
+        if asked and not (asked.isascii() and asked.isdigit() and 0 < int(asked) < 10**6):
+            self.send_error(400, "version must be a positive integer")
+            return
         try:
-            target = endpoint(project)
+            target = endpoint(project, int(asked) if asked else None)
             request = urllib.request.Request(
                 f"http://127.0.0.1:{target.port}/ontop/reformulate",
                 data=urllib.parse.urlencode({"query": query}).encode(),

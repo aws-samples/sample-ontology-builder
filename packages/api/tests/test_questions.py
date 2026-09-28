@@ -741,8 +741,8 @@ def test_ontop_is_asked_about_the_questions_own_project(
     table = ROWS_METRIC.rsplit(".", 1)[0]
     asked = []
 
-    def translate(project, sparql):
-        asked.append((project, sparql))
+    def translate(project, version, sparql):
+        asked.append((project, version, sparql))
         return {"sql": f'SELECT count(*) AS "건수" FROM {table}'}
 
     app.state.question_runner.translate = translate
@@ -754,7 +754,8 @@ def test_ontop_is_asked_about_the_questions_own_project(
     )
     source_queries.result = QueryResult(["건수"], [["3"]], 0)
     answered = ask(client, project_id, as_user("alice")).json()
-    assert asked == [(project_id, "SELECT ?x WHERE { ?x a ?c }")]
+    version = app.state.question_runner.snapshot(project_id).version
+    assert asked == [(project_id, version, "SELECT ?x WHERE { ?x a ?c }")]
     assert (answered["answer"]["engine"], answered["answer"]["source"]) == (
         "ontop",
         "SELECT ?x WHERE { ?x a ?c }",

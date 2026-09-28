@@ -1,0 +1,181 @@
+"""The rows each table's class holds in the Ontop mapping: those its rules keep, each one
+subject named by its counted key. One definition, read by the mapping, by the database
+metadata Ontop translates with, and by the step that makes Ontop's SQL runnable.
+
+Ontop reads R2RML under RDF set semantics: a subject IRI is one row, and whatever the
+mapping gives it is merged. Two rows sharing an IRI become one (a sum counts them
+once), and a row whose IRI takes a NULL is no row at all. So a table is in the mapping
+only when its key was counted unique (`key_verified`), and the IRI is built from the
+key's parts as the count read them (a NULL part as ''): rows the count told apart, the
+IRI tells apart. A table whose key was not counted is left out: no SQL on Athena names
+one of its rows twice alike.
+
+The rules no figure counts (a table's own exclusions, those it inherits from what its
+rows belong to) are the compiler's, knowledge/sql.py: here they are the rows view each
+class reads, so an answer through Ontop leaves out what the compiler's does, whatever
+SPARQL the model writes.
+
+Ontop cannot take such a view as it is: it translates offline (no database to ask a
+view's columns), and it unfolds a view it parses into its base table, losing any key
+declared on a column the view computes (it then joins the table to itself for each
+property read). So each table is declared to Ontop as a relation of its own, in a
+schema naming the knowledge version (`relation_schema`), with the view's columns and
+the key on them; Ontop's SQL reads those relations, and `expand` puts each view in the
+place of its relation before the SQL runs.
+"""
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+
+import sqlglot
+from sqlglot import exp
+
+from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
+from knoria_core.knowledge.sql import exclusions, inherited_exclusion_conditions
+from knoria_core.sqltree import DIALECT, Names, all_of, fragment, render
+from knoria_core.sqltree import column as col
+from knoria_core.sqltree import table as table_ref
+
+
+class ExpandError(ValueError):
+    """Ontop's SQL names a relation this knowledge does not declare: written for another
+    version of it, or not by this mapping."""
+
+
+def relation_schema(snapshot: KnowledgeSnapshot) -> str:
+    return f"knoria_rows_v{snapshot.version:04d}"
+
+
+def relation_name(table: TableKnowledge) -> str:
+    return table.id.replace(".", "__")
+
+
+def mapped(table: TableKnowledge) -> bool:
+    """Whether the table is in the mapping: its rows can each be named by a counted key."""
+    return table.key_verified and bool(table.key_columns)
+
+
+def mapped_tables(snapshot: KnowledgeSnapshot) -> list[TableKnowledge]:
+    return [t for t in snapshot.tables if mapped(t)]
+
+
+def key_columns(table: TableKnowledge) -> list[tuple[str, str]]:
+    """(the view's column, the key column it is made of) for each part of the table's
+    key: named apart from every column the table has."""
+    taken = {c.name.lower() for c in table.columns}
+    found = []
+    for index, key in enumerate(table.key_columns):
+        name = f"knoria_key_{index}"
+        while name in taken:
+            name = f"_{name}"
+        taken.add(name)
+        found.append((name, key))
+    return found
+
+
+def _key_value(ref: exp.Expression) -> exp.Expression:
+    """A key part as the count read it (verify._unique, link.key_sql): text, NULL as ''."""
+    return fragment("COALESCE(CAST(:k AS VARCHAR), '')", k=ref)
+
+
+def rows_view(
+    snapshot: KnowledgeSnapshot,
+    table: TableKnowledge,
+    columns: Iterable[str] | None = None,
+    names: Names | None = None,
+) -> exp.Select:
+    """The rows of the table's class: the table's rows its rules keep, with its key's
+    parts as the IRI reads them. `columns`: the view's columns a query reads (default
+    every one); `names`: the aliases of the query it goes into."""
+    names = names or Names()
+    alias = names("t")
+    keys = dict(key_columns(table))
+    wanted = (
+        list(columns)
+        if columns is not None
+        else [
+            *(c.name for c in table.columns),
+            *keys,
+        ]
+    )
+    select: list[exp.Expression] = []
+    for name in dict.fromkeys(wanted):
+        if name in keys:
+            select.append(exp.alias_(_key_value(col(alias, keys[name])), name, quoted=True))
+        else:
+            select.append(exp.alias_(col(alias, name), name, quoted=True))
+    # A query reading no column of it (a count of its rows) still reads its rows.
+    view = exp.select(*(select or [exp.alias_(exp.Literal.number(1), "one")])).from_(
+        table_ref(table.database, table.name, alias)
+    )
+    kept = all_of(
+        [
+            *exclusions(snapshot, table, alias),
+            *inherited_exclusion_conditions(snapshot, table, alias, names),
+        ]
+    )
+    return view.where(kept) if kept is not None else view
+
+
+class _Fresh(Names):
+    """Aliases none of `taken` (the names Ontop's query already uses)."""
+
+    def __init__(self, taken: set[str]) -> None:
+        super().__init__()
+        self._taken = taken
+
+    def __call__(self, prefix: str) -> str:
+        while True:
+            name = super().__call__(prefix)
+            if name.lower() not in self._taken:
+                self._taken.add(name.lower())
+                return name
+
+
+@dataclass(frozen=True)
+class Expanded:
+    """Ontop's SQL made runnable, and the tables whose rows views it reads."""
+
+    sql: str
+    tables: tuple[TableKnowledge, ...] = ()
+
+
+def expand(sql: str, snapshot: KnowledgeSnapshot) -> Expanded:
+    """Ontop's SQL with each relation of the mapping replaced by its rows view, reading
+    only the columns the query reads of it; ExpandError when it names a relation of
+    another version, or one this knowledge does not map. SQL naming none is as it was."""
+    tree = sqlglot.parse_one(sql, dialect=DIALECT)
+    ours = relation_schema(snapshot).lower()
+    tables = {relation_name(t).lower(): t for t in mapped_tables(snapshot)}
+    found = [t for t in tree.find_all(exp.Table) if t.db.lower().startswith("knoria_rows_v")]
+    if not found:
+        return Expanded(sql)
+    taken = {i.name.lower() for i in tree.find_all(exp.Identifier)}
+    names = _Fresh(taken)
+    read_tables: dict[str, TableKnowledge] = {}
+    for relation in found:
+        if relation.db.lower() != ours:
+            raise ExpandError(
+                f"Ontop의 SQL이 지식 v{snapshot.version}이 아닌 {relation.db}의 매핑으로 "
+                "번역됐습니다."
+            )
+        table = tables.get(relation.name.lower())
+        if table is None:
+            raise ExpandError(f"Ontop의 SQL이 매핑에 없는 {relation.name}을(를) 읽습니다.")
+        alias = relation.alias_or_name
+        scope = relation.parent_select
+        read = [
+            c.name
+            for c in (scope.find_all(exp.Column) if scope is not None else [])
+            if c.table.lower() == alias.lower()
+        ]
+        known = {c.name for c in table.columns} | {k for k, _ in key_columns(table)}
+        if unknown := sorted(set(read) - known):
+            raise ExpandError(
+                f"Ontop의 SQL이 {table.id}에 없는 컬럼을 읽습니다: {', '.join(unknown)}"
+            )
+        view = rows_view(snapshot, table, read, names)
+        named = exp.TableAlias(this=exp.to_identifier(alias))
+        relation.replace(exp.Subquery(this=view, alias=named))
+        read_tables[table.id] = table
+    return Expanded(render(tree), tuple(read_tables.values()))
