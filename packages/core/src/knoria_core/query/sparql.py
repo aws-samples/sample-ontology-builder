@@ -343,8 +343,9 @@ def unmapped_namesakes(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:
                         rows.setdefault(s, set()).add(table)
                     if isinstance(o, Variable):
                         reads.setdefault(o, set()).add((table, column))
-                elif not isinstance(p, URIRef | Variable):
-                    raise Unreadable(f"a triple's predicate is a path: {p}")
+                elif not isinstance(p, URIRef):
+                    # A path or a variable: what the triple reads cannot be told.
+                    raise Unreadable(f"a triple's predicate is not an IRI: {p}")
         elif node.name == "Extend":
             derived.setdefault(node["var"], set()).update(_variables(node["expr"]))
 
