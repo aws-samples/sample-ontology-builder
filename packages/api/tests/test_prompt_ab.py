@@ -333,3 +333,10 @@ def test_two_evaluations_choices_are_compared_as_the_prompt_ab_compares_answers(
     after = [{"cases": [case("shop.daily.payers")]} for _ in range(3)]
     found = prompt_ab.report_choices(before, after)
     assert (found["moved"], found["away"]) == (3, 3)
+
+
+def test_a_change_to_the_whole_catalog_is_asked_on_every_question_with_a_larger_budget():
+    assert prompt_ab.budget(False, None, None, local=True) == (12, 180)
+    assert prompt_ab.budget(False, None, None, local=False) == (None, 180)
+    assert prompt_ab.budget(True, None, None, local=True) == (None, 600)
+    assert prompt_ab.budget(True, 20, 300, local=True) == (20, 300)
