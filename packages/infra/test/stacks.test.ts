@@ -154,6 +154,15 @@ describe('app', () => {
     });
   });
 
+  test('the plan compiler beside phase 1 is off unless local.env turns it on', () => {
+    app.hasResourceProperties('AWS::Lambda::Function', {
+      Handler: 'knoria_api.workers.analysis_worker.handler',
+      Environment: {
+        Variables: Match.objectLike({ KNORIA_PLAN_SHADOW: '0', KNORIA_PLAN_SHAPES: '' }),
+      },
+    });
+  });
+
   test('CloudFront sends /api/* to the API uncached and never rewrites API errors', () => {
     const [distribution] = Object.values(app.findResources('AWS::CloudFront::Distribution'));
     const config = distribution.Properties.DistributionConfig;

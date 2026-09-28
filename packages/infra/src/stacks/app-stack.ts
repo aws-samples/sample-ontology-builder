@@ -73,6 +73,13 @@ export interface AppStackProps extends StackProps {
   trustedRoles?: Record<string, string>;
   /** Who writes the QuerySpec (knoria_core.query.engines); default "llm". */
   specEngine?: string;
+  /**
+   * The plan compiler beside phase 1 (knoria_core.query.plan.shadow): every spec compiled by
+   * it too and the comparison logged; default off.
+   */
+  planShadow?: boolean;
+  /** The shapes the plan compiler answers, comma-separated; default none (phase 1 alone). */
+  planShapes?: string;
   /** Where alarms are emailed; none: they go to the topic only. */
   alarmEmail?: string;
   /** Bedrock model (inference profile) used by analysis. */
@@ -707,6 +714,8 @@ export class AppStack extends Stack {
       KNORIA_CSV_QUERY_OUTPUT: csvQueryOutput,
       KNORIA_LLM_MODEL_ID: props.llmModelId,
       KNORIA_SPEC_ENGINE: props.specEngine ?? 'llm',
+      KNORIA_PLAN_SHADOW: props.planShadow ? '1' : '0',
+      KNORIA_PLAN_SHAPES: props.planShapes ?? '',
     };
     for (const fn of [apiFunction, worker, graphLoader]) {
       for (const [name, value] of Object.entries(environment)) fn.addEnvironment(name, value);
