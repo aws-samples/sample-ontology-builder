@@ -598,6 +598,29 @@ def test_a_question_the_spec_cannot_say_is_answered_by_sql_the_model_writes_with
     assert [f["engine"] for f in refused["answer"]["fallthrough"]] == ["queryspec", "direct"]
 
 
+def test_sql_a_later_path_writes_reads_one_row_past_those_shown_and_is_cut_to_them(
+    client, project_id, as_user, model, source_queries
+):
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.query.spec import ROWS_SHOWN
+
+    connected(client, project_id, as_user)
+    table = ROWS_METRIC.rsplit(".", 1)[0]
+    by_tool(
+        model,
+        record_query={"answerable": False, "reason": "표현 못 함", "unsupported": "재집계"},
+        record_sql={"answerable": True, "sql": f'SELECT guid AS "유저" FROM {table} ORDER BY 1'},
+    )
+    source_queries.result = QueryResult(["유저"], [[str(i)] for i in range(ROWS_SHOWN + 1)], 0)
+    source_queries.sql.clear()
+    answered = ask(client, project_id, as_user("alice")).json()
+
+    assert source_queries.sql[-1].endswith(f"ORDER BY 1\nLIMIT {ROWS_SHOWN + 1}")
+    assert answered["answer"]["engine"] == "direct"
+    assert len(answered["answer"]["rows"]) == ROWS_SHOWN
+    assert "answer.truncated" in [n["code"] for n in answered["answer"]["notes"]]
+
+
 def test_a_question_no_longer_running_is_not_answered_again(
     app, client, project_id, as_user, model, source_queries
 ):

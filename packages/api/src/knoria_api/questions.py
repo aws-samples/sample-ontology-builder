@@ -86,7 +86,9 @@ from knoria_core.query.firewall import (
 from knoria_core.query.notes import note
 from knoria_core.query.path import Path, PathAnswer
 from knoria_core.query.plan.shadow import OFF, PlanUse
+from knoria_core.query.row_cap import at_most
 from knoria_core.query.shapes import merge_shapes
+from knoria_core.query.spec import ROWS_SHOWN
 from knoria_core.query.terms import (
     term_from_assumption,
     term_from_option,
@@ -716,8 +718,15 @@ class QuestionRunner:
         deployed, then SQL the model writes."""
         today = datetime.now(LOCAL_ZONE).date()
 
-        def run_sql(snapshot: KnowledgeSnapshot) -> Callable[[str, str], QueryResult]:
-            return self.sql_runner(project_id, snapshot, scope)
+        def run_sql(snapshot: KnowledgeSnapshot) -> Callable[..., QueryResult]:
+            run = self.sql_runner(project_id, snapshot, scope)
+
+            def limited(table: str, sql: str, *rest: Any, **options: Any) -> QueryResult:
+                # SQL these paths write reads what it says: one row beyond those shown,
+                # so the answer says it was cut only when there were more.
+                return run(table, at_most(sql, ROWS_SHOWN + 1), *rest, **options)
+
+            return limited
 
         paths = []
         if self.translate is not None:
