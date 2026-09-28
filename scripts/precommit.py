@@ -1,8 +1,9 @@
 """The checks a commit runs before it is made: ruff on the staged Python files, and the
 test modules of what they change (a test module itself, or every test module importing
 a changed source module). While no one watches, this is the net under each commit.
-A staged change to an answer path's prompt module with no prompt A/B report over it is
-warned about (the A/B asks the model; the hook stays offline and fast).
+A staged change to the core package that alters what an answer path sends the model (its
+request on the prompt A/B's fixture, built with no model call) is warned about unless a
+prompt A/B report measured that request; the warning never fails the commit.
 
     uv run python scripts/precommit.py      (the git hook: mise run hooks)
 """
@@ -13,7 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from prompt_ab import PROMPT_FILES, REPORTS
+from prompt_ab import CORE, REPORTS, staged_changes
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -51,60 +52,43 @@ def tests_for(paths: list[str], root: Path = ROOT) -> list[str]:
     return sorted(chosen)
 
 
-def heads() -> set[str]:
+def heads(root: Path = ROOT) -> set[str]:
     """HEAD and its parent: a report over either is over the change being committed."""
     found = set()
     for ref in ("HEAD", "HEAD^"):
         out = subprocess.run(
-            ["git", "rev-parse", "--verify", "-q", ref], cwd=ROOT, capture_output=True, text=True
+            ["git", "rev-parse", "--verify", "-q", ref], cwd=root, capture_output=True, text=True
         )
         if out.returncode == 0:
             found.add(out.stdout.strip())
     return found
 
 
-def staged_blobs(paths: list[str]) -> dict[str, str]:
-    """The staged content (its git blob) of each staged prompt module."""
-    found = {}
-    for path in paths:
-        if path in PROMPT_FILES:
-            found[path] = subprocess.run(
-                ["git", "rev-parse", f":{path}"], cwd=ROOT, capture_output=True, text=True
-            ).stdout.strip()
-    return found
-
-
-def prompt_warning(
-    paths: list[str], reports: Path, commits: set[str], blobs: dict[str, str] | None = None
-) -> str:
-    """A warning when a staged path is a prompt module of an answer path that no prompt
-    A/B report of `commits` compared (on the staged content, `blobs`, when given); ''
-    otherwise."""
-    staged_prompts = [p for p in paths if p in PROMPT_FILES]
-    if not staged_prompts:
-        return ""
-    found = []
+def warning_for(changed: dict[str, str], reports: Path, commits: set[str]) -> str:
+    """A warning naming the changed paths (path -> its requests' digest) no prompt A/B
+    report of `commits` measured those requests of; '' when there are none."""
+    measured: set[tuple[str, str]] = set()
     for report in sorted(reports.glob("*.json")) if reports.is_dir() else []:
         try:
             read = json.loads(report.read_text(encoding="utf-8"))
         except ValueError:
             continue
         if isinstance(read, dict) and read.get("head") in commits:
-            found.append(read)
-
-    def measured(file: str) -> bool:
-        return any(
-            PROMPT_FILES[file] in r.get("compared", [])
-            and (blobs is None or r.get("files", {}).get(file) == blobs.get(file))
-            for r in found
-        )
-
-    missing = sorted({PROMPT_FILES[f] for f in staged_prompts if not measured(f)})
+            measured.update((read.get("digests") or {}).items())
+    missing = [p for p, d in changed.items() if (p, d) not in measured]
     if not missing:
         return ""
     return (
         f"WARNING: prompt changed ({', '.join(missing)}): run `mise run prompt-ab` before merging"
     )
+
+
+def prompt_warning(paths: list[str], reports: Path, commits: set[str], root: Path = ROOT) -> str:
+    """When the staged change touches the core package, which answer paths' requests it
+    alters (no model is called), warned about unless a report measured them."""
+    if not any(p.startswith(f"{CORE}/") for p in paths):
+        return ""
+    return warning_for(staged_changes(root), reports, commits)
 
 
 def main() -> int:
@@ -113,7 +97,7 @@ def main() -> int:
     paths = staged()
     if not paths:
         return 0
-    warning = prompt_warning(paths, REPORTS, heads(), staged_blobs(paths))
+    warning = prompt_warning(paths, REPORTS, heads())
     if warning:
         print(warning)
     for command in (["ruff", "check", *paths], ["ruff", "format", "--check", *paths]):
