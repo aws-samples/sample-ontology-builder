@@ -30,9 +30,13 @@ from dataclasses import dataclass
 import sqlglot
 from sqlglot import exp
 
-from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
-from knoria_core.knowledge.sql import exclusions, inherited_exclusion_conditions
-from knoria_core.sqltree import DIALECT, Names, all_of, fragment, render
+from knoria_core.knowledge.model import JoinKnowledge, KnowledgeSnapshot, TableKnowledge
+from knoria_core.knowledge.sql import (
+    exclusions,
+    inherited_exclusion_conditions,
+    newest_partition,
+)
+from knoria_core.sqltree import DIALECT, Names, all_of, cast, fragment, render
 from knoria_core.sqltree import column as col
 from knoria_core.sqltree import table as table_ref
 
@@ -67,18 +71,66 @@ def mapped_tables(snapshot: KnowledgeSnapshot) -> list[TableKnowledge]:
     return [t for t in snapshot.tables if mapped(t)]
 
 
-def key_columns(table: TableKnowledge) -> list[tuple[str, str]]:
-    """(the view's column, the key column it is made of) for each part of the table's
-    key: named apart from every column the table has."""
-    taken = {c.name.lower() for c in table.columns}
+def _named_apart(prefix: str, parts: list[str], taken: set[str]) -> list[tuple[str, str]]:
     found = []
-    for index, key in enumerate(table.key_columns):
-        name = f"knoria_key_{index}"
+    for index, part in enumerate(parts):
+        name = f"{prefix}_{index}"
         while name in taken:
             name = f"_{name}"
         taken.add(name)
-        found.append((name, key))
+        found.append((name, part))
     return found
+
+
+def key_columns(table: TableKnowledge) -> list[tuple[str, str]]:
+    """(the view's column, the key column it is made of) for each part of the table's
+    key: named apart from every column the table has."""
+    return _named_apart(
+        "knoria_key", list(table.key_columns), {c.name.lower() for c in table.columns}
+    )
+
+
+def day_columns(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> list[tuple[str, str]]:
+    """(the view's column, the date column it is made of) for each column a join aligned
+    by date (JoinKnowledge.aligned_on) reads of the table, as text: the compiler joins a
+    child row to its own day's parent row comparing the two as text too (knowledge/sql.py
+    _joined). Named apart from the table's columns and its key's."""
+    days = sorted(
+        {j.aligned_on[0] for j in snapshot.joins if j.aligned_on and j.child_table == table.id}
+        | {j.aligned_on[1] for j in snapshot.joins if j.aligned_on and j.parent_table == table.id}
+    )
+    taken = {c.name.lower() for c in table.columns} | {n for n, _ in key_columns(table)}
+    return _named_apart("knoria_day", days, taken)
+
+
+def day_column(snapshot: KnowledgeSnapshot, table: TableKnowledge, column: str) -> str:
+    return next(name for name, day in day_columns(snapshot, table) if day == column)
+
+
+# A relation of a dated table read on its newest partition alone: what a join into it
+# not aligned by date meets, as the compiler's does. "$" is in no catalog name.
+NEWEST = "$newest"
+
+
+def newest_relation_name(table: TableKnowledge) -> str:
+    return relation_name(table) + NEWEST
+
+
+def met_on_newest(snapshot: KnowledgeSnapshot, join: JoinKnowledge) -> bool:
+    """Whether the join meets its parent on the parent's newest partition: a dated parent,
+    not aligned by date (as the compiler joins it, knowledge/sql.py _joined)."""
+    return bool(snapshot.table(join.parent_table).temporal_partition_keys) and not join.aligned_on
+
+
+def newest_tables(snapshot: KnowledgeSnapshot) -> list[TableKnowledge]:
+    """The mapped tables some join meets on their newest partition."""
+    mapped = {t.id for t in mapped_tables(snapshot)}
+    met = {
+        j.parent_table
+        for j in snapshot.joins
+        if {j.child_table, j.parent_table} <= mapped and met_on_newest(snapshot, j)
+    }
+    return [t for t in mapped_tables(snapshot) if t.id in met]
 
 
 def _key_value(ref: exp.Expression) -> exp.Expression:
@@ -86,32 +138,41 @@ def _key_value(ref: exp.Expression) -> exp.Expression:
     return fragment("COALESCE(CAST(:k AS VARCHAR), '')", k=ref)
 
 
+def _computed(snapshot: KnowledgeSnapshot, table: TableKnowledge, alias: str):
+    """The view's columns made of the table's: its key's parts, its aligned dates."""
+    made = {name: _key_value(col(alias, key)) for name, key in key_columns(table)}
+    made |= {name: cast(col(alias, day), "VARCHAR") for name, day in day_columns(snapshot, table)}
+    return made
+
+
+def view_columns(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> list[str]:
+    """Every column of the table's rows view: the table's own, then those made of them."""
+    return [
+        *(c.name for c in table.columns),
+        *(n for n, _ in key_columns(table)),
+        *(n for n, _ in day_columns(snapshot, table)),
+    ]
+
+
 def rows_view(
     snapshot: KnowledgeSnapshot,
     table: TableKnowledge,
     columns: Iterable[str] | None = None,
     names: Names | None = None,
+    newest: bool = False,
 ) -> exp.Select:
     """The rows of the table's class: the table's rows its rules keep, with its key's
     parts as the IRI reads them. `columns`: the view's columns a query reads (default
-    every one); `names`: the aliases of the query it goes into."""
+    every one); `names`: the aliases of the query it goes into; `newest`: its newest
+    partition alone (as the knowledge says it now)."""
     names = names or Names()
     alias = names("t")
-    keys = dict(key_columns(table))
-    wanted = (
-        list(columns)
-        if columns is not None
-        else [
-            *(c.name for c in table.columns),
-            *keys,
-        ]
-    )
+    made = _computed(snapshot, table, alias)
+    wanted = list(columns) if columns is not None else view_columns(snapshot, table)
     select: list[exp.Expression] = []
     for name in dict.fromkeys(wanted):
-        if name in keys:
-            select.append(exp.alias_(_key_value(col(alias, keys[name])), name, quoted=True))
-        else:
-            select.append(exp.alias_(col(alias, name), name, quoted=True))
+        value = made[name] if name in made else col(alias, name)
+        select.append(exp.alias_(value, name, quoted=True))
     # A query reading no column of it (a count of its rows) still reads its rows.
     view = exp.select(*(select or [exp.alias_(exp.Literal.number(1), "one")])).from_(
         table_ref(table.database, table.name, alias)
@@ -120,6 +181,7 @@ def rows_view(
         [
             *exclusions(snapshot, table, alias),
             *inherited_exclusion_conditions(snapshot, table, alias, names),
+            *(newest_partition(table, alias) if newest else []),
         ]
     )
     return view.where(kept) if kept is not None else view
@@ -154,7 +216,8 @@ def expand(sql: str, snapshot: KnowledgeSnapshot) -> Expanded:
     another version, or one this knowledge does not map. SQL naming none is as it was."""
     tree = sqlglot.parse_one(sql, dialect=DIALECT)
     ours = relation_schema(snapshot).lower()
-    tables = {relation_name(t).lower(): t for t in mapped_tables(snapshot)}
+    tables = {relation_name(t).lower(): (t, False) for t in mapped_tables(snapshot)}
+    tables |= {newest_relation_name(t).lower(): (t, True) for t in newest_tables(snapshot)}
     found = [t for t in tree.find_all(exp.Table) if t.db.lower().startswith("knoria_rows_v")]
     if not found:
         return Expanded(sql)
@@ -167,9 +230,9 @@ def expand(sql: str, snapshot: KnowledgeSnapshot) -> Expanded:
                 f"Ontop의 SQL이 지식 v{snapshot.version}이 아닌 {relation.db}의 매핑으로 "
                 "번역됐습니다."
             )
-        table = tables.get(relation.name.lower())
-        if table is None:
+        if relation.name.lower() not in tables:
             raise ExpandError(f"Ontop의 SQL이 매핑에 없는 {relation.name}을(를) 읽습니다.")
+        table, newest = tables[relation.name.lower()]
         alias = relation.alias_or_name
         scope = relation.parent_select
         read = [
@@ -177,12 +240,12 @@ def expand(sql: str, snapshot: KnowledgeSnapshot) -> Expanded:
             for c in (scope.find_all(exp.Column) if scope is not None else [])
             if c.table.lower() == alias.lower()
         ]
-        known = {c.name for c in table.columns} | {k for k, _ in key_columns(table)}
+        known = set(view_columns(snapshot, table))
         if unknown := sorted(set(read) - known):
             raise ExpandError(
                 f"Ontop의 SQL이 {table.id}에 없는 컬럼을 읽습니다: {', '.join(unknown)}"
             )
-        view = rows_view(snapshot, table, read, names)
+        view = rows_view(snapshot, table, read, names, newest=newest)
         named = exp.TableAlias(this=exp.to_identifier(alias))
         relation.replace(exp.Subquery(this=view, alias=named))
         read_tables[table.id] = table

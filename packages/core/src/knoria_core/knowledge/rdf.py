@@ -23,8 +23,11 @@ from rdflib.namespace import OWL, SKOS, XSD
 from knoria_core.knowledge.concepts import entity_template
 from knoria_core.knowledge.model import ConceptBinding, KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.ontop_rows import (
+    day_column,
     key_columns,
     mapped_tables,
+    met_on_newest,
+    newest_relation_name,
     relation_name,
     relation_schema,
 )
@@ -262,9 +265,11 @@ def _quoted(column: str) -> str:
     return '"' + column.replace('"', '""') + '"'
 
 
-def _relation(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> str:
-    """The relation Ontop reads for the table: its rows view (knowledge/ontop_rows.py)."""
-    return f"{_quoted(relation_schema(snapshot))}.{_quoted(relation_name(table))}"
+def _relation(snapshot: KnowledgeSnapshot, table: TableKnowledge, newest: bool = False) -> str:
+    """The relation Ontop reads for the table: its rows view (knowledge/ontop_rows.py),
+    `newest`: on its newest partition alone."""
+    name = newest_relation_name(table) if newest else relation_name(table)
+    return f"{_quoted(relation_schema(snapshot))}.{_quoted(name)}"
 
 
 def _template(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> str:
@@ -348,23 +353,25 @@ def mapping_graph(snapshot: KnowledgeSnapshot) -> Graph:
         child_map = maps.get(join.child_table)
         if parent_map is None or child_map is None:
             continue
-        if join.parent_conditions:
-            # A view of the parent restricted to one code group.
-            parent = snapshot.table(join.parent_table)
+        parent = snapshot.table(join.parent_table)
+        # A dated parent not aligned by date is met on its newest partition, as the
+        # compiler joins it (knowledge/sql.py _joined); aligned, on the child row's day.
+        newest = met_on_newest(snapshot, join)
+        relation = _relation(snapshot, parent, newest=newest)
+        if join.parent_conditions or newest:
+            # A view of the parent: one code group, its newest partition, or both.
             view = ns[f"map/{_local(join.parent_table)}/{_local(join.id)}"]
             g.add((view, RDF.type, RR.TriplesMap))
             logical = BNode()
             g.add((view, RR.logicalTable, logical))
-            where = " AND ".join(
-                f"""{_quoted(c)} = '{v.replace("'", "''")}'""" for c, v in join.parent_conditions
-            )
-            g.add(
-                (
-                    logical,
-                    RR.sqlQuery,
-                    Literal(f"SELECT * FROM {_relation(snapshot, parent)} WHERE {where}"),
+            if join.parent_conditions:
+                where = " AND ".join(
+                    f"""{_quoted(c)} = '{v.replace("'", "''")}'"""
+                    for c, v in join.parent_conditions
                 )
-            )
+                g.add((logical, RR.sqlQuery, Literal(f"SELECT * FROM {relation} WHERE {where}")))
+            else:
+                g.add((logical, RR.tableName, Literal(relation)))
             subject = BNode()
             g.add((view, RR.subjectMap, subject))
             g.add((subject, RR.template, Literal(_template(snapshot, parent))))
@@ -375,7 +382,17 @@ def mapping_graph(snapshot: KnowledgeSnapshot) -> Graph:
         g.add((pom, RR.predicate, join_property(snapshot, join.id)))
         g.add((pom, RR.objectMap, ref))
         g.add((ref, RR.parentTriplesMap, parent_map))
-        for child, parent_column in join.pairs:
+        pairs = list(join.pairs)
+        if join.aligned_on:
+            # The child row's day and the parent's, both as text (the compiler's).
+            child_day, parent_day = join.aligned_on
+            pairs.append(
+                (
+                    day_column(snapshot, snapshot.table(join.child_table), child_day),
+                    day_column(snapshot, parent, parent_day),
+                )
+            )
+        for child, parent_column in pairs:
             condition = BNode()
             g.add((ref, RR.joinCondition, condition))
             g.add((condition, RR.child, Literal(_quoted(child))))
