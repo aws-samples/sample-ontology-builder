@@ -52,9 +52,7 @@ Rules:
 - Group, order and limit as the question asks. Return codes, not names.
 - `unmapped` tables are not in the graph. A question about one of them or one of its
   metrics is not answerable here: set answerable=false and name the table. Never answer
-  it from another table instead. A metric with `also_unmapped` shares its name with a
-  metric of those tables: use it only when the question names this metric's own table,
-  otherwise set answerable=false (the question may mean the unmapped one).
+  it from another table instead.
 - If the vocabulary cannot answer the question, set answerable=false and say why in Korean.
 """
 
@@ -120,14 +118,6 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                 **({"joins": joins} if joins else {}),
             }
         )
-    # A metric's name that an unmapped table's metric has too: the question may mean that
-    # one, which this path cannot read (the tables named, by label).
-    elsewhere: dict[str, list[str]] = {}
-    for m in snapshot.metrics:
-        if m.status == "valid" and m.table not in offered:
-            label = snapshot.table(m.table).label or m.table
-            for name in {m.label, *m.synonyms}:
-                elsewhere.setdefault(name, []).append(label)
     metrics = [
         {
             "label": m.label,
@@ -136,11 +126,6 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             "aggregation": m.aggregation,
             "column": m.target_column,
             "filters": [f"{f.column} {f.op} {f.value}" for f in m.filters],
-            **(
-                {"also_unmapped": sorted(set(also))}
-                if (also := [t for n in {m.label, *m.synonyms} for t in elsewhere.get(n, [])])
-                else {}
-            ),
         }
         for m in snapshot.metrics
         if m.status == "valid" and m.table in offered
@@ -262,6 +247,44 @@ def _write(
     if tool is None:
         return SparqlAnswer(answerable=False, reason="모델이 SPARQL을 쓰지 않았습니다."), tokens
     return SparqlAnswer.model_validate(tool["input"]), tokens
+
+
+# `?row <property> ?value`, and an aggregate over a variable (a cast around it or not).
+_BOUND = re.compile(r"<([^<>\s]+)>\s+\?(\w+)")
+_AGGREGATE = re.compile(
+    r"\b(SUM|AVG|MIN|MAX|COUNT)\s*\(\s*(DISTINCT\s+)?(?:[\w:]+\(\s*)?\?(\w+)", re.IGNORECASE
+)
+_KIND = {"sum": "SUM", "avg": "AVG", "min": "MIN", "max": "MAX", "count_distinct": "COUNT DISTINCT"}
+
+
+def unmapped_namesakes(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:
+    """The metrics the SPARQL computes (their aggregation over their target column) whose
+    name a metric of a table the mapping cannot hold has too: the question may mean that
+    one, which this path cannot read, so it is not answered here but passed on. Told so
+    in the prompt, the model still answered from the namesake (3 runs of 3): it is
+    checked on what it wrote."""
+    offered = {t.id for t in mapped_tables(snapshot)}
+    names = {m.label for m in snapshot.metrics if m.status == "valid" and m.table not in offered}
+    bound: dict[str, set[str]] = {}
+    for prop, var in _BOUND.findall(sparql):
+        bound.setdefault(var, set()).add(prop)
+    computed = {
+        (f"{kind.upper()}{' DISTINCT' if distinct else ''}", prop)
+        for kind, distinct, var in _AGGREGATE.findall(sparql)
+        for prop in bound.get(var, ())
+    }
+    return sorted(
+        {
+            m.label
+            for m in snapshot.metrics
+            if m.status == "valid"
+            and m.table in offered
+            and m.label in names
+            and m.target_column
+            and (_KIND.get(m.aggregation), str(column_property(snapshot, m.table, m.target_column)))
+            in computed
+        }
+    )
 
 
 def rule_notes(snapshot: KnowledgeSnapshot, tables: Iterable[TableKnowledge]) -> list[str]:

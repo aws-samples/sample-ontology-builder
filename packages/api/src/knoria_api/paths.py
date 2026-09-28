@@ -15,7 +15,7 @@ from knoria_core.knowledge.ontop_rows import ExpandError, expand
 from knoria_core.knowledge.sql import row_rules, without_hidden_rules
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.path import PathAnswer
-from knoria_core.query.sparql import rule_notes, to_sparql
+from knoria_core.query.sparql import rule_notes, to_sparql, unmapped_namesakes
 
 # (project, knowledge version, SPARQL) -> {"sql": ...} or {"error": ...}: Ontop's SQL
 # over that version's mapping.
@@ -46,6 +46,17 @@ def sparql_path(
         written, tokens = to_sparql(question, snapshot, client, model_id, today)
         if not written.answerable:
             return PathAnswer(status="not_answerable", message=written.reason, tokens=tokens)
+        if namesakes := unmapped_namesakes(snapshot, written.sparql):
+            # Its figure has a namesake Ontop cannot read: the SQL the model writes can.
+            return PathAnswer(
+                status="not_answerable",
+                source=written.sparql,
+                message=(
+                    f"{', '.join(namesakes)}: 같은 이름의 지표가 이 경로로 읽을 수 없는 "
+                    "테이블에도 있어, 어느 것을 묻는지 여기서 정하지 않습니다."
+                ),
+                tokens=tokens,
+            )
         # Translated on the mapping of the version the question is read with.
         translated = translate(project_id, snapshot.version, written.sparql)
         if "sql" not in translated:

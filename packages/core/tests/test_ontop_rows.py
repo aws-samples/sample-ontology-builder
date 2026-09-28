@@ -268,11 +268,35 @@ def test_the_vocabulary_names_the_tables_it_cannot_map_with_their_metrics():
     ]
     assert "dw.goods_log" not in {t["table"] for t in words["tables"]}
     assert "획득량" not in {m["label"] for m in words["metrics"]}
-    assert "`unmapped`" in SYSTEM and "`also_unmapped`" in SYSTEM
-    # A mapped table's metric of the same name says so.
-    same = REVENUE.model_copy(update={"id": "dw.sales.get", "label": "획득량"})
-    words = vocabulary(SNAPSHOT.model_copy(update={"metrics": [same, counted]}))
-    [shown] = words["metrics"]
-    assert shown["also_unmapped"] == [GOODS.label or "dw.goods_log"]
+    assert "`unmapped`" in SYSTEM
     # Everything mapped: nothing said.
     assert "unmapped" not in vocabulary(SNAPSHOT.model_copy(update={"tables": [SALES, USERS]}))
+
+
+def test_sparql_reading_a_figure_whose_namesake_is_unmapped_is_found():
+    """What the model wrote, checked: the figure it reads (a metric's target column) has
+    a namesake on an unmapped table, so the question may mean that one."""
+    from knoria_core.query.sparql import unmapped_namesakes
+
+    theirs = MetricKnowledge(
+        id="dw.goods_log.get",
+        name="get",
+        label="획득량",
+        table="dw.goods_log",
+        aggregation="sum",
+        target_column="cnt",
+        time_column="base_dt",
+    )
+    ours = REVENUE.model_copy(update={"id": "dw.sales.get", "label": "획득량"})
+    shared = SNAPSHOT.model_copy(update={"metrics": [ours, theirs]})
+    reads = f"SELECT (SUM(?a) AS ?s) WHERE {{ ?r {_p('dw.sales', 'amt')} ?a }}"
+    assert unmapped_namesakes(shared, reads) == ["획득량"]
+    cast = reads.replace("SUM(?a)", "SUM(xsd:decimal(?a))")
+    assert unmapped_namesakes(shared, cast) == ["획득량"]
+    # Another figure over the same column, another column, or no namesake: nothing.
+    assert unmapped_namesakes(shared, reads.replace("SUM(?a)", "MAX(?a)")) == []
+    assert unmapped_namesakes(shared, reads.replace("amt", "txn_id")) == []
+    assert unmapped_namesakes(SNAPSHOT, reads) == []
+    # A synonym alone is no namesake: synonyms overlap too widely to say which is meant.
+    alias = ours.model_copy(update={"label": "매출", "synonyms": ["획득량"]})
+    assert unmapped_namesakes(shared.model_copy(update={"metrics": [alias, theirs]}), reads) == []
