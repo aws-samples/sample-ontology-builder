@@ -251,7 +251,8 @@ def choices(
     goes toward them (its tables among them, the base's not) or away (the reverse)."""
     by_case: dict[str, dict[str, Any]] = {}
     moved = away = toward = 0
-    moved_questions = []
+    moved_questions: list[str] = []
+    away_questions: list[str] = []
     for case in sorted({r["case"] for r in base} | {r["case"] for r in candidate}):
         mine = [r for r in candidate if r["case"] == case and "choice" in r["detail"]]
         theirs = [r for r in base if r["case"] == case]
@@ -280,6 +281,16 @@ def choices(
         toward += case_toward
         if not gold and _modal(mine) != modal:
             moved_questions.append(case)
+        now = _modal(mine)
+        if gold and now != modal and base_fits:
+            now_tables = {
+                t
+                for r in mine
+                if tuple(r["detail"]["choice"]) == now
+                for t in r["detail"].get("choice_tables") or []
+            }
+            if not (now_tables and now_tables <= gold):
+                away_questions.append(case)
         by_case[case] = {
             "base": list(modal),
             "candidate": list(_modal(mine) or ()),
@@ -292,8 +303,36 @@ def choices(
         "away": away,
         "toward": toward,
         "moved_questions": moved_questions,
+        "away_questions": away_questions,
         "by_case": by_case,
     }
+
+
+def report_runs(reports: list[dict]) -> tuple[list[dict], dict[str, list[str]]]:
+    """Evaluation reports' QuerySpecs as runs of the intent path (their choice), and the
+    tables each case's gold SQL reads."""
+    from knoria_core.query.spec import QuerySpec
+
+    runs, expected = [], {}
+    for report in reports:
+        for case in report.get("cases", []):
+            if case.get("gold_sql"):
+                expected[case["id"]] = tables_read(case["gold_sql"])
+            if not case.get("spec"):
+                continue
+            spec = QuerySpec.model_validate(case["spec"])
+            if not spec.answerable:
+                continue
+            choice, tables = intent_choice(spec)
+            runs.append({"case": case["id"], "detail": {"choice": choice, "choice_tables": tables}})
+    return runs, expected
+
+
+def report_choices(before: list[dict], after: list[dict]) -> dict[str, Any]:
+    """How the specs two releases' evaluations wrote moved (choices, on real runs)."""
+    base, expected = report_runs(before)
+    candidate, later = report_runs(after)
+    return choices(base, candidate, expected | later)
 
 
 def unnamed(meaning: Any) -> tuple[list[str], list[str]]:
@@ -331,7 +370,13 @@ def verdict(measured: dict[str, dict[str, Any]], share: float = SHARE) -> tuple[
                     f"{path} {metric} {before} -> {after} (limit {limit(runs, share):g})"
                 )
         chose = found.get("choice")
-        if chose and chose["away"] > limit(runs, share):
+        if chose and chose.get("away_questions"):
+            # A question whose usual choice moved off the tables its gold reads.
+            reasons.append(
+                f"{path} choice moved away from the gold's tables on"
+                f" {', '.join(chose['away_questions'])}"
+            )
+        elif chose and chose["away"] > limit(runs, share):
             reasons.append(
                 f"{path} choice moved away from the gold's tables in {chose['away']} runs"
                 f" (limit {limit(runs, share):g})"
@@ -934,11 +979,38 @@ def main() -> int:
     parser.add_argument("--cases", help="local eval questions (JSONL with `question`)")
     parser.add_argument("--limit", type=int, help="at most this many questions")
     parser.add_argument("--today", help="the date the questions are asked on (YYYY-MM-DD)")
+    parser.add_argument(
+        "--reports",
+        nargs=2,
+        metavar=("BEFORE", "AFTER"),
+        help="compare two releases' evaluation reports' choices instead (comma-separated"
+        " report files each; no model call)",
+    )
     parser.add_argument("--workers", type=int, default=6, help="model calls at once, a side")
     parser.add_argument(
         "--detect-only", action="store_true", help="say which paths' requests changed, no model"
     )
     args = parser.parse_args()
+    if args.reports:
+        before, after = (
+            [json.loads(Path(f).read_text(encoding="utf-8")) for f in side.split(",") if f]
+            for side in args.reports
+        )
+        found = report_choices(before, after)
+        runs = sum(len(r.get("cases", [])) for r in after)
+        measured = {"intent": {"runs": runs, "base": {}, "candidate": {}, "choice": found}}
+        bad, reasons = verdict(measured, args.share)
+        print(
+            f"choice: moved {found['moved']}, away from the gold {found['away']},"
+            f" toward it {found['toward']}"
+        )
+        for case, c in found["by_case"].items():
+            if c["away"] or c["toward"]:
+                print(f"  {case}: {c['away']} away, {c['toward']} toward")
+                print(f"    before {', '.join(c['base'])}")
+                print(f"    after  {', '.join(c['candidate'])}")
+        print(f"verdict: {'WORSE' if bad else 'OK'}" + (f" ({'; '.join(reasons)})" if bad else ""))
+        return 1 if bad else 0
     if args.detect_only:
         changed = detect(git("merge-base", args.base, "HEAD"))
         print(f"requests changed: {', '.join(changed) or 'none'}")

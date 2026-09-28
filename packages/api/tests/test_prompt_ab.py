@@ -276,6 +276,7 @@ def test_a_choice_moved_away_from_the_gold_s_tables_is_bad_and_toward_it_an_impr
     expected = {"payers": ["shop.orders"], "other": ["shop.orders"]}
     found = prompt_ab.choices(base, cand, expected)
     assert (found["moved"], found["away"], found["toward"]) == (6, 3, 3)
+    assert found["away_questions"] == ["payers"]
     bad, reasons = prompt_ab.verdict(
         {"intent": {"runs": 6, "base": {}, "candidate": {}, "choice": found}}
     )
@@ -318,3 +319,17 @@ def test_an_intent_answer_s_choice_is_its_figures_their_time_and_their_tables():
     choice, tables = prompt_ab.intent_choice(spec)
     assert choice == ["metric shop.orders.revenue", "time shop.orders.ordered_at"]
     assert tables == ["shop.orders"]
+
+
+def test_two_evaluations_choices_are_compared_as_the_prompt_ab_compares_answers():
+    def case(spec_metric: str):
+        return {
+            "id": "payers",
+            "gold_sql": "SELECT count(DISTINCT customer_id) FROM shop.orders",
+            "spec": {"answerable": True, "measures": [{"metric": spec_metric, "label": "x"}]},
+        }
+
+    before = [{"cases": [case("shop.orders.payers")]} for _ in range(3)]
+    after = [{"cases": [case("shop.daily.payers")]} for _ in range(3)]
+    found = prompt_ab.report_choices(before, after)
+    assert (found["moved"], found["away"]) == (3, 3)
