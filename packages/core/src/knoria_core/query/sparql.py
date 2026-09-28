@@ -52,7 +52,9 @@ Rules:
 - Group, order and limit as the question asks. Return codes, not names.
 - `unmapped` tables are not in the graph. A question about one of them or one of its
   metrics is not answerable here: set answerable=false and name the table. Never answer
-  it from another table, even one with a metric of the same name.
+  it from another table instead. A metric with `also_unmapped` shares its name with a
+  metric of those tables: use it only when the question names this metric's own table,
+  otherwise set answerable=false (the question may mean the unmapped one).
 - If the vocabulary cannot answer the question, set answerable=false and say why in Korean.
 """
 
@@ -118,6 +120,14 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                 **({"joins": joins} if joins else {}),
             }
         )
+    # A metric's name that an unmapped table's metric has too: the question may mean that
+    # one, which this path cannot read (the tables named, by label).
+    elsewhere: dict[str, list[str]] = {}
+    for m in snapshot.metrics:
+        if m.status == "valid" and m.table not in offered:
+            label = snapshot.table(m.table).label or m.table
+            for name in {m.label, *m.synonyms}:
+                elsewhere.setdefault(name, []).append(label)
     metrics = [
         {
             "label": m.label,
@@ -126,6 +136,11 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             "aggregation": m.aggregation,
             "column": m.target_column,
             "filters": [f"{f.column} {f.op} {f.value}" for f in m.filters],
+            **(
+                {"also_unmapped": sorted(set(also))}
+                if (also := [t for n in {m.label, *m.synonyms} for t in elsewhere.get(n, [])])
+                else {}
+            ),
         }
         for m in snapshot.metrics
         if m.status == "valid" and m.table in offered

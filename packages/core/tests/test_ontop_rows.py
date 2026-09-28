@@ -268,6 +268,11 @@ def test_the_vocabulary_names_the_tables_it_cannot_map_with_their_metrics():
     ]
     assert "dw.goods_log" not in {t["table"] for t in words["tables"]}
     assert "획득량" not in {m["label"] for m in words["metrics"]}
-    assert "`unmapped`" in SYSTEM
+    assert "`unmapped`" in SYSTEM and "`also_unmapped`" in SYSTEM
+    # A mapped table's metric of the same name says so.
+    same = REVENUE.model_copy(update={"id": "dw.sales.get", "label": "획득량"})
+    words = vocabulary(SNAPSHOT.model_copy(update={"metrics": [same, counted]}))
+    [shown] = words["metrics"]
+    assert shown["also_unmapped"] == [GOODS.label or "dw.goods_log"]
     # Everything mapped: nothing said.
     assert "unmapped" not in vocabulary(SNAPSHOT.model_copy(update={"tables": [SALES, USERS]}))
