@@ -633,6 +633,7 @@
 | 2단계 모양의 실제 사용(전환 순서의 근거): 실제 질문 코퍼스 189개 중 over 17, window 14, rows_in 12, bins 10, between 5, during 3, shift 2, funnel 2, gap 2, first/last 0. 평가 spec 1,152개 중 over 77, window 38, bins 36, rows_in 25, between 18 | 1단계에만 있는 결함(first/last NULL 130/1000 등)은 plan에서 0. 1단계를 더 고치지 않고 모양별로 전환한다(플래그, 그림자 로그 먼저) | – |
 | customer_01 v27 승격(13:16Z). 조인 50 → 58(+8, 모두 설명, 잃은 조인 0, 사용자 마스터로 가는 참조 포함도 1.0), unnamed 1 → 0 | 5178af5에서 v22와 교차 N=6: QuerySpec 27.0(활성 최소 − 1 = 27), cascade 27.0(27), Direct 22.33(22), 6/6 → 0/6 없음. 모든 경로가 경계에 있다. 승격 뒤 라우터 로그 "serving project-316b2e59f80a v27", Ontop 포함 N=3: QuerySpec 27/27/28, cascade 27/27/28, Direct 22/24/23, Ontop 22/20/18 | `promote project-316b2e59f80a 22` |
 | 그림자 모드 배포(9a16205, KNORIA_PLAN_SHADOW=1, 모양 전환 없음) | plan은 컴파일만 하고 SQL은 실행하지 않는다. 로그 `plan.shadow`에 spec hash, 두 SQL digest, 결과 digest, 시간, 스캔 바이트만(이름·값 없음). 첫 줄 확인 | local.env에서 KNORIA_PLAN_SHADOW를 지우고 `deploy-app` |
+| 지표 이름 구별(65d5115)을 되돌림(d9c2be8, 배포) | 같은 이름의 지표에 테이블 이름을 붙이자 "7월 일별 결제 유저 수"가 3/3 틀렸다: 모델이 결제 트랜잭션 대신 매출유저마스터(스냅샷)의 결제 유저 수를 골랐다(이전 릴리스 6/6 맞음). prompt-ab는 OK였다: 거절·무효만 재고 무엇을 골랐는지는 재지 않는다 | 65d5115 다시 병합 |
 | 재분석 후보를 승격한 뒤 되돌리는 명령(미리 적어 둠) | 승격은 바꾼 버전을 기록해, 그 버전을 다시 promote하면 된다 | `uv run python scripts/knoria_ops.py promote project-316b2e59f80a 22 --reason "rollback: candidate reverted"`, `... promote project-9546a7b3cec4 6 --reason "rollback: candidate reverted"`. 그 사이 다른 버전이 발행됐으면 `--force` 전에 diff-versions로 확인 |
 
 ### 사용자 전달 사항
@@ -703,3 +704,4 @@ v27은 승격 규칙의 경계에서 승격됐다. 배포 뒤 평가마다 한 �
 | 시각(UTC) | 릴리스 | N | QuerySpec | cascade | Direct | Ontop |
 |---|---|---|---|---|---|---|
 | 2026-09-28 13:19–13:28 | 5178af5 | 3 | 27.33 | 27.33 | 23.0 | 20.0 |
+| 2026-09-28 14:08–14:25 | 65d5115(지표 이름 구별) | 3 | 26.67 | 26.67 | 23.67 | 19.0 |
