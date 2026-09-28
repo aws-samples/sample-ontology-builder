@@ -81,7 +81,18 @@ def _partition(table: TableKnowledge) -> dict[str, Any] | None:
     of 12 with the key alone), so the compiler alone widens by it."""
     if table.role == "snapshot" or not table.temporal_partition_keys:
         return None
-    return {"key": table.temporal_partition_keys[0]}
+    key = table.temporal_partition_keys[0]
+    # The partitions it holds, first to newest, as measured: without them the model read a
+    # table whose key showed one day as holding that day alone, and declined the period.
+    held = {
+        name: day
+        for name, day in (
+            ("first", table.earliest_partition.get(key)),
+            ("newest", table.latest_partition.get(key)),
+        )
+        if day
+    }
+    return {"key": key, **held}
 
 
 def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
@@ -112,7 +123,11 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                         "type": c.type,
                         "label": c.label,
                         **({"code_list": c.code_domain} if c.code_domain else {}),
-                        **({"values": c.values[:12]} if c.values and not c.code_domain else {}),
+                        **(
+                            {"values": c.values[:12]}
+                            if c.values and not c.code_domain and not c.partition_key
+                            else {}
+                        ),
                     }
                     for c in table.columns
                 ],
