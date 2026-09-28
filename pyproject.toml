@@ -5,6 +5,7 @@ members = ["packages/core", "packages/api", "packages/steward", "packages/mcp"]
 dev = [
     "duckdb>=1.5.5",
     "hypothesis>=6.168.1",
+    "mutmut>=3.8",
     "mypy>=2.3.1",
     "pytest>=9.1.1",
     "ruff>=0.16.8",
