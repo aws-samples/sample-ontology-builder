@@ -602,6 +602,7 @@ def test_sql_a_later_path_writes_reads_one_row_past_those_shown_and_is_cut_to_th
     client, project_id, as_user, model, source_queries
 ):
     from knoria_core.analysis.athena import QueryResult
+    from knoria_core.query.row_cap import at_most
     from knoria_core.query.spec import ROWS_SHOWN
 
     connected(client, project_id, as_user)
@@ -617,6 +618,9 @@ def test_sql_a_later_path_writes_reads_one_row_past_those_shown_and_is_cut_to_th
 
     assert source_queries.sql[-1].endswith(f"ORDER BY 1\nLIMIT {ROWS_SHOWN + 1}")
     assert answered["answer"]["engine"] == "direct"
+    # The SQL shown is the SQL that ran: copied and run again, it reads the same rows.
+    assert answered["answer"]["sql"].endswith(f"LIMIT {ROWS_SHOWN + 1}")
+    assert at_most(answered["answer"]["sql"], ROWS_SHOWN + 1) == answered["answer"]["sql"]
     assert len(answered["answer"]["rows"]) == ROWS_SHOWN
     assert "answer.truncated" in [n["code"] for n in answered["answer"]["notes"]]
 
