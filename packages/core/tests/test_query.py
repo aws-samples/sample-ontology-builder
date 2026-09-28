@@ -2821,3 +2821,46 @@ def test_the_spec_is_asked_with_no_sampling_setting_the_model_refuses():
     model = FakeModel(by_country().model_dump(mode="json"))
     to_spec("국가별 매출", SNAPSHOT, model, "m", date(2026, 9, 24))
     assert set(model.calls[0]["inferenceConfig"]) == {"maxTokens"}
+
+
+def test_every_column_the_vocabulary_names_is_shown_whatever_its_role():
+    """A rule, a metric or a term that names a column is of no use to the model without
+    the column's property: one read as `other` is still shown when anything names it."""
+    from knoria_core.knowledge.model import TermKnowledge, TermRef
+    from knoria_core.query.sparql import vocabulary
+
+    sales = SNAPSHOT.table("dw.sales")
+    quiet = {"expt_yn", "server_cd", "payment_time", "guid"}
+    columns = [
+        c.model_copy(
+            update={
+                "role": "other" if c.name in quiet else c.role,
+                "excludes_rows_when": "Y" if c.name == "expt_yn" else c.excludes_rows_when,
+            }
+        )
+        for c in sales.columns
+    ]
+    counted = metric("cnt", "count", None, filters=[Filter(column="server_cd", op="=", value="1")])
+    term = TermKnowledge(
+        term="회원",
+        meaning="회원 번호",
+        refers=[TermRef(table="dw.sales", column="guid")],
+        source="conversation:c1",
+        added_by="alice",
+        added_at=datetime.now(UTC),
+    )
+    snapshot = SNAPSHOT.model_copy(
+        update={
+            "tables": [
+                sales.model_copy(update={"columns": columns}),
+                *(t for t in SNAPSHOT.tables if t.id != "dw.sales"),
+            ],
+            "metrics": [*SNAPSHOT.metrics, counted],
+            "terms": [term],
+        }
+    )
+    words = vocabulary(snapshot)
+    shown = next(t for t in words["tables"] if t["table"] == "dw.sales")
+    properties = {p["property"].rsplit("/", 1)[1] for p in shown["columns"]}
+    assert shown["exclude_rows"] == ["expt_yn = Y"]
+    assert quiet <= properties
