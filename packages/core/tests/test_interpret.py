@@ -167,10 +167,19 @@ def test_a_malformed_answer_is_asked_for_once_more():
             },
         }
 
-    result = interpret(TABLE, PROFILE, [], {}, invoke, "model")
+    asked = []
+
+    def recording(payload):
+        asked.append(payload)
+        return invoke(payload)
+
+    result = interpret(TABLE, PROFILE, [], {}, recording, "model")
 
     assert result.status == "interpreted"
     assert (result.input_tokens, result.output_tokens) == (20, 10)
+    # Asked again with why the first answer was not one: not the same request twice.
+    assert "invalid answer" in asked[1]["previous_answer_was_not_used"]
+    assert "previous_answer_was_not_used" not in asked[0]
     assert result.issues[0].problem.startswith("retried after: invalid answer")
 
 

@@ -383,12 +383,13 @@ def interpret(
     invoke: Invoke,
     model_id: str,
 ) -> InterpretationResult:
-    """One model call; a failed or malformed answer is asked for once more."""
+    """One model call; a failed or malformed answer is asked for once more, with why."""
     prompt = evidence(table, profile, relationships, neighbours)
     first = _attempt(table, profile, prompt, invoke, model_id)
     if first.status == "interpreted":
         return first
-    second = _attempt(table, profile, prompt, invoke, model_id)
+    again = prompt | {"previous_answer_was_not_used": first.error[:500]}
+    second = _attempt(table, profile, again, invoke, model_id)
     return second.model_copy(
         update={
             "input_tokens": first.input_tokens + second.input_tokens,
