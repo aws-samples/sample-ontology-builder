@@ -87,8 +87,14 @@ def test_a_running_question_says_which_path_and_step_it_is_on(
         assert ask(client, project_id, as_user("alice")).status_code == 202
     finally:
         questions.put = put
-    # Asked (nothing yet), the QuerySpec path, then its steps (no review in these tests).
-    assert seen == [("", ""), ("queryspec", ""), ("queryspec", "interpret"), ("queryspec", "query")]
+    # Asked and begun (nothing yet), the QuerySpec path, then its steps (no review here).
+    assert seen == [
+        ("", ""),
+        ("", ""),
+        ("queryspec", ""),
+        ("queryspec", "interpret"),
+        ("queryspec", "query"),
+    ]
 
 
 def test_an_unanswerable_question_runs_no_sql(client, project_id, as_user, source_queries):

@@ -218,3 +218,20 @@ def test_a_body_that_cannot_be_written_leaves_the_item_as_it_was(repo, monkeypat
 
     # Never a pointer to a body that is not there.
     assert repo.get("p", "question-1") == running
+
+
+def test_a_body_read_from_s3_is_logged_by_its_size_and_time_not_its_words(repo, caplog):
+    import json
+
+    repo.put(answered(wide(10_000)))
+    repo.put(answered(wide(5), question_id="question-2"))
+    caplog.set_level("INFO", logger="knoria_api.question_store")
+
+    repo.get("p", "question-1")
+    repo.get("p", "question-2")
+
+    [line] = [r.getMessage() for r in caplog.records if "question.body_read" in r.getMessage()]
+    found = json.loads(line.removeprefix("question.body_read "))
+    assert set(found) == {"question_hash", "bytes", "ms"}
+    assert found["bytes"] > INLINE_MOST
+    assert "question-1" not in line and "매출" not in line

@@ -2253,6 +2253,8 @@ export interface components {
             status: "uploaded" | "processing" | "analyzed" | "failed";
             /** Stage */
             stage?: ("prepare" | "extract" | "resolve" | "publish" | "done") | null;
+            /** Started At */
+            started_at?: string | null;
             /**
              * Segments
              * @default 0
@@ -3352,6 +3354,8 @@ export interface components {
              * @default
              */
             message: string;
+            /** Started At */
+            started_at?: string | null;
             /** Same As Answer */
             same_as_answer?: boolean | null;
             /**
@@ -4632,6 +4636,8 @@ export interface components {
              * @default
              */
             step: string;
+            /** Started At */
+            started_at?: string | null;
             /** Finished At */
             finished_at?: string | null;
             answer?: components["schemas"]["Answer"] | null;

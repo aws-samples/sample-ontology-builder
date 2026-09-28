@@ -29,6 +29,7 @@ from knoria_api.analysis_store import (
     save_profile,
 )
 from knoria_api.artifacts import ArtifactStore
+from knoria_api.deadlines import START_FAILED
 from knoria_api.knowledge_store import (
     InMemoryKnowledgeRepository,
     KnowledgeRepository,
@@ -544,13 +545,13 @@ def start_run(
     runs.put(run)
     try:
         starter.start(run)
-    except Exception as error:
+    except Exception:
         log.exception("start_run failed")
         runs.put(
             run.model_copy(
                 update={
                     "status": "failed",
-                    "error": f"could not start: {error}"[:1000],
+                    "error": START_FAILED,
                     "finished_at": datetime.now(UTC),
                 }
             )
