@@ -626,6 +626,9 @@
 | 분석 경로의 쿼리는 행 상한에서 잘리면 실패한다(QueryResult.truncated, QueryTruncated) | 프로필, 링크, 게시(lag·검증), 최신 파티션 측정: 조용히 부분인 값보다 시끄러운 실패. 질문 경로는 LIMIT n+1로 이미 잘림을 안다 | – |
 | CSV v9 승격(21:26Z). 조인 v6과 같음, 지표 74 → 81 | compare-versions 3쌍 QuerySpec 평균 30.67 대 30.67(Ontop 제외), 뒤집힌 케이스는 v6끼리도 뒤집히는 것, 3/3 → 0/3 없음. 승격 뒤 graph_loaded, mapping v0009, Ontop 포함 N=3 QuerySpec 32/30/31 | `promote project-9546a7b3cec4 6` |
 | 정정: CSV v9 승격 사유의 "81 valid"는 틀렸다. 유효 지표는 79/81 | 결정 기록은 고치지 않고 이 줄을 덧붙인다 | – |
+| 후보 승격 규칙(검토 세션과 합의): 비교 가능한 경로(QuerySpec, cascade)의 평균이 활성 범위 안, 활성에서 3/3이던 케이스가 0/3이 아님, Direct 평균은 활성 최솟값 − 1 이상(아니면 보류하고 Direct 카탈로그를 diff), diff-versions의 unnamed(이름이 비었거나 설명과 같은 테이블·컬럼 수)가 활성보다 늘지 않음. 같은 릴리스에서 잰 활성과 비교한다 | 사람이 없는 동안 정한 기준을 버전마다 같게 쓴다 | 이 표 |
+| CSV v10 승격(09:45Z): v9 run을 이름만 고쳐 다시 게시. 조인 같음, unnamed 7 → 0, 지표 유효 81/81 | 규칙 전부 만족(QuerySpec 32,30,31 → 32,29,31, cascade 32,29,31 → 32,31,31, Direct 27,27,26 → 26,26,25). 승격 뒤 라우터 로그 v10 서빙, Ontop 포함 N=3 QuerySpec 32/30/31 | `promote project-9546a7b3cec4 9` |
+| 2단계 모양의 실제 사용(전환 순서의 근거): 실제 질문 코퍼스 189개 중 over 17, window 14, rows_in 12, bins 10, between 5, during 3, shift 2, funnel 2, gap 2, first/last 0. 평가 spec 1,152개 중 over 77, window 38, bins 36, rows_in 25, between 18 | 1단계에만 있는 결함(first/last NULL 130/1000 등)은 plan에서 0. 1단계를 더 고치지 않고 모양별로 전환한다(플래그, 그림자 로그 먼저) | – |
 | 재분석 후보를 승격한 뒤 되돌리는 명령(미리 적어 둠) | 승격은 바꾼 버전을 기록해, 그 버전을 다시 promote하면 된다 | `uv run python scripts/knoria_ops.py promote project-316b2e59f80a 22 --reason "rollback: candidate reverted"`, `... promote project-9546a7b3cec4 6 --reason "rollback: candidate reverted"`. 그 사이 다른 버전이 발행됐으면 `--force` 전에 diff-versions로 확인 |
 
 ### 사용자 전달 사항
