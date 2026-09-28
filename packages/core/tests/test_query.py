@@ -2287,6 +2287,51 @@ def test_a_list_the_model_wrote_as_json_text_is_read_as_the_list():
     assert write_probes({}, FakeModel(wrapped), "m") == {"total": "국가별 건수"}
 
 
+class AnswersInTurn:
+    """A model answering each call with the next of its tool inputs."""
+
+    def __init__(self, *answers: dict):
+        self.answers = list(answers)
+        self.calls: list[dict] = []
+
+    def converse(self, **request):
+        self.calls.append(request)
+        answer = self.answers[min(len(self.calls), len(self.answers)) - 1]
+        return {"output": {"message": {"content": [{"toolUse": {"input": answer}}]}}}
+
+
+def test_probes_the_model_answered_out_of_shape_are_asked_again_once_with_the_error():
+    from knoria_core.query.shapes import write_probes
+
+    malformed = {"probes": [{"shace": "total", "question": "국가별 건수"}]}
+    valid = {"probes": [{"shape": "total", "question": "국가별 건수"}]}
+    model = AnswersInTurn(malformed, valid)
+    assert write_probes({}, model, "m") == {"total": "국가별 건수"}
+    assert len(model.calls) == 2
+    first, retry = model.calls[0]["messages"], model.calls[1]["messages"]
+    assert retry[: len(first)] == first
+    assert retry[len(first)]["role"] == "assistant"
+    assert "shace" in retry[len(first)]["content"][0]["text"]
+    said = retry[-1]["content"][0]["text"]
+    assert retry[-1]["role"] == "user" and "shape" in said and "Field required" in said
+
+
+def test_probes_out_of_shape_twice_are_none_and_the_model_is_asked_no_third_time():
+    from knoria_core.query.shapes import write_probes
+
+    model = AnswersInTurn({"probes": [{"shace": "total"}]})
+    assert write_probes({}, model, "m") == {}
+    assert len(model.calls) == 2
+
+
+def test_probes_in_shape_are_asked_once():
+    from knoria_core.query.shapes import write_probes
+
+    model = AnswersInTurn({"probes": [{"shape": "total", "question": "국가별 건수"}]})
+    assert write_probes({}, model, "m") == {"total": "국가별 건수"}
+    assert len(model.calls) == 1
+
+
 def alike(table, column, other_table, other_column):
     """Values the analysis measured to be the same subject's in two tables."""
     from knoria_core.knowledge.model import SharedAxis

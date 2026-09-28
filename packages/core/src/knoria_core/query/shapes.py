@@ -117,33 +117,58 @@ class Probes(BaseModel):
 
 
 def write_probes(catalog: dict[str, Any], client: Any, model_id: str) -> dict[str, str]:
-    """shape -> a question of this data that needs it (shapes it cannot ask are left out)."""
+    """shape -> a question of this data that needs it (shapes it cannot ask are left out).
+    An answer out of shape (a misspelt key) is sent back once with why, as the answer paths
+    send theirs; out of shape again, there are no probes."""
     schema = Probes.model_json_schema()
     schema.pop("title", None)
     payload = {"shapes": [{"shape": k, "means": d} for k, d in SHAPES], "catalog": catalog}
-    response = client.converse(
-        modelId=model_id,
-        system=[{"text": PROBE_SYSTEM}, BLOCK],
-        messages=[{"role": "user", "content": [{"text": json.dumps(payload, ensure_ascii=False)}]}],
-        toolConfig={
-            "tools": [
-                {
-                    "toolSpec": {
-                        "name": "record_probes",
-                        "description": "Record the probes: probes at the top level.",
-                        "inputSchema": {"json": schema},
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": [{"text": json.dumps(payload, ensure_ascii=False)}]}
+    ]
+    found: list[Probe] = []
+    for _ in range(2):
+        response = client.converse(
+            modelId=model_id,
+            system=[{"text": PROBE_SYSTEM}, BLOCK],
+            messages=messages,
+            toolConfig={
+                "tools": [
+                    {
+                        "toolSpec": {
+                            "name": "record_probes",
+                            "description": "Record the probes: probes at the top level.",
+                            "inputSchema": {"json": schema},
+                        }
                     }
-                }
-            ],
-            "toolChoice": {"tool": {"name": "record_probes"}},
-        },
-        inferenceConfig={"maxTokens": 4000},
-    )
-    blocks = response["output"]["message"]["content"]
-    tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
-    try:
-        found = Probes.model_validate(decoded(tool["input"]) if tool else {}).probes
-    except ValidationError:
-        return {}
+                ],
+                "toolChoice": {"tool": {"name": "record_probes"}},
+            },
+            inferenceConfig={"maxTokens": 4000},
+        )
+        blocks = response["output"]["message"]["content"]
+        tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
+        answer = decoded(tool["input"]) if tool else {}
+        try:
+            found = Probes.model_validate(answer).probes
+        except ValidationError as error:
+            messages = [
+                *messages,
+                {
+                    "role": "assistant",
+                    "content": [{"text": json.dumps(answer, ensure_ascii=False, default=str)}],
+                },
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "text": f"이 답은 record_probes 도구의 형식에 맞지 않습니다: "
+                            f"{str(error)[:2000]}\n고쳐서 다시 답하세요."
+                        }
+                    ],
+                },
+            ]
+            continue
+        break
     known = {k for k, _ in SHAPES}
     return {p.shape: p.question.strip() for p in found if p.shape in known and p.question.strip()}
