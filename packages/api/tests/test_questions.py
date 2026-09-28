@@ -808,8 +808,8 @@ def test_ontop_is_asked_about_the_questions_own_project(
     table = ROWS_METRIC.rsplit(".", 1)[0]
     asked = []
 
-    def translate(project, sparql):
-        asked.append((project, sparql))
+    def translate(project, version, sparql):
+        asked.append((project, version, sparql))
         return {"sql": f'SELECT count(*) AS "건수" FROM {table}'}
 
     app.state.question_runner.translate = translate
@@ -821,7 +821,8 @@ def test_ontop_is_asked_about_the_questions_own_project(
     )
     source_queries.result = QueryResult(["건수"], [["3"]], 0)
     answered = ask(client, project_id, as_user("alice")).json()
-    assert asked == [(project_id, "SELECT ?x WHERE { ?x a ?c }")]
+    version = app.state.question_runner.snapshot(project_id).version
+    assert asked == [(project_id, version, "SELECT ?x WHERE { ?x a ?c }")]
     assert (answered["answer"]["engine"], answered["answer"]["source"]) == (
         "ontop",
         "SELECT ?x WHERE { ?x a ?c }",
@@ -1586,3 +1587,75 @@ def test_a_table_s_profile_is_read_once_a_knowledge_version(
     )
     now += timedelta(hours=2)
     assert newest() == "2026-09-26" and len(read) == 2
+
+
+def test_ontop_passes_on_a_question_whose_figure_has_an_unmapped_namesake():
+    from datetime import date
+
+    from knoria_api.paths import sparql_path
+    from knoria_core.knowledge.model import (
+        ColumnKnowledge,
+        KnowledgeSnapshot,
+        MetricKnowledge,
+        TableKnowledge,
+    )
+    from knoria_core.knowledge.rdf import column_property
+
+    def table(name, verified):
+        return TableKnowledge(
+            id=f"dw.{name}",
+            source_id="s",
+            database="dw",
+            name=name,
+            key_columns=["id"],
+            key_verified=verified,
+            columns=[
+                ColumnKnowledge(name="id", type="string"),
+                ColumnKnowledge(name="n", type="bigint"),
+            ],
+        )
+
+    def metric(name):
+        return MetricKnowledge(
+            id=f"dw.{name}.n",
+            name="n",
+            label="획득량",
+            table=f"dw.{name}",
+            aggregation="sum",
+            target_column="n",
+            time_column="id",
+        )
+
+    snapshot = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at="2026-07-30T00:00:00Z",
+        analysis_runs=[],
+        tables=[table("a", True), table("b", False)],
+        joins=[],
+        code_domains=[],
+        concepts=[],
+        metrics=[metric("a"), metric("b")],
+    )
+    sparql = f"SELECT (SUM(?n) AS ?s) WHERE {{ ?r <{column_property(snapshot, 'dw.a', 'n')}> ?n }}"
+
+    class Model:
+        def converse(self, **_):
+            written = {"answerable": True, "sparql": sparql}
+            return {
+                "output": {"message": {"content": [{"toolUse": {"input": written}}]}},
+                "usage": {"inputTokens": 1, "outputTokens": 1},
+            }
+
+    translated: list[str] = []
+    path = sparql_path(
+        project_id="p",
+        client=Model(),
+        model_id="m",
+        today=date(2026, 7, 30),
+        translate=lambda *args: translated.append(args) or {"sql": "SELECT 1"},
+        run_sql=lambda _: lambda *_: None,
+    )
+    got = path("획득량", snapshot)
+    assert (got.status, translated) == ("not_answerable", [])
+    assert "획득량" in got.message

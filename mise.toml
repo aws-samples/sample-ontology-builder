@@ -89,6 +89,15 @@ run = [
   "cd packages/infra && pnpm exec cdk deploy Knoria-Edge --exclusively --require-approval broadening < /dev/null",
 ]
 
+[tasks.deploy-ontop]
+description = "Deploy the Ontop stack alone (the router's image and the translator), from a clean commit; the app calls the translator, so a change both read goes before deploy-app"
+# No model smoke: nothing in the Ontop stack calls the model. The app synth still runs, so the web build is needed.
+run = [
+  "test -z \"$(git status --porcelain --untracked-files=normal)\" || (echo 'deploy-ontop: files are uncommitted or untracked' && exit 1)",
+  "pnpm --filter @knoria/web build",
+  "cd packages/infra && pnpm exec cdk deploy Knoria-Ontop --exclusively --require-approval broadening < /dev/null",
+]
+
 [tasks.deploy-data]
 description = "Deploy the data stack alone, from a clean commit, when its diff changes only the data lake's lifecycle rules"
 run = [

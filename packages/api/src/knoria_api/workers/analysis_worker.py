@@ -150,15 +150,14 @@ def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
     """Operators only (scripts/knoria_ops.py evaluate); the report is also kept in S3.
 
     `version`: the knowledge to evaluate (default: the active one), a candidate before it
-    is promoted. Ontop serves the active version's mapping only: another is evaluated
-    without it."""
+    is promoted. Ontop serves the mapping of the version asked for, a candidate's too."""
     project_id = event["project_id"]
     cases = [EvalCase.model_validate(c) for c in event["cases"]]
     settings = get_settings()
     runner = _runner_at(project_id, event.get("version"))
     ontop = (
         ontop_engine(runner, project_id, settings.ontop_function_name)
-        if runner.translate is not None and runner.version is None
+        if runner.translate is not None
         else None
     )
     [direct] = [p.run for p in runner.later(project_id, EVERYTHING) if p.engine == "direct"]

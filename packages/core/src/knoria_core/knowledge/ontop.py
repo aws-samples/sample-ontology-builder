@@ -1,15 +1,24 @@
 """Database metadata for Ontop, so it can translate SPARQL without reading the database.
 
 Athena reports no keys, and Ontop without keys writes needlessly large SQL. We know
-more than the catalog: which columns key a reference table and which joins always
-find their parent, both measured. Only those are declared, because Ontop relies on
-them: a wrong unique key or foreign key would make it drop a join that matters.
+more than the catalog: which columns key a table and which joins always find their
+parent, both measured. Only those are declared, because Ontop relies on them: a wrong
+unique key or foreign key would make it drop a join that matters. What Ontop reads is
+each table's rows view, declared as a relation of its own (knoria_core.knowledge.
+ontop_rows); its SQL is made runnable by putting the views back.
 """
 
 from datetime import UTC
 from typing import Any
 
-from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
+from knoria_core.knowledge.ontop_rows import (
+    key_columns,
+    mapped_tables,
+    relation_name,
+    relation_schema,
+)
+from knoria_core.knowledge.sql import row_rules
 
 _TYPES = {"string": "VARCHAR", "int": "INTEGER", "integer": "INTEGER"}
 
@@ -23,64 +32,82 @@ def _datatype(athena_type: str) -> str:
     return _TYPES.get(kind, kind.upper())
 
 
+def _relation(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> list[str]:
+    return [_quoted(relation_schema(snapshot)), _quoted(relation_name(table))]
+
+
 def db_metadata(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
-    tables = {t.id: t for t in snapshot.tables}
+    """The mapping's relations (each table's rows view, knowledge/ontop_rows.py) as Ontop
+    reads them, with what is known of their keys."""
+    tables = {t.id: t for t in mapped_tables(snapshot)}
     keys: dict[str, set[tuple[str, ...]]] = {}
     foreign: dict[str, list[dict[str, Any]]] = {}
     for join in snapshot.joins:
-        parent = tables[join.parent_table]
+        parent = tables.get(join.parent_table)
+        child = tables.get(join.child_table)
+        if parent is None or child is None:
+            continue
         # A key within one code group or one day is not a key of the table, and one is
         # declared only as measured on the whole parent: a wrong key changes answers.
+        # Measured on the table, it holds on the rows its view keeps.
         if join.parent_conditions or parent.temporal_partition_keys or not join.parent_unique:
             continue
         key = tuple(p for _, p in join.pairs)
         keys.setdefault(parent.id, set()).add(key)
-        # A foreign key only where every child row found its parent.
-        if (join.coverage or 0) >= 1.0:
-            child = tables[join.child_table]
+        # A foreign key only where every child row found its parent, and the parent's
+        # view leaves out none of the rows (it has no rule): a child row whose parent
+        # the view left out would be counted as joined.
+        rules = row_rules(snapshot, parent)
+        if (join.coverage or 0) >= 1.0 and not rules.own and not rules.inherited:
             foreign.setdefault(child.id, []).append(
                 {
                     "name": join.id,
                     "from": {
-                        "relation": [_quoted(child.database), _quoted(child.name)],
+                        "relation": _relation(snapshot, child),
                         "columns": [_quoted(c) for c, _ in join.pairs],
                     },
                     "to": {
-                        "relation": [_quoted(parent.database), _quoted(parent.name)],
+                        "relation": _relation(snapshot, parent),
                         "columns": [_quoted(p) for p in key],
                     },
                 }
             )
     relations = [
         {
-            "name": [_quoted(table.database), _quoted(table.name)],
+            "name": _relation(snapshot, table),
             "columns": [
-                {"name": _quoted(c.name), "datatype": _datatype(c.type), "isNullable": True}
-                for c in table.columns
+                *(
+                    {"name": _quoted(c.name), "datatype": _datatype(c.type), "isNullable": True}
+                    for c in table.columns
+                ),
+                # The key's parts as the IRI reads them: text, never NULL.
+                *(
+                    {"name": _quoted(name), "datatype": "VARCHAR", "isNullable": False}
+                    for name, _ in key_columns(table)
+                ),
             ],
             "uniqueConstraints": [
+                # The counted row key lets Ontop read one row once instead of joining it
+                # to itself for each property.
                 {
-                    "name": f"{table.id}:" + "+".join(key),
-                    "determinants": [_quoted(c) for c in key],
-                    "isPrimaryKey": False,
-                }
-                for key in sorted(keys.get(table.id, ()))
+                    "name": f"{table.id}:row",
+                    "determinants": [_quoted(name) for name, _ in key_columns(table)],
+                    "isPrimaryKey": True,
+                },
+                *(
+                    {
+                        "name": f"{table.id}:" + "+".join(key),
+                        "determinants": [_quoted(c) for c in key],
+                        "isPrimaryKey": False,
+                    }
+                    for key in sorted(keys.get(table.id, ()))
+                ),
             ],
             "otherFunctionalDependencies": [],
             "foreignKeys": foreign.get(table.id, []),
         }
-        for table in snapshot.tables
+        for table in tables.values()
     ]
-    for relation, table in zip(relations, snapshot.tables, strict=True):
-        # A counted row key lets Ontop read one row once instead of joining it to itself.
-        if table.key_verified and tuple(table.key_columns) not in keys.get(table.id, set()):
-            relation["uniqueConstraints"].append(
-                {
-                    "name": f"{table.id}:row",
-                    "determinants": [_quoted(c) for c in table.key_columns],
-                    "isPrimaryKey": True,
-                }
-            )
     return {
         "relations": relations,
         "metadata": {

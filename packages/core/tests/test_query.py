@@ -473,6 +473,23 @@ def result_rows():
     )
 
 
+def _mapped(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
+    """The snapshot with every table's key counted: each is in the Ontop mapping."""
+    return snapshot.model_copy(
+        update={
+            "tables": [
+                t.model_copy(
+                    update={
+                        "key_verified": True,
+                        "key_columns": t.key_columns or [t.columns[0].name],
+                    }
+                )
+                for t in snapshot.tables
+            ]
+        }
+    )
+
+
 def test_ontop_sql_is_taken_from_its_one_native_node():
     from knoria_core.query.sparql import TranslationError, native_sql
 
@@ -487,7 +504,7 @@ def test_ontop_sql_is_taken_from_its_one_native_node():
 def test_the_sparql_vocabulary_names_the_mapping_iris():
     from knoria_core.query.sparql import vocabulary
 
-    words = vocabulary(SNAPSHOT)
+    words = vocabulary(_mapped(SNAPSHOT))
     sales = next(t for t in words["tables"] if t["table"] == "dw.sales")
     assert sales["class"] == "urn:knoria:p:table/dw__sales"
     assert (sales["partition"], sales["newest"]) == ("base_dt", "2026-07-29")
@@ -627,7 +644,7 @@ def test_the_sparql_vocabulary_carries_the_learned_terms():
         added_by="alice",
         added_at=datetime.now(UTC),
     )
-    [entry] = vocabulary(SNAPSHOT.model_copy(update={"terms": [term]}))["terms"]
+    [entry] = vocabulary(_mapped(SNAPSHOT.model_copy(update={"terms": [term]})))["terms"]
     assert entry["refers"] == [
         {
             "class": "urn:knoria:p:table/dw__sales",
@@ -2863,13 +2880,16 @@ def test_the_spec_is_asked_with_no_sampling_setting_the_model_refuses():
 
 
 def test_every_column_the_vocabulary_names_is_shown_whatever_its_role():
-    """A rule, a metric or a term that names a column is of no use to the model without
-    the column's property: one read as `other` is still shown when anything names it."""
+    """A metric or a term that names a column is of no use to the model without the
+    column's property: one read as `other` is still shown when anything names it. A rule
+    is not the model's to apply (the mapping leaves its rows out): its column is not named
+    for it, nor is the rule."""
     from knoria_core.knowledge.model import TermKnowledge, TermRef
     from knoria_core.query.sparql import vocabulary
 
     sales = SNAPSHOT.table("dw.sales")
     quiet = {"expt_yn", "server_cd", "payment_time", "guid"}
+    named = quiet - {"expt_yn"}  # (a metric's filter names it here all the same)
     columns = [
         c.model_copy(
             update={
@@ -2898,8 +2918,8 @@ def test_every_column_the_vocabulary_names_is_shown_whatever_its_role():
             "terms": [term],
         }
     )
-    words = vocabulary(snapshot)
+    words = vocabulary(_mapped(snapshot))
     shown = next(t for t in words["tables"] if t["table"] == "dw.sales")
     properties = {p["property"].rsplit("/", 1)[1] for p in shown["columns"]}
-    assert shown["exclude_rows"] == ["expt_yn = Y"]
-    assert quiet <= properties
+    assert "exclude_rows" not in shown
+    assert named <= properties

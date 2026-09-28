@@ -116,9 +116,15 @@ def test_row_keys_are_counted_and_only_counted_keys_reach_ontop():
     assert (events_k.key_columns, events_k.key_verified) == (["dt", "active_flag"], True)
     assert (users_k.key_columns, users_k.key_verified) == (["yn"], False)
     assert any("2026-07-29" in sql and '"dt"' in sql for sql in asked)
-    relations = db_metadata(verified)["relations"]
-    assert relations[0]["uniqueConstraints"][0]["determinants"] == ['"dt"', '"active_flag"']
-    assert relations[1]["uniqueConstraints"] == []
+    # The counted key reaches Ontop, on the rows view's own columns for its parts; a
+    # table whose key did not count is not in the mapping at all.
+    from knoria_core.knowledge.ontop_rows import key_columns
+
+    [relation] = db_metadata(verified)["relations"]
+    assert relation["name"][1] == '"dw__events"'
+    parts = key_columns(events_k)
+    assert [k for _, k in parts] == ["dt", "active_flag"]
+    assert relation["uniqueConstraints"][0]["determinants"] == [f'"{n}"' for n, _ in parts]
 
 
 def test_a_repeating_grain_is_completed_with_another_identifier():
@@ -211,8 +217,9 @@ def test_ontop_is_told_a_join_key_is_unique_only_when_measured_on_the_whole_pare
     from knoria_core.knowledge.model import JoinKnowledge, KnowledgeSnapshot
     from knoria_core.knowledge.ontop import db_metadata
 
-    orders = TABLE.model_copy(update={"id": "dw.orders", "name": "orders"})
-    products = TABLE.model_copy(update={"id": "dw.products", "name": "products"})
+    counted = {"key_columns": ["active_flag"], "key_verified": True}
+    orders = TABLE.model_copy(update={"id": "dw.orders", "name": "orders", **counted})
+    products = TABLE.model_copy(update={"id": "dw.products", "name": "products", **counted})
 
     def join(**measured):
         return JoinKnowledge(
@@ -238,7 +245,10 @@ def test_ontop_is_told_a_join_key_is_unique_only_when_measured_on_the_whole_pare
             metrics=[],
         )
         relations = {r["name"][1]: r for r in db_metadata(snapshot)["relations"]}
-        return relations['"products"']["uniqueConstraints"], relations['"orders"']["foreignKeys"]
+        # The join's key, beside the row key every mapped table is told.
+        unique = relations['"dw__products"']["uniqueConstraints"]
+        joined = [u for u in unique if not u["isPrimaryKey"]]
+        return joined, relations['"dw__orders"']["foreignKeys"]
 
     # Measured before whole-parent uniqueness was: nothing is declared on its word.
     assert told(join(coverage=1.0)) == ([], [])
