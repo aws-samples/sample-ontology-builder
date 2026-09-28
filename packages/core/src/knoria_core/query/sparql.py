@@ -8,12 +8,14 @@ the same metric definitions so both paths share the business rules.
 import json
 import re
 import threading
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from datetime import date
 from typing import Any
 
 from pydantic import BaseModel, Field
+from rdflib import RDF, URIRef, Variable
 from rdflib.plugins.sparql import prepareQuery
+from rdflib.plugins.sparql.parserutils import CompValue
 
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.ontop_rows import mapped_tables
@@ -262,42 +264,128 @@ def _write(
     return SparqlAnswer.model_validate(tool["input"]), tokens
 
 
-# `?row <property> ?value`, and an aggregate over a variable (a cast around it or not).
-_BOUND = re.compile(r"<([^<>\s]+)>\s+\?(\w+)")
-_AGGREGATE = re.compile(
-    r"\b(SUM|AVG|MIN|MAX|COUNT)\s*\(\s*(DISTINCT\s+)?(?:[\w:]+\(\s*)?\?(\w+)", re.IGNORECASE
-)
-_KIND = {"sum": "SUM", "avg": "AVG", "min": "MIN", "max": "MAX", "count_distinct": "COUNT DISTINCT"}
+class Unreadable(ValueError):
+    """SPARQL whose algebra could not be read for a check: the check fails closed."""
+
+
+def _nodes(node: Any) -> Iterator[CompValue]:
+    """Every algebra node under `node`, itself first."""
+    if isinstance(node, CompValue):
+        yield node
+        for key, value in node.items():
+            if not key.startswith("_"):
+                yield from _nodes(value)
+    elif isinstance(node, list | tuple):
+        for value in node:
+            yield from _nodes(value)
+
+
+def _variables(node: Any) -> set[Variable]:
+    """The variables an expression reads, through casts, functions and arithmetic."""
+    if isinstance(node, Variable):
+        return {node}
+    if isinstance(node, CompValue):
+        return set().union(
+            *(_variables(v) for k, v in node.items() if not k.startswith("_") and k != "res")
+        )
+    if isinstance(node, list | tuple):
+        return set().union(*(_variables(v) for v in node))
+    return set()
+
+
+# A metric's aggregation as the SPARQL aggregate computing it (a count, distinct or not,
+# is one: which the model writes for a count is not what the check turns on).
+_COMPUTED = {"sum": "SUM", "avg": "AVG", "min": "MIN", "max": "MAX"}
+_COUNTS = {"count", "count_distinct"}
 
 
 def unmapped_namesakes(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:
-    """The metrics the SPARQL computes (their aggregation over their target column) whose
-    name a metric of a table the mapping cannot hold has too: the question may mean that
-    one, which this path cannot read, so it is not answered here but passed on. Told so
-    in the prompt, the model still answered from the namesake (3 runs of 3): it is
-    checked on what it wrote."""
+    """The metrics the SPARQL computes whose name a metric of a table the mapping cannot
+    hold has too: the question may mean that one, which this path cannot read, so it is
+    not answered here but passed on. Read from the query's algebra: the aggregates, the
+    columns their expressions reach (through BIND too) and the rows a count counts. A
+    metric is computed when an aggregate of its kind reads its target column (any
+    aggregate for a percentile), or, for a count of rows, counts its table's rows. A
+    namesake only filtered on is not computed. Told so in the prompt, the model still
+    answered from the namesake (3 runs of 3): it is checked on what it wrote.
+    Unreadable when the algebra cannot be read: the check fails closed."""
     offered = {t.id for t in mapped_tables(snapshot)}
     names = {m.label for m in snapshot.metrics if m.status == "valid" and m.table not in offered}
-    bound: dict[str, set[str]] = {}
-    for prop, var in _BOUND.findall(sparql):
-        bound.setdefault(var, set()).add(prop)
-    computed = {
-        (f"{kind.upper()}{' DISTINCT' if distinct else ''}", prop)
-        for kind, distinct, var in _AGGREGATE.findall(sparql)
-        for prop in bound.get(var, ())
+    candidates = [
+        m
+        for m in snapshot.metrics
+        if m.status == "valid" and m.table in offered and m.label in names
+    ]
+    if not candidates:
+        return []
+    try:
+        algebra = parse(sparql).algebra
+    except Exception as error:  # the parser raises several kinds
+        raise Unreadable(str(error)[:200]) from error
+    columns = {
+        URIRef(str(column_property(snapshot, t.id, c.name))): (t.id, c.name)
+        for t in snapshot.tables
+        if t.id in offered
+        for c in t.columns
     }
-    return sorted(
-        {
-            m.label
-            for m in snapshot.metrics
-            if m.status == "valid"
-            and m.table in offered
-            and m.label in names
-            and m.target_column
-            and (_KIND.get(m.aggregation), str(column_property(snapshot, m.table, m.target_column)))
-            in computed
-        }
-    )
+    classes = {URIRef(str(table_class(snapshot, t))): t for t in offered}
+    reads: dict[Variable, set[tuple[str, str]]] = {}
+    rows: dict[Variable, set[str]] = {}
+    derived: dict[Variable, set[Variable]] = {}
+    for node in _nodes(algebra):
+        if node.name in ("BGP", "TriplesBlock"):
+            for s, p, o in node["triples"]:
+                if p == RDF.type and o in classes and isinstance(s, Variable):
+                    rows.setdefault(s, set()).add(classes[o])
+                elif p in columns:
+                    table, column = columns[p]
+                    if isinstance(s, Variable):
+                        rows.setdefault(s, set()).add(table)
+                    if isinstance(o, Variable):
+                        reads.setdefault(o, set()).add((table, column))
+                elif not isinstance(p, URIRef | Variable):
+                    raise Unreadable(f"a triple's predicate is a path: {p}")
+        elif node.name == "Extend":
+            derived.setdefault(node["var"], set()).update(_variables(node["expr"]))
+
+    def reach(found: set[Variable]) -> set[Variable]:
+        while True:
+            more = found | {w for v in found for w in derived.get(v, ())}
+            if more == found:
+                return found
+            found = more
+
+    computed: list[tuple[str, set[tuple[str, str]], set[str]]] = []
+    for node in _nodes(algebra):
+        if not node.name.startswith("Aggregate_") or node.name in (
+            "Aggregate_Sample",
+            "Aggregate_GroupConcat",
+        ):
+            continue
+        kind = node.name.removeprefix("Aggregate_").upper()
+        if node["vars"] == "*":
+            counted = set().union(*rows.values()) if rows else set()
+            computed.append((kind, set(), counted))
+            continue
+        found = reach(_variables(node["vars"]))
+        computed.append(
+            (
+                kind,
+                set().union(*(reads.get(v, set()) for v in found)),
+                set().union(*(rows.get(v, set()) for v in found)),
+            )
+        )
+    said = set()
+    for m in candidates:
+        for kind, read, counted in computed:
+            target = (m.table, m.target_column)
+            if m.target_column and target in read:
+                wanted = "COUNT" if m.aggregation in _COUNTS else _COMPUTED.get(m.aggregation)
+                if wanted is None or wanted == kind:
+                    said.add(m.label)
+            elif not m.target_column and kind == "COUNT" and m.table in counted:
+                said.add(m.label)
+    return sorted(said)
 
 
 def rule_notes(snapshot: KnowledgeSnapshot, tables: Iterable[TableKnowledge]) -> list[str]:

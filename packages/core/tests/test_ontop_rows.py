@@ -273,33 +273,70 @@ def test_the_vocabulary_names_the_tables_it_cannot_map_with_their_metrics():
     assert "unmapped" not in vocabulary(SNAPSHOT.model_copy(update={"tables": [SALES, USERS]}))
 
 
-def test_sparql_reading_a_figure_whose_namesake_is_unmapped_is_found():
-    """What the model wrote, checked: the figure it reads (a metric's target column) has
-    a namesake on an unmapped table, so the question may mean that one."""
+THEIRS = MetricKnowledge(
+    id="dw.goods_log.get",
+    name="get",
+    label="획득량",
+    table="dw.goods_log",
+    aggregation="sum",
+    target_column="cnt",
+    time_column="base_dt",
+)
+THEIR_COUNT = THEIRS.model_copy(
+    update={"id": "dw.goods_log.n", "label": "건수", "aggregation": "count", "target_column": None}
+)
+OURS = REVENUE.model_copy(update={"id": "dw.sales.get", "label": "획득량"})
+OUR_COUNT = REVENUE.model_copy(
+    update={"id": "dw.sales.n", "label": "건수", "aggregation": "count", "target_column": None}
+)
+SHARED = SNAPSHOT.model_copy(update={"metrics": [OURS, OUR_COUNT, THEIRS, THEIR_COUNT]})
+AMT, DT = _p("dw.sales", "amt"), _p("dw.sales", "base_dt")
+SALES_CLASS = f"<{table_class(SNAPSHOT, 'dw.sales')}>"
+PREFIX = str(column_property(SNAPSHOT, "dw.sales", "amt")).rsplit("/", 1)[0] + "/"
+
+
+@pytest.mark.parametrize(
+    ("sparql", "found"),
+    [
+        (f"SELECT (SUM(?a) AS ?s) WHERE {{ ?r {AMT} ?a }}", ["획득량"]),
+        # A prefixed name, however the prompt says to write IRIs.
+        (f"PREFIX c: <{PREFIX}> SELECT (SUM(?a) AS ?s) WHERE {{ ?r c:amt ?a }}", ["획득량"]),
+        # ; and , lists.
+        (f'SELECT (SUM(?a) AS ?s) WHERE {{ ?r {DT} "{DAY}" ; {AMT} ?a , ?b }}', ["획득량"]),
+        ("SELECT (SUM(xsd:decimal(?a)) AS ?s) WHERE { ?r " + AMT + " ?a }", ["획득량"]),
+        # An expression over the figure: it is still what is summed.
+        (f"SELECT (SUM(?a * 2) AS ?s) WHERE {{ ?r {AMT} ?a }}", ["획득량"]),
+        (f"SELECT (SUM(IF(?a > 0, ?a, 0)) AS ?s) WHERE {{ ?r {AMT} ?a }}", ["획득량"]),
+        (f"SELECT (SUM(?c) AS ?s) WHERE {{ ?r {AMT} ?a BIND(?a + 1 AS ?c) }}", ["획득량"]),
+        # A count of rows: of the class, or of every row read.
+        (f"SELECT (COUNT(?r) AS ?n) WHERE {{ ?r a {SALES_CLASS} }}", ["건수"]),
+        (f'SELECT (COUNT(*) AS ?n) WHERE {{ ?r {DT} "{DAY}" }}', ["건수"]),
+        # Not computed: another aggregate of the figure, or the namesake's column only
+        # filtered on.
+        (f"SELECT (MAX(?a) AS ?s) WHERE {{ ?r {AMT} ?a }}", []),
+        (f"SELECT ?d WHERE {{ ?r {AMT} ?a ; {DT} ?d FILTER(?a > 0) }}", []),
+    ],
+)
+def test_sparql_computing_a_figure_whose_namesake_is_unmapped_is_found(sparql, found):
+    """What the model wrote, read from its algebra: the figure it computes has a namesake
+    on an unmapped table, so the question may mean that one."""
     from knoria_core.query.sparql import unmapped_namesakes
 
-    theirs = MetricKnowledge(
-        id="dw.goods_log.get",
-        name="get",
-        label="획득량",
-        table="dw.goods_log",
-        aggregation="sum",
-        target_column="cnt",
-        time_column="base_dt",
-    )
-    ours = REVENUE.model_copy(update={"id": "dw.sales.get", "label": "획득량"})
-    shared = SNAPSHOT.model_copy(update={"metrics": [ours, theirs]})
-    reads = f"SELECT (SUM(?a) AS ?s) WHERE {{ ?r {_p('dw.sales', 'amt')} ?a }}"
-    assert unmapped_namesakes(shared, reads) == ["획득량"]
-    cast = reads.replace("SUM(?a)", "SUM(xsd:decimal(?a))")
-    assert unmapped_namesakes(shared, cast) == ["획득량"]
-    # Another figure over the same column, another column, or no namesake: nothing.
-    assert unmapped_namesakes(shared, reads.replace("SUM(?a)", "MAX(?a)")) == []
-    assert unmapped_namesakes(shared, reads.replace("amt", "txn_id")) == []
-    assert unmapped_namesakes(SNAPSHOT, reads) == []
-    # A synonym alone is no namesake: synonyms overlap too widely to say which is meant.
-    alias = ours.model_copy(update={"label": "매출", "synonyms": ["획득량"]})
-    assert unmapped_namesakes(shared.model_copy(update={"metrics": [alias, theirs]}), reads) == []
+    assert unmapped_namesakes(SHARED, sparql) == found
+    # No namesake: nothing, whatever it computes.
+    assert unmapped_namesakes(SNAPSHOT, sparql) == []
+
+
+def test_a_synonym_alone_is_no_namesake_and_unreadable_sparql_fails_closed():
+    from knoria_core.query.sparql import Unreadable, unmapped_namesakes
+
+    alias = OURS.model_copy(update={"label": "매출", "synonyms": ["획득량"]})
+    aliased = SHARED.model_copy(update={"metrics": [alias, THEIRS]})
+    assert unmapped_namesakes(aliased, f"SELECT (SUM(?a) AS ?s) WHERE {{ ?r {AMT} ?a }}") == []
+    with pytest.raises(Unreadable):
+        unmapped_namesakes(SHARED, "SELECT (SUM(?a) AS ?s) WHERE { ?r ")
+    with pytest.raises(Unreadable):
+        unmapped_namesakes(SHARED, f"SELECT (SUM(?a) AS ?s) WHERE {{ ?r {AMT}/{AMT} ?a }}")
 
 
 def test_sparql_is_parsed_one_at_a_time_across_threads():
