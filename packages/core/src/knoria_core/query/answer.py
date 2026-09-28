@@ -3,7 +3,7 @@
 import logging
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
 
@@ -13,12 +13,15 @@ from pydantic import BaseModel
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.documents.evidence import DocumentEvidence
 from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.query import plan as plan_compiler
 from knoria_core.query.compiler import Compiled, CompileError, compile_spec
-from knoria_core.query.compiler.result import answer_rows
+from knoria_core.query.compiler.result import Point
+from knoria_core.query.compiler.result import answer_rows as phase1_rows
 from knoria_core.query.engines import ModelSpecEngine, SpecEngine, SpecRequest
 from knoria_core.query.intent import IntentError
 from knoria_core.query.notes import Note, note, texts
 from knoria_core.query.path import Fallthrough, Path, PathAnswer
+from knoria_core.query.plan.shadow import OFF, PlanUse, Shadow, digest, shapes_of, unplanned_field
 from knoria_core.query.review import read_of, review
 from knoria_core.query.settle import settle
 from knoria_core.query.spec import Clarification, QuerySpec
@@ -57,6 +60,97 @@ class Answer(BaseModel):
     evidence: list[DocumentEvidence] = []
 
 
+@dataclass(frozen=True)
+class _Ready:
+    """A compiled spec as the answer path runs and reads it, whichever compiler wrote it."""
+
+    sql: str
+    checked_sql: str
+    base_table: str
+    notes: list[Note]
+    rows: Callable[[list[list[Any]]], tuple[list[list[Any]], list[Note]]]
+    name_columns: dict[str, str] = field(default_factory=dict)
+    code_columns: dict[str, str] = field(default_factory=dict)
+    # A query whose rows are not the spec's breakdown and measures (a funnel's steps).
+    labels: list[str] = field(default_factory=list)
+    newest_kept: bool = False
+    points: list[Point] = field(default_factory=list)
+
+
+def _phase1(compiled: Compiled) -> _Ready:
+    return _Ready(
+        sql=compiled.sql,
+        checked_sql=compiled.checked_sql,
+        base_table=compiled.base_table,
+        notes=list(compiled.notes),
+        rows=lambda rows: phase1_rows(compiled, rows),
+        name_columns=compiled.name_columns,
+        code_columns=compiled.code_columns,
+        labels=compiled.labels,
+        newest_kept=compiled.newest_kept,
+        points=compiled.points,
+    )
+
+
+def _planned(compiled: plan_compiler.PlanCompiled) -> _Ready:
+    funnel = compiled.bound is not None and bool(compiled.bound.steps)
+    return _Ready(
+        sql=compiled.sql,
+        checked_sql=compiled.checked_sql,
+        base_table=compiled.base_table,
+        notes=[*compiled.head, *compiled.notes],
+        rows=lambda rows: plan_compiler.answer_rows(compiled, rows),
+        name_columns=compiled.name_columns,
+        code_columns=compiled.code_columns,
+        labels=list(compiled.labels) if funnel else [],
+        newest_kept=compiled.newest_kept,
+    )
+
+
+def _compiled(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    question: str,
+    today: date,
+    use: PlanUse,
+) -> tuple[_Ready | None, str, Shadow | None]:
+    """The spec compiled to what runs (None, and why, when it does not compile): phase
+    1's, or the plan's for a spec of the shapes `use` switches; with the plan in use, the
+    line saying both (Shadow). The plan failing in any way never changes the answer."""
+    started = time.monotonic()
+    try:
+        first: Compiled | None = compile_spec(snapshot, spec)
+        refused = ""
+    except CompileError as error:
+        first, refused = None, str(error)
+    if not use.on:
+        return (_phase1(first) if first else None), refused, None
+    shadow = Shadow(
+        spec_hash=digest(spec.model_dump_json()),
+        phase1_ms=int((time.monotonic() - started) * 1000),
+        phase1_sql=digest(first.sql) if first else None,
+        phase1_code="" if first else "compile.refused",
+    )
+    started = time.monotonic()
+    planned = None
+    try:
+        planned = plan_compiler.compile_plan(snapshot, spec, today_is=today, question=question)
+        shadow.plan_sql = digest(planned.sql)
+        shadow.shapes = tuple(sorted(shapes_of(planned)))
+    except plan_compiler.PlanRefusal as error:
+        shadow.plan_code = error.code
+        if error.code == "plan.unplanned":
+            shadow.plan_field = unplanned_field(error.params.get("field", ""))
+    except Exception as error:  # the plan failing never fails the answer
+        planned = None
+        shadow.plan_code, shadow.plan_error = "plan.crash", type(error).__name__
+    shadow.plan_ms = int((time.monotonic() - started) * 1000)
+    if planned is not None and shadow.shapes and set(shadow.shapes) <= use.shapes:
+        shadow.ran = "plan"
+        return _planned(planned), "", shadow
+    return (_phase1(first) if first else None), refused, shadow
+
+
 def _name_label(label: str) -> str:
     """ "국가코드" -> "국가 이름": the name beside a code names the thing, not the code."""
     return f"{label.removesuffix('코드').strip() or label} 이름"
@@ -75,6 +169,7 @@ def _by_spec(
     answered: list[dict[str, str]] | None,
     check: bool,
     on_step: Callable[[str], None],
+    plan: PlanUse = OFF,
 ) -> tuple[Answer, Fallthrough | None]:
     """The QuerySpec path, and why a later path should try when it did not answer."""
     result = Answer(
@@ -127,10 +222,11 @@ def _by_spec(
             kind = "shape" if spec.unsupported else "not_answerable"
             refused = result.model_copy(update={"status": "not_answerable", "message": spec.reason})
             return refused, _fell(kind, spec.reason, shape=spec.unsupported)
-        try:
-            compiled = compile_spec(snapshot, spec)
-        except CompileError as error:
-            failed = (spec, str(error))
+        compiled, refused, shadow = _compiled(snapshot, spec, question, today, plan)
+        if compiled is None:
+            if shadow:
+                shadow.write()
+            failed = (spec, refused)
             continue
         # The SQL shown is what the person asked for: a rule they may not see is applied,
         # and neither its column nor its table is shown to them.
@@ -150,11 +246,17 @@ def _by_spec(
             checked = [compiled.checked_sql] if compiled.checked_sql else []
             rows = run_sql(compiled.base_table, compiled.sql, *checked)
         except QueryFailed as error:
+            if shadow:
+                shadow.run_code = "run.failed"
+                shadow.write()
             failed = (spec, f"쿼리 실행 실패: {error}")
             continue
         result.elapsed_ms["query"] = int((time.monotonic() - started) * 1000)
-        own, said = answer_rows(compiled, rows.rows)
+        own, said = compiled.rows(rows.rows)
         rows = replace(rows, rows=own)
+        if shadow:
+            shadow.scanned_bytes, shadow.result = rows.scanned_bytes, digest(own)
+            shadow.write()
         none = _picked_none(compiled, rows, len(spec.measures), run_sql)
         if none:
             # A date picked among no row leaves every row without one: not an answer of
@@ -224,7 +326,7 @@ def _by_spec(
 
 
 def _render(
-    spec: QuerySpec, compiled: Compiled, rows: QueryResult, snapshot: KnowledgeSnapshot
+    spec: QuerySpec, compiled: _Ready, rows: QueryResult, snapshot: KnowledgeSnapshot
 ) -> tuple[list[str], list[list[str | None]]]:
     """The answer's columns and rows: the SQL returns each dimension, then its name column
     when one was joined, then the measures. Code names from code lists are added here."""
@@ -289,7 +391,7 @@ def _fell(kind: str, reason: str, *, shape: str = "", sql: str = "") -> Fallthro
 
 
 def _picked_none(
-    compiled: Compiled,
+    compiled: _Ready,
     ran: QueryResult,
     measures: int,
     run_sql: Callable[..., QueryResult],
@@ -359,6 +461,7 @@ def answer(
     on_step: Callable[[str], None] | None = None,
     check: bool = False,
     engine: SpecEngine | None = None,
+    plan: PlanUse = OFF,
 ) -> Answer:
     """`run_sql(base_table, sql)` runs where the base table's source lives. `answered`:
     what the user already said about this question's words when it asked back.
@@ -373,7 +476,8 @@ def answer(
     later path's review (the path itself reads and runs in one step). `check`: an answer
     is read once more against the question; a QuerySpec answer found to compute another
     thing is written again once with that doubt, and goes on like the others only if
-    doubted again.
+    doubted again. `plan`: the plan compiler beside phase 1 (plan/shadow.py): compiled
+    and logged, and answering the shapes it switches.
     """
     step = on_step or (lambda _: None)
     if on_path:
@@ -390,6 +494,7 @@ def answer(
         answered=answered,
         check=check,
         on_step=step,
+        plan=plan,
     )
     if fell is None or not goes_on(fell) or not later:
         return first.model_copy(update={"fallthrough": [fell] if fell else []})

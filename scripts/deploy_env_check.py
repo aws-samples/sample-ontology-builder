@@ -46,6 +46,12 @@ def main() -> int:
     print(f"ontop: deployed {on[ontop_deployed]}, local.env {on[ontop_local]}")
     if ontop_deployed and not ontop_local:
         problems.append("Ontop is wired into the deployed app but local.env does not turn it on")
+    # The plan compiler's shadow and switched shapes are said, not guarded: taking a shape
+    # out of local.env is how it is reverted.
+    for name in ("KNORIA_PLAN_SHADOW", "KNORIA_PLAN_SHAPES"):
+        was = deployed.get(name, "") not in ("", "0")
+        now = os.environ.get(name, "") not in ("", "0")
+        print(f"{name}: deployed {on[was]}, local.env {on[now]}")
     for name in ("KNORIA_SPEC_ENGINE", "KNORIA_ALARM_EMAIL"):
         print(f"{name}: local.env {'set' if os.environ.get(name) else 'not set'}")
     if not problems:

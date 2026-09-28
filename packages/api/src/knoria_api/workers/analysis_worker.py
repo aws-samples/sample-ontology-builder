@@ -121,6 +121,7 @@ def _questions() -> QuestionRunner:
         ),
         verified=DynamoVerifiedRepository(settings.table_name),
         spec_engine=settings.spec_engine,
+        plan=settings.plan,
         query_factory=capped_query(settings.question_scan_limit_bytes),
         evidence=with_evidence(
             graph_evidence(
