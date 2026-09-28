@@ -635,6 +635,8 @@
 | 그림자 모드 배포(9a16205, KNORIA_PLAN_SHADOW=1, 모양 전환 없음) | plan은 컴파일만 하고 SQL은 실행하지 않는다. 로그 `plan.shadow`에 spec hash, 두 SQL digest, 결과 digest, 시간, 스캔 바이트만(이름·값 없음). 첫 줄 확인 | local.env에서 KNORIA_PLAN_SHADOW를 지우고 `deploy-app` |
 | 지표 이름 구별(65d5115)을 되돌림(d9c2be8, 배포) | 같은 이름의 지표에 테이블 이름을 붙이자 "7월 일별 결제 유저 수"가 3/3 틀렸다: 모델이 결제 트랜잭션 대신 매출유저마스터(스냅샷)의 결제 유저 수를 골랐다(이전 릴리스 6/6 맞음). prompt-ab는 OK였다: 거절·무효만 재고 무엇을 골랐는지는 재지 않는다 | 65d5115 다시 병합 |
 | 백로그: 같은 이름의 지표가 이벤트 테이블과 스냅샷 테이블에 함께 있다(예: 결제 유저 수). "일별 X"가 이벤트 시간 기준인지 스냅샷 기준인지 지표 정의가 말하게 한다(2단계 의미 모델: 지표의 집계 시간 차원) | 이름 표시를 바꾸는 것으로는 풀리지 않았다(65d5115 되돌림) | – |
+| 되돌림 조건 추가: 배포 뒤 추적 평가(N=3)마다 직전 릴리스의 리포트와 `prompt_ab.py --reports BEFORE AFTER`로 비교해 WORSE(어떤 질문의 주된 선택이 gold가 읽는 테이블을 벗어남)면 되돌린다. 주 조건(spec 재생 회귀)과 같은 급 | 5178af5 → 65d5115를 WORSE로(payers_daily_july 3/3이 스냅샷 지표로), 되돌린 d9c2be8을 OK로 낸다 | 이 표 |
+| 한계: 3회 표본의 모델 재생(prompt-ab)은 실제 3/3 이동을 놓칠 수 있다(2026-09-28 metric-labels: 재생에서는 양쪽 모두 결제 테이블 3/3). 카탈로그 전체에 닿는 변경은 `mise run prompt-ab-wide`(모든 문항), 좁은 변경은 대표 12문항. 상시 `--reports`가 보완한다 | – | – |
 | 재분석 후보를 승격한 뒤 되돌리는 명령(미리 적어 둠) | 승격은 바꾼 버전을 기록해, 그 버전을 다시 promote하면 된다 | `uv run python scripts/knoria_ops.py promote project-316b2e59f80a 22 --reason "rollback: candidate reverted"`, `... promote project-9546a7b3cec4 6 --reason "rollback: candidate reverted"`. 그 사이 다른 버전이 발행됐으면 `--force` 전에 diff-versions로 확인 |
 
 ### 사용자 전달 사항
