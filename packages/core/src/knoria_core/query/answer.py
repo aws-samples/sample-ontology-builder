@@ -24,7 +24,7 @@ from knoria_core.query.path import Fallthrough, Path, PathAnswer
 from knoria_core.query.plan.shadow import OFF, PlanUse, Shadow, digest, shapes_of, unplanned_field
 from knoria_core.query.review import read_of, review
 from knoria_core.query.settle import settle
-from knoria_core.query.spec import Clarification, QuerySpec
+from knoria_core.query.spec import ROWS_SHOWN, Clarification, QuerySpec
 from knoria_core.query.terms import grounded_options
 
 log = logging.getLogger(__name__)
@@ -501,9 +501,9 @@ def answer(
     passed = [fell]
     tokens = dict(first.tokens)
     elapsed = dict(first.elapsed_ms)
-    kept: tuple[Path, PathAnswer] | None = None
+    kept: tuple[Path, PathAnswer, list[Note]] | None = None
 
-    def by(path: Path, got: PathAnswer) -> Answer:
+    def by(path: Path, got: PathAnswer, cut: list[Note]) -> Answer:
         """The answer a later path gave, with why each before it did not answer."""
         return first.model_copy(
             update={
@@ -514,7 +514,7 @@ def answer(
                 "source": got.source,
                 "columns": got.columns,
                 "rows": got.rows,
-                "notes": [Note.model_validate(n) for n in got.notes],
+                "notes": [*(Note.model_validate(n) for n in got.notes), *cut],
                 "message": "",
                 "clarification": None,
                 "fallthrough": passed,
@@ -534,6 +534,9 @@ def answer(
             log.exception("answer failed")
             got = PathAnswer(status="failed", message=f"{type(error).__name__}: {error}"[:500])
         elapsed[path.engine] = int((time.monotonic() - started) * 1000)
+        # Its SQL reads one row beyond those shown (row_cap): cut only when there were more.
+        cut = [note("answer.truncated", limit=ROWS_SHOWN)] if len(got.rows) > ROWS_SHOWN else []
+        got = got.model_copy(update={"rows": got.rows[:ROWS_SHOWN]}) if cut else got
         tokens = {k: tokens.get(k, 0) + got.tokens.get(k, 0) for k in {*tokens, *got.tokens}}
         if got.status == "answered" and got.rows and not _all_empty(got.rows, 1):
             doubt = None
@@ -543,7 +546,7 @@ def answer(
                     question,
                     {"path": path.engine, **({"sparql": got.source} if got.source else {})},
                     got.sql,
-                    got.notes,
+                    [*got.notes, *texts(cut)],
                     got.columns,
                     got.rows,
                     client=client,
@@ -555,10 +558,10 @@ def answer(
                         engine=path.engine, kind="doubted", reason=verdict.problem, sql=got.sql
                     )
             if doubt is None:
-                return by(path, got)
+                return by(path, got, cut)
             passed.append(doubt)
             # Kept for want of a better one: better than none when no path after answers.
-            kept = kept or (path, got)
+            kept = kept or (path, got, cut)
             continue
         kind = {"not_answerable": "not_answerable", "answered": "empty"}.get(got.status, "failed")
         reason = got.message or ("결과가 비어 있습니다." if got.status == "answered" else "")

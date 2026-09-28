@@ -72,7 +72,7 @@ def services() -> Services:
     table = settings.table_name
     artifacts = S3ArtifactStore(settings.artifact_bucket)
     changes = DynamoChangeRepository(table)
-    questions = DynamoQuestionRepository(table)
+    questions = DynamoQuestionRepository(table, artifacts)
     projects = DynamoProjectRepository(table)
     # What each member may read of the data: the snapshot the steward sees is narrowed to it.
     runner = QuestionRunner(

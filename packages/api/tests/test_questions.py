@@ -598,6 +598,73 @@ def test_a_question_the_spec_cannot_say_is_answered_by_sql_the_model_writes_with
     assert [f["engine"] for f in refused["answer"]["fallthrough"]] == ["queryspec", "direct"]
 
 
+def test_sql_a_later_path_writes_reads_one_row_past_those_shown_and_is_cut_to_them(
+    client, project_id, as_user, model, source_queries
+):
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.query.row_cap import at_most
+    from knoria_core.query.spec import ROWS_SHOWN
+
+    connected(client, project_id, as_user)
+    table = ROWS_METRIC.rsplit(".", 1)[0]
+    by_tool(
+        model,
+        record_query={"answerable": False, "reason": "표현 못 함", "unsupported": "재집계"},
+        record_sql={"answerable": True, "sql": f'SELECT guid AS "유저" FROM {table} ORDER BY 1'},
+    )
+    source_queries.result = QueryResult(["유저"], [[str(i)] for i in range(ROWS_SHOWN + 1)], 0)
+    source_queries.sql.clear()
+    answered = ask(client, project_id, as_user("alice")).json()
+
+    assert source_queries.sql[-1].endswith(f"ORDER BY 1\nLIMIT {ROWS_SHOWN + 1}")
+    assert answered["answer"]["engine"] == "direct"
+    # The SQL shown is the SQL that ran: copied and run again, it reads the same rows.
+    assert answered["answer"]["sql"].endswith(f"LIMIT {ROWS_SHOWN + 1}")
+    assert at_most(answered["answer"]["sql"], ROWS_SHOWN + 1) == answered["answer"]["sql"]
+    assert len(answered["answer"]["rows"]) == ROWS_SHOWN
+    assert "answer.truncated" in [n["code"] for n in answered["answer"]["notes"]]
+
+
+def test_a_question_no_longer_running_is_not_answered_again(
+    app, client, project_id, as_user, model, source_queries
+):
+    connected(client, project_id, as_user)
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
+    asked = ask(client, project_id, as_user("alice")).json()
+    assert asked["status"] == "answered"
+    calls, queries = len(model.calls), len(source_queries.sql)
+
+    # Delivered again (an async invoke is at least once), or after its deadline failed it.
+    got = app.state.question_runner.run({"project_id": project_id, "question_id": asked["id"]})
+
+    assert got == {"status": "answered"}
+    assert (len(model.calls), len(source_queries.sql)) == (calls, queries)
+
+
+def test_an_answer_that_cannot_be_stored_leaves_the_question_failed_not_running(
+    app, client, project_id, as_user, model, monkeypatch
+):
+    connected(client, project_id, as_user)
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
+    questions = app.state.questions
+    put = questions.put
+
+    def refused(question):
+        if question.status == "answered":
+            raise RuntimeError("item too large")
+        put(question)
+
+    monkeypatch.setattr(questions, "put", refused)
+    asked = ask(client, project_id, as_user("alice")).json()
+    monkeypatch.setattr(questions, "put", put)
+
+    stored = client.get(
+        f"/projects/{project_id}/questions/{asked['id']}", headers=as_user("alice")
+    ).json()
+    assert stored["status"] == "failed" and stored["answer"] is None
+    assert "item too large" in stored["error"]
+
+
 def test_an_evaluation_scores_each_path_and_the_cascade_from_them(
     app, client, project_id, as_user, model, source_queries
 ):

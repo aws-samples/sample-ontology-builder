@@ -58,6 +58,10 @@ run = [
 description = "Ask the model the same questions with main's prompts and this tree's, for each answer path whose prompt or tool schema changed; fails when its answers get worse"
 run = "uv run python scripts/prompt_ab.py"
 
+[tasks.prompt-ab-wide]
+description = "prompt-ab for a change to the whole catalog (names, labels, vocabulary, rules shown): every question, 600 calls at most"
+run = "uv run python scripts/prompt_ab.py --wide"
+
 [tasks.rollback-check]
 description = "Read what this tree stores with the read paths of the deployed release (deployed-app, or the ref given); a merge needs it to pass"
 run = "uv run python scripts/rollback_check.py"

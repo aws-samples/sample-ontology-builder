@@ -12,6 +12,7 @@ needs every one read: the check fails otherwise.
 """
 
 import argparse
+import inspect
 import io
 import json
 import os
@@ -31,6 +32,9 @@ PROJECT = "project-rollback"
 SOURCE = "source-rollback"
 RUN = "run-rollback"
 QUESTION = "q-20260920-000001"
+# A question too large for one DynamoDB item: its body kept in S3.
+LARGE_QUESTION = "q-20260920-000002"
+LARGE_ROWS = 6_000
 CONVERSATION = "conv-rollback"
 CHAT = "chat-rollback"
 VERIFIED = "verified-rollback"
@@ -513,7 +517,8 @@ def _write() -> dict[str, Any]:
     discard_version(knowledge, PROJECT, 3, by=USER, reason="조인 회귀")
 
     notes = _notes()
-    DynamoQuestionRepository(TABLE).put(
+    questions = DynamoQuestionRepository(TABLE, artifacts)
+    questions.put(
         Question(
             id=QUESTION,
             project_id=PROJECT,
@@ -528,6 +533,27 @@ def _write() -> dict[str, Any]:
             applied_answer=KnowledgeAdded(term="주요 국가", meaning="한국과 일본", version=2),
             remembered=[0],
             ontop=OntopRun(status="not_answerable", message="매핑에 없음"),
+        )
+    )
+    questions.put(
+        Question(
+            id=LARGE_QUESTION,
+            project_id=PROJECT,
+            conversation_id=CONVERSATION,
+            question="모든 유저의 일별 매출",
+            asked_by=USER,
+            asked_at=AT + timedelta(minutes=1),
+            status="answered",
+            answer=_answer(notes).model_copy(
+                update={
+                    "engine": "direct",
+                    "columns": ["유저", "일", "매출", "게임", "채널"],
+                    "rows": [
+                        [f"user-{i:08d}", "2026-09-01", str(i * 1234567), "게임", None]
+                        for i in range(LARGE_ROWS)
+                    ],
+                }
+            ),
         )
     )
     DynamoConversationRepository(TABLE).put(
@@ -920,18 +946,33 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
     artifacts = S3ArtifactStore(BUCKET)
     added = sorted(set(written["codes"]) - CODES)
 
+    def questions() -> DynamoQuestionRepository:
+        # A release before bodies moved to S3 reads the item alone.
+        takes = inspect.signature(DynamoQuestionRepository).parameters
+        return DynamoQuestionRepository(TABLE, *([artifacts] if "bodies" in takes else []))
+
     def question() -> str:
-        repo = DynamoQuestionRepository(TABLE)
+        repo = questions()
         got = repo.get(PROJECT, QUESTION)
         assert got is not None and got.answer is not None
-        assert [q.id for q in repo.list(PROJECT, 50)] == [QUESTION]
-        assert [q.id for q in repo.in_conversation(PROJECT, CONVERSATION)] == [QUESTION]
+        assert [q.id for q in repo.list(PROJECT, 50)] == [LARGE_QUESTION, QUESTION]
+        assert [q.id for q in repo.in_conversation(PROJECT, CONVERSATION)] == [
+            QUESTION,
+            LARGE_QUESTION,
+        ]
         # Written back and sent to the screen; a note read as its words keeps only them.
         lost = _lost(_stored(f"QUESTION#{QUESTION}", "question"), got, beside="answer.notes.")
         return f"{len(got.answer.notes)} notes; codes this release lacks: {len(added)}{lost}"
 
+    def large_question() -> str:
+        got = questions().get(PROJECT, LARGE_QUESTION)
+        assert got is not None and got.status == "answered" and got.answer is not None
+        # All its rows where the body is read from S3; none where only the item is read.
+        assert len(got.answer.rows) in {0, LARGE_ROWS}
+        return f"{len(got.answer.rows)} of {LARGE_ROWS} rows"
+
     def note_words() -> str:
-        got = DynamoQuestionRepository(TABLE).get(PROJECT, QUESTION)
+        got = questions().get(PROJECT, QUESTION)
         assert got is not None and got.answer is not None
         said = [n.text for n in got.answer.notes]
         assert len(said) == len(written["notes"])
@@ -1066,6 +1107,7 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
 
     return [
         ("question", question),
+        ("question kept in S3", large_question),
         ("question notes (words)", note_words),
         ("conversation", conversation),
         ("steward chat + transcript", steward_chat),
