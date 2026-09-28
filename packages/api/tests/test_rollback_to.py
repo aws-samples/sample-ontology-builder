@@ -239,3 +239,24 @@ def test_a_published_version_says_its_mapping_form_and_a_release_before_forms_re
     said = json.loads(artifacts.get_json("projects/p1/knowledge/v0001/mapping-format.json"))
     assert said == {"format": MAPPING_FORMAT}
     assert readable(tree) == (1,)
+
+
+def test_the_same_knowledge_in_an_older_mapping_form_is_published_again(table):
+    """A republish that changed nothing keeps the active version, unless its mapping is
+    of an older form (published before forms were said): then the same knowledge is
+    published anew, in this release's form."""
+    import json
+
+    from knoria_core.knowledge.ontop_rows import MAPPING_FORMAT
+
+    artifacts = published(table, "p1", candidates=0)
+    knowledge = DynamoKnowledgeRepository(table)
+    same = snapshot("p1", 2)
+    kept = publish_version(artifacts, knowledge, same, origin="r", applied="a", replaces=1)
+    assert kept.version == 1
+    # v1 as a release before forms published it: no form beside its mapping.
+    artifacts.delete("projects/p1/knowledge/v0001/mapping-format.json")
+    again = publish_version(artifacts, knowledge, same, origin="r", applied="a", replaces=1)
+    assert again.version == 2 and knowledge.active("p1").version == 2
+    said = json.loads(artifacts.get_json("projects/p1/knowledge/v0002/mapping-format.json"))
+    assert said == {"format": MAPPING_FORMAT}

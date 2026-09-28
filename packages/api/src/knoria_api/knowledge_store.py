@@ -20,6 +20,7 @@ from typing import Any, Protocol
 
 import boto3
 from boto3.dynamodb.conditions import Key
+from botocore.exceptions import ClientError
 from pydantic import BaseModel, ConfigDict
 
 from knoria_api.artifacts import ArtifactStore
@@ -250,6 +251,19 @@ def _same(a: KnowledgeSnapshot, b: KnowledgeSnapshot) -> bool:
     return a.model_dump(exclude=ignored) == b.model_dump(exclude=ignored)
 
 
+def mapping_form(artifacts: ArtifactStore, version: KnowledgeVersion) -> int:
+    """The form of the version's Ontop mapping, as published beside it; none: the first."""
+    key = f"{version_prefix(version.project_id, version.version)}/{MAPPING_FORMAT_FILE}"
+    try:
+        return int(json.loads(artifacts.get_json(key))["format"])
+    except KeyError:
+        return 1
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") in ("NoSuchKey", "404"):
+            return 1
+        raise
+
+
 def publish_version(
     artifacts: ArtifactStore,
     knowledge: KnowledgeRepository,
@@ -281,6 +295,9 @@ def publish_version(
         active is not None
         and active.version == replaces
         and _same(load_snapshot(artifacts, active), snapshot)
+        # The same knowledge in a mapping of an older form is published again, in this
+        # release's: its Ontop path reads the form it writes.
+        and mapping_form(artifacts, active) == MAPPING_FORMAT
     ):
         return active
     prefix = version_prefix(snapshot.project_id, snapshot.version)
