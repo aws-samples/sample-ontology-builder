@@ -22,8 +22,9 @@ from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.compiler.result import answer_rows
 from knoria_core.query.plan import PlanRefusal, compile_plan
+from knoria_core.query.plan import answer_rows as plan_rows
 from knoria_core.query.spec import QuerySpec
-from oracle.interpreter import Answer, Loose, Undefined, interpret
+from oracle.interpreter import Answer, Loose, Undefined, bin_rank, interpret
 
 _TYPES = {
     "string": "VARCHAR",
@@ -92,6 +93,9 @@ class Outcome:
 
 # phase1 (query/compiler) or plan (query/plan).
 COMPILER = os.environ.get("KNORIA_ORACLE_COMPILER", "phase1")
+# KNORIA_ORACLE_REWRITE=0: the plan compiler's plans as made, no rewrite (§2.5: every
+# rewrite passes the survey with it on and off).
+REWRITE = os.environ.get("KNORIA_ORACLE_REWRITE", "1") != "0"
 
 
 class Unplanned(Exception):
@@ -107,6 +111,17 @@ def _ran(snapshot, rows, sql: str) -> list[list]:
         db.close()
 
 
+def _plan_only(spec: QuerySpec) -> str:
+    """A field only the plan compiler reads (a rows_in's range of days), if set."""
+    every = [
+        *spec.rows_in,
+        *(r for m in spec.measures for r in m.rows_in),
+        *(d.rows_in for d in spec.dimensions if d.rows_in is not None),
+    ]
+    ranged = any(r.start_days is not None or r.end_days is not None for r in every)
+    return "rows_in.start_days/end_days" if ranged else ""
+
+
 def execute(
     snapshot, spec, rows, compiler: str | None = None
 ) -> tuple[list[tuple], str, list[str]]:
@@ -115,15 +130,19 @@ def execute(
     a series keeps its newest rows)."""
     if (compiler or COMPILER) == "plan":
         try:
-            planned = compile_plan(snapshot, spec, today_is=date(2026, 9, 27))
+            planned = compile_plan(snapshot, spec, today_is=date(2026, 9, 27), rewrite=REWRITE)
         except PlanRefusal as error:
             if error.code == "plan.unplanned":
                 raise Unplanned(error.params["field"]) from error
             raise CompileError(f"{error.code}: {error.text}") from error
-        own = _ran(snapshot, rows, planned.sql)
-        said_codes = [n.code for n in [*planned.head, *planned.notes]]
+        own, said_plan = plan_rows(planned, _ran(snapshot, rows, planned.sql))
+        said_codes = [n.code for n in [*planned.head, *planned.notes, *said_plan]]
         newest_kept, sql = planned.newest_kept, planned.sql
     else:
+        unread = _plan_only(spec)
+        if unread:
+            # Phase 1 does not read these fields: its answer would leave them out.
+            raise CompileError(f"phase 1 does not read {unread}")
         compiled = compile_spec(snapshot, spec)
         own, said = answer_rows(compiled, _ran(snapshot, rows, compiled.sql))
         said_codes = [n.code for n in [*compiled.notes, *said]]
@@ -256,6 +275,10 @@ def _ordered(expected: Answer, actual: list[tuple]) -> str | None:
             return "order: not highest first"
         if not expected.descending and any(a > b + 1e-9 for a, b in pairs):
             return "order: not lowest first"
+    if expected.order == "bins" and expected.time_key is not None:
+        ranks = [bin_rank(r[expected.time_key]) for r in actual]
+        if any(a > b for a, b in itertools.pairwise(ranks)):
+            return "order: not in the ranges' order"
     if expected.order == "steps" and [r[0] for r in actual] != sorted(r[0] for r in actual):
         return "order: steps"
     return None

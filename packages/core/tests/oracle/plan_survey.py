@@ -1,7 +1,7 @@
 """The differential survey restricted to what the plan compiler plans (M1: one table and
-its parents), run on both compilers over the same examples: the plan compiler's
-differences are its own to fix, the phase 1 compiler's on the same subset are the
-baseline."""
+its parents; M2: the figures made from its aggregated ones), run on both compilers over
+the same examples: the plan compiler's differences are its own to fix, the phase 1
+compiler's on the same subset are the baseline."""
 
 import time
 from collections import Counter

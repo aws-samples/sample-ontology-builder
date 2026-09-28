@@ -1,0 +1,230 @@
+"""I15 (COMPILER-DESIGN.md §2.4): what a plan reads is estimated from its nodes, and a
+question over the scan budget is refused before anything runs, saying how far to narrow
+it. Synthetic tables: a daily snapshot of each subject's holdings, the changes to them,
+and the subjects' masters their rules and conditions are read through."""
+
+import sys
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from knoria_core.knowledge.model import MetricKnowledge, SharedAxis
+from knoria_core.query.plan import QUESTION_SCAN_BUDGET_BYTES, PlanRefusal, compile_plan
+from knoria_core.query.plan.cost import partitions_in
+from knoria_core.query.spec import Condition, Dimension, Measure, Period, QuerySpec
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_query_semantics import column, join, snapshot, table
+
+T = date(2026, 9, 27)
+GB = 1024**3
+HOLDINGS = table(
+    "x.holdings",
+    [
+        column("base_dt", "string", "time", partition_key=True),
+        column("subject_id", "string", "identifier"),
+        column("item_cd", "string", "code"),
+        column("held", "double", "measure"),
+    ],
+    role="snapshot",
+    temporal_partition_keys=["base_dt"],
+    latest_partition={"base_dt": "2026-07-29"},
+)
+CHANGES = table(
+    "x.changes",
+    [
+        column("base_dt", "string", "time", partition_key=True),
+        column("subject_id", "string", "identifier"),
+        column("item_cd", "string", "code"),
+        column("got", "double", "measure"),
+        column("used", "double", "measure"),
+    ],
+    temporal_partition_keys=["base_dt"],
+    latest_partition={"base_dt": "2026-07-29"},
+)
+SUBJECTS = table(
+    "x.subjects",
+    [
+        column("base_dt", "string", "time", partition_key=True),
+        column("subject_id", "string", "identifier"),
+        column("owner_id", "string", "identifier"),
+        column("level", "bigint", "measure"),
+        column("excluded_yn", "string", "code", excludes_rows_when="Y"),
+    ],
+    role="snapshot",
+    temporal_partition_keys=["base_dt"],
+    latest_partition={"base_dt": "2026-07-29"},
+    key_columns=["base_dt", "subject_id"],
+    key_verified=True,
+)
+OWNERS = table(
+    "x.owners",
+    [
+        column("owner_id", "string", "identifier"),
+        column("excluded_yn", "string", "code", excludes_rows_when="Y"),
+    ],
+    role="dimension",
+    key_columns=["owner_id"],
+    key_verified=True,
+)
+HELD = MetricKnowledge(
+    id="x.holdings.held",
+    name="held",
+    label="보유량",
+    table="x.holdings",
+    aggregation="sum",
+    target_column="held",
+    time_column="base_dt",
+)
+GOT = MetricKnowledge(
+    id="x.changes.got",
+    name="got",
+    label="획득량",
+    table="x.changes",
+    aggregation="sum",
+    target_column="got",
+    time_column="base_dt",
+)
+USED = GOT.model_copy(
+    update={"id": "x.changes.used", "name": "used", "label": "사용량", "target_column": "used"}
+)
+KNOWN = snapshot(
+    [HOLDINGS, CHANGES, SUBJECTS, OWNERS],
+    [
+        join("x.holdings", "x.subjects", ("subject_id", "subject_id")),
+        join("x.changes", "x.subjects", ("subject_id", "subject_id")),
+        join("x.subjects", "x.owners", ("owner_id", "owner_id")),
+    ],
+    [HELD, GOT, USED],
+)
+# Bytes of one partition, as profiles measure them.
+SIZES = {"x.holdings": 5 * GB, "x.changes": 1 * GB, "x.subjects": GB // 2, "x.owners": GB // 8}
+WEEK = Period(start=date(2026, 6, 1), end=date(2026, 6, 7))
+ITEMS = ["i1", "i2"]
+
+
+def asked(measures, **fields) -> QuerySpec:
+    return QuerySpec(answerable=True, measures=measures, **fields)
+
+
+def refused(spec, **options) -> PlanRefusal:
+    with pytest.raises(PlanRefusal) as error:
+        compile_plan(KNOWN, spec, today_is=T, scan_sizes=SIZES, **options)
+    return error.value
+
+
+def test_each_read_is_counted_from_the_node_that_says_which_partitions():
+    held = Measure(metric="x.holdings.held", label="보유량")
+    c = compile_plan(
+        KNOWN, asked([held], period=WEEK), today_is=T, scan_sizes=SIZES, budget_bytes=100 * GB
+    )
+    assert c.cost is not None
+    reads = {(r.table, r.partitions, r.by_period) for r in c.cost.reads}
+    # Seven days of the snapshot; the rules read the subjects' newest partition, and the
+    # owners they reach through it, once each.
+    assert reads == {("x.holdings", 7, True), ("x.subjects", 1, False), ("x.owners", 1, False)}
+    assert c.cost.partitions == 9
+    assert c.cost.known_bytes == 7 * 5 * GB + GB // 2 + GB // 8
+    # No period: the newest partition only.
+    newest = compile_plan(KNOWN, asked([held]), today_is=T, scan_sizes=SIZES)
+    assert next(r for r in newest.cost.reads if r.table == "x.holdings").partitions == 1
+
+
+def test_a_question_over_the_budget_is_refused_before_it_runs_saying_how_far_to_narrow_it():
+    held = Measure(metric="x.holdings.held", label="보유량")
+    month = Period(start=date(2026, 6, 1), end=date(2026, 6, 30))
+    error = refused(asked([held], period=month))
+    assert error.code == "cost.over_budget"
+    # 30 days of 5GB; the rules' reads (0.6GB) do not follow the period.
+    assert error.params["estimate"] == "150.6GB" and error.params["budget"] == "20.0GB"
+    assert "기간을 3일로 좁히면 약 15.6GB입니다." in error.text
+    # Narrowed so, it runs.
+    three = Period(start=date(2026, 6, 1), end=date(2026, 6, 3))
+    assert compile_plan(KNOWN, asked([held], period=three), today_is=T, scan_sizes=SIZES).sql
+
+
+def test_a_budget_is_a_setting_and_a_day_over_it_says_so():
+    held = Measure(metric="x.holdings.held", label="보유량")
+    error = refused(asked([held], period=WEEK), budget_bytes=4 * GB)
+    assert "하루로 좁혀도 약 5.6GB" in error.text
+    assert QUESTION_SCAN_BUDGET_BYTES == 20 * GB
+
+
+def test_what_is_not_sized_is_not_refused_and_the_answer_says_so():
+    held = Measure(metric="x.holdings.held", label="보유량")
+    month = Period(start=date(2026, 6, 1), end=date(2026, 6, 30))
+    c = compile_plan(KNOWN, asked([held], period=month), today_is=T, scan_sizes={})
+    assert "scan.unsized" in [n.code for n in c.notes]
+    # Without sizes asked for, nothing is estimated in bytes and nothing is said.
+    quiet = compile_plan(KNOWN, asked([held], period=month), today_is=T)
+    assert quiet.cost is not None and quiet.cost.known_bytes == 0
+    assert "scan.unsized" not in [n.code for n in quiet.notes]
+    # A series of every partition: the knowledge holds no first partition to count from.
+    by_day = Dimension(table="x.changes", column="base_dt", label="일", time_grain="day")
+    got = Measure(metric="x.changes.got", label="획득량")
+    series = compile_plan(KNOWN, asked([got], dimensions=[by_day]), today_is=T, scan_sizes=SIZES)
+    assert next(r for r in series.cost.reads if r.table == "x.changes").partitions is None
+    assert "x.changes" in series.cost.unsized
+
+
+def test_a_partition_of_a_month_or_a_year_is_one_read_of_it():
+    # A period on a key of months cannot be read as days yet (date.form_unknown); what a
+    # range of it reads is counted all the same.
+    assert partitions_in("day", date(2026, 6, 1), date(2026, 6, 7)) == 7
+    assert partitions_in("month", date(2026, 5, 20), date(2026, 7, 2)) == 3
+    assert partitions_in("year", date(2025, 12, 31), date(2026, 1, 1)) == 2
+    assert partitions_in("day", date(2026, 6, 2), date(2026, 6, 1)) == 0
+
+
+def test_figures_of_two_tables_over_a_week_are_refused_before_anything_runs():
+    """A drill-across shaped like a live question: a snapshot's holdings beside the
+    changes to them, by day, for two items, of subjects of a level, over a week. The two
+    tables' item codes are one axis (measured), so each condition reads on both."""
+    shared = SharedAxis(
+        id="items",
+        table="x.holdings",
+        column="item_cd",
+        other_table="x.changes",
+        other_column="item_cd",
+        shared=2,
+        overlap=1.0,
+    )
+    knowledge = KNOWN.model_copy(update={"shared_axes": [shared]})
+    spec = asked(
+        [
+            Measure(metric="x.holdings.held", label="보유량"),
+            Measure(metric="x.changes.got", label="획득량"),
+            Measure(metric="x.changes.used", label="사용량"),
+        ],
+        dimensions=[
+            Dimension(table="x.holdings", column="base_dt", label="일자", time_grain="day")
+        ],
+        filters=[
+            Condition(table="x.holdings", column="item_cd", op="in", value=ITEMS),
+            Condition(table="x.changes", column="item_cd", op="in", value=ITEMS),
+            Condition(table="x.subjects", column="level", op=">=", value="30"),
+        ],
+        period=WEEK,
+    )
+    # Planned (the two tables' parts met on the day), and estimated from that plan.
+    planned = compile_plan(knowledge, spec, today_is=T, scan_sizes=SIZES, budget_bytes=100 * GB)
+    assert planned.cost is not None
+    reads = sorted((r.table, r.partitions) for r in planned.cost.reads)
+    # Each part: its 7 days, the subjects joined for the level and read by the rules, the
+    # owners the rules reach.
+    assert reads == [
+        ("x.changes", 7),
+        ("x.holdings", 7),
+        ("x.owners", 1),
+        ("x.owners", 1),
+        ("x.subjects", 1),
+        ("x.subjects", 1),
+        ("x.subjects", 1),
+        ("x.subjects", 1),
+    ]
+    with pytest.raises(PlanRefusal) as error:
+        compile_plan(knowledge, spec, today_is=T, scan_sizes=SIZES)
+    assert error.value.code == "cost.over_budget"
+    assert (error.value.params["partitions"], error.value.params["estimate"]) == (20, "44.2GB")
+    assert "기간을 2일로 좁히면 약 14.2GB입니다." in error.value.text

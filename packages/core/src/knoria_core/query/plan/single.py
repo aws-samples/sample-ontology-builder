@@ -13,16 +13,24 @@ shown. What the rows are read over is decided here once:
   each inside its own aggregate when they do not.
 """
 
+from dataclasses import replace
 from datetime import timedelta
+from itertools import pairwise
 from typing import Literal
 
 from knoria_core.query.plan.bound import (
+    BoundBetween,
     BoundColumn,
     BoundDimension,
     BoundJoin,
     BoundMeasure,
     BoundPeriod,
+    BoundPoint,
+    BoundPredicate,
+    BoundRowsIn,
     BoundSpec,
+    BoundWindow,
+    SpecPath,
     TimedMeasure,
 )
 from knoria_core.query.plan.errors import Unsupported
@@ -33,11 +41,15 @@ from knoria_core.query.plan.nodes import (
     AnyInPeriod,
     DaySelection,
     Each,
+    Elapsed,
     Empty,
     EveryPartition,
     Filter,
+    Gaps,
     GrainKey,
+    InnerRows,
     InPeriod,
+    InWindow,
     JoinN1,
     Lagged,
     LastPer,
@@ -45,11 +57,14 @@ from knoria_core.query.plan.nodes import (
     Newest,
     Output,
     PartitionWindow,
+    Pick,
     Pin,
     Plan,
+    PointAt,
     Project,
     Ratio,
     Scan,
+    SemiJoin,
     Sort,
     SortKey,
     TimedAgg,
@@ -57,6 +72,7 @@ from knoria_core.query.plan.nodes import (
     TotalOrder,
     Within,
 )
+from knoria_core.query.plan.periods import bucket_start
 from knoria_core.query.plan.resolve import bound_column
 from knoria_core.query.spec import ROWS_SHOWN
 
@@ -94,6 +110,10 @@ def _measure_type(m: BoundMeasure) -> str:
         return "DOUBLE"
     if m.agg in ("count", "count_distinct"):
         return "BIGINT"
+    if m.gap is not None:
+        return "DOUBLE"
+    if m.between is not None:
+        return "BIGINT"  # whole days, hours or minutes
     target = sql_type(m.target.type) if m.target else "BIGINT"
     if m.agg == "sum" and target in ("INTEGER", "SMALLINT", "TINYINT"):
         return "BIGINT"
@@ -123,10 +143,27 @@ def _chains(spec: BoundSpec, keys: list[GrainKey]) -> list[tuple[BoundJoin, ...]
     columns: list[BoundColumn] = [k.column for k in keys]
     for _, p in spec.filters:
         columns.append(p.column)
+    presences = [
+        *spec.rows_in,
+        *(r for m in _figures(spec) for r in m.rows_in),
+        *(d.rows_in for d in spec.dimensions if d.rows_in is not None),
+    ]
+    for r in presences:
+        # The row's date a period later or a range of days is read from.
+        for step in (r.later, r.span):
+            if step is not None:
+                columns.append(step.of)
+    windows = [*spec.windows, *(m.window for m in _figures(spec) if m.window is not None)]
+    points = [w.anchor for w in windows]
     for m in _figures(spec):
         columns += [p.column for p in (*m.metric_filters, *m.filters)]
         if m.target is not None:
             columns.append(m.target)
+        if m.between is not None:
+            points += [m.between.start, m.between.end]
+    columns += [w.column for w in windows]
+    # A date the row reaches N:1 (one picked is read in its own subquery).
+    columns += [p.column for p in points if p.rows is None]
     found: list[tuple[BoundJoin, ...]] = []
     for c in columns:
         for n in range(1, len(c.via) + 1):
@@ -229,20 +266,29 @@ def _empty(
     """§2.3 empty values and 0, for an adding figure: 0 where the data covers its group,
     NULL where it does not."""
     until = period.covered_until if period is not None else None
+    since = period.covered_from if period is not None else None
     past = until if period is not None and until is not None and until < period.end else None
+    before = since if period is not None and since is not None and period.start < since else None
     if m.agg not in _ADDING:
-        return Empty(covered=False, past_data=past)
+        return Empty(covered=False, past_data=past, before_data=before)
     if axis is not None:
         snapshot_day = m.table.day_key is not None and axis.column.name == m.table.day_key
+        assert axis.grain is not None
+        first = bucket_start(since, axis.grain) if since is not None and before else None
         return Empty(
             bucket=axis.name,
             covered_until=None if snapshot_day else until,
+            covered_from=None if snapshot_day else first,
             dated=(axis.name,),
             past_data=past,
+            before_data=before,
         )
     dated = tuple(k.name for k in keys if k.grain)
-    if period is not None and until is not None:
-        return Empty(covered=period.start <= until, dated=dated, past_data=past)
+    if period is not None and (until is not None or since is not None):
+        covered = (until is None or period.start <= until) and (
+            since is None or period.end >= since
+        )
+        return Empty(covered=covered, dated=dated, past_data=past, before_data=before)
     return Empty(dated=dated)
 
 
@@ -253,6 +299,7 @@ def _alone(spec: BoundSpec) -> bool:
         len(spec.measures) == 1
         and spec.measures[0].divided_by is None
         and not spec.measures[0].filters
+        and not spec.measures[0].rows_in
     )
 
 
@@ -269,9 +316,24 @@ def _agg(
 ) -> AggMeasure:
     source = frozenset({m.source})
     empty = _empty(m, spec.period, keys, axis)
+    presence = tuple(semi_join(spec, r, "measure", m.label, keys) for r in m.rows_in)
     own = m.filters if _alone(spec) else (*m.metric_filters, *m.filters)
+    window = in_window(spec, m.window) if m.window is not None else None
+    elapsed = _elapsed(spec, m.between, m.source) if m.between is not None else None
+    if m.gap is not None:
+        presence, own, window = (), (), None  # read before its gaps, on the rows (_gaps)
     if not isinstance(m, TimedMeasure):
-        return TimelessAgg(name=name, measure=m, own=own, empty=empty, shown=shown, source=source)
+        return TimelessAgg(
+            name=name,
+            measure=m,
+            own=own,
+            empty=empty,
+            shown=shown,
+            presence=presence,
+            window=window,
+            elapsed=elapsed,
+            source=source,
+        )
     period = spec.period
     own_period = InPeriod(m.time, period.start, period.end) if period and apart else None
     pick = None
@@ -299,15 +361,26 @@ def _agg(
         pick=pick,
         empty=empty,
         shown=shown,
+        presence=presence,
+        window=window,
+        elapsed=elapsed,
         source=source | ({"period"} if own_period else set()),
     )
 
 
 def plan_single(spec: BoundSpec) -> Plan:
-    table = spec.tables[0]
+    shown, keys = part(spec)
+    return ordered(spec, shown, keys)
+
+
+def grain_keys(spec: BoundSpec) -> list[GrainKey]:
+    """The grain: each dimension's key (a time bucket on the date its figures are read
+    along), and the name shown beside a code."""
     figures = _figures(spec)
     keys: list[GrainKey] = []
     for d in spec.dimensions:
+        if d.rows_in is not None:
+            continue  # read beside the others, below
         keys.append(
             GrainKey(
                 name=f"d{d.index}",
@@ -315,6 +388,7 @@ def plan_single(spec: BoundSpec) -> Plan:
                 column=_bucket_column(d, figures),
                 grain=d.grain,
                 dimension=d.index,
+                bins=d.bins,
                 source=frozenset({d.source}),
             )
         )
@@ -329,10 +403,55 @@ def plan_single(spec: BoundSpec) -> Plan:
                     source=frozenset({d.source}),
                 )
             )
+    for d in spec.dimensions:
+        if d.rows_in is None:
+            continue
+        found = semi_join(spec, d.rows_in, "breakdown", d.label, keys)
+        keys.append(
+            GrainKey(
+                name=f"d{d.index}",
+                label=d.label,
+                column=d.column,
+                grain=None,
+                dimension=d.index,
+                presence=found,
+                source=frozenset({d.source}),
+            )
+        )
+    order = {d.index: n for n, d in enumerate(spec.dimensions)}
+    return sorted(keys, key=lambda k: (order[k.dimension], k.name))
+
+
+def axis_of(spec: BoundSpec, keys: list[GrainKey]) -> GrainKey | None:
+    """The time bucket of the counted table's own date: the axis figures are read along."""
     axes = [k for k, d in zip(keys, _key_dimensions(spec, keys), strict=True) if d.axis]
-    axis = axes[0] if axes else None
+    return axes[0] if axes else None
+
+
+def rows_of(
+    spec: BoundSpec, keys: list[GrainKey], *, every: bool = False, gap: bool = False
+) -> tuple[Plan, DaySelection, list[BoundColumn], bool]:
+    """The rows of the spec's table as it counts them: its partitions and days, the joins
+    its columns are read through, its rules, the question's conditions (the spec's own
+    period filter apart: see part). `every`: every row of every day (a rows_in's other
+    table read in full)."""
+    table = spec.tables[0]
+    if spec.inner is not None:
+        # A question over an inner one: its rows are the inner query's (no partitions,
+        # no rules of their own: the inner query's are applied inside it).
+        rows: Plan = InnerRows(
+            query=_inner_part(spec.inner),
+            table=table,
+            source=frozenset({"over", *(["period"] if spec.inner.period else [])}),
+        )
+        for path, predicate in spec.filters:
+            rows = Filter(input=rows, predicate=predicate, scope="row", source=frozenset({path}))
+        return rows, NOT_SNAPSHOT, [], False
     times = _period_times(spec)
-    days = _days(spec, times, keys)
+    if every or gap:
+        days: DaySelection = Each() if table.day_key is not None else NOT_SNAPSHOT
+    else:
+        days = _days(spec, times, keys)
     plan: Plan = Scan(
         table=table,
         days=days,
@@ -340,12 +459,191 @@ def plan_single(spec: BoundSpec) -> Plan:
     )
     for chain in _chains(spec, keys):
         plan = JoinN1(input=plan, via=chain)
-    plan, partition_period = _partition(spec, plan, days, times, keys)
+    if (every or gap) and table.partition_keys:
+        reason: Literal["elsewhere", "gap"] = "gap" if gap else "elsewhere"
+        plan = Filter(input=plan, predicate=EveryPartition(table, reason), scope="partition")
+        partition_period = False
+    else:
+        plan, partition_period = _partition(spec, plan, days, times, keys)
     for rule in spec.rules_of(table.id):
         plan = Filter(input=plan, predicate=rule, scope="rule", hidden=rule.hidden)
     for path, predicate in spec.filters:
         plan = Filter(input=plan, predicate=predicate, scope="row", source=frozenset({path}))
-    if _alone(spec):
+    return plan, days, times, partition_period
+
+
+def _gap_of(spec: BoundSpec) -> BoundMeasure | None:
+    """The figure of gaps, when there is one: alone (its rows are its own), nothing made
+    after it yet."""
+    gaps = [m for m in spec.measures if m.gap is not None]
+    if not gaps:
+        return None
+    if len(spec.measures) > 1 or spec.derived or spec.parts:
+        raise Unsupported("plan.unplanned", field=f"{gaps[0].source}.gap")
+    return gaps[0]
+
+
+def _gaps(
+    spec: BoundSpec, rows: Plan, keys: list[GrainKey], m: BoundMeasure, times: list[BoundColumn]
+) -> tuple[Plan, bool]:
+    """The rows of a figure of gaps: its own conditions before the gaps (a row they leave
+    out is no row before), each row's gap, then the rows reported: the question's
+    partitions (the newest, or those of its period)."""
+    assert m.gap is not None
+    source = frozenset({m.source})
+    for predicate in (*m.metric_filters, *m.filters):
+        rows = Filter(input=rows, predicate=predicate, scope="row", source=source)
+    for r in m.rows_in:
+        found = semi_join(spec, r, "measure", m.label, keys)
+        rows = Filter(input=rows, predicate=found, scope="row", source=source)
+    if m.window is not None:
+        rows = Filter(input=rows, predicate=in_window(spec, m.window), scope="row", source=source)
+    rows = Gaps(input=rows, gap=m.gap, source=source)
+    days = _days(spec, times, keys)
+    return _partition(spec, rows, days, times, keys)
+
+
+def _inner_part(inner: BoundSpec) -> Project:
+    """The inner query of an over, as one part (figures made after aggregating, or of
+    several tables, are not planned inside one yet)."""
+    if (
+        inner.parts
+        or inner.derived
+        or inner.top_per_group
+        or inner.compare
+        or any(d.fill for d in inner.dimensions)
+    ):
+        raise Unsupported("plan.unplanned", field="over")
+    shown, _ = part(inner)
+    return shown
+
+
+def semi_join(
+    spec: BoundSpec,
+    r: BoundRowsIn,
+    use: Literal["rows", "measure", "breakdown"],
+    label: str,
+    keys: list[GrainKey],
+) -> SemiJoin:
+    """Whether the subject has rows in r.other, those rows as that table counts them: its
+    rules (I10), the rows_in's conditions, the question's period on its own date (or
+    every row); with no period, the question's own scope (its newest partition, or the
+    counted table's reading when it is that table)."""
+    return SemiJoin(
+        other=elsewhere_rows(spec, r),
+        table=r.other,
+        subject=r.subject,
+        mine=r.mine,
+        theirs=r.theirs,
+        present=r.present,
+        use=use,
+        label=label,
+        later=r.later,
+        span=r.span,
+        source=frozenset({r.source}),
+    )
+
+
+def elsewhere_rows(spec: BoundSpec, r: BoundRowsIn) -> Plan:
+    """Another table's rows as it counts them: its rules (I10), the conditions, the
+    question's period on its own date (or every row); with no period, the question's own
+    scope (its newest partition, or the counted table's reading when it is that
+    table)."""
+    other = r.other
+    period = None
+    if spec.period is not None and r.time is not None and not r.every_row:
+        period = replace(spec.period, column=r.time, covered_until=other.newest)
+    own = BoundSpec(
+        tables=(other,),
+        measures=(),
+        dimensions=(),
+        filters=tuple((f"{r.source}.filters[{i}]", p) for i, p in enumerate(r.filters)),
+        period=period,
+        rules=((other.id, r.rules),),
+        top=None,
+        lowest=False,
+        offset=0,
+        set_fields=frozenset(),
+    )
+    rows, _, times, partition_period = rows_of(own, [], every=r.every_row or r.series)
+    if period is not None and not partition_period:
+        rows = Filter(
+            input=rows,
+            predicate=InPeriod(times[0], period.start, period.end),
+            scope="row",
+            source=frozenset({"period"}),
+        )
+    return rows
+
+
+def point_at(spec: BoundSpec, p: BoundPoint, source: SpecPath) -> PointAt:
+    """A date of each counted row: reached N:1, or picked among the other table's rows
+    of its subject as that table counts them (정의 표 point.pick)."""
+    if p.rows is None:
+        return PointAt(column=p.column, moment=p.moment, source=frozenset({source}))
+    assert p.pick is not None
+    r = p.rows
+    picked = Pick(
+        other=elsewhere_rows(spec, r),
+        table=r.other,
+        subject=r.subject,
+        mine=r.mine,
+        theirs=r.theirs,
+        column=p.column,
+        pick=p.pick,
+        moment=p.moment,
+        source=frozenset({source}),
+    )
+    return PointAt(column=p.column, picked=picked, moment=p.moment, source=frozenset({source}))
+
+
+def in_window(spec: BoundSpec, w: BoundWindow) -> InWindow:
+    return InWindow(
+        column=w.column,
+        anchor=point_at(spec, w.anchor, w.source),
+        start_days=w.start_days,
+        end_days=w.end_days,
+        source=frozenset({w.source}),
+    )
+
+
+def _elapsed(spec: BoundSpec, b: BoundBetween, source: SpecPath) -> Elapsed:
+    return Elapsed(
+        start=point_at(spec, b.start, source),
+        end=point_at(spec, b.end, source),
+        unit=b.unit,
+        source=frozenset({source}),
+    )
+
+
+def part(spec: BoundSpec) -> tuple[Project, list[GrainKey]]:
+    """The measures aggregated by the grain over the spec's period, typed: every figure
+    made after aggregating is made from this."""
+    keys = grain_keys(spec)
+    axis = axis_of(spec, keys)
+    gap = _gap_of(spec)
+    plan, days, times, partition_period = rows_of(spec, keys, gap=gap is not None)
+    for r in spec.rows_in:
+        found = semi_join(spec, r, "rows", "", keys)
+        plan = Filter(input=plan, predicate=found, scope="row", source=frozenset({r.source}))
+    for w in spec.windows:
+        plan = Filter(
+            input=plan, predicate=in_window(spec, w), scope="row", source=frozenset({w.source})
+        )
+    for k in keys:
+        if k.presence is not None:
+            # A row of no subject, or of no date to count from, is in neither group (D8).
+            steps = [x.of for x in (k.presence.later, k.presence.span) if x is not None]
+            for c in (*k.presence.mine, *steps):
+                plan = Filter(
+                    input=plan,
+                    predicate=BoundPredicate(c, "is not null", ()),
+                    scope="row",
+                    source=k.source,
+                )
+    if gap is not None:
+        plan, partition_period = _gaps(spec, plan, keys, gap, times)
+    elif _alone(spec):
         alone = spec.measures[0]
         for predicate in alone.metric_filters:
             plan = Filter(
@@ -360,20 +658,21 @@ def plan_single(spec: BoundSpec) -> Plan:
     measures: list[AggMeasure] = []
     outputs: list[Output] = []
     for k in keys:
-        kind = "DATE" if k.grain else sql_type(k.column.type)
+        kind = "DATE" if k.grain else "VARCHAR" if k.presence or k.bins else sql_type(k.column.type)
         outputs.append(
             Output(name=k.name, label=k.label, sql_type=kind, value=k.name, source=k.source)
         )
-    for i, m in enumerate(spec.measures):
-        measures.append(_agg(f"m{i}", m, spec, apart, days, keys, axis))
-        value: str | Ratio = f"m{i}"
+    for m in spec.measures:
+        name = spec.output_of(m)
+        measures.append(_agg(name, m, spec, apart, days, keys, axis))
+        value: str | Ratio = name
         if m.divided_by is not None:
-            below = f"m{i}_below"
+            below = f"{name}_below"
             measures.append(_agg(below, m.divided_by, spec, apart, days, keys, axis, shown=False))
-            value = Ratio(f"m{i}", below)
+            value = Ratio(name, below)
         outputs.append(
             Output(
-                name=f"m{i}",
+                name=name,
                 label=m.label,
                 sql_type=_measure_type(m),
                 value=value,
@@ -381,8 +680,7 @@ def plan_single(spec: BoundSpec) -> Plan:
             )
         )
     grouped = Aggregate(input=plan, grain=tuple(keys), measures=tuple(measures))
-    shown = Project(input=grouped, outputs=tuple(outputs))
-    return _ordered(spec, shown, keys)
+    return Project(input=grouped, outputs=tuple(outputs)), keys
 
 
 def _key_dimensions(spec: BoundSpec, keys: list[GrainKey]) -> list[BoundDimension]:
@@ -390,7 +688,17 @@ def _key_dimensions(spec: BoundSpec, keys: list[GrainKey]) -> list[BoundDimensio
     return [by_index[k.dimension] for k in keys]
 
 
-def _ordered(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Plan:
+def bin_labels(edges: tuple[float, ...]) -> tuple[str, ...]:
+    """The ranges of a number among the edges, in order: '< e1', 'e1~e2', …, '≥ en'."""
+    names = [f"{e:g}" for e in edges]
+    return (
+        f"< {names[0]}",
+        *(f"{a}~{b}" for a, b in pairwise(names)),
+        f"≥ {names[-1]}",
+    )
+
+
+def ordered(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Plan:
     """§D11 (T3): the first n asked are the first n by the first measure, shown in time
     order when the rows have a time bucket; without them a series keeps its newest rows,
     anything else its first by the first measure; ROWS_SHOWN at most, one row more read
@@ -417,6 +725,33 @@ def _ordered(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Plan:
         )
         cut = Limit(input=newest, n=read)
         return Sort(input=cut, keys=TotalOrder(tuple(SortKey(n) for n in names), grain))
+    top = spec.top_per_group
+    if top is not None:
+        # Each group's first n together, best first (§D11: the order within is not fixed).
+        per = f"d{top.dimension}"
+        best = SortKey(f"m{top.measure}", desc=True, nulls_first=False)
+        others = [n for n in grain if n != per]
+        return Limit(
+            input=Sort(
+                input=shown,
+                keys=TotalOrder((SortKey(per), best, *(SortKey(n) for n in others)), grain),
+            ),
+            n=read,
+        )
+    binned = next((k for k in keys if k.bins), None)
+    if binned is not None:
+        # In the ranges' order (정의 표 dim.bins).
+        ranges = SortKey(binned.name, among=bin_labels(binned.bins))
+        others = [n for n in grain if n != binned.name]
+        return Limit(
+            input=Sort(
+                input=shown,
+                keys=TotalOrder(
+                    (ranges, *(SortKey(n) for n in others), SortKey(binned.name)), grain
+                ),
+            ),
+            n=read,
+        )
     first = (rank,) if rank is not None else ()
     return Limit(
         input=Sort(input=shown, keys=TotalOrder((*first, *(SortKey(n) for n in grain)), grain)),

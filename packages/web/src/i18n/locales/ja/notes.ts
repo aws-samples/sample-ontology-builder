@@ -27,7 +27,12 @@ export default {
       '{{window}}の行だけを数えました。期間がまだ終わっていない対象は経過した分だけ入ります。',
   },
   between: '{{start}}から{{end}}までの{{unit}}数',
-  later: { day: '{{n}}日後に', week: '{{n}}週後に', month: '{{n}}か月後に' },
+  later: {
+    day: '{{n}}日後に',
+    week: '{{n}}週後に',
+    month: '{{n}}か月後に',
+    span: '{{anchor}}から{{start}}日以上{{end}}日未満に',
+  },
   periods: { day: '{{n}}日', week: '{{n}}週', month: '{{n}}か月', year: '{{n}}年' },
   during: {
     each: '{{column}}が{{whose}}{{periods}}の期間（{{start}}〜{{end}}）に入る行だけを数えました。期間が重なると期間ごとに1回ずつ数えます。',
@@ -60,6 +65,8 @@ export default {
     hidden_rule: '閲覧権限のない基準で決まる行も、ルールどおり集計から除きました。',
   },
   rows_in: {
+    range_partial:
+      '{{other}}のデータは{{newest}}までのため、{{anchor}}から{{end}}日がその後に及ぶ対象は少なく数えられている可能性があります。',
     partial:
       '{{other}}の次の期間は{{end}}までですが、データが{{newest}}までしかないため、戻った対象が少なく出ることがあります。',
     within: '{{other}}の行は質問期間（{{start}}〜{{end}}）内のものだけを見ました。',
@@ -76,6 +83,8 @@ export default {
     range: '{{start}}〜{{end}}の値です。',
     relative: '{{asked}}（{{start}}〜{{end}}）の値です。',
     covered_until: 'データは{{newest}}までのため、{{start}}〜{{newest}}の値です。',
+    read_back:
+      '{{measures}}：質問期間の前の{{start}}〜{{end}}も読んで計算しました。表示する行は質問期間のものだけです。',
     snapshot_last:
       '{{table}}は毎日のスナップショットのため、件数は{{each}}最終基準日の行で数えました。',
     each_bucket: '区間ごとの',
@@ -94,6 +103,7 @@ export default {
       '{{table}}はサイズが不明なため最新日を測り直していません。データがどこまであるかは分析時点の基準です。',
   },
   across: {
+    dates: '{{table}}の数値をそれぞれの日付で集計し、時間の基準で合わせました。',
     axis: '{{a}}と{{b}}を同じ基準として揃えました（共通する値{{n}}個）。',
     met: '{{tables}}の数値をそれぞれ集計し、{{breakdown}}基準で揃えました。片方にしかない値は空欄です。',
     met_along:
@@ -144,6 +154,8 @@ export default {
     all_partitions:
       '{{table}}は期間を{{column}}で数えるため、パーティション（{{key}}）で絞らずすべて読みました。',
     no_newest: '{{table}}の最新パーティションが不明なため、すべてのパーティションを読みました。',
+    unsized:
+      '{{tables}}はパーティションのサイズや読むパーティション数が不明なため、読む量を事前に見積もらずに実行します（実行中のスキャン上限はそのまま適用されます）。',
     lag: '{{table}}：直近のパーティション（{{first}}〜{{last}}、{{rows}}行）で測った{{column}}とパーティション（{{key}}）の差{{low}}〜{{high}}日で、パーティション{{start}}〜{{end}}を読みました。それより遅れて届いた行は漏れることがあり、差は分析のたびに測り直します。',
     lag_unmeasured:
       '{{table}}：{{column}}とパーティション（{{key}}）の差を測っていないため、期間と同じ{{start}}〜{{end}}のパーティションを読みました。パーティションの日付と{{column}}が異なる行は漏れることがあります。',
