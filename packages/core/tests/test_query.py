@@ -2156,6 +2156,45 @@ def test_a_later_paths_answer_is_read_too_and_a_doubted_one_stands_only_for_want
     assert ("ontop", "doubted") in [(f.engine, f.kind) for f in kept.fallthrough]
 
 
+def test_a_later_paths_rows_past_those_shown_are_cut_before_they_are_read_or_kept():
+    from knoria_core.query.spec import ROWS_SHOWN
+
+    shape = {"answerable": False, "reason": "못 함", "unsupported": "재집계"}
+
+    class Model(FakeModel):
+        def converse(self, **request):
+            if request["toolConfig"]["tools"][0]["toolSpec"]["name"] == "record_review":
+                self.calls.append(request)
+                reviewed.append(json.loads(request["messages"][0]["content"][0]["text"]))
+                return {
+                    "output": {"message": {"content": [{"toolUse": {"input": {"answers": True}}}]}}
+                }
+            return super().converse(**request)
+
+    def ask_with(n):
+        reviewed.clear()
+        many = PathAnswer(status="answered", columns=["n"], rows=[[str(i)] for i in range(n)])
+        return answer(
+            "모든 유저",
+            SNAPSHOT,
+            client=Model(shape),
+            model_id="m",
+            run_sql=lambda *_: result_rows(),
+            today=date(2026, 9, 24),
+            later=[Path("direct", lambda *_: many)],
+            check=True,
+        )
+
+    reviewed: list = []
+    cut = ask_with(ROWS_SHOWN + 1)
+    assert cut.rows == [[str(i)] for i in range(ROWS_SHOWN)]
+    assert [n.code for n in cut.notes] == ["answer.truncated"]
+    # The reviewer is told the rows were cut, as the reader is.
+    assert reviewed[0]["notes"] == [n.text for n in cut.notes]
+    whole = ask_with(ROWS_SHOWN)
+    assert len(whole.rows) == ROWS_SHOWN and whole.notes == []
+
+
 def test_a_value_that_does_not_fit_its_column_is_sent_back_not_raised():
     from knoria_core.query.spec import Condition as Filter_
 
