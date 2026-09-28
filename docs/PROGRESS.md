@@ -631,6 +631,8 @@
 | customer_01 v27 보류(a1acd3a에서 v22와 교차 N=6): QuerySpec 27.33(활성 최소 27, ✓), cascade 27.33(≥ 27, ✓), Direct 22.5(< 24, ✗). Direct가 최신 파티션만 읽는 SQL은 0이 됐고, 대신 "최신 하루만 있다"며 거절한다 | 원인을 실제 모델 A/B로 가린 뒤 다시 잰다 | – |
 | CSV v10 승격(09:45Z): v9 run을 이름만 고쳐 다시 게시. 조인 같음, unnamed 7 → 0, 지표 유효 81/81 | 규칙 전부 만족(QuerySpec 32,30,31 → 32,29,31, cascade 32,29,31 → 32,31,31, Direct 27,27,26 → 26,26,25). 승격 뒤 라우터 로그 v10 서빙, Ontop 포함 N=3 QuerySpec 32/30/31 | `promote project-9546a7b3cec4 9` |
 | 2단계 모양의 실제 사용(전환 순서의 근거): 실제 질문 코퍼스 189개 중 over 17, window 14, rows_in 12, bins 10, between 5, during 3, shift 2, funnel 2, gap 2, first/last 0. 평가 spec 1,152개 중 over 77, window 38, bins 36, rows_in 25, between 18 | 1단계에만 있는 결함(first/last NULL 130/1000 등)은 plan에서 0. 1단계를 더 고치지 않고 모양별로 전환한다(플래그, 그림자 로그 먼저) | – |
+| customer_01 v27 승격(13:16Z). 조인 50 → 58(+8, 모두 설명, 잃은 조인 0, 사용자 마스터로 가는 참조 포함도 1.0), unnamed 1 → 0 | 5178af5에서 v22와 교차 N=6: QuerySpec 27.0(활성 최소 − 1 = 27), cascade 27.0(27), Direct 22.33(22), 6/6 → 0/6 없음. 모든 경로가 경계에 있다. 승격 뒤 라우터 로그 "serving project-316b2e59f80a v27", Ontop 포함 N=3: QuerySpec 27/27/28, cascade 27/27/28, Direct 22/24/23, Ontop 22/20/18 | `promote project-316b2e59f80a 22` |
+| 그림자 모드 배포(9a16205, KNORIA_PLAN_SHADOW=1, 모양 전환 없음) | plan은 컴파일만 하고 SQL은 실행하지 않는다. 로그 `plan.shadow`에 spec hash, 두 SQL digest, 결과 digest, 시간, 스캔 바이트만(이름·값 없음). 첫 줄 확인 | local.env에서 KNORIA_PLAN_SHADOW를 지우고 `deploy-app` |
 | 재분석 후보를 승격한 뒤 되돌리는 명령(미리 적어 둠) | 승격은 바꾼 버전을 기록해, 그 버전을 다시 promote하면 된다 | `uv run python scripts/knoria_ops.py promote project-316b2e59f80a 22 --reason "rollback: candidate reverted"`, `... promote project-9546a7b3cec4 6 --reason "rollback: candidate reverted"`. 그 사이 다른 버전이 발행됐으면 `--force` 전에 diff-versions로 확인 |
 
 ### 사용자 전달 사항
@@ -694,3 +696,10 @@
   - 글자만 쓰는 코드 컬럼 안의 단어형 placeholder(`none` 같은 것)는 측정으로 가리지 못한다. 사람이 표시값을 확인해야
     빠진다.
   - 숫자 주도 컬럼의 숫자 없는 실제 값은 포함도 계산에서 빠짐. 운영에서 판정 변화 0, 대가는 매칭 행 소폭 감소.
+
+### customer_01 v27 경계 추적 (2026-09-28부터 1주)
+v27은 승격 규칙의 경계에서 승격됐다. 배포 뒤 평가마다 한 줄을 쌓고, 추세가 v22 기준(QuerySpec·cascade 27, Direct 22) 아래로 내려가면 `promote project-316b2e59f80a 22`를 검토한다. 정답은 빌더가 쓴 것이다.
+
+| 시각(UTC) | 릴리스 | N | QuerySpec | cascade | Direct | Ontop |
+|---|---|---|---|---|---|---|
+| 2026-09-28 13:19–13:28 | 5178af5 | 3 | 27.33 | 27.33 | 23.0 | 20.0 |
