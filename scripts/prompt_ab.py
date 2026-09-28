@@ -270,10 +270,15 @@ def choices(
         }
         base_fits = bool(gold) and bool(base_tables) and base_tables <= gold
         shifted = [r for r in mine if tuple(r["detail"]["choice"]) != modal]
+        # A run fits when it reads the gold's tables, or (from an evaluation report) its
+        # answer matched the gold's: other tables can hold the same figures.
         fits = [
-            bool(gold)
-            and set(r["detail"].get("choice_tables") or []) <= gold
-            and bool(r["detail"].get("choice_tables"))
+            bool(r["detail"].get("match"))
+            or (
+                bool(gold)
+                and set(r["detail"].get("choice_tables") or []) <= gold
+                and bool(r["detail"].get("choice_tables"))
+            )
             for r in shifted
         ]
         case_away = sum(1 for f in fits if base_fits and not f)
@@ -291,7 +296,10 @@ def choices(
                 if tuple(r["detail"]["choice"]) == now
                 for t in r["detail"].get("choice_tables") or []
             }
-            if not (now_tables and now_tables <= gold):
+            matched = any(
+                r["detail"].get("match") for r in mine if tuple(r["detail"]["choice"]) == now
+            )
+            if not matched and not (now_tables and now_tables <= gold):
                 away_questions.append(case)
         by_case[case] = {
             "base": list(modal),
@@ -325,6 +333,16 @@ def budget(
     return questions or (NARROW_QUESTIONS if local else None), calls or NARROW_CALLS
 
 
+_IRI_TABLE = re.compile(r"<[^<>\s]*:(?:table|column)/([^/<>\s]+?)__([^/<>\s]+?)(?:/[^<>\s]*)?>")
+
+
+def sparql_tables(sparql: str) -> list[str]:
+    """The tables a SPARQL reads, from its class and column IRIs (knowledge/rdf.py writes
+    a table as <db>__<table>): its choice as a direct answer's is the tables it reads.
+    Which properties of them it names varies run to run, and is not judged."""
+    return sorted({f"{db}.{name}" for db, name in _IRI_TABLE.findall(sparql)})
+
+
 def report_runs(reports: list[dict]) -> tuple[list[dict], dict[str, list[str]]]:
     """Evaluation reports' QuerySpecs as runs of the intent path (their choice), and the
     tables each case's gold SQL reads."""
@@ -337,8 +355,18 @@ def report_runs(reports: list[dict]) -> tuple[list[dict], dict[str, list[str]]]:
                 expected[case["id"]] = tables_read(case["gold_sql"])
             sparql = (case.get("ontop") or {}).get("sparql")
             if sparql:
-                used = sorted(set(re.findall(r"<([^<>\s]+)>", sparql)))
-                runs.append({"case": case["id"], "path": "sparql", "detail": {"choice": used}})
+                tables = sparql_tables(sparql)
+                runs.append(
+                    {
+                        "case": case["id"],
+                        "path": "sparql",
+                        "detail": {
+                            "choice": tables,
+                            "choice_tables": tables,
+                            "match": bool((case.get("ontop") or {}).get("match")),
+                        },
+                    }
+                )
             if not case.get("spec"):
                 continue
             spec = QuerySpec.model_validate(case["spec"])
@@ -349,21 +377,24 @@ def report_runs(reports: list[dict]) -> tuple[list[dict], dict[str, list[str]]]:
                 {
                     "case": case["id"],
                     "path": "intent",
-                    "detail": {"choice": choice, "choice_tables": tables},
+                    "detail": {
+                        "choice": choice,
+                        "choice_tables": tables,
+                        "match": bool(case.get("match")),
+                    },
                 }
             )
     return runs, expected
 
 
 def report_choices(before: list[dict], after: list[dict], path: str = "intent") -> dict[str, Any]:
-    """How two releases' evaluations chose (the specs' figures, or the SPARQL's classes and
-    properties), on real runs. The gold's tables judge the intent path's; SPARQL names
-    classes and properties, not tables, so its moves are counted without a gold."""
+    """How two releases' evaluations chose (the specs' figures, or the tables the SPARQL
+    reads), on real runs, each judged against the tables its gold reads."""
     base, expected = report_runs(before)
     candidate, later = report_runs(after)
     base = [r for r in base if r["path"] == path]
     candidate = [r for r in candidate if r["path"] == path]
-    return choices(base, candidate, (expected | later) if path == "intent" else {})
+    return choices(base, candidate, expected | later)
 
 
 def unnamed(meaning: Any) -> tuple[list[str], list[str]]:
@@ -723,7 +754,7 @@ def _read_sparql(case: dict, response: dict, inputs: Inputs, model: str, out: di
         out["refused"] = 1
         return
     out["answered"] = 1
-    out["detail"]["choice"] = sorted(set(re.findall(r"<([^<>\s]+)>", answer.sparql)))
+    out["detail"]["choice"] = out["detail"]["choice_tables"] = sparql_tables(answer.sparql)
     try:
         # rdflib's SPARQL parser is not thread-safe: parsed from several workers at once,
         # every query fails ("postParse2() missing … tokenList").
