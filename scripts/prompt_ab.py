@@ -37,6 +37,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -204,6 +205,97 @@ def unknown_names(sql: str, columns: dict[str, set[str]]) -> list[str]:
     return sorted(said)
 
 
+def tables_read(sql: str) -> list[str]:
+    """The tables (database.table) a query reads, its CTEs aside; [] when it does not parse."""
+    tree = _parsed(sql)
+    if tree is None:
+        return []
+    ctes = {c.alias_or_name for c in tree.find_all(exp.CTE)}
+    return sorted(
+        {f"{t.db}.{t.name}" for t in tree.find_all(exp.Table) if t.db and t.name not in ctes}
+    )
+
+
+def intent_choice(spec: Any) -> tuple[list[str], list[str]]:
+    """What a QuerySpec chose: each figure (a metric, or an aggregate of a column) and the
+    time it counts by; and the tables those are of."""
+    choice, tables = set(), set()
+    for m in spec.measures:
+        if m.metric:
+            choice.add(f"metric {m.metric}")
+            tables.add(m.metric.rsplit(".", 1)[0])
+        elif m.table:
+            choice.add(f"{m.aggregation}({m.table}.{m.column or '*'})")
+            tables.add(m.table)
+    for d in spec.dimensions:
+        if d.time_grain and d.table:
+            choice.add(f"time {d.table}.{d.column}")
+            tables.add(d.table)
+    period = spec.period
+    if period is not None and period.column is not None:
+        choice.add(f"time {period.column.table}.{period.column.column}")
+        tables.add(period.column.table)
+    return sorted(choice), sorted(tables)
+
+
+def _modal(runs: list[dict]) -> tuple[str, ...] | None:
+    found = Counter(tuple(r["detail"].get("choice") or ()) for r in runs if "choice" in r["detail"])
+    return found.most_common(1)[0][0] if found else None
+
+
+def choices(
+    base: list[dict], candidate: list[dict], expected: dict[str, list[str]]
+) -> dict[str, Any]:
+    """How the candidate's choices moved from the base's most common one, per case. Where
+    the tables a right answer reads are known (`expected`, from the gold SQL), a moved run
+    goes toward them (its tables among them, the base's not) or away (the reverse)."""
+    by_case: dict[str, dict[str, Any]] = {}
+    moved = away = toward = 0
+    moved_questions = []
+    for case in sorted({r["case"] for r in base} | {r["case"] for r in candidate}):
+        mine = [r for r in candidate if r["case"] == case and "choice" in r["detail"]]
+        theirs = [r for r in base if r["case"] == case]
+        modal = _modal(theirs)
+        if modal is None or not mine:
+            continue
+        gold = set(expected.get(case) or [])
+        base_tables = {
+            t
+            for r in theirs
+            if tuple(r["detail"].get("choice") or ()) == modal
+            for t in r["detail"].get("choice_tables") or []
+        }
+        base_fits = bool(gold) and bool(base_tables) and base_tables <= gold
+        shifted = [r for r in mine if tuple(r["detail"]["choice"]) != modal]
+        fits = [
+            bool(gold)
+            and set(r["detail"].get("choice_tables") or []) <= gold
+            and bool(r["detail"].get("choice_tables"))
+            for r in shifted
+        ]
+        case_away = sum(1 for f in fits if base_fits and not f)
+        case_toward = sum(1 for f in fits if f and not base_fits)
+        moved += len(shifted)
+        away += case_away
+        toward += case_toward
+        if not gold and _modal(mine) != modal:
+            moved_questions.append(case)
+        by_case[case] = {
+            "base": list(modal),
+            "candidate": list(_modal(mine) or ()),
+            "moved": len(shifted),
+            "away": case_away,
+            "toward": case_toward,
+        }
+    return {
+        "moved": moved,
+        "away": away,
+        "toward": toward,
+        "moved_questions": moved_questions,
+        "by_case": by_case,
+    }
+
+
 def unnamed(meaning: Any) -> tuple[list[str], list[str]]:
     """What an interpretation leaves unnamed (an empty label) and names by its
     description again: the table and each column, as the model answered."""
@@ -238,6 +330,17 @@ def verdict(measured: dict[str, dict[str, Any]], share: float = SHARE) -> tuple[
                 reasons.append(
                     f"{path} {metric} {before} -> {after} (limit {limit(runs, share):g})"
                 )
+        chose = found.get("choice")
+        if chose and chose["away"] > limit(runs, share):
+            reasons.append(
+                f"{path} choice moved away from the gold's tables in {chose['away']} runs"
+                f" (limit {limit(runs, share):g})"
+            )
+        if chose and len(chose["moved_questions"]) > 1:
+            reasons.append(
+                f"{path} choice moved on {len(chose['moved_questions'])} questions without a"
+                f" gold: {', '.join(chose['moved_questions'])}"
+            )
     return bool(reasons), reasons
 
 
@@ -311,7 +414,12 @@ def read_cases(cases: Path, questions: Path | None = None, limit: int | None = N
     if questions is not None:
         lines = [json.loads(line) for line in questions.read_text(encoding="utf-8").splitlines()]
         found["questions"] = [
-            {"id": q.get("id") or f"q{i}", "question": q["question"]}
+            {
+                "id": q.get("id") or f"q{i}",
+                "question": q["question"],
+                # The tables a right answer reads: the choice a moved answer is judged by.
+                **({"expected_tables": tables_read(q["gold_sql"])} if q.get("gold_sql") else {}),
+            }
             for i, q in enumerate(lines)
             if q.get("question")
         ]
@@ -469,6 +577,7 @@ def _read_intent(case: dict, response: dict, inputs: Inputs, model: str, out: di
             out["raw_measures"] += 1
             chosen.append(f"{measure.aggregation}({measure.table}.{measure.column or '*'})")
     out["detail"]["measures"] = chosen
+    out["detail"]["choice"], out["detail"]["choice_tables"] = intent_choice(spec)
     out["detail"]["dimensions"] = [
         f"{d.table}.{d.column}" + (f"/{d.time_grain}" if d.time_grain else "")
         for d in spec.dimensions
@@ -508,6 +617,8 @@ def _read_direct(case: dict, response: dict, inputs: Inputs, model: str, out: di
     if not parses(sql):
         out["unparsed"] = 1
         return
+    read = tables_read(sql)
+    out["detail"]["choice"], out["detail"]["choice_tables"] = read, read
     catalog = {
         t["table"]: {c["name"] for c in t["columns"]}
         for t in direct.catalog(inputs.snapshot)["tables"]
@@ -536,6 +647,7 @@ def _read_sparql(case: dict, response: dict, inputs: Inputs, model: str, out: di
         out["refused"] = 1
         return
     out["answered"] = 1
+    out["detail"]["choice"] = sorted(set(re.findall(r"<([^<>\s]+)>", answer.sparql)))
     try:
         prepareQuery(answer.sparql)
     except Exception as error:  # the parser raises several kinds
@@ -600,6 +712,8 @@ def read_answer(
 ) -> dict[str, Any]:
     """The counts of one answer (each 0 or 1 but the measure counts), and its detail."""
     out: dict[str, Any] = dict.fromkeys(BAD[path] + INFO[path], 0) | {"detail": {}}
+    if case.get("expected_tables"):
+        out["detail"]["expected_tables"] = case["expected_tables"]
     try:
         READERS[path](case, response, inputs, model, out)
     except Exception as error:  # an answer the path cannot read at all
@@ -767,6 +881,13 @@ def totals(path: str, base: list[dict], candidate: list[dict]) -> dict[str, Any]
             for m in BAD[path]:
                 counts[m][side == "candidate"] += int(r.get(m, 0))
     found["by_case"] = by_case
+    if path in ("intent", "direct", "sparql"):
+        expected = {
+            r["case"]: r["detail"]["expected_tables"]
+            for r in base + candidate
+            if r.get("detail", {}).get("expected_tables")
+        }
+        found["choice"] = choices(base, candidate, expected)
     return found
 
 
@@ -785,6 +906,20 @@ def show(measured: dict[str, dict[str, Any]], share: float) -> None:
                     b, c = counts[metric]
                     if b or c:
                         print(f"      {case}: {b} -> {c}")
+        chose = found.get("choice")
+        if chose:
+            print(
+                f"  choice: moved {chose['moved']} runs, away from the gold {chose['away']},"
+                f" toward it {chose['toward']}, questions moved without a gold"
+                f" {len(chose['moved_questions'])}"
+            )
+            for case, c in chose["by_case"].items():
+                if c["moved"]:
+                    print(
+                        f"      {case}: {c['moved']} moved ({c['away']} away, {c['toward']} toward)"
+                    )
+                    print(f"        base      {', '.join(c['base']) or '-'}")
+                    print(f"        candidate {', '.join(c['candidate']) or '-'}")
 
 
 def main() -> int:
