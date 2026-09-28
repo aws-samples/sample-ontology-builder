@@ -300,3 +300,26 @@ def test_sparql_reading_a_figure_whose_namesake_is_unmapped_is_found():
     # A synonym alone is no namesake: synonyms overlap too widely to say which is meant.
     alias = ours.model_copy(update={"label": "매출", "synonyms": ["획득량"]})
     assert unmapped_namesakes(shared.model_copy(update={"metrics": [alias, theirs]}), reads) == []
+
+
+def test_sparql_is_parsed_one_at_a_time_across_threads():
+    """In a fresh process, rdflib parsing in threads fails nearly every query."""
+    import subprocess
+    import sys
+
+    script = (
+        "from concurrent.futures import ThreadPoolExecutor\n"
+        "from knoria_core.query.sparql import parse\n"
+        "q = 'SELECT ?g (SUM(?a) AS ?s) WHERE { ?r <urn:x:a> ?a . ?r <urn:x:g> ?g "
+        'FILTER(SUBSTR(?g, 1, 7) = "2026-07") } GROUP BY ?g ORDER BY DESC(?s)\'\n'
+        "def one(_):\n"
+        "    try:\n"
+        "        parse(q)\n"
+        "        return 0\n"
+        "    except Exception:\n"
+        "        return 1\n"
+        "with ThreadPoolExecutor(6) as ex:\n"
+        "    print(sum(ex.map(one, range(60))))\n"
+    )
+    ran = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True)
+    assert ran.stdout.strip() == "0"

@@ -7,6 +7,7 @@ the same metric definitions so both paths share the business rules.
 
 import json
 import re
+import threading
 from collections.abc import Iterable
 from datetime import date
 from typing import Any
@@ -171,6 +172,18 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
     }
 
 
+# rdflib's SPARQL parser (pyparsing) is not safe across threads: parsed at once in a
+# fresh process, 88 SPARQL queries of 88 failed ("Param.postParse2() missing ..."),
+# none one at a time. An evaluation asks its cases in threads.
+_PARSING = threading.Lock()
+
+
+def parse(sparql: str) -> Any:
+    """The SPARQL parsed, or the parser's error; one parse at a time."""
+    with _PARSING:
+        return prepareQuery(sparql)
+
+
 def tool_spec() -> dict[str, Any]:
     schema = SparqlAnswer.model_json_schema()
     schema.pop("title", None)
@@ -206,7 +219,7 @@ def to_sparql(
         if not written.answerable:
             return written, tokens
         try:
-            prepareQuery(written.sparql)
+            parse(written.sparql)
         except Exception as error:  # the parser raises several kinds
             messages += [
                 {"role": "assistant", "content": [{"text": written.sparql}]},
