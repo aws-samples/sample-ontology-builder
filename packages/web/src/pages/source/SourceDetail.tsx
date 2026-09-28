@@ -18,6 +18,7 @@ import { runProgress } from '../../lib/analyses';
 import { AnalysisProgress, useLatestAnalysis } from './AnalysisProgress';
 import { KnowledgeView, useKnowledge } from './KnowledgeView';
 import './source.css';
+import { jobError } from '../../lib/jobs';
 
 const dateTime = (value: Date) =>
   new Intl.DateTimeFormat(locale(), { dateStyle: 'medium', timeStyle: 'short' }).format(value);
@@ -150,7 +151,7 @@ function CsvTables({
                 <Trash2 size={15} aria-hidden="true" />
               </button>
             )}
-            {table.error && <p className="csv-import-error">{table.error}</p>}
+            {table.error && <p className="csv-import-error">{jobError(table.error)}</p>}
           </li>
         ))}
       </ul>
@@ -337,7 +338,7 @@ export function SourceDetail({
       {(recapture.isError || data.last_error) && (
         <p className="form-error source-error" role="alert">
           <AlertTriangle size={14} aria-hidden="true" />
-          {recapture.isError ? recapture.error.message : data.last_error}
+          {recapture.isError ? recapture.error.message : jobError(data.last_error)}
         </p>
       )}
 

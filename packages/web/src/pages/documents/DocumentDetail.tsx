@@ -21,6 +21,7 @@ import { DraftProvider, PendingChanges } from '../source/KnowledgeEditor';
 import { useKnowledge } from '../source/KnowledgeView';
 import { useSteward } from '../project/StewardDock';
 import { DocumentViewer, type Mark } from './DocumentViewer';
+import { jobError } from '../../lib/jobs';
 
 type Tab = 'summary' | 'entities' | 'relations' | 'statements' | 'proposals';
 /** What is chosen on the right; its words light up on the left. */
@@ -290,7 +291,7 @@ export function DocumentDetail({
           <strong>
             {d.stage ? t('detail.failedAt', { stage: stageLabel(d.stage) }) : t('detail.failed')}
           </strong>
-          <pre>{d.error}</pre>
+          <pre>{jobError(d.error)}</pre>
         </div>
       )}
 

@@ -28,6 +28,7 @@ export default {
     },
     relearning: 'ナレッジに追加して再回答しています',
     discuss: 'Knoria AI',
+    askAgain: 'もう一度質問する',
     learnedTerm: '学んだ用語',
     added: 'ナレッジに追加済み',
     awaitingReview: 'レビュー待ち · この会話ではすぐに使い、反映後は全員の質問で使われます',

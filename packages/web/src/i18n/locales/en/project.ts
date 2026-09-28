@@ -29,6 +29,7 @@ export default {
     },
     relearning: 'Adding it to the knowledge and answering again',
     discuss: 'Knoria AI',
+    askAgain: 'Ask again',
     learnedTerm: 'Learned term',
     added: 'Added to the knowledge',
     awaitingReview:

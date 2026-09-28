@@ -25,6 +25,7 @@ export default {
     },
     relearning: '지식에 더하고 다시 답하는 중',
     discuss: 'Knoria AI',
+    askAgain: '다시 묻기',
     learnedTerm: '배운 용어',
     added: '지식에 추가됨',
     awaitingReview: '검토 대기 · 이 대화에서는 바로 쓰고, 적용되면 모두의 질문에 쓰입니다',
