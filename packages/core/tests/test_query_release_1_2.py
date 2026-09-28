@@ -689,9 +689,9 @@ def test_a_date_picked_among_no_row_is_checked_within_what_the_answer_scanned(ca
 
 
 def test_the_direct_path_is_told_which_partitions_a_period_of_an_event_table_reads():
-    """An event table's dated partition is the day its rows were loaded: the direct path
-    was reading it as a snapshot's (its newest partition alone, a day of a month). Its
-    catalog says the partition key, the dates of its rows and how far each lies from it."""
+    """The direct path was reading an event table's dated partitions as a snapshot's (its
+    newest partition alone, a day of a month). Its catalog says the partition key and, as
+    measured, how far each date of its rows lies from it; nothing it did not measure."""
     from knoria_core.knowledge.model import PartitionLag
     from knoria_core.query.direct import SYSTEM, catalog
 
@@ -717,9 +717,12 @@ def test_the_direct_path_is_told_which_partitions_a_period_of_an_event_table_rea
     entries = {t["table"]: t for t in catalog(snapshot([sales, users]))["tables"]}
     assert entries["s.sales"]["partition"] == {
         "key": "load_day",
-        "holds": "rows loaded that day",
         "dates": {"paid_at": {"days_from_partition": [-2, 0]}},
     }
+    # Not measured: the key alone, read over the period's own days.
+    unmeasured = sales.model_copy(update={"partition_lag": {}})
+    [entry] = catalog(snapshot([unmeasured]))["tables"]
+    assert entry["partition"] == {"key": "load_day"}
     # A snapshot keeps its rule (the newest partition) and says no partition range.
     assert "partition" not in entries["s.users"]
     assert "`partition`" in SYSTEM
