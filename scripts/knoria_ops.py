@@ -23,6 +23,7 @@
     uv run python scripts/knoria_ops.py golden-capture <project_id>... --out <capture.jsonl>
     uv run python scripts/knoria_ops.py document <project_id> <file> [--by <sub>]
     uv run python scripts/knoria_ops.py csp-reports [--hours 24]   # read-only: Logs Insights
+    uv run python scripts/knoria_ops.py shadow-report [--hours 24] # read-only: plan beside phase 1
     uv run python scripts/knoria_ops.py leftovers [--out docs/local/deletion-dryrun-<date>.txt]
     uv run python scripts/knoria_ops.py delete-leftovers --from <dry-run .txt|.json> [--confirm]
 
@@ -109,6 +110,48 @@ def version_line(v, status: str) -> str:
         f"  from {base:<5} {v.origin:<36} tables {v.tables} joins {v.joins}"
         f" metrics {v.valid_metrics}/{v.metrics}{said}"
     )
+
+
+def shadow_entries(lines: list[str]) -> list[dict]:
+    """The plan shadow's log lines (query/plan/shadow.py) as their JSON, others dropped."""
+    found = []
+    for raw in lines:
+        try:
+            message = json.loads(raw).get("message", "")
+        except ValueError:
+            message = raw
+        if isinstance(message, str) and message.startswith("plan.shadow "):
+            found.append(json.loads(message.removeprefix("plan.shadow ")))
+    return found
+
+
+def shadow_summary(entries: list[dict]) -> list[str]:
+    """What the plan did beside phase 1, once per spec (its latest line): by shape, the
+    same SQL or another; and what it did not plan, refused or crashed on."""
+    latest = {e["spec_hash"]: e for e in entries}
+    lines = [f"specs {len(latest)} (lines {len(entries)})"]
+    planned: dict[str, dict[str, int]] = {}
+    missed: dict[str, int] = {}
+    for e in latest.values():
+        code = e.get("plan_code")
+        if code == "plan.unplanned":
+            key = f"unplanned {e.get('plan_field')}"
+        elif code == "plan.crash":
+            key = f"crash {e.get('plan_error')}"
+        elif code:
+            key = f"refused {code}"
+        else:
+            shape = "+".join(e.get("shapes") or ["?"])
+            kind = "same SQL" if e.get("sql_equal") else "other SQL"
+            planned.setdefault(shape, {}).setdefault(kind, 0)
+            planned[shape][kind] += 1
+            continue
+        missed[key] = missed.get(key, 0) + 1
+    for shape, kinds in sorted(planned.items()):
+        lines.append(f"  {shape}: " + ", ".join(f"{n} {k}" for k, n in sorted(kinds.items())))
+    for key, n in sorted(missed.items(), key=lambda x: -x[1]):
+        lines.append(f"  {key}: {n}")
+    return lines
 
 
 def replay_lines(report: dict) -> str:
@@ -347,6 +390,8 @@ def main() -> None:
     differ.add_argument("project_id")
     differ.add_argument("before", type=int)
     differ.add_argument("after", type=int)
+    shadow = commands.add_parser("shadow-report")
+    shadow.add_argument("--hours", type=float, default=24)
     csp = commands.add_parser("csp-reports")
     csp.add_argument("--hours", type=float, default=24)
     csp.add_argument("--top", type=int, default=15)
@@ -399,6 +444,19 @@ def main() -> None:
         if "refused" in decided:
             sys.exit(f"refused: {decided['refused']}")
         print(json.dumps(decided, ensure_ascii=False, indent=1))
+        return
+
+    if args.command == "shadow-report":
+        # The plan compiler beside phase 1 (KNORIA_PLAN_SHADOW): read only, digests and codes.
+        logs = boto3.client("logs")
+        group = deployed_log_group("AnalysisWorkerLogs")
+        since = int((time.time() - args.hours * 3600) * 1000)
+        raw: list[str] = []
+        for page in logs.get_paginator("filter_log_events").paginate(
+            logGroupName=group, startTime=since, filterPattern='"plan.shadow"'
+        ):
+            raw += [e["message"] for e in page["events"]]
+        print("\n".join(shadow_summary(shadow_entries(raw))))
         return
 
     if args.command == "csp-reports":
