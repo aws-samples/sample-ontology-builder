@@ -42,6 +42,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator
@@ -79,6 +80,7 @@ INFO = {
     "interpret": ("role_changes", "issues"),
 }
 SHARE = 0.1
+_SPARQL_PARSE = threading.Lock()
 
 
 # What the SQL an answer wrote does, read structurally.
@@ -250,7 +252,7 @@ def choices(
     the tables a right answer reads are known (`expected`, from the gold SQL), a moved run
     goes toward them (its tables among them, the base's not) or away (the reverse)."""
     by_case: dict[str, dict[str, Any]] = {}
-    moved = away = toward = 0
+    moved = away = toward = matched_moves = 0
     moved_questions: list[str] = []
     away_questions: list[str] = []
     for case in sorted({r["case"] for r in base} | {r["case"] for r in candidate}):
@@ -268,14 +270,23 @@ def choices(
         }
         base_fits = bool(gold) and bool(base_tables) and base_tables <= gold
         shifted = [r for r in mine if tuple(r["detail"]["choice"]) != modal]
+        # A run fits when it reads the gold's tables, or (from an evaluation report) its
+        # answer matched the gold's: other tables can hold the same figures.
         fits = [
-            bool(gold)
-            and set(r["detail"].get("choice_tables") or []) <= gold
-            and bool(r["detail"].get("choice_tables"))
+            bool(r["detail"].get("match"))
+            or (
+                bool(gold)
+                and set(r["detail"].get("choice_tables") or []) <= gold
+                and bool(r["detail"].get("choice_tables"))
+            )
             for r in shifted
         ]
         case_away = sum(1 for f in fits if base_fits and not f)
         case_toward = sum(1 for f in fits if f and not base_fits)
+        # Moved to other tables yet matched the gold: not away, but shown, for a gold
+        # compared leniently can match on a table that only happens to agree.
+        case_matched = sum(1 for r in shifted if r["detail"].get("match"))
+        matched_moves += case_matched
         moved += len(shifted)
         away += case_away
         toward += case_toward
@@ -289,7 +300,10 @@ def choices(
                 if tuple(r["detail"]["choice"]) == now
                 for t in r["detail"].get("choice_tables") or []
             }
-            if not (now_tables and now_tables <= gold):
+            matched = any(
+                r["detail"].get("match") for r in mine if tuple(r["detail"]["choice"]) == now
+            )
+            if not matched and not (now_tables and now_tables <= gold):
                 away_questions.append(case)
         by_case[case] = {
             "base": list(modal),
@@ -297,11 +311,13 @@ def choices(
             "moved": len(shifted),
             "away": case_away,
             "toward": case_toward,
+            "matched": case_matched,
         }
     return {
         "moved": moved,
         "away": away,
         "toward": toward,
+        "moved_matched": matched_moves,
         "moved_questions": moved_questions,
         "away_questions": away_questions,
         "by_case": by_case,
@@ -323,6 +339,18 @@ def budget(
     return questions or (NARROW_QUESTIONS if local else None), calls or NARROW_CALLS
 
 
+_IRI_TABLE = re.compile(r"<[^<>\s]*:(?:table|column)/([^/<>\s]+?)__([^/<>\s]+?)(?:/[^<>\s]*)?>")
+
+
+def sparql_tables(sparql: str) -> list[str]:
+    """The tables a SPARQL reads, from its class and column IRIs (knowledge/rdf.py writes
+    a table as <db>__<table>): its choice as a direct answer's is the tables it reads.
+    Which properties of them it names varies run to run, and is not judged: as sets of
+    IRIs, two releases of one vocabulary moved on 9 of 30 questions. Only the full <...>
+    form is read; a PREFIX form names no table and so counts as moved (conservative)."""
+    return sorted({f"{db}.{name}" for db, name in _IRI_TABLE.findall(sparql)})
+
+
 def report_runs(reports: list[dict]) -> tuple[list[dict], dict[str, list[str]]]:
     """Evaluation reports' QuerySpecs as runs of the intent path (their choice), and the
     tables each case's gold SQL reads."""
@@ -333,20 +361,47 @@ def report_runs(reports: list[dict]) -> tuple[list[dict], dict[str, list[str]]]:
         for case in report.get("cases", []):
             if case.get("gold_sql"):
                 expected[case["id"]] = tables_read(case["gold_sql"])
+            sparql = (case.get("ontop") or {}).get("sparql")
+            if sparql:
+                tables = sparql_tables(sparql)
+                runs.append(
+                    {
+                        "case": case["id"],
+                        "path": "sparql",
+                        "detail": {
+                            "choice": tables,
+                            "choice_tables": tables,
+                            "match": bool((case.get("ontop") or {}).get("match")),
+                        },
+                    }
+                )
             if not case.get("spec"):
                 continue
             spec = QuerySpec.model_validate(case["spec"])
             if not spec.answerable:
                 continue
             choice, tables = intent_choice(spec)
-            runs.append({"case": case["id"], "detail": {"choice": choice, "choice_tables": tables}})
+            runs.append(
+                {
+                    "case": case["id"],
+                    "path": "intent",
+                    "detail": {
+                        "choice": choice,
+                        "choice_tables": tables,
+                        "match": bool(case.get("match")),
+                    },
+                }
+            )
     return runs, expected
 
 
-def report_choices(before: list[dict], after: list[dict]) -> dict[str, Any]:
-    """How the specs two releases' evaluations wrote moved (choices, on real runs)."""
+def report_choices(before: list[dict], after: list[dict], path: str = "intent") -> dict[str, Any]:
+    """How two releases' evaluations chose (the specs' figures, or the tables the SPARQL
+    reads), on real runs, each judged against the tables its gold reads."""
     base, expected = report_runs(before)
     candidate, later = report_runs(after)
+    base = [r for r in base if r["path"] == path]
+    candidate = [r for r in candidate if r["path"] == path]
     return choices(base, candidate, expected | later)
 
 
@@ -707,9 +762,12 @@ def _read_sparql(case: dict, response: dict, inputs: Inputs, model: str, out: di
         out["refused"] = 1
         return
     out["answered"] = 1
-    out["detail"]["choice"] = sorted(set(re.findall(r"<([^<>\s]+)>", answer.sparql)))
+    out["detail"]["choice"] = out["detail"]["choice_tables"] = sparql_tables(answer.sparql)
     try:
-        prepareQuery(answer.sparql)
+        # rdflib's SPARQL parser is not thread-safe: parsed from several workers at once,
+        # every query fails ("postParse2() missing … tokenList").
+        with _SPARQL_PARSE:
+            prepareQuery(answer.sparql)
     except Exception as error:  # the parser raises several kinds
         out["unparsed"] = 1
         out["detail"]["error"] = str(error)[:400]
@@ -1018,19 +1076,26 @@ def main() -> int:
             [json.loads(Path(f).read_text(encoding="utf-8")) for f in side.split(",") if f]
             for side in args.reports
         )
-        found = report_choices(before, after)
         runs = sum(len(r.get("cases", [])) for r in after)
-        measured = {"intent": {"runs": runs, "base": {}, "candidate": {}, "choice": found}}
+        measured = {}
+        for path in ("intent", "sparql"):
+            found = report_choices(before, after, path)
+            measured[path] = {"runs": runs, "base": {}, "candidate": {}, "choice": found}
+            print(
+                f"{path} choice: moved {found['moved']}, away from the gold {found['away']},"
+                f" toward it {found['toward']}, questions moved without a gold"
+                f" {len(found['moved_questions'])}"
+            )
+            print(f"  moved, matched gold: {found['moved_matched']}")
+            for case, c in found["by_case"].items():
+                if c["away"] or c["toward"] or c["matched"] or case in found["moved_questions"]:
+                    print(
+                        f"  {case}: {c['away']} away, {c['toward']} toward,"
+                        f" {c['matched']} moved and matched gold"
+                    )
+                    print(f"    before {', '.join(c['base'])}")
+                    print(f"    after  {', '.join(c['candidate'])}")
         bad, reasons = verdict(measured, args.share)
-        print(
-            f"choice: moved {found['moved']}, away from the gold {found['away']},"
-            f" toward it {found['toward']}"
-        )
-        for case, c in found["by_case"].items():
-            if c["away"] or c["toward"]:
-                print(f"  {case}: {c['away']} away, {c['toward']} toward")
-                print(f"    before {', '.join(c['base'])}")
-                print(f"    after  {', '.join(c['candidate'])}")
         print(f"verdict: {'WORSE' if bad else 'OK'}" + (f" ({'; '.join(reasons)})" if bad else ""))
         return 1 if bad else 0
     if args.detect_only:
