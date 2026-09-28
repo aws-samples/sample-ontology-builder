@@ -337,6 +337,8 @@ def test_a_synonym_alone_is_no_namesake_and_unreadable_sparql_fails_closed():
         unmapped_namesakes(SHARED, "SELECT (SUM(?a) AS ?s) WHERE { ?r ")
     with pytest.raises(Unreadable):
         unmapped_namesakes(SHARED, f"SELECT (SUM(?a) AS ?s) WHERE {{ ?r {AMT}/{AMT} ?a }}")
+    with pytest.raises(Unreadable):
+        unmapped_namesakes(SHARED, "SELECT (SUM(?v) AS ?s) WHERE { ?r ?p ?v }")
 
 
 def test_sparql_is_parsed_one_at_a_time_across_threads():
