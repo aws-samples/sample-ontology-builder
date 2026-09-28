@@ -11,17 +11,22 @@ from typing import Any
 from knoria_api import lambdas
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.knowledge.ontop_rows import ExpandError, expand
+from knoria_core.knowledge.sql import row_rules, without_hidden_rules
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.path import PathAnswer
-from knoria_core.query.sparql import to_sparql
+from knoria_core.query.sparql import rule_notes, to_sparql
 
-# (project, SPARQL) -> {"sql": ...} or {"error": ...}
-Translate = Callable[[str, str], dict[str, Any]]
+# (project, knowledge version, SPARQL) -> {"sql": ...} or {"error": ...}: Ontop's SQL
+# over that version's mapping.
+Translate = Callable[[str, int, str], dict[str, Any]]
 
 
 def lambda_translator(function_name: str) -> Translate:
-    def translate(project_id: str, sparql: str) -> dict[str, Any]:
-        return lambdas.call(function_name, {"project_id": project_id, "sparql": sparql})
+    def translate(project_id: str, version: int, sparql: str) -> dict[str, Any]:
+        return lambdas.call(
+            function_name, {"project_id": project_id, "version": version, "sparql": sparql}
+        )
 
     return translate
 
@@ -33,7 +38,7 @@ def sparql_path(
     model_id: str,
     today: date,
     translate: Translate,
-    run_sql: Callable[[KnowledgeSnapshot], Callable[[str, str], QueryResult]],
+    run_sql: Callable[[KnowledgeSnapshot], Callable[..., QueryResult]],
 ) -> Callable[[str, KnowledgeSnapshot], PathAnswer]:
     """`run_sql(snapshot)`: the runner for the knowledge the question is read with."""
 
@@ -41,7 +46,8 @@ def sparql_path(
         written, tokens = to_sparql(question, snapshot, client, model_id, today)
         if not written.answerable:
             return PathAnswer(status="not_answerable", message=written.reason, tokens=tokens)
-        translated = translate(project_id, written.sparql)
+        # Translated on the mapping of the version the question is read with.
+        translated = translate(project_id, snapshot.version, written.sparql)
         if "sql" not in translated:
             message = translated.get("error", str(translated))
             return PathAnswer(
@@ -53,7 +59,25 @@ def sparql_path(
                 status="answered", source=written.sparql, message="Ontop: 빈 결과", tokens=tokens
             )
         try:
-            tables = sorted(read_only_tables(sql))
+            # Ontop's SQL reads the mapping's relations: each is its table's rows view, the
+            # rows its rules keep (knowledge/ontop_rows.py).
+            expanded = expand(sql, snapshot)
+            # The same without the rules the person may not see is what their scope is
+            # checked against; the rules may read the columns they read, no more.
+            hidden = any(row_rules(snapshot, t).hidden for t in expanded.tables)
+            checked = expand(sql, without_hidden_rules(snapshot)).sql if hidden else None
+        except ExpandError as error:
+            return PathAnswer(
+                status="failed",
+                source=written.sparql,
+                sql=sql,
+                message=f"실행 실패: {error}"[:500],
+                tokens=tokens,
+            )
+        # What the person asked for: a rule they may not see is applied, not shown.
+        shown = checked or expanded.sql
+        try:
+            tables = sorted(read_only_tables(expanded.sql))
             if not tables:
                 # A query of no table (SELECT 1 AS uselessVariable FROM (SELECT 1) tdummy):
                 # Ontop's way of saying the answer is empty.
@@ -63,22 +87,28 @@ def sparql_path(
                     message="Ontop: 빈 결과",
                     tokens=tokens,
                 )
-            found = run_sql(snapshot)(tables[0], sql)
+            # Where it runs: the source of a table the person reads (a rule may read one
+            # they may not).
+            where = expanded.tables[0].id if expanded.tables else tables[0]
+            found = run_sql(snapshot)(where, expanded.sql, *([checked] if checked else []))
         except (NotReadOnly, QueryFailed, LookupError) as error:
             return PathAnswer(
                 status="failed",
                 source=written.sparql,
-                sql=sql,
+                sql=shown,
                 message=f"실행 실패: {error}"[:500],
                 tokens=tokens,
             )
         return PathAnswer(
             status="answered",
             source=written.sparql,
-            sql=sql,
+            sql=shown,
             columns=found.columns,
             rows=found.rows,
-            notes=[written.reason] if written.reason else [],
+            notes=[
+                *([written.reason] if written.reason else []),
+                *rule_notes(snapshot, expanded.tables),
+            ],
             tokens=tokens,
             scanned_bytes=found.scanned_bytes,
         )
