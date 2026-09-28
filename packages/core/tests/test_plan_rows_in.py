@@ -1,0 +1,119 @@
+"""Rows elsewhere (rows_in) through the plan compiler: a SemiJoin on the question, a
+measure or a breakdown, the other rows read by their own rules (I10), and over a range
+of days after the subject's date (COMPILER-DESIGN.md §2.3 정의 표 `rows_in.range`)."""
+
+import sys
+from datetime import date
+from pathlib import Path
+
+from knoria_core.query.plan import compile_plan
+from knoria_core.query.plan.nodes import Filter, SemiJoin, walk
+from knoria_core.query.spec import ColumnRef, Condition, Dimension, Measure, QuerySpec, RowsIn
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_query_semantics import _plain, _ran, column, join, loaded, snapshot, table
+
+T = date(2026, 9, 27)
+SUBJECTS = table(
+    "x.subjects",
+    [
+        column("subject_id", "string", "identifier"),
+        column("joined_on", "date", "time"),
+        column("test_yn", "string", "code", excludes_rows_when="Y"),
+    ],
+    role="dimension",
+    key_columns=["subject_id"],
+    key_verified=True,
+)
+VISITS = table(
+    "x.visits",
+    [
+        column("subject_id", "string", "identifier"),
+        column("visited_on", "date", "time"),
+        column("kind", "string", "code"),
+    ],
+    newest_date="2026-07-31",
+)
+KNOWN = snapshot([SUBJECTS, VISITS], [join("x.visits", "x.subjects", ("subject_id", "subject_id"))])
+ROWS = {
+    "x.subjects": [
+        ("s1", date(2026, 7, 1), "N"),  # a visit 2 days after: within
+        ("s2", date(2026, 7, 1), "N"),  # 7 days after: the end is out
+        ("s3", None, "N"),  # no date: neither
+        ("s4", date(2026, 7, 1), "N"),  # no visit
+        ("s5", date(2026, 7, 1), "Y"),  # a test subject: no one's
+    ],
+    "x.visits": [
+        ("s1", date(2026, 7, 3), "a"),
+        ("s2", date(2026, 7, 8), "a"),
+        ("s3", date(2026, 7, 2), "a"),
+        ("s1", date(2026, 6, 30), "a"),
+        ("s5", date(2026, 7, 2), "a"),
+    ],
+}
+SUBJECTS_COUNTED = Measure(table="x.subjects", aggregation="count", label="대상")
+
+
+def week(present: bool = True, **extra) -> RowsIn:
+    return RowsIn(
+        table="x.visits",
+        date="visited_on",
+        of=ColumnRef(table="x.subjects", column="joined_on"),
+        start_days=0,
+        end_days=7,
+        present=present,
+        **extra,
+    )
+
+
+def answer(spec: QuerySpec):
+    c = compile_plan(KNOWN, spec, today_is=T)
+    return [tuple(_plain(v) for v in r) for r in _ran(loaded(KNOWN, ROWS), c.sql)], c
+
+
+def test_subjects_with_rows_within_a_week_of_their_date_are_counted_by_a_semi_join():
+    rows, c = answer(QuerySpec(answerable=True, measures=[SUBJECTS_COUNTED], rows_in=[week()]))
+    assert rows == [(1,)]
+    [semi] = [n for n in walk(c.plan) if isinstance(n, SemiJoin)]
+    assert semi.span is not None and (semi.span.start_days, semi.span.end_days) == (0, 7)
+    said = {n.code: n for n in c.notes}
+    assert "membership.has" in said and said["membership.has"].params["later"].code == "later.span"
+    # The visits' newest day is known: a subject whose week runs past it is said to be
+    # counted in part.
+    assert "rows_in.range_partial" in said
+    # Without one: s2 and s4. s3 has no date to count from; s5 is a test subject.
+    rows, _ = answer(QuerySpec(answerable=True, measures=[SUBJECTS_COUNTED], rows_in=[week(False)]))
+    assert rows == [(2,)]
+
+
+def test_a_measure_and_a_breakdown_read_the_range_alike():
+    rows, _ = answer(
+        QuerySpec(
+            answerable=True,
+            measures=[
+                SUBJECTS_COUNTED,
+                SUBJECTS_COUNTED.model_copy(update={"label": "그중", "rows_in": [week()]}),
+            ],
+        )
+    )
+    assert rows == [(4, 1)]
+    by = Dimension(table="x.subjects", column="", label="방문", rows_in=week())
+    rows, c = answer(QuerySpec(answerable=True, measures=[SUBJECTS_COUNTED], dimensions=[by]))
+    # s3, of no date, is in neither group; s5 is no one's.
+    assert sorted(rows) == [("없음", 2), ("있음", 1)]
+    assert "groups.elsewhere" in [n.code for n in c.notes]
+
+
+def test_rows_elsewhere_are_read_by_their_own_rules_and_conditions():
+    # A visit of kind b is none: s1's visits are all of kind a.
+    rows, c = answer(
+        QuerySpec(
+            answerable=True,
+            measures=[SUBJECTS_COUNTED],
+            rows_in=[week(filters=[Condition(table="x.visits", column="kind", op="=", value="b")])],
+        )
+    )
+    assert rows == [(0,)]
+    [semi] = [n for n in walk(c.plan) if isinstance(n, SemiJoin)]
+    rules = [n for n in walk(semi.other) if isinstance(n, Filter) and n.scope == "rule"]
+    assert rules and "EXISTS" in c.sql and "Filter" in c.explain

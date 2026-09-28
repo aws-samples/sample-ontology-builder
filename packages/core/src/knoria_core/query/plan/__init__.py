@@ -1,16 +1,19 @@
 """The phase 2 compiler: QuerySpec -> resolve -> plan -> check -> lower -> render
-(COMPILER-DESIGN.md §2). M1: the single-table shape.
+(COMPILER-DESIGN.md §2). M1: the single-table shape; M2: the figures made from its
+aggregated ones (a calendar, figures read along it, derived values, ranks within groups,
+comparisons).
 
 Not on the answer path yet: the phase 1 compiler (query/compiler) answers, and this one
 is compiled beside it in tests and the oracle until the shadow run (M4).
 """
 
-from dataclasses import dataclass, field, replace
+from collections.abc import Mapping
+from dataclasses import dataclass, field, fields, replace
 from datetime import date
 from typing import Any
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.notes import Note
+from knoria_core.query.notes import Note, note
 from knoria_core.query.plan.bound import BoundSpec
 from knoria_core.query.plan.check import (
     check_i11,
@@ -19,23 +22,29 @@ from knoria_core.query.plan.check import (
     check_plan,
     project_of,
 )
+from knoria_core.query.plan.cost import QUESTION_SCAN_BUDGET_BYTES, Cost, check_i15, estimate
+from knoria_core.query.plan.derived import made_after, plan_derived
 from knoria_core.query.plan.errors import PlanBug, PlanRefusal, ResolveError, Unsupported
-from knoria_core.query.plan.lower import lower
-from knoria_core.query.plan.nodes import Filter, Limit, Plan, Sort
+from knoria_core.query.plan.funnel import plan_funnel
+from knoria_core.query.plan.lower import LOOKBACK_ONLY, lower
+from knoria_core.query.plan.nodes import Filter, Limit, Part, Plan, Sort, TimeSpine, walk
 from knoria_core.query.plan.periods import LOCAL_ZONE, today
 from knoria_core.query.plan.render import derive_notes, describe, explain_text
 from knoria_core.query.plan.resolve import resolve
+from knoria_core.query.plan.rewrite import share_scans
 from knoria_core.query.plan.single import plan_single
 from knoria_core.query.spec import QuerySpec
 from knoria_core.sqltree import render
 
 __all__ = [
     "LOCAL_ZONE",
+    "QUESTION_SCAN_BUDGET_BYTES",
     "PlanBug",
     "PlanCompiled",
     "PlanRefusal",
     "ResolveError",
     "Unsupported",
+    "answer_rows",
     "compile_plan",
 ]
 
@@ -57,18 +66,31 @@ class PlanCompiled:
     name_columns: dict[str, str] = field(default_factory=dict)
     # A time series longer than an answer kept its newest periods.
     newest_kept: bool = False
+    # The columns after the answer's own (answer_rows takes them off), and the first day
+    # read back when they name the groups only the buckets read back hold.
+    carried: tuple[str, ...] = ()
+    lookback_only: str = ""
+    # What the plan reads, estimated before it runs (I15).
+    cost: Cost | None = field(default=None, compare=False, repr=False)
     plan: Plan | None = field(default=None, compare=False, repr=False)
     bound: BoundSpec | None = field(default=None, compare=False, repr=False)
 
 
 def _without_hidden(plan: Any) -> Any:
-    """The plan with the rules the person may not see taken out."""
+    """The plan with the rules the person may not see taken out, wherever they are (the
+    rows a rows_in reads elsewhere too)."""
     if isinstance(plan, Filter) and plan.hidden:
         return _without_hidden(plan.input)
-    inner = getattr(plan, "input", None)
-    if inner is None:
+    if not isinstance(plan, Part):
         return plan
-    return replace(plan, input=_without_hidden(inner))
+    changed: dict[str, Any] = {}
+    for f in fields(plan):
+        value = getattr(plan, f.name)
+        if isinstance(value, Part):
+            changed[f.name] = _without_hidden(value)
+        elif isinstance(value, tuple) and any(isinstance(v, Part) for v in value):
+            changed[f.name] = tuple(_without_hidden(v) for v in value)
+    return replace(plan, **changed) if changed else plan
 
 
 def _newest_kept(plan: Plan) -> bool:
@@ -85,12 +107,26 @@ def compile_plan(
     *,
     today_is: date | None = None,
     question: str | None = None,
+    rewrite: bool = True,
+    scan_sizes: Mapping[str, int] | None = None,
+    budget_bytes: int = QUESTION_SCAN_BUDGET_BYTES,
 ) -> PlanCompiled:
     """`today_is`: the calendar's today (default: today in LOCAL_ZONE); `question`: the
-    words a stated period's quote must be in."""
+    words a stated period's quote must be in; `rewrite`: off, the plan as it was made
+    (every rewrite is checked with it on and off); `scan_sizes`: the bytes of one
+    partition of each table (of the table when it has none), the profiles', which the
+    reads are estimated with and refused over `budget_bytes` (I15)."""
     bound = resolve(snapshot, spec, today=today_is or today(), question=question)
-    plan = plan_single(bound)
+    if bound.steps:
+        plan: Plan = plan_funnel(bound)
+    else:
+        plan = plan_derived(bound) if made_after(bound) else plan_single(bound)
     check_plan(plan, bound)
+    if rewrite:
+        plan = share_scans(plan)
+        check_plan(plan, bound, rewritten=True)
+    cost = estimate(plan, scan_sizes or {})
+    check_i15(cost, bound.period, budget_bytes)
     lowered = lower(plan)
     hidden = any(f.hidden for f in _filters(plan))
     checked = lower(plan, drop_hidden=True) if hidden else None
@@ -100,8 +136,11 @@ def compile_plan(
     check_i14(shown, lowered)
     said = derive_notes(plan, bound)
     check_i12(plan, said.noted)
+    if scan_sizes is not None and cost.unsized:
+        said.notes.append(note("scan.unsized", tables=", ".join(cost.unsized)))
     tree = describe(plan)
     dims = {d.index: d for d in bound.dimensions}
+    spine = next((n for n in walk(plan) if isinstance(n, TimeSpine)), None)
     return PlanCompiled(
         sql=render(lowered.tree),
         checked_sql=render(checked.tree) if checked else "",
@@ -115,16 +154,34 @@ def compile_plan(
         code_columns={f"d{i}": d.code_domain for i, d in dims.items() if d.code_domain},
         name_columns={f"d{i}": d.name.name for i, d in dims.items() if d.name},
         newest_kept=_newest_kept(plan),
+        carried=shown.carried,
+        lookback_only=str(spine.start) if spine and spine.read_back and shown.carried else "",
+        cost=cost,
         plan=plan,
         bound=bound,
     )
 
 
-def _filters(plan: Any) -> list[Filter]:
-    found = []
-    node = plan
-    while node is not None:
-        if isinstance(node, Filter):
-            found.append(node)
-        node = getattr(node, "input", None)
-    return found
+def _filters(plan: Part) -> list[Filter]:
+    return [n for n in walk(plan) if isinstance(n, Filter)]
+
+
+def answer_rows(
+    compiled: PlanCompiled, rows: list[list[Any]]
+) -> tuple[list[list[Any]], list[Note]]:
+    """The answer's own rows, and what the columns carried after them say: the groups
+    left out because only the buckets read back hold them, and from when they show."""
+    width = len(compiled.carried)
+    if not width:
+        return rows, []
+    own = [list(row[:-width]) for row in rows]
+    said: list[Note] = []
+    side = next((dict(zip(compiled.carried, row[-width:], strict=True)) for row in rows), None)
+    if side is not None and compiled.lookback_only:
+        *first, many = LOOKBACK_ONLY
+        count = int(float(side[many] or 0))
+        named = [str(side[c]) for c in first if side[c] is not None]
+        if count and named:
+            code = "groups.lookback_only" if count <= len(named) else "groups.lookback_only_more"
+            said.append(note(code, names=", ".join(named), n=count, start=compiled.lookback_only))
+    return own, said

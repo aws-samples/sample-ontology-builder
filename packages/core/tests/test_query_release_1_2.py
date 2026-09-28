@@ -715,7 +715,21 @@ def test_the_direct_path_is_told_which_partitions_a_period_of_an_event_table_rea
         latest_partition={"day": "2026-07-29"},
     )
     entries = {t["table"]: t for t in catalog(snapshot([sales, users]))["tables"]}
-    assert entries["s.sales"]["partition"] == {"key": "load_day"}
+    assert entries["s.sales"]["partition"] == {"key": "load_day", "newest": "2026-07-29"}
+    with_first = sales.model_copy(update={"earliest_partition": {"load_day": "2026-03-28"}})
+    [entry] = catalog(snapshot([with_first]))["tables"]
+    assert entry["partition"] == {"key": "load_day", "first": "2026-03-28", "newest": "2026-07-29"}
+    # The key's sampled values are the profiled partition's day alone: not shown.
+    keyed = sales.model_copy(
+        update={
+            "columns": [
+                c.model_copy(update={"values": ["2026-07-29"]}) if c.partition_key else c
+                for c in sales.columns
+            ]
+        }
+    )
+    [entry] = catalog(snapshot([keyed]))["tables"]
+    assert "values" not in next(c for c in entry["columns"] if c["name"] == "load_day")
     # A snapshot keeps its rule (the newest partition) and says no partition range.
     assert "partition" not in entries["s.users"]
     assert "`partition`" in SYSTEM

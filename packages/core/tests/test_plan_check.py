@@ -10,25 +10,34 @@ import pytest
 from sqlglot import exp
 
 from knoria_core.query.plan import compile_plan
+from knoria_core.query.plan.bound import Additivity
 from knoria_core.query.plan.check import (
     check_i1,
     check_i2,
+    check_i3,
+    check_i5,
     check_i6,
     check_i8,
     check_i9,
+    check_i10,
     check_i11,
     check_i12,
     check_i13,
     check_i14,
     project_of,
 )
+from knoria_core.query.plan.derived import plan_derived
 from knoria_core.query.plan.errors import CODES, PlanBug, PlanRefusal, ResolveError, Unsupported
 from knoria_core.query.plan.lower import lower
 from knoria_core.query.plan.nodes import (
     Aggregate,
+    Combine,
     Filter,
     InPeriod,
     Limit,
+    Meet,
+    Part,
+    SemiJoin,
     Sort,
     TimedAgg,
     walk,
@@ -36,16 +45,27 @@ from knoria_core.query.plan.nodes import (
 from knoria_core.query.plan.resolve import resolve
 from knoria_core.query.plan.single import plan_single
 from knoria_core.query.spec import (
+    Between,
     ColumnRef,
     Condition,
+    DatePoint,
     Derived,
     Dimension,
+    During,
+    Funnel,
+    Gap,
+    InnerQuery,
     Measure,
+    MeasureCompare,
     Period,
     PlanSpec,
     QuerySpec,
     RelativePeriod,
+    RowsIn,
+    Step,
     Top,
+    TopPerGroup,
+    Window,
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -217,6 +237,363 @@ def test_i14_an_output_lowered_to_another_type_than_declared_is_a_bug():
     bug("bug.output_type", check_i14, project_of(plan), replace(lowered, select=select))
 
 
+def _anywhere(plan, old, new):
+    """`plan` with the node `old` replaced by `new`, wherever it is (a Combine's parts
+    too)."""
+    if plan is old:
+        return new
+    changed = {}
+    inner = getattr(plan, "input", None)
+    if isinstance(inner, Part):
+        changed["input"] = _anywhere(inner, old, new)
+    if isinstance(plan, Combine | Meet):
+        changed["parts"] = tuple(_anywhere(p, old, new) for p in plan.parts)
+    return replace(plan, **changed) if changed else plan
+
+
+BY_MONTH = Dimension(table="dw.orders", column="ordered_on", label="월", time_grain="month")
+
+
+def derived_plan(*derived, dimensions=(BY_MONTH,), measures=None, **fields):
+    bound = resolve(
+        SHOP,
+        QuerySpec(
+            answerable=True,
+            measures=[*(measures or [amount()]), *derived],
+            dimensions=list(dimensions),
+            **fields,
+        ),
+        today=T,
+    )
+    return bound, plan_derived(bound)
+
+
+def test_i3_the_parts_a_lookback_combines_are_alike_but_for_their_periods():
+    _, plan = derived_plan(
+        Measure(label="직전", derive=Derived(op="previous", of=0)),
+        period=JULY.model_copy(update={"column": ORDERED_ON}),
+    )
+    check_i3(plan)
+    [combine] = [n for n in walk(plan) if isinstance(n, Combine)]
+    question, earlier = combine.parts
+    rule = next(n for n in walk(earlier) if isinstance(n, Filter) and n.scope == "rule")
+    loose = _anywhere(plan, rule, rule.input)
+    assert "rules and conditions" in bug("bug.combine", check_i3, loose).text
+    period = next(
+        n
+        for n in walk(earlier)
+        if isinstance(n, Filter) and isinstance(n.predicate, InPeriod) and n.scope == "row"
+    )
+    overlapping = replace(period, predicate=replace(period.predicate, end=JULY.end))
+    assert "overlap" in bug("bug.combine", check_i3, _anywhere(plan, period, overlapping)).text
+    grouped = question.input
+    other = replace(grouped, grain=grouped.grain[:0])
+    assert "grain" in bug("bug.combine", check_i3, _anywhere(plan, grouped, other)).text
+
+
+def test_i3_the_parts_a_drill_across_meets_are_alike_but_for_their_tables():
+    logs = Measure(table="dw.logs", aggregation="count", label="로그")
+    by_guild = Dimension(table="dw.guilds", column="guild_id", label="길드")
+    _, plan = derived_plan(
+        dimensions=[by_guild],
+        measures=[amount(), logs],
+        period=JULY.model_copy(update={"column": ORDERED_ON}),
+    )
+    check_i3(plan)
+    [meet] = [n for n in walk(plan) if isinstance(n, Meet)]
+    period = next(
+        n
+        for n in walk(meet.parts[1])
+        if isinstance(n, Filter) and isinstance(n.predicate, InPeriod)
+    )
+    shorter = replace(period, predicate=replace(period.predicate, end=date(2026, 7, 15)))
+    assert "periods" in bug("bug.meet", check_i3, _anywhere(plan, period, shorter)).text
+    condition = Condition(table="dw.users", column="guild_id", op="=", value="g1")
+    _, plan = derived_plan(dimensions=[by_guild], measures=[amount(), logs], filters=[condition])
+    asked = next(n for n in walk(plan) if isinstance(n, Filter) and "filters[0]" in n.source)
+    assert "conditions" in bug("bug.meet", check_i3, _anywhere(plan, asked, asked.input)).text
+    # A moved figure's part counts the question's period moved as it names (shift.period).
+    moved = amount().model_copy(update={"period_shift": "previous", "label": "전월"})
+    _, plan = derived_plan(
+        dimensions=[by_guild],
+        measures=[amount(), moved],
+        period=JULY.model_copy(update={"column": ORDERED_ON}),
+    )
+    check_i3(plan)
+    [meet] = [n for n in walk(plan) if isinstance(n, Meet)]
+    renamed = replace(meet, shifts=(None, "year_ago"))
+    assert "moved" in bug("bug.meet", check_i3, _anywhere(plan, meet, renamed)).text
+
+
+def test_i5_a_figure_that_does_not_add_up_is_not_shared_run_or_summed():
+    share = Measure(label="비중", derive=Derived(op="share", of=0))
+    _, plan = derived_plan(
+        share, dimensions=[Dimension(table="dw.orders", column="status", label="s")]
+    )
+    check_i5(plan)
+    grouped = next(n for n in walk(plan) if isinstance(n, Aggregate))
+    [summed] = grouped.measures
+    averaged = replace(
+        summed, measure=replace(summed.measure, additivity=Additivity("non_additive"))
+    )
+    lost = _anywhere(plan, grouped, replace(grouped, measures=(averaged,)))
+    bug("bug.additive", check_i5, lost)
+    # A count that does not add up along its day (a snapshot's) run along that day.
+    running = Measure(label="누적", derive=Derived(op="running_total", of=0))
+    counted = Measure(table="dw.orders", aggregation="count", label="건수")
+    _, plan = derived_plan(
+        running, measures=[counted], period=JULY.model_copy(update={"column": ORDERED_ON})
+    )
+    check_i5(plan)
+    grouped = next(n for n in walk(plan) if isinstance(n, Aggregate))
+    [rows] = grouped.measures
+    semi = replace(rows.measure, additivity=Additivity("semi_additive", "ordered_on"))
+    along = _anywhere(plan, grouped, replace(grouped, measures=(replace(rows, measure=semi),)))
+    bug("bug.additive", check_i5, along)
+
+
+def _funnel_refusals() -> set[str]:
+    """Every refusal of a funnel, made once."""
+
+    def funnel(*steps, **fields):
+        return QuerySpec(
+            answerable=True,
+            funnel=Funnel(
+                table="dw.orders", subject="user_id", time="ordered_on", steps=list(steps)
+            ),
+            **fields,
+        )
+
+    plain = Step(label="a")
+    return {
+        _refusal(funnel(plain, plain, measures=[amount()])),
+        _refusal(funnel(plain, Step(label="b", table="dw.logs"))),
+        _refusal(
+            funnel(
+                plain,
+                Step(
+                    label="b",
+                    filters=[Condition(table="dw.users", column="guild_id", op="=", value="g")],
+                ),
+            )
+        ),
+        _refusal(
+            funnel(
+                plain,
+                plain,
+                filters=[Condition(table="dw.users", column="guild_id", op="=", value="g")],
+            )
+        ),
+    }
+
+
+def _shape_refusals() -> set[str]:
+    """Every refusal of the other figure shapes (first/last, bins), made once."""
+
+    def spec(*measures, **fields):
+        return QuerySpec(answerable=True, measures=list(measures), **fields)
+
+    first = Measure(table="dw.orders", aggregation="first", column="status", label="처음")
+    signup = DatePoint(table="dw.users", column="signup_on")
+
+    def since(end: DatePoint, **fields) -> Measure:
+        return Measure(
+            **{
+                "table": "dw.orders",
+                "aggregation": "avg",
+                "label": "사이",
+                "between": Between(start=signup, end=end),
+                **fields,
+            }
+        )
+
+    ordered = DatePoint(table="dw.orders", column="ordered_on")
+    kept = Condition(table="dw.logs", column="user_id", op="=", value="u")
+    window = Window(
+        column=ORDERED_ON, anchor=ColumnRef(table="dw.logs", column="event_dt"), end_days=7
+    )
+    return {
+        _refusal(spec(since(ordered, column="amt"))),
+        _refusal(spec(since(ordered, metric="dw.orders.ordered", table=None, aggregation=None))),
+        _refusal(spec(since(ordered.model_copy(update={"filters": [kept]})))),
+        _refusal(spec(since(DatePoint(table="dw.guilds", column="guild_id", pick="latest")))),
+        _refusal(
+            spec(
+                Measure(
+                    table="dw.users",
+                    aggregation="avg",
+                    label="사이",
+                    between=Between(
+                        start=signup,
+                        end=signup.model_copy(update={"pick": "latest", "per": "dw.users"}),
+                    ),
+                )
+            )
+        ),
+        _refusal(
+            spec(
+                amount(),
+                windows=[
+                    window.model_copy(
+                        update={"column": ColumnRef(table="dw.logs", column="event_dt")}
+                    )
+                ],
+            )
+        ),
+        _refusal(spec(amount(), amount().model_copy(update={"period_shift": "previous"}))),
+        _refusal(
+            spec(
+                amount(),
+                amount().model_copy(update={"period_shift": "year_ago"}),
+                period=JULY.model_copy(update={"column": ORDERED_ON}),
+                dimensions=[
+                    Dimension(
+                        table="dw.orders", column="ordered_on", label="월", time_grain="month"
+                    )
+                ],
+            )
+        ),
+        _refusal(spec(first)),
+        _refusal(
+            spec(
+                amount(),
+                dimensions=[Dimension(table="dw.orders", column="status", label="x", bins=[1.0])],
+            )
+        ),
+    }
+
+
+def _over_refusals() -> set[str]:
+    """Every refusal of a question over an inner one, made once."""
+    inner = InnerQuery(
+        measures=[amount()],
+        dimensions=[Dimension(table="dw.orders", column="user_id", label="대상")],
+    )
+    outer = Measure(table="over", column="m0", aggregation="avg", label="평균")
+
+    def spec(**fields):
+        return QuerySpec(answerable=True, **{"over": inner, "measures": [outer], **fields})
+
+    return {
+        _refusal(spec(over=inner.model_copy(update={"measures": []}))),
+        _refusal(spec(measures=[outer.model_copy(update={"aggregation": None})])),
+        _refusal(
+            spec(
+                over=inner.model_copy(update={"period": JULY}),
+                period=JULY.model_copy(update={"end": date(2026, 7, 15)}),
+            )
+        ),
+        _refusal(spec(measures=[outer.model_copy(update={"column": "m7"})])),
+    }
+
+
+def _elsewhere_refusals() -> set[str]:
+    """Every refusal of rows elsewhere (rows_in), made once."""
+    orders = "dw.orders"
+    logs = RowsIn(table="dw.logs")
+    later = RowsIn(
+        table="dw.logs", date="event_dt", of=ColumnRef(table=orders, column="ordered_on")
+    )
+
+    def spec(*rows_in, **fields):
+        return QuerySpec(answerable=True, measures=[amount()], rows_in=list(rows_in), **fields)
+
+    return {
+        _refusal(
+            QuerySpec(
+                answerable=True,
+                measures=[amount()],
+                dimensions=[
+                    Dimension(table=orders, column="", label="x", time_grain="month", rows_in=logs)
+                ],
+            )
+        ),
+        _refusal(
+            spec(
+                logs.model_copy(
+                    update={
+                        "filters": [Condition(table=orders, column="status", op="=", value="OK")]
+                    }
+                )
+            )
+        ),
+        _refusal(spec(RowsIn(table="dw.guilds"))),
+        _refusal(spec(RowsIn(table="dw.logs", subject="dw.guilds"))),
+        _refusal(spec(RowsIn(table="dw.logs", date="event_dt"))),
+        _refusal(spec(later.model_copy(update={"start_days": 7, "end_days": 0}))),
+        _refusal(spec(logs, logs.model_copy(update={"present": False}))),
+        _refusal(spec(later, period=JULY.model_copy(update={"column": ORDERED_ON}))),
+    }
+
+
+def test_i10_rows_elsewhere_read_without_their_table_s_rules_are_a_bug():
+    bound = resolve(
+        SHOP,
+        QuerySpec(answerable=True, measures=[amount()], rows_in=[RowsIn(table="dw.logs")]),
+        today=T,
+    )
+    plan = plan_single(bound)
+    check_i10(plan, bound)
+    [semi] = [n for n in walk(plan) if isinstance(n, SemiJoin)]
+    rule = next(n for n in walk(semi.other) if isinstance(n, Filter) and n.scope == "rule")
+    loose = replace(semi, other=_anywhere(semi.other, rule, rule.input))
+    holder = next(n for n in walk(plan) if isinstance(n, Filter) and n.predicate is semi)
+    bug(
+        "bug.semi_rules",
+        check_i10,
+        _anywhere(plan, holder, replace(holder, predicate=loose)),
+        bound,
+    )
+
+
+def _derived_refusals() -> set[str]:
+    """Every refusal of a figure made from aggregated ones, made once."""
+    orders = "dw.orders"
+    status = Dimension(table=orders, column="status", label="상태")
+    month = BY_MONTH
+    share = lambda **d: Measure(label="x", derive=Derived(op="share", of=0, **d))  # noqa: E731
+    condition = Condition(table=orders, column="amt", op=">", value="1")
+
+    def spec(*measures, dimensions=(status,), **fields):
+        return QuerySpec(
+            answerable=True,
+            measures=[amount(), *measures],
+            dimensions=list(dimensions),
+            **fields,
+        )
+
+    daily = Measure(table="dw.daily", aggregation="count", label="유저")
+    by_day = Dimension(table="dw.daily", column="base_dt", label="일", time_grain="day")
+    return {
+        _refusal(spec(Measure(label="x", derive=Derived(op="share", of=0), filters=[condition]))),
+        _refusal(spec(share().model_copy(update={"derive": Derived(op="share", of=5)}))),
+        _refusal(spec(Measure(label="x", derive=Derived(op="difference", of=0)))),
+        _refusal(
+            spec(Measure(label="x", derive=Derived(op="moving_average", of=0)), dimensions=[month])
+        ),
+        _refusal(spec(share(within=3), dimensions=[status, month])),
+        _refusal(spec(share(within=0))),
+        _refusal(spec(Measure(label="x", derive=Derived(op="previous", of=0)))),
+        _refusal(spec(top_per_group=TopPerGroup(dimension=3, n=1))),
+        _refusal(spec(compare=[MeasureCompare(measure=4, op=">", value=1)])),
+        _refusal(spec(compare=[MeasureCompare(measure=0, op=">")])),
+        _refusal(spec(dimensions=[status.model_copy(update={"fill": True})])),
+        _refusal(
+            QuerySpec(
+                answerable=True,
+                measures=[
+                    Measure(table=orders, aggregation="avg", column="amt", label="평균"),
+                    share(),
+                ],
+                dimensions=[status],
+            )
+        ),
+        _refusal(
+            QuerySpec(answerable=True, measures=[daily, share()], dimensions=[by_day], period=JULY)
+        ),
+    }
+
+
 def _refusal(spec, knowledge=SHOP, **options):
     try:
         compile_plan(knowledge, spec, today_is=T, **options)
@@ -238,6 +615,10 @@ def _bugs() -> set[str]:
         "bug.partition",
         "bug.output_type",
         "bug.node",
+        "bug.combine",
+        "bug.additive",
+        "bug.meet",
+        "bug.semi_rules",
     }
 
 
@@ -353,7 +734,69 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
         _refusal(
             spec(dimensions=[Dimension(table=orders, column="status", label="x")], top=Top(n=1))
         ),
-        _refusal(spec(measures=[amount(), Measure(label="x", derive=Derived(op="share", of=0))])),
+        _refusal(spec(measures=[amount(gap=Gap(by="ordered_on", per="user_id"))])),
+        _refusal(
+            spec(
+                measures=[amount()],
+                during=During(
+                    column=ORDERED_ON, table="dw.users", start="signup_on", end="signup_on"
+                ),
+            )
+        ),
+        _refusal(
+            spec(
+                measures=[
+                    Measure(
+                        metric="dw.orders.ordered",
+                        label="x",
+                        gap=Gap(by="ordered_on", per="user_id"),
+                    )
+                ]
+            )
+        ),
+        _refusal(
+            spec(
+                measures=[
+                    Measure(
+                        table=orders,
+                        aggregation="avg",
+                        label="x",
+                        gap=Gap(by="ordered_on", per="user_id"),
+                        between=Between(
+                            start=DatePoint(table=orders, column="ordered_on"),
+                            end=DatePoint(table=orders, column="shipped_on"),
+                        ),
+                    )
+                ]
+            )
+        ),
+        *_derived_refusals(),
+        *_elsewhere_refusals(),
+        *_over_refusals(),
+        *_funnel_refusals(),
+        *_shape_refusals(),
+        _refusal(
+            spec(measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON})),
+            scan_sizes={"dw.orders": 1024**3},
+            budget_bytes=1024**2,
+        ),
+        _refusal(
+            spec(
+                measures=[amount(), Measure(table="dw.logs", aggregation="count", label="x")],
+                dimensions=[Dimension(table=orders, column="status", label="상태")],
+            )
+        ),
+        _refusal(
+            spec(measures=[amount(), Measure(table="dw.logs", aggregation="count", label="x")]),
+            SHOP.model_copy(
+                update={
+                    "tables": [
+                        t.model_copy(update={"source_id": "other"}) if t.id == "dw.logs" else t
+                        for t in SHOP.tables
+                    ]
+                }
+            ),
+        ),
         _refusal(
             spec(
                 measures=[Measure(table="dw.monthly", aggregation="count", label="x")], period=JULY
