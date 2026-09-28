@@ -217,6 +217,9 @@ class QuestionRunner:
         question = self.questions.get(event["project_id"], event["question_id"])
         if question is None:
             raise LookupError(f"question {event['question_id']} not found")
+        if question.status != "running":
+            # Delivered again (an async invoke is at least once): answered once.
+            return {"status": question.status}
         try:
             finished = self._answer(question)
         except Exception as error:
@@ -224,7 +227,19 @@ class QuestionRunner:
             # Recorded, not raised: a retried question would run its query twice.
             finished = question.model_copy(update={"status": "failed", "error": str(error)[:1000]})
         finished.finished_at = datetime.now(UTC)
-        self.questions.put(finished)
+        try:
+            self.questions.put(finished)
+        except Exception as error:
+            # An answer that cannot be kept leaves the question failed, not running.
+            log.exception("answer not stored")
+            finished = question.model_copy(
+                update={
+                    "status": "failed",
+                    "error": f"답을 저장하지 못했습니다: {error}"[:1000],
+                    "finished_at": finished.finished_at,
+                }
+            )
+            self.questions.put(finished)
         return {"status": finished.status}
 
     def _answer(self, question: Question) -> Question:

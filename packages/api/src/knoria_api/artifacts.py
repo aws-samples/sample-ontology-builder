@@ -8,6 +8,7 @@ import boto3
 class ArtifactStore(Protocol):
     def put_json(self, key: str, body: str) -> None: ...
     def get_json(self, key: str) -> str: ...
+    def delete(self, key: str) -> None: ...
 
 
 class InMemoryArtifactStore:
@@ -19,6 +20,9 @@ class InMemoryArtifactStore:
 
     def get_json(self, key: str) -> str:
         return self._items[key]
+
+    def delete(self, key: str) -> None:
+        self._items.pop(key, None)
 
 
 class S3ArtifactStore:
@@ -33,3 +37,6 @@ class S3ArtifactStore:
 
     def get_json(self, key: str) -> str:
         return self._s3.get_object(Bucket=self._bucket, Key=key)["Body"].read().decode()
+
+    def delete(self, key: str) -> None:
+        self._s3.delete_object(Bucket=self._bucket, Key=key)
