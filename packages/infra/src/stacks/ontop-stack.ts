@@ -91,6 +91,8 @@ export class OntopStack extends Stack {
     task.addContainer('Ontop', {
       image: ContainerImage.fromAsset(path.join(props.repoRoot, 'packages/ontop'), {
         platform: Platform.LINUX_ARM64,
+        // The router's tests are not in the image: a change to them builds no new one.
+        exclude: ['tests'],
       }),
       logging: new AwsLogDriver({ logGroup: logs, streamPrefix: 'ontop' }),
       portMappings: [{ containerPort: 8080 }],
