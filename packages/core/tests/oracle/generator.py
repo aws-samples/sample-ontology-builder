@@ -27,12 +27,15 @@ from knoria_core.knowledge.model import (
     TableKnowledge,
 )
 from knoria_core.query.spec import (
+    Between,
     ColumnRef,
     Condition,
+    DatePoint,
     Derived,
     Dimension,
     Funnel,
     Gap,
+    InnerQuery,
     Measure,
     MeasureCompare,
     Period,
@@ -41,6 +44,7 @@ from knoria_core.query.spec import (
     Step,
     Top,
     TopPerGroup,
+    Window,
 )
 
 T = TypeVar("T")
@@ -883,3 +887,192 @@ def examples():
         return example(DrawChooser(draw))
 
     return draw_example()
+
+
+def ranged_example(c: Chooser) -> Example:
+    """A question over rows elsewhere within a range of days after the subject's date
+    (정의 표 rows_in.range): on the question, a measure or a breakdown. Drawn apart from
+    `example` so that the examples it numbers stay as they were."""
+    w = world(c)
+    feats = set(w.features) | {"rows_in.range"}
+    counted = c.pick([PAY, LOGINS, PLAYERS])
+    other = c.pick(
+        [t for t in (PAY, LOGINS) if t != counted] if counted != PLAYERS else [PAY, LOGINS]
+    )
+    start = c.pick([0, 0, -3, 1])
+    ri = RowsIn(
+        table=other,
+        date=_time_column(w, other),
+        of=ColumnRef(table=PLAYERS, column="signup_on"),
+        start_days=start,
+        end_days=start + c.pick([1, 7, 30]),
+        present=c.chance(0.6),
+    )
+    if c.chance(0.3):
+        t, col, kind = c.pick(_conditions_for(w, other))
+        if t == other:
+            ri = ri.model_copy(update={"filters": [_cond(c, t, col, kind)]})
+    if counted == PLAYERS:
+        measure = Measure(table=PLAYERS, aggregation="count", label="대상")
+    else:
+        measure = _measure(c, w, counted, feats, allow_rows_in=False)
+    use = c.pick(["rows", "measure", "breakdown"])
+    spec: dict[str, Any] = {"measures": [measure]}
+    if use == "rows":
+        spec["rows_in"] = [ri]
+    elif use == "measure":
+        spec["measures"] = [measure, measure.model_copy(update={"rows_in": [ri], "label": "그중"})]
+    else:
+        spec["dimensions"] = [
+            Dimension(
+                table=counted,
+                column="",
+                label="유무",
+                rows_in=ri.model_copy(update={"present": True}),
+            )
+        ]
+    if counted != PLAYERS and c.chance(0.4):
+        spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    return Example(w, QuerySpec(answerable=True, **spec), feats)
+
+
+def over_example(c: Chooser) -> Example:
+    """A question over an inner one (정의 표 over.inner): each subject's figure first, then
+    counted again, by another of its breakdowns or not, over a line or not."""
+    w = world(c)
+    feats = set(w.features) | {"over"}
+    table = c.pick([PAY, LOGINS])
+    if table == PAY:
+        inner_measure = c.pick(
+            [
+                Measure(table=PAY, aggregation="sum", column="amt", label="합"),
+                Measure(table=PAY, aggregation="count", label="건수"),
+                Measure(table=PAY, aggregation="max", column="amt", label="최대"),
+            ]
+        )
+    else:
+        inner_measure = Measure(table=LOGINS, aggregation="count", label="건수")
+    dims = [Dimension(table=table, column="player_id", label="대상")]
+    if table == PAY and c.chance(0.5):
+        dims.append(Dimension(table=PAY, column="platform", label="플랫폼"))
+    inner = InnerQuery(measures=[inner_measure], dimensions=dims)
+    if c.chance(0.5):
+        inner = inner.model_copy(
+            update={"period": Period(start=date(2026, 7, 1), end=date(2026, 7, 31))}
+        )
+    agg = c.pick(["avg", "count", "sum", "max", "min"])
+    outer = Measure(
+        table="over", aggregation=agg, column=None if agg == "count" else "m0", label="다시"
+    )
+    spec: dict[str, Any] = {"over": inner, "measures": [outer]}
+    if len(dims) > 1 and c.chance(0.6):
+        spec["dimensions"] = [Dimension(table="over", column="d1", label="플랫폼")]
+    if c.chance(0.3):
+        spec["filters"] = [
+            Condition(table="over", column="m0", op=">", value=c.pick(["1", "2", "5"]))
+        ]
+    if spec.get("dimensions") and c.chance(0.3):
+        spec["top"] = Top(n=1)
+    return Example(w, QuerySpec(answerable=True, **spec), feats)
+
+
+SHAPES = ("bins", "first_last", "between", "window", "shift")
+
+
+def shaped_example(c: Chooser, kind: str) -> Example:
+    """A question of one of the other figure shapes (정의 표 dim.bins, agg.first_last,
+    between, window, shift.period), drawn apart from `example` so that the examples it
+    numbers stay as they were."""
+    w = world(c)
+    feats = set(w.features) | {f"shape.{kind}"}
+    spec: dict[str, Any] = {}
+    counted = c.pick([PAY, LOGINS]) if kind in ("window", "between", "shift") else PAY
+    base = _measure(c, w, counted, feats, allow_rows_in=False)
+    if kind == "bins":
+        edges = c.pick([[2.0, 5.0], [1.0, 10.0], [5.0]])
+        spec["measures"] = [Measure(table=PAY, aggregation="count", label="건수"), base]
+        spec["dimensions"] = [Dimension(table=PAY, column="amt", label="금액대", bins=edges)]
+        if c.chance(0.3):
+            spec["dimensions"].append(Dimension(table=PAY, column="platform", label="플랫폼"))
+    elif kind == "first_last":
+        # A text figure is never an order key; a count ranks the rows (D11).
+        spec["measures"] = [
+            Measure(table=PAY, aggregation="count", label="건수"),
+            Measure(
+                table=PAY,
+                aggregation=c.pick(["first", "last"]),
+                column=c.pick(["platform", "amt"]),
+                by=_time_column(w, PAY),
+                label="처음",
+            ),
+        ]
+        if c.chance(0.7):
+            spec["dimensions"] = [
+                Dimension(table=PAY, column=c.pick(["player_id", "platform"]), label="대상")
+            ]
+    elif kind == "between":
+        other = LOGINS if counted == PAY else PAY
+        end = DatePoint(
+            table=other,
+            column=_time_column(w, other),
+            pick=c.pick(["earliest", "latest", None]),
+            filters=[_cond(c, PAY, "platform", "code")] if other == PAY and c.chance(0.4) else [],
+        )
+        start = c.pick(
+            [
+                DatePoint(table=PLAYERS, column="signup_on"),
+                DatePoint(table=counted, column=_time_column(w, counted)),
+            ]
+        )
+        if c.chance(0.5):
+            start, end = end, start
+        unit = c.pick(["day", "day", "hour", "minute"])
+        spec["measures"] = [
+            Measure(
+                table=counted,
+                aggregation=c.pick(["avg", "min", "max", "count", "sum"]),
+                label="사이",
+                between=Between(start=start, end=end, unit=unit),
+            )
+        ]
+    elif kind == "window":
+        window = Window(
+            column=ColumnRef(table=counted, column=_time_column(w, counted)),
+            anchor=ColumnRef(table=PLAYERS, column="signup_on"),
+            start_days=c.pick([0, -7]),
+            end_days=c.pick([1, 7, 30]),
+        )
+        if c.chance(0.4):
+            other = LOGINS if counted == PAY else PAY
+            window = window.model_copy(
+                update={
+                    "anchor": ColumnRef(table=other, column=_time_column(w, other)),
+                    "anchor_pick": c.pick(["earliest", "latest", None]),
+                    "anchor_filters": [_cond(c, PAY, "platform", "code")]
+                    if other == PAY and c.chance(0.4)
+                    else [],
+                }
+            )
+        if c.chance(0.5):
+            spec["windows"] = [window]
+            spec["measures"] = [base]
+        else:
+            spec["measures"] = [base, base.model_copy(update={"window": window, "label": "그중"})]
+    else:
+        shift = c.pick(["previous", "year_ago"])
+        moved = base.model_copy(update={"period_shift": shift, "label": "전"})
+        spec["measures"] = [base, moved] if c.chance(0.8) else [moved]
+        if c.chance(0.3):
+            other = LOGINS if counted == PAY else PAY
+            spec["measures"].append(Measure(table=other, aggregation="count", label="다른"))
+        if len(spec["measures"]) > 1 and c.chance(0.4):
+            spec["measures"].append(
+                Measure(label="증감", derive=Derived(op="change_rate", of=0, other=1))
+            )
+        start, end = c.pick(PERIODS[:5])
+        spec["period"] = Period(start=start, end=end)
+    if kind != "shift" and c.chance(0.4):
+        spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    if kind in ("window", "between", "shift") and c.chance(0.4):
+        spec["dimensions"] = [Dimension(table=PLAYERS, column="country", label="국가")]
+    return Example(w, QuerySpec(answerable=True, **spec), feats)

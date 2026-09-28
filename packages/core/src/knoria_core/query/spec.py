@@ -153,6 +153,13 @@ class RowsIn(BaseModel):
             "한 번이라도 구매한). 다음 기간(date)을 볼 때는 쓰지 않는다"
         ),
     )
+    # A range of days after this row's date (`of`), not a period later: the other rows'
+    # `date` from start_days (in) to end_days (out) days after it ("within 7 days of the
+    # subject's signup": 0, 7). Read by the plan compiler only (COMPILER-DESIGN.md §2.3
+    # 정의 표 `rows_in.range`): the model's schema leaves it out until the answer path
+    # compiles with the plan, and phase 1 does not read it.
+    start_days: SkipJsonSchema[int | None] = None
+    end_days: SkipJsonSchema[int | None] = None
 
 
 class Step(BaseModel):

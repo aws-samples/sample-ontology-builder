@@ -8,6 +8,7 @@ by hand: a note comes from the node that made it so.
 """
 
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any
 
 from knoria_core.query.notes import Note, note
@@ -24,26 +25,44 @@ from knoria_core.query.plan.check import keeps_null
 from knoria_core.query.plan.nodes import (
     Aggregate,
     AnyInPeriod,
+    Combine,
+    Derive,
     Each,
+    Elapsed,
     EveryPartition,
     Filter,
+    Funnel,
+    Gaps,
     GrainKey,
+    InnerRows,
     InPeriod,
+    InWindow,
     JoinN1,
+    Keep,
     Limit,
+    Meet,
     Part,
     PartitionWindow,
+    Pick,
     Pin,
     Plan,
+    PointAt,
     Project,
+    Rank,
+    Rows,
     Scan,
+    SemiJoin,
     Sort,
     TimedAgg,
     TimelessAgg,
+    TimeSpine,
+    Trim,
+    Window,
     Within,
-    scans,
+    own_scans,
     walk,
 )
+from knoria_core.query.plan.periods import bucket_start, shifted_bucket
 
 
 def _table_label(column: BoundColumn) -> str:
@@ -127,13 +146,212 @@ def _unmeasured(said: Said, node: Part, column: BoundColumn) -> None:
         said.add(node, note("date.form_unmeasured", column=_column_label(column)))
 
 
+def _later(s: SemiJoin) -> Note | str:
+    if s.later is not None:
+        return note(f"later.{s.later.grain}", n=s.later.after)
+    if s.span is not None:
+        return note(
+            "later.span",
+            anchor=s.span.of.label,
+            start=s.span.start_days,
+            end=s.span.end_days,
+        )
+    return ""
+
+
+def _read_elsewhere(s: SemiJoin, period: BoundPeriod | None) -> list[Note]:
+    """How the other table's rows were read: in the question's period, every row, or its
+    newest partition; what the data does not hold yet of a period later or a range."""
+    named = s.table.label or s.table.name
+    filters = [n for n in walk(s.other) if isinstance(n, Filter)]
+    said: list[Note] = []
+    if any(
+        isinstance(f.predicate, EveryPartition) and f.predicate.reason == "elsewhere"
+        for f in filters
+    ) or (s.later is not None or s.span is not None):
+        if period is not None or s.table.day_key is not None:
+            said.append(note("rows_in.ever", other=named))
+    elif period is not None:
+        dated = any(isinstance(f.predicate, InPeriod | PartitionWindow) for f in filters)
+        if dated:
+            said.append(
+                note("rows_in.within", other=named, start=str(period.start), end=str(period.end))
+            )
+        else:
+            said.append(note("rows_in.undated", other=named))
+    else:
+        pins = [f.predicate for f in filters if isinstance(f.predicate, Pin)]
+        if pins and s.table.day_key is None:
+            latest = ", ".join(f"{c.name}={v}" for c, v in pins[0].values)
+            said.append(note("rows_in.latest", other=named, latest=latest))
+    newest = s.table.newest
+    if s.later is not None and period is not None and newest is not None:
+        grain = s.later.grain
+        last = shifted_bucket(bucket_start(period.end, grain), grain, s.later.after + 1)
+        last = last - timedelta(days=1)
+        if newest < last:
+            said.append(note("rows_in.partial", other=named, end=str(last), newest=str(newest)))
+    if s.span is not None and newest is not None:
+        said.append(
+            note(
+                "rows_in.range_partial",
+                other=named,
+                anchor=s.span.of.label,
+                end=s.span.end_days,
+                newest=str(newest),
+            )
+        )
+    if (not s.present or s.use == "breakdown") and any(c.nullable for c in s.mine):
+        said.append(
+            note(
+                "rows_in.no_subject",
+                column=", ".join(_column_label(c) for c in s.mine),
+                other=named,
+            )
+        )
+    return said
+
+
+def _point_phrase(said: Said, p: PointAt) -> Note:
+    """How the answer says a date of each row: its column, or the one picked among the
+    subject's rows of another table."""
+    if p.picked is None:
+        return note("point.column", column=_column_label(p.column))
+    picked = p.picked
+    said.noted.add(id(picked))
+    for n in walk(picked.other):
+        # The rows picked among are every row of that table, said by the phrase.
+        if (
+            isinstance(n, Filter)
+            and n.scope in ("partition", "row")
+            and not isinstance(n.predicate, BoundPredicate)
+        ):
+            said.noted.add(id(n))
+    subject = picked.subject.label or picked.subject.name
+    return note(
+        f"point.{picked.pick}",
+        whose=note("whose.each", subject=subject),
+        table=picked.table.label or picked.table.name,
+        column=_column_label(picked.column),
+    )
+
+
+def _window_phrase(said: Said, w: InWindow) -> Note:
+    anchor = _point_phrase(said, w.anchor)
+    low, high = w.start_days, w.end_days
+    if high == 0:
+        span = note("span.before", anchor=anchor, low=-low)
+    elif high < 0:
+        span = note("span.before_range", anchor=anchor, low=-low, high=-high)
+    elif low == 0:
+        span = note("span.within", anchor=anchor, high=high)
+    else:
+        span = note("span.range", anchor=anchor, low=low, high=high)
+    return note("window.phrase", column=_column_label(w.column), span=span)
+
+
+def _between_phrase(said: Said, e: Elapsed) -> Note:
+    start, end = _point_phrase(said, e.start), _point_phrase(said, e.end)
+    return note("between", start=start, end=end, unit=note(f"unit.{e.unit}"))
+
+
+def _elsewhere_notes(said: Said, node: Part, s: SemiJoin, period: BoundPeriod | None) -> None:
+    """What a rows_in said, derived from its SemiJoin, and of the nodes of its other rows'
+    reading (their partitions and period, said by it)."""
+    named = s.table.label or s.table.name
+    subject = s.subject.label or s.subject.name
+    if s.use == "rows":
+        code = "membership.has" if s.present else "membership.lacks"
+        said.add(node, note(code, other=named, subject=subject, later=_later(s)))
+    elif s.use == "measure":
+        code = "presence.has" if s.present else "presence.lacks"
+        said.add(node, note(code, measure=s.label, other=named, later=_later(s)))
+    else:
+        said.add(node, note("groups.elsewhere", label=s.label, other=named))
+    for told in _read_elsewhere(s, period):
+        said.add(node, told)
+    for n in walk(s.other):
+        if (
+            isinstance(n, Filter)
+            and n.scope in ("partition", "row")
+            and not isinstance(n.predicate, BoundPredicate)
+        ):
+            said.noted.add(id(n))
+
+
 def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
     said = Said()
-    days = {s.table.id: s.days for s in scans(plan)}
-    table = spec.tables[0]
-    period = spec.period
+    days = {s.table.id: s.days for s in own_scans(plan)}
+    table = (spec.inner or spec).tables[0]
+    period = spec.period or (spec.inner.period if spec.inner else None)
     dimensions = {d.index: d for d in spec.dimensions}
+    # The partitions and period of rows read elsewhere are said by their SemiJoin.
+    elsewhere = {
+        id(n)
+        for s in walk(plan)
+        if isinstance(s, SemiJoin | Pick)
+        for n in walk(s.other)
+        if isinstance(n, Filter)
+        and n.scope in ("partition", "row")
+        and not isinstance(n.predicate, BoundPredicate)
+    }
+    for moved in (p.period for p in (spec.parts or (spec,))):
+        if moved is not None and moved.shift is not None:
+            # 정의 표 shift.period: the days a moved figure was counted over.
+            said.add(plan, note(f"shift.{moved.shift}", start=str(moved.start), end=str(moved.end)))
     for n in reversed(list(walk(plan))):
+        if isinstance(n, Filter) and id(n) in elsewhere:
+            continue
+        if isinstance(n, Funnel):
+            tables = ", ".join(dict.fromkeys(t.table.label or t.table.name for t in n.tables))
+            said.add(n, note("funnel.steps", tables=tables))
+            timed = False
+            for step in n.steps:
+                by_day = step.time.type.lower().startswith("date")
+                if by_day and timed:
+                    said.add(n, note("funnel.same_day", step=step.label))
+                timed = timed or not by_day
+            continue
+        if isinstance(n, Gaps):
+            m = next((x for x in spec.measures if x.gap == n.gap), None)
+            label = m.label if m else n.name
+            per = _column_label(n.gap.per)
+            said.add(
+                n, note("measure.gap", measure=label, per=per, unit=note(f"unit.{n.gap.unit}"))
+            )
+            if n.gap.per.nullable:
+                said.add(n, note("measure.gap_no_subject", measure=label, per=per))
+            for f in walk(n.input):
+                if isinstance(f, Filter) and isinstance(f.predicate, EveryPartition):
+                    said.noted.add(id(f))  # every partition, for the row before each
+            continue
+        if isinstance(n, InnerRows) and spec.inner is not None:
+            inner = spec.inner
+            by: Note | str = ", ".join(d.label for d in inner.dimensions) or note("all")
+            measures = ", ".join(m.label for m in inner.measures)
+            said.add(n, note("over.twice", by=by, measures=measures))
+            continue
+        if isinstance(n, Filter) and isinstance(n.predicate, SemiJoin):
+            _elsewhere_notes(said, n, n.predicate, period)
+            continue
+        if isinstance(n, Filter) and isinstance(n.predicate, InWindow):
+            # A window not over yet for the latest rows counts what has passed of it.
+            code = "window.rows_partial" if n.predicate.end_days > 0 else "window.rows"
+            said.add(n, note(code, window=_window_phrase(said, n.predicate)))
+            continue
+        if isinstance(n, GrainKey) and n.presence is not None:
+            _elsewhere_notes(said, n, n.presence, period)
+            continue
+        if isinstance(n, TimedAgg | TimelessAgg):
+            for s in n.presence:
+                _elsewhere_notes(said, n, s, period)
+            label = n.measure.label
+            if n.window is not None:
+                window = _window_phrase(said, n.window)
+                said.add(n, note("measure.window", measure=label, window=window))
+            if n.elapsed is not None:
+                between = _between_phrase(said, n.elapsed)
+                said.add(n, note("measure.between", measure=label, between=between))
         if isinstance(n, Filter):
             p = n.predicate
             if n.scope == "rule":
@@ -191,6 +409,10 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                 named = m.table.label or m.table.name
                 newest = str(n.empty.past_data)
                 said.add(n, note("empty.after_newest", table=named, newest=newest))
+            if n.empty.before_data is not None:
+                named = m.table.label or m.table.name
+                earliest = str(n.empty.before_data)
+                said.add(n, note("empty.before_earliest", table=named, earliest=earliest))
             if isinstance(n, TimedAgg) and n.period is not None:
                 said.add(n, note("measure.period_on", measure=m.label, column=n.time_dim.label))
             if isinstance(n, TimedAgg) and n.pick is not None:
@@ -217,7 +439,75 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
             summed = any(m.measure.agg not in ("count", "count_distinct") for m in n.measures)
             if table.day_key and several and summed:
                 said.add(n, note("period.snapshot"))
+        elif isinstance(n, TimeSpine):
+            _spine_notes(said, n, spec)
+        elif isinstance(n, Meet):
+            for named, read, shared in n.axes:
+                said.add(n, note("across.axis", a=named, b=read, n=shared))
+            if len(n.tables) > 1:
+                code = "across.met_along" if n.axis is not None else "across.met"
+                breakdown: Note | str = ", ".join(n.breakdown) or note("all")
+                said.add(n, note(code, tables=", ".join(n.tables), breakdown=breakdown))
+            else:
+                said.add(n, note("across.dates", table=n.tables[0] if n.tables else ""))
+        elif isinstance(n, Rank):
+            labels = _output_labels(plan)
+            said.add(
+                n,
+                note(
+                    "top.per_group",
+                    dimension=dimensions[int(n.per.removeprefix("d"))].label,
+                    measure=labels.get(n.by, n.by),
+                    n=n.n,
+                ),
+            )
+        elif isinstance(n, Keep):
+            labels = _output_labels(plan)
+            for c in n.compared:
+                other = labels.get(c.other, c.other) if c.other else f"{c.value:g}"
+                said.add(
+                    n,
+                    note(
+                        "compare.kept",
+                        measure=labels.get(c.measure, c.measure),
+                        op=c.op,
+                        other=other,
+                    ),
+                )
     return said
+
+
+def _output_labels(plan: Plan) -> dict[str, str]:
+    """The labels of the answer's outputs (the root Project's)."""
+    shown = next(n for n in walk(plan) if isinstance(n, Project))
+    return {o.name: o.label for o in shown.outputs}
+
+
+def _spine_notes(said: Said, spine: TimeSpine, spec: BoundSpec) -> None:
+    """What a calendar changed of what is counted: the buckets read back before the
+    question's (computation only), a snapshot's days without one, and the buckets after
+    the data's newest day, empty and not 0."""
+    if spine.read_back and spine.start is not None and spine.question_start is not None:
+        read = [d.label for d in spec.derived if d.reads_back]
+        said.add(
+            spine,
+            note(
+                "period.read_back",
+                measures=", ".join(read),
+                start=str(spine.start),
+                end=str(spine.question_start - timedelta(days=1)),
+            ),
+        )
+    for f in spine.figures:
+        named = f.table.label or f.table.name
+        if f.coverage.taken is not None:
+            said.add(spine, note("empty.snapshot", table=named))
+        if f.coverage.until is not None:
+            said.add(spine, note("empty.after_newest", table=named, newest=str(f.coverage.until)))
+        if f.coverage.since is not None:
+            said.add(
+                spine, note("empty.before_earliest", table=named, earliest=str(f.coverage.since))
+            )
 
 
 def _signed(days: int) -> str:
@@ -307,7 +597,17 @@ def _predicate(p: Any) -> str:
     if isinstance(p, ParentRule):
         inner = " or ".join(_predicate(r).removeprefix("not ") for r in p.rules)
         return f"not a parent {p.join.parent.id} row with {inner}"
+    if isinstance(p, InWindow):
+        return (
+            f"{_column(p.column)} in [{p.start_days}, {p.end_days}) days of {_point_text(p.anchor)}"
+        )
     return type(p).__name__
+
+
+def _point_text(p: PointAt) -> str:
+    if p.picked is None:
+        return _column(p.column)
+    return f"{p.picked.pick} {_column(p.picked.column)} of the same {p.picked.subject.id}"
 
 
 def _days(d: Any) -> str:
@@ -330,6 +630,11 @@ def _agg(m: TimedAgg | TimelessAgg) -> dict[str, Any]:
         out["metric"] = measure.metric
     if m.own:
         out["filters"] = [_predicate(p) for p in m.own]
+    if m.window is not None:
+        out["window"] = _predicate(m.window)
+    if m.elapsed is not None:
+        e = m.elapsed
+        out["target"] = f"{e.unit}s from {_point_text(e.start)} to {_point_text(e.end)}"
     if isinstance(m, TimedAgg):
         out["time"] = _column(m.time_dim)
         if m.period:
@@ -399,14 +704,73 @@ def describe(node: Part) -> dict[str, Any]:
         )
     elif isinstance(node, Limit):
         out.update(n=node.n, offset=node.offset)
+    elif isinstance(node, TimeSpine):
+        out.update(
+            bucket=f"{node.grain}({node.axis})",
+            buckets=f"{node.start or 'first'}~{node.end or 'last'}",
+            groups=list(node.groups),
+            empty=[_coverage(f) for f in node.figures],
+        )
+        if node.question_start:
+            out["answer_from"] = str(node.question_start)
+    elif isinstance(node, Window):
+        out.update(
+            figures=[
+                f"{f.name}={f.op}({f.of}" + (f", {f.periods})" if f.periods else ")")
+                for f in node.figures
+            ]
+        )
+    elif isinstance(node, Trim):
+        out.update(start=str(node.start))
+    elif isinstance(node, Derive):
+        out.update(
+            figures=[
+                f"{f.name}={f.op}({f.of}"
+                + (f", {f.other}" if f.other else "")
+                + (f" within {', '.join(f.within)}" if f.within else "")
+                + ")"
+                for f in node.figures
+            ]
+        )
+    elif isinstance(node, Rank):
+        out.update(by=f"{node.by} desc", per=node.per, n=node.n)
+    elif isinstance(node, Keep):
+        out.update(
+            compared=[
+                f"{c.measure} {c.op} {c.other if c.other else f'{c.value:g}'}"
+                for c in node.compared
+            ]
+        )
+    elif isinstance(node, Rows):
+        out.update(kept="the buckets of the question's rows")
+    elif isinstance(node, Meet):
+        out.update(
+            on=list(node.on),
+            empty=[
+                f"{f.name}: " + ("0" if f.adds else "NULL") + " where a part has no row"
+                for f in node.figures
+            ],
+            ratios=[f"{r.name}={r.above} / {r.below}" for r in node.ratios],
+        )
+    if isinstance(node, Combine | Meet):
+        out["parts"] = [describe(p) for p in node.parts]
     child = getattr(node, "input", None)
     if isinstance(child, Part):
         out["input"] = describe(child)
     return out
 
 
+def _coverage(f: Any) -> str:
+    what = "0" if f.adds else "NULL"
+    if f.coverage.taken is not None:
+        return f"{f.name}: {what} on a day taken, else NULL"
+    if f.coverage.until is not None:
+        return f"{f.name}: {what} up to {f.coverage.until}, else NULL"
+    return f"{f.name}: {what}"
+
+
 def explain_text(tree: dict[str, Any], depth: int = 0) -> str:
-    skip = {"node", "input", "source"}
+    skip = {"node", "input", "source", "parts"}
     details = []
     for key, value in tree.items():
         if key in skip or value in ([], {}, None):
@@ -436,5 +800,5 @@ def explain_text(tree: dict[str, Any], depth: int = 0) -> str:
     source = f"  <- {', '.join(tree['source'])}" if tree.get("source") else ""
     node = str(tree["node"])
     line = "  " * depth + node + (" " + "; ".join(details) if details else "") + source
-    below = tree.get("input")
-    return line + (f"\n{explain_text(below, depth + 1)}" if below else "")
+    below = [*tree.get("parts", []), *([tree["input"]] if tree.get("input") else [])]
+    return "\n".join([line, *(explain_text(b, depth + 1) for b in below)])

@@ -610,3 +610,97 @@ def test_two_measures_equal_but_for_their_labels_are_refused_as_phase_1_refuses_
     )
     with pytest.raises(Undefined, match=r"measures\.twice"):
         interpret(S.PAYING, spec, S.PAY_ROWS)
+
+
+# 정의 표 rows_in.range: subjects with rows within [start_days, end_days) of their date.
+_SUBJECTS = S.table(
+    "x.subjects",
+    [
+        S.column("subject_id", "string", "identifier"),
+        S.column("joined_on", "date", "time"),
+    ],
+    role="dimension",
+    key_columns=["subject_id"],
+    key_verified=True,
+)
+_VISITS = S.table(
+    "x.visits",
+    [S.column("subject_id", "string", "identifier"), S.column("visited_on", "date", "time")],
+)
+RANGED = S.snapshot(
+    [_SUBJECTS, _VISITS], [S.join("x.visits", "x.subjects", ("subject_id", "subject_id"))]
+)
+RANGED_ROWS = {
+    "x.subjects": [
+        ("s1", date(2026, 7, 1)),  # a visit 2 days after: within
+        ("s2", date(2026, 7, 1)),  # 7 days after: the end is out
+        ("s3", None),  # no date: neither
+        ("s4", date(2026, 7, 1)),  # no visit
+    ],
+    "x.visits": [
+        ("s1", date(2026, 7, 3)),
+        ("s2", date(2026, 7, 8)),
+        ("s3", date(2026, 7, 2)),
+        ("s1", date(2026, 6, 30)),  # before its date: not within
+    ],
+}
+
+
+def _within_a_week(present: bool) -> RowsIn:
+    return RowsIn(
+        table="x.visits",
+        date="visited_on",
+        of=ColumnRef(table="x.subjects", column="joined_on"),
+        start_days=0,
+        end_days=7,
+        present=present,
+    )
+
+
+def test_rows_in_over_a_range_of_days_counts_the_subjects_with_rows_in_it():
+    counted = Measure(table="x.subjects", aggregation="count", label="대상")
+    within = q(measures=[counted], rows_in=[_within_a_week(True)])
+    assert values(RANGED, within, RANGED_ROWS) == [(1,)]
+    # Without one: s2 (its visit on the end day) and s4; s3, of no date, is neither.
+    without = q(measures=[counted], rows_in=[_within_a_week(False)])
+    assert values(RANGED, without, RANGED_ROWS) == [(2,)]
+    with pytest.raises(Undefined, match=r"rows_in\.range_order"):
+        interpret(
+            RANGED,
+            q(
+                measures=[counted],
+                rows_in=[_within_a_week(True).model_copy(update={"end_days": 0})],
+            ),
+            RANGED_ROWS,
+        )
+
+
+def test_a_question_over_an_inner_one_counts_the_inner_rows_again():
+    """정의 표 over.inner (D20): the 1단계 case, and a count of the inner rows kept."""
+    from knoria_core.query.spec import InnerQuery
+
+    per_payer = InnerQuery(
+        measures=[Measure(table="dw.pay", column="amt", aggregation="sum", label="결제액")],
+        dimensions=[Dimension(table="dw.pay", column="guid", label="결제자")],
+    )
+    averaged = q(
+        over=per_payer,
+        measures=[Measure(table="over", column="m0", aggregation="avg", label="1인당")],
+        period=Period(start=date(2026, 7, 3), end=date(2026, 7, 3)),
+    )
+    assert values(S.PAYING, averaged, S.PAY_ROWS) == [(100.0,)]
+    # Over the three days, u1 paid 200 and u2 100: one payer paid more than 150.
+    over_150 = q(
+        over=per_payer.model_copy(update={"period": S.PAY_DAYS}),
+        measures=[Measure(table="over", aggregation="count", label="대상")],
+        filters=[Condition(table="over", column="m0", op=">", value="150")],
+    )
+    assert values(S.PAYING, over_150, S.PAY_ROWS) == [(1,)]
+    with pytest.raises(Undefined, match=r"over\.period"):
+        interpret(
+            S.PAYING,
+            over_150.model_copy(
+                update={"period": Period(start=date(2026, 7, 1), end=date(2026, 7, 1))}
+            ),
+            S.PAY_ROWS,
+        )
