@@ -6152,6 +6152,18 @@
       ],
       "title": "Stage"
      },
+     "started_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Started At"
+     },
      "segments": {
       "type": "integer",
       "title": "Segments",
@@ -8706,6 +8718,18 @@
       "type": "string",
       "title": "Message",
       "default": ""
+     },
+     "started_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Started At"
      },
      "same_as_answer": {
       "anyOf": [
@@ -11358,6 +11382,18 @@
       "type": "string",
       "title": "Step",
       "default": ""
+     },
+     "started_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Started At"
      },
      "finished_at": {
       "anyOf": [

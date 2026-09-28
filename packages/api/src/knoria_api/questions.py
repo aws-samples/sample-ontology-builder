@@ -37,6 +37,7 @@ from knoria_api.change_store import (
     InMemoryChangeRepository,
     new_change_set,
 )
+from knoria_api.deadlines import START_FAILED
 from knoria_api.evidence import Evidence
 from knoria_api.fallthroughs import FallthroughReport, report
 from knoria_api.knowledge import Knowledge
@@ -220,8 +221,12 @@ class QuestionRunner:
         if question is None:
             raise LookupError(f"question {event['question_id']} not found")
         if question.status != "running":
-            # Delivered again (an async invoke is at least once): answered once.
+            # Delivered again (an async invoke is at least once), or read past its deadline
+            # after waiting in Lambda's queue: answered once, or not at all.
             return {"status": question.status}
+        # Its deadline counts from now (deadlines.py): read within it, it is not past.
+        question = question.model_copy(update={"started_at": datetime.now(UTC)})
+        self.questions.put(question)
         try:
             finished = self._answer(question)
         except Exception as error:
@@ -1085,13 +1090,9 @@ def _start(questions: QuestionRepository, starter: QuestionStarter, question: Qu
     questions.put(question)
     try:
         starter.start(question)
-    except Exception as error:
+    except Exception:
         log.exception("_start failed")
-        questions.put(
-            question.model_copy(
-                update={"status": "failed", "error": f"could not start: {error}"[:1000]}
-            )
-        )
+        questions.put(question.model_copy(update={"status": "failed", "error": START_FAILED}))
         raise
     return questions.get(question.project_id, question.id) or question
 
@@ -1282,9 +1283,17 @@ def compare(
         raise HTTPException(409, "답이 나온 질문만 비교할 수 있습니다.")
     if question.ontop and question.ontop.status == "running":
         return question
-    running = question.model_copy(update={"ontop": OntopRun(status="running")})
+    running = question.model_copy(
+        update={"ontop": OntopRun(status="running", started_at=datetime.now(UTC))}
+    )
     questions.put(running)
-    starter.compare(running)
+    try:
+        starter.compare(running)
+    except Exception:
+        log.exception("compare failed to start")
+        failed = OntopRun(status="failed", message=START_FAILED)
+        questions.put(question.model_copy(update={"ontop": failed}))
+        raise
     return questions.get(project_id, question_id) or running
 
 

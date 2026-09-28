@@ -1,7 +1,9 @@
 """Conversations and the questions asked in them, answers included."""
 
 import hashlib
+import json
 import logging
+import time
 from datetime import datetime
 from typing import Any, Literal, Protocol
 
@@ -65,6 +67,8 @@ class OntopRun(BaseModel):
     columns: list[str] = []
     rows: list[list[str | None]] = []
     message: str = ""
+    # When it was asked for: past its deadline unanswered, it failed (deadlines.py).
+    started_at: datetime | None = None
     # Whether its result equals the QuerySpec answer's, compared as in the evaluation.
     same_as_answer: bool | None = None
     elapsed_ms: int = 0
@@ -82,6 +86,9 @@ class Question(BaseModel):
     # (interpret, retry, query, review; empty while a later path reads and runs).
     stage: str = ""
     step: str = ""
+    # When the worker began it: its deadline counts from here, or from asked_at before
+    # (an invoke can wait in Lambda's queue).
+    started_at: datetime | None = None
     finished_at: datetime | None = None
     answer: Answer | None = None
     error: str = ""
@@ -209,7 +216,18 @@ class DynamoQuestionRepository:
                 log.warning("question body %s not deleted", replaced, exc_info=True)
 
     def _read(self, item: dict[str, Any]) -> Question:
-        body = self._bodies.get_json(item["body_key"]) if "body_key" in item else item["question"]
+        if "body_key" not in item:
+            return Question.model_validate_json(item["question"], context=STORED)
+        started = time.monotonic()
+        body = self._bodies.get_json(item["body_key"])
+        # One line per body read from S3, for what polling a conversation with one costs:
+        # the question by a hash of its id, never its words.
+        line = {
+            "question_hash": hashlib.sha256(item["SK"].encode()).hexdigest()[:12],
+            "bytes": len(body.encode()),
+            "ms": int((time.monotonic() - started) * 1000),
+        }
+        log.info("question.body_read %s", json.dumps(line, sort_keys=True))
         return Question.model_validate_json(body, context=STORED)
 
     def get(self, project_id: str, question_id: str) -> Question | None:

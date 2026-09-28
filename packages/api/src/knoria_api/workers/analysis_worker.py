@@ -15,6 +15,7 @@ from knoria_api.change_store import DynamoChangeRepository
 from knoria_api.comparison import compare_reports
 from knoria_api.csv_import import CsvImportPipeline, DynamoUploadRepository
 from knoria_api.csv_warehouse import AwsCsvWarehouse
+from knoria_api.deadlines import Overdue, question
 from knoria_api.document_pipeline import DocumentPipeline, lambda_graph_loader, lambda_ocr
 from knoria_api.document_store import DynamoDocumentRepository, S3DocumentFiles
 from knoria_api.evaluation import EvalCase, EvaluationReport, evaluate
@@ -108,7 +109,8 @@ def _questions() -> QuestionRunner:
     settings = get_settings()
     artifacts = S3ArtifactStore(settings.artifact_bucket)
     return QuestionRunner(
-        questions=DynamoQuestionRepository(settings.table_name, artifacts),
+        # Read as the API reads it: a question past its deadline is not answered.
+        questions=Overdue(DynamoQuestionRepository(settings.table_name, artifacts), question),
         knowledge=DynamoKnowledgeRepository(settings.table_name),
         artifacts=artifacts,
         sources=DynamoSourceRepository(settings.table_name),

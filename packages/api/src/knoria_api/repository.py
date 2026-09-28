@@ -46,6 +46,10 @@ class ProjectRepository(Protocol):
     def closed(self, project_id: str) -> bool:
         """Its owner deleted it (close ran): what it made may be erased."""
 
+    def reopen(self, project_id: str, members: list[Member]) -> None:
+        """Closed and never erased (its erasure could not start): its `members` again,
+        each with their role and scope, and no longer closed."""
+
     def forget(self, project_id: str) -> None:
         """The project's own record, gone."""
 
@@ -97,6 +101,13 @@ class InMemoryProjectRepository:
 
     def closed(self, project_id: str) -> bool:
         return project_id in self._closed
+
+    def reopen(self, project_id: str, members: list[Member]) -> None:
+        self._closed.discard(project_id)
+        for member in members:
+            self._roles[(project_id, member.sub)] = member.role
+            if member.scope != EVERYTHING:
+                self._scopes[(project_id, member.sub)] = member.scope
 
     def forget(self, project_id: str) -> None:
         self.close(project_id)
@@ -239,6 +250,14 @@ class DynamoProjectRepository:
     def closed(self, project_id: str) -> bool:
         item = self._table.get_item(Key=_project_key(project_id), ConsistentRead=True).get("Item")
         return bool(item) and "deleting_at" in item
+
+    def reopen(self, project_id: str, members: list[Member]) -> None:
+        # Open before the members return: an erasure that starts after this refuses.
+        self._table.update_item(Key=_project_key(project_id), UpdateExpression="REMOVE deleting_at")
+        for member in members:
+            self.add_member(project_id, member.sub, member.role)
+            if member.scope != EVERYTHING:
+                self.set_scope(project_id, member.sub, member.scope)
 
     def forget(self, project_id: str) -> None:
         self._table.delete_item(Key=_project_key(project_id))
