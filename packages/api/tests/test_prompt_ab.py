@@ -251,3 +251,92 @@ def test_role_changes_are_runs_whose_roles_differ_from_the_bases_most_common_one
     base = [{"case": "t", "roles": "event|a:time"}] * 2 + [{"case": "t", "roles": "event|a:code"}]
     candidate = [{"case": "t", "roles": "snapshot|a:time"}] * 3
     assert prompt_ab.role_changes(base, candidate) == (1, 3)
+
+
+def test_the_tables_a_gold_sql_reads_are_the_expected_choice():
+    sql = (
+        "SELECT o.channel, COUNT(DISTINCT o.customer_id) FROM shop.orders o "
+        "JOIN shop.customers c ON c.customer_id = o.customer_id GROUP BY 1"
+    )
+    assert prompt_ab.tables_read(sql) == ["shop.customers", "shop.orders"]
+    assert prompt_ab.tables_read("not sql at all (") == []
+
+
+def _run(case, choice, tables):
+    return {"case": case, "detail": {"choice": choice, "choice_tables": tables}}
+
+
+def test_a_choice_moved_away_from_the_gold_s_tables_is_bad_and_toward_it_an_improvement():
+    """The incident: two metrics of one label, on the events and on a daily snapshot;
+    the candidate moves to the snapshot's, which the gold does not read."""
+    events = (["metric shop.orders.payers"], ["shop.orders"])
+    daily = (["metric shop.daily.payers"], ["shop.daily"])
+    base = [_run("payers", *events) for _ in range(3)] + [_run("other", *daily) for _ in range(3)]
+    cand = [_run("payers", *daily) for _ in range(3)] + [_run("other", *events) for _ in range(3)]
+    expected = {"payers": ["shop.orders"], "other": ["shop.orders"]}
+    found = prompt_ab.choices(base, cand, expected)
+    assert (found["moved"], found["away"], found["toward"]) == (6, 3, 3)
+    assert found["away_questions"] == ["payers"]
+    bad, reasons = prompt_ab.verdict(
+        {"intent": {"runs": 6, "base": {}, "candidate": {}, "choice": found}}
+    )
+    assert bad and any("away from the gold" in r for r in reasons)
+
+
+def test_without_a_gold_more_than_one_question_moving_is_worse_and_one_is_not():
+    a, b = (["metric x"], ["t.a"]), (["metric y"], ["t.b"])
+    base = [_run(q, *a) for q in ("q1", "q2", "q3") for _ in range(3)]
+    one = [_run("q1", *b) for _ in range(3)] + [_run(q, *a) for q in ("q2", "q3") for _ in range(3)]
+    two = [_run(q, *b) for q in ("q1", "q2") for _ in range(3)] + [_run("q3", *a) for _ in range(3)]
+    found = prompt_ab.choices(base, one, {})
+    assert found["moved_questions"] == ["q1"]
+    assert not prompt_ab.verdict(
+        {"direct": {"runs": 9, "base": {}, "candidate": {}, "choice": found}}
+    )[0]
+    found = prompt_ab.choices(base, two, {})
+    assert prompt_ab.verdict({"direct": {"runs": 9, "base": {}, "candidate": {}, "choice": found}})[
+        0
+    ]
+
+
+def test_an_intent_answer_s_choice_is_its_figures_their_time_and_their_tables():
+    from knoria_core.query.spec import QuerySpec
+
+    spec = QuerySpec.model_validate(
+        {
+            "answerable": True,
+            "measures": [{"metric": "shop.orders.revenue", "label": "매출"}],
+            "dimensions": [
+                {"table": "shop.orders", "column": "ordered_at", "time_grain": "day", "label": "일"}
+            ],
+            "period": {
+                "start": "2026-07-01",
+                "end": "2026-07-31",
+                "column": {"table": "shop.orders", "column": "ordered_at"},
+            },
+        }
+    )
+    choice, tables = prompt_ab.intent_choice(spec)
+    assert choice == ["metric shop.orders.revenue", "time shop.orders.ordered_at"]
+    assert tables == ["shop.orders"]
+
+
+def test_two_evaluations_choices_are_compared_as_the_prompt_ab_compares_answers():
+    def case(spec_metric: str):
+        return {
+            "id": "payers",
+            "gold_sql": "SELECT count(DISTINCT customer_id) FROM shop.orders",
+            "spec": {"answerable": True, "measures": [{"metric": spec_metric, "label": "x"}]},
+        }
+
+    before = [{"cases": [case("shop.orders.payers")]} for _ in range(3)]
+    after = [{"cases": [case("shop.daily.payers")]} for _ in range(3)]
+    found = prompt_ab.report_choices(before, after)
+    assert (found["moved"], found["away"]) == (3, 3)
+
+
+def test_a_change_to_the_whole_catalog_is_asked_on_every_question_with_a_larger_budget():
+    assert prompt_ab.budget(False, None, None, local=True) == (12, 180)
+    assert prompt_ab.budget(False, None, None, local=False) == (None, 180)
+    assert prompt_ab.budget(True, None, None, local=True) == (None, 600)
+    assert prompt_ab.budget(True, 20, 300, local=True) == (20, 300)

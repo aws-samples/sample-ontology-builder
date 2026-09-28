@@ -605,9 +605,12 @@ def main() -> None:
         import uuid
         from datetime import UTC, datetime
 
+        from knoria_api.artifacts import S3ArtifactStore
         from knoria_api.question_store import DynamoQuestionRepository, Question
 
-        questions = DynamoQuestionRepository(settings.table_name)
+        questions = DynamoQuestionRepository(
+            settings.table_name, S3ArtifactStore(settings.artifact_bucket)
+        )
         worker = deployed_function("AnalysisWorker")
         for text in args.questions:
             now = datetime.now(UTC)
@@ -720,7 +723,7 @@ def main() -> None:
 
         knowledge = DynamoKnowledgeRepository(settings.table_name)
         artifacts = S3ArtifactStore(settings.artifact_bucket)
-        questions = DynamoQuestionRepository(settings.table_name)
+        questions = DynamoQuestionRepository(settings.table_name, artifacts)
         written = 0
         with open(args.out, "w", encoding="utf-8") as out:
             for project in args.projects:
@@ -796,6 +799,7 @@ def main() -> None:
 
     if args.command == "fallthroughs":
         # The questions the QuerySpec passed on, gathered by why: what it should learn next.
+        from knoria_api.artifacts import S3ArtifactStore
         from knoria_api.fallthroughs import report
         from knoria_api.question_store import DynamoQuestionRepository
         from knoria_core.query.shapes import merge_shapes
@@ -804,7 +808,9 @@ def main() -> None:
             return merge_shapes(shapes, boto3.client("bedrock-runtime"), settings.llm_model_id)
 
         found = report(
-            DynamoQuestionRepository(settings.table_name).list(args.project_id, 500),
+            DynamoQuestionRepository(
+                settings.table_name, S3ArtifactStore(settings.artifact_bucket)
+            ).list(args.project_id, 500),
             merge=merge if args.merge else None,
         )
         print(f"{found.passed_on} of the last {found.asked} questions were passed on")
