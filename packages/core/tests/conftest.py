@@ -1,13 +1,22 @@
 """Every query the compiler makes in these tests is checked for what no one test asks:
 that no two relations share a name where one can see the other (aliases.py)."""
 
+import os
 import sys
 from pathlib import Path
+
+from hypothesis import settings
 
 import knoria_core.query.compiler as compiler
 
 sys.path.insert(0, str(Path(__file__).parent))
 from aliases import repeated_checks, shared_aliases
+
+# The suite runs every property test on the same examples each time: a random example
+# failing now and then is no gate. Exploring anew is the oracle's (KNORIA_ORACLE=1).
+settings.register_profile("suite", derandomize=True, database=None)
+settings.register_profile("explore")
+settings.load_profile("explore" if os.environ.get("KNORIA_ORACLE") == "1" else "suite")
 
 _compile = compiler._compile
 
