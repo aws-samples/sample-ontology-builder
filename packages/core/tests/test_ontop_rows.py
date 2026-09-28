@@ -246,3 +246,28 @@ def test_the_mapping_and_the_metadata_name_the_same_relations():
     for relation in db_metadata(SNAPSHOT)["relations"]:
         assert ".".join(relation["name"]).replace('"', '\\"') in mapping
     json.dumps(db_metadata(SNAPSHOT))
+
+
+def test_the_vocabulary_names_the_tables_it_cannot_map_with_their_metrics():
+    """A question about an unmapped table is refused and passed on, not answered from
+    another table with a metric of the same name: the model is told which they are."""
+    from knoria_core.query.sparql import SYSTEM, vocabulary
+
+    counted = MetricKnowledge(
+        id="dw.goods_log.get",
+        name="get",
+        label="획득량",
+        table="dw.goods_log",
+        aggregation="sum",
+        target_column="cnt",
+        time_column="base_dt",
+    )
+    words = vocabulary(SNAPSHOT.model_copy(update={"metrics": [REVENUE, counted]}))
+    assert words["unmapped"] == [
+        {"table": "dw.goods_log", "label": GOODS.label, "metrics": ["획득량"]}
+    ]
+    assert "dw.goods_log" not in {t["table"] for t in words["tables"]}
+    assert "획득량" not in {m["label"] for m in words["metrics"]}
+    assert "`unmapped`" in SYSTEM
+    # Everything mapped: nothing said.
+    assert "unmapped" not in vocabulary(SNAPSHOT.model_copy(update={"tables": [SALES, USERS]}))
