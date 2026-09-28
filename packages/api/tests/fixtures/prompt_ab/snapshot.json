@@ -1,116 +1,628 @@
 {
-  "project_id": "prompt-ab",
-  "version": 1,
-  "created_at": "2026-07-31T00:00:00Z",
-  "analysis_runs": [],
-  "tables": [
-    {
-      "id": "shop.orders",
-      "source_id": "prompt-ab",
-      "database": "shop",
-      "name": "orders",
-      "label": "주문",
-      "description": "주문 한 건마다 한 행. 주문일 파티션으로 나뉜다.",
-      "role": "event",
-      "grain": "주문 한 건",
-      "grain_columns": ["order_id"],
-      "temporal_partition_keys": ["order_day"],
-      "latest_partition": {"order_day": "2026-07-30"},
-      "earliest_partition": {"order_day": "2025-01-01"},
-      "partition_lag": {
-        "ordered_at": {"min_days": 0, "max_days": 0, "first": "2026-07-17", "last": "2026-07-30", "rows": 5000}
-      },
-      "key_columns": ["order_day", "order_id"],
-      "key_verified": true,
-      "columns": [
-        {"name": "order_day", "type": "string", "label": "주문일", "role": "time", "partition_key": true},
-        {"name": "order_id", "type": "string", "label": "주문 번호", "role": "identifier"},
-        {"name": "ordered_at", "type": "timestamp", "label": "주문 시각", "role": "time"},
-        {"name": "customer_id", "type": "string", "label": "고객", "role": "identifier"},
-        {"name": "store_cd", "type": "string", "label": "매장", "role": "code", "code_domain": "shop.store_codes.store_cd"},
-        {"name": "channel", "type": "string", "label": "주문 채널", "role": "dimension", "synonyms": ["채널"], "values": ["APP", "WEB", "STORE"]},
-        {"name": "amount", "type": "double", "label": "주문 금액", "role": "measure", "unit": "원"},
-        {"name": "quantity", "type": "bigint", "label": "수량", "role": "measure", "synonyms": ["판매 수량"]},
-        {"name": "is_test", "type": "string", "label": "테스트 주문 여부", "role": "attribute", "excludes_rows_when": "Y", "exclusion_scope": "row", "values": ["N", "Y"]}
-      ]
-    },
-    {
-      "id": "shop.customer_daily",
-      "source_id": "prompt-ab",
-      "database": "shop",
-      "name": "customer_daily",
-      "label": "일별 고객 상태",
-      "description": "기준일마다 고객 한 명의 상태 한 행.",
-      "role": "snapshot",
-      "grain": "기준일별 고객",
-      "grain_columns": ["customer_id"],
-      "temporal_partition_keys": ["snap_day"],
-      "latest_partition": {"snap_day": "2026-07-30"},
-      "earliest_partition": {"snap_day": "2025-01-01"},
-      "key_columns": ["snap_day", "customer_id"],
-      "key_verified": true,
-      "columns": [
-        {"name": "snap_day", "type": "string", "label": "기준일", "role": "time", "partition_key": true},
-        {"name": "customer_id", "type": "string", "label": "고객", "role": "identifier"},
-        {"name": "grade", "type": "string", "label": "고객 등급", "role": "dimension", "synonyms": ["등급"], "values": ["GOLD", "SILVER", "BRONZE"]},
-        {"name": "is_active", "type": "string", "label": "활성 여부", "role": "attribute", "values": ["Y", "N"]},
-        {"name": "points", "type": "bigint", "label": "보유 포인트", "role": "measure"}
-      ]
-    },
-    {
-      "id": "shop.customers",
-      "source_id": "prompt-ab",
-      "database": "shop",
-      "name": "customers",
-      "label": "고객",
-      "description": "고객 한 명마다 한 행.",
-      "role": "dimension",
-      "grain": "고객 한 명",
-      "grain_columns": ["customer_id"],
-      "newest_date": "2026-07-30",
-      "key_columns": ["customer_id"],
-      "key_verified": true,
-      "columns": [
-        {"name": "customer_id", "type": "string", "label": "고객", "role": "identifier"},
-        {"name": "region", "type": "string", "label": "지역", "role": "dimension", "values": ["서울", "부산", "대구", "광주"]},
-        {"name": "signup_date", "type": "date", "label": "가입일", "role": "time"}
-      ]
-    },
-    {
-      "id": "shop.store_codes",
-      "source_id": "prompt-ab",
-      "database": "shop",
-      "name": "store_codes",
-      "label": "매장 코드",
-      "description": "매장 코드와 매장 이름.",
-      "role": "dictionary",
-      "grain": "매장 하나",
-      "grain_columns": ["store_cd"],
-      "key_columns": ["store_cd"],
-      "key_verified": true,
-      "names": {"store_cd": "store_nm"},
-      "columns": [
-        {"name": "store_cd", "type": "string", "label": "매장 코드", "role": "identifier"},
-        {"name": "store_nm", "type": "string", "label": "매장명", "role": "attribute"}
-      ]
+ "project_id": "prompt-ab",
+ "version": 1,
+ "created_at": "2026-07-31T00:00:00Z",
+ "analysis_runs": [],
+ "tables": [
+  {
+   "id": "shop.orders",
+   "source_id": "prompt-ab",
+   "database": "shop",
+   "name": "orders",
+   "label": "주문 내역",
+   "description": "주문 한 건마다 한 행. 매일 적재되어 기준일자 파티션으로 나뉜다.",
+   "role": "event",
+   "grain": "주문 한 건",
+   "grain_columns": [
+    "order_id"
+   ],
+   "temporal_partition_keys": [
+    "load_dt"
+   ],
+   "latest_partition": {
+    "load_dt": "2026-07-29"
+   },
+   "earliest_partition": {
+    "load_dt": "2025-01-01"
+   },
+   "partition_lag": {
+    "order_dtm": {
+     "min_days": 0,
+     "max_days": 0,
+     "first": "2026-07-16",
+     "last": "2026-07-29",
+     "rows": 50000
     }
-  ],
-  "joins": [
-    {"id": "j_orders_customers", "child_table": "shop.orders", "parent_table": "shop.customers", "pairs": [["customer_id", "customer_id"]], "cardinality": "N:1", "inner_safe": true, "coverage": 1.0, "parent_unique": true},
-    {"id": "j_orders_stores", "child_table": "shop.orders", "parent_table": "shop.store_codes", "pairs": [["store_cd", "store_cd"]], "cardinality": "N:1", "inner_safe": true, "coverage": 1.0, "parent_unique": true},
-    {"id": "j_daily_customers", "child_table": "shop.customer_daily", "parent_table": "shop.customers", "pairs": [["customer_id", "customer_id"]], "cardinality": "N:1", "inner_safe": true, "coverage": 1.0, "parent_unique": true}
-  ],
-  "code_domains": [
-    {"id": "shop.store_codes.store_cd", "table": "shop.store_codes", "code_column": "store_cd", "label_column": "store_nm", "values": {"S01": "강남점", "S02": "홍대점", "S03": "해운대점", "S04": "동성로점"}}
-  ],
-  "concepts": [
-    {"name": "customer", "label": "고객", "identifiers": ["shop.orders.customer_id", "shop.customers.customer_id", "shop.customer_daily.customer_id"]}
-  ],
-  "metrics": [
-    {"id": "shop.orders.revenue", "name": "revenue", "label": "매출", "synonyms": ["주문 금액 합계", "판매액"], "table": "shop.orders", "aggregation": "sum", "target_column": "amount", "time_column": "ordered_at"},
-    {"id": "shop.orders.order_count", "name": "order_count", "label": "주문 수", "synonyms": ["주문 건수"], "table": "shop.orders", "aggregation": "count", "target_column": null, "time_column": "ordered_at"},
-    {"id": "shop.orders.buyer_count", "name": "buyer_count", "label": "구매 고객 수", "synonyms": ["구매자 수"], "table": "shop.orders", "aggregation": "count_distinct", "target_column": "customer_id", "time_column": "ordered_at"},
-    {"id": "shop.orders.arppu", "name": "arppu", "label": "구매 고객당 매출", "synonyms": ["ARPPU"], "table": "shop.orders", "aggregation": "sum", "target_column": "amount", "time_column": "ordered_at", "divide_by": "shop.orders.buyer_count"},
-    {"id": "shop.customer_daily.active_customers", "name": "active_customers", "label": "활성 고객 수", "synonyms": ["활성 고객"], "table": "shop.customer_daily", "aggregation": "count_distinct", "target_column": "customer_id", "filters": [{"column": "is_active", "op": "=", "value": "Y"}], "time_column": "snap_day"}
-  ]
+   },
+   "key_columns": [
+    "load_dt",
+    "order_id"
+   ],
+   "key_verified": true,
+   "columns": [
+    {
+     "name": "load_dt",
+     "type": "string",
+     "label": "기준일자",
+     "role": "time",
+     "partition_key": true,
+     "values": [
+      "2026-07-29"
+     ]
+    },
+    {
+     "name": "order_id",
+     "type": "string",
+     "label": "주문 번호",
+     "role": "identifier"
+    },
+    {
+     "name": "order_dtm",
+     "type": "string",
+     "label": "주문일시",
+     "role": "time"
+    },
+    {
+     "name": "customer_id",
+     "type": "string",
+     "label": "고객 ID",
+     "role": "identifier"
+    },
+    {
+     "name": "store_cd",
+     "type": "string",
+     "label": "매장 코드",
+     "role": "code",
+     "code_domain": "shop.store_codes.store_cd"
+    },
+    {
+     "name": "channel_cd",
+     "type": "string",
+     "label": "주문 채널",
+     "role": "code",
+     "synonyms": [
+      "채널"
+     ],
+     "values": [
+      "APP",
+      "WEB",
+      "STORE"
+     ]
+    },
+    {
+     "name": "currency_cd",
+     "type": "string",
+     "label": "결제 통화",
+     "role": "code",
+     "values": [
+      "KRW",
+      "USD",
+      "JPY"
+     ]
+    },
+    {
+     "name": "amount",
+     "type": "double",
+     "label": "주문 금액",
+     "role": "measure",
+     "unit": "원"
+    },
+    {
+     "name": "quantity",
+     "type": "bigint",
+     "label": "수량",
+     "role": "measure",
+     "synonyms": [
+      "판매 수량"
+     ]
+    },
+    {
+     "name": "test_yn",
+     "type": "string",
+     "label": "테스트 주문 여부",
+     "role": "attribute",
+     "excludes_rows_when": "Y",
+     "exclusion_scope": "row",
+     "values": [
+      "N",
+      "Y"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "shop.refunds",
+   "source_id": "prompt-ab",
+   "database": "shop",
+   "name": "refunds",
+   "label": "환불 내역",
+   "description": "환불 한 건마다 한 행. 매일 적재되어 기준일자 파티션으로 나뉜다.",
+   "role": "event",
+   "grain": "환불 한 건",
+   "grain_columns": [
+    "refund_id"
+   ],
+   "temporal_partition_keys": [
+    "load_dt"
+   ],
+   "latest_partition": {
+    "load_dt": "2026-07-29"
+   },
+   "earliest_partition": {
+    "load_dt": "2025-01-01"
+   },
+   "partition_lag": {
+    "refund_dtm": {
+     "min_days": 0,
+     "max_days": 0,
+     "first": "2026-07-16",
+     "last": "2026-07-29",
+     "rows": 900
+    },
+    "order_dtm": {
+     "min_days": -202,
+     "max_days": 0,
+     "first": "2026-07-16",
+     "last": "2026-07-29",
+     "rows": 900
+    }
+   },
+   "key_columns": [
+    "load_dt",
+    "refund_id"
+   ],
+   "key_verified": true,
+   "columns": [
+    {
+     "name": "load_dt",
+     "type": "string",
+     "label": "기준일자",
+     "role": "time",
+     "partition_key": true,
+     "values": [
+      "2026-07-29"
+     ]
+    },
+    {
+     "name": "refund_id",
+     "type": "string",
+     "label": "환불 번호",
+     "role": "identifier"
+    },
+    {
+     "name": "order_id",
+     "type": "string",
+     "label": "주문 번호",
+     "role": "identifier"
+    },
+    {
+     "name": "refund_dtm",
+     "type": "string",
+     "label": "환불일시",
+     "role": "time"
+    },
+    {
+     "name": "order_dtm",
+     "type": "string",
+     "label": "주문일시",
+     "role": "time"
+    },
+    {
+     "name": "customer_id",
+     "type": "string",
+     "label": "고객 ID",
+     "role": "identifier"
+    },
+    {
+     "name": "refund_amount",
+     "type": "double",
+     "label": "환불 금액",
+     "role": "measure",
+     "unit": "원"
+    }
+   ]
+  },
+  {
+   "id": "shop.customer_daily",
+   "source_id": "prompt-ab",
+   "database": "shop",
+   "name": "customer_daily",
+   "label": "일별 고객 상태",
+   "description": "기준일자마다 고객 한 명의 상태 한 행.",
+   "role": "snapshot",
+   "grain": "기준일자별 고객",
+   "grain_columns": [
+    "customer_id"
+   ],
+   "temporal_partition_keys": [
+    "load_dt"
+   ],
+   "latest_partition": {
+    "load_dt": "2026-07-29"
+   },
+   "earliest_partition": {
+    "load_dt": "2025-01-01"
+   },
+   "key_columns": [
+    "load_dt",
+    "customer_id"
+   ],
+   "key_verified": true,
+   "columns": [
+    {
+     "name": "load_dt",
+     "type": "string",
+     "label": "기준일자",
+     "role": "time",
+     "partition_key": true,
+     "values": [
+      "2026-07-29"
+     ]
+    },
+    {
+     "name": "customer_id",
+     "type": "string",
+     "label": "고객 ID",
+     "role": "identifier"
+    },
+    {
+     "name": "grade_cd",
+     "type": "string",
+     "label": "고객 등급",
+     "role": "code",
+     "synonyms": [
+      "등급"
+     ],
+     "values": [
+      "GOLD",
+      "SILVER",
+      "BRONZE"
+     ]
+    },
+    {
+     "name": "active_yn",
+     "type": "string",
+     "label": "활성 여부",
+     "role": "attribute",
+     "values": [
+      "Y",
+      "N"
+     ]
+    },
+    {
+     "name": "points",
+     "type": "bigint",
+     "label": "보유 포인트",
+     "role": "measure"
+    }
+   ]
+  },
+  {
+   "id": "shop.customers",
+   "source_id": "prompt-ab",
+   "database": "shop",
+   "name": "customers",
+   "label": "고객 기본",
+   "description": "고객 한 명마다 한 행.",
+   "role": "dimension",
+   "grain": "고객 한 명",
+   "grain_columns": [
+    "customer_id"
+   ],
+   "newest_date": "2026-07-29",
+   "key_columns": [
+    "customer_id"
+   ],
+   "key_verified": true,
+   "columns": [
+    {
+     "name": "customer_id",
+     "type": "string",
+     "label": "고객 ID",
+     "role": "identifier"
+    },
+    {
+     "name": "region_nm",
+     "type": "string",
+     "label": "지역",
+     "role": "dimension",
+     "values": [
+      "서울",
+      "부산",
+      "대구",
+      "광주"
+     ]
+    },
+    {
+     "name": "join_dt",
+     "type": "string",
+     "label": "가입일자",
+     "role": "time"
+    }
+   ]
+  },
+  {
+   "id": "shop.store_codes",
+   "source_id": "prompt-ab",
+   "database": "shop",
+   "name": "store_codes",
+   "label": "매장 코드",
+   "description": "매장 코드와 매장 이름.",
+   "role": "dictionary",
+   "grain": "매장 하나",
+   "grain_columns": [
+    "store_cd"
+   ],
+   "key_columns": [
+    "store_cd"
+   ],
+   "key_verified": true,
+   "names": {
+    "store_cd": "store_nm"
+   },
+   "columns": [
+    {
+     "name": "store_cd",
+     "type": "string",
+     "label": "매장 코드",
+     "role": "identifier"
+    },
+    {
+     "name": "store_nm",
+     "type": "string",
+     "label": "매장명",
+     "role": "attribute"
+    }
+   ]
+  }
+ ],
+ "joins": [
+  {
+   "id": "j_orders_customers",
+   "child_table": "shop.orders",
+   "parent_table": "shop.customers",
+   "pairs": [
+    [
+     "customer_id",
+     "customer_id"
+    ]
+   ],
+   "cardinality": "N:1",
+   "inner_safe": true,
+   "coverage": 1.0,
+   "parent_unique": true
+  },
+  {
+   "id": "j_orders_stores",
+   "child_table": "shop.orders",
+   "parent_table": "shop.store_codes",
+   "pairs": [
+    [
+     "store_cd",
+     "store_cd"
+    ]
+   ],
+   "cardinality": "N:1",
+   "inner_safe": true,
+   "coverage": 1.0,
+   "parent_unique": true
+  },
+  {
+   "id": "j_refunds_customers",
+   "child_table": "shop.refunds",
+   "parent_table": "shop.customers",
+   "pairs": [
+    [
+     "customer_id",
+     "customer_id"
+    ]
+   ],
+   "cardinality": "N:1",
+   "inner_safe": true,
+   "coverage": 1.0,
+   "parent_unique": true
+  },
+  {
+   "id": "j_daily_customers",
+   "child_table": "shop.customer_daily",
+   "parent_table": "shop.customers",
+   "pairs": [
+    [
+     "customer_id",
+     "customer_id"
+    ]
+   ],
+   "cardinality": "N:1",
+   "inner_safe": true,
+   "coverage": 1.0,
+   "parent_unique": true
+  }
+ ],
+ "code_domains": [
+  {
+   "id": "shop.store_codes.store_cd",
+   "table": "shop.store_codes",
+   "code_column": "store_cd",
+   "label_column": "store_nm",
+   "values": {
+    "S01": "강남점",
+    "S02": "홍대점",
+    "S03": "해운대점",
+    "S04": "동성로점",
+    "S05": "충장로점"
+   }
+  }
+ ],
+ "concepts": [
+  {
+   "name": "customer",
+   "label": "고객",
+   "identifiers": [
+    "shop.orders.customer_id",
+    "shop.refunds.customer_id",
+    "shop.customer_daily.customer_id",
+    "shop.customers.customer_id"
+   ]
+  }
+ ],
+ "metrics": [
+  {
+   "id": "shop.orders.revenue",
+   "name": "revenue",
+   "label": "매출",
+   "synonyms": [
+    "주문 금액 합계",
+    "판매액"
+   ],
+   "table": "shop.orders",
+   "aggregation": "sum",
+   "target_column": "amount",
+   "time_column": "order_dtm",
+   "filters": []
+  },
+  {
+   "id": "shop.orders.order_count",
+   "name": "order_count",
+   "label": "주문 건수",
+   "synonyms": [
+    "주문 수"
+   ],
+   "table": "shop.orders",
+   "aggregation": "count",
+   "target_column": null,
+   "time_column": "order_dtm",
+   "filters": []
+  },
+  {
+   "id": "shop.orders.buyer_count",
+   "name": "buyer_count",
+   "label": "구매 고객 수",
+   "synonyms": [
+    "구매자 수"
+   ],
+   "table": "shop.orders",
+   "aggregation": "count_distinct",
+   "target_column": "customer_id",
+   "time_column": "order_dtm",
+   "filters": []
+  },
+  {
+   "id": "shop.orders.arppu",
+   "name": "arppu",
+   "label": "구매 고객당 매출",
+   "synonyms": [
+    "ARPPU"
+   ],
+   "table": "shop.orders",
+   "aggregation": "sum",
+   "target_column": "amount",
+   "time_column": "order_dtm",
+   "filters": [],
+   "divide_by": "shop.orders.buyer_count"
+  },
+  {
+   "id": "shop.orders.app_revenue",
+   "name": "app_revenue",
+   "label": "앱 매출",
+   "synonyms": [
+    "앱 채널 매출"
+   ],
+   "table": "shop.orders",
+   "aggregation": "sum",
+   "target_column": "amount",
+   "time_column": "order_dtm",
+   "filters": [
+    {
+     "column": "channel_cd",
+     "op": "=",
+     "value": "APP"
+    }
+   ]
+  },
+  {
+   "id": "shop.orders.units_sold",
+   "name": "units_sold",
+   "label": "판매 수량",
+   "synonyms": [
+    "판매량"
+   ],
+   "table": "shop.orders",
+   "aggregation": "sum",
+   "target_column": "quantity",
+   "time_column": "order_dtm",
+   "filters": []
+  },
+  {
+   "id": "shop.orders.avg_order_value",
+   "name": "avg_order_value",
+   "label": "주문당 평균 금액",
+   "synonyms": [
+    "객단가"
+   ],
+   "table": "shop.orders",
+   "aggregation": "sum",
+   "target_column": "amount",
+   "time_column": "order_dtm",
+   "filters": [],
+   "divide_by": "shop.orders.order_count"
+  },
+  {
+   "id": "shop.refunds.refund_amount",
+   "name": "refund_amount",
+   "label": "환불 금액",
+   "synonyms": [
+    "환불액"
+   ],
+   "table": "shop.refunds",
+   "aggregation": "sum",
+   "target_column": "refund_amount",
+   "time_column": "refund_dtm",
+   "filters": []
+  },
+  {
+   "id": "shop.refunds.refund_count",
+   "name": "refund_count",
+   "label": "환불 건수",
+   "synonyms": [
+    "환불 수"
+   ],
+   "table": "shop.refunds",
+   "aggregation": "count",
+   "target_column": null,
+   "time_column": "refund_dtm",
+   "filters": []
+  },
+  {
+   "id": "shop.customer_daily.active_customers",
+   "name": "active_customers",
+   "label": "활성 고객 수",
+   "synonyms": [
+    "활성 고객"
+   ],
+   "table": "shop.customer_daily",
+   "aggregation": "count_distinct",
+   "target_column": "customer_id",
+   "time_column": "load_dt",
+   "filters": [
+    {
+     "column": "active_yn",
+     "op": "=",
+     "value": "Y"
+    }
+   ]
+  },
+  {
+   "id": "shop.customer_daily.total_points",
+   "name": "total_points",
+   "label": "보유 포인트 합계",
+   "synonyms": [
+    "포인트 합계"
+   ],
+   "table": "shop.customer_daily",
+   "aggregation": "sum",
+   "target_column": "points",
+   "time_column": "load_dt",
+   "filters": []
+  }
+ ]
 }

@@ -193,8 +193,7 @@ def test_a_direct_answer_is_read_for_newest_only_refusals_and_unknown_names():
     case = inputs.questions[0]
     pinned = {
         "answerable": True,
-        "sql": 'SELECT SUM(t.amount) AS "매출" FROM shop.orders t '
-        "WHERE t.order_day = '2026-07-30'",
+        "sql": "SELECT SUM(t.amount) AS \"매출\" FROM shop.orders t WHERE t.load_dt = '2026-07-29'",
     }
     read = prompt_ab.read_answer("direct", case, _tool(pinned), inputs, "m")
     assert read["newest_only"] == 1 and read["unknown_names"] == 0 and read["answered"] == 1
