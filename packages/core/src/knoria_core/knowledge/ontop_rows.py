@@ -42,10 +42,12 @@ from knoria_core.sqltree import table as table_ref
 
 # The mapping's form, published beside it (MAPPING_FORMAT_FILE; none: form 1): 1, each
 # class reads its table as it is; 2, each reads its table's rows view, a relation of its
-# own that `expand` replaces. A release answers through Ontop the forms it reads; one
-# rolled back to must read every active version's (scripts/rollback_to.py checks).
-MAPPING_FORMAT = 2
-READS_MAPPING_FORMATS = (1, 2)
+# own that `expand` replaces; 3, joins aligned by date meet on the views' day columns
+# and others into a dated parent its newest relation. A release answers through Ontop
+# the forms it reads; one rolled back to must read every active version's
+# (scripts/rollback_to.py checks).
+MAPPING_FORMAT = 3
+READS_MAPPING_FORMATS = (1, 2, 3)
 MAPPING_FORMAT_FILE = "mapping-format.json"
 
 
