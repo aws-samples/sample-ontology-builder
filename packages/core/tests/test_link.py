@@ -1140,3 +1140,14 @@ def test_a_link_query_cut_at_its_row_limit_fails_the_table_loudly_not_partly(cap
     assert [e.split(":", 1)[0] for e in result.errors] == ["sketch db.users"]
     assert "잘려" in result.errors[0]
     assert "db.users" in caplog.text
+
+
+def test_a_link_stage_says_what_each_kind_of_its_queries_scanned():
+    users = [f"2{i:010d}" for i in range(40_000)]
+    profile = table("users", [column("guid", users[:5000], complete=False)], rows=40_000)
+    profile.sample_percent = 12.5
+
+    def query(sql):
+        return QueryResult(["k", "v"], [], 700)
+
+    assert discover([profile], {}, query).scanned == {"sketch": 1400}  # read, then thin again

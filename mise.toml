@@ -39,8 +39,11 @@ description = "Run the web app with a local API and steward over the deployed da
 depends = ["frontend", "backend-live", "steward-live"]
 
 [tasks.test]
-description = "Run all tests"
-run = ["uv run pytest -q", "pnpm -r test"]
+description = "Run all tests; the Python run's results are kept (docs/local/test-runs, gitignored), so a test that fails once is named"
+run = [
+  "mkdir -p docs/local/test-runs && uv run pytest -q -rf --junitxml=docs/local/test-runs/$(date -u +%Y%m%dT%H%M%SZ).xml",
+  "pnpm -r test",
+]
 
 [tasks.model-smoke]
 description = "Send the configured model every request the code sends it, tool schemas included; a deploy needs it to pass"
