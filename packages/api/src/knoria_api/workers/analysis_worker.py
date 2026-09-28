@@ -3,7 +3,7 @@ or answers a question."""
 
 import logging
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import cache
 from typing import Any
 
@@ -42,7 +42,7 @@ from knoria_api.project_deletion import (
     split_s3,
 )
 from knoria_api.question_store import DynamoQuestionRepository, OntopRun
-from knoria_api.questions import LOCAL_ZONE, QuestionRunner, graph_loader
+from knoria_api.questions import LOCAL_ZONE, QuestionRunner, graph_loader, later_sql
 from knoria_api.replay import ReplayCase, replay
 from knoria_api.repository import DynamoProjectRepository
 from knoria_api.settings import get_settings
@@ -54,6 +54,8 @@ from knoria_core.knowledge.model import STORED
 from knoria_core.knowledge.steward import MeasureInput
 from knoria_core.query.evaluate import same_result
 from knoria_core.query.firewall import EVERYTHING, guard_sql, source_columns
+from knoria_core.query.notes import TRUNCATED
+from knoria_core.query.spec import ROWS_SHOWN
 
 log = logging.getLogger(__name__)
 logs.configure()
@@ -237,6 +239,14 @@ def _compare(event: dict[str, Any]) -> dict[str, Any]:
     """
     runner = _questions()
     question = runner.questions.get(event["project_id"], event["question_id"])
+    if question is None or question.ontop is None or question.ontop.status != "running":
+        # Delivered again (an async invoke is at least once), or read past its deadline
+        # after waiting in Lambda's queue: compared once, or not at all.
+        return {"status": question.ontop.status if question and question.ontop else "missing"}
+    # Its deadline counts from now (deadlines.py): read within it, it is not past.
+    begun = question.ontop.model_copy(update={"started_at": datetime.now(UTC)})
+    question = question.model_copy(update={"ontop": begun})
+    runner.questions.put(question)
     started = time.monotonic()
     try:
         if runner.translate is None:
@@ -249,29 +259,35 @@ def _compare(event: dict[str, Any]) -> dict[str, Any]:
             model_id=runner.model_id,
             today=datetime.now(LOCAL_ZONE).date(),
             translate=runner.translate,
-            run_sql=lambda known: runner.sql_runner(question.project_id, known, scope),
+            run_sql=runner.later_runner(question.project_id, scope),
         )
         got = engine(question.question, snapshot)
         answer = question.answer
+        # Read as the answer paths read: to one row beyond those shown.
+        truncated = len(got.rows) > ROWS_SHOWN
+        cut = answer is not None and any(n.code in TRUNCATED for n in answer.notes)
         found = QueryResult(got.columns, got.rows, 0) if got.status == "answered" else None
+        # Either side cut: the rows shown are not the result, and are not compared.
         same = (
             same_result(found, QueryResult(answer.columns, answer.rows, 0))
-            if found is not None and answer is not None
+            if found is not None and answer is not None and not truncated and not cut
             else None
         )
         run = OntopRun(
             status=got.status,
             sparql=got.source,
-            sql=got.sql,
+            sql=later_sql(got.sql) if got.sql else "",
             columns=got.columns,
-            rows=got.rows[:200],
+            rows=got.rows[:ROWS_SHOWN],
             message=got.message or " ".join(got.notes),
             same_as_answer=same,
+            truncated=truncated,
         )
     except Exception as error:
         log.exception("_compare failed")
         run = OntopRun(status="failed", message=f"{type(error).__name__}: {error}"[:500])
     run.elapsed_ms = int((time.monotonic() - started) * 1000)
+    run.started_at = begun.started_at
     latest = runner.questions.get(question.project_id, question.id) or question
     runner.questions.put(latest.model_copy(update={"ontop": run}))
     return {"status": run.status}

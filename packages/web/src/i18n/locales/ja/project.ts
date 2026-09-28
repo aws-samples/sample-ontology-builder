@@ -71,6 +71,8 @@ export default {
     failed: 'Ontop の経路では回答できませんでした。{{message}}',
     same: '2つのエンジンの結果が一致しました · {{count}}行 · {{seconds}}秒',
     different: '結果が異なります · Ontop {{count}}行',
+    notCompared:
+      'どちらかの結果が表示行数を超えて切られたため、2つのエンジンを比較していません · Ontop {{count}}行',
     sql: 'Ontop が作成した SQL',
     result: 'Ontop の結果',
   },

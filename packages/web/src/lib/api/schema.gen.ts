@@ -3356,6 +3356,11 @@ export interface components {
             message: string;
             /** Started At */
             started_at?: string | null;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
             /** Same As Answer */
             same_as_answer?: boolean | null;
             /**

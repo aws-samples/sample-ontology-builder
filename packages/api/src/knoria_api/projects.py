@@ -151,11 +151,13 @@ def delete_project(
     repo.close(project_id)
     try:
         state.project_eraser.start(project_id)
-    except ClientError:
-        # Refused before it was delivered (throttled, denied): nothing will erase it, so it
-        # is its owner's again, to delete once more. Any other failure (a timeout) may have
-        # been delivered: the project stays closed, for the erasure that may be running.
-        log.exception("project erasure failed to start")
+    except ClientError as error:
+        # Refused before it was delivered (4xx: throttled, denied): nothing will erase it,
+        # so it is its owner's again, to delete once more. Anything else (a 5xx, a
+        # timeout) may have been delivered: it stays closed, for the erasure that may run.
+        if error.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 500) >= 500:
+            raise
+        log.exception("project erasure refused")
         repo.reopen(project_id, members)
         raise HTTPException(
             503, "프로젝트 삭제를 시작하지 못했습니다. 잠시 뒤 다시 시도해 주세요."
