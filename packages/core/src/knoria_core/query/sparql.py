@@ -44,8 +44,8 @@ Rules:
 - Tables with a `partition` column hold every day up to `newest`, the latest one.
   Event tables: a period filters the event's time column and the partition. Snapshot
   tables hold one row per entity per day: without a period, read the `newest` day.
-  A join already meets the parent's row of the child row's own day, or the parent's
-  newest day: never filter the parent's day yourself.
+- A join property reaches the parent's row of the same day, or of the parent's newest
+  day: do not filter the parent's day.
 - Periods: resolve relative dates against the newest data date, not today.
 - Rows no figure counts (the knowledge's exclusion rules) are not in the graph: never
   filter them out yourself.
