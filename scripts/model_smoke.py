@@ -32,6 +32,7 @@ from typing import Any
 
 import boto3
 from botocore.exceptions import ClientError
+from prompt_ab import unnamed
 
 import knoria_api.document_pipeline as document_pipeline
 import knoria_steward.agent as steward
@@ -255,12 +256,9 @@ def named(meaning: interpret.TableInterpretation) -> str:
     """What the knowledge names the table and columns by, as the model answered: a short
     name each, not left empty nor its description again ('' when so). A prompt edit that
     drops a field's example can leave it empty with every request still accepted."""
-    names = [("table", meaning.label, meaning.description)]
-    names += [(c.column, c.label, c.description) for c in meaning.columns]
-    unnamed = [what for what, label, _ in names if not label.strip()]
-    described = [what for what, label, said in names if label.strip() and label == said]
-    if unnamed or described:
-        return f"unnamed {unnamed}, named by the description {described}"
+    empty, described = unnamed(meaning)
+    if empty or described:
+        return f"unnamed {empty}, named by the description {described}"
     return ""
 
 
