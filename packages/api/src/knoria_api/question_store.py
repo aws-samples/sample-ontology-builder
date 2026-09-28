@@ -1,5 +1,7 @@
 """Conversations and the questions asked in them, answers included."""
 
+import hashlib
+import logging
 from datetime import datetime
 from typing import Any, Literal, Protocol
 
@@ -7,8 +9,16 @@ import boto3
 from boto3.dynamodb.conditions import Attr, Key
 from pydantic import BaseModel
 
+from knoria_api.artifacts import ArtifactStore
 from knoria_core.knowledge.model import STORED
 from knoria_core.query.answer import Answer
+
+log = logging.getLogger(__name__)
+
+# DynamoDB refuses an item over 400 KB (its names and values in UTF-8 bytes). A question
+# larger than this, its answer's rows and all, keeps its body in S3 and the item a key to
+# it: stored at any size, rather than left running when its answer cannot be written.
+INLINE_MOST = 350_000
 
 # chat: not a question about the data (a greeting), replied to in words.
 QuestionStatus = Literal[
@@ -145,27 +155,68 @@ class InMemoryConversationRepository:
         return sorted(mine, key=lambda c: c.updated_at, reverse=True)
 
 
-class DynamoQuestionRepository:
-    """PK PROJECT#{project}, SK QUESTION#{id}; ids sort by time."""
+def _without_rows(question: Question) -> str:
+    """The item's `question` beside a body kept in S3: the question without its rows, for
+    a release before bodies moved, which reads only the item. Without its answer when
+    even that is too large."""
+    kept = question.model_copy(
+        update={
+            "answer": question.answer and question.answer.model_copy(update={"rows": []}),
+            "ontop": question.ontop and question.ontop.model_copy(update={"rows": []}),
+        }
+    )
+    body = kept.model_dump_json()
+    if len(body.encode()) > INLINE_MOST:
+        body = kept.model_copy(update={"answer": None, "ontop": None}).model_dump_json()
+    return body
 
-    def __init__(self, table_name: str) -> None:
+
+class DynamoQuestionRepository:
+    """PK PROJECT#{project}, SK QUESTION#{id}; ids sort by time. A question within
+    INLINE_MOST bytes is the item's `question`. One over it is kept whole in `bodies`
+    under its project's folder, the item holding `body_key` and, as its `question`, the
+    question without its rows."""
+
+    def __init__(self, table_name: str, bodies: ArtifactStore) -> None:
         self._table = boto3.resource("dynamodb").Table(table_name)
+        self._bodies = bodies
 
     def put(self, question: Question) -> None:
-        self._table.put_item(
-            Item={
-                "PK": f"PROJECT#{question.project_id}",
-                "SK": f"QUESTION#{question.id}",
-                "conversation_id": question.conversation_id,
-                "question": question.model_dump_json(),
-            }
-        )
+        body = question.model_dump_json()
+        item: dict[str, Any] = {
+            "PK": f"PROJECT#{question.project_id}",
+            "SK": f"QUESTION#{question.id}",
+            "conversation_id": question.conversation_id,
+        }
+        if len(body.encode()) > INLINE_MOST:
+            # Named by its content: two writes of one question never point at each
+            # other's body. Written before the item, so the item never points at none.
+            digest = hashlib.sha256(body.encode()).hexdigest()[:16]
+            item["body_key"] = (
+                f"projects/{question.project_id}/questions/{question.id}/{digest}.json"
+            )
+            self._bodies.put_json(item["body_key"], body)
+            item["question"] = _without_rows(question)
+        else:
+            item["question"] = body
+        old = self._table.put_item(Item=item, ReturnValues="ALL_OLD").get("Attributes", {})
+        replaced = old.get("body_key")
+        if replaced and replaced != item.get("body_key"):
+            try:
+                self._bodies.delete(replaced)
+            except Exception:
+                # Left over until the project is deleted, its folder with it.
+                log.warning("question body %s not deleted", replaced, exc_info=True)
+
+    def _read(self, item: dict[str, Any]) -> Question:
+        body = self._bodies.get_json(item["body_key"]) if "body_key" in item else item["question"]
+        return Question.model_validate_json(body, context=STORED)
 
     def get(self, project_id: str, question_id: str) -> Question | None:
         item = self._table.get_item(
             Key={"PK": f"PROJECT#{project_id}", "SK": f"QUESTION#{question_id}"}
         ).get("Item")
-        return Question.model_validate_json(item["question"], context=STORED) if item else None
+        return self._read(item) if item else None
 
     def list(self, project_id: str, limit: int) -> list[Question]:
         query: dict[str, Any] = {
@@ -174,8 +225,7 @@ class DynamoQuestionRepository:
             "ScanIndexForward": False,
             "Limit": limit,
         }
-        items = self._table.query(**query)["Items"]
-        return [Question.model_validate_json(i["question"], context=STORED) for i in items]
+        return [self._read(i) for i in self._table.query(**query)["Items"]]
 
     def in_conversation(self, project_id: str, conversation_id: str) -> list[Question]:
         query: dict[str, Any] = {
@@ -186,9 +236,7 @@ class DynamoQuestionRepository:
         questions: list[Question] = []
         while True:
             page = self._table.query(**query)
-            questions += [
-                Question.model_validate_json(i["question"], context=STORED) for i in page["Items"]
-            ]
+            questions += [self._read(i) for i in page["Items"]]
             if "LastEvaluatedKey" not in page:
                 return sorted(questions, key=lambda q: q.asked_at)
             query["ExclusiveStartKey"] = page["LastEvaluatedKey"]

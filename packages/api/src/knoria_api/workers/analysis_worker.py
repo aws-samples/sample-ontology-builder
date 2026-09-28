@@ -106,10 +106,11 @@ def _documents() -> DocumentPipeline:
 @cache
 def _questions() -> QuestionRunner:
     settings = get_settings()
+    artifacts = S3ArtifactStore(settings.artifact_bucket)
     return QuestionRunner(
-        questions=DynamoQuestionRepository(settings.table_name),
+        questions=DynamoQuestionRepository(settings.table_name, artifacts),
         knowledge=DynamoKnowledgeRepository(settings.table_name),
-        artifacts=S3ArtifactStore(settings.artifact_bucket),
+        artifacts=artifacts,
         sources=DynamoSourceRepository(settings.table_name),
         model_id=settings.llm_model_id,
         changes=DynamoChangeRepository(settings.table_name),
