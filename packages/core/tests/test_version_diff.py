@@ -134,3 +134,20 @@ def test_two_versions_that_hold_the_same_records_differ_in_nothing():
     diff = diff_versions(same, same.model_copy(update={"version": 2}))
     assert diff.differences == []
     assert render(diff)[-1] == "no record differs"
+
+
+def test_a_version_diff_counts_the_names_left_to_a_description():
+    """A table or column the interpreting model left unnamed reads as its description (or
+    nothing): the count is the promotion's check that a prompt edit did not empty them."""
+    named = table("a").model_copy(update={"label": "매출", "description": "결제 한 건씩."})
+    described = named.model_copy(update={"label": "결제 한 건씩."})
+    unnamed_column = named.model_copy(
+        update={"columns": [c.model_copy(update={"label": ""}) for c in named.columns]}
+    )
+    before = snapshot(4, [named], [], [])
+    after = snapshot(5, [described], [], [])
+    assert diff_versions(before, after).counts["unnamed"] == (2, 3)
+    assert diff_versions(before, snapshot(5, [unnamed_column], [], [])).counts["unnamed"] == (
+        2,
+        2,
+    )
