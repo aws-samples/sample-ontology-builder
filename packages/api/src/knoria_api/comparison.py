@@ -1,10 +1,11 @@
 """Two evaluations of the same cases, the active version's and a candidate's, scored under
 one condition: what a promotion is decided on.
 
-A candidate is evaluated without Ontop (the Ontop service serves the active version's
-mapping only), so the active version's report is scored without it too: the QuerySpec
-and the SQL the model writes, each on its own, and the cascade between the two alone,
-worked out again from what each case kept. Only the cases scored in both count.
+Each path both reports ran for every case is scored on its own: the QuerySpec, Ontop
+(the Ontop service serves the version asked for, a candidate's too; a report made before
+it did has none for a candidate) and the SQL the model writes; and the cascade between
+them, worked out again from what each case kept. A path one of them lacks is left out of
+both. Only the cases scored in both count.
 """
 
 from typing import Any
@@ -13,8 +14,8 @@ from pydantic import BaseModel
 
 from knoria_api.evaluation import CaseResult, EvaluationReport, cascade
 
-# The paths every report has scored on its own: Ontop is left out.
-COMPARED = ["queryspec", "direct"]
+# The paths a report scores on its own, in the cascade's order.
+COMPARED = ["queryspec", "ontop", "direct"]
 
 
 class Score(BaseModel):
@@ -29,8 +30,10 @@ class Side(BaseModel):
     ran: list[str]
     queryspec: Score
     direct: Score | None
-    # QuerySpec, then the SQL the model writes when it passed the question on.
+    # QuerySpec, then Ontop and the SQL the model writes (those compared) when it passed
+    # the question on.
     cascade: Score
+    ontop: Score | None = None
 
 
 class Flip(BaseModel):
@@ -48,16 +51,25 @@ class Comparison(BaseModel):
     flipped: list[Flip]
 
 
-def _cascade(case: CaseResult) -> tuple[bool, bool]:
-    engines = {"direct": case.direct} if case.direct else {}
+def _cascade(case: CaseResult, paths: list[str]) -> tuple[bool, bool]:
+    ran = {"ontop": case.ontop, "direct": case.direct}
+    engines = {p: e for p in paths if (e := ran.get(p)) is not None}
     _, matched, answered = cascade(case.status, case.match, case.fallthrough, engines)
     return answered, matched
 
 
-def _side(report: EvaluationReport, key: str, ids: list[str], direct: bool) -> Side:
+def _score(results: list[Any]) -> Score:
+    return Score(
+        answered=sum(bool(r and r.status == "answered") for r in results),
+        matched=sum(bool(r and r.match) for r in results),
+    )
+
+
+def _side(report: EvaluationReport, key: str, ids: list[str], paths: list[str]) -> Side:
     cases = {c.id: c for c in report.cases}
     kept = [cases[i] for i in ids]
-    runs = [_cascade(c) for c in kept]
+    runs = [_cascade(c, paths) for c in kept]
+    direct = "direct" in paths
     return Side(
         version=report.knowledge_version,
         key=key,
@@ -65,12 +77,8 @@ def _side(report: EvaluationReport, key: str, ids: list[str], direct: bool) -> S
         queryspec=Score(
             answered=sum(c.status == "answered" for c in kept), matched=sum(c.match for c in kept)
         ),
-        direct=Score(
-            answered=sum(bool(c.direct and c.direct.status == "answered") for c in kept),
-            matched=sum(bool(c.direct and c.direct.match) for c in kept),
-        )
-        if direct
-        else None,
+        direct=_score([c.direct for c in kept]) if direct else None,
+        ontop=_score([c.ontop for c in kept]) if "ontop" in paths else None,
         cascade=Score(answered=sum(a for a, _ in runs), matched=sum(m for _, m in runs)),
     )
 
@@ -87,8 +95,12 @@ def compare_reports(
     before = {c.id: c for c in active.cases if c.status != "no_gold"}
     after = {c.id: c for c in candidate.cases if c.status != "no_gold"}
     ids = sorted(before.keys() & after.keys())
-    # The SQL the model writes is compared only when both ran it for every case.
-    direct = all(before[i].direct is not None and after[i].direct is not None for i in ids)
+    # A later path is compared only when both ran it for every case.
+    paths = ["queryspec"] + [
+        p
+        for p in COMPARED[1:]
+        if all(getattr(before[i], p) is not None and getattr(after[i], p) is not None for i in ids)
+    ]
     gold_differs = sorted(
         i
         for i in ids
@@ -98,13 +110,11 @@ def compare_reports(
     for i in ids:
         pairs = {
             "queryspec": (before[i].match, after[i].match),
-            "cascade": (_cascade(before[i])[1], _cascade(after[i])[1]),
+            "cascade": (_cascade(before[i], paths)[1], _cascade(after[i], paths)[1]),
         }
-        if direct:
-            pairs["direct"] = (
-                bool(before[i].direct and before[i].direct.match),
-                bool(after[i].direct and after[i].direct.match),
-            )
+        for p in paths[1:]:
+            a, b = getattr(before[i], p), getattr(after[i], p)
+            pairs[p] = (bool(a and a.match), bool(b and b.match))
         flipped += [
             Flip(id=i, path=path, active=a, candidate=b) for path, (a, b) in pairs.items() if a != b
         ]
@@ -112,9 +122,9 @@ def compare_reports(
     for i in ids:
         gold_by[before[i].gold_by or "unknown"] = gold_by.get(before[i].gold_by or "unknown", 0) + 1
     condition = {
-        "paths": COMPARED if direct else COMPARED[:1],
-        "ontop": "excluded",
-        "cascade": "queryspec then direct" if direct else "queryspec",
+        "paths": paths,
+        "ontop": "included" if "ontop" in paths else "excluded",
+        "cascade": " then ".join(paths),
         "cases": len(ids),
         "only_active": sorted(before.keys() - after.keys()),
         "only_candidate": sorted(after.keys() - before.keys()),
@@ -123,8 +133,8 @@ def compare_reports(
     }
     return Comparison(
         condition=condition,
-        active=_side(active, active_key, ids, direct),
-        candidate=_side(candidate, candidate_key, ids, direct),
+        active=_side(active, active_key, ids, paths),
+        candidate=_side(candidate, candidate_key, ids, paths),
         flipped=flipped,
     )
 
@@ -135,7 +145,7 @@ def render(comparison: Comparison) -> list[str]:
     a, b = comparison.active, comparison.candidate
     lines = [
         f"v{a.version} (active) vs v{b.version} (candidate): {total} cases scored in both,"
-        f" paths {' + '.join(condition['paths'])}, Ontop excluded",
+        f" paths {' + '.join(condition['paths'])}, Ontop {condition['ontop']}",
     ]
 
     def row(name: str, x: Score | None, y: Score | None) -> None:
@@ -148,6 +158,7 @@ def render(comparison: Comparison) -> list[str]:
         )
 
     row("queryspec", a.queryspec, b.queryspec)
+    row("ontop", a.ontop, b.ontop)
     row("direct", a.direct, b.direct)
     row("cascade", a.cascade, b.cascade)
     for flip in comparison.flipped:
