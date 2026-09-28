@@ -308,6 +308,21 @@ def choices(
     }
 
 
+# Questions and calls a run may take: a narrow change is asked on a sample of the
+# questions; one touching the whole catalog on every question (a 3-run sample of 12 missed
+# a 3/3 move, 2026-09-28).
+NARROW_QUESTIONS, NARROW_CALLS, WIDE_CALLS = 12, 180, 600
+
+
+def budget(
+    wide: bool, questions: int | None, calls: int | None, local: bool
+) -> tuple[int | None, int]:
+    """(at most this many questions, at most this many model calls) for a run."""
+    if wide:
+        return questions, calls or WIDE_CALLS
+    return questions or (NARROW_QUESTIONS if local else None), calls or NARROW_CALLS
+
+
 def report_runs(reports: list[dict]) -> tuple[list[dict], dict[str, list[str]]]:
     """Evaluation reports' QuerySpecs as runs of the intent path (their choice), and the
     tables each case's gold SQL reads."""
@@ -974,7 +989,13 @@ def main() -> int:
     parser.add_argument("--paths", default="", help="comma-separated paths, run changed or not")
     parser.add_argument("--model", default=os.environ.get("KNORIA_LLM_MODEL_ID", MODEL))
     parser.add_argument("--share", type=float, default=SHARE, help="a rise's limit, of the runs")
-    parser.add_argument("--max-calls", type=int, default=180, help="model calls a run may make")
+    parser.add_argument("--max-calls", type=int, help="model calls a run may make")
+    parser.add_argument(
+        "--wide",
+        action="store_true",
+        help="a change to the whole catalog (names, labels, vocabulary, rules shown): every"
+        " question, and a larger call budget",
+    )
     parser.add_argument("--snapshot", help="a local knowledge snapshot (JSON), with --cases")
     parser.add_argument("--cases", help="local eval questions (JSONL with `question`)")
     parser.add_argument("--limit", type=int, help="at most this many questions")
@@ -991,6 +1012,7 @@ def main() -> int:
         "--detect-only", action="store_true", help="say which paths' requests changed, no model"
     )
     args = parser.parse_args()
+    args.limit, args.max_calls = budget(args.wide, args.limit, args.max_calls, bool(args.cases))
     if args.reports:
         before, after = (
             [json.loads(Path(f).read_text(encoding="utf-8")) for f in side.split(",") if f]
