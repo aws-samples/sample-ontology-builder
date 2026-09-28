@@ -389,3 +389,25 @@ def test_a_moved_choice_whose_answer_matched_the_gold_is_not_away_from_it():
     after = [{"cases": [case("order_lines", True)]} for _ in range(3)]
     found = prompt_ab.report_choices(before, after, "sparql")
     assert (found["away"], found["away_questions"]) == (0, [])
+    # Not silent: counted, and the case shown.
+    assert found["moved_matched"] == 3 and found["by_case"]["q"]["matched"] == 3
+
+
+def test_the_reports_comparison_prints_moves_that_matched_the_gold(tmp_path, capsys, monkeypatch):
+    def report(table: str, matched: bool) -> str:
+        sparql = f"SELECT ?r WHERE {{ ?r a <urn:knoria:p:table/shop__{table}> }}"
+        case = {
+            "id": "q",
+            "gold_sql": "SELECT 1 FROM shop.orders",
+            "ontop": {"sparql": sparql, "match": matched},
+        }
+        path = tmp_path / f"{table}.json"
+        path.write_text(json.dumps({"cases": [case]}))
+        return str(path)
+
+    before, after = report("orders", False), report("order_lines", True)
+    monkeypatch.setattr(sys, "argv", ["prompt_ab.py", "--reports", before, after])
+    assert prompt_ab.main() == 0
+    printed = capsys.readouterr().out
+    assert "moved, matched gold: 1" in printed
+    assert "q: 0 away, 0 toward, 1 moved and matched gold" in printed

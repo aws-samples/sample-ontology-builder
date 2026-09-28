@@ -252,7 +252,7 @@ def choices(
     the tables a right answer reads are known (`expected`, from the gold SQL), a moved run
     goes toward them (its tables among them, the base's not) or away (the reverse)."""
     by_case: dict[str, dict[str, Any]] = {}
-    moved = away = toward = 0
+    moved = away = toward = matched_moves = 0
     moved_questions: list[str] = []
     away_questions: list[str] = []
     for case in sorted({r["case"] for r in base} | {r["case"] for r in candidate}):
@@ -283,6 +283,10 @@ def choices(
         ]
         case_away = sum(1 for f in fits if base_fits and not f)
         case_toward = sum(1 for f in fits if f and not base_fits)
+        # Moved to other tables yet matched the gold: not away, but shown, for a gold
+        # compared leniently can match on a table that only happens to agree.
+        case_matched = sum(1 for r in shifted if r["detail"].get("match"))
+        matched_moves += case_matched
         moved += len(shifted)
         away += case_away
         toward += case_toward
@@ -307,11 +311,13 @@ def choices(
             "moved": len(shifted),
             "away": case_away,
             "toward": case_toward,
+            "matched": case_matched,
         }
     return {
         "moved": moved,
         "away": away,
         "toward": toward,
+        "moved_matched": matched_moves,
         "moved_questions": moved_questions,
         "away_questions": away_questions,
         "by_case": by_case,
@@ -339,7 +345,9 @@ _IRI_TABLE = re.compile(r"<[^<>\s]*:(?:table|column)/([^/<>\s]+?)__([^/<>\s]+?)(
 def sparql_tables(sparql: str) -> list[str]:
     """The tables a SPARQL reads, from its class and column IRIs (knowledge/rdf.py writes
     a table as <db>__<table>): its choice as a direct answer's is the tables it reads.
-    Which properties of them it names varies run to run, and is not judged."""
+    Which properties of them it names varies run to run, and is not judged: as sets of
+    IRIs, two releases of one vocabulary moved on 9 of 30 questions. Only the full <...>
+    form is read; a PREFIX form names no table and so counts as moved (conservative)."""
     return sorted({f"{db}.{name}" for db, name in _IRI_TABLE.findall(sparql)})
 
 
@@ -1078,9 +1086,13 @@ def main() -> int:
                 f" toward it {found['toward']}, questions moved without a gold"
                 f" {len(found['moved_questions'])}"
             )
+            print(f"  moved, matched gold: {found['moved_matched']}")
             for case, c in found["by_case"].items():
-                if c["away"] or c["toward"] or case in found["moved_questions"]:
-                    print(f"  {case}: {c['away']} away, {c['toward']} toward")
+                if c["away"] or c["toward"] or c["matched"] or case in found["moved_questions"]:
+                    print(
+                        f"  {case}: {c['away']} away, {c['toward']} toward,"
+                        f" {c['matched']} moved and matched gold"
+                    )
                     print(f"    before {', '.join(c['base'])}")
                     print(f"    after  {', '.join(c['candidate'])}")
         bad, reasons = verdict(measured, args.share)
