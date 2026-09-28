@@ -47,6 +47,8 @@ def tests_for(paths: list[str], root: Path = ROOT) -> list[str]:
 
 
 def main() -> int:
+    # Said every time: a hook a hooks path stopped reaching would be silent otherwise.
+    print("precommit ran", flush=True)
     paths = staged()
     if not paths:
         return 0
