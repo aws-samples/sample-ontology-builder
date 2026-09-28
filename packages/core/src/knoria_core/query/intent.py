@@ -8,6 +8,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from knoria_core.knowledge.model import MODEL, KnowledgeSnapshot
+from knoria_core.knowledge.names import metric_labels
 from knoria_core.query.spec import QuerySpec
 from knoria_core.untrusted import BLOCK
 
@@ -217,6 +218,8 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                 "columns": columns,
             }
         )
+    # Several metrics of one label are shown with their tables (knowledge/names.py).
+    shown = metric_labels(snapshot)
     valid = [m for m in snapshot.metrics if m.status == "valid"]
     roles = {t.id: t.role for t in snapshot.tables}
     # One figure defined on several tables (a payer count on the payments and on a daily
@@ -227,7 +230,7 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
     metrics = [
         {
             "id": m.id,
-            "label": m.label,
+            "label": shown[m.id],
             "synonyms": m.synonyms,
             "table": m.table,
             "table_role": roles.get(m.table, ""),
