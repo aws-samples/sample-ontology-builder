@@ -1,0 +1,905 @@
+"""Does a prompt or tool-schema change make the model answer worse? The same questions are
+asked, several times each, with the base ref's prompts and with this tree's, and what the
+answers do is counted without running any SQL.
+
+The model smoke asks whether the model accepts each request; a request it accepts can
+still be read worse (a direct-path catalog telling a partition's measured distance made
+the model read an event table on its newest partition alone in 7-8 of 12 answers, 0
+before). Here each answer path whose request differs between the base (the merge-base of
+`main` by default) and the working tree is asked on a synthetic warehouse (the fixture
+under packages/api/tests/fixtures/prompt_ab) or, for a local run, on a knowledge snapshot
+and eval questions given. The base's knoria_core is its own files, taken from git into a
+temporary folder and imported in a subprocess; the candidate is this tree's. What is
+counted per answer:
+
+- direct: invalid (no answer in shape), refused, SQL that does not parse, SQL naming a
+  table or column not in the catalog, SQL reading a dated-partition table on one
+  partition equality and no range (its newest partition alone);
+- intent: invalid, refused, asked back, specs compile_spec refuses; which measures it
+  chose (a published metric, a raw aggregate, a derived figure);
+- sparql: invalid, refused, SPARQL that does not parse;
+- review: a right answer doubted, a wrong one passed;
+- interpret: invalid, a name left empty or its description again; role changes.
+
+WORSE when a bad count rises by more than max(1, 10% of a path's runs); the exit is then
+1. A JSON report goes to docs/local/prompt-ab/<UTC>-<HEAD>.json (gitignored).
+
+    mise run prompt-ab [-- --runs 3 --paths direct --snapshot S.json --cases Q.jsonl]
+"""
+
+import argparse
+import contextlib
+import copy
+import io
+import json
+import os
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from collections import Counter
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+
+import sqlglot
+from sqlglot import exp
+
+ROOT = Path(__file__).resolve().parents[1]
+CORE = "packages/core/src"
+FIXTURES = ROOT / "packages" / "api" / "tests" / "fixtures" / "prompt_ab"
+FIXTURE_SNAPSHOT = FIXTURES / "snapshot.json"
+FIXTURE_CASES = FIXTURES / "cases.json"
+REPORTS = ROOT / "docs" / "local" / "prompt-ab"
+MODEL = "global.anthropic.claude-sonnet-5"
+
+PATHS = ("intent", "direct", "sparql", "review", "interpret")
+# The files whose change can change what a path sends: a staged diff in one is the commit
+# hook's cue to ask for a run.
+PROMPT_FILES = {
+    "packages/core/src/knoria_core/query/intent.py": "intent",
+    "packages/core/src/knoria_core/query/spec.py": "intent",
+    "packages/core/src/knoria_core/query/direct.py": "direct",
+    "packages/core/src/knoria_core/query/sparql.py": "sparql",
+    "packages/core/src/knoria_core/query/review.py": "review",
+    "packages/core/src/knoria_core/analysis/interpret.py": "interpret",
+}
+# Per path: the counts a rise in is worse, then the ones only shown.
+BAD = {
+    "intent": ("invalid", "refused", "asked", "compile_error"),
+    "direct": ("invalid", "refused", "unparsed", "unknown_names", "newest_only"),
+    "sparql": ("invalid", "refused", "unparsed"),
+    "review": ("invalid", "doubted", "missed"),
+    "interpret": ("invalid", "unnamed"),
+}
+INFO = {
+    "intent": ("answered", "metric_measures", "raw_measures", "derived_measures"),
+    "direct": ("answered",),
+    "sparql": ("answered",),
+    "review": ("doubts",),
+    "interpret": ("role_changes", "issues"),
+}
+SHARE = 0.1
+
+
+# What the SQL an answer wrote does, read structurally.
+
+
+def _parsed(sql: str) -> exp.Expr | None:
+    if not sql.strip():
+        return None
+    try:
+        tree = sqlglot.parse_one(sql, dialect="trino")
+    except sqlglot.errors.SqlglotError:
+        return None
+    return tree if isinstance(tree, exp.Query) else None
+
+
+def parses(sql: str) -> bool:
+    return _parsed(sql) is not None
+
+
+def _outside_queries(node: exp.Expr) -> Iterator[exp.Expr]:
+    """The nodes of `node`, not those of a query nested in it."""
+    return node.walk(prune=lambda n: n is not node and isinstance(n, exp.Subquery | exp.Query))
+
+
+def _conditions(select: exp.Expr) -> list[exp.Expr]:
+    found = []
+    if (where := select.args.get("where")) is not None:
+        found.append(where.this)
+    for join in select.args.get("joins") or []:
+        if (on := join.args.get("on")) is not None:
+            found.append(on)
+    return found
+
+
+def _bound(column: exp.Column, root: exp.Expr) -> str:
+    """How the predicate holding `column` bounds it: "pin" (equal to one value), "range"
+    (a range or several values) or "" (anything else: a join, a function around it)."""
+    child: exp.Expr = column
+    parent = column.parent
+    while parent is not None and child is not root:
+        if isinstance(parent, exp.And | exp.Or | exp.Not | exp.Where):
+            return ""
+        if isinstance(parent, exp.EQ):
+            other = parent.expression if parent.this is child else parent.this
+            joined = any(isinstance(n, exp.Column) for n in _outside_queries(other))
+            return "" if joined else "pin"
+        if isinstance(parent, exp.In):
+            if parent.this is not child:
+                return ""
+            one = parent.args.get("query") is not None or len(parent.expressions) == 1
+            return "pin" if one else "range"
+        if isinstance(parent, exp.GT | exp.GTE | exp.LT | exp.LTE | exp.Between):
+            return "range"
+        child, parent = parent, parent.parent
+    return ""
+
+
+def newest_only(sql: str, partitioned: dict[str, str]) -> list[str]:
+    """The dated-partition tables (id -> partition key) some read of which holds one
+    equality on the key and no range on it: the newest partition, or any one, alone."""
+    tree = _parsed(sql)
+    if tree is None:
+        return []
+    keys = {t.lower(): k.lower() for t, k in partitioned.items()}
+    found = set()
+    for table in tree.find_all(exp.Table):
+        table_id = f"{table.db}.{table.name}".lower()
+        key = keys.get(table_id)
+        select = table.parent_select
+        if not key or select is None:
+            continue
+        alias = table.alias_or_name.lower()
+        bounds = set()
+        for condition in _conditions(select):
+            for node in _outside_queries(condition):
+                if not isinstance(node, exp.Column) or node.name.lower() != key:
+                    continue
+                if node.table and node.table.lower() != alias:
+                    continue
+                bounds.add(_bound(node, condition))
+        if "pin" in bounds and "range" not in bounds:
+            found.add(table_id)
+    return sorted(found)
+
+
+def unknown_names(sql: str, columns: dict[str, set[str]]) -> list[str]:
+    """Tables and columns the SQL names that the catalog (table id -> columns) does not
+    hold. Output aliases, CTEs and subqueries' own columns are the SQL's own names."""
+    tree = _parsed(sql)
+    if tree is None:
+        return []
+    known = {t.lower(): {c.lower() for c in cs} for t, cs in columns.items()}
+    ctes = {c.alias_or_name.lower() for c in tree.find_all(exp.CTE)}
+    said: set[str] = set()
+    aliases: dict[str, set[str]] = {}
+    for table in tree.find_all(exp.Table):
+        if not table.name:
+            continue
+        if not table.db:
+            if table.name.lower() not in ctes:
+                said.add(f"table {table.name.lower()}")
+            continue
+        table_id = f"{table.db}.{table.name}".lower()
+        if table_id not in known:
+            said.add(f"table {table_id}")
+            continue
+        aliases.setdefault(table.alias_or_name.lower(), set()).add(table_id)
+    own = {a.alias.lower() for a in tree.find_all(exp.Alias)}
+    own |= {c.name.lower() for a in tree.find_all(exp.TableAlias) for c in a.columns}
+    own |= {p.name.lower() for f in tree.find_all(exp.Lambda) for p in f.expressions}
+    anywhere = set().union(*known.values()) if known else set()
+    for column in tree.find_all(exp.Column):
+        if isinstance(column.this, exp.Star):
+            continue
+        name = column.name.lower()
+        qualifier = column.table.lower()
+        if qualifier:
+            tables = aliases.get(qualifier)
+            if tables and not any(name in known[t] for t in tables):
+                said.add(f"column {sorted(tables)[0]}.{name}")
+            continue
+        if name not in anywhere and name not in own:
+            said.add(f"column {name}")
+    return sorted(said)
+
+
+def unnamed(meaning: Any) -> tuple[list[str], list[str]]:
+    """What an interpretation leaves unnamed (an empty label) and names by its
+    description again: the table and each column, as the model answered."""
+    names = [("table", meaning.label, meaning.description)]
+    names += [(c.column, c.label, c.description) for c in meaning.columns]
+    empty = [what for what, label, _ in names if not label.strip()]
+    described = [what for what, label, said in names if label.strip() and label == said]
+    return empty, described
+
+
+# The verdict.
+
+
+def limit(runs: int, share: float = SHARE) -> float:
+    """How far a bad count may rise before it is worse: one run, or a share of the runs."""
+    return max(1, round(share * runs, 6))
+
+
+def worse(base: int, candidate: int, runs: int, share: float = SHARE) -> bool:
+    return candidate - base > limit(runs, share)
+
+
+def verdict(measured: dict[str, dict[str, Any]], share: float = SHARE) -> tuple[bool, list[str]]:
+    """measured: path -> {runs, base: {metric: count}, candidate: {metric: count}}."""
+    reasons = []
+    for path, found in measured.items():
+        runs = found["runs"]
+        for metric in BAD[path]:
+            before = found["base"].get(metric, 0)
+            after = found["candidate"].get(metric, 0)
+            if worse(before, after, runs, share):
+                reasons.append(
+                    f"{path} {metric} {before} -> {after} (limit {limit(runs, share):g})"
+                )
+    return bool(reasons), reasons
+
+
+def _same(request: dict[str, Any]) -> str:
+    kept = {k: v for k, v in request.items() if k != "modelId"}
+    return json.dumps(kept, sort_keys=True, ensure_ascii=False, default=str)
+
+
+def changed_paths(base: dict[str, list[Any]], candidate: dict[str, list[Any]]) -> list[str]:
+    """The paths whose requests (system prompt, catalog, tool schema, messages) differ."""
+    changed = []
+    for path in sorted(set(base) | set(candidate)):
+        before = [_same(r) for r in base.get(path, [])] if path in base else None
+        after = [_same(r) for r in candidate.get(path, [])] if path in candidate else None
+        if before != after:
+            changed.append(path)
+    return changed
+
+
+def role_changes(base: list[dict[str, Any]], candidate: list[dict[str, Any]]) -> tuple[int, int]:
+    """Runs whose roles (the table's and each column's) differ from the base's most
+    common ones for the same table: base's own spread, then the candidate's."""
+    usual = {}
+    for case in dict.fromkeys(r["case"] for r in base):
+        seen = Counter(r["roles"] for r in base if r["case"] == case and r.get("roles"))
+        if seen:
+            usual[case] = seen.most_common(1)[0][0]
+
+    def off(runs: list[dict[str, Any]]) -> int:
+        return sum(
+            1
+            for r in runs
+            if r.get("roles") and r["case"] in usual and r["roles"] != usual[r["case"]]
+        )
+
+    return off(base), off(candidate)
+
+
+# Inputs, requests and the reading of answers: run inside a worker whose knoria_core is
+# one side's (the imports are in the functions for that).
+
+
+@dataclass
+class Inputs:
+    snapshot: Any
+    today: date
+    questions: list[dict[str, Any]]
+    reviews: list[dict[str, Any]] = field(default_factory=list)
+    tables: list[dict[str, Any]] = field(default_factory=list)
+
+    def cases(self, path: str) -> list[dict[str, Any]]:
+        if path == "review":
+            return self.reviews
+        if path == "interpret":
+            return self.tables
+        return self.questions
+
+
+def read_cases(cases: Path, questions: Path | None = None, limit: int | None = None) -> dict:
+    """The fixture's cases, its questions replaced by eval questions (JSONL with
+    `question`, and `id`) when given; at most `limit` questions."""
+    found = json.loads(cases.read_text(encoding="utf-8"))
+    if questions is not None:
+        lines = [json.loads(line) for line in questions.read_text(encoding="utf-8").splitlines()]
+        found["questions"] = [
+            {"id": q.get("id") or f"q{i}", "question": q["question"]}
+            for i, q in enumerate(lines)
+            if q.get("question")
+        ]
+    if limit:
+        found["questions"] = found["questions"][:limit]
+    return found
+
+
+def load_inputs(
+    snapshot: Path,
+    cases: Path,
+    questions: Path | None = None,
+    limit: int | None = None,
+    today: str | None = None,
+) -> Inputs:
+    from knoria_core.knowledge import model
+
+    data = json.loads(snapshot.read_text(encoding="utf-8"))
+    data = data.get("snapshot", data) if "tables" not in data else data
+    known = model.KnowledgeSnapshot.model_validate(data, context=getattr(model, "STORED", None))
+    found = read_cases(cases, questions, limit)
+    return Inputs(
+        snapshot=known,
+        today=date.fromisoformat(today or found["today"]),
+        questions=found["questions"],
+        reviews=found.get("reviews", []),
+        tables=found.get("interpret", []),
+    )
+
+
+EMPTY = {"output": {"message": {"role": "assistant", "content": []}}, "usage": {}}
+
+
+class Recorder:
+    """A Converse client that keeps each request and answers with no content."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    def converse(self, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append(copy.deepcopy(kwargs))
+        return copy.deepcopy(EMPTY) | {"stopReason": "end_turn"}
+
+
+class Replay:
+    """A Converse client answering with one response: the path reads it its own way."""
+
+    def __init__(self, response: dict[str, Any]) -> None:
+        self.response = response
+
+    def converse(self, **_: Any) -> dict[str, Any]:
+        return copy.deepcopy(self.response)
+
+
+def _review_read(case: dict[str, Any], inputs: Inputs) -> dict[str, Any]:
+    from knoria_core.query import review
+    from knoria_core.query.spec import QuerySpec
+
+    if not case.get("spec"):
+        return {}
+    return review.read_of(QuerySpec.model_validate(case["spec"]), inputs.snapshot)
+
+
+def _interpreted(case: dict[str, Any]) -> tuple[Any, Any]:
+    from knoria_core.analysis.profile import TableProfile
+    from knoria_core.sources.catalog import Table
+
+    return Table.model_validate(case["table"]), TableProfile.model_validate(case["profile"])
+
+
+def ask(path: str, case: dict[str, Any], inputs: Inputs, client: Any, model: str) -> Any:
+    """The path's own call for one case, with `client` as its model."""
+    from knoria_core.analysis import interpret
+    from knoria_core.query import direct, intent, review, sparql
+
+    snapshot, today = inputs.snapshot, inputs.today
+    if path == "intent":
+        return intent.to_spec(case["question"], snapshot, client, model, today)
+    if path == "direct":
+        return direct.write_sql(case["question"], snapshot, client, model, today)
+    if path == "sparql":
+        return sparql.to_sparql(case["question"], snapshot, client, model, today)
+    if path == "review":
+        return review.review(
+            case["question"],
+            _review_read(case, inputs),
+            case["sql"],
+            case.get("notes", []),
+            case["columns"],
+            case["rows"],
+            client=client,
+            model_id=model,
+        )
+    table, profile = _interpreted(case)
+    return interpret.interpret(
+        table, profile, [], {}, interpret.bedrock_invoke(client, model), model
+    )
+
+
+def request(path: str, case: dict[str, Any], inputs: Inputs) -> dict[str, Any]:
+    """The first request the path sends for the case, as it sends it."""
+    recorder = Recorder()
+    # An empty answer is not one every path can finish on.
+    with contextlib.suppress(Exception):
+        ask(path, case, inputs, recorder, "prompt-ab")
+    if not recorder.calls:
+        raise RuntimeError(f"{path} sent no request for {case.get('id')}")
+    return recorder.calls[0]
+
+
+def requests(inputs: Inputs, paths: tuple[str, ...] | list[str]) -> dict[str, list[dict]]:
+    return {p: [request(p, c, inputs) for c in inputs.cases(p)] for p in paths}
+
+
+def _tool_input(response: dict[str, Any]) -> Any:
+    blocks = response.get("output", {}).get("message", {}).get("content", [])
+    tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
+    return None if tool is None else tool.get("input")
+
+
+def _partitioned(snapshot: Any) -> dict[str, str]:
+    return {
+        f"{t.database}.{t.name}": t.temporal_partition_keys[0]
+        for t in snapshot.tables
+        if t.role != "snapshot" and t.temporal_partition_keys
+    }
+
+
+def _read_intent(case: dict, response: dict, inputs: Inputs, model: str, out: dict) -> None:
+    from knoria_core.query import intent
+    from knoria_core.query.compiler import compile_spec
+
+    try:
+        spec, _ = intent.to_spec(
+            case["question"], inputs.snapshot, Replay(response), model, inputs.today
+        )
+    except intent.IntentError as error:
+        out["invalid"] = 1
+        out["detail"]["error"] = str(error)[:400]
+        return
+    out["detail"]["spec"] = spec.model_dump(mode="json", exclude_defaults=True)
+    if not spec.answerable:
+        out["asked" if spec.clarify else "refused"] = 1
+        return
+    out["answered"] = 1
+    chosen = []
+    for measure in spec.measures:
+        if measure.metric:
+            out["metric_measures"] += 1
+            chosen.append(f"metric {measure.metric}")
+        elif measure.derive:
+            out["derived_measures"] += 1
+            chosen.append(f"derive {measure.derive.op}")
+        else:
+            out["raw_measures"] += 1
+            chosen.append(f"{measure.aggregation}({measure.table}.{measure.column or '*'})")
+    out["detail"]["measures"] = chosen
+    out["detail"]["dimensions"] = [
+        f"{d.table}.{d.column}" + (f"/{d.time_grain}" if d.time_grain else "")
+        for d in spec.dimensions
+    ]
+    try:
+        from knoria_core.query.settle import settle
+    except ImportError:  # a base from before specs were settled
+
+        def settle(_: Any, spec: Any) -> Any:
+            return spec
+
+    try:
+        compile_spec(inputs.snapshot, settle(inputs.snapshot, spec))
+    except Exception as error:
+        out["compile_error"] = 1
+        out["detail"]["compile_error"] = str(error)[:400]
+
+
+def _read_direct(case: dict, response: dict, inputs: Inputs, model: str, out: dict) -> None:
+    from knoria_core.query import direct
+
+    try:
+        written, _ = direct.write_sql(
+            case["question"], inputs.snapshot, Replay(response), model, inputs.today
+        )
+    except direct.DirectError as error:
+        out["invalid"] = 1
+        out["detail"]["error"] = str(error)[:400]
+        return
+    out["detail"]["reason"] = written.reason
+    if not written.answerable:
+        out["refused"] = 1
+        return
+    out["answered"] = 1
+    sql = written.sql.strip().rstrip(";")
+    out["detail"]["sql"] = sql
+    if not parses(sql):
+        out["unparsed"] = 1
+        return
+    catalog = {
+        t["table"]: {c["name"] for c in t["columns"]}
+        for t in direct.catalog(inputs.snapshot)["tables"]
+    }
+    pinned = newest_only(sql, _partitioned(inputs.snapshot))
+    unknown = unknown_names(sql, catalog)
+    out["newest_only"] = int(bool(pinned))
+    out["unknown_names"] = int(bool(unknown))
+    out["detail"] |= {"newest_only": pinned, "unknown_names": unknown}
+
+
+def _read_sparql(case: dict, response: dict, inputs: Inputs, model: str, out: dict) -> None:
+    from rdflib.plugins.sparql import prepareQuery
+
+    from knoria_core.query import sparql
+
+    found = _tool_input(response)
+    try:
+        answer = sparql.SparqlAnswer.model_validate(found)
+    except Exception as error:
+        out["invalid"] = 1
+        out["detail"]["error"] = str(error)[:400]
+        return
+    out["detail"] |= {"reason": answer.reason, "sparql": answer.sparql}
+    if not answer.answerable:
+        out["refused"] = 1
+        return
+    out["answered"] = 1
+    try:
+        prepareQuery(answer.sparql)
+    except Exception as error:  # the parser raises several kinds
+        out["unparsed"] = 1
+        out["detail"]["error"] = str(error)[:400]
+
+
+def _read_review(case: dict, response: dict, inputs: Inputs, model: str, out: dict) -> None:
+    from knoria_core.query import review
+
+    if _tool_input(response) is None:
+        out["invalid"] = 1
+        return
+    found, _ = review.review(
+        case["question"],
+        _review_read(case, inputs),
+        case["sql"],
+        case.get("notes", []),
+        case["columns"],
+        case["rows"],
+        client=Replay(response),
+        model_id=model,
+    )
+    doubt = not found.answers
+    out["doubts"] = int(doubt)
+    out["doubted"] = int(doubt and case["answers"])
+    out["missed"] = int(not doubt and not case["answers"])
+    out["detail"]["problem"] = found.problem
+
+
+def _read_interpret(case: dict, response: dict, inputs: Inputs, model: str, out: dict) -> None:
+    from knoria_core.analysis import interpret
+
+    table, profile = _interpreted(case)
+    prompt = interpret.evidence(table, profile, [], {})
+    result = interpret._attempt(table, profile, prompt, lambda _: response, model)
+    if result.status != "interpreted" or result.interpretation is None:
+        out["invalid"] = 1
+        out["detail"]["error"] = result.error[:400]
+        return
+    meaning = result.interpretation
+    empty, described = unnamed(meaning)
+    out["unnamed"] = int(bool(empty or described))
+    out["issues"] = len(result.issues)
+    out["roles"] = f"{meaning.role}|" + ",".join(
+        f"{c.column}:{c.role}" for c in sorted(meaning.columns, key=lambda c: c.column)
+    )
+    out["detail"] |= {"label": meaning.label, "unnamed": empty, "described": described}
+
+
+READERS: dict[str, Callable[[dict, dict, Inputs, str, dict], None]] = {
+    "intent": _read_intent,
+    "direct": _read_direct,
+    "sparql": _read_sparql,
+    "review": _read_review,
+    "interpret": _read_interpret,
+}
+
+
+def read_answer(
+    path: str, case: dict[str, Any], response: dict[str, Any], inputs: Inputs, model: str
+) -> dict[str, Any]:
+    """The counts of one answer (each 0 or 1 but the measure counts), and its detail."""
+    out: dict[str, Any] = dict.fromkeys(BAD[path] + INFO[path], 0) | {"detail": {}}
+    try:
+        READERS[path](case, response, inputs, model, out)
+    except Exception as error:  # an answer the path cannot read at all
+        out["invalid"] = 1
+        out["detail"]["error"] = f"{type(error).__name__}: {error}"[:400]
+    return out
+
+
+def _client(workers: int) -> Any:
+    import boto3
+    from botocore.config import Config
+
+    config = Config(
+        read_timeout=300,
+        max_pool_connections=workers,
+        retries={"max_attempts": 8, "mode": "adaptive"},
+    )
+    return boto3.Session().client("bedrock-runtime", config=config)
+
+
+def measure(
+    inputs: Inputs, paths: list[str], runs: int, model: str, workers: int
+) -> list[dict[str, Any]]:
+    """Each case of each path asked `runs` times, its answers read."""
+    client = _client(workers)
+    jobs = [
+        (path, case, run, request(path, case, inputs))
+        for path in paths
+        for case in inputs.cases(path)
+        for run in range(runs)
+    ]
+
+    def one(job: tuple[str, dict, int, dict]) -> dict[str, Any]:
+        path, case, run, sent = job
+        head = {"path": path, "case": case.get("id", ""), "run": run}
+        try:
+            response = client.converse(**(sent | {"modelId": model}))
+        except Exception as error:
+            out = dict.fromkeys(BAD[path] + INFO[path], 0) | {"invalid": 1}
+            return head | out | {"detail": {"error": str(error)[:400]}}
+        return head | read_answer(path, case, response, inputs, model)
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(one, jobs))
+
+
+def worker(args: argparse.Namespace) -> int:
+    import knoria_core
+
+    inputs = load_inputs(
+        Path(args.snapshot),
+        Path(args.cases),
+        Path(args.questions) if args.questions else None,
+        args.limit,
+        args.today,
+    )
+    paths = [p for p in args.paths.split(",") if p]
+    if args.mode == "requests":
+        found: dict[str, Any] = {}
+        for path in paths:
+            try:
+                found[path] = requests(inputs, [path])[path]
+            except (
+                Exception
+            ) as error:  # a side that cannot build the path differs from one that can
+                found[path] = [{"error": f"{type(error).__name__}: {error}"}]
+        out: dict[str, Any] = {"requests": found}
+    else:
+        out = {"runs": measure(inputs, paths, args.runs, args.model, args.workers)}
+    out["core"] = str(Path(knoria_core.__file__).parent)
+    Path(args.out).write_text(json.dumps(out, ensure_ascii=False, default=str), encoding="utf-8")
+    return 0
+
+
+# The two sides, run and compared.
+
+
+def git(*args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=ROOT, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def base_core(sha: str, into: Path) -> Path:
+    """The base's knoria_core sources, from git, in `into`."""
+    archive = subprocess.run(
+        ["git", "archive", "--format=tar", sha, CORE], cwd=ROOT, capture_output=True, check=True
+    ).stdout
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        tar.extractall(into, filter="data")
+    return into / CORE
+
+
+@dataclass
+class Side:
+    name: str
+    core: Path
+
+
+def run_sides(sides: list[Side], mode: str, common: list[str], folder: Path) -> dict[str, dict]:
+    """The worker on each side at once; each side's JSON output."""
+    started = {}
+    for side in sides:
+        out = folder / f"{side.name}-{mode}.json"
+        env = os.environ | {"PYTHONPATH": str(side.core)}
+        command = [sys.executable, str(Path(__file__).resolve()), "_worker", "--mode", mode]
+        started[side.name] = (
+            subprocess.Popen([*command, *common, "--out", str(out)], cwd=ROOT, env=env),
+            out,
+        )
+    results = {}
+    for name, (process, out) in started.items():
+        if process.wait():
+            raise SystemExit(f"prompt-ab: the {name} worker failed ({mode})")
+        results[name] = json.loads(out.read_text(encoding="utf-8"))
+    return results
+
+
+def totals(path: str, base: list[dict], candidate: list[dict]) -> dict[str, Any]:
+    metrics = BAD[path] + INFO[path]
+
+    def summed(runs: list[dict]) -> dict[str, int]:
+        return {m: sum(int(r.get(m, 0)) for r in runs) for m in metrics}
+
+    found = {"runs": len(candidate), "base": summed(base), "candidate": summed(candidate)}
+    if path == "interpret":
+        found["base"]["role_changes"], found["candidate"]["role_changes"] = role_changes(
+            base, candidate
+        )
+    by_case: dict[str, dict[str, list[int]]] = {}
+    for side, runs in (("base", base), ("candidate", candidate)):
+        for r in runs:
+            counts = by_case.setdefault(r["case"], {m: [0, 0] for m in BAD[path]})
+            for m in BAD[path]:
+                counts[m][side == "candidate"] += int(r.get(m, 0))
+    found["by_case"] = by_case
+    return found
+
+
+def show(measured: dict[str, dict[str, Any]], share: float) -> None:
+    for path, found in measured.items():
+        runs = found["runs"]
+        print(f"\n{path} ({runs} runs a side, limit {limit(runs, share):g})")
+        print(f"  {'':18} {'base':>5} {'cand':>5}")
+        for metric in BAD[path] + INFO[path]:
+            before, after = found["base"].get(metric, 0), found["candidate"].get(metric, 0)
+            bad = metric in BAD[path]
+            mark = "  WORSE" if bad and worse(before, after, runs, share) else ""
+            print(f"  {metric + ('' if bad else ' (info)'):18} {before:>5} {after:>5}{mark}")
+            if mark:
+                for case, counts in found["by_case"].items():
+                    b, c = counts[metric]
+                    if b or c:
+                        print(f"      {case}: {b} -> {c}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--base", default="main", help="the ref compared against (its merge-base)")
+    parser.add_argument("--runs", type=int, default=3, help="times each case is asked, a side")
+    parser.add_argument("--paths", default="", help="comma-separated paths, run changed or not")
+    parser.add_argument("--model", default=os.environ.get("KNORIA_LLM_MODEL_ID", MODEL))
+    parser.add_argument("--share", type=float, default=SHARE, help="a rise's limit, of the runs")
+    parser.add_argument("--max-calls", type=int, default=180, help="model calls a run may make")
+    parser.add_argument("--snapshot", help="a local knowledge snapshot (JSON), with --cases")
+    parser.add_argument("--cases", help="local eval questions (JSONL with `question`)")
+    parser.add_argument("--limit", type=int, help="at most this many questions")
+    parser.add_argument("--today", help="the date the questions are asked on (YYYY-MM-DD)")
+    parser.add_argument("--workers", type=int, default=6, help="model calls at once, a side")
+    args = parser.parse_args()
+    if bool(args.snapshot) != bool(args.cases):
+        parser.error("--snapshot and --cases go together")
+    unknown = [p for p in args.paths.split(",") if p and p not in PATHS]
+    if unknown:
+        parser.error(f"unknown paths {unknown}; the paths are {', '.join(PATHS)}")
+
+    started = time.monotonic()
+    head = git("rev-parse", "HEAD")
+    base = git("merge-base", args.base, "HEAD")
+    snapshot = Path(args.snapshot).resolve() if args.snapshot else FIXTURE_SNAPSHOT
+    common = ["--snapshot", str(snapshot), "--cases", str(FIXTURE_CASES), "--model", args.model]
+    if args.cases:
+        common += ["--questions", str(Path(args.cases).resolve())]
+    if args.limit:
+        common += ["--limit", str(args.limit)]
+    if args.today:
+        common += ["--today", args.today]
+    report: dict[str, Any] = {
+        "head": head,
+        "base": base,
+        "base_ref": args.base,
+        "dirty": bool(git("status", "--porcelain")),
+        "model": args.model,
+        "inputs": {"snapshot": str(snapshot), "cases": args.cases or str(FIXTURE_CASES)},
+        "compared": list(PATHS),
+        # The content each prompt module was measured on (git blobs): the commit hook's
+        # sign that the change it commits was measured.
+        "files": {f: git("hash-object", f) for f in PROMPT_FILES},
+    }
+    with tempfile.TemporaryDirectory(prefix="prompt-ab-") as temp:
+        folder = Path(temp)
+        sides = [Side("base", base_core(base, folder / "base")), Side("candidate", ROOT / CORE)]
+        built = run_sides(sides, "requests", [*common, "--paths", ",".join(PATHS)], folder)
+        changed = changed_paths(built["base"]["requests"], built["candidate"]["requests"])
+        chosen = [p for p in args.paths.split(",") if p] or changed
+        report |= {
+            "changed": changed,
+            "paths": chosen,
+            "cores": {s: built[s]["core"] for s in built},
+        }
+        print(f"prompt-ab: {head[:12]} against {args.base} ({base[:12]}), model {args.model}")
+        if not chosen:
+            print(f"no prompt changed ({', '.join(PATHS)} compared)")
+            write(report | {"verdict": "no prompt changed", "calls": 0})
+            return 0
+        print(f"changed: {', '.join(changed) or 'none'}; asking: {', '.join(chosen)}")
+        cases = read_cases(FIXTURE_CASES, Path(args.cases) if args.cases else None, args.limit)
+        count = {
+            "review": len(cases.get("reviews", [])),
+            "interpret": len(cases.get("interpret", [])),
+        }
+        per_run = sum(count.get(p, len(cases["questions"])) for p in chosen) * 2
+        runs = min(args.runs, args.max_calls // per_run) if per_run else 0
+        if runs < 1:
+            print(
+                f"prompt-ab: {per_run} calls for one run a case, above --max-calls {args.max_calls}"
+            )
+            return 2
+        if runs < args.runs:
+            print(
+                f"runs lowered to {runs} a case: {args.runs} would make {per_run * args.runs} calls"
+            )
+        measured_runs = run_sides(
+            sides,
+            "run",
+            [
+                *common,
+                "--paths",
+                ",".join(chosen),
+                "--runs",
+                str(runs),
+                "--workers",
+                str(args.workers),
+            ],
+            folder,
+        )
+    measured = {
+        p: totals(
+            p,
+            [r for r in measured_runs["base"]["runs"] if r["path"] == p],
+            [r for r in measured_runs["candidate"]["runs"] if r["path"] == p],
+        )
+        for p in chosen
+    }
+    bad, reasons = verdict(measured, args.share)
+    seconds = round(time.monotonic() - started)
+    show(measured, args.share)
+    calls = per_run * runs
+    print(f"\n{calls} model calls, {seconds}s")
+    print(f"verdict: {'WORSE' if bad else 'OK'}" + (f" ({'; '.join(reasons)})" if bad else ""))
+    written = write(
+        report
+        | {
+            "verdict": "WORSE" if bad else "OK",
+            "reasons": reasons,
+            "runs_per_case": runs,
+            "share": args.share,
+            "calls": calls,
+            "seconds": seconds,
+            "measured": measured,
+            "answers": {s: measured_runs[s]["runs"] for s in measured_runs},
+        }
+    )
+    print(f"report: {written.relative_to(ROOT)}")
+    return 1 if bad else 0
+
+
+def write(report: dict[str, Any]) -> Path:
+    REPORTS.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    path = REPORTS / f"{stamp}-{report['head'][:12]}.json"
+    path.write_text(json.dumps(report, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    return path
+
+
+def _worker_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--mode", choices=["requests", "run"], required=True)
+    parser.add_argument("--snapshot", required=True)
+    parser.add_argument("--cases", required=True)
+    parser.add_argument("--questions")
+    parser.add_argument("--limit", type=int)
+    parser.add_argument("--today")
+    parser.add_argument("--paths", required=True)
+    parser.add_argument("--runs", type=int, default=1)
+    parser.add_argument("--model", default=MODEL)
+    parser.add_argument("--workers", type=int, default=6)
+    parser.add_argument("--out", required=True)
+    return parser.parse_args(argv)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["_worker"]:
+        sys.exit(worker(_worker_args(sys.argv[2:])))
+    sys.exit(main())

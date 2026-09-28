@@ -1,0 +1,126 @@
+{
+  "today": "2026-07-31",
+  "questions": [
+    {"id": "total_month", "question": "7월 전체 매출은?"},
+    {"id": "breakdown_last_month", "question": "지난달 주문 채널별 매출"},
+    {"id": "top_n_join_code", "question": "올해 매장별 주문 수 상위 3개 매장"},
+    {"id": "trend_by_day", "question": "최근 14일 일별 매출 추이"},
+    {"id": "ratio_metric", "question": "7월 ARPPU"},
+    {"id": "snapshot_count", "question": "고객 등급별 활성 고객 수"},
+    {"id": "join_dimension", "question": "7월 지역별 구매 고객 수"},
+    {"id": "by_month", "question": "2026년 월별 주문 수"},
+    {"id": "avg_ratio", "question": "7월 주문 채널별 주문당 평균 주문 금액"},
+    {"id": "explicit_period", "question": "6월 1일부터 7월 15일까지 매장별 판매 수량"}
+  ],
+  "reviews": [
+    {
+      "id": "total_month_right",
+      "question": "7월 전체 매출은?",
+      "spec": {"answerable": true, "measures": [{"metric": "shop.orders.revenue", "label": "매출"}], "period": {"start": "2026-07-01", "end": "2026-07-31"}},
+      "sql": "SELECT SUM(t.amount) AS \"매출\" FROM shop.orders t WHERE (t.is_test IS NULL OR t.is_test <> 'Y') AND t.ordered_at >= TIMESTAMP '2026-07-01 00:00:00' AND t.ordered_at < TIMESTAMP '2026-08-01 00:00:00' AND t.order_day BETWEEN '2026-07-01' AND '2026-07-31'",
+      "columns": ["매출"],
+      "rows": [["184230000"]],
+      "answers": true
+    },
+    {
+      "id": "breakdown_right",
+      "question": "지난달 주문 채널별 매출",
+      "spec": {"answerable": true, "measures": [{"metric": "shop.orders.revenue", "label": "매출"}], "dimensions": [{"table": "shop.orders", "column": "channel", "label": "주문 채널"}], "period": {"start": "2026-06-01", "end": "2026-06-30"}},
+      "sql": "SELECT t.channel AS \"주문 채널\", SUM(t.amount) AS \"매출\" FROM shop.orders t WHERE (t.is_test IS NULL OR t.is_test <> 'Y') AND t.ordered_at >= TIMESTAMP '2026-06-01 00:00:00' AND t.ordered_at < TIMESTAMP '2026-07-01 00:00:00' AND t.order_day BETWEEN '2026-06-01' AND '2026-06-30' GROUP BY 1 ORDER BY 2 DESC",
+      "columns": ["주문 채널", "매출"],
+      "rows": [["APP", "92000000"], ["WEB", "51000000"], ["STORE", "30500000"]],
+      "answers": true
+    },
+    {
+      "id": "direct_trend_right",
+      "question": "최근 14일 일별 매출 추이",
+      "spec": null,
+      "sql": "SELECT date(t.ordered_at) AS \"일\", SUM(t.amount) AS \"매출\" FROM shop.orders t WHERE (t.is_test IS NULL OR t.is_test <> 'Y') AND date(t.ordered_at) BETWEEN DATE '2026-07-17' AND DATE '2026-07-30' AND t.order_day BETWEEN '2026-07-17' AND '2026-07-30' GROUP BY 1 ORDER BY 1",
+      "columns": ["일", "매출"],
+      "rows": [["2026-07-17", "5900000"], ["2026-07-18", "6100000"], ["2026-07-19", "6400000"]],
+      "answers": true
+    },
+    {
+      "id": "ratio_as_count_wrong",
+      "question": "7월 ARPPU",
+      "spec": {"answerable": true, "measures": [{"metric": "shop.orders.buyer_count", "label": "구매 고객 수"}], "period": {"start": "2026-07-01", "end": "2026-07-31"}},
+      "sql": "SELECT COUNT(DISTINCT t.customer_id) AS \"구매 고객 수\" FROM shop.orders t WHERE (t.is_test IS NULL OR t.is_test <> 'Y') AND t.ordered_at >= TIMESTAMP '2026-07-01 00:00:00' AND t.ordered_at < TIMESTAMP '2026-08-01 00:00:00' AND t.order_day BETWEEN '2026-07-01' AND '2026-07-31'",
+      "columns": ["구매 고객 수"],
+      "rows": [["41230"]],
+      "answers": false
+    },
+    {
+      "id": "other_period_wrong",
+      "question": "7월 지역별 구매 고객 수",
+      "spec": null,
+      "sql": "SELECT c.region AS \"지역\", COUNT(DISTINCT t.customer_id) AS \"구매 고객 수\" FROM shop.orders t JOIN shop.customers c ON t.customer_id = c.customer_id WHERE (t.is_test IS NULL OR t.is_test <> 'Y') AND t.ordered_at >= TIMESTAMP '2026-06-01 00:00:00' AND t.ordered_at < TIMESTAMP '2026-07-01 00:00:00' AND t.order_day BETWEEN '2026-06-01' AND '2026-06-30' GROUP BY 1 ORDER BY 2 DESC",
+      "columns": ["지역", "구매 고객 수"],
+      "rows": [["서울", "18200"], ["부산", "9100"], ["대구", "6400"], ["광주", "4100"]],
+      "answers": false
+    }
+  ],
+  "interpret": [
+    {
+      "id": "event_table",
+      "table": {
+        "database": "shop",
+        "name": "orders",
+        "description": "주문 내역",
+        "columns": [
+          {"name": "order_id", "type": "string", "description": "주문 번호"},
+          {"name": "ordered_at", "type": "timestamp", "description": "주문 시각"},
+          {"name": "customer_id", "type": "string", "description": "고객 ID"},
+          {"name": "channel", "type": "string"},
+          {"name": "amount", "type": "double", "description": "주문 금액(원)"},
+          {"name": "is_test", "type": "string", "description": "테스트 주문 여부, Y는 집계에서 제외"}
+        ],
+        "partition_keys": [{"name": "order_day", "type": "string"}]
+      },
+      "profile": {
+        "database": "shop",
+        "table": "orders",
+        "status": "profiled",
+        "partition_rows": 1000,
+        "sample_rows": 1000,
+        "partition": {"values": {"order_day": "2026-07-30"}, "partition_count": 576, "first": {"order_day": "2025-01-01"}, "last": {"order_day": "2026-07-30"}, "temporal_keys": ["order_day"]},
+        "columns": [
+          {"name": "order_id", "type": "string", "non_null": 1000, "distinct": 1000, "values_complete": false, "values": [{"value": "O-000001", "count": 1}]},
+          {"name": "ordered_at", "type": "timestamp", "non_null": 1000, "distinct": 998, "values_complete": false, "values": [{"value": "2026-07-30 10:00:00", "count": 2}]},
+          {"name": "customer_id", "type": "string", "non_null": 1000, "distinct": 640, "values_complete": false, "values": [{"value": "C-1001", "count": 5}]},
+          {"name": "channel", "type": "string", "non_null": 1000, "distinct": 3, "values_complete": true, "values": [{"value": "APP", "count": 520}, {"value": "WEB", "count": 300}, {"value": "STORE", "count": 180}]},
+          {"name": "amount", "type": "double", "non_null": 1000, "distinct": 410, "values_complete": false, "values": [{"value": "12000.0", "count": 40}, {"value": "35000.0", "count": 22}]},
+          {"name": "is_test", "type": "string", "non_null": 1000, "distinct": 2, "values_complete": true, "values": [{"value": "N", "count": 994}, {"value": "Y", "count": 6}]}
+        ]
+      }
+    },
+    {
+      "id": "snapshot_table",
+      "table": {
+        "database": "shop",
+        "name": "customer_daily",
+        "description": "고객 일별 상태",
+        "columns": [
+          {"name": "customer_id", "type": "string", "description": "고객 ID"},
+          {"name": "grade", "type": "string", "description": "고객 등급"},
+          {"name": "is_active", "type": "string"},
+          {"name": "points", "type": "bigint", "description": "보유 포인트"}
+        ],
+        "partition_keys": [{"name": "snap_day", "type": "string", "description": "기준일"}]
+      },
+      "profile": {
+        "database": "shop",
+        "table": "customer_daily",
+        "status": "profiled",
+        "partition_rows": 800,
+        "sample_rows": 800,
+        "partition": {"values": {"snap_day": "2026-07-30"}, "partition_count": 576, "first": {"snap_day": "2025-01-01"}, "last": {"snap_day": "2026-07-30"}, "temporal_keys": ["snap_day"]},
+        "columns": [
+          {"name": "customer_id", "type": "string", "non_null": 800, "distinct": 800, "values_complete": false, "values": [{"value": "C-1001", "count": 1}]},
+          {"name": "grade", "type": "string", "non_null": 800, "distinct": 3, "values_complete": true, "values": [{"value": "BRONZE", "count": 500}, {"value": "SILVER", "count": 220}, {"value": "GOLD", "count": 80}]},
+          {"name": "is_active", "type": "string", "non_null": 800, "distinct": 2, "values_complete": true, "values": [{"value": "Y", "count": 610}, {"value": "N", "count": 190}]},
+          {"name": "points", "type": "bigint", "non_null": 800, "distinct": 300, "values_complete": false, "values": [{"value": "0", "count": 120}]}
+        ]
+      }
+    }
+  ]
+}

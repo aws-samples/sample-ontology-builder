@@ -1,0 +1,254 @@
+"""The prompt A/B's reading of the model's answers, offline: what it counts as a worse
+answer, when a rise in those is a WORSE verdict, and which paths' prompts changed."""
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parents[3] / "scripts"))
+try:
+    import prompt_ab
+finally:
+    sys.path.pop(0)
+
+PARTITIONED = {"shop.orders": "order_day"}
+COLUMNS = {
+    "shop.orders": {"order_day", "ordered_at", "customer_id", "amount", "channel"},
+    "shop.customers": {"customer_id", "region"},
+}
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT SUM(t.amount) FROM shop.orders t WHERE t.order_day = '2026-07-30'",
+        'SELECT SUM(t0."amount") FROM "shop"."orders" AS t0 WHERE t0."order_day" = \'2026-07-30\'',
+        "SELECT SUM(amount) FROM shop.orders "
+        "WHERE order_day = (SELECT MAX(order_day) FROM shop.orders)",
+        "SELECT SUM(amount) FROM shop.orders WHERE order_day IN ('2026-07-30')",
+        "WITH o AS (SELECT * FROM shop.orders WHERE order_day = '2026-07-30') "
+        "SELECT SUM(amount) FROM o",
+        "SELECT c.region, COUNT(*) FROM shop.customers c JOIN shop.orders o "
+        "ON o.customer_id = c.customer_id AND o.order_day = '2026-07-30' GROUP BY 1",
+        "SELECT SUM(t.amount) FROM shop.orders t WHERE t.order_day = '2026-07-30' "
+        "AND t.ordered_at >= TIMESTAMP '2026-07-01 00:00:00'",
+    ],
+)
+def test_an_event_table_read_on_one_partition_equality_alone_is_newest_only(sql):
+    assert prompt_ab.newest_only(sql, PARTITIONED) == ["shop.orders"]
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT SUM(t.amount) FROM shop.orders t "
+        "WHERE t.order_day BETWEEN '2026-07-01' AND '2026-07-31'",
+        "SELECT SUM(t.amount) FROM shop.orders t "
+        "WHERE t.order_day >= '2026-07-01' AND t.order_day <= '2026-07-31'",
+        "SELECT SUM(amount) FROM shop.orders WHERE order_day IN ('2026-07-29', '2026-07-30')",
+        "SELECT SUM(t.amount) FROM shop.orders t "
+        "WHERE date_parse(t.order_day, '%Y-%m-%d') >= DATE '2026-07-01'",
+        # Reading every partition is no pin on the newest one.
+        "SELECT SUM(amount) FROM shop.orders",
+        # An equality to another table's column is a join, not a pinned day.
+        "SELECT COUNT(*) FROM shop.orders o JOIN shop.daily d ON o.order_day = d.snap_day "
+        "WHERE o.order_day >= '2026-07-01'",
+        # A snapshot table (not in the partitioned tables) is read on its newest day by rule.
+        "SELECT COUNT(*) FROM shop.customer_daily d WHERE d.snap_day = '2026-07-30'",
+    ],
+)
+def test_a_period_or_a_join_on_the_partition_key_is_not_newest_only(sql):
+    assert prompt_ab.newest_only(sql, PARTITIONED) == []
+
+
+def test_one_newest_only_read_among_two_reads_of_the_table_is_found():
+    sql = (
+        "SELECT a.x, b.y FROM (SELECT SUM(amount) x FROM shop.orders "
+        "WHERE order_day BETWEEN '2026-07-01' AND '2026-07-31') a CROSS JOIN "
+        "(SELECT SUM(amount) y FROM shop.orders WHERE order_day = '2026-07-30') b"
+    )
+    assert prompt_ab.newest_only(sql, PARTITIONED) == ["shop.orders"]
+
+
+def test_sql_that_does_not_parse_is_told_apart():
+    assert prompt_ab.parses("SELECT 1 FROM shop.orders")
+    assert not prompt_ab.parses("SELEC amount FROM WHERE")
+    assert not prompt_ab.parses("")
+
+
+def test_names_the_catalog_does_not_hold_are_found():
+    sql = (
+        "SELECT c.region, SUM(o.amount) AS revenue, SUM(o.discount) FROM shop.orders o "
+        "JOIN shop.customers c ON o.customer_id = c.customer_id "
+        "JOIN shop.stores s ON s.store_cd = o.store_cd GROUP BY 1 ORDER BY revenue"
+    )
+    assert prompt_ab.unknown_names(sql, COLUMNS) == [
+        "column shop.orders.discount",
+        "column shop.orders.store_cd",
+        "table shop.stores",
+    ]
+
+
+def test_output_aliases_ctes_and_subquery_columns_are_not_unknown_names():
+    sql = (
+        "WITH daily AS (SELECT date(ordered_at) AS day, SUM(amount) AS revenue FROM shop.orders "
+        "WHERE order_day >= '2026-07-01' GROUP BY 1) "
+        'SELECT d.day AS "일", d.revenue AS "매출" FROM daily d '
+        "JOIN (SELECT customer_id AS cid FROM shop.customers) x ON x.cid = x.cid "
+        'ORDER BY "매출" DESC'
+    )
+    assert prompt_ab.unknown_names(sql, COLUMNS) == []
+
+
+def test_an_unqualified_column_no_table_holds_is_an_unknown_name():
+    assert prompt_ab.unknown_names("SELECT SUM(price) FROM shop.orders", COLUMNS) == [
+        "column price"
+    ]
+
+
+def test_a_rise_above_one_run_or_a_tenth_of_the_runs_is_worse():
+    assert prompt_ab.limit(12) == 1.2
+    assert prompt_ab.limit(5) == 1
+    assert prompt_ab.limit(30) == 3
+    assert not prompt_ab.worse(0, 3, 30)
+    assert prompt_ab.worse(0, 4, 30)
+    assert not prompt_ab.worse(0, 1, 5)
+    assert prompt_ab.worse(0, 2, 5)
+    # A fall is never worse, however large.
+    assert not prompt_ab.worse(9, 0, 30)
+
+
+def test_the_verdict_is_worse_only_on_a_bad_metric_rising_past_its_limit():
+    measured = {
+        "direct": {
+            "runs": 30,
+            "base": {"newest_only": 0, "refused": 1, "answered": 29},
+            "candidate": {"newest_only": 8, "refused": 1, "answered": 20},
+        },
+        "review": {"runs": 15, "base": {"doubted": 1}, "candidate": {"doubted": 2}},
+    }
+    worse, reasons = prompt_ab.verdict(measured)
+    assert worse
+    assert reasons == ["direct newest_only 0 -> 8 (limit 3)"]
+    # An informational figure (answered) falling is no verdict of its own.
+    measured["direct"]["candidate"]["newest_only"] = 2
+    assert prompt_ab.verdict(measured) == (False, [])
+
+
+def test_a_path_whose_request_differs_is_changed_and_one_unchanged_is_not():
+    base = {"direct": [{"system": [{"text": "a"}]}], "sparql": [{"system": [{"text": "b"}]}]}
+    same = json.loads(json.dumps(base))
+    assert prompt_ab.changed_paths(base, same) == []
+    same["direct"][0]["system"][0]["text"] = "a, reworded"
+    assert prompt_ab.changed_paths(base, same) == ["direct"]
+    # A path the base does not have (a new one) is changed.
+    same["review"] = [{"system": []}]
+    assert prompt_ab.changed_paths(base, same) == ["direct", "review"]
+    # The model id asked for is no change of prompt.
+    other = json.loads(json.dumps(base))
+    other["sparql"][0]["modelId"] = "another"
+    assert prompt_ab.changed_paths(base, other) == []
+
+
+def test_every_answer_path_sends_one_request_per_case_on_the_fixture():
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    built = prompt_ab.requests(inputs, prompt_ab.PATHS)
+    assert sorted(built) == sorted(prompt_ab.PATHS)
+    assert len(built["direct"]) == len(inputs.questions) >= 8
+    assert len(built["review"]) == len(inputs.reviews)
+    assert len(built["interpret"]) == len(inputs.tables)
+    assert all(r["toolConfig"]["tools"] for rs in built.values() for r in rs)
+
+
+def test_a_partition_distance_put_back_into_the_direct_catalog_changes_the_direct_prompt_alone(
+    monkeypatch,
+):
+    from knoria_core.query import direct
+
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    base = prompt_ab.requests(inputs, prompt_ab.PATHS)
+    keyed = direct._partition
+
+    def with_distance(table):
+        found = keyed(table)
+        if found and table.partition_lag:
+            found["dates"] = {c: {"days_from_partition": [0, 0]} for c in table.partition_lag}
+        return found
+
+    monkeypatch.setattr(direct, "_partition", with_distance)
+    assert prompt_ab.changed_paths(base, prompt_ab.requests(inputs, prompt_ab.PATHS)) == ["direct"]
+
+
+def _tool(answer):
+    return {
+        "output": {"message": {"content": [{"toolUse": {"input": answer}}]}},
+        "stopReason": "tool_use",
+    }
+
+
+def test_a_direct_answer_is_read_for_newest_only_refusals_and_unknown_names():
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    case = inputs.questions[0]
+    pinned = {
+        "answerable": True,
+        "sql": 'SELECT SUM(t.amount) AS "매출" FROM shop.orders t '
+        "WHERE t.order_day = '2026-07-30'",
+    }
+    read = prompt_ab.read_answer("direct", case, _tool(pinned), inputs, "m")
+    assert read["newest_only"] == 1 and read["unknown_names"] == 0 and read["answered"] == 1
+    unknown = {"answerable": True, "sql": "SELECT SUM(price) FROM shop.nothing"}
+    read = prompt_ab.read_answer("direct", case, _tool(unknown), inputs, "m")
+    assert read["unknown_names"] == 1 and read["newest_only"] == 0
+    refused = prompt_ab.read_answer(
+        "direct", case, _tool({"answerable": False, "reason": "없음"}), inputs, "m"
+    )
+    assert refused["refused"] == 1
+    assert (
+        prompt_ab.read_answer(
+            "direct", case, {"output": {"message": {"content": []}}}, inputs, "m"
+        )["invalid"]
+        == 1
+    )
+
+
+def test_an_intent_answer_is_read_for_its_compile_errors_and_its_choice_of_measure():
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    case = inputs.questions[0]
+    metric = {
+        "answerable": True,
+        "measures": [{"metric": "shop.orders.revenue", "label": "매출"}],
+        "period": {"start": "2026-07-01", "end": "2026-07-31"},
+    }
+    read = prompt_ab.read_answer("intent", case, _tool(metric), inputs, "m")
+    assert read["compile_error"] == 0 and read["metric_measures"] == 1
+    raw = {
+        "answerable": True,
+        "measures": [
+            {"table": "shop.orders", "aggregation": "sum", "column": "nothing", "label": "x"}
+        ],
+    }
+    read = prompt_ab.read_answer("intent", case, _tool(raw), inputs, "m")
+    assert read["compile_error"] == 1 and read["raw_measures"] == 1
+    assert (
+        prompt_ab.read_answer("intent", case, _tool({"measures": 3}), inputs, "m")["invalid"] == 1
+    )
+
+
+def test_a_review_doubting_a_right_answer_or_passing_a_wrong_one_is_counted():
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    right = next(r for r in inputs.reviews if r["answers"])
+    wrong = next(r for r in inputs.reviews if not r["answers"])
+    doubt = _tool({"answers": False, "problem": "기간이 다르다"})
+    passes = _tool({"answers": True})
+    assert prompt_ab.read_answer("review", right, doubt, inputs, "m")["doubted"] == 1
+    assert prompt_ab.read_answer("review", right, passes, inputs, "m")["doubted"] == 0
+    assert prompt_ab.read_answer("review", wrong, passes, inputs, "m")["missed"] == 1
+    assert prompt_ab.read_answer("review", wrong, doubt, inputs, "m")["missed"] == 0
+
+
+def test_role_changes_are_runs_whose_roles_differ_from_the_bases_most_common_ones():
+    base = [{"case": "t", "roles": "event|a:time"}] * 2 + [{"case": "t", "roles": "event|a:code"}]
+    candidate = [{"case": "t", "roles": "snapshot|a:time"}] * 3
+    assert prompt_ab.role_changes(base, candidate) == (1, 3)
