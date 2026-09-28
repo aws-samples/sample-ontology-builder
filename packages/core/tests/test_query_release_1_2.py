@@ -686,3 +686,40 @@ def test_a_date_picked_among_no_row_is_checked_within_what_the_answer_scanned(ca
     # The answer, its check (capped at the answer's 4096 bytes), the answer read again.
     assert calls == [None, 4096, None]
     assert "point check s.events scanned 512 bytes (answer 4096)" in caplog.text
+
+
+def test_the_direct_path_is_told_which_partitions_a_period_of_an_event_table_reads():
+    """An event table's dated partition is the day its rows were loaded: the direct path
+    was reading it as a snapshot's (its newest partition alone, a day of a month). Its
+    catalog says the partition key, the dates of its rows and how far each lies from it."""
+    from knoria_core.knowledge.model import PartitionLag
+    from knoria_core.query.direct import SYSTEM, catalog
+
+    lag = PartitionLag(min_days=-2, max_days=0, first="2026-07-16", last="2026-07-29", rows=9)
+    sales = table(
+        "s.sales",
+        [
+            column("load_day", "string", "time", partition_key=True),
+            column("paid_at", "timestamp", "time"),
+            column("amount", "double", "measure"),
+        ],
+        temporal_partition_keys=["load_day"],
+        latest_partition={"load_day": "2026-07-29"},
+        partition_lag={"paid_at": lag},
+    )
+    users = table(
+        "s.users",
+        [column("day", "string", "time", partition_key=True), column("id", "string", "identifier")],
+        role="snapshot",
+        temporal_partition_keys=["day"],
+        latest_partition={"day": "2026-07-29"},
+    )
+    entries = {t["table"]: t for t in catalog(snapshot([sales, users]))["tables"]}
+    assert entries["s.sales"]["partition"] == {
+        "key": "load_day",
+        "holds": "rows loaded that day",
+        "dates": {"paid_at": {"days_from_partition": [-2, 0]}},
+    }
+    # A snapshot keeps its rule (the newest partition) and says no partition range.
+    assert "partition" not in entries["s.users"]
+    assert "`partition`" in SYSTEM
