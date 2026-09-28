@@ -22,14 +22,18 @@ counted per answer:
 - interpret: invalid, a name left empty or its description again; role changes.
 
 WORSE when a bad count rises by more than max(1, 10% of a path's runs); the exit is then
-1. A JSON report goes to docs/local/prompt-ab/<UTC>-<HEAD>.json (gitignored).
+1. A JSON report goes to docs/local/prompt-ab/<UTC>-<HEAD>.json (gitignored), with a digest
+of each path's requests on the fixture: the commit hook runs the same comparison with no
+model call (HEAD against the staged tree) and is silent on a request a report measured.
 
     mise run prompt-ab [-- --runs 3 --paths direct --snapshot S.json --cases Q.jsonl]
+    mise run prompt-ab -- --detect-only      (which paths' requests changed; no model call)
 """
 
 import argparse
 import contextlib
 import copy
+import hashlib
 import io
 import json
 import os
@@ -261,6 +265,14 @@ def changed_paths(base: dict[str, list[Any]], candidate: dict[str, list[Any]]) -
         if before != after:
             changed.append(path)
     return changed
+
+
+def digests(built: dict[str, list[Any]]) -> dict[str, str]:
+    """Each path's requests as one digest: what a report measured, for the hook."""
+    return {
+        path: hashlib.sha256("\n".join(_same(r) for r in found).encode()).hexdigest()
+        for path, found in built.items()
+    }
 
 
 def role_changes(base: list[dict[str, Any]], candidate: list[dict[str, Any]]) -> tuple[int, int]:
@@ -675,16 +687,16 @@ def worker(args: argparse.Namespace) -> int:
 # The two sides, run and compared.
 
 
-def git(*args: str) -> str:
+def git(*args: str, root: Path = ROOT) -> str:
     return subprocess.run(
-        ["git", *args], cwd=ROOT, capture_output=True, text=True, check=True
+        ["git", *args], cwd=root, capture_output=True, text=True, check=True
     ).stdout.strip()
 
 
-def base_core(sha: str, into: Path) -> Path:
-    """The base's knoria_core sources, from git, in `into`."""
+def core_of(tree: str, into: Path, root: Path = ROOT) -> Path:
+    """The knoria_core sources of a commit or tree, from git, in `into`."""
     archive = subprocess.run(
-        ["git", "archive", "--format=tar", sha, CORE], cwd=ROOT, capture_output=True, check=True
+        ["git", "archive", "--format=tar", tree, CORE], cwd=root, capture_output=True, check=True
     ).stdout
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
         tar.extractall(into, filter="data")
@@ -714,6 +726,37 @@ def run_sides(sides: list[Side], mode: str, common: list[str], folder: Path) -> 
             raise SystemExit(f"prompt-ab: the {name} worker failed ({mode})")
         results[name] = json.loads(out.read_text(encoding="utf-8"))
     return results
+
+
+FIXTURE_ARGS = ["--snapshot", str(FIXTURE_SNAPSHOT), "--cases", str(FIXTURE_CASES)]
+
+
+def fixture_digests(sides: list[Side], folder: Path) -> dict[str, dict[str, str]]:
+    """Each side's request digests on the fixture, per path; no model is called."""
+    built = run_sides(sides, "requests", [*FIXTURE_ARGS, "--paths", ",".join(PATHS)], folder)
+    return {name: digests(found["requests"]) for name, found in built.items()}
+
+
+def detect(base: str, candidate: str | None = None, root: Path = ROOT) -> dict[str, str]:
+    """The paths whose requests on the fixture differ between two commits or trees of
+    `root` (candidate None: this working tree), each with the candidate's digest."""
+    with tempfile.TemporaryDirectory(prefix="prompt-ab-") as temp:
+        folder = Path(temp)
+        sides = [
+            Side("base", core_of(base, folder / "base", root)),
+            Side(
+                "candidate",
+                core_of(candidate, folder / "candidate", root) if candidate else ROOT / CORE,
+            ),
+        ]
+        found = fixture_digests(sides, folder)
+    before, after = found["base"], found["candidate"]
+    return {p: after[p] for p in PATHS if before.get(p) != after.get(p)}
+
+
+def staged_changes(root: Path = ROOT) -> dict[str, str]:
+    """The paths whose requests the staged change alters, against HEAD."""
+    return detect("HEAD", git("write-tree", root=root), root)
 
 
 def totals(path: str, base: list[dict], candidate: list[dict]) -> dict[str, Any]:
@@ -767,7 +810,14 @@ def main() -> int:
     parser.add_argument("--limit", type=int, help="at most this many questions")
     parser.add_argument("--today", help="the date the questions are asked on (YYYY-MM-DD)")
     parser.add_argument("--workers", type=int, default=6, help="model calls at once, a side")
+    parser.add_argument(
+        "--detect-only", action="store_true", help="say which paths' requests changed, no model"
+    )
     args = parser.parse_args()
+    if args.detect_only:
+        changed = detect(git("merge-base", args.base, "HEAD"))
+        print(f"requests changed: {', '.join(changed) or 'none'}")
+        return 0
     if bool(args.snapshot) != bool(args.cases):
         parser.error("--snapshot and --cases go together")
     unknown = [p for p in args.paths.split(",") if p and p not in PATHS]
@@ -793,15 +843,18 @@ def main() -> int:
         "model": args.model,
         "inputs": {"snapshot": str(snapshot), "cases": args.cases or str(FIXTURE_CASES)},
         "compared": list(PATHS),
-        # The content each prompt module was measured on (git blobs): the commit hook's
-        # sign that the change it commits was measured.
-        "files": {f: git("hash-object", f) for f in PROMPT_FILES},
     }
     with tempfile.TemporaryDirectory(prefix="prompt-ab-") as temp:
         folder = Path(temp)
-        sides = [Side("base", base_core(base, folder / "base")), Side("candidate", ROOT / CORE)]
+        sides = [Side("base", core_of(base, folder / "base")), Side("candidate", ROOT / CORE)]
         built = run_sides(sides, "requests", [*common, "--paths", ",".join(PATHS)], folder)
         changed = changed_paths(built["base"]["requests"], built["candidate"]["requests"])
+        # What the commit hook compares: the requests on the fixture, whatever was asked.
+        report["digests"] = (
+            fixture_digests(sides[1:], folder)["candidate"]
+            if args.snapshot
+            else digests(built["candidate"]["requests"])
+        )
         chosen = [p for p in args.paths.split(",") if p] or changed
         report |= {
             "changed": changed,
