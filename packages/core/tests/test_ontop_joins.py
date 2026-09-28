@@ -176,3 +176,42 @@ def test_ontop_is_told_the_aligned_days_and_the_newest_relation():
     # A key within one day is no key of the table: no join key declared on the parent.
     [row] = relations['"dw__daily_users"']["uniqueConstraints"]
     assert row["isPrimaryKey"]
+
+
+def test_the_compiler_answers_the_same_questions_the_same():
+    """The third reading: the compiler's SQL for the four questions, run in DuckDB, over
+    the three days (a period, as a question without one reads the newest day)."""
+    from datetime import date
+
+    from test_query_semantics import run
+
+    from knoria_core.knowledge.model import MetricKnowledge
+    from knoria_core.query.spec import Dimension, Measure, Period, QuerySpec
+
+    sales = MetricKnowledge(
+        id="dw.sales.amt",
+        name="amt",
+        label="매출",
+        table="dw.sales",
+        aggregation="sum",
+        target_column="amt",
+        time_column="base_dt",
+    )
+    refunds = sales.model_copy(update={"id": "dw.refunds.amt", "table": "dw.refunds"})
+    refunds = refunds.model_copy(update={"time_column": None, "label": "환불"})
+    known = SNAPSHOT.model_copy(update={"metrics": [sales, refunds]})
+    days = Period(start=date(2026, 7, 27), end=date(2026, 7, 29))
+    country = [Dimension(table="dw.daily_users", column="country_cd", label="국가")]
+
+    def answer(metric, **extra):
+        spec = QuerySpec(answerable=True, measures=[Measure(metric=metric, label="m")], **extra)
+        return sorted(run(known, spec, ROWS), key=str)
+
+    assert answer(sales.id, period=days, dimensions=country) == [
+        ("JP", 1.0),
+        ("KR", 1010.0),
+        ("US", 100.0),
+    ]
+    assert answer(sales.id, period=days) == [(1111.0,)]
+    assert answer(refunds.id, dimensions=country) == [("KR", 50.0), ("US", 5.0)]
+    assert answer(refunds.id) == [(55.0,)]
