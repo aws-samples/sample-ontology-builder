@@ -741,12 +741,12 @@ def show(measured: dict[str, dict[str, Any]], share: float) -> None:
     for path, found in measured.items():
         runs = found["runs"]
         print(f"\n{path} ({runs} runs a side, limit {limit(runs, share):g})")
-        print(f"  {'':18} {'base':>5} {'cand':>5}")
+        print(f"  {'':24} {'base':>5} {'cand':>5}")
         for metric in BAD[path] + INFO[path]:
             before, after = found["base"].get(metric, 0), found["candidate"].get(metric, 0)
             bad = metric in BAD[path]
             mark = "  WORSE" if bad and worse(before, after, runs, share) else ""
-            print(f"  {metric + ('' if bad else ' (info)'):18} {before:>5} {after:>5}{mark}")
+            print(f"  {metric + ('' if bad else ' (info)'):24} {before:>5} {after:>5}{mark}")
             if mark:
                 for case, counts in found["by_case"].items():
                     b, c = counts[metric]

@@ -126,12 +126,16 @@
    "id": "direct_trend_right",
    "question": "최근 14일 일별 매출 추이",
    "spec": null,
-   "sql": "SELECT substr(t.order_dtm, 1, 10) AS \"일\", SUM(t.amount) AS \"매출\" FROM shop.orders t WHERE (t.test_yn IS NULL OR t.test_yn <> 'Y') AND substr(t.order_dtm, 1, 10) BETWEEN '2026-07-17' AND '2026-07-29' AND t.load_dt BETWEEN '2026-07-17' AND '2026-07-29' GROUP BY 1 ORDER BY 1",
+   "sql": "SELECT substr(t.order_dtm, 1, 10) AS \"일\", SUM(t.amount) AS \"매출\" FROM shop.orders t WHERE (t.test_yn IS NULL OR t.test_yn <> 'Y') AND substr(t.order_dtm, 1, 10) BETWEEN '2026-07-16' AND '2026-07-29' AND t.load_dt BETWEEN '2026-07-16' AND '2026-07-29' GROUP BY 1 ORDER BY 1",
    "columns": [
     "일",
     "매출"
    ],
    "rows": [
+    [
+     "2026-07-16",
+     "5700000"
+    ],
     [
      "2026-07-17",
      "5900000"
@@ -139,10 +143,6 @@
     [
      "2026-07-18",
      "6100000"
-    ],
-    [
-     "2026-07-19",
-     "6400000"
     ]
    ],
    "answers": true
