@@ -68,6 +68,8 @@ export default {
     failed: 'Ontop 경로는 답하지 못했습니다. {{message}}',
     same: '두 엔진의 결과가 같습니다 · {{count}}행 · {{seconds}}초',
     different: '결과가 다릅니다 · Ontop {{count}}행',
+    notCompared:
+      '한쪽 결과가 화면에 보이는 행 수를 넘어 잘려서, 두 엔진을 비교하지 않았습니다 · Ontop {{count}}행',
     sql: 'Ontop이 만든 SQL',
     result: 'Ontop 결과',
   },

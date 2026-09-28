@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import type { Answer, Question } from '../../lib/questions';
 import i18n from '../../i18n';
-import { AnswerCard } from './AnswerCard';
+import { AnswerCard, OntopStep } from './AnswerCard';
 
 const answer: Answer = {
   question: '대상별 소요일 중앙값',
@@ -198,4 +198,26 @@ test('a question that stopped is said so in the reader language and can be asked
   expect(screen.getByText(/쿼리 실행 실패/)).toBeInTheDocument();
   rerender(<AnswerCard question={question({})} onAsk={() => undefined} />);
   expect(screen.queryByRole('button', { name: '다시 묻기' })).not.toBeInTheDocument();
+});
+
+test('a comparison not made because a result was cut says so, not that the engines differ', () => {
+  const ontop = {
+    status: 'answered' as const,
+    sparql: '',
+    sql: '',
+    columns: ['값'],
+    rows: [['1']],
+    message: '',
+    elapsed_ms: 0,
+  };
+  const { rerender } = render(
+    <OntopStep
+      question={question({ ontop: { ...ontop, same_as_answer: null, truncated: true } })}
+    />,
+  );
+  expect(screen.getByText(/두 엔진을 비교하지 않았습니다/)).toBeInTheDocument();
+  expect(screen.queryByText(/결과가 다릅니다/)).not.toBeInTheDocument();
+
+  rerender(<OntopStep question={question({ ontop: { ...ontop, same_as_answer: false } })} />);
+  expect(screen.getByText(/결과가 다릅니다/)).toBeInTheDocument();
 });

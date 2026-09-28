@@ -403,7 +403,7 @@ function Evidence({ question, onCompare }: { question: Question; onCompare?: () 
 }
 
 /** The other engine on the same question: SPARQL over the mapping, SQL by Ontop. */
-function OntopStep({ question, onCompare }: { question: Question; onCompare?: () => void }) {
+export function OntopStep({ question, onCompare }: { question: Question; onCompare?: () => void }) {
   const { t } = useTranslation('project');
   const run = question.ontop;
   return (
@@ -435,7 +435,9 @@ function OntopStep({ question, onCompare }: { question: Question; onCompare?: ()
                       count: run.rows.length,
                       seconds: (run.elapsed_ms / 1000).toFixed(1),
                     })
-                  : t('ontop.different', { count: run.rows.length })}
+                  : run.same_as_answer === null
+                    ? t('ontop.notCompared', { count: run.rows.length })
+                    : t('ontop.different', { count: run.rows.length })}
             </p>
             {run.sparql && (
               <details className="pipeline-json">

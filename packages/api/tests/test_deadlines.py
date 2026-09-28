@@ -421,26 +421,86 @@ def test_a_project_whose_erasure_cannot_start_is_its_owners_again(app, client, a
     projects.set_scope(project_id, "vera", DataScope(tables=frozenset({"d.t"})))
     before = projects.members(project_id)
 
-    class Throttled:
-        def start(self, _):
-            raise ClientError({"Error": {"Code": "TooManyRequestsException"}}, "Invoke")
+    def refused(status: int):
+        class Refused:
+            def start(self, _):
+                raise ClientError(
+                    {
+                        "Error": {"Code": "TooManyRequestsException"},
+                        "ResponseMetadata": {"HTTPStatusCode": status},
+                    },
+                    "Invoke",
+                )
 
-    app.state.project_eraser = Throttled()
-    refused = client.request(
-        "DELETE", f"/projects/{project_id}", json={"confirm": "p"}, headers=as_user("alice")
-    )
+        return Refused()
 
-    assert refused.status_code == 503
+    def delete():
+        return client.request(
+            "DELETE", f"/projects/{project_id}", json={"confirm": "p"}, headers=as_user("alice")
+        )
+
+    # Refused before it was delivered (4xx): the project is its owner's again.
+    app.state.project_eraser = refused(429)
+    assert delete().status_code == 503
     assert projects.members(project_id) == before and not projects.closed(project_id)
+
+    # A partial reopen leaves it closed: the members return before it opens.
+    add_member = projects.add_member
+
+    def fails_on_vera(project, sub, role):
+        if sub == "vera":
+            raise RuntimeError("write failed")
+        add_member(project, sub, role)
+
+    projects.add_member = fails_on_vera
+    with pytest.raises(RuntimeError):
+        delete()
+    assert projects.closed(project_id)
+    projects.add_member = add_member
+    projects.reopen(project_id, before)
 
     class TimedOut:
         def start(self, _):
             raise ReadTimeoutError(endpoint_url="lambda")
 
-    # Perhaps delivered: it stays closed, for the erasure that may be running.
-    app.state.project_eraser = TimedOut()
-    with pytest.raises(ReadTimeoutError):
-        client.request(
-            "DELETE", f"/projects/{project_id}", json={"confirm": "p"}, headers=as_user("alice")
+    # Perhaps delivered (a 5xx, a timeout): it stays closed, for the erasure that may run.
+    for eraser, error in ((refused(503), ClientError), (TimedOut(), ReadTimeoutError)):
+        app.state.project_eraser = eraser
+        with pytest.raises(error):
+            delete()
+        assert projects.closed(project_id) and projects.members(project_id) == []
+        projects.reopen(project_id, before)
+
+
+def test_a_comparison_is_begun_once_and_not_at_all_after_its_deadline(app, monkeypatch):
+    from knoria_api.workers import analysis_worker
+
+    runner = app.state.question_runner
+    monkeypatch.setattr(analysis_worker, "_questions", lambda: runner)
+    stored = app.state.questions
+    now = datetime.now(UTC)
+    answered = question(timedelta(0)).model_copy(
+        update={"asked_at": now - timedelta(hours=1), "status": "answered", "finished_at": now}
+    )
+
+    def compared(started_at):
+        stored.put(
+            answered.model_copy(update={"ontop": OntopRun(status="running", started_at=started_at)})
         )
-    assert projects.closed(project_id) and projects.members(project_id) == []
+        return analysis_worker._compare({"project_id": "p", "question_id": "question-1"})
+
+    # Waited in Lambda's queue past its deadline: not run, what is stored left as it was.
+    waited = now - QUESTION_DEADLINE - SECOND
+    assert compared(waited) == {"status": "failed"}
+    assert stored._repository.get("p", "question-1").ontop.started_at == waited
+
+    # Within it: begun now, its deadline counted from when the worker began it.
+    asked = now - timedelta(minutes=10)
+    compared(asked)
+    ran = stored.get("p", "question-1").ontop
+    assert ran.status == "failed" and ran.started_at > asked  # no Ontop here: it fails
+    # Delivered again after it ended: not run again.
+    assert analysis_worker._compare({"project_id": "p", "question_id": "question-1"}) == {
+        "status": "failed"
+    }
+    assert stored.get("p", "question-1").ontop == ran

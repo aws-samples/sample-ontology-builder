@@ -221,6 +221,8 @@ _KO = {
 }
 
 CODES = frozenset(_KO)
+# The notes of an answer whose rows are the first of more than it shows.
+TRUNCATED = frozenset({"answer.truncated", "answer.truncated_newest"})
 
 
 class Note(BaseModel):

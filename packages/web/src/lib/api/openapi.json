@@ -8731,6 +8731,11 @@
       ],
       "title": "Started At"
      },
+     "truncated": {
+      "type": "boolean",
+      "title": "Truncated",
+      "default": false
+     },
      "same_as_answer": {
       "anyOf": [
        {

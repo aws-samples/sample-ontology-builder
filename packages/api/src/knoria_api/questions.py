@@ -180,6 +180,12 @@ def pinned(snapshot: KnowledgeSnapshot, pins: Pins) -> KnowledgeSnapshot:
     return snapshot.model_copy(update={"tables": tables})
 
 
+def later_sql(sql: str) -> str:
+    """SQL a path after the QuerySpec wrote, as it runs: it reads what it says, so one row
+    beyond those shown, and the answer says it was cut only when there were more."""
+    return at_most(sql, ROWS_SHOWN + 1)
+
+
 @dataclass
 class QuestionRunner:
     questions: QuestionRepository
@@ -722,19 +728,7 @@ class QuestionRunner:
         """The paths after the QuerySpec, each over the person's scope: Ontop where it is
         deployed, then SQL the model writes."""
         today = datetime.now(LOCAL_ZONE).date()
-
-        def capped(sql: str) -> str:
-            # SQL these paths write reads what it says: one row beyond those shown, so the
-            # answer says it was cut only when there were more.
-            return at_most(sql, ROWS_SHOWN + 1)
-
-        def run_sql(snapshot: KnowledgeSnapshot) -> Callable[..., QueryResult]:
-            run = self.sql_runner(project_id, snapshot, scope)
-
-            def limited(table: str, sql: str, *rest: Any, **options: Any) -> QueryResult:
-                return run(table, capped(sql), *rest, **options)
-
-            return limited
+        run_sql = self.later_runner(project_id, scope)
 
         def shown(
             run: Callable[[str, KnowledgeSnapshot], PathAnswer],
@@ -743,7 +737,7 @@ class QuestionRunner:
 
             def answered(text: str, snapshot: KnowledgeSnapshot) -> PathAnswer:
                 got = run(text, snapshot)
-                return got.model_copy(update={"sql": capped(got.sql)}) if got.sql else got
+                return got.model_copy(update={"sql": later_sql(got.sql)}) if got.sql else got
 
             return answered
 
@@ -781,6 +775,22 @@ class QuestionRunner:
 
             paths.append(Path("direct", shown(direct)))
         return paths
+
+    def later_runner(
+        self, project_id: str, scope: DataScope
+    ) -> Callable[[KnowledgeSnapshot], Callable[..., QueryResult]]:
+        """The runner of SQL the paths after the QuerySpec write (Ontop, the model): over
+        the knowledge given, capped to one row beyond those shown (later_sql)."""
+
+        def run_sql(snapshot: KnowledgeSnapshot) -> Callable[..., QueryResult]:
+            run = self.sql_runner(project_id, snapshot, scope)
+
+            def limited(table: str, sql: str, *rest: Any, **options: Any) -> QueryResult:
+                return run(table, later_sql(sql), *rest, **options)
+
+            return limited
+
+        return run_sql
 
     def sql_runner(
         self, project_id: str, snapshot: KnowledgeSnapshot, scope: DataScope = EVERYTHING

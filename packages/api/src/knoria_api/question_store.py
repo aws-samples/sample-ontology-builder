@@ -69,6 +69,8 @@ class OntopRun(BaseModel):
     message: str = ""
     # When it was asked for: past its deadline unanswered, it failed (deadlines.py).
     started_at: datetime | None = None
+    # More rows than an answer shows: its rows are the first of them, not compared.
+    truncated: bool = False
     # Whether its result equals the QuerySpec answer's, compared as in the evaluation.
     same_as_answer: bool | None = None
     elapsed_ms: int = 0

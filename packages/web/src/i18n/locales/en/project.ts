@@ -76,6 +76,8 @@ export default {
     same_one: 'Both engines agree · {{count}} row · {{seconds}}s',
     different: 'The results differ · Ontop {{count}} rows',
     different_one: 'The results differ · Ontop {{count}} row',
+    notCompared:
+      'One result was cut at the rows shown, so the two engines were not compared · Ontop {{count}} rows',
     sql: 'SQL written by Ontop',
     result: 'Ontop result',
   },
