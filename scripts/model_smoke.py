@@ -416,6 +416,14 @@ def replay(path: Path, model: str, client: Any) -> Row:
         return row
     row.request = "ok"
     invalid = path.check(response)
+    if invalid and path.tool:
+        # The paths ask once more on an answer out of shape (with why): so does the smoke,
+        # and says so; a gate failing on one sampled answer trains everyone to rerun it.
+        again, _ = send(client, kwargs)
+        row.calls += 1
+        if again is not None and not path.check(again):
+            row.notes.append(f"valid on the one retry the path makes; first: {invalid}")
+            invalid = ""
     if path.tool:
         row.answer = "INVALID" if invalid else "valid"
     else:
