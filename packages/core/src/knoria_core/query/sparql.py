@@ -57,7 +57,25 @@ class SparqlAnswer(BaseModel):
     sparql: str = Field(default="", description="SPARQL 1.1 SELECT 하나")
 
 
+def _named(snapshot: KnowledgeSnapshot) -> set[tuple[str, str]]:
+    """(table, column) of every column a rule, a metric or a term shown names: the model
+    needs its property whatever the column's role."""
+    named = {
+        (t.id, c.name)
+        for t in snapshot.tables
+        for c in t.columns
+        if c.excludes_rows_when is not None
+    }
+    for m in snapshot.metrics:
+        if m.status == "valid":
+            used = [m.target_column, m.time_column, *(f.column for f in m.filters)]
+            named |= {(m.table, c) for c in used if c}
+    named |= {(r.table, r.column) for t in snapshot.terms for r in t.refers if r.table and r.column}
+    return named
+
+
 def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
+    named = _named(snapshot)
     tables = []
     for table in snapshot.tables:
         if row_rules(snapshot, table).hidden:
@@ -91,7 +109,7 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                         **({"values": c.values} if c.values else {}),
                     }
                     for c in table.columns
-                    if c.role != "other"
+                    if c.role != "other" or (table.id, c.name) in named
                 ],
                 **({"joins": joins} if joins else {}),
                 **(
