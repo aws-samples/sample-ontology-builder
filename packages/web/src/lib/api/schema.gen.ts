@@ -1069,6 +1069,13 @@ export interface components {
              * @default 0
              */
             scanned_bytes: number;
+            /**
+             * Scanned By Stage
+             * @default {}
+             */
+            scanned_by_stage: {
+                [key: string]: number;
+            };
             /** Table Count */
             table_count: number;
             /**
