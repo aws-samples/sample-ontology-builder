@@ -14,22 +14,31 @@ from knoria_core.query.plan.errors import PlanBug
 from knoria_core.query.plan.nodes import (
     NOT_SNAPSHOT,
     Aggregate,
+    Combine,
+    Compared,
+    Derive,
+    DerivedFigure,
     Each,
     Filter,
     GrainKey,
     InPeriod,
     JoinN1,
+    Keep,
     Limit,
     Newest,
     Output,
     Project,
+    Rank,
+    Rows,
     Scan,
     Sort,
     SortKey,
     TimedAgg,
     TimeSpine,
     TotalOrder,
+    Trim,
     Window,
+    WindowFigure,
     Within,
     consumed,
 )
@@ -99,11 +108,75 @@ def test_i4_a_limit_cannot_be_made_over_anything_but_a_sort_of_a_total_order():
     assert Limit(input=ordered, n=5).input is ordered
 
 
+def _spine(shown, **extra):
+    return TimeSpine(
+        input=shown,
+        axis="d0",
+        grain="month",
+        start=JULY.start,
+        end=JULY.end,
+        groups=(),
+        figures=(),
+        **extra,
+    )
+
+
 def test_i7_a_time_ordered_window_cannot_be_made_over_anything_but_a_calendar():
     shown = _shown()
-    refuses(lambda: Window(input=shown.input, op="previous"), "SpineAligned")
-    spine = TimeSpine(input=shown.input, grain="month", start=JULY.start, end=JULY.end)
-    assert Window(input=spine, op="previous").input is spine
+    previous = (WindowFigure(name="m1", op="previous", of="m0"),)
+    refuses(lambda: Window(input=shown.input, figures=previous), "SpineAligned")
+    refuses(lambda: Window(input=shown, figures=previous), "SpineAligned")
+    refuses(lambda: Window(input=Rows(input=_spine(shown)), figures=previous), "SpineAligned")
+    refuses(lambda: _spine(shown.input), "aligns a part")
+    spine = _spine(shown)
+    assert Window(input=spine, figures=previous).input is spine
+    later = Window(input=Trim(input=_back(shown), start=JULY.start), figures=previous)
+    assert isinstance(later.input, Trim)
+    moving = WindowFigure(name="m1", op="moving_average", of="m0")
+    refuses(lambda: Window(input=spine, figures=(moving,)), "number of periods")
+
+
+def _back(shown):
+    """A calendar over the question's part and the buckets read back before it."""
+    return TimeSpine(
+        input=Combine(parts=(shown, shown)),
+        axis="d0",
+        grain="month",
+        start=date(2026, 6, 1),
+        end=JULY.end,
+        groups=(),
+        figures=(),
+        question_start=JULY.start,
+    )
+
+
+def test_the_answer_s_figures_read_the_question_s_buckets_only_once_trimmed():
+    """§2.3's order by construction: a share, a rank or a comparison over a calendar that
+    reads buckets back is refused until the calendar is trimmed to the question's."""
+    shown = _shown()
+    back = _back(shown)
+    share = (DerivedFigure(name="m1", op="share", of="m0"),)
+    refuses(lambda: Derive(input=back, figures=share), "Trim first")
+    refuses(lambda: Rows(input=back), "Trim first")
+    refuses(
+        lambda: Rank(input=Window(input=back, figures=()), by="m0", per="d1", n=1, grain=()),
+        "Trim first",
+    )
+    refuses(lambda: Keep(input=back, compared=()), "Trim first")
+    refuses(lambda: Trim(input=back, start=date(2026, 6, 1)), "question's buckets start")
+    trimmed = Trim(input=back, start=JULY.start)
+    assert Derive(input=Rows(input=trimmed), figures=share).input.input is trimmed
+    refuses(lambda: _spine(shown, question_start=JULY.start), "before the question's")
+    refuses(lambda: _spine(Combine(parts=(shown, shown))), "read back before")
+    refuses(lambda: Combine(parts=(shown,)), "two or more parts")
+    other = replace(shown, outputs=(replace(shown.outputs[0], sql_type="BIGINT"),))
+    refuses(lambda: Combine(parts=(shown, other)), "same outputs")
+    refuses(lambda: DerivedFigure(name="m1", op="ratio", of="m0"), "the others two")
+    refuses(lambda: Compared(measure="m0", op=">", other=None, value=None), "or with a number")
+    refuses(
+        lambda: Project(input=shown.input, outputs=shown.outputs, carried=("lb0",)),
+        "carry nothing",
+    )
 
 
 def test_i8_a_scan_cannot_be_made_without_the_days_it_reads():

@@ -10,18 +10,22 @@ the pruning by another date's range is kept, and said, until the partitions' lag
 the dates is measured (a pending definition, not a 1.1 defect).
 """
 
+import functools
+import json
 import os
-from datetime import date
+from datetime import UTC, date, datetime
+from pathlib import Path
 
 import pytest
-from hypothesis import HealthCheck, Phase, assume, given, settings
+from hypothesis import HealthCheck, Phase, assume, given, seed, settings
 from hypothesis import strategies as st
+from hypothesis.database import DirectoryBasedExampleDatabase
 
 from knoria_core.query.compiler import CompileError
 from knoria_core.query.settle import settle
-from knoria_core.query.spec import Condition, Dimension, Measure, Period, QuerySpec
+from knoria_core.query.spec import ColumnRef, Condition, Dimension, Measure, Period, QuerySpec
 from oracle.causes import without_lookback
-from oracle.engine import execute, same
+from oracle.engine import Unplanned, execute, same
 from oracle.generator import (
     DAILY,
     LOGINS,
@@ -40,14 +44,75 @@ pytestmark = [
     pytest.mark.oracle,
     pytest.mark.skipif(not ON, reason="the M0 oracle runs with KNORIA_ORACLE=1"),
 ]
-RUNS = settings(
+# Two ways to run, both replayable:
+# - KNORIA_ORACLE_SEED=n: every run draws the same examples from seed n (the hunt over
+#   seeds; Hypothesis keeps no example database for a seeded run, by its design);
+# - unset (the local gate): Hypothesis's example database (.hypothesis/examples,
+#   gitignored) keeps each failing example and replays it first on the next run.
+# Either way a failing example is written as each relation asked it, with the knowledge
+# and rows it ran on, to KNORIA_ORACLE_FAILURES (docs/local/oracle-failures, gitignored:
+# a file per test and seed, and a line in seeds.log), which oracle/replay.py reads back.
+ROOT = Path(__file__).parents[4]
+SEEDED = os.environ.get("KNORIA_ORACLE_SEED")
+SEED = int(SEEDED) if SEEDED is not None else None
+FAILURES = Path(os.environ.get("KNORIA_ORACLE_FAILURES", str(ROOT / "docs/local/oracle-failures")))
+_SETTINGS = settings(
     max_examples=int(os.environ.get("KNORIA_ORACLE_METAMORPHIC", "150")),
     deadline=None,
-    database=None,
+    database=DirectoryBasedExampleDatabase(ROOT / ".hypothesis/examples"),
+    print_blob=True,
     suppress_health_check=list(HealthCheck),
     # Shrinking this grammar takes minutes; KNORIA_ORACLE_SHRINK=1 turns it on.
-    phases=[Phase.generate, *([Phase.shrink] if os.environ.get("KNORIA_ORACLE_SHRINK") else [])],
+    phases=[
+        Phase.reuse,
+        Phase.generate,
+        *([Phase.shrink] if os.environ.get("KNORIA_ORACLE_SHRINK") else []),
+    ],
 )
+_LOGGED: set[str] = set()
+# The specs one example asked, in order, and the world they ran on (written on failure).
+_ASKED: list[dict] = []
+_WORLD: list = []
+
+
+def RUNS(test):
+    ran = _SETTINGS(test)
+    return seed(SEED)(ran) if SEED is not None else ran
+
+
+def recorded(test):
+    """`test`, writing the example it fails on: the last one written is the shrunk one
+    (Hypothesis runs the minimal failing example last)."""
+
+    @functools.wraps(test)
+    def run(*args, **kwargs):
+        _ASKED.clear()
+        _WORLD.clear()
+        try:
+            return test(*args, **kwargs)
+        except AssertionError as failure:
+            FAILURES.mkdir(parents=True, exist_ok=True)
+            out = FAILURES / f"{test.__name__}-seed{SEED if SEED is not None else 'db'}.json"
+            said = {
+                "test": test.__name__,
+                "relation": (test.__doc__ or "").strip().splitlines()[0] if test.__doc__ else "",
+                "seed": SEED,
+                "compiler": os.environ.get("KNORIA_ORACLE_COMPILER", "phase1"),
+                "failure": str(failure)[:2000],
+                "asked": _ASKED,
+                "knowledge": _WORLD[0].snapshot.model_dump(mode="json") if _WORLD else None,
+                "rows": _WORLD[0].rows if _WORLD else None,
+            }
+            out.write_text(json.dumps(said, ensure_ascii=False, indent=1, default=str))
+            if test.__name__ not in _LOGGED:  # once a run: shrinking fails it again
+                _LOGGED.add(test.__name__)
+                with (FAILURES / "seeds.log").open("a", encoding="utf-8") as log:
+                    stamp = datetime.now(UTC).isoformat(timespec="seconds")
+                    drawn = f"seed={SEED}" if SEED is not None else "seed=database"
+                    log.write(f"{stamp}\t{test.__name__}\t{drawn}\t{said['compiler']}\t{out}\n")
+            raise
+
+    return run
 
 
 def _empty_lists(spec) -> bool:
@@ -57,12 +122,20 @@ def _empty_lists(spec) -> bool:
     return '"value":[]' in text.replace(" ", "")
 
 
-def answer(w, spec):
+def answer(w, spec, compiler=None):
+    """`compiler`: "plan" or "phase1" (default: KNORIA_ORACLE_COMPILER); a shape the plan
+    compiler does not plan yet is no example."""
     assume(not _empty_lists(spec))
+    asked = {"compiler": compiler, "spec": spec.model_dump(mode="json", exclude_defaults=True)}
+    _ASKED.append(asked)
+    _WORLD.append(w)
     try:
-        got, _, _ = execute(w.snapshot, spec, w.rows)
-    except CompileError:
+        got, sql, _ = execute(w.snapshot, spec, w.rows, compiler)
+    except CompileError, Unplanned:
         assume(False)
+    asked.update(sql=sql, got=got, same_world=w is _WORLD[0])
+    if w is not _WORLD[0]:
+        asked["rows"] = w.rows  # another world than the first: its own rows
     return got
 
 
@@ -85,8 +158,12 @@ CODES = [(PAY, "platform", "aos"), (PAY, "status", "PAID"), (PLAYERS, "country",
     st.sampled_from(CODES),
     st.sampled_from([None, (date(2026, 7, 1), date(2026, 7, 31))]),
 )
+@recorded
 def test_m1_equals_and_not_equals_make_the_whole(data, code, period):
-    """M1 (§2.3): `= v` + `!= v` = everything, NULL rows included."""
+    """M1 (§2.3): `= v` + `!= v` = everything, NULL rows included.
+
+    Premises (COMPILER-DESIGN.md §2.3 정의 표): `pred.null`.
+    """
     w = world(DrawChooser(data.draw))
     table, column, value = code
     p = Period(start=period[0], end=period[1]) if period else None
@@ -115,10 +192,20 @@ BREAKDOWNS = [
 
 @RUNS
 @given(st.data(), st.sampled_from(BREAKDOWNS), st.sampled_from([COUNT_PAY, SUM_PAY]))
+@recorded
 def test_m2_an_additive_figure_by_a_breakdown_sums_to_its_total(data, dim, measure):
-    """M2: the groups of an additive figure add up to the figure with no breakdown."""
+    """M2: the groups of an additive figure add up to the figure with no breakdown.
+
+    Counted by the same date: a time bucket of the figure's table is the date its period
+    is on (§2.1, D12), so where the table has two (a partition key and an event date,
+    the total counted by the event date, C3b) the total names the bucket's date too.
+
+    Premises (COMPILER-DESIGN.md §2.3 정의 표): `time.own`, `add`.
+    """
     w = world(DrawChooser(data.draw))
     p = Period(start=date(2026, 6, 1), end=date(2026, 8, 31))
+    if dim.time_grain and dim.table == measure.table:
+        p = p.model_copy(update={"column": ColumnRef(table=dim.table, column=dim.column)})
     whole = answer(w, q(measures=[measure], period=p))
     split = answer(w, q(measures=[measure], dimensions=[dim], period=p))
     assert same(total(split), total(whole))
@@ -130,8 +217,12 @@ def _keyed(rows, keys: int, column: int) -> dict:
 
 @RUNS
 @given(st.data())
+@recorded
 def test_m3_adding_a_figure_changes_no_other(data):
-    """M3: a figure's values do not move when another figure is asked beside it."""
+    """M3: a figure's values do not move when another figure is asked beside it.
+
+    Premises (COMPILER-DESIGN.md §2.3 정의 표): `fig.own`, `time.own`, `empty.zero`.
+    """
     c = DrawChooser(data.draw)
     w = world(c)
     table = c.pick([PAY, LOGINS, DAILY])
@@ -147,8 +238,12 @@ def test_m3_adding_a_figure_changes_no_other(data):
 
 @RUNS
 @given(st.data())
+@recorded
 def test_m4_the_order_of_the_figures_changes_only_the_columns(data):
-    """M4: measures in another order give the same values in other columns."""
+    """M4: measures in another order give the same values in other columns.
+
+    Premises (COMPILER-DESIGN.md §2.3 정의 표): `fig.own`.
+    """
     c = DrawChooser(data.draw)
     w = world(c)
     table = c.pick([PAY, LOGINS])
@@ -170,8 +265,12 @@ def test_m4_the_order_of_the_figures_changes_only_the_columns(data):
 
 @RUNS
 @given(st.data())
+@recorded
 def test_m5_settling_twice_is_settling_once(data):
-    """M5: settle is idempotent."""
+    """M5: settle is idempotent.
+
+    Premises (COMPILER-DESIGN.md §2.3 정의 표): `settle.fixed`.
+    """
     ex = example(DrawChooser(data.draw))
     once = settle(ex.world.snapshot, ex.spec)
     assert settle(ex.world.snapshot, once) == once
@@ -182,8 +281,12 @@ def test_m5_settling_twice_is_settling_once(data):
     st.data(),
     st.sampled_from([COUNT_PAY, SUM_PAY, Measure(metric="o.logins.logins", label="접속")]),
 )
+@recorded
 def test_m6_two_halves_of_a_period_add_up_to_the_period(data, measure):
-    """M6: an additive figure over [a, m] plus (m, b] is the figure over [a, b]."""
+    """M6: an additive figure over [a, m] plus (m, b] is the figure over [a, b].
+
+    Premises (COMPILER-DESIGN.md §2.3 정의 표): `add`, `time.own`, `prune.read`.
+    """
     w = world(DrawChooser(data.draw))
     whole = answer(
         w, q(measures=[measure], period=Period(start=date(2026, 6, 1), end=date(2026, 8, 31)))
@@ -199,8 +302,12 @@ def test_m6_two_halves_of_a_period_add_up_to_the_period(data, measure):
 
 @RUNS
 @given(st.data())
+@recorded
 def test_m7_a_snapshot_s_distinct_subjects_never_shrink_as_the_period_widens(data):
-    """M7: count_distinct over a snapshot's days grows with the period."""
+    """M7: count_distinct over a snapshot's days grows with the period.
+
+    Premises (COMPILER-DESIGN.md §2.3 정의 표): `snap.day`.
+    """
     w = world(DrawChooser(data.draw))
     m = Measure(table=DAILY, aggregation="count_distinct", column="player_id", label="유저")
     narrow = answer(w, q(measures=[m], period=Period(start=date(2026, 7, 1), end=date(2026, 7, 5))))
@@ -209,20 +316,34 @@ def test_m7_a_snapshot_s_distinct_subjects_never_shrink_as_the_period_widens(dat
 
 
 def _without_ruled_rows(w):
-    """The rows a table rule leaves out (own or inherited), deleted; the parents kept."""
+    """The rows a table rule leaves out (own or inherited), deleted; the parents kept.
+
+    A snapshot's day stays taken: a day whose rows the rules all leave out keeps them
+    (a day of no row is a day the snapshot was not taken, NULL, where the rules leave
+    it covered and 0: deleting the rows would delete the day, not only what it holds)."""
     data = Data(w.snapshot, w.rows)
     rows = dict(w.rows)
     for t in (PAY, LOGINS, DAILY):
-        names = [c.name for c in w.snapshot.table(t).columns]
-        rows[t] = [r for r in w.rows[t] if kept_by_rules(data, t, dict(zip(names, r, strict=True)))]
+        table = w.snapshot.table(t)
+        names = [c.name for c in table.columns]
+        kept = [r for r in w.rows[t] if kept_by_rules(data, t, dict(zip(names, r, strict=True)))]
+        if table.role == "snapshot" and table.temporal_partition_keys:
+            day = names.index(table.temporal_partition_keys[0])
+            held = {r[day] for r in kept}
+            kept += [r for r in w.rows[t] if r[day] not in held and r not in kept]
+        rows[t] = kept
     return rows
 
 
 @RUNS
 @given(st.data())
+@recorded
 def test_m8_deleting_the_rows_a_rule_leaves_out_changes_nothing(data):
     """M8 (k_gap class): gaps, funnels, rows_in and figures are the same without the rows
-    the rules exclude."""
+    the rules exclude.
+
+    Premises (COMPILER-DESIGN.md §2.3 정의 표): `rule.first`, `snap.day`, `rows_in.range`.
+    """
     ex = example(DrawChooser(data.draw))
     w = ex.world
     kept = type(w)(**{**w.__dict__, "rows": _without_ruled_rows(w)})
@@ -268,13 +389,42 @@ def m9_difference(full: list[tuple], reduced: list[tuple], spec) -> str | None:
 
 @RUNS
 @given(st.data())
+@recorded
 def test_m9_a_figure_read_back_along_time_leaves_every_other_value(data):
     """M9: adding previous or moving_average leaves every other value, share and rank
-    included, where it was, and adds no row (F3)."""
+    included, where it was, and adds no row (F3).
+
+    Premises (COMPILER-DESIGN.md §2.3 정의 표): `range.report`, `empty.zero`.
+    """
     c = DrawChooser(data.draw)
     w = world(c)
     spec = _lookback(c, w, set())
     plain = without_lookback(spec)
     assume(plain is not None and spec.top is None)
     problem = m9_difference(answer(w, spec), answer(w, plain), spec)
+    assert problem is None, problem
+
+
+@RUNS
+@given(st.data(), st.sampled_from([False, True]))
+@recorded
+def test_m9_through_the_plan_a_figure_read_back_leaves_every_other_value(data, filled):
+    """M9 on the plan compiler (M2), whichever compiler answers the rest: the lookback
+    is computed at an inner level and cut to the question's buckets, so a share, a
+    rank or a per-group top beside it is as it was without it, and no row is added;
+    with the calendar filled too.
+
+    Premises (COMPILER-DESIGN.md §2.3 정의 표): `range.report`, `empty.zero`.
+    """
+    c = DrawChooser(data.draw)
+    w = world(c)
+    spec = _lookback(c, w, set())
+    if filled and len(spec.dimensions) == 1:
+        spec = spec.model_copy(
+            update={"dimensions": [spec.dimensions[0].model_copy(update={"fill": True})]}
+        )
+    plain = without_lookback(spec)
+    assume(plain is not None and spec.top is None)
+    full = answer(w, spec, "plan")
+    problem = m9_difference(full, answer(w, plain, "plan"), spec)
     assert problem is None, problem

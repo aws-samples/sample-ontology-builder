@@ -18,9 +18,32 @@ SpecPath = str
 # read either way, as phase 1 does).
 DateForm = Literal["iso_date", "iso_time", "compact_date", "compact_time", "iso_or_compact"]
 Grain = Literal["day", "week", "month", "year"]
+Shift = Literal["previous", "year_ago"]
 Aggregation = Literal[
-    "sum", "count", "count_distinct", "avg", "min", "max", "median", "p90", "p95", "p99"
+    "sum",
+    "count",
+    "count_distinct",
+    "avg",
+    "min",
+    "max",
+    "median",
+    "p90",
+    "p95",
+    "p99",
+    "first",
+    "last",
 ]
+DerivedOp = Literal[
+    "difference",
+    "sum",
+    "ratio",
+    "change_rate",
+    "share",
+    "running_total",
+    "moving_average",
+    "previous",
+]
+CompareOp = Literal["=", "!=", ">", ">=", "<", "<="]
 
 
 @dataclass(frozen=True)
@@ -36,6 +59,8 @@ class BoundTable:
     # The newest day the table holds (its newest partition's, else its time column's).
     newest: date | None
     knowledge: TableKnowledge = field(compare=False, repr=False)
+    # The first day it holds, when its first dated partition is known.
+    earliest: date | None = None
 
     @property
     def day_key(self) -> str | None:
@@ -102,6 +127,16 @@ class Additivity:
 
 
 @dataclass(frozen=True)
+class BoundGap:
+    """A measure of the time from each row to the one before it of the same subject
+    (D13): `by` the row's time, `per` the subject's column, in `unit`."""
+
+    by: BoundColumn
+    per: BoundColumn
+    unit: Literal["day", "hour", "minute"]
+
+
+@dataclass(frozen=True)
 class TimedMeasure:
     """A measure that takes a period: its time dimension is not optional."""
 
@@ -121,6 +156,20 @@ class TimedMeasure:
     caveats: tuple[str, ...] = ()
     # A ratio's denominator, read on the same rows' table.
     divided_by: BoundMeasure | None = None
+    # Its place among the spec's measures (derived figures take the others).
+    index: int = 0
+    # Its output's name when not m{index}: a ratio's two sides met from two parts.
+    name: str = ""
+    # Its own rows_in: the rows it counts are those whose subject has (or lacks) rows.
+    rows_in: tuple[BoundRowsIn, ...] = ()
+    # Aggregates each row's time since the subject's row before (D13).
+    gap: BoundGap | None = None
+    # first/last: the column rows are ordered by (정의 표 agg.first_last).
+    by: BoundColumn | None = None
+    # Aggregates each row's time between two of its dates (정의 표 between).
+    between: BoundBetween | None = None
+    # Counts only its rows within a window of days of another date (정의 표 window).
+    window: BoundWindow | None = None
 
 
 @dataclass(frozen=True)
@@ -140,9 +189,146 @@ class TimelessMeasure:
     own_date: BoundColumn | None = None
     caveats: tuple[str, ...] = ()
     divided_by: BoundMeasure | None = None
+    index: int = 0
+    name: str = ""
+    rows_in: tuple[BoundRowsIn, ...] = ()
+    gap: BoundGap | None = None
+    by: BoundColumn | None = None
+    between: BoundBetween | None = None
+    window: BoundWindow | None = None
 
 
 BoundMeasure = TimedMeasure | TimelessMeasure
+
+
+@dataclass(frozen=True)
+class BoundLater:
+    """rows_in a period later: the other rows' `date` bucketed by `grain`, `after`
+    buckets after the counted row's `of` bucketed alike."""
+
+    date: BoundColumn
+    of: BoundColumn
+    grain: Literal["day", "week", "month"]
+    after: int
+
+
+@dataclass(frozen=True)
+class BoundSpan:
+    """rows_in over a range of days (정의 표 `rows_in.range`): the other rows' `date` from
+    `start_days` (in) to `end_days` (out) days after the counted row's `of`."""
+
+    date: BoundColumn
+    of: BoundColumn
+    start_days: int
+    end_days: int
+
+
+@dataclass(frozen=True)
+class BoundRowsIn:
+    """Whether a counted row's subject has rows in another table (§2.3, D8): tied by the
+    row's own columns (`mine`) to the other rows' (`theirs`), both pointing at `subject`;
+    the other rows read by their own rules (I10), conditions and the question's period
+    on `time` (within="question"), or every row (ever, a period later, a range)."""
+
+    source: SpecPath
+    other: BoundTable
+    subject: BoundTable
+    mine: tuple[BoundColumn, ...]
+    theirs: tuple[BoundColumn, ...]
+    filters: tuple[BoundPredicate, ...]
+    rules: tuple[BoundRule, ...]
+    present: bool
+    within: Literal["question", "ever"]
+    time: BoundColumn | None = None
+    later: BoundLater | None = None
+    span: BoundSpan | None = None
+    # With no period, the other table read as the question reads it: every partition when
+    # the question reads it as a series (D4), else its newest.
+    series: bool = False
+
+    @property
+    def every_row(self) -> bool:
+        return self.within == "ever" or self.later is not None or self.span is not None
+
+
+@dataclass(frozen=True)
+class BoundPoint:
+    """A date of each counted row (정의 표 point.pick): `column` reached N:1 from it, or
+    picked (`pick`) among `rows`, the other table's rows of the row's subject; `moment`:
+    read as a time (hour, minute), else as its day."""
+
+    column: BoundColumn
+    moment: bool = False
+    pick: Literal["earliest", "latest"] | None = None
+    rows: BoundRowsIn | None = None
+
+
+@dataclass(frozen=True)
+class BoundBetween:
+    """The time from one date of each row to another, in whole units (정의 표 between)."""
+
+    start: BoundPoint
+    end: BoundPoint
+    unit: Literal["day", "hour", "minute"]
+
+
+@dataclass(frozen=True)
+class BoundWindow:
+    """The rows whose date (`column`, reached N:1) is `start_days` (in) to `end_days`
+    (out) days from the anchor's (정의 표 window)."""
+
+    source: SpecPath
+    column: BoundColumn
+    anchor: BoundPoint
+    start_days: int
+    end_days: int
+
+
+@dataclass(frozen=True)
+class BoundDerived:
+    """A figure made from the aggregated ones: `of` and `other` are the places of base
+    measures among the spec's, `within` a dimension's."""
+
+    index: int
+    label: str
+    op: DerivedOp
+    of: int
+    other: int | None
+    within: int | None
+    periods: int | None
+    source: SpecPath
+
+    @property
+    def reads_back(self) -> bool:
+        """It reads the buckets before its own: the one before, the change from it, a
+        moving average."""
+        return self.op in ("previous", "moving_average") or (
+            self.op == "change_rate" and self.other is None
+        )
+
+    @property
+    def along_time(self) -> bool:
+        return self.reads_back or self.op == "running_total"
+
+
+@dataclass(frozen=True)
+class BoundTopPerGroup:
+    """The first n groups by a measure within each value of a dimension."""
+
+    dimension: int
+    n: int
+    measure: int
+
+
+@dataclass(frozen=True)
+class BoundCompare:
+    """Groups kept where a measure compares so with another or with a number."""
+
+    measure: int
+    op: CompareOp
+    other: int | None
+    value: float | None
+    source: SpecPath
 
 
 @dataclass(frozen=True)
@@ -157,6 +343,13 @@ class BoundDimension:
     # The name shown beside a code: through a join to a table of names, or the row's own.
     name: BoundColumn | None = None
     code_domain: str | None = None
+    # Every bucket of the calendar is a row, one of no rows too.
+    fill: bool = False
+    # Two groups, the rows whose subject has rows elsewhere and those without (`column`:
+    # the row's own tie column).
+    rows_in: BoundRowsIn | None = None
+    # A number's range among these edges (정의 표 dim.bins).
+    bins: tuple[float, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -168,6 +361,10 @@ class BoundPeriod:
     covered_until: date | None  # the newest day the tables read hold (None: not known)
     column: BoundColumn | None = None  # Period.column
     relative: RelativePeriod | None = None  # as it was asked, when relative
+    # The first day the tables read all hold (their first partitions'; None: not known).
+    covered_from: date | None = None
+    # A part's period moved from the question's (정의 표 shift.period).
+    shift: Shift | None = None
 
 
 @dataclass(frozen=True)
@@ -193,6 +390,20 @@ BoundRule = OwnRule | ParentRule
 
 
 @dataclass(frozen=True)
+class BoundStep:
+    """A funnel step (D7): its table's rows by `subject` and `time`, those `filters` keep;
+    `again`: the steps before it of the same rows alike (a repeat: strictly later)."""
+
+    label: str
+    table: BoundTable
+    subject: BoundColumn
+    time: BoundColumn
+    filters: tuple[BoundPredicate, ...]
+    again: tuple[int, ...]
+    source: SpecPath
+
+
+@dataclass(frozen=True)
 class BoundSpec:
     tables: tuple[BoundTable, ...]  # the counted tables, in order
     measures: tuple[BoundMeasure, ...]
@@ -205,6 +416,33 @@ class BoundSpec:
     offset: int
     # The spec's fields that are set: what the plan must consume (I1).
     set_fields: frozenset[SpecPath]
+    # Figures made from the aggregated ones, groups kept after (M2).
+    derived: tuple[BoundDerived, ...] = ()
+    top_per_group: BoundTopPerGroup | None = None
+    compare: tuple[BoundCompare, ...] = ()
+    # Figures of several tables, or of one table bucketed by several of its dates: each
+    # part a spec of one table and one date, met on the breakdown (drill-across, M3).
+    parts: tuple[BoundSpec, ...] = ()
+    # The question's rows_in: its rows are those whose subject has (or lacks) rows there.
+    rows_in: tuple[BoundRowsIn, ...] = ()
+    # A question over an inner one (정의 표 over.inner): the inner query, whose rows are
+    # this one's table ("over", columns d0…, m0…).
+    inner: BoundSpec | None = None
+    # A funnel (D7): its steps, in order.
+    steps: tuple[BoundStep, ...] = ()
+    # A breakdown or a condition read on another table's column of the same values (a
+    # shared axis the analysis measured): (the asked column, the column read, values).
+    axes: tuple[tuple[str, str, int], ...] = ()
+    # The question's windows: every figure's rows within days of another date.
+    windows: tuple[BoundWindow, ...] = ()
+
+    def output_of(self, m: BoundMeasure) -> str:
+        return m.name or f"m{m.index}"
+
+    @property
+    def outputs(self) -> int:
+        """How many figures the answer shows: the measures and the derived ones."""
+        return len(self.measures) + len(self.derived)
 
     def rules_of(self, table_id: str) -> tuple[BoundRule, ...]:
         return dict(self.rules).get(table_id, ())

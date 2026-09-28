@@ -154,6 +154,16 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # refused; a period of one day is one day.
 # D17 (O6, compiler/fields.py) A derived figure takes no filters, rows_in or window of its
 # own in phase 1 (they belong on the figure it derives from): refused.
+# D19 (정의 표 rows_in.range) rows_in over a range of days: the other table's rows whose
+# `date` is from start_days (in) to end_days (out) days after the counted row's `of` (its
+# own date or a parent's it reaches N:1), every row of that table read; a row whose `of`
+# or key is NULL is neither with nor without (D8).
+# D20 (정의 표 over.inner) A question over an inner one: the inner query counted first by
+# these definitions (its rules, conditions and period: over.period, else the question's;
+# two different periods are refused), its rows a table of columns d0… (its dimensions)
+# and m0… (its measures) the outer question counts again, with no period of its own. An
+# inner cell of two readings (Loose) or an inner period the data does not cover is not
+# covered here.
 # D18 = C7 (decided) The interpreter refuses strictly what phase 1 refuses of the fields
 # it reads: two measures equal but for their labels, a rows_in condition on another
 # table than its own.
@@ -594,6 +604,10 @@ class Figure:
     gap: contract.Gap | None = None
     key_target: bool = False  # count_distinct over a verified one-column key
     own_date: str | None = None  # the metric's time_column (D12)
+    by: str | None = None  # first/last: the column rows are ordered by (D22)
+    between: contract.Between | None = None  # D24
+    window: contract.Window | None = None  # D25, the figure's own
+    shift: str | None = None  # D26
 
 
 @dataclass
@@ -711,10 +725,10 @@ def resolve_measures(data: Data, spec: QuerySpec) -> list[Figure | DerivedFigure
 
 
 def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
-    if m.window is not None or m.between is not None or m.period_shift is not None:
-        if m.gap is not None and m.between is not None:
-            raise Undefined("gap.between", "a gap and a between at once")
-        raise uncovered("measure.window_between_shift")
+    if m.gap is not None and m.between is not None:
+        raise Undefined("gap.between", "a gap and a between at once")
+    if m.between is not None and m.metric:
+        raise Undefined("between.metric", "a between on a metric")
     if m.metric:
         if m.gap is not None:
             raise Undefined("gap.metric", "a gap on a metric")
@@ -732,10 +746,17 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
         data.table(table)
         if column:
             data.column(table, column)
-        elif agg not in ("count",) and m.gap is None:
+        elif agg not in ("count",) and m.gap is None and m.between is None:
             raise Undefined("measure.column", f"{agg} needs a column")
-    if agg in ("first", "last", "median", "p90", "p95", "p99"):
+    if agg in ("median", "p90", "p95", "p99"):
         raise uncovered("measure.aggregation", agg)
+    if agg in ("first", "last"):
+        # D22: the value on the row of the smallest (largest) `by`.
+        if not m.by or not column:
+            raise Undefined("measure.by", f"{agg} needs a column and by")
+        data.column(table, m.by)
+    if m.between is not None and column:
+        raise Undefined("between.column", "a between's value is its time")
     if m.gap is not None:
         data.column(table, m.gap.by)
         data.column(table, m.gap.per)
@@ -754,6 +775,10 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
         gap=m.gap,
         key_target=agg == "count_distinct" and _key_target(data.table(table), column),
         own_date=metric_time,
+        by=m.by if agg in ("first", "last") else None,
+        between=m.between,
+        window=m.window,
+        shift=m.period_shift,
     )
     if divide:
         other = _metric(data.snapshot, divide)
@@ -839,6 +864,130 @@ def _any_parent_excluded(data: Data, table_id: str) -> bool:
     return False
 
 
+class Points:
+    """D23 (정의 표 point.pick): a date of each counted row, reached N:1, or picked among
+    another table's rows of the same subject (its rules and conditions first)."""
+
+    def __init__(self, ctx: Context):
+        self.data = ctx.data
+        self.picked: dict[tuple, dict[tuple, Any]] = {}
+
+    def value(
+        self,
+        counted: str,
+        row: dict,
+        table: str,
+        column: str,
+        pick: str | None,
+        filters: list[Condition],
+        per: str | None,
+        default: str,
+        convert: Callable[[Any], Any],
+    ) -> Any:
+        data = self.data
+        data.column(table, column)
+        if pick is None and not filters and data.reaches(counted, table):
+            return convert(data.value(counted, row, table, column))
+        pick = pick or default
+        for c in filters:
+            if not data.reaches(table, c.table):
+                raise Undefined("point.filter_table", c.table)
+        subject = per or _subject_of(data, counted, table)
+        if table == subject:
+            mine = _tie(data, counted, subject)
+            theirs = _key_of(data, counted, subject)
+        elif counted == subject:
+            theirs = _tie(data, table, subject)
+            mine = _key_of(data, table, subject)
+        else:
+            mine = _tie(data, counted, subject)
+            theirs = _tie(data, table, subject)
+        slot = (counted, table, column, pick, repr(filters), subject)
+        if slot not in self.picked:
+            found: dict[tuple, Any] = {}
+            for r in data.rows[table]:
+                if not kept_by_rules(data, table, r) or not all(
+                    condition_holds(data, table, r, c) for c in filters
+                ):
+                    continue
+                k, v = theirs(r), convert(r.get(column))
+                if None in k or v is None:
+                    continue
+                if k not in found or (v < found[k] if pick == "earliest" else v > found[k]):
+                    found[k] = v
+            self.picked[slot] = found
+        k = mine(row)
+        return None if None in k else self.picked[slot].get(k)
+
+    def between(self, counted: str, row: dict, between: contract.Between) -> Any:
+        """D24: the time from the start date to the end date, in whole units."""
+        convert = day if between.unit == "day" else instant
+        start, end = (
+            self.value(
+                counted, row, p.table, p.column, p.pick, p.filters, p.per, "earliest", convert
+            )
+            for p in (between.start, between.end)
+        )
+        if start is None or end is None:
+            return None
+        if between.unit == "day":
+            return (end - start).days
+        return int((end - start).total_seconds() / _UNIT_SECONDS[between.unit])
+
+    def inside(self, counted: str, row: dict, w: contract.Window) -> bool:
+        """D25: the row's date within [start_days, end_days) of its anchor."""
+        own = day(self.data.value(counted, row, w.column.table, w.column.column))
+        anchor = self.value(
+            counted,
+            row,
+            w.anchor.table,
+            w.anchor.column,
+            w.anchor_pick,
+            w.anchor_filters,
+            w.per,
+            "latest",
+            day,
+        )
+        if own is None or anchor is None:
+            return False
+        low = anchor + timedelta(days=w.start_days)
+        return low <= own < anchor + timedelta(days=w.end_days)
+
+
+def _subject_of(data: Data, counted: str, other: str) -> str:
+    """The subject both tables' rows point at (D8, D23)."""
+    mine = {j.parent_table for j in data.parents(counted)}
+    theirs = {j.parent_table for j in data.parents(other)}
+    if counted == other:
+        candidates = mine
+    else:
+        candidates = mine & theirs
+        if any(j.parent_table == counted for j in data.parents(other)):
+            candidates |= {counted}
+        if any(j.parent_table == other for j in data.parents(counted)):
+            candidates |= {other}
+    if len(candidates) != 1:
+        raise uncovered("point.subject", f"{counted} ~ {other}: {sorted(candidates)}")
+    return next(iter(candidates))
+
+
+def _tie(data: Data, table_id: str, subject: str) -> Callable[[dict], tuple]:
+    found = [j for j in data.parents(table_id) if j.parent_table == subject]
+    if len(found) != 1:
+        raise uncovered("point.tie", f"{table_id} -> {subject}")
+    pairs = sorted(found[0].pairs, key=lambda p: p[1])
+    return lambda r: tuple(r.get(c) for c, _ in pairs)
+
+
+def _key_of(data: Data, other: str, subject: str) -> Callable[[dict], tuple]:
+    """The subject's own key, ordered as the other table's tie to it."""
+    found = [j for j in data.parents(other) if j.parent_table == subject]
+    if len(found) != 1:
+        raise uncovered("point.tie", f"{other} -> {subject}")
+    parents = [p for _, p in sorted(found[0].pairs, key=lambda p: p[1])]
+    return lambda r: tuple(r.get(c) for c in parents)
+
+
 class Presence:
     """rows_in (D8): whether a counted row's subject has rows in another table."""
 
@@ -862,6 +1011,31 @@ class Presence:
         ]
         if "h1_alias" in data.readings and _any_parent_excluded(data, other):
             kept = []
+        self.span: dict[tuple, list[date]] | None = None
+        if rows_in.start_days is not None or rows_in.end_days is not None:
+            # D19 (정의 표 rows_in.range): rows of the other table whose date is from
+            # start_days (in) to end_days (out) days after the counted row's `of`, a date
+            # of the row or of a parent it reaches; every row of the other table is read.
+            if rows_in.start_days is None or rows_in.end_days is None:
+                raise Undefined("rows_in.range_fields", "start_days and end_days")
+            if not rows_in.date or rows_in.of is None:
+                raise Undefined("rows_in.range_fields", "date and of")
+            if rows_in.start_days >= rows_in.end_days:
+                raise Undefined("rows_in.range_order", f"{rows_in.start_days}..{rows_in.end_days}")
+            if rows_in.grain != "month" or rows_in.after != 1:
+                raise Undefined("rows_in.range_fields", "a range takes no grain or after")
+            data.column(other, rows_in.date)
+            data.column(rows_in.of.table, rows_in.of.column)
+            if not data.reaches(counted, rows_in.of.table):
+                raise Undefined("rows_in.of_unreachable", rows_in.of.table)
+            self.span = {}
+            for r in kept:
+                k, d = theirs(r), day(r.get(rows_in.date))
+                if None not in k and d is not None:
+                    self.span.setdefault(k, []).append(d)
+            self.later = None
+            self.keys = set()
+            return
         if rows_in.date:
             if rows_in.of is None:
                 raise Undefined("rows_in.of", "date without of")
@@ -911,7 +1085,8 @@ class Presence:
 
     def _target_rows(self, ctx: Context, other: str) -> list[dict]:
         """within='ever': every row of every day. 'question': the question's period on the
-        table's own time (none: its newest partition, D4). A next period reads all."""
+        table's own time (none: its newest partition, D4). A next period, or a range of
+        days, reads all."""
         data = self.data
         if self.rows_in.date or self.rows_in.within == "ever":
             if "ever_newest" in data.readings and not self.rows_in.date:
@@ -953,6 +1128,15 @@ class Presence:
         k = self.mine(row)
         if None in k:
             return False if "null_key_absent" in self.data.readings else None
+        if self.span is not None:
+            of = self.rows_in.of
+            assert of is not None and self.rows_in.start_days is not None
+            anchor = day(self.data.value(self.counted, row, of.table, of.column))
+            if anchor is None:
+                return None  # a subject of no date is neither (정의 표 rows_in.range)
+            low = anchor + timedelta(days=self.rows_in.start_days)
+            high = anchor + timedelta(days=self.rows_in.end_days or 0)
+            return any(low <= d < high for d in self.span.get(k, []))
         if self.later is not None:
             d = day(row.get(self.rows_in.of.column))
             if d is None:
@@ -1029,10 +1213,21 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
         if not data.reaches(f.table, c.table):
             raise Undefined("measure.filter_table", c.table)
     rows = [r for r in rows if all(condition_holds(data, f.table, r, c) for c in spec.filters)]
+    if spec.windows:
+        points = Points(ctx)
+        for w in spec.windows:
+            if not data.reaches(f.table, w.column.table):
+                raise Undefined("windows.unreachable", f"{f.table} -> {w.column.table}")
+        rows = [r for r in rows if all(points.inside(f.table, r, w) for w in spec.windows)]
     for ri in spec.rows_in:
         presence = Presence(ctx, f.table, ri)
         rows = [r for r in rows if presence.of(r) is ri.present]
     own = [all(condition_holds(data, f.table, r, c) for c in f.conditions) for r in rows]
+    if f.window is not None:
+        points = Points(ctx)
+        if not data.reaches(f.table, f.window.column.table):
+            raise Undefined("window.unreachable", f"{f.table} -> {f.window.column.table}")
+        own = [o and points.inside(f.table, r, f.window) for o, r in zip(own, rows, strict=True)]
     for ri in f.rows_in:
         presence = Presence(ctx, f.table, ri)
         own = [o and presence.of(r) is ri.present for o, r in zip(own, rows, strict=True)]
@@ -1045,6 +1240,10 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
         Counted(r, day(r.get(time)) if time else None, own=o)
         for r, o in zip(rows, own, strict=True)
     ]
+    if f.between is not None:
+        points = Points(ctx)
+        for c in counted:
+            c.gap = points.between(f.table, c.row, f.between)
     if f.gap is not None:
         if "rules_after_gap" in data.readings:
             every = [Counted(r, None) for r in data.rows[f.table]]
@@ -1103,7 +1302,9 @@ def select_days(
 
 def aggregate(f: Figure, counted: list[Counted]) -> Any:
     """The figure over its rows. D6 for the empty cases."""
-    if f.gap is not None:
+    if f.agg in ("first", "last"):
+        return _first_last(f, counted)
+    if f.gap is not None or f.between is not None:
         values = [c.gap for c in counted if c.gap is not None]
     elif f.column is None:
         values = [1 for _ in counted]
@@ -1132,6 +1333,22 @@ def aggregate(f: Figure, counted: list[Counted]) -> Any:
     raise uncovered("measure.aggregation", agg)
 
 
+def _order_value(v: Any) -> Any:
+    moment = instant(v)
+    return moment if moment is not None else v
+
+
+def _first_last(f: Figure, counted: list[Counted]) -> Any:
+    """D22: the value on the row of the smallest (largest) `by`; ties are any of theirs."""
+    assert f.by is not None and f.column is not None
+    ordered = [(_order_value(c.row.get(f.by)), c) for c in counted if c.row.get(f.by) is not None]
+    if not ordered:
+        return None
+    best = (min if f.agg == "first" else max)(o for o, _ in ordered)
+    values = list(dict.fromkeys(c.row.get(f.column) for o, c in ordered if o == best))
+    return values[0] if len(values) == 1 else Loose(tuple(values))
+
+
 def number(v: Any, zero: bool = True) -> float | None:
     """A cell as a number; an empty one (D6) read as 0 or as NULL."""
     if isinstance(v, Loose):
@@ -1158,7 +1375,14 @@ def read_dims(data: Data, spec: QuerySpec, figures: list[Figure]) -> list[DimRea
     out = []
     for d in spec.dimensions:
         if d.bins is not None:
-            raise uncovered("dimension.bins")
+            # D21: a number's range among the edges.
+            if d.time_grain or d.rows_in is not None:
+                raise Undefined("dimension.bins", "a range of a time or of rows elsewhere")
+            col = data.column(d.table, d.column)
+            if not _numeric(col.type):
+                raise Undefined("dimension.bins_type", f"{d.table}.{d.column}")
+            out.append(DimRead(d, "bins"))
+            continue
         if d.rows_in is not None:
             out.append(DimRead(d, "rows_in"))
             continue
@@ -1192,10 +1416,39 @@ def dim_value(ctx: Context, f: Figure, dr: DimRead, c: Counted, presence: dict) 
         v = day(c.row.get(on))
         return None if v is None else bucket(v, dr.grain)
     raw = data.value(f.table, c.row, d.table, d.column)
+    if dr.kind == "bins":
+        return bin_label(raw, d.bins or [])
     if dr.kind == "bucket":
         v = day(raw)
         return None if v is None else bucket(v, dr.grain)
     return raw
+
+
+def bin_label(value: Any, edges: list[float]) -> str | None:
+    """D21: the range a number falls in: '< e1', 'e1~e2', …, '≥ en'."""
+    if value is None:
+        return None
+    v = float(value)
+    shown = sorted(set(edges))
+    names = [f"{e:g}" for e in shown]
+    if v < shown[0]:
+        return f"< {names[0]}"
+    for i in range(len(shown) - 1):
+        if v < shown[i + 1]:
+            return f"{names[i]}~{names[i + 1]}"
+    return f"≥ {names[-1]}"
+
+
+def bin_rank(label: Any) -> tuple:
+    """The order of D21's ranges (NULL last)."""
+    if label is None:
+        return (1, 0.0)
+    text = str(label)
+    if text.startswith("< "):
+        return (0, float("-inf"))
+    if text.startswith("≥ "):
+        return (0, float(text[2:]))
+    return (0, float(text.split("~")[0]))
 
 
 def time_dim(dims: list[DimRead]) -> int | None:
@@ -1237,12 +1490,208 @@ def interpret(
             raise Undefined("period.order", "start after end")
         period = Range(spec.period.start, spec.period.end)
     ctx = Context(data, spec, period)
+    if spec.over is not None:
+        return over_answer(ctx)
+    if any(m.period_shift for m in spec.measures):
+        return shifted_answer(ctx)
     if spec.funnel is not None:
         return funnel_answer(ctx)
     if not spec.measures:
         raise Undefined("measures.none")
     _refuse_twice_asked(spec)
     return aggregated_answer(ctx)
+
+
+def _inner_type(data: Data, over: contract.InnerQuery, column: str) -> str:
+    """The type of an inner result's column, as the outer question reads it."""
+    index = int(column[1:])
+    if column.startswith("d"):
+        d = over.dimensions[index]
+        return "date" if d.time_grain else data.column(d.table, d.column).type
+    m = over.measures[index]
+    if m.metric:
+        metric = _metric(data.snapshot, m.metric)
+        agg, table, target = metric.aggregation, metric.table, metric.target_column
+    else:
+        agg, table, target = m.aggregation, m.table, m.column
+    if agg in ("count", "count_distinct"):
+        return "bigint"
+    if agg in ("min", "max") and table and target:
+        return data.column(table, target).type
+    return "double"
+
+
+def months_later(d: date, months: int) -> date:
+    """The same day `months` later (earlier when negative), a month's last day its last."""
+    index = d.year * 12 + d.month - 1 + months
+    first = date(index // 12, index % 12 + 1, 1)
+    last = bucket_end(first, "month")
+    month_last = bucket_end(bucket(d, "month"), "month")
+    return last if d == month_last else first.replace(day=min(d.day, last.day))
+
+
+def shifted_period(period: Range, shift: str) -> Range:
+    """D26: a year before; from a month's first day, as many months before; else as many
+    days just before."""
+    start, end = period.start, period.end
+    assert start is not None and end is not None
+    if shift == "year_ago":
+        return Range(months_later(start, -12), months_later(end, -12))
+    if start.day == 1:
+        months = (end.year - start.year) * 12 + end.month - start.month + 1
+        return Range(months_later(start, -months), months_later(end, -months))
+    return Range(start - (end - start) - timedelta(days=1), start - timedelta(days=1))
+
+
+def shifted_answer(ctx: Context) -> Answer:
+    """D26: each figure moved in time counted over its own period, the figures met on the
+    breakdown; a group a figure has no rows of by the rule of a group of no time bucket
+    (0 when the data covers its period)."""
+    data, spec = ctx.data, ctx.spec
+    if ctx.period is None:
+        raise Undefined("shift.period", "a period to move")
+    if any(d.time_grain for d in spec.dimensions):
+        raise Undefined("shift.time_dimension", "moved figures beside a time bucket")
+    resolved = resolve_measures(data, spec)
+    base = [f for f in resolved if isinstance(f, Figure)]
+    derived = [f for f in resolved if isinstance(f, DerivedFigure)]
+    dims = read_dims(data, spec, base)
+    for d in derived:
+        _check_derived(data, spec, resolved, dims, None, d)
+    shifts = list(dict.fromkeys([None, *(f.shift for f in base)]))
+    keys: dict[tuple, bool] = {}
+    values: dict[tuple, list[Any]] = {}
+    parts: list[tuple[list[Figure], Range, dict[tuple, tuple]]] = []
+    for shift in shifts:
+        figures = [f for f in base if f.shift == shift]
+        if not figures:
+            continue
+        period = shifted_period(ctx.period, shift) if shift else ctx.period
+        asked = spec.model_copy(
+            update={
+                "measures": [
+                    spec.measures[f.index].model_copy(update={"period_shift": None})
+                    for f in figures
+                ],
+                "period": contract.Period(start=period.start, end=period.end),
+                "top": None,
+                "offset": 0,
+                "top_per_group": None,
+                "compare": [],
+            }
+        )
+        answer = aggregated_answer(Context(data, asked, period))
+        found = {}
+        for r in answer.rows:
+            key = r.values[: answer.keys]
+            found[key] = r.values[answer.keys :]
+            keys[key] = keys.get(key, False) or r.required
+        parts.append((figures, period, found))
+    for key in keys:
+        values[key] = [None] * len(resolved)
+        for figures, period, found in parts:
+            for n, f in enumerate(figures):
+                if key in found:
+                    values[key][f.index] = found[key][n]
+                    continue
+                t = data.table(f.table)
+                end, start = coverage_end(t), coverage_start(t)
+                covered = (end is None or period.start <= end) and (
+                    start is None or period.end >= start
+                )
+                values[key][f.index] = 0 if f.agg in ADDING and covered else None
+    required = [k for k, req in keys.items() if req]
+    for d in derived:
+        for key in keys:
+            readings = [
+                _derived_value(d, values, key, required, None, None, None, None, ctx, zero)
+                for zero in (True, False)
+            ]
+            values[key][d.index] = _either(*readings)
+    rows = [Row(tuple(key) + tuple(values[key]), req) for key, req in keys.items()]
+    labels = [d.label for d in spec.dimensions] + [m.label for m in spec.measures]
+    return _cut(Answer(labels, len(dims), rows), spec, dims, order_dim(dims))
+
+
+def over_answer(ctx: Context) -> Answer:
+    """D20: the inner query's rows, counted again by the outer question."""
+    data, spec = ctx.data, ctx.spec
+    over = spec.over
+    assert over is not None
+    if not over.measures or any(m.derive for m in over.measures):
+        raise Undefined("over.measures", "an inner query of aggregates only")
+    if spec.rows_in or spec.windows or any(d.rows_in for d in spec.dimensions):
+        raise uncovered("over.outer_rows_in")
+    if any(m.derive or m.rows_in or m.gap or m.between or m.window for m in spec.measures):
+        raise uncovered("over.outer_figure")
+    if any(d.bins for d in spec.dimensions):
+        raise uncovered("dimension.bins")
+    if spec.period and over.period and spec.period != over.period:
+        raise Undefined("over.period", "two periods")
+    inner_spec = QuerySpec(
+        answerable=True,
+        measures=over.measures,
+        dimensions=over.dimensions,
+        filters=over.filters,
+        period=over.period or spec.period,
+        windows=over.windows,
+        rows_in=over.rows_in,
+    )
+    inner = interpret(data.snapshot, inner_spec, _tuples(data), data.readings)
+    if any(not r.required or any(isinstance(v, Loose) for v in r.values) for r in inner.rows):
+        raise uncovered("over.loose")
+    if inner_spec.period is not None:
+        for m in over.measures:
+            table = _metric(data.snapshot, m.metric).table if m.metric else m.table
+            t = data.table(table or "")
+            end, start = coverage_end(t), coverage_start(t)
+            if (end is not None and inner_spec.period.start > end) or (
+                start is not None and inner_spec.period.end < start
+            ):
+                raise uncovered("over.uncovered_period")
+    names = [f"d{i}" for i in range(len(over.dimensions))] + [
+        f"m{i}" for i in range(len(over.measures))
+    ]
+    for used in [
+        *(m.column for m in spec.measures if m.column),
+        *(d.column for d in spec.dimensions),
+        *(c.column for c in spec.filters),
+        *(c.column for m in spec.measures for c in m.filters),
+    ]:
+        if used not in names:
+            raise Undefined("over.column", used)
+    for m in spec.measures:
+        if m.metric or not m.aggregation:
+            raise Undefined("over.aggregation", m.label)
+        if m.table != "over" or any(c.table != "over" for c in m.filters):
+            raise Undefined("over.table", m.label)
+    if any(d.table != "over" for d in spec.dimensions) or any(
+        c.table != "over" for c in spec.filters
+    ):
+        raise Undefined("over.table", "a column of another table than the inner result")
+    rows_table = TableKnowledge(
+        id="over",
+        source_id="",
+        database="over",
+        name="over",
+        role="event",
+        columns=[
+            ColumnKnowledge(name=n, type=_inner_type(data, over, n), role="dimension")
+            for n in names
+        ],
+    )
+    known = data.snapshot.model_copy(update={"tables": [*data.snapshot.tables, rows_table]})
+    rows = {**_tuples(data), "over": [r.values for r in inner.rows]}
+    outer = spec.model_copy(update={"over": None, "period": None})
+    return aggregated_answer(Context(Data(known, rows, data.readings), outer, None))
+
+
+def _tuples(data: Data) -> dict[str, list[tuple]]:
+    """The rows as tuples again, each table's in its columns' order."""
+    return {
+        t.id: [tuple(r[c.name] for c in t.columns) for r in data.rows[t.id]]
+        for t in data.snapshot.tables
+    }
 
 
 def _refuse_twice_asked(spec: QuerySpec) -> None:
@@ -1287,12 +1736,8 @@ def _refuse_derived_fields(spec: QuerySpec) -> None:
 
 def _refuse_unread(spec: QuerySpec) -> None:
     """Fields this M0 interpreter does not read yet: not covered, never guessed."""
-    if spec.over is not None:
-        raise uncovered("over")
     if spec.during is not None:
         raise uncovered("during")
-    if spec.windows:
-        raise uncovered("windows")
     if not spec.answerable:
         raise Undefined("unanswerable")
 
@@ -1829,8 +2274,11 @@ def _cut(answer: Answer, spec: QuerySpec, dims: list[DimRead], t_i: int | None) 
             lo = hi = None
     answer.tied_cut = loose
     answer.count_bounds = (lo, hi) if lo is not None else None
+    binned = next((i for i, dr in enumerate(dims) if dr.kind == "bins"), None)
     if t_i is not None:
         answer.order, answer.time_key = "time", t_i
+    elif binned is not None and not (spec.top or spec.offset) and spec.top_per_group is None:
+        answer.order, answer.time_key = "bins", binned  # D21: in the ranges' order
     elif dims and spec.top_per_group is None:  # n per group: the order within is not fixed
         answer.order = "rank"
     answer.rows = rows

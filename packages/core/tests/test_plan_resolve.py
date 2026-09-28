@@ -14,8 +14,8 @@ from knoria_core.query.plan.resolve import resolve, set_fields
 from knoria_core.query.spec import (
     ColumnRef,
     Condition,
-    Derived,
     Dimension,
+    During,
     Measure,
     Period,
     PlanSpec,
@@ -329,18 +329,37 @@ def test_a_condition_the_knowledge_cannot_read_as_written_is_refused(condition, 
 
 
 def test_a_shape_the_plan_does_not_compute_yet_is_refused_naming_its_field():
-    derived = QuerySpec(
+    during = QuerySpec(
         answerable=True,
-        measures=[amount(), Measure(label="비중", derive=Derived(op="share", of=0))],
+        measures=[amount()],
+        during=During(
+            column=ColumnRef(table="dw.orders", column="ordered_on"),
+            table="dw.users",
+            start="signup_on",
+            end="signup_on",
+        ),
     )
-    assert refused("plan.unplanned", derived, kind=Unsupported).params == {
-        "field": "measures[1].derive"
-    }
-    across = QuerySpec(
-        answerable=True,
-        measures=[amount(), Measure(table="dw.logs", aggregation="count", label="로그")],
+    assert refused("plan.unplanned", during, kind=Unsupported).params == {"field": "during"}
+
+
+def test_figures_of_two_tables_are_bound_as_a_part_each_met_on_the_breakdown():
+    by_guild = Dimension(table="dw.guilds", column="guild_id", label="길드")
+    across = bound(
+        QuerySpec(
+            answerable=True,
+            measures=[amount(), Measure(table="dw.logs", aggregation="count", label="로그")],
+            dimensions=[by_guild],
+            filters=[Condition(table="dw.users", column="guild_id", op="!=", value="g0")],
+        )
     )
-    assert refused("plan.unplanned", across, kind=Unsupported).params == {"field": "measures[1]"}
+    assert [p.tables[0].id for p in across.parts] == ["dw.orders", "dw.logs"]
+    # Each part reads the breakdown and the condition through its own joins, and keeps
+    # the measures' places in the whole spec.
+    orders, logs = across.parts
+    assert [m.index for m in orders.measures] == [0] and [m.index for m in logs.measures] == [1]
+    assert [j.child for j in logs.dimensions[0].column.via] == ["dw.logs", "dw.users"]
+    assert logs.filters[0][0] == "filters[0]"
+    assert [m.index for m in across.measures] == [0, 1]
 
 
 def test_the_fields_a_spec_sets_are_its_leaves_other_than_the_answer_s_words():

@@ -27,7 +27,12 @@ export default {
       'Counted only rows where {{window}}. Subjects whose window has not fully passed count only what has.',
   },
   between: '{{unit}} from {{start}} to {{end}}',
-  later: { day: ' {{n}} days later', week: ' {{n}} weeks later', month: ' {{n}} months later' },
+  later: {
+    day: ' {{n}} days later',
+    week: ' {{n}} weeks later',
+    month: ' {{n}} months later',
+    span: ' from {{start}} up to {{end}} days after {{anchor}}',
+  },
   periods: { day: '{{n}} days', week: '{{n}} weeks', month: '{{n}} months', year: '{{n}} years' },
   during: {
     each: 'Counted only rows whose {{column}} falls within a {{whose}}{{periods}} period ({{start}}–{{end}}). A row in overlapping periods counts once for each.',
@@ -60,6 +65,8 @@ export default {
     hidden_rule: 'Rows a rule excludes by data you may not see are left out as well.',
   },
   rows_in: {
+    range_partial:
+      'The data of {{other}} goes up to {{newest}}: a subject whose {{end}} days after {{anchor}} run past it may be undercounted.',
     partial:
       'The next period in {{other}} runs to {{end}} but the data ends on {{newest}}: fewer may show as returning.',
     within: "Rows of {{other}} are read within the question's period ({{start}}–{{end}}) only.",
@@ -78,6 +85,8 @@ export default {
     range: 'Counted over {{start}}–{{end}}.',
     relative: 'Counted over {{asked}} ({{start}}–{{end}}).',
     covered_until: 'The data goes up to {{newest}}: these are the values of {{start}}–{{newest}}.',
+    read_back:
+      '{{measures}}: {{start}}–{{end}}, before the period asked, was read to compute it. Only the period asked is shown.',
     snapshot_last: '{{table}} is a daily snapshot: counts are read on the last day of {{each}}.',
     each_bucket: 'each period',
     the_period: 'the period',
@@ -95,6 +104,8 @@ export default {
       'The size of {{table}} is unknown, so its newest day was not measured again: how far its data goes is as of analysis.',
   },
   across: {
+    dates:
+      'The figures of {{table}} were each counted by their own date and met on the time breakdown.',
     axis: '{{a}} and {{b}} were taken as the same breakdown ({{n}} values in common).',
     met: 'The figures of {{tables}} were aggregated apart and met on {{breakdown}}. A value only one side has is left empty.',
     met_along:
@@ -146,6 +157,8 @@ export default {
     all_partitions:
       'The period of {{table}} is counted by {{column}}, so its partitions ({{key}}) were all read, not pruned.',
     no_newest: 'The newest partition of {{table}} is unknown, so every partition was read.',
+    unsized:
+      'The size or the partitions to read of {{tables}} are unknown, so what it reads was not estimated beforehand (the scan limit still stops it while it runs).',
     lag: '{{table}}: {{column}} was measured {{low}} to {{high}} days from its partition ({{key}}) over the recent partitions ({{first}}–{{last}}, {{rows}} rows), so partitions {{start}}–{{end}} were read. Rows arriving later than that may be missed; the lag is measured again at every analysis.',
     lag_unmeasured:
       '{{table}}: how far {{column}} is from its partition ({{key}}) was not measured, so partitions {{start}}–{{end}}, the period itself, were read. Rows whose partition day differs from {{column}} may be missed.',

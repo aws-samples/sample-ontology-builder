@@ -37,6 +37,7 @@ export default {
   },
   between: '{{start}}부터 {{end}}까지 {{unit}} 수',
   later: {
+    span: ' {{anchor}}부터 {{start}}일 이상 {{end}}일 미만에',
     day: ' {{n}}일 뒤에',
     week: ' {{n}}주 뒤에',
     month: ' {{n}}달 뒤에',
@@ -75,6 +76,8 @@ export default {
     hidden_rule: '볼 권한이 없는 기준으로 정해진 행도 규칙대로 집계에서 뺐습니다.',
   },
   rows_in: {
+    range_partial:
+      '{{other}}의 데이터가 {{newest}}까지라, {{anchor}}부터 {{end}}일이 그 뒤로 넘어가는 대상은 덜 셌을 수 있습니다.',
     partial:
       '{{other}}의 다음 기간은 {{end}}까지인데 데이터가 {{newest}}까지만 있어, 돌아온 대상이 적게 잡힐 수 있습니다.',
     within: '{{other}}의 행은 질문 기간({{start}}~{{end}}) 안의 것만 봤습니다.',
@@ -92,6 +95,8 @@ export default {
     range: '{{start}}~{{end}} 기준입니다.',
     relative: '{{asked}}({{start}}~{{end}}) 기준입니다.',
     covered_until: '데이터가 {{newest}}까지만 있어 {{start}}~{{newest}}의 값입니다.',
+    read_back:
+      '{{measures}}: 질문 기간 앞의 {{start}}~{{end}}도 읽어 계산했습니다. 보이는 행은 질문 기간의 것뿐입니다.',
     snapshot_last:
       '{{table}}은(는) 날마다 찍은 스냅샷이라, 건수는 {{each}} 마지막 기준일의 행으로 셌습니다.',
     each_bucket: '구간마다',
@@ -111,6 +116,7 @@ export default {
       '{{table}}은(는) 크기를 알 수 없어 최신 날짜를 새로 재지 않았습니다. 데이터가 어디까지 있는지는 분석 때 기준입니다.',
   },
   across: {
+    dates: '{{table}}의 수치를 각각 제 날짜로 집계해 기준 시간으로 맞췄습니다.',
     axis: '{{a}}와(과) {{b}}을(를) 같은 기준으로 맞췄습니다(값 {{n}}개가 같음).',
     met: '{{tables}}의 수치를 각각 집계해 {{breakdown}} 기준으로 맞췄습니다. 한쪽에만 있는 값은 빈칸입니다.',
     met_along:
@@ -166,6 +172,8 @@ export default {
     all_partitions:
       '{{table}}은(는) 기간을 {{column}} 기준으로 세어, 파티션({{key}})으로 거르지 않고 모두 읽었습니다.',
     no_newest: '{{table}}의 최신 파티션을 몰라 모든 파티션을 읽었습니다.',
+    unsized:
+      '{{tables}}은(는) 파티션 크기나 읽을 파티션 수를 몰라, 읽을 양을 미리 재지 않고 실행합니다(실행 중 스캔 한도는 그대로 겁니다).',
     lag: '{{table}}: 최근 파티션({{first}}~{{last}}, {{rows}}행) 기준 {{column}}과(와) 파티션({{key}})의 시차 {{low}}~{{high}}일로 파티션 {{start}}~{{end}}를 읽었습니다. 그보다 늦게 도착한 행은 빠질 수 있으며, 시차는 분석할 때마다 다시 잽니다.',
     lag_unmeasured:
       '{{table}}: {{column}}과(와) 파티션({{key}})의 시차를 재지 않아 파티션을 기간과 같은 {{start}}~{{end}}로 읽었습니다. 파티션 날짜와 {{column}}이(가) 다른 행은 빠질 수 있습니다.',
