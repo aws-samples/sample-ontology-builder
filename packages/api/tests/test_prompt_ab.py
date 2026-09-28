@@ -340,3 +340,74 @@ def test_a_change_to_the_whole_catalog_is_asked_on_every_question_with_a_larger_
     assert prompt_ab.budget(False, None, None, local=False) == (None, 180)
     assert prompt_ab.budget(True, None, None, local=True) == (None, 600)
     assert prompt_ab.budget(True, 20, 300, local=True) == (20, 300)
+
+
+def test_two_evaluations_sparql_choices_are_the_tables_it_reads_judged_by_the_gold():
+    def case(table: str, prop: str):
+        sparql = (
+            f"SELECT (COUNT(?r) AS ?n) WHERE {{ ?r a <urn:knoria:p:table/shop__{table}> ;"
+            f" <urn:knoria:p:column/shop__{table}/{prop}> ?v }}"
+        )
+        gold = "SELECT count(*) FROM shop.orders"
+        return {"id": "q", "gold_sql": gold, "ontop": {"sparql": sparql}}
+
+    before = [{"cases": [case("orders", "channel")]} for _ in range(3)]
+    # Another property of the same table: no move.
+    same = [{"cases": [case("orders", "region")]} for _ in range(3)]
+    assert prompt_ab.report_choices(before, same, "sparql")["moved"] == 0
+    moved = [{"cases": [case("daily", "n")]} for _ in range(3)]
+    found = prompt_ab.report_choices(before, moved, "sparql")
+    assert found["away_questions"] == ["q"]
+
+
+def test_sparql_is_parsed_one_at_a_time_so_worker_threads_do_not_fail_it():
+    from concurrent.futures import ThreadPoolExecutor
+
+    from rdflib.plugins.sparql import prepareQuery
+
+    query = "SELECT ?s WHERE { ?s <http://k/p> ?o . FILTER(?o > 1) }"
+
+    def parse(_):
+        with prompt_ab._SPARQL_PARSE:
+            prepareQuery(query)
+        return True
+
+    with ThreadPoolExecutor(6) as pool:
+        assert all(pool.map(parse, range(60)))
+
+
+def test_a_moved_choice_whose_answer_matched_the_gold_is_not_away_from_it():
+    def case(table: str, matched: bool):
+        sparql = f"SELECT ?r WHERE {{ ?r a <urn:knoria:p:table/shop__{table}> }}"
+        return {
+            "id": "q",
+            "gold_sql": "SELECT count(*) FROM shop.orders",
+            "ontop": {"sparql": sparql, "match": matched},
+        }
+
+    before = [{"cases": [case("orders", False)]} for _ in range(3)]
+    after = [{"cases": [case("order_lines", True)]} for _ in range(3)]
+    found = prompt_ab.report_choices(before, after, "sparql")
+    assert (found["away"], found["away_questions"]) == (0, [])
+    # Not silent: counted, and the case shown.
+    assert found["moved_matched"] == 3 and found["by_case"]["q"]["matched"] == 3
+
+
+def test_the_reports_comparison_prints_moves_that_matched_the_gold(tmp_path, capsys, monkeypatch):
+    def report(table: str, matched: bool) -> str:
+        sparql = f"SELECT ?r WHERE {{ ?r a <urn:knoria:p:table/shop__{table}> }}"
+        case = {
+            "id": "q",
+            "gold_sql": "SELECT 1 FROM shop.orders",
+            "ontop": {"sparql": sparql, "match": matched},
+        }
+        path = tmp_path / f"{table}.json"
+        path.write_text(json.dumps({"cases": [case]}))
+        return str(path)
+
+    before, after = report("orders", False), report("order_lines", True)
+    monkeypatch.setattr(sys, "argv", ["prompt_ab.py", "--reports", before, after])
+    assert prompt_ab.main() == 0
+    printed = capsys.readouterr().out
+    assert "moved, matched gold: 1" in printed
+    assert "q: 0 away, 0 toward, 1 moved and matched gold" in printed
