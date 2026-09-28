@@ -14,6 +14,11 @@ export default {
   },
   account: { label: 'アカウント: {{name}}', signOut: 'ログアウト' },
   auth: { failed: 'ログインに失敗しました: {{message}}', signingIn: 'ログイン中' },
+  job: {
+    deadlinePassed:
+      '制限時間内に終わらなかったため、中断したものとみなします。もう一度お試しください。',
+    startFailed: '開始できませんでした。しばらくしてからもう一度お試しください。',
+  },
   upload: {
     failed: 'アップロードに失敗しました ({{status}})',
     disconnected: 'アップロード中に接続が切れました。',

@@ -6,6 +6,7 @@ import {
   ListTree,
   Loader2,
   MessageSquareReply,
+  RotateCcw,
   Route,
   Sparkles,
   FileText,
@@ -27,6 +28,7 @@ import type {
 } from '../../lib/questions';
 import { ClarifyCard } from './ClarifyCard';
 import './answer-chat.css';
+import { jobError } from '../../lib/jobs';
 
 type ColumnKind = 'time' | 'label' | 'measure';
 
@@ -427,7 +429,7 @@ function OntopStep({ question, onCompare }: { question: Question; onCompare?: ()
           <div className="ontop-result">
             <p className="ontop-verdict" data-same={String(run.same_as_answer)}>
               {run.status !== 'answered'
-                ? t('ontop.failed', { message: run.message })
+                ? t('ontop.failed', { message: jobError(run.message) })
                 : run.same_as_answer
                   ? t('ontop.same', {
                       count: run.rows.length,
@@ -808,8 +810,18 @@ export function AnswerCard({
               <AlertTriangle size={15} aria-hidden="true" />
               {question.status === 'not_answerable'
                 ? question.error || t('answer.cannotAnswer')
-                : t('answer.failed', { error: question.error })}
+                : t('answer.failed', { error: jobError(question.error) })}
             </p>
+            {question.status === 'failed' && onAsk && (
+              <button
+                type="button"
+                className="answer-ask-again"
+                onClick={() => onAsk(question.question)}
+              >
+                <RotateCcw size={13} aria-hidden="true" />
+                {t('answer.askAgain')}
+              </button>
+            )}
             {(answer?.fallthrough ?? []).length > 1 && (
               <Fallthroughs passed={answer!.fallthrough!} />
             )}

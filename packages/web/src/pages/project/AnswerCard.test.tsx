@@ -172,3 +172,30 @@ test('how an answer was computed is said in the reader language, from its code',
   ).toBeInTheDocument();
   await i18n.changeLanguage('ko');
 });
+
+test('a question that stopped is said so in the reader language and can be asked again', async () => {
+  const { default: userEvent } = await import('@testing-library/user-event');
+  const asked: string[] = [];
+  const stopped = question({ status: 'failed', answer: null, error: 'job.deadline_passed' });
+  const { rerender } = render(<AnswerCard question={stopped} onAsk={(text) => asked.push(text)} />);
+  expect(screen.getByText(/제한 시간 안에 끝나지 않아/)).toBeInTheDocument();
+  expect(screen.queryByText(/job\.deadline_passed/)).not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole('button', { name: '다시 묻기' }));
+  expect(asked).toEqual(['대상별 소요일 중앙값']);
+
+  await i18n.changeLanguage('ja');
+  rerender(
+    <AnswerCard question={{ ...stopped, error: 'job.start_failed' }} onAsk={() => undefined} />,
+  );
+  expect(screen.getByText(/開始できませんでした/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'もう一度質問する' })).toBeInTheDocument();
+  await i18n.changeLanguage('ko');
+  // An error of the job's own words is said as it is; an answered question has no button.
+  rerender(
+    <AnswerCard question={{ ...stopped, error: '쿼리 실행 실패' }} onAsk={() => undefined} />,
+  );
+  expect(screen.getByText(/쿼리 실행 실패/)).toBeInTheDocument();
+  rerender(<AnswerCard question={question({})} onAsk={() => undefined} />);
+  expect(screen.queryByRole('button', { name: '다시 묻기' })).not.toBeInTheDocument();
+});
