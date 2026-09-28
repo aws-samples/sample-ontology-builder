@@ -342,19 +342,22 @@ def test_a_change_to_the_whole_catalog_is_asked_on_every_question_with_a_larger_
     assert prompt_ab.budget(True, 20, 300, local=True) == (20, 300)
 
 
-def test_two_evaluations_sparql_choices_are_its_classes_and_properties():
-    def case(prop: str):
+def test_two_evaluations_sparql_choices_are_the_tables_it_reads_judged_by_the_gold():
+    def case(table: str, prop: str):
         sparql = (
-            "SELECT (COUNT(?r) AS ?n) WHERE {"
-            f" ?r a <http://k/t/orders> ; <http://k/c/{prop}> ?v }}"
+            f"SELECT (COUNT(?r) AS ?n) WHERE {{ ?r a <urn:knoria:p:table/shop__{table}> ;"
+            f" <urn:knoria:p:column/shop__{table}/{prop}> ?v }}"
         )
-        return {"id": "q", "ontop": {"sparql": sparql}}
+        gold = "SELECT count(*) FROM shop.orders"
+        return {"id": "q", "gold_sql": gold, "ontop": {"sparql": sparql}}
 
-    before = [{"cases": [case("channel")]} for _ in range(3)]
-    after = [{"cases": [case("region")]} for _ in range(3)]
-    found = prompt_ab.report_choices(before, after, "sparql")
-    assert found["moved"] == 3 and found["moved_questions"] == ["q"]
-    assert found["by_case"]["q"]["candidate"] == ["http://k/c/region", "http://k/t/orders"]
+    before = [{"cases": [case("orders", "channel")]} for _ in range(3)]
+    # Another property of the same table: no move.
+    same = [{"cases": [case("orders", "region")]} for _ in range(3)]
+    assert prompt_ab.report_choices(before, same, "sparql")["moved"] == 0
+    moved = [{"cases": [case("daily", "n")]} for _ in range(3)]
+    found = prompt_ab.report_choices(before, moved, "sparql")
+    assert found["away_questions"] == ["q"]
 
 
 def test_sparql_is_parsed_one_at_a_time_so_worker_threads_do_not_fail_it():
@@ -371,3 +374,18 @@ def test_sparql_is_parsed_one_at_a_time_so_worker_threads_do_not_fail_it():
 
     with ThreadPoolExecutor(6) as pool:
         assert all(pool.map(parse, range(60)))
+
+
+def test_a_moved_choice_whose_answer_matched_the_gold_is_not_away_from_it():
+    def case(table: str, matched: bool):
+        sparql = f"SELECT ?r WHERE {{ ?r a <urn:knoria:p:table/shop__{table}> }}"
+        return {
+            "id": "q",
+            "gold_sql": "SELECT count(*) FROM shop.orders",
+            "ontop": {"sparql": sparql, "match": matched},
+        }
+
+    before = [{"cases": [case("orders", False)]} for _ in range(3)]
+    after = [{"cases": [case("order_lines", True)]} for _ in range(3)]
+    found = prompt_ab.report_choices(before, after, "sparql")
+    assert (found["away"], found["away_questions"]) == (0, [])
