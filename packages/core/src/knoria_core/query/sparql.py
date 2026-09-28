@@ -50,6 +50,9 @@ Rules:
 - When one table answers the question as asked (a total over every value of a column
   the question does not narrow), answer from it and state the assumption in `reason`.
 - Group, order and limit as the question asks. Return codes, not names.
+- `unmapped` tables are not in the graph. A question about one of them or one of its
+  metrics is not answerable here: set answerable=false and name the table. Never answer
+  it from another table, even one with a metric of the same name.
 - If the vocabulary cannot answer the question, set answerable=false and say why in Korean.
 """
 
@@ -147,7 +150,25 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
         }
         for t in snapshot.terms
     ]
-    return {"terms": terms, "tables": tables, "metrics": metrics}
+    # What the graph cannot hold (no counted key names one of its rows): named, so a
+    # question about it is refused and passed on, not answered from another table.
+    unmapped = [
+        {
+            "table": t.id,
+            "label": t.label,
+            "metrics": [
+                m.label for m in snapshot.metrics if m.table == t.id and m.status == "valid"
+            ],
+        }
+        for t in snapshot.tables
+        if t.id not in offered
+    ]
+    return {
+        "terms": terms,
+        "tables": tables,
+        "metrics": metrics,
+        **({"unmapped": unmapped} if unmapped else {}),
+    }
 
 
 def tool_spec() -> dict[str, Any]:
