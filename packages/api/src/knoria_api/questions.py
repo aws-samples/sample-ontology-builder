@@ -27,7 +27,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, StringConstraints
 from sqlglot import exp
 
-from knoria_api import lambdas
+from knoria_api import cost_metrics, lambdas
 from knoria_api.access import Role, require
 from knoria_api.analysis import QueryFactory, ScopedQuery, source_query
 from knoria_api.analysis_store import profile_path
@@ -259,6 +259,10 @@ class QuestionRunner:
             # Recorded, not raised: a retried question would run its query twice.
             finished = question.model_copy(update={"status": "failed", "error": str(error)[:1000]})
         finished.finished_at = datetime.now(UTC)
+        if finished.answer is not None:
+            # Spent whether or not it is kept: said once, by the path that answered.
+            said = finished.answer
+            cost_metrics.question(said.tokens, said.engine if said.status == "answered" else "")
         if not self.project_open(question.project_id):
             log.info("question.project_deleted")  # deleted while it was answered
             return {"status": "skipped"}
@@ -515,10 +519,14 @@ class QuestionRunner:
         # person's view is what is linked, so no table they may not see is named. A
         # question those tables do not answer is linked once more with twice as many,
         # then said a miss; its answer is compiled and checked on the whole view.
-        found = asked(linking.linked(snapshot, linking.link(text, snapshot, client, self.model_id)))
+        chosen = linking.link(text, snapshot, client, self.model_id)
+        found = asked(linking.linked(snapshot, chosen))
+        # What the question cost is every call it made: the tables picked, each answer.
+        spent = [chosen.tokens, found.tokens]
         if found.status in _LINKING_MISSES:
             wider = linking.link(text, snapshot, client, self.model_id, most=2 * linking.MOST)
             found = asked(linking.linked(snapshot, wider))
+            spent += [wider.tokens, found.tokens]
             if found.status in _LINKING_MISSES:
                 said = {"most": wider.most, "status": found.status}
                 log.warning("linking.miss %s", json.dumps(said))
@@ -528,6 +536,8 @@ class QuestionRunner:
                     reason=f"{len(wider.tables)}개 테이블로도 답하지 못했습니다.",
                 )
                 found = found.model_copy(update={"fallthrough": [*found.fallthrough, missed]})
+        tokens = {k: sum(s.get(k, 0) for s in spent) for k in {k for s in spent for k in s}}
+        found = found.model_copy(update={"tokens": tokens})
         return _with_unmeasured(found, snapshot, newest)
 
     def pin(self, project_id: str, snapshot: KnowledgeSnapshot, today: date | None = None) -> Pins:

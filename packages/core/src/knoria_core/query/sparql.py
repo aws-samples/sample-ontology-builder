@@ -29,6 +29,7 @@ from rdflib.namespace import XSD
 from rdflib.plugins.sparql import prepareQuery
 from rdflib.plugins.sparql.parserutils import CompValue
 
+from knoria_core.bedrock import tokens_of
 from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.ontop_rows import TableAsk, mapped_joins, mapped_tables, via_joins
 from knoria_core.knowledge.rdf import column_property, join_property, table_class
@@ -341,11 +342,7 @@ def _write(
         inferenceConfig={"maxTokens": 4000},
     )
     usage = response.get("usage", {})
-    tokens = {
-        "input": usage.get("inputTokens", 0),
-        "cached": usage.get("cacheReadInputTokens", 0),
-        "output": usage.get("outputTokens", 0),
-    }
+    tokens = tokens_of(usage)
     blocks = response["output"]["message"]["content"]
     tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
     if tool is None:
