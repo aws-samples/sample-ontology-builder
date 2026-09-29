@@ -16,6 +16,12 @@ from knoria_core.sources.athena_glue import AthenaGlueConfig
 from knoria_core.sources.catalog import Catalog
 from knoria_core.sources.csv_files import CsvTableSpec
 
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "DynamoSourceRepository": ("api", "worker"),
+}
+
 
 class CaptureSummary(BaseModel):
     captured_at: datetime

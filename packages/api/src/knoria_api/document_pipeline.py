@@ -66,6 +66,14 @@ from knoria_core.knowledge.edit import ConceptAdd, RelationTypeAdd, TermAdd
 from knoria_core.knowledge.model import KnowledgeSnapshot, RelationType, TermKnowledge
 from knoria_core.untrusted import BLOCK
 
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "StepFunctionsDocumentStarter": ("api",),
+    "read_with_bedrock": ("api", "worker"),
+}
+
+
 log = logging.getLogger(__name__)
 
 # A batch is what one extraction call reads: whole segments, up to this much text.

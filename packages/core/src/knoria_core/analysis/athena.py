@@ -10,6 +10,13 @@ from dataclasses import dataclass
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "run_query": ("api", "customer", "worker"),
+}
+
+
 log = logging.getLogger(__name__)
 
 

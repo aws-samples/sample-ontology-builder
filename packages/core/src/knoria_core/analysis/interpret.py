@@ -25,6 +25,13 @@ from knoria_core.analysis.profile import ColumnProfile, TableProfile, no_value_m
 from knoria_core.sources.catalog import Table
 from knoria_core.untrusted import BLOCK
 
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "bedrock_invoke": ("api", "worker"),
+}
+
+
 log = logging.getLogger(__name__)
 
 TableRole = Literal["event", "snapshot", "dimension", "dictionary", "other"]

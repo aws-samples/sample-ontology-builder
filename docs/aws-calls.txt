@@ -1,10 +1,12 @@
 # Every AWS operation the code makes, the IAM actions it needs, and who makes it.
 # roles: worker (text2sql-api-role, the analysis worker), api (the API function's role),
+#   steward (the knowledge steward's AgentCore role),
 #   customer (a session assumed in a customer's account: their role's policy, not ours),
 #   operator (scripts an operator runs with their own profile), none (a name the scan
 #   matches that is not an AWS call).
 # Checked both ways: packages/api/tests/test_aws_calls.py (every call the code makes is
-# here) and packages/infra/test/aws-calls.test.ts (each worker/api line is granted by the
+# here, and each line's roles are what its callers' RUNS_AS declare) and
+# packages/infra/test/aws-calls.test.ts (each worker/api line is granted by the
 # synthesized policies of that role). A new call is matched to a permission on purpose.
 #
 # service operation | iam actions | roles
@@ -26,7 +28,7 @@ dynamodb GetItem | dynamodb:GetItem | worker api
 dynamodb ImportTable | - | none
 dynamodb PutItem | dynamodb:PutItem | worker api
 dynamodb Query | dynamodb:Query | worker api
-dynamodb Scan | dynamodb:Scan | worker api operator
+dynamodb Scan | dynamodb:Scan | worker operator
 dynamodb TransactWriteItems | dynamodb:PutItem dynamodb:UpdateItem dynamodb:DeleteItem dynamodb:ConditionCheckItem | worker api
 dynamodb UpdateItem | dynamodb:UpdateItem | worker api
 glue BatchCreatePartition | glue:BatchCreatePartition | worker api
@@ -39,7 +41,7 @@ glue GetDatabases | glue:GetDatabases | customer operator
 glue GetPartitions | glue:GetPartitions | worker api customer
 glue GetTable | glue:GetTable | worker api customer
 glue GetTables | glue:GetTables | worker api customer
-lambda Invoke | lambda:InvokeFunction | worker api
+lambda Invoke | lambda:InvokeFunction | worker api steward
 s3 DeleteObject | s3:DeleteObject | worker api
 s3 DeleteObjects | s3:DeleteObject s3:DeleteObjectVersion | worker api
 s3 GetObject | s3:GetObject | worker api

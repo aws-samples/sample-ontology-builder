@@ -13,6 +13,13 @@ from knoria_api.artifacts import ArtifactStore
 from knoria_core.analysis.profile import TableProfile
 from knoria_core.knowledge.semantics import MovementRead
 
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "DynamoAnalysisRepository": ("api", "worker"),
+}
+
+
 RunStatus = Literal["running", "succeeded", "failed"]
 TableStatus = Literal["profiled", "partial", "skipped_budget", "failed"]
 
