@@ -1,5 +1,5 @@
 import { LogOut } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { locale } from '../i18n';
 import { useSession } from './auth';
@@ -8,6 +8,13 @@ export function AccountMenu() {
   const { t } = useTranslation();
   const { name, signOut } = useSession();
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const first = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
+  // Opened, its one action has the focus; Escape gives it back to the avatar.
+  useEffect(() => {
+    if (open) first.current?.focus();
+  }, [open]);
   const initial = Array.from(name.trim())[0]?.toLocaleUpperCase(locale()) ?? '?';
 
   return (
@@ -16,22 +23,28 @@ export function AccountMenu() {
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
       }}
-      onKeyDown={(event) => event.key === 'Escape' && setOpen(false)}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || !open) return;
+        setOpen(false);
+        trigger.current?.focus();
+      }}
     >
       <button
+        ref={trigger}
         type="button"
         className="avatar"
         aria-label={t('account.label', { name })}
         aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
         onClick={() => setOpen((value) => !value)}
       >
         {initial}
       </button>
       {open && (
-        <div className="account-popover" role="menu">
+        <div className="account-popover" id={panelId} role="region" aria-label={name}>
           <p className="account-name">{name}</p>
           {signOut && (
-            <button type="button" role="menuitem" onClick={signOut}>
+            <button type="button" ref={first} onClick={signOut}>
               <LogOut size={15} aria-hidden="true" />
               {t('account.signOut')}
             </button>
