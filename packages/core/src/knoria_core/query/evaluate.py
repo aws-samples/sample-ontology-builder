@@ -106,7 +106,8 @@ _TIMESTAMP = re.compile(r"(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.(\d+))?
 @dataclass(frozen=True)
 class Kind:
     """How a column's values compare: int exactly, decimal at its scale, float within the
-    tolerance, date as a day, timestamp as an instant, text exactly. `inferred`: from
+    tolerance, date as a day, timestamp as an instant, text exactly; day_or_month (a DATE
+    against text) as the day, a month read as its first day. `inferred`: from
     the values, the engine did not say."""
 
     name: str
@@ -172,6 +173,12 @@ def _key(kind: Kind, value: str | None) -> object:
     if kind.name == "date":
         match = _DAY.fullmatch(text)
         return "-".join(match.groups()) if match else ("text", text)
+    if kind.name == "day_or_month":
+        if match := _DAY.fullmatch(text):
+            return "-".join(match.groups())
+        if match := _MONTH.fullmatch(text):
+            return f"{match[1]}-{match[2]}-01"
+        return ("text", text)
     if kind.name == "timestamp":
         match = _TIMESTAMP.fullmatch(text)
         if not match:
@@ -205,6 +212,10 @@ def _compatible(gold: Kind, answer: Kind) -> Kind | None:
         if "float" in (gold.name, answer.name):
             return Kind("float", inferred=gold.inferred or answer.inferred)
         return gold
+    if {gold.name, answer.name} == {"date", "text"}:
+        # A DATE beside text: a day written as text is that day, a month (2026-07) the
+        # first day of it, which a monthly bucket is keyed by as a DATE.
+        return Kind("day_or_month", inferred=gold.inferred or answer.inferred)
     if {gold.name, answer.name} <= {"date", "timestamp", "text"}:
         return gold if gold.name == answer.name else Kind("text", inferred=True)
     return None
@@ -353,14 +364,19 @@ def compare_results(
 
 
 def _in_rank_order(picked: list[tuple], ties: QueryResult, kinds: list[Kind], top: int) -> bool:
-    """A top `top` answer against the gold's rows ranked (their last column the rank):
-    each answer row one of the ranked rows, every row ranked above the last place there,
-    and the answer in rank order."""
+    """The answer's `top` places against the gold's rows ranked (tie_query: each row, its
+    rank, the places before the window): each answer row one of the ranked rows, in rank
+    order, and every rank whose rows all fall inside the window there whole. A rank tied
+    across the window's first or last place may be any of its rows."""
     width = len(kinds)
-    ranked = [(tuple(row[:width]), int(row[width])) for row in ties.rows if row[width] is not None]
-    last = max((r for _, r in ranked), default=0)
+    ranked = [
+        (tuple(row[:width]), int(row[width]), int(row[width + 1]))
+        for row in ties.rows
+        if row[width] is not None
+    ]
+    before = ranked[0][2] if ranked else 0
     ranks: list[int] = []
-    pool = list(ranked)
+    pool = [(row, rank) for row, rank, _ in ranked]
     for row in picked:
         at = next(
             (
@@ -373,32 +389,45 @@ def _in_rank_order(picked: list[tuple], ties: QueryResult, kinds: list[Kind], to
         if at is None:
             return False
         ranks.append(pool.pop(at)[1])
-    above = sum(1 for _, r in ranked if r < last)
+    counts = Counter(rank for _, rank, _ in ranked)
+    # A rank's rows hold places rank .. rank + count - 1 (1-based); the window holds
+    # places before + 1 .. before + top.
+    whole = [
+        rank for rank, count in counts.items() if rank > before and rank + count - 1 <= before + top
+    ]
+    taken = Counter(ranks)
     return (
-        len(picked) == top and ranks == sorted(ranks) and sum(1 for r in ranks if r < last) == above
+        len(picked) == top
+        and ranks == sorted(ranks)
+        and all(taken[rank] == counts[rank] for rank in whole)
     )
 
 
 RANK = "knoria_rank"
+PLACE = "knoria_place"
+BEFORE = "knoria_before"
 
 
 def tie_query(gold_sql: str) -> str | None:
-    """The gold's rows ranked by its ORDER BY, up to its LIMIT's rank (every row tied at
-    the last place with them), the rank last: what a top N with ties is compared to.
-    None when the gold is not a top N, or its order cannot be read over its own columns."""
+    """The gold's rows ranked by its ORDER BY, the ranks its window of places holds (its
+    OFFSET's places on to its LIMIT's, every row tied at the first or the last place with
+    them), each with its rank and the places before the window: what a top N, or places
+    after an offset, with ties is compared to. None when the gold is not one, or its order
+    cannot be read over its own columns."""
     tree = sqlglot.parse_one(gold_sql, dialect="trino")
     if not isinstance(tree, exp.Select):
         return None
-    order, limit = tree.args.get("order"), tree.args.get("limit")
+    order, limit, offset = tree.args.get("order"), tree.args.get("limit"), tree.args.get("offset")
     if order is None or limit is None:
         return None
     try:
         top = int(limit.expression.name)
+        before = int(offset.expression.name) if offset is not None else 0
     except AttributeError, ValueError:
         return None
     inner = tree.copy()
-    inner.set("order", None)
-    inner.set("limit", None)
+    for part in ("order", "limit", "offset"):
+        inner.set(part, None)
     names = []
     for i, projection in enumerate(inner.expressions):
         names.append((projection.alias_or_name, projection.unalias()))
@@ -421,18 +450,32 @@ def tie_query(gold_sql: str) -> str | None:
         keys.append(
             exp.Ordered(this=exp.column(f"c{at}", quoted=True), desc=ordered.args.get("desc"))
         )
+    columns = [exp.column(f"c{i}", quoted=True) for i in range(len(names))]
+
+    def window(name: str) -> exp.Expression:
+        return exp.Window(this=exp.Anonymous(this=name), order=exp.Order(expressions=keys))
+
     ranked = exp.select(
-        *(exp.column(f"c{i}", quoted=True) for i in range(len(names))),
-        exp.alias_(
-            exp.Window(this=exp.Anonymous(this="rank"), order=exp.Order(expressions=keys)),
-            RANK,
-            quoted=True,
-        ),
+        *columns,
+        exp.alias_(window("rank"), RANK, quoted=True),
+        exp.alias_(window("row_number"), PLACE, quoted=True),
     ).from_(inner.subquery("g"))
+    rank, place = exp.column(RANK, quoted=True), exp.column(PLACE, quoted=True)
+
+    def bound(func: str, condition: exp.Expression) -> exp.Expression:
+        return exp.select(exp.func(func, rank)).from_("r").where(condition).subquery()
+
+    first = bound("min", exp.GT(this=place, expression=exp.Literal.number(before)))
+    last = bound("max", exp.LTE(this=place, expression=exp.Literal.number(before + top)))
     outer = (
-        exp.select("*")
-        .from_(ranked.subquery("r"))
-        .where(exp.LTE(this=exp.column(RANK, quoted=True), expression=exp.Literal.number(top)))
+        exp.select(
+            *columns,
+            rank,
+            exp.alias_(exp.Literal.number(before), BEFORE, quoted=True),
+        )
+        .from_("r")
+        .where(exp.and_(exp.GTE(this=rank, expression=first), exp.LTE(this=rank, expression=last)))
+        .with_("r", as_=ranked)
     )
     return outer.sql(dialect="trino")
 
