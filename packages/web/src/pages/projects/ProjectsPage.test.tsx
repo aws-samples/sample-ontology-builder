@@ -5,6 +5,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, vi } from 'vitest';
 import { SessionContext } from '../../app/auth';
 import { ProjectsPage } from './ProjectsPage';
+import { waitUntil } from '../../test-wait';
 
 const project = (id: string, name: string, updated_at: string) => ({
   id,
@@ -155,6 +156,6 @@ test('an owner renames a project and deletes one only after typing its name', as
   expect(confirm).toBeDisabled();
   await userEvent.type(within(remove).getByRole('textbox'), '알파 분석');
   await userEvent.click(confirm);
-  await vi.waitFor(() => expect(screen.queryByRole('heading', { name: '알파 분석' })).toBeNull());
+  await waitUntil(() => expect(screen.queryByRole('heading', { name: '알파 분석' })).toBeNull());
   expect(calls[1]).toEqual({ method: 'DELETE', body: { confirm: '알파 분석' } });
 });

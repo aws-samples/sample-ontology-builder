@@ -35,6 +35,19 @@ export default tseslint.config(
     },
   },
   {
+    // A test waits as long as its finds do (test-wait.ts): vi.waitFor's default is a second.
+    files: ['src/**/*.test.{ts,tsx}'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "CallExpression[callee.object.name='vi'][callee.property.name='waitFor']",
+          message: 'Wait with waitUntil from src/test-wait.ts.',
+        },
+      ],
+    },
+  },
+  {
     // A model's markdown may carry what a prompt told it to leak: it is drawn in one place.
     files: ['src/**/*.{ts,tsx}'],
     ignores: ['src/components/ModelMarkdown.tsx'],

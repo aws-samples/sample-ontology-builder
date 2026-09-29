@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, vi } from 'vitest';
 import { StewardDock, useSteward } from './StewardDock';
 import { sideKnowledge } from '../../test-knowledge';
+import { waitUntil } from '../../test-wait';
 
 const proposal = {
   summary: '같은 용어 둘을 하나로',
@@ -287,6 +288,6 @@ test('what the person says shows at once and the box empties, before the steward
   expect(screen.getByRole('status')).toHaveTextContent('Knoria AI에게 전하는 중');
   answer(streamed([{ type: 'chat', chat: heard }]));
   // Heard: the recorded conversation shows it, once, and no longer the words sent.
-  await vi.waitFor(() => expect(screen.queryByText('Knoria AI에게 전하는 중')).toBeNull());
+  await waitUntil(() => expect(screen.queryByText('Knoria AI에게 전하는 중')).toBeNull());
   expect(screen.getAllByText('이 문서 왜 이러는 건데')).toHaveLength(1);
 });
