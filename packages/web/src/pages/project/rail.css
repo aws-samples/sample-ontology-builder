@@ -40,72 +40,68 @@
   box-shadow: none;
 }
 
-.rail-line,
-.rail-flow {
+.rail-line {
   position: absolute;
   top: 16px;
   right: var(--rail-right);
   left: var(--rail-left);
   height: 2px;
-}
-
-.rail-line {
   border-radius: 1px;
-  background: linear-gradient(
-    90deg,
-    rgb(87 196 216 / 70%) 0,
-    rgb(87 196 216 / 70%) calc(var(--at) * 100%),
-    rgb(var(--glass-edge-rgb) / 12%) calc(var(--at) * 100%)
-  );
+  background: rgb(var(--glass-edge-rgb) / 12%);
+}
+
+/* The stretch passed: lit up to the station the question is at. */
+.rail-done {
+  display: block;
+  width: calc(var(--at) * 100%);
+  height: 100%;
+  border-radius: 1px;
+  background: rgb(87 196 216 / 70%);
   box-shadow: 0 0 10px rgb(87 196 216 / 30%);
-  transition: background var(--dur-slow) var(--ease-out);
+  transition: width 700ms var(--ease-out);
 }
 
-/* Light flowing along the stretch being worked: from the station the question is at to
-   the next, steadily, never jumping or stopping. At the last station it only pulses. */
-.rail-flow {
+/* The stretch being worked: the light reaches from the station it is at toward the next,
+   fast at first and ever slower, never quite there, so it neither stops nor jumps; the
+   step arriving takes it the rest of the way. Its tip breathes. */
+.rail-reach {
   --track: calc(100% - var(--rail-left) - var(--rail-right));
+  position: absolute;
+  top: 16px;
   left: calc(var(--rail-left) + var(--track) * var(--at));
-  right: auto;
-  width: calc(var(--track) / 2);
-  overflow: hidden;
-  transition: left var(--dur-slow) var(--ease-out);
+  width: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: linear-gradient(90deg, rgb(87 196 216 / 55%), rgb(217 243 246 / 95%));
+  animation: rail-reach 14s cubic-bezier(0.12, 0.7, 0.2, 1) 500ms forwards;
 }
 
-.rail[data-last] .rail-flow {
+.rail-reach::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: -5px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgb(217 243 246 / 95%), rgb(87 196 216 / 0%) 70%);
+  transform: translateY(-50%);
+  animation: rail-tip 1.8s ease-in-out infinite;
+}
+
+.rail[data-last] .rail-reach {
   display: none;
 }
 
-.rail-flow i {
-  position: absolute;
-  top: -2px;
-  left: 0;
-  width: 26px;
-  height: 6px;
-  border-radius: 3px;
-  background: linear-gradient(90deg, transparent, rgb(217 243 246 / 95%), transparent);
-  animation: rail-flow 2.4s linear infinite;
-  animation-delay: calc(var(--k) * -0.4s);
+@keyframes rail-reach {
+  to {
+    width: calc(var(--track) / 2 * 0.86);
+  }
 }
 
-/* Along the stretch, as a share of it: the same speed at any width. */
-@keyframes rail-flow {
-  from {
-    left: -26px;
-    opacity: 0;
-  }
-
-  12% {
-    opacity: 1;
-  }
-
-  88% {
-    opacity: 1;
-  }
-
-  to {
-    left: 100%;
-    opacity: 0;
+@keyframes rail-tip {
+  50% {
+    opacity: 0.45;
   }
 }
 
