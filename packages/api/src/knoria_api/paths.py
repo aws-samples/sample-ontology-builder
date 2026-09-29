@@ -14,8 +14,15 @@ from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.knowledge.ontop_rows import ExpandError, expand
 from knoria_core.knowledge.sql import row_rules, without_hidden_rules
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
+from knoria_core.query.notes import note, texts
 from knoria_core.query.path import PathAnswer
-from knoria_core.query.sparql import Unreadable, rule_notes, to_sparql, unmapped_namesakes
+from knoria_core.query.sparql import (
+    Unreadable,
+    asked_periods,
+    rule_notes,
+    to_sparql,
+    unmapped_namesakes,
+)
 
 # (project, knowledge version, SPARQL) -> {"sql": ...} or {"error": ...}: Ontop's SQL
 # over that version's mapping.
@@ -48,6 +55,8 @@ def sparql_path(
             return PathAnswer(status="not_answerable", message=written.reason, tokens=tokens)
         try:
             namesakes = unmapped_namesakes(snapshot, written.sparql)
+            # What it asks of each dated table's days: the partitions each is read on.
+            asked = asked_periods(snapshot, written.sparql)
         except Unreadable as error:
             # Which figure it computes cannot be told: not answered here, passed on.
             return PathAnswer(
@@ -82,11 +91,11 @@ def sparql_path(
         try:
             # Ontop's SQL reads the mapping's relations: each is its table's rows view, the
             # rows its rules keep (knowledge/ontop_rows.py).
-            expanded = expand(sql, snapshot)
+            expanded = expand(sql, snapshot, asked)
             # The same without the rules the person may not see is what their scope is
             # checked against; the rules may read the columns they read, no more.
             hidden = any(row_rules(snapshot, t).hidden for t in expanded.tables)
-            checked = expand(sql, without_hidden_rules(snapshot)).sql if hidden else None
+            checked = expand(sql, without_hidden_rules(snapshot), asked).sql if hidden else None
         except ExpandError as error:
             return PathAnswer(
                 status="failed",
@@ -129,6 +138,8 @@ def sparql_path(
             notes=[
                 *([written.reason] if written.reason else []),
                 *rule_notes(snapshot, expanded.tables),
+                # How its periods were read, as the compiler says it (period.latest, …).
+                *texts([note(code, **dict(params)) for code, params in expanded.notes]),
             ],
             tokens=tokens,
             scanned_bytes=found.scanned_bytes,
