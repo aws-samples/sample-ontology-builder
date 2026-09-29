@@ -45,6 +45,8 @@ def _q(filter_: str) -> str:
         '?base_dt = "20260729"',
         '"2026-07-01T00:00:00" <= ?paid_at',
         '?flag IN ("1", "2")',
+        '?base_dt = "2026-07-29"^^xsd:date',  # a text day: Ontop proves the typed one empty
+        '?paid_at >= "2026-07-01T00:00:00"^^xsd:dateTime',
     ],
 )
 def test_a_value_not_written_as_its_column_holds_them_is_said(filter_):
