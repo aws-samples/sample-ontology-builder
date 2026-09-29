@@ -27,6 +27,7 @@ import {
   type TableKnowledge,
 } from '../../lib/knowledge';
 import { orderedColumns } from '../../lib/knowledge-map';
+import { metricProblem } from '../../lib/problems';
 import {
   CodeValues,
   Coverage,
@@ -480,8 +481,11 @@ function MetricItem({
           )}
           {metric.status === 'invalid' && (
             <p className="metric-problem">
-              {t('table.unused', { list: metric.problems.join(', ') })}
+              {t('table.unused', { list: metric.problems.map(metricProblem).join(', ') })}
             </p>
+          )}
+          {metric.status === 'valid' && metric.unverified && (
+            <p className="inspector-note">{t('table.unverified', { reason: metric.unverified })}</p>
           )}
           {metric.proposed && <ProposalDiff metric={metric} table={table} projectId={projectId} />}
           <div className="item-edit">

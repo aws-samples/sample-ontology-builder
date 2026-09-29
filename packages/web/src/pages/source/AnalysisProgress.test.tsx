@@ -101,3 +101,23 @@ test("a CSV source's import is the first step, its files the tiles", async () =>
   const tiles = within(screen.getByRole('region', { name: '테이블' })).getAllByRole('listitem');
   expect(tiles.map((li) => li.dataset.state)).toEqual(['done', 'active', 'failed']);
 });
+
+test('checks the engine turned away are counted beside the metrics, and said why', async () => {
+  show(
+    run({
+      status: 'succeeded',
+      stage: 'done',
+      finished_at: new Date().toISOString(),
+      unverified: { metrics: 2, key: 1 },
+    }),
+  );
+  const fact = (await screen.findByText('확인 못 함')).closest('div') as HTMLElement;
+  expect(within(fact).getByText('3')).toBeInTheDocument();
+  expect(within(fact).getByText(/일시 오류/)).toBeInTheDocument();
+});
+
+test('a run with every check counted shows no unverified fact', async () => {
+  show(run({ status: 'succeeded', stage: 'done', finished_at: new Date().toISOString() }));
+  expect(await screen.findByText('지표')).toBeInTheDocument();
+  expect(screen.queryByText('확인 못 함')).not.toBeInTheDocument();
+});

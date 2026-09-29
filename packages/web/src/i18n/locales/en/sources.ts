@@ -53,7 +53,10 @@ export default {
       metrics: 'Metrics',
       scanned: 'Scanned / budget',
       knowledge: 'Knowledge',
+      unverified: 'Not verified',
     },
+    unverified:
+      "The engine turned these checks away for its load. The previous version's findings are kept where there is one, and the next analysis checks them again.",
     label: 'Analysis',
     none: 'Not analyzed yet.',
     running: 'Analyzing',
@@ -186,6 +189,9 @@ export default {
     alsoAsked: 'Also asked as',
     unknowns: 'Not settled: {{list}}',
     unused: 'Not used: {{list}}',
+    problem: { unverified: 'Not verified: the engine turned the check away ({{reason}})' },
+    unverified:
+      'The last analysis could not check it again (a transient error); its earlier verdict is kept: {{reason}}',
     acceptProposal: 'Change as proposed',
     keepDefinition: 'Keep the current definition',
     noJoins: 'No joins confirmed by measurement.',

@@ -153,3 +153,32 @@ def test_a_metric_whose_plan_the_engine_turned_away_once_is_planned_again_not_in
     body = active(client, project_id, as_user).json()
     assert turned_away and len(body["snapshot"]["metrics"]) == 2
     assert all(m["status"] == "valid" for m in body["snapshot"]["metrics"])
+
+
+def test_a_reanalysis_whose_plans_the_engine_kept_turning_away_holds_the_verdicts_it_had(
+    app, client, project_id, as_user, source_queries, monkeypatch
+):
+    from knoria_core.analysis import athena
+    from knoria_core.analysis.athena import QueryFailed
+
+    monkeypatch.setattr(athena, "_sleep", lambda seconds: None)
+    source = connect(client, project_id, as_user)
+
+    def busy(source, consume, max_scanned_bytes=None):
+        query = source_queries(source, consume, max_scanned_bytes)
+
+        def ask(sql):
+            if sql.startswith("EXPLAIN "):
+                raise QueryFailed("TOO_MANY_REQUESTS: Rate exceeded")
+            return query(sql)
+
+        return ask
+
+    app.state.analysis_starter._pipeline.query_factory = busy
+    runs = f"/projects/{project_id}/sources/{source['id']}/analyses"
+    client.post(runs, headers=as_user("alice"))
+
+    body = active(client, project_id, as_user).json()
+    assert all(m["status"] == "valid" and m["unverified"] for m in body["snapshot"]["metrics"])
+    latest = client.get(runs, headers=as_user("alice")).json()["analyses"][0]
+    assert latest["unverified"] == {"metrics": 2}
