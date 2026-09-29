@@ -132,3 +132,67 @@ def test_derivation_stops_before_the_call_that_could_pass_the_ceiling(tmp_path, 
     code, stopped, _ = derive(tmp_path, monkeypatch, 3, ceiling)
     assert code == 2 and [line["id"] for line in stopped] == ["q0"]
     assert sum(line["a"]["usd"] + line["b"]["usd"] for line in stopped) <= ceiling
+
+
+def test_agree_bounds_every_query_and_lists_a_builder_gold_the_two_blind_ones_contradict(
+    tmp_path, monkeypatch
+):
+    """Two golds with the same result are a gold; two that differ go to review; the
+    builder's gold beside an agreed one is checked, and one with another result listed."""
+    import types
+
+    import duckdb
+    import sqlglot
+
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA dw; CREATE TABLE dw.t (k VARCHAR, n BIGINT)")
+    db.executemany("INSERT INTO dw.t VALUES (?, ?)", [("a", 1), ("b", 2), ("b", 3)])
+    asked = []
+
+    def invoke(_function, payload):
+        asked.append(payload["max_scanned_bytes"])
+        [duck] = sqlglot.transpile(payload["sql"], read="trino", write="duckdb")
+        found = db.sql(duck)
+        rows = [[None if v is None else str(v) for v in row] for row in found.fetchall()]
+        return {"columns": [c[0] for c in found.description], "rows": rows, "scanned_bytes": 0}
+
+    ops = types.SimpleNamespace(
+        deployed_function=lambda _: "worker", invoke=invoke, load_deployed_settings=lambda: None
+    )
+    monkeypatch.setitem(sys.modules, "knoria_ops", ops)
+    total, by_key = "SELECT sum(n) FROM dw.t", "SELECT k, sum(n) FROM dw.t GROUP BY 1"
+
+    def written(sql):
+        return {"answerable": True, "sql": sql, "model": "m", "prompt": "p", "assumptions": ""}
+
+    derived = tmp_path / "derived.jsonl"
+    derived.write_text(
+        "".join(
+            json.dumps(
+                {"id": i, "question": i, "today": "2026-07-30", "a": written(a), "b": written(b)}
+            )
+            + "\n"
+            for i, a, b in [
+                ("same", total, "SELECT sum(n) AS s FROM dw.t"),
+                ("apart", by_key, "SELECT k, count(*) FROM dw.t GROUP BY 1"),
+            ]
+        )
+    )
+    cases = tmp_path / "cases.jsonl"
+    cases.write_text(json.dumps({"id": "same", "gold_sql": "SELECT max(n) FROM dw.t"}) + "\n")
+    args = SimpleNamespace(
+        derived=str(derived),
+        project="p",
+        source="s",
+        out=str(tmp_path / "agreed"),
+        cases=str(cases),
+        max_scanned_gib=2.0,
+    )
+    assert gold_derive.agree(args) == 0
+    out = tmp_path / "agreed"
+    read = lambda name: [json.loads(x) for x in (out / name).read_text().splitlines()]  # noqa: E731
+    assert [(g["id"], g["gold_by"]) for g in read("gold.jsonl")] == [("same", "derived:2-blind")]
+    assert [r["id"] for r in read("review.jsonl")] == ["apart"]
+    [builder] = read("builder.jsonl")
+    assert (builder["id"], builder["agrees"]) == ("same", False) and builder["why"]
+    assert set(asked) == {2 * 1024**3}

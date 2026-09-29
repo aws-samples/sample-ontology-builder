@@ -319,7 +319,14 @@ def agree(args: argparse.Namespace) -> int:
     def run(sql: str, source: str) -> QueryResult | str:
         body = invoke(
             worker,
-            {"action": "source_query", "project_id": args.project, "source_id": source, "sql": sql},
+            {
+                "action": "source_query",
+                "project_id": args.project,
+                "source_id": source,
+                "sql": sql,
+                # Every query bounded: stopped past this, as a question's SQL is.
+                "max_scanned_bytes": int(args.max_scanned_gib * 1024**3),
+            },
         )
         if "failed" in body:
             return str(body["failed"])
@@ -327,24 +334,11 @@ def agree(args: argparse.Namespace) -> int:
             body["columns"], body["rows"], body["scanned_bytes"], types=tuple(body.get("types", ()))
         )
 
-    out = Path(args.out)
-    gold, review = [], []
-    for line in Path(args.derived).read_text().splitlines():
-        case = json.loads(line)
-        a, b = case["a"], case["b"]
-        if not (a["sql"] and b["sql"]):
-            review.append({**case, "why": "a writer found it not answerable"})
-            continue
-        found_a, found_b = run(a["sql"], args.source), run(b["sql"], args.source)
+    def compared(first: str, second: str) -> tuple[bool, str]:
+        found_a, found_b = run(first, args.source), run(second, args.source)
         if isinstance(found_a, str) or isinstance(found_b, str):
-            review.append(
-                {
-                    **case,
-                    "why": f"did not run: {found_a if isinstance(found_a, str) else found_b}"[:300],
-                }
-            )
-            continue
-        ranked = tie_query(a["sql"])
+            return False, f"did not run: {found_a if isinstance(found_a, str) else found_b}"[:300]
+        ranked = tie_query(first)
         ties = run(ranked, args.source) if ranked else None
         verdict = compare_results(
             found_a,
@@ -352,7 +346,25 @@ def agree(args: argparse.Namespace) -> int:
             ordered=ranked is not None,
             ties=ties if isinstance(ties, QueryResult) else None,
         )
-        if verdict.match:
+        return verdict.match, verdict.reason
+
+    builder = {}
+    if args.cases:
+        for line in Path(args.cases).read_text().splitlines():
+            if line.strip():
+                found = json.loads(line)
+                builder[found["id"]] = found.get("gold_sql", "")
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    gold, review, against = [], [], []
+    for line in Path(args.derived).read_text().splitlines():
+        case = json.loads(line)
+        a, b = case["a"], case["b"]
+        if not (a["sql"] and b["sql"]):
+            review.append({**case, "why": "a writer found it not answerable"})
+            continue
+        same, why = compared(a["sql"], b["sql"])
+        if same:
             gold.append(
                 {
                     "id": case["id"],
@@ -363,13 +375,31 @@ def agree(args: argparse.Namespace) -> int:
                     "notes": f"A {a['model']} / B {b['model']} agree (one family, two prompts)",
                 }
             )
+            # The builder's gold against the two that agree: one that differs is likely
+            # the builder's mistake, listed with what differs.
+            if builder.get(case["id"]):
+                kept, differs = compared(a["sql"], builder[case["id"]])
+                against.append(
+                    {
+                        "id": case["id"],
+                        "question": case["question"],
+                        "builder_sql": builder[case["id"]],
+                        "derived_sql": a["sql"],
+                        "agrees": kept,
+                        "why": "" if kept else differs,
+                    }
+                )
         else:
-            review.append({**case, "why": verdict.reason})
+            review.append({**case, "why": why})
     (out / "gold.jsonl").write_text("".join(json.dumps(g, ensure_ascii=False) + "\n" for g in gold))
     (out / "review.jsonl").write_text(
         "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in review)
     )
-    print(f"gold {len(gold)}, review {len(review)}")
+    (out / "builder.jsonl").write_text(
+        "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in against)
+    )
+    likely = sum(not r["agrees"] for r in against)
+    print(f"gold {len(gold)}, review {len(review)}, builder gold likely wrong {likely}")
     return 0
 
 
@@ -396,6 +426,8 @@ def main() -> int:
     agreeing.add_argument("--project", required=True)
     agreeing.add_argument("--source", required=True)
     agreeing.add_argument("--out", required=True)
+    agreeing.add_argument("--cases", help="the builder's cases (JSONL with gold_sql) to check")
+    agreeing.add_argument("--max-scanned-gib", type=float, default=20.0)
     args = parser.parse_args()
     return derive(args) if args.command == "derive" else agree(args)
 
