@@ -121,3 +121,38 @@ def test_a_staged_change_that_alters_no_request_says_nothing(tmp_path):
     root = _repo(tmp_path)
     _staged(root, "\n# A comment changes no request.\n")
     assert precommit.prompt_warning([SQL], tmp_path / "none", set(), root) == ""
+
+
+def _bare(tmp_path: Path) -> Path:
+    root = tmp_path / "bare"
+    root.mkdir()
+    _git(root, "init", "-q")
+    assert Path(_git(root, "rev-parse", "--absolute-git-dir")) == (root / ".git").resolve()
+    return root
+
+
+def test_a_staged_line_naming_a_listed_identifier_is_refused_by_where_it_is(tmp_path):
+    root = _bare(tmp_path)
+    listed = tmp_path / "identifiers.txt"
+    listed.write_text("# local only\nacme_dw\n고객사\n", encoding="utf-8")
+    (root / "notes.md").write_text("kept\nthe acme_dw tables\n고객사는 둘\n", encoding="utf-8")
+    (root / "fine.py").write_text("my_acme_dw_x = 1  # a longer word is another word\n")
+    _git(root, "add", "-A")
+
+    said = precommit.identifier_problems(listed, root)
+
+    assert said == ["notes.md:2", "notes.md:3"]
+    assert "acme" not in " ".join(said)  # where, never what
+
+
+def test_with_no_identifier_list_nothing_is_checked(tmp_path):
+    root = _bare(tmp_path)
+    (root / "notes.md").write_text("acme_dw\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    assert precommit.identifier_problems(tmp_path / "absent.txt", root) == []
+
+
+def test_the_identifier_list_is_one_every_worktree_shares_and_git_never_holds():
+    listed = precommit.identifier_list(ROOT)
+    common = Path(_git(ROOT, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    assert listed.parent.parent == common

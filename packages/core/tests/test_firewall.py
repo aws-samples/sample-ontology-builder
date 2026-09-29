@@ -7,11 +7,11 @@ from knoria_core.query.firewall import DataScope, Refused, guard_sql
 TABLES = {
     "dw.sales": {"guid", "amt", "country_cd", "base_dt"},
     "dw.users": {"guid", "amt", "email"},
-    "meta.country": {"col_04", "col_06"},
+    "meta.country": {"country_iso2_cd", "country_ko_nm"},
 }
 COMPILED = (
-    'SELECT t1."col_06" AS "d0", sum(t0."amt") AS "m0" FROM "dw"."sales" t0 '
-    'LEFT JOIN "meta"."country" t1 ON t0."country_cd" = t1."col_04" '
+    'SELECT t1."country_ko_nm" AS "d0", sum(t0."amt") AS "m0" FROM "dw"."sales" t0 '
+    'LEFT JOIN "meta"."country" t1 ON t0."country_cd" = t1."country_iso2_cd" '
     "WHERE t0.\"base_dt\" = '2026-07-29' GROUP BY 1 ORDER BY 2 DESC LIMIT 100"
 )
 

@@ -126,7 +126,7 @@ test('words waiting for review are chosen and applied together as one version', 
         return Response.json({ changes: [] });
       }
       return Response.json({
-        changes: [word('term_01', 'c-1'), word('game_04_ko', 'c-2'), word('보류', 'c-3')],
+        changes: [word('하늘별', 'c-1'), word('아이언윙', 'c-2'), word('보류', 'c-3')],
       });
     }),
   );
@@ -138,7 +138,7 @@ test('words waiting for review are chosen and applied together as one version', 
     </QueryClientProvider>,
   );
   expect(await screen.findByText('검토 대기 제안 3')).toBeInTheDocument();
-  expect(screen.getByText('용어 term_01: 게임')).toBeInTheDocument();
+  expect(screen.getByText('용어 하늘별: 게임')).toBeInTheDocument();
   await userEvent.click(screen.getByLabelText('대화에서 배운 용어: 보류 적용에 포함'));
   await userEvent.click(screen.getByRole('button', { name: '선택한 2건 적용 (v8)' }));
   await vi.waitFor(() => expect(sent).toEqual([{ ids: ['c-1', 'c-2'] }]));

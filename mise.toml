@@ -1,6 +1,7 @@
 [env]
-_.file = { path = "local.env", redact = true }
-AWS_PROFILE = "customer_01"
+# The AWS profile is the machine's, not the repo's: ~/.config/knoria/aws.env
+# (AWS_PROFILE=<profile>), shared by every worktree. deploy_env_check refuses without it.
+_.file = [{ path = "local.env", redact = true }, "{{env.HOME}}/.config/knoria/aws.env"]
 AWS_REGION = "ap-northeast-2"
 
 [tools]
