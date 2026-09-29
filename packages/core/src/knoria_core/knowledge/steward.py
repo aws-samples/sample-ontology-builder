@@ -218,32 +218,44 @@ def stamped(raw: dict[str, Any], author: str, source: str) -> dict[str, Any]:
 
 def context_of(snapshot: KnowledgeSnapshot, today: date) -> list[dict[str, Any]]:
     """The knowledge as the steward starts from it: the catalog, every metric's
-    definition, and what is left out of each table's figures. Cached per version."""
-    definitions = [
-        {
-            "id": m.id,
-            "aggregation": m.aggregation,
-            "target": m.target_column,
-            "filters": [f.model_dump(mode="json") for f in m.filters],
-            "time": m.time_column,
+    definition, and what is left out of each table's figures. Cached per version. Past
+    the target it is cut as a question's catalog is (trim.fit); past the model's budget
+    it is not sent (ContextTooLarge)."""
+    from knoria_core.query import context, trim
+
+    def render(shown: KnowledgeSnapshot, taken: frozenset[str]) -> str:
+        definitions = [
+            {
+                "id": m.id,
+                "aggregation": m.aggregation,
+                "target": m.target_column,
+                "filters": [f.model_dump(mode="json") for f in m.filters],
+                "time": m.time_column,
+            }
+            for m in shown.metrics
+            if m.status == "valid"
+        ]
+        exclusions = {
+            t.id: {c.name: c.excludes_rows_when for c in t.columns if c.excludes_rows_when}
+            for t in shown.tables
+            if any(c.excludes_rows_when for c in t.columns)
         }
-        for m in snapshot.metrics
-        if m.status == "valid"
-    ]
-    exclusions = {
-        t.id: {c.name: c.excludes_rows_when for c in t.columns if c.excludes_rows_when}
-        for t in snapshot.tables
-        if any(c.excludes_rows_when for c in t.columns)
-    }
-    knowledge = {
-        **catalog(snapshot),
-        "metric_definitions": definitions,
-        "excluded_from_every_figure": exclusions,
-    }
+        knowledge = {
+            **catalog(shown, alike_grouped="alike" in taken),
+            "metric_definitions": definitions,
+            "excluded_from_every_figure": exclusions,
+        }
+        return "KNOWLEDGE " + json.dumps(knowledge, ensure_ascii=False)
+
+    around = SYSTEM + BLOCK["text"]
+    text = trim.fit("steward", snapshot, render, around).text
+    tokens = context.estimated_tokens(around + text)
+    if tokens > context.CONTEXT_BUDGET:
+        raise context.ContextTooLarge("steward", tokens, context.CONTEXT_BUDGET)
     return [
         {"text": SYSTEM},
         BLOCK,
-        {"text": "KNOWLEDGE " + json.dumps(knowledge, ensure_ascii=False)},
+        {"text": text},
         {"cachePoint": {"type": "default"}},
         {"text": f"오늘은 {today.isoformat()}입니다. 지식 버전 v{snapshot.version}."},
     ]
