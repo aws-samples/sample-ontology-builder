@@ -25,6 +25,8 @@ export type AnalysisRun = {
   relationships: Record<string, number>;
   interpreted: number;
   metrics: number;
+  // What of its tables the engine turned away, by kind: held from the previous version.
+  unverified?: Record<string, number>;
   knowledge_version: number | null;
   started_at: string;
   finished_at: string | null;

@@ -57,7 +57,9 @@ from knoria_core.knowledge.edit import replay
 from knoria_core.knowledge.merge import replace_source
 from knoria_core.knowledge.semantics import measure_semantics, propose_labels
 from knoria_core.knowledge.verify import (
+    carry_unverified,
     plans_once,
+    unverified_counts,
     verify_changed,
     verify_exclusions,
     verify_identities,
@@ -406,14 +408,18 @@ class Pipeline:
             semantics_budget,
         )
         fresh = verify_identities(verify_exclusions(fresh, query), query)
-        snapshot = replace_source(
-            load_snapshot(self.artifacts, active) if active else None, fresh, run.source_id
-        )
+        previous = load_snapshot(self.artifacts, active) if active else None
+        snapshot = replace_source(previous, fresh, run.source_id)
         # People's corrections come after the analysis: they win where both speak.
         snapshot, skipped = replay(snapshot)
         # What the analysis did not verify itself (a published metric it kept, an edit
         # that redefined one) is checked against the tables as they now are.
         snapshot = verify_changed(snapshot, fresh, planned)
+        # What the engine turned away holds what the active version found for it.
+        snapshot = carry_unverified(snapshot, previous)
+        unverified = unverified_counts(snapshot, {t.id for t in fresh.tables})
+        if unverified:
+            log.warning("verify.unverified %s", json.dumps(unverified, sort_keys=True))
         # A label that names metrics of different semantics: distinct labels proposed.
         snapshot = propose_labels(snapshot, run.id)
         version = publish_version(
@@ -435,6 +441,7 @@ class Pipeline:
                 update={
                     "knowledge_version": version.version,
                     "skipped_edits": skipped,
+                    "unverified": unverified,
                     "semantics": movements,
                     "semantics_budget_bytes": semantics_budget,
                 }
@@ -444,6 +451,7 @@ class Pipeline:
             "version": version.version,
             "metrics": version.metrics,
             "valid": version.valid_metrics,
+            "unverified": unverified,
         }
 
     def _supersede(self, run: AnalysisRun, number: int) -> None:

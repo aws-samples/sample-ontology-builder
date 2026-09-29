@@ -54,6 +54,10 @@ class AnalysisRun(BaseModel):
     # People's edits the re-analysis could not apply again (their table or metric is
     # gone), each with why: kept for them to see, not dropped.
     skipped_edits: list[str] = []
+    # What of its tables the engine turned away, by kind (metrics, key, unique_sets,
+    # partition_lag, exclusions): held from the previous version, counted again at the
+    # next analysis (verify.carry_unverified).
+    unverified: dict[str, int] = {}
     # Each movement query that measured metrics' time semantics: its bound, what it
     # scanned, and why a table's stay unknown (semantics.over_budget, semantics.failed).
     semantics: list[MovementRead] = []

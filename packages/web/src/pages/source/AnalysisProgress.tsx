@@ -171,6 +171,7 @@ export function AnalysisProgress({
   const importing = source?.status === 'importing';
   // While files are imported, the analysis to come has not started: the last one is not it.
   const run = importing ? undefined : latest.data;
+  const unverified = Object.values(run?.unverified ?? {}).reduce((a, b) => a + b, 0);
   const catalogKey = source?.capture?.catalog_key;
   const catalog = useQuery({
     queryKey: ['catalog', projectId, sourceId, catalogKey],
@@ -298,6 +299,13 @@ export function AnalysisProgress({
               <dt>{t('analysis.fact.metrics')}</dt>
               <dd>{run.metrics}</dd>
             </div>
+            {unverified > 0 && (
+              <div data-unverified>
+                <dt>{t('analysis.fact.unverified')}</dt>
+                <dd>{unverified}</dd>
+                <small>{t('analysis.unverified')}</small>
+              </div>
+            )}
             <div data-over={run.scanned_bytes > run.budget_bytes || undefined}>
               <dt>{t('analysis.fact.scanned')}</dt>
               <dd>
