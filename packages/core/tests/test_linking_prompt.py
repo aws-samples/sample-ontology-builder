@@ -82,3 +82,17 @@ def test_a_linked_catalog_past_the_target_is_cut_as_any_catalog(monkeypatch):
 
     assert fitted.linked and fitted.dropped == trim.TRIM_ORDER
     assert json.loads(fitted.text.removeprefix("TABLES "))[0][0] == SNAPSHOT.tables[0].id
+
+
+def test_every_question_says_its_whole_prompt_s_size_and_one_near_the_target_warns(
+    monkeypatch, caplog
+):
+    import logging
+
+    caplog.set_level(logging.INFO, logger="knoria_core.query.linking")
+    linking.needed(SNAPSHOT)
+    assert "context.size path=intent" in caplog.text and "near_target" not in caplog.text
+
+    monkeypatch.setattr(linking, "NEAR_TOKENS", 1)
+    linking.needed(SNAPSHOT)
+    assert "near_target" in caplog.text
