@@ -1125,6 +1125,13 @@ export interface components {
                 [key: string]: number;
             };
             /**
+             * Failed Tables
+             * @default {}
+             */
+            failed_tables: {
+                [key: string]: string;
+            };
+            /**
              * Semantics
              * @default []
              */
