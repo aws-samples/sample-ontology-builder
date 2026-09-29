@@ -78,6 +78,8 @@ export interface AppStackProps extends StackProps {
    * it too and the comparison logged; default off.
    */
   planShadow?: boolean;
+  /** The commit deployed (deploy-app sets it): what rollback-check and rollback-to read as the release running. */
+  commit?: string;
   /** The shapes the plan compiler answers, comma-separated; default none (phase 1 alone). */
   planShapes?: string;
   /** Where alarms are emailed; none: they go to the topic only. */
@@ -716,6 +718,7 @@ export class AppStack extends Stack {
       KNORIA_SPEC_ENGINE: props.specEngine ?? 'llm',
       KNORIA_PLAN_SHADOW: props.planShadow ? '1' : '0',
       KNORIA_PLAN_SHAPES: props.planShapes ?? '',
+      KNORIA_COMMIT: props.commit ?? '',
     };
     for (const fn of [apiFunction, worker, graphLoader]) {
       for (const [name, value] of Object.entries(environment)) fn.addEnvironment(name, value);
