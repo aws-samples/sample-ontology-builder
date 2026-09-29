@@ -144,6 +144,10 @@ describe('app', () => {
       }),
     );
     expect(worker[1].Properties.Timeout).toBe(limit('WORKER_TIMEOUT_SECONDS'));
+    app.hasResourceProperties('AWS::Lambda::Function', {
+      Handler: 'knoria_api.lambda_handler.handler',
+      Timeout: limit('API_TIMEOUT_SECONDS'),
+    });
     app.hasResourceProperties('AWS::Lambda::EventInvokeConfig', {
       FunctionName: { Ref: worker[0] },
       MaximumRetryAttempts: 0,

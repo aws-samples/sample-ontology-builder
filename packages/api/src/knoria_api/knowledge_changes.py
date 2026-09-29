@@ -13,6 +13,7 @@ so a draft reviewed on one version never lands silently on another.
 
 import hashlib
 import json
+import logging
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -56,6 +57,7 @@ def _graph(request: Request):
 
 
 Changes = Annotated[ChangeRepository, Depends(_changes)]
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/projects/{project_id}/knowledge/changes", tags=["knowledge"])
 
 
@@ -198,6 +200,52 @@ def propose(
     return change
 
 
+def applied_in(knowledge, project_id: str) -> dict[str, int]:
+    """Each change set id a version applied (its origin, change:<id>) -> that version."""
+    found: dict[str, int] = {}
+    for version in knowledge.list(project_id):
+        for part in version.origin.split(","):
+            if part.startswith("change:") and version.status != "discarded":
+                found.setdefault(part.removeprefix("change:"), version.version)
+    return found
+
+
+def applied_once(load_graph, knowledge, artifacts, sets: list[ChangeSet], user: str):
+    """apply_sets, but a change a version already applied (a decision whose claim ran out
+    while it published, then decided again) is not applied twice: it is written applied
+    with the version that applied it."""
+    before = applied_in(knowledge, sets[0].project_id)
+    now = datetime.now(UTC)
+    done = [
+        c.model_copy(
+            update={
+                "status": "applied",
+                "applied_version": before[c.id],
+                "decided_by": user,
+                "decided_at": now,
+            }
+        )
+        for c in sets
+        if c.id in before
+    ]
+    rest = [c for c in sets if c.id not in before]
+    return [*done, *(apply_sets(load_graph, knowledge, artifacts, rest, user) if rest else [])]
+
+
+def written(changes: ChangeRepository, change: ChangeSet, claimed: str) -> None:
+    """The decision written while its claim holds. An apply refused after it published
+    (its claim ran out and was taken) is written still: what it applied is in the
+    knowledge, and its record says so (a decision after it finds the change applied,
+    applied_once). Any other decision refused so is refused: it acted on nothing."""
+    try:
+        changes.put(change, claimed)
+    except ChangeBusy as busy:
+        if change.status != "applied":
+            raise coded(409, ChangeBusy.code, "다른 요청이 이 변경을 이미 처리했습니다.") from busy
+        log.warning("change.decision_lost %s", json.dumps({"change": change.id}))
+        changes.put(change)
+
+
 @contextmanager
 def decided(changes: ChangeRepository, sets: list[ChangeSet]) -> Iterator[dict[str, str]]:
     """Each change held for this request to decide (change_store.claim), so that a
@@ -243,8 +291,8 @@ def apply(
     require(projects, project_id, principal.sub, Role.EDITOR)
     pending = pending_set(changes, project_id, change_id)
     with decided(changes, [pending]) as claims:
-        [change] = apply_sets(_graph(request), knowledge, artifacts, [pending], principal.sub)
-        changes.put(change, claims.pop(change.id))
+        [change] = applied_once(_graph(request), knowledge, artifacts, [pending], principal.sub)
+        written(changes, change, claims.pop(change.id))
     return change
 
 
@@ -270,9 +318,9 @@ def apply_together(
         key=lambda c: c.created_at,
     )
     with decided(changes, pending) as claims:
-        applied = apply_sets(_graph(request), knowledge, artifacts, pending, principal.sub)
+        applied = applied_once(_graph(request), knowledge, artifacts, pending, principal.sub)
         for change in applied:
-            changes.put(change, claims.pop(change.id))
+            written(changes, change, claims.pop(change.id))
     return ChangeList(changes=applied)
 
 
@@ -292,5 +340,5 @@ def discard(
         update={"status": "discarded", "decided_by": principal.sub, "decided_at": datetime.now(UTC)}
     )
     with decided(changes, [change]) as claims:
-        changes.put(discarded, claims.pop(change.id))
+        written(changes, discarded, claims.pop(change.id))
     return discarded
