@@ -305,3 +305,36 @@ def test_a_batch_extracted_twice_is_counted_once(documents_app):
     for batch in (0, 0, 1):
         documents.add_extracted("p", "document-1", 5, batch)
     assert documents.get("p", "document-1").extracted == 10
+
+
+def test_a_reanalysis_with_a_batch_that_crashed_keeps_the_analysis_before_it(
+    documents_app, client, project_id, as_user, monkeypatch
+):
+    """The document's graph is one per analysis, and batches are cut anew each time: a
+    batch's facts cannot be carried alone. So a re-analysis a batch failed publishes
+    nothing: the analysis before stays, and the document says which batches failed."""
+    from knoria_api import document_pipeline
+
+    monkeypatch.setattr(document_pipeline, "BATCH_SEGMENTS", 1)
+    document_id = upload(documents_app, client, project_id, as_user)
+    base = f"/projects/{project_id}/documents/{document_id}"
+    first = client.post(f"{base}/complete", headers=as_user("alice")).json()
+    assert (first["analysis_version"], first["failed_batches"]) == (1, {})
+    before = client.get(f"{base}/analysis", headers=as_user("alice")).json()
+
+    pipeline = documents_app.state.document_starter._pipeline
+    read = pipeline.page_fn
+
+    def crashes(segment, image):
+        if segment.index == 1:
+            raise TimeoutError("Task timed out after 900.00 seconds")
+        return read(segment, image)
+
+    monkeypatch.setattr(pipeline, "page_fn", crashes)
+    again = client.post(f"{base}/reanalyze", headers=as_user("alice"))
+    assert again.status_code < 300
+    now = client.get(base, headers=as_user("alice")).json()
+
+    assert now["status"] == "analyzed" and now["analysis_version"] == 1
+    assert list(now["failed_batches"]) == ["2"]
+    assert client.get(f"{base}/analysis", headers=as_user("alice")).json() == before

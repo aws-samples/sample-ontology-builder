@@ -343,6 +343,27 @@ class DocumentPipeline:
             said = _failed_key(_part_key(document, version, b["number"]))
             if self.files.size_of(said) is not None:
                 failed[b["number"]] = json.loads(self.files.get_json(said))["error"]
+        if failed and document.analysis_version is not None:
+            # A re-analysis a batch failed: the graph is one per analysis and batches are
+            # cut anew each time, so what that batch said before cannot be carried alone.
+            # The analysis before stays in force; asked again, the document completes.
+            log.warning(
+                "document.reanalysis_partial %s",
+                json.dumps({"document": document.id, "failed": sorted(failed)}),
+            )
+            kept = self._document(event).model_copy(
+                update={
+                    "status": "analyzed",
+                    "stage": "done",
+                    "failed_batches": failed,
+                    "error": (
+                        f"다시 분석하던 중 {len(failed)}개 묶음이 실패해 이전 분석을 "
+                        "유지합니다. 다시 분석해 주세요."
+                    ),
+                }
+            )
+            self.documents.put(kept)
+            return {"version": document.analysis_version, "kept": True, "failed": sorted(failed)}
         # A run's per-batch results are read once, here.
         self.files.delete_prefix(_work_prefix(document, version))
         snapshot = self._snapshot(document.project_id)
