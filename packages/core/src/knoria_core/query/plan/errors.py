@@ -19,6 +19,7 @@ _KO = {
     "column.unknown": "{table}에 없는 컬럼 {column}",
     "metric.unknown": "없는 지표 {metric}",
     "metric.invalid": "지표 {metric}은(는) 검증되지 않았습니다: {problems}",
+    "metric.denominator_missing": "지표 {metric}의 분모 지표 {denominator}가 지식에 없습니다.",
     "measure.incomplete": "{measure}: 지표도, 테이블과 집계 방법도 없습니다.",
     "measure.needs_column": "{measure}: {aggregation}에는 컬럼이 필요합니다.",
     "measure.duplicate": (

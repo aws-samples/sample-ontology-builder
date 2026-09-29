@@ -15,7 +15,7 @@ from knoria_core.knowledge.model import (
     MetricKnowledge,
     TableKnowledge,
 )
-from knoria_core.knowledge.sql import NEGATIVE, condition
+from knoria_core.knowledge.sql import NEGATIVE, DenominatorMissing, condition, denominator_of
 from knoria_core.query.compiler.result import AmbiguousPath, CompileError
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Condition, Measure, Period, QuerySpec
@@ -74,6 +74,23 @@ def metric_by_id(snapshot: KnowledgeSnapshot, metric_id: str) -> MetricKnowledge
     raise CompileError(f"없는 지표 {metric_id}")
 
 
+def denominator_metric(
+    snapshot: KnowledgeSnapshot, measure: Measure, metric: MetricKnowledge | None
+) -> MetricKnowledge | None:
+    """The metric a measure is divided by (denominator): one the question names must be
+    a metric; the metric's own, which the knowledge does not hold, is refused by its code
+    (metric.denominator_missing), not as a metric the question named wrongly."""
+    below = denominator(measure, metric)
+    if below is None:
+        return None
+    if not measure.divide_by and metric is not None:
+        try:
+            denominator_of(snapshot, metric)
+        except DenominatorMissing as error:
+            raise CompileError(f"[{error.code}] {error}") from error
+    return metric_by_id(snapshot, below)
+
+
 def denominator(measure: Measure, metric: MetricKnowledge | None) -> str | None:
     """The metric a measure is divided by: asked for in the question, or part of the metric
     itself (ARPPU is revenue over paying users)."""
@@ -95,7 +112,9 @@ def measure_tables(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[str]:
         if below:
             if metric is None:
                 raise CompileError("비율은 등록된 지표끼리만 계산합니다.")
-            tables.append(metric_by_id(snapshot, below).table)
+            below_metric = denominator_metric(snapshot, measure, metric)
+            assert below_metric is not None
+            tables.append(below_metric.table)
     return list(dict.fromkeys(tables))
 
 

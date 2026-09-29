@@ -258,9 +258,26 @@ def _one_per_definition(
     names as synonyms. A published metric is never folded into another: two published
     metrics that now compute alike (a ratio an older writer saved as its numerator)
     are two things people named, and what is proposed for each stays with it.
+
+    A ratio divided by a metric folded away is divided by the one it was folded into:
+    the new analysis's "paying users" folded into the published one leaves the new ARPPU
+    divided by the published id, not by an id no longer in the knowledge. Divided so, it
+    may compute what a published ratio does, and is folded into it in turn.
     """
+    while True:
+        kept, folded = _fold(metrics, published)
+        if not folded:
+            return kept
+        metrics = [_divided_as_folded(m, folded) for m in kept]
+
+
+def _fold(
+    metrics: list[MetricKnowledge], published: set[str]
+) -> tuple[list[MetricKnowledge], dict[str, str]]:
+    """One pass of _one_per_definition, and each id folded away -> the id it went into."""
     kept: list[MetricKnowledge] = []
     first: dict[tuple, int] = {}
+    folded: dict[str, str] = {}
     for metric in metrics:
         key = (metric.table, metric.status, _definition(metric))
         if key not in first or metric.id in published:
@@ -268,7 +285,19 @@ def _one_per_definition(
             kept.append(metric)
             continue
         at = first[key]
+        folded[metric.id] = kept[at].id
         names = [metric.label, *metric.synonyms]
         synonyms = [*kept[at].synonyms, *(n for n in names if n != kept[at].label)]
         kept[at] = kept[at].model_copy(update={"synonyms": list(dict.fromkeys(synonyms))})
-    return kept
+    return kept, folded
+
+
+def _divided_as_folded(metric: MetricKnowledge, folded: dict[str, str]) -> MetricKnowledge:
+    update: dict[str, object] = {}
+    if metric.divide_by in folded:
+        update["divide_by"] = folded[metric.divide_by]
+    if metric.proposed is not None and metric.proposed.divide_by in folded:
+        update["proposed"] = metric.proposed.model_copy(
+            update={"divide_by": folded[metric.proposed.divide_by]}
+        )
+    return metric.model_copy(update=update) if update else metric
