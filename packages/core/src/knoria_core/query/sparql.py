@@ -68,11 +68,12 @@ Rules:
   the question does not narrow), answer from it and state the assumption in `reason`.
 - Group, order and limit as the question asks. Return codes, not names, unless the
   question asks for names: then read them through the join's `reads`.
-- `unmapped` tables are not in the graph. A question about one of them or one of its
-  metrics is not answerable here: set answerable=false and name the table. Never answer
-  it from another table instead. A join `to_unmapped` reaches the columns it `reads` of
-  that table for the rows joined (a name for a code): group or filter by them, never
-  count or aggregate them.
+- `unmapped` tables have no rows in the graph. A question counting their rows or
+  computing one of their metrics is not answerable here: set answerable=false and name
+  the table. Never answer it from another table instead. But a join `to_unmapped`
+  reaches the columns it `reads` of that table for the rows joined (a name for a code):
+  a question asking for those names is answerable through it; group or filter by them,
+  never count or aggregate them.
 - If the vocabulary cannot answer the question, set answerable=false and say why in Korean.
 """
 
