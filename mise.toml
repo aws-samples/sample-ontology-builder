@@ -20,7 +20,7 @@ run = "pnpm --filter @knoria/web dev"
 [tasks.backend]
 description = "Run the API locally (http://localhost:8400)"
 env = { KNORIA_AUTH_MODE = "dev" }
-run = "uv run uvicorn knoria_api.app:create_app --factory --reload --port 8400"
+run = "env -u AWS_BEARER_TOKEN_BEDROCK uv run uvicorn knoria_api.app:create_app --factory --reload --port 8400"
 
 [tasks.dev]
 description = "Run the web app and the API together"
@@ -28,11 +28,11 @@ depends = ["frontend", "backend"]
 
 [tasks.backend-live]
 description = "Run the API locally over the deployed data, as the initial user (localhost only)"
-run = 'eval "$(uv run python scripts/knoria_ops.py live-env)" && uv run uvicorn knoria_api.app:create_app --factory --reload --port 8400'
+run = 'eval "$(uv run python scripts/knoria_ops.py live-env)" && env -u AWS_BEARER_TOKEN_BEDROCK uv run uvicorn knoria_api.app:create_app --factory --reload --port 8400'
 
 [tasks.steward-live]
 description = "Run the steward agent locally over the deployed data (http://localhost:8080)"
-run = 'eval "$(uv run python scripts/knoria_ops.py live-env)" && uv run python -m knoria_steward.main'
+run = 'eval "$(uv run python scripts/knoria_ops.py live-env)" && env -u AWS_BEARER_TOKEN_BEDROCK uv run python -m knoria_steward.main'
 
 [tasks.dev-live]
 description = "Run the web app with a local API and steward over the deployed data"
