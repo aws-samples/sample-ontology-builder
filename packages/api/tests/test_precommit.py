@@ -1,0 +1,123 @@
+"""The commit hook's warning that what an answer path sends the model changed with no
+prompt A/B run over it."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parents[3] / "scripts"))
+try:
+    import precommit
+finally:
+    sys.path.pop(0)
+
+ROOT = Path(__file__).parents[3]
+CORE = "packages/core/src"
+SQL = f"{CORE}/knoria_core/knowledge/sql.py"
+# A change to the SQL a metric is shown as: none of the answer paths' own modules, yet
+# the direct path's catalog holds each metric's SQL.
+RESHAPED = """
+
+_metric_sql = metric_sql
+
+
+def metric_sql(snapshot, metric):
+    return _metric_sql(snapshot, metric) + " LIMIT 1"
+"""
+
+
+def _report(folder: Path, head: str, digests: dict[str, str]) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"20260928T000000Z-{head[:12]}-{len(list(folder.iterdir()))}.json"
+    path.write_text(json.dumps({"head": head, "digests": digests}), encoding="utf-8")
+
+
+def test_a_changed_request_with_no_report_warns(tmp_path):
+    said = precommit.warning_for({"direct": "d1"}, tmp_path / "none", {"h1", "h0"})
+    assert said.startswith("WARNING")
+    assert "prompt changed (direct)" in said and "mise run prompt-ab" in said
+
+
+def test_a_report_of_head_or_its_parent_that_measured_the_same_request_silences_it(tmp_path):
+    _report(tmp_path, "h0", {"direct": "d1", "intent": "i1"})
+    assert precommit.warning_for({"direct": "d1", "intent": "i1"}, tmp_path, {"h1", "h0"}) == ""
+
+
+def test_a_report_of_an_older_commit_or_of_another_request_does_not(tmp_path):
+    _report(tmp_path, "older", {"direct": "d1"})
+    _report(tmp_path, "h1", {"direct": "d0", "intent": "i1"})
+    said = precommit.warning_for({"direct": "d1", "intent": "i1"}, tmp_path, {"h1", "h0"})
+    assert "prompt changed (direct)" in said
+
+
+def test_no_changed_request_says_nothing(tmp_path):
+    assert precommit.warning_for({}, tmp_path, set()) == ""
+
+
+def test_an_unreadable_report_is_passed_over(tmp_path):
+    tmp_path.mkdir(exist_ok=True)
+    (tmp_path / "broken.json").write_text("{", encoding="utf-8")
+    _report(tmp_path, "h1", {"direct": "d1"})
+    assert precommit.warning_for({"direct": "d1"}, tmp_path, {"h1"}) == ""
+
+
+def test_a_staged_change_outside_the_core_package_asks_nothing(tmp_path):
+    assert precommit.prompt_warning(["scripts/x.py"], tmp_path, set(), tmp_path) == ""
+
+
+@pytest.fixture(autouse=True)
+def _no_git_of_the_commit(monkeypatch):
+    """Run inside the commit hook, git's environment (GIT_DIR, GIT_INDEX_FILE) names the
+    repository being committed: a temporary repository's git would write to that one.
+    Every git these tests start, their own and the hook's comparison, sees none of it."""
+    for name in [n for n in os.environ if n.startswith("GIT_")]:
+        monkeypatch.delenv(name)
+
+
+def _git(root: Path, *args: str) -> str:
+    identity = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t"}
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env = clean | identity | {"GIT_COMMITTER_EMAIL": "t@t"}
+    done = subprocess.run(
+        ["git", *args], cwd=root, env=env, capture_output=True, text=True, check=True
+    )
+    return done.stdout.strip()
+
+
+def _repo(tmp_path: Path) -> Path:
+    """A repository holding this tree's core package at HEAD (a commit made with plumbing,
+    so no hook runs), for a change to be staged over it."""
+    root = tmp_path / "repo"
+    shutil.copytree(ROOT / CORE, root / CORE, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    _git(root, "init", "-q")
+    # Nothing is written before git is known to be this repository's own.
+    assert Path(_git(root, "rev-parse", "--absolute-git-dir")) == (root / ".git").resolve()
+    _git(root, "add", "-A")
+    _git(root, "update-ref", "HEAD", _git(root, "commit-tree", _git(root, "write-tree"), "-m", "b"))
+    return root
+
+
+def _staged(root: Path, added: str) -> None:
+    path = root / SQL
+    path.write_text(path.read_text(encoding="utf-8") + added, encoding="utf-8")
+    _git(root, "add", SQL)
+
+
+def test_a_staged_change_outside_the_prompt_modules_that_reshapes_the_direct_catalog_warns(
+    tmp_path,
+):
+    root = _repo(tmp_path)
+    _staged(root, RESHAPED)
+    said = precommit.prompt_warning([SQL], tmp_path / "none", set(), root)
+    assert "prompt changed (direct)" in said
+
+
+def test_a_staged_change_that_alters_no_request_says_nothing(tmp_path):
+    root = _repo(tmp_path)
+    _staged(root, "\n# A comment changes no request.\n")
+    assert precommit.prompt_warning([SQL], tmp_path / "none", set(), root) == ""

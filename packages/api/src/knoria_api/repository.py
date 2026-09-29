@@ -41,10 +41,16 @@ class ProjectRepository(Protocol):
     def add_member(self, project_id: str, sub: str, role: Role) -> None: ...
 
     def close(self, project_id: str) -> None:
-        """No one is a member any longer: the project leaves every list, before it is erased."""
+        """Its owner deleted it: marked closed first (then no one reaches it, whatever
+        membership is left), then no one is a member. It leaves every list, before it is
+        erased; a close stopped between the two is still closed, and re-driven."""
 
     def closed(self, project_id: str) -> bool:
         """Its owner deleted it (close ran): what it made may be erased."""
+
+    def reopen(self, project_id: str, members: list[Member]) -> None:
+        """Closed and never erased (its erasure could not start): its `members` again,
+        each with their role and scope, and no longer closed."""
 
     def forget(self, project_id: str) -> None:
         """The project's own record, gone."""
@@ -69,17 +75,18 @@ class InMemoryProjectRepository:
         self._projects: dict[str, Project] = {}
         self._roles: dict[tuple[str, str], Role] = {}
         self._scopes: dict[tuple[str, str], DataScope] = {}
-        self._closed: set[str] = set()
+        # When each was closed.
+        self._closed: dict[str, datetime] = {}
 
     def create(self, project: Project, owner_sub: str) -> None:
         self._projects[project.id] = project
         self._roles[(project.id, owner_sub)] = Role.OWNER
 
     def get(self, project_id: str) -> Project | None:
-        return self._projects.get(project_id)
+        return None if project_id in self._closed else self._projects.get(project_id)
 
     def rename(self, project_id: str, name: str, description: str, at: datetime) -> Project | None:
-        project = self._projects.get(project_id)
+        project = self.get(project_id)
         if project is None:
             return None
         renamed = replace(project, name=name, description=description, updated_at=at)
@@ -90,18 +97,29 @@ class InMemoryProjectRepository:
         self._roles[(project_id, sub)] = role
 
     def close(self, project_id: str) -> None:
+        self._closed.setdefault(project_id, datetime.now(UTC))
         for key in [k for k in self._roles if k[0] == project_id]:
             self._roles.pop(key)
             self._scopes.pop(key, None)
-        self._closed.add(project_id)
 
     def closed(self, project_id: str) -> bool:
         return project_id in self._closed
 
+    def closed_since(self) -> dict[str, datetime]:
+        """Each closed project, and when it was closed."""
+        return dict(self._closed)
+
+    def reopen(self, project_id: str, members: list[Member]) -> None:
+        for member in members:
+            self.add_member(project_id, member.sub, member.role)
+            if member.scope != EVERYTHING:
+                self._scopes[(project_id, member.sub)] = member.scope
+        self._closed.pop(project_id, None)
+
     def forget(self, project_id: str) -> None:
         self.close(project_id)
         self._projects.pop(project_id, None)
-        self._closed.discard(project_id)
+        self._closed.pop(project_id, None)
 
     def role_of(self, project_id: str, sub: str) -> Role | None:
         return self._roles.get((project_id, sub))
@@ -110,7 +128,7 @@ class InMemoryProjectRepository:
         return [
             (self._projects[project_id], role)
             for (project_id, member), role in self._roles.items()
-            if member == sub
+            if member == sub and project_id not in self._closed
         ]
 
     def members(self, project_id: str) -> list[Member]:
@@ -138,13 +156,25 @@ def _member_key(project_id: str, sub: str) -> dict[str, str]:
     return {"PK": f"PROJECT#{project_id}", "SK": f"MEMBER#{sub}"}
 
 
-def _member_item(project_id: str, sub: str, role: Role) -> dict[str, str]:
-    return {
+# DynamoDB's most items in one transaction.
+_MOST_IN_TRANSACTION = 100
+
+
+def _member_item(
+    project_id: str, sub: str, role: Role, scope: DataScope = EVERYTHING
+) -> dict[str, Any]:
+    item: dict[str, Any] = {
         **_member_key(project_id, sub),
         "role": role.value,
         "GSI1PK": f"USER#{sub}",
         "GSI1SK": f"PROJECT#{project_id}",
     }
+    if scope != EVERYTHING:
+        # As set_scope writes them.
+        item["scope_denied_columns"] = sorted(scope.denied_columns)
+        if scope.tables is not None:
+            item["scope_tables"] = sorted(scope.tables)
+    return item
 
 
 def _to_scope(item: dict[str, Any]) -> DataScope:
@@ -203,7 +233,8 @@ class DynamoProjectRepository:
 
     def get(self, project_id: str) -> Project | None:
         item = self._table.get_item(Key=_project_key(project_id)).get("Item")
-        return _to_project(item) if item else None
+        # A project its owner deleted is none, whatever membership a stopped close left.
+        return _to_project(item) if item and "deleting_at" not in item else None
 
     def rename(self, project_id: str, name: str, description: str, at: datetime) -> Project | None:
         try:
@@ -227,18 +258,46 @@ class DynamoProjectRepository:
         self._table.put_item(Item=_member_item(project_id, sub, role))
 
     def close(self, project_id: str) -> None:
+        # Marked first: stopped before the members are gone, it is closed all the same.
+        self._table.update_item(
+            Key=_project_key(project_id),
+            UpdateExpression="SET deleting_at = if_not_exists(deleting_at, :at)",
+            ExpressionAttributeValues={":at": datetime.now(UTC).isoformat()},
+            ConditionExpression="attribute_exists(PK)",
+        )
         with self._table.batch_writer() as batch:
             for member in self.members(project_id):
                 batch.delete_item(Key=_member_key(project_id, member.sub))
-        self._table.update_item(
-            Key=_project_key(project_id),
-            UpdateExpression="SET deleting_at = :at",
-            ExpressionAttributeValues={":at": datetime.now(UTC).isoformat()},
-        )
 
     def closed(self, project_id: str) -> bool:
         item = self._table.get_item(Key=_project_key(project_id), ConsistentRead=True).get("Item")
         return bool(item) and "deleting_at" in item
+
+    def reopen(self, project_id: str, members: list[Member]) -> None:
+        # Its members and its opening in one transaction: never open with some of its
+        # members, or none (no owner). Conditioned on its being closed.
+        name = self._table.name
+        members_back = [
+            {"Put": {"TableName": name, "Item": _member_item(project_id, m.sub, m.role, m.scope)}}
+            for m in members
+        ]
+        opened = {
+            "Update": {
+                "TableName": name,
+                "Key": _project_key(project_id),
+                "UpdateExpression": "REMOVE deleting_at",
+                "ConditionExpression": "attribute_exists(deleting_at)",
+            }
+        }
+        if len(members_back) < _MOST_IN_TRANSACTION:
+            self._client.transact_write_items(TransactItems=[*members_back, opened])
+            return
+        # Too many for one transaction: the members first, opened last. A failure between
+        # leaves it closed, as the erasure found it.
+        with self._table.batch_writer() as batch:
+            for item in members_back:
+                batch.put_item(Item=item["Put"]["Item"])
+        self._client.update_item(**opened["Update"])
 
     def forget(self, project_id: str) -> None:
         self._table.delete_item(Key=_project_key(project_id))
@@ -308,7 +367,9 @@ class DynamoProjectRepository:
             for attempt in range(8):
                 response = self._resource.batch_get_item(RequestItems=pending)
                 projects += [
-                    _to_project(i) for i in response["Responses"].get(self._table.name, [])
+                    _to_project(i)
+                    for i in response["Responses"].get(self._table.name, [])
+                    if "deleting_at" not in i  # deleted by its owner: in no list
                 ]
                 pending = response.get("UnprocessedKeys") or {}
                 if not pending:

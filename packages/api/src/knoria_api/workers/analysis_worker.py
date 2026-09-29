@@ -2,8 +2,9 @@
 or answers a question."""
 
 import logging
+import os
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import cache
 from typing import Any
 
@@ -15,6 +16,7 @@ from knoria_api.change_store import DynamoChangeRepository
 from knoria_api.comparison import compare_reports
 from knoria_api.csv_import import CsvImportPipeline, DynamoUploadRepository
 from knoria_api.csv_warehouse import AwsCsvWarehouse
+from knoria_api.deadlines import Overdue, question
 from knoria_api.document_pipeline import DocumentPipeline, lambda_graph_loader, lambda_ocr
 from knoria_api.document_store import DynamoDocumentRepository, S3DocumentFiles
 from knoria_api.evaluation import EvalCase, EvaluationReport, evaluate
@@ -36,12 +38,15 @@ from knoria_api.project_deletion import (
     SharedQueryResults,
     athena_executions,
     glue_dropper,
+    glue_projects,
+    graph_counter,
     graph_dropper,
     project_places,
+    redrive,
     split_s3,
 )
 from knoria_api.question_store import DynamoQuestionRepository, OntopRun
-from knoria_api.questions import LOCAL_ZONE, QuestionRunner, graph_loader
+from knoria_api.questions import LOCAL_ZONE, QuestionRunner, graph_loader, later_sql
 from knoria_api.replay import ReplayCase, replay
 from knoria_api.repository import DynamoProjectRepository
 from knoria_api.settings import get_settings
@@ -53,6 +58,8 @@ from knoria_core.knowledge.model import STORED
 from knoria_core.knowledge.steward import MeasureInput
 from knoria_core.query.evaluate import same_result
 from knoria_core.query.firewall import EVERYTHING, guard_sql, source_columns
+from knoria_core.query.notes import TRUNCATED
+from knoria_core.query.spec import ROWS_SHOWN
 
 log = logging.getLogger(__name__)
 logs.configure()
@@ -106,10 +113,13 @@ def _documents() -> DocumentPipeline:
 @cache
 def _questions() -> QuestionRunner:
     settings = get_settings()
+    artifacts = S3ArtifactStore(settings.artifact_bucket)
     return QuestionRunner(
-        questions=DynamoQuestionRepository(settings.table_name),
+        # Read as the API reads it: a question past its deadline is not answered.
+        questions=Overdue(DynamoQuestionRepository(settings.table_name, artifacts), question),
+        project_open=project_open,
         knowledge=DynamoKnowledgeRepository(settings.table_name),
-        artifacts=S3ArtifactStore(settings.artifact_bucket),
+        artifacts=artifacts,
         sources=DynamoSourceRepository(settings.table_name),
         model_id=settings.llm_model_id,
         changes=DynamoChangeRepository(settings.table_name),
@@ -121,6 +131,7 @@ def _questions() -> QuestionRunner:
         ),
         verified=DynamoVerifiedRepository(settings.table_name),
         spec_engine=settings.spec_engine,
+        plan=settings.plan,
         query_factory=capped_query(settings.question_scan_limit_bytes),
         evidence=with_evidence(
             graph_evidence(
@@ -148,15 +159,14 @@ def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
     """Operators only (scripts/knoria_ops.py evaluate); the report is also kept in S3.
 
     `version`: the knowledge to evaluate (default: the active one), a candidate before it
-    is promoted. Ontop serves the active version's mapping only: another is evaluated
-    without it."""
+    is promoted. Ontop serves the mapping of the version asked for, a candidate's too."""
     project_id = event["project_id"]
     cases = [EvalCase.model_validate(c) for c in event["cases"]]
     settings = get_settings()
     runner = _runner_at(project_id, event.get("version"))
     ontop = (
         ontop_engine(runner, project_id, settings.ontop_function_name)
-        if runner.translate is not None and runner.version is None
+        if runner.translate is not None
         else None
     )
     [direct] = [p.run for p in runner.later(project_id, EVERYTHING) if p.engine == "direct"]
@@ -210,7 +220,29 @@ def _eraser() -> ProjectEraser:
             if settings.graph_loader_function_name
             else None
         ),
+        glue_projects=glue_projects(),
+        count_graphs=(
+            graph_counter(settings.graph_loader_function_name)
+            if settings.graph_loader_function_name
+            else None
+        ),
     )
+
+
+def _redrive_erasures(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
+    """The schedule's sweep of projects left deleting (project_deletion.redrive), within
+    this invocation's own time."""
+
+    def remaining_s() -> float:
+        return context.get_remaining_time_in_millis() / 1000 if context else float("inf")
+
+    lines = redrive(
+        _eraser(),
+        mode=get_settings().erase_redrive,
+        now=datetime.now(UTC),
+        remaining_s=remaining_s,
+    )
+    return {"redriven": lines}
 
 
 def _delete_project(event: dict[str, Any]) -> dict[str, Any]:
@@ -234,6 +266,14 @@ def _compare(event: dict[str, Any]) -> dict[str, Any]:
     """
     runner = _questions()
     question = runner.questions.get(event["project_id"], event["question_id"])
+    if question is None or question.ontop is None or question.ontop.status != "running":
+        # Delivered again (an async invoke is at least once), or read past its deadline
+        # after waiting in Lambda's queue: compared once, or not at all.
+        return {"status": question.ontop.status if question and question.ontop else "missing"}
+    # Its deadline counts from now (deadlines.py): read within it, it is not past.
+    begun = question.ontop.model_copy(update={"started_at": datetime.now(UTC)})
+    question = question.model_copy(update={"ontop": begun})
+    runner.questions.put(question)
     started = time.monotonic()
     try:
         if runner.translate is None:
@@ -246,29 +286,35 @@ def _compare(event: dict[str, Any]) -> dict[str, Any]:
             model_id=runner.model_id,
             today=datetime.now(LOCAL_ZONE).date(),
             translate=runner.translate,
-            run_sql=lambda known: runner.sql_runner(question.project_id, known, scope),
+            run_sql=runner.later_runner(question.project_id, scope),
         )
         got = engine(question.question, snapshot)
         answer = question.answer
+        # Read as the answer paths read: to one row beyond those shown.
+        truncated = len(got.rows) > ROWS_SHOWN
+        cut = answer is not None and any(n.code in TRUNCATED for n in answer.notes)
         found = QueryResult(got.columns, got.rows, 0) if got.status == "answered" else None
+        # Either side cut: the rows shown are not the result, and are not compared.
         same = (
             same_result(found, QueryResult(answer.columns, answer.rows, 0))
-            if found is not None and answer is not None
+            if found is not None and answer is not None and not truncated and not cut
             else None
         )
         run = OntopRun(
             status=got.status,
             sparql=got.source,
-            sql=got.sql,
+            sql=later_sql(got.sql) if got.sql else "",
             columns=got.columns,
-            rows=got.rows[:200],
+            rows=got.rows[:ROWS_SHOWN],
             message=got.message or " ".join(got.notes),
             same_as_answer=same,
+            truncated=truncated,
         )
     except Exception as error:
         log.exception("_compare failed")
         run = OntopRun(status="failed", message=f"{type(error).__name__}: {error}"[:500])
     run.elapsed_ms = int((time.monotonic() - started) * 1000)
+    run.started_at = begun.started_at
     latest = runner.questions.get(question.project_id, question.id) or question
     runner.questions.put(latest.model_copy(update={"ontop": run}))
     return {"status": run.status}
@@ -419,6 +465,7 @@ ACTIONS = {
     "ask": lambda: _questions().run,
     "measure": lambda: _measure,
     "delete_project": lambda: _delete_project,
+    "redrive_erasures": lambda: _redrive_erasures,
     "compare": lambda: _compare,
     "evaluate": lambda: _evaluate,
     "probe": lambda: _probe,
@@ -430,14 +477,45 @@ ACTIONS = {
 }
 
 
+# The actions that act on a deleted project: its erasure, and the sweep.
+_UNFENCED = {"delete_project", "redrive_erasures"}
+
+
+@cache
+def _records() -> DynamoRecords:
+    return DynamoRecords(get_settings().table_name)
+
+
+def project_open(project_id: str) -> bool:
+    """Whether the project is not deleted (nor being deleted): a job for one stops.
+    Run where app.py keeps records in memory (no table, outside Lambda) there is no
+    record to read: open. A deployed worker without its table is a fault, not open."""
+    if not get_settings().table_name:
+        if os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
+            raise RuntimeError("the worker runs without KNORIA_TABLE_NAME")
+        return True
+    return _records().state(project_id) == "active"
+
+
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     action = event.pop("action", None)
     if action not in ACTIONS:
         raise ValueError(f"unknown action: {action!r}")
     said = {"action": action, "project": event.get("project_id", "")}
+    project = event.get("project_id")
+    if project and action not in _UNFENCED and not project_open(project):
+        # Its owner deleted it: nothing of this job is written (what a write that
+        # lands after the erasure leaves is erased again by the sweep).
+        log.info("action", extra=said | {"outcome": "project.deleted"})
+        return {"skipped": "project.deleted"}
     started = time.monotonic()
     try:
-        done = ACTIONS[action]()(event)
+        # The sweep reads how long this invocation has left.
+        done = (
+            _redrive_erasures(event, context)
+            if action == "redrive_erasures"
+            else ACTIONS[action]()(event)
+        )
     except Exception:
         log.exception("action failed", extra=said | {"ms": _since(started), "outcome": "raised"})
         raise

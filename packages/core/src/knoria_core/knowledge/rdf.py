@@ -9,7 +9,9 @@ Two graphs, both Turtle:
   reference object maps; a join into one code group uses an R2RML view of that group.
   A concept instance has one IRI from every table holding its key: each row links to
   the instances it names, and a concept's identity table maps its instances and their
-  relations.
+  relations. Every map reads its table's rows view (knowledge/ontop_rows.py): the rows
+  its rules keep, each named by its counted key; a table with no counted key is not
+  mapped.
 """
 
 from urllib.parse import quote
@@ -20,6 +22,19 @@ from rdflib.namespace import OWL, SKOS, XSD
 
 from knoria_core.knowledge.concepts import entity_template
 from knoria_core.knowledge.model import ConceptBinding, KnowledgeSnapshot, TableKnowledge
+from knoria_core.knowledge.ontop_rows import (
+    day_column,
+    key_columns,
+    mapped_joins,
+    mapped_tables,
+    met_on_newest,
+    newest_relation_name,
+    relation_name,
+    relation_schema,
+    via_day,
+    via_joins,
+    via_relation_name,
+)
 
 RR = Namespace("http://www.w3.org/ns/r2rml#")
 KN = Namespace("urn:knoria:vocab#")
@@ -254,16 +269,25 @@ def _quoted(column: str) -> str:
     return '"' + column.replace('"', '""') + '"'
 
 
-def _sql_table(table: TableKnowledge) -> str:
-    return f'"{table.database}"."{table.name}"'
+def _relation(snapshot: KnowledgeSnapshot, table: TableKnowledge, newest: bool = False) -> str:
+    """The relation Ontop reads for the table: its rows view (knowledge/ontop_rows.py),
+    `newest`: on its newest partition alone."""
+    name = newest_relation_name(table) if newest else relation_name(table)
+    return f"{_quoted(relation_schema(snapshot))}.{_quoted(name)}"
 
 
 def _template(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> str:
-    keys = table.key_columns or table.grain_columns
-    keys = keys or [c.name for c in table.columns if c.role == "identifier"][:1]
-    keys = keys or [table.columns[0].name]
-    parts = "/".join(f"{{{k}}}" for k in keys)
+    """A row's IRI: its counted key, each part as the count read it."""
+    parts = "/".join(f"{{{name}}}" for name, _ in key_columns(table))
     return f"urn:knoria:{snapshot.project_id}:row/{_local(table.id)}/{parts}"
+
+
+def _logical(
+    g: Graph, triples_map: URIRef, snapshot: KnowledgeSnapshot, table: TableKnowledge
+) -> None:
+    logical = BNode()
+    g.add((triples_map, RR.logicalTable, logical))
+    g.add((logical, RR.tableName, Literal(_relation(snapshot, table))))
 
 
 def _template_map(g: Graph, triples_map: URIRef, predicate: URIRef, template: str) -> None:
@@ -290,9 +314,7 @@ def _entity_maps(g: Graph, snapshot: KnowledgeSnapshot, maps: dict[str, URIRef])
             table = snapshot.table(binding.table)
             entity_map = ns[f"map/entity/{_segment(concept.name)}/{_local(table.id)}"]
             g.add((entity_map, RDF.type, RR.TriplesMap))
-            logical = BNode()
-            g.add((entity_map, RR.logicalTable, logical))
-            g.add((logical, RR.tableName, Literal(_sql_table(table))))
+            _logical(g, entity_map, snapshot, table)
             subject = BNode()
             g.add((entity_map, RR.subjectMap, subject))
             g.add((subject, RR.template, Literal(template)))
@@ -313,13 +335,12 @@ def mapping_graph(snapshot: KnowledgeSnapshot) -> Graph:
     g.bind("rr", RR)
     g.bind("p", ns)
     maps: dict[str, URIRef] = {}
-    for table in snapshot.tables:
+    # A table whose rows no counted key names is not mapped, nor any join of it.
+    for table in mapped_tables(snapshot):
         triples_map = ns[f"map/{_local(table.id)}"]
         maps[table.id] = triples_map
         g.add((triples_map, RDF.type, RR.TriplesMap))
-        logical = BNode()
-        g.add((triples_map, RR.logicalTable, logical))
-        g.add((logical, RR.tableName, Literal(_sql_table(table))))
+        _logical(g, triples_map, snapshot, table)
         subject = BNode()
         g.add((triples_map, RR.subjectMap, subject))
         g.add((subject, RR.template, Literal(_template(snapshot, table))))
@@ -331,24 +352,30 @@ def mapping_graph(snapshot: KnowledgeSnapshot) -> Graph:
             g.add((pom, RR.objectMap, obj))
             g.add((obj, RR.column, Literal(_quoted(column.name))))
     _entity_maps(g, snapshot, maps)
-    for join in snapshot.joins:
+    for join in mapped_joins(snapshot):
         parent_map = maps.get(join.parent_table)
         child_map = maps.get(join.child_table)
         if parent_map is None or child_map is None:
             continue
-        if join.parent_conditions:
-            # A view of the parent restricted to one code group.
-            parent = snapshot.table(join.parent_table)
+        parent = snapshot.table(join.parent_table)
+        # A dated parent not aligned by date is met on its newest partition, as the
+        # compiler joins it (knowledge/sql.py _joined); aligned, on the child row's day.
+        newest = met_on_newest(snapshot, join)
+        relation = _relation(snapshot, parent, newest=newest)
+        if join.parent_conditions or newest:
+            # A view of the parent: one code group, its newest partition, or both.
             view = ns[f"map/{_local(join.parent_table)}/{_local(join.id)}"]
             g.add((view, RDF.type, RR.TriplesMap))
             logical = BNode()
             g.add((view, RR.logicalTable, logical))
-            where = " AND ".join(
-                f"""{_quoted(c)} = '{v.replace("'", "''")}'""" for c, v in join.parent_conditions
-            )
-            g.add(
-                (logical, RR.sqlQuery, Literal(f"SELECT * FROM {_sql_table(parent)} WHERE {where}"))
-            )
+            if join.parent_conditions:
+                where = " AND ".join(
+                    f"""{_quoted(c)} = '{v.replace("'", "''")}'"""
+                    for c, v in join.parent_conditions
+                )
+                g.add((logical, RR.sqlQuery, Literal(f"SELECT * FROM {relation} WHERE {where}")))
+            else:
+                g.add((logical, RR.tableName, Literal(relation)))
             subject = BNode()
             g.add((view, RR.subjectMap, subject))
             g.add((subject, RR.template, Literal(_template(snapshot, parent))))
@@ -359,7 +386,63 @@ def mapping_graph(snapshot: KnowledgeSnapshot) -> Graph:
         g.add((pom, RR.predicate, join_property(snapshot, join.id)))
         g.add((pom, RR.objectMap, ref))
         g.add((ref, RR.parentTriplesMap, parent_map))
-        for child, parent_column in join.pairs:
+        pairs = list(join.pairs)
+        if join.aligned_on:
+            # The child row's day and the parent's, both as text (the compiler's).
+            child_day, parent_day = join.aligned_on
+            pairs.append(
+                (
+                    day_column(snapshot, snapshot.table(join.child_table), child_day),
+                    day_column(snapshot, parent, parent_day),
+                )
+            )
+        for child, parent_column in pairs:
+            condition = BNode()
+            g.add((ref, RR.joinCondition, condition))
+            g.add((condition, RR.child, Literal(_quoted(child))))
+            g.add((condition, RR.parent, Literal(_quoted(parent_column))))
+    # A parent the mapping cannot hold (no counted key), reached through each join that
+    # measured its key unique where it reads it: a subject of that join alone, never a
+    # row of the parent's class (knowledge/ontop_rows.py via_joins).
+    for join in via_joins(snapshot):
+        child_map = maps.get(join.child_table)
+        if child_map is None:
+            continue
+        parent = snapshot.table(join.parent_table)
+        view = ns[f"map/{_local(join.parent_table)}/via/{_local(join.id)}"]
+        g.add((view, RDF.type, RR.TriplesMap))
+        logical = BNode()
+        g.add((view, RR.logicalTable, logical))
+        g.add(
+            (
+                logical,
+                RR.tableName,
+                Literal(f"{_quoted(relation_schema(snapshot))}.{_quoted(via_relation_name(join))}"),
+            )
+        )
+        day = via_day(join)
+        parts = "/".join(f"{{{p}}}" for _, p in join.pairs) + (f"/{{{day}}}" if day else "")
+        subject = BNode()
+        g.add((view, RR.subjectMap, subject))
+        at = f"urn:knoria:{snapshot.project_id}:row/{_local(parent.id)}/via/{_local(join.id)}"
+        template = f"{at}/{parts}"
+        g.add((subject, RR.template, Literal(template)))
+        for column in parent.columns:
+            pom, obj = BNode(), BNode()
+            g.add((view, RR.predicateObjectMap, pom))
+            g.add((pom, RR.predicate, column_property(snapshot, parent.id, column.name)))
+            g.add((pom, RR.objectMap, obj))
+            g.add((obj, RR.column, Literal(_quoted(column.name))))
+        pom, ref = BNode(), BNode()
+        g.add((child_map, RR.predicateObjectMap, pom))
+        g.add((pom, RR.predicate, join_property(snapshot, join.id)))
+        g.add((pom, RR.objectMap, ref))
+        g.add((ref, RR.parentTriplesMap, view))
+        pairs = list(join.pairs)
+        if join.aligned_on and day:
+            child_day = day_column(snapshot, snapshot.table(join.child_table), join.aligned_on[0])
+            pairs.append((child_day, day))
+        for child, parent_column in pairs:
             condition = BNode()
             g.add((ref, RR.joinCondition, condition))
             g.add((condition, RR.child, Literal(_quoted(child))))

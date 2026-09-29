@@ -8,6 +8,7 @@ committed one no longer matches, so the screen's types cannot drift from the API
 
 import json
 from pathlib import Path
+from typing import Any
 
 from knoria_api.app import create_app
 from knoria_api.settings import Settings
@@ -15,7 +16,7 @@ from knoria_api.settings import Settings
 SCHEMA = Path(__file__).parents[1] / "packages/web/src/lib/api/openapi.json"
 
 
-def schema() -> dict:
+def schema() -> dict[str, Any]:
     return create_app(Settings(auth_mode="dev")).openapi()
 
 

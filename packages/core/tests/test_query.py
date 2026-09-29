@@ -473,6 +473,23 @@ def result_rows():
     )
 
 
+def _mapped(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
+    """The snapshot with every table's key counted: each is in the Ontop mapping."""
+    return snapshot.model_copy(
+        update={
+            "tables": [
+                t.model_copy(
+                    update={
+                        "key_verified": True,
+                        "key_columns": t.key_columns or [t.columns[0].name],
+                    }
+                )
+                for t in snapshot.tables
+            ]
+        }
+    )
+
+
 def test_ontop_sql_is_taken_from_its_one_native_node():
     from knoria_core.query.sparql import TranslationError, native_sql
 
@@ -487,7 +504,7 @@ def test_ontop_sql_is_taken_from_its_one_native_node():
 def test_the_sparql_vocabulary_names_the_mapping_iris():
     from knoria_core.query.sparql import vocabulary
 
-    words = vocabulary(SNAPSHOT)
+    words = vocabulary(_mapped(SNAPSHOT))
     sales = next(t for t in words["tables"] if t["table"] == "dw.sales")
     assert sales["class"] == "urn:knoria:p:table/dw__sales"
     assert (sales["partition"], sales["newest"]) == ("base_dt", "2026-07-29")
@@ -627,7 +644,7 @@ def test_the_sparql_vocabulary_carries_the_learned_terms():
         added_by="alice",
         added_at=datetime.now(UTC),
     )
-    [entry] = vocabulary(SNAPSHOT.model_copy(update={"terms": [term]}))["terms"]
+    [entry] = vocabulary(_mapped(SNAPSHOT.model_copy(update={"terms": [term]})))["terms"]
     assert entry["refers"] == [
         {
             "class": "urn:knoria:p:table/dw__sales",
@@ -2156,6 +2173,45 @@ def test_a_later_paths_answer_is_read_too_and_a_doubted_one_stands_only_for_want
     assert ("ontop", "doubted") in [(f.engine, f.kind) for f in kept.fallthrough]
 
 
+def test_a_later_paths_rows_past_those_shown_are_cut_before_they_are_read_or_kept():
+    from knoria_core.query.spec import ROWS_SHOWN
+
+    shape = {"answerable": False, "reason": "못 함", "unsupported": "재집계"}
+
+    class Model(FakeModel):
+        def converse(self, **request):
+            if request["toolConfig"]["tools"][0]["toolSpec"]["name"] == "record_review":
+                self.calls.append(request)
+                reviewed.append(json.loads(request["messages"][0]["content"][0]["text"]))
+                return {
+                    "output": {"message": {"content": [{"toolUse": {"input": {"answers": True}}}]}}
+                }
+            return super().converse(**request)
+
+    def ask_with(n):
+        reviewed.clear()
+        many = PathAnswer(status="answered", columns=["n"], rows=[[str(i)] for i in range(n)])
+        return answer(
+            "모든 유저",
+            SNAPSHOT,
+            client=Model(shape),
+            model_id="m",
+            run_sql=lambda *_: result_rows(),
+            today=date(2026, 9, 24),
+            later=[Path("direct", lambda *_: many)],
+            check=True,
+        )
+
+    reviewed: list = []
+    cut = ask_with(ROWS_SHOWN + 1)
+    assert cut.rows == [[str(i)] for i in range(ROWS_SHOWN)]
+    assert [n.code for n in cut.notes] == ["answer.truncated"]
+    # The reviewer is told the rows were cut, as the reader is.
+    assert reviewed[0]["notes"] == [n.text for n in cut.notes]
+    whole = ask_with(ROWS_SHOWN)
+    assert len(whole.rows) == ROWS_SHOWN and whole.notes == []
+
+
 def test_a_value_that_does_not_fit_its_column_is_sent_back_not_raised():
     from knoria_core.query.spec import Condition as Filter_
 
@@ -2285,6 +2341,51 @@ def test_a_list_the_model_wrote_as_json_text_is_read_as_the_list():
 
     wrapped = {"probes": json.dumps({"probes": [{"shape": "total", "question": "국가별 건수"}]})}
     assert write_probes({}, FakeModel(wrapped), "m") == {"total": "국가별 건수"}
+
+
+class AnswersInTurn:
+    """A model answering each call with the next of its tool inputs."""
+
+    def __init__(self, *answers: dict):
+        self.answers = list(answers)
+        self.calls: list[dict] = []
+
+    def converse(self, **request):
+        self.calls.append(request)
+        answer = self.answers[min(len(self.calls), len(self.answers)) - 1]
+        return {"output": {"message": {"content": [{"toolUse": {"input": answer}}]}}}
+
+
+def test_probes_the_model_answered_out_of_shape_are_asked_again_once_with_the_error():
+    from knoria_core.query.shapes import write_probes
+
+    malformed = {"probes": [{"shace": "total", "question": "국가별 건수"}]}
+    valid = {"probes": [{"shape": "total", "question": "국가별 건수"}]}
+    model = AnswersInTurn(malformed, valid)
+    assert write_probes({}, model, "m") == {"total": "국가별 건수"}
+    assert len(model.calls) == 2
+    first, retry = model.calls[0]["messages"], model.calls[1]["messages"]
+    assert retry[: len(first)] == first
+    assert retry[len(first)]["role"] == "assistant"
+    assert "shace" in retry[len(first)]["content"][0]["text"]
+    said = retry[-1]["content"][0]["text"]
+    assert retry[-1]["role"] == "user" and "shape" in said and "Field required" in said
+
+
+def test_probes_out_of_shape_twice_are_none_and_the_model_is_asked_no_third_time():
+    from knoria_core.query.shapes import write_probes
+
+    model = AnswersInTurn({"probes": [{"shace": "total"}]})
+    assert write_probes({}, model, "m") == {}
+    assert len(model.calls) == 2
+
+
+def test_probes_in_shape_are_asked_once():
+    from knoria_core.query.shapes import write_probes
+
+    model = AnswersInTurn({"probes": [{"shape": "total", "question": "국가별 건수"}]})
+    assert write_probes({}, model, "m") == {"total": "국가별 건수"}
+    assert len(model.calls) == 1
 
 
 def alike(table, column, other_table, other_column):
@@ -2776,3 +2877,49 @@ def test_the_spec_is_asked_with_no_sampling_setting_the_model_refuses():
     model = FakeModel(by_country().model_dump(mode="json"))
     to_spec("국가별 매출", SNAPSHOT, model, "m", date(2026, 9, 24))
     assert set(model.calls[0]["inferenceConfig"]) == {"maxTokens"}
+
+
+def test_every_column_the_vocabulary_names_is_shown_whatever_its_role():
+    """A metric or a term that names a column is of no use to the model without the
+    column's property: one read as `other` is still shown when anything names it. A rule
+    is not the model's to apply (the mapping leaves its rows out): its column is not named
+    for it, nor is the rule."""
+    from knoria_core.knowledge.model import TermKnowledge, TermRef
+    from knoria_core.query.sparql import vocabulary
+
+    sales = SNAPSHOT.table("dw.sales")
+    quiet = {"expt_yn", "server_cd", "payment_time", "guid"}
+    named = quiet - {"expt_yn"}  # (a metric's filter names it here all the same)
+    columns = [
+        c.model_copy(
+            update={
+                "role": "other" if c.name in quiet else c.role,
+                "excludes_rows_when": "Y" if c.name == "expt_yn" else c.excludes_rows_when,
+            }
+        )
+        for c in sales.columns
+    ]
+    counted = metric("cnt", "count", None, filters=[Filter(column="server_cd", op="=", value="1")])
+    term = TermKnowledge(
+        term="회원",
+        meaning="회원 번호",
+        refers=[TermRef(table="dw.sales", column="guid")],
+        source="conversation:c1",
+        added_by="alice",
+        added_at=datetime.now(UTC),
+    )
+    snapshot = SNAPSHOT.model_copy(
+        update={
+            "tables": [
+                sales.model_copy(update={"columns": columns}),
+                *(t for t in SNAPSHOT.tables if t.id != "dw.sales"),
+            ],
+            "metrics": [*SNAPSHOT.metrics, counted],
+            "terms": [term],
+        }
+    )
+    words = vocabulary(_mapped(snapshot))
+    shown = next(t for t in words["tables"] if t["table"] == "dw.sales")
+    properties = {p["property"].rsplit("/", 1)[1] for p in shown["columns"]}
+    assert "exclude_rows" not in shown
+    assert named <= properties

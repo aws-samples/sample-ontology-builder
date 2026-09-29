@@ -6,17 +6,25 @@ A release before candidate versions reads a candidate as a version like any othe
 its analysis numbers a new version after the active one, where a candidate waits: it
 must not meet one. So, in order:
 
+0. The release deployed is known: the commit deploy-app stamped on the API function,
+   the deployed-app tag agreeing (scripts/deployed_commit.py), or, for one deployed before
+   the stamp, the operator's --running REF. <ref> must not be it.
 1. <tree> must be a clean checkout of <ref> (a worktree made for it: `git worktree add
    <tree> <ref>`), or nothing happens: the deploy is of exactly that commit.
-2. No candidate analysis may be running (it would publish a candidate after step 3, and
+2. Every project's active knowledge version must be of a form of the Ontop mapping the
+   release rolled back to reads (scripts/mapping_format.py): otherwise its Ontop path
+   would fail on every question. Refused, nothing touched, with the promote of each
+   project to its newest earlier version of a form it reads.
+3. No candidate analysis may be running (it would publish a candidate after step 3, and
    the release rolled back to would make it active): refused, nothing discarded.
-3. Every waiting candidate of every project is discarded, recorded (by "rollback", the
+4. Every waiting candidate of every project is discarded, recorded (by "rollback", the
    reason naming <ref>), and listed; its files are kept. Listed again: one still
    waiting refuses the rollback.
-4. <ref>'s own deploy-app runs in <tree>, through its gates (the model smoke check on
+5. <ref>'s own deploy-app runs in <tree>, through its gates (the model smoke check on
    that commit, the deploy environment check, a clean HEAD).
+   Once it has deployed, deployed-app is moved to <ref>'s commit.
 
---dry-run lists what step 3 would discard and stops. Runs with the operator's AWS
+--dry-run checks steps 0-3, lists what step 4 would discard and stops. Runs with the operator's AWS
 credentials (AWS_PROFILE), the settings read from the deployed API function.
 """
 
@@ -83,6 +91,67 @@ def waiting(table_name: str) -> list[Any]:
     )
 
 
+# (project, version) -> the form of its Ontop mapping.
+FormatOf = Callable[[str, int], int]
+
+
+def s3_format(bucket: str) -> FormatOf:
+    """The form published beside a version's mapping; none published: the first."""
+    import json
+
+    from knoria_core.knowledge.ontop_rows import MAPPING_FORMAT_FILE
+
+    s3 = boto3.client("s3")
+
+    def format_of(project: str, version: int) -> int:
+        key = f"projects/{project}/knowledge/v{version:04d}/{MAPPING_FORMAT_FILE}"
+        try:
+            body = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
+        except s3.exceptions.NoSuchKey:
+            return 1
+        return int(json.loads(body)["format"])
+
+    return format_of
+
+
+def unreadable(table_name: str, reads: tuple[int, ...], format_of: FormatOf) -> list[str]:
+    """For each project whose active version's mapping the release does not read, what
+    to do first: promote its newest earlier published version of a form it reads."""
+    from knoria_api.knowledge_store import KnowledgeVersion
+
+    versions = [
+        KnowledgeVersion.model_validate_json(i["knowledge"])
+        for i in _items(table_name, "KNOWLEDGE#v")
+    ]
+    todo = []
+    for item in sorted(_items(table_name, "KNOWLEDGE#active"), key=lambda i: i["PK"]):
+        project, active = item["PK"].removeprefix("PROJECT#"), int(item["version"])
+        form = format_of(project, active)
+        if form in reads:
+            continue
+        earlier = sorted(
+            (
+                v.version
+                for v in versions
+                if v.project_id == project
+                and v.version < active
+                and v.status == "published"
+                and format_of(project, v.version) in reads
+            ),
+            reverse=True,
+        )
+        todo.append(
+            f"{project} v{active} (mapping form {form}): "
+            + (
+                f"uv run python scripts/knoria_ops.py promote {project} {earlier[0]}"
+                f' --reason "rollback: mapping form {form} not read by the release"'
+                if earlier
+                else "no earlier version of a form it reads: republish it with that release"
+            )
+        )
+    return todo
+
+
 def running_candidates(table_name: str) -> list[Any]:
     """Candidate analyses still running: each would publish a candidate later."""
     from knoria_api.analysis_store import AnalysisRun
@@ -130,9 +199,22 @@ def rollback(
     table_name: str,
     *,
     dry_run: bool = False,
+    format_of: FormatOf,
     deploy: Callable[[Path], int] = deploy_app,
+    running: str = "",
 ) -> int:
     commit = check_tree(ref, tree)
+    if running == commit:
+        raise Refused(f"{ref} ({commit[:12]}) is the release deployed")
+    from mapping_format import readable
+
+    reads = readable(tree)
+    todo = unreadable(table_name, reads, format_of)
+    if todo:
+        raise Refused(
+            f"{ref} reads Ontop mappings of form {', '.join(map(str, reads))} only;"
+            " first:\n  " + "\n  ".join(todo)
+        )
     found = discard_waiting(table_name, ref, dry_run=dry_run)
     verb = "would discard" if dry_run else "discarded"
     print(f"{verb} {len(found)} waiting candidate(s)")
@@ -143,8 +225,13 @@ def rollback(
         )
     if dry_run:
         return 0
-    print(f"deploying {ref} ({commit[:12]}) from {tree}")
-    return deploy(tree)
+    print(f"deploying {ref} ({commit[:12]}) from {tree}, in place of {running[:12] or '?'}")
+    done = deploy(tree)
+    if done == 0:
+        # An earlier release's deploy-app does not stamp or tag what it deployed.
+        _git(tree, "tag", "-f", "deployed-app", commit)
+        print(f"deployed-app moved to {commit[:12]}; it is unstamped: name it with --running")
+    return done
 
 
 def main() -> int:
@@ -152,16 +239,31 @@ def main() -> int:
     parser.add_argument("ref")
     parser.add_argument("tree", type=Path, help="a clean checkout of <ref>")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--running", default="", help="the release deployed, when its deploy did not stamp it"
+    )
     args = parser.parse_args()
     sys.path.insert(0, str(Path(__file__).parent))
+    from deployed_commit import Unknown, deployed
     from knoria_ops import load_deployed_settings
 
+    try:
+        running = deployed(args.running)
+    except Unknown as error:
+        print(f"rollback-to refused: {error}", file=sys.stderr)
+        return 1
     load_deployed_settings()
     from knoria_api.settings import get_settings
 
+    settings = get_settings()
     try:
         return rollback(
-            args.ref, args.tree.resolve(), get_settings().table_name, dry_run=args.dry_run
+            args.ref,
+            args.tree.resolve(),
+            settings.table_name,
+            dry_run=args.dry_run,
+            format_of=s3_format(settings.artifact_bucket),
+            running=running,
         )
     except Refused as error:
         print(f"rollback-to refused: {error}", file=sys.stderr)

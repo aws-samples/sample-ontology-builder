@@ -54,8 +54,16 @@ run = [
   "git rev-parse HEAD > .model-smoke-ok",
 ]
 
+[tasks.prompt-ab]
+description = "Ask the model the same questions with main's prompts and this tree's, for each answer path whose prompt or tool schema changed; fails when its answers get worse"
+run = "uv run python scripts/prompt_ab.py"
+
+[tasks.prompt-ab-wide]
+description = "prompt-ab for a change to the whole catalog (names, labels, vocabulary, rules shown): every question, 600 calls at most"
+run = "uv run python scripts/prompt_ab.py --wide"
+
 [tasks.rollback-check]
-description = "Read what this tree stores with the read paths of the deployed release (deployed-app, or the ref given); a merge needs it to pass"
+description = "Read what this tree stores with the read paths of the deployed release (the commit stamped on the API function, the deployed-app tag agreeing; or the ref given); a merge needs it to pass"
 run = "uv run python scripts/rollback_check.py"
 
 [tasks.rollback-to]
@@ -67,9 +75,14 @@ description = "Deploy the app stack alone, the commit the model smoke check pass
 depends = ["model-smoke"]
 run = [
   "uv run python scripts/deploy_env_check.py",
-  "test \"$(cat .model-smoke-ok)\" = \"$(git rev-parse HEAD)\" && test -z \"$(git status --porcelain --untracked-files=normal)\" || (echo 'deploy-app: HEAD is not the commit model-smoke passed on, or files are uncommitted or untracked' && exit 1)",
+  "test \"$(cat .model-smoke-ok)\" = \"$(git rev-parse HEAD)\" || (echo 'deploy-app: HEAD is not the commit model-smoke passed on' && exit 1)",
+  # cdk deploys the tree, the stamp names HEAD: a file not committed would make it lie.
+  "test -z \"$(git status --porcelain --untracked-files=normal)\" || (echo 'deploy-app: files are uncommitted or untracked, so the stamp would not name what is deployed:' && git status --porcelain --untracked-files=normal && exit 1)",
   "pnpm --filter @knoria/web build",
-  "cd packages/infra && pnpm exec cdk deploy Knoria-App --exclusively --require-approval broadening --outputs-file cdk-outputs.json < /dev/null",
+  # The commit is stamped on the functions (KNORIA_COMMIT: scripts/deployed_commit.py), and
+  # the deployed-app tag moved to it only once the deploy has succeeded (a step fails the task).
+  "cd packages/infra && KNORIA_COMMIT=\"$(git rev-parse HEAD)\" pnpm exec cdk deploy Knoria-App --exclusively --require-approval broadening --outputs-file cdk-outputs.json < /dev/null",
+  "git tag -f deployed-app HEAD",
 ]
 
 [tasks.deploy-edge]
@@ -79,6 +92,15 @@ run = [
   "test -z \"$(git status --porcelain --untracked-files=normal)\" || (echo 'deploy-edge: files are uncommitted or untracked' && exit 1)",
   "pnpm --filter @knoria/web build",
   "cd packages/infra && pnpm exec cdk deploy Knoria-Edge --exclusively --require-approval broadening < /dev/null",
+]
+
+[tasks.deploy-ontop]
+description = "Deploy the Ontop stack alone (the router's image and the translator), from a clean commit; the app calls the translator, so a change both read goes before deploy-app"
+# No model smoke: nothing in the Ontop stack calls the model. The app synth still runs, so the web build is needed.
+run = [
+  "test -z \"$(git status --porcelain --untracked-files=normal)\" || (echo 'deploy-ontop: files are uncommitted or untracked' && exit 1)",
+  "pnpm --filter @knoria/web build",
+  "cd packages/infra && pnpm exec cdk deploy Knoria-Ontop --exclusively --require-approval broadening < /dev/null",
 ]
 
 [tasks.deploy-data]
@@ -106,7 +128,8 @@ description = "Lint and format-check all packages"
 run = [
   "uv run ruff check .",
   "uv run ruff format --check .",
-  # The plan compiler, strictly typed, and the plans its node types refuse (pyproject [tool.mypy]).
+  # The plan compiler, link.py and scripts/, strictly typed, and the plans its node types
+  # refuse (pyproject [tool.mypy]).
   "uv run mypy",
   "uv run pytest -q packages/core/tests/test_plan_types.py",
   "pnpm -r lint",

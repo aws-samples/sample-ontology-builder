@@ -15,6 +15,8 @@ import {
 import { HttpOrigin, S3BucketOrigin } from 'aws-cdk-lib/aws-cloudfront-origins';
 import { AccountRecovery, OAuthScope, UserPool } from 'aws-cdk-lib/aws-cognito';
 import type { ITableV2 } from 'aws-cdk-lib/aws-dynamodb';
+import { Rule, RuleTargetInput, Schedule } from 'aws-cdk-lib/aws-events';
+import { LambdaFunction } from 'aws-cdk-lib/aws-events-targets';
 import { Effect, Policy, PolicyStatement, Role } from 'aws-cdk-lib/aws-iam';
 import {
   Architecture,
@@ -73,6 +75,15 @@ export interface AppStackProps extends StackProps {
   trustedRoles?: Record<string, string>;
   /** Who writes the QuerySpec (knoria_core.query.engines); default "llm". */
   specEngine?: string;
+  /**
+   * The plan compiler beside phase 1 (knoria_core.query.plan.shadow): every spec compiled by
+   * it too and the comparison logged; default off.
+   */
+  planShadow?: boolean;
+  /** The commit deployed (deploy-app sets it): what rollback-check and rollback-to read as the release running. */
+  commit?: string;
+  /** The shapes the plan compiler answers, comma-separated; default none (phase 1 alone). */
+  planShapes?: string;
   /** Where alarms are emailed; none: they go to the topic only. */
   alarmEmail?: string;
   /** Bedrock model (inference profile) used by analysis. */
@@ -202,6 +213,18 @@ export class AppStack extends Stack {
       // Questions arrive as async invocations; the worker records its own failures, and a
       // retry would run the question's query again.
       retryAttempts: 0,
+    });
+    // Projects their owner deleted whose erasure did not end (its start lost, or it
+    // stopped): erased again by the worker's sweep (project_deletion.redrive), which
+    // says what it would erase until KNORIA_ERASE_REDRIVE turns it on.
+    new Rule(this, 'EraseRedrive', {
+      schedule: Schedule.rate(Duration.minutes(30)),
+      targets: [
+        new LambdaFunction(worker, {
+          event: RuleTargetInput.fromObject({ action: 'redrive_erasures' }),
+          retryAttempts: 0,
+        }),
+      ],
     });
     const stage = (
       id: string,
@@ -707,6 +730,9 @@ export class AppStack extends Stack {
       KNORIA_CSV_QUERY_OUTPUT: csvQueryOutput,
       KNORIA_LLM_MODEL_ID: props.llmModelId,
       KNORIA_SPEC_ENGINE: props.specEngine ?? 'llm',
+      KNORIA_PLAN_SHADOW: props.planShadow ? '1' : '0',
+      KNORIA_PLAN_SHAPES: props.planShapes ?? '',
+      KNORIA_COMMIT: props.commit ?? '',
     };
     for (const fn of [apiFunction, worker, graphLoader]) {
       for (const [name, value] of Object.entries(environment)) fn.addEnvironment(name, value);

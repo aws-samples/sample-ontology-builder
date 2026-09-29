@@ -68,3 +68,82 @@ def test_sql_written_for_a_member_does_not_run_over_a_table_whose_rule_is_hidden
     compiled = compile_spec(seen, REVENUE)
     run("dw.sales", compiled.sql, compiled.checked_sql)
     assert ran == [compiled.sql]
+
+
+def _ontop_for(kept: str, ontop_sql: str):
+    """A member's question through the Ontop path, Ontop answering `ontop_sql`, run by the
+    runner's firewall over their scope: (the answer, the SQL that ran)."""
+    from datetime import date
+    from types import SimpleNamespace
+
+    from knoria_api.paths import sparql_path
+    from knoria_api.questions import QuestionRunner
+    from knoria_core.knowledge.ontop_rows import relation_schema
+
+    counted = WHOLE.model_copy(
+        update={
+            "tables": [
+                t.model_copy(
+                    update={
+                        "key_verified": True,
+                        "key_columns": t.key_columns or [t.columns[0].name],
+                    }
+                )
+                for t in WHOLE.tables
+            ]
+        }
+    )
+    scope = KEPT[kept]
+    seen = visible(counted, scope)
+    ran: list[str] = []
+
+    class Model:
+        def converse(self, **_):
+            written = {"answerable": True, "sparql": "SELECT ?x WHERE { ?x ?p ?o }"}
+            return {
+                "output": {"message": {"content": [{"toolUse": {"input": written}}]}},
+                "usage": {"inputTokens": 1, "outputTokens": 1},
+            }
+
+    def query(sql):
+        from knoria_core.analysis.athena import QueryResult
+
+        ran.append(sql)
+        return QueryResult(["s"], [["1"]], 0)
+
+    runner = SimpleNamespace(
+        sources=SimpleNamespace(get=lambda *_: object()),
+        query_factory=lambda *_: query,
+    )
+    path = sparql_path(
+        project_id="p",
+        client=Model(),
+        model_id="m",
+        today=date(2026, 7, 30),
+        translate=lambda *_: {"sql": ontop_sql.format(rows=relation_schema(seen))},
+        run_sql=lambda known: QuestionRunner.sql_runner(runner, "p", known, scope),
+    )
+    return path("매출", seen), ran
+
+
+@pytest.mark.parametrize("kept", list(KEPT))
+def test_ontop_for_a_member_applies_the_rule_they_may_not_see_and_shows_none_of_it(kept):
+    """The rows view carries every rule; what the member asked is checked against their
+    scope without the rule they may not see, the rule's own reads beside it."""
+    answer, ran = _ontop_for(kept, 'SELECT SUM(r1."amt") AS "s" FROM "{rows}"."dw__sales" r1')
+    assert answer.status == "answered", answer.message
+    [sql] = ran
+    assert "NOT EXISTS" in sql and "daily_users" in sql
+    # What they are shown reads only what they may.
+    assert "daily_users" not in answer.sql and "col_07" not in answer.sql
+    assert not any("col_07" in n for n in answer.notes)
+    assert answer.notes
+
+
+@pytest.mark.parametrize("kept", list(KEPT))
+def test_ontop_sql_reading_what_a_member_may_not_see_does_not_run(kept):
+    answer, ran = _ontop_for(
+        kept,
+        'SELECT COUNT(*) AS "s" FROM "{rows}"."dw__daily_users" r1 WHERE r1."col_07" = \'Y\'',
+    )
+    assert (answer.status, ran) == ("failed", [])

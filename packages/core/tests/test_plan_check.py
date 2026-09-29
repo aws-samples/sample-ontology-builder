@@ -69,6 +69,8 @@ from knoria_core.query.spec import (
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
+from test_join_days import BY_COUNTRY as DAYS_ASKED
+from test_join_days import MISMATCHED as DAYS_NOT_ALIKE
 from test_plan_resolve import SHOP, T, _two_ways
 from test_query_semantics import column, snapshot, table
 
@@ -594,6 +596,24 @@ def _derived_refusals() -> set[str]:
     }
 
 
+def _measured_lag(knowledge):
+    """The orders' date measured on the same day as its partition: a period on it reads
+    its own partitions (never measured: every partition, sized only when known)."""
+    from knoria_core.knowledge.model import PartitionLag
+
+    lag = PartitionLag(min_days=0, max_days=0, first="2026-07-16", last="2026-07-29", rows=9)
+    return knowledge.model_copy(
+        update={
+            "tables": [
+                t.model_copy(update={"partition_lag": {"ordered_on": lag}})
+                if t.id == "dw.orders"
+                else t
+                for t in knowledge.tables
+            ]
+        }
+    )
+
+
 def _refusal(spec, knowledge=SHOP, **options):
     try:
         compile_plan(knowledge, spec, today_is=T, **options)
@@ -777,6 +797,7 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
         *_shape_refusals(),
         _refusal(
             spec(measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON})),
+            _measured_lag(SHOP),
             scan_sizes={"dw.orders": 1024**3},
             budget_bytes=1024**2,
         ),
@@ -812,6 +833,8 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
                 ]
             ),
         ),
+        # A join aligned by date whose days are not written alike (test_join_days.py).
+        _refusal(DAYS_ASKED, DAYS_NOT_ALIKE),
     }
     refusals = {c for c in CODES if not c.startswith("bug.")}
     assert made == refusals, (refusals - made, made - refusals)

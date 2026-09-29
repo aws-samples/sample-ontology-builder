@@ -9,6 +9,7 @@ from knoria_core.analysis.link import (
     DATE_SHARE,
     Axis,
     Relationship,
+    confirmed,
     dated_share,
     no_value,
 )
@@ -22,6 +23,7 @@ from knoria_core.knowledge.model import (
     MetricKnowledge,
     SharedAxis,
     TableKnowledge,
+    UnconfirmedPair,
 )
 from knoria_core.sources.catalog import Catalog
 
@@ -218,7 +220,21 @@ def assemble(
             overlap=max(e.containment for e in rel.evidence),
         )
         for rel in relationships
-        if rel.status == "shared_domain" and len(rel.pairs) == 1 and rel.evidence
+        if rel.status == "shared_domain" and len(rel.pairs) == 1 and rel.evidence and confirmed(rel)
+    ]
+    unconfirmed_pairs = [
+        UnconfirmedPair(
+            id=f"{rel.child_table}.{rel.pairs[0].child}~{rel.parent_table}.{rel.pairs[0].parent}",
+            table=rel.child_table,
+            column=rel.pairs[0].child,
+            other_table=rel.parent_table,
+            other_column=rel.pairs[0].parent,
+            shared=max((e.shared for e in rel.evidence), default=0),
+            overlap=max((e.containment for e in rel.evidence), default=0.0),
+            reason=rel.why,
+        )
+        for rel in relationships
+        if len(rel.pairs) == 1 and not confirmed(rel)
     ]
 
     for source_table in catalog.tables:
@@ -313,6 +329,7 @@ def assemble(
         tables=tables,
         joins=joins,
         shared_domains=shared_domains,
+        unconfirmed_pairs=unconfirmed_pairs,
         shared_axes=[
             SharedAxis(
                 id=f"{a.table}.{a.column}~{a.other_table}.{a.other_column}",
