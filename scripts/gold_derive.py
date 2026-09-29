@@ -8,10 +8,13 @@
 answer, or the gold written before:
 - A, definition first: the knowledge as published (the catalog the SQL the model writes
   reads: tables, columns, the rules as SQL, the metrics as SQL, the users' terms);
-- B, schema first, another model: the raw catalog alone (names, types, partitions, a few
-  sampled values), the terms and rules a person supplied or confirmed, and nothing the
-  analysis inferred (no metric SQL, no rule a person did not confirm): so A = B also
-  checks the knowledge, and a case where they differ and B is right is a defect of it.
+- B, schema first, another Claude model with another prompt: the raw catalog alone
+  (names, types, partitions, a few sampled values unless --no-samples), the terms and
+  rules a person supplied or confirmed, and nothing the analysis inferred (no metric
+  SQL, no rule a person did not confirm): so A = B also checks the knowledge, and a case
+  where they differ and B is right is a defect of it.
+The project's data goes to Claude models only (the user's decision, 2026-09-29): A and
+B are one model family with different prompts, and every gold says so.
 Both read the definitions of meaning (docs/COMPILER-DESIGN.md §2.3). The sampling
 setting is the model's own (the models refuse `temperature`); each prompt's digest and
 each model id are kept with its SQL.
@@ -80,7 +83,7 @@ def published(snapshot: Any) -> dict[str, Any]:
     return catalog(snapshot)
 
 
-def raw(snapshot: Any) -> dict[str, Any]:
+def raw(snapshot: Any, samples: bool = True) -> dict[str, Any]:
     """What writer B reads: nothing the analysis inferred."""
     tables = []
     for t in snapshot.tables:
@@ -96,7 +99,7 @@ def raw(snapshot: Any) -> dict[str, Any]:
                     {
                         "name": c.name,
                         "type": c.type,
-                        **({"values": c.values[:5]} if c.values else {}),
+                        **({"values": c.values[:5]} if samples and c.values else {}),
                     }
                     for c in t.columns
                 ],
@@ -186,7 +189,7 @@ def derive(args: argparse.Namespace) -> int:
     client = model_client(Config(read_timeout=300, retries={"max_attempts": 8, "mode": "adaptive"}))
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    seen_a, seen_b = published(snapshot), raw(snapshot)
+    seen_a, seen_b = published(snapshot), raw(snapshot, samples=not args.no_samples)
     with (out / "derived.jsonl").open("w", encoding="utf-8") as found:
         for case in cases:
             today = case.get("as_of") or args.today
@@ -258,7 +261,7 @@ def agree(args: argparse.Namespace) -> int:
                     "gold_sql": a["sql"],
                     "gold_by": "derived:2-blind",
                     "as_of": case["today"],
-                    "notes": f"A {a['model']} / B {b['model']} agree",
+                    "notes": f"A {a['model']} / B {b['model']} agree (one family, two prompts)",
                 }
             )
         else:
@@ -284,6 +287,7 @@ def main() -> int:
     deriving.add_argument("--model-a", default=MODEL_A)
     deriving.add_argument("--model-b", default=MODEL_B)
     deriving.add_argument("--limit", type=int)
+    deriving.add_argument("--no-samples", action="store_true", help="B reads no sampled values")
     deriving.add_argument("--today", default="2026-09-28")
     agreeing = commands.add_parser("agree")
     agreeing.add_argument("--derived", required=True)
