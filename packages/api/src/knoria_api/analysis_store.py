@@ -66,6 +66,9 @@ class AnalysisRun(BaseModel):
     # partition_lag, exclusions): held from the previous version, counted again at the
     # next analysis (verify.carry_unverified).
     unverified: dict[str, int] = {}
+    # Tables whose profile or interpretation failed this run, each with why: what the
+    # active version knew of them was kept as it was (merge.replace_source's held).
+    failed_tables: dict[str, str] = {}
     # Each movement query that measured metrics' time semantics: its bound, what it
     # scanned, and why a table's stay unknown (semantics.over_budget, semantics.failed).
     semantics: list[MovementRead] = []
