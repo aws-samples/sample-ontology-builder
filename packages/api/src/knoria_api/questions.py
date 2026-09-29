@@ -72,6 +72,7 @@ from knoria_core.knowledge.edit import TermAdd, apply_changes
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge, TermKnowledge
 from knoria_core.knowledge.sql import hidden_rule_reads, row_rules
 from knoria_core.knowledge.steward import Check, MeasureInput, measure
+from knoria_core.query import linking
 from knoria_core.query.answer import Answer, answer
 from knoria_core.query.compiler.dates import as_day
 from knoria_core.query.direct import answer_directly
@@ -86,7 +87,7 @@ from knoria_core.query.firewall import (
     visible,
 )
 from knoria_core.query.notes import note
-from knoria_core.query.path import Path, PathAnswer
+from knoria_core.query.path import Fallthrough, Path, PathAnswer
 from knoria_core.query.plan.shadow import OFF, PlanUse
 from knoria_core.query.row_cap import at_most
 from knoria_core.query.shapes import merge_shapes
@@ -185,6 +186,10 @@ def later_sql(sql: str) -> str:
     """SQL a path after the QuerySpec wrote, as it runs: it reads what it says, so one row
     beyond those shown, and the answer says it was cut only when there were more."""
     return at_most(sql, ROWS_SHOWN + 1)
+
+
+# A linked question's statuses that may be its tables' fault: linked once more, wider.
+_LINKING_MISSES = {"not_answerable", "needs_clarification", "failed"}
 
 
 @dataclass
@@ -473,22 +478,45 @@ class QuestionRunner:
         else:
             snapshot, newest, today = pinned(snapshot, pins), pins.unmeasured(), pins.today
         client = self.model_client()
-        found = answer(
-            text,
-            snapshot,
-            client=client,
-            model_id=self.model_id,
-            engine=engine or spec_engine(self.spec_engine, client=client, model_id=self.model_id),
-            run_sql=self.sql_runner(project_id, snapshot, scope),
-            today=today or datetime.now(LOCAL_ZONE).date(),
-            history=history,
-            answered=answered,
-            later=later,
-            on_path=on_path,
-            on_step=on_step,
-            check=self.review,
-            plan=self.plan,
-        )
+
+        def asked(over: KnowledgeSnapshot) -> Answer:
+            return answer(
+                text,
+                over,
+                client=client,
+                model_id=self.model_id,
+                engine=engine
+                or spec_engine(self.spec_engine, client=client, model_id=self.model_id),
+                run_sql=self.sql_runner(project_id, snapshot, scope),
+                today=today or datetime.now(LOCAL_ZONE).date(),
+                history=history,
+                answered=answered,
+                later=later,
+                on_path=on_path,
+                on_step=on_step,
+                check=self.review,
+                plan=self.plan,
+            )
+
+        if not linking.needed(snapshot):
+            return _with_unmeasured(asked(snapshot), snapshot, newest)
+        # Past the target the prompt is the question's tables in full (linking.py): the
+        # person's view is what is linked, so no table they may not see is named. A
+        # question those tables do not answer is linked once more with twice as many,
+        # then said a miss; its answer is compiled and checked on the whole view.
+        found = asked(linking.linked(snapshot, linking.link(text, snapshot, client, self.model_id)))
+        if found.status in _LINKING_MISSES:
+            wider = linking.link(text, snapshot, client, self.model_id, most=2 * linking.MOST)
+            found = asked(linking.linked(snapshot, wider))
+            if found.status in _LINKING_MISSES:
+                said = {"most": wider.most, "status": found.status}
+                log.warning("linking.miss %s", json.dumps(said))
+                missed = Fallthrough(
+                    engine="linking",
+                    kind="linking.miss",
+                    reason=f"{len(wider.tables)}개 테이블로도 답하지 못했습니다.",
+                )
+                found = found.model_copy(update={"fallthrough": [*found.fallthrough, missed]})
         return _with_unmeasured(found, snapshot, newest)
 
     def pin(self, project_id: str, snapshot: KnowledgeSnapshot, today: date | None = None) -> Pins:

@@ -190,6 +190,7 @@ export default {
   },
   answer: {
     retried: '첫 해석이 실패해 다시 해석했습니다: {{reason}}',
+    catalog_linked: '질문과 관련된 테이블만 골라 자세히 보냈습니다(다른 테이블은 이름만).',
     catalog_trimmed:
       '지식이 커서 질문에 싣는 카탈로그의 일부(값 표본, 동의어 등)를 줄여 보냈습니다.',
     truncated: '결과가 {{limit}}행에서 잘렸습니다. 모두 보려면 전부 보여 달라고 물어 주세요.',
