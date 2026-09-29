@@ -49,6 +49,8 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const body = await response.json().catch(() => null);
     throw new ApiError(response.status, errorMessage(body?.detail) || response.statusText);
   }
+  // A response with no body (204 No Content, a delete) is a success with nothing to read.
+  if (response.status === 204 || response.status === 205) return undefined as T;
   return response.json() as Promise<T>;
 }
 
