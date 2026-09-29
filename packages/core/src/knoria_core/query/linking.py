@@ -265,6 +265,9 @@ def pick_tables(
 
 # How many tables each retriever gives before expansion (the bench's k).
 MOST = 8
+# A whole prompt past this is near the target (trim.TARGET_TOKENS): the knowledge's own
+# 30-question comparison, linked against whole, is due before it crosses.
+NEAR_TOKENS = 150_000
 
 
 @dataclass(frozen=True)
@@ -286,7 +289,18 @@ def needed(snapshot: KnowledgeSnapshot) -> bool:
     around = (
         intent.SYSTEM + intent.BLOCK["text"] + json.dumps(intent.tool_spec(), ensure_ascii=False)
     )
-    return estimated_tokens(around + whole) > trim.TARGET_TOKENS
+    tokens = estimated_tokens(around + whole)
+    # Once a question: how near the knowledge is to where linking turns on. Past
+    # NEAR_TOKENS a project is measured on its own knowledge before it crosses.
+    near = tokens > NEAR_TOKENS
+    log.log(
+        logging.WARNING if near else logging.INFO,
+        "context.size path=intent tokens=%d target=%d%s",
+        tokens,
+        trim.TARGET_TOKENS,
+        " near_target" if near else "",
+    )
+    return tokens > trim.TARGET_TOKENS
 
 
 def link(

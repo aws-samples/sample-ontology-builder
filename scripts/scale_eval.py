@@ -53,6 +53,7 @@ def main() -> None:
         "--whole", action="store_true", help="no linking, no trim: the whole catalog sent"
     )
     parser.add_argument("--limit", type=int, default=0)
+    parser.add_argument("--skip", type=int, default=0, help="the first cases left out")
     parser.add_argument(
         "--max-usd", type=float, required=True, help="the ceiling on the model's cost"
     )
@@ -85,6 +86,7 @@ def main() -> None:
 
     lines = Path(args.cases).read_text().splitlines()
     cases = [EvalCase.model_validate_json(line) for line in lines if line.strip()]
+    cases = cases[args.skip :]
     cases = cases[: args.limit] if args.limit else cases
     report = evaluate(runner, args.project, cases, workers=1)
     stopped = any("BudgetSpent" in (c.message or "") for c in report.cases)
