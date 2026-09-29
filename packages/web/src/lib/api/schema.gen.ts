@@ -1391,6 +1391,10 @@ export interface components {
              * @default false
              */
             apply: boolean;
+            /** Base Version */
+            base_version?: number | null;
+            /** Impact Token */
+            impact_token?: string | null;
         };
         /** ChangeList */
         ChangeList: {
@@ -2759,6 +2763,8 @@ export interface components {
             differing: components["schemas"]["RereadResult"][];
             /** Safe */
             safe: boolean;
+            /** Impact Token */
+            impact_token: string;
         };
         /** ImpactInput */
         ImpactInput: {
