@@ -49,6 +49,10 @@ _KO = {
     ),
     "groups.elsewhere": "{label}: {other}에 행이 있는 대상과 없는 대상으로 나눴습니다.",
     "metric.caveat": "{metric}: {text}",
+    "metric.read_as": "{metric}: {sense} 기준으로 셌습니다. {others} 기준 지표도 있습니다.",
+    "metric.sense_missing": (
+        "{metric}: {sense} 기준으로 센 지표가 없습니다({have} 기준만 있습니다)."
+    ),
     "presence.has": "{measure}: {other}에{later} 행이 있는 대상만 셌습니다.",
     "presence.lacks": "{measure}: {other}에{later} 행이 없는 대상만 셌습니다.",
     "measure.window": "{measure}: {window}인 행만 셌습니다.",

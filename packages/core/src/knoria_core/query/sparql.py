@@ -32,11 +32,12 @@ from rdflib.plugins.sparql.parserutils import CompValue
 from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.ontop_rows import TableAsk, mapped_joins, mapped_tables, via_joins
 from knoria_core.knowledge.rdf import column_property, join_property, table_class
+from knoria_core.knowledge.semantics import READING, namesake_counts
 from knoria_core.knowledge.sql import date_form, entity_rules, is_time, row_rules
 from knoria_core.query.notes import Note, note, texts
 from knoria_core.untrusted import BLOCK
 
-SYSTEM = """You translate a business question into one SPARQL 1.1 SELECT query over a
+SYSTEM = f"""You translate a business question into one SPARQL 1.1 SELECT query over a
 virtual knowledge graph of a data warehouse. Answer only through the `record_sparql` tool.
 
 You get a vocabulary: for each table its class IRI, its columns as property IRIs (with
@@ -54,6 +55,7 @@ Rules:
   example writes days. A day alone bounds a time only with >= and <.
 - A metric named in the question is computed as its definition says: same aggregation,
   column and filters. A count of rows is COUNT(?row).
+{READING}
 - Tables with a `partition` column hold every day up to `newest`, the latest one.
   Event tables: a period filters the event's time column and the partition. Snapshot
   tables hold one row per entity per day: without a period, read the `newest` day.
@@ -175,6 +177,8 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                 **({"joins": joins} if joins else {}),
             }
         )
+    # What a metric counts in time, beside those whose label names several things.
+    counts = namesake_counts(snapshot)
     metrics = [
         {
             "label": m.label,
@@ -183,6 +187,7 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             "aggregation": m.aggregation,
             "column": m.target_column,
             "filters": [f"{f.column} {f.op} {f.value}" for f in m.filters],
+            **({"counts": counts[m.id]} if m.id in counts else {}),
         }
         for m in snapshot.metrics
         if m.status == "valid" and m.table in offered

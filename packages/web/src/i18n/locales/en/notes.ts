@@ -45,7 +45,11 @@ export default {
     lookback_only_more:
       '{{names}} and others, {{n}} groups in all: no rows in the question’s period, so left out. Start the period at {{start}} to see them.',
   },
-  metric: { caveat: '{{metric}}: {{text}}' },
+  metric: {
+    caveat: '{{metric}}: {{text}}',
+    read_as: '{{metric}}: counted as {{sense}}. There are metrics counting {{others}} too.',
+    sense_missing: '{{metric}}: no metric counts it as {{sense}} (only {{have}}).',
+  },
   presence: {
     has: '{{measure}}: counted only subjects with rows in {{other}}{{later}}.',
     lacks: '{{measure}}: counted only subjects without rows in {{other}}{{later}}.',

@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from knoria_api.artifacts import ArtifactStore
 from knoria_core.analysis.profile import TableProfile
+from knoria_core.knowledge.semantics import MovementRead
 
 RunStatus = Literal["running", "succeeded", "failed"]
 TableStatus = Literal["profiled", "partial", "skipped_budget", "failed"]
@@ -53,6 +54,9 @@ class AnalysisRun(BaseModel):
     # People's edits the re-analysis could not apply again (their table or metric is
     # gone), each with why: kept for them to see, not dropped.
     skipped_edits: list[str] = []
+    # Each movement query that measured metrics' time semantics: its bound, what it
+    # scanned, and why a table's stay unknown (semantics.over_budget, semantics.failed).
+    semantics: list[MovementRead] = []
     # Its knowledge is published as a candidate, not made active (knowledge_store).
     candidate: bool = False
     started_at: datetime

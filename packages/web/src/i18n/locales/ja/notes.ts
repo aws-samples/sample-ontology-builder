@@ -45,7 +45,11 @@ export default {
     lookback_only_more:
       '{{names}}など{{n}}個のグループは質問期間に行がないため除きました。期間を{{start}}からにすると表示されます。',
   },
-  metric: { caveat: '{{metric}}: {{text}}' },
+  metric: {
+    caveat: '{{metric}}: {{text}}',
+    read_as: '{{metric}}: {{sense}}の基準で数えました。{{others}}の基準の指標もあります。',
+    sense_missing: '{{metric}}: {{sense}}の基準で数えた指標がありません（{{have}}の基準のみ）。',
+  },
   presence: {
     has: '{{measure}}: {{other}}に{{later}}行がある対象だけを数えました。',
     lacks: '{{measure}}: {{other}}に{{later}}行がない対象だけを数えました。',

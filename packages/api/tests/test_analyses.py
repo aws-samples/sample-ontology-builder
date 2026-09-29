@@ -192,3 +192,25 @@ def test_a_reanalysis_links_with_the_no_value_markers_the_knowledge_knows(
     assert confirmed.status_code == 201, confirmed.text
     client.post(f"/projects/{project}/sources/{source['id']}/analyses", headers=as_user("alice"))
     assert seen[-1] == {table: {"guid": frozenset({"~"})}}
+
+
+def test_the_movement_queries_are_bounded_by_the_runs_budget_and_recorded_on_it(
+    client, source, as_user, monkeypatch
+):
+    from knoria_api import analysis
+    from knoria_core.knowledge.semantics import MovementRead
+
+    caps = []
+
+    def measured(snapshot, query_within, budget):
+        query_within(budget)("SELECT 1")
+        caps.append(budget)
+        read = MovementRead(table="dw.t", columns=1, bound_bytes=8, outcome="semantics.over_budget")
+        return snapshot, [read]
+
+    monkeypatch.setattr(analysis, "measure_semantics", measured)
+    base = f"/projects/{source['project_id']}/sources/{source['id']}/analyses"
+    client.post(base, headers=as_user("alice"))
+    latest = analyses(client, source, as_user).json()["analyses"][0]
+    assert caps == [latest["budget_bytes"]]
+    assert [r["outcome"] for r in latest["semantics"]] == ["semantics.over_budget"]

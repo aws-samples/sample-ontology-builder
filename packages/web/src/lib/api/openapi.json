@@ -3350,6 +3350,14 @@
       "title": "Skipped Edits",
       "default": []
      },
+     "semantics": {
+      "items": {
+       "$ref": "#/components/schemas/MovementRead"
+      },
+      "type": "array",
+      "title": "Semantics",
+      "default": []
+     },
      "candidate": {
       "type": "boolean",
       "title": "Candidate",
@@ -8406,6 +8414,23 @@
       ],
       "title": "Divide By"
      },
+     "time_semantics": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "event",
+         "state",
+         "cumulative",
+         "unknown"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Time Semantics"
+     },
      "unknowns": {
       "items": {
        "type": "string"
@@ -8632,6 +8657,63 @@
      "metric"
     ],
     "title": "MetricUpdate"
+   },
+   "MovementRead": {
+    "properties": {
+     "table": {
+      "type": "string",
+      "title": "Table"
+     },
+     "columns": {
+      "type": "integer",
+      "title": "Columns"
+     },
+     "bound_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bound Bytes"
+     },
+     "scanned_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Scanned Bytes"
+     },
+     "outcome": {
+      "type": "string",
+      "enum": [
+       "measured",
+       "semantics.over_budget",
+       "semantics.failed"
+      ],
+      "title": "Outcome"
+     },
+     "reason": {
+      "type": "string",
+      "title": "Reason",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "table",
+     "columns",
+     "bound_bytes",
+     "outcome"
+    ],
+    "title": "MovementRead",
+    "description": "One movement query of an analysis: its table, its bound and what it scanned, and\nhow it ended (`measured`, or the code of why its columns stay unknown)."
    },
    "Note": {
     "properties": {
@@ -9321,6 +9403,18 @@
       "type": "array",
       "title": "Filters",
       "default": []
+     },
+     "time_sense": {
+      "type": "string",
+      "enum": [
+       "period",
+       "day_state",
+       "to_date",
+       "unstated"
+      ],
+      "title": "Time Sense",
+      "description": "질문이 뜻하는 시간 기준: period(기간 동안 일어난 것, 일별·월별로 나눠도 period), day_state(그날 기준으로 가진 상태), to_date(그날까지의 누적), unstated(질문이 말하지 않음). 질문의 말로만 정합니다",
+      "default": "unstated"
      },
      "period": {
       "anyOf": [
