@@ -870,17 +870,26 @@ class OneTable:
                         earliest=str(earliest),
                     )
                 )
-        elif base.latest_partition and any(
-            d.time_grain
-            and d.table == base.id
-            # A snapshot's trend is over its days; one over another date of its rows (a
+        elif base.latest_partition and base.temporal_partition_keys:
+            # No period: what is read is partition_pin's to say, for every compiler. A
+            # snapshot's trend is over its days; one over another date of its rows (a
             # signup month) reads the newest day, each subject once.
-            and (self._snapshot_key() is None or d.column == self._snapshot_key())
-            for d in spec.dimensions
-        ):
-            # A trend without a period is a trend over everything there is.
-            self.notes.append(note("period.whole"))
+            trend = any(
+                d.time_grain
+                and d.table == base.id
+                and (self._snapshot_key() is None or d.column == self._snapshot_key())
+                for d in spec.dimensions
+            )
+            read = partition_pin(base, base.temporal_partition_keys[0], [], None, trend)
+            if read.note == "period.whole":
+                self.notes.append(note("period.whole"))
+            elif read.start is not None:
+                # Every key of the newest partition, as the table holds it.
+                self.where += newest_partition(base, alias)
+                latest = ", ".join(f"{k}={v}" for k, v in base.latest_partition.items())
+                self.notes.append(note("period.latest", latest=latest))
         elif base.latest_partition:
+            # Partitions by no date: the newest one, as it is.
             self.where += newest_partition(base, alias)
             latest = ", ".join(f"{k}={v}" for k, v in base.latest_partition.items())
             self.notes.append(note("period.latest", latest=latest))
