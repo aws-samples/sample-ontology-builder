@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     # by it too and the comparison logged (plan_shadow), and the specs of the listed
     # shapes answered by it (plan_shapes, comma-separated). Off: phase 1 alone.
     plan_shadow: bool = False
+    # Projects left deleting erased again on the worker's schedule (project_deletion.
+    # redrive): dry_run says what it would erase, erasing nothing, until it is turned on.
+    erase_redrive: Literal["off", "dry_run", "on"] = "dry_run"
     plan_shapes: Annotated[frozenset[str], NoDecode] = frozenset()
     # Uploaded CSV files and the Parquet tables made from them (our own account).
     datalake_bucket: str = ""

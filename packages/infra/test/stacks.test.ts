@@ -156,6 +156,23 @@ describe('app', () => {
     }
   });
 
+  test('projects left deleting are erased again by the worker every half hour', () => {
+    const [worker] = Object.keys(
+      app.findResources('AWS::Lambda::Function', {
+        Properties: { Handler: 'knoria_api.workers.analysis_worker.handler' },
+      }),
+    );
+    app.hasResourceProperties('AWS::Events::Rule', {
+      ScheduleExpression: 'rate(30 minutes)',
+      Targets: Match.arrayWith([
+        Match.objectLike({
+          Arn: { 'Fn::GetAtt': [worker, 'Arn'] },
+          Input: JSON.stringify({ action: 'redrive_erasures' }),
+        }),
+      ]),
+    });
+  });
+
   test('users are created by administrators and sign in with a username or email', () => {
     app.hasResourceProperties('AWS::Cognito::UserPool', {
       AdminCreateUserConfig: { AllowAdminCreateUserOnly: true },
