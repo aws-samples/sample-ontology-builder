@@ -120,3 +120,59 @@ def test_a_share_is_said_with_its_wilson_interval():
     assert 0.73 < low < 0.75 and 0.96 < high < 0.97
     assert wilson(0, 0) == (0.0, 1.0)
     assert wilson(30, 30)[1] == 1.0
+
+
+RANKED = [("g1", 60), ("g2", 50), ("g3", 40), ("g4", 30), ("g5", 20), ("g6", 10)]
+PLACES_3_TO_5 = "SELECT goods_cd, sum(n) AS n FROM t GROUP BY 1 ORDER BY n DESC OFFSET 2 LIMIT 3"
+
+
+def _run_on(rows, sql):
+    db = duckdb.connect()
+    db.execute("CREATE TABLE t (goods_cd VARCHAR, n BIGINT)")
+    db.executemany("INSERT INTO t VALUES (?, ?)", rows)
+    [duck] = sqlglot.transpile(sql, read="trino", write="duckdb")
+    found = db.sql(duck)
+    return QueryResult(
+        [c[0] for c in found.description],
+        [[None if v is None else str(v) for v in row] for row in found.fetchall()],
+        0,
+    )
+
+
+def test_places_after_an_offset_are_compared_to_those_places_not_the_top():
+    """OFFSET 2 LIMIT 3 is the 3rd to 5th places: read against the top 3, a right answer
+    held two rows the tied set did not."""
+    gold, ties = _run_on(RANKED, PLACES_3_TO_5), _run_on(RANKED, tie_query(PLACES_3_TO_5))
+    right = result([["g3", "40"], ["g4", "30"], ["g5", "20"]], ["varchar", "bigint"])
+    assert compare_results(gold, right, ordered=True, ties=ties).match
+    shifted = result([["g2", "50"], ["g3", "40"], ["g4", "30"]], ["varchar", "bigint"])
+    assert not compare_results(gold, shifted, ordered=True, ties=ties).match
+
+
+@pytest.mark.parametrize(
+    ("answer", "match"),
+    [
+        ([["g2", "20"], ["g3", "20"]], True),
+        ([["g4", "20"], ["g2", "20"]], True),  # any two of the three tied at 20
+        ([["g1", "30"], ["g2", "20"]], False),  # the first place is before the offset
+        ([["g2", "20"], ["g5", "5"]], False),  # a row below the window
+    ],
+)
+def test_an_offset_window_whose_places_tie_passes_with_any_of_the_tied_rows(answer, match):
+    window = "SELECT goods_cd, sum(n) AS n FROM t GROUP BY 1 ORDER BY n DESC OFFSET 1 LIMIT 2"
+    gold, ties = _run(window), _run(tie_query(window))
+    verdict = compare_results(gold, result(answer, ["varchar", "bigint"]), ordered=True, ties=ties)
+    assert verdict.match is match
+
+
+def test_a_month_written_as_text_is_the_first_day_of_that_month_as_a_date():
+    """A monthly figure keyed by '2026-07' in the gold and by the DATE 2026-07-01 in the
+    answer is the same month; a day inside the month is not."""
+    gold = result([["2026-07", "10"], ["2026-08", "20"]], ["varchar", "bigint"])
+    by_date = result([["2026-07-01", "10"], ["2026-08-01", "20"]], ["date", "bigint"])
+    assert compare_results(gold, by_date).match
+    mid = result([["2026-07-15", "10"], ["2026-08-01", "20"]], ["date", "bigint"])
+    assert not compare_results(gold, mid).match
+    # Text against text is compared as written: nothing says either is a day.
+    as_text = result([["2026-07-01", "10"], ["2026-08-01", "20"]], ["varchar", "bigint"])
+    assert not compare_results(gold, as_text).match
