@@ -70,6 +70,11 @@ def test_a_plan_file_changed_from_main_is_found_committed_or_not(tmp_path):
     git("commit", "-am", "cost")
     (plan / "lower.py").write_text("x = 3\n")  # not committed
     (plan / "shadow.py").write_text("x = 4\n")  # new, untracked
+    # What main took after this branch left it is not this branch's change.
+    git("checkout", "main")
+    (plan / "render.py").write_text("x = 5\n")
+    git("commit", "-m", "render on main", "--", str(plan / "render.py"))
+    git("checkout", "work")
     assert changed_modules(git_changed(tmp_path)) == {"cost", "lower", "shadow"}
 
 
@@ -162,6 +167,13 @@ def test_the_gate_fails_when_a_changed_module_falls_below_its_baseline(
     assert gate.main([]) == 1
     assert ran == [["cost"]]
     assert "cost: 50.00% is below its baseline 75.00%" in capsys.readouterr().out
+    # A run cut short (mutants not checked) is no verdict.
+    cut = [*fell, mutant(f"{COST}.x_a__mutmut_3", "not checked")]
+    monkeypatch.setattr(gate, "_mutants", lambda modules: cut)
+    assert gate.main([]) == 2
+    monkeypatch.setattr(gate, "_run", lambda modules: 1)
+    assert gate.main([]) == 2
+    monkeypatch.setattr(gate, "_run", lambda modules: 0)
     held = [*(mutant(f"{COST}.x_a__mutmut_{i}", "killed") for i in range(3)), fell[1]]
     monkeypatch.setattr(gate, "_mutants", lambda modules: held)
     assert gate.main([]) == 0

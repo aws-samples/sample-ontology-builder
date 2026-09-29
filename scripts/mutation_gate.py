@@ -113,8 +113,8 @@ def changed_modules(paths: Iterable[str]) -> set[str]:
 
 
 def git_changed(root: Path = ROOT, base: str = "main") -> list[str]:
-    """The paths of the plan compiler that differ from `base`, committed or not, new
-    files too."""
+    """The paths of the plan compiler this branch changed from `base`, committed or
+    not, new files too."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
     def git(*args: str) -> list[str]:
@@ -123,8 +123,10 @@ def git_changed(root: Path = ROOT, base: str = "main") -> list[str]:
         )
         return [line for line in out.stdout.splitlines() if line]
 
+    # From where this branch left `base`: what `base` took since is not this change.
+    [fork] = git("merge-base", base, "HEAD")
     return [
-        *git("diff", "--name-only", base, "--", PLAN),
+        *git("diff", "--name-only", fork, "--", PLAN),
         *git("ls-files", "--others", "--exclude-standard", "--", PLAN),
     ]
 
@@ -348,12 +350,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("mutation: no plan module differs from main; --full runs every one")
             return 0
         print(f"mutation: the plan modules changed from main: {', '.join(sorted(modules))}")
-    if not args.report and _run(None if modules is None else sorted(modules)) not in (0, 1):
-        print("mutation: mutmut run failed")
+    if not args.report and _run(None if modules is None else sorted(modules)) != 0:
+        print("mutation: mutmut run failed (a test failing unmutated fails it too)")
         return 2
     mutants = _mutants(modules)
     if not mutants:
         print("mutation: no results; run it without --report first")
+        return 2
+    unchecked = [m.name for m in mutants if m.status == "not checked"]
+    if unchecked:
+        # A run cut short: its mutants not run would count as nothing.
+        print(f"mutation: {len(unchecked)} mutants not checked, e.g. {unchecked[0]}")
         return 2
     run = modules or {m.module for m in mutants}
     named, stale = equivalents_of(mutants, read_equivalents(EQUIVALENTS.read_text()), run)
