@@ -8,6 +8,8 @@ const WEB = 4411;
 export default defineConfig({
   testDir: 'e2e',
   fullyParallel: false,
+  // Every test reads and writes the one in-memory API: one at a time, files included.
+  workers: 1,
   retries: 0,
   reporter: 'list',
   use: {

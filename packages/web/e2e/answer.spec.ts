@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 
 // An answered question over made-up knowledge, in a real browser: what the answer shows,
 // and what the steward's words may make the browser fetch. The project is made through
@@ -62,6 +62,20 @@ const answered = (over: Record<string, unknown>) => ({
   },
 });
 
+// Each test's project is deleted after it, so the next test (and the smoke test's empty
+// list) starts from no projects.
+const made: string[] = [];
+test.afterEach(async ({ request }) => {
+  for (const id of made.splice(0)) await deleted(request, id);
+});
+
+async function deleted(request: APIRequestContext, id: string) {
+  const gone = await request.delete(`/api/projects/${id}`, { data: { confirm: NAME } });
+  expect(gone.ok()).toBe(true);
+}
+
+const NAME = 'e2e answer';
+
 /** A new project whose knowledge, conversation and answers are the given ones. */
 async function projectWith(page: Page, question: ReturnType<typeof answered>) {
   await page.route('**/api/projects/*/knowledge', (route) =>
@@ -99,11 +113,13 @@ async function projectWith(page: Page, question: ReturnType<typeof answered>) {
     route.fulfill({ json: { ...source, kind: 'athena_glue' } }),
   );
 
-  const made = await page.request.post('/api/projects', {
-    data: { name: 'e2e answer', description: '' },
+  const created = await page.request.post('/api/projects', {
+    data: { name: NAME, description: '' },
   });
-  expect(made.ok()).toBe(true);
-  await page.goto(`/projects/${(await made.json()).id}`);
+  expect(created.ok()).toBe(true);
+  const { id } = await created.json();
+  made.push(id);
+  await page.goto(`/projects/${id}`);
 
   const box = page.getByLabel('질문', { exact: true });
   await box.fill(question.question);
