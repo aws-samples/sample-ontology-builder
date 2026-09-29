@@ -1,5 +1,6 @@
 """Documents: upload, analyze into the ontology, and see everything the analysis found."""
 
+import logging
 import uuid
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
@@ -11,6 +12,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from knoria_api.access import Role, require_whole_data
 from knoria_api.auth import CurrentPrincipal
+from knoria_api.deadlines import START_FAILED
 from knoria_api.document_store import (
     DocumentFiles,
     DocumentRepository,
@@ -54,6 +56,8 @@ MEDIA_TYPES = {
 }
 
 FileName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+
+log = logging.getLogger(__name__)
 
 
 def media_type_of(name: str) -> str:
@@ -198,10 +202,22 @@ def reanalyze(
 
 def _start(documents: DocumentRepository, starter: DocumentAnalysisStarter, document: Document):
     started = document.model_copy(
-        update={"status": "processing", "stage": "prepare", "extracted": 0, "error": ""}
+        update={
+            "status": "processing",
+            "stage": "prepare",
+            "extracted": 0,
+            "error": "",
+            "started_at": datetime.now(UTC),
+        }
     )
     documents.put(started)
-    starter.start(started)
+    try:
+        starter.start(started)
+    except Exception:
+        # Not left processing: it could be neither analyzed again nor deleted.
+        log.exception("document analysis failed to start")
+        documents.put(started.model_copy(update={"status": "failed", "error": START_FAILED}))
+        raise
     return documents.get(document.project_id, document.id) or started
 
 

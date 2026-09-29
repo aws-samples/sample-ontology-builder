@@ -14,6 +14,11 @@ export default {
   },
   account: { label: 'Account: {{name}}', signOut: 'Sign out' },
   auth: { failed: 'Sign-in failed: {{message}}', signingIn: 'Signing in' },
+  job: {
+    deadlinePassed:
+      'It did not finish within its time limit and is taken as stopped. Please try again.',
+    startFailed: 'It could not be started. Please try again in a moment.',
+  },
   upload: {
     failed: 'Upload failed ({{status}})',
     disconnected: 'The connection dropped during the upload.',

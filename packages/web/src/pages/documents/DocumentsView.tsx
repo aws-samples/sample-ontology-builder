@@ -26,6 +26,7 @@ import { usePendingChanges } from '../source/KnowledgeEditor';
 import { DocumentDetail } from './DocumentDetail';
 import { DocumentUploadDialog } from './DocumentUploadDialog';
 import './documents.css';
+import { jobError } from '../../lib/jobs';
 
 // Documents per page: names, newest first; earlier attempts fold under each.
 export const PAGE_SIZE = 20;
@@ -129,7 +130,9 @@ function DocumentRow({
           <small className="document-proposals">{t('list.proposals', { count: proposals })}</small>
         )}
         {doc.status === 'failed' && doc.error && (
-          <small className="document-error">{doc.error.split('\n')[0].slice(0, 90)}</small>
+          <small className="document-error">
+            {jobError(doc.error).split('\n')[0].slice(0, 90)}
+          </small>
         )}
       </span>
       <span className="document-status" data-status={doc.status}>
