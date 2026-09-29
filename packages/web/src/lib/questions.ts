@@ -137,7 +137,10 @@ export type OntopRun = {
   columns: string[];
   rows: (string | null)[][];
   message: string;
+  /** Null when the two were not compared: either result was cut at the rows shown. */
   same_as_answer: boolean | null;
+  /** More rows than an answer shows: these are the first of them. */
+  truncated?: boolean;
   elapsed_ms: number;
 };
 

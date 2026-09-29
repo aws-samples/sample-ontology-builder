@@ -209,3 +209,29 @@ def test_a_chat_a_newer_release_wrote_loads_and_is_written_back_whole(repo):
     [added, updated] = json.loads(item["Item"]["chat"])["messages"][0]["proposal"]["changes"]
     assert added["term"]["future_flag"] is True
     assert updated["refers"][0]["future_note"] == "x"
+
+
+@pytest.mark.parametrize("others", [1, 120])
+def test_a_closed_project_reopens_with_every_member_and_scope_at_once(repo, others):
+    from botocore.exceptions import ClientError
+
+    from knoria_core.query.firewall import DataScope
+
+    repo.create(project(1), owner_sub="alice")
+    for i in range(others):
+        repo.add_member("project-001", f"user-{i:03}", Role.VIEWER)
+    repo.set_scope("project-001", "user-000", DataScope(tables=frozenset({"d.t"})))
+    before = repo.members("project-001")
+    with pytest.raises(ClientError):
+        # Only a closed project reopens.
+        repo.reopen("project-001", before)
+    repo.close("project-001")
+
+    repo.reopen("project-001", before)
+
+    assert not repo.closed("project-001")
+    assert sorted(repo.members("project-001"), key=lambda m: m.sub) == sorted(
+        before, key=lambda m: m.sub
+    )
+    assert repo.scope_of("project-001", "user-000").tables == frozenset({"d.t"})
+    assert [p.id for p, _ in repo.list_for("user-000")] == ["project-001"]

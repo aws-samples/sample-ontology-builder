@@ -25,9 +25,12 @@ Names follow conventions only some warehouses keep (`col_04` joins
 """
 
 import hashlib
+import json
+import logging
 import math
 import re
 import threading
+import time
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
@@ -48,6 +51,8 @@ from knoria_core.analysis.profile import (
     literal,
     names_nothing,
 )
+
+log = logging.getLogger(__name__)
 
 MIN_CONTAINMENT = 0.5
 MIN_SHARED = 3
@@ -1452,6 +1457,15 @@ def discover(
     or proposed), beside the values that name nothing."""
     scanned: dict[str, int] = defaultdict(int)
     lock = threading.Lock()
+    # Each stage's time, and what it worked on: what the stage costs as the tables grow.
+    spent: dict[str, int] = defaultdict(int)
+    last = time.monotonic()
+
+    def lap(stage: str) -> None:
+        nonlocal last
+        now = time.monotonic()
+        spent[stage] += int((now - last) * 1000)
+        last = now
 
     def reading(kind: str) -> Callable[[str], QueryResult]:
         def run_query(sql: str) -> QueryResult:
@@ -1467,16 +1481,19 @@ def discover(
         f"{p.database}.{p.table}.{c.name}": dominant_shape(c) for p in profiles for c in p.columns
     }
     errors = fill_sketches(columns, filters, reading("sketch")) if measure else []
+    lap("sketch")
     widespread = drop_widespread(columns)
     looked_up: Lookups = {}
     if measure:
         looked_up, missed = look_up_thin(columns, filters, reading("lookup"))
         errors += missed
+    lap("lookup")
     dictionary_rows: dict[str, list[list[str | None]]] = {}
     keyed, partial = find_candidates(columns, looked_up)
     reference = {f"{p.database}.{p.table}" for p in profiles if is_reference(p)}
     own = row_numbers(columns)
     relationships = best_per_child(keyed) + composites(partial, keyed, reference, own=own)
+    lap("candidates")
     if measure:
         joined = {
             (f"{r.child_table}.{p.child}", r.parent_table) for r in relationships for p in r.pairs
@@ -1493,6 +1510,10 @@ def discover(
                 continue
             dictionary_rows[f"{dictionary.database}.{dictionary.table}"] = rows
             relationships += scoped_candidates(columns, dictionary, rows, joined, markers)
+    lap("dictionary")
+    measured = len(relationships)
+    regrouped: list[Relationship] = []
+    again: list[Relationship] = []
     if measure:
 
         def run(rel: Relationship) -> None:
@@ -1529,7 +1550,6 @@ def discover(
         # A key into a dictionary that repeats across its groups: measured again within
         # the group it belongs to.
         profiled = {f"{p.database}.{p.table}": p for p in profiles}
-        regrouped = []
         for rel in relationships:
             m = rel.measurement
             if (
@@ -1561,7 +1581,6 @@ def discover(
             if len(r.pairs) > 1 and r.status != "join"
             for p in r.pairs
         }
-        again = []
         for dictionary in dictionary_tables(profiles):
             table_id = f"{dictionary.database}.{dictionary.table}"
             split = set(dictionary.partition.last) if dictionary.partition else set()
@@ -1578,6 +1597,7 @@ def discover(
         with ThreadPoolExecutor(max_workers=6) as pool:
             list(pool.map(run, again))
         relationships += again
+        lap("fanout")
         rows = {f"{p.database}.{p.table}": p.partition_rows for p in profiles if p.partition_rows}
         witnessed = witnesses(relationships)
         for rel in relationships:
@@ -1590,6 +1610,19 @@ def discover(
 
         with ThreadPoolExecutor(max_workers=6) as pool:
             list(pool.map(check, relationships))
+        lap("align")
+    line = {
+        "tables": len(profiles),
+        "columns": len(columns),
+        "keyed": len(keyed),
+        "partial": len(partial),
+        "measured": measured,
+        "regrouped": len(regrouped),
+        "again": len(again),
+        "aligned": len(relationships) if measure else 0,
+        "ms": dict(spent),
+    }
+    log.info("link.candidates %s", json.dumps(line, sort_keys=True))
     relationships.sort(key=lambda r: (r.status != "join", r.child_table, r.parent_table))
     return LinkResult(
         relationships=relationships,

@@ -87,8 +87,14 @@ def test_a_running_question_says_which_path_and_step_it_is_on(
         assert ask(client, project_id, as_user("alice")).status_code == 202
     finally:
         questions.put = put
-    # Asked (nothing yet), the QuerySpec path, then its steps (no review in these tests).
-    assert seen == [("", ""), ("queryspec", ""), ("queryspec", "interpret"), ("queryspec", "query")]
+    # Asked and begun (nothing yet), the QuerySpec path, then its steps (no review here).
+    assert seen == [
+        ("", ""),
+        ("", ""),
+        ("queryspec", ""),
+        ("queryspec", "interpret"),
+        ("queryspec", "query"),
+    ]
 
 
 def test_an_unanswerable_question_runs_no_sql(client, project_id, as_user, source_queries):
@@ -1659,3 +1665,59 @@ def test_ontop_passes_on_a_question_whose_figure_has_an_unmapped_namesake():
     got = path("획득량", snapshot)
     assert (got.status, translated) == ("not_answerable", [])
     assert "획득량" in got.message
+
+
+def test_a_comparison_reads_as_the_answer_paths_read_and_a_cut_result_is_not_compared(
+    app, client, project_id, as_user, model, source_queries, monkeypatch
+):
+    from datetime import UTC, datetime
+
+    from knoria_api.question_store import OntopRun
+    from knoria_api.workers import analysis_worker
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.query.path import PathAnswer
+    from knoria_core.query.spec import ROWS_SHOWN
+
+    connected(client, project_id, as_user)
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
+    asked = ask(client, project_id, as_user("alice")).json()
+    runner = app.state.question_runner
+    runner.translate = lambda *_: ""
+    monkeypatch.setattr(analysis_worker, "_questions", lambda: runner)
+    table = ROWS_METRIC.rsplit(".", 1)[0]
+
+    def compared(rows: int) -> OntopRun:
+        def engine(**kwargs):
+            def answer(text, snapshot):
+                sql = f'SELECT guid AS "유저" FROM {table} ORDER BY 1'
+                found = kwargs["run_sql"](snapshot)(table, sql)
+                return PathAnswer(status="answered", sql=sql, columns=["유저"], rows=found.rows)
+
+            return answer
+
+        monkeypatch.setattr(analysis_worker, "sparql_path", engine)
+        source_queries.result = QueryResult(["유저"], [[str(i)] for i in range(rows)], 0)
+        stored = app.state.questions.get(project_id, asked["id"])
+        app.state.questions.put(
+            stored.model_copy(
+                update={"ontop": OntopRun(status="running", started_at=datetime.now(UTC))}
+            )
+        )
+        analysis_worker._compare({"project_id": project_id, "question_id": asked["id"]})
+        return app.state.questions.get(project_id, asked["id"]).ontop
+
+    cut = compared(ROWS_SHOWN + 1)
+    assert source_queries.sql[-1].endswith(f"LIMIT {ROWS_SHOWN + 1}")
+    assert cut.sql.endswith(f"LIMIT {ROWS_SHOWN + 1}")
+    assert (cut.truncated, cut.same_as_answer, len(cut.rows)) == (True, None, ROWS_SHOWN)
+    whole = compared(3)
+    assert (whole.truncated, whole.same_as_answer) == (False, False)
+    # The answer's own rows cut: not compared either.
+    from knoria_core.query.notes import note
+
+    stored = app.state.questions.get(project_id, asked["id"])
+    notes = [*stored.answer.notes, note("answer.truncated", limit=ROWS_SHOWN)]
+    app.state.questions.put(
+        stored.model_copy(update={"answer": stored.answer.model_copy(update={"notes": notes})})
+    )
+    assert compared(3).same_as_answer is None

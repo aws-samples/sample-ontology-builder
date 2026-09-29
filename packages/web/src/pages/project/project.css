@@ -1298,6 +1298,24 @@
   margin-top: 3px;
 }
 
+/* A question that failed is asked again from its card. */
+.answer-ask-again {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: start;
+  margin-top: 6px;
+  padding: 5px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--link);
+  font-size: 12px;
+}
+
+.answer-ask-again:hover {
+  color: var(--ink);
+}
+
 .qa-answer[data-status='failed'] .answer-problem {
   color: var(--danger-ink);
 }
