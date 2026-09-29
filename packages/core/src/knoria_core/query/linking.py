@@ -14,12 +14,15 @@ Every function reads the snapshot it is given: a person's is their view already
 (firewall.visible), so nothing here names a table they may not see.
 """
 
+import json
 import math
 import re
 from collections import Counter
 from collections.abc import Iterable
+from typing import Any, Literal
 
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
+from knoria_core.query.context import converse_within
 
 _HANGUL_RUN = re.compile(r"[가-힣]+")
 _WORD = re.compile(r"[a-z0-9]+")
@@ -108,15 +111,26 @@ class Bm25:
         return sorted(scored, key=lambda s: -s[1])
 
 
-def expanded(snapshot: KnowledgeSnapshot, chosen: Iterable[str], question: str = "") -> set[str]:
-    """The tables chosen and what a question over them needs beside them."""
+def expanded(
+    snapshot: KnowledgeSnapshot,
+    chosen: Iterable[str],
+    question: str = "",
+    *,
+    joined: Literal["beside", "parents", "both"] = "beside",
+) -> set[str]:
+    """The tables chosen and what a question over them needs beside them. `joined`: the
+    tables they join to that come too: those a breakdown names (dimension, dictionary),
+    every parent, or every table one join away either way."""
     ids = set(chosen)
     roles = {t.id: t.role for t in snapshot.tables}
     beside = {
         j.parent_table
         for j in snapshot.joins
-        if j.child_table in ids and roles.get(j.parent_table) in _BESIDE_ROLES
+        if j.child_table in ids
+        and (joined != "beside" or roles.get(j.parent_table) in _BESIDE_ROLES)
     }
+    if joined == "both":
+        beside |= {j.child_table for j in snapshot.joins if j.parent_table in ids}
     codes = {d.id: d.table for d in snapshot.code_domains}
     kept = [t for t in snapshot.tables if t.id in ids]
     beside |= {codes[c.code_domain] for t in kept for c in t.columns if c.code_domain in codes}
@@ -164,3 +178,82 @@ def restricted(snapshot: KnowledgeSnapshot, ids: Iterable[str]) -> KnowledgeSnap
             ],
         }
     )
+
+
+# R2: the model picks the tables, reading one line of each (tier 0).
+PICK_SYSTEM = """You choose, from a warehouse's tables, the ones a question needs.
+Each table is listed once: [id, label, role, description]. Pick the tables whose rows
+the question counts, sums or lists, and the tables it breaks down or filters by (a
+dimension, a code list). Most relevant first, at most the number asked for. Only ids from
+the list; none you are unsure of beyond the ones you need."""
+
+
+def tier0(snapshot: KnowledgeSnapshot) -> list[list[str]]:
+    """One line of each table: what linking offers whole, and the model reads to pick."""
+    return [[t.id, t.label, t.role, t.description[:80]] for t in snapshot.tables]
+
+
+def pick_tables(
+    question: str,
+    snapshot: KnowledgeSnapshot,
+    client: Any,
+    model_id: str,
+    *,
+    most: int = 8,
+    among: list[str] | None = None,
+) -> tuple[list[str], dict[str, int]]:
+    """The tables the model picks for `question`, of those `among` (default: every
+    table), in its order; ids it names that are not offered are left out."""
+    offered = [line for line in tier0(snapshot) if among is None or line[0] in set(among)]
+    ids = {line[0] for line in offered}
+    response = converse_within(
+        client,
+        "linking",
+        modelId=model_id,
+        system=[
+            {"text": PICK_SYSTEM},
+            {"text": "TABLES " + json.dumps(offered, ensure_ascii=False)},
+            {"cachePoint": {"type": "default"}},
+        ],
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {"text": json.dumps({"question": question, "most": most}, ensure_ascii=False)}
+                ],
+            }
+        ],
+        toolConfig={
+            "tools": [
+                {
+                    "toolSpec": {
+                        "name": "record_tables",
+                        "description": "The tables the question needs, most relevant first.",
+                        "inputSchema": {
+                            "json": {
+                                "type": "object",
+                                "properties": {
+                                    "tables": {"type": "array", "items": {"type": "string"}}
+                                },
+                                "required": ["tables"],
+                            }
+                        },
+                    }
+                }
+            ],
+            "toolChoice": {"tool": {"name": "record_tables"}},
+        },
+        inferenceConfig={"maxTokens": 400},
+    )
+    usage = response.get("usage", {})
+    tokens = {
+        "input": usage.get("inputTokens", 0),
+        "cached": usage.get("cacheReadInputTokens", 0),
+        "written": usage.get("cacheWriteInputTokens", 0),
+        "output": usage.get("outputTokens", 0),
+    }
+    blocks = response["output"]["message"]["content"]
+    tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
+    named = (tool or {}).get("input", {}).get("tables", []) if tool else []
+    picked = list(dict.fromkeys(t for t in named if isinstance(t, str) and t in ids))
+    return picked[:most], tokens

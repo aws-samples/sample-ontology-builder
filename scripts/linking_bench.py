@@ -60,6 +60,13 @@ def main() -> None:
     parser.add_argument("--cases", required=True)
     parser.add_argument("--specs", help="{question: spec} of answers the system gave")
     parser.add_argument("--groups", type=int, nargs="+", default=[1, 6, 12, 30])
+    parser.add_argument("--joined", choices=["beside", "parents", "both"], default="beside")
+    parser.add_argument(
+        "--model",
+        help="also R2 (the model picks from every table), R3 (it picks among R1's top 20) and "
+        "R1 + R2 (both sets), with this model id: one call per question and retriever",
+    )
+    parser.add_argument("--most", type=int, default=8)
     parser.add_argument("--out")
     args = parser.parse_args()
     text = Path(args.snapshot).read_text()
@@ -80,6 +87,14 @@ def main() -> None:
                 sets["specs"].append((question, named))
     sets = {k: [(q, a) for q, a in v if a] for k, v in sets.items()}
 
+    client = None
+    if args.model:
+        from botocore.config import Config
+
+        from knoria_core.bedrock import model_client
+
+        client = model_client(Config(read_timeout=120, retries={"mode": "adaptive"}))
+    spent: dict[str, int] = {}
     report = []
     for groups in args.groups:
         for shape in ("foreign", "distinct", "product"):
@@ -95,10 +110,12 @@ def main() -> None:
                 for question, answer in answers:
                     ranked = [i for i, _ in index.rank(question)]
                     for k in KS:
-                        chosen = expanded(snapshot, ranked[:k], question)
+                        chosen = expanded(snapshot, ranked[:k], question, joined=args.joined)
                         sent[k] += len(chosen)
                         have = {original(i) for i in chosen} if shape == "product" else chosen
                         hits[k] += answer <= have
+                if client is not None and shape == "foreign":
+                    report += _by_model(snapshot, index, answers, name, client, args, spent)
                 row = {
                     "tables": len(snapshot.tables),
                     "shape": shape,
@@ -110,8 +127,55 @@ def main() -> None:
                 }
                 report.append(row)
                 print(json.dumps(row))
+    if spent:
+        print(json.dumps({"model_tokens": spent}))
     if args.out:
         Path(args.out).write_text(json.dumps(report, indent=1))
+
+
+def _by_model(snapshot, index, answers, name, client, args, spent) -> list[dict]:
+    """R2, R3 and R1 + R2 at --most, their tables expanded as R1's are."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from knoria_core.query.linking import pick_tables
+
+    def one(asked):
+        question, answer = asked
+        ranked = [i for i, _ in index.rank(question)]
+        r2, t2 = pick_tables(question, snapshot, client, args.model, most=args.most)
+        r3, t3 = pick_tables(
+            question, snapshot, client, args.model, most=args.most, among=ranked[:20]
+        )
+        sets = {"r2": r2, "r3": r3, "r1+r2": [*ranked[: args.most], *r2]}
+        return answer, question, sets, (t2, t3)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        done = list(pool.map(one, answers))
+    rows = []
+    for retriever in ("r2", "r3", "r1+r2"):
+        hits = sent = 0
+        for answer, question, sets, _ in done:
+            chosen = expanded(snapshot, sets[retriever], question, joined=args.joined)
+            hits += answer <= chosen
+            sent += len(chosen)
+        row = {
+            "tables": len(snapshot.tables),
+            "shape": "foreign",
+            "set": name,
+            "retriever": retriever,
+            "most": args.most,
+            "questions": len(done),
+            "recall": round(hits / len(done), 3),
+            "misses": len(done) - hits,
+            "tables_sent": round(sent / len(done), 1),
+        }
+        rows.append(row)
+        print(json.dumps(row))
+    for _, _, _, used in done:
+        for t in used:
+            for k, v in t.items():
+                spent[k] = spent.get(k, 0) + v
+    return rows
 
 
 if __name__ == "__main__":

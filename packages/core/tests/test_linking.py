@@ -109,3 +109,31 @@ def test_the_knowledge_sent_holds_the_tables_chosen_alone():
     assert [t.term for t in sent.terms] == ["모바일 매출"]
     # The whole knowledge is as it was.
     assert len(KNOWLEDGE.tables) == 5
+
+
+class Picking:
+    """A model that names `picked` for every question, and keeps what it was sent."""
+
+    def __init__(self, *picked):
+        self.picked, self.calls = list(picked), []
+
+    def converse(self, **request):
+        self.calls.append(request)
+        tables = {"tables": self.picked}
+        return {"output": {"message": {"content": [{"toolUse": {"input": tables}}]}}, "usage": {}}
+
+
+def test_the_model_picks_among_the_tables_offered_and_nothing_else():
+    from knoria_core.query.linking import pick_tables
+
+    model = Picking("dw.events", "dw.nowhere", "dw.sales", "dw.events")
+
+    picked, _ = pick_tables("접속 수", KNOWLEDGE, model, "m", most=5)
+    assert picked == ["dw.events", "dw.sales"]  # an id not offered is left out, once each
+    # Offered one line a table, cached for every question.
+    sent = model.calls[0]["system"]
+    assert sent[1]["text"].startswith("TABLES ") and sent[-1] == {"cachePoint": {"type": "default"}}
+
+    picked, _ = pick_tables("접속 수", KNOWLEDGE, model, "m", among=["dw.sales"])
+    assert picked == ["dw.sales"]
+    assert "dw.events" not in model.calls[1]["system"][1]["text"]
