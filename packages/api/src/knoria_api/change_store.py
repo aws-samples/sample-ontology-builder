@@ -1,5 +1,6 @@
 """Change sets: edits people make to the knowledge, proposed and then applied."""
 
+import builtins
 import uuid
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
@@ -59,7 +60,7 @@ def new_change_set(
 class ChangeRepository(Protocol):
     def put(self, change: ChangeSet) -> None: ...
     def get(self, project_id: str, change_id: str) -> ChangeSet | None: ...
-    def list(self, project_id: str) -> list[ChangeSet]:
+    def list(self, project_id: str) -> builtins.list[ChangeSet]:
         """Newest first."""
 
 
@@ -73,7 +74,7 @@ class InMemoryChangeRepository:
     def get(self, project_id: str, change_id: str) -> ChangeSet | None:
         return self._items.get((project_id, change_id))
 
-    def list(self, project_id: str) -> list[ChangeSet]:
+    def list(self, project_id: str) -> builtins.list[ChangeSet]:
         mine = [c for (p, _), c in self._items.items() if p == project_id]
         return sorted(mine, key=lambda c: c.created_at, reverse=True)
 
@@ -99,12 +100,12 @@ class DynamoChangeRepository:
         ).get("Item")
         return ChangeSet.model_validate_json(item["change"], context=STORED) if item else None
 
-    def list(self, project_id: str) -> list[ChangeSet]:
+    def list(self, project_id: str) -> builtins.list[ChangeSet]:
         query: dict[str, Any] = {
             "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
             & Key("SK").begins_with("CHANGE#"),
         }
-        found: list[ChangeSet] = []
+        found: builtins.list[ChangeSet] = []
         while True:
             page = self._table.query(**query)
             found += [
