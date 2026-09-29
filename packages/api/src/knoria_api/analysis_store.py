@@ -1,5 +1,6 @@
 """Analysis runs: one record per run, with the scan budget spent atomically on the record."""
 
+import builtins
 import json
 from datetime import datetime
 from typing import Any, Literal, Protocol
@@ -62,7 +63,7 @@ class AnalysisRun(BaseModel):
 class AnalysisRepository(Protocol):
     def put(self, run: AnalysisRun) -> None: ...
     def get(self, project_id: str, run_id: str) -> AnalysisRun | None: ...
-    def list(self, project_id: str, source_id: str) -> list[AnalysisRun]: ...
+    def list(self, project_id: str, source_id: str) -> builtins.list[AnalysisRun]: ...
     def add_scanned(self, project_id: str, run_id: str, scanned: int, stage: str = "") -> int:
         """Atomically add to the run's scanned bytes (and its stage's, one of
         SCAN_STAGES); returns the new total."""
@@ -145,7 +146,7 @@ class InMemoryAnalysisRepository:
     def get(self, project_id: str, run_id: str) -> AnalysisRun | None:
         return self._runs.get((project_id, run_id))
 
-    def list(self, project_id: str, source_id: str) -> list[AnalysisRun]:
+    def list(self, project_id: str, source_id: str) -> builtins.list[AnalysisRun]:
         return [
             r for (p, _), r in self._runs.items() if p == project_id and r.source_id == source_id
         ]
@@ -215,13 +216,13 @@ class DynamoAnalysisRepository:
         item = self._table.get_item(Key=self._key(project_id, run_id)).get("Item")
         return self._load(item) if item else None
 
-    def list(self, project_id: str, source_id: str) -> list[AnalysisRun]:
+    def list(self, project_id: str, source_id: str) -> builtins.list[AnalysisRun]:
         query: dict[str, Any] = {
             "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
             & Key("SK").begins_with("ANALYSIS#"),
             "FilterExpression": Attr("source_id").eq(source_id),
         }
-        runs: list[AnalysisRun] = []
+        runs: builtins.list[AnalysisRun] = []
         while True:
             page = self._table.query(**query)
             runs += [self._load(i) for i in page["Items"]]
