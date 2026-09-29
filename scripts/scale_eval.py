@@ -16,19 +16,21 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).parent))
+from model_budget import Budgeted
 from scale_clone import clone, unclone
 
 from knoria_api.analysis import worker_query
 from knoria_api.evaluation import EvalCase, evaluate
 from knoria_api.settings import get_settings
 from knoria_api.workers.analysis_worker import _questions
-from knoria_core.query import trim
+from knoria_core.query import linking, trim
 
 
-def tables_of_spec(spec: dict) -> set[str]:
-    found = set()
+def tables_of_spec(spec: dict[str, Any]) -> set[str]:
+    found: set[str] = set()
     for m in spec.get("measures") or []:
         for key in ("metric", "table", "divide_by"):
             if m.get(key):
@@ -47,13 +49,23 @@ def main() -> None:
     parser.add_argument("--shape", choices=["foreign", "product", "distinct"], default="foreign")
     parser.add_argument("--shuffled", action="store_true")
     parser.add_argument("--untrimmed", action="store_true")
+    parser.add_argument(
+        "--whole", action="store_true", help="no linking, no trim: the whole catalog sent"
+    )
     parser.add_argument("--limit", type=int, default=0)
+    parser.add_argument(
+        "--max-usd", type=float, required=True, help="the ceiling on the model's cost"
+    )
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
-    if args.untrimmed:
+    if args.untrimmed or args.whole:
         trim.TARGET_TOKENS = 10**12  # the prompt as the catalog renders it, under C1's line
+    if args.whole:
+        linking.needed = lambda snapshot: False
 
     runner = _questions()
+    budget = Budgeted(runner.model_client(), args.max_usd)
+    runner.model_client = lambda: budget
     settings = get_settings()
     # As the API reads a source: through the worker, whose role reaches the customer's
     # account (the operator's does not), read only and within the question scan cap.
@@ -65,16 +77,17 @@ def main() -> None:
     runner.snapshot = lambda project_id, user=None: synthetic  # type: ignore[method-assign]
     made = runner.query_factory
 
-    def factory(source, consume, *asked):
+    def factory(source: Any, consume: Any, *asked: Any) -> Any:
         query = made(source, consume, *asked)
         return lambda sql: query(unclone(sql))
 
-    runner.query_factory = factory  # type: ignore[assignment]
+    runner.query_factory = factory
 
     lines = Path(args.cases).read_text().splitlines()
     cases = [EvalCase.model_validate_json(line) for line in lines if line.strip()]
     cases = cases[: args.limit] if args.limit else cases
     report = evaluate(runner, args.project, cases, workers=1)
+    stopped = any("BudgetSpent" in (c.message or "") for c in report.cases)
 
     off_group = 0
     rows = []
@@ -87,11 +100,14 @@ def main() -> None:
     summary = {
         "tables": len(synthetic.tables),
         "shape": args.shape,
-        "trimmed": not args.untrimmed,
+        "trimmed": not (args.untrimmed or args.whole),
+        "linked": not args.whole,
         "cases": len(report.cases),
         "matched": report.matched,
         "answered": sum(c.status == "answered" for c in report.cases),
         "strayed_to_clone": off_group,
+        "model_usd": round(budget.spent, 2),
+        "stopped_at_ceiling": stopped,
     }
     Path(args.out).write_text(
         json.dumps(

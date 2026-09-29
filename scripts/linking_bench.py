@@ -21,11 +21,13 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import sqlglot
 from sqlglot import exp
 
 sys.path.insert(0, str(Path(__file__).parent))
+from model_budget import Budgeted, BudgetSpent, warmed
 from scale_clone import clone, original
 
 from knoria_core.query.linking import Bm25, documents, expanded
@@ -67,6 +69,12 @@ def main() -> None:
         "R1 + R2 (both sets), with this model id: one call per question and retriever",
     )
     parser.add_argument("--most", type=int, default=8)
+    parser.add_argument(
+        "--max-usd",
+        type=float,
+        default=0.0,
+        help="the ceiling on the model's cost (required with --model)",
+    )
     parser.add_argument("--out")
     args = parser.parse_args()
     text = Path(args.snapshot).read_text()
@@ -93,7 +101,12 @@ def main() -> None:
 
         from knoria_core.bedrock import model_client
 
-        client = model_client(Config(read_timeout=120, retries={"mode": "adaptive"}))
+        if args.max_usd <= 0:
+            parser.error("--model needs --max-usd")
+        client = Budgeted(
+            model_client(Config(read_timeout=120, retries={"mode": "adaptive"})), args.max_usd
+        )
+        args.budget = client
     spent: dict[str, int] = {}
     report = []
     for groups in args.groups:
@@ -115,7 +128,11 @@ def main() -> None:
                         have = {original(i) for i in chosen} if shape == "product" else chosen
                         hits[k] += answer <= have
                 if client is not None and shape == "foreign":
-                    report += _by_model(snapshot, index, answers, name, client, args, spent)
+                    try:
+                        report += _by_model(snapshot, index, answers, name, client, args, spent)
+                    except BudgetSpent as stop:
+                        print(json.dumps({"stopped": str(stop)}))
+                        client = None
                 row = {
                     "tables": len(snapshot.tables),
                     "shape": shape,
@@ -129,17 +146,25 @@ def main() -> None:
                 print(json.dumps(row))
     if spent:
         print(json.dumps({"model_tokens": spent}))
+    if args.model:
+        print(json.dumps({"model_usd": round(args.budget.spent, 2)}))
     if args.out:
         Path(args.out).write_text(json.dumps(report, indent=1))
 
 
-def _by_model(snapshot, index, answers, name, client, args, spent) -> list[dict]:
+def _by_model(
+    snapshot: Any,
+    index: Bm25,
+    answers: list[tuple[str, set[str]]],
+    name: str,
+    client: Any,
+    args: argparse.Namespace,
+    spent: dict[str, int],
+) -> list[dict[str, Any]]:
     """R2, R3 and R1 + R2 at --most, their tables expanded as R1's are."""
-    from concurrent.futures import ThreadPoolExecutor
-
     from knoria_core.query.linking import pick_tables
 
-    def one(asked):
+    def one(asked: tuple[str, set[str]]) -> tuple[set[str], str, dict[str, list[str]], Any]:
         question, answer = asked
         ranked = [i for i, _ in index.rank(question)]
         r2, t2 = pick_tables(question, snapshot, client, args.model, most=args.most)
@@ -149,8 +174,8 @@ def _by_model(snapshot, index, answers, name, client, args, spent) -> list[dict]
         sets = {"r2": r2, "r3": r3, "r1+r2": [*ranked[: args.most], *r2]}
         return answer, question, sets, (t2, t3)
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        done = list(pool.map(one, answers))
+    # The first question alone: the tier-0 prefix written once, then read by the rest.
+    done = warmed(answers, one)
     rows = []
     for retriever in ("r2", "r3", "r1+r2"):
         hits = sent = 0

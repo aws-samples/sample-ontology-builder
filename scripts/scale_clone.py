@@ -20,6 +20,7 @@ import hashlib
 import json
 import random
 import re
+from typing import Any
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
 
@@ -60,6 +61,10 @@ def _reworded(value: object, group: int, worded: bool = False) -> object:
     return value
 
 
+def _suffixed(suffix: str) -> Any:
+    return lambda m: m.group(1) + suffix
+
+
 def clone(
     snapshot_json: str, groups: int, shape: str = "distinct", *, shuffled: bool = False
 ) -> KnowledgeSnapshot:
@@ -76,12 +81,10 @@ def clone(
         "metrics",
         "concept_relations",
     )
-    merged: dict[str, list] = {k: [] for k in lists}
-    concepts: dict[str, dict] = {}
+    merged: dict[str, list[Any]] = {k: [] for k in lists}
+    concepts: dict[str, dict[str, Any]] = {}
     for g in range(groups):
-        text = (
-            pattern.sub(lambda m, g=g: f"{m.group(1)}__s{g}", snapshot_json) if g else snapshot_json
-        )
+        text = pattern.sub(_suffixed(f"__s{g}"), snapshot_json) if g else snapshot_json
         part = json.loads(text)
         if g and shape == "foreign":
             part = {k: _reworded(v, g) if k in (*lists, "terms") else v for k, v in part.items()}

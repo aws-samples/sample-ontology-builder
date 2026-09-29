@@ -305,6 +305,8 @@ def _by_spec(
             continue
         if attempt and failed:
             result.notes.append(note("answer.retried", reason=failed[1]))
+        if authored.linked:
+            result.notes.append(note("answer.catalog_linked"))
         if authored.trimmed:
             # Written over a cut catalog (trim.py): a reader knows not all of it was shown.
             result.notes.append(note("answer.catalog_trimmed"))
