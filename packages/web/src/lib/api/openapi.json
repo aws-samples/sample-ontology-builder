@@ -8159,6 +8159,14 @@
       },
       "type": "array",
       "title": "Denied Columns"
+     },
+     "engine": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Engine",
+      "default": {}
      }
     },
     "type": "object",

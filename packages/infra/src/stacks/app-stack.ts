@@ -17,7 +17,7 @@ import { AccountRecovery, OAuthScope, UserPool } from 'aws-cdk-lib/aws-cognito';
 import type { ITableV2 } from 'aws-cdk-lib/aws-dynamodb';
 import { Rule, RuleTargetInput, Schedule } from 'aws-cdk-lib/aws-events';
 import { LambdaFunction } from 'aws-cdk-lib/aws-events-targets';
-import { Effect, Policy, PolicyStatement, Role } from 'aws-cdk-lib/aws-iam';
+import { ArnPrincipal, Effect, Policy, PolicyStatement, Role } from 'aws-cdk-lib/aws-iam';
 import {
   Architecture,
   DockerImageCode,
@@ -470,6 +470,42 @@ export class AppStack extends Stack {
       ],
     });
 
+    // A scoped member's CSV questions are read as this role, the worker assuming it with a
+    // session policy naming their tables alone (knoria_core.sources.scope_policy): the
+    // engine holds their scope beside our firewall. It reads CSV data and writes query
+    // results, nothing else; only the worker may assume it.
+    const csvScopedReader = new Role(this, 'CsvScopedReader', {
+      assumedBy: new ArnPrincipal(workerRole.roleArn),
+      maxSessionDuration: Duration.hours(1),
+    });
+    csvScopedReader.addToPolicy(
+      new PolicyStatement({
+        actions: [
+          'athena:StartQueryExecution',
+          'athena:GetQueryExecution',
+          'athena:GetQueryResults',
+          'athena:StopQueryExecution',
+          'athena:GetWorkGroup',
+        ],
+        resources: [`arn:aws:athena:${this.region}:${this.account}:workgroup/${csvWorkgroupName}`],
+      }),
+    );
+    csvScopedReader.addToPolicy(
+      new PolicyStatement({
+        actions: ['glue:GetDatabase', 'glue:GetTable', 'glue:GetTables', 'glue:GetPartitions'],
+        resources: [
+          `arn:aws:glue:${this.region}:${this.account}:catalog`,
+          `arn:aws:glue:${this.region}:${this.account}:database/knoria_*`,
+          `arn:aws:glue:${this.region}:${this.account}:table/knoria_*/*`,
+        ],
+      }),
+    );
+    props.datalake.grantRead(csvScopedReader);
+    props.datalake.grantPut(csvScopedReader, 'athena-results/*');
+    workerRole.addToPrincipalPolicy(
+      new PolicyStatement({ actions: ['sts:AssumeRole'], resources: [csvScopedReader.roleArn] }),
+    );
+
     // A deleted project's CSV databases go with it; projects are erased in the worker.
     new Policy(this, 'EraseCsvDatabases', {
       roles: [workerRole],
@@ -730,6 +766,7 @@ export class AppStack extends Stack {
       KNORIA_DOCUMENT_BUCKET: props.documents.bucketName,
       KNORIA_CSV_WORKGROUP: csvWorkgroupName,
       KNORIA_CSV_QUERY_OUTPUT: csvQueryOutput,
+      KNORIA_CSV_SCOPED_READER_ROLE_ARN: csvScopedReader.roleArn,
       KNORIA_LLM_MODEL_ID: props.llmModelId,
       KNORIA_SPEC_ENGINE: props.specEngine ?? 'llm',
       KNORIA_PLAN_SHADOW: props.planShadow ? '1' : '0',

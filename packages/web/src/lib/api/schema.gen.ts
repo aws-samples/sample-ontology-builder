@@ -3147,6 +3147,13 @@ export interface components {
             tables: string[] | null;
             /** Denied Columns */
             denied_columns: string[];
+            /**
+             * Engine
+             * @default {}
+             */
+            engine: {
+                [key: string]: string;
+            };
         };
         /** MetricAdd */
         MetricAdd: {

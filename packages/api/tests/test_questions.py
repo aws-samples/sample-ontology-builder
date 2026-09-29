@@ -435,7 +435,15 @@ def test_owners_decide_what_of_the_data_each_member_reads(
     scoped = client.put(
         f"{members}/vera/scope", json={"tables": [], "denied_columns": []}, headers=as_user("alice")
     )
-    assert scoped.json() == {"sub": "vera", "role": "viewer", "tables": [], "denied_columns": []}
+    said = scoped.json()
+    assert {k: said[k] for k in ("sub", "role", "tables", "denied_columns")} == {
+        "sub": "vera",
+        "role": "viewer",
+        "tables": [],
+        "denied_columns": [],
+    }
+    # The owner is told what the engine makes of it: a scope of no table reads nothing.
+    assert set(said["engine"].values()) == {"scope.nothing_readable"}
     assert (
         client.put(
             f"{members}/alice/scope", json={"tables": []}, headers=as_user("alice")

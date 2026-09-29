@@ -9,6 +9,7 @@ Athena: a JDBC data source (PostgreSQL, MySQL … federated through Glue), a con
 metadata API, which lists every kind of catalog the same way.
 """
 
+import logging
 import re
 import uuid
 from collections.abc import Mapping
@@ -20,6 +21,8 @@ from botocore.exceptions import BotoCoreError, ClientError
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from knoria_core.sources.catalog import Catalog, Column, Table
+
+log = logging.getLogger(__name__)
 
 ROLE_ARN = re.compile(r"^arn:aws:iam::\d{12}:role/[\w+=,.@/-]{1,512}$")
 REGION = re.compile(r"^[a-z]{2}(-[a-z]+)+-\d$")
@@ -134,21 +137,25 @@ def external_id(project_id: str) -> str:
     return f"knoria-{project_id}"
 
 
-def assume(access: AthenaGlueAccess, project_id: str) -> boto3.Session:
+def assume(access: AthenaGlueAccess, project_id: str, policy: str | None = None) -> boto3.Session:
     """A session in the customer account for one project. Raises SourceUnreachable with a
-    user-facing reason."""
+    user-facing reason. `policy`: an inline session policy (scope_policy.session_policy)
+    the session is held to besides the role's."""
     request: dict[str, Any] = {
         "RoleArn": access.role_arn,
         "RoleSessionName": (SESSION_PREFIX + project_id)[:64],
         "DurationSeconds": 3600,
         "ExternalId": external_id(project_id),
+        **({"Policy": policy} if policy else {}),
     }
     try:
-        credentials = boto3.client("sts", region_name=access.region).assume_role(**request)[
-            "Credentials"
-        ]
+        assumed = boto3.client("sts", region_name=access.region).assume_role(**request)
     except (ClientError, BotoCoreError) as error:
         raise SourceUnreachable(f"고객 역할에 접속하지 못했습니다. {_describe(error)}") from error
+    credentials = assumed["Credentials"]
+    if policy:
+        # How much of what AWS takes the scope's policy used (percent of the packed limit).
+        log.info("scope.session packed_percent=%s", assumed.get("PackedPolicySize"))
     return boto3.Session(
         aws_access_key_id=credentials["AccessKeyId"],
         aws_secret_access_key=credentials["SecretAccessKey"],
