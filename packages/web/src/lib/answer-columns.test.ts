@@ -1,0 +1,160 @@
+import { expect, test } from 'vitest';
+import {
+  answerColumns,
+  cellText,
+  compareCells,
+  csvCell,
+  engineNumber,
+  TEXT,
+  type ColumnFormat,
+} from './answer-columns';
+import type { KnowledgeSnapshot } from './knowledge';
+import type { Answer } from './questions';
+
+const snapshot = {
+  tables: [
+    {
+      id: 'db.orders',
+      columns: [
+        { name: 'month_key', type: 'varchar' },
+        { name: 'store_code', type: 'string' },
+        { name: 'units', type: 'bigint' },
+      ],
+    },
+  ],
+  metrics: [],
+  concepts: [],
+} as unknown as KnowledgeSnapshot;
+
+const answer = (over: Partial<Answer>): Answer =>
+  ({ columns: [], rows: [], spec: null, ...over }) as unknown as Answer;
+
+const specOf = (dimensions: [string, string | null][], measures: string[]) => ({
+  measures: measures.map((label) => ({ metric: null, label, divide_by: null })),
+  dimensions: dimensions.map(([column, time_grain]) => ({
+    table: 'db.orders',
+    column,
+    label: column,
+    time_grain,
+  })),
+  period: null,
+  reason: '',
+});
+
+test('a key written with digits is written as it came, whatever it looks like', () => {
+  const grouped = answer({
+    spec: specOf(
+      [
+        ['month_key', null],
+        ['store_code', null],
+      ],
+      ['total'],
+    ),
+    columns: ['month_key', 'store_code', 'total'],
+    rows: [['202606', '001', '1234567']],
+  });
+  const formats = answerColumns(grouped, snapshot);
+  const [row] = grouped.rows;
+  expect(row.map((v, i) => cellText(v, formats[i], true))).toEqual(['202606', '001', '1,234,567']);
+  // Without knowledge the keys are still words: nothing is read from their values.
+  const unknown = answerColumns(grouped);
+  expect(row.map((v, i) => cellText(v, unknown[i], true))).toEqual(['202606', '001', '1,234,567']);
+});
+
+test('an answer no spec describes is words unless its engine says a column holds numbers', () => {
+  const direct = answer({ columns: ['code', 'n'], rows: [['0042', '31']] });
+  expect(answerColumns(direct).map((f) => f.numeric)).toEqual([false, false]);
+  expect(cellText('0042', answerColumns(direct)[0])).toBe('0042');
+  const told = answerColumns(direct, undefined, ['varchar', 'bigint']);
+  expect(told.map((f) => f.numeric)).toEqual([false, true]);
+  // Numbers to sort and set right, but no figure: nothing says it is a measure.
+  expect(cellText('1234567', told[1])).toBe('1234567');
+});
+
+test("the engine's type wins over the spec: a measure the engine says is text is not a number", () => {
+  const odd = answer({
+    spec: specOf([['store_code', null]], ['label']),
+    columns: ['store_code', 'label'],
+    rows: [['001', '-']],
+  });
+  const [, measure] = answerColumns(odd, snapshot, ['varchar', 'varchar']);
+  expect(measure).toMatchObject({ kind: 'measure', numeric: false });
+  expect(cellText('-', measure)).toBe('-');
+  expect(cellText('12', measure)).toBe('12');
+});
+
+test('a measure that is no number is written as it came, never as 0', () => {
+  const [, figure] = answerColumns(
+    answer({ spec: specOf([['store_code', null]], ['total']), columns: ['store_code', 'total'] }),
+  );
+  expect(cellText('n/a', figure)).toBe('n/a');
+  expect(cellText(null, figure)).toBe('—');
+  expect(cellText('0.0042', figure)).toBe('0.0042');
+});
+
+test("engine types that hold numbers, from Athena and from Ontop's XML Schema", () => {
+  for (const type of [
+    'bigint',
+    'integer',
+    'decimal(38,2)',
+    'DOUBLE',
+    'real',
+    'xsd:integer',
+    'http://www.w3.org/2001/XMLSchema#decimal',
+    'xsd:nonNegativeInteger',
+  ]) {
+    expect(engineNumber(type), type).toBe(true);
+  }
+  for (const type of [
+    '',
+    undefined,
+    'varchar',
+    'varchar(10)',
+    'char(3)',
+    'date',
+    'timestamp(3)',
+    'boolean',
+    'xsd:string',
+    'xsd:dateTime',
+    'array(bigint)',
+    'map(varchar,bigint)',
+  ]) {
+    expect(engineNumber(type), String(type)).toBe(false);
+  }
+});
+
+const numbers: ColumnFormat = { ...TEXT, numeric: true };
+
+test('cells sort as numbers only in a column of numbers, words by their digits, empties last', () => {
+  const sorted = (values: (string | null)[], format: ColumnFormat) =>
+    [...values].sort((a, b) => compareCells(a, b, format));
+  expect(sorted(['10', '9', null, '-1', '2.5'], numbers)).toEqual(['-1', '2.5', '9', '10', null]);
+  expect(sorted(['item 10', 'item 2', null, 'item 1'], TEXT)).toEqual([
+    'item 1',
+    'item 2',
+    'item 10',
+    null,
+  ]);
+  expect(sorted(['010', '9', '1'], TEXT)).toEqual(['1', '9', '010']);
+});
+
+test('a cell that starts like a formula reaches a spreadsheet as words', () => {
+  for (const [value, cell] of [
+    ['=1+2', "'=1+2"],
+    ['+7', "'+7"],
+    ['-7', "'-7"],
+    ['@SUM(A1)', "'@SUM(A1)"],
+    ['\tx', "'\tx"],
+    ['\rx', `"'\rx"`],
+    ['=HYPERLINK("http://x","y")', `"'=HYPERLINK(""http://x"",""y"")"`],
+    ['a,b', '"a,b"'],
+    ['plain', 'plain'],
+  ] as const) {
+    expect(csvCell(value, TEXT), value).toBe(cell);
+  }
+  // A number in a column of numbers is left as it is; a non-number there is still words.
+  expect(csvCell('-7', numbers)).toBe('-7');
+  expect(csvCell('-1e3', numbers)).toBe('-1e3');
+  expect(csvCell('-x', numbers)).toBe("'-x");
+  expect(csvCell(null, numbers)).toBe('');
+});

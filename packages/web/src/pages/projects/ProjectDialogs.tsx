@@ -6,6 +6,7 @@ import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { projectsApi, type Project } from '../../lib/projects';
 import { ProjectFields } from './CreateProjectDialog';
+import { keys } from '../../lib/query-keys';
 
 /** A project's name and description, changed. */
 export function EditProjectDialog({ project, onClose }: { project: Project; onClose: () => void }) {
@@ -17,7 +18,8 @@ export function EditProjectDialog({ project, onClose }: { project: Project; onCl
     mutationFn: () =>
       projectsApi.rename(project.id, { name: name.trim(), description: description.trim() }),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['projects'] });
+      await queryClient.invalidateQueries({ queryKey: keys.projects });
+      await queryClient.invalidateQueries({ queryKey: keys.projectDetail(project.id) });
       onClose();
     },
   });
@@ -72,7 +74,7 @@ export function DeleteProjectDialog({
   const remove = useMutation({
     mutationFn: () => projectsApi.remove(project.id, typed.trim()),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['projects'] });
+      await queryClient.invalidateQueries({ queryKey: keys.projects });
       onClose();
     },
   });
