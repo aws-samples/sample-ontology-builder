@@ -18,6 +18,7 @@ gate until it is removed.
                                        or above its baseline (mutation_baseline.json)
     mise run mutation --full           every module (3 h 26 min on 12 cores): before any
                                        shape is switched to the plan (KNORIA_PLAN_SHAPES)
+    ... --modules cost,resolve         these modules, changed or not (tests added for them)
     ... --raise-baseline               the modules run written as the new baseline, where
                                        they rose (a reviewed change of the JSON)
     ... --report                       the last run's results, nothing run
@@ -339,12 +340,15 @@ def _mutants(modules: set[str] | None) -> list[Mutant]:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--full", action="store_true", help="every module, not the changed")
+    parser.add_argument("--modules", help="these modules (comma-separated), not the changed")
     parser.add_argument("--raise-baseline", action="store_true")
     parser.add_argument("--report", action="store_true", help="read the last run, run none")
     args = parser.parse_args(argv)
     baseline = json.loads(BASELINE.read_text())["modules"] if BASELINE.exists() else {}
     modules: set[str] | None = None
-    if not args.full:
+    if args.modules:
+        modules = {m.strip() for m in args.modules.split(",") if m.strip()}
+    elif not args.full:
         modules = changed_modules(git_changed())
         if not modules:
             print("mutation: no plan module differs from main; --full runs every one")

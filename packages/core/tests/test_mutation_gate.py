@@ -183,6 +183,10 @@ def test_the_gate_fails_when_a_changed_module_falls_below_its_baseline(
     assert json.loads(baseline.read_text())["modules"]["cost"]["score"] == 75.0
     monkeypatch.setattr(gate, "git_changed", lambda: [])
     assert gate.main([]) == 0
+    # A module named is run, changed or not.
+    ran.clear()
+    monkeypatch.setattr(gate, "_run", lambda modules: ran.append(modules) or 0)
+    assert gate.main(["--modules", "cost"]) == 0 and ran == [["cost"]]
 
 
 def test_every_plan_test_module_is_one_a_mutant_runs():
