@@ -19,7 +19,7 @@ from knoria_api.access import require_whole_data
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.change_store import ChangeRepository
 from knoria_api.knowledge import Knowledge
-from knoria_api.knowledge_changes import pending_set
+from knoria_api.knowledge_changes import impact_token, pending_set
 from knoria_api.knowledge_store import load_snapshot
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.question_store import QuestionRepository
@@ -71,6 +71,9 @@ class Impact(BaseModel):
     differing: list[RereadResult]
     # No confirmed question breaks or answers differently.
     safe: bool
+    # Sent back with the changes when applying them: refused if the knowledge or the
+    # changes are no longer the ones this impact was read for.
+    impact_token: str
 
 
 def _changes(request: Request) -> ChangeRepository:
@@ -179,4 +182,5 @@ def impact(
         counts=counts,
         differing=differing[:40],
         safe=safe,
+        impact_token=impact_token(project_id, before.version, body.changes, body.applies),
     )

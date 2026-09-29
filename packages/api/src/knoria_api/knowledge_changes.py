@@ -5,9 +5,15 @@ applies or discards. Several pending sets apply together as one version, so the
 knowledge moves in reviewed batches, not a version per word. Applying re-checks the
 changes against the active version, so a proposal made against an older version is
 applied only if it still fits.
+
+A client that names the version it drafted on (`base_version`), or the impact it was
+shown (`impact_token`), is refused with a coded 409 when the knowledge moved under it,
+so a draft reviewed on one version never lands silently on another.
 """
 
-from collections.abc import Callable
+import hashlib
+import json
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -29,6 +35,10 @@ class ChangeInput(BaseModel):
     changes: list[Change] = Field(min_length=1, max_length=100)
     # An editor's own edit, applied right away instead of waiting for review.
     apply: bool = False
+    # The active version the draft was made on; refused if the knowledge has moved since.
+    base_version: int | None = None
+    # The token /knowledge/impact returned for these changes; refused if it no longer fits.
+    impact_token: str | None = None
 
 
 class ChangeList(BaseModel):
@@ -52,6 +62,58 @@ def _active(knowledge, artifacts, project_id: str):
     if version is None:
         raise HTTPException(409, "아직 적용된 지식이 없습니다.")
     return load_snapshot(artifacts, version)
+
+
+def impact_token(
+    project_id: str, version: int, changes: Iterable[Change], applies: Iterable[str] = ()
+) -> str:
+    """The token of the impact of `changes` (with the waiting sets `applies`) on `version`
+    of `project_id`: the same inputs give the same token, any other change or version
+    another."""
+    canonical = json.dumps(
+        {
+            "project_id": project_id,
+            "version": version,
+            "changes": [c.model_dump(mode="json") for c in changes],
+            "applies": list(applies),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def _refuse_moved(project_id: str, body: ChangeInput, active_version: int) -> None:
+    """Refuse a draft made on another version, or applied under an impact that is stale."""
+    if body.base_version is not None and body.base_version != active_version:
+        raise HTTPException(
+            409,
+            {
+                "code": "knowledge.base_moved",
+                "base_version": body.base_version,
+                "active_version": active_version,
+                "message": (
+                    f"버전 {body.base_version}에서 시작한 변경인데 지식은 지금 버전 "
+                    f"{active_version}입니다. 새 지식에서 다시 확인하세요."
+                ),
+            },
+        )
+    if (
+        body.apply
+        and body.impact_token is not None
+        and body.impact_token != impact_token(project_id, active_version, body.changes)
+    ):
+        raise HTTPException(
+            409,
+            {
+                "code": "knowledge.impact_stale",
+                "active_version": active_version,
+                "message": (
+                    "확인한 영향이 지금 변경이나 지식과 맞지 않습니다. 영향을 다시 확인하세요."
+                ),
+            },
+        )
 
 
 def apply_sets(
@@ -122,6 +184,7 @@ def propose(
             403, "지식을 바로 적용하려면 편집 권한이 필요합니다. 제안으로 보내세요."
         )
     snapshot = _active(knowledge, artifacts, project_id)
+    _refuse_moved(project_id, body, snapshot.version)
     try:
         apply_changes(snapshot, body.changes)  # checked now, so a proposal can apply
     except EditError as error:

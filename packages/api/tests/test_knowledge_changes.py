@@ -188,3 +188,119 @@ def test_a_request_naming_a_key_a_reference_does_not_have_is_refused_as_a_model_
         headers=as_user("alice"),
     )
     assert response.status_code == 422 and "confidence" in response.text
+
+
+RENAME = {"kind": "table.update", "table": "game_dw.sales_txn", "label": "매출 거래"}
+
+
+def post_change(client, project_id, as_user, user="alice", **body):
+    return client.post(
+        f"/projects/{project_id}/knowledge/changes",
+        json={"changes": [RELABEL]} | body,
+        headers=as_user(user),
+    )
+
+
+def impact_token_for(client, project_id, as_user, changes):
+    response = client.post(
+        f"/projects/{project_id}/knowledge/impact",
+        json={"changes": changes, "run": False},
+        headers=as_user("alice"),
+    )
+    assert response.status_code == 200
+    return response.json()["impact_token"]
+
+
+def test_a_draft_made_on_the_active_version_applies(client, project_id, as_user):
+    response = post_change(client, project_id, as_user, apply=True, base_version=1)
+    assert response.status_code == 201
+    assert response.json()["applied_version"] == 2
+
+
+def test_a_draft_made_on_a_version_the_knowledge_has_moved_from_is_refused(
+    client, project_id, as_user
+):
+    assert post_change(client, project_id, as_user, apply=True).status_code == 201
+    before = client.get(f"/projects/{project_id}/knowledge/changes", headers=as_user("alice"))
+    refused = post_change(client, project_id, as_user, changes=[RENAME], apply=True, base_version=1)
+    assert refused.status_code == 409
+    detail = refused.json()["detail"]
+    assert (detail["code"], detail["base_version"], detail["active_version"]) == (
+        "knowledge.base_moved",
+        1,
+        2,
+    )
+    assert "버전 1" in detail["message"]
+    # Nothing was applied, and nothing was stored.
+    knowledge = active(client, project_id, as_user)
+    assert knowledge["version"]["version"] == 2
+    assert table(knowledge, "sales_txn")["label"] == "공통 매출"
+    after = client.get(f"/projects/{project_id}/knowledge/changes", headers=as_user("alice"))
+    assert after.json() == before.json()
+
+
+def test_a_proposal_naming_a_version_the_knowledge_has_moved_from_is_refused(
+    client, project_id, as_user
+):
+    assert post_change(client, project_id, as_user, apply=True).status_code == 201
+    refused = post_change(client, project_id, as_user, user="vera", base_version=1)
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["code"] == "knowledge.base_moved"
+    proposal = post_change(client, project_id, as_user, user="vera", base_version=2)
+    assert proposal.status_code == 201
+    assert (proposal.json()["status"], proposal.json()["base_version"]) == ("pending", 2)
+    listed = client.get(f"/projects/{project_id}/knowledge/changes", headers=as_user("alice"))
+    assert sorted(c["status"] for c in listed.json()["changes"]) == ["applied", "pending"]
+
+
+def test_a_draft_applied_with_the_token_of_its_impact_applies(client, project_id, as_user):
+    token = impact_token_for(client, project_id, as_user, [RELABEL])
+    assert token == impact_token_for(client, project_id, as_user, [RELABEL])
+    response = post_change(client, project_id, as_user, apply=True, impact_token=token)
+    assert response.status_code == 201
+    assert table(active(client, project_id, as_user), "sales_txn")["label"] == "공통 매출"
+
+
+def test_a_token_for_other_changes_or_an_older_version_is_refused(client, project_id, as_user):
+    other = impact_token_for(client, project_id, as_user, [RENAME])
+    refused = post_change(client, project_id, as_user, apply=True, impact_token=other)
+    assert refused.status_code == 409
+    detail = refused.json()["detail"]
+    assert (detail["code"], detail["active_version"]) == ("knowledge.impact_stale", 1)
+    assert active(client, project_id, as_user)["version"]["version"] == 1
+
+    older = impact_token_for(client, project_id, as_user, [RENAME])
+    assert post_change(client, project_id, as_user, apply=True).status_code == 201
+    stale = post_change(
+        client, project_id, as_user, changes=[RENAME], apply=True, impact_token=older
+    )
+    assert stale.status_code == 409
+    assert stale.json()["detail"]["code"] == "knowledge.impact_stale"
+    knowledge = active(client, project_id, as_user)
+    assert knowledge["version"]["version"] == 2
+    assert table(knowledge, "sales_txn")["label"] == "공통 매출"
+    listed = client.get(f"/projects/{project_id}/knowledge/changes", headers=as_user("alice"))
+    assert len(listed.json()["changes"]) == 1
+
+
+def test_a_draft_naming_neither_applies_on_whatever_version_is_active(client, project_id, as_user):
+    assert post_change(client, project_id, as_user, apply=True).status_code == 201
+    response = post_change(client, project_id, as_user, changes=[RENAME], apply=True)
+    assert response.status_code == 201
+    change = response.json()
+    assert (change["base_version"], change["applied_version"]) == (2, 3)
+
+
+def test_a_token_read_with_waiting_sets_does_not_admit_the_draft_alone(client, project_id, as_user):
+    # The impact shown was of the draft and the waiting set together; the draft alone
+    # was never read, so its token does not apply it.
+    waiting = post_change(client, project_id, as_user, user="vera", changes=[RENAME]).json()
+    together = client.post(
+        f"/projects/{project_id}/knowledge/impact",
+        json={"changes": [RELABEL], "applies": [waiting["id"]], "run": False},
+        headers=as_user("alice"),
+    ).json()["impact_token"]
+    assert together != impact_token_for(client, project_id, as_user, [RELABEL])
+    refused = post_change(client, project_id, as_user, apply=True, impact_token=together)
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["code"] == "knowledge.impact_stale"
