@@ -28,6 +28,10 @@ import { keys } from '../../lib/query-keys';
 type Draft = {
   changes: Change[];
   canApply: boolean;
+  /** The knowledge version the draft was begun on; null before it has a change. */
+  base: number | null;
+  /** Records the version the draft is begun on (once, with its first change). */
+  begin: (version: number) => void;
   add: (change: Change) => void;
   remove: (index: number) => void;
   clear: () => void;
@@ -41,13 +45,23 @@ export function useDraft(): Draft | null {
 
 const draftKey = (projectId: string) => `knoria:draft:${projectId}`;
 
-function savedDraft(projectId: string): Change[] {
+type Saved = { base: number | null; changes: Change[] };
+
+/**
+ * The draft kept for a project, with the version it was begun on. A draft kept before the
+ * version was kept (a bare list) has no known base: it is shown as begun on another
+ * version, so it is looked at again before it is applied.
+ */
+function savedDraft(projectId: string): Saved {
   try {
-    const saved = JSON.parse(localStorage.getItem(draftKey(projectId)) ?? '[]');
-    return Array.isArray(saved) ? saved : [];
+    const saved = JSON.parse(localStorage.getItem(draftKey(projectId)) ?? 'null');
+    if (Array.isArray(saved)) return { base: -1, changes: saved };
+    if (saved && Array.isArray(saved.changes))
+      return { base: saved.base ?? null, changes: saved.changes };
   } catch {
-    return [];
+    // An unreadable draft is none.
   }
+  return { base: null, changes: [] };
 }
 
 /**
@@ -63,19 +77,27 @@ export function DraftProvider({
   canApply: boolean;
   children: ReactNode;
 }) {
-  const [changes, setChanges] = useState<Change[]>(() => savedDraft(projectId));
+  const [draft, setDraft] = useState<Saved>(() => savedDraft(projectId));
+  const { changes, base } = draft;
   useEffect(() => {
-    if (changes.length) localStorage.setItem(draftKey(projectId), JSON.stringify(changes));
+    if (changes.length)
+      localStorage.setItem(draftKey(projectId), JSON.stringify({ base, changes }));
     else localStorage.removeItem(draftKey(projectId));
-  }, [projectId, changes]);
+  }, [projectId, changes, base]);
   return (
     <DraftContext.Provider
       value={{
         changes,
         canApply,
-        add: (change) => setChanges((current) => [...current, change]),
-        remove: (index) => setChanges((current) => current.filter((_, i) => i !== index)),
-        clear: () => setChanges([]),
+        base,
+        begin: (version) => setDraft((d) => (d.base === null ? { ...d, base: version } : d)),
+        add: (change) => setDraft((d) => ({ ...d, changes: [...d.changes, change] })),
+        remove: (index) =>
+          setDraft((d) => {
+            const left = d.changes.filter((_, i) => i !== index);
+            return left.length ? { ...d, changes: left } : { base: null, changes: [] };
+          }),
+        clear: () => setDraft({ base: null, changes: [] }),
       }}
     >
       {children}
@@ -861,6 +883,15 @@ export function DraftBar({
   const queryClient = useQueryClient();
   const [reviewing, setReviewing] = useState(false);
   const [title, setTitle] = useState('');
+  // Applying waits for what the change would do: safe, or the person said it is meant.
+  const [allowed, setAllowed] = useState(false);
+  const begun = Boolean(draft?.changes.length);
+  useEffect(() => {
+    if (begun) draft?.begin(snapshot.version);
+  }, [begun, draft, snapshot.version]);
+  // Begun on another version than the one in force now: what it does is not what it did.
+  const moved =
+    draft?.base !== null && draft?.base !== undefined && draft.base !== snapshot.version;
   const send = useMutation({
     mutationFn: () =>
       knowledgeApi.propose(projectId, {
@@ -880,7 +911,14 @@ export function DraftBar({
     <>
       <div className="draft-bar" role="status">
         <strong>{t('draft.count', { count: draft.changes.length })}</strong>
-        <span>{t('draft.notApplied')}</span>
+        <span>
+          {moved
+            ? t('draft.moved', {
+                base: draft.base! > 0 ? `v${draft.base}` : '?',
+                version: snapshot.version,
+              })
+            : t('draft.notApplied')}
+        </span>
         <Button variant="secondary" onClick={draft.clear}>
           {t('draft.discardAll')}
         </Button>
@@ -900,6 +938,14 @@ export function DraftBar({
               ? t('draft.applyNote', { version: snapshot.version + 1 })
               : t('draft.proposeNote')}
           </p>
+          {moved && (
+            <p className="form-error" role="alert">
+              {t('draft.moved', {
+                base: draft.base! > 0 ? `v${draft.base}` : '?',
+                version: snapshot.version,
+              })}
+            </p>
+          )}
           <ol className="draft-list">
             {draft.changes.map((change, index) => (
               <li key={index}>
@@ -914,6 +960,9 @@ export function DraftBar({
               </li>
             ))}
           </ol>
+          {draft.canApply && reviewing && (
+            <ImpactView projectId={projectId} changes={draft.changes} onAllowed={setAllowed} />
+          )}
           <Field label={t('draft.whatChanged')}>
             <input
               placeholder={t('draft.whatChangedPlaceholder')}
@@ -930,7 +979,10 @@ export function DraftBar({
             <Button variant="secondary" onClick={() => setReviewing(false)}>
               {t('draft.keepEditing')}
             </Button>
-            <Button disabled={send.isPending} onClick={() => send.mutate()}>
+            <Button
+              disabled={send.isPending || (draft.canApply && !allowed)}
+              onClick={() => send.mutate()}
+            >
               {send.isPending
                 ? t('draft.saving')
                 : draft.canApply
