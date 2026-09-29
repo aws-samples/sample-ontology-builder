@@ -69,7 +69,7 @@ from knoria_api.verified_store import (
     VerifiedRepository,
     similar,
 )
-from knoria_core.analysis.athena import QueryResult, every_row
+from knoria_core.analysis.athena import QueryFailed, QueryResult, every_row
 from knoria_core.analysis.profile import TEMPORAL_PARTITION
 from knoria_core.bedrock import question_client
 from knoria_core.knowledge.edit import TermAdd, apply_changes
@@ -200,6 +200,11 @@ def later_sql(sql: str) -> str:
     beyond those shown, and the answer says it was cut only when there were more."""
     return at_most(sql, ROWS_SHOWN + 1)
 
+
+# A table the engine refused under a scope's session policy, as Athena says it: named as
+# not there (TABLE_NOT_FOUND), and said to the person as outside their scope.
+OUT_OF_SCOPE = "source.out_of_scope"
+_NOT_THERE = re.compile(r"TABLE_NOT_FOUND|does not exist", re.I)
 
 # A later path starts only this long after the question began to be answered: one more
 # model call's every try (bedrock.QUESTION_CONFIG) still fits in the worker's 900 s.
@@ -899,7 +904,17 @@ class QuestionRunner:
                     log.warning("%s source=%s", error.code, source.id)
                     raise Refused(str(error)) from error
                 if policy is not None:
-                    return self.scoped_query(source, policy, max_scanned_bytes)(sql)
+                    try:
+                        return self.scoped_query(source, policy, max_scanned_bytes)(sql)
+                    except QueryFailed as error:
+                        # Under the session's policy Athena says a table outside it does
+                        # not exist (scope-probe): it is there, and not the person's.
+                        if _NOT_THERE.search(str(error)):
+                            log.warning("%s source=%s", OUT_OF_SCOPE, source.id)
+                            raise Refused(
+                                f"[{OUT_OF_SCOPE}] 읽을 수 있는 범위 밖의 테이블입니다."
+                            ) from error
+                        raise
             if max_scanned_bytes is not None:
                 return self.query_factory(source, lambda _: None, max_scanned_bytes)(sql)
             return self.query_factory(source, lambda _: None)(sql)
