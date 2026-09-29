@@ -34,6 +34,7 @@ export function ImpactView({
   changes,
   applies = [],
   onAllowed,
+  onRead,
 }: {
   projectId: string;
   changes: Change[];
@@ -41,6 +42,8 @@ export function ImpactView({
   applies?: string[];
   /** Told whether applying may go ahead: known safe, or the person said it is meant. */
   onAllowed?: (allowed: boolean) => void;
+  /** Told the impact read, so an apply can name the reading it was allowed on. */
+  onRead?: (impact: Impact) => void;
 }) {
   const { t } = useTranslation('knowledge');
   const [run, setRun] = useState(false);
@@ -54,6 +57,9 @@ export function ImpactView({
   const data: Impact | undefined = impact.data;
   const allowed = data ? data.safe || meant : false;
   useEffect(() => onAllowed?.(allowed), [allowed, onAllowed]);
+  useEffect(() => {
+    if (data) onRead?.(data);
+  }, [data, onRead]);
 
   if (impact.isPending) {
     return (
