@@ -9,6 +9,7 @@ from pathlib import Path
 import sqlglot
 from sqlglot import exp
 
+from knoria_core.knowledge.model import PartitionLag
 from knoria_core.query.plan import compile_plan
 from knoria_core.query.plan.nodes import Combine, Filter, InPeriod, walk
 from knoria_core.query.plan.rewrite import shared
@@ -79,6 +80,12 @@ def test_partitions_pruned_by_another_date_keep_their_two_scans():
         ],
         temporal_partition_keys=["base_dt"],
         latest_partition={"base_dt": "2026-03-31"},
+        # Measured (a date never measured reads every partition, pruned by nothing).
+        partition_lag={
+            "day": PartitionLag(
+                min_days=0, max_days=1, first="2026-03-18", last="2026-03-31", rows=9
+            )
+        },
     )
     knowledge = snapshot([logged, TAKEN])
     amount = Measure(table="x.logged", aggregation="sum", column="amount", label="합")

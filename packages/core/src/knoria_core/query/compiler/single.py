@@ -26,6 +26,7 @@ from knoria_core.knowledge.sql import (
     exclusions,
     inherited_exclusion_conditions,
     newest_partition,
+    partition_pin,
     row_rules,
 )
 from knoria_core.query.compiler.dates import (
@@ -838,11 +839,12 @@ class OneTable:
             dates = [time] if time else list(dict.fromkeys(self.times))
             for key in base.temporal_partition_keys:
                 if key != time:
-                    # Read by the period's range too, until how far the partitions lag the
-                    # dates is measured: a row whose partition is of another day than its
-                    # date can be missed, and the answer says so.
-                    self.where.append(partitions_within(base, alias, key, start, end))
-                    self.notes += pruned_by(self.snapshot, base, key, dates)
+                    # The partitions the period's dates can be in (knowledge.sql's
+                    # partition_pin, the one place they are chosen), or every one.
+                    read = partition_pin(base, key, dates, (start, end))
+                    if read.start is not None and read.end is not None:
+                        self.where.append(partitions_within(base, alias, key, read.start, read.end))
+                    self.notes += pruned_by(self.snapshot, base, read)
             summed = any(
                 (
                     metric_of(self.snapshot, m).aggregation

@@ -596,6 +596,24 @@ def _derived_refusals() -> set[str]:
     }
 
 
+def _measured_lag(knowledge):
+    """The orders' date measured on the same day as its partition: a period on it reads
+    its own partitions (never measured: every partition, sized only when known)."""
+    from knoria_core.knowledge.model import PartitionLag
+
+    lag = PartitionLag(min_days=0, max_days=0, first="2026-07-16", last="2026-07-29", rows=9)
+    return knowledge.model_copy(
+        update={
+            "tables": [
+                t.model_copy(update={"partition_lag": {"ordered_on": lag}})
+                if t.id == "dw.orders"
+                else t
+                for t in knowledge.tables
+            ]
+        }
+    )
+
+
 def _refusal(spec, knowledge=SHOP, **options):
     try:
         compile_plan(knowledge, spec, today_is=T, **options)
@@ -779,6 +797,7 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
         *_shape_refusals(),
         _refusal(
             spec(measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON})),
+            _measured_lag(SHOP),
             scan_sizes={"dw.orders": 1024**3},
             budget_bytes=1024**2,
         ),

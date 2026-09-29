@@ -96,6 +96,10 @@ export default {
     no_data: 'There is no data for {{start}}–{{end}}. The newest data is from {{newest}}.',
     whole: 'No period was given, so every period there is was read.',
     latest: 'No period was given: this is the newest data ({{latest}}).',
+    partition_lag:
+      '{{table}}: partitions read wider by how far its dates were measured from their partitions ({{before}} days before the period, {{after}} after), measured on the newest partitions.',
+    lag_unmeasured:
+      '{{table}}: every partition was read, as how far its dates lie from their partitions was not measured; a new analysis measures it and reads only those needed.',
     partition_other:
       "{{tables}}: partitions read over the period's dates only; rows loaded late may be missing.",
     newest_unmeasured:

@@ -15,9 +15,11 @@ from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.sql import (
+    PartitionRead,
     exclusions,
     inherited_exclusion_conditions,
     newest_partition,
+    partition_pin,
 )
 from knoria_core.query.compiler.dates import (
     as_day,
@@ -146,11 +148,17 @@ def join_elsewhere(
             day = date_of(snapshot, other, period)
             dated = [within(other, read, day, period.start, period.end)] if day else []
             parts = [k for k in other.temporal_partition_keys if k != day]
-            dated += [partitions_within(other, read, k, period.start, period.end) for k in parts]
-            kept += dated
-            lagging = [
-                n for k in parts for n in pruned_by(snapshot, other, k, [day] if day else [])
+            reads = {
+                k: partition_pin(other, k, [day] if day else [], (period.start, period.end))
+                for k in parts
+            }
+            dated += [
+                partitions_within(other, read, k, r.start, r.end)
+                for k, r in reads.items()
+                if r.start is not None and r.end is not None
             ]
+            kept += dated
+            lagging = [n for r in reads.values() for n in pruned_by(snapshot, other, r)]
             pruned = lagging[0] if lagging else None
             said = (
                 note("rows_in.within", other=named, start=str(period.start), end=str(period.end))
@@ -192,14 +200,20 @@ def join_elsewhere(
 
 
 def pruned_by(
-    snapshot: KnowledgeSnapshot, table: TableKnowledge, key: str, dates: list[str]
+    snapshot: KnowledgeSnapshot, table: TableKnowledge, read: PartitionRead
 ) -> list[Note]:
-    """What reading a partition key by the range of a period on another date says: a
-    row whose partition is of another day than its date (loaded late) can be missed.
-    Said once for the whole answer (compile_spec gathers them)."""
-    if not [d for d in dates if d != key]:
-        return []
-    return [note("period.partition_other", tables=table_label(snapshot, table.id))]
+    """What the partitions a period on another date read say (knowledge.sql.partition_pin):
+    widened by a measured lag, every one read, or (a snapshot's date not measured) that a
+    row loaded late can be missed. Said once for the whole answer (compile_spec gathers
+    them)."""
+    named = table_label(snapshot, table.id)
+    if read.note == "period.partition_lag":
+        return [note(read.note, table=named, before=read.before, after=read.after)]
+    if read.note == "period.lag_unmeasured":
+        return [note(read.note, table=named)]
+    if read.note == "period.partition_other":
+        return [note(read.note, tables=named)]
+    return []
 
 
 def one_partition_note(notes: list[Note]) -> list[Note]:

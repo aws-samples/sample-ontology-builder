@@ -733,3 +733,79 @@ def test_the_direct_path_is_told_which_partitions_a_period_of_an_event_table_rea
     # A snapshot keeps its rule (the newest partition) and says no partition range.
     assert "partition" not in entries["s.users"]
     assert "`partition`" in SYSTEM
+
+
+def _lagged(min_days: int, max_days: int):
+    from knoria_core.knowledge.model import PartitionLag
+
+    lag = PartitionLag(
+        min_days=min_days, max_days=max_days, first="2026-07-16", last="2026-07-31", rows=9
+    )
+    return SHIPMENTS.model_copy(update={"partition_lag": {"shipped_on": lag}})
+
+
+def _shipped_between(start: date, end: date) -> QuerySpec:
+    return QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="s.shipments.shipped", label="출고")],
+        period=Period(start=start, end=end),
+    )
+
+
+def test_a_period_on_a_date_that_lags_its_partition_reads_the_partitions_it_can_be_in():
+    """A shipment paid on 07-05 and shipped on 07-25 sits in the 07-05 partition: a period
+    of shipping days from 07-06 read the partitions of its own days and lost it, so the
+    two halves of a period added up to less than the whole (oracle M6)."""
+    rows = {
+        "s.shipments": [
+            ("2026-06-01", date(2026, 6, 1)),
+            ("2026-07-05", date(2026, 7, 25)),
+            ("2026-07-10", date(2026, 7, 10)),
+        ]
+    }
+    shop = snapshot([_lagged(0, 20)], metrics=[SHIPPED])
+    whole = run(shop, _shipped_between(date(2026, 6, 1), date(2026, 8, 31)), rows)
+    first = run(shop, _shipped_between(date(2026, 6, 1), date(2026, 7, 5)), rows)
+    second = run(shop, _shipped_between(date(2026, 7, 6), date(2026, 8, 31)), rows)
+    assert (whole, first, second) == ([(3,)], [(1,)], [(2,)])
+    said = compile_spec(shop, _shipped_between(date(2026, 7, 6), date(2026, 8, 31))).notes
+    assert any(n.code == "period.partition_lag" for n in said)
+
+
+def test_a_date_found_before_its_partition_widens_the_partitions_after_the_period():
+    """A refund of a payment: the payment's date is up to days before the refund's
+    partition (a negative lag), so the partitions read run past the period's end."""
+    rows = {"s.shipments": [("2026-07-20", date(2026, 7, 3))]}
+    shop = snapshot([_lagged(-30, 0)], metrics=[SHIPPED])
+    assert run(shop, _shipped_between(date(2026, 7, 1), date(2026, 7, 5)), rows) == [(1,)]
+
+
+def test_a_date_on_the_same_day_as_its_partition_reads_the_period_s_own_partitions_quietly():
+    shop = snapshot([_lagged(0, 0)], metrics=[SHIPPED])
+    compiled = compile_spec(shop, _shipped_between(date(2026, 7, 6), date(2026, 7, 31)))
+    assert "'2026-07-06' AND '2026-07-31'" in compiled.sql
+    codes = {n.code for n in compiled.notes}
+    assert "period.partition_lag" not in codes and "period.partition_other" not in codes
+
+
+def test_a_period_on_a_date_never_measured_from_its_partition_reads_every_partition():
+    """Its rows can be in any partition: pinned to the period's own days a row loaded late
+    was lost, and a low number with a note is still quoted. Read all, bounded by the
+    question's scan limit, and said."""
+    rows = {"s.shipments": [("2026-07-05", date(2026, 7, 25))]}
+    shop = snapshot([SHIPMENTS], metrics=[SHIPPED])
+    spec = _shipped_between(date(2026, 7, 6), date(2026, 7, 31))
+    assert run(shop, spec, rows) == [(1,)]
+    compiled = compile_spec(shop, spec)
+    assert "paid_on" not in compiled.sql.split("WHERE", 1)[1]
+    assert "period.lag_unmeasured" in {n.code for n in compiled.notes}
+
+
+def test_a_lag_beyond_the_partitions_a_table_holds_widens_to_them_and_no_further():
+    table = _lagged(-800_000, 800_000).model_copy(
+        update={"earliest_partition": {"paid_on": "2026-03-28"}}
+    )
+    from knoria_core.knowledge.sql import partition_days
+
+    days = partition_days(table, "paid_on", ["shipped_on"], date(2026, 7, 1), date(2026, 7, 31))
+    assert (days.start, days.end) == (date(2026, 3, 28), date(2026, 7, 31))
