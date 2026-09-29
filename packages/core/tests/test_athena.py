@@ -46,22 +46,24 @@ def test_a_query_scanning_past_its_cap_is_stopped_while_it_runs():
 class Finished(Athena):
     """A query that succeeded with `rows` result rows, in pages of 3."""
 
-    def __init__(self, rows):
+    def __init__(self, rows, info=None):
         super().__init__()
         self.rows = rows
+        self.info = info or [{"Name": "n"}]
 
     def get_query_execution(self, QueryExecutionId):
         return {"QueryExecution": {"Status": {"State": "SUCCEEDED"}, "Statistics": {}}}
 
     def get_paginator(self, operation):
         rows = [["n"]] + [[str(i)] for i in range(self.rows)]
+        info = self.info
 
         class Pages:
             def paginate(self, **_):
                 for start in range(0, len(rows), 3):
                     yield {
                         "ResultSet": {
-                            "ResultSetMetadata": {"ColumnInfo": [{"Name": "n"}]},
+                            "ResultSetMetadata": {"ColumnInfo": info},
                             "Rows": [
                                 {"Data": [{"VarCharValue": v} for v in r]}
                                 for r in rows[start : start + 3]
@@ -149,3 +151,14 @@ def test_a_look_the_quota_turns_away_waits_twice_as_long_and_the_query_is_still_
     looks, waits = polled(monkeypatch, 0.5, throttled=2)
     # Turned away twice (0.4 s, then 0.8 s), then read done.
     assert waits[:2] == [0.4, 0.8] and looks == 3
+
+
+def test_a_result_says_each_columns_type_a_decimal_with_its_scale():
+    target = AthenaTarget(workgroup="primary", output_location="s3://r/")
+    info = [{"Name": "n", "Type": "decimal", "Precision": 38, "Scale": 2}]
+    found = run_query(Session(Finished(1, info)), target, "SELECT 1")
+    assert found.types == ("decimal(38,2)",)
+    plain = run_query(Session(Finished(1, [{"Name": "n", "Type": "bigint"}])), target, "SELECT 1")
+    assert plain.types == ("bigint",)
+    # A result not told its types says none.
+    assert run_query(Session(Finished(1)), target, "SELECT 1").types == ("",)

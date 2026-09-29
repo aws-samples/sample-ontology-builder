@@ -49,6 +49,9 @@ class QueryResult:
     scanned_bytes: int
     # More rows were there than max_rows: `rows` is the first of them.
     truncated: bool = False
+    # Each column's type as the engine says it (decimal(38,2), bigint, date, varchar);
+    # empty when not told (a result built by hand, a store that kept only the values).
+    types: tuple[str, ...] = ()
 
 
 _TABLES = re.compile(r'FROM\s+"?([\w$]+)"?\."?([\w$]+)"?', re.IGNORECASE)
@@ -200,17 +203,30 @@ def run_query(
         raise QueryFailed(reason, transient=_failed_for_now(execution, reason))
 
     columns: list[str] = []
+    types: tuple[str, ...] = ()
     rows: list[list[str | None]] = []
     pages = athena.get_paginator("get_query_results").paginate(QueryExecutionId=execution_id)
     for number, page in enumerate(pages):
         if number == 0:
-            columns = [c["Name"] for c in page["ResultSet"]["ResultSetMetadata"]["ColumnInfo"]]
+            info = page["ResultSet"]["ResultSetMetadata"]["ColumnInfo"]
+            columns = [c["Name"] for c in info]
+            types = tuple(_type(c) for c in info)
         # For SELECT results the first row of the first page repeats the column names.
         for row in page["ResultSet"]["Rows"][1 if number == 0 else 0 :]:
             if len(rows) >= max_rows:
-                return cut(QueryResult(columns, rows, scanned, truncated=True), sql, whole)
+                return cut(
+                    QueryResult(columns, rows, scanned, truncated=True, types=types), sql, whole
+                )
             rows.append([cell.get("VarCharValue") for cell in row["Data"]])
-    return QueryResult(columns, rows, scanned)
+    return QueryResult(columns, rows, scanned, types=types)
+
+
+def _type(info: dict) -> str:
+    """A column's type from Athena's metadata: decimal with its precision and scale."""
+    kind = str(info.get("Type", "")).lower()
+    if kind == "decimal" and "Scale" in info:
+        return f"decimal({info.get('Precision', 38)},{info['Scale']})"
+    return kind
 
 
 def retrying(query: Callable[[str], QueryResult]) -> Callable[[str], QueryResult]:

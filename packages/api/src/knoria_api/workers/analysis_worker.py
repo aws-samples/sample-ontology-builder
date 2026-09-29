@@ -183,6 +183,10 @@ def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
         "ontop_matched": report.ontop_matched if ontop else None,
         "direct_matched": report.direct_matched,
         "cascade_matched": report.cascade_matched,
+        "matched_v2": report.matched_v2,
+        "ontop_matched_v2": report.ontop_matched_v2 if ontop else None,
+        "direct_matched_v2": report.direct_matched_v2,
+        "flipped_v2": report.flipped_v2,
         "by_path": report.by_path,
         "scored": report.scored,
         "gold_by": report.gold_by,
@@ -443,6 +447,7 @@ def _source_query(event: dict[str, Any]) -> dict[str, Any]:
         "rows": result.rows,
         "scanned_bytes": result.scanned_bytes,
         "truncated": result.truncated,
+        "types": list(result.types),
     }
 
 

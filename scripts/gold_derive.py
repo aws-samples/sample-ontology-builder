@@ -1,0 +1,297 @@
+"""Gold written without seeing the system's answers, twice, blind to each other (finding 5).
+
+    uv run python scripts/gold_derive.py derive --snapshot S.json --cases Q.jsonl --out DIR
+        [--model-a ID] [--model-b ID] [--limit N]
+    uv run python scripts/gold_derive.py agree --derived DIR/derived.jsonl --project P --out DIR
+
+`derive` asks two writers for each question's gold SQL; neither sees any path's SQL, any
+answer, or the gold written before:
+- A, definition first: the knowledge as published (the catalog the SQL the model writes
+  reads: tables, columns, the rules as SQL, the metrics as SQL, the users' terms);
+- B, schema first, another model: the raw catalog alone (names, types, partitions, a few
+  sampled values), the terms and rules a person supplied or confirmed, and nothing the
+  analysis inferred (no metric SQL, no rule a person did not confirm): so A = B also
+  checks the knowledge, and a case where they differ and B is right is a defect of it.
+Both read the definitions of meaning (docs/COMPILER-DESIGN.md §2.3). The sampling
+setting is the model's own (the models refuse `temperature`); each prompt's digest and
+each model id are kept with its SQL.
+
+`agree` runs both SQLs where the project's data lives (the deployed worker's source
+query, read-only, within the question's scan cap) and compares them by type
+(evaluate.compare_results, a top N with its ties): the same result is gold
+(gold_by "derived:2-blind"); another goes to review.jsonl, unscored until a person
+resolves it (the user; the list names the first row they differ in). Questions, SQL
+and results stay in DIR (docs/local or /tmp): they name the customer's tables.
+"""
+
+import argparse
+import hashlib
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+MODEL_A = "global.anthropic.claude-sonnet-5"
+MODEL_B = "global.anthropic.claude-opus-5-5"
+
+COMMON = """You write the gold SQL for an evaluation: the one query whose result is the
+correct answer to a business question over an Athena (Trino) data warehouse. Answer
+only through the `record_gold` tool.
+- One read-only SELECT, Trino dialect, tables as database.table.
+- Follow the definitions of meaning given (DEFINITIONS): empty groups, NULL against 0,
+  predicates on NULL, the order rules apply in, and how periods read partitions.
+- Relative dates ("7월", "지난주") resolve against the newest date the data holds (each
+  table's `newest`), not today: the year is the newest data's, and a period that runs
+  past the newest data is read up to it. A question with no period reads as the
+  definitions say for a question with no period.
+- ORDER BY and LIMIT only when the question asks for an order or a top N.
+- Say every assumption you made in `assumptions` (Korean), and set answerable=false if
+  the schema cannot answer the question."""
+
+A = (
+    COMMON
+    + """
+You are given the published knowledge of the warehouse: each table's columns, its row
+rules as SQL conditions (always apply them), its published metrics as SQL (a metric the
+question names is computed as its SQL says), and the users' terms."""
+)
+
+B = (
+    COMMON
+    + """
+You are given the raw schema only: tables, column names and types, dated partitions and
+a few sampled values, the users' own terms and the row rules a person confirmed. Decide
+from the names, the types and the values what the question means; apply only the rules
+given."""
+)
+
+
+def _definitions() -> str:
+    text = (ROOT / "docs" / "COMPILER-DESIGN.md").read_text(encoding="utf-8")
+    start = text.index("### 2.3")
+    return text[start : text.index("### 2.4", start)]
+
+
+def published(snapshot: Any) -> dict[str, Any]:
+    """What writer A reads: the catalog the SQL the model writes reads."""
+    from knoria_core.query.direct import catalog
+
+    return catalog(snapshot)
+
+
+def raw(snapshot: Any) -> dict[str, Any]:
+    """What writer B reads: nothing the analysis inferred."""
+    tables = []
+    for t in snapshot.tables:
+        confirmed = [
+            f"{c.name} != {c.excludes_rows_when!r} (NULL kept)"
+            for c in t.columns
+            if c.excludes_rows_when is not None and c.exclusion_scope is not None
+        ]
+        tables.append(
+            {
+                "table": f"{t.database}.{t.name}",
+                "columns": [
+                    {
+                        "name": c.name,
+                        "type": c.type,
+                        **({"values": c.values[:5]} if c.values else {}),
+                    }
+                    for c in t.columns
+                ],
+                **({"partitions": t.temporal_partition_keys} if t.temporal_partition_keys else {}),
+                **({"newest": t.latest_partition} if t.latest_partition else {}),
+                **({"confirmed_rules": confirmed} if confirmed else {}),
+            }
+        )
+    terms = [{"term": t.term, "meaning": t.meaning} for t in snapshot.terms]
+    return {"tables": tables, "terms": terms}
+
+
+TOOL = {
+    "toolSpec": {
+        "name": "record_gold",
+        "description": "Record the gold SQL, or why the question cannot be answered.",
+        "inputSchema": {
+            "json": {
+                "type": "object",
+                "properties": {
+                    "answerable": {"type": "boolean"},
+                    "sql": {"type": "string"},
+                    "assumptions": {"type": "string"},
+                },
+                "required": ["answerable"],
+            }
+        },
+    }
+}
+
+
+def write(
+    client: Any, model: str, system: str, context: dict[str, Any], question: str, today: str
+) -> dict[str, Any]:
+    from knoria_core.query.evaluate import NotReadOnly, read_only_tables
+
+    request = {
+        "modelId": model,
+        "system": [
+            {"text": system},
+            {"text": "DEFINITIONS\n" + _definitions()},
+            {"text": "CATALOG " + json.dumps(context, ensure_ascii=False)},
+        ],
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"text": json.dumps({"today": today, "question": question}, ensure_ascii=False)}
+                ],
+            }
+        ],
+        "toolConfig": {"tools": [TOOL], "toolChoice": {"tool": {"name": "record_gold"}}},
+        "inferenceConfig": {"maxTokens": 4000},
+    }
+    response = client.converse(**request)
+    blocks = response["output"]["message"]["content"]
+    found = next((b["toolUse"]["input"] for b in blocks if "toolUse" in b), None) or {}
+    sql = (found.get("sql") or "").strip()
+    problem = ""
+    if found.get("answerable") and sql:
+        try:
+            read_only_tables(sql)
+        except NotReadOnly as error:
+            problem = str(error)[:200]
+    return {
+        "answerable": bool(found.get("answerable")),
+        "sql": sql,
+        "assumptions": found.get("assumptions", ""),
+        "problem": problem,
+    }
+
+
+def digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def derive(args: argparse.Namespace) -> int:
+    import boto3
+    from botocore.config import Config
+
+    from knoria_core.knowledge.model import KnowledgeSnapshot
+
+    snapshot = KnowledgeSnapshot.model_validate_json(Path(args.snapshot).read_text())
+    cases = [json.loads(line) for line in Path(args.cases).read_text().splitlines() if line.strip()]
+    cases = cases[: args.limit] if args.limit else cases
+    client = boto3.Session().client(
+        "bedrock-runtime",
+        config=Config(read_timeout=300, retries={"max_attempts": 8, "mode": "adaptive"}),
+    )
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    seen_a, seen_b = published(snapshot), raw(snapshot)
+    with (out / "derived.jsonl").open("w", encoding="utf-8") as found:
+        for case in cases:
+            today = case.get("as_of") or args.today
+            a = write(client, args.model_a, A, seen_a, case["question"], today)
+            b = write(client, args.model_b, B, seen_b, case["question"], today)
+            line = {
+                "id": case["id"],
+                "question": case["question"],
+                "today": today,
+                "a": {**a, "model": args.model_a, "prompt": digest(A + json.dumps(seen_a))},
+                "b": {**b, "model": args.model_b, "prompt": digest(B + json.dumps(seen_b))},
+            }
+            found.write(json.dumps(line, ensure_ascii=False) + "\n")
+            print(case["id"], "A" if a["sql"] else "-", "B" if b["sql"] else "-", flush=True)
+    return 0
+
+
+def agree(args: argparse.Namespace) -> int:
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from knoria_ops import deployed_function, invoke, load_deployed_settings
+
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.query.evaluate import compare_results, tie_query
+
+    load_deployed_settings()
+    worker = deployed_function("AnalysisWorker")
+
+    def run(sql: str, source: str) -> QueryResult | str:
+        body = invoke(
+            worker,
+            {"action": "source_query", "project_id": args.project, "source_id": source, "sql": sql},
+        )
+        if "failed" in body:
+            return str(body["failed"])
+        return QueryResult(
+            body["columns"], body["rows"], body["scanned_bytes"], types=tuple(body.get("types", ()))
+        )
+
+    out = Path(args.out)
+    gold, review = [], []
+    for line in Path(args.derived).read_text().splitlines():
+        case = json.loads(line)
+        a, b = case["a"], case["b"]
+        if not (a["sql"] and b["sql"]):
+            review.append({**case, "why": "a writer found it not answerable"})
+            continue
+        found_a, found_b = run(a["sql"], args.source), run(b["sql"], args.source)
+        if isinstance(found_a, str) or isinstance(found_b, str):
+            review.append(
+                {
+                    **case,
+                    "why": f"did not run: {found_a if isinstance(found_a, str) else found_b}"[:300],
+                }
+            )
+            continue
+        ranked = tie_query(a["sql"])
+        ties = run(ranked, args.source) if ranked else None
+        verdict = compare_results(
+            found_a,
+            found_b,
+            ordered=ranked is not None,
+            ties=ties if isinstance(ties, QueryResult) else None,
+        )
+        if verdict.match:
+            gold.append(
+                {
+                    "id": case["id"],
+                    "question": case["question"],
+                    "gold_sql": a["sql"],
+                    "gold_by": "derived:2-blind",
+                    "as_of": case["today"],
+                    "notes": f"A {a['model']} / B {b['model']} agree",
+                }
+            )
+        else:
+            review.append({**case, "why": verdict.reason})
+    (out / "gold.jsonl").write_text("".join(json.dumps(g, ensure_ascii=False) + "\n" for g in gold))
+    (out / "review.jsonl").write_text(
+        "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in review)
+    )
+    print(f"gold {len(gold)}, review {len(review)}")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    deriving = commands.add_parser("derive")
+    deriving.add_argument("--snapshot", required=True)
+    deriving.add_argument("--cases", required=True)
+    deriving.add_argument("--out", required=True)
+    deriving.add_argument("--model-a", default=MODEL_A)
+    deriving.add_argument("--model-b", default=MODEL_B)
+    deriving.add_argument("--limit", type=int)
+    deriving.add_argument("--today", default="2026-09-28")
+    agreeing = commands.add_parser("agree")
+    agreeing.add_argument("--derived", required=True)
+    agreeing.add_argument("--project", required=True)
+    agreeing.add_argument("--source", required=True)
+    agreeing.add_argument("--out", required=True)
+    args = parser.parse_args()
+    return derive(args) if args.command == "derive" else agree(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
