@@ -33,6 +33,7 @@ from knoria_api.deadlines import START_FAILED
 from knoria_api.knowledge_store import (
     InMemoryKnowledgeRepository,
     KnowledgeRepository,
+    VersionConflict,
     discard_version,
     load_snapshot,
     next_version,
@@ -230,6 +231,10 @@ def worker_query(function_name: str, max_scanned_bytes: int | None = None) -> Qu
     return factory
 
 
+# How many times a publish is merged over a newer active version before the run fails.
+PUBLISH_TRIES = 3
+
+
 @dataclass
 class Pipeline:
     runs: AnalysisRepository
@@ -414,12 +419,10 @@ class Pipeline:
             )
             for i in ids
         }
-        active = self.knowledge.active(run.project_id)
-        # After every version: a candidate may wait above the active one.
-        number = next_version(self.knowledge, run.project_id)
         fresh = assemble(
             project_id=run.project_id,
-            version=number,
+            # Numbered again when it is published over the active version (below).
+            version=next_version(self.knowledge, run.project_id),
             source_id=run.source_id,
             run_id=run.id,
             catalog=catalog,
@@ -450,30 +453,50 @@ class Pipeline:
             semantics_budget,
         )
         fresh = verify_identities(verify_exclusions(fresh, query), query)
-        previous = load_snapshot(self.artifacts, active) if active else None
-        snapshot = replace_source(previous, fresh, run.source_id)
-        # People's corrections come after the analysis: they win where both speak.
-        snapshot, skipped = replay(snapshot)
-        # What the analysis did not verify itself (a published metric it kept, an edit
-        # that redefined one) is checked against the tables as they now are.
-        snapshot = verify_changed(snapshot, fresh, planned)
-        # What the engine turned away holds what the active version found for it.
-        snapshot = carry_unverified(snapshot, previous)
-        unverified = unverified_counts(snapshot, {t.id for t in fresh.tables})
+        # Published over the version active when it is published, not the one active when
+        # the run began: an edit applied while it verified (minutes of the source's
+        # queries) makes a newer active version, which is read again and the analysis
+        # merged over it, its edits replayed. What was verified is not asked again.
+        for attempt in range(PUBLISH_TRIES):
+            active = self.knowledge.active(run.project_id)
+            # After every version: a candidate may wait above the active one.
+            number = next_version(self.knowledge, run.project_id)
+            previous = load_snapshot(self.artifacts, active) if active else None
+            snapshot = replace_source(
+                previous, fresh.model_copy(update={"version": number}), run.source_id
+            )
+            # People's corrections come after the analysis: they win where both speak.
+            snapshot, skipped = replay(snapshot)
+            # What the analysis did not verify itself (a published metric it kept, an edit
+            # that redefined one) is checked against the tables as they now are.
+            snapshot = verify_changed(snapshot, fresh, planned)
+            # What the engine turned away holds what the active version found for it.
+            snapshot = carry_unverified(snapshot, previous)
+            unverified = unverified_counts(snapshot, {t.id for t in fresh.tables})
+            # A label that names metrics of different semantics: distinct labels proposed.
+            snapshot = propose_labels(snapshot, run.id)
+            try:
+                version = publish_version(
+                    self.artifacts,
+                    self.knowledge,
+                    snapshot,
+                    origin=run.id,
+                    applied="automatic",
+                    replaces=active.version if active else None,
+                    # The first knowledge of a project has nothing to be a candidate beside.
+                    candidate=run.candidate and active is not None,
+                )
+            except VersionConflict:
+                if attempt + 1 == PUBLISH_TRIES:
+                    raise
+                log.warning(
+                    "publish.rebased %s",
+                    json.dumps({"run": run.id, "over": active.version if active else None}),
+                )
+                continue
+            break
         if unverified:
             log.warning("verify.unverified %s", json.dumps(unverified, sort_keys=True))
-        # A label that names metrics of different semantics: distinct labels proposed.
-        snapshot = propose_labels(snapshot, run.id)
-        version = publish_version(
-            self.artifacts,
-            self.knowledge,
-            snapshot,
-            origin=run.id,
-            applied="automatic",
-            replaces=active.version if active else None,
-            # The first knowledge of a project has nothing to be a candidate beside.
-            candidate=run.candidate and active is not None,
-        )
         if version.status == "candidate":
             self._supersede(run, version.version)
         # A republish moves the run's version too, so its record names what is active;
