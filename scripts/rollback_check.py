@@ -28,6 +28,7 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = "project-rollback"
@@ -137,7 +138,7 @@ def _notes() -> list[Any]:
 
 
 def _snapshot() -> Any:
-    from knoria_core.analysis.interpret import Filter
+    from knoria_core.analysis.interpret import ColumnRole, Filter, TableRole
     from knoria_core.knowledge.model import (
         CodeDomain,
         ColumnKnowledge,
@@ -155,10 +156,10 @@ def _snapshot() -> Any:
         UnconfirmedPair,
     )
 
-    def column(name: str, type_: str, role: str, **more: Any) -> ColumnKnowledge:
+    def column(name: str, type_: str, role: ColumnRole, **more: Any) -> ColumnKnowledge:
         return ColumnKnowledge(name=name, type=type_, role=role, label=name, **more)
 
-    def table(name: str, role: str, columns: list[ColumnKnowledge], **more: Any) -> Any:
+    def table(name: str, role: TableRole, columns: list[ColumnKnowledge], **more: Any) -> Any:
         return TableKnowledge(
             id=f"game.{name}",
             source_id=SOURCE,
@@ -485,6 +486,7 @@ def _write() -> dict[str, Any]:
     from knoria_core.analysis.link import Axis, Evidence, Measurement, Pair, Relationship
     from knoria_core.analysis.profile import ColumnProfile, TableProfile, ValueCount
     from knoria_core.knowledge.edit import (
+        Change,
         ColumnUpdate,
         MetricUpdate,
         ProposalAccept,
@@ -589,7 +591,7 @@ def _write() -> dict[str, Any]:
         added_by=USER,
         added_at=AT,
     )
-    changes = [
+    changes: list[Change] = [
         MetricUpdate(metric="game.payments.payers", label="결제자 수", clear_divide_by=True),
         ColumnUpdate(table="game.payments", column="channel", declined_no_value_marker="-"),
         TermAdd(term=term),
@@ -865,8 +867,8 @@ def _write() -> dict[str, Any]:
             return {t: m["date"] for t, m in measured.items() if "date" in m}
         return {t: measured.get(t, {}) for t in args[1]}
 
-    runner._measure_newest = measure  # type: ignore[method-assign]
-    newest = runner.with_newest(PROJECT, load_snapshot(artifacts, active))
+    with mock.patch.object(runner, "_measure_newest", measure):
+        newest = runner.with_newest(PROJECT, load_snapshot(artifacts, active))
     newest_dates = {t.id: t.newest_date for t in newest.tables if t.newest_date}
 
     return {
@@ -934,7 +936,8 @@ def _stored(sk: str, attribute: str) -> str:
     item = boto3.client("dynamodb").get_item(
         TableName=TABLE, Key={"PK": {"S": f"PROJECT#{PROJECT}"}, "SK": {"S": sk}}
     )["Item"]
-    return item[attribute]["S"]
+    value: str = item[attribute]["S"]
+    return value
 
 
 def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
@@ -1113,8 +1116,14 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         runner = object.__new__(QuestionRunner)
         runner.artifacts = artifacts
         measured: list[Any] = []
-        runner._measure_newest = lambda *a: measured.append(a) or {}  # type: ignore[method-assign]
-        got = runner.with_newest(PROJECT, load_snapshot(artifacts, active))
+
+        def measure(*args: Any) -> dict[str, Any]:
+            measured.append(args)
+            return {}
+
+        # create: set on a release without it, as an assignment would be.
+        with mock.patch.object(runner, "_measure_newest", measure, create=True):
+            got = runner.with_newest(PROJECT, load_snapshot(artifacts, active))
         dates = {t.id: t.newest_date for t in got.tables if t.newest_date}
         if dates == written["newest"]:
             return "read as written"
@@ -1163,19 +1172,19 @@ def _read(out: Path, tree: Path) -> None:
                 results.append({"object": name, "ok": True, "detail": read()})
             except Exception as error:  # every object is reported, the failures with why
                 last = traceback.extract_tb(error.__traceback__)[-1]
-                where = f"{Path(last.filename).name}:{last.lineno}"
+                failed_at = f"{Path(last.filename).name}:{last.lineno}"
                 message = " ".join(str(error).split())[:300]
                 results.append(
                     {
                         "object": name,
                         "ok": False,
-                        "detail": f"{type(error).__name__} at {where}: {message}",
+                        "detail": f"{type(error).__name__} at {failed_at}: {message}",
                     }
                 )
     from knoria_core.query.notes import CODES
 
-    read = {"codes": sorted(CODES), "results": results}
-    (out / "read.json").write_text(json.dumps(read, ensure_ascii=False, indent=1))
+    report = {"codes": sorted(CODES), "results": results}
+    (out / "read.json").write_text(json.dumps(report, ensure_ascii=False, indent=1))
 
 
 # The check.

@@ -12,6 +12,7 @@ made from: a candidate over the version it was made from (nothing published sinc
 missing from it), or back from a version to the one it was made from (a rollback).
 """
 
+import builtins
 import json
 import logging
 from collections.abc import Sequence
@@ -108,7 +109,7 @@ class KnowledgeRepository(Protocol):
     def activate(self, version: KnowledgeVersion, replaces: int | None) -> None:
         """Point at `version` if the active version is still `replaces`."""
 
-    def list(self, project_id: str) -> list[KnowledgeVersion]: ...
+    def list(self, project_id: str) -> builtins.list[KnowledgeVersion]: ...
 
 
 def version_prefix(project_id: str, version: int) -> str:
@@ -176,7 +177,7 @@ class InMemoryKnowledgeRepository:
             raise VersionConflict(version.project_id)
         self._active[version.project_id] = version.version
 
-    def list(self, project_id: str) -> list[KnowledgeVersion]:
+    def list(self, project_id: str) -> builtins.list[KnowledgeVersion]:
         return sorted(
             (v for (p, _), v in self._versions.items() if p == project_id),
             key=lambda v: v.version,
@@ -237,7 +238,7 @@ class DynamoKnowledgeRepository:
         except self._table.meta.client.exceptions.ConditionalCheckFailedException as error:
             raise VersionConflict(version.project_id) from error
 
-    def list(self, project_id: str) -> list[KnowledgeVersion]:
+    def list(self, project_id: str) -> builtins.list[KnowledgeVersion]:
         items = self._table.query(
             KeyConditionExpression=Key("PK").eq(f"PROJECT#{project_id}")
             & Key("SK").begins_with("KNOWLEDGE#v")

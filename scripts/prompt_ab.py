@@ -50,10 +50,15 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import sqlglot
 from sqlglot import exp
+
+if TYPE_CHECKING:
+    # Imported where they run: a base's core is not this tree's.
+    from knoria_core.knowledge.model import KnowledgeSnapshot
+    from knoria_core.query.spec import QuerySpec
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = "packages/core/src"
@@ -240,13 +245,13 @@ def intent_choice(spec: Any) -> tuple[list[str], list[str]]:
     return sorted(choice), sorted(tables)
 
 
-def _modal(runs: list[dict]) -> tuple[str, ...] | None:
+def _modal(runs: list[dict[str, Any]]) -> tuple[str, ...] | None:
     found = Counter(tuple(r["detail"].get("choice") or ()) for r in runs if "choice" in r["detail"])
     return found.most_common(1)[0][0] if found else None
 
 
 def choices(
-    base: list[dict], candidate: list[dict], expected: dict[str, list[str]]
+    base: list[dict[str, Any]], candidate: list[dict[str, Any]], expected: dict[str, list[str]]
 ) -> dict[str, Any]:
     """How the candidate's choices moved from the base's most common one, per case. Where
     the tables a right answer reads are known (`expected`, from the gold SQL), a moved run
@@ -351,7 +356,7 @@ def sparql_tables(sparql: str) -> list[str]:
     return sorted({f"{db}.{name}" for db, name in _IRI_TABLE.findall(sparql)})
 
 
-def report_runs(reports: list[dict]) -> tuple[list[dict], dict[str, list[str]]]:
+def report_runs(reports: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, list[str]]]:
     """Evaluation reports' QuerySpecs as runs of the intent path (their choice), and the
     tables each case's gold SQL reads."""
     from knoria_core.query.spec import QuerySpec
@@ -395,7 +400,9 @@ def report_runs(reports: list[dict]) -> tuple[list[dict], dict[str, list[str]]]:
     return runs, expected
 
 
-def report_choices(before: list[dict], after: list[dict], path: str = "intent") -> dict[str, Any]:
+def report_choices(
+    before: list[dict[str, Any]], after: list[dict[str, Any]], path: str = "intent"
+) -> dict[str, Any]:
     """How two releases' evaluations chose (the specs' figures, or the tables the SPARQL
     reads), on real runs, each judged against the tables its gold reads."""
     base, expected = report_runs(before)
@@ -522,10 +529,12 @@ class Inputs:
         return self.questions
 
 
-def read_cases(cases: Path, questions: Path | None = None, limit: int | None = None) -> dict:
+def read_cases(
+    cases: Path, questions: Path | None = None, limit: int | None = None
+) -> dict[str, Any]:
     """The fixture's cases, its questions replaced by eval questions (JSONL with
     `question`, and `id`) when given; at most `limit` questions."""
-    found = json.loads(cases.read_text(encoding="utf-8"))
+    found: dict[str, Any] = json.loads(cases.read_text(encoding="utf-8"))
     if questions is not None:
         lines = [json.loads(line) for line in questions.read_text(encoding="utf-8").splitlines()]
         found["questions"] = [
@@ -645,7 +654,7 @@ def request(path: str, case: dict[str, Any], inputs: Inputs) -> dict[str, Any]:
     return recorder.calls[0]
 
 
-def requests(inputs: Inputs, paths: tuple[str, ...] | list[str]) -> dict[str, list[dict]]:
+def requests(inputs: Inputs, paths: tuple[str, ...] | list[str]) -> dict[str, list[dict[str, Any]]]:
     return {p: [request(p, c, inputs) for c in inputs.cases(p)] for p in paths}
 
 
@@ -663,7 +672,9 @@ def _partitioned(snapshot: Any) -> dict[str, str]:
     }
 
 
-def _read_intent(case: dict, response: dict, inputs: Inputs, model: str, out: dict) -> None:
+def _read_intent(
+    case: dict[str, Any], response: dict[str, Any], inputs: Inputs, model: str, out: dict[str, Any]
+) -> None:
     from knoria_core.query import intent
     from knoria_core.query.compiler import compile_spec
 
@@ -701,7 +712,7 @@ def _read_intent(case: dict, response: dict, inputs: Inputs, model: str, out: di
         from knoria_core.query.settle import settle
     except ImportError:  # a base from before specs were settled
 
-        def settle(_: Any, spec: Any) -> Any:
+        def settle(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
             return spec
 
     try:
@@ -711,7 +722,9 @@ def _read_intent(case: dict, response: dict, inputs: Inputs, model: str, out: di
         out["detail"]["compile_error"] = str(error)[:400]
 
 
-def _read_direct(case: dict, response: dict, inputs: Inputs, model: str, out: dict) -> None:
+def _read_direct(
+    case: dict[str, Any], response: dict[str, Any], inputs: Inputs, model: str, out: dict[str, Any]
+) -> None:
     from knoria_core.query import direct
 
     try:
@@ -745,7 +758,9 @@ def _read_direct(case: dict, response: dict, inputs: Inputs, model: str, out: di
     out["detail"] |= {"newest_only": pinned, "unknown_names": unknown}
 
 
-def _read_sparql(case: dict, response: dict, inputs: Inputs, model: str, out: dict) -> None:
+def _read_sparql(
+    case: dict[str, Any], response: dict[str, Any], inputs: Inputs, model: str, out: dict[str, Any]
+) -> None:
     from rdflib.plugins.sparql import prepareQuery
 
     from knoria_core.query import sparql
@@ -773,7 +788,9 @@ def _read_sparql(case: dict, response: dict, inputs: Inputs, model: str, out: di
         out["detail"]["error"] = str(error)[:400]
 
 
-def _read_review(case: dict, response: dict, inputs: Inputs, model: str, out: dict) -> None:
+def _read_review(
+    case: dict[str, Any], response: dict[str, Any], inputs: Inputs, model: str, out: dict[str, Any]
+) -> None:
     from knoria_core.query import review
 
     if _tool_input(response) is None:
@@ -796,7 +813,9 @@ def _read_review(case: dict, response: dict, inputs: Inputs, model: str, out: di
     out["detail"]["problem"] = found.problem
 
 
-def _read_interpret(case: dict, response: dict, inputs: Inputs, model: str, out: dict) -> None:
+def _read_interpret(
+    case: dict[str, Any], response: dict[str, Any], inputs: Inputs, model: str, out: dict[str, Any]
+) -> None:
     from knoria_core.analysis import interpret
 
     table, profile = _interpreted(case)
@@ -816,7 +835,9 @@ def _read_interpret(case: dict, response: dict, inputs: Inputs, model: str, out:
     out["detail"] |= {"label": meaning.label, "unnamed": empty, "described": described}
 
 
-READERS: dict[str, Callable[[dict, dict, Inputs, str, dict], None]] = {
+READERS: dict[
+    str, Callable[[dict[str, Any], dict[str, Any], Inputs, str, dict[str, Any]], None]
+] = {
     "intent": _read_intent,
     "direct": _read_direct,
     "sparql": _read_sparql,
@@ -864,7 +885,7 @@ def measure(
         for run in range(runs)
     ]
 
-    def one(job: tuple[str, dict, int, dict]) -> dict[str, Any]:
+    def one(job: tuple[str, dict[str, Any], int, dict[str, Any]]) -> dict[str, Any]:
         path, case, run, sent = job
         head = {"path": path, "case": case.get("id", ""), "run": run}
         try:
@@ -931,7 +952,9 @@ class Side:
     core: Path
 
 
-def run_sides(sides: list[Side], mode: str, common: list[str], folder: Path) -> dict[str, dict]:
+def run_sides(
+    sides: list[Side], mode: str, common: list[str], folder: Path
+) -> dict[str, dict[str, Any]]:
     """The worker on each side at once; each side's JSON output."""
     started = {}
     for side in sides:
@@ -981,13 +1004,19 @@ def staged_changes(root: Path = ROOT) -> dict[str, str]:
     return detect("HEAD", git("write-tree", root=root), root)
 
 
-def totals(path: str, base: list[dict], candidate: list[dict]) -> dict[str, Any]:
+def totals(
+    path: str, base: list[dict[str, Any]], candidate: list[dict[str, Any]]
+) -> dict[str, Any]:
     metrics = BAD[path] + INFO[path]
 
-    def summed(runs: list[dict]) -> dict[str, int]:
+    def summed(runs: list[dict[str, Any]]) -> dict[str, int]:
         return {m: sum(int(r.get(m, 0)) for r in runs) for m in metrics}
 
-    found = {"runs": len(candidate), "base": summed(base), "candidate": summed(candidate)}
+    found: dict[str, Any] = {
+        "runs": len(candidate),
+        "base": summed(base),
+        "candidate": summed(candidate),
+    }
     if path == "interpret":
         found["base"]["role_changes"], found["candidate"]["role_changes"] = role_changes(
             base, candidate
@@ -1099,8 +1128,8 @@ def main() -> int:
         print(f"verdict: {'WORSE' if bad else 'OK'}" + (f" ({'; '.join(reasons)})" if bad else ""))
         return 1 if bad else 0
     if args.detect_only:
-        changed = detect(git("merge-base", args.base, "HEAD"))
-        print(f"requests changed: {', '.join(changed) or 'none'}")
+        detected = detect(git("merge-base", args.base, "HEAD"))
+        print(f"requests changed: {', '.join(detected) or 'none'}")
         return 0
     if bool(args.snapshot) != bool(args.cases):
         parser.error("--snapshot and --cases go together")

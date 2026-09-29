@@ -3,6 +3,7 @@
 A capture never overwrites an earlier one; the source points at its latest catalog.
 """
 
+import builtins
 from datetime import datetime
 from typing import Any, Literal, Protocol
 
@@ -63,7 +64,7 @@ class Source(BaseModel):
 class SourceRepository(Protocol):
     def put(self, source: Source) -> None: ...
     def get(self, project_id: str, source_id: str) -> Source | None: ...
-    def list(self, project_id: str) -> list[Source]: ...
+    def list(self, project_id: str) -> builtins.list[Source]: ...
 
 
 def save_catalog(store: ArtifactStore, key: str, catalog: Catalog) -> None:
@@ -89,7 +90,7 @@ class InMemorySourceRepository:
     def get(self, project_id: str, source_id: str) -> Source | None:
         return self._items.get((project_id, source_id))
 
-    def list(self, project_id: str) -> list[Source]:
+    def list(self, project_id: str) -> builtins.list[Source]:
         return [s for (p, _), s in self._items.items() if p == project_id]
 
 
@@ -112,12 +113,12 @@ class DynamoSourceRepository:
         ).get("Item")
         return Source.model_validate_json(item["source"]) if item else None
 
-    def list(self, project_id: str) -> list[Source]:
+    def list(self, project_id: str) -> builtins.list[Source]:
         query: dict[str, Any] = {
             "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
             & Key("SK").begins_with("SOURCE#")
         }
-        sources: list[Source] = []
+        sources: builtins.list[Source] = []
         while True:
             page = self._table.query(**query)
             sources += [Source.model_validate_json(i["source"]) for i in page["Items"]]

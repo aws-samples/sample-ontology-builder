@@ -2,6 +2,7 @@
 question alike is answered with, when the model writes its SQL. Knowledge grown by use,
 not by code."""
 
+import builtins
 from datetime import datetime
 from typing import Any, Protocol
 
@@ -31,7 +32,7 @@ class VerifiedRepository(Protocol):
     def put(self, verified: VerifiedQuery) -> None: ...
     def get(self, project_id: str, verified_id: str) -> VerifiedQuery | None: ...
     def delete(self, project_id: str, verified_id: str) -> None: ...
-    def list(self, project_id: str) -> list[VerifiedQuery]:
+    def list(self, project_id: str) -> builtins.list[VerifiedQuery]:
         """Newest first."""
 
 
@@ -48,7 +49,7 @@ class InMemoryVerifiedRepository:
     def delete(self, project_id: str, verified_id: str) -> None:
         self._items.pop((project_id, verified_id), None)
 
-    def list(self, project_id: str) -> list[VerifiedQuery]:
+    def list(self, project_id: str) -> builtins.list[VerifiedQuery]:
         mine = [v for (p, _), v in self._items.items() if p == project_id]
         return sorted(mine, key=lambda v: v.confirmed_at, reverse=True)
 
@@ -79,12 +80,12 @@ class DynamoVerifiedRepository:
             Key={"PK": f"PROJECT#{project_id}", "SK": f"VERIFIED#{verified_id}"}
         )
 
-    def list(self, project_id: str) -> list[VerifiedQuery]:
+    def list(self, project_id: str) -> builtins.list[VerifiedQuery]:
         query: dict[str, Any] = {
             "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
             & Key("SK").begins_with("VERIFIED#"),
         }
-        found: list[VerifiedQuery] = []
+        found: builtins.list[VerifiedQuery] = []
         while True:
             page = self._table.query(**query)
             found += [

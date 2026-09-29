@@ -5,6 +5,7 @@ side of the exchange, with every tool result, can outgrow a record and is kept i
 beside the project's other artifacts.
 """
 
+import builtins
 import json
 from datetime import datetime
 from typing import Any, Literal, Protocol
@@ -71,7 +72,7 @@ class KnowledgeChat(BaseModel):
 class ChatRepository(Protocol):
     def put(self, chat: KnowledgeChat) -> None: ...
     def get(self, project_id: str, chat_id: str) -> KnowledgeChat | None: ...
-    def list(self, project_id: str, user: str) -> list[KnowledgeChat]:
+    def list(self, project_id: str, user: str) -> builtins.list[KnowledgeChat]:
         """The user's conversations, newest first."""
 
 
@@ -85,7 +86,7 @@ class InMemoryChatRepository:
     def get(self, project_id: str, chat_id: str) -> KnowledgeChat | None:
         return self._items.get((project_id, chat_id))
 
-    def list(self, project_id: str, user: str) -> list[KnowledgeChat]:
+    def list(self, project_id: str, user: str) -> builtins.list[KnowledgeChat]:
         mine = [c for (p, _), c in self._items.items() if p == project_id and c.started_by == user]
         return sorted(mine, key=lambda c: c.updated_at, reverse=True)
 
@@ -112,13 +113,13 @@ class DynamoChatRepository:
         ).get("Item")
         return KnowledgeChat.model_validate_json(item["chat"], context=STORED) if item else None
 
-    def list(self, project_id: str, user: str) -> list[KnowledgeChat]:
+    def list(self, project_id: str, user: str) -> builtins.list[KnowledgeChat]:
         query: dict[str, Any] = {
             "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
             & Key("SK").begins_with("CHAT#"),
             "FilterExpression": Attr("started_by").eq(user),
         }
-        found: list[KnowledgeChat] = []
+        found: builtins.list[KnowledgeChat] = []
         while True:
             page = self._table.query(**query)
             found += [

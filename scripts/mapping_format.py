@@ -16,7 +16,8 @@ def _constant(tree: Path, name: str) -> object | None:
         if isinstance(node, ast.Assign) and any(
             isinstance(t, ast.Name) and t.id == name for t in node.targets
         ):
-            return ast.literal_eval(node.value)
+            value: object = ast.literal_eval(node.value)
+            return value
     return None
 
 
