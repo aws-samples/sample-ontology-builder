@@ -29,7 +29,7 @@ from knoria_core.knowledge.sql import (
     row_rules,
 )
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
-from knoria_core.query.path import PathAnswer
+from knoria_core.query.path import PathAnswer, types_for
 from knoria_core.query.tooluse import decoded
 from knoria_core.sqltree import Names, render
 from knoria_core.untrusted import BLOCK
@@ -322,6 +322,7 @@ def answer_directly(
                 status="answered",
                 sql=pretty,
                 columns=found.columns,
+                column_types=types_for(found.columns, found.types),
                 rows=found.rows,
                 notes=[
                     *([written.reason] if written.reason else []),

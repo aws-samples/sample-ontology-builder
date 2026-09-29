@@ -3448,6 +3448,14 @@
       "title": "Columns",
       "default": []
      },
+     "column_types": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Column Types",
+      "default": []
+     },
      "rows": {
       "items": {
        "items": {
@@ -8721,6 +8729,14 @@
       },
       "type": "array",
       "title": "Columns",
+      "default": []
+     },
+     "column_types": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Column Types",
       "default": []
      },
      "rows": {
