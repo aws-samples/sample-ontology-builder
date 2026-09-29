@@ -7,8 +7,10 @@ change set for review.
 """
 
 import contextlib
+import hashlib
 import json
 import logging
+import os
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -84,6 +86,9 @@ READ_WORKERS = 8
 # The most pages (segments) a document may have: past it, it is refused by its code
 # before any page is read.
 MOST_PAGES = 300
+# The OCR image the worker's pages are read with (the stack stamps its sources' digest):
+# a page read by another is read again.
+OCR_READER = os.environ.get("KNORIA_OCR_READER", "")
 EXTRACT_WORKERS = 8
 
 READ_PROMPT = """이 페이지 이미지에 쓰인 글을 빠짐없이, 쓰인 그대로 옮겨 적어라.
@@ -244,8 +249,16 @@ class DocumentPipeline:
         document = self._document(event)
         if document.media_type.startswith(("audio/", "video/")):
             raise UnsupportedDocument("음성·영상 문서는 아직 분석하지 못합니다(곧 지원).")
-        prepared = prepare(
-            document.name, document.media_type, self.files.read(original_key(document))
+        original = self.files.read(original_key(document))
+        prepared = prepare(document.name, document.media_type, original)
+        # What a page's text is read of and by: kept while both are the same.
+        reader = "|".join(
+            [
+                hashlib.sha256(original).hexdigest()[:16],
+                self.model_id,
+                hashlib.sha256((READ_PROMPT + BLOCK["text"]).encode()).hexdigest()[:12],
+                OCR_READER,
+            ]
         )
         segments = list(prepared.segments)
         if len(segments) > MOST_PAGES:
@@ -262,7 +275,15 @@ class DocumentPipeline:
             if segment.index in unread:
                 kept = self._segment(document, segment.index)
                 if kept is not None and not kept.unread and kept.text:
-                    continue  # read before: the file does not change, nor its text
+                    if kept.read_by == reader:
+                        continue  # read of this file by this reader: kept
+                    same_file = kept.read_by.split("|")[0] == reader.split("|")[0]
+                    said = {
+                        "document": document.id,
+                        "page": segment.index,
+                        "reason": "reader_changed" if same_file else "file_changed",
+                    }
+                    log.info("document.page_reread %s", json.dumps(said))
                 segment = segment.model_copy(update={"unread": True})
             save_segment(self.files, document.project_id, document.id, segment)
         return {
@@ -271,6 +292,7 @@ class DocumentPipeline:
             "version": (document.analysis_version or 0) + 1,
             "unread": [i for i in sorted(unread) if (s := self._segment(document, i)) and s.unread],
             "segments": len(segments),
+            "reader": reader,
         }
 
     def _segment(self, document: Document, index: int) -> Segment | None:
@@ -292,7 +314,12 @@ class DocumentPipeline:
         image = self.files.read(segment.image_key) if segment.image_key else b""
         text = read(image, "\n".join(line for _, line in detected))
         done = segment.model_copy(
-            update={"text": text, "blocks": align(text, detected), "unread": False}
+            update={
+                "text": text,
+                "blocks": align(text, detected),
+                "unread": False,
+                "read_by": event["reader"],
+            }
         )
         save_segment(self.files, document.project_id, document.id, done)
         return {"index": segment.index, "read": True}
@@ -587,7 +614,12 @@ class DocumentPipeline:
             prepared = self.prepare(ids)
             # As the state machine's ReadPages, one page an item.
             with ThreadPoolExecutor(max_workers=READ_WORKERS) as pool:
-                list(pool.map(lambda i: self.read_page({**ids, "index": i}), prepared["unread"]))
+                list(
+                    pool.map(
+                        lambda i: self.read_page({**ids, "index": i, "reader": prepared["reader"]}),
+                        prepared["unread"],
+                    )
+                )
             cut = self.batches({**ids, **prepared})
             with ThreadPoolExecutor(max_workers=EXTRACT_WORKERS) as pool:
                 list(pool.map(lambda b: self._each({**cut, **b}), cut["batches"]))

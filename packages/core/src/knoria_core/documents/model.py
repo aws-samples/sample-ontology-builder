@@ -97,9 +97,11 @@ class Segment(BaseModel):
     blocks: list[Block] = []
     image_key: str | None = None
     analysis: PageAnalysis | None = None
-    # Its text is yet to be read from its image (a scanned page): read once, on its own
-    # (document_pipeline.read_page), and kept for every analysis after.
+    # Its text is yet to be read from its image (a scanned page): read on its own
+    # (document_pipeline.read_page), and kept while `read_by` (the file's digest and what
+    # read it: the vision model, its prompt, the OCR image) is still the one reading.
     unread: bool = False
+    read_by: str = ""
 
 
 class Evidence(BaseModel):
