@@ -981,7 +981,7 @@ def test_a_scope_naming_data_waits_for_the_knowledge(client, project_id, as_user
     assert nothing.status_code == 200 and nothing.json()["tables"] == []
 
 
-def test_a_query_of_no_table_from_ontop_is_an_empty_answer_not_a_failure():
+def test_a_query_of_no_table_from_ontop_is_proved_empty_and_passed_on():
     from datetime import date
 
     from knoria_api.paths import sparql_path
@@ -1016,7 +1016,9 @@ def test_a_query_of_no_table_from_ontop_is_an_empty_answer_not_a_failure():
         metrics=[],
     )
     got = path("질문", snapshot)
-    assert (got.status, got.message, ran) == ("answered", "Ontop: 빈 결과", [])
+    # Proved empty from the mapping: not an answer of no rows, and passed on.
+    assert (got.status, ran) == ("not_answerable", [])
+    assert got.message.startswith("[ontop.proved_empty]")
 
 
 def test_a_dated_table_is_read_on_its_newest_partition_now_not_when_it_was_analysed(
@@ -1721,3 +1723,46 @@ def test_a_comparison_reads_as_the_answer_paths_read_and_a_cut_result_is_not_com
         stored.model_copy(update={"answer": stored.answer.model_copy(update={"notes": notes})})
     )
     assert compared(3).same_as_answer is None
+
+
+def test_ontops_empty_translation_is_passed_on_but_a_query_finding_no_rows_is_an_answer():
+    from datetime import date
+
+    from knoria_api.paths import sparql_path
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.knowledge.model import KnowledgeSnapshot
+
+    class Model:
+        def converse(self, **_):
+            written = {"answerable": True, "sparql": "SELECT ?x WHERE { ?x a <urn:t> }"}
+            return {
+                "output": {"message": {"content": [{"toolUse": {"input": written}}]}},
+                "usage": {"inputTokens": 1, "outputTokens": 1},
+            }
+
+    snapshot = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at="2026-07-30T00:00:00Z",
+        analysis_runs=[],
+        tables=[],
+        joins=[],
+        code_domains=[],
+        concepts=[],
+        metrics=[],
+    )
+
+    def path(sql):
+        return sparql_path(
+            project_id="p",
+            client=Model(),
+            model_id="m",
+            today=date(2026, 7, 30),
+            translate=lambda *_: {"sql": sql},
+            run_sql=lambda _: lambda *_: QueryResult(["n"], [], 0),
+        )
+
+    proved = path("")("질문", snapshot)
+    assert proved.status == "not_answerable" and proved.message.startswith("[ontop.proved_empty]")
+    ran = path('SELECT count(*) AS "n" FROM dw.t')("질문", snapshot)
+    assert (ran.status, ran.rows) == ("answered", [])

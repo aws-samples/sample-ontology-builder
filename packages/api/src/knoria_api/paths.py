@@ -14,8 +14,16 @@ from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.knowledge.ontop_rows import ExpandError, expand
 from knoria_core.knowledge.sql import row_rules, without_hidden_rules
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
+from knoria_core.query.notes import note, texts
 from knoria_core.query.path import PathAnswer
-from knoria_core.query.sparql import Unreadable, rule_notes, to_sparql, unmapped_namesakes
+from knoria_core.query.sparql import (
+    Unreadable,
+    aggregates_through_unmapped,
+    asked_periods,
+    rule_notes,
+    to_sparql,
+    unmapped_namesakes,
+)
 
 # (project, knowledge version, SPARQL) -> {"sql": ...} or {"error": ...}: Ontop's SQL
 # over that version's mapping.
@@ -29,6 +37,26 @@ def lambda_translator(function_name: str) -> Translate:
         )
 
     return translate
+
+
+# The code a path refusal is counted by (the fallthrough log) and said with.
+PROVED_EMPTY = "ontop.proved_empty"
+
+
+def _proved_empty(sparql: str, tokens: dict[str, int]) -> PathAnswer:
+    """Ontop proved the answer empty from the mapping alone (EMPTY, or a query of no
+    table): the SPARQL asks what no triple holds (a class as a property, a typed date
+    against text). Not answered here; the SQL the model writes takes the question. An
+    answer whose SQL runs and finds no rows stays an answer."""
+    return PathAnswer(
+        status="not_answerable",
+        source=sparql,
+        message=(
+            f"[{PROVED_EMPTY}] Ontop이 매핑만으로 빈 결과를 증명했습니다: "
+            "질의가 그래프에 없는 것을 묻습니다."
+        ),
+        tokens=tokens,
+    )
 
 
 def sparql_path(
@@ -48,12 +76,26 @@ def sparql_path(
             return PathAnswer(status="not_answerable", message=written.reason, tokens=tokens)
         try:
             namesakes = unmapped_namesakes(snapshot, written.sparql)
+            through = aggregates_through_unmapped(snapshot, written.sparql)
+            # What it asks of each dated table's days: the partitions each is read on.
+            asked = asked_periods(snapshot, written.sparql)
         except Unreadable as error:
             # Which figure it computes cannot be told: not answered here, passed on.
             return PathAnswer(
                 status="not_answerable",
                 source=written.sparql,
                 message=f"SPARQL이 계산하는 지표를 읽지 못했습니다: {error}"[:500],
+                tokens=tokens,
+            )
+        if through:
+            # A row of such a table, reached through a join, stands for the rows joined.
+            return PathAnswer(
+                status="not_answerable",
+                source=written.sparql,
+                message=(
+                    f"{', '.join(through)}: 이 경로에서는 조인으로 닿은 행을 세거나 더하지 "
+                    "않습니다(그 테이블의 행이 아니라 조인된 행입니다)."
+                ),
                 tokens=tokens,
             )
         if namesakes:
@@ -76,17 +118,17 @@ def sparql_path(
             )
         sql = translated["sql"]
         if not sql:
-            return PathAnswer(
-                status="answered", source=written.sparql, message="Ontop: 빈 결과", tokens=tokens
-            )
+            # Proved empty from the mapping before any data is read: a query that asks
+            # what the graph cannot hold, not an answer of no rows. Passed on.
+            return _proved_empty(written.sparql, tokens)
         try:
             # Ontop's SQL reads the mapping's relations: each is its table's rows view, the
             # rows its rules keep (knowledge/ontop_rows.py).
-            expanded = expand(sql, snapshot)
+            expanded = expand(sql, snapshot, asked)
             # The same without the rules the person may not see is what their scope is
             # checked against; the rules may read the columns they read, no more.
             hidden = any(row_rules(snapshot, t).hidden for t in expanded.tables)
-            checked = expand(sql, without_hidden_rules(snapshot)).sql if hidden else None
+            checked = expand(sql, without_hidden_rules(snapshot), asked).sql if hidden else None
         except ExpandError as error:
             return PathAnswer(
                 status="failed",
@@ -102,12 +144,7 @@ def sparql_path(
             if not tables:
                 # A query of no table (SELECT 1 AS uselessVariable FROM (SELECT 1) tdummy):
                 # Ontop's way of saying the answer is empty.
-                return PathAnswer(
-                    status="answered",
-                    source=written.sparql,
-                    message="Ontop: 빈 결과",
-                    tokens=tokens,
-                )
+                return _proved_empty(written.sparql, tokens)
             # Where it runs: the source of a table the person reads (a rule may read one
             # they may not).
             where = expanded.tables[0].id if expanded.tables else tables[0]
@@ -129,6 +166,8 @@ def sparql_path(
             notes=[
                 *([written.reason] if written.reason else []),
                 *rule_notes(snapshot, expanded.tables),
+                # How its periods were read, as the compiler says it (period.latest, …).
+                *texts([note(code, **dict(params)) for code, params in expanded.notes]),
             ],
             tokens=tokens,
             scanned_bytes=found.scanned_bytes,

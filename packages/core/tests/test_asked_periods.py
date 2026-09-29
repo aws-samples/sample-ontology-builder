@@ -1,0 +1,76 @@
+"""What a SPARQL asks of a dated table's days, read so that a pin built from it never
+narrows past a row the table gives: only comparisons holding for every such row count
+(a FILTER's && terms over the table's pattern, a triple's fixed value); a bound under
+||, !, NOT EXISTS, MINUS, OPTIONAL, one UNION branch or another subquery, a != or a
+comparison of two variables leaves the table unbounded."""
+
+import pytest
+from test_ontop_joins import SNAPSHOT, _p
+
+from knoria_core.query.sparql import Unreadable, asked_periods
+
+AMT, DT = _p("dw.sales", "amt"), _p("dw.sales", "base_dt")
+READ = f"?r {AMT} ?a . ?r {DT} ?d ."
+
+
+def _asked(body: str, tail: str = "") -> object:
+    return asked_periods(SNAPSHOT, f"SELECT (SUM(?a) AS ?s) WHERE {{ {body} }} {tail}")["dw.sales"]
+
+
+def test_a_conjunctive_filter_bounds_the_table():
+    asked = _asked(f'{READ} FILTER(?d >= "2026-07-28" && ?d < "2026-07-30")')
+    assert asked.bounds == (("base_dt", ">=", "2026-07-28"), ("base_dt", "<", "2026-07-30"))
+    assert not asked.grains
+
+
+def test_a_fixed_value_and_an_in_list_bound_it():
+    assert _asked(f'?r {AMT} ?a . ?r {DT} "2026-07-29" .').bounds == (
+        ("base_dt", "=", "2026-07-29"),
+    )
+    assert _asked(f'{READ} FILTER(?d IN ("2026-07-27", "2026-07-29"))').bounds == (
+        ("base_dt", ">=", "2026-07-27"),
+        ("base_dt", "<=", "2026-07-29"),
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        f'{READ} FILTER(?d < "2026-07-28" || ?d > "2026-07-28")',
+        f'{READ} FILTER(!(?d < "2026-07-28"))',
+        f'{READ} FILTER(?d != "2026-07-28")',
+        f"{READ} ?r {DT} ?e . FILTER(?d < ?e)",
+        f'?r {AMT} ?a . OPTIONAL {{ ?r {DT} ?d FILTER(?d >= "2026-07-28") }}',
+        f'{{ {READ} FILTER(?d >= "2026-07-28") }} UNION {{ {READ} }}',
+        f'?r {AMT} ?a . MINUS {{ ?r {DT} ?d FILTER(?d >= "2026-07-28") }}',
+        f'?r {AMT} ?a . FILTER NOT EXISTS {{ ?r {DT} ?d FILTER(?d >= "2026-07-28") }}',
+        f'?r {AMT} ?a . {{ SELECT ?r WHERE {{ ?r {DT} ?d FILTER(?d >= "2026-07-28") }} }}',
+        READ,
+    ],
+)
+def test_a_bound_not_holding_for_every_row_leaves_the_table_unbounded(body):
+    asked = _asked(body)
+    assert asked.bounds is None
+    # Compared all the same (not a question with no period), but for the table alone.
+    assert asked.compared == (body != READ)
+
+
+def test_a_period_written_as_text_is_compared_without_bounds():
+    asked = _asked(f'{READ} FILTER(SUBSTR(?d, 1, 7) = "2026-07")')
+    assert (asked.bounds, asked.compared) == (None, True)
+
+
+def test_a_filter_over_both_union_branches_bounds_both():
+    body = f'{{ {{ {READ} }} UNION {{ {READ} }} }} FILTER(?d >= "2026-07-28")'
+    assert _asked(body).bounds == (("base_dt", ">=", "2026-07-28"),)
+
+
+def test_a_grain_is_a_group_by_a_date_or_what_is_made_of_one():
+    assert _asked(READ, "GROUP BY ?d").grains == ("base_dt",)
+    assert _asked(f"{READ} BIND(SUBSTR(?d, 1, 7) AS ?m)", "GROUP BY ?m").grains == ("base_dt",)
+    assert not _asked(f"{READ} ?r {_p('dw.sales', 'guid')} ?g", "GROUP BY ?g").grains
+
+
+def test_unreadable_sparql_is_said():
+    with pytest.raises(Unreadable):
+        asked_periods(SNAPSHOT, "SELECT ?a WHERE { ?r ")

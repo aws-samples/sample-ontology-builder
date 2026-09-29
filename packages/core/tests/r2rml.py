@@ -17,7 +17,16 @@ from rdflib import RDF, Graph, Literal, Namespace, URIRef
 from rdflib.namespace import XSD
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.knowledge.ontop_rows import expand, relation_name, relation_schema, rows_view
+from knoria_core.knowledge.ontop_rows import (
+    NEWEST,
+    expand,
+    relation_name,
+    relation_schema,
+    rows_view,
+    via_joins,
+    via_relation_name,
+    via_view,
+)
 from knoria_core.sqltree import render
 
 RR = Namespace("http://www.w3.org/ns/r2rml#")
@@ -34,8 +43,14 @@ def _rows(db: duckdb.DuckDBPyConnection, snapshot: KnowledgeSnapshot, g: Graph, 
     if name is not None:
         schema, relation = (part.strip('"') for part in str(name).split('"."'))
         assert schema == relation_schema(snapshot), name
-        table = next(t for t in snapshot.tables if relation_name(t) == relation)
-        sql = render(rows_view(snapshot, table))
+        via = next((j for j in via_joins(snapshot) if via_relation_name(j) == relation), None)
+        if via is not None:
+            sql = render(via_view(snapshot, via))
+        else:
+            newest = relation.endswith(NEWEST)
+            own = relation.removesuffix(NEWEST) if newest else relation
+            table = next(t for t in snapshot.tables if relation_name(t) == own)
+            sql = render(rows_view(snapshot, table, newest=newest))
     else:
         sql = expand(str(query), snapshot).sql
     found = db.execute(_duck(sql))
