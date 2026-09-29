@@ -1,5 +1,5 @@
 import i18n from '../i18n';
-import { ApiError, authorization, request } from './api';
+import { ApiError, authorization, request, signInAgain } from './api';
 import type { Change } from './knowledge';
 
 // A conversation with the knowledge steward. Mirrors knoria_api/chat_store.py; turns are
@@ -120,6 +120,7 @@ export async function talk(input: TurnInput, onEvent: (event: TurnEvent) => void
       about: input.about ? { kind: input.about.kind, id: input.about.id } : null,
     }),
   });
+  if (response.status === 401) signInAgain();
   if (!response.ok || !response.body) {
     throw new ApiError(response.status, i18n.t('project:steward.unreachable'));
   }

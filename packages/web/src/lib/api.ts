@@ -16,6 +16,21 @@ export function setAccessTokenSource(source: () => string | undefined) {
   accessToken = source;
 }
 
+let unauthorized: () => void = () => {};
+
+/**
+ * The auth boundary registers what a refused sign-in leads to: signing in again, back to
+ * the same address. A 401 means the session ended (expired, revoked), never "empty".
+ */
+export function setUnauthorizedHandler(handler: () => void) {
+  unauthorized = handler;
+}
+
+/** A call outside `request` refused for its sign-in leads where a request's would. */
+export function signInAgain() {
+  unauthorized();
+}
+
 /** The signed-in person's authorization, for calls that do not go through `request`. */
 export function authorization(): Record<string, string> {
   const token = accessToken();
@@ -45,6 +60,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
       ...init?.headers,
     },
   });
+  if (response.status === 401) signInAgain();
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     throw new ApiError(response.status, errorMessage(body?.detail) || response.statusText);
