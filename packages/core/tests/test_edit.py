@@ -188,7 +188,7 @@ def test_proposals_are_accepted_or_rejected():
 
 def test_terms_and_joins():
     term = TermKnowledge(
-        term="term_01",
+        term="하늘별",
         meaning="잘못된 이름",
         source="conversation:c1",
         added_by="alice",
@@ -196,11 +196,11 @@ def test_terms_and_joins():
     )
     edited = apply_changes(
         snapshot(terms=[term]),
-        [TermUpdate(term="term_01", meaning="카오스 제로 나이트메어"), JoinRemove(join="j1")],
+        [TermUpdate(term="하늘별", meaning="카오스 제로 나이트메어"), JoinRemove(join="j1")],
     )
     assert edited.terms[0].meaning == "카오스 제로 나이트메어"
     assert edited.joins == []
-    assert apply_changes(edited, [TermRemove(term="term_01")]).terms == []
+    assert apply_changes(edited, [TermRemove(term="하늘별")]).terms == []
 
 
 def test_the_whole_change_set_applies_or_none_of_it():
@@ -240,7 +240,7 @@ def test_a_persons_corrections_outlive_a_reanalysis():
 
 def test_a_taught_word_is_added_or_replaces_the_same_word():
     word = TermKnowledge(
-        term="term_01",
+        term="하늘별",
         meaning="게임",
         refers=[],
         source="conversation:c1",
@@ -249,8 +249,8 @@ def test_a_taught_word_is_added_or_replaces_the_same_word():
     )
     added = apply_changes(snapshot(), [TermAdd(term=word)])
     again = apply_changes(added, [TermAdd(term=word.model_copy(update={"meaning": "게임 이름"}))])
-    assert [(t.term, t.meaning) for t in added.terms] == [("term_01", "게임")]
-    assert [(t.term, t.meaning) for t in again.terms] == [("term_01", "게임 이름")]
+    assert [(t.term, t.meaning) for t in added.terms] == [("하늘별", "게임")]
+    assert [(t.term, t.meaning) for t in again.terms] == [("하늘별", "게임 이름")]
 
 
 def test_a_label_edit_does_not_make_an_invalid_metric_valid():

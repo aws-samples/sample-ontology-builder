@@ -7,7 +7,7 @@ import { DocumentViewer } from './DocumentViewer';
 import { DocumentsView } from './DocumentsView';
 import { sideKnowledge } from '../../test-knowledge';
 
-const text = 'game_01_ko 나이트메어 운영은 라이브운영팀이 맡는다.';
+const text = '아스트라리 나이트메어 운영은 라이브운영팀이 맡는다.';
 const record = (id: string, status: DocumentRecord['status'], at: string): DocumentRecord => ({
   id,
   project_id: 'p1',
@@ -57,16 +57,16 @@ const analysis: DocumentAnalysis = {
   entities: [
     {
       id: 'e1',
-      name: 'game_01_ko 나이트메어',
+      name: '아스트라리 나이트메어',
       aliases: [],
       concept: 'game',
       proposed_concept: false,
       attributes: [],
-      mentions: [evidence('game_01_ko 나이트메어')],
+      mentions: [evidence('아스트라리 나이트메어')],
       link: {
-        iri: 'urn:knoria:p1:entity/game/code_04',
+        iri: 'urn:knoria:p1:entity/game/PC_ASTRARI',
         by: 'key',
-        reason: 'game_id 값 code_04',
+        reason: 'game_id 값 PC_ASTRARI',
         model_read: true,
         candidates: [],
       },
@@ -198,10 +198,10 @@ test('a document reads beside its analysis: a claim lights its words, a proposal
   // The data confirmed a name the model read as a known one: said so, apart from a data match.
   expect(within(analysisPanel).getByText('모델이 읽고 데이터로 확인')).toBeInTheDocument();
   expect(within(analysisPanel).getByText('문서에만 있음')).toBeInTheDocument();
-  await user.click(within(analysisPanel).getByRole('button', { name: /game_01_ko 나이트메어/ }));
-  expect(within(analysisPanel).getByText('entity/game/code_04')).toBeInTheDocument();
+  await user.click(within(analysisPanel).getByRole('button', { name: /아스트라리 나이트메어/ }));
+  expect(within(analysisPanel).getByText('entity/game/PC_ASTRARI')).toBeInTheDocument();
   const lit = document.querySelector('mark[data-active="true"]');
-  expect(lit).toHaveTextContent('game_01_ko 나이트메어');
+  expect(lit).toHaveTextContent('아스트라리 나이트메어');
 
   // One page at a time: the second is a step away, and a claim brings the first back.
   await user.click(screen.getByRole('button', { name: '다음 쪽' }));
@@ -274,7 +274,7 @@ test('on a page image every mention is a box in place, the chosen one lit', asyn
         onGo={() => {}}
         marks={[
           {
-            evidence: { ...evidence('game_01_ko 나이트메어'), box },
+            evidence: { ...evidence('아스트라리 나이트메어'), box },
             id: 'entity:e1',
             active: true,
           },
@@ -288,7 +288,7 @@ test('on a page image every mention is a box in place, the chosen one lit', asyn
       />
     </QueryClientProvider>,
   );
-  const lit = await screen.findByRole('button', { name: 'game_01_ko 나이트메어' });
+  const lit = await screen.findByRole('button', { name: '아스트라리 나이트메어' });
   expect(lit).toHaveAttribute('data-active', 'true');
   expect(lit).toHaveStyle({ left: '10%', width: '30%' });
   await userEvent.click(screen.getByRole('button', { name: '라이브운영팀' }));

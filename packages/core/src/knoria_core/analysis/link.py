@@ -1,7 +1,7 @@
 """Discover join relationships from the values themselves, then measure them.
 
-Names follow conventions only some warehouses keep (`col_04` joins
-`col_08`), so relationships come from value containment:
+Names follow conventions only some warehouses keep (`country_iso2_cd` joins
+`first_login_country_cd`), so relationships come from value containment:
 
 1. candidate columns hold key-like values: text or integers, short, not prose,
    not dates, more than one value;

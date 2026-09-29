@@ -40,7 +40,7 @@ DAILY_USERS = TableKnowledge(
     columns=[
         ColumnKnowledge(name="base_dt", type="string", role="time", partition_key=True),
         ColumnKnowledge(name="guid", type="string", role="identifier"),
-        ColumnKnowledge(name="col_07", type="string", excludes_rows_when="Y"),
+        ColumnKnowledge(name="excl_user_yn", type="string", excludes_rows_when="Y"),
     ],
 )
 TO_USERS = JoinKnowledge(
@@ -61,7 +61,7 @@ REVENUE = QuerySpec(answerable=True, measures=[Measure(metric="dw.sales.revenue"
 EVERY_TABLE = frozenset(t.id for t in WHOLE.tables)
 KEPT = {
     "the user table": DataScope(tables=EVERY_TABLE - {"dw.daily_users"}),
-    "the marking column": DataScope(denied_columns=frozenset({"dw.daily_users.col_07"})),
+    "the marking column": DataScope(denied_columns=frozenset({"dw.daily_users.excl_user_yn"})),
 }
 
 
@@ -121,7 +121,7 @@ def test_ontop_offers_a_member_a_table_whose_rule_is_hidden_and_names_no_rule(ke
     )
     words = vocabulary(visible(counted, KEPT[kept]))
     assert "dw.sales" in {t["table"] for t in words["tables"]}
-    assert "col_07" not in str(words) and "exclude_rows" not in str(words)
+    assert "excl_user_yn" not in str(words) and "exclude_rows" not in str(words)
 
 
 def test_a_table_whose_partition_key_is_denied_is_kept_out_whole():
@@ -258,7 +258,7 @@ def test_the_answer_a_member_reads_names_nothing_the_rule_hides(kept):
     # The query run applies the rule; what the member reads of it does not name it.
     assert "NOT EXISTS" in ran[0]
     shown = given.model_dump_json()
-    assert "daily_users" not in shown and "col_07" not in shown
+    assert "daily_users" not in shown and "excl_user_yn" not in shown
 
 
 def test_a_field_this_release_does_not_know_is_not_shown_to_a_member_kept_to_part():

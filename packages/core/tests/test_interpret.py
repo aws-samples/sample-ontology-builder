@@ -17,7 +17,7 @@ TABLE = Table(
         Column(name="guid", type="string"),
         Column(name="payment_amount", type="decimal(18,2)"),
         Column(name="payment_time", type="string"),
-        Column(name="col_07", type="string"),
+        Column(name="excl_user_yn", type="string"),
         Column(name="memo", type="string"),
     ],
 )
@@ -35,7 +35,7 @@ PROFILE = TableProfile(
             values=[ValueCount(value="2026-09-01 10:00:00", count=1)],
         ),
         ColumnProfile(
-            name="col_07",
+            name="excl_user_yn",
             type="string",
             non_null=2,
             distinct=2,
@@ -81,7 +81,7 @@ def metric(**overrides):
 
 
 def test_a_grounded_metric_has_no_issues():
-    result = interpretation(metric(filters=[Filter(column="col_07", op="=", value="N")]))
+    result = interpretation(metric(filters=[Filter(column="excl_user_yn", op="=", value="N")]))
     assert check(result, TABLE, PROFILE) == []
 
 
@@ -90,7 +90,7 @@ def test_unknown_columns_non_numeric_sums_and_unseen_values_are_reported():
         metric(name="a", target_column="nope"),
         metric(name="b", target_column="guid"),
         metric(name="c", time_column="memo"),
-        metric(name="d", filters=[Filter(column="col_07", op="=", value="1")]),
+        metric(name="d", filters=[Filter(column="excl_user_yn", op="=", value="1")]),
         columns=[ColumnMeaning(column="ghost", label="", description="", role="other")],
     )
 
@@ -99,7 +99,7 @@ def test_unknown_columns_non_numeric_sums_and_unseen_values_are_reported():
     assert ("metric a", "없는 컬럼 'nope'") in problems
     assert ("metric b", "sum은 숫자 컬럼에만") in problems
     assert ("metric c", "시간 컬럼이 아님: memo") in problems
-    assert ("metric d", "col_07에 없는 값 '1'") in problems
+    assert ("metric d", "excl_user_yn에 없는 값 '1'") in problems
     assert ("columns", "없는 컬럼 'ghost'") in problems
 
 

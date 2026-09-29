@@ -120,7 +120,7 @@ class EntityLink(BaseModel):
     # entity/{concept}/{key}: the same IRI as the database's, or a document entity's.
     iri: str | None = None
     by: Resolution = "none"
-    # What matched: "table_03 게임 코드 code_04", "용어 term_01".
+    # What matched: "dim_common_code 게임 코드 PC_ASTRARI", "용어 하늘별".
     reason: str = ""
     # The words that matched were the model's (it read a name it knew), not the
     # document's; the data confirmed the value.
