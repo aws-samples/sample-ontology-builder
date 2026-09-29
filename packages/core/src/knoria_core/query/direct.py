@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
+from knoria_core.knowledge.semantics import READING, namesake_counts
 from knoria_core.knowledge.sql import (
     DenominatorMissing,
     JoinDayMismatch,
@@ -38,7 +39,7 @@ from knoria_core.untrusted import BLOCK
 
 log = logging.getLogger(__name__)
 
-SYSTEM = """You write one Trino (Athena) SELECT that answers a business question.
+SYSTEM = f"""You write one Trino (Athena) SELECT that answers a business question.
 Answer only through the `record_sql` tool.
 
 You get a catalog: tables (database.table) with their columns and types, the joins
@@ -51,6 +52,7 @@ Rules:
   (or its join's ON), with the table's alias in place of the bare column.
 - A published metric means what its SQL says: compute it the same way (its aggregate,
   its filters). A ratio metric divides its two figures after aggregating.
+{READING}
 - Join only on the listed keys. A join to a table with one row per key (N:1) does not
   multiply the rows; any other join can: aggregate each side first, then join.
 - Resolve relative dates against the newest data date of the table, not today.
@@ -169,6 +171,8 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
         if j.child_table in by_id and j.parent_table in by_id
     ]
     metrics = []
+    # What a metric counts in time, beside those whose label names several things.
+    counts = namesake_counts(snapshot)
     for metric in snapshot.metrics:
         if metric.status != "valid":
             continue
@@ -184,7 +188,14 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                 "direct.metric_unwritten metric=%s error=%s", metric.id, type(error).__name__
             )
             continue
-        metrics.append({"label": metric.label, "synonyms": metric.synonyms, "sql": sql})
+        metrics.append(
+            {
+                "label": metric.label,
+                "synonyms": metric.synonyms,
+                "sql": sql,
+                **({"counts": counts[metric.id]} if metric.id in counts else {}),
+            }
+        )
     return {
         "tables": tables,
         "joins": joins,

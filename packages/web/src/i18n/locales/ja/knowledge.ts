@@ -69,6 +69,7 @@ export default {
     p99: '99パーセンタイル',
   },
   difference: {
+    label: '名前',
     aggregation: '計算',
     target: '対象',
     filters: '条件',

@@ -56,6 +56,8 @@ export default {
   },
   metric: {
     caveat: '{{metric}}: {{text}}',
+    read_as: '{{metric}}: {{sense}} 기준으로 셌습니다. {{others}} 기준 지표도 있습니다.',
+    sense_missing: '{{metric}}: {{sense}} 기준으로 센 지표가 없습니다({{have}} 기준만 있습니다).',
   },
   presence: {
     has: '{{measure}}: {{other}}에{{later}} 행이 있는 대상만 셌습니다.',

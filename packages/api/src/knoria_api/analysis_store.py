@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from knoria_api.artifacts import ArtifactStore
 from knoria_core.analysis.profile import TableProfile
+from knoria_core.knowledge.semantics import MovementRead
 
 RunStatus = Literal["running", "succeeded", "failed"]
 TableStatus = Literal["profiled", "partial", "skipped_budget", "failed"]
@@ -25,7 +26,7 @@ class TableResult(BaseModel):
 
 
 # The stages whose queries scan: each keeps its own count beside the run's total.
-SCAN_STAGES = ("profile", "link", "publish")
+SCAN_STAGES = ("profile", "link", "publish", "semantics")
 
 
 class AnalysisRun(BaseModel):
@@ -57,6 +58,12 @@ class AnalysisRun(BaseModel):
     # partition_lag, exclusions): held from the previous version, counted again at the
     # next analysis (verify.carry_unverified).
     unverified: dict[str, int] = {}
+    # Each movement query that measured metrics' time semantics: its bound, what it
+    # scanned, and why a table's stay unknown (semantics.over_budget, semantics.failed).
+    semantics: list[MovementRead] = []
+    # What that measurement may scan (semantics_budget_share of budget_bytes); what it
+    # scanned is scanned_by_stage["semantics"].
+    semantics_budget_bytes: int | None = None
     # Its knowledge is published as a candidate, not made active (knowledge_store).
     candidate: bool = False
     started_at: datetime

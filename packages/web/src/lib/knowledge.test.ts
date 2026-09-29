@@ -37,6 +37,20 @@ test('a proposal shows the parts it changes, even when the one-line definition r
   ]);
 });
 
+test('a proposal of another label alone shows the label', () => {
+  const now = {
+    label: '활성 유저 수',
+    aggregation: 'count_distinct',
+    target_column: 'user_id',
+    filters: [],
+    time_column: 'day',
+  } as unknown as MetricKnowledge;
+  const proposed = { ...now, label: '활성 유저 수 (누적)' } as MetricKnowledge;
+  expect(metricDifferences(now, proposed, undefined)).toEqual([
+    { what: '이름', now: '활성 유저 수', proposed: '활성 유저 수 (누적)' },
+  ]);
+});
+
 // A ratio metric: a sum over one table divided by a count metric of another.
 const shop = {
   id: 'db.orders',

@@ -767,9 +767,9 @@ export function exclusionHeldBack(table: TableKnowledge): string {
 export type MetricDifference = { what: string; now: string; proposed: string };
 
 /**
- * What a proposal changes, part by part: the parts a re-analysis compares (how it adds
- * up, over what, under which conditions, by which time, divided by what). A one-line
- * description can read the same for both when only the time basis moved.
+ * What a proposal changes, part by part: its label, and the parts a re-analysis compares
+ * (how it adds up, over what, under which conditions, by which time, divided by what). A
+ * one-line description can read the same for both when only the time basis moved.
  */
 export function metricDifferences(
   now: MetricKnowledge,
@@ -789,6 +789,8 @@ export function metricDifferences(
           .join(' · ')
       : none;
   const parts: [string, (m: MetricKnowledge) => string][] = [
+    // A label of its own, told apart from a namesake that counts something else in time.
+    [i18n.t('knowledge:difference.label'), (m) => m.label],
     [i18n.t('knowledge:difference.aggregation'), (m) => AGGREGATION[m.aggregation]],
     [
       i18n.t('knowledge:difference.target'),

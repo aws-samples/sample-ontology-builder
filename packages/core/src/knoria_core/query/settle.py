@@ -8,7 +8,10 @@ analysis decided about it (its time column, its caveats). Settled here, every ru
 computes it the same way.
 """
 
+from dataclasses import dataclass
+
 from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Measure, QuerySpec
 
 
@@ -47,3 +50,66 @@ def settle(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
                 measure = Measure(metric=same[0].id, label=measure.label)
         measures.append(measure)
     return spec.model_copy(update={"measures": measures}) if measures != spec.measures else spec
+
+
+# The question's sense of time as the metric semantics that answer it, and the order a
+# question that says none reads them in (the decision of 2026-09-29: a count of an
+# activity means its events, then a day's state, then a total to date).
+_SENSE = {"period": "event", "day_state": "state", "to_date": "cumulative"}
+DEFAULT_ORDER = ("event", "state", "cumulative")
+_SAID = {"event": "기간 내 발생", "state": "그날 상태", "cumulative": "그날까지 누적"}
+
+
+@dataclass(frozen=True)
+class SenseReading:
+    """The spec with each metric read as the question's sense of time says, what the
+    answer says of it, and the refusal when a stated sense has no metric of it."""
+
+    spec: QuerySpec
+    notes: tuple[Note, ...] = ()
+    refused: str = ""
+
+
+def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
+    """Each measure's metric among its namesakes (valid metrics of one label and another
+    measured semantics): the one of the question's stated sense; none stated, the first
+    of DEFAULT_ORDER there is; a stated sense no namesake has is refused, never
+    substituted. A metric with no namesake of another semantics is as it was."""
+    valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
+    measures, notes = [], []
+    for measure in spec.measures:
+        chosen = valid.get(measure.metric or "")
+        if chosen is None:
+            measures.append(measure)
+            continue
+        namesakes = [
+            m
+            for m in valid.values()
+            if m.label == chosen.label and m.time_semantics not in (None, "unknown")
+        ]
+        kinds = {m.time_semantics for m in namesakes}
+        if len(kinds) < 2:
+            measures.append(measure)
+            continue
+        if spec.time_sense != "unstated":
+            wanted = _SENSE[spec.time_sense]
+            if wanted not in kinds:
+                have = ", ".join(_SAID[k] for k in DEFAULT_ORDER if k in kinds)
+                said = note(
+                    "metric.sense_missing", metric=chosen.label, sense=_SAID[wanted], have=have
+                )
+                return SenseReading(spec, refused=said.text)
+        else:
+            wanted = next(k for k in DEFAULT_ORDER if k in kinds)
+        if chosen.time_semantics != wanted:
+            same = [m for m in namesakes if m.time_semantics == wanted]
+            # The model's table first, when it has one of that sense; then the id's order.
+            same.sort(key=lambda m: (m.table != chosen.table, m.id))
+            chosen = same[0]
+            measure = measure.model_copy(update={"metric": chosen.id})
+        others = ", ".join(_SAID[k] for k in DEFAULT_ORDER if k in kinds and k != wanted)
+        notes.append(
+            note("metric.read_as", metric=chosen.label, sense=_SAID[wanted], others=others)
+        )
+        measures.append(measure)
+    return SenseReading(spec.model_copy(update={"measures": measures}), tuple(notes))

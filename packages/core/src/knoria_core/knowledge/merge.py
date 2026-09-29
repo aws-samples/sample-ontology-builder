@@ -88,6 +88,13 @@ def replace_source(
                 update={
                     "proposed": new if differs else None,
                     "proposed_by": run if differs else None,
+                    # What its number is in time, as this analysis measured it, when it
+                    # measured the published definition itself.
+                    **(
+                        {"time_semantics": new.time_semantics}
+                        if new is not None and not differs and new.time_semantics is not None
+                        else {}
+                    ),
                 }
             )
         )

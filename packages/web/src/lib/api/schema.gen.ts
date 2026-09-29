@@ -1125,6 +1125,13 @@ export interface components {
                 [key: string]: number;
             };
             /**
+             * Semantics
+             * @default []
+             */
+            semantics: components["schemas"]["MovementRead"][];
+            /** Semantics Budget Bytes */
+            semantics_budget_bytes?: number | null;
+            /**
              * Candidate
              * @default false
              */
@@ -3243,6 +3250,8 @@ export interface components {
             time_column: string | null;
             /** Divide By */
             divide_by?: string | null;
+            /** Time Semantics */
+            time_semantics?: ("event" | "state" | "cumulative" | "unknown") | null;
             /**
              * Unknowns
              * @default []
@@ -3320,6 +3329,31 @@ export interface components {
              * @default false
              */
             clear_divide_by: boolean;
+        };
+        /**
+         * MovementRead
+         * @description One movement query of an analysis: its table, its bound and what it scanned, and
+         *     how it ended (`measured`, or the code of why its columns stay unknown).
+         */
+        MovementRead: {
+            /** Table */
+            table: string;
+            /** Columns */
+            columns: number;
+            /** Bound Bytes */
+            bound_bytes: number | null;
+            /** Scanned Bytes */
+            scanned_bytes?: number | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "measured" | "semantics.over_budget" | "semantics.failed";
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
         };
         /** Note */
         Note: {
@@ -3696,6 +3730,13 @@ export interface components {
              * @default []
              */
             filters: components["schemas"]["Condition"][];
+            /**
+             * Time Sense
+             * @description 질문이 뜻하는 시간 기준: period(기간 동안 일어난 것, 일별·월별로 나눠도 period), day_state(그날 기준으로 가진 상태), to_date(그날까지의 누적), unstated(질문이 말하지 않음). 질문의 말로만 정합니다
+             * @default unstated
+             * @enum {string}
+             */
+            time_sense: "period" | "day_state" | "to_date" | "unstated";
             /** @description 기간. 질문에 기간이 없으면 null(최신 데이터 기준) */
             period?: components["schemas"]["Period"] | null;
             /**

@@ -73,6 +73,7 @@ def _analysis() -> Pipeline:
         sources=DynamoSourceRepository(settings.table_name),
         artifacts=S3ArtifactStore(settings.artifact_bucket),
         knowledge=DynamoKnowledgeRepository(settings.table_name),
+        semantics_budget_share=settings.semantics_budget_share,
     )
 
 

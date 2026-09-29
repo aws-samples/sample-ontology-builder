@@ -24,7 +24,7 @@ from knoria_core.query.notes import Note, note, texts
 from knoria_core.query.path import Fallthrough, Path, PathAnswer, parallel_types
 from knoria_core.query.plan.shadow import OFF, PlanUse, Shadow, digest, shapes_of, unplanned_field
 from knoria_core.query.review import read_of, review
-from knoria_core.query.settle import settle
+from knoria_core.query.settle import SenseReading, by_sense, settle
 from knoria_core.query.spec import ROWS_SHOWN, Clarification, QuerySpec
 from knoria_core.query.terms import grounded_options
 
@@ -216,6 +216,16 @@ def _by_spec(
             failed = (None, error.raw)
             continue
         spec = settle(snapshot, authored.spec)
+        # Each metric among its namesakes as the question's sense of time says (events,
+        # a day's state, a total to date); a sense no metric has is the answer itself,
+        # not passed on: another path would read another figure for it.
+        reading = by_sense(snapshot, spec) if spec.answerable else SenseReading(spec)
+        if reading.refused:
+            result.spec = spec
+            return result.model_copy(
+                update={"status": "not_answerable", "message": reading.refused}
+            ), None
+        spec = reading.spec
         result.spec = spec
         result.tokens = _added(result.tokens, authored.tokens)
         result.elapsed_ms["intent"] = result.elapsed_ms.get("intent", 0) + int(
@@ -252,6 +262,7 @@ def _by_spec(
         )
         result.notes = [
             *([Note.model_validate(spec.reason)] if spec.reason else []),
+            *reading.notes,
             *compiled.notes,
         ]
         on_step("query")

@@ -38,7 +38,7 @@ from knoria_api.knowledge_store import (
     next_version,
     publish_version,
 )
-from knoria_api.settings import get_settings
+from knoria_api.settings import SEMANTICS_BUDGET_SHARE, get_settings
 from knoria_api.source_access import session_for, target_for
 from knoria_api.source_store import Source, SourceRepository, load_catalog
 from knoria_core.analysis.athena import (
@@ -56,6 +56,7 @@ from knoria_core.bedrock import model_client
 from knoria_core.knowledge.assemble import assemble
 from knoria_core.knowledge.edit import replay
 from knoria_core.knowledge.merge import replace_source
+from knoria_core.knowledge.semantics import measure_semantics, propose_labels
 from knoria_core.knowledge.verify import (
     carry_unverified,
     plans_once,
@@ -194,6 +195,8 @@ class Pipeline:
     query_factory: QueryFactory = source_query
     knowledge: KnowledgeRepository = field(default_factory=InMemoryKnowledgeRepository)
     interpret_fn: InterpretFn = interpret_with_bedrock
+    # What share of a run's budget its time-semantics measurement may scan.
+    semantics_budget_share: float = SEMANTICS_BUDGET_SHARE
 
     def _run(self, event: dict[str, Any]) -> AnalysisRun:
         run = self.runs.get(event["project_id"], event["run_id"])
@@ -392,6 +395,16 @@ class Pipeline:
         # A plan is asked of the source once for this publish, whoever asks for it.
         planned = plans_once(query)
         fresh = verify_keys(verify_metrics(fresh, planned), query)
+        # What each metric's number is in time (events, a day's state, a total to date),
+        # from how its columns move across the newest days: one query per snapshot table,
+        # all of them within a cap of their own, a share of the run's budget.
+        measuring = lambda n: self.runs.add_scanned(run.project_id, run.id, n, "semantics")  # noqa: E731
+        semantics_budget = int(run.budget_bytes * self.semantics_budget_share)
+        fresh, movements = measure_semantics(
+            fresh,
+            lambda cap: every_row(self.query_factory(source, measuring, cap)),
+            semantics_budget,
+        )
         fresh = verify_identities(verify_exclusions(fresh, query), query)
         previous = load_snapshot(self.artifacts, active) if active else None
         snapshot = replace_source(previous, fresh, run.source_id)
@@ -405,6 +418,8 @@ class Pipeline:
         unverified = unverified_counts(snapshot, {t.id for t in fresh.tables})
         if unverified:
             log.warning("verify.unverified %s", json.dumps(unverified, sort_keys=True))
+        # A label that names metrics of different semantics: distinct labels proposed.
+        snapshot = propose_labels(snapshot, run.id)
         version = publish_version(
             self.artifacts,
             self.knowledge,
@@ -425,6 +440,8 @@ class Pipeline:
                     "knowledge_version": version.version,
                     "skipped_edits": skipped,
                     "unverified": unverified,
+                    "semantics": movements,
+                    "semantics_budget_bytes": semantics_budget,
                 }
             )
         )
