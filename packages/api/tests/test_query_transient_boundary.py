@@ -44,7 +44,7 @@ def test_the_worker_says_the_kind_of_the_failure(monkeypatch, transient):
         def snapshot(project_id):
             return None
 
-    def failing(source, consume, limit=None):
+    def failing(source, consume, limit=None, *, policy=None):
         def query(sql):
             raise QueryFailed("query timed out after 240s", transient=transient)
 

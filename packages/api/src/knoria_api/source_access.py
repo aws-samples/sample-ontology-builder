@@ -9,16 +9,36 @@ does not care which.
 import boto3
 
 from knoria_api.csv_warehouse import project_output
-from knoria_api.settings import Settings
+from knoria_api.settings import Settings, get_settings
 from knoria_api.source_store import CsvConfig, Source
 from knoria_core.analysis.athena import AthenaTarget
 from knoria_core.sources import athena_glue
 
 
-def session_for(source: Source) -> boto3.Session:
+def session_for(source: Source, policy: str | None = None) -> boto3.Session:
+    """The session a source is read with; `policy`: held to a person's scope. A scoped
+    member's CSV questions are read as the CSV reader role (ours), held to the policy."""
     if isinstance(source.config, CsvConfig):
-        return boto3.Session()
-    return athena_glue.assume(source.config, source.project_id)
+        if policy is None:
+            return boto3.Session()
+        return _as_csv_reader(source.project_id, policy)
+    return athena_glue.assume(source.config, source.project_id, policy)
+
+
+def _as_csv_reader(project_id: str, policy: str) -> boto3.Session:
+    role = get_settings().csv_scoped_reader_role_arn
+    assumed = boto3.client("sts").assume_role(
+        RoleArn=role,
+        RoleSessionName=(athena_glue.SESSION_PREFIX + project_id)[:64],
+        DurationSeconds=900,
+        Policy=policy,
+    )
+    credentials = assumed["Credentials"]
+    return boto3.Session(
+        aws_access_key_id=credentials["AccessKeyId"],
+        aws_secret_access_key=credentials["SecretAccessKey"],
+        aws_session_token=credentials["SessionToken"],
+    )
 
 
 def target_for(source: Source, settings: Settings) -> AthenaTarget:

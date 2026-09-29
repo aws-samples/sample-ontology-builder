@@ -46,6 +46,7 @@ class FakeConnector:
                 Table(
                     database=config.databases[0],
                     name=n,
+                    location=f"s3://customer-lake/{config.databases[0]}/{n}/",
                     columns=[Column(name="guid", type="string")],
                 )
                 for n in self.tables
