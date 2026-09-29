@@ -175,6 +175,8 @@ def test_agree_bounds_every_query_and_lists_a_builder_gold_the_two_blind_ones_co
             for i, a, b in [
                 ("same", total, "SELECT sum(n) AS s FROM dw.t"),
                 ("apart", by_key, "SELECT k, count(*) FROM dw.t GROUP BY 1"),
+                # A holds a column beside B's: the same result read either way round.
+                ("beside", "SELECT k, upper(k), sum(n) FROM dw.t GROUP BY 1, 2", by_key),
             ]
         )
     )
@@ -192,7 +194,10 @@ def test_agree_bounds_every_query_and_lists_a_builder_gold_the_two_blind_ones_co
     assert gold_derive.agree(args) == 0
     out = tmp_path / "agreed"
     read = lambda name: [json.loads(x) for x in (out / name).read_text().splitlines()]  # noqa: E731
-    assert [(g["id"], g["gold_by"]) for g in read("gold.jsonl")] == [("same", "derived:2-blind")]
+    assert [(g["id"], g["gold_by"]) for g in read("gold.jsonl")] == [
+        ("same", "derived:2-blind"),
+        ("beside", "derived:2-blind"),
+    ]
     assert [r["id"] for r in read("review.jsonl")] == ["apart"]
     [builder] = read("builder.jsonl")
     assert (builder["id"], builder["agrees"]) == ("same", False) and builder["why"]

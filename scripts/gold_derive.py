@@ -342,7 +342,14 @@ def agree(args: argparse.Namespace) -> int:
     load_deployed_settings()
     worker = deployed_function("AnalysisWorker")
 
+    ran: dict[str, QueryResult | str] = {}
+
     def run(sql: str, source: str) -> QueryResult | str:
+        if sql not in ran:
+            ran[sql] = ask(sql, source)
+        return ran[sql]
+
+    def ask(sql: str, source: str) -> QueryResult | str:
         body = invoke(
             worker,
             {
@@ -360,7 +367,7 @@ def agree(args: argparse.Namespace) -> int:
             body["columns"], body["rows"], body["scanned_bytes"], types=tuple(body.get("types", ()))
         )
 
-    def compared(first: str, second: str) -> tuple[bool, str]:
+    def one_way(first: str, second: str) -> tuple[bool, str]:
         found_a, found_b = run(first, args.source), run(second, args.source)
         if isinstance(found_a, str) or isinstance(found_b, str):
             return False, f"did not run: {found_a if isinstance(found_a, str) else found_b}"[:300]
@@ -373,6 +380,15 @@ def agree(args: argparse.Namespace) -> int:
             ties=ties if isinstance(ties, QueryResult) else None,
         )
         return verdict.match, verdict.reason
+
+    def compared(first: str, second: str) -> tuple[bool, str]:
+        """The same result either way round: an answer may hold columns beside the
+        gold's (a code beside its name), and neither writer is the other's gold."""
+        same, why = one_way(first, second)
+        if same:
+            return True, ""
+        back, _ = one_way(second, first)
+        return back, "" if back else why
 
     # The rules the analysis applied and no person confirmed: writer B was not told them.
     unconfirmed: set[str] = set()
