@@ -63,7 +63,7 @@ Knoria가 무엇을 누구에게 허락하는지, 그것을 어디서 지키는�
 |---|---|---|
 | 사용자 풀 MFA | 로그인 흐름이 바뀐다 | 선택하지 않음 |
 | Lake Formation 세밀 권한 | 컬럼과 행까지 엔진이 지킨다. 고객 쪽 설정이 크다 | 요청하는 고객이 생기면 |
-| 추론 프로필 global → apac | 고객 데이터가 리전 안에 머문다. 처리량과 가격이 바뀐다 | 측정 뒤 진행 예정 |
+| 추론 프로필 global → apac | 고객 데이터가 리전 안에 머문다. 처리량과 가격이 바뀐다 | **할 수 없음(2026-09-30 확인):** Claude Sonnet 5와 Opus 5.5에는 apac 프로필이 없고, 리전 안 on-demand도 없다(`global.*` 추론 프로필뿐). apac 프로필이 있는 가장 새 Claude는 Sonnet 4다. 그래서 두 모델 모두 global을 쓰고, bedrock IAM도 global이 보내는 모든 리전의 foundation-model을 허락한다. apac 프로필이 나오면 다시 잰다(`aws bedrock list-inference-profiles`) |
 | 비용 할당 태그 활성화 | 서비스 비용을 스택별로 나눠 본다 | 권장 |
 | Renovate / Dependabot, ECR scan-on-push | 고정값 갱신을 PR로 받고, 이미지를 스캔한다 | 원격 저장소가 생긴 뒤 |
 | 이력 다시 쓰기(filter-repo) | 이력에서 고객 식별자를 지운다 | push할 때 사용자 결정 |
