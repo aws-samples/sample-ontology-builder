@@ -23,7 +23,7 @@ def outcome(result: link.LinkResult) -> dict:
             tuple((p.child, p.parent) for p in r.pairs),
             r.parent_table,
             tuple((c.column, c.value) for c in r.parent_conditions),
-        ): (r.status, r.why, r.error, r.measurement)
+        ): (r.status, r.why, r.error, r.measurement, r.turned_away)
         for r in result.relationships
     }
 
@@ -145,7 +145,7 @@ def test_a_throttled_batch_is_asked_again_as_it_was_and_sends_no_more_queries(mo
     assert len(sent) == 3 * len(batches) and sent_singles == singles
 
 
-def test_a_batch_still_throttled_fails_its_relationships_by_the_refusal(monkeypatch):
+def test_a_batch_still_throttled_fails_its_relationships_turned_away_by_the_refusal(monkeypatch):
     base, batches, singles = run_with(star(12, "id")[0], monkeypatch, lambda sql, n: None)
 
     def always(sql, n):
@@ -156,7 +156,8 @@ def test_a_batch_still_throttled_fails_its_relationships_by_the_refusal(monkeypa
 
     assert len(sent) == athena.RETRY_TRIES * len(batches) and sent_singles == singles
     failed = [v for k, v in got.items() if v != base[k]]
-    assert failed and all(v[0] == "failed" and "Throttling" in v[2] for v in failed)
+    # No verdict: the previous version's joins hold for them (verify.carry_unverified).
+    assert failed and all(v[0] == "failed" and v[4] and "Throttling" in v[2] for v in failed)
 
 
 @pytest.mark.parametrize(
