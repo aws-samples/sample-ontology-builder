@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field, ValidationError
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.sql import (
+    JoinDayMismatch,
     exclusions,
     inherited_exclusion_conditions,
     metric_sql,
@@ -103,10 +104,15 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             # Its rule reads what this person may not see: SQL written for them could
             # not leave those rows out, so the table is not offered.
             continue
-        kept = [
-            *exclusions(snapshot, table, "t"),
-            *inherited_exclusion_conditions(snapshot, table, "t", Names()),
-        ]
+        try:
+            kept = [
+                *exclusions(snapshot, table, "t"),
+                *inherited_exclusion_conditions(snapshot, table, "t", Names()),
+            ]
+        except JoinDayMismatch:
+            # A rule reaching its rows through a join whose days are not written alike
+            # cannot be written: SQL over the table could not leave those rows out.
+            continue
         if table.role == "snapshot":
             kept += newest_partition(table, "t")
         rules = [render(r) for r in kept]

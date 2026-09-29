@@ -29,6 +29,9 @@ _KO = {
         "{table}에는 날짜가 여럿이라 기간을 어느 날짜로 셀지 정해 주세요({candidates}): "
         "period.column에 적습니다."
     ),
+    "join.day_form": (
+        "{join}: 자식 날짜({child})와 부모 날짜({parent})의 형식이 달라 같은 날로 맞출 수 없습니다."
+    ),
     "time.not_time": "{column}은(는) 날짜가 아니라 시간 단위로 나눌 수 없습니다.",
     "period.no_time": "{measure}: {table}에는 날짜가 없어 기간을 걸 수 없습니다.",
     "period.order": "기간의 시작({start})이 끝({end})보다 늦습니다.",
