@@ -13,8 +13,9 @@ export function stationOf(step: Question['step']): number {
 
 /**
  * A question on its way to an answer, as a rail: reading it, querying the data, checking
- * the result. Light flows along the rail to the station it is at; the stations passed are
- * lit. The path taking it (QuerySpec, Ontop, SQL the model writes) rides at the front.
+ * the result. The stations passed are lit, and from the one it is at the light reaches on
+ * toward the next, steadily and slower as it goes, as a line, never dashes: it arrives
+ * when the step does. The path taking it (QuerySpec, Ontop, SQL the model writes) rides at the front.
  * What it is doing is said once per step (role=status); the seconds are for the eye only.
  */
 export function PipelineRail({
@@ -42,12 +43,11 @@ export function PipelineRail({
         <span className="rail-path" data-path={path}>
           {t(`answer.rail.path.${path}` as never)}
         </span>
-        <span className="rail-line" />
-        <span className="rail-flow">
-          {Array.from({ length: 6 }, (_, i) => (
-            <i key={i} style={{ ['--k' as string]: i }} />
-          ))}
+        <span className="rail-line">
+          <span className="rail-done" />
         </span>
+        {/* Keyed by the station, so the reach begins again from each one. */}
+        <span className="rail-reach" key={at} />
         <ol className="rail-stations">
           {STATIONS.map((station, i) => (
             <li key={station} data-state={i < at ? 'done' : i === at ? 'now' : 'next'}>
