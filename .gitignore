@@ -18,3 +18,4 @@ test-results/
 playwright-report/
 .hypothesis/
 .model-smoke-ok
+packages/core/mutants/

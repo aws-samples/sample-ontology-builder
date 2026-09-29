@@ -119,6 +119,10 @@ run = [
 description = "Run the browser smoke tests (own in-memory API and web server)"
 run = "pnpm --filter @knoria/web e2e"
 
+[tasks.mutation]
+description = "The plan compiler's mutation ratchet: the plan modules changed from main each at or above its baseline; --full every module (about 3.5 h on 12 cores, before a shape is switched), --raise-baseline to write a risen baseline"
+run = "uv run python scripts/mutation_gate.py"
+
 [tasks.lint]
 description = "Lint and format-check all packages"
 run = [

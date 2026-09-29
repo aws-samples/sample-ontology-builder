@@ -1,0 +1,416 @@
+"""The plan compiler's mutation gate, a ratchet (COMPILER-DESIGN.md §5.2 item 5).
+
+mutmut changes the plan compiler's code (packages/core/src/knoria_core/query/plan) one
+mutation at a time and runs the plan's tests that reach the changed function
+([tool.mutmut] in packages/core/pyproject.toml). A mutant no test fails survived: the
+tests do not say what that code is for.
+
+A module's score is its mutants killed (a hang or a crash of the tests too) of those
+counted: a mutant no test reaches counts as lived, a skipped one not at all, and an
+equivalent one (a change that cannot alter any answer) not at all. Equivalent mutants
+are files, not judgement: a node invariant's refusal text is not mutated
+(`do_not_mutate_patterns`), and each other kind is a line of mutation_equivalents.tsv,
+matched by its module, function, line and mutation. An entry no surviving mutant
+matches any more (the line changed, or its mutant is now killed) is stale, and fails the
+gate until it is removed.
+
+    mise run mutation                  the plan modules changed from main (git), each at
+                                       or above its baseline (mutation_baseline.json)
+    mise run mutation --full           every module (3 h 26 min on 12 cores): before any
+                                       shape is switched to the plan (KNORIA_PLAN_SHAPES)
+    ... --modules cost,resolve         these modules, changed or not (tests added for them)
+    ... --raise-baseline               the modules run written as the new baseline, where
+                                       they rose (a reviewed change of the JSON)
+    ... --report                       the last run's results, nothing run
+
+A module with no baseline (a new one) holds the target, 90%. mutmut keeps what it ran in
+packages/core/mutants/ and runs again only the mutants of the functions that changed.
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CORE = ROOT / "packages" / "core"
+PLAN = "packages/core/src/knoria_core/query/plan"
+BASELINE = ROOT / "scripts" / "mutation_baseline.json"
+EQUIVALENTS = ROOT / "scripts" / "mutation_equivalents.tsv"
+TARGET = 90.0
+# A mutant that hangs or crashes the tests is found as surely as one they fail.
+KILLED = frozenset({"killed", "caught by type check", "timeout", "segfault"})
+NOT_COUNTED = frozenset({"skipped", "not checked", "check was interrupted by user"})
+_PACKAGE = "knoria_core.query.plan."
+
+
+@dataclass(frozen=True)
+class Mutant:
+    name: str
+    status: str
+    # The diff of its function: ("-" | "+" | " ", line), the lines as written.
+    diff: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def module(self) -> str:
+        return module_of(self.name)
+
+    @property
+    def function(self) -> str:
+        return function_of(self.name)
+
+    @property
+    def before(self) -> list[str]:
+        return [line.strip() for mark, line in self.diff if mark == "-"]
+
+    @property
+    def after(self) -> list[str]:
+        return [line.strip() for mark, line in self.diff if mark == "+"]
+
+    @property
+    def lived(self) -> bool:
+        return self.status not in KILLED | NOT_COUNTED
+
+
+def module_of(name: str) -> str:
+    """knoria_core.query.plan.cost.x_estimate__mutmut_3 -> cost (the package's own
+    functions: __init__)."""
+    rest = name.removeprefix(_PACKAGE)
+    head, dot, _ = rest.partition(".")
+    return head if dot else "__init__"
+
+
+def function_of(name: str) -> str:
+    """The function a mutant changes: `_estimate`, or `Class.method`."""
+    mangled = name.partition("__mutmut_")[0].rpartition(".")[2]
+    if "ǁ" in mangled:
+        _, cls, method = mangled.split("ǁ")
+        return f"{cls}.{method}"
+    return mangled.removeprefix("x_")
+
+
+def module_glob(module: str) -> str:
+    return f"{_PACKAGE}x_*" if module == "__init__" else f"{_PACKAGE}{module}.*"
+
+
+# ======================================================================================
+# What changed
+# ======================================================================================
+
+
+def changed_modules(paths: Iterable[str]) -> set[str]:
+    """The plan modules among the paths changed."""
+    found = set()
+    for path in paths:
+        rest = path.removeprefix(f"{PLAN}/")
+        if rest != path and rest.endswith(".py") and "/" not in rest:
+            found.add(rest.removesuffix(".py"))
+    return found
+
+
+def git_changed(root: Path = ROOT, base: str = "main") -> list[str]:
+    """The paths of the plan compiler this branch changed from `base`, committed or
+    not, new files too."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+    def git(*args: str) -> list[str]:
+        out = subprocess.run(
+            ["git", *args], cwd=root, env=env, text=True, capture_output=True, check=True
+        )
+        return [line for line in out.stdout.splitlines() if line]
+
+    # From where this branch left `base`: what `base` took since is not this change.
+    [fork] = git("merge-base", base, "HEAD")
+    return [
+        *git("diff", "--name-only", fork, "--", PLAN),
+        *git("ls-files", "--others", "--exclude-standard", "--", PLAN),
+    ]
+
+
+# ======================================================================================
+# Equivalent mutants
+# ======================================================================================
+
+
+@dataclass(frozen=True)
+class Equivalent:
+    kind: str
+    module: str
+    function: str
+    line: str
+    mutation: str
+    reason: str
+
+    def matches(self, m: Mutant) -> bool:
+        return (
+            (m.module, m.function) == (self.module, self.function)
+            and m.before == [self.line]
+            and m.after == [self.mutation]
+        )
+
+
+def read_equivalents(text: str) -> list[Equivalent]:
+    """kind, module, function, line, mutation, reason: tab-separated, one a line; `#`
+    starts a comment."""
+    found = []
+    for n, raw in enumerate(text.splitlines(), 1):
+        if not raw.strip() or raw.startswith("#"):
+            continue
+        cells = raw.split("\t")
+        if len(cells) != 6:
+            raise ValueError(f"mutation_equivalents.tsv:{n}: 6 cells, not {len(cells)}")
+        found.append(Equivalent(*cells))
+    return found
+
+
+def equivalents_of(
+    mutants: Sequence[Mutant], entries: Sequence[Equivalent], modules: set[str]
+) -> tuple[set[str], list[str]]:
+    """The surviving mutants an entry names, and the entries (of the modules run) that
+    name none: stale, each with why."""
+    named: set[str] = set()
+    stale = []
+    for e in entries:
+        if e.module not in modules:
+            continue
+        lived = [m.name for m in mutants if m.lived and e.matches(m)]
+        if lived:
+            named.update(lived)
+            continue
+        killed = any(e.matches(m) for m in mutants if not m.lived)
+        why = "its mutant is killed now" if killed else "no mutant of that line and mutation"
+        stale.append(f"{e.module} {e.function}: {e.line} -> {e.mutation} ({why})")
+    return named, stale
+
+
+# ======================================================================================
+# Groups, in the order they are to be killed: correctness before text
+# ======================================================================================
+
+_CARDINALITY = re.compile(r'"(N:1|1:1|1:N|N:N)"')
+_REFUSAL = re.compile(r"\b(ResolveError|Unsupported)\(")
+_NOTE = re.compile(r"\bnote\(")
+_EXPLAIN = frozenset({"describe", "explain_text", "_agg", "_predicate", "_days", "_point_text"})
+GROUPS = ("joins_cost", "refusals", "notes", "explain")
+
+
+def _within(m: Mutant, call: re.Pattern[str]) -> bool:
+    """The changed line is the call's, or an argument line of it (the call opened on a
+    line just before, not closed since)."""
+    marks = list(m.diff)
+    first = next((i for i, (mark, _) in enumerate(marks) if mark == "-"), None)
+    if first is None:
+        return False
+    if call.search(marks[first][1]):
+        return True
+    for mark, line in reversed(marks[max(0, first - 3) : first]):
+        if mark != " " or line.strip().startswith(")"):
+            return False
+        if call.search(line):
+            return not line.rstrip().endswith(")")
+    return False
+
+
+def group_of(m: Mutant) -> str | None:
+    """1 a join's cardinality and the cost of reads; 2 a refusal's code and values (they
+    are the fallthrough counts); 3 a note's values; 4 the plan as the web draws it."""
+    if m.module == "cost" or any(_CARDINALITY.search(line) for line in m.before):
+        return "joins_cost"
+    if _within(m, _REFUSAL):
+        return "refusals"
+    if _within(m, _NOTE):
+        return "notes"
+    if m.module == "render" and m.function in _EXPLAIN:
+        return "explain"
+    return None
+
+
+# ======================================================================================
+# Scores
+# ======================================================================================
+
+
+@dataclass
+class Counts:
+    killed: int = 0
+    lived: int = 0
+    equivalent: int = 0
+    survivors: list[str] = field(default_factory=list)
+
+    @property
+    def score(self) -> float:
+        counted = self.killed + self.lived
+        return 100.0 * self.killed / counted if counted else 100.0
+
+    def row(self) -> dict[str, float | int]:
+        return {
+            "killed": self.killed,
+            "lived": self.lived,
+            "equivalent": self.equivalent,
+            "score": round(self.score, 2),
+        }
+
+
+def tally(
+    mutants: Iterable[Mutant], equivalent: set[str], key: str = "module"
+) -> dict[str, Counts]:
+    counts: dict[str, Counts] = {}
+    for m in mutants:
+        name = m.module if key == "module" else group_of(m)
+        if name is None or m.status in NOT_COUNTED:
+            continue
+        c = counts.setdefault(name, Counts())
+        if m.name in equivalent:
+            c.equivalent += 1
+        elif m.lived:
+            c.lived += 1
+            c.survivors.append(f"{m.name}: {m.status}")
+        else:
+            c.killed += 1
+    return counts
+
+
+def verdict(scores: dict[str, Counts], baseline: dict[str, dict[str, float]]) -> list[str]:
+    """The modules run whose score fell below their baseline (a new one: the target)."""
+    failed = []
+    for module, c in sorted(scores.items()):
+        floor = baseline.get(module, {}).get("score", TARGET)
+        if round(c.score, 2) < floor:
+            failed.append(f"{module}: {c.score:.2f}% is below its baseline {floor:.2f}%")
+    return failed
+
+
+def raised(
+    baseline: dict[str, dict[str, float]], scores: dict[str, Counts]
+) -> tuple[dict[str, dict[str, float]], list[str]]:
+    """The baseline with each module run that rose written anew; one that fell is not."""
+    new = {k: dict(v) for k, v in baseline.items()}
+    said = []
+    for module, c in sorted(scores.items()):
+        old = baseline.get(module, {}).get("score")
+        if old is not None and round(c.score, 2) < old:
+            said.append(f"{module}: {c.score:.2f}% is below {old:.2f}%, not lowered")
+            continue
+        new[module] = c.row()
+        said.append(f"{module}: {old if old is not None else '-'} -> {c.score:.2f}%")
+    return new, said
+
+
+# ======================================================================================
+# mutmut
+# ======================================================================================
+
+
+def _run(modules: Sequence[str] | None) -> int:
+    names = [] if modules is None else [module_glob(m) for m in sorted(modules)]
+    return subprocess.run([sys.executable, "-m", "mutmut", "run", *names], cwd=CORE).returncode
+
+
+def _mutants(modules: set[str] | None) -> list[Mutant]:
+    """Every mutant mutmut made of the modules (None: all), with its status and diff."""
+    os.chdir(CORE)  # mutmut reads its config and its results from here
+    from mutmut.mutation.data import SourceFileMutationData
+    from mutmut.mutation.diff_apply import get_diff_for_mutant
+    from mutmut.stats import status_by_exit_code
+    from mutmut.utils.file_utils import walk_mutatable_files
+
+    found = []
+    for path in walk_mutatable_files():
+        data = SourceFileMutationData(path=path)
+        data.load()
+        for name, code in data.exit_code_by_key.items():
+            if modules is not None and module_of(name) not in modules:
+                continue
+            status = status_by_exit_code[code]
+            diff = get_diff_for_mutant(name, path=data.path) if status not in NOT_COUNTED else ""
+            lines = tuple(
+                (line[0], line[1:])
+                for line in diff.splitlines()
+                if line[:1] in ("-", "+", " ") and not line.startswith(("---", "+++"))
+            )
+            found.append(Mutant(name, status, lines))
+    return found
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--full", action="store_true", help="every module, not the changed")
+    parser.add_argument("--modules", help="these modules (comma-separated), not the changed")
+    parser.add_argument("--raise-baseline", action="store_true")
+    parser.add_argument("--report", action="store_true", help="read the last run, run none")
+    args = parser.parse_args(argv)
+    baseline = json.loads(BASELINE.read_text())["modules"] if BASELINE.exists() else {}
+    modules: set[str] | None = None
+    if args.modules:
+        modules = {m.strip() for m in args.modules.split(",") if m.strip()}
+    elif not args.full:
+        modules = changed_modules(git_changed())
+        if not modules:
+            print("mutation: no plan module differs from main; --full runs every one")
+            return 0
+        print(f"mutation: the plan modules changed from main: {', '.join(sorted(modules))}")
+    if not args.report and _run(None if modules is None else sorted(modules)) != 0:
+        print("mutation: mutmut run failed (a test failing unmutated fails it too)")
+        return 2
+    mutants = _mutants(modules)
+    if not mutants:
+        print("mutation: no results; run it without --report first")
+        return 2
+    unchecked = [m.name for m in mutants if m.status == "not checked"]
+    if unchecked:
+        # A run cut short: its mutants not run would count as nothing.
+        print(f"mutation: {len(unchecked)} mutants not checked, e.g. {unchecked[0]}")
+        return 2
+    run = modules or {m.module for m in mutants}
+    named, stale = equivalents_of(mutants, read_equivalents(EQUIVALENTS.read_text()), run)
+    scores = tally(mutants, named)
+    print(f"{'module':<12} {'killed':>7} {'lived':>6} {'equiv':>6} {'score':>8} {'baseline':>9}")
+    for module, c in sorted(scores.items()):
+        floor = baseline.get(module, {}).get("score")
+        shown = f"{floor:.2f}%" if floor is not None else "-"
+        print(
+            f"{module:<12} {c.killed:>7} {c.lived:>6} {c.equivalent:>6} {c.score:>7.2f}% {shown:>9}"
+        )
+    total = Counts(
+        killed=sum(c.killed for c in scores.values()),
+        lived=sum(c.lived for c in scores.values()),
+        equivalent=sum(c.equivalent for c in scores.values()),
+    )
+    print(
+        f"{'all run':<12} {total.killed:>7} {total.lived:>6} {total.equivalent:>6}"
+        f" {total.score:>7.2f}%"
+    )
+    groups = tally(mutants, named, key="group")
+    for name in GROUPS:
+        if name in groups:
+            g = groups[name]
+            print(f"group {name:<10} {g.killed:>5} killed {g.lived:>5} lived {g.score:>7.2f}%")
+    survivors = sorted(s for c in scores.values() for s in c.survivors)
+    kept = CORE / "mutants" / "survivors.txt"
+    kept.write_text("\n".join(survivors) + "\n")
+    print(f"mutation: {len(survivors)} survivors in {kept.relative_to(ROOT)} (mutmut show)")
+    for s in stale:
+        print(f"mutation: stale equivalent: {s}")
+    if args.raise_baseline:
+        new, said = raised(baseline, scores)
+        for line in said:
+            print(f"mutation: baseline {line}")
+        written = {"target": TARGET, "modules": new}
+        BASELINE.write_text(json.dumps(written, indent=2, sort_keys=True) + "\n")
+        baseline = new
+    failed = verdict(scores, baseline)
+    for line in failed:
+        print(f"mutation: {line}")
+    if failed or stale:
+        return 1
+    print(f"mutation: every module run holds its baseline; all run {total.score:.2f}%")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
