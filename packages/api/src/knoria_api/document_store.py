@@ -164,7 +164,8 @@ class DynamoDocumentRepository:
 
     def start(self, document: Document, seen: str) -> None:
         # Only while its status is as the request read it; a document written before
-        # its status was beside the record is read as it is stored.
+        # its status was beside the record is read as it is stored: its only "status" is
+        # its own (test_change_claims pins the shape).
         try:
             self._table.update_item(
                 Key=self._key(document.project_id, document.id),

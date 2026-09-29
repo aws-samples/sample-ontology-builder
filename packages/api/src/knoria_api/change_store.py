@@ -168,7 +168,8 @@ class DynamoChangeRepository:
                 Key={"PK": f"PROJECT#{project_id}", "SK": f"CHANGE#{change_id}"},
                 UpdateExpression="SET claimed = :token, claimed_at = :now",
                 # A record written by a release before the status was beside it (one
-                # rolled back to writes such) is pending only if its body says so.
+                # rolled back to writes such) is pending only if its body says so: its
+                # only "status" is its own (test_change_claims pins the shape).
                 ConditionExpression=(
                     "attribute_exists(SK)"
                     " AND (#status = :pending"
