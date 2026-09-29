@@ -698,6 +698,7 @@ def redrive(
     first, at most REDRIVE_MOST, within the sweep's time. dry_run erases nothing and
     says, of each, what an erasure would find. A line each, logged."""
     if mode == "off":
+        log.info("project.redrive_summary %s", json.dumps({"mode": mode}))
         return []
     due = sorted(
         (d for d in eraser.records.deleting() if now - d.since >= REDRIVE_AFTER),
@@ -729,7 +730,18 @@ def redrive(
                     log.warning("project.erase_stuck %s", json.dumps(line, sort_keys=True))
         log.info("project.erase_redrive %s", json.dumps(line, sort_keys=True))
         lines.append(line)
-    return lines + _late_writes(eraser, mode, now, remaining_s, REDRIVE_MOST - len(lines))
+    late = _late_writes(eraser, mode, now, remaining_s, REDRIVE_MOST - len(lines))
+    # Once a cycle, which mode ran and what it did: the log says it, not the function's env.
+    said = {
+        "mode": mode,
+        "deleting_due": len(due),
+        "redriven": len(lines),
+        "late": sum("late" in line for line in late),
+        "forgotten": sum(line.get("tombstone") == "forgotten" for line in late),
+        "errors": sum(line.get("ok") is False for line in (*lines, *late)),
+    }
+    log.info("project.redrive_summary %s", json.dumps(said, sort_keys=True))
+    return lines + late
 
 
 # What AWS answers a call the caller's role may not make.
@@ -790,9 +802,8 @@ def _late_writes(
         lines.append(line)
     if unreadable:
         # What the sweep could not look at, once: a limit of the worker's permissions.
-        log.warning(
-            "late_write.unreadable_summary %s", json.dumps(dict(unreadable), sort_keys=True)
-        )
+        said = {"mode": mode, **dict(unreadable)}
+        log.warning("late_write.unreadable_summary %s", json.dumps(said, sort_keys=True))
     return lines
 
 
