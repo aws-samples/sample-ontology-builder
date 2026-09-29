@@ -244,9 +244,17 @@ class DynamoQuestionRepository:
             "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
             & Key("SK").begins_with("QUESTION#"),
             "ScanIndexForward": False,
-            "Limit": limit,
         }
-        return [self._read(i) for i in self._table.query(**query)["Items"]]
+        # A page holds `Limit` items or 1 MB, whichever is less: large questions fill one
+        # before the limit, so the next page is asked for what is left.
+        questions: list[Question] = []
+        while len(questions) < limit:
+            page = self._table.query(**query, Limit=limit - len(questions))
+            questions += [self._read(i) for i in page["Items"]]
+            if "LastEvaluatedKey" not in page:
+                break
+            query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+        return questions
 
     def in_conversation(self, project_id: str, conversation_id: str) -> builtins.list[Question]:
         query: dict[str, Any] = {

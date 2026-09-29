@@ -235,3 +235,19 @@ def test_a_body_read_from_s3_is_logged_by_its_size_and_time_not_its_words(repo, 
     assert set(found) == {"question_hash", "bytes", "ms"}
     assert found["bytes"] > INLINE_MOST
     assert "question-1" not in line and "매출" not in line
+
+
+def test_the_list_holds_its_limit_of_questions_past_one_page_of_the_table(repo):
+    """DynamoDB answers a query 1 MB at a time: inline questions near INLINE_MOST fill a
+    page with two, and a list of four holds four, the newest first, no more."""
+    base = answered([["x" * 10]])
+    room = INLINE_MOST - len(base.model_dump_json().encode())
+    large = [
+        answered([["x" * (10 + room)]], question_id=f"question-{n}", minutes=n) for n in range(5)
+    ]
+    for question in large:
+        repo.put(question)
+    assert all("body_key" not in item(q.id) for q in large)
+
+    assert repo.list("p", 4) == large[:0:-1]
+    assert repo.list("p", 10) == large[::-1]
