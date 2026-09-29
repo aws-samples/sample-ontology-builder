@@ -358,9 +358,9 @@ def _names_and_codes(types: tuple[str, ...]):
 def test_each_column_carries_the_engine_type_of_the_sql_column_it_shows():
     result = _names_and_codes(("varchar", "varchar", "varchar", "decimal(38,2)"))
     # The name joined beside a code keeps its SQL column's type; the name of a code from
-    # its code list is made after the SQL, of no engine type.
+    # its code list is made after the SQL, and is text.
     assert result.columns == ["국가", "국가 이름", "유형", "유형 이름", "매출"]
-    assert result.column_types == ["varchar", "varchar", "varchar", "", "decimal(38,2)"]
+    assert result.column_types == ["varchar", "varchar", "varchar", "varchar", "decimal(38,2)"]
     assert result.rows == [["202606", "대한민국", "001", None, "100.50"]]
 
 

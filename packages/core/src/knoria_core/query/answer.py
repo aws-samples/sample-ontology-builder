@@ -44,9 +44,9 @@ class Answer(BaseModel):
     sql_pretty: str = ""
     columns: list[str] = []
     # Each column's type as the engine said it (decimal(38,2), bigint, varchar, date), in
-    # the columns' order; "" for a column made after the SQL ran (a code's name from its
-    # code list). Empty: not known (an answer stored before types were kept), and the
-    # screen shows the values as text.
+    # the columns' order; a code's name looked up from its code list after the SQL is
+    # text, varchar. "" at a position: that column's type is not known, shown as text.
+    # Empty: none known (an answer stored before types were kept), all shown as text.
     column_types: list[str] = []
     rows: list[list[str | None]] = []
     # How it was computed, each a code with its values (notes.py); the screen says them.
@@ -348,7 +348,7 @@ def _render(
 ) -> tuple[list[str], list[str], list[list[str | None]]]:
     """The answer's columns, their types and rows: the SQL returns each dimension, then
     its name column when one was joined, then the measures. Code names from code lists
-    are added here, of no engine type (""). The types are none when the SQL's are not
+    are added here, text (varchar). The types are none when the SQL's are not
     one for each column it returned."""
     domains = {d.id: d.values for d in snapshot.code_domains}
     columns: list[str] = []
@@ -382,13 +382,14 @@ def _render(
 
 def _types_of(layout: list[tuple[str, str | None]], told: tuple[str, ...], width: int) -> list[str]:
     """The SQL's column types laid out as _render lays out its values: each value column
-    its own, a code's name "", the rest (the measures, a funnel's columns) theirs in turn.
-    None when the SQL's types are not one for each column it returned."""
+    its own, a code's name varchar (a code list's names are text), the rest (the
+    measures, a funnel's columns) theirs in turn. None when the SQL's types are not one
+    for each column it returned."""
     read = sum(kind != "code" for kind, _ in layout)
     if not told or len(told) - read != width - len(layout):
         return []
     types = iter(told)
-    return [*("" if kind == "code" else next(types) for kind, _ in layout), *types]
+    return [*("varchar" if kind == "code" else next(types) for kind, _ in layout), *types]
 
 
 def _added(tokens: dict[str, int], more: dict[str, int]) -> dict[str, int]:
