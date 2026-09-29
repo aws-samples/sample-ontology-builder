@@ -59,6 +59,7 @@ new AppStack(app, 'Knoria-App', {
   planShadow: process.env.KNORIA_PLAN_SHADOW === '1',
   commit: process.env.KNORIA_COMMIT || undefined,
   planShapes: process.env.KNORIA_PLAN_SHAPES || undefined,
+  eraseRedrive: eraseRedrive(process.env.KNORIA_ERASE_REDRIVE),
   alarmEmail: process.env.KNORIA_ALARM_EMAIL || undefined,
   graph: {
     vpc: graph.vpc,
@@ -93,4 +94,11 @@ function trustedRoles(value: string): Record<string, string> {
     roles[role] = project;
   }
   return roles;
+}
+
+function eraseRedrive(value: string | undefined): 'off' | 'dry_run' | 'on' | undefined {
+  if (!value) return undefined;
+  if (value === 'off' || value === 'dry_run' || value === 'on') return value;
+  // A misspelt value would deploy the sweep as the default, not as it was meant.
+  throw new Error(`KNORIA_ERASE_REDRIVE is off, dry_run or on, not ${value}`);
 }
