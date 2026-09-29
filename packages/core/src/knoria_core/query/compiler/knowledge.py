@@ -553,9 +553,28 @@ def tie_or_refuse(
     if found is None:
         raise CompileError(
             f"{table_label(snapshot, other_id)}의 행을 세는 대상과 이을 키가 없습니다."
+            + unconfirmed_hint(snapshot, base_id, other_id)
             + tie_hint(snapshot, other_id)
         )
     return found
+
+
+def unconfirmed_hint(snapshot: KnowledgeSnapshot, base_id: str, other_id: str) -> str:
+    """The pairs of shared values between the two tables the analysis left unconfirmed,
+    by their code: why they tie nothing until the steward confirms one."""
+    held = sorted(
+        {
+            p.reason
+            for p in snapshot.unconfirmed_pairs
+            if {p.table, p.other_table} == {base_id, other_id}
+        }
+    )
+    if not held:
+        return ""
+    return (
+        " 두 테이블의 같은 값은 각자의 행 번호일 수 있어 같은 대상으로 보지 않았습니다"
+        f" ({', '.join(held)}). 같은 대상이면 지식에서 확인해 주세요."
+    )
 
 
 def name_lookup(

@@ -37,6 +37,7 @@ from knoria_api.change_store import (
     InMemoryChangeRepository,
     new_change_set,
 )
+from knoria_api.deadlines import START_FAILED
 from knoria_api.evidence import Evidence
 from knoria_api.fallthroughs import FallthroughReport, report
 from knoria_api.knowledge import Knowledge
@@ -179,6 +180,12 @@ def pinned(snapshot: KnowledgeSnapshot, pins: Pins) -> KnowledgeSnapshot:
     return snapshot.model_copy(update={"tables": tables})
 
 
+def later_sql(sql: str) -> str:
+    """SQL a path after the QuerySpec wrote, as it runs: it reads what it says, so one row
+    beyond those shown, and the answer says it was cut only when there were more."""
+    return at_most(sql, ROWS_SHOWN + 1)
+
+
 @dataclass
 class QuestionRunner:
     questions: QuestionRepository
@@ -220,8 +227,12 @@ class QuestionRunner:
         if question is None:
             raise LookupError(f"question {event['question_id']} not found")
         if question.status != "running":
-            # Delivered again (an async invoke is at least once): answered once.
+            # Delivered again (an async invoke is at least once), or read past its deadline
+            # after waiting in Lambda's queue: answered once, or not at all.
             return {"status": question.status}
+        # Its deadline counts from now (deadlines.py): read within it, it is not past.
+        question = question.model_copy(update={"started_at": datetime.now(UTC)})
+        self.questions.put(question)
         try:
             finished = self._answer(question)
         except Exception as error:
@@ -717,19 +728,7 @@ class QuestionRunner:
         """The paths after the QuerySpec, each over the person's scope: Ontop where it is
         deployed, then SQL the model writes."""
         today = datetime.now(LOCAL_ZONE).date()
-
-        def capped(sql: str) -> str:
-            # SQL these paths write reads what it says: one row beyond those shown, so the
-            # answer says it was cut only when there were more.
-            return at_most(sql, ROWS_SHOWN + 1)
-
-        def run_sql(snapshot: KnowledgeSnapshot) -> Callable[..., QueryResult]:
-            run = self.sql_runner(project_id, snapshot, scope)
-
-            def limited(table: str, sql: str, *rest: Any, **options: Any) -> QueryResult:
-                return run(table, capped(sql), *rest, **options)
-
-            return limited
+        run_sql = self.later_runner(project_id, scope)
 
         def shown(
             run: Callable[[str, KnowledgeSnapshot], PathAnswer],
@@ -738,7 +737,7 @@ class QuestionRunner:
 
             def answered(text: str, snapshot: KnowledgeSnapshot) -> PathAnswer:
                 got = run(text, snapshot)
-                return got.model_copy(update={"sql": capped(got.sql)}) if got.sql else got
+                return got.model_copy(update={"sql": later_sql(got.sql)}) if got.sql else got
 
             return answered
 
@@ -776,6 +775,22 @@ class QuestionRunner:
 
             paths.append(Path("direct", shown(direct)))
         return paths
+
+    def later_runner(
+        self, project_id: str, scope: DataScope
+    ) -> Callable[[KnowledgeSnapshot], Callable[..., QueryResult]]:
+        """The runner of SQL the paths after the QuerySpec write (Ontop, the model): over
+        the knowledge given, capped to one row beyond those shown (later_sql)."""
+
+        def run_sql(snapshot: KnowledgeSnapshot) -> Callable[..., QueryResult]:
+            run = self.sql_runner(project_id, snapshot, scope)
+
+            def limited(table: str, sql: str, *rest: Any, **options: Any) -> QueryResult:
+                return run(table, later_sql(sql), *rest, **options)
+
+            return limited
+
+        return run_sql
 
     def sql_runner(
         self, project_id: str, snapshot: KnowledgeSnapshot, scope: DataScope = EVERYTHING
@@ -1085,13 +1100,9 @@ def _start(questions: QuestionRepository, starter: QuestionStarter, question: Qu
     questions.put(question)
     try:
         starter.start(question)
-    except Exception as error:
+    except Exception:
         log.exception("_start failed")
-        questions.put(
-            question.model_copy(
-                update={"status": "failed", "error": f"could not start: {error}"[:1000]}
-            )
-        )
+        questions.put(question.model_copy(update={"status": "failed", "error": START_FAILED}))
         raise
     return questions.get(question.project_id, question.id) or question
 
@@ -1282,9 +1293,17 @@ def compare(
         raise HTTPException(409, "답이 나온 질문만 비교할 수 있습니다.")
     if question.ontop and question.ontop.status == "running":
         return question
-    running = question.model_copy(update={"ontop": OntopRun(status="running")})
+    running = question.model_copy(
+        update={"ontop": OntopRun(status="running", started_at=datetime.now(UTC))}
+    )
     questions.put(running)
-    starter.compare(running)
+    try:
+        starter.compare(running)
+    except Exception:
+        log.exception("compare failed to start")
+        failed = OntopRun(status="failed", message=START_FAILED)
+        questions.put(question.model_copy(update={"ontop": failed}))
+        raise
     return questions.get(project_id, question_id) or running
 
 

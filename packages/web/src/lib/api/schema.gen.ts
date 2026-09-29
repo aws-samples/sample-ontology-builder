@@ -2253,6 +2253,8 @@ export interface components {
             status: "uploaded" | "processing" | "analyzed" | "failed";
             /** Stage */
             stage?: ("prepare" | "extract" | "resolve" | "publish" | "done") | null;
+            /** Started At */
+            started_at?: string | null;
             /**
              * Segments
              * @default 0
@@ -2926,6 +2928,11 @@ export interface components {
              * @default []
              */
             shared_domains: components["schemas"]["SharedAxis"][];
+            /**
+             * Unconfirmed Pairs
+             * @default []
+             */
+            unconfirmed_pairs: components["schemas"]["UnconfirmedPair"][];
             /** Code Domains */
             code_domains: components["schemas"]["CodeDomain"][];
             /** Concepts */
@@ -3352,6 +3359,13 @@ export interface components {
              * @default
              */
             message: string;
+            /** Started At */
+            started_at?: string | null;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
             /** Same As Answer */
             same_as_answer?: boolean | null;
             /**
@@ -4434,6 +4448,30 @@ export interface components {
             /** External Id */
             external_id: string;
         };
+        /**
+         * UnconfirmedPair
+         * @description Two columns holding the same values that nothing else ties (link.UNCONFIRMED):
+         *     two tables numbering their own rows, or a detail table and its entity; the values
+         *     cannot say which. Neither a join nor an axis until the steward confirms it.
+         */
+        UnconfirmedPair: {
+            /** Id */
+            id: string;
+            /** Table */
+            table: string;
+            /** Column */
+            column: string;
+            /** Other Table */
+            other_table: string;
+            /** Other Column */
+            other_column: string;
+            /** Shared */
+            shared: number;
+            /** Overlap */
+            overlap: number;
+            /** Reason */
+            reason: string;
+        };
         /** UploadRequest */
         UploadRequest: {
             /** Files */
@@ -4632,6 +4670,8 @@ export interface components {
              * @default
              */
             step: string;
+            /** Started At */
+            started_at?: string | null;
             /** Finished At */
             finished_at?: string | null;
             answer?: components["schemas"]["Answer"] | null;

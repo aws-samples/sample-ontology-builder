@@ -1,9 +1,11 @@
 """Projects: the unit that owns sources, knowledge versions and questions."""
 
+import logging
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
+from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, StringConstraints
 
@@ -16,6 +18,8 @@ from knoria_core.query.firewall import DataScope
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 Description = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
+
+log = logging.getLogger(__name__)
 
 
 class ProjectInput(BaseModel):
@@ -143,8 +147,21 @@ def delete_project(
     busy = busy_with(project_id, state.sources, state.analyses, state.documents)
     if busy:
         raise HTTPException(409, f"{busy} 끝난 뒤에 지워 주세요.")
+    members = repo.members(project_id)
     repo.close(project_id)
-    state.project_eraser.start(project_id)
+    try:
+        state.project_eraser.start(project_id)
+    except ClientError as error:
+        # Refused before it was delivered (4xx: throttled, denied): nothing will erase it,
+        # so it is its owner's again, to delete once more. Anything else (a 5xx, a
+        # timeout) may have been delivered: it stays closed, for the erasure that may run.
+        if error.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 500) >= 500:
+            raise
+        log.exception("project erasure refused")
+        repo.reopen(project_id, members)
+        raise HTTPException(
+            503, "프로젝트 삭제를 시작하지 못했습니다. 잠시 뒤 다시 시도해 주세요."
+        ) from None
     return Deleting(id=project_id)
 
 

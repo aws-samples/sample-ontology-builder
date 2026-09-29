@@ -1,5 +1,6 @@
 """CSV sources: upload files, preview them as tables, import, add and remove tables."""
 
+import logging
 import re
 import uuid
 from datetime import UTC, datetime
@@ -12,12 +13,14 @@ from knoria_api.access import Role, require
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.csv_import import CsvImportStarter, CsvUploadRepository, glue_database_for
 from knoria_api.csv_warehouse import PREVIEW_BYTES, CsvWarehouse, Upload
+from knoria_api.deadlines import START_FAILED, failed_import
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.source_store import (
     CaptureSummary,
     CsvConfig,
     CsvTable,
     Source,
+    SourceRepository,
     catalog_key,
     save_catalog,
 )
@@ -29,6 +32,8 @@ UPLOAD_URL_TTL_S = 3600
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 FileName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+
+log = logging.getLogger(__name__)
 
 
 class UploadRequest(BaseModel):
@@ -218,9 +223,20 @@ def create_csv_source(
         created_at=now,
         updated_at=now,
     )
+    return _start(sources, starter, source)
+
+
+def _start(sources: SourceRepository, starter: CsvImportStarter, source: Source) -> Source:
+    """`source`, importing, stored and its import started; failed when it cannot start,
+    not left importing (every change to it would wait)."""
     sources.put(source)
-    starter.start(source)
-    return sources.get(project_id, source_id) or source
+    try:
+        starter.start(source)
+    except Exception:
+        log.exception("csv import failed to start")
+        sources.put(failed_import(source, START_FAILED))
+        raise
+    return sources.get(source.project_id, source.id) or source
 
 
 def _csv_source(sources, project_id: str, source_id: str) -> tuple[Source, CsvConfig]:
@@ -256,9 +272,7 @@ def add_tables(
             "updated_at": datetime.now(UTC),
         }
     )
-    sources.put(updated)
-    starter.start(updated)
-    return sources.get(project_id, source_id) or updated
+    return _start(sources, starter, updated)
 
 
 @router.post("/sources/{source_id}/csv-tables/retry", status_code=202)
@@ -292,9 +306,7 @@ def retry_tables(
             "updated_at": datetime.now(UTC),
         }
     )
-    sources.put(updated)
-    starter.start(updated)
-    return sources.get(project_id, source_id) or updated
+    return _start(sources, starter, updated)
 
 
 @router.delete("/sources/{source_id}/csv-tables/{table_name}")

@@ -11,8 +11,9 @@ table's rows are that concept's instances.
 """
 
 import re
+import threading
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 
 from sqlglot import exp
 
@@ -32,6 +33,34 @@ from knoria_core.sqltree import all_of, render
 from knoria_core.sqltree import table as table_ref
 
 _UNSEEN = re.compile(r"^(?P<column>\w+)에 없는 값 '(?P<value>.*)'$")
+
+
+def plans_once(query: Callable[[str], QueryResult]) -> Callable[[str], QueryResult]:
+    """`query`, each plan (EXPLAIN) asked of the source once however many ask for it:
+    two metrics computing alike, or one checked again after its words were edited, plan
+    one SQL. The answer, or the failure, is each asker's: a plan that failed (after the
+    Athena client's own retries of a throttled call) marks every metric of that SQL
+    invalid by the same reason, as each one's own plan would have. Other queries pass
+    through."""
+    lock = threading.Lock()
+    asked: dict[str, Future[QueryResult]] = {}
+
+    def ask(sql: str) -> QueryResult:
+        if not sql.startswith("EXPLAIN "):
+            return query(sql)
+        with lock:
+            planned = asked.get(sql)
+            mine = planned is None
+            if planned is None:
+                planned = asked[sql] = Future()
+        if mine:
+            try:
+                planned.set_result(query(sql))
+            except BaseException as error:
+                planned.set_exception(error)
+        return planned.result()
+
+    return ask
 
 
 def _count(table: TableKnowledge, where: list[exp.Expression]) -> str:
@@ -171,6 +200,27 @@ def verify_keys(
     return snapshot.model_copy(update={"tables": tables})
 
 
+def _computes_alike(
+    snapshot: KnowledgeSnapshot,
+    metric: MetricKnowledge,
+    fresh: KnowledgeSnapshot,
+    verified: MetricKnowledge,
+) -> bool:
+    """Whether `metric` reads as the SQL the analysis verified `verified` as, so that its
+    verdict is `verified`'s. Everything the verdict reads is in that SQL: the metric's
+    filters, its denominator, the table's row rules (excluded and inherited) and its
+    newest partition (metric_query), so a rule edited or a partition moved writes other
+    SQL and is planned again. What the verdict reads besides the plan, the rows holding
+    a filter value the profile did not see, asks of those same filter values over the
+    same newest partition, from the same run's profiles: unchanged when only the words
+    (label, synonyms, description) are. A person's scope is no input: it is applied to
+    questions, not to the knowledge verified."""
+    try:
+        return metric_sql(snapshot, metric) == metric_sql(fresh, verified)
+    except Exception:  # one it cannot write is verified again, to say why
+        return False
+
+
 def verify_changed(
     snapshot: KnowledgeSnapshot, fresh: KnowledgeSnapshot, query: Callable[[str], QueryResult]
 ) -> KnowledgeSnapshot:
@@ -189,6 +239,13 @@ def verify_changed(
             check_denominator(snapshot, metric)
         except EditError as error:
             return metric.model_copy(update={"status": "invalid", "problems": [str(error)]})
+        verified = found.get(metric.id)
+        if verified is not None and _computes_alike(snapshot, metric, fresh, verified):
+            # Its words changed (a label, synonyms, a description), not what it computes:
+            # the analysis planned this SQL already, and its verdict stands.
+            return metric.model_copy(
+                update={"status": verified.status, "problems": verified.problems}
+            )
         return _verify(snapshot, metric, query)
 
     with ThreadPoolExecutor(max_workers=6) as pool:

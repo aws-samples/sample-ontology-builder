@@ -25,6 +25,8 @@ class Document(BaseModel):
     uploaded_at: datetime
     status: DocumentStatus = "uploaded"
     stage: DocumentStage | None = None
+    # When its analysis last started: past its deadline processing, it failed.
+    started_at: datetime | None = None
     segments: int = 0
     extracted: int = 0
     analysis_version: int | None = None
