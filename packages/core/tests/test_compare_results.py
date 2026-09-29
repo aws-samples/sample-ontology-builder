@@ -111,3 +111,12 @@ def test_a_top_n_whose_last_places_tie_passes_with_any_of_the_tied_rows_in_order
 def test_a_gold_that_is_no_top_n_has_no_tie_query():
     assert tie_query("SELECT goods_cd FROM t") is None
     assert tie_query("SELECT goods_cd, n FROM t ORDER BY n DESC") is None
+
+
+def test_a_share_is_said_with_its_wilson_interval():
+    from knoria_core.query.evaluate import wilson
+
+    low, high = wilson(27, 30)
+    assert 0.73 < low < 0.75 and 0.96 < high < 0.97
+    assert wilson(0, 0) == (0.0, 1.0)
+    assert wilson(30, 30)[1] == 1.0
