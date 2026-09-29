@@ -1741,7 +1741,7 @@ def discover(
     again: list[Relationship] = []
     if measure:
 
-        def measured(rel: Relationship, values: list[int]) -> None:
+        def measure_one(rel: Relationship, values: list[int]) -> None:
             judge(
                 rel,
                 Measurement(
@@ -1783,7 +1783,7 @@ def discover(
             except QueryFailed as error:
                 rel.status, rel.error = "failed", str(error)[:500]
                 return
-            measured(rel, values)
+            measure_one(rel, values)
 
         def measure_all(rels: list[Relationship]) -> None:
             """Every relationship measured: those of one parent key together, up to
@@ -1806,10 +1806,10 @@ def discover(
 
             def halves(batch: list[Relationship]) -> None:
                 half = len(batch) // 2
-                measure(batch[:half])
-                measure(batch[half:])
+                measure_batch(batch[:half])
+                measure_batch(batch[half:])
 
-            def measure(batch: list[Relationship]) -> None:
+            def measure_batch(batch: list[Relationship]) -> None:
                 if len(batch) == 1:
                     run(batch[0])
                     return
@@ -1827,10 +1827,10 @@ def discover(
                         halves(batch)
                     return
                 for rel, values in zip(batch, batch_measurements(rows, len(batch)), strict=True):
-                    measured(rel, values)
+                    measure_one(rel, values)
 
             with ThreadPoolExecutor(max_workers=6) as pool:
-                list(pool.map(measure, batches))
+                list(pool.map(measure_batch, batches))
 
         measure_all(relationships)
         # A key into a dictionary that repeats across its groups: measured again within
