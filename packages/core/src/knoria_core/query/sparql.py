@@ -19,7 +19,7 @@ from rdflib.plugins.sparql import prepareQuery
 from rdflib.plugins.sparql.parserutils import CompValue
 
 from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
-from knoria_core.knowledge.ontop_rows import mapped_tables
+from knoria_core.knowledge.ontop_rows import mapped_joins, mapped_tables
 from knoria_core.knowledge.rdf import column_property, join_property, table_class
 from knoria_core.knowledge.sql import date_form, entity_rules, row_rules
 from knoria_core.query.notes import Note, note, texts
@@ -113,8 +113,8 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                 "property": str(join_property(snapshot, j.id)),
                 "to": str(table_class(snapshot, j.parent_table)),
             }
-            for j in snapshot.joins
-            if j.child_table == table.id and j.parent_table in offered
+            for j in mapped_joins(snapshot)
+            if j.child_table == table.id
         ]
         tables.append(
             {

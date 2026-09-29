@@ -25,6 +25,7 @@ from knoria_core.knowledge.model import ConceptBinding, KnowledgeSnapshot, Table
 from knoria_core.knowledge.ontop_rows import (
     day_column,
     key_columns,
+    mapped_joins,
     mapped_tables,
     met_on_newest,
     newest_relation_name,
@@ -348,7 +349,7 @@ def mapping_graph(snapshot: KnowledgeSnapshot) -> Graph:
             g.add((pom, RR.objectMap, obj))
             g.add((obj, RR.column, Literal(_quoted(column.name))))
     _entity_maps(g, snapshot, maps)
-    for join in snapshot.joins:
+    for join in mapped_joins(snapshot):
         parent_map = maps.get(join.parent_table)
         child_map = maps.get(join.child_table)
         if parent_map is None or child_map is None:
