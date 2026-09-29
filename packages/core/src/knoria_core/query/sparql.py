@@ -149,7 +149,6 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             "aggregation": m.aggregation,
             "column": m.target_column,
             "filters": [f"{f.column} {f.op} {f.value}" for f in m.filters],
-            **({"time_column": m.time_column} if m.time_column else {}),
         }
         for m in snapshot.metrics
         if m.status == "valid" and m.table in offered
