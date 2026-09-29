@@ -121,3 +121,22 @@ test('a run with every check counted shows no unverified fact', async () => {
   expect(await screen.findByText('지표')).toBeInTheDocument();
   expect(screen.queryByText('확인 못 함')).not.toBeInTheDocument();
 });
+
+test('a table the analysis could not read says so in words and a mark, not by its color alone', async () => {
+  const { AnalysisFlow } = await import('./AnalysisFlow');
+  const run = {
+    status: 'running',
+    stage: 'interpret',
+    interpreted_done: 1,
+    knowledge_version: null,
+    tables: [
+      { database: 'db', table: 'orders', status: 'profiled', scanned_bytes: 0, error: '' },
+      { database: 'db', table: 'stores', status: 'failed', scanned_bytes: 0, error: 'x' },
+    ],
+  } as never;
+  render(<AnalysisFlow tables={['db.orders', 'db.stores']} run={run} />);
+  const failed = screen.getByRole('listitem', { name: 'stores · 실패' });
+  expect(failed).toHaveTextContent('실패');
+  expect(failed.querySelector('svg')).not.toBeNull();
+  expect(failed.tabIndex).toBe(0);
+});

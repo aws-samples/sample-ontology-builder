@@ -39,6 +39,7 @@ export default {
   },
   analysis: {
     flow: {
+      failed: '失敗',
       label: 'テーブルがナレッジになる過程',
       key: '1マスが1テーブルです。分析が進むと右へ移っていきます。',
       catalog: '一覧',
