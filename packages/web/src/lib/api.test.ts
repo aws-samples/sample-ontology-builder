@@ -46,3 +46,30 @@ test('a request refused for its sign-in asks to sign in again, and still fails',
   expect(again).toHaveBeenCalledTimes(1);
   setUnauthorizedHandler(() => {});
 });
+
+test('a coded refusal is said in the reader language, and an unknown code by its own message', async () => {
+  const { errorMessage } = await import('./api');
+  expect(
+    errorMessage({
+      code: 'knowledge.base_moved',
+      base_version: 5,
+      active_version: 7,
+      message: '한국어',
+    }),
+  ).toBe('지식이 v5에서 v7로 바뀌었습니다. 무엇이 바뀌는지 다시 확인한 뒤 적용해 주세요.');
+  expect(errorMessage({ code: 'something.else', message: 'as the server put it' })).toBe(
+    'as the server put it',
+  );
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json(
+        { detail: { code: 'knowledge.impact_stale', active_version: 8, message: 'x' } },
+        { status: 409 },
+      ),
+    ),
+  );
+  await expect(request('/x')).rejects.toEqual(
+    new ApiError(409, '영향을 확인한 뒤 지식이 v8로 바뀌었습니다. 다시 확인해 주세요.'),
+  );
+});

@@ -25,6 +25,12 @@ export default {
     body: 'Reloading usually fixes it. If it keeps happening, report it with this address.',
     reload: 'Reload',
   },
+  refused: {
+    baseMoved:
+      'The knowledge moved from v{{base_version}} to v{{active_version}}. Check again what this changes, then apply it.',
+    impactStale:
+      'The knowledge became v{{active_version}} after the impact was checked. Check it again.',
+  },
   job: {
     deadlinePassed:
       'It did not finish within its time limit and is taken as stopped. Please try again.',
