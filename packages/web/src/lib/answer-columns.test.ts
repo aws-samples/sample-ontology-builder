@@ -158,3 +158,26 @@ test('a cell that starts like a formula reaches a spreadsheet as words', () => {
   expect(csvCell('-x', numbers)).toBe("'-x");
   expect(csvCell(null, numbers)).toBe('');
 });
+
+test("the answer's own column types are read, and a position the engine left empty falls back", () => {
+  const direct = answer({
+    columns: ['store_code', 'orders'],
+    rows: [['0042', '31']],
+    column_types: ['varchar', 'bigint'],
+  });
+  expect(answerColumns(direct).map((f) => f.numeric)).toEqual([false, true]);
+  // '' at a position: that column's type is not known, so the spec and knowledge decide.
+  const partly = answer({
+    spec: specOf([['units', null]], ['total']),
+    columns: ['units', 'total'],
+    rows: [['7', '12']],
+    column_types: ['', 'varchar'],
+  });
+  const [units, total] = answerColumns(partly, snapshot);
+  expect(units.numeric).toBe(true);
+  expect(total).toMatchObject({ kind: 'measure', numeric: false });
+  // An answer stored before column types were kept has none: nothing changes for it.
+  expect(answerColumns(answer({ columns: ['n'], rows: [['1']] })).map((f) => f.numeric)).toEqual([
+    false,
+  ]);
+});
