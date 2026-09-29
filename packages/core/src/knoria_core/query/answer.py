@@ -18,7 +18,7 @@ from knoria_core.query.compiler import Compiled, CompileError, compile_spec
 from knoria_core.query.compiler.result import Point
 from knoria_core.query.compiler.result import answer_rows as phase1_rows
 from knoria_core.query.compiler.result import carried as phase1_carried
-from knoria_core.query.context import ContextTooLarge
+from knoria_core.query.context import ContextTooLarge, ModelBusy
 from knoria_core.query.engines import ModelSpecEngine, SpecEngine, SpecRequest
 from knoria_core.query.intent import IntentError
 from knoria_core.query.notes import Note, note, texts
@@ -207,12 +207,10 @@ def _by_spec(
             authored = engine.author(
                 SpecRequest(question, snapshot, today, history, answered, failed)
             )
-        except ContextTooLarge as error:
-            # Not asked: the knowledge it reads is past the budget. A later path, reading
-            # less of it, may be asked.
-            return result.model_copy(update={"message": str(error)}), _fell(
-                ContextTooLarge.code, str(error)
-            )
+        except (ContextTooLarge, ModelBusy) as error:
+            # Not asked (the knowledge it reads is past the budget), or not answered (the
+            # model is busy): a later path, reading less or asked a moment later, may be.
+            return result.model_copy(update={"message": str(error)}), _fell(error.code, str(error))
         except IntentError as error:
             if attempt or not error.raw:
                 if doubted:
@@ -428,6 +426,8 @@ _DOUBTED = (
 # knowledge and found the answer is not in it. A later path reads the same knowledge; it
 # would write SQL for what the knowledge does not hold.
 _FINAL = {"not_answerable"}
+# A later path not started because the question's time was spent (answer's start_by).
+OUT_OF_TIME = "question.out_of_time"
 
 
 def goes_on(fell: Fallthrough) -> bool:
@@ -517,6 +517,7 @@ def answer(
     check: bool = False,
     engine: SpecEngine | None = None,
     plan: PlanUse = OFF,
+    start_by: float | None = None,
 ) -> Answer:
     """`run_sql(base_table, sql)` runs where the base table's source lives. `answered`:
     what the user already said about this question's words when it asked back.
@@ -532,7 +533,9 @@ def answer(
     is read once more against the question; a QuerySpec answer found to compute another
     thing is written again once with that doubt, and goes on like the others only if
     doubted again. `plan`: the plan compiler beside phase 1 (plan/shadow.py): compiled
-    and logged, and answering the shapes it switches.
+    and logged, and answering the shapes it switches. `start_by` (time.monotonic()): a
+    later path not started by then is not started (question.out_of_time), so the question
+    ends inside the worker's time with the reasons it has.
     """
     step = on_step or (lambda _: None)
     if on_path:
@@ -581,14 +584,18 @@ def answer(
         )
 
     for path in later:
+        if start_by is not None and time.monotonic() > start_by:
+            reason = "질문에 쓸 수 있는 시간이 지나 이 경로는 묻지 않았습니다."
+            passed.append(Fallthrough(engine=path.engine, kind=OUT_OF_TIME, reason=reason))
+            break
         if on_path:
             on_path(path.engine)
         started = time.monotonic()
-        too_large = False
+        refused = ""
         try:
             got = path.run(question, snapshot)
-        except ContextTooLarge as error:
-            got, too_large = PathAnswer(status="failed", message=str(error)), True
+        except (ContextTooLarge, ModelBusy) as error:
+            got, refused = PathAnswer(status="failed", message=str(error)), error.code
         except Exception as error:  # a later path failing is reported, not raised
             log.exception("answer failed")
             got = PathAnswer(status="failed", message=f"{type(error).__name__}: {error}"[:500])
@@ -623,8 +630,7 @@ def answer(
             kept = kept or (path, got, cut)
             continue
         kind = {"not_answerable": "not_answerable", "answered": "empty"}.get(got.status, "failed")
-        if too_large:
-            kind = ContextTooLarge.code
+        kind = refused or kind
         reason = got.message or ("결과가 비어 있습니다." if got.status == "answered" else "")
         passed.append(Fallthrough(engine=path.engine, kind=kind, reason=reason, sql=got.sql))
     if first.status != "answered" and kept is not None:

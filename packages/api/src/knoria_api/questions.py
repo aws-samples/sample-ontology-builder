@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import threading
+import time
 import uuid
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -70,7 +71,7 @@ from knoria_api.verified_store import (
 )
 from knoria_core.analysis.athena import QueryResult, every_row
 from knoria_core.analysis.profile import TEMPORAL_PARTITION
-from knoria_core.bedrock import model_client as bedrock_client
+from knoria_core.bedrock import question_client
 from knoria_core.knowledge.edit import TermAdd, apply_changes
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge, TermKnowledge
 from knoria_core.knowledge.sql import hidden_rule_reads, row_rules
@@ -193,6 +194,10 @@ def later_sql(sql: str) -> str:
     return at_most(sql, ROWS_SHOWN + 1)
 
 
+# A later path starts only this long after the question began to be answered: one more
+# model call's every try (bedrock.QUESTION_CONFIG) still fits in the worker's 900 s.
+LATER_PATHS_BY = 480
+
 # A linked question's statuses that may be its tables' fault: linked once more, wider.
 _LINKING_MISSES = {"not_answerable", "needs_clarification", "failed"}
 
@@ -204,7 +209,7 @@ class QuestionRunner:
     artifacts: ArtifactStore
     sources: SourceRepository
     model_id: str
-    model_client: Callable[[], Any] = bedrock_client
+    model_client: Callable[[], Any] = question_client
     query_factory: QueryFactory = source_query
     # A scoped person's SQL is run in a session held to their tables by the engine
     # (knoria_core.sources.scope_policy): our firewall's check, and AWS's beside it.
@@ -489,6 +494,7 @@ class QuestionRunner:
         else:
             snapshot, newest, today = pinned(snapshot, pins), pins.unmeasured(), pins.today
         client = self.model_client()
+        start_by = time.monotonic() + LATER_PATHS_BY
 
         def asked(over: KnowledgeSnapshot) -> Answer:
             return answer(
@@ -507,6 +513,7 @@ class QuestionRunner:
                 on_step=on_step,
                 check=self.review,
                 plan=self.plan,
+                start_by=start_by,
             )
 
         if not linking.needed(snapshot):

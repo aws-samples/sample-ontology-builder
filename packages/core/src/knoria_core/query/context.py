@@ -6,6 +6,11 @@ thirty columns). A prompt past CONTEXT_BUDGET is not sent: the path is refused w
 code (context.too_large), which the cascade records as a fall-through and the next path
 tries. One the model refuses as too long all the same (the estimate is an estimate) is
 the same refusal, not a model error.
+
+A model too busy to answer (throttled, unavailable, not ready, or past the client's read
+timeout, each after the client's own retries: bedrock.question_client) is the path's
+refusal too, by its own code (model.busy): the cascade records it, a later path may be
+asked, and the person is told to ask again shortly, not shown the AWS error.
 """
 
 import json
@@ -13,7 +18,7 @@ import logging
 import re
 from typing import Any
 
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, ConnectionError, ReadTimeoutError
 
 log = logging.getLogger(__name__)
 
@@ -31,6 +36,15 @@ CONTEXT_BUDGET = 800_000
 _TOO_LONG = re.compile(r"too long|too many (input )?tokens|context (length|window)", re.I)
 
 
+# How Bedrock says it cannot answer now, whatever was asked: asked again later, it may.
+_BUSY = {
+    "ThrottlingException",
+    "ServiceUnavailableException",
+    "ModelNotReadyException",
+    "InternalServerException",
+}
+
+
 def estimated_tokens(text: str) -> int:
     hangul = len(_HANGUL.findall(text))
     return round(hangul * _HANGUL_TOKENS + (len(text) - hangul) / _OTHER_CHARACTERS)
@@ -46,6 +60,19 @@ class ContextTooLarge(Exception):
         super().__init__(
             f"[{self.code}] {path}: 질문에 싣는 지식이 약 {tokens:,} 토큰으로 "
             f"한도 {budget:,} 토큰을 넘어 이 경로로 묻지 않았습니다."
+        )
+
+
+class ModelBusy(Exception):
+    """The model could not answer now: the path is refused, the question may be asked again."""
+
+    code = "model.busy"
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+        super().__init__(
+            f"[{self.code}] {path}: 모델이 지금 요청이 많아 답하지 못했습니다. "
+            "잠시 뒤 다시 물어 주세요."
         )
 
 
@@ -69,8 +96,14 @@ def converse_within(client: Any, path: str, **request: Any) -> Any:
         raise ContextTooLarge(path, tokens, CONTEXT_BUDGET)
     try:
         return client.converse(**request)
+    except (ReadTimeoutError, ConnectionError) as error:
+        log.warning("%s path=%s error=%s", ModelBusy.code, path, type(error).__name__)
+        raise ModelBusy(path) from error
     except ClientError as error:
         failed = error.response.get("Error", {})
+        if failed.get("Code") in _BUSY:
+            log.warning("%s path=%s error=%s", ModelBusy.code, path, failed.get("Code"))
+            raise ModelBusy(path) from error
         if failed.get("Code") == "ValidationException" and _TOO_LONG.search(
             failed.get("Message", "")
         ):
