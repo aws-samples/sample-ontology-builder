@@ -45,8 +45,22 @@ def aws(monkeypatch):
         yield
 
 
+def conversation(conversation_id: str) -> Conversation:
+    return Conversation(
+        id=conversation_id,
+        project_id="p",
+        title="t",
+        created_by="alice",
+        created_at=ASKED,
+        updated_at=ASKED,
+    )
+
+
 @pytest.fixture
 def repo(aws):
+    # The conversations the questions are asked in: a question is held by one that exists.
+    for c in ("c", "d"):
+        DynamoConversationRepository(TABLE).put(conversation(c))
     return DynamoQuestionRepository(TABLE, S3ArtifactStore(BUCKET))
 
 
@@ -165,17 +179,6 @@ def test_a_question_at_the_limit_stays_inline_and_one_past_it_moves(repo):
     assert "body_key" not in item("question-1")
     assert "body_key" in item("question-2")
     assert repo.get("p", "question-1") == at and repo.get("p", "question-2") == past
-
-
-def conversation(conversation_id: str) -> Conversation:
-    return Conversation(
-        id=conversation_id,
-        project_id="p",
-        title="t",
-        created_by="alice",
-        created_at=ASKED,
-        updated_at=ASKED,
-    )
 
 
 def test_moved_questions_read_back_in_a_conversation_and_in_the_list(repo):
@@ -317,3 +320,35 @@ def test_questions_written_before_conversations_held_them_are_given_to_theirs(re
         "conversations": 1,
         "questions": 1,
     }  # again: the same, nothing doubled
+
+
+def test_a_question_whose_conversation_cannot_hold_it_is_not_written_at_all(repo):
+    """One write, the question and its place in the conversation: never a question that
+    is there and listed nowhere."""
+    from knoria_api.question_store import ConversationMissing
+
+    question = answered(wide(1), question_id="question-1", conversation="gone")
+    with pytest.raises(ConversationMissing) as refused:
+        repo.put(question)
+
+    assert refused.value.code == "question.conversation_missing"
+    assert repo.get("p", "question-1") is None
+
+
+def test_a_question_moved_to_another_conversation_is_held_by_that_one_alone(repo):
+    conversations = DynamoConversationRepository(TABLE)
+    for c in ("c", "d"):
+        conversations.put(conversation(c))
+    question = answered(wide(1), question_id="question-1")
+    repo.put(question)
+    moved = question.model_copy(update={"conversation_id": "d"})
+    repo.put(moved)
+
+    assert repo.in_conversation("p", "c") == []
+    assert repo.in_conversation("p", "d") == [moved]
+    held = (
+        boto3.resource("dynamodb")
+        .Table(TABLE)
+        .get_item(Key={"PK": "PROJECT#p", "SK": "CONVERSATION#c"})["Item"]
+    )
+    assert "question-1" not in held.get("question_ids", set())  # taken from the one it left
