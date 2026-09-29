@@ -21,6 +21,7 @@ import hashlib
 import json
 import logging
 import re
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -28,6 +29,7 @@ from typing import Any, Literal, Protocol
 
 import boto3
 from boto3.dynamodb.conditions import Attr, Key
+from botocore.exceptions import ClientError
 
 from knoria_api import lambdas
 from knoria_api.analysis_store import AnalysisRepository
@@ -219,14 +221,17 @@ class ProjectEraser:
     shared_results: SharedQueryResults | None = None
     # Drops the project's named graphs, given its documents; none without a graph.
     drop_graphs: Callable[[str, list[str]], None] | None = None
-    # Every CSV Glue database by the project its knoria_project parameter names: a
-    # database a late import made again is found with no record left to name it.
-    glue_projects: Callable[[], dict[str, list[str]]] | None = None
+    # Every CSV Glue database by the project its knoria_project parameter names, for the
+    # sweep (a database a late import made again, found with no record left to name it);
+    # None: the listing is not the worker's to read (glue:GetDatabases).
+    glue_projects: Callable[[], dict[str, list[str]] | None] | None = None
     # How many named graphs the project has (the graph loader counts them).
     count_graphs: Callable[[str], int] | None = None
 
-    def erase(self, project_id: str) -> list[str]:
-        """What was removed, a line each (the worker's eraser serves many projects)."""
+    def erase(self, project_id: str, databases: Iterable[str] = ()) -> list[str]:
+        """What was removed, a line each (the worker's eraser serves many projects).
+        `databases`: Glue databases of the project found besides its sources' (the
+        sweep's listing, when it may list)."""
         checked(project_id)
         state = self.records.state(project_id)
         if state == "active":
@@ -241,8 +246,9 @@ class ProjectEraser:
         csv = {s.id for s in self.sources.list(project_id) if s.kind == "csv_upload"}
         if self.lake_sources:
             csv |= set(self.lake_sources(project_id))
-        named = self.glue_projects().get(project_id, []) if self.glue_projects else []
-        databases = sorted({glue_database_for(s) for s in csv} | set(named))
+        # The databases its sources name: erasing never lists the catalog (GetDatabases
+        # is not the worker's), so what is dropped is what the project's sources made.
+        databases = sorted({glue_database_for(s) for s in csv} | set(databases))
         note(f"project {project_id} ({state})")
         if self.drop_graphs:
             self.drop_graphs(project_id, documents)
@@ -261,17 +267,40 @@ class ProjectEraser:
         note(f"records: {self.records.erase(project_id)}")
         return lines
 
-    def left(self, project_id: str, *, glue: dict[str, list[str]], graphs: bool) -> dict[str, int]:
+    def left(
+        self, project_id: str, *, glue: dict[str, list[str]] | None, graphs: bool
+    ) -> tuple[dict[str, int], list[str]]:
         """What of an erased project is there again (written after its erasure), by
         kind, the kinds with any: records, files, Glue databases, and (with `graphs`)
-        named graphs."""
+        named graphs; and the stores it could not read (refused: the worker may not),
+        which count nothing. `glue` None: the catalog could not be listed, so a late
+        database is not found (a limit, said by the sweep once)."""
+        unread: list[str] = []
+
+        def read(store: str, count: Callable[[], int]) -> int:
+            try:
+                return count()
+            except ClientError as error:
+                if not _denied(error):
+                    raise
+                unread.append(store)
+                log.warning(
+                    "late_write.unreadable store=%s project_hash=%s", store, _hash(project_id)
+                )
+                return 0
+
         found = {
             "records": self.records.items(project_id),
-            "files": sum(store.any(folder(parent, project_id)) for store, parent in self.files),
-            "glue": len(glue.get(project_id, [])),
-            "graphs": self.count_graphs(project_id) if graphs and self.count_graphs else 0,
+            "files": read(
+                "s3",
+                lambda: sum(store.any(folder(parent, project_id)) for store, parent in self.files),
+            ),
+            "glue": len((glue or {}).get(project_id, [])),
+            "graphs": read("graph", lambda: self.count_graphs(project_id))
+            if graphs and self.count_graphs
+            else 0,
         }
-        return {kind: n for kind, n in found.items() if n}
+        return {kind: n for kind, n in found.items() if n}, unread
 
 
 def meta_state(item: dict[str, Any] | None) -> State:
@@ -569,18 +598,25 @@ def glue_dropper(client: Any = None) -> Callable[[str], list[str]]:
     return drop
 
 
-def glue_projects(client: Any = None) -> Callable[[], dict[str, list[str]]]:
+def glue_projects(client: Any = None) -> Callable[[], dict[str, list[str]] | None]:
     """Every knoria_* Glue database by the project its knoria_project parameter names
-    (csv_warehouse.ensure_database writes it)."""
+    (csv_warehouse.ensure_database writes it); None, said with its code, when listing
+    the catalog is refused (glue:GetDatabases is not granted to the worker)."""
     glue = client or boto3.client("glue")
 
-    def listed() -> dict[str, list[str]]:
+    def listed() -> dict[str, list[str]] | None:
         found: dict[str, list[str]] = {}
-        for page in glue.get_paginator("get_databases").paginate():
-            for database in page["DatabaseList"]:
-                owner = database.get("Parameters", {}).get("knoria_project")
-                if database["Name"].startswith("knoria_") and owner:
-                    found.setdefault(owner, []).append(database["Name"])
+        try:
+            for page in glue.get_paginator("get_databases").paginate():
+                for database in page["DatabaseList"]:
+                    owner = database.get("Parameters", {}).get("knoria_project")
+                    if database["Name"].startswith("knoria_") and owner:
+                        found.setdefault(owner, []).append(database["Name"])
+        except ClientError as error:
+            if not _denied(error):
+                raise
+            log.warning("late_write.unreadable store=glue call=GetDatabases")
+            return None
         return found
 
     return listed
@@ -674,6 +710,14 @@ def redrive(
     return lines + _late_writes(eraser, mode, now, remaining_s, REDRIVE_MOST - len(lines))
 
 
+# What AWS answers a call the caller's role may not make.
+_DENIED = {"AccessDenied", "AccessDeniedException", "UnauthorizedOperation"}
+
+
+def _denied(error: ClientError) -> bool:
+    return error.response.get("Error", {}).get("Code") in _DENIED
+
+
 def _hash(project_id: str) -> str:
     return hashlib.sha256(project_id.encode()).hexdigest()[:12]
 
@@ -693,11 +737,16 @@ def _late_writes(
     lines: list[dict[str, Any]] = []
     erased = 0
     glue = eraser.glue_projects() if eraser.glue_projects else {}
+    unreadable: Counter[str] = Counter()
     for tomb in sorted(eraser.records.tombstones(), key=lambda t: t.late_at or t.erased_at):
         if remaining_s() < REDRIVE_ROOM_S:
             break
-        found = eraser.left(tomb.project_id, glue=glue, graphs=now - tomb.erased_at < GRAPH_WATCH)
-        quiet = now - (tomb.late_at or tomb.erased_at) > TOMBSTONE_KEPT
+        found, unread = eraser.left(
+            tomb.project_id, glue=glue, graphs=now - tomb.erased_at < GRAPH_WATCH
+        )
+        unreadable.update(unread)
+        # A store it could not read may hold a late write: not forgotten on its word.
+        quiet = now - (tomb.late_at or tomb.erased_at) > TOMBSTONE_KEPT and not unread
         if not found and not quiet:
             continue
         line: dict[str, Any] = {"project_hash": _hash(tomb.project_id), "mode": mode}
@@ -708,7 +757,7 @@ def _late_writes(
             line |= {"late": found}
             if mode == "on":
                 try:
-                    eraser.erase(tomb.project_id)
+                    eraser.erase(tomb.project_id, (glue or {}).get(tomb.project_id, []))
                     line["ok"] = True
                 except Exception as error:
                     log.exception("project late re-erase failed")
@@ -720,6 +769,10 @@ def _late_writes(
                 eraser.records.forget(tomb.project_id)
             log.info("project.erase_redrive %s", json.dumps(line, sort_keys=True))
         lines.append(line)
+    if glue is None or unreadable:
+        # What the sweep could not look at, once: a limit of the worker's permissions.
+        said = {"glue_listing": "unreadable" if glue is None else "read", **dict(unreadable)}
+        log.warning("late_write.unreadable_summary %s", json.dumps(said, sort_keys=True))
     return lines
 
 

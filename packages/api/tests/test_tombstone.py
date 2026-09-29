@@ -292,3 +292,65 @@ def test_a_project_is_open_to_jobs_until_its_owner_deletes_it(aws, monkeypatch):
         analysis_worker.project_open(P)
     get_settings.cache_clear()
     analysis_worker._records.cache_clear()
+
+
+class Refusing:
+    """A client whose calls named in `refused` the caller's role may not make."""
+
+    def __init__(self, client, *refused):
+        self.client, self.refused = client, set(refused)
+        self.asked: list[str] = []
+
+    def _denied(self, name):
+        from botocore.exceptions import ClientError
+
+        raise ClientError({"Error": {"Code": "AccessDeniedException", "Message": "no"}}, name)
+
+    def get_paginator(self, name):
+        self.asked.append(name)
+        if name in self.refused:
+            self._denied(name)
+        return self.client.get_paginator(name)
+
+    def __getattr__(self, name):
+        if name in self.refused:
+            return lambda **_: self._denied(name)
+        return getattr(self.client, name)
+
+
+def test_a_project_is_erased_without_listing_the_catalog_the_worker_may_not_list(aws):
+    world = World()
+    refusing = Refusing(world.glue, "get_databases")
+    world.eraser.glue_projects = glue_projects(refusing)
+
+    world.erased()
+
+    assert world.keys() == [ERASED] and "get_databases" not in refusing.asked
+
+
+def test_a_sweep_that_may_not_list_the_catalog_says_so_and_finishes(aws, caplog):
+    world = World()
+    world.erased()
+    world.eraser.glue_projects = glue_projects(Refusing(world.glue, "get_databases"))
+    world.table.put_item(Item={"PK": f"PROJECT#{P}", "SK": "QUESTION#q2", "question": "{}"})
+
+    [line] = world.sweep()
+
+    # What it may read it still finds and erases; the catalog it says it could not read.
+    assert line["late"] == {"records": 1} and line["ok"] is True
+    assert "late_write.unreadable store=glue call=GetDatabases" in caplog.text
+    assert '"glue_listing": "unreadable"' in caplog.text
+
+
+def test_a_store_the_sweep_may_not_read_keeps_the_tombstone_it_cannot_vouch_for(aws, caplog):
+    world = World()
+    world.erased()
+    world.eraser.files = [
+        (S3Prefixes(BUCKET, Refusing(world.s3, "list_object_versions")), "projects/")
+    ]
+    later = datetime.now(UTC) + TOMBSTONE_KEPT + timedelta(days=1)
+
+    assert world.sweep(now=later) == []
+
+    assert world.keys() == [ERASED]  # not forgotten: a late file may be there unseen
+    assert "late_write.unreadable store=s3" in caplog.text
