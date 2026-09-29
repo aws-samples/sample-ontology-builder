@@ -44,7 +44,8 @@ and keeps the version it replaced, which promoting again rolls back to; it refus
 version was published since the candidate was made (republish its run first), unless
 --force. discard marks it discarded; its files stay. compare-versions scores the active
 version's evaluation and the candidate's under one condition (the paths both ran for
-every case, Ontop among them: it serves a candidate's mapping too), from report files or
+every case, Ontop among them: it serves a candidate's mapping too), each answer judged by
+the comparison by type (match_v2) where its report read it so, from report files or
 their S3 keys; promote --compare keeps that comparison, its condition included, in the
 promotion record.
 
@@ -108,8 +109,9 @@ def _mark(value: object) -> str:
 
 
 def independence_lines(report: dict[str, Any]) -> list[str]:
-    """Each path's EX by the comparison by type, with its Wilson interval and, beside it,
-    the same by who wrote each case's gold (an empty gold_by: the builder's)."""
+    """Each path's EX by the comparison by type, and the cascade's, with its Wilson
+    interval and, beside it, the same by who wrote each case's gold (an empty gold_by: the
+    builder's)."""
     from knoria_core.query.evaluate import wilson
 
     scored = [c for c in report["cases"] if c.get("status") not in ("no_gold", "gold_failed")]
@@ -124,11 +126,18 @@ def independence_lines(report: dict[str, Any]) -> list[str]:
 
         return matched
 
+    # The cascade's, as the worker worked it out again from each case (cascade_v2).
+    cascades = report.get("cascade_v2") or {}
+
+    def cascade(c: dict[str, Any]) -> bool | None:
+        return cascades.get(c.get("id", ""))
+
     lines = []
     for name, matched in (
         ("QuerySpec", on("queryspec")),
         ("Ontop", on("ontop")),
         ("Direct", on("direct")),
+        ("Cascade", cascade),
     ):
         if all(matched(c) is None for c in scored):
             continue
