@@ -210,14 +210,17 @@ def write(
                 ],
             }
         ],
-        "toolConfig": {"tools": [TOOL], "toolChoice": {"tool": {"name": "record_gold"}}},
+        # Chosen by the model, the prompt asking for it: Opus refuses a forced tool, and
+        # both writers are asked alike.
+        "toolConfig": {"tools": [TOOL], "toolChoice": {"auto": {}}},
         "inferenceConfig": {"maxTokens": MAX_TOKENS},
     }
     response = client.converse(**request)
     blocks = response["output"]["message"]["content"]
-    found = next((b["toolUse"]["input"] for b in blocks if "toolUse" in b), None) or {}
+    called = next((b["toolUse"]["input"] for b in blocks if "toolUse" in b), None)
+    found = called or {}
     sql = (found.get("sql") or "").strip()
-    problem = ""
+    problem = "" if called is not None else "no record_gold call"
     if found.get("answerable") and sql:
         try:
             read_only_tables(sql)
