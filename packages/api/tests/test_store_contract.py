@@ -188,8 +188,9 @@ def test_documents_read_back_newest_first_and_count_their_extraction(kind):
 
     for d in (document(1), document(2)):
         documents.put(d)
-    documents.add_extracted("p", "document-1", 3)
-    documents.add_extracted("p", "document-1", 4)
+    documents.add_extracted("p", "document-1", 3, 1)
+    documents.add_extracted("p", "document-1", 4, 2)
+    documents.add_extracted("p", "document-1", 4, 2)  # a batch counted twice: once
     documents.delete("p", "document-2")
 
     assert documents.get("p", "document-1").extracted == 7
