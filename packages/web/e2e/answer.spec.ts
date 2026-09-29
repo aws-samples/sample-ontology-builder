@@ -327,3 +327,24 @@ test('a question asked back is answered from the keyboard with the option reache
   await page.keyboard.press('Enter');
   await expect.poll(() => replies).toEqual([{ option: 2, remember: false }]);
 });
+
+test('an answer come in is said once to a screen reader, in a page with one main', async ({
+  page,
+}) => {
+  await projectWith(
+    page,
+    answered({ spec: null, engine: 'direct', columns: ['value'], rows: [['1']] }),
+  );
+  await expect(page.getByRole('main')).toHaveCount(1);
+  await expect(page.locator('.question-thread')).not.toHaveAttribute('aria-live');
+  await expect(page.getByRole('status').filter({ hasText: '답이 왔습니다' })).toHaveText(
+    '답이 왔습니다: grade share',
+  );
+  // The result table is reached by Tab and scrolled by the arrows.
+  const table = page.getByRole('region', { name: '결과 표' });
+  await table.focus();
+  await expect(table).toBeFocused();
+  // The steward, opened, has the focus where one writes to it.
+  await page.getByRole('button', { name: 'Knoria AI' }).first().click();
+  await expect(page.getByLabel('Knoria AI에게')).toBeFocused();
+});
