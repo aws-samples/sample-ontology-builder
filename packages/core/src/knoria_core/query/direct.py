@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field, ValidationError
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.sql import (
+    DenominatorMissing,
     JoinDayMismatch,
     exclusions,
     inherited_exclusion_conditions,
@@ -173,7 +174,15 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             continue
         try:
             sql = metric_sql(snapshot, metric)
-        except KeyError, StopIteration, ValueError:
+        except DenominatorMissing as error:
+            # Its SQL would be its numerator alone: not offered, said with its code so that
+            # a metric missing from the catalog is explained and counted.
+            log.warning("%s metric=%s", error.code, metric.id)
+            continue
+        except (KeyError, ValueError) as error:
+            log.warning(
+                "direct.metric_unwritten metric=%s error=%s", metric.id, type(error).__name__
+            )
             continue
         metrics.append({"label": metric.label, "synonyms": metric.synonyms, "sql": sql})
     return {

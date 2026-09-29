@@ -302,6 +302,28 @@ def day_format(table: TableKnowledge, column: str) -> str | None:
     return None if form == "iso_or_compact" else form
 
 
+class DenominatorMissing(ValueError):
+    """A ratio metric whose denominator the knowledge does not hold: no figure, rather
+    than its numerator alone or a failure without a name."""
+
+    code = "metric.denominator_missing"
+
+    def __init__(self, metric: str, denominator: str) -> None:
+        self.metric, self.denominator = metric, denominator
+        super().__init__(f"지표 {metric}의 분모 지표 {denominator}가 지식에 없습니다.")
+
+
+def denominator_of(snapshot: KnowledgeSnapshot, metric: MetricKnowledge) -> MetricKnowledge | None:
+    """The metric `metric` is divided by, as the knowledge holds it (DenominatorMissing
+    when it does not)."""
+    if metric.divide_by is None:
+        return None
+    found = next((m for m in snapshot.metrics if m.id == metric.divide_by), None)
+    if found is None:
+        raise DenominatorMissing(metric.id, metric.divide_by)
+    return found
+
+
 class JoinDayMismatch(ValueError):
     """A join aligned by date whose two days are not written alike: compared as text they
     would meet no row (a DATE against 20260701), and the rows would silently go unjoined."""
@@ -736,9 +758,7 @@ def metric_query(
 ) -> exp.Query:
     names = names or Names()
     table = snapshot.table(metric.table)
-    denominator = (
-        next(m for m in snapshot.metrics if m.id == metric.divide_by) if metric.divide_by else None
-    )
+    denominator = denominator_of(snapshot, metric)
     if denominator and denominator.table != metric.table:
         # A ratio of two tables' figures (revenue over ad spend): each read on its own.
         above = metric_query(snapshot, metric.model_copy(update={"divide_by": None}), names)
