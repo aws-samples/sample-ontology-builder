@@ -208,6 +208,27 @@ export default {
     sources: 'ソース',
     toCheck: '確認すること',
   },
+  review: {
+    nothing: '今レビューするものはありません。',
+    origin: { conversation: '会話から', document: '文書から', proposal: '提案' },
+    overlaps: '他の提案と重複',
+    family: { word: '用語', metric: '指標', rule: 'ルール', shape: '構造' },
+    lands: 'ナレッジで触れるところ',
+    landsNote:
+      '提案にポインタを合わせるかフォーカスすると、触れるテーブルと概念だけが明るくなります。今 {{count}} テーブル。',
+    version: '選んだもので作るバージョン v{{from}} → v{{to}}',
+    map: '提案の位置',
+    answered: '回答済み {{done}} / {{count}}',
+    row: '{{table}}: 提案 {{count}}件、カードへ',
+    legend: '凡例',
+    kind: {
+      metric: '指標の定義',
+      exclusion: '除外する行',
+      no_value: '値なしの印',
+      exclusion_scope: '除外の対象',
+    },
+    state: { accept: '採用 (塗り)', reject: '現状維持 (輪郭)' },
+  },
   page: {
     exampleLastMonth: '先月の{{metric}}',
     exampleDaily: '直近7日間の日別{{metric}}',

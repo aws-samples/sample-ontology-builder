@@ -205,6 +205,27 @@ export default {
     sources: '소스',
     toCheck: '확인할 것',
   },
+  review: {
+    nothing: '지금 검토할 것이 없습니다.',
+    origin: { conversation: '대화에서', document: '문서에서', proposal: '제안' },
+    overlaps: '다른 제안과 겹침',
+    family: { word: '용어', metric: '지표', rule: '규칙', shape: '구조' },
+    lands: '지식에 닿는 곳',
+    landsNote:
+      '제안에 마우스를 올리거나 초점을 두면 그 제안이 닿는 테이블과 개념만 밝아집니다. 지금 {{count}}개 테이블.',
+    version: '고른 것으로 만들 버전 v{{from}} → v{{to}}',
+    map: '제안이 놓인 곳',
+    answered: '답한 것 {{done}} / {{count}}',
+    row: '{{table}}: 제안 {{count}}건, 카드로 가기',
+    legend: '표시',
+    kind: {
+      metric: '지표 정의',
+      exclusion: '제외할 행',
+      no_value: '값 없음 표시',
+      exclusion_scope: '제외 대상',
+    },
+    state: { accept: '받아들임 (채움)', reject: '지금대로 (테두리)' },
+  },
   page: {
     exampleLastMonth: '지난달 {{metric}}',
     exampleDaily: '최근 7일 일별 {{metric}}',

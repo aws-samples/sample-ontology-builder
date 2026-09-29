@@ -27,6 +27,8 @@ import { ConnectDatabaseDialog } from './ConnectDatabaseDialog';
 import { ConversationMenu } from './ConversationMenu';
 import { CsvUploadDialog } from './CsvUploadDialog';
 import { FallthroughDialog } from './FallthroughDialog';
+import { PendingReview } from './PendingReview';
+import { ProposalReview } from './ProposalReview';
 import { KnowledgePanel, summaries } from './KnowledgePanel';
 import { SourcesModal, type ModalView } from './SourcesModal';
 import { useWindowInUrl } from './window-url';
@@ -440,6 +442,7 @@ export function ProjectPage() {
     enabled: canImprove,
   });
   const [passedOnOpen, setPassedOnOpen] = useState(false);
+  const [reviewing, setReviewing] = useState<'pending' | 'proposals' | null>(null);
   const changes = useQuery({
     queryKey: keys.knowledge.changes(projectId),
     queryFn: () => knowledgeApi.changes(projectId),
@@ -515,6 +518,8 @@ export function ProjectPage() {
             onOpenSources={(selected, rect) => setModal({ selected, origin: originOf(rect) })}
             passedOn={passedOn.data?.passed_on ?? 0}
             onOpenPassedOn={() => setPassedOnOpen(true)}
+            onOpenPending={() => setReviewing('pending')}
+            onOpenProposals={() => setReviewing('proposals')}
             tracing={tracing}
           />
           <Questions
@@ -558,6 +563,21 @@ export function ProjectPage() {
             </button>
           </div>
         )}
+        <PendingReview
+          projectId={projectId}
+          snapshot={knowledge.data?.snapshot}
+          canApply={canImprove}
+          open={reviewing === 'pending'}
+          onClose={() => setReviewing(null)}
+        />
+        <ProposalReview
+          projectId={projectId}
+          snapshot={knowledge.data?.snapshot}
+          canApply={canImprove}
+          open={reviewing === 'proposals'}
+          onClose={() => setReviewing(null)}
+          onOpenKnowledge={(at) => openKnowledge(at)}
+        />
         <FallthroughDialog
           projectId={projectId}
           open={passedOnOpen}
