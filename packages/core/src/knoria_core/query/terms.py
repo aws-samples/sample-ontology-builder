@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from knoria_core.knowledge.model import MODEL, KnowledgeSnapshot, TermKnowledge, TermRef
 from knoria_core.query.context import converse_within
-from knoria_core.query.intent import catalog
+from knoria_core.query.intent import fitted_catalog
 from knoria_core.query.spec import AssumedTerm, Clarification, Option
 from knoria_core.untrusted import BLOCK
 
@@ -92,7 +92,7 @@ def term_from_text(
         system=[
             {"text": SYSTEM},
             BLOCK,
-            {"text": "CATALOG " + json.dumps(catalog(snapshot), ensure_ascii=False)},
+            {"text": fitted_catalog(snapshot).text},
             {"cachePoint": {"type": "default"}},
         ],
         messages=[{"role": "user", "content": [{"text": json.dumps(payload, ensure_ascii=False)}]}],

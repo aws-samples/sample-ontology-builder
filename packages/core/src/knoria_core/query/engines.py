@@ -16,7 +16,7 @@ from datetime import date
 from typing import Any, Protocol
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.intent import to_spec
+from knoria_core.query.intent import fitted_catalog, to_spec
 from knoria_core.query.spec import QuerySpec
 
 
@@ -38,6 +38,8 @@ class SpecRequest:
 class Authored:
     spec: QuerySpec
     tokens: dict[str, int]
+    # What was cut from the catalog the spec was written over (trim.py): none, whole.
+    trimmed: tuple[str, ...] = ()
 
 
 class SpecEngine(Protocol):
@@ -59,6 +61,7 @@ class ModelSpecEngine:
     name: str = "llm"
 
     def author(self, request: SpecRequest) -> Authored:
+        fitted = fitted_catalog(request.snapshot)
         spec, tokens = to_spec(
             request.question,
             request.snapshot,
@@ -68,8 +71,9 @@ class ModelSpecEngine:
             history=request.history,
             failed=request.failed,
             answered=request.answered,
+            catalog_text=fitted.text,
         )
-        return Authored(spec, tokens)
+        return Authored(spec, tokens, fitted.dropped)
 
 
 @dataclass(frozen=True)
