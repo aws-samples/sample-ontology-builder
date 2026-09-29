@@ -215,3 +215,29 @@ def test_the_compiler_answers_the_same_questions_the_same():
     assert answer(sales.id, period=days) == [(1111.0,)]
     assert answer(refunds.id, dimensions=country) == [("KR", 50.0), ("US", 5.0)]
     assert answer(refunds.id) == [(55.0,)]
+
+
+def test_a_join_whose_days_are_not_written_alike_is_not_mapped_and_says_so(caplog):
+    """A DATE child day against a parent partition written 20260729 would meet no row:
+    the join is left out of the mapping, the metadata and the vocabulary, with its code."""
+    from knoria_core.query.sparql import vocabulary
+
+    dated = SALES.model_copy(
+        update={
+            "columns": [
+                c.model_copy(update={"type": "date"}) if c.name == "base_dt" else c
+                for c in SALES.columns
+            ]
+        }
+    )
+    compact = DAILY.model_copy(update={"latest_partition": {"base_dt": "20260729"}})
+    unlike = snapshot_of([compact, dated, REFUNDS], [SALES_USER, REFUND_USER])
+    with caplog.at_level("WARNING", logger="knoria_core.knowledge.ontop_rows"):
+        mapping = mapping_graph(unlike).serialize(format="turtle")
+        words = vocabulary(unlike)
+    assert str(join_property(unlike, SALES_USER.id)) not in mapping
+    assert str(join_property(unlike, REFUND_USER.id)) in mapping
+    sales = next(t for t in words["tables"] if t["table"] == "dw.sales")
+    assert "joins" not in sales
+    assert any(f"join.day_form join={SALES_USER.id}" in r.getMessage() for r in caplog.records)
+    assert not day_columns(unlike, dated)

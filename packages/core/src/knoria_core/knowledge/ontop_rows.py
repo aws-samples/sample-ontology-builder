@@ -24,6 +24,7 @@ the key on them; Ontop's SQL reads those relations, and `expand` puts each view 
 place of its relation before the SQL runs.
 """
 
+import logging
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -32,6 +33,8 @@ from sqlglot import exp
 
 from knoria_core.knowledge.model import JoinKnowledge, KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.sql import (
+    JoinDayMismatch,
+    aligned_days,
     exclusions,
     inherited_exclusion_conditions,
     newest_partition,
@@ -39,6 +42,8 @@ from knoria_core.knowledge.sql import (
 from knoria_core.sqltree import DIALECT, Names, all_of, cast, fragment, render
 from knoria_core.sqltree import column as col
 from knoria_core.sqltree import table as table_ref
+
+log = logging.getLogger(__name__)
 
 # The mapping's form, published beside it (MAPPING_FORMAT_FILE; none: form 1): 1, each
 # class reads its table as it is; 2, each reads its table's rows view, a relation of its
@@ -92,14 +97,42 @@ def key_columns(table: TableKnowledge) -> list[tuple[str, str]]:
     )
 
 
+def mapped_joins(snapshot: KnowledgeSnapshot) -> list[JoinKnowledge]:
+    """The joins the mapping holds: between mapped tables, and, aligned by date, only
+    with both days written alike (knowledge/sql.py aligned_days); one that is not would
+    meet no row, so it is left out, said with its code."""
+    mapped = {t.id: t for t in mapped_tables(snapshot)}
+    kept = []
+    for join in snapshot.joins:
+        child, parent = mapped.get(join.child_table), mapped.get(join.parent_table)
+        if child is None or parent is None:
+            continue
+        if join.aligned_on:
+            try:
+                aligned_days(join, child, parent)
+            except JoinDayMismatch as error:
+                log.warning("%s join=%s", error.code, join.id)
+                continue
+        kept.append(join)
+    return kept
+
+
 def day_columns(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> list[tuple[str, str]]:
     """(the view's column, the date column it is made of) for each column a join aligned
     by date (JoinKnowledge.aligned_on) reads of the table, as text: the compiler joins a
     child row to its own day's parent row comparing the two as text too (knowledge/sql.py
     _joined). Named apart from the table's columns and its key's."""
     days = sorted(
-        {j.aligned_on[0] for j in snapshot.joins if j.aligned_on and j.child_table == table.id}
-        | {j.aligned_on[1] for j in snapshot.joins if j.aligned_on and j.parent_table == table.id}
+        {
+            j.aligned_on[0]
+            for j in mapped_joins(snapshot)
+            if j.aligned_on and j.child_table == table.id
+        }
+        | {
+            j.aligned_on[1]
+            for j in mapped_joins(snapshot)
+            if j.aligned_on and j.parent_table == table.id
+        }
     )
     taken = {c.name.lower() for c in table.columns} | {n for n, _ in key_columns(table)}
     return _named_apart("knoria_day", days, taken)
@@ -126,12 +159,7 @@ def met_on_newest(snapshot: KnowledgeSnapshot, join: JoinKnowledge) -> bool:
 
 def newest_tables(snapshot: KnowledgeSnapshot) -> list[TableKnowledge]:
     """The mapped tables some join meets on their newest partition."""
-    mapped = {t.id for t in mapped_tables(snapshot)}
-    met = {
-        j.parent_table
-        for j in snapshot.joins
-        if {j.child_table, j.parent_table} <= mapped and met_on_newest(snapshot, j)
-    }
+    met = {j.parent_table for j in mapped_joins(snapshot) if met_on_newest(snapshot, j)}
     return [t for t in mapped_tables(snapshot) if t.id in met]
 
 

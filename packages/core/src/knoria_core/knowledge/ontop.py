@@ -15,6 +15,7 @@ from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.ontop_rows import (
     day_columns,
     key_columns,
+    mapped_joins,
     mapped_tables,
     newest_relation_name,
     newest_tables,
@@ -45,7 +46,7 @@ def db_metadata(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
     tables = {t.id: t for t in mapped_tables(snapshot)}
     keys: dict[str, set[tuple[str, ...]]] = {}
     foreign: dict[str, list[dict[str, Any]]] = {}
-    for join in snapshot.joins:
+    for join in mapped_joins(snapshot):
         parent = tables.get(join.parent_table)
         child = tables.get(join.child_table)
         if parent is None or child is None:
