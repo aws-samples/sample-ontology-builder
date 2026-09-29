@@ -61,8 +61,12 @@ def drop_others(endpoint: str, prefix: str, kept: set[str]) -> list[str]:
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
-    settings = get_settings()
     endpoint = os.environ["KNORIA_GRAPH_ENDPOINT"]
+    if event.get("count"):
+        # Read only: how many named graphs the project has (a deleted project's sweep
+        # looks for a load that wrote after its erasure).
+        return {"graphs": len(graphs_of(endpoint, graph_name(event["project_id"], "")))}
+    settings = get_settings()
     repo = DynamoKnowledgeRepository(settings.table_name)
     artifacts = S3ArtifactStore(settings.artifact_bucket)
     project_id = event["project_id"]
