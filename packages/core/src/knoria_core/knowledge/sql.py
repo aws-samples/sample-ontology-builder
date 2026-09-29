@@ -143,6 +143,79 @@ def newest_partition(table: TableKnowledge, alias: str | None = None) -> list[ex
     ]
 
 
+# How a text column writes days, as its sampled values show (the plan compiler's forms).
+_ISO_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_ISO_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}")
+_COMPACT_DAY = re.compile(r"^\d{8}$")
+_COMPACT_TIME = re.compile(r"^\d{14}$")
+
+
+def is_time(column: ColumnKnowledge) -> bool:
+    return column.role == "time" or column.type.lower().startswith(("date", "timestamp"))
+
+
+def date_form(table: TableKnowledge, column: ColumnKnowledge) -> str | None:
+    """How a text date writes days: its partition's newest value, else its sampled
+    values, else not measured ("iso_or_compact": read as either). None: not a text date,
+    or a partition of another form (months)."""
+    if column.type.lower().startswith(("date", "timestamp")) or not is_time(column):
+        return None
+    samples = [table.latest_partition[column.name]] if column.name in table.latest_partition else []
+    samples = samples or [v for v in column.values if v]
+    for form, pattern in (
+        ("iso_date", _ISO_DAY),
+        ("iso_time", _ISO_TIME),
+        ("compact_date", _COMPACT_DAY),
+        ("compact_time", _COMPACT_TIME),
+    ):
+        if samples and all(pattern.match(v) for v in samples):
+            return form
+    if column.name in table.latest_partition:
+        return None
+    return "iso_or_compact"
+
+
+def day_format(table: TableKnowledge, column: str) -> str | None:
+    """How the column writes a day when cast to text: "iso_date" for a DATE (CAST AS
+    VARCHAR writes 2026-07-01) or a text measured so; another measured form; None when it
+    cannot be told (a TIMESTAMP, a text whose form was not measured, not a date)."""
+    found = next((c for c in table.columns if c.name == column), None)
+    if found is None:
+        return None
+    if found.type.lower().startswith("date"):
+        return "iso_date"
+    form = date_form(table, found)
+    return None if form == "iso_or_compact" else form
+
+
+class JoinDayMismatch(ValueError):
+    """A join aligned by date whose two days are not written alike: compared as text they
+    would meet no row (a DATE against 20260701), and the rows would silently go unjoined."""
+
+    code = "join.day_form"
+
+    def __init__(self, join: JoinKnowledge, child: str | None, parent: str | None) -> None:
+        self.join, self.child, self.parent = join, child, parent
+        super().__init__(
+            f"{join.id}: 자식 날짜({child or '형식 모름'})와 부모 날짜({parent or '형식 모름'})의 "
+            "형식이 달라 같은 날로 맞출 수 없습니다."
+        )
+
+
+def aligned_days(
+    join: JoinKnowledge, child: TableKnowledge, parent: TableKnowledge
+) -> tuple[str, str]:
+    """The (child, parent) day columns of a join aligned by date, which every join of
+    one (the compiler's, a rule's, the plan's, the Ontop mapping's) compares as text; or
+    JoinDayMismatch when their forms differ or either cannot be told."""
+    assert join.aligned_on is not None
+    day_child, day_parent = join.aligned_on
+    forms = day_format(child, day_child), day_format(parent, day_parent)
+    if forms[0] is None or forms[0] != forms[1]:
+        raise JoinDayMismatch(join, *forms)
+    return day_child, day_parent
+
+
 @dataclass(frozen=True)
 class Inherited:
     """The rows of a table that belong to what an ancestor excludes: `parent`, reached
@@ -428,10 +501,12 @@ def inherited_exclusion_conditions(
     otherwise on its newest partition, as the join itself would be.
     """
     rules = row_rules(snapshot, table).inherited
-    return [exp.not_(_excluded_by(rule, alias, names)) for rule in rules]
+    return [exp.not_(_excluded_by(rule, table, alias, names)) for rule in rules]
 
 
-def _joined(join: JoinKnowledge, parent: TableKnowledge, child: str, inner: str) -> list:
+def _joined(
+    join: JoinKnowledge, child_table: TableKnowledge, parent: TableKnowledge, child: str, inner: str
+) -> list:
     """What joins the parent row `inner` to the child row `child`."""
     on: list[exp.Expression] = [
         exp.EQ(this=col(inner, p), expression=col(child, c)) for c, p in join.pairs
@@ -441,7 +516,7 @@ def _joined(join: JoinKnowledge, parent: TableKnowledge, child: str, inner: str)
         for c, v in join.parent_conditions
     ]
     if join.aligned_on:
-        day_child, day_parent = join.aligned_on
+        day_child, day_parent = aligned_days(join, child_table, parent)
         on.append(
             exp.EQ(
                 this=cast(col(inner, day_parent), "VARCHAR"),
@@ -453,29 +528,32 @@ def _joined(join: JoinKnowledge, parent: TableKnowledge, child: str, inner: str)
     return on
 
 
-def _excluded_by(rule: Inherited, alias: str, names: Names) -> exp.Expression:
+def _excluded_by(
+    rule: Inherited, table: TableKnowledge, alias: str, names: Names
+) -> exp.Expression:
     """Whether the row `alias` names belongs to an ancestor row the rule excludes: the
     chain's tables joined in one read, the ancestor's partners beside it, any of their
     markings."""
     at: dict[str, str] = {}
     rows: exp.Select | None = None
     where: list[exp.Expression] = []
-    child = alias
+    child, child_table = alias, table
     for join in rule.joins:
         parent = rule.table(join.parent_table)
         inner = at[join.parent_table] = names("x")
-        on = _joined(join, parent, child, inner)
+        on = _joined(join, child_table, parent, child, inner)
         source = table_ref(parent.database, parent.name, inner)
         if rows is None:
             rows, where = exp.select("1").from_(source), on
         else:
             rows = rows.join(source, on=all_of(on))
-        child = inner
+        child, child_table = inner, parent
     assert rows is not None
     for pair in rule.partners:
         parent = rule.table(pair.parent_table)
         inner = at[pair.parent_table] = names("x")
-        on = _joined(pair, parent, at[pair.child_table], inner)
+        partner_of = table if pair.child_table == table.id else rule.table(pair.child_table)
+        on = _joined(pair, partner_of, parent, at[pair.child_table], inner)
         rows = rows.join(
             table_ref(parent.database, parent.name, inner), on=all_of(on), join_type="LEFT"
         )

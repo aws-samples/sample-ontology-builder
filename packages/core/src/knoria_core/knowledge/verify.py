@@ -21,7 +21,13 @@ from knoria_core.analysis.link import key_sql
 from knoria_core.knowledge.concepts import uniqueness_candidates
 from knoria_core.knowledge.edit import EditError, check_denominator, check_metric
 from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
-from knoria_core.knowledge.sql import LiteralError, condition, metric_sql, newest_partition
+from knoria_core.knowledge.sql import (
+    JoinDayMismatch,
+    LiteralError,
+    condition,
+    metric_sql,
+    newest_partition,
+)
 from knoria_core.sqltree import all_of, render
 from knoria_core.sqltree import table as table_ref
 
@@ -58,6 +64,8 @@ def _verify(
             problems.append(f"{unseen['column']} = '{unseen['value']}'인 행이 최신 파티션에 없음")
     try:
         query(f"EXPLAIN {metric_sql(snapshot, metric)}")
+    except JoinDayMismatch as error:
+        problems.append(f"[{error.code}] {error}")
     except LiteralError as error:
         problems.append(f"필터 값이 컬럼 타입과 맞지 않음: {error}")
     except QueryFailed as error:

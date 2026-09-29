@@ -26,6 +26,7 @@ from knoria_core.knowledge.model import (
     MetricKnowledge,
     TableKnowledge,
 )
+from knoria_core.knowledge.sql import JoinDayMismatch, aligned_days, date_form
 from knoria_core.query.plan.bound import (
     Additivity,
     Aggregation,
@@ -93,9 +94,7 @@ _MOST_CHAINS = 64
 
 _NUMERIC = re.compile(r"^(tinyint|smallint|int|integer|bigint|float|real|double|decimal)")
 _ISO_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_ISO_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}")
 _COMPACT_DAY = re.compile(r"^\d{8}$")
-_COMPACT_TIME = re.compile(r"^\d{14}$")
 
 _VALUE_LISTS = frozenset({"=", "!=", "in", "not in", "between"})
 _ONE_VALUE = frozenset({">", ">=", "<", "<=", "like", "not like"})
@@ -213,23 +212,8 @@ def _is_time(column: ColumnKnowledge) -> bool:
 
 
 def _form(table: TableKnowledge, column: ColumnKnowledge) -> DateForm | None:
-    """How a text date writes days: its partition's newest value, else its sampled
-    values, else not measured (read as ISO or yyyymmdd)."""
-    if column.type.lower().startswith(("date", "timestamp")) or not _is_time(column):
-        return None
-    samples = [table.latest_partition[column.name]] if column.name in table.latest_partition else []
-    samples = samples or [v for v in column.values if v]
-    for form, pattern in (
-        ("iso_date", _ISO_DAY),
-        ("iso_time", _ISO_TIME),
-        ("compact_date", _COMPACT_DAY),
-        ("compact_time", _COMPACT_TIME),
-    ):
-        if samples and all(pattern.match(v) for v in samples):
-            return form  # type: ignore[return-value]
-    if column.name in table.latest_partition:
-        return None  # a partition of months, or another form: not a day
-    return "iso_or_compact"
+    """How a text date writes days (knowledge/sql.py date_form, one measurement)."""
+    return date_form(table, column)  # type: ignore[return-value]
 
 
 def _nullable(table: TableKnowledge, column: ColumnKnowledge) -> bool:
@@ -269,6 +253,17 @@ def _bound_join(
 ) -> BoundJoin:
     parent_table = parent or snapshot.table(join.parent_table)
     types = {c.name: c.type for c in parent_table.columns}
+    if join.aligned_on:
+        # Two days not written alike meet no row: refused with a code, never unjoined.
+        child_table = next((t for t in snapshot.tables if t.id == join.child_table), None)
+        try:
+            if child_table is None:
+                raise JoinDayMismatch(join, None, None)
+            aligned_days(join, child_table, parent_table)
+        except JoinDayMismatch as error:
+            raise ResolveError(
+                "join.day_form", join=join.id, child=error.child or "?", parent=error.parent or "?"
+            ) from error
     return BoundJoin(
         id=join.id,
         child=join.child_table,
