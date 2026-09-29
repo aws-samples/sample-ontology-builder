@@ -39,6 +39,7 @@ from knoria_api.project_deletion import (
     glue_dropper,
     graph_dropper,
     project_places,
+    redrive,
     split_s3,
 )
 from knoria_api.question_store import DynamoQuestionRepository, OntopRun
@@ -216,6 +217,22 @@ def _eraser() -> ProjectEraser:
             else None
         ),
     )
+
+
+def _redrive_erasures(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
+    """The schedule's sweep of projects left deleting (project_deletion.redrive), within
+    this invocation's own time."""
+
+    def remaining_s() -> float:
+        return context.get_remaining_time_in_millis() / 1000 if context else float("inf")
+
+    lines = redrive(
+        _eraser(),
+        mode=get_settings().erase_redrive,
+        now=datetime.now(UTC),
+        remaining_s=remaining_s,
+    )
+    return {"redriven": lines}
 
 
 def _delete_project(event: dict[str, Any]) -> dict[str, Any]:
@@ -438,6 +455,7 @@ ACTIONS = {
     "ask": lambda: _questions().run,
     "measure": lambda: _measure,
     "delete_project": lambda: _delete_project,
+    "redrive_erasures": lambda: _redrive_erasures,
     "compare": lambda: _compare,
     "evaluate": lambda: _evaluate,
     "probe": lambda: _probe,
@@ -456,7 +474,12 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     said = {"action": action, "project": event.get("project_id", "")}
     started = time.monotonic()
     try:
-        done = ACTIONS[action]()(event)
+        # The sweep reads how long this invocation has left.
+        done = (
+            _redrive_erasures(event, context)
+            if action == "redrive_erasures"
+            else ACTIONS[action]()(event)
+        )
     except Exception:
         log.exception("action failed", extra=said | {"ms": _since(started), "outcome": "raised"})
         raise
