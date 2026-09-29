@@ -66,3 +66,30 @@ def test_a_failed_step_runs_no_step_after_it(tmp_path):
 def test_the_tag_read_is_empty_without_one(tmp_path):
     subprocess.run(["git", "-C", str(tmp_path), "init", "-q"], check=True)
     assert deployed_commit.tag_commit(tmp_path) == ""
+
+
+def test_deploy_app_refuses_a_tree_other_than_its_commit_before_cdk_runs(tmp_path):
+    steps = _deploy_app()
+    [clean] = [i for i, s in enumerate(steps) if "git status --porcelain" in s]
+    [deploy] = [i for i, s in enumerate(steps) if "cdk deploy Knoria-App" in s]
+    assert clean < deploy
+
+    def git(*args):
+        subprocess.run(["git", "-C", str(tmp_path), *args], check=True, capture_output=True)
+
+    git("init", "-q")
+    (tmp_path / ".gitignore").write_text(".model-smoke-ok\n")
+    (tmp_path / "packages").mkdir()
+    (tmp_path / "packages" / "app.py").write_text("x = 1\n")
+    git("add", ".")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "release")
+
+    def run(step):
+        return subprocess.run(["sh", "-c", step], cwd=tmp_path, capture_output=True, text=True)
+
+    assert run(steps[clean]).returncode == 0
+    (tmp_path / "packages" / "app.py").write_text("x = 2\n")
+    (tmp_path / "packages" / "new.py").write_text("")
+    refused = run(steps[clean])
+    assert refused.returncode != 0
+    assert "packages/app.py" in refused.stdout and "packages/new.py" in refused.stdout
