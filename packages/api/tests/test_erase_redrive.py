@@ -109,9 +109,9 @@ def test_off_does_nothing():
 
 def test_a_sweep_with_too_little_time_left_starts_no_erasure():
     projects, _, eraser = world({1: REDRIVE_AFTER * 2, 2: REDRIVE_AFTER * 3})
-    clock = iter([900, 100])  # after the first erasure, less than its room is left
+    clock = iter([900])  # after the first erasure, less than its room is left
 
-    lines = redrive(eraser, mode="on", now=NOW, remaining_s=lambda: next(clock))
+    lines = redrive(eraser, mode="on", now=NOW, remaining_s=lambda: next(clock, 100))
 
     assert len(lines) == 1 and left(projects, 2, 1) == [False, True]
 

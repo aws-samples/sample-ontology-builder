@@ -2,6 +2,7 @@
 or answers a question."""
 
 import logging
+import os
 import time
 from datetime import UTC, datetime
 from functools import cache
@@ -37,6 +38,8 @@ from knoria_api.project_deletion import (
     SharedQueryResults,
     athena_executions,
     glue_dropper,
+    glue_projects,
+    graph_counter,
     graph_dropper,
     project_places,
     redrive,
@@ -114,6 +117,7 @@ def _questions() -> QuestionRunner:
     return QuestionRunner(
         # Read as the API reads it: a question past its deadline is not answered.
         questions=Overdue(DynamoQuestionRepository(settings.table_name, artifacts), question),
+        project_open=project_open,
         knowledge=DynamoKnowledgeRepository(settings.table_name),
         artifacts=artifacts,
         sources=DynamoSourceRepository(settings.table_name),
@@ -213,6 +217,12 @@ def _eraser() -> ProjectEraser:
         else None,
         drop_graphs=(
             graph_dropper(settings.graph_loader_function_name)
+            if settings.graph_loader_function_name
+            else None
+        ),
+        glue_projects=glue_projects(),
+        count_graphs=(
+            graph_counter(settings.graph_loader_function_name)
             if settings.graph_loader_function_name
             else None
         ),
@@ -467,11 +477,37 @@ ACTIONS = {
 }
 
 
+# The actions that act on a deleted project: its erasure, and the sweep.
+_UNFENCED = {"delete_project", "redrive_erasures"}
+
+
+@cache
+def _records() -> DynamoRecords:
+    return DynamoRecords(get_settings().table_name)
+
+
+def project_open(project_id: str) -> bool:
+    """Whether the project is not deleted (nor being deleted): a job for one stops.
+    Run where app.py keeps records in memory (no table, outside Lambda) there is no
+    record to read: open. A deployed worker without its table is a fault, not open."""
+    if not get_settings().table_name:
+        if os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
+            raise RuntimeError("the worker runs without KNORIA_TABLE_NAME")
+        return True
+    return _records().state(project_id) == "active"
+
+
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     action = event.pop("action", None)
     if action not in ACTIONS:
         raise ValueError(f"unknown action: {action!r}")
     said = {"action": action, "project": event.get("project_id", "")}
+    project = event.get("project_id")
+    if project and action not in _UNFENCED and not project_open(project):
+        # Its owner deleted it: nothing of this job is written (what a write that
+        # lands after the erasure leaves is erased again by the sweep).
+        log.info("action", extra=said | {"outcome": "project.deleted"})
+        return {"skipped": "project.deleted"}
     started = time.monotonic()
     try:
         # The sweep reads how long this invocation has left.
