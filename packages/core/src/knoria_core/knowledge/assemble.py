@@ -330,7 +330,7 @@ def assemble(
     # says so, and the previous version's join holds (verify.carry_unverified).
     turned_away: dict[str, dict[str, str]] = {}
     for rel in relationships:
-        if rel.status == "unverified":
+        if rel.status == "failed" and rel.turned_away:
             turned_away.setdefault(rel.child_table, {})[f"join:{join_id(rel)}"] = rel.error
     tables = [
         t.model_copy(update={"unverified": {**t.unverified, **turned_away[t.id]}})

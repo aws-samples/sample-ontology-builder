@@ -769,7 +769,13 @@ def _write() -> dict[str, Any]:
         relationships_key(run),
         json.dumps(
             {
-                "relationships": [relationship.model_dump()],
+                "relationships": [
+                    relationship.model_dump(),
+                    # One the engine turned away (verify.carry_unverified holds its join).
+                    relationship.model_copy(
+                        update={"status": "failed", "turned_away": True, "measurement": None}
+                    ).model_dump(),
+                ],
                 "shared_axes": [
                     Axis(
                         table="game.payments",

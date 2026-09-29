@@ -212,7 +212,8 @@ def test_a_relationship_turned_away_is_said_on_its_child_table_not_failed():
         parent_table="dw.users",
         pairs=[Pair(child="user_id", parent="user_id")],
         evidence=[],
-        status="unverified",
+        status="failed",
+        turned_away=True,
         error=str(BUSY),
     )
     fresh = assemble(
