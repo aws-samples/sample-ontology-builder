@@ -520,8 +520,10 @@ def _source_query(event: dict[str, Any]) -> dict[str, Any]:
 ACTIONS = {
     "prepare": lambda: _analysis().prepare,
     "profile": lambda: _analysis().profile,
+    "profile_failed": lambda: _analysis().profile_failed,
     "link": lambda: _analysis().link,
     "interpret": lambda: _analysis().interpret,
+    "interpret_failed": lambda: _analysis().interpret_failed,
     "publish": lambda: _analysis().publish,
     "finalize": lambda: _analysis().finalize,
     "fail": lambda: _analysis().fail,

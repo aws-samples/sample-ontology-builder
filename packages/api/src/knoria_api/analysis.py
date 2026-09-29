@@ -282,13 +282,34 @@ class Pipeline:
         )
         profile = self.profile_fn(source, table, meter)
         save_profile(self.artifacts, run, profile)
-        self.runs.add_progress(run.project_id, run.id, "profiled")
+        self.runs.add_progress(
+            run.project_id, run.id, "profiled", table.database + "." + table.name
+        )
         return TableResult(
             database=profile.database,
             table=profile.table,
             status=profile.status,
             scanned_bytes=profile.scanned_bytes,
             error=profile.error,
+        ).model_dump()
+
+    def profile_failed(self, event: dict[str, Any]) -> dict[str, Any]:
+        """A table whose profile stage crashed (the state machine's Map caught it: a Lambda
+        timed out or ran out of memory): failed with the error, like one the profile
+        itself failed, so the others are linked, interpreted and published."""
+        run = self._run(event)
+        error = _caught(event)
+        profile = TableProfile(
+            database=event["database"], table=event["table"], status="failed", error=error
+        )
+        save_profile(self.artifacts, run, profile)
+        self.runs.add_progress(run.project_id, run.id, "profiled", _table_id(event))
+        return TableResult(
+            database=profile.database,
+            table=profile.table,
+            status="failed",
+            scanned_bytes=0,
+            error=error,
         ).model_dump()
 
     def link(self, event: dict[str, Any]) -> dict[str, Any]:
@@ -390,7 +411,7 @@ class Pipeline:
         self.artifacts.put_json(
             interpretation_key(run, table.database, table.name), result.model_dump_json()
         )
-        self.runs.add_progress(run.project_id, run.id, "interpreted")
+        self.runs.add_progress(run.project_id, run.id, "interpreted", table_id)
         metrics = len(result.interpretation.metrics) if result.interpretation else 0
         return {
             "table": table_id,
@@ -398,6 +419,26 @@ class Pipeline:
             "metrics": metrics,
             "issues": len(result.issues),
             "error": result.error,
+        }
+
+    def interpret_failed(self, event: dict[str, Any]) -> dict[str, Any]:
+        """A table whose interpret stage crashed (caught by the Map): not interpreted, with
+        the error, like one the model could not explain; the others are published."""
+        run = self._run(event)
+        error = _caught(event)
+        result = InterpretationResult(
+            database=event["database"], table=event["table"], status="failed", error=error
+        )
+        self.artifacts.put_json(
+            interpretation_key(run, event["database"], event["table"]), result.model_dump_json()
+        )
+        self.runs.add_progress(run.project_id, run.id, "interpreted", _table_id(event))
+        return {
+            "table": _table_id(event),
+            "status": "failed",
+            "metrics": 0,
+            "issues": 0,
+            "error": error,
         }
 
     def publish(self, event: dict[str, Any]) -> dict[str, Any]:
@@ -598,6 +639,16 @@ class StepFunctionsStarter:
         )
 
 
+def _table_id(event: dict[str, Any]) -> str:
+    return f"{event['database']}.{event['table']}"
+
+
+def _caught(event: dict[str, Any]) -> str:
+    """What the state machine caught ({"Error", "Cause"}), said in one line."""
+    caught = event.get("error") or {}
+    return f"{caught.get('Error', '')}: {str(caught.get('Cause', ''))[:400]}".strip(": ")
+
+
 class InlineStarter:
     """Runs every stage in order, synchronously. Local development and tests."""
 
@@ -608,9 +659,15 @@ class InlineStarter:
         ids = _ids(run)
         try:
             items = self._pipeline.prepare(ids)["tables"]
-            results = [self._pipeline.profile(item) for item in items]
+            # Each table's stage caught alone, as the state machine's Map catches it.
+            results = [
+                self._each(self._pipeline.profile, self._pipeline.profile_failed, i) for i in items
+            ]
             linked = self._pipeline.link(ids)
-            interpretations = [self._pipeline.interpret(item) for item in items]
+            interpretations = [
+                self._each(self._pipeline.interpret, self._pipeline.interpret_failed, i)
+                for i in items
+            ]
             published = self._pipeline.publish(ids)
             self._pipeline.finalize(
                 {
@@ -626,6 +683,18 @@ class InlineStarter:
             self._pipeline.fail(
                 {**ids, "error": {"Error": type(error).__name__, "Cause": str(error)}}
             )
+
+    @staticmethod
+    def _each(
+        stage: Callable[[dict[str, Any]], dict[str, Any]],
+        failed: Callable[[dict[str, Any]], dict[str, Any]],
+        item: dict[str, Any],
+    ) -> dict[str, Any]:
+        try:
+            return stage(item)
+        except Exception as error:
+            log.exception("table stage failed")
+            return failed({**item, "error": {"Error": type(error).__name__, "Cause": str(error)}})
 
 
 class AlreadyRunning(Exception):
