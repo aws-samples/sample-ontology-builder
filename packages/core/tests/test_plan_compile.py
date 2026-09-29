@@ -141,12 +141,12 @@ def test_the_partitions_read_are_pinned_ranged_or_said_to_be_read_in_full():
     )
     assert "\"base_dt\" BETWEEN '20260701' AND '20260731'" in on_key.sql
     # A period on another date prunes nothing: a row of that date may sit in any partition.
-    # A period on another date, its lag not measured: the period's own partitions, said.
+    # A period on another date, its lag not measured: every partition, said.
     elsewhere = compiled(
         spec(measures=[amount()], period=JULY.model_copy(update={"column": ORDERED_ON}))
     )
-    assert "\"base_dt\" BETWEEN '20260701' AND '20260731'" in elsewhere.sql
-    assert "scan.lag_unmeasured" in said(elsewhere)
+    assert 'base_dt" BETWEEN' not in elsewhere.sql
+    assert "period.lag_unmeasured" in said(elsewhere)
 
 
 def test_a_snapshot_counts_its_subjects_on_one_day_of_each_period_and_adds_up_its_sums():

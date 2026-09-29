@@ -14,10 +14,10 @@ shown. What the rows are read over is decided here once:
 """
 
 from dataclasses import replace
-from datetime import timedelta
 from itertools import pairwise
 from typing import Literal
 
+from knoria_core.knowledge.sql import partition_pin
 from knoria_core.query.plan.bound import (
     BoundBetween,
     BoundColumn,
@@ -203,25 +203,23 @@ def _days(spec: BoundSpec, times: list[BoundColumn], keys: list[GrainKey]) -> Da
     return Newest()
 
 
-def _window(spec: BoundSpec, key: str, times: list[BoundColumn]) -> PartitionWindow | None:
-    """The partitions a period on dates other than the key can be in: a date measured to
-    be [a, b] days from its partition (date - partition) is in the partitions from
-    start - b to end - a, a row arriving late (a < 0) caught; a date not measured is read
-    as phase 1 reads it, on the period's own days, and said so."""
+def _window(
+    spec: BoundSpec, key: str, times: list[BoundColumn]
+) -> PartitionWindow | EveryPartition:
+    """The partitions a period on dates other than the key can be in, as knowledge.sql's
+    partition_pin chooses them for every path: widened by each date's measured lag, or
+    every partition when a date was never measured (a number read on the period's own
+    days could be low)."""
     period = spec.period
     assert period is not None
     table = spec.tables[0]
     lagged = tuple(
         Lagged(t, table.knowledge.partition_lag.get(t.name)) for t in times if t.name != key
     )
-    if not lagged:
-        return None
-    starts, ends = [], []
-    for t in times:
-        lag = None if t.name == key else table.knowledge.partition_lag.get(t.name)
-        starts.append(period.start - timedelta(days=lag.max_days if lag else 0))
-        ends.append(period.end - timedelta(days=lag.min_days if lag else 0))
-    return PartitionWindow(bound_column(table.knowledge, key), min(starts), max(ends), lagged)
+    read = partition_pin(table.knowledge, key, [t.name for t in times], (period.start, period.end))
+    if read.start is None or read.end is None:
+        return EveryPartition(table, "lag_unmeasured")
+    return PartitionWindow(bound_column(table.knowledge, key), read.start, read.end, lagged)
 
 
 def _partition(
@@ -243,7 +241,6 @@ def _partition(
         return Filter(input=rows, predicate=ranged, scope="partition", source=source), True
     if period is not None and table.day_key is None:
         window = _window(spec, key, times)
-        assert window is not None
         return Filter(input=rows, predicate=window, scope="partition", source=source), False
     if period is not None:
         reason = "period_elsewhere"
