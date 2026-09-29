@@ -529,7 +529,7 @@ def main() -> None:
         return
 
     if args.command == "scope-probe":
-        said = invoke(
+        probed = invoke(
             deployed_function("AnalysisWorker"),
             {
                 "action": "scope_probe",
@@ -539,8 +539,9 @@ def main() -> None:
                 "outside": args.outside,
             },
         )
-        print(json.dumps(said, ensure_ascii=False, indent=1))
-        held = said.get("inside") == "read" and str(said.get("outside", "")).startswith("refused")
+        print(json.dumps(probed, ensure_ascii=False, indent=1))
+        outside = str(probed.get("outside", ""))
+        held = probed.get("inside") == "read" and outside.startswith("refused")
         print(
             "engine holds the scope"
             if held
