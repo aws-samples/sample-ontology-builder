@@ -491,6 +491,11 @@ class Relationship(BaseModel):
     aligned_on: Pair | None = None
     aligned_coverage: float | None = None
     error: str = ""
+    # Failed because the engine turned its measuring away (QueryFailed.transient, after
+    # the retries): no verdict, and the previous version's join holds for it
+    # (verify.carry_unverified). A field beside the status, not a status of its own: a
+    # release before it reads the relationship as it always did, failed.
+    turned_away: bool = False
     # Why a pair holding the same values is not a join, when a measurement said so.
     why: str = ""
 
@@ -1777,6 +1782,7 @@ def discover(
                 values = [int(v or 0) for v in ask(sql).rows[0]]
             except QueryFailed as error:
                 rel.status, rel.error = "failed", str(error)[:500]
+                rel.turned_away = bool(error.transient)
                 return
             measure_one(rel, values)
 
@@ -1784,8 +1790,8 @@ def discover(
             """Every relationship measured: those of one parent key together, up to
             FANOUT_BATCH in a query, the parent read once. A batch that fails:
             - transient (the source's quota or capacity): asked again as it was, after a
-              wait (ask); still turned away, each of its relationships fails with that
-              refusal, rather than sending the engine more queries;
+              wait (ask); still turned away, each of its relationships fails turned away
+              with that refusal (no verdict), rather than sending the engine more queries;
             - too long for Athena (QUERY_BYTES), or failed for itself (a type, memory,
               the time it took): measured in halves, each half the same way;
             - one relationship alone: its own query, failing with its own error."""
@@ -1818,6 +1824,7 @@ def discover(
                     if error.transient:
                         for rel in batch:
                             rel.status, rel.error = "failed", str(error)[:500]
+                            rel.turned_away = True
                     else:
                         halves(batch)
                     return

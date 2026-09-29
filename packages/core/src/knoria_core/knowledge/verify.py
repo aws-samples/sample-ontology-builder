@@ -377,7 +377,8 @@ def carry_unverified(
     """What this analysis could not count (unverified) holds what `previous` found for it:
     a metric the verdict of the same SQL (as verify_changed reads alike); a table its key,
     its unique sets and its date lags, over columns it still has; an exclusion the value
-    it applied. With none to hold (a new metric, a first analysis, the SQL changed) the
+    it applied; a join the previous version held, over columns both its tables still have.
+    With none to hold (a new metric, a first analysis, the SQL changed) the
     metric stays invalid saying why, the key unverified, the exclusion a proposal. What
     was held still says `unverified`, and the next analysis counts it again."""
     if previous is None:
@@ -430,10 +431,26 @@ def carry_unverified(
             columns.append(c)
         return t.model_copy(update={**update, "columns": columns})
 
+    # A join turned away: the previous version's, over columns both tables still have.
+    columns = {t.id: {c.name for c in t.columns} for t in snapshot.tables}
+    joins_before = {j.id: j for j in previous.joins}
+    have = {j.id for j in snapshot.joins}
+    held = [
+        before
+        for t in snapshot.tables
+        for part in t.unverified
+        if part.startswith("join:")
+        and (before := joins_before.get(part.removeprefix("join:"))) is not None
+        and before.id not in have
+        and {c for c, _ in before.pairs} <= columns.get(before.child_table, set())
+        and {p for _, p in before.pairs} | {c for c, _ in before.parent_conditions}
+        <= columns.get(before.parent_table, set())
+    ]
     return snapshot.model_copy(
         update={
             "metrics": [metric(m) for m in snapshot.metrics],
             "tables": [table(t) for t in snapshot.tables],
+            "joins": [*snapshot.joins, *held],
         }
     )
 
@@ -448,6 +465,6 @@ def unverified_counts(snapshot: KnowledgeSnapshot, table_ids: set[str]) -> dict[
         if t.id not in table_ids:
             continue
         for part in t.unverified:
-            kind = "exclusions" if part.startswith("exclusion:") else part
+            kind = {"exclusion": "exclusions", "join": "joins"}.get(part.split(":")[0], part)
             counts[kind] = counts.get(kind, 0) + 1
     return {kind: n for kind, n in counts.items() if n}
