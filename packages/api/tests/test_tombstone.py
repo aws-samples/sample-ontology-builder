@@ -378,3 +378,19 @@ def test_a_database_a_late_import_made_again_is_found_by_its_name_where_the_cata
 
     assert line["late"] == {"glue": 1} and line["ok"] is True
     assert [d["Name"] for d in world.glue.get_databases()["DatabaseList"]] == []
+
+
+def test_each_sweep_says_once_which_mode_ran_and_what_it_did(aws, caplog):
+    import logging
+
+    caplog.set_level(logging.INFO, logger="knoria_api.project_deletion")
+    world = World()
+    world.erased()
+    world.table.put_item(Item={"PK": f"PROJECT#{P}", "SK": "QUESTION#q2", "question": "{}"})
+
+    world.sweep(mode="dry_run")
+
+    [summary] = [
+        r.getMessage() for r in caplog.records if "project.redrive_summary" in r.getMessage()
+    ]
+    assert '"mode": "dry_run"' in summary and '"late": 1' in summary and '"errors": 0' in summary
