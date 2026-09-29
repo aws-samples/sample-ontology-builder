@@ -26,6 +26,13 @@ from knoria_core.analysis.athena import AthenaTarget, QueryFailed, run_query
 from knoria_core.analysis.size import partition_bytes
 from knoria_core.sources.catalog import Column, Table
 
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "glue_partitions": ("api", "customer", "worker"),
+}
+
+
 log = logging.getLogger(__name__)
 
 SAMPLE_ROWS = 5000

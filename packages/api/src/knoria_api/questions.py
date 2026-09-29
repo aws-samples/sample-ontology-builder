@@ -107,6 +107,13 @@ from knoria_core.sqltree import all_of, any_of, cast, fragment, render, string, 
 from knoria_core.sqltree import column as col
 from knoria_core.sqltree import table as table_ref
 
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "LambdaQuestionStarter": ("api",),
+}
+
+
 log = logging.getLogger(__name__)
 
 # How many answers to one question's clarifications are followed back.

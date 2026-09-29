@@ -15,6 +15,13 @@ from botocore.exceptions import ClientError
 from knoria_api.artifacts import ArtifactStore
 from knoria_core.documents.model import Document, DocumentAnalysis, Segment
 
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "DynamoDocumentRepository": ("api", "worker"),
+    "S3DocumentFiles": ("api", "worker"),
+}
+
 
 def document_prefix(project_id: str, document_id: str) -> str:
     return f"projects/{project_id}/documents/{document_id}"

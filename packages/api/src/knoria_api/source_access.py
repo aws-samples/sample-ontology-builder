@@ -14,6 +14,12 @@ from knoria_api.source_store import CsvConfig, Source
 from knoria_core.analysis.athena import AthenaTarget
 from knoria_core.sources import athena_glue
 
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "_as_csv_reader": ("worker",),
+}
+
 
 def session_for(source: Source, policy: str | None = None) -> boto3.Session:
     """The session a source is read with; `policy`: held to a person's scope. A scoped

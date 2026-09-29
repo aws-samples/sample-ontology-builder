@@ -15,6 +15,13 @@ from knoria_core.analysis.athena import AthenaTarget, QueryResult, run_query
 from knoria_core.sources import athena_glue
 from knoria_core.sources.catalog import Catalog
 
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "AwsCsvWarehouse": ("api", "worker"),
+}
+
+
 PREVIEW_BYTES = 1024 * 1024
 CHUNK_BYTES = 8 * 1024 * 1024
 
