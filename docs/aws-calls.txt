@@ -50,8 +50,8 @@ s3 DeleteObject | s3:DeleteObject | worker api steward
 s3 DeleteObjects | s3:DeleteObject s3:DeleteObjectVersion | worker api steward
 s3 GetObject | s3:GetObject | worker api steward
 s3 HeadObject | s3:GetObject | worker api steward
-s3 ListObjectVersions | s3:ListBucketVersions | worker api
-s3 ListObjectsV2 | s3:ListBucket | worker api steward customer
+s3 ListObjectVersions | s3:ListBucketVersions | worker api steward
+s3 ListObjectsV2 | s3:ListBucket | worker api customer
 s3 PutObject | s3:PutObject | worker api steward
 s3 upload_fileobj | s3:PutObject s3:AbortMultipartUpload | worker api
 stepfunctions StartExecution | states:StartExecution | api
