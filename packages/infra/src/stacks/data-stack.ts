@@ -70,7 +70,14 @@ export class DataStack extends Stack {
       blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
       encryption: BucketEncryption.S3_MANAGED,
       enforceSSL: true,
-      // Not versioned: a deleted document must be gone, not kept as an old version.
+      // Versioned: a document overwritten or deleted by mistake can be had back for 30
+      // days. One a person deletes loses every version at once (the API deletes its
+      // versions and delete markers, as the project eraser does): a deleted document is
+      // gone, not kept as an old version.
+      versioned: true,
+      lifecycleRules: [
+        { noncurrentVersionExpiration: Duration.days(30), expiredObjectDeleteMarker: true },
+      ],
       removalPolicy: RemovalPolicy.RETAIN,
       cors: [
         {
