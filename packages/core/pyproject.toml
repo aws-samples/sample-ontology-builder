@@ -22,3 +22,32 @@ build-backend = "uv_build"
 dev = [
     "moto[glue,sts]>=5.2.3",
 ]
+
+# The mutation gate (mise run mutation): the plan compiler's code mutated one change at a
+# time, each mutant run against the plan's tests that reach it (COMPILER-DESIGN.md §5.2).
+[tool.mutmut]
+source_paths = ["src"]
+only_mutate = ["src/knoria_core/query/plan/*"]
+# Equivalent mutants, not made: a node invariant's refusal text (`_refuse(node, "why")`)
+# is a developer's diagnostic; which invariant refuses is its PlanBug code, the tests'.
+do_not_mutate_patterns = ['^\s*_refuse\(\w+, "[^"]*"\)\s*$']
+# The plan's own tests (every tests/test_plan_*.py but test_plan_types, which runs mypy),
+# and the phase 1 semantic cases the adapter answers through them. The oracle's surveys
+# are not a mutant's (KNORIA_ORACLE=1).
+pytest_add_cli_args_test_selection = [
+    "tests/test_plan_adapter.py",
+    "tests/test_plan_cardinality.py",
+    "tests/test_plan_check.py",
+    "tests/test_plan_compile.py",
+    "tests/test_plan_cost.py",
+    "tests/test_plan_derived.py",
+    "tests/test_plan_lag.py",
+    "tests/test_plan_nodes.py",
+    "tests/test_plan_over.py",
+    "tests/test_plan_periods.py",
+    "tests/test_plan_resolve.py",
+    "tests/test_plan_rewrite.py",
+    "tests/test_plan_rows_in.py",
+    "tests/test_plan_shadow.py",
+    "tests/test_plan_shapes.py",
+]
