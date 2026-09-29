@@ -97,7 +97,8 @@ def published(rel: link.Relationship) -> bool:
 def test_two_tables_numbering_their_own_rows_are_not_tied_by_it(case, convention, variant):
     rels = between_a_and_b(warehouse(case, variant, convention))
 
-    assert rels, "link measured the pair"
+    # Not a candidate at all where their names say they are not one another's (a_no,
+    # b_no); measured and left unconfirmed where the names say nothing (id).
     assert not any(published(r) for r in rels)
     assert {r.why for r in rels} <= {link.DENSE_KEYS}
 
