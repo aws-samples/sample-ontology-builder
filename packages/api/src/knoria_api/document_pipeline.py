@@ -38,6 +38,7 @@ from knoria_api.document_store import (
 from knoria_api.knowledge_store import KnowledgeRepository, load_snapshot
 from knoria_api.source_store import SourceRepository
 from knoria_core.analysis.athena import QueryResult
+from knoria_core.bedrock import model_client
 from knoria_core.documents.extract import (
     PROMPT_VERSION,
     Validated,
@@ -117,10 +118,7 @@ def read_with_bedrock(model_id: str) -> ReadFn:
 @cache
 def _bedrock() -> Any:
     # Many pages at once; a throttled call waits and tries again.
-    return boto3.client(
-        "bedrock-runtime",
-        config=Config(retries={"mode": "adaptive", "max_attempts": 10}, read_timeout=300),
-    )
+    return model_client(Config(retries={"mode": "adaptive", "max_attempts": 10}, read_timeout=300))
 
 
 OcrFn = Callable[[str], list[tuple[Box, str]]]
