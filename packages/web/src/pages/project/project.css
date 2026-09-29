@@ -1206,6 +1206,59 @@
   stroke-linejoin: round;
 }
 
+/*
+ * Several lines: fixed hues in series order, validated all-pairs (colour-vision and
+ * normal-vision separation, contrast) on the dark surface. No five hues pass together.
+ */
+.answer-chart-line[data-series='0'],
+.answer-chart-legend [data-series='0'] {
+  --series: #0072b2;
+}
+
+.answer-chart-line[data-series='1'],
+.answer-chart-legend [data-series='1'] {
+  --series: #d95926;
+}
+
+.answer-chart-line[data-series='2'],
+.answer-chart-legend [data-series='2'] {
+  --series: #199e70;
+}
+
+.answer-chart-line[data-series='3'],
+.answer-chart-legend [data-series='3'] {
+  --series: #9085e9;
+}
+
+.answer-chart-line[data-series] {
+  stroke: var(--series);
+}
+
+.answer-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0;
+  padding: 0;
+  color: var(--muted);
+  font-size: 11px;
+  list-style: none;
+}
+
+.answer-chart-legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.answer-chart-legend li::before {
+  width: 12px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--series);
+  content: '';
+}
+
 .answer-chart-peak {
   fill: var(--brand);
 }

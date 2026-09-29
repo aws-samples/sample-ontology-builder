@@ -191,3 +191,14 @@
     transform: translateY(6px);
   }
 }
+
+/* A model's markdown: an image kept as its words, a link naming where it goes */
+.model-md-image {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.model-md-host {
+  color: var(--muted);
+  font-size: 0.88em;
+}

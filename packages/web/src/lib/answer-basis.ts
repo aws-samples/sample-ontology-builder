@@ -1,15 +1,17 @@
-import type {
-  JoinKnowledge,
-  KnowledgeSnapshot,
-  MetricKnowledge,
-  TableKnowledge,
+import {
+  denominatorName,
+  type JoinKnowledge,
+  type KnowledgeSnapshot,
+  type MetricKnowledge,
+  type TableKnowledge,
 } from './knowledge';
 import type { Answer } from './questions';
 
 /** What one answer was counted from, read off its QuerySpec, its SQL and the knowledge. */
 export type AnswerBasis = {
   terms: { term: string; assumed: boolean; meaning?: string }[];
-  measures: { label: string; metric?: MetricKnowledge }[];
+  /** `denominator`: a ratio's, the metric it is divided by (the question's, else the metric's). */
+  measures: { label: string; metric?: MetricKnowledge; denominator?: string }[];
   tables: TableKnowledge[];
   joins: JoinKnowledge[];
   /** What it was broken down by. */
@@ -72,10 +74,15 @@ export function answerBasis(answer: Answer, snapshot: KnowledgeSnapshot | undefi
         meaning: a.meaning,
       })),
     ],
-    measures: (spec?.measures ?? []).map((m) => ({
-      label: m.label,
-      metric: m.metric ? snapshot?.metrics.find((x) => x.id === m.metric) : undefined,
-    })),
+    measures: (spec?.measures ?? []).map((m) => {
+      const metric = m.metric ? snapshot?.metrics.find((x) => x.id === m.metric) : undefined;
+      const below = m.divide_by || metric?.divide_by;
+      return {
+        label: m.label,
+        metric,
+        denominator: below ? denominatorName(below, snapshot?.metrics) : undefined,
+      };
+    }),
     tables,
     joins: (snapshot?.joins ?? []).filter((j) => ids.has(j.child_table) && ids.has(j.parent_table)),
     breakdowns: (spec?.dimensions ?? []).map(

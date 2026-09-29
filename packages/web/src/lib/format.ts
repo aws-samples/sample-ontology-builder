@@ -2,6 +2,24 @@ import { locale } from '../i18n';
 
 const whole = () => new Intl.NumberFormat(locale(), { maximumFractionDigits: 0 });
 const decimal = () => new Intl.NumberFormat(locale(), { maximumFractionDigits: 2 });
+const significant = (digits: number) =>
+  new Intl.NumberFormat(locale(), { maximumSignificantDigits: digits });
+
+/** How a value reads: a number as it is, or a share of a whole as a percentage. */
+export type Reading = 'number' | 'percent';
+
+/**
+ * A share as a percentage: `digits` significant digits below 100% (0.0457 -> "4.57%",
+ * 0.0003 -> "0.03%"), whole percents from 100% up (12.345 -> "1,235%").
+ */
+function percentText(share: number, digits: number, fraction: number): string {
+  return new Intl.NumberFormat(
+    locale(),
+    Math.abs(share) >= 1
+      ? { style: 'percent', maximumFractionDigits: fraction }
+      : { style: 'percent', maximumSignificantDigits: digits },
+  ).format(share);
+}
 
 export function toNumber(value: string | null | undefined): number | null {
   if (value === null || value === undefined || value.trim() === '') return null;
@@ -11,23 +29,26 @@ export function toNumber(value: string | null | undefined): number | null {
 
 /**
  * Large numbers in the screen's own units, three significant digits:
- * 24799765699 -> "248억" / "248億" / "24.8B"; below 100,000 in full: 9300 -> "9,300".
+ * 24799765699 -> "248억" / "248億" / "24.8B"; below 100,000 in full: 9300 -> "9,300";
+ * below 1, three significant digits, so no value other than 0 reads as 0: 0.0457 -> "0.0457".
  */
-export function compactKo(value: number): string {
+export function compactKo(value: number, reading: Reading = 'number'): string {
+  if (reading === 'percent') return percentText(value, 3, 0);
   if (Math.abs(value) >= 1e5) {
     return new Intl.NumberFormat(locale(), {
       notation: 'compact',
       maximumSignificantDigits: 3,
     }).format(value);
   }
-  return Number.isInteger(value) ? whole().format(value) : decimal().format(value);
+  if (Number.isInteger(value)) return whole().format(value);
+  return Math.abs(value) >= 1 ? decimal().format(value) : significant(3).format(value);
 }
 
 /** Full digits with separators, for a tooltip or a table cell. */
-export function fullKo(value: number): string {
-  return Number.isInteger(value) || Math.abs(value) >= 1000
-    ? whole().format(value)
-    : decimal().format(value);
+export function fullKo(value: number, reading: Reading = 'number'): string {
+  if (reading === 'percent') return percentText(value, 6, 2);
+  if (Number.isInteger(value) || Math.abs(value) >= 1000) return whole().format(value);
+  return Math.abs(value) >= 1 ? decimal().format(value) : significant(6).format(value);
 }
 
 export function percent(share: number): string {
