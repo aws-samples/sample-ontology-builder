@@ -1,0 +1,237 @@
+"""The question store on DynamoDB's own semantics (moto): an item over 400 KB is refused,
+so a question too large for one item keeps its body in S3 and reads back whole."""
+
+from datetime import UTC, datetime, timedelta
+
+import boto3
+import pytest
+from moto import mock_aws
+
+from knoria_api.artifacts import S3ArtifactStore
+from knoria_api.question_store import INLINE_MOST, DynamoQuestionRepository, OntopRun, Question
+from knoria_core.query.answer import Answer
+
+TABLE = "knoria-test"
+BUCKET = "knoria-artifacts"
+ASKED = datetime(2026, 9, 28, tzinfo=UTC)
+
+
+@pytest.fixture
+def aws(monkeypatch):
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")
+    for name in ("AWS_PROFILE", "AWS_REGION"):
+        monkeypatch.delenv(name, raising=False)
+    with mock_aws():
+        boto3.client("dynamodb").create_table(
+            TableName=TABLE,
+            BillingMode="PAY_PER_REQUEST",
+            AttributeDefinitions=[{"AttributeName": n, "AttributeType": "S"} for n in ("PK", "SK")],
+            KeySchema=[
+                {"AttributeName": "PK", "KeyType": "HASH"},
+                {"AttributeName": "SK", "KeyType": "RANGE"},
+            ],
+        )
+        boto3.client("s3").create_bucket(
+            Bucket=BUCKET,
+            CreateBucketConfiguration={"LocationConstraint": "ap-northeast-2"},
+        )
+        yield
+
+
+@pytest.fixture
+def repo(aws):
+    return DynamoQuestionRepository(TABLE, S3ArtifactStore(BUCKET))
+
+
+def bodies() -> list[str]:
+    listed = boto3.client("s3").list_objects_v2(Bucket=BUCKET)
+    return sorted(o["Key"] for o in listed.get("Contents", []))
+
+
+def item(question_id: str = "question-1") -> dict:
+    return (
+        boto3.resource("dynamodb")
+        .Table(TABLE)
+        .get_item(Key={"PK": "PROJECT#p", "SK": f"QUESTION#{question_id}"})["Item"]
+    )
+
+
+def answered(
+    rows: list[list[str | None]],
+    *,
+    question_id: str = "question-1",
+    conversation: str = "c",
+    minutes: int = 0,
+    **update,
+) -> Question:
+    return Question(
+        id=question_id,
+        project_id="p",
+        conversation_id=conversation,
+        question="모든 유저의 일별 매출",
+        asked_by="u",
+        asked_at=ASKED + timedelta(minutes=minutes),
+        status="answered",
+        answer=Answer(
+            question="모든 유저의 일별 매출",
+            status="answered",
+            engine="direct",
+            knowledge_version=1,
+            columns=[f"c{i}" for i in range(len(rows[0]) if rows else 0)],
+            rows=rows,
+        ),
+        **update,
+    )
+
+
+def wide(n: int, text: str = "게임") -> list[list[str | None]]:
+    return [[f"user-{i:08d}", "2026-09-01", str(i * 1234567), text, None] for i in range(n)]
+
+
+def test_an_answer_over_one_item_is_stored_and_reads_back_whole(repo):
+    # The reviewer's repro: 10,000 rows of 5 columns, 0.9 MB, refused as one item.
+    question = answered(wide(10_000))
+
+    repo.put(question)
+
+    assert repo.get("p", "question-1") == question
+    assert item()["body_key"] in bodies()
+
+
+def test_a_release_that_reads_only_the_item_reads_the_question_without_its_rows(repo):
+    # A rollback: the release before bodies moved reads `question` and nothing else.
+    question = answered(wide(10_000), ontop=OntopRun(status="answered", rows=wide(10_000)))
+
+    repo.put(question)
+
+    before = Question.model_validate_json(item()["question"])
+    assert before.status == "answered" and before.answer and before.ontop
+    assert before.answer.rows == [] and before.ontop.rows == []
+    assert before.answer.columns == question.answer.columns
+
+
+def test_a_small_question_stays_inline_with_no_body(repo):
+    question = answered(wide(10))
+
+    repo.put(question)
+
+    assert repo.get("p", "question-1") == question
+    assert "body_key" not in item() and bodies() == []
+
+
+def test_the_limit_is_bytes_not_characters(repo):
+    # Korean text is 3 bytes a character: under the limit counted in characters, over it
+    # in bytes, which is what DynamoDB counts.
+    n = 100
+    while len(answered(wide(n, "가" * 60)).model_dump_json().encode()) <= INLINE_MOST:
+        n += 100
+    question = answered(wide(n, "가" * 60))
+    assert len(question.model_dump_json()) < INLINE_MOST
+
+    repo.put(question)
+
+    assert repo.get("p", "question-1") == question
+    assert "body_key" in item()
+
+
+def test_every_large_part_of_a_question_is_counted_not_only_answer_rows(repo):
+    # Few answer rows, a large Ontop comparison beside them.
+    question = answered(
+        wide(3), ontop=OntopRun(status="answered", columns=list("abcde"), rows=wide(10_000))
+    )
+
+    repo.put(question)
+
+    assert repo.get("p", "question-1") == question
+
+
+def test_a_question_at_the_limit_stays_inline_and_one_past_it_moves(repo):
+    base = answered([["x" * 10]])
+    room = INLINE_MOST - len(base.model_dump_json().encode())
+    at = answered([["x" * (10 + room)]], question_id="question-1")
+    past = answered([["x" * (10 + room + 1)]], question_id="question-2")
+    assert len(at.model_dump_json().encode()) == INLINE_MOST
+
+    repo.put(at)
+    repo.put(past)
+
+    assert "body_key" not in item("question-1")
+    assert "body_key" in item("question-2")
+    assert repo.get("p", "question-1") == at and repo.get("p", "question-2") == past
+
+
+def test_moved_questions_read_back_in_a_conversation_and_in_the_list(repo):
+    small = answered(wide(5), question_id="question-1", minutes=0)
+    large = answered(wide(10_000), question_id="question-2", minutes=1)
+    other = answered(wide(10_000), question_id="question-3", conversation="d", minutes=2)
+    for question in (small, large, other):
+        repo.put(question)
+
+    assert repo.in_conversation("p", "c") == [small, large]
+    assert repo.list("p", 10) == [other, large, small]
+
+
+def test_a_question_written_before_bodies_moved_reads_as_it_was(repo):
+    question = answered(wide(5))
+    boto3.resource("dynamodb").Table(TABLE).put_item(
+        Item={
+            "PK": "PROJECT#p",
+            "SK": "QUESTION#question-1",
+            "conversation_id": "c",
+            "question": question.model_dump_json(),
+        }
+    )
+
+    assert repo.get("p", "question-1") == question
+
+
+def test_a_body_written_again_replaces_its_old_one_and_a_small_one_removes_it(repo):
+    first = answered(wide(10_000))
+    second = answered(wide(10_001))
+
+    repo.put(first)
+    repo.put(first)
+    assert len(bodies()) == 1
+    repo.put(second)
+    assert bodies() == [item()["body_key"]]
+    repo.put(answered(wide(5)))
+
+    assert bodies() == []
+
+
+def test_a_body_is_kept_under_the_projects_folder_project_deletion_empties(repo):
+    repo.put(answered(wide(10_000)))
+
+    assert item()["body_key"].startswith("projects/p/questions/question-1/")
+
+
+def test_a_body_that_cannot_be_written_leaves_the_item_as_it_was(repo, monkeypatch):
+    running = answered(wide(1)).model_copy(update={"status": "running", "answer": None})
+    repo.put(running)
+
+    def refused(*_args, **_kwargs):
+        raise RuntimeError("s3 down")
+
+    monkeypatch.setattr(repo._bodies, "put_json", refused)
+    with pytest.raises(RuntimeError):
+        repo.put(answered(wide(10_000)))
+
+    # Never a pointer to a body that is not there.
+    assert repo.get("p", "question-1") == running
+
+
+def test_a_body_read_from_s3_is_logged_by_its_size_and_time_not_its_words(repo, caplog):
+    import json
+
+    repo.put(answered(wide(10_000)))
+    repo.put(answered(wide(5), question_id="question-2"))
+    caplog.set_level("INFO", logger="knoria_api.question_store")
+
+    repo.get("p", "question-1")
+    repo.get("p", "question-2")
+
+    [line] = [r.getMessage() for r in caplog.records if "question.body_read" in r.getMessage()]
+    found = json.loads(line.removeprefix("question.body_read "))
+    assert set(found) == {"question_hash", "bytes", "ms"}
+    assert found["bytes"] > INLINE_MOST
+    assert "question-1" not in line and "매출" not in line

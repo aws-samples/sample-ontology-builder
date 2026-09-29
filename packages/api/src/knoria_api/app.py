@@ -8,6 +8,7 @@ from knoria_api import (
     analyses,
     csp_reports,
     csv_sources,
+    deadlines,
     documents,
     knowledge,
     knowledge_changes,
@@ -37,6 +38,7 @@ from knoria_api.csv_import import (
     StepFunctionsCsvImportStarter,
 )
 from knoria_api.csv_warehouse import AwsCsvWarehouse, CsvWarehouse
+from knoria_api.deadlines import Overdue
 from knoria_api.document_pipeline import (
     DocumentPipeline,
     InlineDocumentStarter,
@@ -94,13 +96,18 @@ def create_app(
     settings = settings or get_settings()
     app = FastAPI(title="Knoria API")
     app.state.authenticator = authenticator or build_authenticator(settings)
+    app.state.artifacts = (
+        S3ArtifactStore(settings.artifact_bucket)
+        if settings.artifact_bucket
+        else InMemoryArtifactStore()
+    )
     if settings.table_name:
         app.state.projects = project_repository or DynamoProjectRepository(settings.table_name)
         app.state.sources = DynamoSourceRepository(settings.table_name)
         app.state.analyses = DynamoAnalysisRepository(settings.table_name)
         app.state.csv_uploads = DynamoUploadRepository(settings.table_name)
         app.state.knowledge = DynamoKnowledgeRepository(settings.table_name)
-        app.state.questions = DynamoQuestionRepository(settings.table_name)
+        app.state.questions = DynamoQuestionRepository(settings.table_name, app.state.artifacts)
         app.state.conversations = DynamoConversationRepository(settings.table_name)
         app.state.knowledge_changes = DynamoChangeRepository(settings.table_name)
         app.state.knowledge_chats = DynamoChatRepository(settings.table_name)
@@ -118,11 +125,11 @@ def create_app(
         app.state.knowledge_chats = InMemoryChatRepository()
         app.state.documents = InMemoryDocumentRepository()
         app.state.verified = InMemoryVerifiedRepository()
-    app.state.artifacts = (
-        S3ArtifactStore(settings.artifact_bucket)
-        if settings.artifact_bucket
-        else InMemoryArtifactStore()
-    )
+    # A job past its deadline reads as failed wherever it is read from here (deadlines.py).
+    app.state.questions = Overdue(app.state.questions, deadlines.question)
+    app.state.analyses = Overdue(app.state.analyses, deadlines.run)
+    app.state.documents = Overdue(app.state.documents, deadlines.document)
+    app.state.sources = Overdue(app.state.sources, deadlines.source)
     # Customer accounts are reached from the worker, whose role they trust; the API's own
     # role holds no such access. Locally and in tests this process reaches them itself.
     app.state.athena_glue = athena_glue or (
@@ -191,6 +198,7 @@ def create_app(
         settings.llm_model_id,
         changes=app.state.knowledge_changes,
         spec_engine=settings.spec_engine,
+        plan=settings.plan,
     )
     if model_client:
         runner.model_client = model_client

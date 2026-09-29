@@ -139,7 +139,8 @@ class EveryPartition:
     # said by its SemiJoin.
     # gap: every partition read for the row before each (a figure of gaps), the rows
     # reported cut after.
-    reason: Literal["series", "period_elsewhere", "no_newest", "elsewhere", "gap"]
+    # lag_unmeasured: a period on a date never measured from the partitions it sits in.
+    reason: Literal["series", "period_elsewhere", "no_newest", "elsewhere", "gap", "lag_unmeasured"]
 
 
 @dataclass(frozen=True)

@@ -22,6 +22,7 @@ from typing import Any
 
 from knoria_api.csv_import import glue_database_for
 from knoria_api.project_deletion import (
+    ERASED,
     Execution,
     ObjectVersion,
     Place,
@@ -97,7 +98,10 @@ def discover(
     while True:
         page = table.scan(**scan)
         for item in page["Items"]:
-            items[item["PK"]].append(item)
+            # An erased project's tombstone is no leftover: the sweep keeps it while a
+            # late write may still land (project_deletion.ERASED), then forgets it.
+            if item["SK"] != ERASED:
+                items[item["PK"]].append(item)
         if "LastEvaluatedKey" not in page:
             break
         scan["ExclusiveStartKey"] = page["LastEvaluatedKey"]

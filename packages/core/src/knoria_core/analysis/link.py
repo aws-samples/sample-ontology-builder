@@ -25,15 +25,18 @@ Names follow conventions only some warehouses keep (`col_04` joins
 """
 
 import hashlib
+import json
+import logging
 import math
 import re
 import threading
+import time
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from typing import Literal
+from typing import Literal, TypeGuard
 
 from pydantic import BaseModel
 
@@ -48,6 +51,8 @@ from knoria_core.analysis.profile import (
     literal,
     names_nothing,
 )
+
+log = logging.getLogger(__name__)
 
 MIN_CONTAINMENT = 0.5
 MIN_SHARED = 3
@@ -98,7 +103,8 @@ def hash64(value: str) -> int:
 
 def sketch_limit(shift: int) -> int:
     """Values with hash64 <= limit are kept at `shift`; limits nest as shift grows."""
-    return _MIN64 + (2 ** (64 - shift)) - 1
+    kept: int = 2 ** (64 - shift)
+    return _MIN64 + kept - 1
 
 
 @dataclass
@@ -118,7 +124,7 @@ class Column:
     # What its values look like (profile.dominant_shape); a value out of it is no key.
     shape: Shape | None = None
 
-    def keeps(self, value: str | None) -> bool:
+    def keeps(self, value: str | None) -> TypeGuard[str]:
         """Whether `value` is a value of the column's domain, one to compare: not no
         value, and of the column's shape where it has one."""
         return not no_value(value, self.marked) and (
@@ -387,6 +393,7 @@ def look_up_thin(
                 errors.append(f"lookup {table_id}: {error}")
                 return
             for name, value in rows:
+                assert value is not None  # the lookup reads no NULL
                 held[f"{table_id}.{name}"].add(value)
 
     with ThreadPoolExecutor(max_workers=6) as pool:
@@ -548,20 +555,144 @@ def row_numbers(columns: Iterable[Column]) -> frozenset[str]:
     ever its numbering starts, says only which row of its own table it is. A name
     naming a table (user_id) is a reference's. `id` always is. A subject's id a table
     issues and others repeat (a guid) may be learned so too: a column repeating it is
-    still judged a reference (names_agree)."""
+    still judged a reference (names_agree). So is the suffix tables end their own key
+    with after their name (no, of customer_no and product_no): a reference ending in it
+    names its parent by what comes before it (names_agree), not by the suffix."""
     columns = list(columns)
     stems = set()
     for table in {c.table.lower() for c in columns}:
         stem = _singular(table)
         stems |= {stem, stem.rsplit("_", 1)[-1]}
     tables: dict[str, set[str]] = defaultdict(set)
+    # What follows a table's own name in its key (the no of customer_no in customer):
+    # held by two or more tables, it is how the warehouse names its keys, not a name.
+    suffixes: dict[str, set[str]] = defaultdict(set)
     for column in columns:
         name = column.name.lower()
+        key = column.unique and _numeric(column) and _dense(column)
+        mine = next((s for s in _stems(column.table) if name.startswith(f"{s}_")), None)
+        if mine is not None:
+            if key:
+                suffixes[name[len(mine) + 1 :]].add(column.table_id)
+            continue
         if any(name.startswith(f"{stem}_") for stem in stems):
             continue
-        if column.unique and _numeric(column) and _dense(column):
+        if key:
             tables[name].add(column.table_id)
-    return frozenset({"id", *(name for name, held in tables.items() if len(held) >= 2)})
+    learned = [*tables.items(), *suffixes.items()]
+    return frozenset({"id", *(name for name, held in learned if len(held) >= 2)})
+
+
+# A single pair of two dense sequences of keys tied by nothing but their values: two
+# tables numbering their own rows hold the same values whether or not they are one
+# subject's (a detail table and its entity), so it is neither a join nor an axis. Kept
+# with why, unconfirmed (knowledge.unconfirmed_pairs), for the steward to confirm.
+# DENSE_KEYS: both are their own table's row number (learned, or named after it);
+# DENSE_KEYS_UNNAMED: their names say nothing either way.
+DENSE_KEYS = "link.dense_keys"
+DENSE_KEYS_UNNAMED = "link.dense_keys_unnamed"
+UNCONFIRMED = frozenset({DENSE_KEYS, DENSE_KEYS_UNNAMED})
+
+
+def confirmed(rel: Relationship) -> bool:
+    """Whether what the relationship says may be published (as a join, or an axis)."""
+    return rel.why not in UNCONFIRMED
+
+
+def _stems(table: str) -> set[str]:
+    stem = _singular(table.lower())
+    return {stem, stem.rsplit("_", 1)[-1]}
+
+
+def _named_after(name: str, table: str) -> bool:
+    """Whether a column's name begins with a table's name (a_no of table a): read from
+    the schema's table names, as row_numbers reads them."""
+    return any(name.lower().startswith(f"{stem}_") for stem in _stems(table))
+
+
+def unconfirm_dense_keys(
+    relationships: list[Relationship], columns: list[Column], own: frozenset[str]
+) -> None:
+    """Every single pair whose two columns are each their own table's unique, dense,
+    numeric key, one row to one as measured, is left unconfirmed (its measurement kept)
+    unless something besides its values ties them: a detail named after its entity (keyed
+    by its entity's key as the entity names it, or named after the entity itself), both
+    joining one parent key, or one reference naming both (events naming a subject by its
+    id), by references that name what they join."""
+    by = {(c.table_id, c.name): c for c in columns}
+
+    def dense_key(table_id: str, name: str) -> bool:
+        column = by.get((table_id, name))
+        return column is not None and column.unique and _numeric(column) and _dense(column)
+
+    def table_of(table_id: str) -> str:
+        return table_id.split(".", 1)[-1]
+
+    def one_to_one(rel: Relationship) -> bool:
+        # Measured over the whole tables, not the sample: a reference a sample saw once
+        # per key (a player's holdings) repeats its keys in the data.
+        m = rel.measurement
+        return (
+            m is not None
+            and (m.max_child_rows_per_parent_key or 0) <= 1
+            and (m.max_parent_rows_per_child_key or 0) <= 1
+        )
+
+    dense = [
+        r
+        for r in relationships
+        if len(r.pairs) == 1
+        and r.status in ("join", "shared_domain")
+        and one_to_one(r)
+        and dense_key(r.child_table, r.pairs[0].child)
+        and dense_key(r.parent_table, r.pairs[0].parent)
+    ]
+
+    def reference(r: Relationship) -> bool:
+        """A join whose child refers to its parent by more than values (which would hold
+        any row numbers alike): its rows repeat the parent's keys, as measured, and it
+        is named as the parent's column or after the parent table (orders.guid ->
+        users.guid, members.guild_no -> guilds.guild_no)."""
+        m, child, parent = r.measurement, r.pairs[0].child, r.pairs[0].parent
+        repeats = m is not None and (m.max_child_rows_per_parent_key or 0) > 1
+        return repeats and (
+            child.lower() == parent.lower() or _named_after(child, table_of(r.parent_table))
+        )
+
+    # What else each column joins, by such references: the parent keys it refers to,
+    # and the references naming it (events naming a subject by its id).
+    parents: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
+    children: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
+    for r in relationships:
+        if r.status != "join" or len(r.pairs) != 1 or any(r is d for d in dense):
+            continue
+        if reference(r):
+            mine, theirs = (r.child_table, r.pairs[0].child), (r.parent_table, r.pairs[0].parent)
+            parents[mine].add(theirs)
+            children[theirs].add(mine)
+    for rel in dense:
+        child, parent = rel.pairs[0].child, rel.pairs[0].parent
+        a, b = (rel.child_table, child), (rel.parent_table, parent)
+        # A detail named after its entity: its key (b.a_no of a), or itself
+        # (customer_detail of customer).
+        child_name, parent_name = table_of(rel.child_table), table_of(rel.parent_table)
+        named = (
+            _named_after(child, parent_name)
+            or _named_after(parent, child_name)
+            or extends(child_name, parent_name)
+        )
+        if named or parents[a] & parents[b] or children[a] & children[b]:
+            continue
+
+        def own_number(table_id: str, name: str) -> bool:
+            return name.lower() in own or _named_after(name, table_of(table_id))
+
+        rel.status = "shared_domain"
+        rel.why = (
+            DENSE_KEYS
+            if own_number(rel.child_table, child) and own_number(rel.parent_table, parent)
+            else DENSE_KEYS_UNNAMED
+        )
 
 
 def _names_parent(prefix: str, parent: Column) -> bool:
@@ -706,8 +837,8 @@ def find_candidates(
                     pairs.add((i, j))
     keyed: list[Candidate] = []
     partial: list[Candidate] = []
-    index = {str(c): i for i, c in enumerate(columns)}
-    pairs |= {(index[c], index[p]) for c, p in looked_up if c in index and p in index}
+    position = {str(c): i for i, c in enumerate(columns)}
+    pairs |= {(position[c], position[p]) for c, p in looked_up if c in position and p in position}
     own = row_numbers(columns)
     named = set(_name_candidates(columns, pairs, own))
     counted = _counted(columns, pairs)
@@ -870,14 +1001,16 @@ def _no_key(columns: list[str], marked: list[frozenset[str]], shapes: list[Shape
     return " OR ".join(parts)
 
 
-def fanout_sql(
+def _fanout_parts(
     rel: Relationship,
     where_child: str,
     where_parent: str,
     markers: Markers | None = None,
     shapes: dict[str, Shape | None] | None = None,
-) -> str:
-    """`shapes`: each column's shape ("table.column"), where it has one."""
+    rows: str = "cs",
+) -> tuple[str, str, str]:
+    """A pair's measurement in its parts: the child's rows read, their keys counted
+    (from the rows read, named `rows`), and the parent's keys counted."""
     where_parent = _and(where_parent, rel.parent_conditions)
     child_db, child_table = rel.child_table.split(".", 1)
     parent_db, parent_table = rel.parent_table.split(".", 1)
@@ -901,12 +1034,26 @@ def fanout_sql(
     # The child side only estimates how much of it matches, so a bounded read will do;
     # the parent side is read whole, because a key must be unique across all of it.
     return (
-        f"WITH cs AS (SELECT {selected} FROM {ident(child_db)}.{ident(child_table)}"
-        f"{where_child} LIMIT {CHILD_MEASURE_ROWS}), "
-        f"c AS (SELECT CASE WHEN {nulls} THEN NULL ELSE {key_sql(child_cols)} END AS k, "
-        f"count(*) AS f, count_if({nulls}) AS nulls FROM cs GROUP BY 1), "
-        f"p AS (SELECT {key_sql(parent_cols)} AS k, count(*) AS f "
-        f"FROM {ident(parent_db)}.{ident(parent_table)}{where_parent} GROUP BY 1) "
+        f"SELECT {selected} FROM {ident(child_db)}.{ident(child_table)}"
+        f"{where_child} LIMIT {CHILD_MEASURE_ROWS}",
+        f"SELECT CASE WHEN {nulls} THEN NULL ELSE {key_sql(child_cols)} END AS k, "
+        f"count(*) AS f, count_if({nulls}) AS nulls FROM {rows} GROUP BY 1",
+        f"SELECT {key_sql(parent_cols)} AS k, count(*) AS f "
+        f"FROM {ident(parent_db)}.{ident(parent_table)}{where_parent} GROUP BY 1",
+    )
+
+
+def fanout_sql(
+    rel: Relationship,
+    where_child: str,
+    where_parent: str,
+    markers: Markers | None = None,
+    shapes: dict[str, Shape | None] | None = None,
+) -> str:
+    """`shapes`: each column's shape ("table.column"), where it has one."""
+    child, keys, parent = _fanout_parts(rel, where_child, where_parent, markers, shapes)
+    return (
+        f"WITH cs AS ({child}), c AS ({keys}), p AS ({parent}) "
         "SELECT coalesce(sum(c.f), 0), coalesce(sum(p.f), 0), "
         "coalesce(sum(CASE WHEN p.k IS NOT NULL THEN c.f END), 0), "
         "coalesce(sum(CASE WHEN c.k IS NOT NULL THEN p.f END), 0), "
@@ -918,6 +1065,95 @@ def fanout_sql(
         "coalesce(count_if(p.f > 1), 0) "
         "FROM c FULL OUTER JOIN p ON c.k = p.k"
     )
+
+
+# How many children of one parent key are measured in one query: each reads as many
+# as CHILD_MEASURE_ROWS of its rows, so a batch reads up to FANOUT_BATCH times that.
+FANOUT_BATCH = 16
+# Athena's longest query, in bytes: a batch longer is measured in halves.
+QUERY_BYTES = 262_144
+# The source's engine turning queries away for its quota, not for the query: asked again
+# as it was, after a wait, this many times; its codes as Athena and Trino give them.
+THROTTLE_TRIES = 3
+_THROTTLED = re.compile(
+    r"TOO_MANY_REQUESTS|Throttl|TooManyRequests|Rate exceeded|SlowDown|QUERY_QUEUE_FULL",
+    re.IGNORECASE,
+)
+
+
+def _wait(seconds: float) -> None:
+    time.sleep(seconds)
+
+
+def throttled(error: QueryFailed) -> bool:
+    return bool(_THROTTLED.search(str(error)))
+
+
+def batch_fanout_sql(
+    rels: list[Relationship],
+    filters: dict[str, str],
+    markers: Markers | None = None,
+    shapes: dict[str, Shape | None] | None = None,
+) -> str:
+    """The measurements of relationships to one parent key (fanout_sql's each), the
+    parent read once: Trino plans a CTE where it is referenced, so every relation here
+    is referenced once. A row per relationship (`n`, from 0) with its own figures, and
+    one (`whole` = 1) with the parent's (batch_measurements reads them)."""
+    reads, stacked, parent = [], [], ""
+    for n, rel in enumerate(rels):
+        child, keys, parent = _fanout_parts(
+            rel,
+            filters.get(rel.child_table, ""),
+            filters.get(rel.parent_table, ""),
+            markers,
+            shapes,
+            rows=f"cs{n}",
+        )
+        reads.append(f"cs{n} AS ({child}), c{n} AS ({keys})")
+        stacked.append(f"SELECT {n} AS n, k, f, nulls FROM c{n}")
+    return (
+        f"WITH p AS ({parent}), "
+        "pg AS (SELECT k, f, sum(f) OVER () AS total, max(f) OVER () AS widest, "
+        "count_if(f > 1) OVER () AS repeated FROM p), "
+        f"{', '.join(reads)}, c_all AS ({' UNION ALL '.join(stacked)}), "
+        "j AS (SELECT c_all.n, c_all.k AS ck, c_all.f AS cf, c_all.nulls, pg.k AS pk, "
+        "pg.f AS pf, pg.total, pg.widest, pg.repeated "
+        "FROM c_all FULL OUTER JOIN pg ON c_all.k = pg.k) "
+        "SELECT grouping(n), n, coalesce(sum(cf), 0), "
+        "coalesce(sum(CASE WHEN pk IS NOT NULL THEN cf END), 0), "
+        "coalesce(sum(CASE WHEN ck IS NOT NULL THEN pf END), 0), "
+        "coalesce(sum(cf * pf), 0), "
+        "coalesce(max(CASE WHEN ck IS NOT NULL THEN pf END), 0), "
+        "coalesce(max(CASE WHEN pk IS NOT NULL THEN cf END), 0), "
+        "coalesce(sum(nulls), 0), "
+        "coalesce(max(total), 0), coalesce(max(widest), 0), coalesce(max(repeated), 0) "
+        "FROM j GROUP BY GROUPING SETS ((n), ())"
+    )
+
+
+def batch_measurements(rows: list[list[str | None]], count: int) -> list[list[int]]:
+    """batch_fanout_sql's rows as fanout_sql's row, one per relationship in its order."""
+    whole = [1, 0] + [0] * 10
+    by_n: dict[int, list[int]] = {}
+    for row in rows:
+        values = [int(v or 0) for v in row]
+        if values[0] == 1:
+            whole = values
+        elif row[1] is not None:  # the parent's keys no child names: none of theirs
+            by_n[values[1]] = values
+    total, widest, repeated = whole[9:12]
+    measured = []
+    for n in range(count):
+        child, matched, parent_matched, joined, most_parent, most_child, nulls = by_n.get(
+            n, [0, n] + [0] * 10
+        )[2:9]
+        measured.append(
+            [
+                *(child, total, matched, parent_matched, joined),
+                *(most_parent, most_child, nulls, widest, repeated),
+            ]
+        )
+    return measured
 
 
 # Two unique keys of one name are one subject's rows (a user and its 1:1 extension) when
@@ -978,9 +1214,9 @@ def two_own_keys(
     name = pair.child.lower()
     if name != pair.parent.lower() or name not in own:
         return
-    sizes = [(rows or {}).get(t) for t in (rel.child_table, rel.parent_table)]
-    if all(sizes):
-        alike = min(sizes) / max(sizes)
+    child_size, parent_size = ((rows or {}).get(t) for t in (rel.child_table, rel.parent_table))
+    if child_size and parent_size:
+        alike = min(child_size, parent_size) / max(child_size, parent_size)
     else:
         alike = m.parent_matched_rows / m.parent_rows if m.parent_rows else 0.0
     mutual = m.named_containment >= MUTUAL and alike >= MUTUAL
@@ -1098,7 +1334,9 @@ def align(
     parent = date_key(parent_profile) if parent_profile else None
     if child is None or parent is None:
         return
-    newest = min(_day(child[1]), _day(parent[1]))  # type: ignore[type-var]
+    child_day, parent_day = _day(child[1]), _day(parent[1])
+    assert child_day is not None and parent_day is not None  # date_key keeps only a day
+    newest = min(child_day, parent_day)
     days = [_as_written(child[1], newest - timedelta(days=n)) for n in range(ALIGN_DAYS)]
     # Written the way the table's own filter writes it: quoted, or a number.
     quoted = "'" in filters.get(rel.child_table, "'")
@@ -1140,7 +1378,8 @@ def _stamp(value: str) -> datetime | None:
     if not found:
         return None
     try:
-        return datetime(*(int(g) for g in found.groups()))
+        year, month, day, hour, minute = (int(g) for g in found.groups())
+        return datetime(year, month, day, hour, minute)
     except ValueError:
         return None
 
@@ -1219,14 +1458,15 @@ def group_of(
     best (the least-held of its columns, the most). None: no such group."""
     names = [c.name for c in dictionary.columns]
     position = {name: i for i, name in enumerate(names)}
-    parents = [position.get(p.parent) for p in rel.pairs]
-    if any(i is None for i in parents):
+    if any(p.parent not in position for p in rel.pairs):
         return None
+    parents = [position[p.parent] for p in rel.pairs]
     marked = (markers or {}).get(f"{dictionary.database}.{dictionary.table}", {})
     by_name = {str(c): c for c in columns}
-    children = [by_name.get(f"{rel.child_table}.{p.child}") for p in rel.pairs]
-    if any(c is None or not c.values for c in children):
+    child_ids = [f"{rel.child_table}.{p.child}" for p in rel.pairs]
+    if any(c not in by_name or not by_name[c].values for c in child_ids):
         return None
+    children = [by_name[c] for c in child_ids]
     partition_keys = set(dictionary.partition.last if dictionary.partition else {})
     found: list[tuple[tuple[float, int, int], Condition]] = []
     for i, column in enumerate(dictionary.columns):
@@ -1238,8 +1478,11 @@ def group_of(
             continue
         groups: dict[str, list[list[str | None]]] = defaultdict(list)
         for row in rows:
-            if not no_value(row[i], marked.get(column.name, frozenset())):
-                groups[row[i]].append(row)
+            held_value = row[i]
+            if held_value is not None and not no_value(
+                held_value, marked.get(column.name, frozenset())
+            ):
+                groups[held_value].append(row)
         for value, members in groups.items():
             keys = [tuple(r[j] for j in parents) for r in members]
             if len(set(keys)) != len(keys):
@@ -1296,7 +1539,10 @@ def scoped_candidates(
         for k in (dictionary.partition.last if dictionary.partition else {})
         if k in position
     )
-    scopes = single + ([partition_keys] if len(partition_keys) > 1 else [])
+    scopes: list[tuple[int, ...]] = [
+        *single,
+        *([partition_keys] if len(partition_keys) > 1 else []),
+    ]
     codes = [i for i, c in enumerate(dictionary.columns) if _key_like(c) and c.distinct > 1]
 
     def preference(scope: tuple[int, ...]) -> tuple[int, int]:
@@ -1309,16 +1555,19 @@ def scoped_candidates(
     duplicated: set[tuple[tuple[int, ...], tuple[str, ...], int]] = set()
     for row in rows:
         for scope in scopes:
-            scope_values = tuple(row[i] for i in scope)
-            if any(no_value(v, marked[i]) for v, i in zip(scope_values, scope, strict=True)):
+            scope_values = tuple(
+                v for i in scope if (v := row[i]) is not None and not no_value(v, marked[i])
+            )
+            if len(scope_values) != len(scope):
                 continue
             for c_index in codes:
-                if c_index in scope or row[c_index] is None:
+                code = row[c_index]
+                if c_index in scope or code is None:
                     continue
                 key = (scope, scope_values, c_index)
-                if row[c_index] in groups[key]:
+                if code in groups[key]:
                     duplicated.add(key)
-                groups[key].add(row[c_index])
+                groups[key].add(code)
     found = []
     for child in columns:
         if child.table_id == table_id or not child.complete or len(child.values) < 2:
@@ -1452,6 +1701,15 @@ def discover(
     or proposed), beside the values that name nothing."""
     scanned: dict[str, int] = defaultdict(int)
     lock = threading.Lock()
+    # Each stage's time, and what it worked on: what the stage costs as the tables grow.
+    spent: dict[str, int] = defaultdict(int)
+    last = time.monotonic()
+
+    def lap(stage: str) -> None:
+        nonlocal last
+        now = time.monotonic()
+        spent[stage] += int((now - last) * 1000)
+        last = now
 
     def reading(kind: str) -> Callable[[str], QueryResult]:
         def run_query(sql: str) -> QueryResult:
@@ -1467,16 +1725,19 @@ def discover(
         f"{p.database}.{p.table}.{c.name}": dominant_shape(c) for p in profiles for c in p.columns
     }
     errors = fill_sketches(columns, filters, reading("sketch")) if measure else []
+    lap("sketch")
     widespread = drop_widespread(columns)
     looked_up: Lookups = {}
     if measure:
         looked_up, missed = look_up_thin(columns, filters, reading("lookup"))
         errors += missed
+    lap("lookup")
     dictionary_rows: dict[str, list[list[str | None]]] = {}
     keyed, partial = find_candidates(columns, looked_up)
     reference = {f"{p.database}.{p.table}" for p in profiles if is_reference(p)}
     own = row_numbers(columns)
     relationships = best_per_child(keyed) + composites(partial, keyed, reference, own=own)
+    lap("candidates")
     if measure:
         joined = {
             (f"{r.child_table}.{p.child}", r.parent_table) for r in relationships for p in r.pairs
@@ -1493,21 +1754,13 @@ def discover(
                 continue
             dictionary_rows[f"{dictionary.database}.{dictionary.table}"] = rows
             relationships += scoped_candidates(columns, dictionary, rows, joined, markers)
+    lap("dictionary")
+    measured = len(relationships)
+    regrouped: list[Relationship] = []
+    again: list[Relationship] = []
     if measure:
 
-        def run(rel: Relationship) -> None:
-            sql = fanout_sql(
-                rel,
-                filters.get(rel.child_table, ""),
-                filters.get(rel.parent_table, ""),
-                markers,
-                shapes,
-            )
-            try:
-                values = [int(v or 0) for v in reading("fanout")(sql).rows[0]]
-            except QueryFailed as error:
-                rel.status, rel.error = "failed", str(error)[:500]
-                return
+        def measure_one(rel: Relationship, values: list[int]) -> None:
             judge(
                 rel,
                 Measurement(
@@ -1524,12 +1777,84 @@ def discover(
                 ),
             )
 
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            list(pool.map(run, relationships))
+        def ask(sql: str) -> QueryResult:
+            """The query's result; asked again after a wait while the source's quota turns
+            it away (throttled), THROTTLE_TRIES times, the last refusal raised."""
+            for attempt in range(THROTTLE_TRIES):
+                try:
+                    return reading("fanout")(sql)
+                except QueryFailed as error:
+                    if not throttled(error) or attempt == THROTTLE_TRIES - 1:
+                        raise
+                    _wait(2**attempt)
+            raise AssertionError("unreachable")
+
+        def run(rel: Relationship) -> None:
+            sql = fanout_sql(
+                rel,
+                filters.get(rel.child_table, ""),
+                filters.get(rel.parent_table, ""),
+                markers,
+                shapes,
+            )
+            try:
+                values = [int(v or 0) for v in ask(sql).rows[0]]
+            except QueryFailed as error:
+                rel.status, rel.error = "failed", str(error)[:500]
+                return
+            measure_one(rel, values)
+
+        def measure_all(rels: list[Relationship]) -> None:
+            """Every relationship measured: those of one parent key together, up to
+            FANOUT_BATCH in a query, the parent read once. A batch that fails:
+            - throttled (the source's quota): asked again as it was, after a wait (ask);
+              still throttled, each of its relationships fails with that refusal, rather
+              than sending the quota more queries;
+            - too long for Athena (QUERY_BYTES), or failed for itself (a type, memory,
+              the time it took): measured in halves, each half the same way;
+            - one relationship alone: its own query, failing with its own error."""
+            by_parent: dict[str, list[Relationship]] = defaultdict(list)
+            for rel in rels:
+                where = (filters.get(rel.child_table, ""), filters.get(rel.parent_table, ""))
+                by_parent[_fanout_parts(rel, *where, markers, shapes)[2]].append(rel)
+            batches = [
+                group[start : start + FANOUT_BATCH]
+                for group in by_parent.values()
+                for start in range(0, len(group), FANOUT_BATCH)
+            ]
+
+            def halves(batch: list[Relationship]) -> None:
+                half = len(batch) // 2
+                measure_batch(batch[:half])
+                measure_batch(batch[half:])
+
+            def measure_batch(batch: list[Relationship]) -> None:
+                if len(batch) == 1:
+                    run(batch[0])
+                    return
+                sql = batch_fanout_sql(batch, filters, markers, shapes)
+                if len(sql.encode()) > QUERY_BYTES:
+                    halves(batch)
+                    return
+                try:
+                    rows = ask(sql).rows
+                except QueryFailed as error:
+                    if throttled(error):
+                        for rel in batch:
+                            rel.status, rel.error = "failed", str(error)[:500]
+                    else:
+                        halves(batch)
+                    return
+                for rel, values in zip(batch, batch_measurements(rows, len(batch)), strict=True):
+                    measure_one(rel, values)
+
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                list(pool.map(measure_batch, batches))
+
+        measure_all(relationships)
         # A key into a dictionary that repeats across its groups: measured again within
         # the group it belongs to.
         profiled = {f"{p.database}.{p.table}": p for p in profiles}
-        regrouped = []
         for rel in relationships:
             m = rel.measurement
             if (
@@ -1550,8 +1875,7 @@ def discover(
                     rel.parent_conditions = [group]
                     rel.why = ""
                     regrouped.append(rel)
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            list(pool.map(run, regrouped))
+        measure_all(regrouped)
         # A code column kept from a dictionary's groups by a composite that measured no
         # join (formed on a few sketched values) is looked for again among the groups the
         # dictionary is partitioned by: its own split into code groups.
@@ -1561,7 +1885,6 @@ def discover(
             if len(r.pairs) > 1 and r.status != "join"
             for p in r.pairs
         }
-        again = []
         for dictionary in dictionary_tables(profiles):
             table_id = f"{dictionary.database}.{dictionary.table}"
             split = set(dictionary.partition.last) if dictionary.partition else set()
@@ -1575,14 +1898,17 @@ def discover(
                 if (f"{r.child_table}.{r.pairs[0].child}", table_id) in failed
                 and {c.column for c in r.parent_conditions} <= split
             ]
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            list(pool.map(run, again))
+        measure_all(again)
         relationships += again
-        rows = {f"{p.database}.{p.table}": p.partition_rows for p in profiles if p.partition_rows}
+        lap("fanout")
+        table_rows = {
+            f"{p.database}.{p.table}": p.partition_rows for p in profiles if p.partition_rows
+        }
         witnessed = witnesses(relationships)
         for rel in relationships:
-            two_own_keys(rel, own, rows, witnessed)
+            two_own_keys(rel, own, table_rows, witnessed)
         relationships = _without_redundant_composites(relationships)
+        unconfirm_dense_keys(relationships, columns, own)
         by_id = {f"{p.database}.{p.table}": p for p in profiles}
 
         def check(rel: Relationship) -> None:
@@ -1590,6 +1916,19 @@ def discover(
 
         with ThreadPoolExecutor(max_workers=6) as pool:
             list(pool.map(check, relationships))
+        lap("align")
+    line = {
+        "tables": len(profiles),
+        "columns": len(columns),
+        "keyed": len(keyed),
+        "partial": len(partial),
+        "measured": measured,
+        "regrouped": len(regrouped),
+        "again": len(again),
+        "aligned": len(relationships) if measure else 0,
+        "ms": dict(spent),
+    }
+    log.info("link.candidates %s", json.dumps(line, sort_keys=True))
     relationships.sort(key=lambda r: (r.status != "join", r.child_table, r.parent_table))
     return LinkResult(
         relationships=relationships,

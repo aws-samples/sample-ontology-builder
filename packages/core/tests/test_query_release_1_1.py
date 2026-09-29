@@ -329,15 +329,15 @@ def notes_of(shop, spec) -> list[str]:
     return [n.code for n in compile_spec(shop, spec).notes]
 
 
-def test_a_period_on_the_payment_time_prunes_the_partitions_by_its_range_and_says_so():
+def test_a_period_on_the_payment_time_of_an_unmeasured_lag_reads_every_partition_and_says_so():
     spec = QuerySpec(
         answerable=True, measures=[Measure(metric=PAID_AT.id, label="매출")], period=JULY
     )
     shop = snapshot([LANDED], metrics=[PAID_AT])
-    # Until the partitions' lag is measured, the 31st's late payment in the next day's
-    # partition is not read, and the answer says rows like it may be missing.
-    assert run(shop, spec, LANDED_ROWS) == [(10.0,)]
-    assert "period.partition_other" in notes_of(shop, spec)
+    # Until the partitions' lag is measured, every partition is read: the 31st's late
+    # payment in the next day's partition is July's, and the answer says why it read all.
+    assert run(shop, spec, LANDED_ROWS) == [(30.0,)]
+    assert "period.lag_unmeasured" in notes_of(shop, spec)
 
 
 # Payments partitioned by the day paid, each shipped on a day of its own.
@@ -362,15 +362,15 @@ SHIPPED_ROWS = {
 ON_SHIPPED = JULY.model_copy(update={"column": ColumnRef(table="o.ppay", column="shipped_on")})
 
 
-def test_a_period_on_another_date_than_the_partition_key_says_the_two_may_differ():
+def test_a_period_on_another_date_than_the_partition_key_reads_the_partitions_outside_it():
     spec = QuerySpec(
         answerable=True,
         measures=[Measure(table="o.ppay", aggregation="count", label="건수")],
         period=ON_SHIPPED,
     )
-    # Shipped in July: the one paid on 6/30 is in a partition outside July's range.
-    assert run(snapshot([SHIPPED]), spec, SHIPPED_ROWS) == [(1,)]
-    assert "period.partition_other" in notes_of(snapshot([SHIPPED]), spec)
+    # Shipped in July: the one paid on 6/30, in a partition outside July's range, too.
+    assert run(snapshot([SHIPPED]), spec, SHIPPED_ROWS) == [(2,)]
+    assert "period.lag_unmeasured" in notes_of(snapshot([SHIPPED]), spec)
 
 
 def test_a_table_of_a_partition_key_and_one_event_date_is_counted_by_the_event_date():
@@ -381,10 +381,10 @@ def test_a_table_of_a_partition_key_and_one_event_date_is_counted_by_the_event_d
     )
     # Paid on the 31st, shipped in August: not a July row, though its partition is.
     rows = {"o.ppay": [*SHIPPED_ROWS["o.ppay"], ("2026-07-31", date(2026, 8, 2), "ios", 8.0)]}
-    assert run(snapshot([SHIPPED]), spec, rows) == [(1,)]
+    assert run(snapshot([SHIPPED]), spec, rows) == [(2,)]
 
 
-def test_figures_of_two_dates_keep_no_group_of_neither_and_say_the_partitions_are_cut():
+def test_figures_of_two_dates_keep_no_group_of_neither_and_read_the_partitions_outside():
     by_paid = MetricKnowledge(
         id="o.ppay.paid",
         name="paid",
@@ -414,9 +414,9 @@ def test_figures_of_two_dates_keep_no_group_of_neither_and_say_the_partitions_ar
     shop = snapshot([SHIPPED], metrics=[by_paid, by_shipped])
     rows = {"o.ppay": [*SHIPPED_ROWS["o.ppay"], ("2026-07-31", date(2026, 8, 2), "ios", 8.0)]}
     # The web payment is of June on both dates: no group. The one paid on 6/30 and
-    # shipped in July is in a partition outside July's range, said.
-    assert sorted(run(shop, spec, rows)) == [("ios", 2, 1)]
-    assert "period.partition_other" in notes_of(shop, spec)
+    # shipped in July is in a partition outside July's range: read, and said why.
+    assert sorted(run(shop, spec, rows)) == [("aos", 0, 1), ("ios", 2, 1)]
+    assert "period.lag_unmeasured" in notes_of(shop, spec)
 
 
 LOGINS_LANDED = table(
@@ -431,7 +431,7 @@ LOGINS_LANDED = table(
 )
 
 
-@pytest.mark.parametrize("period, buyers", [(JULY, 1), (None, 1)])
+@pytest.mark.parametrize("period, buyers", [(JULY, 2), (None, 1)])
 def test_players_with_logins_are_read_on_the_login_time_or_on_the_newest_partition(period, buyers):
     shop = snapshot(
         [MEMBERS, PAY, LOGINS_LANDED],
@@ -456,11 +456,11 @@ def test_players_with_logins_are_read_on_the_login_time_or_on_the_newest_partiti
         rows_in=[RowsIn(table="g.logins")],
         period=period,
     )
-    # July: p1; p2 logged in late on the 31st, in the next day's partition, outside the
-    # range read (said). No period: only the newest partition, p2's.
+    # July: p1, and p2, who logged in late on the 31st, in the next day's partition (the
+    # lag unmeasured, every partition is read, said). No period: only the newest, p2's.
     assert run(shop, spec, rows) == [(buyers,)]
     if period is not None:
-        assert "period.partition_other" in notes_of(shop, spec)
+        assert "period.lag_unmeasured" in notes_of(shop, spec)
     if period is None:
         assert "rows_in.latest" in notes_of(shop, spec)
 
@@ -515,9 +515,10 @@ def test_a_count_bucketed_by_two_dates_of_its_table_is_asked_which_the_period_is
     with pytest.raises(CompileError, match="두 날짜로 나누어"):
         compile_spec(snapshot([SHIPPED]), spec)
     named = spec.model_copy(update={"period": ON_SHIPPED})
-    # Shipped in July and paid in July's partitions.
-    assert run(snapshot([SHIPPED]), named, SHIPPED_ROWS) == [
-        (date(2026, 7, 1), date(2026, 7, 1), 1)
+    # Shipped in July, in any partition: one paid in June, one in July.
+    assert sorted(run(snapshot([SHIPPED]), named, SHIPPED_ROWS)) == [
+        (date(2026, 6, 1), date(2026, 7, 1), 1),
+        (date(2026, 7, 1), date(2026, 7, 1), 1),
     ]
 
 

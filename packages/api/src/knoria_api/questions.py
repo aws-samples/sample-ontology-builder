@@ -37,6 +37,7 @@ from knoria_api.change_store import (
     InMemoryChangeRepository,
     new_change_set,
 )
+from knoria_api.deadlines import START_FAILED
 from knoria_api.evidence import Evidence
 from knoria_api.fallthroughs import FallthroughReport, report
 from knoria_api.knowledge import Knowledge
@@ -85,7 +86,10 @@ from knoria_core.query.firewall import (
 )
 from knoria_core.query.notes import note
 from knoria_core.query.path import Path, PathAnswer
+from knoria_core.query.plan.shadow import OFF, PlanUse
+from knoria_core.query.row_cap import at_most
 from knoria_core.query.shapes import merge_shapes
+from knoria_core.query.spec import ROWS_SHOWN
 from knoria_core.query.terms import (
     term_from_assumption,
     term_from_option,
@@ -176,6 +180,12 @@ def pinned(snapshot: KnowledgeSnapshot, pins: Pins) -> KnowledgeSnapshot:
     return snapshot.model_copy(update={"tables": tables})
 
 
+def later_sql(sql: str) -> str:
+    """SQL a path after the QuerySpec wrote, as it runs: it reads what it says, so one row
+    beyond those shown, and the answer says it was cut only when there were more."""
+    return at_most(sql, ROWS_SHOWN + 1)
+
+
 @dataclass
 class QuestionRunner:
     questions: QuestionRepository
@@ -199,8 +209,13 @@ class QuestionRunner:
     review: bool = True
     # Who writes the QuerySpec (knoria_core.query.engines).
     spec_engine: str = DEFAULT_ENGINE
+    # The plan compiler beside phase 1: compiled and logged, answering the shapes it
+    # switches (knoria_core.query.plan.shadow). Off: phase 1 alone.
+    plan: PlanUse = OFF
     # What the documents say about an answer, from the graph; None: no graph here.
     evidence: Evidence | None = None
+    # Whether the question's project is not deleted: its answer is not written after it.
+    project_open: Callable[[str], bool] = lambda _project: True
     # The knowledge version questions are read with; None: the active one. Another is
     # an operator's (a candidate evaluated before it is promoted): see `at`.
     version: int | None = None
@@ -213,6 +228,13 @@ class QuestionRunner:
         question = self.questions.get(event["project_id"], event["question_id"])
         if question is None:
             raise LookupError(f"question {event['question_id']} not found")
+        if question.status != "running":
+            # Delivered again (an async invoke is at least once), or read past its deadline
+            # after waiting in Lambda's queue: answered once, or not at all.
+            return {"status": question.status}
+        # Its deadline counts from now (deadlines.py): read within it, it is not past.
+        question = question.model_copy(update={"started_at": datetime.now(UTC)})
+        self.questions.put(question)
         try:
             finished = self._answer(question)
         except Exception as error:
@@ -220,7 +242,22 @@ class QuestionRunner:
             # Recorded, not raised: a retried question would run its query twice.
             finished = question.model_copy(update={"status": "failed", "error": str(error)[:1000]})
         finished.finished_at = datetime.now(UTC)
-        self.questions.put(finished)
+        if not self.project_open(question.project_id):
+            log.info("question.project_deleted")  # deleted while it was answered
+            return {"status": "skipped"}
+        try:
+            self.questions.put(finished)
+        except Exception as error:
+            # An answer that cannot be kept leaves the question failed, not running.
+            log.exception("answer not stored")
+            finished = question.model_copy(
+                update={
+                    "status": "failed",
+                    "error": f"답을 저장하지 못했습니다: {error}"[:1000],
+                    "finished_at": finished.finished_at,
+                }
+            )
+            self.questions.put(finished)
         return {"status": finished.status}
 
     def _answer(self, question: Question) -> Question:
@@ -449,6 +486,7 @@ class QuestionRunner:
             on_path=on_path,
             on_step=on_step,
             check=self.review,
+            plan=self.plan,
         )
         return _with_unmeasured(found, snapshot, newest)
 
@@ -695,9 +733,18 @@ class QuestionRunner:
         """The paths after the QuerySpec, each over the person's scope: Ontop where it is
         deployed, then SQL the model writes."""
         today = datetime.now(LOCAL_ZONE).date()
+        run_sql = self.later_runner(project_id, scope)
 
-        def run_sql(snapshot: KnowledgeSnapshot) -> Callable[[str, str], QueryResult]:
-            return self.sql_runner(project_id, snapshot, scope)
+        def shown(
+            run: Callable[[str, KnowledgeSnapshot], PathAnswer],
+        ) -> Callable[[str, KnowledgeSnapshot], PathAnswer]:
+            """The path, its answer showing the SQL as it ran: capped."""
+
+            def answered(text: str, snapshot: KnowledgeSnapshot) -> PathAnswer:
+                got = run(text, snapshot)
+                return got.model_copy(update={"sql": later_sql(got.sql)}) if got.sql else got
+
+            return answered
 
         paths = []
         if self.translate is not None:
@@ -709,7 +756,7 @@ class QuestionRunner:
                 translate=self.translate,
                 run_sql=run_sql,
             )
-            paths.append(Path("ontop", ontop))
+            paths.append(Path("ontop", shown(ontop)))
         if self.direct:
 
             def direct(text: str, snapshot: KnowledgeSnapshot) -> PathAnswer:
@@ -731,8 +778,24 @@ class QuestionRunner:
                     examples=examples,
                 )
 
-            paths.append(Path("direct", direct))
+            paths.append(Path("direct", shown(direct)))
         return paths
+
+    def later_runner(
+        self, project_id: str, scope: DataScope
+    ) -> Callable[[KnowledgeSnapshot], Callable[..., QueryResult]]:
+        """The runner of SQL the paths after the QuerySpec write (Ontop, the model): over
+        the knowledge given, capped to one row beyond those shown (later_sql)."""
+
+        def run_sql(snapshot: KnowledgeSnapshot) -> Callable[..., QueryResult]:
+            run = self.sql_runner(project_id, snapshot, scope)
+
+            def limited(table: str, sql: str, *rest: Any, **options: Any) -> QueryResult:
+                return run(table, later_sql(sql), *rest, **options)
+
+            return limited
+
+        return run_sql
 
     def sql_runner(
         self, project_id: str, snapshot: KnowledgeSnapshot, scope: DataScope = EVERYTHING
@@ -1042,13 +1105,9 @@ def _start(questions: QuestionRepository, starter: QuestionStarter, question: Qu
     questions.put(question)
     try:
         starter.start(question)
-    except Exception as error:
+    except Exception:
         log.exception("_start failed")
-        questions.put(
-            question.model_copy(
-                update={"status": "failed", "error": f"could not start: {error}"[:1000]}
-            )
-        )
+        questions.put(question.model_copy(update={"status": "failed", "error": START_FAILED}))
         raise
     return questions.get(question.project_id, question.id) or question
 
@@ -1239,9 +1298,17 @@ def compare(
         raise HTTPException(409, "답이 나온 질문만 비교할 수 있습니다.")
     if question.ontop and question.ontop.status == "running":
         return question
-    running = question.model_copy(update={"ontop": OntopRun(status="running")})
+    running = question.model_copy(
+        update={"ontop": OntopRun(status="running", started_at=datetime.now(UTC))}
+    )
     questions.put(running)
-    starter.compare(running)
+    try:
+        starter.compare(running)
+    except Exception:
+        log.exception("compare failed to start")
+        failed = OntopRun(status="failed", message=START_FAILED)
+        questions.put(question.model_copy(update={"ontop": failed}))
+        raise
     return questions.get(project_id, question_id) or running
 
 

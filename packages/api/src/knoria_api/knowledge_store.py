@@ -12,6 +12,7 @@ made from: a candidate over the version it was made from (nothing published sinc
 missing from it), or back from a version to the one it was made from (a rollback).
 """
 
+import builtins
 import json
 import logging
 from collections.abc import Sequence
@@ -20,12 +21,14 @@ from typing import Any, Protocol
 
 import boto3
 from boto3.dynamodb.conditions import Key
+from botocore.exceptions import BotoCoreError, ClientError
 from pydantic import BaseModel, ConfigDict
 
 from knoria_api.artifacts import ArtifactStore
 from knoria_core.knowledge.concepts import derive_concepts
 from knoria_core.knowledge.model import SNAPSHOT_SCHEMA, STORED, KnowledgeSnapshot
 from knoria_core.knowledge.ontop import db_metadata
+from knoria_core.knowledge.ontop_rows import MAPPING_FORMAT, MAPPING_FORMAT_FILE
 from knoria_core.knowledge.rdf import mapping_graph, ontology_graph
 
 log = logging.getLogger(__name__)
@@ -106,7 +109,10 @@ class KnowledgeRepository(Protocol):
     def activate(self, version: KnowledgeVersion, replaces: int | None) -> None:
         """Point at `version` if the active version is still `replaces`."""
 
-    def list(self, project_id: str) -> list[KnowledgeVersion]: ...
+    def pointer(self, project_id: str) -> int | None:
+        """The active version's number as last written (a strongly consistent read)."""
+
+    def list(self, project_id: str) -> builtins.list[KnowledgeVersion]: ...
 
 
 def version_prefix(project_id: str, version: int) -> str:
@@ -174,7 +180,10 @@ class InMemoryKnowledgeRepository:
             raise VersionConflict(version.project_id)
         self._active[version.project_id] = version.version
 
-    def list(self, project_id: str) -> list[KnowledgeVersion]:
+    def pointer(self, project_id: str) -> int | None:
+        return self._active.get(project_id)
+
+    def list(self, project_id: str) -> builtins.list[KnowledgeVersion]:
         return sorted(
             (v for (p, _), v in self._versions.items() if p == project_id),
             key=lambda v: v.version,
@@ -195,7 +204,21 @@ class DynamoKnowledgeRepository:
         if not pointer:
             return None
         item = self._get(project_id, f"KNOWLEDGE#v{int(pointer['version']):06d}")
-        return KnowledgeVersion.model_validate_json(item["knowledge"]) if item else None
+        if item is None:
+            # The invariant broken (the pointer names a version not kept): said, not read
+            # as a project that has no knowledge yet.
+            log.error(
+                "knowledge.pointer_dangling %s",
+                json.dumps({"project": project_id, "version": int(pointer["version"])}),
+            )
+            return None
+        return KnowledgeVersion.model_validate_json(item["knowledge"])
+
+    def pointer(self, project_id: str) -> int | None:
+        item = self._table.get_item(
+            Key={"PK": f"PROJECT#{project_id}", "SK": "KNOWLEDGE#active"}, ConsistentRead=True
+        ).get("Item")
+        return int(item["version"]) if item else None
 
     def _item(self, version: KnowledgeVersion) -> dict[str, Any]:
         return {
@@ -235,7 +258,7 @@ class DynamoKnowledgeRepository:
         except self._table.meta.client.exceptions.ConditionalCheckFailedException as error:
             raise VersionConflict(version.project_id) from error
 
-    def list(self, project_id: str) -> list[KnowledgeVersion]:
+    def list(self, project_id: str) -> builtins.list[KnowledgeVersion]:
         items = self._table.query(
             KeyConditionExpression=Key("PK").eq(f"PROJECT#{project_id}")
             & Key("SK").begins_with("KNOWLEDGE#v")
@@ -247,6 +270,19 @@ def _same(a: KnowledgeSnapshot, b: KnowledgeSnapshot) -> bool:
     """The same knowledge, whenever and by whichever run it was made."""
     ignored = {"version", "created_at", "analysis_runs"}
     return a.model_dump(exclude=ignored) == b.model_dump(exclude=ignored)
+
+
+def mapping_form(artifacts: ArtifactStore, version: KnowledgeVersion) -> int:
+    """The form of the version's Ontop mapping, as published beside it; none: the first."""
+    key = f"{version_prefix(version.project_id, version.version)}/{MAPPING_FORMAT_FILE}"
+    try:
+        return int(json.loads(artifacts.get_json(key))["format"])
+    except KeyError:
+        return 1
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") in ("NoSuchKey", "404"):
+            return 1
+        raise
 
 
 def publish_version(
@@ -280,6 +316,9 @@ def publish_version(
         active is not None
         and active.version == replaces
         and _same(load_snapshot(artifacts, active), snapshot)
+        # The same knowledge in a mapping of an older form is published again, in this
+        # release's: its Ontop path reads the form it writes.
+        and mapping_form(artifacts, active) == MAPPING_FORMAT
     ):
         return active
     prefix = version_prefix(snapshot.project_id, snapshot.version)
@@ -312,13 +351,44 @@ def publish_version(
         artifacts.put_json(
             f"{prefix}/ontop-metadata.json", json.dumps(db_metadata(snapshot), ensure_ascii=False)
         )
-        if not candidate:
-            knowledge.activate(version, replaces)
-    except BaseException:
-        # Not active: the number is free again for the next publish.
+        # The mapping's form: what a release rolled back to must read (rollback-to checks).
+        artifacts.put_json(
+            f"{prefix}/{MAPPING_FORMAT_FILE}", json.dumps({"format": MAPPING_FORMAT})
+        )
+    except Exception:
+        # Nothing made active: the number is free again for the next publish.
         knowledge.release(version)
         raise
+    if not candidate:
+        try:
+            knowledge.activate(version, replaces)
+        except (VersionConflict, ClientError, BotoCoreError) as error:
+            _settle_activate(knowledge, version, error)
     return version
+
+
+def _settle_activate(
+    knowledge: KnowledgeRepository, version: KnowledgeVersion, error: Exception
+) -> None:
+    """An activation that answered with an error may have been made all the same (a
+    read timed out after the write; a retry refused because the first attempt had
+    moved the pointer). The pointer, read again, says: pointing at `version`, it was
+    made, and the version is kept (the call succeeds); at another, it was not, and the
+    number is released. Unreadable, nothing is released: a version record nothing
+    points at is harmless, an active one deleted is the project's knowledge gone."""
+    try:
+        now = knowledge.pointer(version.project_id)
+    except Exception:
+        log.exception("knowledge.activate_unsettled: pointer unreadable, version kept")
+        raise error from None
+    if now == version.version:
+        log.warning(
+            "knowledge.activate_ambiguous_committed %s",
+            json.dumps({"project": version.project_id, "version": version.version}),
+        )
+        return
+    knowledge.release(version)
+    raise error
 
 
 def promote_version(

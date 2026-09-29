@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from sqlglot import exp
 
 from knoria_core.knowledge.model import JoinKnowledge, KnowledgeSnapshot, TableKnowledge
-from knoria_core.knowledge.sql import column_type, newest_partition, typed
+from knoria_core.knowledge.sql import aligned_days, column_type, newest_partition, typed
 from knoria_core.query.compiler.knowledge import has_column, join_path
 from knoria_core.sqltree import Names, all_of, cast
 from knoria_core.sqltree import column as col
@@ -59,7 +59,9 @@ class Rows:
             ]
             if join.aligned_on:
                 # Both daily: each child row meets its own day's parent row.
-                day_child, day_parent = join.aligned_on
+                day_child, day_parent = aligned_days(
+                    join, self.snapshot.table(join.child_table), parent_table
+                )
                 on.append(
                     exp.EQ(
                         this=cast(col(child, day_child), "VARCHAR"),

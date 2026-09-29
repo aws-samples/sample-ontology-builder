@@ -85,3 +85,67 @@ def test_a_result_cut_at_its_row_limit_says_so_and_a_whole_one_fails_loudly(capl
     with pytest.raises(QueryTruncated, match="5행"):
         run_query(Session(Finished(6)), target, sql, max_rows=5, whole=True)
     assert "db.users" in caplog.text
+
+
+class Clock:
+    """The time a poll sees: advanced only by its waits."""
+
+    def __init__(self):
+        self.now = 0.0
+        self.waits: list[float] = []
+
+    def sleep(self, seconds):
+        self.waits.append(round(seconds, 4))
+        self.now += seconds
+
+
+class Lasting(Finished):
+    """A query that runs `seconds` by the clock, then succeeds; `throttled` looks first
+    turned away by the account's API quota."""
+
+    def __init__(self, clock, seconds, throttled=0):
+        super().__init__(rows=1)
+        self.clock, self.seconds, self.throttled = clock, seconds, throttled
+
+    def get_query_execution(self, QueryExecutionId):
+        from botocore.exceptions import ClientError
+
+        self.looks += 1
+        if self.throttled:
+            self.throttled -= 1
+            raise ClientError({"Error": {"Code": "ThrottlingException"}}, "GetQueryExecution")
+        done = self.clock.now >= self.seconds
+        state = "SUCCEEDED" if done else "RUNNING"
+        return {"QueryExecution": {"Status": {"State": state}, "Statistics": {}}}
+
+
+def polled(monkeypatch, seconds, throttled=0):
+    from knoria_core.analysis import athena as module
+
+    clock = Clock()
+    monkeypatch.setattr(module, "_sleep", clock.sleep)
+    monkeypatch.setattr(module, "_now", lambda: clock.now)
+    athena = Lasting(clock, seconds, throttled)
+    target = AthenaTarget(workgroup="primary", output_location="s3://r/")
+    run_query(Session(athena), target, "SELECT 1")
+    return athena.looks, clock.waits
+
+
+def test_a_short_query_is_looked_at_soon_and_a_long_one_no_oftener_than_a_second(monkeypatch):
+    # A plan that takes half a second: looked at 0.2 and 0.5 s after it started.
+    looks, waits = polled(monkeypatch, 0.5)
+    assert (looks, waits) == (3, [0.2, 0.3])
+    # A query of thirty seconds: the waits grow to a second and stay there.
+    looks, waits = polled(monkeypatch, 30)
+    assert waits[:5] == [0.2, 0.3, 0.45, 0.675, 1.0] and set(waits[5:]) == {1.0}
+    # 34 looks in all (1.625 s of growing waits, then 29 of a second), three more than a
+    # fixed second's 31.
+    assert looks == 34 and sum(waits) >= 30
+
+
+def test_a_look_the_quota_turns_away_waits_twice_as_long_and_the_query_is_still_read(
+    monkeypatch,
+):
+    looks, waits = polled(monkeypatch, 0.5, throttled=2)
+    # Turned away twice (0.4 s, then 0.8 s), then read done.
+    assert waits[:2] == [0.4, 0.8] and looks == 3

@@ -8,6 +8,7 @@ these; the analysis runs the metric's SQL before publishing it.
 
 import re
 from dataclasses import dataclass
+from datetime import date, timedelta
 
 from sqlglot import exp
 
@@ -135,12 +136,198 @@ def condition(
 NEGATIVE = {"!=": "=", "not in": "in", "not like": "like"}
 
 
+@dataclass(frozen=True)
+class PartitionDays:
+    """The days of a partition key a period on some dates of the rows can be in."""
+
+    start: date
+    end: date
+    # Every date other than the key had its distance from the partition measured.
+    measured: bool
+
+    def widened(self, period_start: date, period_end: date) -> tuple[int, int]:
+        """(days read before the period, after it)."""
+        return (period_start - self.start).days, (self.end - period_end).days
+
+
+def partition_days(
+    table: TableKnowledge, key: str, dates: list[str], start: date, end: date
+) -> PartitionDays:
+    """The partitions of `key` a period [start, end] on `dates` can be in. A date measured
+    to be [min, max] days from its partition (date - partition, partition_lag) is in the
+    partitions from start - max to end - min; the key itself is 0 days from itself; a date
+    not measured reads the period's own days (and the answer says so). The pin only
+    prunes: the filter on the date decides what is counted."""
+    starts, ends, measured = [start], [end], True
+    for column in dict.fromkeys(dates):
+        if column == key:
+            continue
+        lag = table.partition_lag.get(column)
+        if lag is None:
+            measured = False
+            continue
+        starts.append(_shifted(start, -lag.max_days))
+        ends.append(_shifted(end, -lag.min_days))
+    low, high = min(starts), max(ends)
+    # No wider than the partitions the table holds: a lag past them (a date of another
+    # meaning, thousands of years off) widens to all of them, and says no more.
+    first, last = _day(table.earliest_partition.get(key)), _day(table.latest_partition.get(key))
+    if first is not None and low < first:
+        low = min(first, start)
+    if last is not None and high > last:
+        high = max(last, end)
+    return PartitionDays(low, high, measured)
+
+
+@dataclass(frozen=True)
+class PartitionRead:
+    """The partitions of a key a query reads: from `start` to `end`, or (None) every one;
+    `note`, the note code the answer says it with (None: nothing to say)."""
+
+    start: date | None
+    end: date | None
+    note: str | None
+    # Days read before and after the period (a measured lag widening it).
+    before: int = 0
+    after: int = 0
+
+
+def partition_pin(
+    table: TableKnowledge,
+    key: str,
+    dates: list[str],
+    period: tuple[date, date] | None,
+    grain: bool = False,
+) -> PartitionRead:
+    """The one place a table's dated partitions are chosen for a query, and what the
+    answer says of it. A period [start, end] on `dates` reads the partitions those dates
+    can be in (partition_days); a date never measured from its partition, of a table
+    not a snapshot, reads every partition (the question's scan limit bounds it), for a
+    number read on the period's own days can be low. No period: the snapshot's newest
+    day, the latest day, or every day by `grain`, as the compilers do today, to be moved
+    here (the Ontop rows views read it through here; Direct's prompt says it)."""
+    if period is None:
+        # No period (the decision of 2026-09-29, PROGRESS): a trend over every partition
+        # (period.whole); anything else the newest partition, a state now or the latest
+        # day's events (period.latest); a table whose newest is not known is not pinned.
+        # `grain`: a time grain the table's partitions carry (a snapshot's on its own
+        # partition key: a trend over another date of its rows reads its newest day).
+        if grain:
+            return PartitionRead(None, None, "period.whole")
+        newest = _day(table.latest_partition.get(key))
+        if newest is None:
+            return PartitionRead(None, None, None)
+        return PartitionRead(newest, newest, "period.latest")
+    start, end = period
+    if not [d for d in dates if d != key]:
+        return PartitionRead(start, end, None)
+    days = partition_days(table, key, dates, start, end)
+    if not days.measured and table.role != "snapshot":
+        return PartitionRead(None, None, "period.lag_unmeasured")
+    before, after = days.widened(start, end)
+    if before or after:
+        return PartitionRead(days.start, days.end, "period.partition_lag", before, after)
+    return PartitionRead(days.start, days.end, None if days.measured else "period.partition_other")
+
+
+def _shifted(day: date, days: int) -> date:
+    """`day` moved by `days`, held at the calendar's ends."""
+    try:
+        return day + timedelta(days=days)
+    except OverflowError:
+        return date.max if days > 0 else date.min
+
+
+def _day(value: str | None) -> date | None:
+    """A partition value as the day it names (2026-07-29 or 20260729), else None."""
+    if not value:
+        return None
+    digits = value.replace("-", "")[:8]
+    try:
+        return date(int(digits[:4]), int(digits[4:6]), int(digits[6:8]))
+    except ValueError:
+        return None
+
+
 def newest_partition(table: TableKnowledge, alias: str | None = None) -> list[exp.Expression]:
     """The table's newest partition, pinned."""
     return [
         exp.EQ(this=col(alias, k), expression=typed(column_type(table, k), v))
         for k, v in table.latest_partition.items()
     ]
+
+
+# How a text column writes days, as its sampled values show (the plan compiler's forms).
+_ISO_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_ISO_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}")
+_COMPACT_DAY = re.compile(r"^\d{8}$")
+_COMPACT_TIME = re.compile(r"^\d{14}$")
+
+
+def is_time(column: ColumnKnowledge) -> bool:
+    return column.role == "time" or column.type.lower().startswith(("date", "timestamp"))
+
+
+def date_form(table: TableKnowledge, column: ColumnKnowledge) -> str | None:
+    """How a text date writes days: its partition's newest value, else its sampled
+    values, else not measured ("iso_or_compact": read as either). None: not a text date,
+    or a partition of another form (months)."""
+    if column.type.lower().startswith(("date", "timestamp")) or not is_time(column):
+        return None
+    samples = [table.latest_partition[column.name]] if column.name in table.latest_partition else []
+    samples = samples or [v for v in column.values if v]
+    for form, pattern in (
+        ("iso_date", _ISO_DAY),
+        ("iso_time", _ISO_TIME),
+        ("compact_date", _COMPACT_DAY),
+        ("compact_time", _COMPACT_TIME),
+    ):
+        if samples and all(pattern.match(v) for v in samples):
+            return form
+    if column.name in table.latest_partition:
+        return None
+    return "iso_or_compact"
+
+
+def day_format(table: TableKnowledge, column: str) -> str | None:
+    """How the column writes a day when cast to text: "iso_date" for a DATE (CAST AS
+    VARCHAR writes 2026-07-01) or a text measured so; another measured form; None when it
+    cannot be told (a TIMESTAMP, a text whose form was not measured, not a date)."""
+    found = next((c for c in table.columns if c.name == column), None)
+    if found is None:
+        return None
+    if found.type.lower().startswith("date"):
+        return "iso_date"
+    form = date_form(table, found)
+    return None if form == "iso_or_compact" else form
+
+
+class JoinDayMismatch(ValueError):
+    """A join aligned by date whose two days are not written alike: compared as text they
+    would meet no row (a DATE against 20260701), and the rows would silently go unjoined."""
+
+    code = "join.day_form"
+
+    def __init__(self, join: JoinKnowledge, child: str | None, parent: str | None) -> None:
+        self.join, self.child, self.parent = join, child, parent
+        super().__init__(
+            f"{join.id}: 자식 날짜({child or '형식 모름'})와 부모 날짜({parent or '형식 모름'})의 "
+            "형식이 달라 같은 날로 맞출 수 없습니다."
+        )
+
+
+def aligned_days(
+    join: JoinKnowledge, child: TableKnowledge, parent: TableKnowledge
+) -> tuple[str, str]:
+    """The (child, parent) day columns of a join aligned by date, which every join of
+    one (the compiler's, a rule's, the plan's, the Ontop mapping's) compares as text; or
+    JoinDayMismatch when their forms differ or either cannot be told."""
+    assert join.aligned_on is not None
+    day_child, day_parent = join.aligned_on
+    forms = day_format(child, day_child), day_format(parent, day_parent)
+    if forms[0] is None or forms[0] != forms[1]:
+        raise JoinDayMismatch(join, *forms)
+    return day_child, day_parent
 
 
 @dataclass(frozen=True)
@@ -428,10 +615,12 @@ def inherited_exclusion_conditions(
     otherwise on its newest partition, as the join itself would be.
     """
     rules = row_rules(snapshot, table).inherited
-    return [exp.not_(_excluded_by(rule, alias, names)) for rule in rules]
+    return [exp.not_(_excluded_by(rule, table, alias, names)) for rule in rules]
 
 
-def _joined(join: JoinKnowledge, parent: TableKnowledge, child: str, inner: str) -> list:
+def _joined(
+    join: JoinKnowledge, child_table: TableKnowledge, parent: TableKnowledge, child: str, inner: str
+) -> list:
     """What joins the parent row `inner` to the child row `child`."""
     on: list[exp.Expression] = [
         exp.EQ(this=col(inner, p), expression=col(child, c)) for c, p in join.pairs
@@ -441,7 +630,7 @@ def _joined(join: JoinKnowledge, parent: TableKnowledge, child: str, inner: str)
         for c, v in join.parent_conditions
     ]
     if join.aligned_on:
-        day_child, day_parent = join.aligned_on
+        day_child, day_parent = aligned_days(join, child_table, parent)
         on.append(
             exp.EQ(
                 this=cast(col(inner, day_parent), "VARCHAR"),
@@ -453,29 +642,32 @@ def _joined(join: JoinKnowledge, parent: TableKnowledge, child: str, inner: str)
     return on
 
 
-def _excluded_by(rule: Inherited, alias: str, names: Names) -> exp.Expression:
+def _excluded_by(
+    rule: Inherited, table: TableKnowledge, alias: str, names: Names
+) -> exp.Expression:
     """Whether the row `alias` names belongs to an ancestor row the rule excludes: the
     chain's tables joined in one read, the ancestor's partners beside it, any of their
     markings."""
     at: dict[str, str] = {}
     rows: exp.Select | None = None
     where: list[exp.Expression] = []
-    child = alias
+    child, child_table = alias, table
     for join in rule.joins:
         parent = rule.table(join.parent_table)
         inner = at[join.parent_table] = names("x")
-        on = _joined(join, parent, child, inner)
+        on = _joined(join, child_table, parent, child, inner)
         source = table_ref(parent.database, parent.name, inner)
         if rows is None:
             rows, where = exp.select("1").from_(source), on
         else:
             rows = rows.join(source, on=all_of(on))
-        child = inner
+        child, child_table = inner, parent
     assert rows is not None
     for pair in rule.partners:
         parent = rule.table(pair.parent_table)
         inner = at[pair.parent_table] = names("x")
-        on = _joined(pair, parent, at[pair.child_table], inner)
+        partner_of = table if pair.child_table == table.id else rule.table(pair.child_table)
+        on = _joined(pair, partner_of, parent, at[pair.child_table], inner)
         rows = rows.join(
             table_ref(parent.database, parent.name, inner), on=all_of(on), join_type="LEFT"
         )

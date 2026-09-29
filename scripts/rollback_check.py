@@ -2,16 +2,19 @@
 
 This tree writes a representative object of every kind it keeps, through its own stores,
 into a DynamoDB table and an S3 bucket that exist only in memory (moto: nothing reaches
-AWS). The other release, archived from a git ref (the deployed-app tag unless one is
-given), reads each back in a process of its own through its own read paths. A rollback
-needs every one read: the check fails otherwise.
+AWS). The other release, archived from a git ref (the one deployed unless one is given:
+the commit deploy-app stamped on the API function, which the deployed-app tag must agree
+with, scripts/deployed_commit.py; read with the operator's credentials before anything
+else runs offline), reads each back in a process of its own through its own read paths. A
+rollback needs every one read: the check fails otherwise.
 
-    uv run python scripts/rollback_check.py                # against deployed-app
+    uv run python scripts/rollback_check.py                # against the deployed release
     uv run python scripts/rollback_check.py rollback-base  # against another ref
     uv run python scripts/rollback_check.py --tree ../knoria-rollback
 """
 
 import argparse
+import inspect
 import io
 import json
 import os
@@ -25,12 +28,16 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = "project-rollback"
 SOURCE = "source-rollback"
 RUN = "run-rollback"
 QUESTION = "q-20260920-000001"
+# A question too large for one DynamoDB item: its body kept in S3.
+LARGE_QUESTION = "q-20260920-000002"
+LARGE_ROWS = 6_000
 CONVERSATION = "conv-rollback"
 CHAT = "chat-rollback"
 VERIFIED = "verified-rollback"
@@ -131,7 +138,7 @@ def _notes() -> list[Any]:
 
 
 def _snapshot() -> Any:
-    from knoria_core.analysis.interpret import Filter
+    from knoria_core.analysis.interpret import ColumnRole, Filter, TableRole
     from knoria_core.knowledge.model import (
         CodeDomain,
         ColumnKnowledge,
@@ -146,12 +153,13 @@ def _snapshot() -> Any:
         TableKnowledge,
         TermKnowledge,
         TermRef,
+        UnconfirmedPair,
     )
 
-    def column(name: str, type_: str, role: str, **more: Any) -> ColumnKnowledge:
+    def column(name: str, type_: str, role: ColumnRole, **more: Any) -> ColumnKnowledge:
         return ColumnKnowledge(name=name, type=type_, role=role, label=name, **more)
 
-    def table(name: str, role: str, columns: list[ColumnKnowledge], **more: Any) -> Any:
+    def table(name: str, role: TableRole, columns: list[ColumnKnowledge], **more: Any) -> Any:
         return TableKnowledge(
             id=f"game.{name}",
             source_id=SOURCE,
@@ -293,6 +301,19 @@ def _snapshot() -> Any:
                 other_column="channel",
                 shared=2,
                 overlap=1.0,
+            )
+        ],
+        # Two tables' own row numbers holding the same values: not published.
+        unconfirmed_pairs=[
+            UnconfirmedPair(
+                id="payments.id~users.id",
+                table="game.payments",
+                column="id",
+                other_table="game.users",
+                other_column="id",
+                shared=40,
+                overlap=1.0,
+                reason="link.dense_keys",
             )
         ],
         code_domains=[
@@ -465,6 +486,7 @@ def _write() -> dict[str, Any]:
     from knoria_core.analysis.link import Axis, Evidence, Measurement, Pair, Relationship
     from knoria_core.analysis.profile import ColumnProfile, TableProfile, ValueCount
     from knoria_core.knowledge.edit import (
+        Change,
         ColumnUpdate,
         MetricUpdate,
         ProposalAccept,
@@ -513,7 +535,8 @@ def _write() -> dict[str, Any]:
     discard_version(knowledge, PROJECT, 3, by=USER, reason="조인 회귀")
 
     notes = _notes()
-    DynamoQuestionRepository(TABLE).put(
+    questions = DynamoQuestionRepository(TABLE, artifacts)
+    questions.put(
         Question(
             id=QUESTION,
             project_id=PROJECT,
@@ -528,6 +551,27 @@ def _write() -> dict[str, Any]:
             applied_answer=KnowledgeAdded(term="주요 국가", meaning="한국과 일본", version=2),
             remembered=[0],
             ontop=OntopRun(status="not_answerable", message="매핑에 없음"),
+        )
+    )
+    questions.put(
+        Question(
+            id=LARGE_QUESTION,
+            project_id=PROJECT,
+            conversation_id=CONVERSATION,
+            question="모든 유저의 일별 매출",
+            asked_by=USER,
+            asked_at=AT + timedelta(minutes=1),
+            status="answered",
+            answer=_answer(notes).model_copy(
+                update={
+                    "engine": "direct",
+                    "columns": ["유저", "일", "매출", "게임", "채널"],
+                    "rows": [
+                        [f"user-{i:08d}", "2026-09-01", str(i * 1234567), "게임", None]
+                        for i in range(LARGE_ROWS)
+                    ],
+                }
+            ),
         )
     )
     DynamoConversationRepository(TABLE).put(
@@ -547,7 +591,7 @@ def _write() -> dict[str, Any]:
         added_by=USER,
         added_at=AT,
     )
-    changes = [
+    changes: list[Change] = [
         MetricUpdate(metric="game.payments.payers", label="결제자 수", clear_divide_by=True),
         ColumnUpdate(table="game.payments", column="channel", declined_no_value_marker="-"),
         TermAdd(term=term),
@@ -823,8 +867,8 @@ def _write() -> dict[str, Any]:
             return {t: m["date"] for t, m in measured.items() if "date" in m}
         return {t: measured.get(t, {}) for t in args[1]}
 
-    runner._measure_newest = measure  # type: ignore[method-assign]
-    newest = runner.with_newest(PROJECT, load_snapshot(artifacts, active))
+    with mock.patch.object(runner, "_measure_newest", measure):
+        newest = runner.with_newest(PROJECT, load_snapshot(artifacts, active))
     newest_dates = {t.id: t.newest_date for t in newest.tables if t.newest_date}
 
     return {
@@ -892,7 +936,8 @@ def _stored(sk: str, attribute: str) -> str:
     item = boto3.client("dynamodb").get_item(
         TableName=TABLE, Key={"PK": {"S": f"PROJECT#{PROJECT}"}, "SK": {"S": sk}}
     )["Item"]
-    return item[attribute]["S"]
+    value: str = item[attribute]["S"]
+    return value
 
 
 def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
@@ -920,18 +965,33 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
     artifacts = S3ArtifactStore(BUCKET)
     added = sorted(set(written["codes"]) - CODES)
 
+    def questions() -> DynamoQuestionRepository:
+        # A release before bodies moved to S3 reads the item alone.
+        takes = inspect.signature(DynamoQuestionRepository).parameters
+        return DynamoQuestionRepository(TABLE, *([artifacts] if "bodies" in takes else []))
+
     def question() -> str:
-        repo = DynamoQuestionRepository(TABLE)
+        repo = questions()
         got = repo.get(PROJECT, QUESTION)
         assert got is not None and got.answer is not None
-        assert [q.id for q in repo.list(PROJECT, 50)] == [QUESTION]
-        assert [q.id for q in repo.in_conversation(PROJECT, CONVERSATION)] == [QUESTION]
+        assert [q.id for q in repo.list(PROJECT, 50)] == [LARGE_QUESTION, QUESTION]
+        assert [q.id for q in repo.in_conversation(PROJECT, CONVERSATION)] == [
+            QUESTION,
+            LARGE_QUESTION,
+        ]
         # Written back and sent to the screen; a note read as its words keeps only them.
         lost = _lost(_stored(f"QUESTION#{QUESTION}", "question"), got, beside="answer.notes.")
         return f"{len(got.answer.notes)} notes; codes this release lacks: {len(added)}{lost}"
 
+    def large_question() -> str:
+        got = questions().get(PROJECT, LARGE_QUESTION)
+        assert got is not None and got.status == "answered" and got.answer is not None
+        # All its rows where the body is read from S3; none where only the item is read.
+        assert len(got.answer.rows) in {0, LARGE_ROWS}
+        return f"{len(got.answer.rows)} of {LARGE_ROWS} rows"
+
     def note_words() -> str:
-        got = DynamoQuestionRepository(TABLE).get(PROJECT, QUESTION)
+        got = questions().get(PROJECT, QUESTION)
         assert got is not None and got.answer is not None
         said = [n.text for n in got.answer.notes]
         assert len(said) == len(written["notes"])
@@ -1056,8 +1116,14 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         runner = object.__new__(QuestionRunner)
         runner.artifacts = artifacts
         measured: list[Any] = []
-        runner._measure_newest = lambda *a: measured.append(a) or {}  # type: ignore[method-assign]
-        got = runner.with_newest(PROJECT, load_snapshot(artifacts, active))
+
+        def measure(*args: Any) -> dict[str, Any]:
+            measured.append(args)
+            return {}
+
+        # create: set on a release without it, as an assignment would be.
+        with mock.patch.object(runner, "_measure_newest", measure, create=True):
+            got = runner.with_newest(PROJECT, load_snapshot(artifacts, active))
         dates = {t.id: t.newest_date for t in got.tables if t.newest_date}
         if dates == written["newest"]:
             return "read as written"
@@ -1066,6 +1132,7 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
 
     return [
         ("question", question),
+        ("question kept in S3", large_question),
         ("question notes (words)", note_words),
         ("conversation", conversation),
         ("steward chat + transcript", steward_chat),
@@ -1105,19 +1172,19 @@ def _read(out: Path, tree: Path) -> None:
                 results.append({"object": name, "ok": True, "detail": read()})
             except Exception as error:  # every object is reported, the failures with why
                 last = traceback.extract_tb(error.__traceback__)[-1]
-                where = f"{Path(last.filename).name}:{last.lineno}"
+                failed_at = f"{Path(last.filename).name}:{last.lineno}"
                 message = " ".join(str(error).split())[:300]
                 results.append(
                     {
                         "object": name,
                         "ok": False,
-                        "detail": f"{type(error).__name__} at {where}: {message}",
+                        "detail": f"{type(error).__name__} at {failed_at}: {message}",
                     }
                 )
     from knoria_core.query.notes import CODES
 
-    read = {"codes": sorted(CODES), "results": results}
-    (out / "read.json").write_text(json.dumps(read, ensure_ascii=False, indent=1))
+    report = {"codes": sorted(CODES), "results": results}
+    (out / "read.json").write_text(json.dumps(report, ensure_ascii=False, indent=1))
 
 
 # The check.
@@ -1156,6 +1223,8 @@ def check(ref: str, tree: Path | None) -> int:
             cwd=work,
         )
         read = json.loads((work / "read.json").read_text())
+        # Read while the archived tree still exists: gone, it would read as form 1 alone.
+        reads = _forms_read(other)
     results = read["results"]
     name = str(tree) if tree else ref
     added = sorted(set(written["codes"]) - set(read["codes"]))
@@ -1169,7 +1238,36 @@ def check(ref: str, tree: Path | None) -> int:
         f"{len(results) - len(failed)}/{len(results)} read"
         + (f"; failed: {failed}" if failed else "")
     )
+    _mapping_form(reads, name)
     return 1 if failed else 0
+
+
+def _forms_read(other: Path) -> tuple[int, ...]:
+    sys.path.insert(0, str(Path(__file__).parent))
+    from mapping_format import readable
+
+    return readable(other)
+
+
+def _mapping_form(reads: tuple[int, ...], name: str) -> None:
+    """Whether the other release answers through Ontop over a version this one publishes.
+    A new form is made on purpose, so it warns rather than fails: once a version of it is
+    active, rolling back needs that project promoted to an earlier one first (rollback-to
+    refuses until it is)."""
+    sys.path.insert(0, str(Path(__file__).parent))
+    from mapping_format import written
+
+    form = written(ROOT)
+    if form in reads:
+        print(f"Ontop mapping form {form}: read by {name}")
+        return
+    print(
+        f"WARN Ontop mapping form {form}: {name} reads form {', '.join(map(str, reads))} only."
+        " A version published by this release answers nothing through Ontop on it. To roll"
+        " back once one is active: promote each such project to its earlier version first"
+        " (mise run rollback-to lists the promotes and refuses until they are done), then"
+        " roll back."
+    )
 
 
 def _writer() -> str:
@@ -1186,16 +1284,28 @@ def _writer() -> str:
 
 
 def main() -> int:
-    _offline()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("ref", nargs="?", default="deployed-app", help="the release to read with")
+    parser.add_argument("ref", nargs="?", help="the release to read with (default: the deployed)")
     parser.add_argument("--tree", type=Path, help="a checked-out tree to read with, not a ref")
     parser.add_argument("--read", nargs=2, metavar=("DIR", "TREE"), help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.read:
+        _offline()
         _read(Path(args.read[0]), Path(args.read[1]))
         return 0
-    return check(args.ref, args.tree)
+    ref = args.ref
+    if ref is None and args.tree is None:
+        sys.path.insert(0, str(Path(__file__).parent))
+        from deployed_commit import Unknown, deployed
+
+        try:
+            ref = deployed()
+        except Unknown as error:
+            print(f"rollback-check: {error}", file=sys.stderr)
+            return 1
+        print(f"reading with the deployed release {ref[:12]}")
+    _offline()
+    return check(ref or "", args.tree)
 
 
 if __name__ == "__main__":

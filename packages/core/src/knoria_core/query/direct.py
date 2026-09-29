@@ -10,6 +10,7 @@ seems to leave out is said.
 """
 
 import json
+import logging
 from collections.abc import Callable
 from datetime import date
 from typing import Any
@@ -20,6 +21,7 @@ from pydantic import BaseModel, Field, ValidationError
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.sql import (
+    JoinDayMismatch,
     exclusions,
     inherited_exclusion_conditions,
     metric_sql,
@@ -31,6 +33,8 @@ from knoria_core.query.path import PathAnswer
 from knoria_core.query.tooluse import decoded
 from knoria_core.sqltree import Names, render
 from knoria_core.untrusted import BLOCK
+
+log = logging.getLogger(__name__)
 
 SYSTEM = """You write one Trino (Athena) SELECT that answers a business question.
 Answer only through the `record_sql` tool.
@@ -49,9 +53,10 @@ Rules:
   multiply the rows; any other join can: aggregate each side first, then join.
 - Resolve relative dates against the newest data date of the table, not today.
 - A table with a `partition` is split into dated partitions on its `key`. A period on
-  a date of its rows filters that date, and reads the same days on `key`. Never read
-  such a table on its newest partition alone; a snapshot's own `rules` pick its newest
-  partition.
+  a date of its rows filters that date, and reads the same days on `key`: never its
+  newest partition alone. With no period, a trend (by day, week, month) reads every
+  partition, and any other figure the newest partition of the table it counts: say so
+  in `reason`. A snapshot's own `rules` pick its newest partition.
 - A median or percentile is approx_percentile(x, 1, p, 0.0001): Athena's default
   accuracy drifts between runs.
 - Name every output column in Korean for a reader (AS "국가", AS "매출").
@@ -103,10 +108,17 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             # Its rule reads what this person may not see: SQL written for them could
             # not leave those rows out, so the table is not offered.
             continue
-        kept = [
-            *exclusions(snapshot, table, "t"),
-            *inherited_exclusion_conditions(snapshot, table, "t", Names()),
-        ]
+        try:
+            kept = [
+                *exclusions(snapshot, table, "t"),
+                *inherited_exclusion_conditions(snapshot, table, "t", Names()),
+            ]
+        except JoinDayMismatch as error:
+            # A rule reaching its rows through a join whose days are not written alike
+            # cannot be written: SQL over the table could not leave those rows out. Said
+            # with its code, so a table missing from the catalog is explained and counted.
+            log.warning("%s table=%s join=%s", error.code, table.id, error.join.id)
+            continue
         if table.role == "snapshot":
             kept += newest_partition(table, "t")
         rules = [render(r) for r in kept]

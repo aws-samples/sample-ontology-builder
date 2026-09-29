@@ -185,6 +185,14 @@ class SharedAxis(Persisted):
         return None
 
 
+class UnconfirmedPair(SharedAxis):
+    """Two columns holding the same values that nothing else ties (link.UNCONFIRMED):
+    two tables numbering their own rows, or a detail table and its entity; the values
+    cannot say which. Neither a join nor an axis until the steward confirms it."""
+
+    reason: str
+
+
 class JoinKnowledge(Persisted):
     id: str
     child_table: str
@@ -354,6 +362,8 @@ class KnowledgeSnapshot(Persisted):
     # Identifier columns of two tables with no join between them that hold the same
     # values, measured (the link stage's shared domains): the same subject, named in both.
     shared_domains: list[SharedAxis] = []
+    # Pairs of shared values not published: why each is not (UnconfirmedPair.reason).
+    unconfirmed_pairs: list[UnconfirmedPair] = []
     code_domains: list[CodeDomain]
     concepts: list[Concept]
     concept_relations: list[ConceptRelation] = []

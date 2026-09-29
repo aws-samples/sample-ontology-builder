@@ -3,19 +3,37 @@
 This is the comparison to the QuerySpec compiler. The model sees the same knowledge,
 only as RDF: a class per table, a property per column and per measured join, and
 the same metric definitions so both paths share the business rules.
+
+What the model writes is checked, not trusted: the rules are the mapping's (its rows
+views), a figure whose name an unmapped table's metric has too is passed on, and a value
+compared with a column must be written as the column holds them (`literal_mismatches`).
+The last is a check and a send-back rather than a normalized column because no stored
+form is safe for every literal the model writes: a time normalized to 2026-07-01T13:00
+fails an upper bound written with a space, one kept with a space fails a lower bound
+written with a T (the first day of a month left out), and a typed xsd:dateTime property
+makes every untyped string literal a type error, which empties the period without a
+word. So a value not written as the column's is sent back once with how the column
+writes it, and the answer is refused if it comes back so again.
 """
 
 import json
 import re
+import threading
+from collections.abc import Iterable, Iterator
 from datetime import date
 from typing import Any
 
 from pydantic import BaseModel, Field
+from rdflib import RDF, Literal, URIRef, Variable
+from rdflib.namespace import XSD
 from rdflib.plugins.sparql import prepareQuery
+from rdflib.plugins.sparql.parserutils import CompValue
 
-from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
+from knoria_core.knowledge.ontop_rows import TableAsk, mapped_joins, mapped_tables, via_joins
 from knoria_core.knowledge.rdf import column_property, join_property, table_class
-from knoria_core.knowledge.sql import row_rules
+from knoria_core.knowledge.sql import date_form, entity_rules, is_time, row_rules
+from knoria_core.query.notes import Note, note, texts
 from knoria_core.untrusted import BLOCK
 
 SYSTEM = """You translate a business question into one SPARQL 1.1 SELECT query over a
@@ -31,22 +49,31 @@ Rules:
 - Use the IRIs exactly as given, in full <...> form, and no PREFIX declarations (the
   IRIs contain "/", which prefixed names cannot). Every row of a table is an instance
   of its class; `?row <column property> ?value` reads a column.
-- Values are typed as their columns: strings compare as strings ("2026-07-29"), integer
-  columns as numbers (?flag = 1, not "1").
+- Values are written as each column's `type` says: a number unquoted (?flag = 1, not
+  "1"), a date typed ("2026-07-01"^^xsd:date), text quoted, and a text date as its
+  example writes days. A day alone bounds a time only with >= and <.
 - A metric named in the question is computed as its definition says: same aggregation,
   column and filters. A count of rows is COUNT(?row).
 - Tables with a `partition` column hold every day up to `newest`, the latest one.
   Event tables: a period filters the event's time column and the partition. Snapshot
   tables hold one row per entity per day: without a period, read the `newest` day.
-  A join into a snapshot table matches the entity on every day: filter its day too.
+- A join property reaches the parent's row of the same day, or of the parent's newest
+  day: do not filter the parent's day.
 - Periods: resolve relative dates against the newest data date, not today.
-- A table's `exclude_rows` are rows no figure counts: always leave them out (rows where
-  the column is unbound stay in).
+- Rows no figure counts (the knowledge's exclusion rules) are not in the graph: never
+  filter them out yourself.
 - A ratio (one figure per another) is one expression over two aggregates.
   No metric for what is asked is no reason to refuse: aggregate the column directly.
 - When one table answers the question as asked (a total over every value of a column
   the question does not narrow), answer from it and state the assumption in `reason`.
-- Group, order and limit as the question asks. Return codes, not names.
+- Group, order and limit as the question asks. Return codes, not names, unless the
+  question asks for names: then read them through the join's `reads`.
+- `unmapped` tables have no rows in the graph. A question counting their rows or
+  computing one of their metrics is not answerable here: set answerable=false and name
+  the table. Never answer it from another table instead. But a join `to_unmapped`
+  reaches the columns it `reads` of that table for the rows joined (a name for a code):
+  a question asking for those names is answerable through it; group or filter by them,
+  never count or aggregate them.
 - If the vocabulary cannot answer the question, set answerable=false and say why in Korean.
 """
 
@@ -57,19 +84,70 @@ class SparqlAnswer(BaseModel):
     sparql: str = Field(default="", description="SPARQL 1.1 SELECT 하나")
 
 
+def _named(snapshot: KnowledgeSnapshot) -> set[tuple[str, str]]:
+    """(table, column) of every column a metric or a term shown names: the model needs
+    its property whatever the column's role."""
+    named: set[tuple[str, str]] = set()
+    for m in snapshot.metrics:
+        if m.status == "valid":
+            used = [m.target_column, m.time_column, *(f.column for f in m.filters)]
+            named |= {(m.table, c) for c in used if c}
+    named |= {(r.table, r.column) for t in snapshot.terms for r in t.refers if r.table and r.column}
+    return named
+
+
+def _value_type(table: TableKnowledge, column: ColumnKnowledge) -> str:
+    """How a value of the column is written in SPARQL: a number, a DATE (typed), or text;
+    a text date with an example of how it writes its days, where that was measured."""
+    kind = column.type.lower()
+    if kind.startswith(_NUMERIC_TYPES):
+        return "number"
+    if kind.startswith("date"):
+        return "xsd:date"
+    if kind.startswith("timestamp"):
+        return "xsd:dateTime"
+    form = date_form(table, column)
+    if form and form != "iso_or_compact":
+        return f"text date like {_example(table, column)!r}"
+    return "text"
+
+
 def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
+    """What the mapping holds, as the model reads it: the tables mapped (a table whose
+    rows no counted key names is not, knowledge/ontop_rows.py), their joins to each other,
+    the metrics and terms over them. The rows the rules leave out are out of the mapping
+    already, whoever asks: a rule the person may not see is applied, and not named."""
+    offered = {t.id for t in mapped_tables(snapshot)}
+    named = _named(snapshot)
     tables = []
     for table in snapshot.tables:
-        if row_rules(snapshot, table).hidden:
-            # Its rule reads what this person may not see: a query written for them
-            # could not leave those rows out, so the table is not offered.
+        if table.id not in offered:
             continue
         joins = [
             {
                 "property": str(join_property(snapshot, j.id)),
                 "to": str(table_class(snapshot, j.parent_table)),
             }
-            for j in snapshot.joins
+            for j in mapped_joins(snapshot)
+            if j.child_table == table.id
+        ]
+        # Into a table the mapping cannot hold: what the join reads of it, for the rows
+        # joined, never a class to count.
+        joins += [
+            {
+                "property": str(join_property(snapshot, j.id)),
+                "to_unmapped": snapshot.table(j.parent_table).label or j.parent_table,
+                "reads": [
+                    {
+                        "property": str(column_property(snapshot, j.parent_table, c.name)),
+                        "label": c.label,
+                        "type": _value_type(snapshot.table(j.parent_table), c),
+                    }
+                    for c in snapshot.table(j.parent_table).columns
+                    if c.role != "other"
+                ],
+            }
+            for j in via_joins(snapshot)
             if j.child_table == table.id
         ]
         tables.append(
@@ -88,23 +166,13 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                     {
                         "property": str(column_property(snapshot, table.id, c.name)),
                         "label": c.label,
+                        "type": _value_type(table, c),
                         **({"values": c.values} if c.values else {}),
                     }
                     for c in table.columns
-                    if c.role != "other"
+                    if c.role != "other" or (table.id, c.name) in named
                 ],
                 **({"joins": joins} if joins else {}),
-                **(
-                    {"exclude_rows": excluded}
-                    if (
-                        excluded := [
-                            f"{c.name} = {c.excludes_rows_when}"
-                            for c in table.columns
-                            if c.excludes_rows_when is not None
-                        ]
-                    )
-                    else {}
-                ),
             }
         )
     metrics = [
@@ -117,7 +185,7 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             "filters": [f"{f.column} {f.op} {f.value}" for f in m.filters],
         }
         for m in snapshot.metrics
-        if m.status == "valid"
+        if m.status == "valid" and m.table in offered
     ]
     terms = [
         {
@@ -134,11 +202,42 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                     **({"values": r.values} if r.values else {}),
                 }
                 for r in t.refers
+                if r.table is None or r.table in offered
             ],
         }
         for t in snapshot.terms
     ]
-    return {"terms": terms, "tables": tables, "metrics": metrics}
+    # What the graph cannot hold (no counted key names one of its rows): named, so a
+    # question about it is refused and passed on, not answered from another table.
+    unmapped = [
+        {
+            "table": t.id,
+            "label": t.label,
+            "metrics": [
+                m.label for m in snapshot.metrics if m.table == t.id and m.status == "valid"
+            ],
+        }
+        for t in snapshot.tables
+        if t.id not in offered
+    ]
+    return {
+        "terms": terms,
+        "tables": tables,
+        "metrics": metrics,
+        **({"unmapped": unmapped} if unmapped else {}),
+    }
+
+
+# rdflib's SPARQL parser (pyparsing) is not safe across threads: parsed at once in a
+# fresh process, 88 SPARQL queries of 88 failed ("Param.postParse2() missing ..."),
+# none one at a time. An evaluation asks its cases in threads.
+_PARSING = threading.Lock()
+
+
+def parse(sparql: str) -> Any:
+    """The SPARQL parsed, or the parser's error; one parse at a time."""
+    with _PARSING:
+        return prepareQuery(sparql)
 
 
 def tool_spec() -> dict[str, Any]:
@@ -176,18 +275,26 @@ def to_sparql(
         if not written.answerable:
             return written, tokens
         try:
-            prepareQuery(written.sparql)
+            parse(written.sparql)
         except Exception as error:  # the parser raises several kinds
-            messages += [
-                {"role": "assistant", "content": [{"text": written.sparql}]},
-                {
-                    "role": "user",
-                    "content": [{"text": f"SPARQL 문법 오류: {error}\n고쳐서 다시 답하세요."}],
-                },
+            said = f"SPARQL 문법 오류: {error}"
+        else:
+            # A value not written as its column holds them compares with nothing, or
+            # leaves a day out: sent back, with how the column writes its values.
+            wrong = [
+                *classes_as_properties(snapshot, written.sparql),
+                *literal_mismatches(snapshot, written.sparql),
             ]
-            continue
-        return written, tokens
-    return SparqlAnswer(answerable=False, reason="SPARQL 문법 오류가 반복됐습니다."), tokens
+            if not wrong:
+                return written, tokens
+            said = "값의 형식이 컬럼과 맞지 않습니다:\n" + "\n".join(f"- {w}" for w in wrong)
+        messages += [
+            {"role": "assistant", "content": [{"text": written.sparql}]},
+            {"role": "user", "content": [{"text": f"{said}\n고쳐서 다시 답하세요."}]},
+        ]
+    return SparqlAnswer(
+        answerable=False, reason="SPARQL을 고쳐 달라는 요청이 반복됐습니다."
+    ), tokens
 
 
 def _write(
@@ -217,6 +324,479 @@ def _write(
     if tool is None:
         return SparqlAnswer(answerable=False, reason="모델이 SPARQL을 쓰지 않았습니다."), tokens
     return SparqlAnswer.model_validate(tool["input"]), tokens
+
+
+class Unreadable(ValueError):
+    """SPARQL whose algebra could not be read for a check: the check fails closed."""
+
+
+def _nodes(node: Any) -> Iterator[CompValue]:
+    """Every algebra node under `node`, itself first."""
+    if isinstance(node, CompValue):
+        yield node
+        for key, value in node.items():
+            if not key.startswith("_"):
+                yield from _nodes(value)
+    elif isinstance(node, list | tuple):
+        for value in node:
+            yield from _nodes(value)
+
+
+def _variables(node: Any) -> set[Variable]:
+    """The variables an expression reads, through casts, functions and arithmetic."""
+    if isinstance(node, Variable):
+        return {node}
+    if isinstance(node, CompValue):
+        return set().union(
+            *(_variables(v) for k, v in node.items() if not k.startswith("_") and k != "res")
+        )
+    if isinstance(node, list | tuple):
+        return set().union(*(_variables(v) for v in node))
+    return set()
+
+
+# A metric's aggregation as the SPARQL aggregate computing it (a count, distinct or not,
+# is one: which the model writes for a count is not what the check turns on).
+_COMPUTED = {"sum": "SUM", "avg": "AVG", "min": "MIN", "max": "MAX"}
+_COUNTS = {"count", "count_distinct"}
+
+
+def unmapped_namesakes(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:
+    """The metrics the SPARQL computes whose name a metric of a table the mapping cannot
+    hold has too: the question may mean that one, which this path cannot read, so it is
+    not answered here but passed on. Read from the query's algebra: the aggregates, the
+    columns their expressions reach (through BIND too) and the rows a count counts. A
+    metric is computed when an aggregate of its kind reads its target column (any
+    aggregate for a percentile), or, for a count of rows, counts its table's rows. A
+    namesake only filtered on is not computed. Told so in the prompt, the model still
+    answered from the namesake (3 runs of 3): it is checked on what it wrote.
+    Unreadable when the algebra cannot be read: the check fails closed."""
+    offered = {t.id for t in mapped_tables(snapshot)}
+    names = {m.label for m in snapshot.metrics if m.status == "valid" and m.table not in offered}
+    candidates = [
+        m
+        for m in snapshot.metrics
+        if m.status == "valid" and m.table in offered and m.label in names
+    ]
+    if not candidates:
+        return []
+    try:
+        algebra = parse(sparql).algebra
+    except Exception as error:  # the parser raises several kinds
+        raise Unreadable(str(error)[:200]) from error
+    columns = {
+        URIRef(str(column_property(snapshot, t.id, c.name))): (t.id, c.name)
+        for t in snapshot.tables
+        if t.id in offered
+        for c in t.columns
+    }
+    classes = {URIRef(str(table_class(snapshot, t))): t for t in offered}
+    reads: dict[Variable, set[tuple[str, str]]] = {}
+    rows: dict[Variable, set[str]] = {}
+    derived: dict[Variable, set[Variable]] = {}
+    for node in _nodes(algebra):
+        if node.name in ("BGP", "TriplesBlock"):
+            for s, p, o in node["triples"]:
+                if p == RDF.type and o in classes and isinstance(s, Variable):
+                    rows.setdefault(s, set()).add(classes[o])
+                elif p in columns:
+                    table, column = columns[p]
+                    if isinstance(s, Variable):
+                        rows.setdefault(s, set()).add(table)
+                    if isinstance(o, Variable):
+                        reads.setdefault(o, set()).add((table, column))
+                elif not isinstance(p, URIRef):
+                    # A path or a variable: what the triple reads cannot be told.
+                    raise Unreadable(f"a triple's predicate is not an IRI: {p}")
+        elif node.name == "Extend":
+            derived.setdefault(node["var"], set()).update(_variables(node["expr"]))
+
+    def reach(found: set[Variable]) -> set[Variable]:
+        while True:
+            more = found | {w for v in found for w in derived.get(v, ())}
+            if more == found:
+                return found
+            found = more
+
+    computed: list[tuple[str, set[tuple[str, str]], set[str]]] = []
+    for node in _nodes(algebra):
+        if not node.name.startswith("Aggregate_") or node.name in (
+            "Aggregate_Sample",
+            "Aggregate_GroupConcat",
+        ):
+            continue
+        kind = node.name.removeprefix("Aggregate_").upper()
+        if node["vars"] == "*":
+            counted = set().union(*rows.values()) if rows else set()
+            computed.append((kind, set(), counted))
+            continue
+        found = reach(_variables(node["vars"]))
+        computed.append(
+            (
+                kind,
+                set().union(*(reads.get(v, set()) for v in found)),
+                set().union(*(rows.get(v, set()) for v in found)),
+            )
+        )
+    said = set()
+    for m in candidates:
+        for kind, read, counted in computed:
+            target = (m.table, m.target_column)
+            if m.target_column and target in read:
+                wanted = "COUNT" if m.aggregation in _COUNTS else _COMPUTED.get(m.aggregation)
+                if wanted is None or wanted == kind:
+                    said.add(m.label)
+            elif not m.target_column and kind == "COUNT" and m.table in counted:
+                said.add(m.label)
+    return sorted(said)
+
+
+_NUMERIC_TYPES = (
+    "tinyint",
+    "smallint",
+    "int",
+    "integer",
+    "bigint",
+    "float",
+    "real",
+    "double",
+    "decimal",
+)
+_DATE_XSD = {XSD.date, XSD.dateTime}
+_NUMERIC_XSD = {XSD.integer, XSD.decimal, XSD.double, XSD.float, XSD.int, XSD.long}
+# A text date written as one of the column's forms (knowledge/sql.py date_form).
+_LITERAL_FORMS = {
+    "iso_date": re.compile(r"^\d{4}-\d{2}-\d{2}$"),
+    "iso_time": re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$"),
+    "compact_date": re.compile(r"^\d{8}$"),
+    "compact_time": re.compile(r"^\d{14}$"),
+}
+# A day alone bounds a time of that day from below (>=) or above (<) and nothing else:
+# "<= 2026-07-31" leaves out 2026-07-31 13:00, "= 2026-07-01" matches no time.
+_DAY_OF_TIME = {"iso_time": "iso_date", "compact_time": "compact_date"}
+_DAY_BOUNDS = {">=", "<"}
+_T_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d")
+_FLIP = {">=": "<=", "<=": ">=", ">": "<", "<": ">", "=": "=", "!=": "!="}
+
+
+def _example(table: TableKnowledge, column: ColumnKnowledge) -> str:
+    return table.latest_partition.get(column.name) or next(iter(column.values), "")
+
+
+def classes_as_properties(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:
+    """Table class IRIs the SPARQL writes as a property (?row <class> ?x): no triple has
+    one, so Ontop proves the answer empty. Said so the model writes `?row a <class>`."""
+    try:
+        algebra = parse(sparql).algebra
+    except Exception:  # the parser raises several kinds; the parse check says it
+        return []
+    classes = {URIRef(str(table_class(snapshot, t.id))): t.id for t in snapshot.tables}
+    return [
+        f"<{p}>은(는) 테이블의 클래스입니다. 속성이 아니라 `?row a <{p}>`로 쓰세요."
+        for n in _nodes(algebra)
+        if n.name in ("BGP", "TriplesBlock")
+        for _, p, _ in n["triples"]
+        if p in classes
+    ]
+
+
+def literal_mismatches(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:
+    """Values the SPARQL compares a column with that are not written as the column holds
+    them: text for a number column (?flag = "1"), a number for a text one, a plain string
+    for a DATE (Ontop proves such a comparison empty), a text date of another form than
+    the column's (2026-07-01T00:00:00 against 2026-07-01 13:00:00 leaves the first day
+    out), or a day alone bounding a time other than from below or above. Each said so the
+    model can write it again, with how the column writes its values. Read from the
+    algebra: triple objects and FILTER comparisons of a column's variable."""
+    try:
+        algebra = parse(sparql).algebra
+    except Exception:  # the parser raises several kinds; the parse check says it
+        return []
+    columns = {
+        URIRef(str(column_property(snapshot, t.id, c.name))): (t, c)
+        for t in snapshot.tables
+        for c in t.columns
+    }
+    bound: dict[Variable, tuple[TableKnowledge, ColumnKnowledge]] = {}
+    compared: list[tuple[TableKnowledge, ColumnKnowledge, str, Literal]] = []
+    for node in _nodes(algebra):
+        if node.name in ("BGP", "TriplesBlock"):
+            for _, p, o in node["triples"]:
+                if p in columns and isinstance(o, Variable):
+                    bound[o] = columns[p]
+                elif p in columns and isinstance(o, Literal):
+                    compared.append((*columns[p], "=", o))
+    for node in _nodes(algebra):
+        if node.name != "RelationalExpression":
+            continue
+        left, op, right = node["expr"], node["op"], node["other"]
+        values = right if isinstance(right, list) else [right]
+        if isinstance(left, Variable) and left in bound:
+            compared += [(*bound[left], op, v) for v in values if isinstance(v, Literal)]
+        elif isinstance(right, Variable) and right in bound and isinstance(left, Literal):
+            compared.append((*bound[right], _FLIP.get(op, op), left))
+    said = []
+    for table, column, op, value in compared:
+        kind = column.type.lower()
+        text = value.datatype in (None, XSD.string)
+        example = _example(table, column)
+        where = f"{column.name} {op} {value.n3()}"
+        if kind.startswith(_NUMERIC_TYPES) and text:
+            said.append(f"{where}: {column.name}은(는) 숫자 컬럼입니다. 따옴표 없이 숫자로 쓰세요.")
+        elif not kind.startswith(_NUMERIC_TYPES) and value.datatype in _NUMERIC_XSD:
+            said.append(f"{where}: {column.name}은(는) 문자 컬럼입니다. 따옴표로 쓰세요.")
+        elif not kind.startswith(("date", "timestamp")) and value.datatype in _DATE_XSD:
+            said.append(
+                f"{where}: {column.name}은(는) 문자로 쓰인 날짜입니다. 타입 없이 "
+                f"{_example(table, column)!r}처럼 따옴표로만 쓰세요."
+            )
+        elif kind.startswith("date") and text:
+            said.append(
+                f'{where}: {column.name}은(는) DATE입니다. "2026-07-01"^^xsd:date처럼 쓰세요.'
+            )
+        elif text and date_form(table, column) == "iso_or_compact":
+            # Its form not measured. A time written with "T" matches no text a warehouse
+            # writes with a space (the first day of 2026-07-01T00:00:00 left out); a day
+            # alone bounds a time only from below or above; otherwise it cannot be told.
+            literal = str(value)
+            day_only = bool(
+                _LITERAL_FORMS["iso_date"].match(literal)
+                or _LITERAL_FORMS["compact_date"].match(literal)
+            )
+            if _T_TIME.match(literal) or (day_only and op not in _DAY_BOUNDS):
+                said.append(
+                    f"{where}: {column.name}의 날짜 형식은 측정되지 않았습니다. 날짜만 쓰고 "
+                    '>= 와 < 로 거르세요(예: ?d >= "2026-07-01" && ?d < "2026-08-01").'
+                )
+        elif text and (form := date_form(table, column)) in _LITERAL_FORMS:
+            literal = str(value)
+            if _LITERAL_FORMS[form].match(literal):
+                continue
+            day = _DAY_OF_TIME.get(form)
+            if day and _LITERAL_FORMS[day].match(literal) and op in _DAY_BOUNDS:
+                continue
+            said.append(
+                f"{where}: {column.name}의 값은 {example!r}처럼 쓰여 있습니다. 같은 모양으로 쓰세요"
+                + (" (날짜만으로는 >= 와 < 로만 거릅니다)" if day else "")
+                + "."
+            )
+    return said
+
+
+def aggregates_through_unmapped(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:
+    """The tables the mapping cannot hold whose rows, reached through a join, an
+    aggregate of the SPARQL counts or adds up: such a row stands for the rows joined to
+    it, not for the table's own ("codes used by sales" read as "codes there are"), so it
+    is not answered here. Grouping and filtering by what the join reads is. The cost: a
+    sum or average of such a table's own number through a join is refused as well.
+    Unreadable when the algebra cannot be read."""
+    vias = {URIRef(str(join_property(snapshot, j.id))): j.parent_table for j in via_joins(snapshot)}
+    if not vias:
+        return []
+    try:
+        algebra = parse(sparql).algebra
+    except Exception as error:  # the parser raises several kinds
+        raise Unreadable(str(error)[:200]) from error
+    reached: dict[Any, str] = {}
+    triples = [
+        t for n in _nodes(algebra) if n.name in ("BGP", "TriplesBlock") for t in n["triples"]
+    ]
+    for _, p, o in triples:
+        if p in vias and isinstance(o, Variable):
+            reached[o] = vias[p]
+    for subject, _, o in triples:
+        if subject in reached and isinstance(o, Variable):
+            reached.setdefault(o, reached[subject])
+    derived: dict[Variable, set[Variable]] = {}
+    for node in _nodes(algebra):
+        if node.name == "Extend":
+            derived.setdefault(node["var"], set()).update(_variables(node["expr"]))
+    said: set[str] = set()
+    for node in _nodes(algebra):
+        if not node.name.startswith("Aggregate_") or node.name in (
+            "Aggregate_Sample",
+            "Aggregate_GroupConcat",
+        ):
+            continue
+        found = _variables(node["vars"]) if node["vars"] != "*" else set()
+        todo = list(found)
+        while todo:
+            for w in derived.get(todo.pop(), ()):
+                if w not in found:
+                    found.add(w)
+                    todo.append(w)
+        said |= {reached[v] for v in found if v in reached}
+    return sorted(said)
+
+
+_RANGE_OPS = {"=", "<", "<=", ">", ">="}
+
+
+def _conjuncts(expr: Any) -> list[Any]:
+    """The comparisons a FILTER's expression holds for every row it keeps: its top-level
+    && terms that are a comparison of a variable with a value (IN: with each value)."""
+    if isinstance(expr, CompValue) and expr.name == "ConditionalAndExpression":
+        return [c for e in (expr["expr"], *expr["other"]) for c in _conjuncts(e)]
+    if isinstance(expr, CompValue) and expr.name == "RelationalExpression":
+        left, op, right = expr["expr"], expr["op"], expr["other"]
+        if op == "IN" and isinstance(left, Variable) and isinstance(right, list):
+            values = [str(v) for v in right if isinstance(v, Literal)]
+            if values and len(values) == len(right):
+                return [(left, ">=", min(values)), (left, "<=", max(values))]
+            return []
+        if op not in _RANGE_OPS:
+            return []
+        if isinstance(left, Variable) and isinstance(right, Literal):
+            return [(left, op, str(right))]
+        if isinstance(right, Variable) and isinstance(left, Literal):
+            return [(right, _FLIP[op], str(left))]
+    return []
+
+
+def _occurrences(node: Any, held: tuple, found: list, root: bool = True) -> None:
+    """Each triple pattern block, with the comparisons that hold for every row it gives:
+    those of the FILTERs over it, not through an OPTIONAL's or a MINUS's other side, a
+    FILTER's own expression (NOT EXISTS) or another subquery."""
+    if isinstance(node, list | tuple):
+        for value in node:
+            _occurrences(value, held, found, root)
+        return
+    if not isinstance(node, CompValue):
+        return
+    name = node.name
+    if name in ("BGP", "TriplesBlock"):
+        found.append((node["triples"], held))
+    elif name == "Filter":
+        _occurrences(node["p"], (*held, *_conjuncts(node["expr"])), found, root)
+        _occurrences(node["expr"], (), found, root)
+    elif name in ("LeftJoin", "Minus"):
+        _occurrences(node["p1"], held, found, root)
+        _occurrences(node["p2"], (), found, root)
+    elif name == "ToMultiSet" or (name == "Project" and not root):
+        _occurrences(node["p"], (), found, False)
+    else:
+        for key, value in node.items():
+            if not key.startswith("_"):
+                _occurrences(value, held, found, root and name != "Project")
+
+
+def asked_periods(snapshot: KnowledgeSnapshot, sparql: str) -> dict[str, TableAsk]:
+    """Each dated table the SPARQL reads (a temporal partition, or a date column), with
+    what it asks of its days; read from the algebra. Unreadable when it cannot be read."""
+    try:
+        algebra = parse(sparql).algebra
+    except Exception as error:  # the parser raises several kinds
+        raise Unreadable(str(error)[:200]) from error
+    dated = {
+        t.id: {c.name for c in t.columns if is_time(c)} | set(t.temporal_partition_keys)
+        for t in mapped_tables(snapshot)
+    }
+    dated = {t: cs for t, cs in dated.items() if cs}
+    by_property = {
+        URIRef(str(column_property(snapshot, t.id, c.name))): (t.id, c.name)
+        for t in mapped_tables(snapshot)
+        if t.id in dated
+        for c in t.columns
+    }
+    classes = {URIRef(str(table_class(snapshot, t))): t for t in dated}
+    joins = {URIRef(str(join_property(snapshot, j.id))) for j in mapped_joins(snapshot)}
+    found: list = []
+    _occurrences(algebra, (), found)
+    asked: dict[str, list[tuple | None]] = {}
+    bound: dict[Variable, tuple[str, str]] = {}
+    subjects: dict[str, set[Any]] = {}
+    joined: set[Any] = set()
+    for triples, held in found:
+        here: dict[str, list[tuple[str, str, str]]] = {}
+        days: dict[Variable, tuple[str, str]] = {}
+        for subject, p, o in triples:
+            if p in joins:
+                joined.add(o)
+            if p == RDF.type and o in classes:
+                here.setdefault(classes[o], [])
+                subjects.setdefault(classes[o], set()).add(subject)
+            elif p in by_property:
+                table, column = by_property[p]
+                here.setdefault(table, [])
+                subjects.setdefault(table, set()).add(subject)
+                if column in dated[table]:
+                    if isinstance(o, Variable):
+                        days[o] = bound[o] = (table, column)
+                    elif isinstance(o, Literal):
+                        here[table].append((column, "=", str(o)))
+        for var, op, value in held:
+            if var in days:
+                table, column = days[var]
+                here[table].append((column, op, value))
+        for table, bounds in here.items():
+            asked.setdefault(table, []).append(tuple(bounds) or None)
+    derived: dict[Variable, set[Variable]] = {}
+    grouped: set[Variable] = set()
+    filtered: set[Variable] = set()
+    for node in _nodes(algebra):
+        if node.name == "Extend":
+            derived.setdefault(node["var"], set()).update(_variables(node["expr"]))
+        elif node.name == "Group" and node.get("expr"):
+            grouped |= _variables(node["expr"])
+        elif node.name in ("Filter", "LeftJoin") and node.get("expr") is not None:
+            filtered |= _variables(node["expr"])
+    reached, todo = set(grouped), list(grouped)
+    while todo:
+        for w in derived.get(todo.pop(), ()):
+            if w not in reached:
+                reached.add(w)
+                todo.append(w)
+    grains: dict[str, set[str]] = {}
+    for v in reached:
+        if v in bound:
+            grains.setdefault(bound[v][0], set()).add(bound[v][1])
+    # A table read in more than one place is bounded only where each place is, alike.
+    # (The union of the places' bounds would be safe too and prune more; no live
+    # question has needed it.)
+    widened = set(filtered)
+    for var, made in derived.items():
+        if var in filtered:
+            widened |= made
+    compared = {bound[v][0] for v in widened if v in bound} | {
+        t for t, found_ in asked.items() if any(f for f in found_)
+    }
+    return {
+        t: TableAsk(
+            t,
+            found_[0] if len(set(found_)) == 1 else None,
+            tuple(sorted(grains.get(t, ()))),
+            t in compared,
+            bool(subjects.get(t, set()) & joined),
+        )
+        for t, found_ in sorted(asked.items())
+    }
+
+
+def rule_notes(snapshot: KnowledgeSnapshot, tables: Iterable[TableKnowledge]) -> list[str]:
+    """What an answer reading `tables`' rows views left out, as the compiler says it: each
+    rule the person may see, and that one they may not was applied."""
+    said: list[Note] = []
+
+    def add(one: Note) -> None:
+        if one not in said:
+            said.append(one)
+
+    for table in tables:
+        rules = row_rules(snapshot, table)
+        for c, hidden in rules.own:
+            if not hidden:
+                add(note("rows.excluded", column=c.label or c.name, value=c.excludes_rows_when))
+        for inherited in rules.inherited:
+            if inherited.hidden:
+                continue
+            for parent in inherited.marks:
+                rule = ", ".join(
+                    f"{c.label or c.name} = {c.excludes_rows_when}" for c in entity_rules(parent)
+                )
+                add(note("rows.inherited", table=parent.label or parent.name, rule=rule))
+        if rules.hidden:
+            add(note("rows.hidden_rule"))
+    return texts(said)
 
 
 class TranslationError(ValueError):

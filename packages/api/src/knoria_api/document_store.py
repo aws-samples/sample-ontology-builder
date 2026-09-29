@@ -4,6 +4,7 @@ Everything of a document lives in the documents bucket under its prefix (not in 
 knowledge's artifacts, which are never deleted), so deleting a document deletes it.
 """
 
+import builtins
 from typing import Any, Protocol
 
 import boto3
@@ -67,7 +68,7 @@ def outline_key(project_id: str, document_id: str) -> str:
 class DocumentRepository(Protocol):
     def put(self, document: Document) -> None: ...
     def get(self, project_id: str, document_id: str) -> Document | None: ...
-    def list(self, project_id: str) -> list[Document]:
+    def list(self, project_id: str) -> builtins.list[Document]:
         """Newest first."""
 
     def delete(self, project_id: str, document_id: str) -> None: ...
@@ -85,7 +86,7 @@ class InMemoryDocumentRepository:
     def get(self, project_id: str, document_id: str) -> Document | None:
         return self._items.get((project_id, document_id))
 
-    def list(self, project_id: str) -> list[Document]:
+    def list(self, project_id: str) -> builtins.list[Document]:
         mine = [d for (p, _), d in self._items.items() if p == project_id]
         return sorted(mine, key=lambda d: d.uploaded_at, reverse=True)
 
@@ -123,12 +124,12 @@ class DynamoDocumentRepository:
         item = self._table.get_item(Key=self._key(project_id, document_id)).get("Item")
         return self._read(item) if item else None
 
-    def list(self, project_id: str) -> list[Document]:
+    def list(self, project_id: str) -> builtins.list[Document]:
         query: dict[str, Any] = {
             "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
             & Key("SK").begins_with("DOCUMENT#"),
         }
-        found: list[Document] = []
+        found: builtins.list[Document] = []
         while True:
             page = self._table.query(**query)
             found += [self._read(i) for i in page["Items"]]

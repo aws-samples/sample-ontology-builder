@@ -17,14 +17,17 @@ its query results live in the customer's own location.
 """
 
 import contextlib
+import hashlib
+import json
 import logging
 import re
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, Protocol
 
 import boto3
-from boto3.dynamodb.conditions import Key
+from boto3.dynamodb.conditions import Attr, Key
 
 from knoria_api import lambdas
 from knoria_api.analysis_store import AnalysisRepository
@@ -133,6 +136,30 @@ class Prefixes(Protocol):
     def delete_prefix(self, prefix: str) -> Removed | None:
         """Everything under `prefix`, gone; what was removed, where it is counted."""
 
+    def any(self, prefix: str) -> bool:
+        """Whether anything is under `prefix`, an old version or a delete marker too."""
+
+
+@dataclass(frozen=True)
+class Deleting:
+    """A project its owner deleted whose record is still there: since when, and how
+    often a re-drive tried to erase it."""
+
+    project_id: str
+    since: datetime
+    attempts: int = 0
+
+
+@dataclass(frozen=True)
+class Tombstone:
+    """What stays of an erased project (SK ERASED, beside nothing else): when it was
+    erased, and when a write that landed after the erasure was last erased again. No
+    name, nothing of its content. Every other reader sees no META, and so no project."""
+
+    project_id: str
+    erased_at: datetime
+    late_at: datetime | None = None
+
 
 class Records(Protocol):
     def state(self, project_id: str) -> State:
@@ -140,6 +167,21 @@ class Records(Protocol):
 
     def erase(self, project_id: str) -> int:
         """Every record of the project, its own last; how many there were."""
+
+    def deleting(self) -> list[Deleting]:
+        """Every project in the deleting state."""
+
+    def tried(self, project_id: str, error: str) -> None:
+        """A re-drive's erasure of it failed, with the error."""
+
+    def tombstones(self) -> list[Tombstone]:
+        """Every erased project's tombstone."""
+
+    def items(self, project_id: str) -> int:
+        """How many records of the project there are beside its tombstone (up to 2)."""
+
+    def forget(self, project_id: str) -> None:
+        """Its tombstone, gone: nothing was written after the erasure for long enough."""
 
 
 def busy_with(
@@ -150,6 +192,9 @@ def busy_with(
 ) -> str:
     """What is still running in the project, in words; empty when nothing is."""
     for source in sources.list(project_id):
+        if source.status == "importing":
+            # An import writes the source's tables and catalog, and a run, after it.
+            return f"'{source.name}' 파일을 가져오는 중입니다."
         if any(run.status == "running" for run in analyses.list(project_id, source.id)):
             return f"'{source.name}' 분석이 진행 중입니다."
     for document in documents.list(project_id):
@@ -174,6 +219,11 @@ class ProjectEraser:
     shared_results: SharedQueryResults | None = None
     # Drops the project's named graphs, given its documents; none without a graph.
     drop_graphs: Callable[[str, list[str]], None] | None = None
+    # Every CSV Glue database by the project its knoria_project parameter names: a
+    # database a late import made again is found with no record left to name it.
+    glue_projects: Callable[[], dict[str, list[str]]] | None = None
+    # How many named graphs the project has (the graph loader counts them).
+    count_graphs: Callable[[str], int] | None = None
 
     def erase(self, project_id: str) -> list[str]:
         """What was removed, a line each (the worker's eraser serves many projects)."""
@@ -191,7 +241,8 @@ class ProjectEraser:
         csv = {s.id for s in self.sources.list(project_id) if s.kind == "csv_upload"}
         if self.lake_sources:
             csv |= set(self.lake_sources(project_id))
-        databases = sorted(glue_database_for(s) for s in csv)
+        named = self.glue_projects().get(project_id, []) if self.glue_projects else []
+        databases = sorted({glue_database_for(s) for s in csv} | set(named))
         note(f"project {project_id} ({state})")
         if self.drop_graphs:
             self.drop_graphs(project_id, documents)
@@ -209,6 +260,18 @@ class ProjectEraser:
             note(f"files: {prefix}" + (f" {removed}" if removed else ""))
         note(f"records: {self.records.erase(project_id)}")
         return lines
+
+    def left(self, project_id: str, *, glue: dict[str, list[str]], graphs: bool) -> dict[str, int]:
+        """What of an erased project is there again (written after its erasure), by
+        kind, the kinds with any: records, files, Glue databases, and (with `graphs`)
+        named graphs."""
+        found = {
+            "records": self.records.items(project_id),
+            "files": sum(store.any(folder(parent, project_id)) for store, parent in self.files),
+            "glue": len(glue.get(project_id, [])),
+            "graphs": self.count_graphs(project_id) if graphs and self.count_graphs else 0,
+        }
+        return {kind: n for kind, n in found.items() if n}
 
 
 def meta_state(item: dict[str, Any] | None) -> State:
@@ -241,8 +304,80 @@ class DynamoRecords:
             if "LastEvaluatedKey" not in page:
                 break
             query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
-        delete_keys(self._table, keys)
-        return len(keys)
+        kept = [k for k in keys if k["SK"] != ERASED]
+        delete_keys(self._table, kept)
+        # The tombstone after everything else: its first erasure's time kept; erased
+        # again (a write landed after it), when.
+        now = datetime.now(UTC).isoformat()
+        again = len(kept) < len(keys)
+        self._table.update_item(
+            Key={"PK": pk, "SK": ERASED},
+            UpdateExpression="SET erased_at = if_not_exists(erased_at, :now)"
+            + (", late_at = :now" if again else ""),
+            ExpressionAttributeValues={":now": now},
+        )
+        return len(kept)
+
+    def tombstones(self) -> list[Tombstone]:
+        scan: dict[str, Any] = {
+            "FilterExpression": Attr("SK").eq(ERASED),
+            "ProjectionExpression": "PK, erased_at, late_at",
+        }
+        found = []
+        while True:
+            page = self._table.scan(**scan)
+            found += [
+                Tombstone(
+                    item["PK"].removeprefix("PROJECT#"),
+                    datetime.fromisoformat(item["erased_at"]),
+                    datetime.fromisoformat(item["late_at"]) if item.get("late_at") else None,
+                )
+                for item in page["Items"]
+            ]
+            if "LastEvaluatedKey" not in page:
+                return found
+            scan["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+    def items(self, project_id: str) -> int:
+        page = self._table.query(
+            KeyConditionExpression=Key("PK").eq(f"PROJECT#{checked(project_id)}"),
+            ProjectionExpression="SK",
+            Limit=3,
+        )
+        return min(sum(1 for i in page["Items"] if i["SK"] != ERASED), 2)
+
+    def forget(self, project_id: str) -> None:
+        self._table.delete_item(Key={"PK": f"PROJECT#{checked(project_id)}", "SK": ERASED})
+
+    def deleting(self) -> list[Deleting]:
+        # The whole table, for now (hundreds of items): a sparse index on deleting_at is
+        # the way once it is large.
+        scan: dict[str, Any] = {
+            "FilterExpression": Attr("SK").eq("META") & Attr("deleting_at").exists(),
+            "ProjectionExpression": "PK, deleting_at, erase_attempts",
+        }
+        found = []
+        while True:
+            page = self._table.scan(**scan)
+            found += [
+                Deleting(
+                    item["PK"].removeprefix("PROJECT#"),
+                    datetime.fromisoformat(item["deleting_at"]),
+                    int(item.get("erase_attempts", 0)),
+                )
+                for item in page["Items"]
+            ]
+            if "LastEvaluatedKey" not in page:
+                return found
+            scan["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+    def tried(self, project_id: str, error: str) -> None:
+        self._table.update_item(
+            Key={"PK": f"PROJECT#{checked(project_id)}", "SK": "META"},
+            UpdateExpression="ADD erase_attempts :one SET erase_error = :error",
+            ExpressionAttributeValues={":one": 1, ":error": error[:500]},
+            ConditionExpression="attribute_exists(deleting_at)",
+        )
 
 
 def delete_keys(table: Any, keys: list[dict[str, str]]) -> None:
@@ -274,6 +409,10 @@ class S3Prefixes:
                         yield ObjectVersion(
                             o["Key"], o.get("VersionId") or "null", o.get("Size", 0), marker
                         )
+
+    def any(self, prefix: str) -> bool:
+        page = self._s3.list_object_versions(Bucket=self.bucket, Prefix=prefix, MaxKeys=1)
+        return bool(page.get("Versions") or page.get("DeleteMarkers"))
 
     def children(self, parent: str) -> list[str]:
         """The names of the folders directly under `parent`, old versions counted."""
@@ -430,6 +569,32 @@ def glue_dropper(client: Any = None) -> Callable[[str], list[str]]:
     return drop
 
 
+def glue_projects(client: Any = None) -> Callable[[], dict[str, list[str]]]:
+    """Every knoria_* Glue database by the project its knoria_project parameter names
+    (csv_warehouse.ensure_database writes it)."""
+    glue = client or boto3.client("glue")
+
+    def listed() -> dict[str, list[str]]:
+        found: dict[str, list[str]] = {}
+        for page in glue.get_paginator("get_databases").paginate():
+            for database in page["DatabaseList"]:
+                owner = database.get("Parameters", {}).get("knoria_project")
+                if database["Name"].startswith("knoria_") and owner:
+                    found.setdefault(owner, []).append(database["Name"])
+        return found
+
+    return listed
+
+
+def graph_counter(function_name: str) -> Callable[[str], int]:
+    """How many named graphs of the project the graph loader finds (it only reads)."""
+
+    def count(project_id: str) -> int:
+        return int(lambdas.call(function_name, {"project_id": project_id, "count": True})["graphs"])
+
+    return count
+
+
 def graph_dropper(function_name: str) -> Callable[[str, list[str]], None]:
     """The graph lives in its VPC: the graph loader drops the project's named graphs."""
 
@@ -441,6 +606,121 @@ def graph_dropper(function_name: str) -> Callable[[str, list[str]], None]:
 
 class EraseStarter(Protocol):
     def start(self, project_id: str) -> None: ...
+
+
+# A project its owner deleted whose erasure has not ended (its start was lost, or it
+# stopped): erased again once it has been deleting this long, longer than an erasure
+# lives (the worker's 900 s), a few of the oldest a sweep. A sweep starts no erasure
+# with less than REDRIVE_ROOM_S of its own time left; one the worker's timeout cuts
+# short is erased again by the next, erasing being safe to run again.
+REDRIVE_AFTER = timedelta(minutes=20)
+REDRIVE_MOST = 3
+REDRIVE_ROOM_S = 300
+# Tried this often and still there: said so each sweep (no alarm), and tried again.
+STUCK_AFTER = 5
+RedriveMode = Literal["off", "dry_run", "on"]
+# An erased project's tombstone (its SK): kept while a write may still land after the
+# erasure, and forgotten once none has for TOMBSTONE_KEPT.
+ERASED = "ERASED"
+TOMBSTONE_KEPT = timedelta(days=30)
+# A graph load reads its Turtle from the project's folder before it writes: a late graph
+# comes with a late file, except a load that read its file before the erasure and wrote
+# after it. The graph loader lives 10 minutes; the graphs are counted for this long.
+GRAPH_WATCH = timedelta(hours=1)
+
+
+def redrive(
+    eraser: ProjectEraser,
+    *,
+    mode: RedriveMode,
+    now: datetime,
+    remaining_s: Callable[[], float],
+) -> list[dict[str, Any]]:
+    """Erase again the projects left deleting (Deleting) past REDRIVE_AFTER, oldest
+    first, at most REDRIVE_MOST, within the sweep's time. dry_run erases nothing and
+    says, of each, what an erasure would find. A line each, logged."""
+    if mode == "off":
+        return []
+    due = sorted(
+        (d for d in eraser.records.deleting() if now - d.since >= REDRIVE_AFTER),
+        key=lambda d: d.since,
+    )
+    lines: list[dict[str, Any]] = []
+    for found in due[:REDRIVE_MOST]:
+        if remaining_s() < REDRIVE_ROOM_S:
+            log.info("project.erase_redrive %s", json.dumps({"stopped": "time", "left": len(due)}))
+            break
+        line: dict[str, Any] = {
+            "project_hash": _hash(found.project_id),
+            "deleting_min": int((now - found.since).total_seconds() // 60),
+            "attempts": found.attempts,
+            "mode": mode,
+        }
+        if mode == "dry_run":
+            line["documents"] = len(eraser.documents.list(found.project_id))
+            line["sources"] = len(eraser.sources.list(found.project_id))
+        else:
+            try:
+                eraser.erase(found.project_id)
+                line["ok"] = True
+            except Exception as error:
+                log.exception("project re-erase failed")
+                eraser.records.tried(found.project_id, f"{type(error).__name__}: {error}")
+                line |= {"ok": False, "error": type(error).__name__}
+                if found.attempts + 1 >= STUCK_AFTER:
+                    log.warning("project.erase_stuck %s", json.dumps(line, sort_keys=True))
+        log.info("project.erase_redrive %s", json.dumps(line, sort_keys=True))
+        lines.append(line)
+    return lines + _late_writes(eraser, mode, now, remaining_s, REDRIVE_MOST - len(lines))
+
+
+def _hash(project_id: str) -> str:
+    return hashlib.sha256(project_id.encode()).hexdigest()[:12]
+
+
+def _late_writes(
+    eraser: ProjectEraser,
+    mode: RedriveMode,
+    now: datetime,
+    remaining_s: Callable[[], float],
+    most: int,
+) -> list[dict[str, Any]]:
+    """The erased projects (Tombstone) that something was written to after their
+    erasure: erased again, `most` at most; those that nothing was written to for
+    TOMBSTONE_KEPT: their tombstone forgotten. Graphs are counted while a load that read
+    its Turtle before the erasure may still be writing (GRAPH_WATCH): after it, a late
+    graph comes with a late file under the project's folder, which is found."""
+    lines: list[dict[str, Any]] = []
+    erased = 0
+    glue = eraser.glue_projects() if eraser.glue_projects else {}
+    for tomb in sorted(eraser.records.tombstones(), key=lambda t: t.late_at or t.erased_at):
+        if remaining_s() < REDRIVE_ROOM_S:
+            break
+        found = eraser.left(tomb.project_id, glue=glue, graphs=now - tomb.erased_at < GRAPH_WATCH)
+        quiet = now - (tomb.late_at or tomb.erased_at) > TOMBSTONE_KEPT
+        if not found and not quiet:
+            continue
+        line: dict[str, Any] = {"project_hash": _hash(tomb.project_id), "mode": mode}
+        if found:
+            if erased >= most:
+                continue
+            erased += 1
+            line |= {"late": found}
+            if mode == "on":
+                try:
+                    eraser.erase(tomb.project_id)
+                    line["ok"] = True
+                except Exception as error:
+                    log.exception("project late re-erase failed")
+                    line |= {"ok": False, "error": type(error).__name__}
+            log.warning("project.late_write_erased %s", json.dumps(line, sort_keys=True))
+        else:
+            line["tombstone"] = "forgotten"
+            if mode == "on":
+                eraser.records.forget(tomb.project_id)
+            log.info("project.erase_redrive %s", json.dumps(line, sort_keys=True))
+        lines.append(line)
+    return lines
 
 
 class LambdaEraseStarter:
@@ -467,12 +747,42 @@ class InMemoryRecords:
 
     def __init__(self, projects: ProjectRepository) -> None:
         self._projects = projects
+        self.attempts: dict[str, int] = {}
+        self.errors: dict[str, str] = {}
+        self.erased: dict[str, Tombstone] = {}
+        # Records a test writes after the erasure, by project.
+        self.late: dict[str, int] = {}
 
     def state(self, project_id: str) -> State:
-        if self._projects.get(project_id) is None:
-            return "gone"
-        return "deleting" if self._projects.closed(project_id) else "active"
+        if self._projects.closed(project_id):
+            return "deleting"
+        return "gone" if self._projects.get(project_id) is None else "active"
 
     def erase(self, project_id: str) -> int:
         self._projects.forget(project_id)
+        now = datetime.now(UTC)
+        before = self.erased.get(project_id)
+        late = before is not None and self.late.pop(project_id, 0) > 0
+        self.erased[project_id] = Tombstone(
+            project_id, before.erased_at if before else now, now if late else None
+        )
         return 1
+
+    def tombstones(self) -> list[Tombstone]:
+        return list(self.erased.values())
+
+    def items(self, project_id: str) -> int:
+        return min(self.late.get(project_id, 0), 2)
+
+    def forget(self, project_id: str) -> None:
+        self.erased.pop(project_id, None)
+
+    def deleting(self) -> list[Deleting]:
+        return [
+            Deleting(p, since, self.attempts.get(p, 0))
+            for p, since in self._projects.closed_since().items()  # type: ignore[attr-defined]
+        ]
+
+    def tried(self, project_id: str, error: str) -> None:
+        self.attempts[project_id] = self.attempts.get(project_id, 0) + 1
+        self.errors[project_id] = error

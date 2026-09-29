@@ -23,6 +23,7 @@
     uv run python scripts/knoria_ops.py golden-capture <project_id>... --out <capture.jsonl>
     uv run python scripts/knoria_ops.py document <project_id> <file> [--by <sub>]
     uv run python scripts/knoria_ops.py csp-reports [--hours 24]   # read-only: Logs Insights
+    uv run python scripts/knoria_ops.py shadow-report [--hours 24] # read-only: plan beside phase 1
     uv run python scripts/knoria_ops.py leftovers [--out docs/local/deletion-dryrun-<date>.txt]
     uv run python scripts/knoria_ops.py delete-leftovers --from <dry-run .txt|.json> [--confirm]
 
@@ -42,9 +43,10 @@ the active one while evaluate/probe --version read the candidate. promote makes 
 and keeps the version it replaced, which promoting again rolls back to; it refuses when a
 version was published since the candidate was made (republish its run first), unless
 --force. discard marks it discarded; its files stay. compare-versions scores the active
-version's evaluation and the candidate's under one condition (Ontop excluded: a candidate
-is evaluated without it), from report files or their S3 keys; promote --compare keeps that
-comparison, its condition included, in the promotion record.
+version's evaluation and the candidate's under one condition (the paths both ran for
+every case, Ontop among them: it serves a candidate's mapping too), from report files or
+their S3 keys; promote --compare keeps that comparison, its condition included, in the
+promotion record.
 
 An evaluation case is one JSON line: {"id", "question", "gold_sql", "gold_by", "as_of",
 "tags", "notes"} (docs/EVALUATION.md). A case without gold_sql is listed, not scored.
@@ -59,13 +61,18 @@ import os
 import subprocess
 import sys
 import time
+from typing import TYPE_CHECKING, Any
 
 import boto3
 from botocore.config import Config
 
+if TYPE_CHECKING:
+    from knoria_api.knowledge_store import KnowledgeVersion
+
 
 def deployed_function(prefix: str) -> str:
     resources = boto3.client("cloudformation").describe_stack_resources(StackName="Knoria-App")
+    function: str
     [function] = [
         r["PhysicalResourceId"]
         for r in resources["StackResources"]
@@ -75,13 +82,13 @@ def deployed_function(prefix: str) -> str:
     return function
 
 
-def invoke(function: str, payload: dict) -> dict:
+def invoke(function: str, payload: dict[str, Any]) -> dict[str, Any]:
     # A synchronous run lasts up to the worker's 15 minutes; a retry would start it again.
     config = Config(read_timeout=900, retries={"total_max_attempts": 1})
     response = boto3.client("lambda", config=config).invoke(
         FunctionName=function, Payload=json.dumps(payload).encode()
     )
-    body = json.loads(response["Payload"].read())
+    body: dict[str, Any] = json.loads(response["Payload"].read())
     if "FunctionError" in response:
         sys.exit(f"{function} failed: {body}")
     return body
@@ -95,11 +102,11 @@ def load_deployed_settings() -> None:
     os.environ.update({k: v for k, v in env.items() if k.startswith("KNORIA_")})
 
 
-def _mark(value) -> str:
+def _mark(value: object) -> str:
     return "-" if value is None else ("=" if value else "X")
 
 
-def version_line(v, status: str) -> str:
+def version_line(v: KnowledgeVersion, status: str) -> str:
     """A knowledge version as `versions` lists it, with its last decision when it has one."""
     last = v.decisions[-1] if v.decisions else None
     said = f"  {last.action} by {last.by} {last.at:%Y-%m-%d %H:%M}: {last.reason}" if last else ""
@@ -111,7 +118,49 @@ def version_line(v, status: str) -> str:
     )
 
 
-def replay_lines(report: dict) -> str:
+def shadow_entries(lines: list[str]) -> list[dict[str, Any]]:
+    """The plan shadow's log lines (query/plan/shadow.py) as their JSON, others dropped."""
+    found = []
+    for raw in lines:
+        try:
+            message = json.loads(raw).get("message", "")
+        except ValueError:
+            message = raw
+        if isinstance(message, str) and message.startswith("plan.shadow "):
+            found.append(json.loads(message.removeprefix("plan.shadow ")))
+    return found
+
+
+def shadow_summary(entries: list[dict[str, Any]]) -> list[str]:
+    """What the plan did beside phase 1, once per spec (its latest line): by shape, the
+    same SQL or another; and what it did not plan, refused or crashed on."""
+    latest = {e["spec_hash"]: e for e in entries}
+    lines = [f"specs {len(latest)} (lines {len(entries)})"]
+    planned: dict[str, dict[str, int]] = {}
+    missed: dict[str, int] = {}
+    for e in latest.values():
+        code = e.get("plan_code")
+        if code == "plan.unplanned":
+            key = f"unplanned {e.get('plan_field')}"
+        elif code == "plan.crash":
+            key = f"crash {e.get('plan_error')}"
+        elif code:
+            key = f"refused {code}"
+        else:
+            shape = "+".join(e.get("shapes") or ["?"])
+            kind = "same SQL" if e.get("sql_equal") else "other SQL"
+            planned.setdefault(shape, {}).setdefault(kind, 0)
+            planned[shape][kind] += 1
+            continue
+        missed[key] = missed.get(key, 0) + 1
+    for shape, kinds in sorted(planned.items()):
+        lines.append(f"  {shape}: " + ", ".join(f"{n} {k}" for k, n in sorted(kinds.items())))
+    for key, n in sorted(missed.items(), key=lambda x: -x[1]):
+        lines.append(f"  {key}: {n}")
+    return lines
+
+
+def replay_lines(report: dict[str, Any]) -> str:
     """A replay per case: spec hash, SQL and result as recorded (= same, X differs, -
     unknown), the gold now, and what it scanned."""
     lines = ["spec sql result gold pin | id                         status          bytes"]
@@ -208,7 +257,7 @@ def leftover_command(args: argparse.Namespace) -> None:
     graph = settings.graph_loader_function_name
     with open(args.log, "a", encoding="utf-8") as log:
 
-        def write(line: dict) -> None:
+        def write(line: dict[str, Any]) -> None:
             log.write(json.dumps(line, ensure_ascii=False) + "\n")
             log.flush()
             print(line)
@@ -230,6 +279,7 @@ def leftover_command(args: argparse.Namespace) -> None:
 
 def deployed_log_group(prefix: str) -> str:
     resources = boto3.client("cloudformation").describe_stack_resources(StackName="Knoria-App")
+    group: str
     [group] = [
         r["PhysicalResourceId"]
         for r in resources["StackResources"]
@@ -347,6 +397,8 @@ def main() -> None:
     differ.add_argument("project_id")
     differ.add_argument("before", type=int)
     differ.add_argument("after", type=int)
+    shadow = commands.add_parser("shadow-report")
+    shadow.add_argument("--hours", type=float, default=24)
     csp = commands.add_parser("csp-reports")
     csp.add_argument("--hours", type=float, default=24)
     csp.add_argument("--top", type=int, default=15)
@@ -355,8 +407,8 @@ def main() -> None:
     if args.command == "replay":
         from knoria_api.replay import cases_of
 
-        with open(args.report, encoding="utf-8") as found:
-            recorded = json.load(found)
+        with open(args.report, encoding="utf-8") as opened:
+            recorded = json.load(opened)
         gold = {}
         if args.cases:
             with open(args.cases, encoding="utf-8") as lines:
@@ -401,6 +453,19 @@ def main() -> None:
         print(json.dumps(decided, ensure_ascii=False, indent=1))
         return
 
+    if args.command == "shadow-report":
+        # The plan compiler beside phase 1 (KNORIA_PLAN_SHADOW): read only, digests and codes.
+        logs = boto3.client("logs")
+        group = deployed_log_group("AnalysisWorkerLogs")
+        since = int((time.time() - args.hours * 3600) * 1000)
+        raw: list[str] = []
+        for page in logs.get_paginator("filter_log_events").paginate(
+            logGroupName=group, startTime=since, filterPattern='"plan.shadow"'
+        ):
+            raw += [e["message"] for e in page["events"]]
+        print("\n".join(shadow_summary(shadow_entries(raw))))
+        return
+
     if args.command == "csp-reports":
         # CSP violations browsers reported (csp_reports.py): how many, and what was blocked.
         group = deployed_log_group("ApiLogs")
@@ -431,8 +496,8 @@ def main() -> None:
     if args.command == "gold-sheet":
         # Questions for the customer's data team to write gold SQL for: one line each, the
         # gold empty. Read from a list of cases, {"cases": [...]}, or JSON lines.
-        with open(args.questions, encoding="utf-8") as found:
-            text = found.read()
+        with open(args.questions, encoding="utf-8") as opened:
+            text = opened.read()
         try:
             loaded = json.loads(text)
             cases = loaded["cases"] if isinstance(loaded, dict) else loaded
@@ -485,7 +550,7 @@ def main() -> None:
                 json.dump(report, out, ensure_ascii=False, indent=1)
 
         # Columns: QuerySpec, Ontop, direct SQL, each on its own; then the cascade.
-        def mark(found):
+        def mark(found: dict[str, Any] | None) -> str:
             return ("O" if found["match"] else "X") if found else " "
 
         print("S O D | cascade      id")
@@ -546,9 +611,12 @@ def main() -> None:
         import uuid
         from datetime import UTC, datetime
 
+        from knoria_api.artifacts import S3ArtifactStore
         from knoria_api.question_store import DynamoQuestionRepository, Question
 
-        questions = DynamoQuestionRepository(settings.table_name)
+        questions = DynamoQuestionRepository(
+            settings.table_name, S3ArtifactStore(settings.artifact_bucket)
+        )
         worker = deployed_function("AnalysisWorker")
         for text in args.questions:
             now = datetime.now(UTC)
@@ -566,6 +634,7 @@ def main() -> None:
                 worker, {"action": "ask", "project_id": args.project_id, "question_id": question.id}
             )
             answered = questions.get(args.project_id, question.id)
+            assert answered is not None  # put above
             print(json.dumps(answered.model_dump(mode="json"), ensure_ascii=False, indent=1))
         return
 
@@ -575,8 +644,8 @@ def main() -> None:
         if args.version is not None:
             event["version"] = args.version
         if args.reuse:
-            with open(args.reuse, encoding="utf-8") as before:
-                shapes = json.load(before)["shapes"]
+            with open(args.reuse, encoding="utf-8") as reused:
+                shapes = json.load(reused)["shapes"]
             event["questions"] = {s["shape"]: s["question"] for s in shapes if s["question"]}
         report = invoke(deployed_function("AnalysisWorker"), event)
         if args.out:
@@ -598,7 +667,7 @@ def main() -> None:
 
         artifacts = S3ArtifactStore(settings.artifact_bucket)
 
-        def report(where: str) -> EvaluationReport:
+        def read_report(where: str) -> EvaluationReport:
             if os.path.exists(where):
                 with open(where, encoding="utf-8") as found:
                     text = found.read()
@@ -607,8 +676,8 @@ def main() -> None:
             return EvaluationReport.model_validate_json(text, context=STORED)
 
         compared = compare_reports(
-            report(args.active_report),
-            report(args.candidate_report),
+            read_report(args.active_report),
+            read_report(args.candidate_report),
             active_key=args.active_report,
             candidate_key=args.candidate_report,
         )
@@ -627,7 +696,8 @@ def main() -> None:
             load_snapshot,
             version_status,
         )
-        from knoria_core.knowledge.diff import diff_versions, render
+        from knoria_core.knowledge.diff import diff_versions
+        from knoria_core.knowledge.diff import render as render_diff
 
         knowledge = DynamoKnowledgeRepository(settings.table_name)
         artifacts = S3ArtifactStore(settings.artifact_bucket)
@@ -642,13 +712,13 @@ def main() -> None:
             if version is None:
                 sys.exit(f"no knowledge v{number}")
             snapshot = load_snapshot(artifacts, version)
-            sources = {t.source_id for t in snapshot.tables}
+            source_ids = {t.source_id for t in snapshot.tables}
             measured = measured_relationships(
-                artifacts, args.project_id, sources, snapshot.analysis_runs
+                artifacts, args.project_id, source_ids, snapshot.analysis_runs
             )
             snapshots.append((snapshot, measured))
         (before, measured_before), (after, measured_after) = snapshots
-        print("\n".join(render(diff_versions(before, after, measured_before, measured_after))))
+        print("\n".join(render_diff(diff_versions(before, after, measured_before, measured_after))))
         return
 
     if args.command == "golden-capture":
@@ -661,12 +731,12 @@ def main() -> None:
 
         knowledge = DynamoKnowledgeRepository(settings.table_name)
         artifacts = S3ArtifactStore(settings.artifact_bucket)
-        questions = DynamoQuestionRepository(settings.table_name)
+        questions = DynamoQuestionRepository(settings.table_name, artifacts)
         written = 0
         with open(args.out, "w", encoding="utf-8") as out:
             for project in args.projects:
                 versions = {v.version: v for v in knowledge.list(project)}
-                snapshots: dict[int, dict] = {}
+                dumped: dict[int, dict[str, Any]] = {}
 
                 found = [
                     (q.answer.knowledge_version, q.answer.spec)
@@ -685,13 +755,13 @@ def main() -> None:
                 for version, spec in found:
                     if version not in versions:
                         continue
-                    if version not in snapshots:
+                    if version not in dumped:
                         loaded = load_snapshot(artifacts, versions[version])
-                        snapshots[version] = loaded.model_dump(mode="json")
-                    snapshot = snapshots[version]
+                        dumped[version] = loaded.model_dump(mode="json")
                     body = spec if isinstance(spec, dict) else spec.model_dump(mode="json")
                     out.write(
-                        json.dumps({"snapshot": snapshot, "spec": body}, ensure_ascii=False) + "\n"
+                        json.dumps({"snapshot": dumped[version], "spec": body}, ensure_ascii=False)
+                        + "\n"
                     )
                     written += 1
         print(f"{written} specs -> {args.out}")
@@ -711,6 +781,8 @@ def main() -> None:
         artifacts = S3ArtifactStore(settings.artifact_bucket)
         changes = DynamoChangeRepository(settings.table_name)
         active = knowledge.active(args.project_id)
+        if active is None:
+            sys.exit(f"{args.project_id} has no active knowledge version")
         snapshot = load_snapshot(artifacts, active)
         metric = next(m for m in snapshot.metrics if m.id == args.metric)
         if metric.proposed is None:
@@ -737,22 +809,25 @@ def main() -> None:
 
     if args.command == "fallthroughs":
         # The questions the QuerySpec passed on, gathered by why: what it should learn next.
-        from knoria_api.fallthroughs import report
+        from knoria_api.artifacts import S3ArtifactStore
+        from knoria_api.fallthroughs import report as fallthrough_report
         from knoria_api.question_store import DynamoQuestionRepository
         from knoria_core.query.shapes import merge_shapes
 
-        def merge(shapes):
+        def merge(shapes: list[str]) -> dict[str, str]:
             return merge_shapes(shapes, boto3.client("bedrock-runtime"), settings.llm_model_id)
 
-        found = report(
-            DynamoQuestionRepository(settings.table_name).list(args.project_id, 500),
+        fallthroughs = fallthrough_report(
+            DynamoQuestionRepository(
+                settings.table_name, S3ArtifactStore(settings.artifact_bucket)
+            ).list(args.project_id, 500),
             merge=merge if args.merge else None,
         )
-        print(f"{found.passed_on} of the last {found.asked} questions were passed on")
-        for group in found.groups:
-            answered = ", ".join(f"{k or 'none'} {v}" for k, v in group.answered_by.items())
-            print(f"{group.count:>4}  {group.kind:<14} {group.name or '-'}  ({answered})")
-            for example in group.examples[:3]:
+        print(f"{fallthroughs.passed_on} of the last {fallthroughs.asked} questions were passed on")
+        for gathered in fallthroughs.groups:
+            answered = ", ".join(f"{k or 'none'} {v}" for k, v in gathered.answered_by.items())
+            print(f"{gathered.count:>4}  {gathered.kind:<14} {gathered.name or '-'}  ({answered})")
+            for example in gathered.examples[:3]:
                 print(f"        {example.question}")
         return
 
@@ -774,33 +849,34 @@ def main() -> None:
         documents = DynamoDocumentRepository(settings.table_name)
         path = Path(args.file)
         now = datetime.now(UTC)
-        body = path.read_bytes()
+        content = path.read_bytes()
         record = Document(
             id=f"document-{now:%Y%m%d%H%M%S%f}-{uuid.uuid4().hex[:6]}",
             project_id=args.project_id,
             name=path.name,
             media_type=media_type_of(path.name),
-            size=len(body),
+            size=len(content),
             uploaded_by=args.by,
             uploaded_at=now,
             status="processing",
             stage="prepare",
         )
         S3DocumentFiles(settings.document_bucket).write(
-            original_key(record), body, record.media_type
+            original_key(record), content, record.media_type
         )
         documents.put(record)
         StepFunctionsDocumentStarter(settings.document_state_machine_arn).start(record)
         started = time.monotonic()
         while True:
             time.sleep(5)
-            current = documents.get(args.project_id, record.id)
+            uploaded = documents.get(args.project_id, record.id)
+            assert uploaded is not None  # put above
             print(
-                f"{time.monotonic() - started:5.0f}s {current.status} {current.stage}"
-                f" {current.extracted}/{current.segments}"
+                f"{time.monotonic() - started:5.0f}s {uploaded.status} {uploaded.stage}"
+                f" {uploaded.extracted}/{uploaded.segments}"
             )
-            if current.status in {"analyzed", "failed"}:
-                print(record.id, current.error)
+            if uploaded.status in {"analyzed", "failed"}:
+                print(record.id, uploaded.error)
                 return
 
     if args.command == "sources":
@@ -812,18 +888,18 @@ def main() -> None:
         return
 
     if args.command == "analyze":
-        source = sources.get(args.project_id, args.source_id)
-        if source is None:
+        target = sources.get(args.project_id, args.source_id)
+        if target is None:
             sys.exit("source not found")
-        started = start_run(
+        started_run = start_run(
             runs,
             StepFunctionsStarter(settings.analysis_state_machine_arn),
-            source,
+            target,
             settings.analysis_budget_bytes,
             candidate=args.candidate,
         )
-        print("started", started.id, "(candidate)" if args.candidate else "")
-        run_id = started.id
+        print("started", started_run.id, "(candidate)" if args.candidate else "")
+        run_id = started_run.id
         if not args.wait:
             return
     else:
@@ -831,6 +907,8 @@ def main() -> None:
 
     while True:
         current = runs.get(args.project_id, run_id)
+        if current is None:
+            sys.exit(f"no run {run_id}")
         if current.status != "running" or args.command == "run":
             break
         print(f"  {current.stage} … scanned {current.scanned_bytes / 1024**2:.1f} MB", flush=True)

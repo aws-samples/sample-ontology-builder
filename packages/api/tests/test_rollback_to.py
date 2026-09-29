@@ -18,6 +18,8 @@ sys.path.insert(0, str(Path(__file__).parents[3] / "scripts"))
 import rollback_to
 
 TABLE = "knoria-rollback-to"
+# Every version's mapping of the first form, which every release reads.
+FIRST = lambda *_: 1  # noqa: E731
 AT = datetime(2026, 9, 28, tzinfo=UTC)
 
 
@@ -71,6 +73,7 @@ def published(table, project, *, candidates):
             replaces=1,
             candidate=True,
         )
+    return artifacts
 
 
 @pytest.fixture
@@ -98,7 +101,7 @@ def test_every_waiting_candidate_is_discarded_before_the_deploy_runs(table, tree
         deployed.append((where, rollback_to.waiting(table)))
         return 0
 
-    assert rollback_to.rollback("release", tree, table, deploy=deploy) == 0
+    assert rollback_to.rollback("release", tree, table, deploy=deploy, format_of=FIRST) == 0
     assert deployed == [(tree, [])]
     printed = capsys.readouterr().out
     assert "discarded 3 waiting candidate(s)" in printed
@@ -114,7 +117,10 @@ def test_every_waiting_candidate_is_discarded_before_the_deploy_runs(table, tree
 
 def test_a_dry_run_lists_and_changes_nothing(table, tree, capsys):
     published(table, "p1", candidates=1)
-    assert rollback_to.rollback("release", tree, table, dry_run=True, deploy=None) == 0
+    assert (
+        rollback_to.rollback("release", tree, table, dry_run=True, deploy=None, format_of=FIRST)
+        == 0
+    )
     assert "would discard 1" in capsys.readouterr().out
     assert [v.version for v in rollback_to.waiting(table)] == [2]
 
@@ -123,12 +129,14 @@ def test_a_tree_not_at_the_ref_or_not_clean_refuses_before_anything_is_discarded
     published(table, "p1", candidates=1)
     (tree / "stray.txt").write_text("x")
     with pytest.raises(rollback_to.Refused, match="untracked"):
-        rollback_to.rollback("release", tree, table, deploy=lambda _: 0)
+        rollback_to.rollback("release", tree, table, deploy=lambda _: 0, format_of=FIRST)
     (tree / "stray.txt").unlink()
     with pytest.raises(rollback_to.Refused, match="not a commit"):
-        rollback_to.rollback("no-such-ref", tree, table, deploy=lambda _: 0)
+        rollback_to.rollback("no-such-ref", tree, table, deploy=lambda _: 0, format_of=FIRST)
     with pytest.raises(rollback_to.Refused, match="not a checkout"):
-        rollback_to.rollback("release", tree / "missing", table, deploy=lambda _: 0)
+        rollback_to.rollback(
+            "release", tree / "missing", table, deploy=lambda _: 0, format_of=FIRST
+        )
     assert len(rollback_to.waiting(table)) == 1
 
 
@@ -149,7 +157,7 @@ def test_a_running_candidate_analysis_refuses_the_rollback(table, tree):
         )
     )
     with pytest.raises(rollback_to.Refused, match="p1/analysis-1"):
-        rollback_to.rollback("release", tree, table, deploy=lambda _: 0)
+        rollback_to.rollback("release", tree, table, deploy=lambda _: 0, format_of=FIRST)
     assert len(rollback_to.waiting(table)) == 1
 
 
@@ -158,3 +166,131 @@ def test_the_task_runs_the_rollback_script():
 
     tasks = tomllib.loads((Path(__file__).parents[3] / "mise.toml").read_text())["tasks"]
     assert tasks["rollback-to"]["run"] == "uv run python scripts/rollback_to.py"
+
+
+def test_a_release_that_cannot_read_an_active_mapping_is_refused_before_anything(
+    table, tree, capsys
+):
+    """The tree rolled back to says no forms (a release before they were said): it reads
+    the first alone. p1's active version is of the second: its promote is named first."""
+    artifacts = published(table, "p1", candidates=1)
+    knowledge = DynamoKnowledgeRepository(table)
+    later = snapshot("p1", 3, "t3")
+    publish_version(artifacts, knowledge, later, origin="r", applied="a", replaces=1)
+    published(table, "p2", candidates=0)
+    forms = {("p1", 3): 2}
+
+    def format_of(project, version):
+        return forms.get((project, version), 1)
+
+    with pytest.raises(rollback_to.Refused) as refused:
+        rollback_to.rollback("release", tree, table, deploy=lambda _: 0, format_of=format_of)
+    said = str(refused.value)
+    assert "p1 v3 (mapping form 2)" in said and "promote p1 1" in said and "p2" not in said
+    # Nothing touched: the candidate still waits, v3 is still active.
+    assert [v.version for v in rollback_to.waiting(table)] == [2]
+    assert knowledge.active("p1").version == 3
+    # With no earlier version of a form it reads, it says to republish.
+    forms[("p1", 1)] = 2
+    with pytest.raises(rollback_to.Refused, match="republish"):
+        rollback_to.rollback("release", tree, table, deploy=lambda _: 0, format_of=format_of)
+
+
+def test_a_release_that_reads_the_active_mappings_form_rolls_back(table, tree):
+    rows = tree / "packages/core/src/knoria_core/knowledge/ontop_rows.py"
+    rows.parent.mkdir(parents=True)
+    rows.write_text("MAPPING_FORMAT = 2\nREADS_MAPPING_FORMATS = (1, 2)\n")
+    subprocess.run(["git", "-C", str(tree), "add", "."], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(tree),
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "user.name=t",
+            "commit",
+            "-qm",
+            "r2",
+        ],
+        check=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(tree), "tag", "-f", "release"], check=True, capture_output=True
+    )
+    published(table, "p1", candidates=0)
+    assert (
+        rollback_to.rollback("release", tree, table, deploy=lambda _: 0, format_of=lambda *_: 2)
+        == 0
+    )
+
+
+def test_a_published_version_says_its_mapping_form_and_a_release_before_forms_reads_the_first(
+    table, tree
+):
+    import json
+
+    from mapping_format import readable
+
+    from knoria_core.knowledge.ontop_rows import MAPPING_FORMAT
+
+    artifacts = published(table, "p1", candidates=0)
+    said = json.loads(artifacts.get_json("projects/p1/knowledge/v0001/mapping-format.json"))
+    assert said == {"format": MAPPING_FORMAT}
+    assert readable(tree) == (1,)
+
+
+def test_the_same_knowledge_in_an_older_mapping_form_is_published_again(table):
+    """A republish that changed nothing keeps the active version, unless its mapping is
+    of an older form (published before forms were said): then the same knowledge is
+    published anew, in this release's form."""
+    import json
+
+    from knoria_core.knowledge.ontop_rows import MAPPING_FORMAT
+
+    artifacts = published(table, "p1", candidates=0)
+    knowledge = DynamoKnowledgeRepository(table)
+    same = snapshot("p1", 2)
+    kept = publish_version(artifacts, knowledge, same, origin="r", applied="a", replaces=1)
+    assert kept.version == 1
+    # v1 as a release before forms published it: no form beside its mapping.
+    artifacts.delete("projects/p1/knowledge/v0001/mapping-format.json")
+    first = {
+        k: v for k, v in artifacts._items.items() if k.startswith("projects/p1/knowledge/v0001/")
+    }
+    again = publish_version(artifacts, knowledge, same, origin="r", applied="a", replaces=1)
+    # A version is never written again: v1's files are as they were, byte for byte.
+    assert {
+        k: v for k, v in artifacts._items.items() if k.startswith("projects/p1/knowledge/v0001/")
+    } == first
+    assert again.version == 2 and knowledge.active("p1").version == 2
+    said = json.loads(artifacts.get_json("projects/p1/knowledge/v0002/mapping-format.json"))
+    assert said == {"format": MAPPING_FORMAT}
+
+
+def _tagged(tree):
+    return subprocess.run(
+        ["git", "-C", str(tree), "rev-parse", "--verify", "--quiet", "deployed-app^{commit}"],
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def test_the_release_deployed_is_not_rolled_back_to(table, tree):
+    head = subprocess.run(
+        ["git", "-C", str(tree), "rev-parse", "HEAD"], capture_output=True, text=True
+    ).stdout.strip()
+    with pytest.raises(rollback_to.Refused, match="is the release deployed"):
+        rollback_to.rollback(
+            "release", tree, table, deploy=lambda _: 0, format_of=FIRST, running=head
+        )
+
+
+@pytest.mark.parametrize("deployed", [0, 1])
+def test_deployed_app_moves_to_the_ref_only_once_its_deploy_succeeded(table, tree, deployed):
+    done = rollback_to.rollback(
+        "release", tree, table, deploy=lambda _: deployed, format_of=FIRST, running="other"
+    )
+    assert done == deployed
+    assert bool(_tagged(tree)) == (deployed == 0)

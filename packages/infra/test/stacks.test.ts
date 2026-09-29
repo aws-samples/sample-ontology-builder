@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,7 +54,9 @@ beforeAll(() => {
   graph = Template.fromStack(graphStack);
   app = Template.fromStack(appStack);
   edge = Template.fromStack(edgeStack);
-});
+  // Synthesizing four stacks takes a few seconds alone and more than vitest's 10 s hook
+  // default when other suites load the machine: a gate red only under load is ignored.
+}, 60_000);
 
 describe('data', () => {
   test('captured catalogs go to a versioned, retained bucket', () => {
@@ -129,6 +131,48 @@ describe('app', () => {
     }
   });
 
+  test('jobs live no longer than the deadlines the API reads assume, and a question is never retried', () => {
+    // knoria_api/deadlines.py reads a job past these as stopped for certain.
+    const source = readFileSync(
+      path.join(repoRoot, 'packages/api/src/knoria_api/deadlines.py'),
+      'utf8',
+    );
+    const limit = (name: string) => Number(source.match(new RegExp(`^${name} = (\\d+)`, 'm'))![1]);
+    const [worker] = Object.entries(
+      app.findResources('AWS::Lambda::Function', {
+        Properties: { Handler: 'knoria_api.workers.analysis_worker.handler' },
+      }),
+    );
+    expect(worker[1].Properties.Timeout).toBe(limit('WORKER_TIMEOUT_SECONDS'));
+    app.hasResourceProperties('AWS::Lambda::EventInvokeConfig', {
+      FunctionName: { Ref: worker[0] },
+      MaximumRetryAttempts: 0,
+    });
+    const machines = Object.values(app.findResources('AWS::StepFunctions::StateMachine'));
+    expect(machines.length).toBeGreaterThanOrEqual(3);
+    for (const machine of machines) {
+      const definition = JSON.stringify(machine.Properties.DefinitionString);
+      expect(definition).toContain(`\\"TimeoutSeconds\\":${limit('PIPELINE_TIMEOUT_SECONDS')}`);
+    }
+  });
+
+  test('projects left deleting are erased again by the worker every half hour', () => {
+    const [worker] = Object.keys(
+      app.findResources('AWS::Lambda::Function', {
+        Properties: { Handler: 'knoria_api.workers.analysis_worker.handler' },
+      }),
+    );
+    app.hasResourceProperties('AWS::Events::Rule', {
+      ScheduleExpression: 'rate(30 minutes)',
+      Targets: Match.arrayWith([
+        Match.objectLike({
+          Arn: { 'Fn::GetAtt': [worker, 'Arn'] },
+          Input: JSON.stringify({ action: 'redrive_erasures' }),
+        }),
+      ]),
+    });
+  });
+
   test('users are created by administrators and sign in with a username or email', () => {
     app.hasResourceProperties('AWS::Cognito::UserPool', {
       AdminCreateUserConfig: { AllowAdminCreateUserOnly: true },
@@ -150,6 +194,15 @@ describe('app', () => {
           KNORIA_COGNITO_CLIENT_ID: Match.anyValue(),
           KNORIA_TABLE_NAME: Match.anyValue(),
         }),
+      },
+    });
+  });
+
+  test('the plan compiler beside phase 1 is off unless local.env turns it on', () => {
+    app.hasResourceProperties('AWS::Lambda::Function', {
+      Handler: 'knoria_api.workers.analysis_worker.handler',
+      Environment: {
+        Variables: Match.objectLike({ KNORIA_PLAN_SHADOW: '0', KNORIA_PLAN_SHAPES: '' }),
       },
     });
   });

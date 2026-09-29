@@ -7,6 +7,7 @@ import i18n, { locale } from '../../i18n';
 import { refetchWhile } from '../../lib/activity';
 import { analysesApi, formatBytes, type AnalysisRun, type TableStatus } from '../../lib/analyses';
 import { sourcesApi, type Source } from '../../lib/sources';
+import { jobError } from '../../lib/jobs';
 
 const dateTime = (value: Date) =>
   new Intl.DateTimeFormat(locale(), { dateStyle: 'medium', timeStyle: 'short' }).format(value);
@@ -359,7 +360,7 @@ export function AnalysisProgress({
       )}
       {run?.error && (
         <p className="form-error" role="alert">
-          {run.error}
+          {jobError(run.error)}
         </p>
       )}
       {tiles.length > 0 && (
