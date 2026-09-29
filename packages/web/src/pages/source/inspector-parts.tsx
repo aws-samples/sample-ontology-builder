@@ -11,12 +11,13 @@ import {
   type MetricKnowledge,
   type TableKnowledge,
 } from '../../lib/knowledge';
+import { scrollMotion } from '../../components/motion';
 
 /** Scrolls the opened item into view when something else (the map, a list) opened it. */
 export function useRevealed<T extends HTMLElement>(open: boolean) {
   const ref = useRef<T>(null);
   useEffect(() => {
-    if (open) ref.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    if (open) ref.current?.scrollIntoView({ block: 'nearest', behavior: scrollMotion() });
   }, [open]);
   return ref;
 }
