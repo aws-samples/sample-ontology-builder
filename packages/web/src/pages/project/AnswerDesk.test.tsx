@@ -62,6 +62,8 @@ test('an answer on the desk sorts, suggests what to ask next from the knowledge,
       onPick={() => {}}
       onAsk={asked}
       onOpenKnowledge={() => {}}
+      open
+      onClose={() => {}}
     />,
   );
   const cells = () =>
@@ -83,34 +85,56 @@ test('an answer on the desk sorts, suggests what to ask next from the knowledge,
   expect(screen.getByText('테스트 여부 = Y')).toBeInTheDocument();
 });
 
-test("the desk is not there until an answer's data is on its way, and then says only that", () => {
+test('the desk is there only when opened, takes the focus, and gives it back when put away', async () => {
+  const opener = document.createElement('button');
+  document.body.append(opener);
+  opener.focus();
+  const closed = vi.fn();
   const props = {
-    answered: [],
-    picked: undefined,
+    answered: [question],
+    picked: question,
     snapshot,
     onPick: () => {},
     onAsk: () => {},
     onOpenKnowledge: () => {},
+    onClose: closed,
   };
-  const { rerender } = render(<AnswerDesk {...props} />);
+  const { rerender } = render(<AnswerDesk {...props} open={false} />);
   expect(screen.queryByRole('complementary')).toBeNull();
-  rerender(<AnswerDesk {...props} waiting />);
-  expect(screen.getByRole('status')).toHaveTextContent('답을 가져오는 중');
+  rerender(<AnswerDesk {...props} open />);
+  const desk = screen.getByRole('complementary', { name: '답 작업대' });
+  expect(within(desk).getByRole('heading', { name: '채널별 매출' })).toHaveFocus();
+  await userEvent.keyboard('{Escape}');
+  expect(closed).toHaveBeenCalledTimes(1);
+  rerender(<AnswerDesk {...props} open={false} />);
+  expect(opener).toHaveFocus();
+  opener.remove();
 });
 
-test('the answer just asked for comes onto the desk by its data, marked as just come', async () => {
-  const props = { snapshot, onPick: () => {}, onAsk: () => {}, onOpenKnowledge: () => {} };
-  const next = { ...question, id: 'q2', question: '국가별 매출' } as Question;
-  const { rerender } = render(<AnswerDesk {...props} answered={[question]} picked={question} />);
-  await userEvent.click(screen.getByRole('tab', { name: '이어서' }));
-
-  rerender(<AnswerDesk {...props} answered={[question, next]} picked={next} arrived />);
-  const desk = screen.getByRole('complementary');
-  expect(desk).toHaveAttribute('data-arrived');
-  expect(within(desk).getByRole('tab', { name: '데이터' })).toHaveAttribute(
-    'aria-selected',
-    'true',
+test("the desk's tabs are one Tab stop, the arrows move between them, and each names its panel", async () => {
+  render(
+    <AnswerDesk
+      answered={[question]}
+      picked={question}
+      snapshot={snapshot}
+      onPick={() => {}}
+      onAsk={() => {}}
+      onOpenKnowledge={() => {}}
+      open
+      onClose={() => {}}
+    />,
   );
+  const tabs = screen.getAllByRole('tab');
+  expect(tabs.map((t) => t.tabIndex)).toEqual([0, -1, -1]);
+  tabs[0].focus();
+  await userEvent.keyboard('{ArrowRight}');
+  expect(tabs[1]).toHaveFocus();
+  expect(tabs[1]).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', tabs[1].id);
+  await userEvent.keyboard('{End}');
+  expect(tabs[2]).toHaveAttribute('aria-selected', 'true');
+  await userEvent.keyboard('{ArrowRight}');
+  expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
 });
 
 test('the desk writes keys as they came, sorts them as words, and exports what no spreadsheet runs', async () => {
@@ -151,6 +175,8 @@ test('the desk writes keys as they came, sorts them as words, and exports what n
       onPick={() => {}}
       onAsk={() => {}}
       onOpenKnowledge={() => {}}
+      open
+      onClose={() => {}}
     />,
   );
   const table = screen.getByRole('table');
@@ -197,6 +223,8 @@ test('copying the SQL says it was copied only once it was, and says so when it w
       onPick={() => {}}
       onAsk={() => {}}
       onOpenKnowledge={() => {}}
+      open
+      onClose={() => {}}
     />,
   );
   await userEvent.click(screen.getByRole('button', { name: 'SQL 복사' }));

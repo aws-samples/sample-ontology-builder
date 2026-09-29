@@ -260,10 +260,7 @@ export default {
     empty: 'Your conversations appear here once you ask.',
   },
   desk: {
-    waiting: {
-      making: 'Fetching the answer',
-      next: 'Fetching the new answer',
-    },
+    open: 'Open on the desk',
     title: 'Answer desk',
     shelf: 'Results of this conversation',
     empty:

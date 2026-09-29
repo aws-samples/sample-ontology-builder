@@ -1,9 +1,12 @@
-import { ArrowDownUp, Download, GitBranch, Search, Sparkles } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { ArrowDownUp, Download, GitBranch, Search, Sparkles, X } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { KnowledgeSnapshot, TableKnowledge } from '../../lib/knowledge';
 import type { Answer, Question } from '../../lib/questions';
 import { CopyButton } from '../../components/CopyButton';
+import { spring } from '../../components/motion';
+import { panelId, TabList, tabId } from '../../components/Tabs';
 import { formatSql } from '../../components/SqlView';
 import {
   answerColumns,
@@ -267,31 +270,12 @@ function BasisTab({
   );
 }
 
-/** The Knoria mark, turning its ring while an answer is made. */
-function MarkLoading({ size = 'large' }: { size?: 'large' | 'small' }) {
-  return (
-    <span className="desk-mark-loading" data-size={size} aria-hidden="true">
-      <span className="desk-mark-ring" />
-      <img src="/brand-mark.svg" alt="" />
-    </span>
-  );
-}
-
-/** An answer's data on its way, and nothing yet on the desk: the mark and a line. */
-function DeskWaiting() {
-  const { t } = useTranslation('project');
-  return (
-    <div className="desk-waiting" role="status">
-      <MarkLoading />
-      <p>{t('desk.waiting.making')}</p>
-    </div>
-  );
-}
-
 /**
- * Beside the conversation, one answer worked on: its data to sort, filter and take
- * away, what to ask next from the knowledge, and what it was counted from. The
- * conversation's results sit above it, to move between.
+ * One answer worked on, in a panel that comes in from the side when it is asked for: its
+ * data to sort, filter and take away, what to ask next from the knowledge, and what it
+ * was counted from. The conversation's other results sit above it, to move between. It
+ * sits beside the conversation, not over it: the conversation can still be read and asked
+ * in. Escape or the close button put it away, and the focus goes back where it came from.
  */
 export function AnswerDesk({
   answered,
@@ -300,13 +284,9 @@ export function AnswerDesk({
   onPick,
   onAsk,
   onOpenKnowledge,
-  waiting = false,
-  arrived = false,
+  open,
+  onClose,
 }: {
-  /** A question of the conversation is fetching its data (not merely being read). */
-  waiting?: boolean;
-  /** The answer on the desk is the one just asked for, come in. */
-  arrived?: boolean;
   /** The conversation's answered questions, oldest first. */
   answered: Question[];
   picked: Question | undefined;
@@ -314,91 +294,128 @@ export function AnswerDesk({
   onPick: (id: string) => void;
   onAsk: (text: string) => void;
   onOpenKnowledge: (trace: AnswerTrace) => void;
+  open: boolean;
+  onClose: () => void;
 }) {
   const { t } = useTranslation('project');
   const [tab, setTab] = useState<Tab>('data');
-  // An answer just come in is shown by its data, whichever tab the one before was read by.
-  const [shown, setShown] = useState(picked?.id);
-  if (picked && picked.id !== shown) {
-    setShown(picked.id);
-    if (arrived) setTab('data');
-  }
+  const ids = useId();
+  const head = useRef<HTMLHeadingElement>(null);
+  // Opening gives the panel the focus; closing gives it back to what opened it.
+  const opener = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (open) {
+      opener.current = document.activeElement as HTMLElement | null;
+      head.current?.focus();
+    } else {
+      opener.current?.focus();
+      opener.current = null;
+    }
+  }, [open]);
   const answer = picked?.answer;
-  // Nothing to work on: the desk is not there, until an answer's data is on its way.
-  if (!picked || !answer) {
-    return waiting ? (
-      <aside className="answer-desk desk-only-waiting" aria-label={t('desk.title')}>
-        <DeskWaiting />
-      </aside>
-    ) : null;
-  }
-  const next = nextQuestions(answer, snapshot, (key, options) => t(key as never, options));
+  const shown = open && picked && answer;
   return (
-    <aside className="answer-desk" aria-label={t('desk.title')} data-arrived={arrived || undefined}>
-      {waiting && (
-        <p className="desk-making" role="status">
-          <MarkLoading size="small" />
-          {t('desk.waiting.next')}
-        </p>
-      )}
-      {answered.length > 1 && (
-        <div className="desk-shelf" role="tablist" aria-label={t('desk.shelf')}>
-          {answered.map((q) => (
-            <button
-              key={q.id}
-              type="button"
-              role="tab"
-              aria-selected={q.id === picked.id}
-              title={q.question}
-              onClick={() => onPick(q.id)}
-            >
-              {q.question}
-            </button>
-          ))}
-        </div>
-      )}
-      <header className="desk-head">
-        <small>{t('desk.title')}</small>
-        <h3 title={picked.question}>{picked.question}</h3>
-      </header>
-      <div className="desk-tabs" role="tablist">
-        {(['data', 'next', 'basis'] as const).map((key) => (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            aria-selected={tab === key}
-            onClick={() => setTab(key)}
-          >
-            {t(`desk.tab.${key}`)}
-          </button>
-        ))}
-      </div>
-      <div className="desk-body" key={picked.id}>
-        {tab === 'data' && <DataTab key={picked.id} answer={answer} snapshot={snapshot} />}
-        {tab === 'next' &&
-          (next.length ? (
-            <div className="desk-next">
-              <p>{t('desk.nextNote')}</p>
-              {next.map((text) => (
-                <button key={text} type="button" onClick={() => onAsk(text)}>
-                  <Sparkles size={13} aria-hidden="true" />
-                  {text}
-                </button>
-              ))}
+    <AnimatePresence>
+      {shown && (
+        <motion.aside
+          key="desk"
+          className="glass answer-desk"
+          data-strength="strong"
+          data-refract=""
+          aria-label={t('desk.title')}
+          initial={{ x: 48, opacity: 0 }}
+          animate={{ x: 0, opacity: 1 }}
+          exit={{ x: 48, opacity: 0 }}
+          transition={spring.panel}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.stopPropagation();
+              onClose();
+            }
+          }}
+        >
+          {answered.length > 1 && (
+            <TabList
+              className="desk-shelf"
+              label={t('desk.shelf')}
+              idBase={`${ids}-shelf`}
+              tabs={answered.map((q) => q.id)}
+              value={picked.id}
+              onChange={onPick}
+              render={(id) => answered.find((q) => q.id === id)!.question}
+            />
+          )}
+          <header className="desk-head">
+            <div>
+              <small>{t('desk.title')}</small>
+              <h3 ref={head} tabIndex={-1} title={picked.question}>
+                {picked.question}
+              </h3>
             </div>
-          ) : (
-            <p className="desk-empty">{t('desk.noNext')}</p>
-          ))}
-        {tab === 'basis' && (
-          <BasisTab
-            question={picked}
-            answer={answer}
-            snapshot={snapshot}
-            onOpenKnowledge={onOpenKnowledge}
+            <button
+              type="button"
+              className="drill-close"
+              aria-label={t('close', { ns: 'common' })}
+              onClick={onClose}
+            >
+              <X size={16} aria-hidden="true" />
+            </button>
+          </header>
+          <TabList
+            className="desk-tabs"
+            label={t('desk.title')}
+            idBase={ids}
+            tabs={['data', 'next', 'basis'] as const}
+            value={tab}
+            onChange={setTab}
+            render={(key) => t(`desk.tab.${key}`)}
           />
-        )}
-      </div>
-    </aside>
+          <div
+            className="desk-body"
+            key={picked.id}
+            role="tabpanel"
+            id={panelId(ids, tab)}
+            aria-labelledby={tabId(ids, tab)}
+          >
+            {tab === 'data' && <DataTab key={picked.id} answer={answer} snapshot={snapshot} />}
+            {tab === 'next' && <NextTab answer={answer} snapshot={snapshot} onAsk={onAsk} />}
+            {tab === 'basis' && (
+              <BasisTab
+                question={picked}
+                answer={answer}
+                snapshot={snapshot}
+                onOpenKnowledge={onOpenKnowledge}
+              />
+            )}
+          </div>
+        </motion.aside>
+      )}
+    </AnimatePresence>
+  );
+}
+
+function NextTab({
+  answer,
+  snapshot,
+  onAsk,
+}: {
+  answer: Answer;
+  snapshot: KnowledgeSnapshot | undefined;
+  onAsk: (text: string) => void;
+}) {
+  const { t } = useTranslation('project');
+  const next = nextQuestions(answer, snapshot, (key, options) => t(key as never, options));
+  return next.length ? (
+    <div className="desk-next">
+      <p>{t('desk.nextNote')}</p>
+      {next.map((text) => (
+        <button key={text} type="button" onClick={() => onAsk(text)}>
+          <Sparkles size={13} aria-hidden="true" />
+          {text}
+        </button>
+      ))}
+    </div>
+  ) : (
+    <p className="desk-empty">{t('desk.noNext')}</p>
   );
 }

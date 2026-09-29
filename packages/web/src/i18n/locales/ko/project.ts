@@ -246,10 +246,7 @@ export default {
     empty: '질문하면 대화가 여기에 남습니다.',
   },
   desk: {
-    waiting: {
-      making: '답을 가져오는 중',
-      next: '새 답을 가져오는 중',
-    },
+    open: '작업대에서 보기',
     title: '답 작업대',
     shelf: '이 대화의 결과',
     empty:
