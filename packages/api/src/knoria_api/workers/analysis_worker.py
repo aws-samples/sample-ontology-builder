@@ -140,7 +140,9 @@ def _questions() -> QuestionRunner:
         spec_engine=settings.spec_engine,
         plan=settings.plan,
         query_factory=capped_query(settings.question_scan_limit_bytes),
-        scoped_query=scoped_query(settings.question_scan_limit_bytes),
+        scoped_query=(
+            scoped_query(settings.question_scan_limit_bytes) if settings.scope_engine else None
+        ),
         evidence=with_evidence(
             graph_evidence(
                 settings.graph_reader_function_name,

@@ -907,6 +907,7 @@ class QuestionRunner:
             output_location=source.config.output_location,
             readable=readable,
             known=self._located(source),
+            captured_at=source.capture.captured_at if source.capture else None,
         )
 
     def _csv_policy(self, source: Source, readable: set[str]) -> str | None:
@@ -923,6 +924,7 @@ class QuestionRunner:
             output_location=project_output(settings.csv_query_output, source.project_id),
             readable=readable,
             known=self._located(source),
+            captured_at=source.capture.captured_at if source.capture else None,
         )
 
     def engine_holds(self, project_id: str, sub: str) -> dict[str, str]:

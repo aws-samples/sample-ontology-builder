@@ -58,6 +58,9 @@ class Settings(BaseSettings):
     # The role a scoped member's CSV questions are read as, held to their tables by a
     # session policy; empty: CSV scopes are the firewall's alone (locally).
     csv_scoped_reader_role_arn: str = ""
+    # A scoped member's queries held by the engine too (scope_policy); off: the firewall's
+    # alone (to turn it off should the engine be found not to hold a scope).
+    scope_engine: bool = True
     csv_import_state_machine_arn: str = ""
     csv_max_file_bytes: int = 1024**3
     # Empty means questions are answered inline in the API process (local development).

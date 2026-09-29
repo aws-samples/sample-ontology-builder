@@ -629,6 +629,8 @@ describe('the worker and the API are granted every AWS call their code makes', (
       );
     expect(missing).toEqual([]);
   });
+});
+
 test('the CSV scoped reader reads CSV data alone, and only the worker may assume it', () => {
   const roles = app.findResources('AWS::IAM::Role');
   const [reader] = Object.entries(roles).filter(([id]) => id.startsWith('CsvScopedReader'));

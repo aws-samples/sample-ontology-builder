@@ -319,6 +319,14 @@ def main() -> None:
     run = commands.add_parser("run")
     run.add_argument("project_id")
     run.add_argument("run_id")
+    probe = commands.add_parser(
+        "scope-probe",
+        help="whether the engine holds a scope: a session held to INSIDE reads it, and OUTSIDE",
+    )
+    probe.add_argument("project_id")
+    probe.add_argument("source_id")
+    probe.add_argument("inside", help="database.table the session may read")
+    probe.add_argument("outside", help="database.table it may not")
     republish = commands.add_parser("republish")
     republish.add_argument("project_id")
     republish.add_argument("run_id")
@@ -480,6 +488,26 @@ def main() -> None:
         )
         for row in rows:
             print(f"{row['reports']:>6}  {row['directive']:<16} {row['blocked_origin']}")
+        return
+
+    if args.command == "scope-probe":
+        said = invoke(
+            deployed_function("AnalysisWorker"),
+            {
+                "action": "scope_probe",
+                "project_id": args.project_id,
+                "source_id": args.source_id,
+                "inside": args.inside,
+                "outside": args.outside,
+            },
+        )
+        print(json.dumps(said, ensure_ascii=False, indent=1))
+        held = said.get("inside") == "read" and str(said.get("outside", "")).startswith("refused")
+        print(
+            "engine holds the scope"
+            if held
+            else "ENGINE DOES NOT HOLD THE SCOPE: turn KNORIA_SCOPE_ENGINE off"
+        )
         return
 
     if args.command == "republish":

@@ -305,3 +305,56 @@ def test_the_scope_probe_reads_inside_and_is_refused_outside_saying_what_aws_too
     assert said["outside"].startswith("refused: AccessDenied")
     assert "salaries" not in asked["Policy"]
     get_settings.cache_clear()
+
+
+def test_the_scope_probe_is_an_operator_s_alone_no_api_path_asks_for_it(monkeypatch):
+    from pathlib import Path
+
+    api = Path(analysis.__file__).parent
+    named = [
+        f.name
+        for f in api.rglob("*.py")
+        if "scope_probe" in f.read_text() and f.name != "analysis_worker.py"
+    ]
+    assert named == []
+    # The API's one worker event for a source: a query, whatever it is asked.
+    sent = {}
+    monkeypatch.setattr(
+        analysis.lambdas,
+        "call",
+        lambda name, event, **_: (
+            sent.update(event) or {"columns": [], "rows": [], "scanned_bytes": 0}
+        ),
+    )
+    analysis.worker_query("worker")(source(), lambda _: None)("SELECT 1")
+    assert sent["action"] == "source_query"
+
+
+def test_the_owner_sees_whether_the_engine_holds_each_member_s_scope_where_scopes_are_kept(
+    app, client, as_user
+):
+    from knoria_api.repository import Role
+    from knoria_core.query.firewall import DataScope
+
+    project = client.post("/projects", json={"name": "p"}, headers=as_user("alice")).json()["id"]
+    connected = client.post(
+        f"/projects/{project}/sources",
+        json={
+            "name": "DW",
+            "config": {
+                "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
+                "region": "ap-northeast-2",
+                "databases": ["game_dw"],
+                "output_location": "s3://results/athena/",
+            },
+        },
+        headers=as_user("alice"),
+    ).json()
+    app.state.projects.add_member(project, "vera", Role.VIEWER)
+    first = app.state.question_runner.snapshot(project).tables[0].id
+    app.state.projects.set_scope(project, "vera", DataScope(tables=frozenset({first})))
+
+    listed = client.get(f"/projects/{project}/members", headers=as_user("alice")).json()
+    vera = next(m for m in listed["members"] if m["sub"] == "vera")
+
+    assert vera["engine"] == {connected["id"]: "held"}

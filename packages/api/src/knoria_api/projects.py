@@ -169,9 +169,18 @@ def delete_project(
 
 
 @router.get("/{project_id}/members")
-def list_members(project_id: str, principal: CurrentPrincipal, repo: Repository) -> MemberList:
+def list_members(
+    project_id: str, principal: CurrentPrincipal, repo: Repository, request: Request
+) -> MemberList:
     require(repo, project_id, principal.sub, Role.OWNER)
-    return MemberList(members=[MemberOut.of(m) for m in repo.members(project_id)])
+    runner = getattr(request.app.state, "question_runner", None)
+    members = []
+    for member in repo.members(project_id):
+        said = MemberOut.of(member)
+        if runner is not None and member.scope.tables is not None:
+            said.engine = runner.engine_holds(project_id, member.sub)
+        members.append(said)
+    return MemberList(members=members)
 
 
 def _checked_scope(request: Request, project_id: str, body: ScopeInput) -> DataScope:
