@@ -10,6 +10,7 @@ from knoria_api.knowledge_store import (
     DynamoKnowledgeRepository,
     InMemoryKnowledgeRepository,
     VersionConflict,
+    find_version,
     next_version,
     publish_version,
 )
@@ -273,3 +274,23 @@ def test_the_versions_are_read_past_one_page_of_the_table(dynamo):
 
     assert [v.version for v in knowledge.list("p")] == [1, 2]
     assert next_version(knowledge, "p") == 3
+
+
+@pytest.mark.parametrize("kind", ["memory", "dynamo"])
+def test_one_version_is_read_by_its_key_not_by_listing_them_all(kind, request):
+    if kind == "dynamo":
+        _, knowledge = request.getfixturevalue("dynamo")
+    else:
+        knowledge = InMemoryKnowledgeRepository()
+        publish_version(
+            InMemoryArtifactStore(),
+            knowledge,
+            snapshot(1, "r1"),
+            origin="x",
+            applied="a",
+            replaces=None,
+        )
+    knowledge.list = lambda *_: pytest.fail("listed every version for one")
+
+    assert find_version(knowledge, "p", 1).version == 1
+    assert find_version(knowledge, "p", 7) is None
