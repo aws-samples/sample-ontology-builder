@@ -1,9 +1,18 @@
-import { ArrowDownUp, Check, Copy, Download, GitBranch, Search, Sparkles } from 'lucide-react';
+import { ArrowDownUp, Download, GitBranch, Search, Sparkles } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { KnowledgeSnapshot, TableKnowledge } from '../../lib/knowledge';
 import type { Answer, Question } from '../../lib/questions';
+import { CopyButton } from '../../components/CopyButton';
 import { formatSql } from '../../components/SqlView';
+import {
+  answerColumns,
+  cellText,
+  compareCells,
+  csvCell,
+  TEXT,
+  type ColumnFormat,
+} from '../../lib/answer-columns';
 import { answerTables } from '../../lib/answer-basis';
 import type { AnswerTrace } from '../source/knowledge-search';
 import { AnswerBasisDialog } from './AnswerBasisDialog';
@@ -11,20 +20,14 @@ import './answer-desk.css';
 
 type Tab = 'data' | 'next' | 'basis';
 
-const number = (value: string | null) => {
-  if (value === null || value.trim() === '') return null;
-  const n = Number(value);
-  return Number.isFinite(n) ? n : null;
-};
-
-/** The rows as CSV, with a byte-order mark so Excel reads Korean as it is. */
-function csvOf(answer: Answer): string {
-  const cell = (v: string | null) => {
-    const s = v ?? '';
-    return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
-  };
-  const lines = [answer.columns, ...answer.rows].map((row) => row.map(cell).join(','));
-  return '﻿' + lines.join('\n');
+/**
+ * The rows as CSV, with a byte-order mark so Excel reads Korean as it is. Values are
+ * written as the answer has them, never as the screen shortens them.
+ */
+function csvOf(answer: Answer, formats: ColumnFormat[]): string {
+  const header = answer.columns.map((c) => csvCell(c, TEXT));
+  const rows = answer.rows.map((row) => row.map((v, i) => csvCell(v, formats[i])));
+  return '\uFEFF' + [header, ...rows].map((cells) => cells.join(',')).join('\n');
 }
 
 function download(name: string, text: string) {
@@ -77,28 +80,26 @@ function nextQuestions(
   return [...breakdowns.slice(0, 5), ...turns];
 }
 
-function DataTab({ answer }: { answer: Answer }) {
+function DataTab({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSnapshot }) {
   const { t } = useTranslation('project');
   const [sort, setSort] = useState<{ at: number; up: boolean } | null>(null);
   const [filter, setFilter] = useState('');
-  const [copied, setCopied] = useState(false);
+  const formats = useMemo(() => answerColumns(answer, snapshot), [answer, snapshot]);
   const rows = useMemo(() => {
     const words = filter.trim().toLowerCase();
     const shown = words
       ? answer.rows.filter((r) => r.some((v) => (v ?? '').toLowerCase().includes(words)))
       : answer.rows;
     if (!sort) return shown;
+    const format = formats[sort.at];
     return [...shown].sort((a, b) => {
       const [x, y] = [a[sort.at], b[sort.at]];
-      const [nx, ny] = [number(x), number(y)];
-      const order =
-        nx !== null && ny !== null ? nx - ny : (x ?? '').localeCompare(y ?? '', undefined);
+      // An empty cell stays last whichever way the column is sorted.
+      if (x === null || y === null) return compareCells(x, y, format);
+      const order = compareCells(x, y, format);
       return sort.up ? order : -order;
     });
-  }, [answer.rows, filter, sort]);
-  const numeric = answer.columns.map((_, i) =>
-    answer.rows.every((r) => r[i] === null || number(r[i]) !== null),
-  );
+  }, [answer.rows, filter, sort, formats]);
   const sql = answer.sql_pretty || answer.sql;
   return (
     <div className="desk-data">
@@ -119,7 +120,11 @@ function DataTab({ answer }: { answer: Answer }) {
           <thead>
             <tr>
               {answer.columns.map((column, i) => (
-                <th key={column} data-numeric={numeric[i] || undefined}>
+                <th
+                  key={column}
+                  data-numeric={formats[i].numeric || undefined}
+                  aria-sort={sort?.at === i ? (sort.up ? 'ascending' : 'descending') : undefined}
+                >
                   <button
                     type="button"
                     aria-label={t('desk.sortBy', { column })}
@@ -142,8 +147,8 @@ function DataTab({ answer }: { answer: Answer }) {
             {rows.map((row, r) => (
               <tr key={r}>
                 {row.map((value, i) => (
-                  <td key={i} data-numeric={numeric[i] || undefined}>
-                    {value === null ? '—' : numeric[i] ? Number(value).toLocaleString() : value}
+                  <td key={i} data-numeric={formats[i].numeric || undefined}>
+                    {cellText(value, formats[i], true)}
                   </td>
                 ))}
               </tr>
@@ -154,27 +159,22 @@ function DataTab({ answer }: { answer: Answer }) {
       <div className="desk-actions">
         <button
           type="button"
-          onClick={() => download(`${answer.question.slice(0, 40) || 'knoria'}.csv`, csvOf(answer))}
+          onClick={() =>
+            download(`${answer.question.slice(0, 40) || 'knoria'}.csv`, csvOf(answer, formats))
+          }
         >
           <Download size={13} aria-hidden="true" />
           {t('desk.csv')}
         </button>
         {sql && (
-          <button
-            type="button"
-            onClick={() => {
-              void navigator.clipboard?.writeText(formatSql(sql));
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1500);
+          <CopyButton
+            text={formatSql(sql)}
+            said={{
+              copy: t('desk.copySql'),
+              copied: t('desk.copied'),
+              failed: t('desk.copyFailed'),
             }}
-          >
-            {copied ? (
-              <Check size={13} aria-hidden="true" />
-            ) : (
-              <Copy size={13} aria-hidden="true" />
-            )}
-            {copied ? t('desk.copied') : t('desk.copySql')}
-          </button>
+          />
         )}
       </div>
     </div>
@@ -375,7 +375,7 @@ export function AnswerDesk({
         ))}
       </div>
       <div className="desk-body" key={picked.id}>
-        {tab === 'data' && <DataTab key={picked.id} answer={answer} />}
+        {tab === 'data' && <DataTab key={picked.id} answer={answer} snapshot={snapshot} />}
         {tab === 'next' &&
           (next.length ? (
             <div className="desk-next">
