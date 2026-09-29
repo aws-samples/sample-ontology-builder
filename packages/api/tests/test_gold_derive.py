@@ -261,7 +261,13 @@ def test_resolve_writes_each_case_s_gold_with_its_independence_and_a_rule_free_t
 
     agreed = tmp_path / "agreed"
     agreed.mkdir()
-    write(agreed / "gold.jsonl", [{"id": "same", "gold_sql": "SELECT 1", "notes": "A/B agree"}])
+    write(
+        agreed / "gold.jsonl",
+        [
+            {"id": "same", "gold_sql": "SELECT 1", "notes": "A/B agree"},
+            {"id": "over", "gold_sql": "SELECT 2", "notes": "A/B agree"},
+        ],
+    )
     args = SimpleNamespace(
         derived=write(
             tmp_path / "d.jsonl",
@@ -273,13 +279,15 @@ def test_resolve_writes_each_case_s_gold_with_its_independence_and_a_rule_free_t
         agreed=str(agreed),
         cases=write(
             tmp_path / "c.jsonl",
-            [{"id": i, "question": i, "tags": ["t"]} for i in ("same", "rule", "own", "left")],
+            [{"id": i, "question": i, "tags": ["t"]} for i in ("same", "rule", "own", "left")]
+            + [{"id": "over", "question": "over", "gold_sql": "SELECT max(n) FROM dw.t"}],
         ),
         rulings=write(
             tmp_path / "r.jsonl",
             [
                 {"id": "rule", "take": "A", "reason": "the rule stands", "rule_only": True},
                 {"id": "own", "take": "sql", "sql": "SELECT max(n) + 1 FROM dw.t", "reason": "D2"},
+                {"id": "over", "take": "builder", "reason": "the agreed gold is ruled out"},
             ],
         ),
         reviewer="rev",
@@ -295,7 +303,9 @@ def test_resolve_writes_each_case_s_gold_with_its_independence_and_a_rule_free_t
         "same": "derived:2-blind",
         "rule": "reviewer:rev",
         "own": "reviewer:rev",
+        "over": "reviewer:rev",
     }
+    assert gold["over"]["gold_sql"] == "SELECT max(n) FROM dw.t"
     assert gold["rule"]["gold_sql"] == ruled and gold["rule"]["tags"] == ["t"]
     assert gold["own"]["notes"].endswith("(written by the reviewer; equals A)")
     twin = {
