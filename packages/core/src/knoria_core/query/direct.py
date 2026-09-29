@@ -10,6 +10,7 @@ seems to leave out is said.
 """
 
 import json
+import logging
 from collections.abc import Callable
 from datetime import date
 from typing import Any
@@ -32,6 +33,8 @@ from knoria_core.query.path import PathAnswer
 from knoria_core.query.tooluse import decoded
 from knoria_core.sqltree import Names, render
 from knoria_core.untrusted import BLOCK
+
+log = logging.getLogger(__name__)
 
 SYSTEM = """You write one Trino (Athena) SELECT that answers a business question.
 Answer only through the `record_sql` tool.
@@ -109,9 +112,11 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                 *exclusions(snapshot, table, "t"),
                 *inherited_exclusion_conditions(snapshot, table, "t", Names()),
             ]
-        except JoinDayMismatch:
+        except JoinDayMismatch as error:
             # A rule reaching its rows through a join whose days are not written alike
-            # cannot be written: SQL over the table could not leave those rows out.
+            # cannot be written: SQL over the table could not leave those rows out. Said
+            # with its code, so a table missing from the catalog is explained and counted.
+            log.warning("%s table=%s join=%s", error.code, table.id, error.join.id)
             continue
         if table.role == "snapshot":
             kept += newest_partition(table, "t")
