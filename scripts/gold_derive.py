@@ -1,7 +1,7 @@
 """Gold written without seeing the system's answers, twice, blind to each other (finding 5).
 
     uv run python scripts/gold_derive.py derive --snapshot S.json --cases Q.jsonl --out DIR
-        [--model-a ID] [--model-b ID] [--limit N]
+        --max-usd USD [--model-a ID] [--model-b ID] [--limit N] [--no-samples]
     uv run python scripts/gold_derive.py agree --derived DIR/derived.jsonl --project P --out DIR
 
 `derive` asks two writers for each question's gold SQL; neither sees any path's SQL, any
@@ -31,12 +31,66 @@ import argparse
 import hashlib
 import json
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL_A = "global.anthropic.claude-sonnet-5"
 MODEL_B = "global.anthropic.claude-opus-5-5"
+
+
+@dataclass(frozen=True)
+class Price:
+    """USD per million tokens. A cache write is 1.25 times an input token, a cache read
+    a tenth of one (Bedrock's prompt-cache pricing)."""
+
+    input: float
+    output: float
+
+
+# Assumed list prices: the Sonnet and Opus tiers' ($3/$15, $5/$25 per million). A model
+# not here is refused: its cost could not be kept under the ceiling.
+PRICES = {MODEL_A: Price(3.0, 15.0), MODEL_B: Price(5.0, 25.0)}
+MAX_TOKENS = 4000
+
+
+def priced(model: str, usage: dict[str, int]) -> float:
+    price = PRICES[model]
+    tokens = (
+        usage.get("inputTokens", 0) * price.input
+        + usage.get("cacheWriteInputTokens", 0) * price.input * 1.25
+        + usage.get("cacheReadInputTokens", 0) * price.input * 0.1
+        + usage.get("outputTokens", 0) * price.output
+    )
+    return tokens / 1_000_000
+
+
+@dataclass
+class Meter:
+    """The spend so far against `--max-usd`. A question is asked only while the spend and
+    what each writer's last call cost (before its first: its whole prompt written to
+    the cache and its longest answer) stay under the ceiling."""
+
+    max_usd: float
+    spent: float = 0.0
+    last: dict[str, float] = field(default_factory=dict)
+
+    def estimate(self, model: str, prompt: str) -> float:
+        if model not in PRICES:
+            raise SystemExit(f"{model}: no price, so no ceiling can hold; add it to PRICES")
+        if model in self.last:
+            return self.last[model]
+        # A token is at least two characters of this text (Korean, JSON, SQL).
+        written = {"cacheWriteInputTokens": len(prompt) // 2, "outputTokens": MAX_TOKENS}
+        return priced(model, written)
+
+    def charge(self, model: str, usage: dict[str, int]) -> float:
+        cost = priced(model, usage)
+        self.spent += cost
+        self.last[model] = cost
+        return cost
+
 
 COMMON = """You write the gold SQL for an evaluation: the one query whose result is the
 correct answer to a business question over an Athena (Trino) data warehouse. Answer
@@ -142,6 +196,8 @@ def write(
             {"text": system},
             {"text": "DEFINITIONS\n" + _definitions()},
             {"text": "CATALOG " + json.dumps(context, ensure_ascii=False)},
+            # The same for every question: written once per writer, then read.
+            {"cachePoint": {"type": "default"}},
         ],
         "messages": [
             {
@@ -152,7 +208,7 @@ def write(
             }
         ],
         "toolConfig": {"tools": [TOOL], "toolChoice": {"tool": {"name": "record_gold"}}},
-        "inferenceConfig": {"maxTokens": 4000},
+        "inferenceConfig": {"maxTokens": MAX_TOKENS},
     }
     response = client.converse(**request)
     blocks = response["output"]["message"]["content"]
@@ -169,6 +225,7 @@ def write(
         "sql": sql,
         "assumptions": found.get("assumptions", ""),
         "problem": problem,
+        "usage": {k: int(v) for k, v in response.get("usage", {}).items() if k != "totalTokens"},
     }
 
 
@@ -176,35 +233,64 @@ def digest(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
-def derive(args: argparse.Namespace) -> int:
+def _client() -> Any:
     from botocore.config import Config
 
+    from knoria_core.bedrock import model_client
+
+    return model_client(Config(read_timeout=300, retries={"max_attempts": 8, "mode": "adaptive"}))
+
+
+def derive(args: argparse.Namespace) -> int:
+    """Each question's two golds, serially (the first call of each writer warms its
+    cache), within `--max-usd`: exit 2 when it stopped before the ceiling, the golds
+    written so far kept."""
     from knoria_core.knowledge.model import KnowledgeSnapshot
 
     snapshot = KnowledgeSnapshot.model_validate_json(Path(args.snapshot).read_text())
     cases = [json.loads(line) for line in Path(args.cases).read_text().splitlines() if line.strip()]
     cases = cases[: args.limit] if args.limit else cases
-    from knoria_core.bedrock import model_client
-
-    client = model_client(Config(read_timeout=300, retries={"max_attempts": 8, "mode": "adaptive"}))
+    meter = Meter(args.max_usd)
+    seen_a, seen_b = published(snapshot), raw(snapshot, samples=not args.no_samples)
+    prompt_a, prompt_b = A + json.dumps(seen_a), B + json.dumps(seen_b)
+    meter.estimate(args.model_a, prompt_a), meter.estimate(args.model_b, prompt_b)  # priced
+    client = _client()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    seen_a, seen_b = published(snapshot), raw(snapshot, samples=not args.no_samples)
+    stopped = False
     with (out / "derived.jsonl").open("w", encoding="utf-8") as found:
         for case in cases:
+            ahead = meter.estimate(args.model_a, prompt_a) + meter.estimate(args.model_b, prompt_b)
+            if meter.spent + ahead > args.max_usd:
+                print(
+                    f"stopped before {case['id']}: ${meter.spent:.2f} spent, the next question"
+                    f" up to ${ahead:.2f}, ceiling ${args.max_usd:.2f}",
+                    flush=True,
+                )
+                stopped = True
+                break
             today = case.get("as_of") or args.today
             a = write(client, args.model_a, A, seen_a, case["question"], today)
+            a["usd"] = round(meter.charge(args.model_a, a["usage"]), 6)
             b = write(client, args.model_b, B, seen_b, case["question"], today)
+            b["usd"] = round(meter.charge(args.model_b, b["usage"]), 6)
             line = {
                 "id": case["id"],
                 "question": case["question"],
                 "today": today,
-                "a": {**a, "model": args.model_a, "prompt": digest(A + json.dumps(seen_a))},
-                "b": {**b, "model": args.model_b, "prompt": digest(B + json.dumps(seen_b))},
+                "a": {**a, "model": args.model_a, "prompt": digest(prompt_a)},
+                "b": {**b, "model": args.model_b, "prompt": digest(prompt_b)},
             }
             found.write(json.dumps(line, ensure_ascii=False) + "\n")
-            print(case["id"], "A" if a["sql"] else "-", "B" if b["sql"] else "-", flush=True)
-    return 0
+            print(
+                case["id"],
+                "A" if a["sql"] else "-",
+                "B" if b["sql"] else "-",
+                f"${meter.spent:.2f}",
+                flush=True,
+            )
+    print(f"spent ${meter.spent:.2f} of ${args.max_usd:.2f}")
+    return 2 if stopped else 0
 
 
 def agree(args: argparse.Namespace) -> int:
@@ -287,6 +373,9 @@ def main() -> int:
     deriving.add_argument("--model-a", default=MODEL_A)
     deriving.add_argument("--model-b", default=MODEL_B)
     deriving.add_argument("--limit", type=int)
+    deriving.add_argument(
+        "--max-usd", type=float, required=True, help="stop before the spend could pass this"
+    )
     deriving.add_argument("--no-samples", action="store_true", help="B reads no sampled values")
     deriving.add_argument("--today", default="2026-09-28")
     agreeing = commands.add_parser("agree")
