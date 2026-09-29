@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { History, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { isAbsent, LoadError } from '../../components/LoadError';
 import i18n, { locale } from '../../i18n';
 import { conceptGraph } from '../../lib/concept-graph';
 import { knowledgeApi, reachedNodes, tableTitle } from '../../lib/knowledge';
@@ -31,10 +32,11 @@ import {
   traceNodes,
   type AnswerTrace,
 } from './knowledge-search';
+import { keys } from '../../lib/query-keys';
 
 export function useKnowledge(projectId: string) {
   return useQuery({
-    queryKey: ['knowledge', projectId],
+    queryKey: keys.knowledge.active(projectId),
     queryFn: () => knowledgeApi.active(projectId),
     retry: false,
   });
@@ -117,12 +119,12 @@ export function KnowledgeView({
   const [told, setTold] = useState(initialVersion !== undefined);
   const [shownTrace, setShownTrace] = useState<AnswerTrace | null>(trace ?? null);
   const versions = useQuery({
-    queryKey: ['knowledge-versions', projectId],
+    queryKey: keys.knowledge.versions(projectId),
     queryFn: () => knowledgeApi.versions(projectId),
     select: (data) => data.versions,
   });
   const earlier = useQuery({
-    queryKey: ['knowledge', projectId, 'version', at],
+    queryKey: keys.knowledge.at(projectId, at),
     queryFn: () => knowledgeApi.version(projectId, at!),
     enabled: at !== null,
     staleTime: Infinity,
@@ -132,7 +134,7 @@ export function KnowledgeView({
   const documents = useDocumentSources(projectId, mode === 'graph');
   const pending = usePendingChanges(projectId);
   const recent = useQuery({
-    queryKey: ['knowledge-recent', projectId],
+    queryKey: keys.knowledge.recent(projectId),
     queryFn: () => knowledgeApi.recent(projectId),
     enabled: mode === 'graph' && !past,
   });
@@ -177,6 +179,10 @@ export function KnowledgeView({
   }, [knowledge.data, sourceId, documents, past, pending.data]);
 
   if (knowledge.isPending) return <p className="page-status">{t('view.loading')}</p>;
+  // No knowledge applied yet is empty; a read that failed is said as a failure.
+  if (knowledge.isError && !isAbsent(knowledge.error)) {
+    return <LoadError error={knowledge.error} onRetry={() => void knowledge.refetch()} />;
+  }
   if (knowledge.isError || !scope) {
     return <p className="sources-empty-copy">{t('view.empty')}</p>;
   }

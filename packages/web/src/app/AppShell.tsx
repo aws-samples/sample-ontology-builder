@@ -8,12 +8,13 @@ import { AccountMenu } from './AccountMenu';
 import { LanguageMenu } from './LanguageMenu';
 import { HeaderSlotContext } from './HeaderSlot';
 import './app-shell.css';
+import { keys } from '../lib/query-keys';
 
 /** Inside a project the header carries the way back to all projects. */
 function HeaderProject({ projectId }: { projectId: string }) {
   const { t } = useTranslation();
   const project = useQuery({
-    queryKey: ['projects', projectId],
+    queryKey: keys.projectDetail(projectId),
     queryFn: () => projectsApi.get(projectId),
   });
   const name = project.data?.name ?? (project.isError ? t('shell.allProjects') : t('loading'));

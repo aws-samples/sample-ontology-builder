@@ -245,6 +245,7 @@ export default {
     csv: 'CSV 받기 (Excel)',
     copySql: 'SQL 복사',
     copied: '복사했습니다',
+    copyFailed: '복사하지 못했습니다 · 선택해서 복사해 주세요',
     nextNote: '지식에 있는 기준으로, 이 답에서 이어 물을 수 있는 것입니다.',
     noNext: '이 답에서 이어 물을 기준을 지식에서 찾지 못했습니다.',
     next: {

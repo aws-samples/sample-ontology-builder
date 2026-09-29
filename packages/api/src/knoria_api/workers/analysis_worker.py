@@ -310,6 +310,7 @@ def _compare(event: dict[str, Any]) -> dict[str, Any]:
             sparql=got.source,
             sql=later_sql(got.sql) if got.sql else "",
             columns=got.columns,
+            column_types=got.column_types,
             rows=got.rows[:ROWS_SHOWN],
             message=got.message or " ".join(got.notes),
             same_as_answer=same,

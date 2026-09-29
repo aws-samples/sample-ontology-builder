@@ -1,5 +1,5 @@
 import { Check, HelpCircle, PenLine } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import type { ClarifyReply, Question } from '../../lib/questions';
 
@@ -29,6 +29,10 @@ export function ClarifyCard({
   );
   const [text, setText] = useState('');
   const [remember, setRemember] = useState(false);
+  const options = useRef<(HTMLButtonElement | null)[]>([]);
+  // One's own words take the focus when chosen on purpose (a click, Enter), not when the
+  // arrows pass over them on the way round the options.
+  const [write, setWrite] = useState(false);
   // Sent: the card says so at once, not once the thread is fetched again; a failure
   // gives the choice back.
   const [sent, setSent] = useState(false);
@@ -41,16 +45,26 @@ export function ClarifyCard({
   // A value the question left open is this question's; only an unknown word is kept.
   const keepable = clarification.kind !== 'choice';
   const answered = question.status === 'clarified' || sent;
-  const ready = choice === 'text' ? text.trim().length > 0 : choice !== null;
-  const send = () => {
-    if (!ready || busy) return;
+  type Choice = number | 'text';
+  const choices: Choice[] = [...clarification.options.map((_, index) => index), 'text'];
+  const readyWith = (c: Choice | null) => (c === 'text' ? text.trim().length > 0 : c !== null);
+  // What is sent is the choice named, when a key names one, else the one checked.
+  const send = (c: Choice | null = choice) => {
+    if (!readyWith(c) || busy) return;
     const kept = keepable && remember;
     setSent(true);
     onReply(
-      choice === 'text'
+      c === 'text'
         ? { text: text.trim(), remember: kept }
-        : { option: choice as number, remember: kept },
+        : { option: c as number, remember: kept },
     );
+  };
+  // A radio group is one stop for Tab; the arrows move and check within it.
+  const stop = choice ?? 0;
+  const move = (from: Choice, by: number) => {
+    const at = (choices.indexOf(from) + by + choices.length) % choices.length;
+    setChoice(choices[at]);
+    options.current[at]?.focus();
   };
 
   return (
@@ -60,7 +74,30 @@ export function ClarifyCard({
         if (answered || event.target instanceof HTMLTextAreaElement) return;
         const index = Number(event.key) - 1;
         if (index >= 0 && index < clarification.options.length) setChoice(index);
-        if (event.key === 'Enter') send();
+        const focused = (event.target as HTMLElement).closest<HTMLElement>('[data-choice]');
+        const named: Choice | null = focused
+          ? focused.dataset.choice === 'text'
+            ? 'text'
+            : Number(focused.dataset.choice)
+          : null;
+        if (
+          named !== null &&
+          ['ArrowDown', 'ArrowRight', 'ArrowUp', 'ArrowLeft'].includes(event.key)
+        ) {
+          event.preventDefault();
+          move(named, event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : -1);
+          return;
+        }
+        if (event.key !== 'Enter') return;
+        // Enter on an option means that option, whatever was checked before it.
+        if (named !== null) {
+          event.preventDefault();
+          setChoice(named);
+          if (named === 'text') setWrite(true);
+          send(named);
+        } else if (!(event.target instanceof HTMLButtonElement)) {
+          send();
+        }
       }}
     >
       <p className="clarify-question">
@@ -88,9 +125,14 @@ export function ClarifyCard({
         {clarification.options.map((option, index) => (
           <button
             key={option.label}
+            ref={(el) => {
+              options.current[index] = el;
+            }}
             type="button"
             role="radio"
+            data-choice={index}
             aria-checked={choice === index}
+            tabIndex={stop === index ? 0 : -1}
             disabled={answered || !canReply}
             className="clarify-option"
             onClick={() => setChoice(index)}
@@ -115,12 +157,20 @@ export function ClarifyCard({
           </button>
         ))}
         <button
+          ref={(el) => {
+            options.current[clarification.options.length] = el;
+          }}
           type="button"
           role="radio"
+          data-choice="text"
           aria-checked={choice === 'text'}
+          tabIndex={stop === 'text' ? 0 : -1}
           disabled={answered || !canReply}
           className="clarify-option"
-          onClick={() => setChoice('text')}
+          onClick={() => {
+            setChoice('text');
+            setWrite(true);
+          }}
         >
           <span className="clarify-key">
             <PenLine size={13} aria-hidden="true" />
@@ -135,7 +185,7 @@ export function ClarifyCard({
         <textarea
           className="clarify-text"
           rows={2}
-          autoFocus
+          autoFocus={write}
           aria-label={t('clarify.meaningOf', { term: clarification.term })}
           value={text}
           disabled={!canReply}
@@ -180,8 +230,8 @@ export function ClarifyCard({
           <button
             type="button"
             className="button button-primary"
-            disabled={!ready || busy || !canReply}
-            onClick={send}
+            disabled={!readyWith(choice) || busy || !canReply}
+            onClick={() => send()}
           >
             {busy ? t('clarify.saving') : t('clarify.answerAndAsk')}
           </button>

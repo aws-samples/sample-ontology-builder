@@ -259,6 +259,7 @@ export default {
     csv: 'Download CSV (Excel)',
     copySql: 'Copy SQL',
     copied: 'Copied',
+    copyFailed: "Couldn't copy · select it and copy",
     nextNote: 'What to ask next from this answer, by what the knowledge has.',
     noNext: 'The knowledge has no breakdown to follow this answer with.',
     next: {

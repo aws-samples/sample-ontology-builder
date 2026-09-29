@@ -1,8 +1,6 @@
 import {
   BookOpenText,
-  Check,
   Code2,
-  Copy,
   Database,
   Filter,
   GitBranch,
@@ -13,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { CopyButton } from '../../components/CopyButton';
 import { Dialog } from '../../components/Dialog';
 import { formatSql, SqlView } from '../../components/SqlView';
 import { answerBasis } from '../../lib/answer-basis';
@@ -78,7 +77,6 @@ export function AnswerBasisDialog({
   onOpenGraph: (tables: string[], terms: string[]) => void;
 }) {
   const { t } = useTranslation('project');
-  const [copied, setCopied] = useState(false);
   const [showSql, setShowSql] = useState(false);
   const answer = question.answer!;
   const basis = answerBasis(answer, snapshot);
@@ -205,21 +203,14 @@ export function AnswerBasisDialog({
           <Dialog open title="SQL" onClose={() => setShowSql(false)} className="basis-sql-dialog">
             <div className="basis-sql">
               <SqlView sql={sql} />
-              <button
-                type="button"
-                onClick={() => {
-                  void navigator.clipboard?.writeText(formatSql(sql));
-                  setCopied(true);
-                  setTimeout(() => setCopied(false), 1500);
+              <CopyButton
+                text={formatSql(sql)}
+                said={{
+                  copy: t('desk.copySql'),
+                  copied: t('desk.copied'),
+                  failed: t('desk.copyFailed'),
                 }}
-              >
-                {copied ? (
-                  <Check size={13} aria-hidden="true" />
-                ) : (
-                  <Copy size={13} aria-hidden="true" />
-                )}
-                {copied ? t('desk.copied') : t('desk.copySql')}
-              </button>
+              />
             </div>
           </Dialog>
         )}

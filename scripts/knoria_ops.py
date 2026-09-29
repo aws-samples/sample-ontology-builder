@@ -825,13 +825,18 @@ def main() -> None:
 
     if args.command == "fallthroughs":
         # The questions the QuerySpec passed on, gathered by why: what it should learn next.
+        from model_account import as_profile
+
         from knoria_api.artifacts import S3ArtifactStore
         from knoria_api.fallthroughs import report as fallthrough_report
         from knoria_api.question_store import DynamoQuestionRepository
+        from knoria_core.bedrock import model_client
         from knoria_core.query.shapes import merge_shapes
 
+        as_profile()
+
         def merge(shapes: list[str]) -> dict[str, str]:
-            return merge_shapes(shapes, boto3.client("bedrock-runtime"), settings.llm_model_id)
+            return merge_shapes(shapes, model_client(), settings.llm_model_id)
 
         fallthroughs = fallthrough_report(
             DynamoQuestionRepository(

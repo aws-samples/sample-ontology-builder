@@ -67,6 +67,7 @@ from knoria_api.verified_store import (
 )
 from knoria_core.analysis.athena import QueryResult, every_row
 from knoria_core.analysis.profile import TEMPORAL_PARTITION
+from knoria_core.bedrock import model_client as bedrock_client
 from knoria_core.knowledge.edit import TermAdd, apply_changes
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge, TermKnowledge
 from knoria_core.knowledge.sql import hidden_rule_reads, row_rules
@@ -193,7 +194,7 @@ class QuestionRunner:
     artifacts: ArtifactStore
     sources: SourceRepository
     model_id: str
-    model_client: Callable[[], Any] = lambda: boto3.client("bedrock-runtime")
+    model_client: Callable[[], Any] = bedrock_client
     query_factory: QueryFactory = source_query
     # Where a word someone taught waits for review.
     changes: ChangeRepository = field(default_factory=InMemoryChangeRepository)

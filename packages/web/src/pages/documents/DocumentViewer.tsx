@@ -12,6 +12,7 @@ import {
   type Segment,
 } from '../../lib/documents';
 import { marked, SourceText } from './SourceText';
+import { keys } from '../../lib/query-keys';
 
 /** A span of a segment's text to mark, and what picking it opens. */
 export type Mark = { evidence: Evidence; id: string; active: boolean };
@@ -45,7 +46,7 @@ function PageImage({
   const { t } = useTranslation('documents');
   const [broken, setBroken] = useState(false);
   const page = useQuery({
-    queryKey: ['document-page', projectId, documentId, segment.index],
+    queryKey: keys.documentPart(projectId, documentId, 'page', segment.index),
     queryFn: () => documentsApi.page(projectId, documentId, segment.index),
     staleTime: 50 * 60 * 1000, // the URL is signed for an hour
   });

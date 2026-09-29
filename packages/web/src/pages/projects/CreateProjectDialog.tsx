@@ -6,6 +6,7 @@ import { useNavigate } from 'react-router';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { projectsApi } from '../../lib/projects';
+import { keys } from '../../lib/query-keys';
 
 const NAME_MAX = 80;
 const DESCRIPTION_MAX = 500;
@@ -78,7 +79,7 @@ export function CreateProjectDialog({ open, onClose }: { open: boolean; onClose:
   const create = useMutation({
     mutationFn: projectsApi.create,
     onSuccess: async (project) => {
-      await queryClient.invalidateQueries({ queryKey: ['projects'] });
+      await queryClient.invalidateQueries({ queryKey: keys.projects });
       close();
       void navigate(`/projects/${encodeURIComponent(project.id)}`);
     },

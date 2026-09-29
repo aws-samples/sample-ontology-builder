@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { knowledgeApi, type Change, type Impact, type Reread } from '../../lib/knowledge';
 import './impact.css';
+import { keys } from '../../lib/query-keys';
 
 const SHOWN_REACH = 8;
 const SHOWN_QUESTIONS = 5;
@@ -45,7 +46,7 @@ export function ImpactView({
   const [run, setRun] = useState(false);
   const [meant, setMeant] = useState(false);
   const impact = useQuery({
-    queryKey: ['knowledge-impact', projectId, changes, applies, run],
+    queryKey: keys.knowledge.impact(projectId, changes, applies, run),
     queryFn: () => knowledgeApi.impact(projectId, { changes, applies, run }),
     staleTime: 60_000,
     retry: false,

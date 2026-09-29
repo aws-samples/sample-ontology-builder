@@ -112,3 +112,96 @@ test('the answer just asked for comes onto the desk by its data, marked as just 
     'true',
   );
 });
+
+test('the desk writes keys as they came, sorts them as words, and exports what no spreadsheet runs', async () => {
+  const keyed = {
+    ...question,
+    answer: {
+      ...question.answer!,
+      spec: {
+        ...question.answer!.spec!,
+        dimensions: [
+          { table: 'dw.purchases', column: 'month_key', label: '월', time_grain: null },
+          { table: 'dw.purchases', column: 'store', label: '매장', time_grain: null },
+        ],
+      },
+      columns: ['월', '매장', '매출'],
+      rows: [
+        ['202607', '=cmd()', '-5'],
+        ['202606', '001', '1234567'],
+        ['202610', '10', null],
+      ],
+    },
+  } as unknown as Question;
+  let exported = '';
+  vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+    // Read as bytes: Blob.text() would drop the byte-order mark Excel needs.
+    void (blob as Blob)
+      .arrayBuffer()
+      .then((bytes) => (exported = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes)));
+    return 'blob:x';
+  });
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  render(
+    <AnswerDesk
+      answered={[keyed]}
+      picked={keyed}
+      snapshot={snapshot}
+      onPick={() => {}}
+      onAsk={() => {}}
+      onOpenKnowledge={() => {}}
+    />,
+  );
+  const table = screen.getByRole('table');
+  const cells = () =>
+    within(table)
+      .getAllByRole('row')
+      .slice(1)
+      .map((r) => [...r.querySelectorAll('td')].map((td) => td.textContent));
+  expect(cells()).toEqual([
+    ['202607', '=cmd()', '-5'],
+    ['202606', '001', '1,234,567'],
+    ['202610', '10', '—'],
+  ]);
+  const byMonth = screen.getByRole('button', { name: '월로 정렬' });
+  await userEvent.click(byMonth);
+  await userEvent.click(byMonth);
+  expect(cells().map((r) => r[0])).toEqual(['202606', '202607', '202610']);
+  expect(byMonth.closest('th')).toHaveAttribute('aria-sort', 'ascending');
+  // An empty figure stays last whichever way it is sorted.
+  await userEvent.click(screen.getByRole('button', { name: '매출로 정렬' }));
+  expect(cells().map((r) => r[2])).toEqual(['1,234,567', '-5', '—']);
+  await userEvent.click(screen.getByRole('button', { name: '매출로 정렬' }));
+  expect(cells().map((r) => r[2])).toEqual(['-5', '1,234,567', '—']);
+
+  await userEvent.click(screen.getByRole('button', { name: /CSV/ }));
+  await vi.waitFor(() => expect(exported).not.toBe(''));
+  expect(exported.split('\n')).toEqual([
+    '﻿월,매장,매출',
+    "202607,'=cmd(),-5",
+    '202606,001,1234567',
+    '202610,10,',
+  ]);
+  vi.restoreAllMocks();
+});
+
+test('copying the SQL says it was copied only once it was, and says so when it was not', async () => {
+  const writeText = vi.fn().mockRejectedValueOnce(new Error('denied')).mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  render(
+    <AnswerDesk
+      answered={[question]}
+      picked={question}
+      snapshot={snapshot}
+      onPick={() => {}}
+      onAsk={() => {}}
+      onOpenKnowledge={() => {}}
+    />,
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'SQL 복사' }));
+  expect(await screen.findByText(/복사하지 못했습니다/)).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: /복사하지 못했습니다/ }));
+  expect(await screen.findByText('복사했습니다')).toBeInTheDocument();
+  expect(writeText).toHaveBeenCalledTimes(2);
+});
