@@ -862,15 +862,16 @@ def read_answer(
 
 
 def _client(workers: int) -> Any:
-    import boto3
     from botocore.config import Config
+
+    from knoria_core.bedrock import model_client
 
     config = Config(
         read_timeout=300,
         max_pool_connections=workers,
         retries={"max_attempts": 8, "mode": "adaptive"},
     )
-    return boto3.Session().client("bedrock-runtime", config=config)
+    return model_client(config)
 
 
 def measure(

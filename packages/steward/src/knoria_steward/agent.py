@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from strands import Agent, tool
 from strands.models import BedrockModel, Model
 
+from knoria_core.bedrock import drop_foreign_key
 from knoria_core.knowledge.steward import (
     LookUp,
     MeasureInput,
@@ -110,6 +111,8 @@ def steward_agent(
     messages: list[dict[str, Any]],
     model: Model | None = None,
 ) -> Agent:
+    if model is None:
+        drop_foreign_key()  # the Bedrock client strands makes reads the environment
     return Agent(
         model=model or BedrockModel(model_id=model_id, region_name=region, max_tokens=16000),
         system_prompt=context_of(desk.snapshot, today),
