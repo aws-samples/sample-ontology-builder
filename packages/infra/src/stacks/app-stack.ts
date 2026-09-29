@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   CfnOutput,
@@ -656,6 +658,8 @@ export class AppStack extends Stack {
       ],
     });
     worker.addEnvironment('KNORIA_OCR_FUNCTION_NAME', ocr.functionName);
+    // What the OCR image is (its sources' digest): a page read by another is read again.
+    worker.addEnvironment('KNORIA_OCR_READER', ocrReader(props.repoRoot));
 
     // Documents: prepare, extract batches in parallel, publish. Extraction waits on the
     // model; a throttled call retries with backoff (document_pipeline.py).
@@ -681,6 +685,7 @@ export class AppStack extends Stack {
         'project_id.$': '$.project_id',
         'document_id.$': '$.document_id',
         'index.$': '$$.Map.Item.Value',
+        'reader.$': '$.reader',
       },
       maxConcurrency: 8,
       resultPath: '$.read',
@@ -689,6 +694,7 @@ export class AppStack extends Stack {
         'project_id.$': '$.project_id',
         'document_id.$': '$.document_id',
         'index.$': '$.index',
+        'reader.$': '$.reader',
       }),
     );
     const extractBatches = new MapState(this, 'ExtractBatches', {
@@ -1079,4 +1085,14 @@ function grantObjects(bucket: IBucket, role: IRole) {
       resources: [bucket.arnForObjects('*')],
     }),
   );
+}
+
+/** The OCR image's sources (its Dockerfile, pins and handler) by their digest. */
+export function ocrReader(repoRoot: string): string {
+  const digest = createHash('sha256');
+  for (const name of ['Dockerfile', 'requirements.txt', 'handler.py']) {
+    const file = path.join(repoRoot, 'packages/ocr', name);
+    if (existsSync(file)) digest.update(`${name}\n`).update(readFileSync(file));
+  }
+  return `ocr-${digest.digest('hex').slice(0, 12)}`;
 }

@@ -453,3 +453,37 @@ def test_a_document_past_the_pages_it_may_have_is_refused_by_its_code(
     ).json()
 
     assert done["status"] == "failed" and "document.too_many_pages" in done["error"]
+
+
+def test_a_page_read_by_another_reader_or_of_another_file_is_read_again(
+    documents_app, client, project_id, as_user, monkeypatch, caplog
+):
+    """A read is kept only while what read it (the vision model, its prompt, the OCR
+    image) and what it read (the file, which a still valid upload URL could replace) are
+    the same: an upgrade reaches the documents analysed before it."""
+    import logging
+
+    from knoria_api import document_pipeline
+
+    pipeline = documents_app.state.document_starter._pipeline
+    read = []
+    monkeypatch.setattr(pipeline, "read_fn", lambda png, reference: read.append(1) or "글")
+    document_id = upload_scan(documents_app, client, project_id, as_user, pages=2)
+    base = f"/projects/{project_id}/documents/{document_id}"
+    client.post(f"{base}/complete", headers=as_user("alice"))
+    assert len(read) == 2
+    client.post(f"{base}/reanalyze", headers=as_user("alice"))
+    assert len(read) == 2  # the same reader, the same file: kept
+
+    caplog.set_level(logging.INFO, logger="knoria_api.document_pipeline")
+    monkeypatch.setattr(document_pipeline, "OCR_READER", "ocr-2")
+    client.post(f"{base}/reanalyze", headers=as_user("alice"))
+    assert len(read) == 4
+    assert "document.page_reread" in caplog.text and "reader_changed" in caplog.text
+
+    document = documents_app.state.documents.get(project_id, document_id)
+    documents_app.state.document_files.write(
+        original_key(document), scanned(2) + b"\n%", "application/pdf"
+    )
+    client.post(f"{base}/reanalyze", headers=as_user("alice"))
+    assert len(read) == 6 and "file_changed" in caplog.text

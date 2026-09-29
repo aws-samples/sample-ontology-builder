@@ -6,7 +6,7 @@ import { App, Stack } from 'aws-cdk-lib';
 import { Secret } from 'aws-cdk-lib/aws-secretsmanager';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { beforeAll, describe, expect, test } from 'vitest';
-import { AppStack, originSecret } from '../src/stacks/app-stack.js';
+import { AppStack, ocrReader, originSecret } from '../src/stacks/app-stack.js';
 import { DataStack } from '../src/stacks/data-stack.js';
 import { EdgeStack, REQUESTS_PER_IP_PER_5_MIN } from '../src/stacks/edge-stack.js';
 import { GraphStack } from '../src/stacks/graph-stack.js';
@@ -480,6 +480,14 @@ describe('app', () => {
     const secret = new Secret(stack, 'S');
     expect(JSON.stringify(stack.resolve(originSecret(secret, 'v-2')))).toContain(':v-2}}');
     expect(JSON.stringify(stack.resolve(originSecret(secret)))).not.toContain('v-2');
+  });
+
+  test('the worker knows the OCR image it reads pages with, by its sources', () => {
+    app.hasResourceProperties('AWS::Lambda::Function', {
+      Handler: 'knoria_api.workers.analysis_worker.handler',
+      Environment: { Variables: Match.objectLike({ KNORIA_OCR_READER: ocrReader(repoRoot) }) },
+    });
+    expect(ocrReader(repoRoot)).toMatch(/^ocr-[0-9a-f]{12}$/);
   });
 
   test('the scanned pages of a document are read one an item, then cut into batches', () => {
