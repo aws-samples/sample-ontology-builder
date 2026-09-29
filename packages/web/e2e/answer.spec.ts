@@ -268,7 +268,12 @@ test('the desk writes keys as they came, and its CSV is one no spreadsheet runs'
       ],
     }),
   );
+  // The desk comes in when the answer is opened on it.
+  const open = page.getByRole('button', { name: '작업대에서 보기' });
+  await open.focus();
+  await page.keyboard.press('Enter');
   const desk = page.getByRole('complementary', { name: '답 작업대' });
+  await expect(desk.getByRole('heading', { level: 3 })).toBeFocused();
   const table = desk.getByRole('table');
   await expect(table.getByRole('cell', { name: '202606', exact: true })).toBeVisible();
   await expect(table.getByRole('cell', { name: '001', exact: true })).toBeVisible();
@@ -286,6 +291,11 @@ test('the desk writes keys as they came, and its CSV is one no spreadsheet runs'
     '202606,001,1234567',
     "202607,'=cmd(),-5",
   ]);
+  // Put away from the keyboard, it gives the focus back to what opened it.
+  await desk.getByRole('heading', { level: 3 }).focus();
+  await page.keyboard.press('Escape');
+  await expect(desk).toHaveCount(0);
+  await expect(open).toBeFocused();
 });
 
 test('a question asked back is answered from the keyboard with the option reached', async ({

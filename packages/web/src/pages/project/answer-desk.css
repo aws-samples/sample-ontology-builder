@@ -1,31 +1,18 @@
-/* The answer desk: one answer worked on, beside the conversation */
-.answer-desk {
+/* The answer desk: one answer worked on, in a panel come in from the side (over .glass,
+   which is position: relative wherever it is loaded) */
+.glass.answer-desk {
+  position: fixed;
+  z-index: 40;
+  top: calc(var(--header-height) + 16px);
+  right: 16px;
+  bottom: 16px;
   display: flex;
   flex-direction: column;
-  grid-column: 3;
-  align-self: start;
   gap: 12px;
-  max-height: calc(100dvh - var(--header-height) - 48px);
-  margin-top: 24px;
+  width: min(440px, calc(100vw - 32px));
   padding: 18px;
   overflow: hidden;
-  border: 1px solid rgb(var(--shine-rgb) / 10%);
-  border-radius: 24px;
-  background:
-    radial-gradient(ellipse at 100% 0%, rgb(var(--teal-rgb) / 12%), transparent 55%),
-    rgb(var(--surface-rgb) / 55%);
-  box-shadow: 0 26px 60px -30px rgb(var(--shadow-rgb) / 70%);
-  backdrop-filter: blur(26px);
-  position: sticky;
-  top: 24px;
-  animation: desk-in 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-@keyframes desk-in {
-  from {
-    opacity: 0;
-    transform: translateX(14px);
-  }
+  border-radius: var(--radius-xl);
 }
 
 .desk-empty {
@@ -303,132 +290,18 @@
   box-shadow: 0 0 0 3px rgb(var(--teal-rgb) / 10%);
 }
 
-@media (max-width: 1100px) {
-  .answer-desk {
-    display: none;
-  }
-}
-
-/* An answer being made: the mark, its ring turning, and a line */
-.desk-waiting {
+.desk-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
+  justify-content: space-between;
   gap: 12px;
 }
 
-.desk-waiting p {
-  margin: 0;
-  color: var(--ink);
-  font-size: 13px;
+.desk-head h3:focus {
+  outline: none;
 }
 
-.desk-making {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  padding-bottom: 8px;
-  border-bottom: 1px solid rgb(var(--shine-rgb) / 8%);
-  color: var(--link);
-  font-size: 12.5px;
-}
-
-.desk-mark-loading {
-  position: relative;
-  display: grid;
-  flex-shrink: 0;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-}
-
-.desk-mark-loading[data-size='small'] {
-  width: 22px;
-  height: 22px;
-}
-
-.desk-mark-loading img {
-  width: 62%;
-  height: 62%;
-  animation: desk-mark-breathe 1.8s ease-in-out infinite;
-}
-
-.desk-mark-ring {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  background: conic-gradient(from 0deg, transparent 0 55%, rgb(var(--teal-rgb) / 90%) 100%);
-  mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 2px));
-  animation: desk-mark-turn 1.1s linear infinite;
-}
-
-/* Only a slow answer shows its waiting, after a moment: the mark alone, in the
-   middle of the column, without the desk's frame */
-.answer-desk.desk-only-waiting {
-  position: static;
-  align-self: stretch;
-  justify-content: center;
-  max-height: none;
-  margin-top: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  box-shadow: none;
-  backdrop-filter: none;
-  animation: desk-fade 300ms ease both;
-}
-
-/* The answer just asked for, come in: the desk turns to it for a moment. */
-.answer-desk[data-arrived] {
-  animation:
-    desk-in 360ms cubic-bezier(0.16, 1, 0.3, 1) both,
-    desk-arrive 900ms ease-out;
-}
-
-@keyframes desk-arrive {
-  from {
-    box-shadow:
-      0 26px 60px -30px rgb(var(--shadow-rgb) / 70%),
-      0 0 0 2px rgb(var(--shine-rgb) / 35%);
-  }
-}
-
-.desk-only-waiting .desk-waiting {
-  flex-direction: column;
-  gap: 14px;
-}
-
-.desk-only-waiting .desk-mark-loading {
-  width: 60px;
-  height: 60px;
-}
-
-.desk-only-waiting .desk-waiting p {
-  color: var(--muted);
-}
-
-@keyframes desk-fade {
-  from {
-    opacity: 0;
-  }
-}
-
-@keyframes desk-mark-turn {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes desk-mark-breathe {
-  50% {
-    opacity: 0.7;
-    transform: scale(0.92);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .desk-mark-ring,
-  .desk-mark-loading img {
-    animation: none;
-  }
+.desk-head h3:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
 }

@@ -8,7 +8,7 @@
 
 .glass-workspace {
   display: grid;
-  grid-template-columns: clamp(220px, 18vw, 280px) minmax(0, 1fr) clamp(300px, 24vw, 400px);
+  grid-template-columns: clamp(220px, 18vw, 280px) minmax(0, 1fr);
   gap: clamp(24px, 2.5vw, 48px);
   max-width: 1600px;
   min-height: calc(100dvh - var(--header-height) - 24px);
@@ -2503,4 +2503,48 @@ button.sources-panel-preview:hover .mini-graph circle {
   position: relative;
   z-index: 2;
   margin: 0 0 12px;
+}
+
+/* What can be done with an answer: open it on the desk, discuss it with the steward */
+.answer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.answer-open-desk {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid rgb(87 196 216 / 40%);
+  border-radius: var(--radius-pill);
+  background: rgb(87 196 216 / 10%);
+  color: var(--link);
+  font-size: var(--text-xs);
+  transition:
+    background var(--dur-quick) var(--ease-out),
+    box-shadow var(--dur-base) var(--ease-out);
+}
+
+.answer-open-desk:hover {
+  background: rgb(87 196 216 / 18%);
+  box-shadow: 0 0 18px rgb(87 196 216 / 25%);
+}
+
+/* With the desk open, the conversation makes room for it where the screen is wide
+   enough for both (what is left beside the deck and the desk); narrower, the desk comes
+   over it. */
+.question-main {
+  transition: max-width var(--dur-slow) var(--ease-out);
+}
+
+@media (min-width: 1300px) {
+  .question-main[data-desk] {
+    justify-self: start;
+    max-width: min(
+      900px,
+      calc(100vw - 48px - clamp(220px, 18vw, 280px) - clamp(24px, 2.5vw, 48px) - 472px)
+    );
+  }
 }

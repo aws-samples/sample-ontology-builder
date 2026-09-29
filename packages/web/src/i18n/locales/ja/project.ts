@@ -249,10 +249,7 @@ export default {
     empty: '質問すると会話がここに残ります。',
   },
   desk: {
-    waiting: {
-      making: '回答を取得しています',
-      next: '新しい回答を取得しています',
-    },
+    open: '作業台で見る',
     title: '回答ワークデスク',
     shelf: 'この会話の結果',
     empty:

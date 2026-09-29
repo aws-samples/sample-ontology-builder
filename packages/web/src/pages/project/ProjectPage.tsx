@@ -176,9 +176,10 @@ function Questions({
       : null;
   const thread = pending ? [...fetched, pending] : fetched;
   const last = thread.at(-1);
-  // One answer on the desk beside the thread: the one just asked once answered, else the
-  // one picked, else the newest.
+  // One answer on the desk, the panel beside the thread opened from an answer: the one
+  // just asked once answered, else the one picked, else the newest.
   const [picked, setPicked] = useState<string | null>(null);
+  const [deskOpen, setDeskOpen] = useState(false);
   const answered = thread.filter((q) => q.status === 'answered' && q.answer);
   const arrived = answered.find((q) => q.id === follow);
   const onDesk = arrived ?? answered.find((q) => q.id === picked) ?? answered.at(-1);
@@ -186,16 +187,10 @@ function Questions({
     setPicked(id);
     setFollow(null);
   };
-  // Data is on its way once the question runs against it (or a later path reads it): a
-  // greeting or a question asked back never gets that far.
-  const running = thread.find((q) => q.status === 'running');
-  const fetching = Boolean(
-    running &&
-    (running.step === 'query' ||
-      running.step === 'review' ||
-      running.stage === 'ontop' ||
-      running.stage === 'direct'),
-  );
+  const openDesk = (id: string) => {
+    pick(id);
+    setDeskOpen(true);
+  };
   // A reply's new knowledge version arrives when the repeated question finishes.
   const learned = thread.filter((q) => q.knowledge_added).length;
   useEffect(() => {
@@ -219,7 +214,7 @@ function Questions({
 
   return (
     <>
-      <main className="question-main">
+      <main className="question-main" data-desk={deskOpen || undefined}>
         {current && questions.isPending && !pending ? (
           <div className="question-thread" />
         ) : current && questions.isError && !pending ? (
@@ -265,7 +260,7 @@ function Questions({
                   // A click on the card, not on what it holds, puts it on the desk.
                   const target = event.target as HTMLElement;
                   if (target.closest('button, a, input, textarea, select, summary, label')) return;
-                  if (question.answer && question.status === 'answered') pick(question.id);
+                  if (question.answer && question.status === 'answered') openDesk(question.id);
                 }}
               >
                 <AnswerCard
@@ -278,6 +273,11 @@ function Questions({
                   onCompare={() => compare.mutate(question.id)}
                   onVerify={canEdit ? () => verify.mutate(question.id) : undefined}
                   onOpenKnowledge={onOpenKnowledge}
+                  onOpenDesk={
+                    question.status === 'answered' && question.answer
+                      ? () => openDesk(question.id)
+                      : undefined
+                  }
                   suggestions={examples(knowledge.data?.snapshot)}
                   onAsk={send}
                   snapshot={knowledge.data?.snapshot}
@@ -370,8 +370,8 @@ function Questions({
         onPick={pick}
         onAsk={send}
         onOpenKnowledge={onOpenKnowledge}
-        waiting={fetching}
-        arrived={Boolean(arrived) && arrived === onDesk}
+        open={deskOpen}
+        onClose={() => setDeskOpen(false)}
       />
       <ConversationMenu
         conversations={conversations.data?.conversations ?? []}

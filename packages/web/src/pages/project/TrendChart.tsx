@@ -47,8 +47,14 @@ export function TrendChart({
   const box: Box = { width, height: HEIGHT, ...pad };
   const shown = series.map((s, i) => (hidden.has(i) ? s.values.map(() => null) : s.values));
   const geometry = trendGeometry(shown, xs.length, box);
-  // What the canvas draws from: it is drawn again (and drawn in) when this changes.
-  const drawn = `${JSON.stringify(shown)}|${xs.length}|${width}`;
+  // What the canvas draws from: drawn in again when the data shown changes; a new width is
+  // only drawn again (the canvas follows its size by itself).
+  const drawn = `${JSON.stringify(shown)}|${xs.length}`;
+  // As many time labels as fit, one per 90px at most, always the first and the last.
+  const every = Math.max(
+    1,
+    Math.ceil(xs.length / Math.max(2, Math.floor((width - pad.left - pad.right) / 90))),
+  );
   const say = (v: number) => compactKo(v, reading);
   const flat = series.length === 1 ? geometry.runs[0].flat() : [];
   const peak = flat.length ? flat.reduce((a, b) => (b.value > a.value ? b : a)) : null;
@@ -142,7 +148,9 @@ export function TrendChart({
             </span>
           ))}
           {xs.map((x, i) =>
-            i === 0 || i === xs.length - 1 || i % Math.ceil(xs.length / 6) === 0 ? (
+            i === 0 ||
+            i === xs.length - 1 ||
+            (i % every === 0 && xs.length - 1 - i >= every / 2) ? (
               <span
                 key={i}
                 className="trend-tick-x"

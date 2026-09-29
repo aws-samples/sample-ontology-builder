@@ -6,6 +6,7 @@ import {
   ListTree,
   Loader2,
   MessageSquareReply,
+  PanelRightOpen,
   RotateCcw,
   Route,
   Sparkles,
@@ -604,6 +605,7 @@ export function AnswerCard({
   onVerify,
   onOpenKnowledge,
   onDiscuss,
+  onOpenDesk,
   suggestions = [],
   onAsk,
   snapshot,
@@ -621,6 +623,8 @@ export function AnswerCard({
   onOpenKnowledge?: () => void;
   /** Opens the knowledge steward on this answer, with words to start from. */
   onDiscuss?: (seed?: string) => void;
+  /** Opens the answer on the desk: its data, what to ask next, what it was counted from. */
+  onOpenDesk?: () => void;
   /** Questions the knowledge can answer, offered under a reply to a greeting. */
   suggestions?: string[];
   /** Asks one of them. */
@@ -742,7 +746,17 @@ export function AnswerCard({
               verified={Boolean(question.verified_id)}
               onVerify={onVerify}
             />
-            {onDiscuss && <DiscussButton onDiscuss={onDiscuss} />}
+            {(onOpenDesk || onDiscuss) && (
+              <div className="answer-actions">
+                {onOpenDesk && (
+                  <button type="button" className="answer-open-desk" onClick={onOpenDesk}>
+                    <PanelRightOpen size={13} aria-hidden="true" />
+                    {t('desk.open')}
+                  </button>
+                )}
+                {onDiscuss && <DiscussButton onDiscuss={onDiscuss} />}
+              </div>
+            )}
           </>
         ) : question.status === 'chat' ? (
           // Not a question about the data: a reply, and what it could ask instead.
