@@ -21,6 +21,9 @@ from knoria_core.knowledge.ontop_rows import (
     newest_tables,
     relation_name,
     relation_schema,
+    via_day,
+    via_joins,
+    via_relation_name,
 )
 from knoria_core.knowledge.sql import row_rules
 
@@ -124,6 +127,37 @@ def db_metadata(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
         relation(t, [_quoted(relation_schema(snapshot)), _quoted(newest_relation_name(t))], False)
         for t in newest_tables(snapshot)
     ]
+    # A parent the mapping cannot hold, as each join reads it: the join's key, measured
+    # unique there (in its code group, on its day), is the key of the relation.
+    for join in via_joins(snapshot):
+        parent = snapshot.table(join.parent_table)
+        day = via_day(join)
+        key = [p for _, p in join.pairs] + ([day] if day else [])
+        relations.append(
+            {
+                "name": [_quoted(relation_schema(snapshot)), _quoted(via_relation_name(join))],
+                "columns": [
+                    *(
+                        {"name": _quoted(c.name), "datatype": _datatype(c.type), "isNullable": True}
+                        for c in parent.columns
+                    ),
+                    *(
+                        [{"name": _quoted(day), "datatype": "VARCHAR", "isNullable": True}]
+                        if day
+                        else []
+                    ),
+                ],
+                "uniqueConstraints": [
+                    {
+                        "name": f"{join.id}:via",
+                        "determinants": [_quoted(c) for c in key],
+                        "isPrimaryKey": False,
+                    }
+                ],
+                "otherFunctionalDependencies": [],
+                "foreignKeys": [],
+            }
+        )
     return {
         "relations": relations,
         "metadata": {

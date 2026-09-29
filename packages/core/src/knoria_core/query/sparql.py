@@ -30,7 +30,7 @@ from rdflib.plugins.sparql import prepareQuery
 from rdflib.plugins.sparql.parserutils import CompValue
 
 from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
-from knoria_core.knowledge.ontop_rows import TableAsk, mapped_joins, mapped_tables
+from knoria_core.knowledge.ontop_rows import TableAsk, mapped_joins, mapped_tables, via_joins
 from knoria_core.knowledge.rdf import column_property, join_property, table_class
 from knoria_core.knowledge.sql import date_form, entity_rules, is_time, row_rules
 from knoria_core.query.notes import Note, note, texts
@@ -69,7 +69,9 @@ Rules:
 - Group, order and limit as the question asks. Return codes, not names.
 - `unmapped` tables are not in the graph. A question about one of them or one of its
   metrics is not answerable here: set answerable=false and name the table. Never answer
-  it from another table instead.
+  it from another table instead. A join `to_unmapped` reaches the columns it `reads` of
+  that table for the rows joined (a name for a code): group or filter by them, never
+  count or aggregate them.
 - If the vocabulary cannot answer the question, set answerable=false and say why in Korean.
 """
 
@@ -125,6 +127,25 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                 "to": str(table_class(snapshot, j.parent_table)),
             }
             for j in mapped_joins(snapshot)
+            if j.child_table == table.id
+        ]
+        # Into a table the mapping cannot hold: what the join reads of it, for the rows
+        # joined, never a class to count.
+        joins += [
+            {
+                "property": str(join_property(snapshot, j.id)),
+                "to_unmapped": snapshot.table(j.parent_table).label or j.parent_table,
+                "reads": [
+                    {
+                        "property": str(column_property(snapshot, j.parent_table, c.name)),
+                        "label": c.label,
+                        "type": _value_type(snapshot.table(j.parent_table), c),
+                    }
+                    for c in snapshot.table(j.parent_table).columns
+                    if c.role != "other"
+                ],
+            }
+            for j in via_joins(snapshot)
             if j.child_table == table.id
         ]
         tables.append(
@@ -531,6 +552,52 @@ def literal_mismatches(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:
                 + "."
             )
     return said
+
+
+def aggregates_through_unmapped(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:
+    """The tables the mapping cannot hold whose rows, reached through a join, an
+    aggregate of the SPARQL counts or adds up: such a row stands for the rows joined to
+    it, not for the table's own ("codes used by sales" read as "codes there are"), so it
+    is not answered here. Grouping and filtering by what the join reads is. The cost: a
+    sum or average of such a table's own number through a join is refused as well.
+    Unreadable when the algebra cannot be read."""
+    vias = {URIRef(str(join_property(snapshot, j.id))): j.parent_table for j in via_joins(snapshot)}
+    if not vias:
+        return []
+    try:
+        algebra = parse(sparql).algebra
+    except Exception as error:  # the parser raises several kinds
+        raise Unreadable(str(error)[:200]) from error
+    reached: dict[Any, str] = {}
+    triples = [
+        t for n in _nodes(algebra) if n.name in ("BGP", "TriplesBlock") for t in n["triples"]
+    ]
+    for _, p, o in triples:
+        if p in vias and isinstance(o, Variable):
+            reached[o] = vias[p]
+    for subject, _, o in triples:
+        if subject in reached and isinstance(o, Variable):
+            reached.setdefault(o, reached[subject])
+    derived: dict[Variable, set[Variable]] = {}
+    for node in _nodes(algebra):
+        if node.name == "Extend":
+            derived.setdefault(node["var"], set()).update(_variables(node["expr"]))
+    said: set[str] = set()
+    for node in _nodes(algebra):
+        if not node.name.startswith("Aggregate_") or node.name in (
+            "Aggregate_Sample",
+            "Aggregate_GroupConcat",
+        ):
+            continue
+        found = _variables(node["vars"]) if node["vars"] != "*" else set()
+        todo = list(found)
+        while todo:
+            for w in derived.get(todo.pop(), ()):
+                if w not in found:
+                    found.add(w)
+                    todo.append(w)
+        said |= {reached[v] for v in found if v in reached}
+    return sorted(said)
 
 
 _RANGE_OPS = {"=", "<", "<=", ">", ">="}

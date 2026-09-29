@@ -24,6 +24,7 @@ the key on them; Ontop's SQL reads those relations, and `expand` puts each view 
 place of its relation before the SQL runs.
 """
 
+import hashlib
 import logging
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -52,11 +53,12 @@ log = logging.getLogger(__name__)
 # The mapping's form, published beside it (MAPPING_FORMAT_FILE; none: form 1): 1, each
 # class reads its table as it is; 2, each reads its table's rows view, a relation of its
 # own that `expand` replaces; 3, joins aligned by date meet on the views' day columns
-# and others into a dated parent its newest relation. A release answers through Ontop
+# and others into a dated parent its newest relation; 4, a join into a table the mapping
+# cannot hold reads its via relation. A release answers through Ontop
 # the forms it reads; one rolled back to must read every active version's
 # (scripts/rollback_to.py checks).
-MAPPING_FORMAT = 3
-READS_MAPPING_FORMATS = (1, 2, 3)
+MAPPING_FORMAT = 4
+READS_MAPPING_FORMATS = (1, 2, 3, 4)
 MAPPING_FORMAT_FILE = "mapping-format.json"
 
 
@@ -121,6 +123,89 @@ def mapped_joins(snapshot: KnowledgeSnapshot) -> list[JoinKnowledge]:
     return kept
 
 
+def via_joins(snapshot: KnowledgeSnapshot) -> list[JoinKnowledge]:
+    """The joins from a mapped table into one the mapping cannot hold (no counted key),
+    whose parent key the join's measurement found unique where the join reads it (its
+    code group, its day): the parent is read through each of them alone, its row named
+    by the join's key, as a target and never as a class. The textbook identity of a code
+    dictionary, (group, code), does not hold on the tables this is for: their stated
+    grain was counted and repeats; within each joined group the join's key does not."""
+    mapped = {t.id for t in mapped_tables(snapshot)}
+    tables = {t.id: t for t in snapshot.tables}
+    kept = []
+    for join in snapshot.joins:
+        if join.child_table not in mapped or join.parent_table in mapped:
+            continue
+        if join.parent_table not in tables or join.parent_unique is not True:
+            continue
+        if join.aligned_on:
+            try:
+                aligned_days(join, tables[join.child_table], tables[join.parent_table])
+            except JoinDayMismatch as error:
+                log.warning("%s join=%s", error.code, join.id)
+                continue
+        kept.append(join)
+    return kept
+
+
+VIA = "$via$"
+
+
+def via_relation_name(join: JoinKnowledge) -> str:
+    """The relation of a join's parent as the join reads it; "$" is in no catalog name."""
+    digest = hashlib.sha1(join.id.encode()).hexdigest()[:12]
+    return join.parent_table.replace(".", "__") + VIA + digest
+
+
+def via_day(join: JoinKnowledge) -> str | None:
+    """The view column of the parent's day an aligned via join meets on."""
+    return "knoria_day" if join.aligned_on else None
+
+
+def via_view_columns(snapshot: KnowledgeSnapshot, join: JoinKnowledge) -> list[str]:
+    parent = snapshot.table(join.parent_table)
+    day = via_day(join)
+    return [*(c.name for c in parent.columns), *([day] if day else [])]
+
+
+def via_view(
+    snapshot: KnowledgeSnapshot,
+    join: JoinKnowledge,
+    columns: Iterable[str] | None = None,
+    names: Names | None = None,
+) -> exp.Select:
+    """The parent's rows as the join reads them: its rules kept, in the join's code group,
+    on the child row's day (aligned) or its newest partition (a dated parent not aligned);
+    what the join's measurement found its key unique over."""
+    names = names or Names()
+    alias = names("t")
+    parent = snapshot.table(join.parent_table)
+    day = via_day(join)
+    wanted = list(columns) if columns is not None else via_view_columns(snapshot, join)
+    select: list[exp.Expression] = []
+    for name in dict.fromkeys(wanted):
+        if name == day and join.aligned_on:
+            value = cast(col(alias, join.aligned_on[1]), "VARCHAR")
+        else:
+            value = col(alias, name)
+        select.append(exp.alias_(value, name, quoted=True))
+    view = exp.select(*(select or [exp.alias_(exp.Literal.number(1), "one")])).from_(
+        table_ref(parent.database, parent.name, alias)
+    )
+    kept = all_of(
+        [
+            *exclusions(snapshot, parent, alias),
+            *inherited_exclusion_conditions(snapshot, parent, alias, names),
+            *(
+                exp.EQ(this=col(alias, c), expression=typed(column_type(parent, c), v))
+                for c, v in join.parent_conditions
+            ),
+            *(newest_partition(parent, alias) if met_on_newest(snapshot, join) else []),
+        ]
+    )
+    return view.where(kept) if kept is not None else view
+
+
 def day_columns(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> list[tuple[str, str]]:
     """(the view's column, the date column it is made of) for each column a join aligned
     by date (JoinKnowledge.aligned_on) reads of the table, as text: the compiler joins a
@@ -129,7 +214,7 @@ def day_columns(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> list[tupl
     days = sorted(
         {
             j.aligned_on[0]
-            for j in mapped_joins(snapshot)
+            for j in (*mapped_joins(snapshot), *via_joins(snapshot))
             if j.aligned_on and j.child_table == table.id
         }
         | {
@@ -396,6 +481,7 @@ def expand(
     ours = relation_schema(snapshot).lower()
     tables = {relation_name(t).lower(): (t, False) for t in mapped_tables(snapshot)}
     tables |= {newest_relation_name(t).lower(): (t, True) for t in newest_tables(snapshot)}
+    vias = {via_relation_name(j).lower(): j for j in via_joins(snapshot)}
     found = [t for t in tree.find_all(exp.Table) if t.db.lower().startswith("knoria_rows_v")]
     if not found:
         return Expanded(sql)
@@ -409,9 +495,9 @@ def expand(
                 f"Ontop의 SQL이 지식 v{snapshot.version}이 아닌 {relation.db}의 매핑으로 "
                 "번역됐습니다."
             )
-        if relation.name.lower() not in tables:
+        via = vias.get(relation.name.lower())
+        if relation.name.lower() not in tables and via is None:
             raise ExpandError(f"Ontop의 SQL이 매핑에 없는 {relation.name}을(를) 읽습니다.")
-        table, newest = tables[relation.name.lower()]
         alias = relation.alias_or_name
         scope = relation.parent_select
         read = [
@@ -419,6 +505,17 @@ def expand(
             for c in (scope.find_all(exp.Column) if scope is not None else [])
             if c.table.lower() == alias.lower()
         ]
+        if via is not None:
+            # A parent the mapping cannot hold, read as this join reads it.
+            known = set(via_view_columns(snapshot, via))
+            if unknown := sorted(set(read) - known):
+                raise ExpandError(
+                    f"Ontop의 SQL이 {via.parent_table}에 없는 컬럼을 읽습니다: {', '.join(unknown)}"
+                )
+            named = exp.TableAlias(this=exp.to_identifier(alias))
+            relation.replace(exp.Subquery(this=via_view(snapshot, via, read, names), alias=named))
+            continue
+        table, newest = tables[relation.name.lower()]
         known = set(view_columns(snapshot, table))
         if unknown := sorted(set(read) - known):
             raise ExpandError(
