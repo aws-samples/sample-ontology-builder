@@ -274,6 +274,9 @@ def agree(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
+    from model_account import as_profile
+
+    as_profile()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
     deriving = commands.add_parser("derive")

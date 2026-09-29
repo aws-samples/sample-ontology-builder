@@ -1070,6 +1070,9 @@ def show(measured: dict[str, dict[str, Any]], share: float) -> None:
 
 
 def main() -> int:
+    from model_account import as_profile
+
+    as_profile()
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--base", default="main", help="the ref compared against (its merge-base)")
     parser.add_argument("--runs", type=int, default=3, help="times each case is asked, a side")
