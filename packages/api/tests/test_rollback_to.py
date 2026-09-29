@@ -267,3 +267,30 @@ def test_the_same_knowledge_in_an_older_mapping_form_is_published_again(table):
     assert again.version == 2 and knowledge.active("p1").version == 2
     said = json.loads(artifacts.get_json("projects/p1/knowledge/v0002/mapping-format.json"))
     assert said == {"format": MAPPING_FORMAT}
+
+
+def _tagged(tree):
+    return subprocess.run(
+        ["git", "-C", str(tree), "rev-parse", "--verify", "--quiet", "deployed-app^{commit}"],
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def test_the_release_deployed_is_not_rolled_back_to(table, tree):
+    head = subprocess.run(
+        ["git", "-C", str(tree), "rev-parse", "HEAD"], capture_output=True, text=True
+    ).stdout.strip()
+    with pytest.raises(rollback_to.Refused, match="is the release deployed"):
+        rollback_to.rollback(
+            "release", tree, table, deploy=lambda _: 0, format_of=FIRST, running=head
+        )
+
+
+@pytest.mark.parametrize("deployed", [0, 1])
+def test_deployed_app_moves_to_the_ref_only_once_its_deploy_succeeded(table, tree, deployed):
+    done = rollback_to.rollback(
+        "release", tree, table, deploy=lambda _: deployed, format_of=FIRST, running="other"
+    )
+    assert done == deployed
+    assert bool(_tagged(tree)) == (deployed == 0)
