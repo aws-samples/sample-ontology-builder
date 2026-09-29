@@ -3,6 +3,17 @@
 This is the comparison to the QuerySpec compiler. The model sees the same knowledge,
 only as RDF: a class per table, a property per column and per measured join, and
 the same metric definitions so both paths share the business rules.
+
+What the model writes is checked, not trusted: the rules are the mapping's (its rows
+views), a figure whose name an unmapped table's metric has too is passed on, and a value
+compared with a column must be written as the column holds them (`literal_mismatches`).
+The last is a check and a send-back rather than a normalized column because no stored
+form is safe for every literal the model writes: a time normalized to 2026-07-01T13:00
+fails an upper bound written with a space, one kept with a space fails a lower bound
+written with a T (the first day of a month left out), and a typed xsd:dateTime property
+makes every untyped string literal a type error, which empties the period without a
+word. So a value not written as the column's is sent back once with how the column
+writes it, and the answer is refused if it comes back so again.
 """
 
 import json
