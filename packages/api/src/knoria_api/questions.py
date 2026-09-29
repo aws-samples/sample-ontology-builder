@@ -214,6 +214,8 @@ class QuestionRunner:
     plan: PlanUse = OFF
     # What the documents say about an answer, from the graph; None: no graph here.
     evidence: Evidence | None = None
+    # Whether the question's project is not deleted: its answer is not written after it.
+    project_open: Callable[[str], bool] = lambda _project: True
     # The knowledge version questions are read with; None: the active one. Another is
     # an operator's (a candidate evaluated before it is promoted): see `at`.
     version: int | None = None
@@ -240,6 +242,9 @@ class QuestionRunner:
             # Recorded, not raised: a retried question would run its query twice.
             finished = question.model_copy(update={"status": "failed", "error": str(error)[:1000]})
         finished.finished_at = datetime.now(UTC)
+        if not self.project_open(question.project_id):
+            log.info("question.project_deleted")  # deleted while it was answered
+            return {"status": "skipped"}
         try:
             self.questions.put(finished)
         except Exception as error:
