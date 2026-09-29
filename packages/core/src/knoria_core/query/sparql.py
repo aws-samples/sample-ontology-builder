@@ -655,6 +655,8 @@ def asked_periods(snapshot: KnowledgeSnapshot, sparql: str) -> dict[str, TableAs
         if v in bound:
             grains.setdefault(bound[v][0], set()).add(bound[v][1])
     # A table read in more than one place is bounded only where each place is, alike.
+    # (The union of the places' bounds would be safe too and prune more; no live
+    # question has needed it.)
     widened = set(filtered)
     for var, made in derived.items():
         if var in filtered:
