@@ -1,0 +1,83 @@
+"""A change set is decided by one request at a time, in the table too (moto): a second
+claim is refused, a decided change cannot be claimed, a claim left by a request that died
+is taken again after it holds, and writing the decision lets the claim go."""
+
+from datetime import UTC, datetime, timedelta
+
+import boto3
+import pytest
+from moto import mock_aws
+
+from knoria_api import change_store
+from knoria_api.change_store import ChangeBusy, ChangeSet, DynamoChangeRepository
+
+TABLE = "knoria-test"
+
+
+@pytest.fixture
+def changes(monkeypatch):
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")
+    with mock_aws():
+        boto3.client("dynamodb").create_table(
+            TableName=TABLE,
+            BillingMode="PAY_PER_REQUEST",
+            AttributeDefinitions=[{"AttributeName": n, "AttributeType": "S"} for n in ("PK", "SK")],
+            KeySchema=[
+                {"AttributeName": "PK", "KeyType": "HASH"},
+                {"AttributeName": "SK", "KeyType": "RANGE"},
+            ],
+        )
+        repo = DynamoChangeRepository(TABLE)
+        repo.put(change())
+        yield repo
+
+
+def change(status="pending") -> ChangeSet:
+    return ChangeSet(
+        id="change-1",
+        project_id="p",
+        title="t",
+        changes=[],
+        status=status,
+        author="alice",
+        created_at=datetime(2026, 9, 30, tzinfo=UTC),
+        base_version=1,
+    )
+
+
+def test_a_change_claimed_is_claimed_by_no_other_until_it_is_decided(changes):
+    token = changes.claim("p", "change-1")
+    with pytest.raises(ChangeBusy):
+        changes.claim("p", "change-1")
+
+    changes.put(change("applied"), token)
+
+    assert changes.get("p", "change-1").status == "applied"
+    with pytest.raises(ChangeBusy):  # decided: nothing left to claim
+        changes.claim("p", "change-1")
+
+
+def test_a_decision_whose_claim_was_taken_over_is_not_written(changes, monkeypatch):
+    first = changes.claim("p", "change-1")
+    monkeypatch.setattr(change_store, "CLAIM_HOLDS", timedelta(0))  # the first one died
+    changes.claim("p", "change-1")
+
+    with pytest.raises(ChangeBusy):
+        changes.put(change("discarded"), first)
+    assert changes.get("p", "change-1").status == "pending"
+
+
+def test_a_claim_let_go_after_a_decision_failed_can_be_taken_again(changes):
+    token = changes.claim("p", "change-1")
+    changes.release("p", "change-1", token)
+    changes.put(change("applied"), changes.claim("p", "change-1"))
+    assert changes.get("p", "change-1").status == "applied"
+
+
+def test_a_change_written_before_its_status_was_beside_it_is_claimed_as_pending(changes):
+    boto3.resource("dynamodb").Table(TABLE).update_item(
+        Key={"PK": "PROJECT#p", "SK": "CHANGE#change-1"},
+        UpdateExpression="REMOVE #s",
+        ExpressionAttributeNames={"#s": "status"},
+    )
+    assert changes.claim("p", "change-1")
