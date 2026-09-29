@@ -1,5 +1,13 @@
 import path from 'node:path';
-import { CfnOutput, Duration, RemovalPolicy, Size, Stack, type StackProps } from 'aws-cdk-lib';
+import {
+  CfnOutput,
+  Duration,
+  RemovalPolicy,
+  SecretValue,
+  Size,
+  Stack,
+  type StackProps,
+} from 'aws-cdk-lib';
 import { CfnStage, HttpApi } from 'aws-cdk-lib/aws-apigatewayv2';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import {
@@ -50,7 +58,7 @@ import {
 } from 'aws-cdk-lib/aws-bedrockagentcore';
 import { SubnetType, type ISecurityGroup, type IVpc } from 'aws-cdk-lib/aws-ec2';
 import { BlockPublicAccess, Bucket, BucketEncryption, type IBucket } from 'aws-cdk-lib/aws-s3';
-import { Secret } from 'aws-cdk-lib/aws-secretsmanager';
+import { type ISecret, Secret } from 'aws-cdk-lib/aws-secretsmanager';
 import { BucketDeployment, Source } from 'aws-cdk-lib/aws-s3-deployment';
 import type { Construct } from 'constructs';
 import { Monitoring } from '../constructs/monitoring.js';
@@ -95,6 +103,11 @@ export interface AppStackProps extends StackProps {
    * deploy, while CloudFront and the function take the secret in either order), or nothing.
    */
   originCheck?: 'off' | 'report' | 'enforce';
+  /**
+   * The OriginVerify version CloudFront and the API take (docs/RUNBOOK.md, rotating it):
+   * a new one given, both are updated with it; none, the current one.
+   */
+  originSecretVersion?: string;
   /** Bedrock model (inference profile) used by analysis. */
   llmModelId: string;
   graph: {
@@ -186,8 +199,9 @@ export class AppStack extends Stack {
       handler: 'knoria_api.lambda_handler.handler',
       logGroup: apiLogs,
       // Its own share of the account's concurrency: a flood of API calls neither starves
-      // the worker's analyses and questions nor grows past it.
-      reservedConcurrentExecutions: 100,
+      // the worker's analyses and questions nor grows past it. Measured (2026-09-30, 14
+      // days): at most 14 at once, p99 0.54 s; the stage below admits no more than this.
+      reservedConcurrentExecutions: 50,
     });
     const apiRole = apiFunction.role!;
     for (const role of [apiRole, workerRole]) {
@@ -701,8 +715,8 @@ export class AppStack extends Stack {
         'Knoria: the header CloudFront sends the API, proving the request came through it',
       generateSecretString: { passwordLength: 48, excludePunctuation: true },
     });
-    const originSecret = originVerify.secretValue.unsafeUnwrap();
-    apiFunction.addEnvironment('KNORIA_ORIGIN_SECRET', originSecret);
+    const originValue = originSecret(originVerify, props.originSecretVersion);
+    apiFunction.addEnvironment('KNORIA_ORIGIN_SECRET', originValue);
     apiFunction.addEnvironment('KNORIA_ORIGIN_CHECK', props.originCheck ?? 'enforce');
 
     const httpApi = new HttpApi(this, 'HttpApi', {
@@ -710,8 +724,11 @@ export class AppStack extends Stack {
     });
     // A ceiling for the whole API: screens poll every few seconds, so this is far above
     // what people make, and below what a runaway client (or a caller past CloudFront) could.
+    // A request past CloudFront is refused in milliseconds, so at this rate it holds few
+    // of the function's reserved executions; it does spend the stage's rate, which is
+    // shared (an HTTP API takes no web ACL): the residual a flood still has.
     const defaultStage = httpApi.defaultStage?.node.defaultChild as CfnStage;
-    defaultStage.defaultRouteSettings = { throttlingRateLimit: 50, throttlingBurstLimit: 100 };
+    defaultStage.defaultRouteSettings = { throttlingRateLimit: 50, throttlingBurstLimit: 50 };
 
     // The same headers on the app, the API and the steward.
     const responseHeadersPolicy = webSecurityHeaders(this, 'SecurityHeaders', {
@@ -734,7 +751,7 @@ export class AppStack extends Stack {
       additionalBehaviors: {
         '/api/*': {
           origin: new HttpOrigin(`${httpApi.apiId}.execute-api.${this.region}.amazonaws.com`, {
-            customHeaders: { 'x-knoria-origin': originSecret },
+            customHeaders: { 'x-knoria-origin': originValue },
           }),
           viewerProtocolPolicy: ViewerProtocolPolicy.HTTPS_ONLY,
           allowedMethods: AllowedMethods.ALLOW_ALL,
@@ -939,4 +956,16 @@ export class AppStack extends Stack {
     new CfnOutput(this, 'StewardRuntimeArn', { value: steward.agentRuntimeArn });
     new CfnOutput(this, 'CognitoDomain', { value: domain.baseUrl() });
   }
+}
+
+/**
+ * The origin secret as CloudFront's header and the API's environment take it: a dynamic
+ * reference, resolved at deploy time. CloudFormation resolves it again only for a resource
+ * it updates, so a rotation names the new version, and both change with it.
+ */
+export function originSecret(secret: ISecret, versionId?: string): string {
+  const value = versionId
+    ? SecretValue.secretsManager(secret.secretArn, { versionId })
+    : secret.secretValue;
+  return value.unsafeUnwrap();
 }

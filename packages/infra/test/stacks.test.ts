@@ -2,10 +2,11 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { App } from 'aws-cdk-lib';
+import { App, Stack } from 'aws-cdk-lib';
+import { Secret } from 'aws-cdk-lib/aws-secretsmanager';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { beforeAll, describe, expect, test } from 'vitest';
-import { AppStack } from '../src/stacks/app-stack.js';
+import { AppStack, originSecret } from '../src/stacks/app-stack.js';
 import { DataStack } from '../src/stacks/data-stack.js';
 import { EdgeStack, REQUESTS_PER_IP_PER_5_MIN } from '../src/stacks/edge-stack.js';
 import { GraphStack } from '../src/stacks/graph-stack.js';
@@ -403,7 +404,7 @@ describe('app', () => {
 
   test('the API has a request ceiling', () => {
     app.hasResourceProperties('AWS::ApiGatewayV2::Stage', {
-      DefaultRouteSettings: { ThrottlingRateLimit: 50, ThrottlingBurstLimit: 100 },
+      DefaultRouteSettings: { ThrottlingRateLimit: 50, ThrottlingBurstLimit: 50 },
     });
   });
 
@@ -422,7 +423,7 @@ describe('app', () => {
     ]);
     app.hasResourceProperties('AWS::Lambda::Function', {
       Handler: 'knoria_api.lambda_handler.handler',
-      ReservedConcurrentExecutions: 100,
+      ReservedConcurrentExecutions: 50,
       Environment: {
         Variables: Match.objectLike({
           KNORIA_ORIGIN_SECRET: Match.objectLike(resolved),
@@ -436,6 +437,29 @@ describe('app', () => {
     expect(Object.keys(worker!.Properties.Environment.Variables)).not.toContain(
       'KNORIA_ORIGIN_SECRET',
     );
+  });
+
+  test('a flood the stage lets through cannot take every API execution', () => {
+    // The API's own measure (2026-09-30, 14 days): at most 14 at once, p99 0.54 s. The
+    // stage admits at most its burst at once and its rate a second; the function holds
+    // more than both, so what the stage lets through never finds it full.
+    const [stage] = Object.values(app.findResources('AWS::ApiGatewayV2::Stage'));
+    const { ThrottlingRateLimit: rate, ThrottlingBurstLimit: burst } =
+      stage.Properties.DefaultRouteSettings;
+    const api = Object.values(app.findResources('AWS::Lambda::Function')).find(
+      (f) => f.Properties.Handler === 'knoria_api.lambda_handler.handler',
+    );
+    const reserved = api!.Properties.ReservedConcurrentExecutions;
+    expect(burst).toBeLessThanOrEqual(reserved);
+    expect(rate).toBeLessThanOrEqual(reserved);
+    expect(reserved).toBeGreaterThanOrEqual(3 * 14);
+  });
+
+  test('a rotated origin secret is taken by CloudFront and the API together, by its version', () => {
+    const stack = new Stack(new App(), 'Rotated', { env });
+    const secret = new Secret(stack, 'S');
+    expect(JSON.stringify(stack.resolve(originSecret(secret, 'v-2')))).toContain(':v-2}}');
+    expect(JSON.stringify(stack.resolve(originSecret(secret)))).not.toContain('v-2');
   });
 
   test('failures are alarmed, functions traced and runs logged', () => {

@@ -62,6 +62,7 @@ new AppStack(app, 'Knoria-App', {
   eraseRedrive: eraseRedrive(process.env.KNORIA_ERASE_REDRIVE),
   alarmEmail: process.env.KNORIA_ALARM_EMAIL || undefined,
   originCheck: originCheck(process.env.KNORIA_ORIGIN_CHECK),
+  originSecretVersion: process.env.KNORIA_ORIGIN_SECRET_VERSION || undefined,
   graph: {
     vpc: graph.vpc,
     clientSecurityGroup: graph.clientSecurityGroup,
