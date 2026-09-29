@@ -1,11 +1,27 @@
-"""Every test of the suite runs with no GIT_* variable. A commit hook runs tests with the
-repository's GIT_DIR and GIT_INDEX_FILE set (a worktree's: its config is the shared
-repository's), and a test's git in a temporary directory would act on that repository:
-one such `git init` marked it bare (2026-09-28)."""
+"""What every test of the suite runs with.
+
+No GIT_* variable. A commit hook runs tests with the repository's GIT_DIR and
+GIT_INDEX_FILE set (a worktree's: its config is the shared repository's), and a test's
+git in a temporary directory would act on that repository: one such `git init` marked it
+bare (2026-09-28).
+
+No network, and fake AWS credentials. A test that reached AWS asked with the machine's
+own profile (a pipeline test went on to STS, 2026-09-30): its outcome was the
+machine's, and a call a mock should have answered went out unseen. Every test has fake
+credentials and no profile or Bedrock key, and a connection to anywhere but this
+machine fails. A test that must call out says so: @pytest.mark.network.
+"""
 
 import os
+import socket
 
 import pytest
+
+_THIS_MACHINE = {"127.0.0.1", "::1", "localhost", "0.0.0.0"}
+
+
+class NetworkClosed(RuntimeError):
+    """Not an OSError: a client's retries on a connection error must not hide it."""
 
 
 @pytest.fixture(autouse=True)
@@ -13,3 +29,47 @@ def _no_git_environment(monkeypatch):
     for name in list(os.environ):
         if name.startswith("GIT_"):
             monkeypatch.delenv(name)
+
+
+@pytest.fixture(autouse=True)
+def _no_network(request, monkeypatch):
+    if request.node.get_closest_marker("network"):
+        return
+    for name in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_BEARER_TOKEN_BEDROCK"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
+    monkeypatch.setenv("AWS_SESSION_TOKEN", "testing")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", os.environ.get("AWS_DEFAULT_REGION", "ap-northeast-2"))
+    connect, connect_ex = socket.socket.connect, socket.socket.connect_ex
+
+    def local(sock: socket.socket, address: object) -> None:
+        if sock.family == getattr(socket, "AF_UNIX", None):
+            return
+        host = address[0] if isinstance(address, tuple) else address
+        if host not in _THIS_MACHINE:
+            raise NetworkClosed(f"the network is closed to tests: {host} (@pytest.mark.network)")
+
+    def guarded(sock, address):
+        local(sock, address)
+        return connect(sock, address)
+
+    def guarded_ex(sock, address):
+        local(sock, address)
+        return connect_ex(sock, address)
+
+    resolve = socket.getaddrinfo
+
+    def resolved(host, *args, **kwargs):
+        # Refused before a name is looked up: a lookup is the network too.
+        if host not in _THIS_MACHINE and host is not None:
+            raise NetworkClosed(f"the network is closed to tests: {host} (@pytest.mark.network)")
+        return resolve(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket.socket, "connect", guarded)
+    monkeypatch.setattr(socket.socket, "connect_ex", guarded_ex)
+    monkeypatch.setattr(socket, "getaddrinfo", resolved)
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "network: the test calls out; the network guard is off")
