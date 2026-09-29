@@ -1,6 +1,7 @@
 """Run one Athena query in the customer's workgroup and account."""
 
 import logging
+import random
 import re
 import time
 from collections.abc import Callable
@@ -12,8 +13,28 @@ from botocore.exceptions import BotoCoreError, ClientError
 log = logging.getLogger(__name__)
 
 
+# The engine turning a query away for its load, not for the query, as Athena and Trino
+# say it: in a failed query's reason, or in a failure's words carried across a Lambda.
+_BUSY = re.compile(
+    r"TOO_MANY_REQUESTS|Throttl|TooManyRequests|Rate exceeded|SlowDown|QUERY_QUEUE_FULL",
+    re.IGNORECASE,
+)
+
+
 class QueryFailed(Exception):
-    pass
+    """A query with no answer. `transient`: the engine could not take or finish it for
+    now (its quota, its capacity, a fault of its own), not for the query, so that asked
+    again later it may answer; unless said, read from the words as _BUSY does.
+    `asked_again`: transient, but not to be asked again now (retrying raises it): the
+    SDK already asked the API again (a start or a look refused), or the query already
+    had its time (stopped at it)."""
+
+    def __init__(
+        self, message: str = "", *, transient: bool | None = None, asked_again: bool = False
+    ) -> None:
+        super().__init__(message)
+        self.transient = bool(_BUSY.search(message)) if transient is None else transient
+        self.asked_again = asked_again
 
 
 class QueryTruncated(QueryFailed):
@@ -49,6 +70,42 @@ def tables_of(sql: str) -> list[str]:
 POLL_FIRST_S = 0.2
 POLL_GROWTH = 1.5
 _THROTTLED = {"ThrottlingException", "TooManyRequestsException", "RequestLimitExceeded"}
+# A transient failure is asked again this many times in all (retrying), after waits that
+# double from a second.
+RETRY_TRIES = 3
+
+
+def _refused_for_now(error: ClientError | BotoCoreError) -> bool:
+    """An API call refused by the service's quota or its own fault, or never delivered
+    (a connection): not by what was asked."""
+    if isinstance(error, BotoCoreError):
+        return True
+    response = error.response
+    code = response.get("Error", {}).get("Code")
+    status = response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0)
+    return code in _THROTTLED or code == "InternalServerException" or status >= 500
+
+
+def _failed_for_now(execution: dict, reason: str) -> bool:
+    """A query that failed for the engine, by Athena's own word (AthenaError: retryable,
+    or category 1, SYSTEM) or its reason's; one it names the query's own (2, USER) or
+    another (3, OTHER) is the query's."""
+    error = execution["Status"].get("AthenaError", {})
+    return (
+        error.get("Retryable") is True
+        or error.get("ErrorCategory") == 1
+        or bool(_BUSY.search(reason))
+    )
+
+
+def _queued_mostly(execution: dict) -> bool:
+    """A query stopped at its time spent more of it waiting for capacity (QUEUED) than
+    running: the account's load, not the query, which asked again may run in time."""
+    if execution["Status"]["State"] == "QUEUED":
+        return True
+    statistics = execution.get("Statistics", {})
+    queued = int(statistics.get("QueryQueueTimeInMillis", 0))
+    return queued > int(statistics.get("EngineExecutionTimeInMillis", 0))
 
 
 def _sleep(seconds: float) -> None:
@@ -91,7 +148,9 @@ def run_query(
             ResultConfiguration={"OutputLocation": target.output_location},
         )["QueryExecutionId"]
     except (ClientError, BotoCoreError) as error:
-        raise QueryFailed(f"query did not start: {error}") from error
+        raise QueryFailed(
+            f"query did not start: {error}", transient=_refused_for_now(error), asked_again=True
+        ) from error
 
     deadline = _now() + timeout_s
     wait = min(POLL_FIRST_S, poll_s)
@@ -100,10 +159,17 @@ def run_query(
             execution = athena.get_query_execution(QueryExecutionId=execution_id)["QueryExecution"]
         except ClientError as error:
             if error.response.get("Error", {}).get("Code") not in _THROTTLED:
-                raise QueryFailed(f"query could not be looked at: {error}") from error
+                raise QueryFailed(
+                    f"query could not be looked at: {error}",
+                    transient=_refused_for_now(error),
+                    asked_again=True,
+                ) from error
             if _now() > deadline:
+                # Its time spent turned away by the account's quota: not the query's.
                 athena.stop_query_execution(QueryExecutionId=execution_id)
-                raise QueryFailed(f"query timed out after {timeout_s:.0f}s") from error
+                raise QueryFailed(
+                    f"query timed out after {timeout_s:.0f}s", transient=True, asked_again=True
+                ) from error
             wait = min(wait * 2, poll_s)
             _sleep(wait)
             continue
@@ -112,13 +178,18 @@ def run_query(
             break
         if _now() > deadline:
             athena.stop_query_execution(QueryExecutionId=execution_id)
-            raise QueryFailed(f"query timed out after {timeout_s:.0f}s")
+            raise QueryFailed(
+                f"query timed out after {timeout_s:.0f}s",
+                transient=_queued_mostly(execution),
+                asked_again=True,
+            )
         so_far = int(execution.get("Statistics", {}).get("DataScannedInBytes", 0))
         if max_scanned_bytes is not None and so_far > max_scanned_bytes:
             athena.stop_query_execution(QueryExecutionId=execution_id)
             raise QueryFailed(
                 f"쿼리가 스캔 상한({max_scanned_bytes / 1024**3:.0f}GB)을 넘어 멈췄습니다. "
-                "기간이나 조건을 좁혀 주세요."
+                "기간이나 조건을 좁혀 주세요.",
+                transient=False,
             )
         _sleep(wait)
         wait = min(wait * POLL_GROWTH, poll_s)
@@ -126,7 +197,7 @@ def run_query(
     scanned = int(execution.get("Statistics", {}).get("DataScannedInBytes", 0))
     if state != "SUCCEEDED":
         reason = execution["Status"].get("StateChangeReason", state)
-        raise QueryFailed(reason)
+        raise QueryFailed(reason, transient=_failed_for_now(execution, reason))
 
     columns: list[str] = []
     rows: list[list[str | None]] = []
@@ -140,6 +211,32 @@ def run_query(
                 return cut(QueryResult(columns, rows, scanned, truncated=True), sql, whole)
             rows.append([cell.get("VarCharValue") for cell in row["Data"]])
     return QueryResult(columns, rows, scanned)
+
+
+def retrying(query: Callable[[str], QueryResult]) -> Callable[[str], QueryResult]:
+    """`query`, asked again after a wait while it fails transient, RETRY_TRIES times in
+    all, the last failure raised; one failed for the query itself is raised at once. Each
+    wait is cut by up to half at random, so that queries a pool asked together and the
+    engine turned away together do not come back together.
+
+    What the SDK asked the API again already (asked_again) is raised at once too: a start
+    refused (the SDK's retries sent one ClientRequestToken, filled once per start, so they
+    started at most one query), and a look refused, whose query may still be running: a
+    new start would run it twice. So is a query stopped at its time, which had it. No
+    token of our own is shared across these tries: a started query that failed would be
+    handed back, failed, for the same token."""
+
+    def ask(sql: str) -> QueryResult:
+        for attempt in range(RETRY_TRIES):
+            try:
+                return query(sql)
+            except QueryFailed as error:
+                if not error.transient or error.asked_again or attempt == RETRY_TRIES - 1:
+                    raise
+                _sleep(2**attempt * random.uniform(0.5, 1.0))
+        raise AssertionError("unreachable")
+
+    return ask
 
 
 def every_row(query: Callable[[str], QueryResult]) -> Callable[[str], QueryResult]:

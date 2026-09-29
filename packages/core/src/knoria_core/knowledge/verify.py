@@ -39,7 +39,7 @@ def plans_once(query: Callable[[str], QueryResult]) -> Callable[[str], QueryResu
     """`query`, each plan (EXPLAIN) asked of the source once however many ask for it:
     two metrics computing alike, or one checked again after its words were edited, plan
     one SQL. The answer, or the failure, is each asker's: a plan that failed (after the
-    Athena client's own retries of a throttled call) marks every metric of that SQL
+    publish's retries of a transient failure, athena.retrying) marks every metric of that SQL
     invalid by the same reason, as each one's own plan would have. Other queries pass
     through."""
     lock = threading.Lock()
