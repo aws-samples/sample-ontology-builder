@@ -16,7 +16,8 @@ class PathAnswer(BaseModel):
     # What the path wrote before the SQL, when it is not the SQL (Ontop's SPARQL).
     source: str = ""
     columns: list[str] = []
-    # Each column's type as the engine said it (QueryResult.types); empty: not known.
+    # Each column's type as the engine said it (QueryResult.types); "" at a position: that
+    # column's not known; empty: none known. The screen shows what is not known as text.
     column_types: list[str] = []
     rows: list[list[str | None]] = []
     notes: list[str] = []
