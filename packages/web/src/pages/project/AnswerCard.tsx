@@ -28,6 +28,7 @@ import type {
   Question,
 } from '../../lib/questions';
 import { ClarifyCard } from './ClarifyCard';
+import { PipelineRail } from './PipelineRail';
 import { TrendChart } from './TrendChart';
 import './trend.css';
 import './answer-chat.css';
@@ -441,10 +442,12 @@ function Waiting({
   const elapsed = Math.max(0, Math.round((now - new Date(since).getTime()) / 1000));
   const slow = (now - seen.at) / 1000 >= SLOW_STEP_SECONDS;
   return (
-    <p className="answer-waiting" role="status">
-      <Loader2 size={15} className="spin" aria-hidden="true" />
-      {sayStep(t, stage, step, slow, label)} · {t('answer.seconds', { value: elapsed })}
-    </p>
+    <PipelineRail
+      step={step}
+      stage={stage}
+      said={sayStep(t, stage, step, slow, label)}
+      seconds={elapsed}
+    />
   );
 }
 
