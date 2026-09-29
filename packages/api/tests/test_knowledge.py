@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 
 import pytest
@@ -182,3 +183,24 @@ def test_a_reanalysis_whose_plans_the_engine_kept_turning_away_holds_the_verdict
     assert all(m["status"] == "valid" and m["unverified"] for m in body["snapshot"]["metrics"])
     latest = client.get(runs, headers=as_user("alice")).json()["analyses"][0]
     assert latest["unverified"] == {"metrics": 2}
+
+
+def test_a_linked_question_its_tables_do_not_answer_is_linked_wider_once_then_a_miss(
+    app, client, project_id, as_user, model, monkeypatch
+):
+    from knoria_core.query import linking
+
+    connect(client, project_id, as_user)
+    monkeypatch.setattr(linking, "needed", lambda snapshot: True)
+    model.spec = {"answerable": False, "reason": "이 테이블로는 모름"}
+    runner = app.state.question_runner
+
+    got = runner.ask(project_id, "매출", runner.snapshot(project_id))
+
+    asked_for_tables = [
+        c for c in model.calls if c["toolConfig"]["tools"][0]["toolSpec"]["name"] == "record_tables"
+    ]
+    picks = [json.loads(c["messages"][0]["content"][0]["text"])["most"] for c in asked_for_tables]
+    assert picks == [linking.MOST, 2 * linking.MOST]
+    assert got.status == "not_answerable"
+    assert ("linking", "linking.miss") in [(f.engine, f.kind) for f in got.fallthrough]

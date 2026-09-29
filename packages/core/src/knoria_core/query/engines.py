@@ -40,6 +40,8 @@ class Authored:
     tokens: dict[str, int]
     # What was cut from the catalog the spec was written over (trim.py): none, whole.
     trimmed: tuple[str, ...] = ()
+    # Written over the question's tables alone (linking.py).
+    linked: bool = False
 
 
 class SpecEngine(Protocol):
@@ -71,9 +73,9 @@ class ModelSpecEngine:
             history=request.history,
             failed=request.failed,
             answered=request.answered,
-            catalog_text=fitted.text,
+            fitted=fitted,
         )
-        return Authored(spec, tokens, fitted.dropped)
+        return Authored(spec, tokens, fitted.dropped, fitted.linked)
 
 
 @dataclass(frozen=True)
