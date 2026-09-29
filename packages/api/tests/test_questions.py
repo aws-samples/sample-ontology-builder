@@ -1845,10 +1845,16 @@ def test_an_evaluation_reads_each_answer_by_type_too_and_lists_what_that_turns(
         project_id,
         [EvalCase(id="a", question="결제 건수", gold_sql="SELECT count(*) FROM game_dw.sales_txn")],
         workers=1,
-        direct=lambda *_: PathAnswer(status="answered", columns=["n"], rows=[["36799686"]]),
+        direct=lambda *_: PathAnswer(
+            status="answered", columns=["n"], rows=[["36799686"]], column_types=["bigint"]
+        ),
     )
     [case] = report.cases
     assert (case.match, case.match_v2) == (True, True)
     assert (case.direct.match, case.direct.match_v2) == (True, False)
-    assert report.flipped_v2 == [{"id": "a", "path": "direct", "v1": "True", "why": ""}]
+    # Compared by the engine's types on both sides, none inferred; the direct path's
+    # flip says what decided it.
+    assert "inferred" not in case.verdict_v2 and "inferred" not in case.direct.verdict_v2
+    why = "gold column 1 (n): no answer column holds its values"
+    assert report.flipped_v2 == [{"id": "a", "path": "direct", "v1": "True", "why": why}]
     assert (report.matched_v2, report.direct_matched_v2) == (1, 0)

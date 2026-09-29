@@ -62,6 +62,8 @@ class EngineResult(BaseModel):
     answer_rows: int = 0
     answer_sample: list[list[str | None]] = []
     scanned_bytes: int = 0
+    # What decided match_v2, as the QuerySpec's verdict_v2 says it.
+    verdict_v2: str = ""
 
 
 # A path after the QuerySpec, scored on its own: (question, snapshot) -> its answer.
@@ -177,7 +179,9 @@ class EvaluationReport(BaseModel):
                 )
             for path, found in (("ontop", c.ontop), ("direct", c.direct)):
                 if found and found.match_v2 is not None and found.match != found.match_v2:
-                    flips.append({"id": c.id, "path": path, "v1": str(found.match), "why": ""})
+                    flips.append(
+                        {"id": c.id, "path": path, "v1": str(found.match), "why": found.verdict_v2}
+                    )
         return flips
 
     @property
@@ -276,11 +280,11 @@ def _case(
         return result.model_copy(update={"message": f"{type(error).__name__}: {error}"[:500]})
     result.pins = pins.only(tables_read(answer.sql))
     rows = answer.rows if answer.status == "answered" else []
-    matched = answer.status == "answered" and same_result(
-        gold, QueryResult(answer.columns, rows, 0)
-    )
+    # The answer with the engine's types for its columns: compared by them, not guessed.
+    got = QueryResult(answer.columns, rows, 0, types=tuple(answer.column_types))
+    matched = answer.status == "answered" and same_result(gold, got)
     judge = _judge(runner, project_id, snapshot, case.gold_sql, gold)
-    verdict = judge(QueryResult(answer.columns, rows, 0)) if answer.status == "answered" else None
+    verdict = judge(got) if answer.status == "answered" else None
     engines = {name: _engine_case(engine, case, snapshot, gold, judge) for name, engine in later}
     cascade_engine, cascade_match, cascade_answered = cascade(
         answer.status, matched, answer.fallthrough, engines
@@ -375,12 +379,13 @@ def _engine_case(
     except Exception as error:
         return EngineResult(status="failed", message=f"{type(error).__name__}: {error}"[:500])
     answered = got.status == "answered"
+    typed = QueryResult(got.columns, got.rows, 0, types=tuple(got.column_types))
+    verdict = judge(typed) if judge and answered else None
     return EngineResult(
         status=got.status,
-        match=answered and same_result(gold, QueryResult(got.columns, got.rows, 0)),
-        match_v2=(judge(QueryResult(got.columns, got.rows, 0)).match if answered else False)
-        if judge
-        else None,
+        match=answered and same_result(gold, typed),
+        match_v2=(verdict.match if verdict else False) if judge else None,
+        verdict_v2=_said(verdict) if verdict else "",
         sparql=got.source,
         sql=got.sql,
         message=got.message[:500],
