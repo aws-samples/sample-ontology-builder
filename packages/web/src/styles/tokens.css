@@ -12,7 +12,7 @@
   --soft: #233139;
   --line: #35464e;
   --ink: #e8f0f2;
-  --muted: #afbec5;
+  --muted: #b7c5cb;
   --primary: #375c69;
   --primary-hover: #426a78;
   --brand: #9dc9d4;
@@ -56,17 +56,18 @@
   --glass-fill: color-mix(in srgb, var(--surface) 48%, transparent);
   --glass-border: color-mix(in srgb, var(--ink) 18%, transparent);
 
-  /* Type scale, in rem so it follows the reader's own size. 11px is the floor, for
-     captions only; body text is 14px. */
-  --text-2xs: 0.6875rem;
-  --text-xs: 0.75rem;
-  --text-sm: 0.8125rem;
-  --text-md: 0.875rem;
-  --text-lg: 1rem;
-  --text-xl: 1.25rem;
-  --text-2xl: 1.625rem;
-  --text-3xl: 2.25rem;
-  --text-display: 3.25rem;
+  /* Type scale, in rem so it follows the reader's own size (the root is 14px, so each is
+     written as its size at the default over 14). 12px is the floor for anything read;
+     body text is 14px. */
+  --text-2xs: calc(12rem / 14);
+  --text-xs: calc(12.5rem / 14);
+  --text-sm: calc(13rem / 14);
+  --text-md: 1rem;
+  --text-lg: calc(16rem / 14);
+  --text-xl: calc(19rem / 14);
+  --text-2xl: calc(24rem / 14);
+  --text-3xl: calc(32rem / 14);
+  --text-display: calc(46rem / 14);
 
   --radius-xs: 6px;
   --radius-sm: 10px;
