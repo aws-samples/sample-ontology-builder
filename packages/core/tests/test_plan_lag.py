@@ -53,10 +53,11 @@ def test_a_lag_measured_always_0_reads_the_period_s_own_partitions():
     assert "scan.lag" in [n.code for n in c.notes]
 
 
-def test_an_unmeasured_lag_reads_the_period_s_own_partitions_and_says_rows_may_be_missed():
+def test_an_unmeasured_lag_reads_every_partition_and_says_so():
+    """Read on the period's own days, the 07-29 sale loaded on 08-01 was lost: a low
+    number with a note is still quoted. Every partition is read (the scan limit bounds
+    it), as phase 1 does (knowledge.sql.partition_pin)."""
     c, got = _july(snapshot([SALES]))
-    assert "\"base_dt\" BETWEEN '2026-07-01' AND '2026-07-31'" in c.sql
-    # As phase 1 reads it: the 07-29 sale loaded on 08-01 is not read.
-    assert got == [(31 * PER_DAY,)]
-    [unmeasured] = [n for n in c.notes if n.code == "scan.lag_unmeasured"]
-    assert "빠질 수 있습니다" in unmeasured.text
+    assert 'base_dt" BETWEEN' not in c.sql
+    assert got == [(31 * PER_DAY + 100.0,)]
+    assert any(n.code == "period.lag_unmeasured" for n in c.notes)
