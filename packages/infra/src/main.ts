@@ -61,6 +61,8 @@ new AppStack(app, 'Knoria-App', {
   planShapes: process.env.KNORIA_PLAN_SHAPES || undefined,
   eraseRedrive: eraseRedrive(process.env.KNORIA_ERASE_REDRIVE),
   alarmEmail: process.env.KNORIA_ALARM_EMAIL || undefined,
+  originCheck: originCheck(process.env.KNORIA_ORIGIN_CHECK),
+  originSecretVersion: process.env.KNORIA_ORIGIN_SECRET_VERSION || undefined,
   graph: {
     vpc: graph.vpc,
     clientSecurityGroup: graph.clientSecurityGroup,
@@ -94,6 +96,12 @@ function trustedRoles(value: string): Record<string, string> {
     roles[role] = project;
   }
   return roles;
+}
+
+function originCheck(value: string | undefined): 'off' | 'report' | 'enforce' | undefined {
+  if (!value) return undefined;
+  if (value === 'off' || value === 'report' || value === 'enforce') return value;
+  throw new Error(`KNORIA_ORIGIN_CHECK is off, report or enforce, not ${value}`);
 }
 
 function eraseRedrive(value: string | undefined): 'off' | 'dry_run' | 'on' | undefined {
