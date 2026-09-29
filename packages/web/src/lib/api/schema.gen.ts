@@ -4055,6 +4055,16 @@ export interface components {
             /** Image Key */
             image_key?: string | null;
             analysis?: components["schemas"]["PageAnalysis"] | null;
+            /**
+             * Unread
+             * @default false
+             */
+            unread: boolean;
+            /**
+             * Read By
+             * @default
+             */
+            read_by: string;
         };
         /** SegmentPage */
         SegmentPage: {

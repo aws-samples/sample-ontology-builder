@@ -10163,6 +10163,16 @@
         "type": "null"
        }
       ]
+     },
+     "unread": {
+      "type": "boolean",
+      "title": "Unread",
+      "default": false
+     },
+     "read_by": {
+      "type": "string",
+      "title": "Read By",
+      "default": ""
      }
     },
     "type": "object",
