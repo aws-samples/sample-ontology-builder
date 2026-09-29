@@ -16,12 +16,12 @@ from datetime import UTC, date, datetime
 
 from pydantic import BaseModel
 
-from knoria_api.evaluation import GoldFailed, run_gold
+from knoria_api.evaluation import GoldFailed, _judge, run_gold
 from knoria_api.questions import Pins, QuestionRunner, tables_read
 from knoria_core.analysis.athena import QueryResult
 from knoria_core.knowledge.model import STORED, KnowledgeSnapshot
 from knoria_core.query.engines import ReplayEngine
-from knoria_core.query.evaluate import normalize, result_digest, same_result
+from knoria_core.query.evaluate import normalize, result_digest
 from knoria_core.query.spec import QuerySpec, spec_hash
 
 
@@ -161,7 +161,10 @@ def _one(
         gold = run_gold(runner, project_id, snapshot, case.gold_sql)
     except GoldFailed as error:
         return result.model_copy(update={"message": f"gold: {error}"[:500]})
-    matched = found.status == "answered" and same_result(gold, QueryResult(found.columns, rows, 0))
+    # "Matches gold" means what it means in an evaluation: the typed comparison (match_v2).
+    got = QueryResult(found.columns, rows, 0, types=tuple(found.column_types))
+    judge = _judge(runner, project_id, snapshot, case.gold_sql, gold)
+    matched = found.status == "answered" and judge(got).match
     return result.model_copy(update={"match": matched, "gold_scanned_bytes": gold.scanned_bytes})
 
 
