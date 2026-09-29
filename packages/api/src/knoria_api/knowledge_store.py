@@ -259,11 +259,17 @@ class DynamoKnowledgeRepository:
             raise VersionConflict(version.project_id) from error
 
     def list(self, project_id: str) -> builtins.list[KnowledgeVersion]:
-        items = self._table.query(
-            KeyConditionExpression=Key("PK").eq(f"PROJECT#{project_id}")
+        query: dict[str, Any] = {
+            "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
             & Key("SK").begins_with("KNOWLEDGE#v")
-        )["Items"]
-        return [KnowledgeVersion.model_validate_json(i["knowledge"]) for i in items]
+        }
+        found: builtins.list[KnowledgeVersion] = []
+        while True:
+            page = self._table.query(**query)
+            found += [KnowledgeVersion.model_validate_json(i["knowledge"]) for i in page["Items"]]
+            if "LastEvaluatedKey" not in page:
+                return found
+            query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 
 
 def _same(a: KnowledgeSnapshot, b: KnowledgeSnapshot) -> bool:

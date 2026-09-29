@@ -10,6 +10,7 @@ from knoria_api.knowledge_store import (
     DynamoKnowledgeRepository,
     InMemoryKnowledgeRepository,
     VersionConflict,
+    next_version,
     publish_version,
 )
 from knoria_core.knowledge.model import KnowledgeSnapshot, TermKnowledge
@@ -260,3 +261,15 @@ def test_a_pointer_naming_a_version_not_kept_is_said_not_read_as_no_knowledge(dy
 
     assert knowledge.active("p") is None
     assert "knowledge.pointer_dangling" in caplog.text
+
+
+def test_the_versions_are_read_past_one_page_of_the_table(dynamo):
+    """DynamoDB answers a query a page (1 MB) at a time: a project with more versions
+    than a page holds still has every one listed, and a new number after all of them."""
+    artifacts, knowledge = dynamo
+    second(artifacts, knowledge)
+    table, query = knowledge._table, knowledge._table.query
+    table.query = lambda **asked: query(**asked, Limit=1)  # a page holds one item
+
+    assert [v.version for v in knowledge.list("p")] == [1, 2]
+    assert next_version(knowledge, "p") == 3
