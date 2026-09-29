@@ -71,6 +71,9 @@ test('an edit waits in the draft until it is reviewed and applied', async () => 
         title: '',
         changes: [{ kind: 'table.update', table: 'dw.sales', label: '공통 매출' }],
         apply: true,
+        // Checked on the version shown, with the impact the person read.
+        base_version: 7,
+        impact_token: 'impact-7-a',
       },
     ]),
   );
@@ -255,4 +258,46 @@ test('a draft begun on another version says so and is looked at again before it 
   );
   renderEditor(true);
   expect(screen.getByText(/\?에서 만든 초안입니다/)).toBeInTheDocument();
+});
+
+test('an apply refused because the knowledge moved on says so, and the knowledge is read again', async () => {
+  const reads: string[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const side = sideKnowledge(url);
+      if (side) return side;
+      reads.push(`${init?.method ?? 'GET'} ${url}`);
+      return Response.json(
+        {
+          detail: {
+            code: 'knowledge.base_moved',
+            base_version: 7,
+            active_version: 8,
+            message: 'x',
+          },
+        },
+        { status: 409 },
+      );
+    }),
+  );
+  const client = new QueryClient();
+  const invalidate = vi.spyOn(client, 'invalidateQueries');
+  render(
+    <QueryClientProvider client={client}>
+      <DraftProvider projectId="p1" canApply>
+        <TableEdit table={table} />
+        <DraftBar projectId="p1" snapshot={snapshot} />
+      </DraftProvider>
+    </QueryClientProvider>,
+  );
+  await userEvent.click(screen.getByRole('button', { name: '매출 편집' }));
+  await userEvent.type(screen.getByLabelText('설명'), '결제 한 줄');
+  await userEvent.click(screen.getByRole('button', { name: '변경에 담기' }));
+  await userEvent.click(screen.getByRole('button', { name: '검토하고 적용' }));
+  const apply = screen.getByRole('button', { name: '적용하기 (v8)' });
+  await vi.waitFor(() => expect(apply).toBeEnabled());
+  await userEvent.click(apply);
+  expect(await screen.findByText(/지식이 v7에서 v8로 바뀌었습니다/)).toBeInTheDocument();
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ['project', 'p1', 'knowledge'] });
 });
