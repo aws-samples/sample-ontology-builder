@@ -259,6 +259,11 @@ def derive(args: argparse.Namespace) -> int:
     cases = [json.loads(line) for line in Path(args.cases).read_text().splitlines() if line.strip()]
     cases = cases[: args.limit] if args.limit else cases
     meter = Meter(args.max_usd)
+    for model in (args.model_a, args.model_b):
+        price = PRICES.get(model)
+        if price is not None:
+            # The ceiling means what these prices mean: assumed list prices, not billed ones.
+            print(f"{model}: ${price.input}/${price.output} per MTok in/out (assumed)")
     seen_a, seen_b = published(snapshot), raw(snapshot, samples=not args.no_samples)
     prompt_a, prompt_b = A + json.dumps(seen_a), B + json.dumps(seen_b)
     meter.estimate(args.model_a, prompt_a), meter.estimate(args.model_b, prompt_b)  # priced
