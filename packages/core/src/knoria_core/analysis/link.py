@@ -564,6 +564,114 @@ def row_numbers(columns: Iterable[Column]) -> frozenset[str]:
     return frozenset({"id", *(name for name, held in tables.items() if len(held) >= 2)})
 
 
+# A single pair of two dense sequences of keys tied by nothing but their values: two
+# tables numbering their own rows hold the same values whether or not they are one
+# subject's (a detail table and its entity), so it is neither a join nor an axis. Kept
+# with why, unconfirmed (knowledge.unconfirmed_pairs), for the steward to confirm.
+# DENSE_KEYS: both are their own table's row number (learned, or named after it);
+# DENSE_KEYS_UNNAMED: their names say nothing either way.
+DENSE_KEYS = "link.dense_keys"
+DENSE_KEYS_UNNAMED = "link.dense_keys_unnamed"
+UNCONFIRMED = frozenset({DENSE_KEYS, DENSE_KEYS_UNNAMED})
+
+
+def confirmed(rel: Relationship) -> bool:
+    """Whether what the relationship says may be published (as a join, or an axis)."""
+    return rel.why not in UNCONFIRMED
+
+
+def _stems(table: str) -> set[str]:
+    stem = _singular(table.lower())
+    return {stem, stem.rsplit("_", 1)[-1]}
+
+
+def _named_after(name: str, table: str) -> bool:
+    """Whether a column's name begins with a table's name (a_no of table a): read from
+    the schema's table names, as row_numbers reads them."""
+    return any(name.lower().startswith(f"{stem}_") for stem in _stems(table))
+
+
+def unconfirm_dense_keys(
+    relationships: list[Relationship], columns: list[Column], own: frozenset[str]
+) -> None:
+    """Every single pair whose two columns are each their own table's unique, dense,
+    numeric key, one row to one as measured, is left unconfirmed (its measurement kept)
+    unless something besides its values ties them: a detail named after its entity (keyed
+    by its entity's key as the entity names it, or named after the entity itself), both
+    joining one parent key, or one reference naming both (events naming a subject by its
+    id), by references that name what they join."""
+    by = {(c.table_id, c.name): c for c in columns}
+
+    def dense_key(table_id: str, name: str) -> bool:
+        column = by.get((table_id, name))
+        return column is not None and column.unique and _numeric(column) and _dense(column)
+
+    def table_of(table_id: str) -> str:
+        return table_id.split(".", 1)[-1]
+
+    def one_to_one(rel: Relationship) -> bool:
+        # Measured over the whole tables, not the sample: a reference a sample saw once
+        # per key (a player's holdings) repeats its keys in the data.
+        m = rel.measurement
+        return (
+            m is not None
+            and (m.max_child_rows_per_parent_key or 0) <= 1
+            and (m.max_parent_rows_per_child_key or 0) <= 1
+        )
+
+    dense = [
+        r
+        for r in relationships
+        if len(r.pairs) == 1
+        and r.status in ("join", "shared_domain")
+        and one_to_one(r)
+        and dense_key(r.child_table, r.pairs[0].child)
+        and dense_key(r.parent_table, r.pairs[0].parent)
+    ]
+
+    def reference(r: Relationship) -> bool:
+        """A join whose child refers to its parent by more than values (which would hold
+        any row numbers alike): its rows repeat the parent's keys, as measured, and it
+        is named as the parent's column or after the parent table (orders.guid ->
+        users.guid, members.guild_no -> guilds.guild_no)."""
+        m, child, parent = r.measurement, r.pairs[0].child, r.pairs[0].parent
+        repeats = m is not None and (m.max_child_rows_per_parent_key or 0) > 1
+        return repeats and (
+            child.lower() == parent.lower() or _named_after(child, table_of(r.parent_table))
+        )
+
+    # What else each column joins, by such references: the parent keys it refers to,
+    # and the references naming it (events naming a subject by its id).
+    parents: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
+    children: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
+    for r in relationships:
+        if r.status != "join" or len(r.pairs) != 1 or any(r is d for d in dense):
+            continue
+        if reference(r):
+            mine, theirs = (r.child_table, r.pairs[0].child), (r.parent_table, r.pairs[0].parent)
+            parents[mine].add(theirs)
+            children[theirs].add(mine)
+    for rel in dense:
+        child, parent = rel.pairs[0].child, rel.pairs[0].parent
+        a, b = (rel.child_table, child), (rel.parent_table, parent)
+        # A detail named after its entity: its key (b.a_no of a), or itself
+        # (customer_detail of customer).
+        mine, theirs = table_of(rel.child_table), table_of(rel.parent_table)
+        named = _named_after(child, theirs) or _named_after(parent, mine) or extends(mine, theirs)
+        if named or parents[a] & parents[b] or children[a] & children[b]:
+            continue
+
+        def own_number(table_id: str, name: str) -> bool:
+            return name.lower() in own or _named_after(name, table_of(table_id))
+
+        rel.status = "shared_domain"
+        rel.why = (
+            DENSE_KEYS
+            if own_number(rel.child_table, child) and own_number(rel.parent_table, parent)
+            else DENSE_KEYS_UNNAMED
+        )
+
+
 def _names_parent(prefix: str, parent: Column) -> bool:
     """Whether `prefix` names the parent's table, a role perhaps before it (buyer_customer
     of customers, guild_member of guild_members)."""
@@ -1583,6 +1691,7 @@ def discover(
         for rel in relationships:
             two_own_keys(rel, own, rows, witnessed)
         relationships = _without_redundant_composites(relationships)
+        unconfirm_dense_keys(relationships, columns, own)
         by_id = {f"{p.database}.{p.table}": p for p in profiles}
 
         def check(rel: Relationship) -> None:
