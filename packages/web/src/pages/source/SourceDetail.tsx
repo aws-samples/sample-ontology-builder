@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ChevronRight, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useState, useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import i18n, { locale } from '../../i18n';
@@ -20,6 +20,7 @@ import { KnowledgeView, useKnowledge } from './KnowledgeView';
 import './source.css';
 import { jobError } from '../../lib/jobs';
 import { keys } from '../../lib/query-keys';
+import { panelId, TabList, tabId } from '../../components/Tabs';
 
 const dateTime = (value: Date) =>
   new Intl.DateTimeFormat(locale(), { dateStyle: 'medium', timeStyle: 'short' }).format(value);
@@ -257,6 +258,7 @@ export function SourceDetail({
   canEdit: boolean;
 }) {
   const { t } = useTranslation(['sources', 'common']);
+  const tabsId = useId();
   const queryClient = useQueryClient();
   const knowledge = useKnowledge(projectId);
   const latest = useLatestAnalysis(projectId, sourceId).data;
@@ -289,22 +291,22 @@ export function SourceDetail({
   return (
     <div className="source-detail">
       <header className="source-header">
-        <div className="source-tabs" role="tablist" aria-label={t('detail.tabs')}>
-          {TABS.map((value) => (
-            <button
-              key={value}
-              type="button"
-              role="tab"
-              aria-selected={tab === value}
-              onClick={() => setChosen(value)}
-            >
+        <TabList
+          className="source-tabs"
+          label={t('detail.tabs')}
+          idBase={tabsId}
+          tabs={TABS}
+          value={tab}
+          onChange={setChosen}
+          render={(value) => (
+            <>
               {t(`detail.tab.${value}`)}
               {value === 'analysis' && running && (
                 <span className="activity-dot" aria-label={t('analysis.running')} />
               )}
-            </button>
-          ))}
-        </div>
+            </>
+          )}
+        />
         <p className="source-meta">
           {t(`connect.method.${connectionOf(data)}.title`)} ·{' '}
           {data.status === 'importing'
@@ -351,7 +353,12 @@ export function SourceDetail({
         </button>
       )}
 
-      <div role="tabpanel" className="source-tab-panel">
+      <div
+        role="tabpanel"
+        className="source-tab-panel"
+        id={panelId(tabsId, tab)}
+        aria-labelledby={tabId(tabsId, tab)}
+      >
         {tab === 'knowledge' && (
           <KnowledgeView projectId={projectId} sourceId={sourceId} canEdit={canEdit} />
         )}
