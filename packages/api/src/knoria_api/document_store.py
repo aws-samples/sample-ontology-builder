@@ -5,6 +5,7 @@ knowledge's artifacts, which are never deleted), so deleting a document deletes 
 """
 
 import builtins
+import threading
 from typing import Any, Protocol
 
 import boto3
@@ -66,7 +67,13 @@ def outline_key(project_id: str, document_id: str) -> str:
 
 
 class DocumentRepository(Protocol):
-    def put(self, document: Document) -> None: ...
+    def put(self, document: Document) -> None:
+        """Write `document`; its extracted count stays the counter's (add_extracted)."""
+
+    def start(self, document: Document, seen: str) -> None:
+        """Write `document` as its analysis starts, its count from zero, only while its
+        status is still `seen` (as the request read it); DocumentBusy otherwise."""
+
     def get(self, project_id: str, document_id: str) -> Document | None: ...
     def list(self, project_id: str) -> builtins.list[Document]:
         """Newest first."""
@@ -77,6 +84,12 @@ class DocumentRepository(Protocol):
         workers add at once, and a batch the state machine asks again is not more."""
 
 
+class DocumentBusy(Exception):
+    """The document changed since it was read: another request started it."""
+
+    code = "document.busy"
+
+
 class InMemoryDocumentRepository:
     """The DynamoDB store's stand-in for tests, held to it by test_store_contract.py:
     a stand-in that fails it is wrong, not the store."""
@@ -84,9 +97,23 @@ class InMemoryDocumentRepository:
     def __init__(self) -> None:
         self._items: dict[tuple[str, str], Document] = {}
         self._batches: dict[tuple[str, str], set[int]] = {}
+        self._lock = threading.Lock()
 
     def put(self, document: Document) -> None:
-        self._items[(document.project_id, document.id)] = document
+        with self._lock:
+            key = (document.project_id, document.id)
+            kept = self._items.get(key)
+            counted = kept.extracted if kept else document.extracted
+            self._items[key] = document.model_copy(update={"extracted": counted})
+
+    def start(self, document: Document, seen: str) -> None:
+        with self._lock:
+            key = (document.project_id, document.id)
+            kept = self._items.get(key)
+            if kept is None or kept.status != seen:
+                raise DocumentBusy(document.id)
+            self._items[key] = document.model_copy(update={"extracted": 0})
+            self._batches.pop(key, None)  # an analysis counts its own batches, from 1
 
     def get(self, project_id: str, document_id: str) -> Document | None:
         return self._items.get((project_id, document_id))
@@ -99,12 +126,14 @@ class InMemoryDocumentRepository:
         self._items.pop((project_id, document_id), None)
 
     def add_extracted(self, project_id: str, document_id: str, count: int, batch: int) -> None:
-        done = self._batches.setdefault((project_id, document_id), set())
-        if batch in done:
-            return
-        done.add(batch)
-        document = self._items[(project_id, document_id)]
-        self.put(document.model_copy(update={"extracted": document.extracted + count}))
+        with self._lock:
+            key = (project_id, document_id)
+            done = self._batches.setdefault(key, set())
+            if batch in done:
+                return
+            done.add(batch)
+            document = self._items[key]
+            self._items[key] = document.model_copy(update={"extracted": document.extracted + count})
 
 
 class DynamoDocumentRepository:
@@ -117,13 +146,50 @@ class DynamoDocumentRepository:
         return {"PK": f"PROJECT#{project_id}", "SK": f"DOCUMENT#{document_id}"}
 
     def put(self, document: Document) -> None:
-        self._table.put_item(
-            Item={
-                **self._key(document.project_id, document.id),
-                "document": document.model_dump_json(exclude={"extracted"}),
-                "extracted": document.extracted,
-            }
+        # The record and its status set; the counter left to add_extracted (a put read
+        # before a batch was counted would take that batch back).
+        self._table.update_item(
+            Key=self._key(document.project_id, document.id),
+            UpdateExpression=(
+                "SET document = :document, #status = :status,"
+                " extracted = if_not_exists(extracted, :zero)"
+            ),
+            ExpressionAttributeNames={"#status": "status"},
+            ExpressionAttributeValues={
+                ":document": document.model_dump_json(exclude={"extracted"}),
+                ":status": document.status,
+                ":zero": 0,
+            },
         )
+
+    def start(self, document: Document, seen: str) -> None:
+        # Only while its status is as the request read it; a document written before
+        # its status was beside the record is read as it is stored.
+        try:
+            self._table.update_item(
+                Key=self._key(document.project_id, document.id),
+                # An analysis counts its own batches, numbered from 1: the last one's go.
+                UpdateExpression=(
+                    "SET document = :document, #status = :status, extracted = :zero"
+                    " REMOVE extracted_batches"
+                ),
+                ConditionExpression=(
+                    "attribute_exists(SK) AND (#status = :seen OR"
+                    " (attribute_not_exists(#status) AND contains(document, :seen_json)))"
+                ),
+                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeValues={
+                    ":document": document.model_dump_json(exclude={"extracted"}),
+                    ":status": document.status,
+                    ":zero": 0,
+                    ":seen": seen,
+                    ":seen_json": f'"status":"{seen}"',
+                },
+            )
+        except ClientError as error:
+            if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                raise DocumentBusy(document.id) from error
+            raise
 
     def _read(self, item: dict[str, Any]) -> Document:
         document = Document.model_validate_json(item["document"])
