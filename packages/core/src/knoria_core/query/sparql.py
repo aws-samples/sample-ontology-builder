@@ -536,14 +536,73 @@ def literal_mismatches(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:
 
 @dataclass(frozen=True)
 class TableAsk:
-    """What a SPARQL asks of one dated table's days: the comparisons it makes of the
-    table's date columns with values ((column, op, value), a triple's fixed value as "="),
-    and whether it groups by one of them or by what is made of one (a month of it): a
-    time grain. What decides the table's partition pin, as the compiler's is decided."""
+    """What a SPARQL asks of one dated table's days: the comparisons of its date columns
+    with values that hold for every row the table gives ((column, op, value); a triple's
+    fixed value as "="), or None when some row the table gives is bounded by none, or by
+    what cannot be read so (a bound under ||, !, NOT EXISTS, MINUS, OPTIONAL, another
+    subquery, !=, or between two variables): a pin that narrows past a row loses it
+    silently, one too wide costs bytes. And whether it groups by one of the table's date
+    columns or what is made of one (a month of it): a time grain, by that column."""
 
     table: str
-    bounds: tuple[tuple[str, str, str], ...] = ()
-    grain: bool = False
+    bounds: tuple[tuple[str, str, str], ...] | None = None
+    # The date columns it groups by (a time grain), itself or through what is made of it.
+    grains: tuple[str, ...] = ()
+    # Whether anything compares its days at all (SUBSTR(?d, 1, 7) = "2026-07" too): a
+    # question with no period is read by the rule for none; one whose period cannot be
+    # read as bounds is not pinned.
+    compared: bool = False
+
+
+_RANGE_OPS = {"=", "<", "<=", ">", ">="}
+
+
+def _conjuncts(expr: Any) -> list[Any]:
+    """The comparisons a FILTER's expression holds for every row it keeps: its top-level
+    && terms that are a comparison of a variable with a value (IN: with each value)."""
+    if isinstance(expr, CompValue) and expr.name == "ConditionalAndExpression":
+        return [c for e in (expr["expr"], *expr["other"]) for c in _conjuncts(e)]
+    if isinstance(expr, CompValue) and expr.name == "RelationalExpression":
+        left, op, right = expr["expr"], expr["op"], expr["other"]
+        if op == "IN" and isinstance(left, Variable) and isinstance(right, list):
+            values = [str(v) for v in right if isinstance(v, Literal)]
+            if values and len(values) == len(right):
+                return [(left, ">=", min(values)), (left, "<=", max(values))]
+            return []
+        if op not in _RANGE_OPS:
+            return []
+        if isinstance(left, Variable) and isinstance(right, Literal):
+            return [(left, op, str(right))]
+        if isinstance(right, Variable) and isinstance(left, Literal):
+            return [(right, _FLIP[op], str(left))]
+    return []
+
+
+def _occurrences(node: Any, held: tuple, found: list, root: bool = True) -> None:
+    """Each triple pattern block, with the comparisons that hold for every row it gives:
+    those of the FILTERs over it, not through an OPTIONAL's or a MINUS's other side, a
+    FILTER's own expression (NOT EXISTS) or another subquery."""
+    if isinstance(node, list | tuple):
+        for value in node:
+            _occurrences(value, held, found, root)
+        return
+    if not isinstance(node, CompValue):
+        return
+    name = node.name
+    if name in ("BGP", "TriplesBlock"):
+        found.append((node["triples"], held))
+    elif name == "Filter":
+        _occurrences(node["p"], (*held, *_conjuncts(node["expr"])), found, root)
+        _occurrences(node["expr"], (), found, root)
+    elif name in ("LeftJoin", "Minus"):
+        _occurrences(node["p1"], held, found, root)
+        _occurrences(node["p2"], (), found, root)
+    elif name == "ToMultiSet" or (name == "Project" and not root):
+        _occurrences(node["p"], (), found, False)
+    else:
+        for key, value in node.items():
+            if not key.startswith("_"):
+                _occurrences(value, held, found, root and name != "Project")
 
 
 def asked_periods(snapshot: KnowledgeSnapshot, sparql: str) -> dict[str, TableAsk]:
@@ -558,61 +617,74 @@ def asked_periods(snapshot: KnowledgeSnapshot, sparql: str) -> dict[str, TableAs
         for t in mapped_tables(snapshot)
     }
     dated = {t: cs for t, cs in dated.items() if cs}
-    columns = {
-        URIRef(str(column_property(snapshot, t, c))): (t, c) for t, cs in dated.items() for c in cs
-    }
-    others = {
-        URIRef(str(column_property(snapshot, t.id, c.name))): t.id
+    by_property = {
+        URIRef(str(column_property(snapshot, t.id, c.name))): (t.id, c.name)
         for t in mapped_tables(snapshot)
         if t.id in dated
         for c in t.columns
     }
     classes = {URIRef(str(table_class(snapshot, t))): t for t in dated}
-    read: set[str] = set()
+    found: list = []
+    _occurrences(algebra, (), found)
+    asked: dict[str, list[tuple | None]] = {}
     bound: dict[Variable, tuple[str, str]] = {}
-    bounds: dict[str, list[tuple[str, str, str]]] = {}
+    for triples, held in found:
+        here: dict[str, list[tuple[str, str, str]]] = {}
+        days: dict[Variable, tuple[str, str]] = {}
+        for _, p, o in triples:
+            if p == RDF.type and o in classes:
+                here.setdefault(classes[o], [])
+            elif p in by_property:
+                table, column = by_property[p]
+                here.setdefault(table, [])
+                if column in dated[table]:
+                    if isinstance(o, Variable):
+                        days[o] = bound[o] = (table, column)
+                    elif isinstance(o, Literal):
+                        here[table].append((column, "=", str(o)))
+        for var, op, value in held:
+            if var in days:
+                table, column = days[var]
+                here[table].append((column, op, value))
+        for table, bounds in here.items():
+            asked.setdefault(table, []).append(tuple(bounds) or None)
     derived: dict[Variable, set[Variable]] = {}
     grouped: set[Variable] = set()
+    filtered: set[Variable] = set()
     for node in _nodes(algebra):
-        if node.name in ("BGP", "TriplesBlock"):
-            for _, p, o in node["triples"]:
-                if p == RDF.type and o in classes:
-                    read.add(classes[o])
-                elif p in columns:
-                    table, column = columns[p]
-                    read.add(table)
-                    if isinstance(o, Variable):
-                        bound[o] = (table, column)
-                    elif isinstance(o, Literal):
-                        bounds.setdefault(table, []).append((column, "=", str(o)))
-                elif p in others:
-                    # Another column of a dated table: read, without a date asked.
-                    read.add(others[p])
-        elif node.name == "Extend":
+        if node.name == "Extend":
             derived.setdefault(node["var"], set()).update(_variables(node["expr"]))
         elif node.name == "Group" and node.get("expr"):
             grouped |= _variables(node["expr"])
-    for node in _nodes(algebra):
-        if node.name != "RelationalExpression":
-            continue
-        left, op, right = node["expr"], node["op"], node["other"]
-        values = right if isinstance(right, list) else [right]
-        if isinstance(left, Variable) and left in bound:
-            table, column = bound[left]
-            bounds.setdefault(table, []).extend(
-                (column, op, str(v)) for v in values if isinstance(v, Literal)
-            )
-        elif isinstance(right, Variable) and right in bound and isinstance(left, Literal):
-            table, column = bound[right]
-            bounds.setdefault(table, []).append((column, _FLIP.get(op, op), str(left)))
+        elif node.name in ("Filter", "LeftJoin") and node.get("expr") is not None:
+            filtered |= _variables(node["expr"])
     reached, todo = set(grouped), list(grouped)
     while todo:
         for w in derived.get(todo.pop(), ()):
             if w not in reached:
                 reached.add(w)
                 todo.append(w)
-    grains = {bound[v][0] for v in reached if v in bound}
-    return {t: TableAsk(t, tuple(bounds.get(t, ())), t in grains) for t in sorted(read)}
+    grains: dict[str, set[str]] = {}
+    for v in reached:
+        if v in bound:
+            grains.setdefault(bound[v][0], set()).add(bound[v][1])
+    # A table read in more than one place is bounded only where each place is, alike.
+    widened = set(filtered)
+    for var, made in derived.items():
+        if var in filtered:
+            widened |= made
+    compared = {bound[v][0] for v in widened if v in bound} | {
+        t for t, found_ in asked.items() if any(f for f in found_)
+    }
+    return {
+        t: TableAsk(
+            t,
+            found_[0] if len(set(found_)) == 1 else None,
+            tuple(sorted(grains.get(t, ()))),
+            t in compared,
+        )
+        for t, found_ in sorted(asked.items())
+    }
 
 
 def rule_notes(snapshot: KnowledgeSnapshot, tables: Iterable[TableKnowledge]) -> list[str]:
