@@ -358,3 +358,29 @@ def test_the_owner_sees_whether_the_engine_holds_each_member_s_scope_where_scope
     vera = next(m for m in listed["members"] if m["sub"] == "vera")
 
     assert vera["engine"] == {connected["id"]: "held"}
+
+
+def test_a_table_the_engine_says_is_not_there_under_a_scope_is_out_of_the_person_s_scope():
+    """Athena says a table outside the session's policy does not exist (scope-probe,
+    release 3: TABLE_NOT_FOUND). Told so, the person would read that the table is gone;
+    it is theirs not to read, and said so by its code."""
+    from knoria_core.analysis.athena import QueryFailed
+
+    held, _ = runner(source())
+
+    def refused(source, policy, asked=None):
+        def query(sql):
+            raise QueryFailed(
+                "TABLE_NOT_FOUND: line 1:15: Table 'awsdatacatalog.dw.salaries' does not exist"
+            )
+
+        return query
+
+    held.scoped_query = refused
+    run = QuestionRunner.sql_runner(
+        held, "p", snapshot(), DataScope(tables=frozenset({"dw.sales"}))
+    )
+    with pytest.raises(
+        Refused, match=r"^\[source\.out_of_scope\] 읽을 수 있는 범위 밖의 테이블입니다"
+    ):
+        run("dw.sales", "SELECT x FROM dw.sales")
