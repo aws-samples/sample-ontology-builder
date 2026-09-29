@@ -3977,6 +3977,28 @@
       "type": "boolean",
       "title": "Apply",
       "default": false
+     },
+     "base_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Base Version"
+     },
+     "impact_token": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Impact Token"
      }
     },
     "type": "object",
@@ -7168,6 +7190,10 @@
      "safe": {
       "type": "boolean",
       "title": "Safe"
+     },
+     "impact_token": {
+      "type": "string",
+      "title": "Impact Token"
      }
     },
     "type": "object",
@@ -7178,7 +7204,8 @@
      "questions_read",
      "counts",
      "differing",
-     "safe"
+     "safe",
+     "impact_token"
     ],
     "title": "Impact"
    },
