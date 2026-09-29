@@ -1,32 +1,172 @@
-"""The mutation gate's reading of mutmut's results (scripts/mutation_gate.py)."""
+"""The mutation gate, a ratchet (scripts/mutation_gate.py): a changed plan module that
+falls below its baseline fails it, the score is read from files, and an equivalent
+entry that names no mutant any more fails it too."""
 
+import json
+import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parents[3] / "scripts"))
-from mutation_gate import THRESHOLD, score, tally
+import mutation_gate as gate
+from mutation_gate import (
+    PLAN,
+    Mutant,
+    changed_modules,
+    equivalents_of,
+    function_of,
+    git_changed,
+    group_of,
+    module_of,
+    raised,
+    read_equivalents,
+    tally,
+    verdict,
+)
 
-RESULTS = """\
-    knoria_core.query.plan.cost.x_estimate__mutmut_1: killed
-    knoria_core.query.plan.cost.x_estimate__mutmut_2: survived
-    knoria_core.query.plan.cost.x_estimate__mutmut_3: timeout
-    knoria_core.query.plan.nodes.xǁTrimǁ__post_init____mutmut_1: no tests
-    knoria_core.query.plan.x_compile_plan__mutmut_1: killed
-    knoria_core.query.plan.x_compile_plan__mutmut_2: skipped
-    knoria_core.query.plan.x_compile_plan__mutmut_3: not checked
-something else mutmut printed
-"""
+COST = "knoria_core.query.plan.cost"
 
 
-def test_a_mutant_no_test_reaches_lives_and_one_that_hangs_the_tests_is_killed():
-    by_module, survivors = tally(RESULTS.splitlines())
-    assert set(by_module) == {"cost", "nodes", "__init__"}
-    assert score(by_module["cost"]) == 100 * 2 / 3
-    assert score(by_module["nodes"]) == 0
-    # Skipped and unchecked mutants are neither.
-    assert score(by_module["__init__"]) == 100
-    assert survivors == [
-        "knoria_core.query.plan.cost.x_estimate__mutmut_2: survived",
-        "knoria_core.query.plan.nodes.xǁTrimǁ__post_init____mutmut_1: no tests",
+def mutant(name, status="survived", before="x = 1", after="x = 2", context=()):
+    diff = (*((" ", c) for c in context), ("-", f"    {before}"), ("+", f"    {after}"))
+    return Mutant(name, status, diff)
+
+
+def test_a_mutant_is_named_by_its_module_and_function():
+    assert module_of(f"{COST}.x_estimate__mutmut_3") == "cost"
+    assert module_of("knoria_core.query.plan.x_compile_plan__mutmut_1") == "__init__"
+    assert function_of(f"{COST}.x__grain__mutmut_2") == "_grain"
+    assert function_of("knoria_core.query.plan.nodes.xǁTrimǁ__post_init____mutmut_1") == (
+        "Trim.__post_init__"
+    )
+
+
+def test_the_modules_changed_are_the_plan_s_own_files():
+    paths = [
+        f"{PLAN}/cost.py",
+        f"{PLAN}/__init__.py",
+        f"{PLAN}/README.md",
+        "packages/core/src/knoria_core/query/answer.py",
     ]
-    assert THRESHOLD == 90.0
+    assert changed_modules(paths) == {"cost", "__init__"}
+
+
+def test_a_plan_file_changed_from_main_is_found_committed_or_not(tmp_path):
+    def git(*args):
+        who = ["-c", "user.email=t@t", "-c", "user.name=t"]
+        subprocess.run(["git", *who, *args], cwd=tmp_path, check=True, capture_output=True)
+
+    plan = tmp_path / PLAN
+    plan.mkdir(parents=True)
+    for name in ("cost.py", "lower.py", "render.py"):
+        (plan / name).write_text("x = 1\n")
+    git("init", "-b", "main")
+    git("add", ".")
+    git("commit", "-m", "base")
+    git("checkout", "-b", "work")
+    (plan / "cost.py").write_text("x = 2\n")
+    git("commit", "-am", "cost")
+    (plan / "lower.py").write_text("x = 3\n")  # not committed
+    (plan / "shadow.py").write_text("x = 4\n")  # new, untracked
+    assert changed_modules(git_changed(tmp_path)) == {"cost", "lower", "shadow"}
+
+
+def test_an_equivalent_names_a_surviving_mutant_and_goes_stale_loudly():
+    entries = read_equivalents(
+        "# comment\n"
+        'B\tcost\t_grain\treturn "day"\treturn "DAY"\tcase\n'
+        'C\tcost\t_grain\tq = names("t")\tq = names("T")\tprefix\n'
+        "C\tcost\t_grain\tgone = 1\tgone = 2\tthe line changed\n"
+        "B\tlower\t_x\ta\tb\tnot run\n"
+    )
+    mutants = [
+        mutant(f"{COST}.x__grain__mutmut_1", before='return "day"', after='return "DAY"'),
+        mutant(
+            f"{COST}.x__grain__mutmut_2", "killed", before='q = names("t")', after='q = names("T")'
+        ),
+    ]
+    named, stale = equivalents_of(mutants, entries, {"cost"})
+    assert named == {f"{COST}.x__grain__mutmut_1"}
+    assert [s.split("(")[-1] for s in stale] == [
+        "its mutant is killed now)",
+        "no mutant of that line and mutation)",
+    ]
+    with pytest.raises(ValueError, match="6 cells"):
+        read_equivalents("B\tcost\tonly three\n")
+
+
+def test_a_module_below_its_baseline_fails_and_a_new_one_holds_the_target():
+    mutants = [
+        mutant(f"{COST}.x_a__mutmut_1", "killed"),
+        mutant(f"{COST}.x_a__mutmut_2", "no tests"),
+        mutant(f"{COST}.x_a__mutmut_3", "timeout"),
+        mutant(f"{COST}.x_a__mutmut_4", "skipped"),
+        mutant(f"{COST}.x_a__mutmut_5", "survived"),
+        mutant("knoria_core.query.plan.shadow.x_b__mutmut_1", "killed"),
+        mutant("knoria_core.query.plan.shadow.x_b__mutmut_2", "survived"),
+    ]
+    scores = tally(mutants, {f"{COST}.x_a__mutmut_5"})
+    # Killed and timed out, of those counted: the equivalent and the skipped are not.
+    assert (scores["cost"].killed, scores["cost"].lived, scores["cost"].equivalent) == (2, 1, 1)
+    assert round(scores["cost"].score, 2) == 66.67
+    assert verdict(scores, {"cost": {"score": 66.67}, "shadow": {"score": 40.0}}) == []
+    assert verdict(scores, {"cost": {"score": 70.0}}) == [
+        "cost: 66.67% is below its baseline 70.00%",
+        "shadow: 50.00% is below its baseline 90.00%",
+    ]
+
+
+def test_a_baseline_is_raised_where_a_module_rose_and_never_lowered():
+    scores = tally(
+        [mutant(f"{COST}.x_a__mutmut_1", "killed"), mutant(f"{COST}.x_a__mutmut_2")], set()
+    )
+    new, _ = raised({"cost": {"score": 40.0}, "lower": {"score": 80.0}}, scores)
+    assert new["cost"]["score"] == 50.0 and new["lower"] == {"score": 80.0}
+    new, said = raised({"cost": {"score": 60.0}}, scores)
+    assert new["cost"] == {"score": 60.0} and "not lowered" in said[0]
+
+
+def test_mutants_are_grouped_correctness_before_text():
+    assert group_of(mutant(f"{COST}.x_a__mutmut_1")) == "joins_cost"
+    join = "knoria_core.query.plan.nodes.xǁJoinN1ǁ__post_init____mutmut_15"
+    assert group_of(mutant(join, before='if c not in ("N:1", "1:1"):')) == "joins_cost"
+    resolve = "knoria_core.query.plan.resolve.x__measure__mutmut_9"
+    opened = ("raise ResolveError(", '"measure.by",')
+    assert group_of(mutant(resolve, before="measure=m.label,", context=opened)) == "refusals"
+    closed = ("raise ResolveError(", '"measure.by",', ")")
+    assert group_of(mutant(resolve, before="measure=m.label,", context=closed)) is None
+    render = "knoria_core.query.plan.render.x__later__mutmut_2"
+    assert group_of(mutant(render, before='return note("later.span", n=1)')) == "notes"
+    assert group_of(mutant("knoria_core.query.plan.render.x_describe__mutmut_4")) == "explain"
+
+
+def test_the_gate_fails_when_a_changed_module_falls_below_its_baseline(
+    tmp_path, monkeypatch, capsys
+):
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text(json.dumps({"target": 90, "modules": {"cost": {"score": 75.0}}}))
+    equivalents = tmp_path / "equivalents.tsv"
+    equivalents.write_text("")
+    (tmp_path / "mutants").mkdir()
+    monkeypatch.setattr(gate, "BASELINE", baseline)
+    monkeypatch.setattr(gate, "EQUIVALENTS", equivalents)
+    monkeypatch.setattr(gate, "CORE", tmp_path)
+    monkeypatch.setattr(gate, "ROOT", tmp_path)
+    monkeypatch.setattr(gate, "git_changed", lambda: [f"{PLAN}/cost.py"])
+    ran: list = []
+    monkeypatch.setattr(gate, "_run", lambda modules: ran.append(modules) or 0)
+    fell = [mutant(f"{COST}.x_a__mutmut_1", "killed"), mutant(f"{COST}.x_a__mutmut_2")]
+    monkeypatch.setattr(gate, "_mutants", lambda modules: fell)
+    assert gate.main([]) == 1
+    assert ran == [["cost"]]
+    assert "cost: 50.00% is below its baseline 75.00%" in capsys.readouterr().out
+    held = [*(mutant(f"{COST}.x_a__mutmut_{i}", "killed") for i in range(3)), fell[1]]
+    monkeypatch.setattr(gate, "_mutants", lambda modules: held)
+    assert gate.main([]) == 0
+    # Raising it is its own step, written to the file.
+    assert gate.main(["--raise-baseline", "--report"]) == 0
+    assert json.loads(baseline.read_text())["modules"]["cost"]["score"] == 75.0
+    monkeypatch.setattr(gate, "git_changed", lambda: [])
+    assert gate.main([]) == 0
