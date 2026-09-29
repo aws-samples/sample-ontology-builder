@@ -21,7 +21,14 @@ ENTRY = {
     "worker": ("knoria_api/workers/analysis_worker.py",),
     "steward": ("knoria_steward/main.py", "knoria_steward/agent.py"),
 }
-MODULE = "<module>"  # a module's own statements, outside any class or function
+MODULE = "<module>"
+# boto3's S3 transfers: several operations each (a large upload in parts), listed by name.
+TRANSFERS = {
+    "upload_file",
+    "upload_fileobj",
+    "download_file",
+    "download_fileobj",
+}  # a module's own statements, outside any class or function
 
 
 @dataclass
@@ -136,6 +143,8 @@ def sites(every: dict[str, Module]) -> dict[tuple[str, str], set[str]]:
                     if named in operations[service]:
                         call = f"{service} {operations[service][named]}"
                         found.setdefault((module.name, owner), set()).add(call)
+                if "s3" in here and named in TRANSFERS:  # boto3's, no operation of its own
+                    found.setdefault((module.name, owner), set()).add(f"s3 {named}")
     return found
 
 
