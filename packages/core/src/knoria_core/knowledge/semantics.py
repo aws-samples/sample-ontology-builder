@@ -238,8 +238,8 @@ def measure_semantics(
     its metrics read (their columns together), within `budget_bytes` for them all. The
     smallest are read first, each stopped past what the budget has left
     (`query_within(bytes)`); one whose bound is more than that is not run. A table not
-    read, or whose query fails, leaves its columns unknown, said so with its code, and
-    the analysis goes on."""
+    read, or whose query fails, leaves its metrics not measured (a transient failure is
+    no verdict), said so with its code, and the analysis goes on."""
     tables = {t.id: t for t in snapshot.tables}
     wanted: dict[str, list[str]] = {}
     for metric in snapshot.metrics:
@@ -282,8 +282,13 @@ def measure_semantics(
         for column, pairs in zip(columns, read_movement(result.rows, len(columns)), strict=True):
             movement[(table_id, column)] = classify(pairs)
     found = semantics_of(snapshot, movement)
+    # A table its query did not read is not measured, rather than measured unknown: a
+    # re-analysis keeps what the version before measured of it (merge.replace_source).
+    unread = {r.table for r in reads if r.outcome != "measured"}
     metrics = [
-        m.model_copy(update={"time_semantics": found[m.id]}) if m.id in found else m
+        m.model_copy(update={"time_semantics": found[m.id]})
+        if m.id in found and not (m.table in unread and found[m.id] == "unknown")
+        else m
         for m in snapshot.metrics
     ]
     return snapshot.model_copy(update={"metrics": metrics}), reads

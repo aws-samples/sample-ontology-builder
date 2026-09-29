@@ -162,7 +162,8 @@ def test_the_table_is_read_once_each_day_against_the_day_before_it_holds():
 
 def test_the_movement_queries_are_read_within_the_runs_budget_the_smallest_first():
     """Each query stopped past what the budget has left; one whose bound is more than that
-    not run; one that fails or is not run leaves its columns unknown, with its code."""
+    not run; one that fails or is not run leaves its metrics not measured (a re-analysis
+    keeps what was measured before), with its code."""
     from knoria_core.analysis.athena import QueryFailed
 
     GiB = 1024**3
@@ -200,6 +201,6 @@ def test_the_movement_queries_are_read_within_the_runs_budget_the_smallest_first
     assert asked == [20 * GiB, 20 * GiB]  # nothing scanned by the failed one
     assert {m.table: m.time_semantics for m in measured.metrics} == {
         "dw.users": "cumulative",
-        "dw.broken": "unknown",
-        "dw.big": "unknown",
+        "dw.broken": None,
+        "dw.big": None,
     }
