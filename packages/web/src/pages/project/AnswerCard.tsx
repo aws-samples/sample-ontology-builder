@@ -919,7 +919,7 @@ export function AnswerCard({
             <p className="answer-problem">
               <AlertTriangle size={15} aria-hidden="true" />
               {question.status === 'not_answerable'
-                ? question.error || t('answer.cannotAnswer')
+                ? jobError(question.error) || t('answer.cannotAnswer')
                 : t('answer.failed', { error: jobError(question.error) })}
             </p>
             {question.status === 'failed' && onAsk && (
