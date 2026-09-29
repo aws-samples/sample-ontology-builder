@@ -248,6 +248,7 @@ export default {
     csv: 'CSV をダウンロード (Excel)',
     copySql: 'SQL をコピー',
     copied: 'コピーしました',
+    copyFailed: 'コピーできませんでした · 選択してコピーしてください',
     nextNote: 'ナレッジにある基準で、この回答から続けて聞けることです。',
     noNext: 'この回答から続けて聞く基準がナレッジに見つかりませんでした。',
     next: {
