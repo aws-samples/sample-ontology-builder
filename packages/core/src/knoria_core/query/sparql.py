@@ -277,11 +277,11 @@ def to_sparql(
     model_id: str,
     today: date,
     *,
-    vocabulary_text: str | None = None,
+    fitted: Fitted | None = None,
 ) -> tuple[SparqlAnswer, dict[str, int]]:
     """One model call; SPARQL that does not parse goes back once with the parser's error.
-    `vocabulary_text`: the VOCABULARY block, fitted already (fitted_vocabulary)."""
-    text = vocabulary_text if vocabulary_text is not None else fitted_vocabulary(snapshot).text
+    `fitted`: the vocabulary, fitted already (fitted_vocabulary)."""
+    shown = fitted or fitted_vocabulary(snapshot)
     messages: list[dict[str, Any]] = [
         {
             "role": "user",
@@ -296,7 +296,7 @@ def to_sparql(
     ]
     tokens: dict[str, int] = {}
     for _ in range(2):
-        written, used = _write(text, client, model_id, messages)
+        written, used = _write(shown, client, model_id, messages)
         tokens = {k: tokens.get(k, 0) + v for k, v in used.items()}
         if not written.answerable:
             return written, tokens
@@ -324,7 +324,7 @@ def to_sparql(
 
 
 def _write(
-    vocabulary_text: str, client: Any, model_id: str, messages: list[dict[str, Any]]
+    fitted: Fitted, client: Any, model_id: str, messages: list[dict[str, Any]]
 ) -> tuple[SparqlAnswer, dict[str, int]]:
     response = converse_within(
         client,
@@ -333,8 +333,7 @@ def _write(
         system=[
             {"text": SYSTEM},
             BLOCK,
-            {"text": vocabulary_text},
-            {"cachePoint": {"type": "default"}},
+            *fitted.blocks(),
         ],
         messages=messages,
         toolConfig={"tools": [tool_spec()], "toolChoice": {"tool": {"name": "record_sparql"}}},

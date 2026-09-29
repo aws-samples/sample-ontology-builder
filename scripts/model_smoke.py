@@ -50,7 +50,7 @@ from knoria_core.knowledge.model import (
     MetricKnowledge,
     TableKnowledge,
 )
-from knoria_core.query import direct, intent, review, shapes, sparql, terms
+from knoria_core.query import direct, intent, linking, review, shapes, sparql, terms
 from knoria_core.query.spec import Clarification, Dimension, Measure, QuerySpec
 from knoria_core.query.tooluse import decoded
 from knoria_core.sources.catalog import Column, Table
@@ -306,6 +306,25 @@ def paths(model: str) -> list[Path]:
             "direct.write_sql",
             lambda c, m: direct.write_sql(QUESTION, SNAPSHOT, c, m, TODAY),
             tool_input(lambda i: direct.WrittenSql.model_validate(decoded(i))),
+        ),
+        Path(
+            "linking.pick_tables",
+            lambda c, m: linking.pick_tables(QUESTION, SNAPSHOT, c, m),
+            tool_input(lambda i: [str(t) for t in i["tables"]]),
+        ),
+        Path(
+            "intent.to_spec (linked)",
+            lambda c, m: intent.to_spec(
+                QUESTION,
+                linking.linked(
+                    SNAPSHOT,
+                    linking.Linked(frozenset({"dw.sales"}), linking.tier0(SNAPSHOT), linking.MOST),
+                ),
+                c,
+                m,
+                TODAY,
+            ),
+            tool_input(lambda i: QuerySpec.model_validate(intent._unwrapped(i))),
         ),
         Path(
             "review.review",

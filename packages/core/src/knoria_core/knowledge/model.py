@@ -372,6 +372,8 @@ class KnowledgeSnapshot(Persisted):
     # knowledge one person sees (firewall.visible): figures leave those rows out even
     # where the rule reads what the person may not see. Never stored or sent.
     _row_rules: dict[str, Any] | None = PrivateAttr(default=None)
+    # The tables a question's prompt is sent in full (query/linking.Linked); None: all.
+    _linked: Any = PrivateAttr(default=None)
     shared_axes: list[SharedAxis] = []
     # Identifier columns of two tables with no join between them that hold the same
     # values, measured (the link stage's shared domains): the same subject, named in both.

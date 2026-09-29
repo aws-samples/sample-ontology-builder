@@ -351,17 +351,16 @@ def to_spec(
     history: list[dict[str, str]] | None = None,
     failed: tuple[QuerySpec | None, str] | None = None,
     answered: list[dict[str, str]] | None = None,
-    catalog_text: str | None = None,
+    fitted: Fitted | None = None,
 ) -> tuple[QuerySpec, dict[str, int]]:
     """`failed`: a previous spec for this question and why it could not run.
-    `answered`: the user's answers to what was asked back about it. `catalog_text`: the
-    CATALOG block, fitted already (fitted_catalog), else fitted here."""
+    `answered`: the user's answers to what was asked back about it. `fitted`: the
+    catalog, fitted already (fitted_catalog), else fitted here."""
     # The catalog is the same for every question on this version: cache it.
     system = [
         {"text": SYSTEM},
         BLOCK,
-        {"text": catalog_text if catalog_text is not None else fitted_catalog(snapshot).text},
-        {"cachePoint": {"type": "default"}},
+        *(fitted or fitted_catalog(snapshot)).blocks(),
     ]
     payload: dict[str, Any] = {"today": today.isoformat(), "question": question}
     newest = _newest_data(snapshot)

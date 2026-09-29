@@ -241,15 +241,14 @@ def write_sql(
     history: list[dict[str, str]] | None = None,
     examples: list[dict[str, str]] | None = None,
     failed: tuple[str, str] | None = None,
-    catalog_text: str | None = None,
+    fitted: Fitted | None = None,
 ) -> tuple[WrittenSql, dict[str, int]]:
     """`failed`: SQL written before for this question, and why it did not run.
-    `catalog_text`: the CATALOG block, fitted already (fitted_catalog)."""
+    `fitted`: the catalog, fitted already (fitted_catalog)."""
     system = [
         {"text": SYSTEM},
         BLOCK,
-        {"text": catalog_text if catalog_text is not None else fitted_catalog(snapshot).text},
-        {"cachePoint": {"type": "default"}},
+        *(fitted or fitted_catalog(snapshot)).blocks(),
     ]
     payload: dict[str, Any] = {"today": today.isoformat(), "question": question}
     if examples:
@@ -343,7 +342,7 @@ def answer_directly(
                 history=history,
                 examples=examples,
                 failed=failed,
-                catalog_text=fitted.text,
+                fitted=fitted,
             )
         except DirectError as error:
             return PathAnswer(status="failed", message=str(error), tokens=tokens)
@@ -370,6 +369,7 @@ def answer_directly(
                 notes=[
                     *([written.reason] if written.reason else []),
                     *unkept_rules(snapshot, sql, tables),
+                    *(texts([note("answer.catalog_linked")]) if fitted.linked else []),
                     *(texts([note("answer.catalog_trimmed")]) if fitted.dropped else []),
                 ],
                 tokens=tokens,
