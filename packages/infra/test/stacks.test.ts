@@ -579,3 +579,54 @@ describe('edge', () => {
     }
   });
 });
+
+describe('the worker and the API are granted every AWS call their code makes', () => {
+  // docs/aws-calls.txt lists each call, its IAM actions and who makes it; the Python
+  // test keeps it complete against the code. moto enforces no IAM, so this is where a
+  // permission missing is seen: before a deploy, not by the first cycle that needs it.
+  const lines = readFileSync(path.join(repoRoot, 'docs/aws-calls.txt'), 'utf-8')
+    .split('\n')
+    .filter((l) => l.trim() && !l.startsWith('#'))
+    .map((l) => l.split('|').map((part) => part.trim()));
+
+  function granted(role: (roles: unknown[]) => boolean): string[] {
+    const actions: string[] = [];
+    for (const resource of Object.values(app.toJSON().Resources) as {
+      Type: string;
+      Properties: {
+        Roles?: unknown[];
+        PolicyDocument: { Statement: { Action: string | string[]; Effect: string }[] };
+      };
+    }[]) {
+      if (resource.Type !== 'AWS::IAM::Policy' || !role(resource.Properties.Roles ?? [])) continue;
+      for (const statement of resource.Properties.PolicyDocument.Statement) {
+        if (statement.Effect !== 'Allow') continue;
+        actions.push(...[statement.Action].flat());
+      }
+    }
+    return actions;
+  }
+
+  const matches = (pattern: string, action: string) =>
+    new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`).test(
+      action,
+    );
+
+  test.each(['worker', 'api'] as const)('%s', (who) => {
+    const roles = {
+      // The worker's role is imported by name (managed outside CDK); CDK adds its statements.
+      worker: granted((r) => r.includes('text2sql-api-role')),
+      api: granted((r) => r.some((x) => JSON.stringify(x).includes('ApiFunctionServiceRole'))),
+    };
+
+    const missing = lines
+      .filter(([, , by]) => by.split(/\s+/).includes(who))
+      .flatMap(([call, actions]) =>
+        actions
+          .split(/\s+/)
+          .filter((a) => !roles[who].some((g) => matches(g, a)))
+          .map((a) => `${call}: ${a}`),
+      );
+    expect(missing).toEqual([]);
+  });
+});
