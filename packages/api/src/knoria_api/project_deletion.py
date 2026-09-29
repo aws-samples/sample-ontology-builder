@@ -17,14 +17,17 @@ its query results live in the customer's own location.
 """
 
 import contextlib
+import hashlib
+import json
 import logging
 import re
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Any, Literal, Protocol
 
 import boto3
-from boto3.dynamodb.conditions import Key
+from boto3.dynamodb.conditions import Attr, Key
 
 from knoria_api import lambdas
 from knoria_api.analysis_store import AnalysisRepository
@@ -134,12 +137,28 @@ class Prefixes(Protocol):
         """Everything under `prefix`, gone; what was removed, where it is counted."""
 
 
+@dataclass(frozen=True)
+class Deleting:
+    """A project its owner deleted whose record is still there: since when, and how
+    often a re-drive tried to erase it."""
+
+    project_id: str
+    since: datetime
+    attempts: int = 0
+
+
 class Records(Protocol):
     def state(self, project_id: str) -> State:
         """Active; deleting (its owner deleted it, its record is still there); gone."""
 
     def erase(self, project_id: str) -> int:
         """Every record of the project, its own last; how many there were."""
+
+    def deleting(self) -> list[Deleting]:
+        """Every project in the deleting state."""
+
+    def tried(self, project_id: str, error: str) -> None:
+        """A re-drive's erasure of it failed, with the error."""
 
 
 def busy_with(
@@ -246,6 +265,36 @@ class DynamoRecords:
             query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
         delete_keys(self._table, keys)
         return len(keys)
+
+    def deleting(self) -> list[Deleting]:
+        # The whole table, for now (hundreds of items): a sparse index on deleting_at is
+        # the way once it is large.
+        scan: dict[str, Any] = {
+            "FilterExpression": Attr("SK").eq("META") & Attr("deleting_at").exists(),
+            "ProjectionExpression": "PK, deleting_at, erase_attempts",
+        }
+        found = []
+        while True:
+            page = self._table.scan(**scan)
+            found += [
+                Deleting(
+                    item["PK"].removeprefix("PROJECT#"),
+                    datetime.fromisoformat(item["deleting_at"]),
+                    int(item.get("erase_attempts", 0)),
+                )
+                for item in page["Items"]
+            ]
+            if "LastEvaluatedKey" not in page:
+                return found
+            scan["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+    def tried(self, project_id: str, error: str) -> None:
+        self._table.update_item(
+            Key={"PK": f"PROJECT#{checked(project_id)}", "SK": "META"},
+            UpdateExpression="ADD erase_attempts :one SET erase_error = :error",
+            ExpressionAttributeValues={":one": 1, ":error": error[:500]},
+            ConditionExpression="attribute_exists(deleting_at)",
+        )
 
 
 def delete_keys(table: Any, keys: list[dict[str, str]]) -> None:
@@ -446,6 +495,64 @@ class EraseStarter(Protocol):
     def start(self, project_id: str) -> None: ...
 
 
+# A project its owner deleted whose erasure has not ended (its start was lost, or it
+# stopped): erased again once it has been deleting this long, longer than an erasure
+# lives (the worker's 900 s), a few of the oldest a sweep. A sweep starts no erasure
+# with less than REDRIVE_ROOM_S of its own time left; one the worker's timeout cuts
+# short is erased again by the next, erasing being safe to run again.
+REDRIVE_AFTER = timedelta(minutes=20)
+REDRIVE_MOST = 3
+REDRIVE_ROOM_S = 300
+# Tried this often and still there: said so each sweep (no alarm), and tried again.
+STUCK_AFTER = 5
+RedriveMode = Literal["off", "dry_run", "on"]
+
+
+def redrive(
+    eraser: ProjectEraser,
+    *,
+    mode: RedriveMode,
+    now: datetime,
+    remaining_s: Callable[[], float],
+) -> list[dict[str, Any]]:
+    """Erase again the projects left deleting (Deleting) past REDRIVE_AFTER, oldest
+    first, at most REDRIVE_MOST, within the sweep's time. dry_run erases nothing and
+    says, of each, what an erasure would find. A line each, logged."""
+    if mode == "off":
+        return []
+    due = sorted(
+        (d for d in eraser.records.deleting() if now - d.since >= REDRIVE_AFTER),
+        key=lambda d: d.since,
+    )
+    lines: list[dict[str, Any]] = []
+    for found in due[:REDRIVE_MOST]:
+        if remaining_s() < REDRIVE_ROOM_S:
+            log.info("project.erase_redrive %s", json.dumps({"stopped": "time", "left": len(due)}))
+            break
+        line: dict[str, Any] = {
+            "project_hash": hashlib.sha256(found.project_id.encode()).hexdigest()[:12],
+            "deleting_min": int((now - found.since).total_seconds() // 60),
+            "attempts": found.attempts,
+            "mode": mode,
+        }
+        if mode == "dry_run":
+            line["documents"] = len(eraser.documents.list(found.project_id))
+            line["sources"] = len(eraser.sources.list(found.project_id))
+        else:
+            try:
+                eraser.erase(found.project_id)
+                line["ok"] = True
+            except Exception as error:
+                log.exception("project re-erase failed")
+                eraser.records.tried(found.project_id, f"{type(error).__name__}: {error}")
+                line |= {"ok": False, "error": type(error).__name__}
+                if found.attempts + 1 >= STUCK_AFTER:
+                    log.warning("project.erase_stuck %s", json.dumps(line, sort_keys=True))
+        log.info("project.erase_redrive %s", json.dumps(line, sort_keys=True))
+        lines.append(line)
+    return lines
+
+
 class LambdaEraseStarter:
     def __init__(self, function_name: str) -> None:
         self._name = function_name
@@ -470,12 +577,24 @@ class InMemoryRecords:
 
     def __init__(self, projects: ProjectRepository) -> None:
         self._projects = projects
+        self.attempts: dict[str, int] = {}
+        self.errors: dict[str, str] = {}
 
     def state(self, project_id: str) -> State:
-        if self._projects.get(project_id) is None:
-            return "gone"
-        return "deleting" if self._projects.closed(project_id) else "active"
+        if self._projects.closed(project_id):
+            return "deleting"
+        return "gone" if self._projects.get(project_id) is None else "active"
 
     def erase(self, project_id: str) -> int:
         self._projects.forget(project_id)
         return 1
+
+    def deleting(self) -> list[Deleting]:
+        return [
+            Deleting(p, since, self.attempts.get(p, 0))
+            for p, since in self._projects.closed_since().items()  # type: ignore[attr-defined]
+        ]
+
+    def tried(self, project_id: str, error: str) -> None:
+        self.attempts[project_id] = self.attempts.get(project_id, 0) + 1
+        self.errors[project_id] = error
