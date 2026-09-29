@@ -138,6 +138,8 @@ export default {
     queued: '変更に追加済み',
   },
   draft: {
+    moved:
+      'この下書きは {{base}} で作られました。現在のナレッジは v{{version}} なので、適用前に何が変わるかを確認し直します。',
     count: '変更 {{count}} 件',
     notApplied: 'まだ反映されていません。',
     discardAll: 'すべて取り消す',

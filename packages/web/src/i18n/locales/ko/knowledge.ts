@@ -135,6 +135,8 @@ export default {
     queued: '변경에 담김',
   },
   draft: {
+    moved:
+      '{{base}}에서 만든 초안입니다. 지금 지식은 v{{version}}이라, 적용 전에 무엇이 바뀌는지 다시 확인합니다.',
     count: '변경 {{count}}개',
     notApplied: '아직 적용되지 않았습니다.',
     discardAll: '모두 취소',

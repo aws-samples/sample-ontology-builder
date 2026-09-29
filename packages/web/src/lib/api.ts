@@ -37,9 +37,35 @@ export function authorization(): Record<string, string> {
   return token ? { authorization: `Bearer ${token}` } : {};
 }
 
-/** FastAPI sends a string, or for validation errors a list of { msg } objects. */
-function errorMessage(detail: unknown): string {
+// Refusals the API gives a code, said in the reader's language; with any other code, its
+// own message is said.
+const CODED: Record<string, 'baseMoved' | 'impactStale'> = {
+  'knowledge.base_moved': 'baseMoved',
+  'knowledge.impact_stale': 'impactStale',
+};
+
+/**
+ * FastAPI sends a string, a list of { msg } objects for validation errors, or for a coded
+ * refusal an object { code, message, … }.
+ */
+export function errorMessage(detail: unknown): string {
   if (typeof detail === 'string') return detail;
+  if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
+    const { code, message, base_version, active_version } = detail as {
+      code?: string;
+      message?: string;
+      base_version?: number;
+      active_version?: number;
+    };
+    const known = code ? CODED[code] : undefined;
+    if (known) {
+      return i18n.t(`common:refused.${known}`, {
+        base_version: base_version ?? '?',
+        active_version: active_version ?? '?',
+      });
+    }
+    return typeof message === 'string' ? message : '';
+  }
   if (Array.isArray(detail)) {
     return detail
       .map((item) => String(item?.msg ?? '').replace(/^Value error, /, ''))

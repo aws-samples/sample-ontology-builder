@@ -138,6 +138,8 @@ export default {
     queued: 'Added to changes',
   },
   draft: {
+    moved:
+      'This draft was begun on {{base}}; the knowledge is now v{{version}}, so what it changes is checked again before it is applied.',
     count: '{{count}} changes',
     count_one: '{{count}} change',
     notApplied: 'Not applied yet.',

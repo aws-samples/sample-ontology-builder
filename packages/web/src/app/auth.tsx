@@ -7,6 +7,45 @@ import type { RuntimeConfig } from '../lib/config';
 
 export type Session = { name: string; signOut?: () => void };
 
+/**
+ * Where the sign-in is kept: this tab only (sessionStorage), gone when the browser closes,
+ * never in localStorage where a 30-day refresh token would outlive the session and every
+ * tab and script on the origin could read it for weeks.
+ */
+export const tokenStore = () => new WebStorageStateStore({ store: window.sessionStorage });
+
+/** A sign-in an earlier release kept in localStorage is removed, not read. */
+export function clearKeptTokens(store: Storage = window.localStorage) {
+  for (const key of Object.keys(store)) if (key.startsWith('oidc.')) store.removeItem(key);
+}
+
+type Leaving = {
+  revokeTokens: (types?: ('access_token' | 'refresh_token')[]) => Promise<void>;
+  removeUser: () => Promise<void>;
+};
+
+/**
+ * Signing out ends the sign-in everywhere it lives: the refresh token is revoked at
+ * Cognito (so a copy of it is worth nothing), the tab forgets the user and what was being
+ * written, and the hosted sign-in's own session is ended. A revocation that fails does not
+ * keep the person signed in here: the rest still happens.
+ */
+export async function signOutOf(
+  auth: Leaving,
+  config: Extract<RuntimeConfig, { auth: 'cognito' }>,
+  go: (url: URL) => void = (url) => window.location.assign(url),
+) {
+  await auth.revokeTokens(['refresh_token']).catch(() => undefined);
+  await auth.removeUser().catch(() => undefined);
+  for (const key of Object.keys(sessionStorage)) {
+    if (key.startsWith('knoria-draft:')) sessionStorage.removeItem(key);
+  }
+  const logout = new URL('/logout', config.cognitoDomain);
+  logout.searchParams.set('client_id', config.clientId);
+  logout.searchParams.set('logout_uri', `${window.location.origin}/`);
+  go(logout);
+}
+
 /** Where the person was: kept across the hosted sign-in, so a link opens where it points. */
 const here = () => window.location.pathname + window.location.search + window.location.hash;
 
@@ -69,13 +108,7 @@ function CognitoSession({
   if (!auth.isAuthenticated) return <p className="auth-status">{t('auth.signingIn')}</p>;
 
   const profile = auth.user?.profile;
-  const signOut = () => {
-    void auth.removeUser();
-    const logout = new URL('/logout', config.cognitoDomain);
-    logout.searchParams.set('client_id', config.clientId);
-    logout.searchParams.set('logout_uri', `${window.location.origin}/`);
-    window.location.assign(logout);
-  };
+  const signOut = () => void signOutOf(auth, config);
   return (
     <SessionContext.Provider
       value={{ name: String(profile?.['cognito:username'] ?? profile?.email ?? ''), signOut }}
@@ -97,7 +130,10 @@ export function AuthBoundary({ config, children }: { config: RuntimeConfig; chil
       client_id={config.clientId}
       redirect_uri={`${window.location.origin}/`}
       scope="openid email profile"
-      userStore={new WebStorageStateStore({ store: window.localStorage })}
+      userStore={tokenStore()}
+      // Cognito's discovery document does not name its revocation endpoint.
+      metadataSeed={{ revocation_endpoint: `${config.cognitoDomain}/oauth2/revoke` }}
+      revokeTokenTypes={['refresh_token']}
       // Back where the sign-in began; the router, made after this, reads that address.
       onSigninCallback={(user) => window.history.replaceState({}, '', returnTo(user?.state))}
     >
