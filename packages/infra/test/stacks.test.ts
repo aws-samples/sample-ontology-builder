@@ -54,7 +54,9 @@ beforeAll(() => {
   graph = Template.fromStack(graphStack);
   app = Template.fromStack(appStack);
   edge = Template.fromStack(edgeStack);
-});
+  // Synthesizing four stacks takes a few seconds alone and more than vitest's 10 s hook
+  // default when other suites load the machine: a gate red only under load is ignored.
+}, 60_000);
 
 describe('data', () => {
   test('captured catalogs go to a versioned, retained bucket', () => {
