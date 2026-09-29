@@ -5,10 +5,10 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
-from typing import Any
+from typing import Any, Self
 
 import sqlglot
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.documents.evidence import DocumentEvidence
@@ -17,10 +17,11 @@ from knoria_core.query import plan as plan_compiler
 from knoria_core.query.compiler import Compiled, CompileError, compile_spec
 from knoria_core.query.compiler.result import Point
 from knoria_core.query.compiler.result import answer_rows as phase1_rows
+from knoria_core.query.compiler.result import carried as phase1_carried
 from knoria_core.query.engines import ModelSpecEngine, SpecEngine, SpecRequest
 from knoria_core.query.intent import IntentError
 from knoria_core.query.notes import Note, note, texts
-from knoria_core.query.path import Fallthrough, Path, PathAnswer
+from knoria_core.query.path import Fallthrough, Path, PathAnswer, parallel_types
 from knoria_core.query.plan.shadow import OFF, PlanUse, Shadow, digest, shapes_of, unplanned_field
 from knoria_core.query.review import read_of, review
 from knoria_core.query.settle import settle
@@ -42,6 +43,11 @@ class Answer(BaseModel):
     # The same SQL laid out for reading.
     sql_pretty: str = ""
     columns: list[str] = []
+    # Each column's type as the engine said it (decimal(38,2), bigint, varchar, date), in
+    # the columns' order; "" for a column made after the SQL ran (a code's name from its
+    # code list). Empty: not known (an answer stored before types were kept), and the
+    # screen shows the values as text.
+    column_types: list[str] = []
     rows: list[list[str | None]] = []
     # How it was computed, each a code with its values (notes.py); the screen says them.
     notes: list[Note] = []
@@ -59,6 +65,11 @@ class Answer(BaseModel):
     # What the project's documents say about what the answer is about (from the graph).
     evidence: list[DocumentEvidence] = []
 
+    @model_validator(mode="after")
+    def _types_parallel(self) -> Self:
+        parallel_types(self.columns, self.column_types)
+        return self
+
 
 @dataclass(frozen=True)
 class _Ready:
@@ -69,6 +80,8 @@ class _Ready:
     base_table: str
     notes: list[Note]
     rows: Callable[[list[list[Any]]], tuple[list[list[Any]], list[Note]]]
+    # How many columns after the answer's own `rows` takes off (what they say is a note).
+    carried: int = 0
     name_columns: dict[str, str] = field(default_factory=dict)
     code_columns: dict[str, str] = field(default_factory=dict)
     # A query whose rows are not the spec's breakdown and measures (a funnel's steps).
@@ -84,6 +97,7 @@ def _phase1(compiled: Compiled) -> _Ready:
         base_table=compiled.base_table,
         notes=list(compiled.notes),
         rows=lambda rows: phase1_rows(compiled, rows),
+        carried=len(phase1_carried(compiled)),
         name_columns=compiled.name_columns,
         code_columns=compiled.code_columns,
         labels=compiled.labels,
@@ -100,6 +114,7 @@ def _planned(compiled: plan_compiler.PlanCompiled) -> _Ready:
         base_table=compiled.base_table,
         notes=[*compiled.head, *compiled.notes],
         rows=lambda rows: plan_compiler.answer_rows(compiled, rows),
+        carried=len(compiled.carried),
         name_columns=compiled.name_columns,
         code_columns=compiled.code_columns,
         labels=list(compiled.labels) if funnel else [],
@@ -253,7 +268,9 @@ def _by_spec(
             continue
         result.elapsed_ms["query"] = int((time.monotonic() - started) * 1000)
         own, said = compiled.rows(rows.rows)
-        rows = replace(rows, rows=own)
+        # The types of the columns `rows` kept: those of the carried ones taken off.
+        typed = len(rows.types) - compiled.carried
+        rows = replace(rows, rows=own, types=rows.types[:typed] if typed > 0 else ())
         if shadow:
             shadow.scanned_bytes, shadow.result = rows.scanned_bytes, digest(own)
             shadow.write()
@@ -278,11 +295,12 @@ def _by_spec(
             rows = replace(rows, rows=kept)
             cut = "answer.truncated_newest" if compiled.newest_kept else "answer.truncated"
             result.notes.append(note(cut, limit=spec.limit))
-        columns, rendered = _render(spec, compiled, rows, snapshot)
+        columns, column_types, rendered = _render(spec, compiled, rows, snapshot)
         found = result.model_copy(
             update={
                 "status": "answered",
                 "columns": columns,
+                "column_types": column_types,
                 "rows": rendered,
                 "scanned_bytes": rows.scanned_bytes,
             }
@@ -327,9 +345,11 @@ def _by_spec(
 
 def _render(
     spec: QuerySpec, compiled: _Ready, rows: QueryResult, snapshot: KnowledgeSnapshot
-) -> tuple[list[str], list[list[str | None]]]:
-    """The answer's columns and rows: the SQL returns each dimension, then its name column
-    when one was joined, then the measures. Code names from code lists are added here."""
+) -> tuple[list[str], list[str], list[list[str | None]]]:
+    """The answer's columns, their types and rows: the SQL returns each dimension, then
+    its name column when one was joined, then the measures. Code names from code lists
+    are added here, of no engine type (""). The types are none when the SQL's are not
+    one for each column it returned."""
     domains = {d.id: d.values for d in snapshot.code_domains}
     columns: list[str] = []
     layout: list[tuple[str, str | None]] = []  # (kind, code domain)
@@ -357,7 +377,18 @@ def _render(
                 out.append(next(values))
         out += list(values)
         rendered.append(out)
-    return columns, rendered
+    return columns, _types_of(layout, rows.types, len(columns)), rendered
+
+
+def _types_of(layout: list[tuple[str, str | None]], told: tuple[str, ...], width: int) -> list[str]:
+    """The SQL's column types laid out as _render lays out its values: each value column
+    its own, a code's name "", the rest (the measures, a funnel's columns) theirs in turn.
+    None when the SQL's types are not one for each column it returned."""
+    read = sum(kind != "code" for kind, _ in layout)
+    if not told or len(told) - read != width - len(layout):
+        return []
+    types = iter(told)
+    return [*("" if kind == "code" else next(types) for kind, _ in layout), *types]
 
 
 def _added(tokens: dict[str, int], more: dict[str, int]) -> dict[str, int]:
@@ -513,6 +544,7 @@ def answer(
                 "sql_pretty": got.sql,
                 "source": got.source,
                 "columns": got.columns,
+                "column_types": got.column_types,
                 "rows": got.rows,
                 "notes": [*(Note.model_validate(n) for n in got.notes), *cut],
                 "message": "",

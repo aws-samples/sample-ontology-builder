@@ -1693,7 +1693,13 @@ def test_a_comparison_reads_as_the_answer_paths_read_and_a_cut_result_is_not_com
             def answer(text, snapshot):
                 sql = f'SELECT guid AS "유저" FROM {table} ORDER BY 1'
                 found = kwargs["run_sql"](snapshot)(table, sql)
-                return PathAnswer(status="answered", sql=sql, columns=["유저"], rows=found.rows)
+                return PathAnswer(
+                    status="answered",
+                    sql=sql,
+                    columns=["유저"],
+                    column_types=["varchar"],
+                    rows=found.rows,
+                )
 
             return answer
 
@@ -1714,6 +1720,8 @@ def test_a_comparison_reads_as_the_answer_paths_read_and_a_cut_result_is_not_com
     assert (cut.truncated, cut.same_as_answer, len(cut.rows)) == (True, None, ROWS_SHOWN)
     whole = compared(3)
     assert (whole.truncated, whole.same_as_answer) == (False, False)
+    # Stored with the types of the columns it ran, as an answer is.
+    assert (whole.columns, whole.column_types) == (["유저"], ["varchar"])
     # The answer's own rows cut: not compared either.
     from knoria_core.query.notes import note
 
@@ -1766,6 +1774,54 @@ def test_ontops_empty_translation_is_passed_on_but_a_query_finding_no_rows_is_an
     assert proved.status == "not_answerable" and proved.message.startswith("[ontop.proved_empty]")
     ran = path('SELECT count(*) AS "n" FROM dw.t')("질문", snapshot)
     assert (ran.status, ran.rows) == ("answered", [])
+
+
+def test_ontops_answer_carries_the_engine_types_of_the_sql_it_ran():
+    from datetime import date
+
+    from knoria_api.paths import sparql_path
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.knowledge.model import KnowledgeSnapshot
+
+    class Model:
+        def converse(self, **_):
+            written = {"answerable": True, "sparql": "SELECT ?x WHERE { ?x a <urn:t> }"}
+            return {
+                "output": {"message": {"content": [{"toolUse": {"input": written}}]}},
+                "usage": {"inputTokens": 1, "outputTokens": 1},
+            }
+
+    snapshot = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at="2026-07-30T00:00:00Z",
+        analysis_runs=[],
+        tables=[],
+        joins=[],
+        code_domains=[],
+        concepts=[],
+        metrics=[],
+    )
+
+    sql = 'SELECT r1."ym" AS "m", sum(r1."amt") AS "s" FROM dw.t r1'
+
+    def path(found):
+        return sparql_path(
+            project_id="p",
+            client=Model(),
+            model_id="m",
+            today=date(2026, 7, 30),
+            translate=lambda *_: {"sql": sql},
+            run_sql=lambda _: lambda *_: found,
+        )
+
+    typed = QueryResult(["m", "s"], [["202606", "10.50"]], 0, types=("varchar", "decimal(38,2)"))
+    got = path(typed)("질문", snapshot)
+    assert got.status == "answered", got.message
+    assert (got.columns, got.column_types) == (["m", "s"], ["varchar", "decimal(38,2)"])
+    # A runner that said no types: not known.
+    untyped = path(QueryResult(["m", "s"], [["202606", "10.50"]], 0))("질문", snapshot)
+    assert (untyped.status, untyped.column_types) == ("answered", [])
 
 
 def test_an_evaluation_reads_each_answer_by_type_too_and_lists_what_that_turns(

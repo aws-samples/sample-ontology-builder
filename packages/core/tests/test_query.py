@@ -2,6 +2,7 @@ import json
 from datetime import UTC, date, datetime
 
 import pytest
+from pydantic import ValidationError
 
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.analysis.interpret import Filter
@@ -14,7 +15,7 @@ from knoria_core.knowledge.model import (
     TableKnowledge,
 )
 from knoria_core.knowledge.sql import LiteralError, condition
-from knoria_core.query.answer import answer
+from knoria_core.query.answer import Answer, answer
 from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.direct import answer_directly, catalog
 from knoria_core.query.intent import to_spec
@@ -261,8 +262,6 @@ def test_the_catalog_is_cached_and_a_wrapped_spec_is_unwrapped():
 
 
 def test_a_key_a_model_adds_to_a_reference_is_dropped_and_logged(caplog):
-    from pydantic import ValidationError
-
     from knoria_core.knowledge.model import TermRef
     from knoria_core.query.spec import Clarification
     from knoria_core.query.terms import term_from_text
@@ -329,6 +328,65 @@ def test_an_answer_adds_names_beside_codes():
         ["JP", "일본", "OLD", None, "50"],
     ]
     assert result.knowledge_version == 3
+
+
+def _names_and_codes(types: tuple[str, ...]):
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.sales.revenue", label="매출")],
+        dimensions=[
+            Dimension(table="dw.sales", column="country_cd", label="국가"),
+            Dimension(table="dw.sales", column="user_type_cd", label="유형"),
+        ],
+    )
+    ran = QueryResult(
+        columns=["d0", "d0_name", "d1", "m0"],
+        rows=[["202606", "대한민국", "001", "100.50"]],
+        scanned_bytes=0,
+        types=types,
+    )
+    return answer(
+        "국가·유형별 매출",
+        SNAPSHOT,
+        client=FakeModel(spec.model_dump(mode="json")),
+        model_id="m",
+        run_sql=lambda *_: ran,
+        today=date(2026, 9, 24),
+    )
+
+
+def test_each_column_carries_the_engine_type_of_the_sql_column_it_shows():
+    result = _names_and_codes(("varchar", "varchar", "varchar", "decimal(38,2)"))
+    # The name joined beside a code keeps its SQL column's type; the name of a code from
+    # its code list is made after the SQL, of no engine type.
+    assert result.columns == ["국가", "국가 이름", "유형", "유형 이름", "매출"]
+    assert result.column_types == ["varchar", "varchar", "varchar", "", "decimal(38,2)"]
+    assert result.rows == [["202606", "대한민국", "001", None, "100.50"]]
+
+
+def test_types_the_engine_did_not_say_or_not_one_for_each_column_are_not_known():
+    assert _names_and_codes(()).column_types == []
+    # One type short: none is said rather than each beside another column.
+    assert _names_and_codes(("varchar", "varchar", "decimal(38,2)")).column_types == []
+    # An answer stored before types were kept reads as not known.
+    stored = {"question": "q", "status": "answered", "columns": ["a"], "knowledge_version": 1}
+    assert Answer.model_validate(stored).column_types == []
+    assert PathAnswer.model_validate({"status": "answered", "columns": ["a"]}).column_types == []
+
+
+def test_column_types_not_one_for_each_column_are_refused():
+    with pytest.raises(ValidationError, match="column_types"):
+        Answer(
+            question="q",
+            status="answered",
+            columns=["a", "b"],
+            column_types=["bigint"],
+            knowledge_version=1,
+        )
+    with pytest.raises(ValidationError, match="column_types"):
+        PathAnswer(status="answered", columns=["a"], column_types=["bigint", "date"])
+    both = PathAnswer(status="answered", columns=["a", "b"], column_types=["bigint", ""])
+    assert both.column_types == ["bigint", ""]
 
 
 def test_an_unanswerable_question_is_not_run():
@@ -1722,7 +1780,12 @@ def test_a_question_the_spec_cannot_say_goes_to_each_later_path_in_turn():
     def direct(question, snapshot):
         tried.append("direct")
         return PathAnswer(
-            status="answered", sql="SELECT 1", columns=["값"], rows=[["1"]], notes=["가정"]
+            status="answered",
+            sql="SELECT 1",
+            columns=["값"],
+            column_types=["bigint"],
+            rows=[["1"]],
+            notes=["가정"],
         )
 
     heard: list[str] = []
@@ -1733,6 +1796,8 @@ def test_a_question_the_spec_cannot_say_goes_to_each_later_path_in_turn():
         heard,
     )
     assert (result.status, result.engine, result.rows) == ("answered", "direct", [["1"]])
+    # The later path's columns come with its own types, not the spec's.
+    assert (result.columns, result.column_types) == (["값"], ["bigint"])
     # The spec is read once (a shape it cannot say is not read again), then each path tries.
     assert tried == ["ontop", "direct"]
     assert heard == ["queryspec", "interpret", "ontop", "direct"]
@@ -1803,12 +1868,19 @@ def test_sql_the_model_writes_is_run_through_the_runner_and_written_again_once()
         ran.append((table, text))
         if len(ran) == 1:
             raise QueryFailed("column not found")
-        return QueryResult(columns=["국가", "매출"], rows=[["KR", "10"]], scanned_bytes=7)
+        return QueryResult(
+            columns=["국가", "매출"],
+            rows=[["KR", "10"]],
+            scanned_bytes=7,
+            types=("varchar", "decimal(38,2)"),
+        )
 
     got = answer_directly(
         "국가별 매출", SNAPSHOT, client=model, model_id="m", run_sql=run, today=PATH_DAY
     )
     assert got.status == "answered" and got.rows == [["KR", "10"]] and ran[0][0] == "dw.sales"
+    # The engine's types of what it ran, one for each column.
+    assert got.column_types == ["varchar", "decimal(38,2)"]
     assert "column not found" in model.calls[1]["messages"][-1]["content"][0]["text"]
     # The published metrics reach the model as the SQL that computes them.
     assert any("sum(" in m["sql"].lower() for m in catalog(SNAPSHOT)["metrics"])
@@ -2625,7 +2697,10 @@ def test_a_funnel_counts_the_subjects_reaching_each_step_after_the_one_before():
 
     # The answer shows the funnel's own columns, not a breakdown's.
     rows = QueryResult(
-        columns=["i", "label", "n", "r"], rows=[["1", "신규", "10", "1.0"]], scanned_bytes=0
+        columns=["i", "label", "n", "r"],
+        rows=[["1", "신규", "10", "1.0"]],
+        scanned_bytes=0,
+        types=("integer", "varchar", "bigint", "double"),
     )
     result = answer(
         "퍼널",
@@ -2636,6 +2711,8 @@ def test_a_funnel_counts_the_subjects_reaching_each_step_after_the_one_before():
         today=date(2026, 9, 24),
     )
     assert (result.columns, result.rows) == (compiled.labels, [["1", "신규", "10", "1.0"]])
+    # Its own columns carry their own types.
+    assert result.column_types == ["integer", "varchar", "bigint", "double"]
 
 
 def test_a_funnels_steps_may_lie_in_different_tables():
