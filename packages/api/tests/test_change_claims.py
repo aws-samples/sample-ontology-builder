@@ -74,10 +74,36 @@ def test_a_claim_let_go_after_a_decision_failed_can_be_taken_again(changes):
     assert changes.get("p", "change-1").status == "applied"
 
 
-def test_a_change_written_before_its_status_was_beside_it_is_claimed_as_pending(changes):
+def test_a_change_written_before_its_status_was_beside_it_is_claimed_when_it_says_pending(
+    changes,
+):
     boto3.resource("dynamodb").Table(TABLE).update_item(
         Key={"PK": "PROJECT#p", "SK": "CHANGE#change-1"},
         UpdateExpression="REMOVE #s",
         ExpressionAttributeNames={"#s": "status"},
     )
     assert changes.claim("p", "change-1")
+
+
+def test_a_change_written_before_its_status_was_beside_it_is_claimed_only_if_it_says_pending(
+    changes,
+):
+    """A release before this (or one rolled back to) writes the record alone: its body
+    says what became of it, and a discarded one is never taken as pending."""
+    table = boto3.resource("dynamodb").Table(TABLE)
+    table.put_item(  # as that release writes it
+        Item={
+            "PK": "PROJECT#p",
+            "SK": "CHANGE#change-1",
+            "change": change("discarded").model_dump_json(),
+        }
+    )
+    with pytest.raises(ChangeBusy):
+        changes.claim("p", "change-1")
+
+
+def test_a_claim_holds_longer_than_any_request_that_decides_can_live():
+    from knoria_api.change_store import CLAIM_HOLDS
+    from knoria_api.deadlines import API_TIMEOUT_SECONDS
+
+    assert timedelta(seconds=2 * API_TIMEOUT_SECONDS) <= CLAIM_HOLDS

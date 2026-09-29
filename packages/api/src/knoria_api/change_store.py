@@ -59,8 +59,9 @@ def new_change_set(
     )
 
 
-# A claim left by a request that died holds no longer than this; an apply publishes
-# within seconds.
+# A claim left by a request that died holds no longer than this: past any request that
+# decides (the API's 29 s, deadlines.API_TIMEOUT_SECONDS; a test holds it at twice that
+# at least), so a live decision's claim is never taken from it.
 CLAIM_HOLDS = timedelta(minutes=5)
 
 
@@ -166,18 +167,21 @@ class DynamoChangeRepository:
             self._table.update_item(
                 Key={"PK": f"PROJECT#{project_id}", "SK": f"CHANGE#{change_id}"},
                 UpdateExpression="SET claimed = :token, claimed_at = :now",
-                # A change written before its status was beside it is read as it is stored.
+                # A record written by a release before the status was beside it (one
+                # rolled back to writes such) is pending only if its body says so.
                 ConditionExpression=(
                     "attribute_exists(SK)"
-                    " AND (attribute_not_exists(#status) OR #status = :pending)"
+                    " AND (#status = :pending"
+                    " OR (attribute_not_exists(#status) AND contains(#change, :pending_json)))"
                     " AND (attribute_not_exists(claimed) OR claimed_at < :stale)"
                 ),
-                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeNames={"#status": "status", "#change": "change"},
                 ExpressionAttributeValues={
                     ":token": token,
                     ":now": now.isoformat(),
                     ":stale": (now - CLAIM_HOLDS).isoformat(),
                     ":pending": "pending",
+                    ":pending_json": '"status":"pending"',
                 },
             )
         except ClientError as error:
