@@ -1,0 +1,118 @@
+"""How often schema linking finds the tables a question needs, at scale; no model call.
+
+    uv run python scripts/linking_bench.py SNAPSHOT.json --cases CASES.jsonl \\
+        [--specs SPECS.json] --groups 1 6 12 30 [--out OUT.json]
+
+Two answer sets, reported apart:
+- gold: each eval case's gold SQL, the tables it reads (sqlglot, its CTEs left out);
+  written independently of this system;
+- specs: {question: spec} of answers the system gave (the golden captures), the tables
+  each spec names (its metrics', its measures', dimensions' and filters' tables). Not
+  independent: what the system chose is taken as right.
+
+For each size (the snapshot cloned G times, scale_clone, `distinct` and `product` with
+the tables shuffled) and k: a question is a hit when every table of its answer set is
+among the tables linking sends (linking.expanded of the top k by Bm25). For `product`,
+a clone stands for its original (its tables are the original's under another name).
+Counts only on stdout.
+"""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import sqlglot
+from sqlglot import exp
+
+sys.path.insert(0, str(Path(__file__).parent))
+from scale_clone import clone, original
+
+from knoria_core.query.linking import Bm25, documents, expanded
+from knoria_core.query.spec import QuerySpec
+
+KS = (3, 5, 8, 12, 20)
+
+
+def gold_tables(sql: str) -> set[str]:
+    tree = sqlglot.parse_one(sql, dialect="trino")
+    ctes = {c.alias_or_name for c in tree.find_all(exp.CTE)}
+    return {f"{t.db}.{t.name}" for t in tree.find_all(exp.Table) if t.db and t.name not in ctes}
+
+
+def spec_tables(spec: QuerySpec, metric_tables: dict[str, str]) -> set[str]:
+    found: set[str] = set()
+    for m in spec.measures:
+        if m.metric in metric_tables:
+            found.add(metric_tables[m.metric])
+        if m.table:
+            found.add(m.table)
+        if m.divide_by in metric_tables:
+            found.add(metric_tables[m.divide_by])
+    found |= {d.table for d in spec.dimensions if d.table}
+    found |= {f.table for f in spec.filters if getattr(f, "table", None)}
+    return found
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("snapshot")
+    parser.add_argument("--cases", required=True)
+    parser.add_argument("--specs", help="{question: spec} of answers the system gave")
+    parser.add_argument("--groups", type=int, nargs="+", default=[1, 6, 12, 30])
+    parser.add_argument("--out")
+    args = parser.parse_args()
+    text = Path(args.snapshot).read_text()
+    stored = clone(text, 1)
+    known = {t.id for t in stored.tables}
+    metric_tables = {m.id: m.table for m in stored.metrics}
+
+    sets: dict[str, list[tuple[str, set[str]]]] = {"gold": [], "specs": []}
+    for line in Path(args.cases).read_text().splitlines():
+        if line.strip():
+            case = json.loads(line)
+            if case.get("gold_sql"):
+                sets["gold"].append((case["question"], gold_tables(case["gold_sql"]) & known))
+    if args.specs:
+        for question, spec in json.loads(Path(args.specs).read_text()).items():
+            named = spec_tables(QuerySpec.model_validate(spec), metric_tables) & known
+            if named:
+                sets["specs"].append((question, named))
+    sets = {k: [(q, a) for q, a in v if a] for k, v in sets.items()}
+
+    report = []
+    for groups in args.groups:
+        for shape in ("foreign", "distinct", "product"):
+            if groups == 1 and shape == "product":
+                continue
+            snapshot = clone(text, groups, shape, shuffled=groups > 1)
+            index = Bm25(documents(snapshot))
+            for name, answers in sets.items():
+                if not answers:
+                    continue
+                hits = {k: 0 for k in KS}
+                sent = {k: 0 for k in KS}
+                for question, answer in answers:
+                    ranked = [i for i, _ in index.rank(question)]
+                    for k in KS:
+                        chosen = expanded(snapshot, ranked[:k], question)
+                        sent[k] += len(chosen)
+                        have = {original(i) for i in chosen} if shape == "product" else chosen
+                        hits[k] += answer <= have
+                row = {
+                    "tables": len(snapshot.tables),
+                    "shape": shape,
+                    "set": name,
+                    "questions": len(answers),
+                    "recall": {k: round(hits[k] / len(answers), 3) for k in KS},
+                    "misses": {k: len(answers) - hits[k] for k in KS},
+                    "tables_sent": {k: round(sent[k] / len(answers), 1) for k in KS},
+                }
+                report.append(row)
+                print(json.dumps(row))
+    if args.out:
+        Path(args.out).write_text(json.dumps(report, indent=1))
+
+
+if __name__ == "__main__":
+    main()
