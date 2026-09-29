@@ -1721,3 +1721,33 @@ def test_a_comparison_reads_as_the_answer_paths_read_and_a_cut_result_is_not_com
         stored.model_copy(update={"answer": stored.answer.model_copy(update={"notes": notes})})
     )
     assert compared(3).same_as_answer is None
+
+
+def test_an_evaluation_reads_each_answer_by_type_too_and_lists_what_that_turns(
+    app, client, project_id, as_user, model, source_queries
+):
+    """Six significant digits call a count of 36,799,686 the gold's 36,799,692; the
+    comparison by type does not, and the report says which verdicts it turned."""
+    from knoria_api.evaluation import EvalCase, evaluate
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.query.path import PathAnswer
+
+    client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "DW", "config": CONFIG},
+        headers=as_user("alice"),
+    )
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "건수"}]}
+    source_queries.result = QueryResult(["n"], [["36799692"]], 0, types=("bigint",))
+    report = evaluate(
+        app.state.question_starter._runner,
+        project_id,
+        [EvalCase(id="a", question="결제 건수", gold_sql="SELECT count(*) FROM game_dw.sales_txn")],
+        workers=1,
+        direct=lambda *_: PathAnswer(status="answered", columns=["n"], rows=[["36799686"]]),
+    )
+    [case] = report.cases
+    assert (case.match, case.match_v2) == (True, True)
+    assert (case.direct.match, case.direct.match_v2) == (True, False)
+    assert report.flipped_v2 == [{"id": "a", "path": "direct", "v1": "True", "why": ""}]
+    assert (report.matched_v2, report.direct_matched_v2) == (1, 0)

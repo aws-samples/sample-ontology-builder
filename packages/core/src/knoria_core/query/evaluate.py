@@ -435,3 +435,15 @@ def tie_query(gold_sql: str) -> str | None:
         .where(exp.LTE(this=exp.column(RANK, quoted=True), expression=exp.Literal.number(top)))
     )
     return outer.sql(dialect="trino")
+
+
+def wilson(successes: int, trials: int, z: float = 1.96) -> tuple[float, float]:
+    """The Wilson score interval of a share (95% by default): what a pass rate over N runs
+    of a case set is said with, not a single percentage."""
+    if trials <= 0:
+        return (0.0, 1.0)
+    share = successes / trials
+    centre = share + z * z / (2 * trials)
+    spread = z * math.sqrt(share * (1 - share) / trials + z * z / (4 * trials * trials))
+    below = 1 + z * z / trials
+    return (max(0.0, (centre - spread) / below), min(1.0, (centre + spread) / below))
