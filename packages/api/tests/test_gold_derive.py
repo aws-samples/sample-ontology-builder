@@ -117,6 +117,8 @@ def test_the_catalog_is_a_cache_point_and_every_call_is_priced(tmp_path, monkeyp
     code, lines, client = derive(tmp_path, monkeypatch, 3, 100.0)
     assert code == 0 and [line["id"] for line in lines] == ["q0", "q1", "q2"]
     assert all({"cachePoint": {"type": "default"}} in r["system"] for r in client.requests)
+    # Opus takes no forced tool: both writers are asked to call it, alike.
+    assert {r["toolConfig"]["toolChoice"]["auto"] == {} for r in client.requests} == {True}
     # The first question writes each writer's cache; the later ones read it for less.
     first, later = lines[0]["a"]["usd"], lines[1]["a"]["usd"]
     assert first > later > 0
