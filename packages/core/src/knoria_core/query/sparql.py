@@ -13,14 +13,15 @@ from datetime import date
 from typing import Any
 
 from pydantic import BaseModel, Field
-from rdflib import RDF, URIRef, Variable
+from rdflib import RDF, Literal, URIRef, Variable
+from rdflib.namespace import XSD
 from rdflib.plugins.sparql import prepareQuery
 from rdflib.plugins.sparql.parserutils import CompValue
 
-from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
+from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.ontop_rows import mapped_tables
 from knoria_core.knowledge.rdf import column_property, join_property, table_class
-from knoria_core.knowledge.sql import entity_rules, row_rules
+from knoria_core.knowledge.sql import date_form, entity_rules, row_rules
 from knoria_core.query.notes import Note, note, texts
 from knoria_core.untrusted import BLOCK
 
@@ -37,8 +38,9 @@ Rules:
 - Use the IRIs exactly as given, in full <...> form, and no PREFIX declarations (the
   IRIs contain "/", which prefixed names cannot). Every row of a table is an instance
   of its class; `?row <column property> ?value` reads a column.
-- Values are typed as their columns: strings compare as strings ("2026-07-29"), integer
-  columns as numbers (?flag = 1, not "1").
+- Values are written as each column's `type` says: a number unquoted (?flag = 1, not
+  "1"), a date typed ("2026-07-01"^^xsd:date), text quoted, and a text date as its
+  example writes days. A day alone bounds a time only with >= and <.
 - A metric named in the question is computed as its definition says: same aggregation,
   column and filters. A count of rows is COUNT(?row).
 - Tables with a `partition` column hold every day up to `newest`, the latest one.
@@ -79,6 +81,22 @@ def _named(snapshot: KnowledgeSnapshot) -> set[tuple[str, str]]:
     return named
 
 
+def _value_type(table: TableKnowledge, column: ColumnKnowledge) -> str:
+    """How a value of the column is written in SPARQL: a number, a DATE (typed), or text;
+    a text date with an example of how it writes its days, where that was measured."""
+    kind = column.type.lower()
+    if kind.startswith(_NUMERIC_TYPES):
+        return "number"
+    if kind.startswith("date"):
+        return "xsd:date"
+    if kind.startswith("timestamp"):
+        return "xsd:dateTime"
+    form = date_form(table, column)
+    if form and form != "iso_or_compact":
+        return f"text date like {_example(table, column)!r}"
+    return "text"
+
+
 def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
     """What the mapping holds, as the model reads it: the tables mapped (a table whose
     rows no counted key names is not, knowledge/ontop_rows.py), their joins to each other,
@@ -114,6 +132,7 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                     {
                         "property": str(column_property(snapshot, table.id, c.name)),
                         "label": c.label,
+                        "type": _value_type(table, c),
                         **({"values": c.values} if c.values else {}),
                     }
                     for c in table.columns
@@ -130,6 +149,7 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             "aggregation": m.aggregation,
             "column": m.target_column,
             "filters": [f"{f.column} {f.op} {f.value}" for f in m.filters],
+            **({"time_column": m.time_column} if m.time_column else {}),
         }
         for m in snapshot.metrics
         if m.status == "valid" and m.table in offered
@@ -224,16 +244,20 @@ def to_sparql(
         try:
             parse(written.sparql)
         except Exception as error:  # the parser raises several kinds
-            messages += [
-                {"role": "assistant", "content": [{"text": written.sparql}]},
-                {
-                    "role": "user",
-                    "content": [{"text": f"SPARQL 문법 오류: {error}\n고쳐서 다시 답하세요."}],
-                },
-            ]
-            continue
-        return written, tokens
-    return SparqlAnswer(answerable=False, reason="SPARQL 문법 오류가 반복됐습니다."), tokens
+            said = f"SPARQL 문법 오류: {error}"
+        else:
+            # A value not written as its column holds them compares with nothing, or
+            # leaves a day out: sent back, with how the column writes its values.
+            if not (wrong := literal_mismatches(snapshot, written.sparql)):
+                return written, tokens
+            said = "값의 형식이 컬럼과 맞지 않습니다:\n" + "\n".join(f"- {w}" for w in wrong)
+        messages += [
+            {"role": "assistant", "content": [{"text": written.sparql}]},
+            {"role": "user", "content": [{"text": f"{said}\n고쳐서 다시 답하세요."}]},
+        ]
+    return SparqlAnswer(
+        answerable=False, reason="SPARQL을 고쳐 달라는 요청이 반복됐습니다."
+    ), tokens
 
 
 def _write(
@@ -388,6 +412,115 @@ def unmapped_namesakes(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:
             elif not m.target_column and kind == "COUNT" and m.table in counted:
                 said.add(m.label)
     return sorted(said)
+
+
+_NUMERIC_TYPES = (
+    "tinyint",
+    "smallint",
+    "int",
+    "integer",
+    "bigint",
+    "float",
+    "real",
+    "double",
+    "decimal",
+)
+_NUMERIC_XSD = {XSD.integer, XSD.decimal, XSD.double, XSD.float, XSD.int, XSD.long}
+# A text date written as one of the column's forms (knowledge/sql.py date_form).
+_LITERAL_FORMS = {
+    "iso_date": re.compile(r"^\d{4}-\d{2}-\d{2}$"),
+    "iso_time": re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$"),
+    "compact_date": re.compile(r"^\d{8}$"),
+    "compact_time": re.compile(r"^\d{14}$"),
+}
+# A day alone bounds a time of that day from below (>=) or above (<) and nothing else:
+# "<= 2026-07-31" leaves out 2026-07-31 13:00, "= 2026-07-01" matches no time.
+_DAY_OF_TIME = {"iso_time": "iso_date", "compact_time": "compact_date"}
+_DAY_BOUNDS = {">=", "<"}
+_T_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d")
+_FLIP = {">=": "<=", "<=": ">=", ">": "<", "<": ">", "=": "=", "!=": "!="}
+
+
+def _example(table: TableKnowledge, column: ColumnKnowledge) -> str:
+    return table.latest_partition.get(column.name) or next(iter(column.values), "")
+
+
+def literal_mismatches(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:
+    """Values the SPARQL compares a column with that are not written as the column holds
+    them: text for a number column (?flag = "1"), a number for a text one, a plain string
+    for a DATE (Ontop proves such a comparison empty), a text date of another form than
+    the column's (2026-07-01T00:00:00 against 2026-07-01 13:00:00 leaves the first day
+    out), or a day alone bounding a time other than from below or above. Each said so the
+    model can write it again, with how the column writes its values. Read from the
+    algebra: triple objects and FILTER comparisons of a column's variable."""
+    try:
+        algebra = parse(sparql).algebra
+    except Exception:  # the parser raises several kinds; the parse check says it
+        return []
+    columns = {
+        URIRef(str(column_property(snapshot, t.id, c.name))): (t, c)
+        for t in snapshot.tables
+        for c in t.columns
+    }
+    bound: dict[Variable, tuple[TableKnowledge, ColumnKnowledge]] = {}
+    compared: list[tuple[TableKnowledge, ColumnKnowledge, str, Literal]] = []
+    for node in _nodes(algebra):
+        if node.name in ("BGP", "TriplesBlock"):
+            for _, p, o in node["triples"]:
+                if p in columns and isinstance(o, Variable):
+                    bound[o] = columns[p]
+                elif p in columns and isinstance(o, Literal):
+                    compared.append((*columns[p], "=", o))
+    for node in _nodes(algebra):
+        if node.name != "RelationalExpression":
+            continue
+        left, op, right = node["expr"], node["op"], node["other"]
+        values = right if isinstance(right, list) else [right]
+        if isinstance(left, Variable) and left in bound:
+            compared += [(*bound[left], op, v) for v in values if isinstance(v, Literal)]
+        elif isinstance(right, Variable) and right in bound and isinstance(left, Literal):
+            compared.append((*bound[right], _FLIP.get(op, op), left))
+    said = []
+    for table, column, op, value in compared:
+        kind = column.type.lower()
+        text = value.datatype in (None, XSD.string)
+        example = _example(table, column)
+        where = f"{column.name} {op} {value.n3()}"
+        if kind.startswith(_NUMERIC_TYPES) and text:
+            said.append(f"{where}: {column.name}은(는) 숫자 컬럼입니다. 따옴표 없이 숫자로 쓰세요.")
+        elif not kind.startswith(_NUMERIC_TYPES) and value.datatype in _NUMERIC_XSD:
+            said.append(f"{where}: {column.name}은(는) 문자 컬럼입니다. 따옴표로 쓰세요.")
+        elif kind.startswith("date") and text:
+            said.append(
+                f'{where}: {column.name}은(는) DATE입니다. "2026-07-01"^^xsd:date처럼 쓰세요.'
+            )
+        elif text and date_form(table, column) == "iso_or_compact":
+            # Its form not measured. A time written with "T" matches no text a warehouse
+            # writes with a space (the first day of 2026-07-01T00:00:00 left out); a day
+            # alone bounds a time only from below or above; otherwise it cannot be told.
+            literal = str(value)
+            day_only = bool(
+                _LITERAL_FORMS["iso_date"].match(literal)
+                or _LITERAL_FORMS["compact_date"].match(literal)
+            )
+            if _T_TIME.match(literal) or (day_only and op not in _DAY_BOUNDS):
+                said.append(
+                    f"{where}: {column.name}의 날짜 형식은 측정되지 않았습니다. 날짜만 쓰고 "
+                    '>= 와 < 로 거르세요(예: ?d >= "2026-07-01" && ?d < "2026-08-01").'
+                )
+        elif text and (form := date_form(table, column)) in _LITERAL_FORMS:
+            literal = str(value)
+            if _LITERAL_FORMS[form].match(literal):
+                continue
+            day = _DAY_OF_TIME.get(form)
+            if day and _LITERAL_FORMS[day].match(literal) and op in _DAY_BOUNDS:
+                continue
+            said.append(
+                f"{where}: {column.name}의 값은 {example!r}처럼 쓰여 있습니다. 같은 모양으로 쓰세요"
+                + (" (날짜만으로는 >= 와 < 로만 거릅니다)" if day else "")
+                + "."
+            )
+    return said
 
 
 def rule_notes(snapshot: KnowledgeSnapshot, tables: Iterable[TableKnowledge]) -> list[str]:
