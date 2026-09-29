@@ -2,11 +2,13 @@
 
 This tree writes a representative object of every kind it keeps, through its own stores,
 into a DynamoDB table and an S3 bucket that exist only in memory (moto: nothing reaches
-AWS). The other release, archived from a git ref (the deployed-app tag unless one is
-given), reads each back in a process of its own through its own read paths. A rollback
-needs every one read: the check fails otherwise.
+AWS). The other release, archived from a git ref (the one deployed unless one is given:
+the commit deploy-app stamped on the API function, which the deployed-app tag must agree
+with, scripts/deployed_commit.py; read with the operator's credentials before anything
+else runs offline), reads each back in a process of its own through its own read paths. A
+rollback needs every one read: the check fails otherwise.
 
-    uv run python scripts/rollback_check.py                # against deployed-app
+    uv run python scripts/rollback_check.py                # against the deployed release
     uv run python scripts/rollback_check.py rollback-base  # against another ref
     uv run python scripts/rollback_check.py --tree ../knoria-rollback
 """
@@ -1212,6 +1214,8 @@ def check(ref: str, tree: Path | None) -> int:
             cwd=work,
         )
         read = json.loads((work / "read.json").read_text())
+        # Read while the archived tree still exists: gone, it would read as form 1 alone.
+        reads = _forms_read(other)
     results = read["results"]
     name = str(tree) if tree else ref
     added = sorted(set(written["codes"]) - set(read["codes"]))
@@ -1225,19 +1229,26 @@ def check(ref: str, tree: Path | None) -> int:
         f"{len(results) - len(failed)}/{len(results)} read"
         + (f"; failed: {failed}" if failed else "")
     )
-    _mapping_form(other, name)
+    _mapping_form(reads, name)
     return 1 if failed else 0
 
 
-def _mapping_form(other: Path, name: str) -> None:
+def _forms_read(other: Path) -> tuple[int, ...]:
+    sys.path.insert(0, str(Path(__file__).parent))
+    from mapping_format import readable
+
+    return readable(other)
+
+
+def _mapping_form(reads: tuple[int, ...], name: str) -> None:
     """Whether the other release answers through Ontop over a version this one publishes.
     A new form is made on purpose, so it warns rather than fails: once a version of it is
     active, rolling back needs that project promoted to an earlier one first (rollback-to
     refuses until it is)."""
     sys.path.insert(0, str(Path(__file__).parent))
-    from mapping_format import readable, written
+    from mapping_format import written
 
-    form, reads = written(ROOT), readable(other)
+    form = written(ROOT)
     if form in reads:
         print(f"Ontop mapping form {form}: read by {name}")
         return
@@ -1264,16 +1275,28 @@ def _writer() -> str:
 
 
 def main() -> int:
-    _offline()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("ref", nargs="?", default="deployed-app", help="the release to read with")
+    parser.add_argument("ref", nargs="?", help="the release to read with (default: the deployed)")
     parser.add_argument("--tree", type=Path, help="a checked-out tree to read with, not a ref")
     parser.add_argument("--read", nargs=2, metavar=("DIR", "TREE"), help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.read:
+        _offline()
         _read(Path(args.read[0]), Path(args.read[1]))
         return 0
-    return check(args.ref, args.tree)
+    ref = args.ref
+    if ref is None and args.tree is None:
+        sys.path.insert(0, str(Path(__file__).parent))
+        from deployed_commit import Unknown, deployed
+
+        try:
+            ref = deployed()
+        except Unknown as error:
+            print(f"rollback-check: {error}", file=sys.stderr)
+            return 1
+        print(f"reading with the deployed release {ref[:12]}")
+    _offline()
+    return check(ref or "", args.tree)
 
 
 if __name__ == "__main__":
