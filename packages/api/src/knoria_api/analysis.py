@@ -29,6 +29,7 @@ from knoria_api.analysis_store import (
     save_profile,
 )
 from knoria_api.artifacts import ArtifactStore
+from knoria_api.deadlines import START_FAILED
 from knoria_api.knowledge_store import (
     InMemoryKnowledgeRepository,
     KnowledgeRepository,
@@ -49,6 +50,7 @@ from knoria_core.knowledge.assemble import assemble
 from knoria_core.knowledge.edit import replay
 from knoria_core.knowledge.merge import replace_source
 from knoria_core.knowledge.verify import (
+    plans_once,
     verify_changed,
     verify_exclusions,
     verify_identities,
@@ -375,7 +377,9 @@ class Pipeline:
         query = every_row(self.query_factory(source, consume))
         # How far each date is from its partition: one pruned query per partitioned table.
         fresh = measure_lags(fresh, profiles, query)
-        fresh = verify_keys(verify_metrics(fresh, query), query)
+        # A plan is asked of the source once for this publish, whoever asks for it.
+        planned = plans_once(query)
+        fresh = verify_keys(verify_metrics(fresh, planned), query)
         fresh = verify_identities(verify_exclusions(fresh, query), query)
         snapshot = replace_source(
             load_snapshot(self.artifacts, active) if active else None, fresh, run.source_id
@@ -384,7 +388,7 @@ class Pipeline:
         snapshot, skipped = replay(snapshot)
         # What the analysis did not verify itself (a published metric it kept, an edit
         # that redefined one) is checked against the tables as they now are.
-        snapshot = verify_changed(snapshot, fresh, query)
+        snapshot = verify_changed(snapshot, fresh, planned)
         version = publish_version(
             self.artifacts,
             self.knowledge,
@@ -544,13 +548,13 @@ def start_run(
     runs.put(run)
     try:
         starter.start(run)
-    except Exception as error:
+    except Exception:
         log.exception("start_run failed")
         runs.put(
             run.model_copy(
                 update={
                     "status": "failed",
-                    "error": f"could not start: {error}"[:1000],
+                    "error": START_FAILED,
                     "finished_at": datetime.now(UTC),
                 }
             )

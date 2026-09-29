@@ -377,6 +377,8 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                     said.add(n, note("period.whole"))
                 elif p.reason == "no_newest":
                     said.add(n, note("scan.no_newest", table=p.table.label or p.table.name))
+                elif p.reason == "lag_unmeasured":
+                    said.add(n, note("period.lag_unmeasured", table=p.table.label or p.table.name))
                 else:
                     columns = sorted({t.label for t in _period_columns(plan)})
                     said.add(

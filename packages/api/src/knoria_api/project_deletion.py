@@ -150,6 +150,9 @@ def busy_with(
 ) -> str:
     """What is still running in the project, in words; empty when nothing is."""
     for source in sources.list(project_id):
+        if source.status == "importing":
+            # An import writes the source's tables and catalog, and a run, after it.
+            return f"'{source.name}' 파일을 가져오는 중입니다."
         if any(run.status == "running" for run in analyses.list(project_id, source.id)):
             return f"'{source.name}' 분석이 진행 중입니다."
     for document in documents.list(project_id):
