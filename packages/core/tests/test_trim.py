@@ -60,12 +60,14 @@ VALUED = SNAPSHOT.model_copy(
 
 
 def test_past_the_target_detail_is_taken_out_in_order_until_it_fits(monkeypatch, caplog):
+    # The intent catalog shows no non-category values and groups the alike already
+    # (intent.catalog): those steps take nothing out of it, the code lists' cap does.
+    monkeypatch.setattr(trim, "CODES_KEPT", 0)
     whole = intent.fitted_catalog(VALUED).text
     around = (
         intent.SYSTEM + intent.BLOCK["text"] + json.dumps(intent.tool_spec(), ensure_ascii=False)
     )
-    # A target the catalog without its non-category values fits under, the whole one not.
-    shown = trim._values_of_non_categories(VALUED)
+    shown = trim._code_lists_capped(trim._values_of_non_categories(VALUED))
     cut = "CATALOG " + json.dumps(intent.catalog(shown), ensure_ascii=False)
     assert len(cut) < len(whole)
     monkeypatch.setattr(trim, "TARGET_TOKENS", trim.estimated_tokens(around + cut))
@@ -73,9 +75,9 @@ def test_past_the_target_detail_is_taken_out_in_order_until_it_fits(monkeypatch,
 
     got = intent.fitted_catalog(VALUED)
 
-    assert got.dropped == ("values.non_category",) and got.text == cut
-    assert "context.trimmed path=intent" in caplog.text
-    assert "dropped=[values.non_category]" in caplog.text and "over_target" not in caplog.text
+    assert got.dropped == ("values.non_category", "alike", "code_lists.capped")
+    assert got.text == cut
+    assert "context.trimmed path=intent" in caplog.text and "over_target" not in caplog.text
 
 
 def test_a_catalog_that_cannot_reach_the_target_is_sent_cut_as_far_as_it_goes(monkeypatch, caplog):

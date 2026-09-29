@@ -27,7 +27,7 @@ log = logging.getLogger(__name__)
 TARGET_TOKENS = 200_000
 # Sample values of columns whose values name no category (an id, a time, an amount):
 # rarely what a question filters by.
-_VALUELESS_ROLES = {"identifier", "time", "measure"}
+_VALUELESS_ROLES = {"identifier", "time", "measure"}  # the intent catalog's VALUELESS_ROLES
 # A code list past this many codes keeps its first ones.
 CODES_KEPT = 40
 
