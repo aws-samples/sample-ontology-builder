@@ -8,7 +8,14 @@ import pytest
 from moto import mock_aws
 
 from knoria_api.artifacts import S3ArtifactStore
-from knoria_api.question_store import INLINE_MOST, DynamoQuestionRepository, OntopRun, Question
+from knoria_api.question_store import (
+    INLINE_MOST,
+    Conversation,
+    DynamoConversationRepository,
+    DynamoQuestionRepository,
+    OntopRun,
+    Question,
+)
 from knoria_core.query.answer import Answer
 
 TABLE = "knoria-test"
@@ -160,7 +167,20 @@ def test_a_question_at_the_limit_stays_inline_and_one_past_it_moves(repo):
     assert repo.get("p", "question-1") == at and repo.get("p", "question-2") == past
 
 
+def conversation(conversation_id: str) -> Conversation:
+    return Conversation(
+        id=conversation_id,
+        project_id="p",
+        title="t",
+        created_by="alice",
+        created_at=ASKED,
+        updated_at=ASKED,
+    )
+
+
 def test_moved_questions_read_back_in_a_conversation_and_in_the_list(repo):
+    for c in ("c", "d"):
+        DynamoConversationRepository(TABLE).put(conversation(c))
     small = answered(wide(5), question_id="question-1", minutes=0)
     large = answered(wide(10_000), question_id="question-2", minutes=1)
     other = answered(wide(10_000), question_id="question-3", conversation="d", minutes=2)
@@ -251,3 +271,49 @@ def test_the_list_holds_its_limit_of_questions_past_one_page_of_the_table(repo):
 
     assert repo.list("p", 4) == large[:0:-1]
     assert repo.list("p", 10) == large[::-1]
+
+
+def test_a_conversation_is_read_by_the_questions_it_holds_not_by_every_question(repo, monkeypatch):
+    conversations = DynamoConversationRepository(TABLE)
+    for c in ("c", "d"):
+        conversations.put(conversation(c))
+    mine = [answered(wide(1), question_id=f"question-{i}", minutes=i) for i in (1, 2)]
+    for question in [*mine, answered(wide(1), question_id="question-3", conversation="d")]:
+        repo.put(question)
+
+    table = repo._table
+    monkeypatch.setattr(table, "query", lambda **_: pytest.fail("read every question"))
+    # Read at once, as the screen polls just after asking: no index lags behind.
+    assert repo.in_conversation("p", "c") == mine
+
+
+def test_a_conversation_written_again_keeps_the_questions_it_holds(repo):
+    conversations = DynamoConversationRepository(TABLE)
+    conversations.put(conversation("c"))
+    question = answered(wide(1), question_id="question-1")
+    repo.put(question)
+    conversations.put(conversation("c").model_copy(update={"title": "again"}))
+
+    assert repo.in_conversation("p", "c") == [question]
+    assert conversations.get("p", "c").title == "again"
+
+
+def test_questions_written_before_conversations_held_them_are_given_to_theirs(repo):
+    from knoria_api.question_store import hold_in_conversations
+
+    DynamoConversationRepository(TABLE).put(conversation("c"))
+    question = answered(wide(1), question_id="question-1")
+    repo.put(question)
+    boto3.resource("dynamodb").Table(TABLE).update_item(  # as a release before wrote it
+        Key={"PK": "PROJECT#p", "SK": "CONVERSATION#c"}, UpdateExpression="REMOVE question_ids"
+    )
+    assert repo.in_conversation("p", "c") == []
+
+    said = hold_in_conversations(boto3.resource("dynamodb").Table(TABLE), "p", apply=True)
+
+    assert said == {"conversations": 1, "questions": 1}
+    assert repo.in_conversation("p", "c") == [question]
+    assert hold_in_conversations(boto3.resource("dynamodb").Table(TABLE), "p", apply=True) == {
+        "conversations": 1,
+        "questions": 1,
+    }  # again: the same, nothing doubled
