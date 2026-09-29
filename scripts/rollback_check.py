@@ -179,6 +179,7 @@ def _snapshot() -> Any:
         aggregation="sum",
         target_column="amount",
         time_column="paid_at",
+        time_semantics="event",
     )
     return KnowledgeSnapshot(
         project_id=PROJECT,
