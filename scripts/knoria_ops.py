@@ -106,6 +106,33 @@ def _mark(value: object) -> str:
     return "-" if value is None else ("=" if value else "X")
 
 
+def independence_lines(report: dict[str, Any]) -> list[str]:
+    """Each path's EX by the comparison by type, with its Wilson interval and, beside it,
+    the same by who wrote each case's gold (an empty gold_by: the builder's)."""
+    from knoria_core.query.evaluate import wilson
+
+    scored = [c for c in report["cases"] if c.get("status") not in ("no_gold", "gold_failed")]
+    levels = list(dict.fromkeys(c.get("gold_by") or "builder" for c in scored))
+    lines = []
+    for name, matched in (
+        ("QuerySpec", lambda c: c.get("match_v2")),
+        ("Ontop", lambda c: (c.get("ontop") or {}).get("match_v2")),
+        ("Direct", lambda c: (c.get("direct") or {}).get("match_v2")),
+    ):
+        if all(matched(c) is None for c in scored):
+            continue
+        hits = sum(bool(matched(c)) for c in scored)
+        low, high = wilson(hits, len(scored))
+        parts = []
+        for level in levels:
+            mine = [c for c in scored if (c.get("gold_by") or "builder") == level]
+            parts.append(f"{level} {sum(bool(matched(c)) for c in mine)}/{len(mine)}")
+        lines.append(
+            f"v2 {name} EX {hits}/{len(scored)} (95% {low:.0%}-{high:.0%}): {', '.join(parts)}"
+        )
+    return lines
+
+
 def version_line(v: KnowledgeVersion, status: str) -> str:
     """A knowledge version as `versions` lists it, with its last decision when it has one."""
     last = v.decisions[-1] if v.decisions else None
@@ -591,18 +618,10 @@ def main() -> None:
         print(f"EX {report['matched']}/{total} = {report['matched'] / total:.1%}", end=" ")
         print(f"(knowledge v{report['knowledge_version']}, {report['key']})")
         if report.get("matched_v2") is not None and total:
-            from knoria_core.query.evaluate import wilson
-
             # The comparison by type (finding 5), beside the six-digit one for a release.
-            for name, key in (
-                ("QuerySpec", "matched_v2"),
-                ("Ontop", "ontop_matched_v2"),
-                ("Direct", "direct_matched_v2"),
-            ):
-                if report.get(key) is None:
-                    continue
-                low, high = wilson(report[key], total)
-                print(f"v2 {name} EX {report[key]}/{total} (95% {low:.0%}-{high:.0%})")
+            # Each path's, and the same by who wrote each gold: its independence.
+            for line in independence_lines(report):
+                print(line)
             for flip in report.get("flipped_v2") or []:
                 turned = f"{flip['path']:<9} {flip['id']:<26} was {flip['v1']:<5}"
                 print(f"  v2 turned {turned} {flip['why'][:80]}")
