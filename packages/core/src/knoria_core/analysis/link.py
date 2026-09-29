@@ -990,14 +990,16 @@ def _no_key(columns: list[str], marked: list[frozenset[str]], shapes: list[Shape
     return " OR ".join(parts)
 
 
-def fanout_sql(
+def _fanout_parts(
     rel: Relationship,
     where_child: str,
     where_parent: str,
     markers: Markers | None = None,
     shapes: dict[str, Shape | None] | None = None,
-) -> str:
-    """`shapes`: each column's shape ("table.column"), where it has one."""
+    rows: str = "cs",
+) -> tuple[str, str, str]:
+    """A pair's measurement in its parts: the child's rows read, their keys counted
+    (from the rows read, named `rows`), and the parent's keys counted."""
     where_parent = _and(where_parent, rel.parent_conditions)
     child_db, child_table = rel.child_table.split(".", 1)
     parent_db, parent_table = rel.parent_table.split(".", 1)
@@ -1021,12 +1023,26 @@ def fanout_sql(
     # The child side only estimates how much of it matches, so a bounded read will do;
     # the parent side is read whole, because a key must be unique across all of it.
     return (
-        f"WITH cs AS (SELECT {selected} FROM {ident(child_db)}.{ident(child_table)}"
-        f"{where_child} LIMIT {CHILD_MEASURE_ROWS}), "
-        f"c AS (SELECT CASE WHEN {nulls} THEN NULL ELSE {key_sql(child_cols)} END AS k, "
-        f"count(*) AS f, count_if({nulls}) AS nulls FROM cs GROUP BY 1), "
-        f"p AS (SELECT {key_sql(parent_cols)} AS k, count(*) AS f "
-        f"FROM {ident(parent_db)}.{ident(parent_table)}{where_parent} GROUP BY 1) "
+        f"SELECT {selected} FROM {ident(child_db)}.{ident(child_table)}"
+        f"{where_child} LIMIT {CHILD_MEASURE_ROWS}",
+        f"SELECT CASE WHEN {nulls} THEN NULL ELSE {key_sql(child_cols)} END AS k, "
+        f"count(*) AS f, count_if({nulls}) AS nulls FROM {rows} GROUP BY 1",
+        f"SELECT {key_sql(parent_cols)} AS k, count(*) AS f "
+        f"FROM {ident(parent_db)}.{ident(parent_table)}{where_parent} GROUP BY 1",
+    )
+
+
+def fanout_sql(
+    rel: Relationship,
+    where_child: str,
+    where_parent: str,
+    markers: Markers | None = None,
+    shapes: dict[str, Shape | None] | None = None,
+) -> str:
+    """`shapes`: each column's shape ("table.column"), where it has one."""
+    child, keys, parent = _fanout_parts(rel, where_child, where_parent, markers, shapes)
+    return (
+        f"WITH cs AS ({child}), c AS ({keys}), p AS ({parent}) "
         "SELECT coalesce(sum(c.f), 0), coalesce(sum(p.f), 0), "
         "coalesce(sum(CASE WHEN p.k IS NOT NULL THEN c.f END), 0), "
         "coalesce(sum(CASE WHEN c.k IS NOT NULL THEN p.f END), 0), "
@@ -1038,6 +1054,80 @@ def fanout_sql(
         "coalesce(count_if(p.f > 1), 0) "
         "FROM c FULL OUTER JOIN p ON c.k = p.k"
     )
+
+
+# How many children of one parent key are measured in one query: each reads as many
+# as CHILD_MEASURE_ROWS of its rows, so a batch reads up to FANOUT_BATCH times that.
+FANOUT_BATCH = 16
+# Athena's longest query, in bytes: a batch longer is measured in halves.
+QUERY_BYTES = 262_144
+
+
+def batch_fanout_sql(
+    rels: list[Relationship],
+    filters: dict[str, str],
+    markers: Markers | None = None,
+    shapes: dict[str, Shape | None] | None = None,
+) -> str:
+    """The measurements of relationships to one parent key (fanout_sql's each), the
+    parent read once: Trino plans a CTE where it is referenced, so every relation here
+    is referenced once. A row per relationship (`n`, from 0) with its own figures, and
+    one (`whole` = 1) with the parent's (batch_measurements reads them)."""
+    reads, stacked, parent = [], [], ""
+    for n, rel in enumerate(rels):
+        child, keys, parent = _fanout_parts(
+            rel,
+            filters.get(rel.child_table, ""),
+            filters.get(rel.parent_table, ""),
+            markers,
+            shapes,
+            rows=f"cs{n}",
+        )
+        reads.append(f"cs{n} AS ({child}), c{n} AS ({keys})")
+        stacked.append(f"SELECT {n} AS n, k, f, nulls FROM c{n}")
+    return (
+        f"WITH p AS ({parent}), "
+        "pg AS (SELECT k, f, sum(f) OVER () AS total, max(f) OVER () AS widest, "
+        "count_if(f > 1) OVER () AS repeated FROM p), "
+        f"{', '.join(reads)}, c_all AS ({' UNION ALL '.join(stacked)}), "
+        "j AS (SELECT c_all.n, c_all.k AS ck, c_all.f AS cf, c_all.nulls, pg.k AS pk, "
+        "pg.f AS pf, pg.total, pg.widest, pg.repeated "
+        "FROM c_all FULL OUTER JOIN pg ON c_all.k = pg.k) "
+        "SELECT grouping(n), n, coalesce(sum(cf), 0), "
+        "coalesce(sum(CASE WHEN pk IS NOT NULL THEN cf END), 0), "
+        "coalesce(sum(CASE WHEN ck IS NOT NULL THEN pf END), 0), "
+        "coalesce(sum(cf * pf), 0), "
+        "coalesce(max(CASE WHEN ck IS NOT NULL THEN pf END), 0), "
+        "coalesce(max(CASE WHEN pk IS NOT NULL THEN cf END), 0), "
+        "coalesce(sum(nulls), 0), "
+        "coalesce(max(total), 0), coalesce(max(widest), 0), coalesce(max(repeated), 0) "
+        "FROM j GROUP BY GROUPING SETS ((n), ())"
+    )
+
+
+def batch_measurements(rows: list[list[str | None]], count: int) -> list[list[int]]:
+    """batch_fanout_sql's rows as fanout_sql's row, one per relationship in its order."""
+    whole = [1, 0] + [0] * 10
+    by_n: dict[int, list[int]] = {}
+    for row in rows:
+        values = [int(v or 0) for v in row]
+        if values[0] == 1:
+            whole = values
+        elif row[1] is not None:  # the parent's keys no child names: none of theirs
+            by_n[values[1]] = values
+    total, widest, repeated = whole[9:12]
+    measured = []
+    for n in range(count):
+        child, matched, parent_matched, joined, most_parent, most_child, nulls = by_n.get(
+            n, [0, n] + [0] * 10
+        )[2:9]
+        measured.append(
+            [
+                *(child, total, matched, parent_matched, joined),
+                *(most_parent, most_child, nulls, widest, repeated),
+            ]
+        )
+    return measured
 
 
 # Two unique keys of one name are one subject's rows (a user and its 1:1 extension) when
@@ -1615,19 +1705,7 @@ def discover(
             relationships += scoped_candidates(columns, dictionary, rows, joined, markers)
     if measure:
 
-        def run(rel: Relationship) -> None:
-            sql = fanout_sql(
-                rel,
-                filters.get(rel.child_table, ""),
-                filters.get(rel.parent_table, ""),
-                markers,
-                shapes,
-            )
-            try:
-                values = [int(v or 0) for v in reading("fanout")(sql).rows[0]]
-            except QueryFailed as error:
-                rel.status, rel.error = "failed", str(error)[:500]
-                return
+        def measured(rel: Relationship, values: list[int]) -> None:
             judge(
                 rel,
                 Measurement(
@@ -1644,8 +1722,60 @@ def discover(
                 ),
             )
 
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            list(pool.map(run, relationships))
+        def run(rel: Relationship) -> None:
+            sql = fanout_sql(
+                rel,
+                filters.get(rel.child_table, ""),
+                filters.get(rel.parent_table, ""),
+                markers,
+                shapes,
+            )
+            try:
+                values = [int(v or 0) for v in reading("fanout")(sql).rows[0]]
+            except QueryFailed as error:
+                rel.status, rel.error = "failed", str(error)[:500]
+                return
+            measured(rel, values)
+
+        def measure_all(rels: list[Relationship]) -> None:
+            """Every relationship measured: those of one parent key together, up to
+            FANOUT_BATCH in a query no longer than QUERY_BYTES, the parent read once; a
+            batch that fails (a timeout too) is measured again one by one, each failing
+            with its own error."""
+            by_parent: dict[str, list[Relationship]] = defaultdict(list)
+            for rel in rels:
+                where = (filters.get(rel.child_table, ""), filters.get(rel.parent_table, ""))
+                by_parent[_fanout_parts(rel, *where, markers, shapes)[2]].append(rel)
+            batches = [
+                group[start : start + FANOUT_BATCH]
+                for group in by_parent.values()
+                for start in range(0, len(group), FANOUT_BATCH)
+            ]
+
+            def measure(batch: list[Relationship]) -> None:
+                if len(batch) == 1:
+                    run(batch[0])
+                    return
+                sql = batch_fanout_sql(batch, filters, markers, shapes)
+                if len(sql.encode()) > QUERY_BYTES:
+                    half = len(batch) // 2
+                    measure(batch[:half])
+                    measure(batch[half:])
+                    return
+                try:
+                    rows = reading("fanout")(sql).rows
+                except QueryFailed:
+                    # Refused, out of memory, timed out: each measured by its own query.
+                    for rel in batch:
+                        run(rel)
+                    return
+                for rel, values in zip(batch, batch_measurements(rows, len(batch)), strict=True):
+                    measured(rel, values)
+
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                list(pool.map(measure, batches))
+
+        measure_all(relationships)
         # A key into a dictionary that repeats across its groups: measured again within
         # the group it belongs to.
         profiled = {f"{p.database}.{p.table}": p for p in profiles}
@@ -1670,8 +1800,7 @@ def discover(
                     rel.parent_conditions = [group]
                     rel.why = ""
                     regrouped.append(rel)
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            list(pool.map(run, regrouped))
+        measure_all(regrouped)
         # A code column kept from a dictionary's groups by a composite that measured no
         # join (formed on a few sketched values) is looked for again among the groups the
         # dictionary is partitioned by: its own split into code groups.
@@ -1695,8 +1824,7 @@ def discover(
                 if (f"{r.child_table}.{r.pairs[0].child}", table_id) in failed
                 and {c.column for c in r.parent_conditions} <= split
             ]
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            list(pool.map(run, again))
+        measure_all(again)
         relationships += again
         rows = {f"{p.database}.{p.table}": p.partition_rows for p in profiles if p.partition_rows}
         witnessed = witnesses(relationships)
