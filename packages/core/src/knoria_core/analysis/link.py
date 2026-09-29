@@ -36,7 +36,7 @@ from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from typing import Literal
+from typing import Literal, TypeGuard
 
 from pydantic import BaseModel
 
@@ -103,7 +103,8 @@ def hash64(value: str) -> int:
 
 def sketch_limit(shift: int) -> int:
     """Values with hash64 <= limit are kept at `shift`; limits nest as shift grows."""
-    return _MIN64 + (2 ** (64 - shift)) - 1
+    kept: int = 2 ** (64 - shift)
+    return _MIN64 + kept - 1
 
 
 @dataclass
@@ -123,7 +124,7 @@ class Column:
     # What its values look like (profile.dominant_shape); a value out of it is no key.
     shape: Shape | None = None
 
-    def keeps(self, value: str | None) -> bool:
+    def keeps(self, value: str | None) -> TypeGuard[str]:
         """Whether `value` is a value of the column's domain, one to compare: not no
         value, and of the column's shape where it has one."""
         return not no_value(value, self.marked) and (
@@ -392,6 +393,7 @@ def look_up_thin(
                 errors.append(f"lookup {table_id}: {error}")
                 return
             for name, value in rows:
+                assert value is not None  # the lookup reads no NULL
                 held[f"{table_id}.{name}"].add(value)
 
     with ThreadPoolExecutor(max_workers=6) as pool:
@@ -673,8 +675,12 @@ def unconfirm_dense_keys(
         a, b = (rel.child_table, child), (rel.parent_table, parent)
         # A detail named after its entity: its key (b.a_no of a), or itself
         # (customer_detail of customer).
-        mine, theirs = table_of(rel.child_table), table_of(rel.parent_table)
-        named = _named_after(child, theirs) or _named_after(parent, mine) or extends(mine, theirs)
+        child_name, parent_name = table_of(rel.child_table), table_of(rel.parent_table)
+        named = (
+            _named_after(child, parent_name)
+            or _named_after(parent, child_name)
+            or extends(child_name, parent_name)
+        )
         if named or parents[a] & parents[b] or children[a] & children[b]:
             continue
 
@@ -831,8 +837,8 @@ def find_candidates(
                     pairs.add((i, j))
     keyed: list[Candidate] = []
     partial: list[Candidate] = []
-    index = {str(c): i for i, c in enumerate(columns)}
-    pairs |= {(index[c], index[p]) for c, p in looked_up if c in index and p in index}
+    position = {str(c): i for i, c in enumerate(columns)}
+    pairs |= {(position[c], position[p]) for c, p in looked_up if c in position and p in position}
     own = row_numbers(columns)
     named = set(_name_candidates(columns, pairs, own))
     counted = _counted(columns, pairs)
@@ -1208,9 +1214,9 @@ def two_own_keys(
     name = pair.child.lower()
     if name != pair.parent.lower() or name not in own:
         return
-    sizes = [(rows or {}).get(t) for t in (rel.child_table, rel.parent_table)]
-    if all(sizes):
-        alike = min(sizes) / max(sizes)
+    child_size, parent_size = ((rows or {}).get(t) for t in (rel.child_table, rel.parent_table))
+    if child_size and parent_size:
+        alike = min(child_size, parent_size) / max(child_size, parent_size)
     else:
         alike = m.parent_matched_rows / m.parent_rows if m.parent_rows else 0.0
     mutual = m.named_containment >= MUTUAL and alike >= MUTUAL
@@ -1328,7 +1334,9 @@ def align(
     parent = date_key(parent_profile) if parent_profile else None
     if child is None or parent is None:
         return
-    newest = min(_day(child[1]), _day(parent[1]))  # type: ignore[type-var]
+    child_day, parent_day = _day(child[1]), _day(parent[1])
+    assert child_day is not None and parent_day is not None  # date_key keeps only a day
+    newest = min(child_day, parent_day)
     days = [_as_written(child[1], newest - timedelta(days=n)) for n in range(ALIGN_DAYS)]
     # Written the way the table's own filter writes it: quoted, or a number.
     quoted = "'" in filters.get(rel.child_table, "'")
@@ -1370,7 +1378,8 @@ def _stamp(value: str) -> datetime | None:
     if not found:
         return None
     try:
-        return datetime(*(int(g) for g in found.groups()))
+        year, month, day, hour, minute = (int(g) for g in found.groups())
+        return datetime(year, month, day, hour, minute)
     except ValueError:
         return None
 
@@ -1449,14 +1458,15 @@ def group_of(
     best (the least-held of its columns, the most). None: no such group."""
     names = [c.name for c in dictionary.columns]
     position = {name: i for i, name in enumerate(names)}
-    parents = [position.get(p.parent) for p in rel.pairs]
-    if any(i is None for i in parents):
+    if any(p.parent not in position for p in rel.pairs):
         return None
+    parents = [position[p.parent] for p in rel.pairs]
     marked = (markers or {}).get(f"{dictionary.database}.{dictionary.table}", {})
     by_name = {str(c): c for c in columns}
-    children = [by_name.get(f"{rel.child_table}.{p.child}") for p in rel.pairs]
-    if any(c is None or not c.values for c in children):
+    child_ids = [f"{rel.child_table}.{p.child}" for p in rel.pairs]
+    if any(c not in by_name or not by_name[c].values for c in child_ids):
         return None
+    children = [by_name[c] for c in child_ids]
     partition_keys = set(dictionary.partition.last if dictionary.partition else {})
     found: list[tuple[tuple[float, int, int], Condition]] = []
     for i, column in enumerate(dictionary.columns):
@@ -1468,8 +1478,11 @@ def group_of(
             continue
         groups: dict[str, list[list[str | None]]] = defaultdict(list)
         for row in rows:
-            if not no_value(row[i], marked.get(column.name, frozenset())):
-                groups[row[i]].append(row)
+            held_value = row[i]
+            if held_value is not None and not no_value(
+                held_value, marked.get(column.name, frozenset())
+            ):
+                groups[held_value].append(row)
         for value, members in groups.items():
             keys = [tuple(r[j] for j in parents) for r in members]
             if len(set(keys)) != len(keys):
@@ -1526,7 +1539,10 @@ def scoped_candidates(
         for k in (dictionary.partition.last if dictionary.partition else {})
         if k in position
     )
-    scopes = single + ([partition_keys] if len(partition_keys) > 1 else [])
+    scopes: list[tuple[int, ...]] = [
+        *single,
+        *([partition_keys] if len(partition_keys) > 1 else []),
+    ]
     codes = [i for i, c in enumerate(dictionary.columns) if _key_like(c) and c.distinct > 1]
 
     def preference(scope: tuple[int, ...]) -> tuple[int, int]:
@@ -1539,16 +1555,19 @@ def scoped_candidates(
     duplicated: set[tuple[tuple[int, ...], tuple[str, ...], int]] = set()
     for row in rows:
         for scope in scopes:
-            scope_values = tuple(row[i] for i in scope)
-            if any(no_value(v, marked[i]) for v, i in zip(scope_values, scope, strict=True)):
+            scope_values = tuple(
+                v for i in scope if (v := row[i]) is not None and not no_value(v, marked[i])
+            )
+            if len(scope_values) != len(scope):
                 continue
             for c_index in codes:
-                if c_index in scope or row[c_index] is None:
+                code = row[c_index]
+                if c_index in scope or code is None:
                     continue
                 key = (scope, scope_values, c_index)
-                if row[c_index] in groups[key]:
+                if code in groups[key]:
                     duplicated.add(key)
-                groups[key].add(row[c_index])
+                groups[key].add(code)
     found = []
     for child in columns:
         if child.table_id == table_id or not child.complete or len(child.values) < 2:
@@ -1882,10 +1901,12 @@ def discover(
         measure_all(again)
         relationships += again
         lap("fanout")
-        rows = {f"{p.database}.{p.table}": p.partition_rows for p in profiles if p.partition_rows}
+        table_rows = {
+            f"{p.database}.{p.table}": p.partition_rows for p in profiles if p.partition_rows
+        }
         witnessed = witnesses(relationships)
         for rel in relationships:
-            two_own_keys(rel, own, rows, witnessed)
+            two_own_keys(rel, own, table_rows, witnessed)
         relationships = _without_redundant_composites(relationships)
         unconfirm_dense_keys(relationships, columns, own)
         by_id = {f"{p.database}.{p.table}": p for p in profiles}

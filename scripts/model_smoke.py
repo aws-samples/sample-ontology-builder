@@ -28,11 +28,13 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
+from unittest import mock
 
 import boto3
 from botocore.exceptions import ClientError
 from prompt_ab import unnamed
+from strands.models import BedrockModel
 
 import knoria_api.document_pipeline as document_pipeline
 import knoria_steward.agent as steward
@@ -52,6 +54,7 @@ from knoria_core.query import direct, intent, review, shapes, sparql, terms
 from knoria_core.query.spec import Clarification, Dimension, Measure, QuerySpec
 from knoria_core.query.tooluse import decoded
 from knoria_core.sources.catalog import Column, Table
+from knoria_steward.desk import Desk
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SOURCES = [ROOT / "packages" / p / "src" for p in ("api", "core", "steward", "mcp")]
@@ -285,8 +288,8 @@ def paths(model: str) -> list[Path]:
     asked = Clarification(term="큰손", question="큰손은 누구를 말하나요?")
 
     def read_page(client: Recorder, model_id: str) -> Any:
-        document_pipeline._bedrock = lambda: client
-        return document_pipeline.read_with_bedrock(model_id)(png(), PAGE_TEXT)
+        with mock.patch.object(document_pipeline, "_bedrock", lambda: client):
+            return document_pipeline.read_with_bedrock(model_id)(png(), PAGE_TEXT)
 
     return [
         Path(
@@ -419,9 +422,9 @@ def replay(path: Path, model: str, client: Any) -> Row:
     if invalid and path.tool:
         # The paths ask once more on an answer out of shape (with why): so does the smoke,
         # and says so; a gate failing on one sampled answer trains everyone to rerun it.
-        again, _ = send(client, kwargs)
+        retried, _ = send(client, kwargs)
         row.calls += 1
-        if again is not None and not path.check(again):
+        if retried is not None and not path.check(retried):
             row.notes.append(f"valid on the one retry the path makes; first: {invalid}")
             invalid = ""
     if path.tool:
@@ -438,7 +441,7 @@ def steward_turn(model: str, region: str) -> Row:
     built: list[str] = []
     called: list[str] = []
 
-    class Recorded(steward.BedrockModel):
+    class Recorded(BedrockModel):
         def __init__(self, **kwargs: Any) -> None:
             built.append(site(sys._getframe(1)))
             super().__init__(**kwargs)
@@ -452,14 +455,15 @@ def steward_turn(model: str, region: str) -> Row:
 
     tools = ("look_up", "find_documents", "pending_changes", "measure", "propose", "ask")
     desk = SimpleNamespace(snapshot=SNAPSHOT, user="smoke", **{n: unused(n) for n in tools})
-    real = steward.BedrockModel
-    steward.BedrockModel = Recorded
-    try:
+    with mock.patch.object(steward, "BedrockModel", Recorded):
         agent = steward.steward_agent(
-            desk, model_id=model, region=region, today=TODAY, source="chat:smoke", messages=[]
+            cast(Desk, desk),
+            model_id=model,
+            region=region,
+            today=TODAY,
+            source="chat:smoke",
+            messages=[],
         )
-    finally:
-        steward.BedrockModel = real
     row = Row("steward.agent", built, calls=1)
     try:
         agent("Reply with OK and call no tool.")
