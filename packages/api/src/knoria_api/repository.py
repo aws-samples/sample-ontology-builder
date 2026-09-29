@@ -14,7 +14,7 @@ from knoria_core.query.firewall import EVERYTHING, DataScope
 # Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
 RUNS_AS = {
-    "DynamoProjectRepository": ("api", "worker"),
+    "DynamoProjectRepository": ("api", "steward", "worker"),
 }
 
 

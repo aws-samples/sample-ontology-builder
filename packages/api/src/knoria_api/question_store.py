@@ -21,7 +21,7 @@ from knoria_core.query.path import parallel_types
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
 RUNS_AS = {
     "DynamoConversationRepository": ("api",),
-    "DynamoQuestionRepository": ("api", "worker"),
+    "DynamoQuestionRepository": ("api", "steward", "worker"),
 }
 
 

@@ -19,7 +19,7 @@ from knoria_core.sources.csv_files import CsvTableSpec
 # Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
 RUNS_AS = {
-    "DynamoSourceRepository": ("api", "worker"),
+    "DynamoSourceRepository": ("api", "steward", "worker"),
 }
 
 
