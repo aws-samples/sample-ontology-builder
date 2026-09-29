@@ -55,6 +55,7 @@ from knoria_core.analysis.profile import ScanMeter, TableProfile, partition_filt
 from knoria_core.knowledge.assemble import assemble
 from knoria_core.knowledge.edit import replay
 from knoria_core.knowledge.merge import replace_source
+from knoria_core.knowledge.semantics import measure_semantics, propose_labels
 from knoria_core.knowledge.verify import (
     plans_once,
     verify_changed,
@@ -392,6 +393,14 @@ class Pipeline:
         # A plan is asked of the source once for this publish, whoever asks for it.
         planned = plans_once(query)
         fresh = verify_keys(verify_metrics(fresh, planned), query)
+        # What each metric's number is in time (events, a day's state, a total to date),
+        # from how its columns move across the newest days: one query per snapshot table,
+        # all of them within the run's budget.
+        fresh, movements = measure_semantics(
+            fresh,
+            lambda cap: every_row(self.query_factory(source, consume, cap)),
+            run.budget_bytes,
+        )
         fresh = verify_identities(verify_exclusions(fresh, query), query)
         snapshot = replace_source(
             load_snapshot(self.artifacts, active) if active else None, fresh, run.source_id
@@ -401,6 +410,8 @@ class Pipeline:
         # What the analysis did not verify itself (a published metric it kept, an edit
         # that redefined one) is checked against the tables as they now are.
         snapshot = verify_changed(snapshot, fresh, planned)
+        # A label that names metrics of different semantics: distinct labels proposed.
+        snapshot = propose_labels(snapshot, run.id)
         version = publish_version(
             self.artifacts,
             self.knowledge,
@@ -417,7 +428,11 @@ class Pipeline:
         # one that changed nothing keeps the active version.
         self.runs.put(
             self._run(event).model_copy(
-                update={"knowledge_version": version.version, "skipped_edits": skipped}
+                update={
+                    "knowledge_version": version.version,
+                    "skipped_edits": skipped,
+                    "semantics": movements,
+                }
             )
         )
         return {

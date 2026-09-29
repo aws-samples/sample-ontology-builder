@@ -444,6 +444,18 @@ class QuerySpec(BaseModel):
     measures: list[Measure] = []
     dimensions: list[Dimension] = []
     filters: list[Condition] = []
+    # Which figure in time the question asks for, in its own words: a count over the
+    # period ("7월 활성 유저 수"), the state of each day ("그날 기준", "보유"), a total
+    # to date ("누적", "지금까지"), or said by none of them. Read by the code against each
+    # metric's measured semantics (query/settle.py by_sense), never guessed from a name.
+    time_sense: Literal["period", "day_state", "to_date", "unstated"] = Field(
+        default="unstated",
+        description=(
+            "질문이 뜻하는 시간 기준: period(기간 동안 일어난 것, 일별·월별로 나눠도 period), "
+            "day_state(그날 기준으로 가진 상태), to_date(그날까지의 누적), "
+            "unstated(질문이 말하지 않음). 질문의 말로만 정합니다"
+        ),
+    )
     period: Period | None = Field(
         default=None, description="기간. 질문에 기간이 없으면 null(최신 데이터 기준)"
     )

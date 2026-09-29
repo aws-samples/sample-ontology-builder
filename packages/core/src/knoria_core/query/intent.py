@@ -8,6 +8,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from knoria_core.knowledge.model import MODEL, KnowledgeSnapshot
+from knoria_core.knowledge.semantics import namesake_counts
 from knoria_core.query.spec import QuerySpec
 from knoria_core.untrusted import BLOCK
 
@@ -29,6 +30,15 @@ Rules:
   question naming that product. A question naming no product takes the one on a table
   across products when there is one, and says so in `reason`; it asks which product only
   when no such table holds the figure.
+- `time_sense` is what the question's own words ask of time: period (what happened
+  over the period), day_state (each day's state), to_date (the total up to a day), or
+  unstated when the words say none. A time grain (일별, 월별) splits a period into its
+  days or months (일별, 월별; daily, monthly; 日別, 月別): what happened on each day is
+  period, not day_state; day_state is a state held as of a day (보유, 잔액, 그날 기준;
+  held, balance, as of; 保有, 残高, 時点), to_date a total to it (누적, 지금까지;
+  cumulative, to date; 累計, これまで).
+  A metric's `counts` says which of these it is, where several metrics share its label:
+  the code picks among them by `time_sense`.
 - Prefer a published metric whose label or synonyms match. When none means exactly
   what is asked, use an ad-hoc measure (aggregation + table + column): the absence of
   a metric is never a reason to refuse. Do not take a metric whose filter the question
@@ -224,6 +234,8 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
     named: dict[str, list[str]] = {}
     for m in valid:
         named.setdefault(re.sub(r"[^0-9a-z가-힣]", "", m.name.lower()), []).append(m.id)
+    # What a metric counts in time, beside those whose label names several things.
+    counts = namesake_counts(snapshot)
     metrics = [
         {
             "id": m.id,
@@ -233,6 +245,7 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             "table_role": roles.get(m.table, ""),
             "description": m.description[:160],
             **({"divide_by": m.divide_by} if m.divide_by else {}),
+            **({"counts": counts[m.id]} if m.id in counts else {}),
             **(
                 {"alike": [i for i in alike if i != m.id]}
                 if len(alike := named[re.sub(r"[^0-9a-z가-힣]", "", m.name.lower())]) > 1
