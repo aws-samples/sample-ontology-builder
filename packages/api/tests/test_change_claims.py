@@ -107,3 +107,17 @@ def test_a_claim_holds_longer_than_any_request_that_decides_can_live():
     from knoria_api.deadlines import API_TIMEOUT_SECONDS
 
     assert timedelta(seconds=2 * API_TIMEOUT_SECONDS) <= CLAIM_HOLDS
+
+
+def test_a_record_s_body_says_its_status_once_so_a_legacy_read_of_it_is_its_own():
+    """The legacy conditions match `"status":"<s>"` in the stored body (claim, and a
+    document's start): only right while the record holds status at its top alone. A
+    nested model or field named so would fail this before it made those conditions lie."""
+    from knoria_core.documents.model import Document
+
+    for model in (ChangeSet, Document):
+        schema = model.model_json_schema()
+        named = [schema.get("properties", {})] + [
+            d.get("properties", {}) for d in schema.get("$defs", {}).values()
+        ]
+        assert sum("status" in properties for properties in named) == 1, model.__name__
