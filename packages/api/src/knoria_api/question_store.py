@@ -1,5 +1,6 @@
 """Conversations and the questions asked in them, answers included."""
 
+import builtins
 import hashlib
 import json
 import logging
@@ -110,10 +111,10 @@ class Question(BaseModel):
 class QuestionRepository(Protocol):
     def put(self, question: Question) -> None: ...
     def get(self, project_id: str, question_id: str) -> Question | None: ...
-    def list(self, project_id: str, limit: int) -> list[Question]:
+    def list(self, project_id: str, limit: int) -> builtins.list[Question]:
         """Newest first."""
 
-    def in_conversation(self, project_id: str, conversation_id: str) -> list[Question]:
+    def in_conversation(self, project_id: str, conversation_id: str) -> builtins.list[Question]:
         """Oldest first."""
 
 
@@ -134,11 +135,11 @@ class InMemoryQuestionRepository:
     def get(self, project_id: str, question_id: str) -> Question | None:
         return self._questions.get((project_id, question_id))
 
-    def list(self, project_id: str, limit: int) -> list[Question]:
+    def list(self, project_id: str, limit: int) -> builtins.list[Question]:
         mine = [q for (p, _), q in self._questions.items() if p == project_id]
         return sorted(mine, key=lambda q: q.id, reverse=True)[:limit]
 
-    def in_conversation(self, project_id: str, conversation_id: str) -> list[Question]:
+    def in_conversation(self, project_id: str, conversation_id: str) -> builtins.list[Question]:
         return sorted(
             (
                 q
@@ -238,7 +239,7 @@ class DynamoQuestionRepository:
         ).get("Item")
         return self._read(item) if item else None
 
-    def list(self, project_id: str, limit: int) -> list[Question]:
+    def list(self, project_id: str, limit: int) -> builtins.list[Question]:
         query: dict[str, Any] = {
             "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
             & Key("SK").begins_with("QUESTION#"),
@@ -247,7 +248,7 @@ class DynamoQuestionRepository:
         }
         return [self._read(i) for i in self._table.query(**query)["Items"]]
 
-    def in_conversation(self, project_id: str, conversation_id: str) -> list[Question]:
+    def in_conversation(self, project_id: str, conversation_id: str) -> builtins.list[Question]:
         query: dict[str, Any] = {
             "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
             & Key("SK").begins_with("QUESTION#"),

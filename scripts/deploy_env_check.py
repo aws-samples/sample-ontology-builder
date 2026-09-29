@@ -25,7 +25,8 @@ def _worker_env() -> dict[str, str]:
         and r["LogicalResourceId"].startswith("AnalysisWorker")
     ]
     config = boto3.client("lambda").get_function_configuration(FunctionName=worker)
-    return config.get("Environment", {}).get("Variables", {})
+    variables: dict[str, str] = config.get("Environment", {}).get("Variables", {})
+    return variables
 
 
 def _pairs(value: str) -> set[str]:
