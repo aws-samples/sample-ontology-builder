@@ -1118,6 +1118,13 @@ export interface components {
              */
             skipped_edits: string[];
             /**
+             * Unverified
+             * @default {}
+             */
+            unverified: {
+                [key: string]: number;
+            };
+            /**
              * Candidate
              * @default false
              */
@@ -3247,6 +3254,8 @@ export interface components {
              * @default []
              */
             problems: string[];
+            /** Unverified */
+            unverified?: string | null;
             proposed?: components["schemas"]["MetricKnowledge"] | null;
             /** Proposed By */
             proposed_by?: string | null;
@@ -4209,6 +4218,13 @@ export interface components {
              */
             partition_lag: {
                 [key: string]: components["schemas"]["PartitionLag"];
+            };
+            /**
+             * Unverified
+             * @default {}
+             */
+            unverified: {
+                [key: string]: string;
             };
         };
         /** TableProfile */

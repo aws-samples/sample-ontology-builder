@@ -91,6 +91,8 @@ export type MetricKnowledge = {
   unknowns: string[];
   status: 'valid' | 'invalid';
   problems: string[];
+  /** Why its last check has no verdict (the engine turned it away): `status` is held. */
+  unverified?: string | null;
   proposed: MetricKnowledge | null;
   /** The analysis run that proposed it. */
   proposed_by?: string | null;
