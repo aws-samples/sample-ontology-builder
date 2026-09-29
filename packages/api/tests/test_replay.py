@@ -252,3 +252,20 @@ def test_a_report_keeps_why_a_case_s_first_reading_was_read_again(
     [case] = evaluated(app, project_id)["cases"]
     assert case["status"] == "answered"
     assert case["retried"].startswith("없는 테이블 game_dw.no_such_table")
+
+
+def test_a_replay_says_matches_gold_as_an_evaluation_does_by_type(
+    app, project_id, source_queries, monkeypatch
+):
+    """Six significant digits call 36,799,686 the gold's 36,799,692; by type it is not."""
+    import knoria_api.replay as replaying
+
+    source_queries.result = QueryResult(["n"], [["36799686"]], 10, types=("bigint",))
+    report = evaluated(app, project_id)
+    monkeypatch.setattr(
+        replaying,
+        "run_gold",
+        lambda *_: QueryResult(["n"], [["36799692"]], 10, types=("bigint",)),
+    )
+    [case] = replay(app.state.question_runner, project_id, cases_of(report), workers=1).cases
+    assert case.match is False
