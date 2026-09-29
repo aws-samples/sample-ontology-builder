@@ -7,6 +7,9 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from knoria_core.query.engines import DEFAULT_ENGINE, ENGINES
 from knoria_core.query.plan.shadow import SHAPES, PlanUse
 
+# The default share of a run's budget its time-semantics measurement may scan.
+SEMANTICS_BUDGET_SHARE = 0.25
+
 
 class Settings(BaseSettings):
     """Read from KNORIA_* environment variables.
@@ -29,6 +32,10 @@ class Settings(BaseSettings):
     # Empty means stages run inline in the API process (local development).
     analysis_state_machine_arn: str = ""
     analysis_budget_bytes: int = 100 * 1024**3
+    # The share of a run's budget its metrics' time-semantics measurement may scan, a cap
+    # of its own: profiling is counted against the budget, never stopped, so a run's total
+    # can go past analysis_budget_bytes by up to this share.
+    semantics_budget_share: float = SEMANTICS_BUDGET_SHARE
     # A query written at question time that scans more is stopped while it runs.
     question_scan_limit_bytes: int = 20 * 1024**3
     # A document larger than this is refused when its upload completes.

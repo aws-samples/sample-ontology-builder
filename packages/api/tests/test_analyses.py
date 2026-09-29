@@ -194,23 +194,34 @@ def test_a_reanalysis_links_with_the_no_value_markers_the_knowledge_knows(
     assert seen[-1] == {table: {"guid": frozenset({"~"})}}
 
 
-def test_the_movement_queries_are_bounded_by_the_runs_budget_and_recorded_on_it(
-    client, source, as_user, monkeypatch
+def test_the_movement_queries_have_a_cap_of_their_own_a_share_of_the_budget(
+    client, source, as_user, monkeypatch, profiler, source_queries
 ):
+    """Profiling is counted, never stopped: a run whose profiles used its whole budget
+    still measures, within its own cap, and the run says each part and the cap."""
     from knoria_api import analysis
+    from knoria_core.analysis.athena import QueryResult
     from knoria_core.knowledge.semantics import MovementRead
 
+    profiler.scanned = 100 * 1024**3  # a table's profile: the whole default budget
     caps = []
 
     def measured(snapshot, query_within, budget):
-        query_within(budget)("SELECT 1")
         caps.append(budget)
-        read = MovementRead(table="dw.t", columns=1, bound_bytes=8, outcome="semantics.over_budget")
+        source_queries.result = QueryResult([], [], 7)
+        query_within(budget)("SELECT 1")
+        source_queries.result = QueryResult([], [], 0)
+        read = MovementRead(table="dw.t", columns=1, bound_bytes=8, outcome="measured")
         return snapshot, [read]
 
     monkeypatch.setattr(analysis, "measure_semantics", measured)
     base = f"/projects/{source['project_id']}/sources/{source['id']}/analyses"
     client.post(base, headers=as_user("alice"))
     latest = analyses(client, source, as_user).json()["analyses"][0]
-    assert caps == [latest["budget_bytes"]]
-    assert [r["outcome"] for r in latest["semantics"]] == ["semantics.over_budget"]
+    cap = latest["budget_bytes"] // 4
+    assert caps == [cap] and latest["semantics_budget_bytes"] == cap
+    assert source_queries.limits[source_queries.sql.index("SELECT 1")] == cap
+    stages = latest["scanned_by_stage"]
+    assert stages["profile"] >= latest["budget_bytes"] and stages["semantics"] == 7
+    assert latest["scanned_bytes"] == sum(stages.values())
+    assert [r["outcome"] for r in latest["semantics"]] == ["measured"]
