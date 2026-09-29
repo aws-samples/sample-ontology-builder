@@ -638,6 +638,7 @@
 | 되돌림 조건 추가: 배포 뒤 추적 평가(N=3)마다 직전 릴리스의 리포트와 `prompt_ab.py --reports BEFORE AFTER`로 비교해 WORSE(어떤 질문의 주된 선택이 gold가 읽는 테이블을 벗어남)면 되돌린다. 주 조건(spec 재생 회귀)과 같은 급 | 5178af5 → 65d5115를 WORSE로(payers_daily_july 3/3이 스냅샷 지표로), 되돌린 d9c2be8을 OK로 낸다 | 이 표 |
 | 한계: 3회 표본의 모델 재생(prompt-ab)은 실제 3/3 이동을 놓칠 수 있다(2026-09-28 metric-labels: 재생에서는 양쪽 모두 결제 테이블 3/3). 카탈로그 전체에 닿는 변경은 `mise run prompt-ab-wide`(모든 문항), 좁은 변경은 대표 12문항. 상시 `--reports`가 보완한다 | – | – |
 | 재분석 후보를 승격한 뒤 되돌리는 명령(미리 적어 둠) | 승격은 바꾼 버전을 기록해, 그 버전을 다시 promote하면 된다 | `uv run python scripts/knoria_ops.py promote project-316b2e59f80a 22 --reason "rollback: candidate reverted"`, `... promote project-9546a7b3cec4 6 --reason "rollback: candidate reverted"`. 그 사이 다른 버전이 발행됐으면 `--force` 전에 diff-versions로 확인 |
+| 기간이 없는 질문의 정의(모든 경로가 따른다, 검토 세션 결정 2026-09-29): 스냅샷 테이블은 최신 파티션(노트 `period.snapshot…`). 이벤트 테이블은 시간 단위가 있으면(추이) 전체 기간(`period.whole`), 없으면 최신 파티션(`period.latest`: "기간을 지정하지 않아 최신 데이터({latest}) 기준입니다") | 이 규칙은 1776e04(2026-09-24)의 컴파일러 동작이다. 근거는 적혀 있지 않았다. 어느 경우든 노트가 어떻게 읽었는지 말해 조용하지 않다. 비용에 상한이 있다. 평가와 맞는다(v27 30개 중 기간 없는 이벤트 질문은 rev_monthly 하나이고 추이: 전체 기간, gold와 일치). 버린 대안: 모든 이벤트 테이블을 전체 기간으로 읽기. 오늘 답하는 큰 이벤트 테이블의 합계가 20 GiB 상한에서 시끄럽게 실패한다. 노트가 이미 읽은 방식을 말하므로 정확성은 나아지지 않는다. 할 일(C1): 규칙을 knowledge/의 함수 하나로 옮기고, Ontop(rows view 확장)과 Direct(프롬프트)가 같은 규칙과 노트를 따르게 한다 | 이 줄을 지우고 다시 정한다(코드는 C1 전까지 바뀌지 않는다) |
 
 ### 사용자 전달 사항
 사용자가 돌아오면 전할 것(고객에게 알릴 것 포함).
