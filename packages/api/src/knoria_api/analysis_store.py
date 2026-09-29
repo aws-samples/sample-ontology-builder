@@ -7,6 +7,7 @@ from typing import Any, Literal, Protocol
 
 import boto3
 from boto3.dynamodb.conditions import Attr, Key
+from botocore.exceptions import ClientError
 from pydantic import BaseModel
 
 from knoria_api.artifacts import ArtifactStore
@@ -86,8 +87,9 @@ class AnalysisRepository(Protocol):
         """Atomically add to the run's scanned bytes (and its stage's, one of
         SCAN_STAGES); returns the new total."""
 
-    def add_progress(self, project_id: str, run_id: str, stage: str) -> None:
-        """Count one more table done in a per-table stage ("profiled" or "interpreted")."""
+    def add_progress(self, project_id: str, run_id: str, stage: str, table: str) -> None:
+        """Count `table` done in a per-table stage ("profiled" or "interpreted"), once: a
+        table the state machine asks again (a retry, a Map item run twice) is not one more."""
 
 
 def profile_key(run: AnalysisRun, database: str, table: str) -> str:
@@ -143,6 +145,7 @@ def save_profile(store: ArtifactStore, run: AnalysisRun, profile: TableProfile) 
 class InMemoryAnalysisRepository:
     def __init__(self) -> None:
         self._runs: dict[tuple[str, str], AnalysisRun] = {}
+        self._done: dict[tuple[str, str, str], set[str]] = {}
 
     def put(self, run: AnalysisRun) -> None:
         # Like the Dynamo table: counters belong to add_scanned/add_progress, not to put.
@@ -179,7 +182,11 @@ class InMemoryAnalysisRepository:
             }
         return run.scanned_bytes
 
-    def add_progress(self, project_id: str, run_id: str, stage: str) -> None:
+    def add_progress(self, project_id: str, run_id: str, stage: str, table: str) -> None:
+        done = self._done.setdefault((project_id, run_id, stage), set())
+        if table in done:
+            return
+        done.add(table)
         run = self._runs[(project_id, run_id)]
         setattr(run, f"{stage}_done", getattr(run, f"{stage}_done") + 1)
 
@@ -257,9 +264,16 @@ class DynamoAnalysisRepository:
         )
         return int(response["Attributes"]["scanned_bytes"])
 
-    def add_progress(self, project_id: str, run_id: str, stage: str) -> None:
-        self._table.update_item(
-            Key=self._key(project_id, run_id),
-            UpdateExpression=f"ADD {stage}_done :one",
-            ExpressionAttributeValues={":one": 1},
-        )
+    def add_progress(self, project_id: str, run_id: str, stage: str, table: str) -> None:
+        # The count and the tables counted move together, only for a table not counted
+        # yet: `{stage}_tables` is beside the count, which every release reads as before.
+        try:
+            self._table.update_item(
+                Key=self._key(project_id, run_id),
+                UpdateExpression=f"ADD {stage}_done :one, {stage}_tables :table",
+                ConditionExpression=f"NOT contains({stage}_tables, :id)",
+                ExpressionAttributeValues={":one": 1, ":table": {table}, ":id": table},
+            )
+        except ClientError as error:
+            if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
