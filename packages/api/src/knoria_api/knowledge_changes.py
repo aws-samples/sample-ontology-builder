@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from knoria_api.access import Role, require, require_whole_data
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.change_store import ChangeRepository, ChangeSet, new_change_set
+from knoria_api.errors import coded
 from knoria_api.knowledge import Knowledge
 from knoria_api.knowledge_store import load_snapshot, next_version, publish_version
 from knoria_api.projects import Repository as ProjectRepo
@@ -69,7 +70,9 @@ def impact_token(
 ) -> str:
     """The token of the impact of `changes` (with the waiting sets `applies`) on `version`
     of `project_id`: the same inputs give the same token, any other change or version
-    another."""
+    another. A staleness check ("you saw the impact of exactly this draft on exactly this
+    version"), not an authorization: a client can compute it without asking for the
+    impact. It stops a blind apply from the screen, nothing more."""
     canonical = json.dumps(
         {
             "project_id": project_id,
@@ -87,32 +90,24 @@ def impact_token(
 def _refuse_moved(project_id: str, body: ChangeInput, active_version: int) -> None:
     """Refuse a draft made on another version, or applied under an impact that is stale."""
     if body.base_version is not None and body.base_version != active_version:
-        raise HTTPException(
+        raise coded(
             409,
-            {
-                "code": "knowledge.base_moved",
-                "base_version": body.base_version,
-                "active_version": active_version,
-                "message": (
-                    f"버전 {body.base_version}에서 시작한 변경인데 지식은 지금 버전 "
-                    f"{active_version}입니다. 새 지식에서 다시 확인하세요."
-                ),
-            },
+            "knowledge.base_moved",
+            f"버전 {body.base_version}에서 시작한 변경인데 지식은 지금 버전 "
+            f"{active_version}입니다. 새 지식에서 다시 확인하세요.",
+            base_version=body.base_version,
+            active_version=active_version,
         )
     if (
         body.apply
         and body.impact_token is not None
         and body.impact_token != impact_token(project_id, active_version, body.changes)
     ):
-        raise HTTPException(
+        raise coded(
             409,
-            {
-                "code": "knowledge.impact_stale",
-                "active_version": active_version,
-                "message": (
-                    "확인한 영향이 지금 변경이나 지식과 맞지 않습니다. 영향을 다시 확인하세요."
-                ),
-            },
+            "knowledge.impact_stale",
+            "확인한 영향이 지금 변경이나 지식과 맞지 않습니다. 영향을 다시 확인하세요.",
+            active_version=active_version,
         )
 
 
