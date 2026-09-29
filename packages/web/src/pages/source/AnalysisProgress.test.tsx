@@ -98,7 +98,7 @@ test("a CSV source's import is the first step, its files the tiles", async () =>
   show(run({ status: 'succeeded' }), csv('importing', ['ready', 'importing', 'failed']));
   expect(await screen.findByText('가져오기 중 · 1/5단계')).toBeInTheDocument();
   expect(screen.getByText('1/3개 파일 · 실패 1개')).toBeInTheDocument();
-  const tiles = within(screen.getByRole('region', { name: '테이블' })).getAllByRole('listitem');
+  const tiles = within(screen.getByRole('region', { name: '파일' })).getAllByRole('listitem');
   expect(tiles.map((li) => li.dataset.state)).toEqual(['done', 'active', 'failed']);
 });
 

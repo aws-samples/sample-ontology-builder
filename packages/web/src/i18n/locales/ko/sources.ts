@@ -34,6 +34,14 @@ export default {
     summary: '요약 보기',
   },
   analysis: {
+    flow: {
+      label: '테이블이 지식이 되는 과정',
+      key: '한 칸이 테이블 하나입니다. 분석이 진행되면 오른쪽으로 옮겨 갑니다.',
+      catalog: '목록',
+      read: '읽음',
+      interpreted: '해석됨',
+      knowledge: '지식',
+    },
     overBudget: '예산보다 {{bytes}} 더 읽음 · 분석은 끝까지 진행합니다',
     runningStage: '{{stage}} 중 · {{step}}/{{steps}}단계',
     elapsed: '경과 {{time}}',

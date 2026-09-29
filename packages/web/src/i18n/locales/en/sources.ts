@@ -40,6 +40,14 @@ export default {
     summary: 'View summary',
   },
   analysis: {
+    flow: {
+      label: 'How the tables become knowledge',
+      key: 'Each square is one table; it moves right as the analysis goes on.',
+      catalog: 'Catalog',
+      read: 'Read',
+      interpreted: 'Interpreted',
+      knowledge: 'Knowledge',
+    },
     overBudget: '{{bytes}} over budget · the analysis still reads everything',
     runningStage: '{{stage}} · step {{step}} of {{steps}}',
     elapsed: '{{time}} elapsed',
