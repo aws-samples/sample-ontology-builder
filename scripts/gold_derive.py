@@ -52,7 +52,7 @@ class Price:
 # Assumed list prices: the Sonnet and Opus tiers' ($3/$15, $5/$25 per million). A model
 # not here is refused: its cost could not be kept under the ceiling.
 PRICES = {MODEL_A: Price(3.0, 15.0), MODEL_B: Price(5.0, 25.0)}
-MAX_TOKENS = 4000
+MAX_TOKENS = 8000
 # The counts of Bedrock's usage a call is priced by (it reports other fields besides:
 # totals, cache details as a list).
 USAGE = ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheWriteInputTokens")
@@ -221,6 +221,8 @@ def write(
     found = called or {}
     sql = (found.get("sql") or "").strip()
     problem = "" if called is not None else "no record_gold call"
+    if response.get("stopReason") == "max_tokens":
+        problem = f"cut at {MAX_TOKENS} output tokens"
     if found.get("answerable") and sql:
         try:
             read_only_tables(sql)
