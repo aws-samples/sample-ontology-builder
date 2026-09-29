@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="KNORIA_")
 
     auth_mode: Literal["cognito", "dev"] = "cognito"
+    # The secret CloudFront's API origin requests carry, checked by the Lambda entry point
+    # (lambda_handler): enforce refuses a request without it, report logs it, off neither.
+    origin_secret: str = ""
+    origin_check: Literal["off", "report", "enforce"] = "enforce"
     dev_sub: str = "dev-user"
     cognito_region: str = ""
     cognito_user_pool_id: str = ""

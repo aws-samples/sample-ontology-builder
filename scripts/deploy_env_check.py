@@ -59,6 +59,11 @@ def main() -> int:
         f"KNORIA_ERASE_REDRIVE: deployed {sweep},"
         f" local.env {os.environ.get('KNORIA_ERASE_REDRIVE', 'dry_run')}"
     )
+    # The API's origin check, said: enforce unless local.env (or the first deploy) says report.
+    print(
+        f"KNORIA_ORIGIN_CHECK: deployed {deployed.get('KNORIA_ORIGIN_CHECK', 'none')},"
+        f" this deploy {os.environ.get('KNORIA_ORIGIN_CHECK', 'enforce')}"
+    )
     for name in ("KNORIA_SPEC_ENGINE", "KNORIA_ALARM_EMAIL"):
         print(f"{name}: local.env {'set' if os.environ.get(name) else 'not set'}")
     if not problems:
