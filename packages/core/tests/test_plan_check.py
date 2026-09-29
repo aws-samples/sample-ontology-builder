@@ -682,6 +682,13 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
                 update={"metrics": [SHOP.metrics[0].model_copy(update={"status": "invalid"})]}
             ),
         ),
+        # A ratio whose denominator the knowledge does not hold (test_denominator_missing).
+        _refusal(
+            spec(measures=[Measure(metric="dw.orders.ordered", label="x")]),
+            SHOP.model_copy(
+                update={"metrics": [SHOP.metrics[0].model_copy(update={"divide_by": "dw.gone"})]}
+            ),
+        ),
         _refusal(
             spec(
                 measures=[amount()],

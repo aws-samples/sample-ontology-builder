@@ -27,6 +27,7 @@ from knoria_core.knowledge.concepts import uniqueness_candidates
 from knoria_core.knowledge.edit import EditError, check_denominator, check_metric
 from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
 from knoria_core.knowledge.sql import (
+    DenominatorMissing,
     JoinDayMismatch,
     LiteralError,
     condition,
@@ -106,7 +107,7 @@ def _verify(
             problems.append(f"{unseen['column']} = '{unseen['value']}'인 행이 최신 파티션에 없음")
     try:
         query(f"EXPLAIN {metric_sql(snapshot, metric)}")
-    except JoinDayMismatch as error:
+    except (JoinDayMismatch, DenominatorMissing) as error:
         problems.append(f"[{error.code}] {error}")
     except LiteralError as error:
         problems.append(f"필터 값이 컬럼 타입과 맞지 않음: {error}")
@@ -286,7 +287,16 @@ def verify_changed(
     # Each metric's SQL reads its table's rules: worked out once for each side.
     ruled, fresh_ruled = with_row_rules(snapshot), with_row_rules(fresh)
 
+    held = {m.id for m in snapshot.metrics}
+
     def check(metric: MetricKnowledge) -> MetricKnowledge:
+        if metric.divide_by is not None and metric.divide_by not in held:
+            # Whichever analysis verified it, its denominator is not in this knowledge
+            # (merged away): a figure of its numerator alone is no figure.
+            error = DenominatorMissing(metric.id, metric.divide_by)
+            return metric.model_copy(
+                update={"status": "invalid", "problems": [f"[{error.code}] {error}"]}
+            )
         if metric.table not in analysed or found.get(metric.id) == metric:
             return metric
         try:
