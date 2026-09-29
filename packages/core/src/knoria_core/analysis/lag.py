@@ -90,7 +90,8 @@ def measure_lags(
 ) -> KnowledgeSnapshot:
     """Every partitioned table's date lags, one query each (a snapshot's own dates are
     not events of its day: not measured). A query that fails leaves the table without
-    them: its periods are read as phase 1 reads them, and said so."""
+    them: its periods are read as phase 1 reads them, and said so. One the engine turned
+    away says so (unverified), for the previous version's lags to be held for it."""
     tables = []
     for table in snapshot.tables:
         pin = profiles[table.id].partition if table.id in profiles else None
@@ -107,6 +108,10 @@ def measure_lags(
             result = query(render(lag_query(table, recent)))
         except QueryFailed as error:
             log.warning("partition lag of %s not measured: %s", table.id, error)
+            if error.transient:
+                table = table.model_copy(
+                    update={"unverified": {**table.unverified, "partition_lag": str(error)[:300]}}
+                )
             tables.append(table)
             continue
         lags = measured(table, recent, list(result.rows[0])) if result.rows else {}

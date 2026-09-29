@@ -3350,6 +3350,14 @@
       "title": "Skipped Edits",
       "default": []
      },
+     "unverified": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Unverified",
+      "default": {}
+     },
      "candidate": {
       "type": "boolean",
       "title": "Candidate",
@@ -8431,6 +8439,17 @@
       "title": "Problems",
       "default": []
      },
+     "unverified": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Unverified"
+     },
      "proposed": {
       "anyOf": [
        {
@@ -10452,6 +10471,14 @@
       },
       "type": "object",
       "title": "Partition Lag",
+      "default": {}
+     },
+     "unverified": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Unverified",
       "default": {}
      }
     },

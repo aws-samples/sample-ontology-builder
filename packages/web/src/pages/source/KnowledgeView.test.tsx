@@ -370,3 +370,36 @@ test('a count opened lights what it counts on the map, and says so', async () =>
   await user.click(screen.getByRole('button', { name: '밝힌 것 지우기' }));
   expect(screen.queryByRole('status')).toBeNull();
 });
+
+test('a metric whose last check the engine turned away says its verdict is held, and why', async () => {
+  const user = userEvent.setup();
+  const held = { ...metric, unverified: 'TOO_MANY_REQUESTS: Rate exceeded' };
+  renderView('tables', { ...snapshot, metrics: [held] });
+  await user.click(await screen.findByRole('button', { name: '매출내역 · 사건' }));
+  await user.click(within(inspector()).getByRole('tab', { name: /지표/ }));
+  await user.click(within(inspector()).getByRole('button', { name: /^매출/, expanded: false }));
+
+  expect(
+    within(inspector()).getByText(/이전 판정을 유지합니다: TOO_MANY_REQUESTS: Rate exceeded/),
+  ).toBeInTheDocument();
+});
+
+test('a metric left invalid by a check the engine turned away says it in the reader language', async () => {
+  const user = userEvent.setup();
+  const invalid = {
+    ...metric,
+    status: 'invalid' as const,
+    problems: ['verify.unverified: TOO_MANY_REQUESTS'],
+    unverified: 'TOO_MANY_REQUESTS',
+  };
+  renderView('tables', { ...snapshot, metrics: [invalid] });
+  await user.click(await screen.findByRole('button', { name: '매출내역 · 사건' }));
+  await user.click(within(inspector()).getByRole('tab', { name: /지표/ }));
+  await user.click(within(inspector()).getByRole('button', { name: /^매출/, expanded: false }));
+
+  expect(
+    within(inspector()).getByText(
+      '사용 안 함: 일시 오류(엔진 부하)로 확인하지 못함: TOO_MANY_REQUESTS',
+    ),
+  ).toBeInTheDocument();
+});
