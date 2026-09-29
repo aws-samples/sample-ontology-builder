@@ -31,6 +31,7 @@ import argparse
 import hashlib
 import json
 import sys
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -332,47 +333,57 @@ def unruled(sql: str, columns: set[str]) -> str | None:
     return tree.sql(dialect="trino") if dropped else None
 
 
-def agree(args: argparse.Namespace) -> int:
-    sys.path.insert(0, str(ROOT / "scripts"))
-    from knoria_ops import deployed_function, invoke, load_deployed_settings
+class Warehouse:
+    """Where the project's data lives, read-only: the deployed worker's source_query, each
+    query bounded by `max_scanned_gib` and run once."""
 
-    from knoria_core.analysis.athena import QueryResult
-    from knoria_core.query.evaluate import compare_results, tie_query
+    def __init__(self, project: str, source: str, max_scanned_gib: float) -> None:
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from knoria_ops import deployed_function, invoke, load_deployed_settings
 
-    load_deployed_settings()
-    worker = deployed_function("AnalysisWorker")
+        load_deployed_settings()
+        self._invoke, self._worker = invoke, deployed_function("AnalysisWorker")
+        self.project, self.source = project, source
+        self.cap = int(max_scanned_gib * 1024**3)
+        self._ran: dict[str, Any] = {}
 
-    ran: dict[str, QueryResult | str] = {}
+    def run(self, sql: str) -> Any:
+        """The result, or why it did not run."""
+        from knoria_core.analysis.athena import QueryResult
 
-    def run(sql: str, source: str) -> QueryResult | str:
-        if sql not in ran:
-            ran[sql] = ask(sql, source)
-        return ran[sql]
+        if sql not in self._ran:
+            body = self._invoke(
+                self._worker,
+                {
+                    "action": "source_query",
+                    "project_id": self.project,
+                    "source_id": self.source,
+                    "sql": sql,
+                    # Every query bounded: stopped past this, as a question's SQL is.
+                    "max_scanned_bytes": self.cap,
+                },
+            )
+            self._ran[sql] = (
+                str(body["failed"])
+                if "failed" in body
+                else QueryResult(
+                    body["columns"],
+                    body["rows"],
+                    body["scanned_bytes"],
+                    types=tuple(body.get("types", ())),
+                )
+            )
+        return self._ran[sql]
 
-    def ask(sql: str, source: str) -> QueryResult | str:
-        body = invoke(
-            worker,
-            {
-                "action": "source_query",
-                "project_id": args.project,
-                "source_id": source,
-                "sql": sql,
-                # Every query bounded: stopped past this, as a question's SQL is.
-                "max_scanned_bytes": int(args.max_scanned_gib * 1024**3),
-            },
-        )
-        if "failed" in body:
-            return str(body["failed"])
-        return QueryResult(
-            body["columns"], body["rows"], body["scanned_bytes"], types=tuple(body.get("types", ()))
-        )
+    def _one_way(self, first: str, second: str) -> tuple[bool, str]:
+        from knoria_core.analysis.athena import QueryResult
+        from knoria_core.query.evaluate import compare_results, tie_query
 
-    def one_way(first: str, second: str) -> tuple[bool, str]:
-        found_a, found_b = run(first, args.source), run(second, args.source)
+        found_a, found_b = self.run(first), self.run(second)
         if isinstance(found_a, str) or isinstance(found_b, str):
             return False, f"did not run: {found_a if isinstance(found_a, str) else found_b}"[:300]
         ranked = tie_query(first)
-        ties = run(ranked, args.source) if ranked else None
+        ties = self.run(ranked) if ranked else None
         verdict = compare_results(
             found_a,
             found_b,
@@ -381,14 +392,18 @@ def agree(args: argparse.Namespace) -> int:
         )
         return verdict.match, verdict.reason
 
-    def compared(first: str, second: str) -> tuple[bool, str]:
+    def compared(self, first: str, second: str) -> tuple[bool, str]:
         """The same result either way round: an answer may hold columns beside the
         gold's (a code beside its name), and neither writer is the other's gold."""
-        same, why = one_way(first, second)
+        same, why = self._one_way(first, second)
         if same:
             return True, ""
-        back, _ = one_way(second, first)
+        back, _ = self._one_way(second, first)
         return back, "" if back else why
+
+
+def agree(args: argparse.Namespace) -> int:
+    compared = Warehouse(args.project, args.source, args.max_scanned_gib).compared
 
     # The rules the analysis applied and no person confirmed: writer B was not told them.
     unconfirmed: set[str] = set()
@@ -460,6 +475,84 @@ def agree(args: argparse.Namespace) -> int:
     return 0
 
 
+def resolve(args: argparse.Namespace) -> int:
+    """The eval's gold file: the agreed golds (derived:2-blind) and a reviewer's rulings
+    on the rest (reviewer:<name>), each ruling taking A's, B's, the builder's or its own
+    SQL. Every SQL a ruling writes is run once, and said to equal A or B or neither. A
+    second file reads the cases ruled on a rule no person confirmed without it (B's SQL):
+    the sensitivity of every figure to that rule."""
+
+    def lines(path: str | Path) -> list[dict[str, Any]]:
+        return [json.loads(x) for x in Path(path).read_text().splitlines() if x.strip()]
+
+    derived = {d["id"]: d for d in lines(args.derived)}
+    agreed = {g["id"]: g for g in lines(Path(args.agreed) / "gold.jsonl")}
+    builder = {c["id"]: c for c in lines(args.cases)}
+    rulings = {r["id"]: r for r in lines(args.rulings)}
+    warehouse = Warehouse(args.project, args.source, args.max_scanned_gib)
+    gold, norule, problems = [], [], []
+    for case_id, case in builder.items():
+        base = {
+            "id": case_id,
+            "question": case["question"],
+            "tags": case.get("tags", []),
+            **({"as_of": case["as_of"]} if case.get("as_of") else {}),
+        }
+        if case_id in agreed:
+            line = {**base, "gold_sql": agreed[case_id]["gold_sql"], "gold_by": "derived:2-blind"}
+            line["notes"] = agreed[case_id]["notes"]
+            gold.append(line)
+            norule.append(line)
+            continue
+        ruling = rulings.get(case_id)
+        if ruling is None:
+            problems.append(f"{case_id}: neither agreed nor ruled")
+            continue
+        both = derived.get(case_id, {"a": {"sql": ""}, "b": {"sql": ""}})
+        chosen = {
+            "A": both["a"]["sql"],
+            "B": both["b"]["sql"],
+            "builder": case.get("gold_sql", ""),
+            "sql": ruling.get("sql", ""),
+        }[ruling["take"]]
+        found = warehouse.run(chosen) if chosen else "no SQL"
+        if isinstance(found, str):
+            problems.append(f"{case_id}: the ruled gold did not run: {found[:200]}")
+            continue
+        said = ruling["reason"]
+        if ruling["take"] == "sql":
+            equals = [w for w, sql in (("A", both["a"]["sql"]), ("B", both["b"]["sql"])) if sql]
+            same = [w for w in equals if warehouse.compared(chosen, chosen_of(both, w))[0]]
+            said += f" (written by the reviewer; equals {' and '.join(same) or 'neither A nor B'})"
+        line = {**base, "gold_sql": chosen, "gold_by": f"reviewer:{args.reviewer}", "notes": said}
+        gold.append(line)
+        if ruling.get("rule_only"):
+            norule.append(
+                {
+                    **line,
+                    "gold_sql": both["b"]["sql"],
+                    "notes": "without the exclusion rule no person confirmed (B's)",
+                }
+            )
+        else:
+            norule.append(line)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    for name, found_lines in (("gold.jsonl", gold), ("gold-norule.jsonl", norule)):
+        (out / name).write_text(
+            "".join(json.dumps(g, ensure_ascii=False) + "\n" for g in found_lines)
+        )
+    levels = Counter(g["gold_by"] for g in gold)
+    print(f"gold {len(gold)} of {len(builder)}: {dict(levels)}")
+    for problem in problems:
+        print(problem)
+    return 1 if problems else 0
+
+
+def chosen_of(both: dict[str, Any], writer: str) -> str:
+    return str(both["a" if writer == "A" else "b"]["sql"])
+
+
 def main() -> int:
     from model_account import as_profile
 
@@ -486,8 +579,18 @@ def main() -> int:
     agreeing.add_argument("--cases", help="the builder's cases (JSONL with gold_sql) to check")
     agreeing.add_argument("--snapshot", help="the knowledge A read: its unconfirmed rules")
     agreeing.add_argument("--max-scanned-gib", type=float, default=20.0)
+    resolving = commands.add_parser("resolve")
+    resolving.add_argument("--derived", required=True)
+    resolving.add_argument("--agreed", required=True, help="agree's output directory")
+    resolving.add_argument("--cases", required=True, help="the eval's cases (JSONL)")
+    resolving.add_argument("--rulings", required=True, help="JSONL: id, take, sql, reason")
+    resolving.add_argument("--reviewer", required=True)
+    resolving.add_argument("--project", required=True)
+    resolving.add_argument("--source", required=True)
+    resolving.add_argument("--out", required=True)
+    resolving.add_argument("--max-scanned-gib", type=float, default=20.0)
     args = parser.parse_args()
-    return derive(args) if args.command == "derive" else agree(args)
+    return {"derive": derive, "agree": agree, "resolve": resolve}[args.command](args)
 
 
 if __name__ == "__main__":

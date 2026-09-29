@@ -220,3 +220,86 @@ def test_a_gold_without_the_rules_no_person_confirmed_leaves_out_each_condition_
         "SELECT SUM(n) FROM dw.t"
     )
     assert gold_derive.unruled("SELECT sum(n) FROM dw.t WHERE day = '1'", {"flag"}) is None
+
+
+def test_resolve_writes_each_case_s_gold_with_its_independence_and_a_rule_free_twin(
+    tmp_path, monkeypatch
+):
+    """Agreed golds are derived:2-blind; a ruling takes A's, B's, the builder's or its
+    own SQL (run once, and said to equal A or B or neither) as reviewer:<name>; a case
+    ruled on an unconfirmed rule has B's SQL in the rule-free file."""
+    import types
+
+    import duckdb
+    import sqlglot
+
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA dw; CREATE TABLE dw.t (k VARCHAR, n BIGINT, flag VARCHAR)")
+    db.executemany("INSERT INTO dw.t VALUES (?, ?, ?)", [("a", 1, None), ("b", 2, "Y")])
+
+    def invoke(_function, payload):
+        [duck] = sqlglot.transpile(payload["sql"], read="trino", write="duckdb")
+        try:
+            found = db.sql(duck)
+        except duckdb.Error as error:
+            return {"failed": str(error)}
+        rows = [[None if v is None else str(v) for v in row] for row in found.fetchall()]
+        return {"columns": [c[0] for c in found.description], "rows": rows, "scanned_bytes": 0}
+
+    ops = types.SimpleNamespace(
+        deployed_function=lambda _: "worker", invoke=invoke, load_deployed_settings=lambda: None
+    )
+    monkeypatch.setitem(sys.modules, "knoria_ops", ops)
+    ruled = "SELECT sum(n) FROM dw.t WHERE flag IS NULL OR flag <> 'Y'"
+
+    def write(path, rows):
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        return str(path)
+
+    def pair(i, a, b):
+        return {"id": i, "question": i, "a": {"sql": a}, "b": {"sql": b}}
+
+    agreed = tmp_path / "agreed"
+    agreed.mkdir()
+    write(agreed / "gold.jsonl", [{"id": "same", "gold_sql": "SELECT 1", "notes": "A/B agree"}])
+    args = SimpleNamespace(
+        derived=write(
+            tmp_path / "d.jsonl",
+            [
+                pair("rule", ruled, "SELECT sum(n) FROM dw.t"),
+                pair("own", "SELECT sum(n) FROM dw.t", "SELECT count(*) FROM dw.t"),
+            ],
+        ),
+        agreed=str(agreed),
+        cases=write(
+            tmp_path / "c.jsonl",
+            [{"id": i, "question": i, "tags": ["t"]} for i in ("same", "rule", "own", "left")],
+        ),
+        rulings=write(
+            tmp_path / "r.jsonl",
+            [
+                {"id": "rule", "take": "A", "reason": "the rule stands", "rule_only": True},
+                {"id": "own", "take": "sql", "sql": "SELECT max(n) + 1 FROM dw.t", "reason": "D2"},
+            ],
+        ),
+        reviewer="rev",
+        project="p",
+        source="s",
+        out=str(tmp_path / "out"),
+        max_scanned_gib=1.0,
+    )
+    assert gold_derive.resolve(args) == 1  # "left" is neither agreed nor ruled
+    out = tmp_path / "out"
+    gold = {g["id"]: g for g in map(json.loads, (out / "gold.jsonl").read_text().splitlines())}
+    assert {i: g["gold_by"] for i, g in gold.items()} == {
+        "same": "derived:2-blind",
+        "rule": "reviewer:rev",
+        "own": "reviewer:rev",
+    }
+    assert gold["rule"]["gold_sql"] == ruled and gold["rule"]["tags"] == ["t"]
+    assert gold["own"]["notes"].endswith("(written by the reviewer; equals A)")
+    twin = {
+        g["id"]: g for g in map(json.loads, (out / "gold-norule.jsonl").read_text().splitlines())
+    }
+    assert twin["rule"]["gold_sql"] == "SELECT sum(n) FROM dw.t"
+    assert twin["own"]["gold_sql"] == gold["own"]["gold_sql"]
