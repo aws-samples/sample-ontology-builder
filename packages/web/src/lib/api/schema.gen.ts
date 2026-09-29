@@ -1122,6 +1122,8 @@ export interface components {
              * @default []
              */
             semantics: components["schemas"]["MovementRead"][];
+            /** Semantics Budget Bytes */
+            semantics_budget_bytes?: number | null;
             /**
              * Candidate
              * @default false

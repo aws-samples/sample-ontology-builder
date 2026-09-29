@@ -148,7 +148,8 @@ class FakeWarehouse:
 
 
 class FakeSourceQueries:
-    """Athena where the source lives: every query succeeds and returns no rows."""
+    """Athena where the source lives: every query succeeds and returns no rows (`result`),
+    its scan billed to the run."""
 
     def __init__(self):
         self.sql: list[str] = []
@@ -159,6 +160,7 @@ class FakeSourceQueries:
         def query(sql):
             self.sql.append(sql)
             self.limits.append(max_scanned_bytes)
+            consume(self.result.scanned_bytes)  # billed to the run, as source_query does
             return self.result
 
         return query

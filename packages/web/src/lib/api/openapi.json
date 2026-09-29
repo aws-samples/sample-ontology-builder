@@ -3358,6 +3358,17 @@
       "title": "Semantics",
       "default": []
      },
+     "semantics_budget_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Semantics Budget Bytes"
+     },
      "candidate": {
       "type": "boolean",
       "title": "Candidate",
