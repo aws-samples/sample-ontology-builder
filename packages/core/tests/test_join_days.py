@@ -116,7 +116,7 @@ def test_days_written_alike_still_join_on_each_day():
     assert sorted(run(same, BY_COUNTRY, rows)) == [("KR", 1.0), ("US", 10.0)]
 
 
-def test_a_rule_through_such_a_join_is_refused_and_its_table_not_offered_to_sql():
+def test_a_rule_through_such_a_join_is_refused_and_its_table_not_offered_to_sql(caplog):
     """A user flagged as a test account: the rule reaches the sale through the join. Its
     days not written alike, the rule could leave nothing out: the compiler refuses, the
     catalog for the SQL the model writes leaves the table out, and the metric is not
@@ -138,7 +138,12 @@ def test_a_rule_through_such_a_join_is_refused_and_its_table_not_offered_to_sql(
     )
     with pytest.raises(CompileError, match=r"\[join\.day_form\]"):
         compile_spec(flagged, total)
-    assert "dw.sales" not in {t["table"] for t in catalog(flagged)["tables"]}
+    with caplog.at_level("WARNING", logger="knoria_core.query.direct"):
+        offered = {t["table"] for t in catalog(flagged)["tables"]}
+    assert "dw.sales" not in offered
+    # Left out with its code, the table and the join (no values): explained and counted.
+    [said] = [r.getMessage() for r in caplog.records if "join.day_form" in r.getMessage()]
+    assert said == f"join.day_form table=dw.sales join={TO_USER.id}"
     [checked] = verify_metrics(flagged, lambda _sql: None).metrics
     assert checked.status == "invalid" and any("join.day_form" in p for p in checked.problems)
 
