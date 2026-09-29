@@ -11,19 +11,29 @@ What it cannot hold: columns (Athena reads a table's files whole; a denied colum
 the firewall's), and sources Glue and S3 do not guard (a JDBC database, a connector).
 
 Its size: AWS takes at most POLICY_MOST characters of it. Tables are listed one by one,
-collapsed to a database's `*` only where every table the knowledge knows in it is
-readable, and their data's places to the folder they share only where no table under it
-is not readable (Athena reads S3 for a Glue table alone, so a file under it no table
-names is read by no query); a policy that still does not fit is refused, never widened.
+collapsed to a database's `*` only where every table the last capture found in it is
+readable and that capture is fresh (FRESH_FOR), and their data's places to the folder
+they share only where no table under it is not readable (Athena reads S3 for a Glue
+table alone, so a file under it no table names is read by no query); a policy that
+still does not fit is refused, never widened.
+
+The collapse's gap: a table made in the database after the capture is readable under
+its `*` until the next capture. There the firewall is the wall: the SQL a question runs
+(compiled, or written by a model over the catalog) names the knowledge's tables alone,
+and guard_sql refuses any other.
 """
 
 import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from urllib.parse import urlparse
 
 # The most characters of an inline session policy AWS takes (sts:AssumeRole, Policy).
 POLICY_MOST = 2048
+# A capture younger than this is taken as Glue's list of a database's tables for a `*`;
+# an older one is not, and its tables are named one by one.
+FRESH_FOR = timedelta(days=7)
 _GLUE_READ = ["glue:GetDatabase", "glue:GetTable", "glue:GetTables", "glue:GetPartitions"]
 _ATHENA = [
     "athena:StartQueryExecution",
@@ -73,6 +83,8 @@ def session_policy(
     output_location: str,
     readable: Iterable[str],
     known: Iterable[Located],
+    captured_at: datetime | None = None,
+    now: datetime | None = None,
 ) -> str:
     """The policy, as the characters sent; PolicyRefused when it cannot be written within
     POLICY_MOST, or a readable table's data has no known place."""
@@ -84,10 +96,11 @@ def session_policy(
     by_database: dict[str, list[str]] = {}
     for table_id in wanted:
         by_database.setdefault(tables[table_id].database, []).append(table_id)
+    fresh = captured_at is not None and (now or datetime.now(UTC)) - captured_at < FRESH_FOR
     glue_tables: list[str] = []
     for database, ids in sorted(by_database.items()):
         every = {t.id for t in tables.values() if t.database == database}
-        if every <= set(ids):
+        if fresh and every <= set(ids):
             glue_tables.append(f"{glue}:table/{database}/*")  # every table it holds is readable
         else:
             glue_tables += [f"{glue}:table/{database}/{tables[i].name}" for i in ids]

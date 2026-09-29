@@ -3,10 +3,11 @@
 and is refused, never widened, past the size AWS takes."""
 
 import json
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from knoria_core.sources.scope_policy import Located, PolicyRefused, session_policy
+from knoria_core.sources.scope_policy import FRESH_FOR, Located, PolicyRefused, session_policy
 
 KNOWN = [
     Located("sales", "orders", "s3://lake/sales/orders/"),
@@ -15,7 +16,10 @@ KNOWN = [
 ]
 
 
-def policy(readable, known=KNOWN):
+NOW = datetime.now(UTC)
+
+
+def policy(readable, known=KNOWN, captured_at=NOW):
     return json.loads(
         session_policy(
             account="123456789012",
@@ -24,6 +28,8 @@ def policy(readable, known=KNOWN):
             output_location="s3://results/athena/",
             readable=readable,
             known=known,
+            captured_at=captured_at,
+            now=NOW,
         )
     )
 
@@ -90,3 +96,16 @@ def test_a_readable_table_with_no_known_place_is_refused():
     with pytest.raises(PolicyRefused) as refused:
         policy({"x.y"}, [Located("x", "y", "")])
     assert refused.value.code == "scope.location_unknown"
+
+
+def test_a_database_is_not_collapsed_on_a_capture_too_old_to_be_its_whole_list():
+    stale = policy(
+        {"sales.orders", "sales.refunds"}, captured_at=NOW - FRESH_FOR - timedelta(hours=1)
+    )
+    glue = resources(stale, "glue:GetTable")
+    assert f"{GLUE}:table/sales/*" not in glue
+    assert {f"{GLUE}:table/sales/orders", f"{GLUE}:table/sales/refunds"} <= set(glue)
+    # With no capture time, none either.
+    assert f"{GLUE}:table/sales/*" not in resources(
+        policy({"sales.orders", "sales.refunds"}, captured_at=None), "glue:GetTable"
+    )
