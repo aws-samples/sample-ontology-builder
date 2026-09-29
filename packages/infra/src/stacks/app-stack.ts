@@ -50,6 +50,7 @@ import {
 } from 'aws-cdk-lib/aws-bedrockagentcore';
 import { SubnetType, type ISecurityGroup, type IVpc } from 'aws-cdk-lib/aws-ec2';
 import { BlockPublicAccess, Bucket, BucketEncryption, type IBucket } from 'aws-cdk-lib/aws-s3';
+import { Secret } from 'aws-cdk-lib/aws-secretsmanager';
 import { BucketDeployment, Source } from 'aws-cdk-lib/aws-s3-deployment';
 import type { Construct } from 'constructs';
 import { Monitoring } from '../constructs/monitoring.js';
@@ -88,6 +89,12 @@ export interface AppStackProps extends StackProps {
   eraseRedrive?: 'off' | 'dry_run' | 'on';
   /** Where alarms are emailed; none: they go to the topic only. */
   alarmEmail?: string;
+  /**
+   * What the API does with a request that did not come through CloudFront (no origin
+   * secret): refuses it (enforce, the default), answers and logs it (report: the first
+   * deploy, while CloudFront and the function take the secret in either order), or nothing.
+   */
+  originCheck?: 'off' | 'report' | 'enforce';
   /** Bedrock model (inference profile) used by analysis. */
   llmModelId: string;
   graph: {
@@ -178,6 +185,9 @@ export class AppStack extends Stack {
       uvPackage: 'knoria-api',
       handler: 'knoria_api.lambda_handler.handler',
       logGroup: apiLogs,
+      // Its own share of the account's concurrency: a flood of API calls neither starves
+      // the worker's analyses and questions nor grows past it.
+      reservedConcurrentExecutions: 100,
     });
     const apiRole = apiFunction.role!;
     for (const role of [apiRole, workerRole]) {
@@ -683,6 +693,18 @@ export class AppStack extends Stack {
       ],
     });
 
+    // Only CloudFront reaches the API: its origin requests carry this secret, which the
+    // API's entry point checks, so the execute-api address alone (past the web ACL) is
+    // refused. Both take it at deploy time as a dynamic reference: no template holds it.
+    const originVerify = new Secret(this, 'OriginVerify', {
+      description:
+        'Knoria: the header CloudFront sends the API, proving the request came through it',
+      generateSecretString: { passwordLength: 48, excludePunctuation: true },
+    });
+    const originSecret = originVerify.secretValue.unsafeUnwrap();
+    apiFunction.addEnvironment('KNORIA_ORIGIN_SECRET', originSecret);
+    apiFunction.addEnvironment('KNORIA_ORIGIN_CHECK', props.originCheck ?? 'enforce');
+
     const httpApi = new HttpApi(this, 'HttpApi', {
       defaultIntegration: new HttpLambdaIntegration('Api', apiFunction),
     });
@@ -711,7 +733,9 @@ export class AppStack extends Stack {
       },
       additionalBehaviors: {
         '/api/*': {
-          origin: new HttpOrigin(`${httpApi.apiId}.execute-api.${this.region}.amazonaws.com`),
+          origin: new HttpOrigin(`${httpApi.apiId}.execute-api.${this.region}.amazonaws.com`, {
+            customHeaders: { 'x-knoria-origin': originSecret },
+          }),
           viewerProtocolPolicy: ViewerProtocolPolicy.HTTPS_ONLY,
           allowedMethods: AllowedMethods.ALLOW_ALL,
           cachePolicy: CachePolicy.CACHING_DISABLED,

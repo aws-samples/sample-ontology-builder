@@ -407,6 +407,37 @@ describe('app', () => {
     });
   });
 
+  test('only CloudFront reaches the API: its origin carries a secret the API checks, and the API has a concurrency of its own', () => {
+    const [secretId] = Object.keys(app.findResources('AWS::SecretsManager::Secret'));
+    expect(secretId).toMatch(/^OriginVerify/);
+    const resolved = {
+      'Fn::Join': ['', ['{{resolve:secretsmanager:', { Ref: secretId }, Match.anyValue()]],
+    };
+    const [distribution] = Object.values(app.findResources('AWS::CloudFront::Distribution'));
+    const origins = distribution.Properties.DistributionConfig.Origins;
+    const api = origins.filter((o: { OriginCustomHeaders?: unknown[] }) => o.OriginCustomHeaders);
+    expect(api).toHaveLength(1); // the API's alone: not the site's, not the steward's
+    expect(api[0].OriginCustomHeaders).toEqual([
+      { HeaderName: 'x-knoria-origin', HeaderValue: expect.anything() },
+    ]);
+    app.hasResourceProperties('AWS::Lambda::Function', {
+      Handler: 'knoria_api.lambda_handler.handler',
+      ReservedConcurrentExecutions: 100,
+      Environment: {
+        Variables: Match.objectLike({
+          KNORIA_ORIGIN_SECRET: Match.objectLike(resolved),
+          KNORIA_ORIGIN_CHECK: 'enforce',
+        }),
+      },
+    });
+    const worker = Object.values(app.findResources('AWS::Lambda::Function')).find(
+      (f) => f.Properties.Handler === 'knoria_api.workers.analysis_worker.handler',
+    );
+    expect(Object.keys(worker!.Properties.Environment.Variables)).not.toContain(
+      'KNORIA_ORIGIN_SECRET',
+    );
+  });
+
   test('failures are alarmed, functions traced and runs logged', () => {
     const alarms = Object.values(app.findResources('AWS::CloudWatch::Alarm'));
     // Errors and throttles of five functions, three kinds of run, the API's 5xx.
