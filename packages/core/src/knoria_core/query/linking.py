@@ -1,0 +1,166 @@
+"""Schema linking: which of the knowledge's tables a question is about, so that a path
+past its target (trim.py) is sent those in full and the rest as one line each.
+
+A table is found by its document: its label and description, its columns' labels,
+synonyms and category values, its metrics' labels, synonyms and descriptions, the code
+names its columns hold, the terms that point at it. The question and the documents are
+cut into the same tokens (Hangul as character pairs, as the verified examples are met,
+the rest as words and their snake_case parts) and ranked by BM25. What is sent is the
+knowledge restricted to the tables chosen and what they need beside them (expanded):
+the dimension tables they join to, the tables their code lists and denominators are on,
+the tables a term the question names points at.
+
+Every function reads the snapshot it is given: a person's is their view already
+(firewall.visible), so nothing here names a table they may not see.
+"""
+
+import math
+import re
+from collections import Counter
+from collections.abc import Iterable
+
+from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
+
+_HANGUL_RUN = re.compile(r"[가-힣]+")
+_WORD = re.compile(r"[a-z0-9]+")
+# Columns whose values are categories a question names (a platform, a country), not ids
+# or amounts.
+_CATEGORY_ROLES = {"dimension", "code", "attribute"}
+# Tables a chosen one joins to that are sent beside it: what a breakdown names.
+_BESIDE_ROLES = {"dimension", "dictionary"}
+# BM25's usual constants.
+_K1 = 1.2
+_B = 0.75
+
+
+def tokens(text: str) -> list[str]:
+    """Hangul runs as their character pairs (a lone character as itself), other text as
+    lowercase words and, for snake_case, the word and its parts."""
+    lowered = text.lower()
+    found: list[str] = []
+    for run in _HANGUL_RUN.findall(lowered):
+        found += [run] if len(run) == 1 else [run[i : i + 2] for i in range(len(run) - 1)]
+    for word in re.findall(r"[a-z0-9_]+", lowered):
+        parts = _WORD.findall(word)
+        found += parts if len(parts) == 1 else [word, *parts]
+    return found
+
+
+def _texts_of(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> Iterable[str]:
+    yield table.id
+    yield table.label
+    yield table.description
+    yield table.grain
+    codes = {d.id: d for d in snapshot.code_domains}
+    for c in table.columns:
+        yield c.name
+        yield c.label
+        yield from c.synonyms
+        if c.role in _CATEGORY_ROLES:
+            yield from c.values
+        if c.code_domain in codes:
+            yield from codes[c.code_domain].values.values()
+    for m in snapshot.metrics:
+        if m.table == table.id and m.status == "valid":
+            yield m.name
+            yield m.label
+            yield from m.synonyms
+            yield m.description
+    for t in snapshot.terms:
+        if any(r.table == table.id for r in t.refers):
+            yield t.term
+            yield t.meaning
+            yield from t.synonyms
+
+
+def documents(snapshot: KnowledgeSnapshot) -> dict[str, list[str]]:
+    """Each table's tokens, by table id."""
+    return {t.id: tokens(" ".join(x for x in _texts_of(snapshot, t) if x)) for t in snapshot.tables}
+
+
+class Bm25:
+    """The tables ranked for a question by BM25 over their documents."""
+
+    def __init__(self, docs: dict[str, list[str]]) -> None:
+        self.ids = list(docs)
+        self.counts = {i: Counter(d) for i, d in docs.items()}
+        self.lengths = {i: len(d) for i, d in docs.items()}
+        self.average = sum(self.lengths.values()) / len(docs) if docs else 0.0
+        having: Counter[str] = Counter()
+        for counted in self.counts.values():
+            having.update(counted.keys())
+        n = len(docs)
+        self.idf = {t: math.log(1 + (n - k + 0.5) / (k + 0.5)) for t, k in having.items()}
+
+    def rank(self, question: str) -> list[tuple[str, float]]:
+        asked = set(tokens(question))
+        scored = []
+        for i in self.ids:
+            counted, length = self.counts[i], self.lengths[i]
+            score = 0.0
+            for t in asked:
+                f = counted.get(t, 0)
+                if f:
+                    norm = f + _K1 * (1 - _B + _B * length / (self.average or 1))
+                    score += self.idf[t] * f * (_K1 + 1) / norm
+            scored.append((i, score))
+        # Ties in the order the knowledge lists the tables: the same for the same question.
+        return sorted(scored, key=lambda s: -s[1])
+
+
+def expanded(snapshot: KnowledgeSnapshot, chosen: Iterable[str], question: str = "") -> set[str]:
+    """The tables chosen and what a question over them needs beside them."""
+    ids = set(chosen)
+    roles = {t.id: t.role for t in snapshot.tables}
+    beside = {
+        j.parent_table
+        for j in snapshot.joins
+        if j.child_table in ids and roles.get(j.parent_table) in _BESIDE_ROLES
+    }
+    codes = {d.id: d.table for d in snapshot.code_domains}
+    kept = [t for t in snapshot.tables if t.id in ids]
+    beside |= {codes[c.code_domain] for t in kept for c in t.columns if c.code_domain in codes}
+    metrics = {m.id: m for m in snapshot.metrics}
+    beside |= {
+        metrics[m.divide_by].table
+        for m in snapshot.metrics
+        if m.table in ids and m.divide_by in metrics
+    }
+    asked = question.lower()
+    for term in snapshot.terms:
+        if any(w and w.lower() in asked for w in (term.term, *term.synonyms)):
+            beside |= {r.table for r in term.refers if r.table}
+    return (ids | beside) & set(roles)
+
+
+def restricted(snapshot: KnowledgeSnapshot, ids: Iterable[str]) -> KnowledgeSnapshot:
+    """The knowledge about the tables `ids` alone: their joins and pairs among them, their
+    metrics, the code lists their columns use, the terms that point only at them."""
+    keep = set(ids)
+    used_codes = {
+        c.code_domain for t in snapshot.tables if t.id in keep for c in t.columns if c.code_domain
+    }
+
+    def both(a: str, b: str) -> bool:
+        return a in keep and b in keep
+
+    return snapshot.model_copy(
+        update={
+            "tables": [t for t in snapshot.tables if t.id in keep],
+            "joins": [j for j in snapshot.joins if both(j.child_table, j.parent_table)],
+            "shared_axes": [a for a in snapshot.shared_axes if both(a.table, a.other_table)],
+            "shared_domains": [d for d in snapshot.shared_domains if both(d.table, d.other_table)],
+            "unconfirmed_pairs": [
+                d for d in snapshot.unconfirmed_pairs if both(d.table, d.other_table)
+            ],
+            "code_domains": [
+                d for d in snapshot.code_domains if d.id in used_codes or d.table in keep
+            ],
+            "metrics": [m for m in snapshot.metrics if m.table in keep],
+            "terms": [
+                t
+                for t in snapshot.terms
+                if all(r.table is None or r.table in keep for r in t.refers)
+            ],
+        }
+    )
