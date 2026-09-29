@@ -128,6 +128,11 @@ def name_column(profile: TableProfile, key: str, condition_columns: set[str]) ->
     return label_column(profile.model_copy(update={"columns": fitting}), key, condition_columns)
 
 
+def join_id(rel: Relationship) -> str:
+    """A join's id: its tables and child columns, the same for the same join each analysis."""
+    return f"{rel.child_table}->{rel.parent_table}:" + "+".join(p.child for p in rel.pairs)
+
+
 def assemble(
     *,
     project_id: str,
@@ -155,7 +160,7 @@ def assemble(
         conditions = [(c.column, c.value) for c in rel.parent_conditions]
         joins.append(
             JoinKnowledge(
-                id=f"{rel.child_table}->{rel.parent_table}:" + "+".join(p.child for p in rel.pairs),
+                id=join_id(rel),
                 child_table=rel.child_table,
                 parent_table=rel.parent_table,
                 pairs=[(p.child, p.parent) for p in rel.pairs],
@@ -321,6 +326,18 @@ def assemble(
                 )
             )
 
+    # A relationship whose measuring the engine turned away is no verdict: its child table
+    # says so, and the previous version's join holds (verify.carry_unverified).
+    turned_away: dict[str, dict[str, str]] = {}
+    for rel in relationships:
+        if rel.status == "unverified":
+            turned_away.setdefault(rel.child_table, {})[f"join:{join_id(rel)}"] = rel.error
+    tables = [
+        t.model_copy(update={"unverified": {**t.unverified, **turned_away[t.id]}})
+        if t.id in turned_away
+        else t
+        for t in tables
+    ]
     return KnowledgeSnapshot(
         project_id=project_id,
         version=version,

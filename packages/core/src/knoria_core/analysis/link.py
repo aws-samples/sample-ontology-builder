@@ -482,7 +482,8 @@ class Relationship(BaseModel):
     evidence: list[Evidence]
     # A dictionary table holding many code groups joins within one group only.
     parent_conditions: list[Condition] = []
-    status: Literal["join", "shared_domain", "unmeasured", "failed"] = "unmeasured"
+    # unverified: its measuring the engine turned away (QueryFailed.transient), no verdict.
+    status: Literal["join", "shared_domain", "unmeasured", "failed", "unverified"] = "unmeasured"
     cardinality: Literal["N:1", "1:1", "N:M", "unknown"] = "unknown"
     inner_safe: bool | None = None
     measurement: Measurement | None = None
@@ -1776,7 +1777,8 @@ def discover(
             try:
                 values = [int(v or 0) for v in ask(sql).rows[0]]
             except QueryFailed as error:
-                rel.status, rel.error = "failed", str(error)[:500]
+                rel.status = "unverified" if error.transient else "failed"
+                rel.error = str(error)[:500]
                 return
             measure_one(rel, values)
 
@@ -1784,8 +1786,8 @@ def discover(
             """Every relationship measured: those of one parent key together, up to
             FANOUT_BATCH in a query, the parent read once. A batch that fails:
             - transient (the source's quota or capacity): asked again as it was, after a
-              wait (ask); still turned away, each of its relationships fails with that
-              refusal, rather than sending the engine more queries;
+              wait (ask); still turned away, each of its relationships is unverified with
+              that refusal (no verdict), rather than sending the engine more queries;
             - too long for Athena (QUERY_BYTES), or failed for itself (a type, memory,
               the time it took): measured in halves, each half the same way;
             - one relationship alone: its own query, failing with its own error."""
@@ -1817,7 +1819,7 @@ def discover(
                 except QueryFailed as error:
                     if error.transient:
                         for rel in batch:
-                            rel.status, rel.error = "failed", str(error)[:500]
+                            rel.status, rel.error = "unverified", str(error)[:500]
                     else:
                         halves(batch)
                     return

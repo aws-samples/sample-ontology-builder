@@ -172,3 +172,87 @@ def test_a_first_analysis_holds_nothing_and_the_run_counts_what_was_turned_away(
     assert carry_unverified(fresh, None) == fresh
     assert unverified_counts(fresh, {"dw.sales"}) == {"metrics": 1, "key": 1}
     assert unverified_counts(fresh, {"dw.other"}) == {}
+
+
+# Joins: a relationship whose measuring the engine turned away is no verdict either.
+
+
+def users():
+    return table("dw.users", [column("user_id", "string", "identifier")], rows=10)
+
+
+def orders(*names):
+    return table(
+        "dw.orders",
+        [column(n, "string", "identifier") for n in names] or [column("user_id", "string")],
+        rows=100,
+    )
+
+
+def joined():
+    from test_query_semantics import join
+
+    found = join("dw.orders", "dw.users", ("user_id", "user_id"))
+    return found.model_copy(update={"id": "dw.orders->dw.users:user_id"})
+
+
+def test_a_relationship_turned_away_is_said_on_its_child_table_not_failed():
+    from datetime import UTC, datetime
+
+    from knoria_core.analysis.link import Pair, Relationship
+    from knoria_core.knowledge.assemble import assemble
+    from knoria_core.sources.catalog import Catalog, Column, Table
+
+    tables = [
+        Table(database="dw", name=n, columns=[Column(name="user_id", type="string")])
+        for n in ("orders", "users")
+    ]
+    turned_away = Relationship(
+        child_table="dw.orders",
+        parent_table="dw.users",
+        pairs=[Pair(child="user_id", parent="user_id")],
+        evidence=[],
+        status="unverified",
+        error=str(BUSY),
+    )
+    fresh = assemble(
+        project_id="p",
+        version=1,
+        source_id="s",
+        run_id="r",
+        catalog=Catalog(captured_at=datetime.now(UTC), databases=["dw"], tables=tables),
+        profiles={},
+        relationships=[turned_away],
+        interpretations={},
+    )
+
+    child = next(t for t in fresh.tables if t.id == "dw.orders")
+    assert child.unverified == {"join:dw.orders->dw.users:user_id": str(BUSY)}
+    assert fresh.joins == []
+
+
+def test_a_join_turned_away_holds_the_previous_version_s_join():
+    previous = snapshot([orders("user_id"), users()], joins=[joined()])
+    fresh = snapshot(
+        [
+            orders("user_id").model_copy(update={"unverified": {f"join:{joined().id}": "busy"}}),
+            users(),
+        ]
+    )
+
+    held = carry_unverified(fresh, previous)
+
+    assert [j.id for j in held.joins] == [joined().id]
+    assert unverified_counts(held, {"dw.orders"}) == {"joins": 1}
+
+
+def test_a_join_whose_columns_are_gone_holds_nothing():
+    previous = snapshot([orders("user_id"), users()], joins=[joined()])
+    fresh = snapshot(
+        [
+            orders("buyer_id").model_copy(update={"unverified": {f"join:{joined().id}": "busy"}}),
+            users(),
+        ]
+    )
+
+    assert carry_unverified(fresh, previous).joins == []

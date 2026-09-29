@@ -163,7 +163,8 @@ class TableKnowledge(Persisted):
     partition_lag: dict[str, PartitionLag] = {}
     # What the last analysis could not count because the engine turned its query away
     # (athena QueryFailed.transient), each by why: "key", "unique_sets",
-    # "partition_lag", "exclusion:<column>". Each holds the previous version's finding
+    # "partition_lag", "exclusion:<column>", "join:<join id>" (a join from this table).
+    # Each holds the previous version's finding
     # (verify.carry_unverified) until the next analysis counts it.
     unverified: dict[str, str] = {}
 
