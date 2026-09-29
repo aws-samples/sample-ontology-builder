@@ -97,6 +97,9 @@ class Segment(BaseModel):
     blocks: list[Block] = []
     image_key: str | None = None
     analysis: PageAnalysis | None = None
+    # Its text is yet to be read from its image (a scanned page): read once, on its own
+    # (document_pipeline.read_page), and kept for every analysis after.
+    unread: bool = False
 
 
 class Evidence(BaseModel):

@@ -19,6 +19,7 @@ from typing import Any, Protocol
 
 import boto3
 from botocore.config import Config
+from botocore.exceptions import ClientError
 
 from knoria_api import lambdas
 from knoria_api.analysis import QueryFactory, source_query
@@ -80,6 +81,9 @@ log = logging.getLogger(__name__)
 BATCH_CHARS = 14_000
 BATCH_SEGMENTS = 8
 READ_WORKERS = 8
+# The most pages (segments) a document may have: past it, it is refused by its code
+# before any page is read.
+MOST_PAGES = 300
 EXTRACT_WORKERS = 8
 
 READ_PROMPT = """이 페이지 이미지에 쓰인 글을 빠짐없이, 쓰인 그대로 옮겨 적어라.
@@ -244,26 +248,62 @@ class DocumentPipeline:
             document.name, document.media_type, self.files.read(original_key(document))
         )
         segments = list(prepared.segments)
+        if len(segments) > MOST_PAGES:
+            raise UnsupportedDocument(
+                f"[document.too_many_pages] 쪽이 너무 많습니다({len(segments)}쪽). "
+                f"최대 {MOST_PAGES}쪽까지 분석합니다."
+            )
         for index, image in prepared.images.items():
             key = page_key(document.project_id, document.id, index)
             self.files.write(key, image, "image/png")
             segments[index] = segments[index].model_copy(update={"image_key": key})
-        # A page without a text layer: its words read by the vision model, where its lines
-        # are found by OCR, the two paired line by line.
-        read = self.read_fn or read_with_bedrock(self.model_id)
-
-        def read_page(index: int) -> Segment:
-            segment = segments[index]
-            detected = self.ocr_fn(segment.image_key or "") if self.ocr_fn else []
-            text = read(prepared.images[index], "\n".join(line for _, line in detected))
-            return segment.model_copy(update={"text": text, "blocks": align(text, detected)})
-
-        with ThreadPoolExecutor(max_workers=READ_WORKERS) as pool:
-            for segment in pool.map(read_page, prepared.unread):
-                segments[segment.index] = segment
+        unread = set(prepared.unread)
         for segment in segments:
+            if segment.index in unread:
+                kept = self._segment(document, segment.index)
+                if kept is not None and not kept.unread and kept.text:
+                    continue  # read before: the file does not change, nor its text
+                segment = segment.model_copy(update={"unread": True})
             save_segment(self.files, document.project_id, document.id, segment)
-        version = (document.analysis_version or 0) + 1
+        return {
+            "project_id": document.project_id,
+            "document_id": document.id,
+            "version": (document.analysis_version or 0) + 1,
+            "unread": [i for i in sorted(unread) if (s := self._segment(document, i)) and s.unread],
+            "segments": len(segments),
+        }
+
+    def _segment(self, document: Document, index: int) -> Segment | None:
+        try:
+            return load_segment(self.files, document.project_id, document.id, index)
+        except KeyError, FileNotFoundError, ClientError:
+            return None
+
+    def read_page(self, event: dict[str, Any]) -> dict[str, Any]:
+        """One page without a text layer, its words read by the vision model where OCR
+        found its lines, the two paired line by line. A page read already is not read
+        again: asked twice, or a run cut short and asked again, goes on from there."""
+        document = self._document(event)
+        segment = load_segment(self.files, document.project_id, document.id, event["index"])
+        if not segment.unread:
+            return {"index": segment.index, "read": False}
+        read = self.read_fn or read_with_bedrock(self.model_id)
+        detected = self.ocr_fn(segment.image_key or "") if self.ocr_fn else []
+        image = self.files.read(segment.image_key) if segment.image_key else b""
+        text = read(image, "\n".join(line for _, line in detected))
+        done = segment.model_copy(
+            update={"text": text, "blocks": align(text, detected), "unread": False}
+        )
+        save_segment(self.files, document.project_id, document.id, done)
+        return {"index": segment.index, "read": True}
+
+    def batches(self, event: dict[str, Any]) -> dict[str, Any]:
+        """Its segments, every page read, cut into the batches the extraction reads."""
+        document = self._document(event)
+        segments = [
+            load_segment(self.files, document.project_id, document.id, i)
+            for i in range(event["segments"])
+        ]
         self.documents.put(
             document.model_copy(
                 update={"stage": "extract", "segments": len(segments), "extracted": 0}
@@ -272,7 +312,7 @@ class DocumentPipeline:
         return {
             "project_id": document.project_id,
             "document_id": document.id,
-            "version": version,
+            "version": event["version"],
             "batches": [
                 {"number": n, "segments": b} for n, b in enumerate(batches(segments), start=1)
             ],
@@ -545,9 +585,13 @@ class DocumentPipeline:
         ids = {"project_id": document.project_id, "document_id": document.id}
         try:
             prepared = self.prepare(ids)
+            # As the state machine's ReadPages, one page an item.
+            with ThreadPoolExecutor(max_workers=READ_WORKERS) as pool:
+                list(pool.map(lambda i: self.read_page({**ids, "index": i}), prepared["unread"]))
+            cut = self.batches({**ids, **prepared})
             with ThreadPoolExecutor(max_workers=EXTRACT_WORKERS) as pool:
-                list(pool.map(lambda b: self._each({**prepared, **b}), prepared["batches"]))
-            self.publish(prepared)
+                list(pool.map(lambda b: self._each({**cut, **b}), cut["batches"]))
+            self.publish(cut)
         except Exception as error:
             log.exception("run failed")
             self.fail({**ids, "error": {"Cause": str(error)}})
