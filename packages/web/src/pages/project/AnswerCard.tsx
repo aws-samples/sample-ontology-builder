@@ -17,7 +17,9 @@ import i18n from '../../i18n';
 import { Dialog } from '../../components/Dialog';
 import { SqlView } from '../../components/SqlView';
 import { formatBytes } from '../../lib/analyses';
-import { compactKo, fullKo, toNumber } from '../../lib/format';
+import { measureReadings } from '../../lib/answer-values';
+import { compactKo, fullKo, toNumber, type Reading } from '../../lib/format';
+import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { sayNote } from '../../lib/notes';
 import type {
   Answer,
@@ -55,24 +57,92 @@ function timeText(value: string | null, grain: string | null | undefined): strin
   return i18n.t('project:answer.day', { m: Number(m), d: Number(d) });
 }
 
-function LineChart({ points, label }: { points: { x: string; y: number }[]; label: string }) {
+/** The most lines one chart draws: past it lines are not told apart, and the table says it. */
+const MOST_SERIES = 4;
+
+/** Rows few enough that the table is the answer even under a chart. */
+const SMALL_TABLE_ROWS = 12;
+
+/** One line: a group's values along the chart's times (null where the group has no row). */
+type Series = { name: string; values: (number | null)[] };
+
+function LineChart({
+  xs,
+  series,
+  label,
+  reading,
+}: {
+  xs: string[];
+  series: Series[];
+  label: string;
+  reading: Reading;
+}) {
   const { t } = useTranslation('project');
   const width = 640;
   const height = 180;
   const pad = { left: 8, right: 8, top: 16, bottom: 26 };
-  const max = Math.max(...points.map((p) => p.y), 0);
-  const min = Math.min(...points.map((p) => p.y), 0);
+  const values = series.flatMap((s) => s.values.filter((v): v is number => v !== null));
+  const max = Math.max(...values, 0);
+  const min = Math.min(...values, 0);
   const span = max - min || 1;
   const x = (i: number) =>
-    pad.left +
-    (points.length === 1 ? 0.5 : i / (points.length - 1)) * (width - pad.left - pad.right);
+    pad.left + (xs.length === 1 ? 0.5 : i / (xs.length - 1)) * (width - pad.left - pad.right);
   const y = (v: number) => pad.top + (1 - (v - min) / span) * (height - pad.top - pad.bottom);
-  const line = points.map((p, i) => `${i ? 'L' : 'M'} ${x(i)} ${y(p.y)}`).join(' ');
-  const area = `${line} L ${x(points.length - 1)} ${y(min)} L ${x(0)} ${y(min)} Z`;
-  const peak = points.reduce((best, p, i) => (p.y > points[best].y ? i : best), 0);
-  const ticks = [0, Math.floor((points.length - 1) / 2), points.length - 1].filter(
+  // A line is broken where its group has no row, not drawn across the gap.
+  const lineOf = (points: (number | null)[]) =>
+    points
+      .map((v, i) =>
+        v === null ? '' : `${i && points[i - 1] !== null ? 'L' : 'M'} ${x(i)} ${y(v)}`,
+      )
+      .filter(Boolean)
+      .join(' ');
+  const ticks = [0, Math.floor((xs.length - 1) / 2), xs.length - 1].filter(
     (v, i, all) => all.indexOf(v) === i,
   );
+  const tickText = ticks.map((i) => (
+    <text
+      key={i}
+      x={x(i)}
+      y={height - 6}
+      textAnchor={i === 0 ? 'start' : i === xs.length - 1 ? 'end' : 'middle'}
+      className="answer-chart-tick"
+    >
+      {xs[i]}
+    </text>
+  ));
+  if (series.length > 1) {
+    return (
+      <>
+        <svg
+          className="answer-chart"
+          viewBox={`0 0 ${width} ${height}`}
+          role="img"
+          aria-label={t('answer.trend', { label })}
+        >
+          {series.map((s, index) => (
+            <path
+              key={s.name}
+              d={lineOf(s.values)}
+              className="answer-chart-line"
+              data-series={index}
+            />
+          ))}
+          {tickText}
+        </svg>
+        <ul className="answer-chart-legend" aria-label={label}>
+          {series.map((s, index) => (
+            <li key={s.name} data-series={index}>
+              {s.name}
+            </li>
+          ))}
+        </ul>
+      </>
+    );
+  }
+  const points = series[0].values.map((v) => v ?? 0);
+  const line = lineOf(points);
+  const area = `${line} L ${x(points.length - 1)} ${y(min)} L ${x(0)} ${y(min)} Z`;
+  const peak = points.reduce((best, v, i) => (v > points[best] ? i : best), 0);
   return (
     <svg
       className="answer-chart"
@@ -82,37 +152,63 @@ function LineChart({ points, label }: { points: { x: string; y: number }[]; labe
     >
       <path d={area} className="answer-chart-area" />
       <path d={line} className="answer-chart-line" />
-      <circle cx={x(peak)} cy={y(points[peak].y)} r={4} className="answer-chart-peak" />
-      <text
-        x={x(peak)}
-        y={y(points[peak].y) - 8}
-        textAnchor="middle"
-        className="answer-chart-value"
-      >
-        {t('answer.peak', { value: compactKo(points[peak].y) })}
+      <circle cx={x(peak)} cy={y(points[peak])} r={4} className="answer-chart-peak" />
+      <text x={x(peak)} y={y(points[peak]) - 8} textAnchor="middle" className="answer-chart-value">
+        {t('answer.peak', { value: compactKo(points[peak], reading) })}
       </text>
-      {ticks.map((i) => (
-        <text
-          key={i}
-          x={x(i)}
-          y={height - 6}
-          textAnchor={i === 0 ? 'start' : i === points.length - 1 ? 'end' : 'middle'}
-          className="answer-chart-tick"
-        >
-          {points[i].x}
-        </text>
-      ))}
+      {tickText}
     </svg>
   );
 }
 
-function Result({ answer }: { answer: Answer }) {
+/**
+ * An answer along time as lines: one per group of its other dimensions (their values
+ * together name it), each along the times the answer has. None when there is no time or
+ * one row, or more groups than lines can be told apart: the table shows those.
+ */
+function lineSeries(
+  answer: Answer,
+  columnKinds: ColumnKind[],
+  measureAt: number,
+  grain: string | null | undefined,
+): { xs: string[]; series: Series[] } | null {
+  const timeAt = columnKinds.indexOf('time');
+  if (timeAt < 0 || measureAt < 0 || answer.rows.length < 2) return null;
+  const groupAt = columnKinds.flatMap((kind, index) => (kind === 'label' ? [index] : []));
+  const times = [...new Set(answer.rows.map((row) => String(row[timeAt])))].sort((a, b) =>
+    a.localeCompare(b),
+  );
+  const groups = new Map<string, Map<string, number>>();
+  for (const row of answer.rows) {
+    const name = groupAt.map((index) => row[index] ?? '—').join(' · ');
+    if (!groups.has(name)) groups.set(name, new Map());
+    groups.get(name)!.set(String(row[timeAt]), toNumber(row[measureAt]) ?? 0);
+  }
+  if (groups.size > MOST_SERIES) return null;
+  return {
+    xs: times.map((time) => timeText(time, grain)),
+    series: [...groups].map(([name, byTime]) => ({
+      name,
+      values: times.map((time) => byTime.get(time) ?? null),
+    })),
+  };
+}
+
+function Result({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSnapshot }) {
   const { t } = useTranslation('project');
-  // A chart says it already; the table is there for exact values.
-  const [table, setTable] = useState(false);
   const columnKinds = kinds(answer);
   const grain = answer.spec?.dimensions.find((d) => d.time_grain)?.time_grain;
   const measureAt = columnKinds.indexOf('measure');
+  const chart = lineSeries(answer, columnKinds, measureAt, grain);
+  // A chart says a long series; the table is the answer when it is short, or when it holds
+  // measures the chart does not draw. Either way it can be folded or opened.
+  const [table, setTable] = useState(
+    () =>
+      answer.rows.length <= SMALL_TABLE_ROWS ||
+      columnKinds.filter((kind) => kind === 'measure').length > 1,
+  );
+  // Shares as percentages, the rest as numbers: by what each measure computes.
+  const readings = measureReadings(answer, snapshot).map((r) => r ?? 'number');
   if (!answer.rows.length) return <p className="answer-empty">{t('answer.empty')}</p>;
 
   // One number: say it plainly.
@@ -121,31 +217,31 @@ function Result({ answer }: { answer: Answer }) {
     return (
       <div className="answer-figure">
         <span className="answer-figure-label">{answer.columns[0]}</span>
-        <strong>{value === null ? answer.rows[0][0] : compactKo(value)}</strong>
-        {value !== null && <small>{fullKo(value)}</small>}
+        <strong>{value === null ? answer.rows[0][0] : compactKo(value, readings[0])}</strong>
+        {value !== null && <small>{fullKo(value, readings[0])}</small>}
       </div>
     );
   }
 
-  const timeAt = columnKinds.indexOf('time');
   const maxOf = columnKinds.map((kind, index) =>
     kind === 'measure' ? Math.max(0, ...answer.rows.map((row) => toNumber(row[index]) ?? 0)) : 0,
   );
-  const points =
-    timeAt >= 0 && measureAt >= 0 && answer.rows.length > 1
-      ? [...answer.rows]
-          .sort((a, b) => String(a[timeAt]).localeCompare(String(b[timeAt])))
-          .map((row) => ({ x: timeText(row[timeAt], grain), y: toNumber(row[measureAt]) ?? 0 }))
-      : null;
   return (
     <>
-      {points && <LineChart points={points} label={answer.columns[measureAt]} />}
-      {points && (
+      {chart && (
+        <LineChart
+          xs={chart.xs}
+          series={chart.series}
+          label={answer.columns[measureAt]}
+          reading={readings[measureAt]}
+        />
+      )}
+      {chart && (
         <button type="button" className="answer-toggle" onClick={() => setTable((v) => !v)}>
           {table ? t('answer.collapseTable') : t('answer.showTable', { count: answer.rows.length })}
         </button>
       )}
-      {(!points || table) && (
+      {(!chart || table) && (
         <div className="answer-table-wrap">
           <table className="answer-table">
             <thead>
@@ -166,14 +262,16 @@ function Result({ answer }: { answer: Answer }) {
                     return (
                       <td key={index} data-kind={kind}>
                         {kind === 'measure' && number !== null ? (
-                          <span className="measure-cell" title={fullKo(number)}>
-                            {!points && maxOf[index] > 0 && (
+                          <span className="measure-cell" title={fullKo(number, readings[index])}>
+                            {!chart && maxOf[index] > 0 && (
                               <span
                                 className="measure-bar"
                                 style={{ width: `${Math.max(2, (number / maxOf[index]) * 100)}%` }}
                               />
                             )}
-                            <span className="measure-value">{compactKo(number)}</span>
+                            <span className="measure-value">
+                              {compactKo(number, readings[index])}
+                            </span>
                           </span>
                         ) : kind === 'time' ? (
                           timeText(cell, grain)
@@ -657,6 +755,7 @@ export function AnswerCard({
   onDiscuss,
   suggestions = [],
   onAsk,
+  snapshot,
 }: {
   question: Question;
   canReply?: boolean;
@@ -675,6 +774,8 @@ export function AnswerCard({
   suggestions?: string[];
   /** Asks one of them. */
   onAsk?: (question: string) => void;
+  /** The knowledge: what a ratio's parts count (metrics, concepts), for how it reads. */
+  snapshot?: KnowledgeSnapshot;
 }) {
   const { t } = useTranslation('project');
   const { t: tn } = useTranslation('notes');
@@ -731,7 +832,7 @@ export function AnswerCard({
         ) : question.status === 'answered' && answer ? (
           <>
             <AnsweredBy answer={answer} />
-            <Result answer={answer} />
+            <Result answer={answer} snapshot={snapshot} />
             {assumptions.length > 0 && (
               <ul className="answer-notes">
                 {assumptions.map((note) => (

@@ -122,16 +122,19 @@ export function ProposalOrigin({
 export function ProposalDiff({
   metric,
   table,
+  metrics,
   projectId,
 }: {
   metric: MetricKnowledge;
   table: TableKnowledge | undefined;
+  /** Every metric, for the ones a ratio is divided by. */
+  metrics?: MetricKnowledge[];
   /** Given, the proposal says which analysis it came from. */
   projectId?: string;
 }) {
   const { t } = useTranslation('concepts');
   const proposed = metric.proposed!;
-  const differences = metricDifferences(metric, proposed, table);
+  const differences = metricDifferences(metric, proposed, table, metrics);
   return (
     <div className="proposal-diff">
       {projectId && table && (
@@ -143,7 +146,7 @@ export function ProposalDiff({
       )}
       <p className="proposal-now">
         <span>{t('parts.now')}</span>
-        {describeMetric(metric, table)}
+        {describeMetric(metric, table, metrics)}
       </p>
       <table className="proposal-changes-table">
         <thead>

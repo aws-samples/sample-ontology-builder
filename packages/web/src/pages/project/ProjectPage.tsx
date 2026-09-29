@@ -243,6 +243,7 @@ function Questions({
                   onOpenKnowledge={onOpenKnowledge}
                   suggestions={examples(knowledge.data?.snapshot)}
                   onAsk={send}
+                  snapshot={knowledge.data?.snapshot}
                   onDiscuss={(seed) =>
                     openSteward({
                       about: { kind: 'question', id: question.id, title: question.question },

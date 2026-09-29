@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/react';
-import type { Answer, Question } from '../../lib/questions';
+import type { Answer, Measure, Question } from '../../lib/questions';
 import i18n from '../../i18n';
 import { AnswerCard, OntopStep } from './AnswerCard';
 
@@ -220,4 +220,120 @@ test('a comparison not made because a result was cut says so, not that the engin
 
   rerender(<OntopStep question={question({ ontop: { ...ontop, same_as_answer: false } })} />);
   expect(screen.getByText(/결과가 다릅니다/)).toBeInTheDocument();
+});
+
+const answered = (over: Partial<Answer>) =>
+  question({ answer: { ...answer, engine: 'queryspec', fallthrough: [], ...over } });
+const spec = (measures: Measure[]) => ({
+  measures,
+  dimensions: [{ table: 'db.items', column: 'grade', label: '등급', time_grain: null }],
+  period: null,
+  reason: '',
+});
+
+test('a share is shown as a percentage and a small figure with its digits, never as 0', () => {
+  const { rerender } = render(
+    <AnswerCard
+      question={answered({
+        spec: spec([
+          { metric: null, label: '건수', divide_by: null },
+          { metric: null, label: '비중', divide_by: null, derive: { op: 'share', of: 0 } },
+        ]),
+        columns: ['등급', '건수', '비중'],
+        rows: [
+          ['A', '457', '0.0457'],
+          ['B', '9543', '0.9543'],
+        ],
+      })}
+    />,
+  );
+  expect(screen.getByText('4.57%')).toBeInTheDocument();
+  expect(screen.getByText('95.4%')).toBeInTheDocument();
+
+  rerender(
+    <AnswerCard
+      question={answered({
+        spec: { ...spec([{ metric: null, label: '평균', divide_by: null }]), dimensions: [] },
+        columns: ['평균'],
+        rows: [['0.0031']],
+      })}
+    />,
+  );
+  expect(screen.getByText('0.0031', { selector: 'strong' })).toBeInTheDocument();
+});
+
+const monthly = (groups: string[]) =>
+  answered({
+    spec: {
+      measures: [{ metric: null, label: '건수', divide_by: null }],
+      dimensions: [
+        { table: 'db.items', column: 'made_at', label: '월', time_grain: 'month' },
+        { table: 'db.items', column: 'grade', label: '등급', time_grain: null },
+      ],
+      period: null,
+      reason: '',
+    },
+    columns: ['월', '등급', '건수'],
+    rows: groups.flatMap((group, g) =>
+      ['2026-01-01', '2026-02-01', '2026-03-01'].map((month, m) => [
+        month,
+        group,
+        String((g + 1) * 10 + m),
+      ]),
+    ),
+  });
+
+test('a time axis with another dimension draws one line per group, never one line across groups', () => {
+  const { container } = render(<AnswerCard question={monthly(['A', 'B'])} />);
+  const lines = container.querySelectorAll('.answer-chart-line');
+  expect(lines).toHaveLength(2);
+  // Each line runs along the three months of its own group.
+  lines.forEach((line) => expect(line.getAttribute('d')!.match(/[ML]/g)).toHaveLength(3));
+  const legend = screen.getByRole('list', { name: '건수' });
+  expect(legend).toHaveTextContent('A');
+  expect(legend).toHaveTextContent('B');
+});
+
+test('four groups are four lines, as many as the chart tells apart', () => {
+  const { container } = render(<AnswerCard question={monthly(['A', 'B', 'C', 'D'])} />);
+  expect(container.querySelectorAll('.answer-chart-line')).toHaveLength(4);
+});
+
+test('too many groups for lines to be told apart are shown as the table', () => {
+  const { container } = render(<AnswerCard question={monthly(['A', 'B', 'C', 'D', 'E'])} />);
+  expect(container.querySelector('.answer-chart')).toBeNull();
+  expect(screen.getByRole('table')).toBeInTheDocument();
+});
+
+const daily = (days: number, measures: string[]) =>
+  answered({
+    spec: {
+      measures: measures.map((label) => ({ metric: null, label, divide_by: null })),
+      dimensions: [{ table: 'db.items', column: 'made_at', label: '일', time_grain: 'day' }],
+      period: null,
+      reason: '',
+    },
+    columns: ['일', ...measures],
+    rows: Array.from({ length: days }, (_, d) => [
+      `2026-01-${String(d + 1).padStart(2, '0')}`,
+      ...measures.map((_, m) => String(d * 10 + m)),
+    ]),
+  });
+
+test('the table is open under a chart when it is the answer: few rows, or measures the chart does not draw', async () => {
+  const { default: userEvent } = await import('@testing-library/user-event');
+  const { rerender } = render(<AnswerCard question={daily(3, ['건수'])} />);
+  expect(screen.getByRole('img')).toBeInTheDocument();
+  expect(screen.getByRole('table')).toBeInTheDocument();
+  // The toggle stays: the table folds away under the chart.
+  await userEvent.click(screen.getByRole('button', { name: '표 접기' }));
+  expect(screen.queryByRole('table')).not.toBeInTheDocument();
+
+  rerender(<AnswerCard key="two" question={daily(30, ['건수', '금액'])} />);
+  expect(screen.getByRole('table')).toBeInTheDocument();
+
+  // A long series of one measure: the chart says it, the table waits behind the toggle.
+  rerender(<AnswerCard key="long" question={daily(30, ['건수'])} />);
+  expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /표로 보기/ })).toBeInTheDocument();
 });

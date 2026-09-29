@@ -181,6 +181,7 @@ export default {
     noMetrics: 'No metrics were made from this table.',
     findMetric: 'Find a metric by name or synonym',
     computes: 'Computes',
+    dividedBy: 'Divided by',
     conditions: 'Conditions',
     timeColumn: 'Time column',
     alsoAsked: 'Also asked as',

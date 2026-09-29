@@ -118,11 +118,14 @@ export function AnswerBasisDialog({
                 <Card
                   key={m.label}
                   title={m.label}
-                  detail={
+                  detail={[
                     m.metric
                       ? [m.metric.aggregation, m.metric.target_column].filter(Boolean).join(' · ')
-                      : t('basis.adHoc')
-                  }
+                      : t('basis.adHoc'),
+                    m.denominator,
+                  ]
+                    .filter(Boolean)
+                    .join(' ÷ ')}
                 />
               ))
             ) : (

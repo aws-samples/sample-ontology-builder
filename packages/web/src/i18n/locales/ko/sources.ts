@@ -170,6 +170,7 @@ export default {
     noMetrics: '이 테이블에서 만든 지표가 없습니다.',
     findMetric: '지표 이름·동의어 찾기',
     computes: '계산',
+    dividedBy: '나누는 지표',
     conditions: '조건',
     timeColumn: '시간 기준',
     alsoAsked: '이렇게도 묻습니다',
