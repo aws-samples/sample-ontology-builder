@@ -537,6 +537,7 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
             "joins": joins,
             "shared_axes": [a for a in snapshot.shared_axes if both(a)],
             "shared_domains": [a for a in snapshot.shared_domains if both(a)],
+            "unconfirmed_pairs": [a for a in snapshot.unconfirmed_pairs if both(a)],
             "code_domains": domains,
             "concepts": concepts,
             "concept_relations": relations,
