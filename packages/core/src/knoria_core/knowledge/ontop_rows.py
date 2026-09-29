@@ -25,8 +25,9 @@ place of its relation before the SQL runs.
 """
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 
 import sqlglot
 from sqlglot import exp
@@ -35,9 +36,12 @@ from knoria_core.knowledge.model import JoinKnowledge, KnowledgeSnapshot, TableK
 from knoria_core.knowledge.sql import (
     JoinDayMismatch,
     aligned_days,
+    column_type,
+    day_format,
     exclusions,
     inherited_exclusion_conditions,
     newest_partition,
+    typed,
 )
 from knoria_core.sqltree import DIALECT, Names, all_of, cast, fragment, render
 from knoria_core.sqltree import column as col
@@ -190,6 +194,7 @@ def rows_view(
     columns: Iterable[str] | None = None,
     names: Names | None = None,
     newest: bool = False,
+    pin: Pin | None = None,
 ) -> exp.Select:
     """The rows of the table's class: the table's rows its rules keep, with its key's
     parts as the IRI reads them. `columns`: the view's columns a query reads (default
@@ -212,6 +217,7 @@ def rows_view(
             *exclusions(snapshot, table, alias),
             *inherited_exclusion_conditions(snapshot, table, alias, names),
             *(newest_partition(table, alias) if newest else []),
+            *(_pinned(table, pin, alias) if pin is not None else []),
         ]
     )
     return view.where(kept) if kept is not None else view
@@ -233,17 +239,159 @@ class _Fresh(Names):
 
 
 @dataclass(frozen=True)
+class TableAsk:
+    """What a SPARQL asks of one dated table's days: the comparisons of its date columns
+    with values that hold for every row the table gives ((column, op, value); a triple's
+    fixed value as "="), or None when some row the table gives is bounded by none, or by
+    what cannot be read so (a bound under ||, !, NOT EXISTS, MINUS, OPTIONAL, another
+    subquery, !=, or between two variables): a pin that narrows past a row loses it
+    silently, one too wide costs bytes. And whether it groups by one of the table's date
+    columns or what is made of one (a month of it): a time grain, by that column."""
+
+    table: str
+    bounds: tuple[tuple[str, str, str], ...] | None = None
+    # The date columns it groups by (a time grain), itself or through what is made of it.
+    grains: tuple[str, ...] = ()
+    # Whether anything compares its days at all (SUBSTR(?d, 1, 7) = "2026-07" too): a
+    # question with no period is read by the rule for none; one whose period cannot be
+    # read as bounds is not pinned.
+    compared: bool = False
+    # Reached through a join (the object of a join property): read as the join reads
+    # it (its row of the child row's day, or its newest), never pinned for the question.
+    joined: bool = False
+
+
+@dataclass(frozen=True)
+class Pin:
+    """Which partitions of a table are read, and what the answer says of it: ranges
+    (partition column, low, high; None: open), in the values the column holds."""
+
+    ranges: tuple[tuple[str, str | None, str | None], ...] = ()
+    note: str | None = None
+    params: tuple[tuple[str, str], ...] = ()
+
+
+def _partition_value(table: TableKnowledge, key: str, day: date) -> str | None:
+    form = day_format(table, key)
+    if form == "iso_date":
+        return day.isoformat()
+    if form == "compact_date":
+        return day.strftime("%Y%m%d")
+    return None
+
+
+def partition_pin(
+    table: TableKnowledge,
+    time_column: str | None,
+    period: tuple[date | None, date | None] | None,
+    grain: bool,
+) -> Pin | None:
+    """The one rule for which partitions a table is read on (stand-in until
+    knowledge/sql.py's lands with the lag widening, b6's lag-pruning): a period on the
+    partition itself reads its range; on another date, the range widened by how far the
+    partitions measured lag that date (not measured: no pin); no period, with a time
+    grain, every partition (period.whole); without one, the newest (period.latest).
+    None: not pinned."""
+    keys = table.temporal_partition_keys
+    if not keys:
+        return None
+    if period is None:
+        if grain:
+            return Pin(note="period.whole")
+        if not table.latest_partition:
+            return None
+        latest = ", ".join(f"{k}={v}" for k, v in table.latest_partition.items())
+        return Pin(
+            tuple((k, v, v) for k, v in table.latest_partition.items()),
+            "period.latest",
+            (("latest", latest),),
+        )
+    start, end = period
+    if time_column in keys:
+        low, high = start, end
+    elif time_column in table.partition_lag:
+        lag = table.partition_lag[time_column]
+        low = start - timedelta(days=lag.max_days) if start else None
+        high = end - timedelta(days=lag.min_days) if end else None
+    else:
+        return None
+    key = keys[0]
+    values = [None if d is None else _partition_value(table, key, d) for d in (low, high)]
+    if any(d is not None and v is None for d, v in zip((low, high), values, strict=True)):
+        return None
+    return Pin(((key, values[0], values[1]),))
+
+
+def _day(value: str) -> date | None:
+    text = value.strip()
+    for size, pattern in ((10, "%Y-%m-%d"), (8, "%Y%m%d")):
+        try:
+            return datetime.strptime(text[:size], pattern).date()
+        except ValueError:
+            continue
+    return None
+
+
+def pin_for(table: TableKnowledge, asked: TableAsk) -> Pin | None:
+    """The table's pin for what the SPARQL asks of its days (query/sparql.py
+    asked_periods): its bounds as a period of days, widened to whole days (a pin may be
+    wide, never narrow); none when its days are compared but no bound holds for every
+    row; the rule for no period when they are not compared. A table reached through a
+    join is read as the join reads it: not pinned."""
+    if asked.joined:
+        return None
+    if not asked.compared:
+        key = table.temporal_partition_keys[0] if table.temporal_partition_keys else None
+        grain = bool(asked.grains) and (table.role != "snapshot" or key in asked.grains)
+        return partition_pin(table, None, None, grain)
+    if not asked.bounds:
+        return None
+    keys = set(table.temporal_partition_keys)
+    column = next((c for c, _, _ in asked.bounds if c in keys), asked.bounds[0][0])
+    low: date | None = None
+    high: date | None = None
+    for c, op, value in asked.bounds:
+        if c != column:
+            continue
+        day = _day(value)
+        if day is None:
+            return None
+        if op in (">", ">=", "="):
+            low = day if low is None else max(low, day)
+        if op in ("<", "<=", "="):
+            high = day if high is None else min(high, day)
+    return partition_pin(table, column, (low, high), False)
+
+
+def _pinned(table: TableKnowledge, pin: Pin, alias: str) -> list[exp.Expression]:
+    found: list[exp.Expression] = []
+    for key, low, high in pin.ranges:
+        kind = column_type(table, key)
+        if low is not None:
+            found.append(exp.GTE(this=col(alias, key), expression=typed(kind, low)))
+        if high is not None:
+            found.append(exp.LTE(this=col(alias, key), expression=typed(kind, high)))
+    return found
+
+
+@dataclass(frozen=True)
 class Expanded:
-    """Ontop's SQL made runnable, and the tables whose rows views it reads."""
+    """Ontop's SQL made runnable, the tables whose rows views it reads, and what their
+    pins say (note codes with their values)."""
 
     sql: str
     tables: tuple[TableKnowledge, ...] = ()
+    notes: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = ()
 
 
-def expand(sql: str, snapshot: KnowledgeSnapshot) -> Expanded:
+def expand(
+    sql: str, snapshot: KnowledgeSnapshot, asked: Mapping[str, TableAsk] | None = None
+) -> Expanded:
     """Ontop's SQL with each relation of the mapping replaced by its rows view, reading
-    only the columns the query reads of it; ExpandError when it names a relation of
-    another version, or one this knowledge does not map. SQL naming none is as it was."""
+    only the columns the query reads of it, and on the partitions the question asks
+    (`asked`: query/sparql.py asked_periods; the rule for periods, `pin_for`);
+    ExpandError when it names a relation of another version, or one this knowledge does
+    not map. SQL naming none is as it was."""
     tree = sqlglot.parse_one(sql, dialect=DIALECT)
     ours = relation_schema(snapshot).lower()
     tables = {relation_name(t).lower(): (t, False) for t in mapped_tables(snapshot)}
@@ -254,6 +402,7 @@ def expand(sql: str, snapshot: KnowledgeSnapshot) -> Expanded:
     taken = {i.name.lower() for i in tree.find_all(exp.Identifier)}
     names = _Fresh(taken)
     read_tables: dict[str, TableKnowledge] = {}
+    said: dict[tuple[str, tuple[tuple[str, str], ...]], None] = {}
     for relation in found:
         if relation.db.lower() != ours:
             raise ExpandError(
@@ -275,8 +424,13 @@ def expand(sql: str, snapshot: KnowledgeSnapshot) -> Expanded:
             raise ExpandError(
                 f"Ontop의 SQL이 {table.id}에 없는 컬럼을 읽습니다: {', '.join(unknown)}"
             )
-        view = rows_view(snapshot, table, read, names, newest=newest)
+        pin = (
+            pin_for(table, asked[table.id]) if asked and table.id in asked and not newest else None
+        )
+        view = rows_view(snapshot, table, read, names, newest=newest, pin=pin)
+        if pin is not None and pin.note:
+            said[(pin.note, pin.params)] = None
         named = exp.TableAlias(this=exp.to_identifier(alias))
         relation.replace(exp.Subquery(this=view, alias=named))
         read_tables[table.id] = table
-    return Expanded(render(tree), tuple(read_tables.values()))
+    return Expanded(render(tree), tuple(read_tables.values()), tuple(said))

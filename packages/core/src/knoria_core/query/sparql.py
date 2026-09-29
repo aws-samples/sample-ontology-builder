@@ -20,7 +20,6 @@ import json
 import re
 import threading
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
@@ -31,7 +30,7 @@ from rdflib.plugins.sparql import prepareQuery
 from rdflib.plugins.sparql.parserutils import CompValue
 
 from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
-from knoria_core.knowledge.ontop_rows import mapped_joins, mapped_tables
+from knoria_core.knowledge.ontop_rows import TableAsk, mapped_joins, mapped_tables
 from knoria_core.knowledge.rdf import column_property, join_property, table_class
 from knoria_core.knowledge.sql import date_form, entity_rules, is_time, row_rules
 from knoria_core.query.notes import Note, note, texts
@@ -534,26 +533,6 @@ def literal_mismatches(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:
     return said
 
 
-@dataclass(frozen=True)
-class TableAsk:
-    """What a SPARQL asks of one dated table's days: the comparisons of its date columns
-    with values that hold for every row the table gives ((column, op, value); a triple's
-    fixed value as "="), or None when some row the table gives is bounded by none, or by
-    what cannot be read so (a bound under ||, !, NOT EXISTS, MINUS, OPTIONAL, another
-    subquery, !=, or between two variables): a pin that narrows past a row loses it
-    silently, one too wide costs bytes. And whether it groups by one of the table's date
-    columns or what is made of one (a month of it): a time grain, by that column."""
-
-    table: str
-    bounds: tuple[tuple[str, str, str], ...] | None = None
-    # The date columns it groups by (a time grain), itself or through what is made of it.
-    grains: tuple[str, ...] = ()
-    # Whether anything compares its days at all (SUBSTR(?d, 1, 7) = "2026-07" too): a
-    # question with no period is read by the rule for none; one whose period cannot be
-    # read as bounds is not pinned.
-    compared: bool = False
-
-
 _RANGE_OPS = {"=", "<", "<=", ">", ">="}
 
 
@@ -624,19 +603,26 @@ def asked_periods(snapshot: KnowledgeSnapshot, sparql: str) -> dict[str, TableAs
         for c in t.columns
     }
     classes = {URIRef(str(table_class(snapshot, t))): t for t in dated}
+    joins = {URIRef(str(join_property(snapshot, j.id))) for j in mapped_joins(snapshot)}
     found: list = []
     _occurrences(algebra, (), found)
     asked: dict[str, list[tuple | None]] = {}
     bound: dict[Variable, tuple[str, str]] = {}
+    subjects: dict[str, set[Any]] = {}
+    joined: set[Any] = set()
     for triples, held in found:
         here: dict[str, list[tuple[str, str, str]]] = {}
         days: dict[Variable, tuple[str, str]] = {}
-        for _, p, o in triples:
+        for subject, p, o in triples:
+            if p in joins:
+                joined.add(o)
             if p == RDF.type and o in classes:
                 here.setdefault(classes[o], [])
+                subjects.setdefault(classes[o], set()).add(subject)
             elif p in by_property:
                 table, column = by_property[p]
                 here.setdefault(table, [])
+                subjects.setdefault(table, set()).add(subject)
                 if column in dated[table]:
                     if isinstance(o, Variable):
                         days[o] = bound[o] = (table, column)
@@ -682,6 +668,7 @@ def asked_periods(snapshot: KnowledgeSnapshot, sparql: str) -> dict[str, TableAs
             found_[0] if len(set(found_)) == 1 else None,
             tuple(sorted(grains.get(t, ()))),
             t in compared,
+            bool(subjects.get(t, set()) & joined),
         )
         for t, found_ in sorted(asked.items())
     }

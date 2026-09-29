@@ -53,9 +53,10 @@ Rules:
   multiply the rows; any other join can: aggregate each side first, then join.
 - Resolve relative dates against the newest data date of the table, not today.
 - A table with a `partition` is split into dated partitions on its `key`. A period on
-  a date of its rows filters that date, and reads the same days on `key`. Never read
-  such a table on its newest partition alone; a snapshot's own `rules` pick its newest
-  partition.
+  a date of its rows filters that date, and reads the same days on `key`: never its
+  newest partition alone. With no period, a trend (by day, week, month) reads every
+  partition, and any other figure the newest partition of the table it counts: say so
+  in `reason`. A snapshot's own `rules` pick its newest partition.
 - A median or percentile is approx_percentile(x, 1, p, 0.0001): Athena's default
   accuracy drifts between runs.
 - Name every output column in Korean for a reader (AS "국가", AS "매출").
