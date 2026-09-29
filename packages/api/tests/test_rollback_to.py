@@ -256,7 +256,14 @@ def test_the_same_knowledge_in_an_older_mapping_form_is_published_again(table):
     assert kept.version == 1
     # v1 as a release before forms published it: no form beside its mapping.
     artifacts.delete("projects/p1/knowledge/v0001/mapping-format.json")
+    first = {
+        k: v for k, v in artifacts._items.items() if k.startswith("projects/p1/knowledge/v0001/")
+    }
     again = publish_version(artifacts, knowledge, same, origin="r", applied="a", replaces=1)
+    # A version is never written again: v1's files are as they were, byte for byte.
+    assert {
+        k: v for k, v in artifacts._items.items() if k.startswith("projects/p1/knowledge/v0001/")
+    } == first
     assert again.version == 2 and knowledge.active("p1").version == 2
     said = json.loads(artifacts.get_json("projects/p1/knowledge/v0002/mapping-format.json"))
     assert said == {"format": MAPPING_FORMAT}
