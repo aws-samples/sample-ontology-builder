@@ -437,7 +437,7 @@ def _source_query(event: dict[str, Any]) -> dict[str, Any]:
         guard_sql(event["sql"], source_columns(runner.snapshot(project_id), source_id))
         result = source_query(source, lambda _: None, event.get("max_scanned_bytes"))(event["sql"])
     except QueryFailed as error:
-        return {"failed": str(error)[:1000]}
+        return {"failed": str(error)[:1000], "transient": error.transient}
     return {
         "columns": result.columns,
         "rows": result.rows,

@@ -40,7 +40,7 @@ from typing import Literal, TypeGuard
 
 from pydantic import BaseModel
 
-from knoria_core.analysis.athena import QueryFailed, QueryResult
+from knoria_core.analysis.athena import QueryFailed, QueryResult, retrying
 from knoria_core.analysis.profile import (
     NAMES_NOTHING_PATTERN,
     ColumnProfile,
@@ -1072,21 +1072,6 @@ def fanout_sql(
 FANOUT_BATCH = 16
 # Athena's longest query, in bytes: a batch longer is measured in halves.
 QUERY_BYTES = 262_144
-# The source's engine turning queries away for its quota, not for the query: asked again
-# as it was, after a wait, this many times; its codes as Athena and Trino give them.
-THROTTLE_TRIES = 3
-_THROTTLED = re.compile(
-    r"TOO_MANY_REQUESTS|Throttl|TooManyRequests|Rate exceeded|SlowDown|QUERY_QUEUE_FULL",
-    re.IGNORECASE,
-)
-
-
-def _wait(seconds: float) -> None:
-    time.sleep(seconds)
-
-
-def throttled(error: QueryFailed) -> bool:
-    return bool(_THROTTLED.search(str(error)))
 
 
 def batch_fanout_sql(
@@ -1777,17 +1762,8 @@ def discover(
                 ),
             )
 
-        def ask(sql: str) -> QueryResult:
-            """The query's result; asked again after a wait while the source's quota turns
-            it away (throttled), THROTTLE_TRIES times, the last refusal raised."""
-            for attempt in range(THROTTLE_TRIES):
-                try:
-                    return reading("fanout")(sql)
-                except QueryFailed as error:
-                    if not throttled(error) or attempt == THROTTLE_TRIES - 1:
-                        raise
-                    _wait(2**attempt)
-            raise AssertionError("unreachable")
+        # Asked again after a wait while the source's engine turns it away (transient).
+        ask = retrying(reading("fanout"))
 
         def run(rel: Relationship) -> None:
             sql = fanout_sql(
@@ -1807,9 +1783,9 @@ def discover(
         def measure_all(rels: list[Relationship]) -> None:
             """Every relationship measured: those of one parent key together, up to
             FANOUT_BATCH in a query, the parent read once. A batch that fails:
-            - throttled (the source's quota): asked again as it was, after a wait (ask);
-              still throttled, each of its relationships fails with that refusal, rather
-              than sending the quota more queries;
+            - transient (the source's quota or capacity): asked again as it was, after a
+              wait (ask); still turned away, each of its relationships fails with that
+              refusal, rather than sending the engine more queries;
             - too long for Athena (QUERY_BYTES), or failed for itself (a type, memory,
               the time it took): measured in halves, each half the same way;
             - one relationship alone: its own query, failing with its own error."""
@@ -1839,7 +1815,7 @@ def discover(
                 try:
                     rows = ask(sql).rows
                 except QueryFailed as error:
-                    if throttled(error):
+                    if error.transient:
                         for rel in batch:
                             rel.status, rel.error = "failed", str(error)[:500]
                     else:
