@@ -41,7 +41,13 @@ from knoria_api.knowledge_store import (
 from knoria_api.settings import get_settings
 from knoria_api.source_access import session_for, target_for
 from knoria_api.source_store import Source, SourceRepository, load_catalog
-from knoria_core.analysis.athena import QueryFailed, QueryResult, every_row, run_query
+from knoria_core.analysis.athena import (
+    QueryFailed,
+    QueryResult,
+    every_row,
+    retrying,
+    run_query,
+)
 from knoria_core.analysis.interpret import InterpretationResult, bedrock_invoke, interpret
 from knoria_core.analysis.lag import measure_lags
 from knoria_core.analysis.link import Axis, Markers, Relationship, discover
@@ -161,7 +167,8 @@ def worker_query(function_name: str, max_scanned_bytes: int | None = None) -> Qu
                 read_timeout=300,
             )
             if "failed" in body:
-                raise QueryFailed(body["failed"])
+                # A worker of an earlier release says no kind: read from its words.
+                raise QueryFailed(body["failed"], transient=body.get("transient"))
             result = QueryResult(
                 body["columns"],
                 body["rows"],
@@ -374,7 +381,10 @@ class Pipeline:
             shared_axes=[Axis.model_validate(a) for a in linked.get("shared_axes", [])],
         )
         consume = lambda n: self.runs.add_scanned(run.project_id, run.id, n, "publish")  # noqa: E731
-        query = every_row(self.query_factory(source, consume))
+        # A query the engine turned away for its load is asked again: a failure that
+        # stood would stand as a verdict (a metric invalid, a key not unique) until the
+        # next analysis.
+        query = retrying(every_row(self.query_factory(source, consume)))
         # How far each date is from its partition: one pruned query per partitioned table.
         fresh = measure_lags(fresh, profiles, query)
         # A plan is asked of the source once for this publish, whoever asks for it.

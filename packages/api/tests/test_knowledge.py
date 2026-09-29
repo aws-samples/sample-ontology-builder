@@ -125,3 +125,31 @@ def test_an_earlier_version_is_there_to_look_back_at(client, project_id, as_user
         ).status_code
         == 404
     )
+
+
+def test_a_metric_whose_plan_the_engine_turned_away_once_is_planned_again_not_invalid(
+    app, client, project_id, as_user, source_queries, monkeypatch
+):
+    from knoria_core.analysis import athena
+    from knoria_core.analysis.athena import QueryFailed
+
+    monkeypatch.setattr(athena, "_sleep", lambda seconds: None)
+    turned_away: set[str] = set()
+
+    def busy_once(source, consume, max_scanned_bytes=None):
+        query = source_queries(source, consume, max_scanned_bytes)
+
+        def ask(sql):
+            if sql.startswith("EXPLAIN ") and sql not in turned_away:
+                turned_away.add(sql)
+                raise QueryFailed("TOO_MANY_REQUESTS: Rate exceeded")
+            return query(sql)
+
+        return ask
+
+    app.state.analysis_starter._pipeline.query_factory = busy_once
+    connect(client, project_id, as_user)
+
+    body = active(client, project_id, as_user).json()
+    assert turned_away and len(body["snapshot"]["metrics"]) == 2
+    assert all(m["status"] == "valid" for m in body["snapshot"]["metrics"])
