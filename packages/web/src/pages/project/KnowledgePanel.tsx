@@ -19,17 +19,13 @@ import {
   type ChangeSet,
   type KnowledgeSnapshot,
   type KnowledgeVersion,
-  tableTitle,
   type Reached,
 } from '../../lib/knowledge';
 import type { View } from '../source/knowledge-focus';
 import { conceptsToReview } from '../source/KnowledgeLists';
-import { Drill, DrillProvider } from '../../components/Drill';
 import { useSpecular } from '../../components/Glass';
-import { laneOf } from '../../lib/knowledge-map';
-import { Constellation } from './Constellation';
+import { GraphGlance } from './GraphGlance';
 import { GrowthStrands } from './GrowthStrands';
-import { LinkWeb } from './LinkWeb';
 import './deck.css';
 import { useSteward } from './StewardDock';
 
@@ -74,9 +70,6 @@ export function summaries(
   ];
 }
 
-// The hues of the table kinds, as the knowledge graph draws them.
-const LANE_RGB = { event: '200 154 110', reference: '125 151 201', snapshot: '83 156 158' };
-
 /** A count said large, with what it counts beneath. */
 function Figure({ value, label }: { value: number; label: string }) {
   return (
@@ -86,9 +79,6 @@ function Figure({ value, label }: { value: number; label: string }) {
     </span>
   );
 }
-
-const when = (at: string) =>
-  new Intl.DateTimeFormat(locale(), { month: 'short', day: 'numeric' }).format(new Date(at));
 
 export function displayValue(value: SourceSummary['value']) {
   return value === undefined ? '···' : value === null ? '—' : value.toLocaleString(locale());
@@ -160,9 +150,6 @@ export function KnowledgePanel({
     { label: t('panel.doubtedConcepts'), count: doubted, list: 'reviews' as const },
   ].filter((r) => r.count > 0);
 
-  const concepts = [...(snapshot?.concepts ?? [])].sort(
-    (x, y) => y.bindings.length - x.bindings.length,
-  );
   const metrics = snapshot?.metrics.filter((m) => m.status === 'valid') ?? [];
   const latest = [...versions].sort((x, y) => y.version - x.version);
   const checks = [
@@ -188,278 +175,144 @@ export function KnowledgePanel({
 
   return (
     <aside className="knowledge-deck" aria-label={t('panel.knowledge')}>
-      <DrillProvider>
-        <Drill
-          id="knowledge"
-          title={t('panel.knowledge')}
-          card={
+      {/* The knowledge opens as the graph itself: nothing to choose on the way there. */}
+      <button
+        type="button"
+        className="glass glass-card drill-card"
+        data-refract=""
+        aria-label={t('panel.openGraph')}
+        aria-describedby="deck-knowledge-gist"
+        onPointerMove={specular}
+        onClick={() => onOpenKnowledge()}
+      >
+        <span id="deck-knowledge-gist" className="drill-card-gist">
+          <span className="deck-card-head">
+            <span className="deck-symbol" aria-hidden="true">
+              <GitBranch size={18} />
+            </span>
+            <span>
+              <strong>{t('panel.knowledge')}</strong>
+              <small>{t('panel.knowledgeCaption')}</small>
+            </span>
+            <ArrowUpRight size={16} aria-hidden="true" />
+          </span>
+          {snapshot?.tables.length ? (
             <>
-              <span className="deck-card-head">
-                <span className="deck-symbol" aria-hidden="true">
-                  <GitBranch size={18} />
-                </span>
-                <span>
-                  <strong>{t('panel.knowledge')}</strong>
-                  <small>{t('panel.knowledgeCaption')}</small>
-                </span>
-                <ArrowUpRight size={16} aria-hidden="true" />
+              <GraphGlance snapshot={snapshot} recent={lit} />
+              <span className="deck-figures">
+                <Figure value={graph?.concepts.length ?? 0} label={t('panel.deck.concepts')} />
+                <Figure value={metrics.length} label={t('panel.deck.metrics')} />
+                <Figure value={snapshot.terms?.length ?? 0} label={t('panel.deck.terms')} />
               </span>
-              {snapshot?.tables.length ? (
-                <>
-                  <Constellation snapshot={snapshot} recent={lit} />
-                  <span className="deck-figures">
-                    <Figure value={graph?.concepts.length ?? 0} label={t('panel.deck.concepts')} />
-                    <Figure value={metrics.length} label={t('panel.deck.metrics')} />
-                    <Figure value={snapshot.terms?.length ?? 0} label={t('panel.deck.terms')} />
-                  </span>
-                </>
-              ) : (
-                <span className="deck-later">{t('panel.graphLater')}</span>
-              )}
-              {gained.length > 0 && (
-                <span className="deck-recent">
-                  <span className="knowledge-recent-dot" aria-hidden="true" />
-                  {t('panel.recent')}{' '}
-                  {gained
-                    .map((g) => t(`panel.recentKind.${g.kind}`, { count: g.count }))
-                    .join(' · ')}
-                </span>
-              )}
             </>
-          }
-          popover={({ drill }) => (
-            <div className="deck-popover">
-              <section>
-                <h3>{t('panel.deck.concepts')}</h3>
-                {concepts.length === 0 && <p className="deck-empty">{t('panel.deck.empty')}</p>}
-                {concepts.slice(0, 8).map((c) => (
-                  <button
-                    key={c.name}
-                    type="button"
-                    className="drill-row"
-                    onClick={() => drill(`concept:${c.name}`)}
-                  >
-                    <span className="deck-dot" data-kind="concept" aria-hidden="true" />
-                    <span className="deck-row-text">
-                      <strong>{c.label || c.name}</strong>
-                      <small>{t('panel.deck.conceptTables', { count: c.bindings.length })}</small>
-                    </span>
-                    <ChevronRight size={15} aria-hidden="true" />
-                  </button>
-                ))}
-                {concepts.length > 8 && (
-                  <p className="deck-more">
-                    {t('panel.deck.moreInGraph', { count: concepts.length - 8 })}
-                  </p>
-                )}
-              </section>
-              <section>
-                <h3>{t('panel.deck.metrics')}</h3>
-                <ul className="deck-chips">
-                  {metrics.slice(0, 12).map((m) => (
-                    <li key={m.id}>{m.label}</li>
-                  ))}
-                  {metrics.length === 0 && <li className="deck-empty">{t('panel.deck.empty')}</li>}
-                </ul>
-              </section>
-              <button type="button" className="deck-action" onClick={() => onOpenKnowledge()}>
-                <GitBranch size={14} aria-hidden="true" />
-                {t('panel.deck.openGraph')}
-              </button>
-            </div>
+          ) : (
+            <span className="deck-later">{t('panel.graphLater')}</span>
           )}
-          panelTitle={(detail) =>
-            concepts.find((c) => `concept:${c.name}` === detail)?.label ?? t('panel.knowledge')
+          {gained.length > 0 && (
+            <span className="deck-recent">
+              <span className="knowledge-recent-dot" aria-hidden="true" />
+              {t('panel.recent')}{' '}
+              {gained.map((g) => t(`panel.recentKind.${g.kind}`, { count: g.count })).join(' · ')}
+            </span>
+          )}
+        </span>
+      </button>
+
+      {running.length > 0 && (
+        <button
+          type="button"
+          className="sources-panel-activity"
+          onClick={(event) =>
+            onOpenSources('databases', event.currentTarget.getBoundingClientRect())
           }
-          panel={({ detail }) => {
-            const concept = concepts.find((c) => `concept:${c.name}` === detail);
-            if (!concept || !snapshot) return null;
-            const bound = new Set(concept.bindings.map((b) => b.table));
-            const counted = metrics.filter((m) => bound.has(m.table));
-            return (
-              <div className="deck-detail">
-                {concept.synonyms.length > 0 && (
-                  <p className="deck-synonyms">
-                    <span>{t('panel.deck.synonyms')}</span> {concept.synonyms.join(' · ')}
-                  </p>
-                )}
-                <h3>{t('panel.deck.lives')}</h3>
-                <LinkWeb
-                  hub={concept.label || concept.name}
-                  label={t('panel.deck.lives')}
-                  items={concept.bindings.map((b) => {
-                    const table = snapshot.tables.find((x) => x.id === b.table);
-                    const lane = table ? laneOf(table) : 'snapshot';
-                    return {
-                      key: `${b.table}:${b.columns.join(',')}`.replace(/[^\w-]/g, '_'),
-                      rgb: LANE_RGB[lane],
-                      content: (
-                        <>
-                          <span className="deck-dot" data-lane={lane} aria-hidden="true" />
-                          <span className="deck-row-text">
-                            <strong>{table ? tableTitle(table) : b.table}</strong>
-                            <small>
-                              <code>{b.columns.join(', ')}</code>
-                              {b.identity && <em> · {t('panel.deck.identity')}</em>}
-                            </small>
-                          </span>
-                        </>
-                      ),
-                    };
-                  })}
-                />
-                <h3>{t('panel.deck.measured')}</h3>
-                {counted.length ? (
-                  <ul className="deck-chips">
-                    {counted.map((m) => (
-                      <li key={m.id}>{m.label}</li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="deck-empty">{t('panel.deck.noMetrics')}</p>
-                )}
-                <button
-                  type="button"
-                  className="deck-action"
-                  onClick={() =>
-                    onOpenKnowledge({ focus: { kind: 'concept', id: concept.name }, drill: null })
-                  }
-                >
-                  <GitBranch size={14} aria-hidden="true" />
-                  {t('panel.deck.inGraph')}
+        >
+          <span className="activity-dot" aria-hidden="true" />
+          {t('panel.analyzing', { progress: runProgress(running[0]) })}
+          {running.length > 1 && t('panel.andMore', { count: running.length - 1 })}
+        </button>
+      )}
+
+      <button
+        type="button"
+        className="glass glass-card drill-card"
+        data-refract=""
+        aria-label={t('panel.openSources')}
+        aria-describedby="deck-sources-gist"
+        onPointerMove={specular}
+        onClick={(event) => onOpenSources(undefined, event.currentTarget.getBoundingClientRect())}
+      >
+        <span className="deck-card-head">
+          <span>
+            <strong>{t('panel.sources')}</strong>
+          </span>
+          <ArrowRight size={15} aria-hidden="true" />
+        </span>
+        <span id="deck-sources-gist" className="deck-sources">
+          {sources.map((s) => (
+            <span key={s.kind} data-none={s.value === null || s.value === 0 || undefined}>
+              <s.icon size={14} aria-hidden="true" />
+              <span>{s.title}</span>
+              <strong>{displayValue(s.value)}</strong>
+            </span>
+          ))}
+        </span>
+      </button>
+
+      {checks.length > 0 && (
+        // What waits for a person, each thing named in the card and opened from it
+        // directly: there is nothing to choose between them but the thing itself.
+        <section className="glass deck-check" aria-labelledby="deck-check-title">
+          <h2 className="deck-card-head" id="deck-check-title">
+            <span className="deck-pulse" aria-hidden="true" />
+            <span>
+              <strong>{t('panel.toCheck')}</strong>
+            </span>
+            <strong className="deck-count" data-tone="warning">
+              {toCheck.toLocaleString(locale())}
+            </strong>
+          </h2>
+          <ul className="deck-check-list">
+            {checks.map((c) => (
+              <li key={c.label}>
+                <button type="button" onClick={c.open}>
+                  <span>{c.label}</span>
+                  <strong>{c.count.toLocaleString(locale())}</strong>
+                  <ChevronRight size={14} aria-hidden="true" />
                 </button>
-              </div>
-            );
-          }}
-        />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
-        {running.length > 0 && (
-          <button
-            type="button"
-            className="sources-panel-activity"
-            onClick={(event) =>
-              onOpenSources('databases', event.currentTarget.getBoundingClientRect())
-            }
-          >
-            <span className="activity-dot" aria-hidden="true" />
-            {t('panel.analyzing', { progress: runProgress(running[0]) })}
-            {running.length > 1 && t('panel.andMore', { count: running.length - 1 })}
-          </button>
-        )}
-
+      {latest.length > 1 && (
+        // How it grew opens the graph on its newest version, where each version says what
+        // it changed.
         <button
           type="button"
           className="glass glass-card drill-card"
           data-refract=""
-          aria-label={t('panel.openSources')}
-          aria-describedby="deck-sources-gist"
+          aria-label={t('panel.growth')}
+          aria-describedby="deck-growth-gist"
           onPointerMove={specular}
-          onClick={(event) => onOpenSources(undefined, event.currentTarget.getBoundingClientRect())}
+          onClick={() => onOpenKnowledge(undefined, latest[0].version)}
         >
-          <span className="deck-card-head">
-            <span>
-              <strong>{t('panel.sources')}</strong>
-            </span>
-            <ArrowRight size={15} aria-hidden="true" />
-          </span>
-          <span id="deck-sources-gist" className="deck-sources">
-            {sources.map((s) => (
-              <span key={s.kind} data-none={s.value === null || s.value === 0 || undefined}>
-                <s.icon size={14} aria-hidden="true" />
-                <span>{s.title}</span>
-                <strong>{displayValue(s.value)}</strong>
+          <span id="deck-growth-gist" className="drill-card-gist">
+            <span className="deck-card-head">
+              <span>
+                <strong>{t('panel.growth')}</strong>
+                <small>
+                  {t('panel.growthLast', {
+                    version: latest[0].version,
+                    count: latest[0].valid_metrics,
+                  })}
+                </small>
               </span>
-            ))}
+            </span>
+            <GrowthStrands versions={versions} />
           </span>
         </button>
-
-        {checks.length > 0 && (
-          <Drill
-            id="check"
-            title={t('panel.toCheck')}
-            className="deck-check"
-            card={
-              <span className="deck-card-head">
-                <span className="deck-pulse" aria-hidden="true" />
-                <span>
-                  <strong>{t('panel.toCheck')}</strong>
-                  <small>{checks.map((c) => c.label).join(' · ')}</small>
-                </span>
-                <strong className="deck-count" data-tone="warning">
-                  {toCheck.toLocaleString(locale())}
-                </strong>
-              </span>
-            }
-            popover={() => (
-              <div className="deck-popover">
-                {checks.map((c) => (
-                  <button key={c.label} type="button" className="drill-row" onClick={c.open}>
-                    <span className="deck-row-text">
-                      <strong>{c.label}</strong>
-                    </span>
-                    <strong className="deck-count" data-tone="warning">
-                      {c.count.toLocaleString(locale())}
-                    </strong>
-                    <ChevronRight size={15} aria-hidden="true" />
-                  </button>
-                ))}
-              </div>
-            )}
-          />
-        )}
-
-        {latest.length > 1 && (
-          <Drill
-            id="growth"
-            title={t('panel.growth')}
-            card={
-              <>
-                <span className="deck-card-head">
-                  <span>
-                    <strong>{t('panel.growth')}</strong>
-                    <small>
-                      {t('panel.growthLast', {
-                        version: latest[0].version,
-                        count: latest[0].valid_metrics,
-                      })}
-                    </small>
-                  </span>
-                </span>
-                <GrowthStrands versions={versions} />
-              </>
-            }
-            popover={() => (
-              <ol className="deck-popover deck-versions">
-                {latest.slice(0, 10).map((v, i) => (
-                  <li key={v.version}>
-                    <button
-                      type="button"
-                      className="drill-row"
-                      aria-label={t('panel.growthPoint', {
-                        version: v.version,
-                        count: v.valid_metrics,
-                      })}
-                      onClick={() => onOpenKnowledge(undefined, v.version)}
-                    >
-                      <span className="deck-version">v{v.version}</span>
-                      <span className="deck-row-text">
-                        <strong>
-                          {t('panel.deck.versionMetrics', { count: v.valid_metrics })}
-                        </strong>
-                        <small>
-                          {t(`panel.deck.applied.${v.applied}`)} · {when(v.created_at)}
-                          {i === 0 && ` · ${t('panel.deck.latest')}`}
-                        </small>
-                      </span>
-                      <ChevronRight size={15} aria-hidden="true" />
-                    </button>
-                  </li>
-                ))}
-              </ol>
-            )}
-          />
-        )}
-      </DrillProvider>
+      )}
     </aside>
   );
 }

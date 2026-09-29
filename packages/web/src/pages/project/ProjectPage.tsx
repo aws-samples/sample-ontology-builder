@@ -18,7 +18,6 @@ import { currentDocuments, useDocuments } from '../documents/DocumentsView';
 import type { View } from '../source/knowledge-focus';
 import { useKnowledge } from '../source/KnowledgeView';
 import { AnswerCard } from './AnswerCard';
-import { BrandOrbit } from './BrandOrbit';
 import type { AnswerTrace } from '../source/knowledge-search';
 import { AnswerDesk } from './AnswerDesk';
 import { StewardDock, useSteward } from './StewardDock';
@@ -236,7 +235,7 @@ function Questions({
                 onRetry={() => void conversations.refetch()}
               />
             )}
-            <BrandOrbit />
+            <img className="question-mark" src="/brand-mark.svg" alt="" />
             <h1>{t('page.welcome')}</h1>
             <p>{t('page.welcomeCaption')}</p>
             {ready && (

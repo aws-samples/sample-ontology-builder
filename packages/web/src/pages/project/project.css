@@ -327,35 +327,12 @@
   text-align: center;
 }
 
-/* The brand mark held in light (BrandOrbit.tsx) */
-.brand-orbit {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 220px;
-  height: 220px;
-  margin-bottom: 6px;
-}
-
-.brand-orbit canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-
-.brand-orbit img {
-  width: 104px;
-  height: 104px;
-  opacity: 0.9;
-  filter: drop-shadow(0 0 22px rgb(87 196 216 / 35%));
-  animation: brand-breathe 6s var(--ease-in-out) infinite;
-}
-
-@keyframes brand-breathe {
-  50% {
-    filter: drop-shadow(0 0 34px rgb(87 196 216 / 55%));
-  }
+.question-mark {
+  width: 132px;
+  height: 132px;
+  margin-bottom: 18px;
+  opacity: 0.85;
+  filter: drop-shadow(0 0 28px rgb(var(--metal-rgb) / 22%));
 }
 
 .question-welcome h1 {
