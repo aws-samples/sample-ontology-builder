@@ -13,7 +13,8 @@ so a draft reviewed on one version never lands silently on another.
 
 import hashlib
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -22,7 +23,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from knoria_api.access import Role, require, require_whole_data
 from knoria_api.auth import CurrentPrincipal
-from knoria_api.change_store import ChangeRepository, ChangeSet, new_change_set
+from knoria_api.change_store import ChangeBusy, ChangeRepository, ChangeSet, new_change_set
 from knoria_api.errors import coded
 from knoria_api.knowledge import Knowledge
 from knoria_api.knowledge_store import load_snapshot, next_version, publish_version
@@ -197,6 +198,28 @@ def propose(
     return change
 
 
+@contextmanager
+def decided(changes: ChangeRepository, sets: list[ChangeSet]) -> Iterator[dict[str, str]]:
+    """Each change held for this request to decide (change_store.claim), so that a
+    decision made at the same moment is refused, not made twice; the claims of what was
+    not written let go if the decision failed. Yields change id -> its claim."""
+    claims: dict[str, str] = {}
+    try:
+        for change in sets:
+            claims[change.id] = changes.claim(change.project_id, change.id)
+    except ChangeBusy as busy:
+        for change_id, token in claims.items():
+            changes.release(sets[0].project_id, change_id, token)
+        raise coded(
+            409, ChangeBusy.code, "다른 요청이 이 변경을 처리하고 있거나 이미 처리했습니다."
+        ) from busy
+    try:
+        yield claims
+    finally:
+        for change_id, token in claims.items():  # the ones not written
+            changes.release(sets[0].project_id, change_id, token)
+
+
 def pending_set(changes: ChangeRepository, project_id: str, change_id: str) -> ChangeSet:
     change = changes.get(project_id, change_id)
     if change is None:
@@ -218,14 +241,10 @@ def apply(
     changes: Changes,
 ) -> ChangeSet:
     require(projects, project_id, principal.sub, Role.EDITOR)
-    [change] = apply_sets(
-        _graph(request),
-        knowledge,
-        artifacts,
-        [pending_set(changes, project_id, change_id)],
-        principal.sub,
-    )
-    changes.put(change)
+    pending = pending_set(changes, project_id, change_id)
+    with decided(changes, [pending]) as claims:
+        [change] = apply_sets(_graph(request), knowledge, artifacts, [pending], principal.sub)
+        changes.put(change, claims.pop(change.id))
     return change
 
 
@@ -250,9 +269,10 @@ def apply_together(
         (pending_set(changes, project_id, i) for i in dict.fromkeys(body.ids)),
         key=lambda c: c.created_at,
     )
-    applied = apply_sets(_graph(request), knowledge, artifacts, pending, principal.sub)
-    for change in applied:
-        changes.put(change)
+    with decided(changes, pending) as claims:
+        applied = apply_sets(_graph(request), knowledge, artifacts, pending, principal.sub)
+        for change in applied:
+            changes.put(change, claims.pop(change.id))
     return ChangeList(changes=applied)
 
 
@@ -271,5 +291,6 @@ def discard(
     discarded = change.model_copy(
         update={"status": "discarded", "decided_by": principal.sub, "decided_at": datetime.now(UTC)}
     )
-    changes.put(discarded)
+    with decided(changes, [change]) as claims:
+        changes.put(discarded, claims.pop(change.id))
     return discarded

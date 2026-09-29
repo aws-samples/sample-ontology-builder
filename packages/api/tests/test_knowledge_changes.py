@@ -304,3 +304,44 @@ def test_a_token_read_with_waiting_sets_does_not_admit_the_draft_alone(client, p
     refused = post_change(client, project_id, as_user, apply=True, impact_token=together)
     assert refused.status_code == 409
     assert refused.json()["detail"]["code"] == "knowledge.impact_stale"
+
+
+def test_a_change_decided_twice_at_once_is_decided_once(
+    app, client, project_id, as_user, monkeypatch
+):
+    """An apply that has read the change as pending and is publishing, and a discard of
+    it at that moment: before, both succeeded, the knowledge applying what its record
+    says was discarded. Now the change is claimed first: the one after is refused."""
+    import threading
+
+    from knoria_api import knowledge_changes
+
+    proposal = client.post(
+        f"/projects/{project_id}/knowledge/changes",
+        json={"title": "이름 정리", "changes": [RELABEL]},
+        headers=as_user("vera"),
+    ).json()
+    publishing, go_on = threading.Event(), threading.Event()
+    publish = knowledge_changes.publish_version
+
+    def slow(*args, **kwargs):
+        publishing.set()
+        go_on.wait(10)
+        return publish(*args, **kwargs)
+
+    monkeypatch.setattr(knowledge_changes, "publish_version", slow)
+    base = f"/projects/{project_id}/knowledge/changes/{proposal['id']}"
+    applied = {}
+    applying = threading.Thread(
+        target=lambda: applied.update(r=client.post(f"{base}/apply", headers=as_user("alice")))
+    )
+    applying.start()
+    assert publishing.wait(10)
+    discarded = client.post(f"{base}/discard", headers=as_user("vera"))
+    go_on.set()
+    applying.join(10)
+
+    assert applied["r"].status_code == 200
+    assert discarded.status_code == 409
+    assert discarded.json()["detail"]["code"] == "change.busy"
+    assert app.state.knowledge_changes.get(project_id, proposal["id"]).status == "applied"
