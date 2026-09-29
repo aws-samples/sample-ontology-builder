@@ -34,6 +34,7 @@ from knoria_core.knowledge.ontop_rows import TableAsk, mapped_joins, mapped_tabl
 from knoria_core.knowledge.rdf import column_property, join_property, table_class
 from knoria_core.knowledge.semantics import READING, namesake_counts
 from knoria_core.knowledge.sql import date_form, entity_rules, is_time, row_rules
+from knoria_core.query.context import converse_within
 from knoria_core.query.notes import Note, note, texts
 from knoria_core.untrusted import BLOCK
 
@@ -305,7 +306,9 @@ def to_sparql(
 def _write(
     snapshot: KnowledgeSnapshot, client: Any, model_id: str, messages: list[dict[str, Any]]
 ) -> tuple[SparqlAnswer, dict[str, int]]:
-    response = client.converse(
+    response = converse_within(
+        client,
+        "sparql",
         modelId=model_id,
         system=[
             {"text": SYSTEM},
