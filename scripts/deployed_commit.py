@@ -71,7 +71,8 @@ def deployed_env() -> dict[str, str]:
     config = boto3.client("lambda").get_function_configuration(
         FunctionName=deployed_function("ApiFunction")
     )
-    return config.get("Environment", {}).get("Variables", {})
+    variables: dict[str, str] = config.get("Environment", {}).get("Variables", {})
+    return variables
 
 
 def deployed(named: str = "", root: Path = ROOT) -> str:

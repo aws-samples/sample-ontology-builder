@@ -24,13 +24,24 @@ norecursedirs = ["cdk.out", "node_modules", ".venv", "dist", ".hypothesis", "doc
 
 [tool.mypy]
 # The plan compiler is typed strictly: its invariants are types (query/plan/nodes.py).
+# link.py and scripts/ too: a name rebound to another type fails here, not when it runs.
 python_version = "3.14"
 strict = true
-files = ["packages/core/src/knoria_core/query/plan"]
-mypy_path = "packages/core/src"
+files = [
+    "packages/core/src/knoria_core/query/plan",
+    "packages/core/src/knoria_core/analysis/link.py",
+    "scripts",
+]
+# scripts/ is no package: its modules import one another by their bare names.
+mypy_path = "packages/core/src,packages/api/src,packages/steward/src,scripts"
 explicit_package_bases = true
 # Modules around it are read for their types, their own errors not reported.
 follow_imports = "silent"
+
+[[tool.mypy.overrides]]
+# No stubs installed for the AWS SDK.
+module = ["boto3", "boto3.*", "botocore", "botocore.*"]
+ignore_missing_imports = true
 
 [tool.ruff.lint.isort]
 known-first-party = ["knoria_core", "knoria_api", "knoria_steward", "knoria_mcp"]
