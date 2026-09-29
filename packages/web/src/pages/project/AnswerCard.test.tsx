@@ -337,3 +337,75 @@ test('the table is open under a chart when it is the answer: few rows, or measur
   expect(screen.queryByRole('table')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: /표로 보기/ })).toBeInTheDocument();
 });
+
+test('one value is said as it came when nothing says it is a figure: a code keeps its zeros', () => {
+  const { container, rerender } = render(
+    <AnswerCard
+      question={answered({ spec: null, engine: 'direct', columns: ['code'], rows: [['001']] })}
+    />,
+  );
+  expect(container.querySelector('.answer-figure strong')?.textContent).toBe('001');
+  expect(container.querySelector('.answer-figure small')).toBeNull();
+  rerender(
+    <AnswerCard
+      question={answered({
+        spec: spec([{ metric: null, label: '건수', divide_by: null }]),
+        columns: ['건수'],
+        rows: [['1234567']],
+      })}
+    />,
+  );
+  expect(container.querySelector('.answer-figure small')?.textContent).toBe('1,234,567');
+});
+
+/** The points a chart line passes through, as [x, y], and how many runs it is drawn in. */
+const pathPoints = (d: string) => ({
+  runs: (d.match(/M /g) ?? []).length,
+  points: [...d.matchAll(/[ML] ([\d.]+) ([\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])]),
+});
+
+const byMonth = (values: (string | null)[]) =>
+  answered({
+    spec: {
+      measures: [{ metric: null, label: '매출', divide_by: null }],
+      dimensions: [{ table: 'db.items', column: 'day', label: '월', time_grain: 'month' }],
+      period: null,
+      reason: '',
+    },
+    columns: ['월', '매출'],
+    rows: values.map((v, i) => [`2026-0${i + 1}-01`, v]),
+  });
+
+test('a month with no value is a gap in the line and its area, never a 0', () => {
+  const { container } = render(<AnswerCard question={byMonth(['50', '60', null, '70', '80'])} />);
+  const line = pathPoints(container.querySelector('.answer-chart-line')!.getAttribute('d')!);
+  // Two runs, Jan–Feb and Apr–May, and no point at all for March.
+  expect(line.runs).toBe(2);
+  expect(line.points).toHaveLength(4);
+  const xs = line.points.map(([x]) => x);
+  const step = xs[1] - xs[0];
+  expect(xs[2] - xs[1]).toBeCloseTo(2 * step);
+  const area = container.querySelector('.answer-chart-area')!.getAttribute('d')!;
+  expect(area.match(/Z/g)).toHaveLength(2);
+});
+
+test('a real 0 beside a gap is drawn at 0, and the gap is still no point', () => {
+  const { container } = render(<AnswerCard question={byMonth(['40', '0', null, '20'])} />);
+  const line = pathPoints(container.querySelector('.answer-chart-line')!.getAttribute('d')!);
+  expect(line.runs).toBe(2);
+  expect(line.points).toHaveLength(3);
+  const [[, forty], [, zero], [, twenty]] = line.points;
+  // y grows downwards: 0 is the lowest point drawn, 40 the highest, 20 half way.
+  expect(zero).toBeGreaterThan(twenty);
+  expect(twenty).toBeGreaterThan(forty);
+  expect((zero + forty) / 2).toBeCloseTo(twenty);
+  // The peak named is the highest value, never a gap.
+  expect(container.querySelector('.answer-chart-value')?.textContent).toContain('40');
+});
+
+test('a line of no values at all draws no point and names no peak', () => {
+  const { container } = render(<AnswerCard question={byMonth([null, null, null])} />);
+  const d = container.querySelector('.answer-chart-line')?.getAttribute('d') ?? '';
+  expect(pathPoints(d).points).toHaveLength(0);
+  expect(container.querySelector('.answer-chart-peak')).toBeNull();
+});

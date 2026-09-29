@@ -1,0 +1,58 @@
+/**
+ * Every query's key, as a tree: a project's reads sit under `project(id)`, and all that a
+ * knowledge version decides sits under `knowledge.all(id)`. Invalidating a branch reaches
+ * every read beneath it, so a change applied, an analysis finished or a version restored
+ * invalidates `knowledge.all` once and nothing that depends on it is left stale.
+ */
+const project = (projectId: string) => ['project', projectId] as const;
+const knowledge = (projectId: string) => [...project(projectId), 'knowledge'] as const;
+const source = (projectId: string, sourceId: string) =>
+  [...project(projectId), 'sources', sourceId] as const;
+const document = (projectId: string, documentId: string) =>
+  [...project(projectId), 'documents', documentId] as const;
+
+export const keys = {
+  /** The projects a person has: the list. */
+  projects: ['projects'] as const,
+  /** Everything read of one project. */
+  project,
+  projectDetail: (projectId: string) => [...project(projectId), 'detail'] as const,
+
+  sources: (projectId: string) => [...project(projectId), 'sources'] as const,
+  source,
+  sourceTrust: (projectId: string) => [...project(projectId), 'source-trust'] as const,
+  catalog: (projectId: string, sourceId: string, at: string | undefined) =>
+    [...source(projectId, sourceId), 'catalog', at] as const,
+  analyses: (projectId: string, sourceId: string) =>
+    [...source(projectId, sourceId), 'analyses'] as const,
+
+  knowledge: {
+    /** Every read a knowledge version decides: invalidate this when the knowledge changes. */
+    all: knowledge,
+    active: (projectId: string) => [...knowledge(projectId), 'active'] as const,
+    at: (projectId: string, version: number | null | undefined) =>
+      [...knowledge(projectId), 'version', version] as const,
+    versions: (projectId: string) => [...knowledge(projectId), 'versions'] as const,
+    versionChanges: (projectId: string, version: number) =>
+      [...knowledge(projectId), 'versions', version, 'changes'] as const,
+    recent: (projectId: string) => [...knowledge(projectId), 'recent'] as const,
+    changes: (projectId: string) => [...knowledge(projectId), 'changes'] as const,
+    impact: (projectId: string, ...of: unknown[]) =>
+      [...knowledge(projectId), 'impact', ...of] as const,
+    chats: (projectId: string) => [...knowledge(projectId), 'chats'] as const,
+    chat: (projectId: string, chatId: string | null) =>
+      [...knowledge(projectId), 'chats', chatId] as const,
+  },
+
+  documents: (projectId: string) => [...project(projectId), 'documents'] as const,
+  document,
+  documentPart: (projectId: string, documentId: string, part: string, ...of: unknown[]) =>
+    [...document(projectId, documentId), part, ...of] as const,
+
+  conversations: (projectId: string) => [...project(projectId), 'conversations'] as const,
+  conversation: (projectId: string, conversationId: string | null) =>
+    [...project(projectId), 'conversations', conversationId] as const,
+
+  fallthroughs: (projectId: string, ...of: unknown[]) =>
+    [...project(projectId), 'fallthroughs', ...of] as const,
+};

@@ -27,6 +27,7 @@ import { DocumentDetail } from './DocumentDetail';
 import { DocumentUploadDialog } from './DocumentUploadDialog';
 import './documents.css';
 import { jobError } from '../../lib/jobs';
+import { keys } from '../../lib/query-keys';
 
 // Documents per page: names, newest first; earlier attempts fold under each.
 export const PAGE_SIZE = 20;
@@ -41,7 +42,7 @@ const uploadedAt = () =>
 
 export function useDocuments(projectId: string, enabled = true) {
   return useQuery({
-    queryKey: ['documents', projectId],
+    queryKey: keys.documents(projectId),
     enabled,
     queryFn: () => documentsApi.list(projectId),
     select: (data) => data.documents,

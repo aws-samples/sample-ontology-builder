@@ -1,0 +1,127 @@
+import i18n from '../i18n';
+import { measureReadings } from './answer-values';
+import { compactKo, fullKo, toNumber, type Reading } from './format';
+import type { KnowledgeSnapshot } from './knowledge';
+import type { Answer } from './questions';
+
+/** A column of an answer: a date along time, a value that names a group, or a figure. */
+export type ColumnKind = 'time' | 'label' | 'measure';
+
+/**
+ * How one column of an answer reads, decided from what the column is and never from its
+ * values: '202606' in a text column stays '202606', '001' stays '001'.
+ * `numeric`: its values are numbers, compared as numbers and set right; only a measure's
+ * are also written with separators or in short units.
+ */
+export type ColumnFormat = {
+  kind: ColumnKind;
+  numeric: boolean;
+  reading: Reading;
+  /** A time column's grain (day, month, year). */
+  grain: string | null;
+};
+
+/** A column nothing describes: its values are words, written as they came. */
+export const TEXT: ColumnFormat = { kind: 'label', numeric: false, reading: 'number', grain: null };
+
+// Trino / Athena number types, and XML Schema's (what Ontop gives each binding).
+const ENGINE_NUMBER =
+  /^(tinyint|smallint|integer|int|bigint|real|double|float|decimal|numeric)\b|[#:](integer|int|long|short|byte|decimal|double|float|(non)?(negative|positive)integer|unsigned(int|long|short|byte))$/i;
+
+/** Whether an engine's type for a column holds numbers: bigint, decimal(38,2), xsd:integer. */
+export function engineNumber(type: string | undefined): boolean {
+  return Boolean(type && ENGINE_NUMBER.test(type.trim()));
+}
+
+/** The knowledge's type of a table's column (the catalogue's, as analysed), if it has one. */
+function knownType(snapshot: KnowledgeSnapshot | undefined, table: string, column: string) {
+  return snapshot?.tables.find((t) => t.id === table)?.columns.find((c) => c.name === column)?.type;
+}
+
+/**
+ * Each column's format. What says so, first to last: the engine's type for the column; the
+ * spec (a measure is a figure, a dimension with a grain is time, and a dimension's type is
+ * its column's in the knowledge); nothing else. A column nothing describes is text.
+ */
+export function answerColumns(
+  answer: Answer,
+  snapshot?: KnowledgeSnapshot,
+  engineTypes: readonly string[] = [],
+): ColumnFormat[] {
+  const spec = answer.spec;
+  const measures = spec?.measures.length ?? 0;
+  const firstMeasure = answer.columns.length - measures;
+  const readings = measureReadings(answer, snapshot);
+  const dimensionOf = (label: string) => spec?.dimensions.find((d) => d.label === label);
+  return answer.columns.map((label, index) => {
+    const told = engineTypes[index];
+    if (spec && index >= firstMeasure) {
+      return {
+        kind: 'measure',
+        numeric: told ? engineNumber(told) : true,
+        reading: readings[index] ?? 'number',
+        grain: null,
+      };
+    }
+    const dimension = dimensionOf(label);
+    if (dimension?.time_grain) {
+      return { kind: 'time', numeric: false, reading: 'number', grain: dimension.time_grain };
+    }
+    const type = told || (dimension && knownType(snapshot, dimension.table, dimension.column));
+    return { ...TEXT, numeric: engineNumber(type) };
+  });
+}
+
+/** A date as its grain says it: a month as "2026년 7월", a day as "7월 3일". */
+export function timeText(value: string | null, grain: string | null | undefined): string {
+  if (!value) return '';
+  const [y, m, d] = value.slice(0, 10).split('-');
+  if (grain === 'month') return i18n.t('project:answer.month', { y, m: Number(m) });
+  if (grain === 'year') return i18n.t('project:answer.year', { y });
+  return i18n.t('project:answer.day', { m: Number(m), d: Number(d) });
+}
+
+/** A figure's value as a number, only in a column of figures; null for anything else. */
+export function figure(value: string | null, format: ColumnFormat): number | null {
+  return format.kind === 'measure' && format.numeric ? toNumber(value) : null;
+}
+
+/**
+ * A cell as the screen writes it. `full`: every digit (a table), else short (a card).
+ * A figure that is not a number is written as it came, never as 0.
+ */
+export function cellText(value: string | null, format: ColumnFormat, full = false): string {
+  if (value === null) return '—';
+  if (format.kind === 'time') return timeText(value, format.grain);
+  const number = figure(value, format);
+  if (number === null) return value;
+  return full ? fullKo(number, format.reading) : compactKo(number, format.reading);
+}
+
+const collator = () => new Intl.Collator(i18n.language, { numeric: true });
+
+/**
+ * Two cells of one column in order: numbers as numbers in a column of numbers, anything
+ * else as words whose digits count as numbers ('item 2' before 'item 10'). An empty cell
+ * comes last either way.
+ */
+export function compareCells(a: string | null, b: string | null, format: ColumnFormat): number {
+  if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
+  if (format.numeric) {
+    const [x, y] = [toNumber(a), toNumber(b)];
+    if (x !== null && y !== null) return x - y;
+  }
+  return collator().compare(a, b);
+}
+
+/**
+ * A cell for a spreadsheet. A value that starts like a formula (=, +, -, @, a tab or a
+ * return) is run by Excel when opened, so it is kept as words behind an apostrophe; only a
+ * number in a column of numbers is left as it is.
+ */
+export function csvCell(value: string | null, format: ColumnFormat): string {
+  let text = value ?? '';
+  const number = format.numeric && toNumber(text) !== null;
+  if (!number && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+}

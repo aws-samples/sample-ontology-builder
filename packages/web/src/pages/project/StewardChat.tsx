@@ -13,12 +13,14 @@ import {
   type ChatQuestion,
   type KnowledgeChat,
 } from '../../lib/knowledgeChat';
+import { LoadError } from '../../components/LoadError';
 import { ModelMarkdown } from '../../components/ModelMarkdown';
 import { ToEndButton, useStickToBottom } from '../../components/StickToBottom';
 import { ImpactView } from '../source/ImpactView';
 import { usePendingChanges } from '../source/KnowledgeEditor';
 import { useKnowledge } from '../source/KnowledgeView';
 import './steward.css';
+import { keys } from '../../lib/query-keys';
 
 /** What the conversation opens with: what it is about, and words to start from. */
 export type StewardStart = { about?: ChatAbout; seed?: string };
@@ -306,7 +308,7 @@ export function StewardChat({
   const [text, setText] = useState(start.seed ?? '');
   const [live, setLive] = useState<Live | null>(null);
   const earlier = useQuery({
-    queryKey: ['knowledge-chats', projectId],
+    queryKey: keys.knowledge.chats(projectId),
     queryFn: () => chatApi.list(projectId),
     select: (data) =>
       start.about
@@ -316,7 +318,7 @@ export function StewardChat({
         : data.chats,
   });
   const chat = useQuery({
-    queryKey: ['knowledge-chat', projectId, chatId],
+    queryKey: keys.knowledge.chat(projectId, chatId),
     queryFn: () => chatApi.get(projectId, chatId!),
     enabled: chatId !== null && live === null,
     // A turn still running elsewhere (another tab) is recorded when it ends.
@@ -324,11 +326,11 @@ export function StewardChat({
   });
   const put = (next: KnowledgeChat) => {
     onChatId(next.id);
-    queryClient.setQueryData(['knowledge-chat', projectId, next.id], next);
+    queryClient.setQueryData(keys.knowledge.chat(projectId, next.id), next);
   };
   const settled = () => {
-    void queryClient.invalidateQueries({ queryKey: ['knowledge-chats', projectId] });
-    void queryClient.invalidateQueries({ queryKey: ['knowledge-changes', projectId] });
+    void queryClient.invalidateQueries({ queryKey: keys.knowledge.chats(projectId) });
+    void queryClient.invalidateQueries({ queryKey: keys.knowledge.changes(projectId) });
   };
   const send = useMutation({
     mutationFn: async (message: string) => {
@@ -364,7 +366,7 @@ export function StewardChat({
     onSuccess: (next, { apply }) => {
       put(next);
       settled();
-      if (apply) void queryClient.invalidateQueries({ queryKey: ['knowledge', projectId] });
+      if (apply) void queryClient.invalidateQueries({ queryKey: keys.knowledge.all(projectId) });
     },
   });
   const messages: ChatMessage[] = chat.data?.messages ?? [];
@@ -430,8 +432,11 @@ export function StewardChat({
         </p>
       )}
       <div ref={followThread} className="steward-thread">
-        {messages.length === 0 && !thinking && (
-          <p className="steward-empty">{t('steward.empty')}</p>
+        {chat.isError ? (
+          <LoadError error={chat.error} compact onRetry={() => void chat.refetch()} />
+        ) : (
+          messages.length === 0 &&
+          !thinking && <p className="steward-empty">{t('steward.empty')}</p>
         )}
         {messages.map((message, index) => (
           <div key={index} className="steward-message" data-role={message.role}>

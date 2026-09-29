@@ -1,6 +1,7 @@
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { analysesApi, type AnalysisRun } from './analyses';
+import { keys } from './query-keys';
 
 /** How often to look: often while something runs, now and then to notice a new run. */
 export const refetchWhile = (running: boolean) => (running ? 3000 : 20000);
@@ -13,7 +14,7 @@ export function useProjectActivity(projectId: string, sourceIds: string[]) {
   const queryClient = useQueryClient();
   const runs = useQueries({
     queries: sourceIds.map((sourceId) => ({
-      queryKey: ['analyses', projectId, sourceId],
+      queryKey: keys.analyses(projectId, sourceId),
       queryFn: () => analysesApi.list(projectId, sourceId),
       refetchInterval: (query: { state: { data?: { analyses: AnalysisRun[] } } }) =>
         refetchWhile(query.state.data?.analyses[0]?.status === 'running'),
@@ -30,8 +31,8 @@ export function useProjectActivity(projectId: string, sourceIds: string[]) {
       const before = seen.current.get(run.id);
       seen.current.set(run.id, run.status);
       if (before === 'running' && run.status !== 'running') {
-        void queryClient.invalidateQueries({ queryKey: ['knowledge', projectId] });
-        void queryClient.invalidateQueries({ queryKey: ['sources', projectId] });
+        void queryClient.invalidateQueries({ queryKey: keys.knowledge.all(projectId) });
+        void queryClient.invalidateQueries({ queryKey: keys.sources(projectId) });
         setFinished(run);
       }
     }

@@ -8,6 +8,7 @@ import { refetchWhile } from '../../lib/activity';
 import { analysesApi, formatBytes, type AnalysisRun, type TableStatus } from '../../lib/analyses';
 import { sourcesApi, type Source } from '../../lib/sources';
 import { jobError } from '../../lib/jobs';
+import { keys } from '../../lib/query-keys';
 
 const dateTime = (value: Date) =>
   new Intl.DateTimeFormat(locale(), { dateStyle: 'medium', timeStyle: 'short' }).format(value);
@@ -125,7 +126,7 @@ function explain(status: TableStatus, error: string): string {
 
 export function useLatestAnalysis(projectId: string, sourceId: string) {
   return useQuery({
-    queryKey: ['analyses', projectId, sourceId],
+    queryKey: keys.analyses(projectId, sourceId),
     queryFn: () => analysesApi.list(projectId, sourceId),
     select: (data) => data.analyses[0],
     refetchInterval: (query) => refetchWhile(query.state.data?.analyses[0]?.status === 'running'),
@@ -139,7 +140,7 @@ export function useLatestAnalysis(projectId: string, sourceId: string) {
  */
 export function useProposingAnalysis(projectId: string, sourceId: string, runId: string | null) {
   return useQuery({
-    queryKey: ['analyses', projectId, sourceId],
+    queryKey: keys.analyses(projectId, sourceId),
     queryFn: () => analysesApi.list(projectId, sourceId),
     select: (data) =>
       runId
@@ -165,7 +166,8 @@ export function AnalysisProgress({
   const latest = useLatestAnalysis(projectId, sourceId);
   const start = useMutation({
     mutationFn: () => analysesApi.start(projectId, sourceId),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['analyses', projectId, sourceId] }),
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: keys.analyses(projectId, sourceId) }),
   });
   const files = source?.kind === 'csv_upload' ? source.config.tables : undefined;
   const importing = source?.status === 'importing';
@@ -174,7 +176,7 @@ export function AnalysisProgress({
   const unverified = Object.values(run?.unverified ?? {}).reduce((a, b) => a + b, 0);
   const catalogKey = source?.capture?.catalog_key;
   const catalog = useQuery({
-    queryKey: ['catalog', projectId, sourceId, catalogKey],
+    queryKey: keys.catalog(projectId, sourceId, catalogKey),
     queryFn: () => sourcesApi.catalog(projectId, sourceId),
     enabled: Boolean(catalogKey) && !importing,
   });
