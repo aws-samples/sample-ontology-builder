@@ -2,7 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './app/App';
 import i18n from './i18n';
-import { AuthBoundary } from './app/auth';
+import { AuthBoundary, clearKeptTokens } from './app/auth';
 import { loadConfig } from './lib/config';
 import { setStewardRuntime } from './lib/knowledgeChat';
 import './styles/tokens.css';
@@ -11,6 +11,7 @@ import './styles/glass.css';
 import { markRefraction } from './components/Glass';
 
 markRefraction();
+clearKeptTokens();
 const root = createRoot(document.getElementById('root')!);
 
 loadConfig().then(
