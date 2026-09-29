@@ -41,6 +41,7 @@ export default {
   },
   analysis: {
     flow: {
+      failed: 'failed',
       label: 'How the tables become knowledge',
       key: 'Each square is one table; it moves right as the analysis goes on.',
       catalog: 'Catalog',

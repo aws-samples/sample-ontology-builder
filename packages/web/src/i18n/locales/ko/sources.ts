@@ -35,6 +35,7 @@ export default {
   },
   analysis: {
     flow: {
+      failed: '실패',
       label: '테이블이 지식이 되는 과정',
       key: '한 칸이 테이블 하나입니다. 분석이 진행되면 오른쪽으로 옮겨 갑니다.',
       catalog: '목록',

@@ -4,7 +4,13 @@ import type { AnalysisRun } from './analyses';
 export type FlowColumn = 'catalog' | 'read' | 'interpreted' | 'knowledge';
 export const FLOW_COLUMNS: FlowColumn[] = ['catalog', 'read', 'interpreted', 'knowledge'];
 
-export type FlowTable = { id: string; column: FlowColumn; failed: boolean };
+export type FlowTable = {
+  id: string;
+  column: FlowColumn;
+  failed: boolean;
+  /** Why it could not be read (the run's status for it), when it failed. */
+  status?: 'failed' | 'skipped_budget';
+};
 
 const STAGES = ['profile', 'link', 'interpret', 'publish'];
 
@@ -37,7 +43,9 @@ export function flowOf(tables: string[], run: AnalysisRun | undefined): FlowTabl
   const published = done && run.knowledge_version !== null;
   return ids.map((id) => {
     if (!results.has(id)) return { id, column: 'catalog', failed: false };
-    if (failed(id)) return { id, column: 'read', failed: true };
+    if (failed(id)) {
+      return { id, column: 'read', failed: true, status: results.get(id) as FlowTable['status'] };
+    }
     if (!interpreted.has(id)) return { id, column: 'read', failed: false };
     return { id, column: published ? 'knowledge' : 'interpreted', failed: false };
   });

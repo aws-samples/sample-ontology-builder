@@ -1,3 +1,4 @@
+import { X } from 'lucide-react';
 import { LayoutGroup, motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import { spring } from '../../components/motion';
@@ -40,6 +41,7 @@ export function AnalysisFlow({
                 <ul aria-labelledby={`flow-${column}`}>
                   {here.map((f) => {
                     const name = f.id.split('.').slice(1).join('.') || f.id;
+                    const why = f.failed ? t(`analysis.tableStatus.${f.status ?? 'failed'}`) : '';
                     return (
                       <motion.li
                         key={f.id}
@@ -47,12 +49,22 @@ export function AnalysisFlow({
                         layoutId={`flow-${f.id}`}
                         transition={spring.gentle}
                         data-failed={f.failed || undefined}
-                        title={f.id}
+                        title={f.failed ? `${f.id} · ${why}` : f.id}
+                        // Failed is said in words and a mark, never by its color alone; the
+                        // reason is its name, and it can be reached to read it.
+                        aria-label={f.failed ? `${name} · ${why}` : undefined}
+                        tabIndex={f.failed ? 0 : undefined}
                       >
+                        {f.failed && <X size={named ? 11 : 8} strokeWidth={3} aria-hidden="true" />}
                         {named ? (
                           <code>{name}</code>
                         ) : (
                           <span className="visually-hidden">{name}</span>
+                        )}
+                        {f.failed && named && (
+                          <span className="analysis-flow-failed" aria-hidden="true">
+                            {t('analysis.flow.failed')}
+                          </span>
                         )}
                       </motion.li>
                     );
