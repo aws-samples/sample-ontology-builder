@@ -11,7 +11,8 @@ import pytest
 
 from knoria_core.knowledge.model import MetricKnowledge, SharedAxis
 from knoria_core.query.plan import QUESTION_SCAN_BUDGET_BYTES, PlanRefusal, compile_plan
-from knoria_core.query.plan.cost import partitions_in
+from knoria_core.query.plan.cost import Read, _grain, _parent_read, partitions_in
+from knoria_core.query.plan.resolve import _bound_join, bound_table
 from knoria_core.query.spec import Condition, Dimension, Measure, Period, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -228,3 +229,63 @@ def test_figures_of_two_tables_over_a_week_are_refused_before_anything_runs():
     assert error.value.code == "cost.over_budget"
     assert (error.value.params["partitions"], error.value.params["estimate"]) == (20, "44.2GB")
     assert "기간을 2일로 좁히면 약 14.2GB입니다." in error.value.text
+
+
+def test_a_range_of_months_or_years_counts_across_the_turn_of_a_year():
+    assert partitions_in("month", date(2025, 11, 15), date(2026, 2, 1)) == 4
+    assert partitions_in("year", date(2024, 6, 1), date(2026, 1, 1)) == 3
+    assert partitions_in("month", date(2026, 7, 1), date(2026, 6, 30)) == 0
+
+
+def test_a_partition_holds_a_day_a_month_or_a_year_as_its_newest_is_written():
+    def grain(latest, keys=("base_dt",)):
+        t = CHANGES.model_copy(
+            update={"latest_partition": latest, "temporal_partition_keys": list(keys)}
+        )
+        return _grain(bound_table(t))
+
+    assert grain({"base_dt": "2026-07-29"}) == "day"
+    assert grain({"base_dt": "202607"}) == "month"
+    assert grain({"base_dt": "2026-07"}) == "month"
+    assert grain({"base_dt": "2026"}) == "year"
+    # Not known: a day each.
+    assert grain({}) == "day"
+    assert grain({"base_dt": "latest"}) == "day"
+    unkeyed = OWNERS
+    assert _grain(bound_table(unkeyed)) == "day"
+
+
+def test_a_parent_is_read_by_its_newest_partition_or_by_the_child_s_days():
+    child = (7, True)
+    sizes = {"x.subjects": 3}
+    by_day = _bound_join(
+        KNOWN, KNOWN.joins[0].model_copy(update={"aligned_on": ("base_dt", "base_dt")})
+    )
+    assert _parent_read(by_day, child, sizes) == Read("x.subjects", 7, 3, True)
+    newest = _bound_join(KNOWN, KNOWN.joins[0])
+    assert _parent_read(newest, child, sizes) == Read("x.subjects", 1, 3)
+    unknown = _bound_join(
+        KNOWN, KNOWN.joins[0], parent=SUBJECTS.model_copy(update={"latest_partition": {}})
+    )
+    assert _parent_read(unknown, child, sizes) == Read("x.subjects", None, 3)
+    owners = _bound_join(KNOWN, KNOWN.joins[2])
+    assert _parent_read(owners, child, {}) == Read("x.owners", 1, None)
+
+
+def test_a_refusal_over_the_budget_names_what_it_reads_and_when_no_narrowing_fits():
+    held = Measure(metric="x.holdings.held", label="보유량")
+    month = Period(start=date(2026, 6, 1), end=date(2026, 6, 30))
+    error = refused(asked([held], period=month))
+    assert error.params["partitions"] == 32
+    assert error.params["tables"] == "x.holdings, x.subjects, x.owners"
+    # Reads that follow no period (the newest partition) over the budget: no period fits.
+    fixed = refused(asked([held]), budget_bytes=GB)
+    assert "기간을 좁혀도 한도를 넘습니다" in fixed.text
+    # Within the budget exactly: not refused.
+    assert compile_plan(
+        KNOWN,
+        asked([held], period=WEEK),
+        today_is=T,
+        scan_sizes=SIZES,
+        budget_bytes=7 * 5 * GB + GB // 2 + GB // 8,
+    ).sql
