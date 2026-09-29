@@ -161,14 +161,18 @@ class Tombstone:
     project_id: str
     erased_at: datetime
     late_at: datetime | None = None
+    # The Glue databases the erasure dropped: a late import makes one again by the same
+    # name, found by it (glue:GetDatabase) where the catalog cannot be listed.
+    databases: tuple[str, ...] = ()
 
 
 class Records(Protocol):
     def state(self, project_id: str) -> State:
         """Active; deleting (its owner deleted it, its record is still there); gone."""
 
-    def erase(self, project_id: str) -> int:
-        """Every record of the project, its own last; how many there were."""
+    def erase(self, project_id: str, databases: Iterable[str] = ()) -> int:
+        """Every record of the project, its own last; how many there were. The tombstone
+        keeps the Glue databases dropped (`databases`), with those kept before."""
 
     def deleting(self) -> list[Deleting]:
         """Every project in the deleting state."""
@@ -205,8 +209,18 @@ def busy_with(
     return ""
 
 
+# A Glue database Knoria made: a CSV upload's (csv_import.glue_database_for).
+OURS = re.compile(r"^knoria_[a-z0-9_]+$")
+
+
 @dataclass
 class ProjectEraser:
+    """Erasing a project removes only what Knoria made, in its own account: the project's
+    records, the files under its folders in Knoria's buckets, the Glue databases of its
+    CSV uploads, its graphs and its query results; never a customer's warehouse (its
+    Glue, S3 or tables) nor anything of another account: nothing here assumes a customer's
+    role, and a warehouse source's databases are never among those dropped."""
+
     sources: SourceRepository
     documents: DocumentRepository
     records: Records
@@ -221,12 +235,11 @@ class ProjectEraser:
     shared_results: SharedQueryResults | None = None
     # Drops the project's named graphs, given its documents; none without a graph.
     drop_graphs: Callable[[str, list[str]], None] | None = None
-    # Every CSV Glue database by the project its knoria_project parameter names, for the
-    # sweep (a database a late import made again, found with no record left to name it);
-    # None: the listing is not the worker's to read (glue:GetDatabases).
-    glue_projects: Callable[[], dict[str, list[str]] | None] | None = None
     # How many named graphs the project has (the graph loader counts them).
     count_graphs: Callable[[str], int] | None = None
+    # Whether a Glue database of this name is there (glue:GetDatabase, which the worker
+    # may call where it may not list the catalog).
+    glue_exists: Callable[[str], bool] | None = None
 
     def erase(self, project_id: str, databases: Iterable[str] = ()) -> list[str]:
         """What was removed, a line each (the worker's eraser serves many projects).
@@ -248,7 +261,13 @@ class ProjectEraser:
             csv |= set(self.lake_sources(project_id))
         # The databases its sources name: erasing never lists the catalog (GetDatabases
         # is not the worker's), so what is dropped is what the project's sources made.
-        databases = sorted({glue_database_for(s) for s in csv} | set(databases))
+        named = {glue_database_for(s) for s in csv} | set(databases)
+        # Only a database of Knoria's making is dropped, whatever named it.
+        for other in sorted(n for n in named if not OURS.match(n)):
+            log.error(
+                "erase.refused_database project_hash=%s database=%s", _hash(project_id), other
+            )
+        databases = sorted(n for n in named if OURS.match(n))
         note(f"project {project_id} ({state})")
         if self.drop_graphs:
             self.drop_graphs(project_id, documents)
@@ -264,17 +283,18 @@ class ProjectEraser:
             prefix = folder(parent, project_id)
             removed = store.delete_prefix(prefix)
             note(f"files: {prefix}" + (f" {removed}" if removed else ""))
-        note(f"records: {self.records.erase(project_id)}")
+        note(f"records: {self.records.erase(project_id, databases)}")
         return lines
 
-    def left(
-        self, project_id: str, *, glue: dict[str, list[str]] | None, graphs: bool
-    ) -> tuple[dict[str, int], list[str]]:
+    def left(self, tomb: Tombstone, *, graphs: bool) -> tuple[dict[str, int], list[str], list[str]]:
         """What of an erased project is there again (written after its erasure), by
         kind, the kinds with any: records, files, Glue databases, and (with `graphs`)
-        named graphs; and the stores it could not read (refused: the worker may not),
-        which count nothing. `glue` None: the catalog could not be listed, so a late
-        database is not found (a limit, said by the sweep once)."""
+        named graphs; the stores it could not read (refused: the worker may not), which
+        count nothing; the Glue databases found. A database is looked for by the names
+        the erasure dropped (a late import makes one again by its source's name): the
+        catalog is not listed (glue:GetDatabases is not the worker's, and need not be),
+        so one made under a name not known then is not found."""
+        project_id = tomb.project_id
         unread: list[str] = []
 
         def read(store: str, count: Callable[[], int]) -> int:
@@ -289,18 +309,27 @@ class ProjectEraser:
                 )
                 return 0
 
+        databases: list[str] = []
+        if self.glue_exists is not None and tomb.databases:
+            exists = self.glue_exists
+
+            def named() -> int:
+                databases.extend(d for d in tomb.databases if exists(d))
+                return len(databases)
+
+            read("glue", named)
         found = {
             "records": self.records.items(project_id),
             "files": read(
                 "s3",
                 lambda: sum(store.any(folder(parent, project_id)) for store, parent in self.files),
             ),
-            "glue": len((glue or {}).get(project_id, [])),
+            "glue": len(databases),
             "graphs": read("graph", lambda: self.count_graphs(project_id))
             if graphs and self.count_graphs
             else 0,
         }
-        return {kind: n for kind, n in found.items() if n}, unread
+        return {kind: n for kind, n in found.items() if n}, unread, databases
 
 
 def meta_state(item: dict[str, Any] | None) -> State:
@@ -320,7 +349,7 @@ class DynamoRecords:
         key = {"PK": f"PROJECT#{checked(project_id)}", "SK": "META"}
         return meta_state(self._table.get_item(Key=key, ConsistentRead=True).get("Item"))
 
-    def erase(self, project_id: str) -> int:
+    def erase(self, project_id: str, databases: Iterable[str] = ()) -> int:
         pk = f"PROJECT#{checked(project_id)}"
         query: dict[str, Any] = {
             "KeyConditionExpression": Key("PK").eq(pk),
@@ -339,18 +368,20 @@ class DynamoRecords:
         # again (a write landed after it), when.
         now = datetime.now(UTC).isoformat()
         again = len(kept) < len(keys)
+        names = sorted(set(databases))
         self._table.update_item(
             Key={"PK": pk, "SK": ERASED},
             UpdateExpression="SET erased_at = if_not_exists(erased_at, :now)"
-            + (", late_at = :now" if again else ""),
-            ExpressionAttributeValues={":now": now},
+            + (", late_at = :now" if again else "")
+            + (" ADD glue_databases :names" if names else ""),
+            ExpressionAttributeValues={":now": now, **({":names": set(names)} if names else {})},
         )
         return len(kept)
 
     def tombstones(self) -> list[Tombstone]:
         scan: dict[str, Any] = {
             "FilterExpression": Attr("SK").eq(ERASED),
-            "ProjectionExpression": "PK, erased_at, late_at",
+            "ProjectionExpression": "PK, erased_at, late_at, glue_databases",
         }
         found = []
         while True:
@@ -360,6 +391,7 @@ class DynamoRecords:
                     item["PK"].removeprefix("PROJECT#"),
                     datetime.fromisoformat(item["erased_at"]),
                     datetime.fromisoformat(item["late_at"]) if item.get("late_at") else None,
+                    tuple(sorted(item.get("glue_databases", set()))),
                 )
                 for item in page["Items"]
             ]
@@ -598,28 +630,18 @@ def glue_dropper(client: Any = None) -> Callable[[str], list[str]]:
     return drop
 
 
-def glue_projects(client: Any = None) -> Callable[[], dict[str, list[str]] | None]:
-    """Every knoria_* Glue database by the project its knoria_project parameter names
-    (csv_warehouse.ensure_database writes it); None, said with its code, when listing
-    the catalog is refused (glue:GetDatabases is not granted to the worker)."""
+def glue_existence(client: Any = None) -> Callable[[str], bool]:
+    """Whether a Glue database of the name is there (glue:GetDatabase)."""
     glue = client or boto3.client("glue")
 
-    def listed() -> dict[str, list[str]] | None:
-        found: dict[str, list[str]] = {}
+    def exists(name: str) -> bool:
         try:
-            for page in glue.get_paginator("get_databases").paginate():
-                for database in page["DatabaseList"]:
-                    owner = database.get("Parameters", {}).get("knoria_project")
-                    if database["Name"].startswith("knoria_") and owner:
-                        found.setdefault(owner, []).append(database["Name"])
-        except ClientError as error:
-            if not _denied(error):
-                raise
-            log.warning("late_write.unreadable store=glue call=GetDatabases")
-            return None
-        return found
+            glue.get_database(Name=name)
+        except glue.exceptions.EntityNotFoundException:
+            return False
+        return True
 
-    return listed
+    return exists
 
 
 def graph_counter(function_name: str) -> Callable[[str], int]:
@@ -736,14 +758,11 @@ def _late_writes(
     graph comes with a late file under the project's folder, which is found."""
     lines: list[dict[str, Any]] = []
     erased = 0
-    glue = eraser.glue_projects() if eraser.glue_projects else {}
     unreadable: Counter[str] = Counter()
     for tomb in sorted(eraser.records.tombstones(), key=lambda t: t.late_at or t.erased_at):
         if remaining_s() < REDRIVE_ROOM_S:
             break
-        found, unread = eraser.left(
-            tomb.project_id, glue=glue, graphs=now - tomb.erased_at < GRAPH_WATCH
-        )
+        found, unread, databases = eraser.left(tomb, graphs=now - tomb.erased_at < GRAPH_WATCH)
         unreadable.update(unread)
         # A store it could not read may hold a late write: not forgotten on its word.
         quiet = now - (tomb.late_at or tomb.erased_at) > TOMBSTONE_KEPT and not unread
@@ -757,7 +776,7 @@ def _late_writes(
             line |= {"late": found}
             if mode == "on":
                 try:
-                    eraser.erase(tomb.project_id, (glue or {}).get(tomb.project_id, []))
+                    eraser.erase(tomb.project_id, databases)
                     line["ok"] = True
                 except Exception as error:
                     log.exception("project late re-erase failed")
@@ -769,10 +788,11 @@ def _late_writes(
                 eraser.records.forget(tomb.project_id)
             log.info("project.erase_redrive %s", json.dumps(line, sort_keys=True))
         lines.append(line)
-    if glue is None or unreadable:
+    if unreadable:
         # What the sweep could not look at, once: a limit of the worker's permissions.
-        said = {"glue_listing": "unreadable" if glue is None else "read", **dict(unreadable)}
-        log.warning("late_write.unreadable_summary %s", json.dumps(said, sort_keys=True))
+        log.warning(
+            "late_write.unreadable_summary %s", json.dumps(dict(unreadable), sort_keys=True)
+        )
     return lines
 
 
@@ -811,13 +831,17 @@ class InMemoryRecords:
             return "deleting"
         return "gone" if self._projects.get(project_id) is None else "active"
 
-    def erase(self, project_id: str) -> int:
+    def erase(self, project_id: str, databases: Iterable[str] = ()) -> int:
         self._projects.forget(project_id)
         now = datetime.now(UTC)
         before = self.erased.get(project_id)
         late = before is not None and self.late.pop(project_id, 0) > 0
+        kept = set(before.databases) if before else set()
         self.erased[project_id] = Tombstone(
-            project_id, before.erased_at if before else now, now if late else None
+            project_id,
+            before.erased_at if before else now,
+            now if late else None,
+            tuple(sorted(kept | set(databases))),
         )
         return 1
 
