@@ -380,12 +380,32 @@ class TableRules:
 
 def row_rules(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> TableRules:
     """The table's row rules: as worked out on the whole knowledge when `snapshot` is one
-    person's view of it, else from `snapshot` itself."""
+    person's view of it (or with_row_rules worked them out once), else from `snapshot`
+    itself."""
     kept = snapshot._row_rules
     if kept is not None and table.id in kept:
         return kept[table.id]
+    return _rules_in(_EntityGraph.of(snapshot), table)
+
+
+def _rules_in(graph: _EntityGraph, table: TableKnowledge) -> TableRules:
     own = tuple((c, False) for c in table.columns if c.excludes_rows_when is not None)
-    return TableRules(own, _inherited(snapshot, table))
+    return TableRules(own, _inherited(graph, table))
+
+
+def with_row_rules(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
+    """`snapshot` with every table's row rules worked out once, over one entity graph:
+    for writing the SQL of many metrics (a catalog, a publish's checks), each of which
+    reads its table's rules. Without it each walks every table and join again, so that
+    writing them all grows as metrics x tables x joins. A person's view keeps the rules
+    worked out on the whole knowledge. The copy is for reading SQL from: one whose
+    tables change (a key verified) is not it, and the rules are not carried to it."""
+    if snapshot._row_rules is not None:
+        return snapshot
+    graph = _EntityGraph.of(snapshot)
+    ruled = snapshot.model_copy()
+    ruled._row_rules = {t.id: _rules_in(graph, t) for t in snapshot.tables}
+    return ruled
 
 
 def hidden_rule_reads(snapshot: KnowledgeSnapshot) -> dict[str, tuple[str, set[str]]]:
@@ -495,7 +515,51 @@ _MOST_HOPS = 6
 _MOST_CHAINS = 256
 
 
-def _inherited(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> tuple[Inherited, ...]:
+@dataclass(frozen=True)
+class _EntityGraph:
+    """The joins a rule is walked along, sorted once for every table of a snapshot:
+    `within` key to key (one entity), `refers` many to one (a reference to an entity)."""
+
+    tables: dict[str, TableKnowledge]
+    within: dict[str, list[JoinKnowledge]]
+    refers: dict[str, list[JoinKnowledge]]
+
+    @staticmethod
+    def of(snapshot: KnowledgeSnapshot) -> _EntityGraph:
+        tables = {t.id: t for t in snapshot.tables}
+        joins = [
+            j
+            for j in _strongest(list(snapshot.joins))
+            if {j.child_table, j.parent_table} <= set(tables)
+        ]
+
+        def same(j: JoinKnowledge) -> bool:
+            return _names_row(tables[j.child_table], [c for c, _ in j.pairs]) and _names_row(
+                tables[j.parent_table], [p for _, p in j.pairs]
+            )
+
+        def backwards(j: JoinKnowledge) -> bool:
+            """Not a reference to the parent: its columns are not what names a parent
+            row (a character to the user whose top character it is), where that is
+            known."""
+            parent = tables[j.parent_table]
+            return bool(own_keys(parent)) and not _names_row(parent, [p for _, p in j.pairs])
+
+        within: dict[str, list[JoinKnowledge]] = {}
+        refers: dict[str, list[JoinKnowledge]] = {}
+        for j in joins:
+            if same(j):
+                within.setdefault(j.child_table, []).append(j)
+            elif not backwards(j) and j.cardinality == "N:1":
+                # Only rows that belong to the entity inherit its rules: many of them to
+                # one. A reference unique on both sides (measured 1:1: a user's top
+                # character) is an attribute pointing at another entity, and carries no
+                # rule.
+                refers.setdefault(j.child_table, []).append(j)
+        return _EntityGraph(tables, within, refers)
+
+
+def _inherited(graph: _EntityGraph, table: TableKnowledge) -> tuple[Inherited, ...]:
     """Every rule an entity the table's rows refer to holds for itself, whatever rule the
     table has of its own (a purchase marked a refund and a test player's purchase are
     both left out); a row rule stays with its table.
@@ -508,34 +572,7 @@ def _inherited(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> tuple[Inhe
     distinct reference to an entity is a path of its own (a buyer and a seller both
     users): a row is left out when any path reaches an excluded one. An entity that
     excludes nothing is walked through to what it refers to."""
-    tables = {t.id: t for t in snapshot.tables}
-    joins = [
-        j
-        for j in _strongest(list(snapshot.joins))
-        if {j.child_table, j.parent_table} <= set(tables)
-    ]
-
-    def same(j: JoinKnowledge) -> bool:
-        return _names_row(tables[j.child_table], [c for c, _ in j.pairs]) and _names_row(
-            tables[j.parent_table], [p for _, p in j.pairs]
-        )
-
-    def backwards(j: JoinKnowledge) -> bool:
-        """Not a reference to the parent: its columns are not what names a parent row
-        (a character to the user whose top character it is), where that is known."""
-        parent = tables[j.parent_table]
-        return bool(own_keys(parent)) and not _names_row(parent, [p for _, p in j.pairs])
-
-    within = {}
-    refers = {}
-    for j in joins:
-        if same(j):
-            within.setdefault(j.child_table, []).append(j)
-        elif not backwards(j) and j.cardinality == "N:1":
-            # Only rows that belong to the entity inherit its rules: many of them to one.
-            # A reference unique on both sides (measured 1:1: a user's top character) is
-            # an attribute pointing at another entity, and carries no rule.
-            refers.setdefault(j.child_table, []).append(j)
+    tables, within, refers = graph.tables, graph.within, graph.refers
 
     def members(entry: str, path: tuple, taken: set[str]):
         """The entity of `entry`: each table joined key to key, with the joins reaching it."""
