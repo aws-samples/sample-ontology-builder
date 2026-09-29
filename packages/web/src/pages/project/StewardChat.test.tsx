@@ -157,6 +157,13 @@ test('a conversation about a document streams, and an editor applies what it pro
   await userEvent.type(box, '제안 정리해 줘{Enter}');
 
   expect(await screen.findByText('겹치는 대기 변경을 묶었습니다. 반영할까요?')).toBeInTheDocument();
+  // Said once, whole, when the turn ends; not as it streamed.
+  expect(
+    await screen.findByText('Knoria AI의 답: 겹치는 대기 변경을 묶었습니다. 반영할까요?'),
+  ).toHaveAttribute('role', 'status');
+  expect(
+    screen.queryByText('겹치는 대기 변경을', { exact: false, selector: '[aria-live]' }),
+  ).toBeNull();
   const [turn] = sent;
   expect(turn.body).toEqual({
     project_id: 'p1',
@@ -284,7 +291,7 @@ test('what the person says shows at once and the box empties, before the steward
   await userEvent.type(box, '왜 이러는 건데{Enter}');
   expect(box).toHaveValue('');
   expect(screen.getByText('이 문서 왜 이러는 건데')).toBeInTheDocument();
-  expect(screen.getByRole('status')).toHaveTextContent('Knoria AI에게 전하는 중');
+  expect(screen.getByText('Knoria AI에게 전하는 중')).toHaveAttribute('role', 'status');
   answer(streamed([{ type: 'chat', chat: heard }]));
   // Heard: the recorded conversation shows it, once, and no longer the words sent.
   await vi.waitFor(() => expect(screen.queryByText('Knoria AI에게 전하는 중')).toBeNull());

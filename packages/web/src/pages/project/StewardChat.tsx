@@ -307,6 +307,8 @@ export function StewardChat({
   const pending = usePendingChanges(projectId);
   const [text, setText] = useState(start.seed ?? '');
   const [live, setLive] = useState<Live | null>(null);
+  // The reply is said once it is whole, not word by word as it streams.
+  const [replied, setReplied] = useState('');
   const earlier = useQuery({
     queryKey: keys.knowledge.chats(projectId),
     queryFn: () => chatApi.list(projectId),
@@ -336,12 +338,17 @@ export function StewardChat({
     mutationFn: async (message: string) => {
       // What was said shows and the box empties at once; a runtime waking up takes a while.
       setText('');
+      setReplied('');
       toEnd();
       setLive({ said: message, heard: false, text: '', tools: [], checks: [] });
       await talk({ projectId, message, chatId, about: chatId ? null : start.about }, (event) => {
         if (event.type === 'chat' || event.type === 'done') {
           put(event.chat);
           setLive((l) => l && { ...l, heard: true });
+          const last = event.chat.messages.at(-1);
+          if (event.type === 'done' && last?.role === 'assistant') {
+            setReplied(t('steward.replied', { text: last.text }));
+          }
         } else if (event.type === 'text') {
           setLive((l) => l && { ...l, text: l.text + event.text });
         } else if (event.type === 'tool') {
@@ -472,7 +479,7 @@ export function StewardChat({
           </div>
         )}
         {live && (
-          <div className="steward-message" data-role="assistant" aria-live="polite">
+          <div className="steward-message" data-role="assistant">
             {live.tools.length > 0 && (
               <p className="steward-tools">
                 {live.tools.map((name, i) => (
@@ -486,6 +493,9 @@ export function StewardChat({
             {live.text && <Said text={live.text} />}
           </div>
         )}
+        <p className="visually-hidden" role="status">
+          {replied}
+        </p>
         {thinking && (
           <p className="steward-thinking" role="status">
             <span className="activity-dot" aria-hidden="true" />
@@ -520,6 +530,8 @@ export function StewardChat({
         }}
       >
         <textarea
+          // Opened, the steward has the focus where one writes to it.
+          autoFocus
           aria-label={t('steward.to')}
           rows={3}
           value={text}

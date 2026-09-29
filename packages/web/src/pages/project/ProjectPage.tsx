@@ -164,6 +164,31 @@ function Questions({
   // one picked, else the newest.
   const [picked, setPicked] = useState<string | null>(null);
   const answered = thread.filter((q) => q.status === 'answered' && q.answer);
+  // What a screen reader is told: an answer that has just come, once, not the whole thread
+  // again (nor a step's seconds). Only a question seen running, or the one just asked, is
+  // news when it settles; the answers of a conversation opened are not.
+  const waiting = thread.filter((q) => q.status === 'running').map((q) => q.id);
+  const waitingKey = [...waiting, follow ?? ''].join(',');
+  const [told, setTold] = useState(() => ({
+    key: '',
+    waited: new Set<string>(),
+    said: new Set<string>(),
+    text: '',
+  }));
+  if (told.key !== waitingKey) {
+    const waited = new Set([...told.waited, ...waiting, ...(follow ? [follow] : [])]);
+    setTold({ ...told, key: waitingKey, waited });
+  }
+  const fresh = thread.find(
+    (q) => q.status !== 'running' && told.waited.has(q.id) && !told.said.has(q.id),
+  );
+  if (fresh) {
+    setTold({
+      ...told,
+      said: new Set([...told.said, fresh.id]),
+      text: t('page.arrived', { question: fresh.question }),
+    });
+  }
   const arrived = answered.find((q) => q.id === follow);
   const onDesk = arrived ?? answered.find((q) => q.id === picked) ?? answered.at(-1);
   const pick = (id: string) => {
@@ -203,7 +228,7 @@ function Questions({
 
   return (
     <>
-      <main className="question-main">
+      <section className="question-main" aria-label={t('page.conversation')}>
         {current && questions.isPending && !pending ? (
           <div className="question-thread" />
         ) : current && questions.isError && !pending ? (
@@ -233,7 +258,7 @@ function Questions({
             )}
           </div>
         ) : (
-          <div ref={followThread} className="question-thread" aria-live="polite">
+          <div ref={followThread} className="question-thread">
             {thread.map((question) => (
               <div
                 key={cards[question.id] ?? question.id}
@@ -271,6 +296,9 @@ function Questions({
             <ToEndButton shown={!atEnd} onClick={toEnd} />
           </div>
         )}
+        <p className="visually-hidden" role="status">
+          {told.text}
+        </p>
         <form
           className="question-composer"
           onSubmit={(event) => {
@@ -340,7 +368,7 @@ function Questions({
             </button>
           </div>
         </form>
-      </main>
+      </section>
       <AnswerDesk
         answered={answered}
         picked={onDesk}

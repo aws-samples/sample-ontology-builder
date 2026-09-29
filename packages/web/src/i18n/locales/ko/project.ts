@@ -1,5 +1,6 @@
 export default {
   answer: {
+    table: '결과 표',
     documentsSay: '문서에서',
     statementKind: { definition: '정의', rule: '규칙', metric: '지표', fact: '사실' },
     documentAt: '{{document}} · {{segment}}번째 조각',
@@ -143,6 +144,7 @@ export default {
     connecting: 'Knoria AI에게 전하는 중',
     working: '{{tool}} 중',
     thinking: '지식과 문서, 검토 대기 제안을 살펴보는 중',
+    replied: 'Knoria AI의 답: {{text}}',
     failed: '답하지 못했습니다. {{error}}',
     to: 'Knoria AI에게',
     placeholder: '예: 이 문서가 말하는 팀 개념, 이미 있는 것과 겹치면 묶어 줘',
@@ -190,6 +192,8 @@ export default {
     toCheck: '확인할 것',
   },
   page: {
+    conversation: '대화',
+    arrived: '답이 왔습니다: {{question}}',
     exampleLastMonth: '지난달 {{metric}}',
     exampleDaily: '최근 7일 일별 {{metric}}',
     welcome: '연결된 지식에서 답을 찾으세요.',
