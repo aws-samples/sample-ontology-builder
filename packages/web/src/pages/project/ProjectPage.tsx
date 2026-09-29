@@ -2,12 +2,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUp } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useParams } from 'react-router';
+import { useParams, useSearchParams } from 'react-router';
 import i18n from '../../i18n';
 import { NotFound } from '../../app/RouteError';
 import { isAbsent, LoadError } from '../../components/LoadError';
 import { useProjectActivity } from '../../lib/activity';
 import { ApiError } from '../../lib/api';
+import { useDraft } from '../../lib/draft';
 import { fallthroughsApi } from '../../lib/fallthroughs';
 import { knowledgeApi, type KnowledgeSnapshot } from '../../lib/knowledge';
 import { projectsApi } from '../../lib/projects';
@@ -71,7 +72,19 @@ function Questions({
   const { t } = useTranslation('project');
   const queryClient = useQueryClient();
   const knowledge = useKnowledge(projectId);
-  const [text, setText] = useState('');
+  // The conversation open is part of the address: a link, a reload or a sign-in begun
+  // again opens it; switching conversations moves through history like pages.
+  const [params, setParams] = useSearchParams();
+  const current = params.get('conversation');
+  const setCurrent = (id: string | null) =>
+    setParams((previous) => {
+      const next = new URLSearchParams(previous);
+      if (id) next.set('conversation', id);
+      else next.delete('conversation');
+      return next;
+    });
+  // What is being written is kept for this tab, per conversation (lib/draft).
+  const [text, setText] = useDraft(`knoria-draft:${projectId}:${current ?? 'new'}`);
   // The box grows with what is written, up to a few lines, then scrolls.
   const grow = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -80,7 +93,6 @@ function Questions({
     box.style.height = 'auto';
     box.style.height = `${Math.min(box.scrollHeight, 168)}px`;
   }, [text]);
-  const [current, setCurrent] = useState<string | null>(null);
   const openSteward = useSteward();
   const conversations = useQuery({
     queryKey: keys.conversations(projectId),
@@ -155,7 +167,11 @@ function Questions({
   });
   const fetched = current ? (questions.data?.questions ?? []) : [];
   const pending =
-    sent && sent.conversation_id === (current ?? '') && !fetched.some((q) => q.id === sent.id)
+    // Sent in a new conversation, it stays shown while the address moves to the one made
+    // (a navigation, which lands after the answer to the send).
+    sent &&
+    (sent.conversation_id === (current ?? '') || sent.conversation_id === '' || !current) &&
+    !fetched.some((q) => q.id === sent.id)
       ? sent
       : null;
   const thread = pending ? [...fetched, pending] : fetched;
@@ -357,6 +373,7 @@ function Questions({
         onPick={setCurrent}
         onNew={() => {
           setCurrent(null);
+          setSent(null);
           setText('');
         }}
       />
