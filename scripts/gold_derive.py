@@ -53,6 +53,9 @@ class Price:
 # not here is refused: its cost could not be kept under the ceiling.
 PRICES = {MODEL_A: Price(3.0, 15.0), MODEL_B: Price(5.0, 25.0)}
 MAX_TOKENS = 4000
+# The counts of Bedrock's usage a call is priced by (it reports other fields besides:
+# totals, cache details as a list).
+USAGE = ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheWriteInputTokens")
 
 
 def priced(model: str, usage: dict[str, int]) -> float:
@@ -225,7 +228,7 @@ def write(
         "sql": sql,
         "assumptions": found.get("assumptions", ""),
         "problem": problem,
-        "usage": {k: int(v) for k, v in response.get("usage", {}).items() if k != "totalTokens"},
+        "usage": {k: int(v) for k, v in response.get("usage", {}).items() if k in USAGE},
     }
 
 
