@@ -53,6 +53,12 @@ def main() -> int:
         was = deployed.get(name, "") not in ("", "0")
         now = os.environ.get(name, "") not in ("", "0")
         print(f"{name}: deployed {on[was]}, local.env {on[now]}")
+    # The erasure sweep's mode, said: dry_run unless local.env sets it.
+    sweep = deployed.get("KNORIA_ERASE_REDRIVE", "dry_run")
+    print(
+        f"KNORIA_ERASE_REDRIVE: deployed {sweep},"
+        f" local.env {os.environ.get('KNORIA_ERASE_REDRIVE', 'dry_run')}"
+    )
     for name in ("KNORIA_SPEC_ENGINE", "KNORIA_ALARM_EMAIL"):
         print(f"{name}: local.env {'set' if os.environ.get(name) else 'not set'}")
     if not problems:

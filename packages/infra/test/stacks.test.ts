@@ -207,6 +207,13 @@ describe('app', () => {
     });
   });
 
+  test('the erasure sweep says what it would erase unless local.env turns it on', () => {
+    app.hasResourceProperties('AWS::Lambda::Function', {
+      Handler: 'knoria_api.workers.analysis_worker.handler',
+      Environment: { Variables: Match.objectLike({ KNORIA_ERASE_REDRIVE: 'dry_run' }) },
+    });
+  });
+
   test('CloudFront sends /api/* to the API uncached and never rewrites API errors', () => {
     const [distribution] = Object.values(app.findResources('AWS::CloudFront::Distribution'));
     const config = distribution.Properties.DistributionConfig;
