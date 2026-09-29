@@ -590,6 +590,22 @@ def main() -> None:
             )
         print(f"EX {report['matched']}/{total} = {report['matched'] / total:.1%}", end=" ")
         print(f"(knowledge v{report['knowledge_version']}, {report['key']})")
+        if report.get("matched_v2") is not None and total:
+            from knoria_core.query.evaluate import wilson
+
+            # The comparison by type (finding 5), beside the six-digit one for a release.
+            for name, key in (
+                ("QuerySpec", "matched_v2"),
+                ("Ontop", "ontop_matched_v2"),
+                ("Direct", "direct_matched_v2"),
+            ):
+                if report.get(key) is None:
+                    continue
+                low, high = wilson(report[key], total)
+                print(f"v2 {name} EX {report[key]}/{total} (95% {low:.0%}-{high:.0%})")
+            for flip in report.get("flipped_v2") or []:
+                turned = f"{flip['path']:<9} {flip['id']:<26} was {flip['v1']:<5}"
+                print(f"  v2 turned {turned} {flip['why'][:80]}")
         return
 
     load_deployed_settings()

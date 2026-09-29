@@ -1,0 +1,122 @@
+"""An answer compared with the gold by each column's type, not by six significant digits
+of every value: a count exactly, a decimal at its scale, a double within the tolerance of
+a sum's order, a day as a day, NULL apart from 0; order only for a top N, and a top N's
+tied last places with any of the tied rows."""
+
+import duckdb
+import pytest
+import sqlglot
+
+from knoria_core.analysis.athena import QueryResult
+from knoria_core.query.evaluate import compare_results, same_result, tie_query
+
+
+def result(rows, types=(), columns=None):
+    width = len(rows[0]) if rows else len(types)
+    return QueryResult(columns or [f"c{i}" for i in range(width)], rows, 0, types=tuple(types))
+
+
+def test_a_count_differing_in_its_seventh_digit_is_another_count():
+    """Six significant digits read 36,799,692 and 36,799,686 as one number."""
+    gold, answer = result([["36799692"]], ["bigint"]), result([["36799686"]], ["bigint"])
+    assert same_result(gold, answer)  # the old reading, kept for the pins
+    assert not compare_results(gold, answer).match
+
+
+def test_a_decimal_compares_at_its_scale_and_a_double_within_a_sums_order():
+    decimal = ["decimal(38,2)"]
+    assert compare_results(result([["10.50"]], decimal), result([["10.5"]], decimal)).match
+    assert not compare_results(result([["10.50"]], decimal), result([["10.51"]], decimal)).match
+    double = ["double"]
+    near = result([["34056085811.000001"]], double)
+    assert compare_results(result([["34056085811"]], double), near).match
+    assert not compare_results(
+        result([["34056085811"]], double), result([["34056080000"]], double)
+    ).match
+
+
+def test_a_double_against_a_decimal_is_read_by_the_gold_with_a_doubles_tolerance():
+    verdict = compare_results(
+        result([["10.50"]], ["decimal(38,2)"]), result([["10.5000000001"]], ["double"])
+    )
+    assert verdict.match and verdict.mixed == ("decimal~float",)
+
+
+def test_null_is_not_zero():
+    assert not compare_results(
+        result([["a", None]], ["varchar", "bigint"]), result([["a", "0"]], ["varchar", "bigint"])
+    ).match
+
+
+def test_days_compare_as_days_and_times_as_instants():
+    assert compare_results(
+        result([["2026-07-01"]], ["date"]), result([["2026-07-01 00:00:00"]], ["date"])
+    ).match
+    assert compare_results(
+        result([["2026-07-01 13:00:00.000"]], ["timestamp"]),
+        result([["2026-07-01 13:00:00"]], ["timestamp"]),
+    ).match
+    assert not compare_results(
+        result([["2026-07-01 13:00:00"]], ["timestamp"]),
+        result([["2026-07-01 13:00:01"]], ["timestamp"]),
+    ).match
+
+
+def test_rows_are_a_multiset_unless_order_is_asked_and_extra_columns_are_allowed():
+    gold = result([["KR", "10"], ["JP", "5"]], ["varchar", "bigint"])
+    swapped = result([["5", "JP", "일본"], ["10", "KR", "한국"]], ["bigint", "varchar", "varchar"])
+    verdict = compare_results(gold, swapped)
+    assert verdict.match and verdict.mapping == (1, 0)
+    assert not compare_results(gold, swapped, ordered=True).match
+
+
+def test_types_not_told_are_inferred_and_said_so():
+    verdict = compare_results(result([["3"]]), result([["3"]]))
+    assert verdict.match and verdict.inferred == (0,)
+
+
+GOODS = [("g1", 30), ("g2", 20), ("g3", 20), ("g4", 20), ("g5", 5)]
+TOP3 = "SELECT goods_cd, sum(n) AS n FROM t GROUP BY 1 ORDER BY n DESC LIMIT 3"
+
+
+def _run(sql: str) -> QueryResult:
+    db = duckdb.connect()
+    db.execute("CREATE TABLE t (goods_cd VARCHAR, n BIGINT)")
+    db.executemany("INSERT INTO t VALUES (?, ?)", GOODS)
+    [duck] = sqlglot.transpile(sql, read="trino", write="duckdb")
+    found = db.sql(duck)
+    return QueryResult(
+        [c[0] for c in found.description],
+        [[None if v is None else str(v) for v in row] for row in found.fetchall()],
+        0,
+    )
+
+
+@pytest.mark.parametrize(
+    ("answer", "match"),
+    [
+        ([["g1", "30"], ["g2", "20"], ["g3", "20"]], True),
+        ([["g1", "30"], ["g4", "20"], ["g2", "20"]], True),  # another two of the tied three
+        ([["g2", "20"], ["g1", "30"], ["g3", "20"]], False),  # out of rank order
+        ([["g2", "20"], ["g3", "20"], ["g4", "20"]], False),  # the first place left out
+        ([["g1", "30"], ["g2", "20"], ["g5", "5"]], False),  # a row below the last place
+    ],
+)
+def test_a_top_n_whose_last_places_tie_passes_with_any_of_the_tied_rows_in_order(answer, match):
+    gold, ties = _run(TOP3), _run(tie_query(TOP3))
+    verdict = compare_results(gold, result(answer, ["varchar", "bigint"]), ordered=True, ties=ties)
+    assert verdict.match is match
+
+
+def test_a_gold_that_is_no_top_n_has_no_tie_query():
+    assert tie_query("SELECT goods_cd FROM t") is None
+    assert tie_query("SELECT goods_cd, n FROM t ORDER BY n DESC") is None
+
+
+def test_a_share_is_said_with_its_wilson_interval():
+    from knoria_core.query.evaluate import wilson
+
+    low, high = wilson(27, 30)
+    assert 0.73 < low < 0.75 and 0.96 < high < 0.97
+    assert wilson(0, 0) == (0.0, 1.0)
+    assert wilson(30, 30)[1] == 1.0

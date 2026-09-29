@@ -4,6 +4,7 @@ Each question goes through the same path as a user's (active knowledge, model,
 compiler, Athena); its gold query runs where the gold query's tables live.
 """
 
+import logging
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
@@ -14,7 +15,15 @@ from knoria_api.questions import Pins, QuestionRunner, tables_read
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.answer import goes_on
-from knoria_core.query.evaluate import NotReadOnly, read_only_tables, result_digest, same_result
+from knoria_core.query.evaluate import (
+    NotReadOnly,
+    Verdict,
+    compare_results,
+    read_only_tables,
+    result_digest,
+    same_result,
+    tie_query,
+)
 from knoria_core.query.path import Fallthrough, PathAnswer
 from knoria_core.query.spec import QuerySpec, spec_hash
 
@@ -35,12 +44,18 @@ class EvalCase(BaseModel):
     notes: str = ""
 
 
+log = logging.getLogger(__name__)
+
+
 class EngineResult(BaseModel):
     """How a path after the QuerySpec (Ontop, SQL the model writes) did on the same case,
     taken on its own."""
 
     status: str  # answered | not_answerable | failed
     match: bool = False
+    # The same answer by the comparison by type (evaluate.compare_results), beside the
+    # six-digit one for a release: None when it was not read so.
+    match_v2: bool | None = None
     sparql: str = ""
     sql: str = ""
     message: str = ""
@@ -60,6 +75,11 @@ class CaseResult(BaseModel):
     gold_by: str = ""
     status: str  # the answer's status, or "gold_failed" / "no_gold"
     match: bool
+    # By the comparison by type, beside `match` for a release (finding 5): the verdict,
+    # and what decided it (the first difference, order compared, types inferred or
+    # mixed). None: not read so.
+    match_v2: bool | None = None
+    verdict_v2: str = ""
     sql: str = ""
     # The QuerySpec the question was read as, and its identity (spec_hash): a later
     # release compiles it again (knoria_ops.py replay), and two reports' cases with one
@@ -131,6 +151,34 @@ class EvaluationReport(BaseModel):
     @property
     def direct_matched(self) -> int:
         return sum(bool(c.direct and c.direct.match) for c in self.cases)
+
+    @property
+    def matched_v2(self) -> int:
+        """By the comparison by type (finding 5): beside `matched` for a release."""
+        return sum(bool(c.match_v2) for c in self.cases)
+
+    @property
+    def ontop_matched_v2(self) -> int:
+        return sum(bool(c.ontop and c.ontop.match_v2) for c in self.cases)
+
+    @property
+    def direct_matched_v2(self) -> int:
+        return sum(bool(c.direct and c.direct.match_v2) for c in self.cases)
+
+    @property
+    def flipped_v2(self) -> list[dict[str, str]]:
+        """Each case whose verdict the comparison by type turns, on each path, with what
+        decided it: the re-score of this run."""
+        flips = []
+        for c in self.cases:
+            if c.match_v2 is not None and c.match != c.match_v2 and c.status != "no_gold":
+                flips.append(
+                    {"id": c.id, "path": "queryspec", "v1": str(c.match), "why": c.verdict_v2}
+                )
+            for path, found in (("ontop", c.ontop), ("direct", c.direct)):
+                if found and found.match_v2 is not None and found.match != found.match_v2:
+                    flips.append({"id": c.id, "path": path, "v1": str(found.match), "why": ""})
+        return flips
 
     @property
     def cascade_matched(self) -> int:
@@ -231,7 +279,9 @@ def _case(
     matched = answer.status == "answered" and same_result(
         gold, QueryResult(answer.columns, rows, 0)
     )
-    engines = {name: _engine_case(engine, case, snapshot, gold) for name, engine in later}
+    judge = _judge(runner, project_id, snapshot, case.gold_sql, gold)
+    verdict = judge(QueryResult(answer.columns, rows, 0)) if answer.status == "answered" else None
+    engines = {name: _engine_case(engine, case, snapshot, gold, judge) for name, engine in later}
     cascade_engine, cascade_match, cascade_answered = cascade(
         answer.status, matched, answer.fallthrough, engines
     )
@@ -245,6 +295,8 @@ def _case(
             "cascade_answered": cascade_answered,
             "status": answer.status,
             "match": matched,
+            "match_v2": verdict.match if verdict else False,
+            "verdict_v2": _said(verdict) if verdict else "",
             "sql": answer.sql,
             "spec": answer.spec,
             "spec_hash": spec_hash(answer.spec) if answer.spec else "",
@@ -281,8 +333,42 @@ def cascade(
     return "queryspec", matched, status == "answered"
 
 
+def _judge(
+    runner: QuestionRunner,
+    project_id: str,
+    snapshot: KnowledgeSnapshot,
+    gold_sql: str,
+    gold: QueryResult,
+) -> Callable[[QueryResult], Verdict]:
+    """How an answer is compared with this case's gold by type: in order for a gold that
+    ends in ORDER BY and LIMIT, with its ranked rows when its last places can tie (one
+    more gold query, run once for every path)."""
+    ranked = tie_query(gold_sql)
+    ties = None
+    if ranked is not None:
+        try:
+            ties = run_gold(runner, project_id, snapshot, ranked)
+        except GoldFailed as error:
+            log.warning("tie query of the gold failed: %s", error)
+    ordered = ranked is not None
+    return lambda answer: compare_results(gold, answer, ordered=ordered, ties=ties)
+
+
+def _said(verdict: Verdict) -> str:
+    """What decided a verdict, in one line for the report."""
+    parts = [verdict.reason] if verdict.reason else []
+    parts += ["ordered"] if verdict.ordered else []
+    parts += [f"inferred {list(verdict.inferred)}"] if verdict.inferred else []
+    parts += [f"mixed {list(verdict.mixed)}"] if verdict.mixed else []
+    return "; ".join(parts)
+
+
 def _engine_case(
-    engine: Engine, case: EvalCase, snapshot: KnowledgeSnapshot, gold: QueryResult
+    engine: Engine,
+    case: EvalCase,
+    snapshot: KnowledgeSnapshot,
+    gold: QueryResult,
+    judge: Callable[[QueryResult], Verdict] | None = None,
 ) -> EngineResult:
     try:
         got = engine(case.question, snapshot)
@@ -292,6 +378,9 @@ def _engine_case(
     return EngineResult(
         status=got.status,
         match=answered and same_result(gold, QueryResult(got.columns, got.rows, 0)),
+        match_v2=(judge(QueryResult(got.columns, got.rows, 0)).match if answered else False)
+        if judge
+        else None,
         sparql=got.source,
         sql=got.sql,
         message=got.message[:500],

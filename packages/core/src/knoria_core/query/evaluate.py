@@ -8,8 +8,11 @@ significant digits; dates compare as dates whatever their text form.
 
 import hashlib
 import json
+import math
 import re
 from collections import Counter
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from itertools import product
 
 import sqlglot
@@ -84,3 +87,363 @@ def read_only_tables(sql: str) -> set[str]:
     return {
         f"{t.db}.{t.name}" for t in statement.find_all(exp.Table) if t.name not in ctes and t.db
     }
+
+
+# ---------------------------------------------------------------------------------------
+# The comparison by type (finding 5): what same_result becomes once each call site moves.
+# same_result and result_digest stay as they are: stored pins and reports are digests of
+# them, and a digest that changed its meaning would read every pin as another result.
+
+# A DOUBLE's tolerance: only the order of a floating sum differs between engines.
+FLOAT_RELATIVE = 1e-9
+FLOAT_ABSOLUTE = 1e-9
+_INT = ("tinyint", "smallint", "integer", "int", "bigint")
+_FLOAT = ("double", "real", "float")
+_DECIMAL = re.compile(r"decimal\((\d+),\s*(\d+)\)")
+_TIMESTAMP = re.compile(r"(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.(\d+))?")
+
+
+@dataclass(frozen=True)
+class Kind:
+    """How a column's values compare: int exactly, decimal at its scale, float within the
+    tolerance, date as a day, timestamp as an instant, text exactly. `inferred`: from
+    the values, the engine did not say."""
+
+    name: str
+    scale: int | None = None
+    inferred: bool = False
+
+
+def kind_of(engine_type: str) -> Kind | None:
+    """The engine's type as a kind; None: not told."""
+    text = engine_type.strip().lower()
+    if not text:
+        return None
+    if text.startswith(_INT):
+        return Kind("int")
+    if match := _DECIMAL.fullmatch(text):
+        return Kind("decimal", int(match[2]))
+    if text.startswith(_FLOAT) or text == "decimal":
+        return Kind("float")
+    if text == "date":
+        return Kind("date")
+    if text.startswith("timestamp"):
+        return Kind("timestamp")
+    if text.startswith("boolean"):
+        return Kind("text")
+    return Kind("text")
+
+
+def infer_kind(values: list[str | None]) -> Kind:
+    """A column's kind from its values alone: every one an integer, a number, an ISO day,
+    or else text."""
+    present = [v.strip() for v in values if v is not None]
+    if not present:
+        return Kind("text", inferred=True)
+    if all(re.fullmatch(r"-?\d+", v) for v in present):
+        return Kind("int", inferred=True)
+    if all(_number(v) is not None for v in present):
+        return Kind("float", inferred=True)
+    if all(_DAY.fullmatch(v) for v in present):
+        return Kind("date", inferred=True)
+    return Kind("text", inferred=True)
+
+
+def _number(text: str) -> Decimal | None:
+    try:
+        found = Decimal(text)
+    except InvalidOperation:
+        return None
+    return found if found.is_finite() else None
+
+
+def _key(kind: Kind, value: str | None) -> object:
+    """A value as it compares exactly (floats compare by `_close`, not by key)."""
+    if value is None:
+        return None
+    text = value.strip()
+    if kind.name in ("int", "decimal"):
+        number = _number(text)
+        if number is None:
+            return ("text", text)
+        if kind.name == "decimal" and kind.scale is not None:
+            return number.quantize(Decimal(1).scaleb(-kind.scale))
+        return number.normalize()
+    if kind.name == "date":
+        match = _DAY.fullmatch(text)
+        return "-".join(match.groups()) if match else ("text", text)
+    if kind.name == "timestamp":
+        match = _TIMESTAMP.fullmatch(text)
+        if not match:
+            return ("text", text)
+        fraction = (match[3] or "").rstrip("0")
+        return f"{match[1]} {match[2]}{'.' + fraction if fraction else ''}"
+    return text
+
+
+def _close(a: str | None, b: str | None) -> bool:
+    if a is None or b is None:
+        return a is b
+    x, y = _number(a.strip()), _number(b.strip())
+    if x is None or y is None:
+        return a.strip() == b.strip()
+    return math.isclose(float(x), float(y), rel_tol=FLOAT_RELATIVE, abs_tol=FLOAT_ABSOLUTE)
+
+
+def _same(kind: Kind, a: str | None, b: str | None) -> bool:
+    if kind.name == "float":
+        return _close(a, b)
+    return _key(kind, a) == _key(kind, b)
+
+
+def _compatible(gold: Kind, answer: Kind) -> Kind | None:
+    """The kind a gold column and an answer column compare by: the gold's, with a
+    float's tolerance as the floor when either is a float (a DOUBLE against a DECIMAL);
+    None when they cannot hold the same values (a number and a day)."""
+    numbers = {"int", "decimal", "float"}
+    if gold.name in numbers and answer.name in numbers:
+        if "float" in (gold.name, answer.name):
+            return Kind("float", inferred=gold.inferred or answer.inferred)
+        return gold
+    if {gold.name, answer.name} <= {"date", "timestamp", "text"}:
+        return gold if gold.name == answer.name else Kind("text", inferred=True)
+    return None
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """Whether an answer's rows are the gold's, and how that was decided: the answer
+    column each gold column was read as, whether order was compared, which kinds were
+    inferred or mixed, and the first thing that differed."""
+
+    match: bool
+    reason: str = ""
+    mapping: tuple[int, ...] = ()
+    ordered: bool = False
+    inferred: tuple[int, ...] = ()
+    mixed: tuple[str, ...] = ()
+
+
+def _kinds(result: QueryResult) -> list[Kind]:
+    width = len(result.columns) or (len(result.rows[0]) if result.rows else 0)
+    told = [kind_of(t) for t in result.types] if len(result.types) == width else [None] * width
+    return [
+        k if k is not None else infer_kind([row[i] for row in result.rows])
+        for i, k in enumerate(told)
+    ]
+
+
+def _rows_match(gold: list[tuple], answer: list[tuple], kinds: list[Kind]) -> bool:
+    """Multisets of rows equal under each column's kind: rows bucketed by their exact
+    columns, floats matched within their bucket."""
+    exact = [i for i, k in enumerate(kinds) if k.name != "float"]
+
+    def bucket(row: tuple) -> tuple:
+        return tuple(_key(kinds[i], row[i]) for i in exact)
+
+    buckets: dict[tuple, list[tuple]] = {}
+    for row in answer:
+        buckets.setdefault(bucket(row), []).append(row)
+    for row in gold:
+        found = buckets.get(bucket(row), [])
+        at = next(
+            (
+                j
+                for j, other in enumerate(found)
+                if all(_same(kinds[i], row[i], other[i]) for i in range(len(row)))
+            ),
+            None,
+        )
+        if at is None:
+            return False
+        found.pop(at)
+    return True
+
+
+def _contains(pool: list[tuple], rows: list[tuple], kinds: list[Kind]) -> bool:
+    """Every row of `rows` one of `pool`'s, each used once."""
+    left = list(pool)
+    for row in rows:
+        at = next(
+            (
+                j
+                for j, other in enumerate(left)
+                if all(_same(kinds[i], row[i], other[i]) for i in range(len(row)))
+            ),
+            None,
+        )
+        if at is None:
+            return False
+        left.pop(at)
+    return True
+
+
+def compare_results(
+    gold: QueryResult,
+    answer: QueryResult,
+    *,
+    ordered: bool = False,
+    ties: QueryResult | None = None,
+) -> Verdict:
+    """The answer against the gold, each column by its kind (the engine's type, else its
+    values'). Rows are a multiset unless `ordered` (a gold ending in ORDER BY and LIMIT):
+    then they are a list, and with `ties` (the gold's rows ranked, its last column the
+    rank, from tie_query) a top N whose last places tie passes with any of the tied rows,
+    in ranked order. The answer may hold extra columns; each gold column is read as a
+    distinct answer column of a kind that can hold its values."""
+    if len(gold.rows) != len(answer.rows):
+        return Verdict(False, f"rows: gold {len(gold.rows)}, answer {len(answer.rows)}")
+    gold_kinds, answer_kinds = _kinds(gold), _kinds(answer)
+    width = len(gold_kinds)
+    if not gold.rows:
+        return Verdict(True, ordered=ordered)
+    # A top N with ties is read against every row tied with it: which of the tied rows
+    # the answer holds is its own; each of its columns holds some of theirs.
+    within = ordered and ties is not None
+    source = [row[:width] for row in ties.rows] if within and ties is not None else gold.rows
+    options: list[list[tuple[int, Kind]]] = []
+    for g, gk in enumerate(gold_kinds):
+        column = [row[g] for row in source]
+        found = []
+        for a, ak in enumerate(answer_kinds):
+            kind = _compatible(gk, ak)
+            if kind is None:
+                continue
+            other = [row[a] for row in answer.rows]
+            held = (
+                _contains([(v,) for v in column], [(v,) for v in other], [kind])
+                if within
+                else _rows_match([(v,) for v in column], [(v,) for v in other], [kind])
+            )
+            if held:
+                found.append((a, kind))
+        if not found:
+            said = gold.columns[g] if g < len(gold.columns) else "?"
+            return Verdict(
+                False, f"gold column {g + 1} ({said}): no answer column holds its values"
+            )
+        options.append(found)
+    for choice in product(*options):
+        mapping = tuple(a for a, _ in choice)
+        if len(set(mapping)) != width:
+            continue
+        kinds = [k for _, k in choice]
+        picked = [tuple(row[a] for a in mapping) for row in answer.rows]
+        wanted = [tuple(row) for row in gold.rows]
+        inferred = tuple(g for g, k in enumerate(kinds) if k.inferred)
+        mixed = tuple(
+            f"{gold_kinds[g].name}~{answer_kinds[a].name}"
+            for g, a in enumerate(mapping)
+            if gold_kinds[g].name != answer_kinds[a].name
+        )
+        if not ordered:
+            if _rows_match(wanted, picked, kinds):
+                return Verdict(True, mapping=mapping, inferred=inferred, mixed=mixed)
+            continue
+        if ties is not None and _in_rank_order(picked, ties, kinds, len(wanted)):
+            return Verdict(True, mapping=mapping, ordered=True, inferred=inferred, mixed=mixed)
+        if ties is None and all(
+            all(_same(kinds[i], w[i], p[i]) for i in range(width))
+            for w, p in zip(wanted, picked, strict=True)
+        ):
+            return Verdict(True, mapping=mapping, ordered=True, inferred=inferred, mixed=mixed)
+    return Verdict(
+        False, "no reading of the answer's columns holds the gold's rows", ordered=ordered
+    )
+
+
+def _in_rank_order(picked: list[tuple], ties: QueryResult, kinds: list[Kind], top: int) -> bool:
+    """A top `top` answer against the gold's rows ranked (their last column the rank):
+    each answer row one of the ranked rows, every row ranked above the last place there,
+    and the answer in rank order."""
+    width = len(kinds)
+    ranked = [(tuple(row[:width]), int(row[width])) for row in ties.rows if row[width] is not None]
+    last = max((r for _, r in ranked), default=0)
+    ranks: list[int] = []
+    pool = list(ranked)
+    for row in picked:
+        at = next(
+            (
+                j
+                for j, (other, _) in enumerate(pool)
+                if all(_same(kinds[i], row[i], other[i]) for i in range(width))
+            ),
+            None,
+        )
+        if at is None:
+            return False
+        ranks.append(pool.pop(at)[1])
+    above = sum(1 for _, r in ranked if r < last)
+    return (
+        len(picked) == top and ranks == sorted(ranks) and sum(1 for r in ranks if r < last) == above
+    )
+
+
+RANK = "knoria_rank"
+
+
+def tie_query(gold_sql: str) -> str | None:
+    """The gold's rows ranked by its ORDER BY, up to its LIMIT's rank (every row tied at
+    the last place with them), the rank last: what a top N with ties is compared to.
+    None when the gold is not a top N, or its order cannot be read over its own columns."""
+    tree = sqlglot.parse_one(gold_sql, dialect="trino")
+    if not isinstance(tree, exp.Select):
+        return None
+    order, limit = tree.args.get("order"), tree.args.get("limit")
+    if order is None or limit is None:
+        return None
+    try:
+        top = int(limit.expression.name)
+    except AttributeError, ValueError:
+        return None
+    inner = tree.copy()
+    inner.set("order", None)
+    inner.set("limit", None)
+    names = []
+    for i, projection in enumerate(inner.expressions):
+        names.append((projection.alias_or_name, projection.unalias()))
+        inner.expressions[i] = exp.alias_(projection.unalias(), f"c{i}", quoted=True)
+    keys = []
+    for ordered in order.expressions:
+        key = ordered.this
+        at = None
+        if isinstance(key, exp.Literal) and key.is_int:
+            at = int(key.name) - 1
+        else:
+            for i, (alias, expression) in enumerate(names):
+                if (
+                    isinstance(key, exp.Column) and not key.table and key.name == alias
+                ) or key == expression:
+                    at = i
+                    break
+        if at is None or not 0 <= at < len(names):
+            return None
+        keys.append(
+            exp.Ordered(this=exp.column(f"c{at}", quoted=True), desc=ordered.args.get("desc"))
+        )
+    ranked = exp.select(
+        *(exp.column(f"c{i}", quoted=True) for i in range(len(names))),
+        exp.alias_(
+            exp.Window(this=exp.Anonymous(this="rank"), order=exp.Order(expressions=keys)),
+            RANK,
+            quoted=True,
+        ),
+    ).from_(inner.subquery("g"))
+    outer = (
+        exp.select("*")
+        .from_(ranked.subquery("r"))
+        .where(exp.LTE(this=exp.column(RANK, quoted=True), expression=exp.Literal.number(top)))
+    )
+    return outer.sql(dialect="trino")
+
+
+def wilson(successes: int, trials: int, z: float = 1.96) -> tuple[float, float]:
+    """The Wilson score interval of a share (95% by default): what a pass rate over N runs
+    of a case set is said with, not a single percentage."""
+    if trials <= 0:
+        return (0.0, 1.0)
+    share = successes / trials
+    centre = share + z * z / (2 * trials)
+    spread = z * math.sqrt(share * (1 - share) / trials + z * z / (4 * trials * trials))
+    below = 1 + z * z / trials
+    return (max(0.0, (centre - spread) / below), min(1.0, (centre + spread) / below))
