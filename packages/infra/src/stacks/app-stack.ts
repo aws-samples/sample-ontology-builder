@@ -84,6 +84,8 @@ export interface AppStackProps extends StackProps {
   commit?: string;
   /** The shapes the plan compiler answers, comma-separated; default none (phase 1 alone). */
   planShapes?: string;
+  /** What the erasure sweep does: says what it would erase (dry_run, the default), erases (on), or nothing (off). */
+  eraseRedrive?: 'off' | 'dry_run' | 'on';
   /** Where alarms are emailed; none: they go to the topic only. */
   alarmEmail?: string;
   /** Bedrock model (inference profile) used by analysis. */
@@ -732,6 +734,7 @@ export class AppStack extends Stack {
       KNORIA_SPEC_ENGINE: props.specEngine ?? 'llm',
       KNORIA_PLAN_SHADOW: props.planShadow ? '1' : '0',
       KNORIA_PLAN_SHAPES: props.planShapes ?? '',
+      KNORIA_ERASE_REDRIVE: props.eraseRedrive ?? 'dry_run',
       KNORIA_COMMIT: props.commit ?? '',
     };
     for (const fn of [apiFunction, worker, graphLoader]) {
