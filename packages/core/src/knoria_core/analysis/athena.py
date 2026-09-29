@@ -38,6 +38,27 @@ def tables_of(sql: str) -> list[str]:
     return sorted({f"{d}.{t}" for d, t in _TABLES.findall(sql)})
 
 
+# How often a running query is looked at: first after POLL_FIRST_S, then each wait
+# POLL_GROWTH times the last, up to the call's poll_s. Most queries end within a second
+# (a metric's plan: 0.46 s at the median), which a fixed second made cost a second and
+# more. GetQueryExecution's quota is the account's, shared with the customer's own work:
+# 500 calls a second (replenishment, burst multiplier 1; Service Quotas, athena, default).
+# At most about 20 queries run at once in an account (its concurrent-query limit), so
+# polling them all at the fastest, 5 a second, is 100 calls a second, a fifth of it; a
+# throttled look waits twice as long before the next, up to poll_s.
+POLL_FIRST_S = 0.2
+POLL_GROWTH = 1.5
+_THROTTLED = {"ThrottlingException", "TooManyRequestsException", "RequestLimitExceeded"}
+
+
+def _sleep(seconds: float) -> None:
+    time.sleep(seconds)
+
+
+def _now() -> float:
+    return time.monotonic()
+
+
 @dataclass(frozen=True)
 class AthenaTarget:
     workgroup: str
@@ -56,7 +77,8 @@ def run_query(
     max_scanned_bytes: int | None = None,
     whole: bool = False,
 ) -> QueryResult:
-    """`max_scanned_bytes`: a query that scans more is stopped while it runs (the
+    """Looked at while it runs as POLL_FIRST_S says, up to every `poll_s`.
+    `max_scanned_bytes`: a query that scans more is stopped while it runs (the
     customer's workgroup may set no cutoff of its own). A result of more than `max_rows`
     rows keeps the first of them and says so (truncated); with `whole`, it raises
     QueryTruncated instead."""
@@ -71,13 +93,24 @@ def run_query(
     except (ClientError, BotoCoreError) as error:
         raise QueryFailed(f"query did not start: {error}") from error
 
-    deadline = time.monotonic() + timeout_s
+    deadline = _now() + timeout_s
+    wait = min(POLL_FIRST_S, poll_s)
     while True:
-        execution = athena.get_query_execution(QueryExecutionId=execution_id)["QueryExecution"]
+        try:
+            execution = athena.get_query_execution(QueryExecutionId=execution_id)["QueryExecution"]
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") not in _THROTTLED:
+                raise QueryFailed(f"query could not be looked at: {error}") from error
+            if _now() > deadline:
+                athena.stop_query_execution(QueryExecutionId=execution_id)
+                raise QueryFailed(f"query timed out after {timeout_s:.0f}s") from error
+            wait = min(wait * 2, poll_s)
+            _sleep(wait)
+            continue
         state = execution["Status"]["State"]
         if state in {"SUCCEEDED", "FAILED", "CANCELLED"}:
             break
-        if time.monotonic() > deadline:
+        if _now() > deadline:
             athena.stop_query_execution(QueryExecutionId=execution_id)
             raise QueryFailed(f"query timed out after {timeout_s:.0f}s")
         so_far = int(execution.get("Statistics", {}).get("DataScannedInBytes", 0))
@@ -87,7 +120,8 @@ def run_query(
                 f"쿼리가 스캔 상한({max_scanned_bytes / 1024**3:.0f}GB)을 넘어 멈췄습니다. "
                 "기간이나 조건을 좁혀 주세요."
             )
-        time.sleep(poll_s)
+        _sleep(wait)
+        wait = min(wait * POLL_GROWTH, poll_s)
 
     scanned = int(execution.get("Statistics", {}).get("DataScannedInBytes", 0))
     if state != "SUCCEEDED":

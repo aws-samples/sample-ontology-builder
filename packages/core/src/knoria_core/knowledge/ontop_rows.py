@@ -28,7 +28,7 @@ import hashlib
 import logging
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 
 import sqlglot
 from sqlglot import exp
@@ -36,12 +36,14 @@ from sqlglot import exp
 from knoria_core.knowledge.model import JoinKnowledge, KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.sql import (
     JoinDayMismatch,
+    PartitionRead,
     aligned_days,
     column_type,
     day_format,
     exclusions,
     inherited_exclusion_conditions,
     newest_partition,
+    partition_pin,
     typed,
 )
 from knoria_core.sqltree import DIALECT, Names, all_of, cast, fragment, render
@@ -365,46 +367,24 @@ def _partition_value(table: TableKnowledge, key: str, day: date) -> str | None:
     return None
 
 
-def partition_pin(
-    table: TableKnowledge,
-    time_column: str | None,
-    period: tuple[date | None, date | None] | None,
-    grain: bool,
-) -> Pin | None:
-    """The one rule for which partitions a table is read on (stand-in until
-    knowledge/sql.py's lands with the lag widening, b6's lag-pruning): a period on the
-    partition itself reads its range; on another date, the range widened by how far the
-    partitions measured lag that date (not measured: no pin); no period, with a time
-    grain, every partition (period.whole); without one, the newest (period.latest).
-    None: not pinned."""
-    keys = table.temporal_partition_keys
-    if not keys:
-        return None
-    if period is None:
-        if grain:
-            return Pin(note="period.whole")
-        if not table.latest_partition:
-            return None
-        latest = ", ".join(f"{k}={v}" for k, v in table.latest_partition.items())
-        return Pin(
-            tuple((k, v, v) for k, v in table.latest_partition.items()),
-            "period.latest",
-            (("latest", latest),),
-        )
-    start, end = period
-    if time_column in keys:
-        low, high = start, end
-    elif time_column in table.partition_lag:
-        lag = table.partition_lag[time_column]
-        low = start - timedelta(days=lag.max_days) if start else None
-        high = end - timedelta(days=lag.min_days) if end else None
-    else:
-        return None
-    key = keys[0]
-    values = [None if d is None else _partition_value(table, key, d) for d in (low, high)]
-    if any(d is not None and v is None for d, v in zip((low, high), values, strict=True)):
-        return None
-    return Pin(((key, values[0], values[1]),))
+def _read_pin(table: TableKnowledge, key: str, read: PartitionRead) -> Pin:
+    """knowledge/sql.py partition_pin's reading as the view's pin, with its note's values."""
+    label = table.label or table.id
+    params: tuple[tuple[str, str], ...] = ()
+    if read.note == "period.partition_lag":
+        params = (("table", label), ("before", str(read.before)), ("after", str(read.after)))
+    elif read.note == "period.lag_unmeasured":
+        params = (("table", label),)
+    elif read.note == "period.partition_other":
+        params = (("tables", label),)
+    elif read.note == "period.latest":
+        params = (("latest", ", ".join(f"{k}={v}" for k, v in table.latest_partition.items())),)
+    if read.start is None or read.end is None:
+        return Pin((), read.note, params)
+    low, high = (_partition_value(table, key, d) for d in (read.start, read.end))
+    # A partition written in a form not told: read every one rather than miss a row.
+    ranges = ((key, low, high),) if low is not None and high is not None else ()
+    return Pin(ranges, read.note, params)
 
 
 def _day(value: str) -> date | None:
@@ -425,14 +405,15 @@ def pin_for(table: TableKnowledge, asked: TableAsk) -> Pin | None:
     join is read as the join reads it: not pinned."""
     if asked.joined:
         return None
+    if not table.temporal_partition_keys:
+        return None
+    key = table.temporal_partition_keys[0]
     if not asked.compared:
-        key = table.temporal_partition_keys[0] if table.temporal_partition_keys else None
         grain = bool(asked.grains) and (table.role != "snapshot" or key in asked.grains)
-        return partition_pin(table, None, None, grain)
+        return _read_pin(table, key, partition_pin(table, key, [], None, grain))
     if not asked.bounds:
         return None
-    keys = set(table.temporal_partition_keys)
-    column = next((c for c, _, _ in asked.bounds if c in keys), asked.bounds[0][0])
+    column = next((c for c, _, _ in asked.bounds if c == key), asked.bounds[0][0])
     low: date | None = None
     high: date | None = None
     for c, op, value in asked.bounds:
@@ -445,7 +426,12 @@ def pin_for(table: TableKnowledge, asked: TableAsk) -> Pin | None:
             low = day if low is None else max(low, day)
         if op in ("<", "<=", "="):
             high = day if high is None else min(high, day)
-    return partition_pin(table, column, (low, high), False)
+    # An open end is the table's own end, as measured; not known, not pinned.
+    low = low or _day(table.earliest_partition.get(key, ""))
+    high = high or _day(table.latest_partition.get(key, ""))
+    if low is None or high is None:
+        return None
+    return _read_pin(table, key, partition_pin(table, key, [column], (low, high)))
 
 
 def _pinned(table: TableKnowledge, pin: Pin, alias: str) -> list[exp.Expression]:

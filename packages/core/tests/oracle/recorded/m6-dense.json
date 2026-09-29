@@ -1,0 +1,971 @@
+{
+ "test": "test_m6_two_halves_of_a_period_add_up_to_the_period",
+ "relation": "M6: an additive figure over [a, m] plus (m, b] is the figure over [a, b].",
+ "seed": null,
+ "compiler": "phase1",
+ "failure": "assert False\n +  where False = same((2.0 + 2.0), 5.0)\n +    where 2.0 = total([(2,)])\n +    and   2.0 = total([(2,)])\n +    and   5.0 = total([(5,)])",
+ "asked": [
+  {
+   "compiler": null,
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "aggregation": "count",
+      "table": "o.pay",
+      "label": "건수"
+     }
+    ],
+    "period": {
+     "start": "2026-06-01",
+     "end": "2026-08-31"
+    }
+   },
+   "sql": "SELECT COUNT(*) AS \"m0\" FROM \"o\".\"pay\" AS t0 WHERE NOT EXISTS(SELECT 1 FROM \"o\".\"players\" AS x0 WHERE x0.\"player_id\" = t0.\"player_id\" AND (x0.\"test_yn\" = 'Y')) AND t0.\"shipped_on\" BETWEEN CAST('2026-06-01' AS DATE) AND CAST('2026-08-31' AS DATE) AND t0.\"paid_on\" BETWEEN '2026-06-01' AND '2026-08-31' ORDER BY 1 DESC LIMIT 1001",
+   "got": [
+    [
+     5
+    ]
+   ],
+   "same_world": true
+  },
+  {
+   "compiler": null,
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "aggregation": "count",
+      "table": "o.pay",
+      "label": "건수"
+     }
+    ],
+    "period": {
+     "start": "2026-06-01",
+     "end": "2026-07-05"
+    }
+   },
+   "sql": "SELECT COUNT(*) AS \"m0\" FROM \"o\".\"pay\" AS t0 WHERE NOT EXISTS(SELECT 1 FROM \"o\".\"players\" AS x0 WHERE x0.\"player_id\" = t0.\"player_id\" AND (x0.\"test_yn\" = 'Y')) AND t0.\"shipped_on\" BETWEEN CAST('2026-06-01' AS DATE) AND CAST('2026-07-05' AS DATE) AND t0.\"paid_on\" BETWEEN '2026-06-01' AND '2026-07-05' ORDER BY 1 DESC LIMIT 1001",
+   "got": [
+    [
+     2
+    ]
+   ],
+   "same_world": true
+  },
+  {
+   "compiler": null,
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "aggregation": "count",
+      "table": "o.pay",
+      "label": "건수"
+     }
+    ],
+    "period": {
+     "start": "2026-07-06",
+     "end": "2026-08-31"
+    }
+   },
+   "sql": "SELECT COUNT(*) AS \"m0\" FROM \"o\".\"pay\" AS t0 WHERE NOT EXISTS(SELECT 1 FROM \"o\".\"players\" AS x0 WHERE x0.\"player_id\" = t0.\"player_id\" AND (x0.\"test_yn\" = 'Y')) AND t0.\"shipped_on\" BETWEEN CAST('2026-07-06' AS DATE) AND CAST('2026-08-31' AS DATE) AND t0.\"paid_on\" BETWEEN '2026-07-06' AND '2026-08-31' ORDER BY 1 DESC LIMIT 1001",
+   "got": [
+    [
+     2
+    ]
+   ],
+   "same_world": true
+  }
+ ],
+ "knowledge": {
+  "schema_version": 1,
+  "project_id": "p",
+  "version": 1,
+  "created_at": "2026-09-27T00:00:00Z",
+  "analysis_runs": [],
+  "tables": [
+   {
+    "id": "o.players",
+    "source_id": "s",
+    "database": "o",
+    "name": "players",
+    "label": "",
+    "description": "",
+    "role": "dimension",
+    "grain": "",
+    "grain_columns": [],
+    "temporal_partition_keys": [],
+    "latest_partition": {},
+    "earliest_partition": {},
+    "rows": null,
+    "partition_bytes": null,
+    "newest_date": null,
+    "columns": [
+     {
+      "name": "player_id",
+      "type": "string",
+      "label": "",
+      "description": "",
+      "source_description": "",
+      "role": "identifier",
+      "synonyms": [],
+      "unit": null,
+      "no_value_marker": null,
+      "proposed_no_value_marker": null,
+      "proposed_no_value_share": null,
+      "proposed_no_value_marker_by": null,
+      "declined_no_value_markers": [],
+      "partition_key": false,
+      "code_domain": null,
+      "excludes_rows_when": null,
+      "excluded_rows": null,
+      "proposed_exclusion": null,
+      "proposed_exclusion_by": null,
+      "declined_exclusions": [],
+      "exclusion_scope": null,
+      "proposed_exclusion_scope": null,
+      "proposed_exclusion_scope_reason": null,
+      "proposed_exclusion_scope_by": null,
+      "values": []
+     },
+     {
+      "name": "country",
+      "type": "string",
+      "label": "",
+      "description": "",
+      "source_description": "",
+      "role": "code",
+      "synonyms": [],
+      "unit": null,
+      "no_value_marker": null,
+      "proposed_no_value_marker": null,
+      "proposed_no_value_share": null,
+      "proposed_no_value_marker_by": null,
+      "declined_no_value_markers": [],
+      "partition_key": false,
+      "code_domain": null,
+      "excludes_rows_when": null,
+      "excluded_rows": null,
+      "proposed_exclusion": null,
+      "proposed_exclusion_by": null,
+      "declined_exclusions": [],
+      "exclusion_scope": null,
+      "proposed_exclusion_scope": null,
+      "proposed_exclusion_scope_reason": null,
+      "proposed_exclusion_scope_by": null,
+      "values": []
+     },
+     {
+      "name": "test_yn",
+      "type": "string",
+      "label": "",
+      "description": "",
+      "source_description": "",
+      "role": "code",
+      "synonyms": [],
+      "unit": null,
+      "no_value_marker": null,
+      "proposed_no_value_marker": null,
+      "proposed_no_value_share": null,
+      "proposed_no_value_marker_by": null,
+      "declined_no_value_markers": [],
+      "partition_key": false,
+      "code_domain": null,
+      "excludes_rows_when": "Y",
+      "excluded_rows": null,
+      "proposed_exclusion": null,
+      "proposed_exclusion_by": null,
+      "declined_exclusions": [],
+      "exclusion_scope": null,
+      "proposed_exclusion_scope": null,
+      "proposed_exclusion_scope_reason": null,
+      "proposed_exclusion_scope_by": null,
+      "values": []
+     },
+     {
+      "name": "signup_on",
+      "type": "date",
+      "label": "",
+      "description": "",
+      "source_description": "",
+      "role": "time",
+      "synonyms": [],
+      "unit": null,
+      "no_value_marker": null,
+      "proposed_no_value_marker": null,
+      "proposed_no_value_share": null,
+      "proposed_no_value_marker_by": null,
+      "declined_no_value_markers": [],
+      "partition_key": false,
+      "code_domain": null,
+      "excludes_rows_when": null,
+      "excluded_rows": null,
+      "proposed_exclusion": null,
+      "proposed_exclusion_by": null,
+      "declined_exclusions": [],
+      "exclusion_scope": null,
+      "proposed_exclusion_scope": null,
+      "proposed_exclusion_scope_reason": null,
+      "proposed_exclusion_scope_by": null,
+      "values": []
+     }
+    ],
+    "key_columns": [
+     "player_id"
+    ],
+    "key_verified": true,
+    "unique_sets": [],
+    "names": {},
+    "partition_lag": {}
+   },
+   {
+    "id": "o.pay",
+    "source_id": "s",
+    "database": "o",
+    "name": "pay",
+    "label": "",
+    "description": "",
+    "role": "event",
+    "grain": "",
+    "grain_columns": [],
+    "temporal_partition_keys": [
+     "paid_on"
+    ],
+    "latest_partition": {
+     "paid_on": "2026-07-15"
+    },
+    "earliest_partition": {
+     "paid_on": "2025-12-31"
+    },
+    "rows": null,
+    "partition_bytes": null,
+    "newest_date": null,
+    "columns": [
+     {
+      "name": "paid_on",
+      "type": "string",
+      "label": "",
+      "description": "",
+      "source_description": "",
+      "role": "time",
+      "synonyms": [],
+      "unit": null,
+      "no_value_marker": null,
+      "proposed_no_value_marker": null,
+      "proposed_no_value_share": null,
+      "proposed_no_value_marker_by": null,
+      "declined_no_value_markers": [],
+      "partition_key": true,
+      "code_domain": null,
+      "excludes_rows_when": null,
+      "excluded_rows": null,
+      "proposed_exclusion": null,
+      "proposed_exclusion_by": null,
+      "declined_exclusions": [],
+      "exclusion_scope": null,
+      "proposed_exclusion_scope": null,
+      "proposed_exclusion_scope_reason": null,
+      "proposed_exclusion_scope_by": null,
+      "values": []
+     },
+     {
+      "name": "player_id",
+      "type": "string",
+      "label": "",
+      "description": "",
+      "source_description": "",
+      "role": "identifier",
+      "synonyms": [],
+      "unit": null,
+      "no_value_marker": null,
+      "proposed_no_value_marker": null,
+      "proposed_no_value_share": null,
+      "proposed_no_value_marker_by": null,
+      "declined_no_value_markers": [],
+      "partition_key": false,
+      "code_domain": null,
+      "excludes_rows_when": null,
+      "excluded_rows": null,
+      "proposed_exclusion": null,
+      "proposed_exclusion_by": null,
+      "declined_exclusions": [],
+      "exclusion_scope": null,
+      "proposed_exclusion_scope": null,
+      "proposed_exclusion_scope_reason": null,
+      "proposed_exclusion_scope_by": null,
+      "values": []
+     },
+     {
+      "name": "platform",
+      "type": "string",
+      "label": "",
+      "description": "",
+      "source_description": "",
+      "role": "code",
+      "synonyms": [],
+      "unit": null,
+      "no_value_marker": null,
+      "proposed_no_value_marker": null,
+      "proposed_no_value_share": null,
+      "proposed_no_value_marker_by": null,
+      "declined_no_value_markers": [],
+      "partition_key": false,
+      "code_domain": null,
+      "excludes_rows_when": null,
+      "excluded_rows": null,
+      "proposed_exclusion": null,
+      "proposed_exclusion_by": null,
+      "declined_exclusions": [],
+      "exclusion_scope": null,
+      "proposed_exclusion_scope": null,
+      "proposed_exclusion_scope_reason": null,
+      "proposed_exclusion_scope_by": null,
+      "values": []
+     },
+     {
+      "name": "status",
+      "type": "string",
+      "label": "",
+      "description": "",
+      "source_description": "",
+      "role": "code",
+      "synonyms": [],
+      "unit": null,
+      "no_value_marker": null,
+      "proposed_no_value_marker": null,
+      "proposed_no_value_share": null,
+      "proposed_no_value_marker_by": null,
+      "declined_no_value_markers": [],
+      "partition_key": false,
+      "code_domain": null,
+      "excludes_rows_when": null,
+      "excluded_rows": null,
+      "proposed_exclusion": null,
+      "proposed_exclusion_by": null,
+      "declined_exclusions": [],
+      "exclusion_scope": null,
+      "proposed_exclusion_scope": null,
+      "proposed_exclusion_scope_reason": null,
+      "proposed_exclusion_scope_by": null,
+      "values": []
+     },
+     {
+      "name": "amt",
+      "type": "double",
+      "label": "",
+      "description": "",
+      "source_description": "",
+      "role": "measure",
+      "synonyms": [],
+      "unit": null,
+      "no_value_marker": null,
+      "proposed_no_value_marker": null,
+      "proposed_no_value_share": null,
+      "proposed_no_value_marker_by": null,
+      "declined_no_value_markers": [],
+      "partition_key": false,
+      "code_domain": null,
+      "excludes_rows_when": null,
+      "excluded_rows": null,
+      "proposed_exclusion": null,
+      "proposed_exclusion_by": null,
+      "declined_exclusions": [],
+      "exclusion_scope": null,
+      "proposed_exclusion_scope": null,
+      "proposed_exclusion_scope_reason": null,
+      "proposed_exclusion_scope_by": null,
+      "values": []
+     },
+     {
+      "name": "shipped_on",
+      "type": "date",
+      "label": "",
+      "description": "",
+      "source_description": "",
+      "role": "time",
+      "synonyms": [],
+      "unit": null,
+      "no_value_marker": null,
+      "proposed_no_value_marker": null,
+      "proposed_no_value_share": null,
+      "proposed_no_value_marker_by": null,
+      "declined_no_value_markers": [],
+      "partition_key": false,
+      "code_domain": null,
+      "excludes_rows_when": null,
+      "excluded_rows": null,
+      "proposed_exclusion": null,
+      "proposed_exclusion_by": null,
+      "declined_exclusions": [],
+      "exclusion_scope": null,
+      "proposed_exclusion_scope": null,
+      "proposed_exclusion_scope_reason": null,
+      "proposed_exclusion_scope_by": null,
+      "values": []
+     }
+    ],
+    "key_columns": [],
+    "key_verified": false,
+    "unique_sets": [],
+    "names": {},
+    "partition_lag": {
+     "shipped_on": {
+      "min_days": 0,
+      "max_days": 20,
+      "first": "2025-12-31",
+      "last": "2026-07-15",
+      "rows": 10
+     }
+    }
+   },
+   {
+    "id": "o.logins",
+    "source_id": "s",
+    "database": "o",
+    "name": "logins",
+    "label": "",
+    "description": "",
+    "role": "event",
+    "grain": "",
+    "grain_columns": [],
+    "temporal_partition_keys": [],
+    "latest_partition": {},
+    "earliest_partition": {},
+    "rows": null,
+    "partition_bytes": null,
+    "newest_date": null,
+    "columns": [
+     {
+      "name": "login_on",
+      "type": "date",
+      "label": "",
+      "description": "",
+      "source_description": "",
+      "role": "time",
+      "synonyms": [],
+      "unit": null,
+      "no_value_marker": null,
+      "proposed_no_value_marker": null,
+      "proposed_no_value_share": null,
+      "proposed_no_value_marker_by": null,
+      "declined_no_value_markers": [],
+      "partition_key": false,
+      "code_domain": null,
+      "excludes_rows_when": null,
+      "excluded_rows": null,
+      "proposed_exclusion": null,
+      "proposed_exclusion_by": null,
+      "declined_exclusions": [],
+      "exclusion_scope": null,
+      "proposed_exclusion_scope": null,
+      "proposed_exclusion_scope_reason": null,
+      "proposed_exclusion_scope_by": null,
+      "values": []
+     },
+     {
+      "name": "player_id",
+      "type": "string",
+      "label": "",
+      "description": "",
+      "source_description": "",
+      "role": "identifier",
+      "synonyms": [],
+      "unit": null,
+      "no_value_marker": null,
+      "proposed_no_value_marker": null,
+      "proposed_no_value_share": null,
+      "proposed_no_value_marker_by": null,
+      "declined_no_value_markers": [],
+      "partition_key": false,
+      "code_domain": null,
+      "excludes_rows_when": null,
+      "excluded_rows": null,
+      "proposed_exclusion": null,
+      "proposed_exclusion_by": null,
+      "declined_exclusions": [],
+      "exclusion_scope": null,
+      "proposed_exclusion_scope": null,
+      "proposed_exclusion_scope_reason": null,
+      "proposed_exclusion_scope_by": null,
+      "values": []
+     }
+    ],
+    "key_columns": [],
+    "key_verified": false,
+    "unique_sets": [],
+    "names": {},
+    "partition_lag": {}
+   },
+   {
+    "id": "o.daily",
+    "source_id": "s",
+    "database": "o",
+    "name": "daily",
+    "label": "",
+    "description": "",
+    "role": "snapshot",
+    "grain": "",
+    "grain_columns": [],
+    "temporal_partition_keys": [
+     "base_dt"
+    ],
+    "latest_partition": {
+     "base_dt": "2026-07-05"
+    },
+    "earliest_partition": {},
+    "rows": null,
+    "partition_bytes": null,
+    "newest_date": null,
+    "columns": [
+     {
+      "name": "base_dt",
+      "type": "string",
+      "label": "",
+      "description": "",
+      "source_description": "",
+      "role": "time",
+      "synonyms": [],
+      "unit": null,
+      "no_value_marker": null,
+      "proposed_no_value_marker": null,
+      "proposed_no_value_share": null,
+      "proposed_no_value_marker_by": null,
+      "declined_no_value_markers": [],
+      "partition_key": true,
+      "code_domain": null,
+      "excludes_rows_when": null,
+      "excluded_rows": null,
+      "proposed_exclusion": null,
+      "proposed_exclusion_by": null,
+      "declined_exclusions": [],
+      "exclusion_scope": null,
+      "proposed_exclusion_scope": null,
+      "proposed_exclusion_scope_reason": null,
+      "proposed_exclusion_scope_by": null,
+      "values": []
+     },
+     {
+      "name": "player_id",
+      "type": "string",
+      "label": "",
+      "description": "",
+      "source_description": "",
+      "role": "identifier",
+      "synonyms": [],
+      "unit": null,
+      "no_value_marker": null,
+      "proposed_no_value_marker": null,
+      "proposed_no_value_share": null,
+      "proposed_no_value_marker_by": null,
+      "declined_no_value_markers": [],
+      "partition_key": false,
+      "code_domain": null,
+      "excludes_rows_when": null,
+      "excluded_rows": null,
+      "proposed_exclusion": null,
+      "proposed_exclusion_by": null,
+      "declined_exclusions": [],
+      "exclusion_scope": null,
+      "proposed_exclusion_scope": null,
+      "proposed_exclusion_scope_reason": null,
+      "proposed_exclusion_scope_by": null,
+      "values": []
+     },
+     {
+      "name": "grade",
+      "type": "string",
+      "label": "",
+      "description": "",
+      "source_description": "",
+      "role": "code",
+      "synonyms": [],
+      "unit": null,
+      "no_value_marker": null,
+      "proposed_no_value_marker": null,
+      "proposed_no_value_share": null,
+      "proposed_no_value_marker_by": null,
+      "declined_no_value_markers": [],
+      "partition_key": false,
+      "code_domain": null,
+      "excludes_rows_when": null,
+      "excluded_rows": null,
+      "proposed_exclusion": null,
+      "proposed_exclusion_by": null,
+      "declined_exclusions": [],
+      "exclusion_scope": null,
+      "proposed_exclusion_scope": null,
+      "proposed_exclusion_scope_reason": null,
+      "proposed_exclusion_scope_by": null,
+      "values": []
+     },
+     {
+      "name": "level",
+      "type": "bigint",
+      "label": "",
+      "description": "",
+      "source_description": "",
+      "role": "measure",
+      "synonyms": [],
+      "unit": null,
+      "no_value_marker": null,
+      "proposed_no_value_marker": null,
+      "proposed_no_value_share": null,
+      "proposed_no_value_marker_by": null,
+      "declined_no_value_markers": [],
+      "partition_key": false,
+      "code_domain": null,
+      "excludes_rows_when": null,
+      "excluded_rows": null,
+      "proposed_exclusion": null,
+      "proposed_exclusion_by": null,
+      "declined_exclusions": [],
+      "exclusion_scope": null,
+      "proposed_exclusion_scope": null,
+      "proposed_exclusion_scope_reason": null,
+      "proposed_exclusion_scope_by": null,
+      "values": []
+     }
+    ],
+    "key_columns": [
+     "base_dt",
+     "player_id"
+    ],
+    "key_verified": true,
+    "unique_sets": [],
+    "names": {},
+    "partition_lag": {}
+   }
+  ],
+  "joins": [
+   {
+    "id": "o.pay->o.players",
+    "child_table": "o.pay",
+    "parent_table": "o.players",
+    "pairs": [
+     [
+      "player_id",
+      "player_id"
+     ]
+    ],
+    "parent_conditions": [],
+    "cardinality": "N:1",
+    "inner_safe": false,
+    "coverage": null,
+    "parent_unique": null,
+    "aligned_on": null,
+    "aligned_coverage": null
+   },
+   {
+    "id": "o.logins->o.players",
+    "child_table": "o.logins",
+    "parent_table": "o.players",
+    "pairs": [
+     [
+      "player_id",
+      "player_id"
+     ]
+    ],
+    "parent_conditions": [],
+    "cardinality": "N:1",
+    "inner_safe": false,
+    "coverage": null,
+    "parent_unique": null,
+    "aligned_on": null,
+    "aligned_coverage": null
+   },
+   {
+    "id": "o.daily->o.players",
+    "child_table": "o.daily",
+    "parent_table": "o.players",
+    "pairs": [
+     [
+      "player_id",
+      "player_id"
+     ]
+    ],
+    "parent_conditions": [],
+    "cardinality": "N:1",
+    "inner_safe": false,
+    "coverage": null,
+    "parent_unique": null,
+    "aligned_on": null,
+    "aligned_coverage": null
+   }
+  ],
+  "shared_axes": [],
+  "shared_domains": [],
+  "code_domains": [],
+  "concepts": [],
+  "concept_relations": [],
+  "relation_types": [],
+  "metrics": [
+   {
+    "id": "o.pay.revenue",
+    "name": "revenue",
+    "label": "매출",
+    "description": "",
+    "synonyms": [],
+    "table": "o.pay",
+    "aggregation": "sum",
+    "target_column": "amt",
+    "filters": [],
+    "time_column": "paid_on",
+    "divide_by": null,
+    "unknowns": [],
+    "status": "valid",
+    "problems": [],
+    "proposed": null,
+    "proposed_by": null,
+    "declined": []
+   },
+   {
+    "id": "o.pay.payers",
+    "name": "payers",
+    "label": "결제자",
+    "description": "",
+    "synonyms": [],
+    "table": "o.pay",
+    "aggregation": "count_distinct",
+    "target_column": "player_id",
+    "filters": [],
+    "time_column": "paid_on",
+    "divide_by": null,
+    "unknowns": [],
+    "status": "valid",
+    "problems": [],
+    "proposed": null,
+    "proposed_by": null,
+    "declined": []
+   },
+   {
+    "id": "o.pay.paid",
+    "name": "paid",
+    "label": "결제 매출",
+    "description": "",
+    "synonyms": [],
+    "table": "o.pay",
+    "aggregation": "sum",
+    "target_column": "amt",
+    "filters": [
+     {
+      "column": "platform",
+      "op": "=",
+      "value": "aos"
+     }
+    ],
+    "time_column": "paid_on",
+    "divide_by": null,
+    "unknowns": [],
+    "status": "valid",
+    "problems": [],
+    "proposed": null,
+    "proposed_by": null,
+    "declined": []
+   },
+   {
+    "id": "o.logins.logins",
+    "name": "logins",
+    "label": "접속",
+    "description": "",
+    "synonyms": [],
+    "table": "o.logins",
+    "aggregation": "count",
+    "target_column": null,
+    "filters": [],
+    "time_column": "login_on",
+    "divide_by": null,
+    "unknowns": [],
+    "status": "valid",
+    "problems": [],
+    "proposed": null,
+    "proposed_by": null,
+    "declined": []
+   },
+   {
+    "id": "o.logins.dau",
+    "name": "dau",
+    "label": "접속자",
+    "description": "",
+    "synonyms": [],
+    "table": "o.logins",
+    "aggregation": "count_distinct",
+    "target_column": "player_id",
+    "filters": [],
+    "time_column": "login_on",
+    "divide_by": null,
+    "unknowns": [],
+    "status": "valid",
+    "problems": [],
+    "proposed": null,
+    "proposed_by": null,
+    "declined": []
+   },
+   {
+    "id": "o.pay.shipped",
+    "name": "shipped",
+    "label": "출고",
+    "description": "",
+    "synonyms": [],
+    "table": "o.pay",
+    "aggregation": "count",
+    "target_column": null,
+    "filters": [],
+    "time_column": "shipped_on",
+    "divide_by": null,
+    "unknowns": [],
+    "status": "valid",
+    "problems": [],
+    "proposed": null,
+    "proposed_by": null,
+    "declined": []
+   }
+  ],
+  "terms": [],
+  "edits": []
+ },
+ "rows": {
+  "o.players": [
+   [
+    "p1",
+    null,
+    "N",
+    "2026-07-31"
+   ],
+   [
+    "p2",
+    "JP",
+    "Y",
+    "2026-06-30"
+   ],
+   [
+    "p3",
+    "JP",
+    null,
+    "2026-06-28"
+   ],
+   [
+    "p4",
+    null,
+    "Y",
+    "2026-06-30"
+   ]
+  ],
+  "o.pay": [
+   [
+    "2025-12-31",
+    "p2",
+    null,
+    null,
+    10.0,
+    "2026-01-20"
+   ],
+   [
+    "2026-06-30",
+    "p4",
+    "aos",
+    null,
+    null,
+    "2026-06-30"
+   ],
+   [
+    "2026-05-20",
+    "p1",
+    null,
+    null,
+    10.0,
+    "2026-05-21"
+   ],
+   [
+    "2026-06-28",
+    "p1",
+    "ios",
+    "PAID",
+    1.0,
+    "2026-07-01"
+   ],
+   [
+    "2026-07-01",
+    "p3",
+    "ios",
+    "PAID",
+    5.0,
+    "2026-07-04"
+   ],
+   [
+    "2026-06-28",
+    "p4",
+    null,
+    "PAID",
+    5.0,
+    "2026-06-29"
+   ],
+   [
+    "2026-07-06",
+    "p3",
+    "aos",
+    null,
+    2.0,
+    "2026-07-26"
+   ],
+   [
+    "2026-06-28",
+    "p1",
+    "aos",
+    null,
+    2.0,
+    "2026-07-18"
+   ],
+   [
+    "2026-07-06",
+    "p4",
+    null,
+    "PAID",
+    2.0,
+    "2026-07-09"
+   ],
+   [
+    "2026-07-15",
+    "p1",
+    null,
+    "PAID",
+    2.0,
+    "2026-07-15"
+   ]
+  ],
+  "o.logins": [
+   [
+    "2026-07-05",
+    "p1"
+   ],
+   [
+    "2026-07-02",
+    "p3"
+   ],
+   [
+    "2026-05-20",
+    "p9"
+   ],
+   [
+    "2026-08-03",
+    "p4"
+   ],
+   [
+    "2025-12-31",
+    "p2"
+   ],
+   [
+    "2026-05-20",
+    "p4"
+   ]
+  ],
+  "o.daily": [
+   [
+    "2026-07-05",
+    "p1",
+    "STD",
+    1
+   ]
+  ]
+ }
+}

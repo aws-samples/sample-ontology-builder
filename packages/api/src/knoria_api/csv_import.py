@@ -19,6 +19,7 @@ from knoria_api.analysis import Starter, start_run
 from knoria_api.analysis_store import AnalysisRepository
 from knoria_api.artifacts import ArtifactStore
 from knoria_api.csv_warehouse import CsvWarehouse, Upload
+from knoria_api.deadlines import START_FAILED
 from knoria_api.source_store import (
     CaptureSummary,
     CsvConfig,
@@ -243,6 +244,17 @@ class CsvImportPipeline:
                 }
             )
         )
+        # The run finalize made, when the state machine then could not start it: never
+        # begun, made at or after finalize wrote the source (its updated_at).
+        for run in self.runs.list(source.project_id, source.id):
+            unbegun = run.status == "running" and run.stage == "queued"
+            if unbegun and run.started_at >= source.updated_at:
+                ended = datetime.now(UTC)
+                self.runs.put(
+                    run.model_copy(
+                        update={"status": "failed", "error": START_FAILED, "finished_at": ended}
+                    )
+                )
         return {"status": "failed"}
 
 

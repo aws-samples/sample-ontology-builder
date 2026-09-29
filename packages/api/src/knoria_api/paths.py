@@ -39,6 +39,26 @@ def lambda_translator(function_name: str) -> Translate:
     return translate
 
 
+# The code a path refusal is counted by (the fallthrough log) and said with.
+PROVED_EMPTY = "ontop.proved_empty"
+
+
+def _proved_empty(sparql: str, tokens: dict[str, int]) -> PathAnswer:
+    """Ontop proved the answer empty from the mapping alone (EMPTY, or a query of no
+    table): the SPARQL asks what no triple holds (a class as a property, a typed date
+    against text). Not answered here; the SQL the model writes takes the question. An
+    answer whose SQL runs and finds no rows stays an answer."""
+    return PathAnswer(
+        status="not_answerable",
+        source=sparql,
+        message=(
+            f"[{PROVED_EMPTY}] Ontop이 매핑만으로 빈 결과를 증명했습니다: "
+            "질의가 그래프에 없는 것을 묻습니다."
+        ),
+        tokens=tokens,
+    )
+
+
 def sparql_path(
     *,
     project_id: str,
@@ -98,9 +118,9 @@ def sparql_path(
             )
         sql = translated["sql"]
         if not sql:
-            return PathAnswer(
-                status="answered", source=written.sparql, message="Ontop: 빈 결과", tokens=tokens
-            )
+            # Proved empty from the mapping before any data is read: a query that asks
+            # what the graph cannot hold, not an answer of no rows. Passed on.
+            return _proved_empty(written.sparql, tokens)
         try:
             # Ontop's SQL reads the mapping's relations: each is its table's rows view, the
             # rows its rules keep (knowledge/ontop_rows.py).
@@ -124,12 +144,7 @@ def sparql_path(
             if not tables:
                 # A query of no table (SELECT 1 AS uselessVariable FROM (SELECT 1) tdummy):
                 # Ontop's way of saying the answer is empty.
-                return PathAnswer(
-                    status="answered",
-                    source=written.sparql,
-                    message="Ontop: 빈 결과",
-                    tokens=tokens,
-                )
+                return _proved_empty(written.sparql, tokens)
             # Where it runs: the source of a table the person reads (a rule may read one
             # they may not).
             where = expanded.tables[0].id if expanded.tables else tables[0]
