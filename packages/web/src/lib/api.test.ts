@@ -27,3 +27,22 @@ test('a body is read as JSON, and a failure is an error with what the server sai
   );
   await expect(request('/x')).rejects.toEqual(new ApiError(409, 'nope'));
 });
+
+test('a request refused for its sign-in asks to sign in again, and still fails', async () => {
+  const { setUnauthorizedHandler } = await import('./api');
+  const again = vi.fn();
+  setUnauthorizedHandler(again);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ detail: 'expired' }, { status: 401 })),
+  );
+  await expect(request('/x')).rejects.toEqual(new ApiError(401, 'expired'));
+  expect(again).toHaveBeenCalledTimes(1);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ detail: 'no' }, { status: 403 })),
+  );
+  await expect(request('/x')).rejects.toEqual(new ApiError(403, 'no'));
+  expect(again).toHaveBeenCalledTimes(1);
+  setUnauthorizedHandler(() => {});
+});
