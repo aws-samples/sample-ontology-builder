@@ -1,0 +1,131 @@
+/* A card, the popover it opens into, and the panel drilled into from there. */
+.drill-card-gist {
+  display: grid;
+  gap: 10px;
+}
+
+.drill-card-ghost {
+  border: 1px dashed rgb(var(--glass-edge-rgb) / 10%);
+  border-radius: var(--radius-lg);
+}
+
+.drill-layer {
+  position: fixed;
+  z-index: 60;
+  inset: 0;
+}
+
+.drill-scrim {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse at 30% 40%,
+    rgb(var(--shadow-rgb) / 28%),
+    rgb(var(--shadow-rgb) / 52%)
+  );
+  backdrop-filter: blur(2px) saturate(90%);
+}
+
+.drill-layer .drill-popover {
+  /* Over .glass, which is position: relative wherever it is loaded. */
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  max-height: min(640px, calc(100dvh - 120px));
+  overflow: hidden;
+  border-radius: var(--radius-xl);
+  transform-origin: left center;
+}
+
+.drill-popover:focus,
+.drill-panel:focus {
+  outline: none;
+}
+
+.drill-popover:focus-visible,
+.drill-panel:focus-visible {
+  box-shadow:
+    0 0 0 2px var(--brand),
+    0 24px 60px -24px rgb(var(--shadow-rgb) / 70%);
+}
+
+.drill-layer .drill-panel {
+  position: absolute;
+  top: calc(var(--header-height) + 12px);
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  width: min(560px, calc(100vw - 24px));
+  overflow: hidden;
+  border-radius: var(--radius-xl);
+}
+
+.drill-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 18px 8px 22px;
+}
+
+.drill-head h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.drill-close {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  transition:
+    background var(--dur-quick) var(--ease-out),
+    color var(--dur-quick) var(--ease-out);
+}
+
+.drill-close:hover {
+  background: rgb(var(--glass-edge-rgb) / 8%);
+  color: var(--ink);
+}
+
+.drill-body {
+  flex: 1;
+  min-height: 0;
+  padding: 6px 22px 22px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+/* A row inside a popover that drills into what it names. */
+.drill-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  color: var(--ink);
+  text-align: left;
+  transition:
+    background var(--dur-quick) var(--ease-out),
+    transform var(--dur-quick) var(--ease-out);
+}
+
+.drill-row:hover,
+.drill-row:focus-visible {
+  background: rgb(var(--glass-edge-rgb) / 7%);
+}
+
+.drill-row:active {
+  transform: scale(0.99);
+}
+
+.drill-row > svg:last-child {
+  margin-left: auto;
+  color: var(--muted);
+}
