@@ -5,6 +5,7 @@ entry that names no mutant any more fails it too."""
 import json
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -182,3 +183,12 @@ def test_the_gate_fails_when_a_changed_module_falls_below_its_baseline(
     assert json.loads(baseline.read_text())["modules"]["cost"]["score"] == 75.0
     monkeypatch.setattr(gate, "git_changed", lambda: [])
     assert gate.main([]) == 0
+
+
+def test_every_plan_test_module_is_one_a_mutant_runs():
+    """A plan test file left out of [tool.mutmut] would kill nothing, silently."""
+    core = Path(__file__).parents[1]
+    config = tomllib.loads((core / "pyproject.toml").read_text())["tool"]["mutmut"]
+    selected = set(config["pytest_add_cli_args_test_selection"])
+    written = {f"tests/{p.name}" for p in (core / "tests").glob("test_plan_*.py")}
+    assert written - selected == {"tests/test_plan_types.py"}

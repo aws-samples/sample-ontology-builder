@@ -31,10 +31,12 @@ only_mutate = ["src/knoria_core/query/plan/*"]
 # Equivalent mutants, not made: a node invariant's refusal text (`_refuse(node, "why")`)
 # is a developer's diagnostic; which invariant refuses is its PlanBug code, the tests'.
 do_not_mutate_patterns = ['^\s*_refuse\(\w+, "[^"]*"\)\s*$']
-# The plan's own tests, and the phase 1 semantic cases the adapter answers through it. The
-# oracle's surveys are the nightly's (KNORIA_ORACLE=1), not a mutant's.
+# The plan's own tests (every tests/test_plan_*.py but test_plan_types, which runs mypy),
+# and the phase 1 semantic cases the adapter answers through them. The oracle's surveys
+# are not a mutant's (KNORIA_ORACLE=1).
 pytest_add_cli_args_test_selection = [
     "tests/test_plan_adapter.py",
+    "tests/test_plan_cardinality.py",
     "tests/test_plan_check.py",
     "tests/test_plan_compile.py",
     "tests/test_plan_cost.py",
