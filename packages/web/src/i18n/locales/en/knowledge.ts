@@ -69,6 +69,7 @@ export default {
     p99: '99th percentile',
   },
   difference: {
+    label: 'Name',
     aggregation: 'Computation',
     target: 'Target',
     filters: 'Conditions',

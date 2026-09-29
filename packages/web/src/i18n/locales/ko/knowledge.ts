@@ -66,6 +66,7 @@ export default {
     p99: '99번째 백분위',
   },
   difference: {
+    label: '이름',
     aggregation: '계산',
     target: '대상',
     filters: '조건',
