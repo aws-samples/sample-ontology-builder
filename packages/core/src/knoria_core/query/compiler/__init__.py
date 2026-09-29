@@ -14,7 +14,7 @@ from dataclasses import replace
 from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.knowledge.sql import LiteralError, row_rules, without_hidden_rules
+from knoria_core.knowledge.sql import JoinDayMismatch, LiteralError, row_rules, without_hidden_rules
 from knoria_core.query.compiler.across import across_query, measure_parts
 from knoria_core.query.compiler.elsewhere import one_partition_note
 from knoria_core.query.compiler.fields import refuse_left_out
@@ -55,6 +55,9 @@ def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
         # A value that does not fit its column (a word for a number), or no value at all:
         # sent back, not run.
         raise refused_value(error) from error
+    except JoinDayMismatch as error:
+        # Two days not written alike meet no row: refused, never joined to nothing.
+        raise CompileError(f"[{error.code}] {error}") from error
     notes = one_partition_note([*compiled.notes, *kept_without_value(snapshot, spec)])
     return replace(compiled, notes=notes)
 

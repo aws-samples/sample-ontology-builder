@@ -69,6 +69,8 @@ from knoria_core.query.spec import (
 )
 
 sys.path.insert(0, str(Path(__file__).parent))
+from test_join_days import BY_COUNTRY as DAYS_ASKED
+from test_join_days import MISMATCHED as DAYS_NOT_ALIKE
 from test_plan_resolve import SHOP, T, _two_ways
 from test_query_semantics import column, snapshot, table
 
@@ -812,6 +814,8 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
                 ]
             ),
         ),
+        # A join aligned by date whose days are not written alike (test_join_days.py).
+        _refusal(DAYS_ASKED, DAYS_NOT_ALIKE),
     }
     refusals = {c for c in CODES if not c.startswith("bug.")}
     assert made == refusals, (refusals - made, made - refusals)
