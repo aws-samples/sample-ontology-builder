@@ -416,6 +416,7 @@ def _source_query(event: dict[str, Any]) -> dict[str, Any]:
         "rows": result.rows,
         "scanned_bytes": result.scanned_bytes,
         "truncated": result.truncated,
+        "types": list(result.types),
     }
 
 

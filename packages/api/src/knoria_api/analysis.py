@@ -167,6 +167,8 @@ def worker_query(function_name: str, max_scanned_bytes: int | None = None) -> Qu
                 body["rows"],
                 body["scanned_bytes"],
                 truncated=body.get("truncated", False),
+                # Absent from a worker before types were said: none.
+                types=tuple(body.get("types", ())),
             )
             consume(result.scanned_bytes)
             return result
