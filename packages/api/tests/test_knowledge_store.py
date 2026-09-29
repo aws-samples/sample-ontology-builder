@@ -1,7 +1,17 @@
 from datetime import UTC, datetime
 
+import boto3
+import pytest
+from botocore.exceptions import ReadTimeoutError
+from moto import mock_aws
+
 from knoria_api.artifacts import InMemoryArtifactStore
-from knoria_api.knowledge_store import InMemoryKnowledgeRepository, publish_version
+from knoria_api.knowledge_store import (
+    DynamoKnowledgeRepository,
+    InMemoryKnowledgeRepository,
+    VersionConflict,
+    publish_version,
+)
 from knoria_core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 
 
@@ -139,3 +149,114 @@ def test_knowledge_a_newer_release_wrote_is_not_written_over_by_this_one():
             artifacts, knowledge, snapshot(3, "run3"), origin="x", applied="automatic", replaces=2
         )
     assert knowledge.active("p").version == 2
+
+
+TABLE = "knoria-test"
+
+
+@pytest.fixture
+def dynamo(monkeypatch):
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")
+    for name in ("AWS_PROFILE", "AWS_REGION"):
+        monkeypatch.delenv(name, raising=False)
+    with mock_aws():
+        boto3.client("dynamodb").create_table(
+            TableName=TABLE,
+            BillingMode="PAY_PER_REQUEST",
+            AttributeDefinitions=[{"AttributeName": n, "AttributeType": "S"} for n in ("PK", "SK")],
+            KeySchema=[
+                {"AttributeName": "PK", "KeyType": "HASH"},
+                {"AttributeName": "SK", "KeyType": "RANGE"},
+            ],
+        )
+        knowledge = DynamoKnowledgeRepository(TABLE)
+        artifacts = InMemoryArtifactStore()
+        publish_version(
+            artifacts, knowledge, snapshot(1, "r1"), origin="x", applied="a", replaces=None
+        )
+        yield artifacts, knowledge
+
+
+def second(artifacts, knowledge):
+    word = TermKnowledge(
+        term="term_01", meaning="게임", refers=[], source="", added_by="", added_at=datetime.now(UTC)
+    )
+    return publish_version(
+        artifacts, knowledge, snapshot(2, "r2", word), origin="x", applied="a", replaces=1
+    )
+
+
+def test_an_activation_made_before_its_answer_was_lost_keeps_the_version(dynamo, caplog):
+    artifacts, knowledge = dynamo
+    real = knowledge.activate
+
+    def made_then_lost(version, replaces):
+        real(version, replaces)
+        raise ReadTimeoutError(endpoint_url="dynamodb")
+
+    knowledge.activate = made_then_lost
+    caplog.set_level("WARNING", logger="knoria_api.knowledge_store")
+
+    got = second(artifacts, knowledge)
+
+    assert got.version == 2 and knowledge.active("p").version == 2
+    assert "knowledge.activate_ambiguous_committed" in caplog.text
+
+
+def test_a_retry_refused_because_the_first_try_moved_the_pointer_keeps_the_version(dynamo):
+    artifacts, knowledge = dynamo
+    real = knowledge.activate
+
+    def retried(version, replaces):
+        real(version, replaces)  # the first attempt, whose answer was lost
+        raise VersionConflict(version.project_id)  # the retry's condition failed
+
+    knowledge.activate = retried
+
+    assert second(artifacts, knowledge).version == 2
+    assert knowledge.active("p").version == 2
+
+
+def test_an_activation_another_publish_won_releases_the_number(dynamo):
+    artifacts, knowledge = dynamo
+    real = knowledge.activate
+
+    def beaten(version, replaces):
+        knowledge._table.update_item(
+            Key={"PK": "PROJECT#p", "SK": "KNOWLEDGE#active"},
+            UpdateExpression="SET version = :v",
+            ExpressionAttributeValues={":v": 3},
+        )
+        real(version, replaces)
+
+    knowledge.activate = beaten
+    with pytest.raises(VersionConflict):
+        second(artifacts, knowledge)
+
+    assert [v.version for v in knowledge.list("p")] == [1]
+
+
+def test_an_activation_whose_pointer_cannot_be_read_again_releases_nothing(dynamo):
+    artifacts, knowledge = dynamo
+
+    def lost(version, replaces):
+        raise ReadTimeoutError(endpoint_url="dynamodb")
+
+    def unreadable(project_id):
+        raise ReadTimeoutError(endpoint_url="dynamodb")
+
+    knowledge.activate, knowledge.pointer = lost, unreadable
+    with pytest.raises(ReadTimeoutError):
+        second(artifacts, knowledge)
+
+    # Kept: a version nothing points at is harmless; an active one deleted is not.
+    assert sorted(v.version for v in knowledge.list("p")) == [1, 2]
+
+
+def test_a_pointer_naming_a_version_not_kept_is_said_not_read_as_no_knowledge(dynamo, caplog):
+    _, knowledge = dynamo
+    knowledge._table.delete_item(Key={"PK": "PROJECT#p", "SK": "KNOWLEDGE#v000001"})
+    caplog.set_level("ERROR", logger="knoria_api.knowledge_store")
+
+    assert knowledge.active("p") is None
+    assert "knowledge.pointer_dangling" in caplog.text
