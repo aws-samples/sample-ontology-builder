@@ -14,7 +14,7 @@ from knoria_core.knowledge.model import MetricKnowledge, PartitionLag
 from knoria_core.knowledge.ontop_rows import expand, relation_schema
 from knoria_core.query.notes import note
 from knoria_core.query.sparql import asked_periods
-from knoria_core.query.spec import Dimension, Measure, QuerySpec
+from knoria_core.query.spec import ColumnRef, Dimension, Measure, Period, QuerySpec
 
 AMT, DT = _p("dw.sales", "amt"), _p("dw.sales", "base_dt")
 REL = f'"{relation_schema(SNAPSHOT)}"'
@@ -125,7 +125,21 @@ def _shipped(start: str, end: str) -> int:
         f"WHERE r1.\"shipped_on\" >= DATE '{start}' AND r1.\"shipped_on\" <= DATE '{end}'"
     )
     [(n,)], said = _ontop(LAGGED, sparql, sql, PAYS)
-    assert "period.latest" not in said
+    assert said == ["period.partition_lag"]
+    return n
+
+
+def _compiled_shipped(start: str, end: str) -> int:
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="o.pay", aggregation="count", label="건수")],
+        period=Period(
+            start=date.fromisoformat(start),
+            end=date.fromisoformat(end),
+            column=ColumnRef(table="o.pay", column="shipped_on"),
+        ),
+    )
+    [(n,)] = run(LAGGED, spec, PAYS)
     return n
 
 
@@ -145,6 +159,13 @@ def test_a_period_on_a_lagged_date_reads_the_partitions_it_can_be_in():
     )
     assert (whole, first, second) == (4, 1, 3)
     assert first + second == whole
+    # The compiler reads the same partitions (knowledge/sql.py partition_pin, one rule).
+    halves = [
+        ("2026-06-01", "2026-08-31"),
+        ("2026-06-01", "2026-07-05"),
+        ("2026-07-06", "2026-08-31"),
+    ]
+    assert [_compiled_shipped(*h) for h in halves] == [4, 1, 3]
 
 
 def test_the_notes_are_the_compilers_words():
