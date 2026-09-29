@@ -7,6 +7,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from knoria_core.knowledge.model import MODEL, KnowledgeSnapshot, TermKnowledge, TermRef
+from knoria_core.query.context import converse_within
 from knoria_core.query.intent import catalog
 from knoria_core.query.spec import AssumedTerm, Clarification, Option
 from knoria_core.untrusted import BLOCK
@@ -84,7 +85,9 @@ def term_from_text(
     schema = TermDraft.model_json_schema()
     schema.pop("title", None)
     payload = {"term": clarification.term, "asked": clarification.question, "answer": text}
-    response = client.converse(
+    response = converse_within(
+        client,
+        "terms",
         modelId=model_id,
         system=[
             {"text": SYSTEM},

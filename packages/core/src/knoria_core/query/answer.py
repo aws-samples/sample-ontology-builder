@@ -17,6 +17,7 @@ from knoria_core.query import plan as plan_compiler
 from knoria_core.query.compiler import Compiled, CompileError, compile_spec
 from knoria_core.query.compiler.result import Point
 from knoria_core.query.compiler.result import answer_rows as phase1_rows
+from knoria_core.query.context import ContextTooLarge
 from knoria_core.query.engines import ModelSpecEngine, SpecEngine, SpecRequest
 from knoria_core.query.intent import IntentError
 from knoria_core.query.notes import Note, note, texts
@@ -190,6 +191,12 @@ def _by_spec(
         try:
             authored = engine.author(
                 SpecRequest(question, snapshot, today, history, answered, failed)
+            )
+        except ContextTooLarge as error:
+            # Not asked: the knowledge it reads is past the budget. A later path, reading
+            # less of it, may be asked.
+            return result.model_copy(update={"message": str(error)}), _fell(
+                ContextTooLarge.code, str(error)
             )
         except IntentError as error:
             if attempt or not error.raw:
@@ -528,8 +535,11 @@ def answer(
         if on_path:
             on_path(path.engine)
         started = time.monotonic()
+        too_large = False
         try:
             got = path.run(question, snapshot)
+        except ContextTooLarge as error:
+            got, too_large = PathAnswer(status="failed", message=str(error)), True
         except Exception as error:  # a later path failing is reported, not raised
             log.exception("answer failed")
             got = PathAnswer(status="failed", message=f"{type(error).__name__}: {error}"[:500])
@@ -564,6 +574,8 @@ def answer(
             kept = kept or (path, got, cut)
             continue
         kind = {"not_answerable": "not_answerable", "answered": "empty"}.get(got.status, "failed")
+        if too_large:
+            kind = ContextTooLarge.code
         reason = got.message or ("결과가 비어 있습니다." if got.status == "answered" else "")
         passed.append(Fallthrough(engine=path.engine, kind=kind, reason=reason, sql=got.sql))
     if first.status != "answered" and kept is not None:
