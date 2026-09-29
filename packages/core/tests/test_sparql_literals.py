@@ -93,3 +93,12 @@ def test_a_mismatched_value_goes_back_once_with_how_the_column_writes_it():
     assert written.sparql == right
     said = sent[1][-1]["content"][0]["text"]
     assert "2026-07-01 13:00:00" in said and "paid_at" in said
+
+
+def test_a_class_written_as_a_property_goes_back():
+    from knoria_core.knowledge.rdf import table_class
+    from knoria_core.query.sparql import classes_as_properties
+
+    cls = table_class(SNAPSHOT, "dw.events")
+    assert classes_as_properties(SNAPSHOT, f"SELECT ?r WHERE {{ ?r <{cls}> ?x }}")
+    assert classes_as_properties(SNAPSHOT, f"SELECT ?r WHERE {{ ?r a <{cls}> }}") == []
