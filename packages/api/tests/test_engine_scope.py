@@ -1,0 +1,307 @@
+"""A scoped person's SQL runs in a session the engine holds to their tables: the policy
+names theirs alone (and what the rules they cannot see read), it goes with the query
+to the worker, and to AWS as the session's; a scope too fine for it is refused before
+any query, coded; a source the engine cannot hold is the firewall's alone."""
+
+import json
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+import pytest
+
+from knoria_api import analysis
+from knoria_api.questions import QuestionRunner
+from knoria_api.source_store import CaptureSummary, Source
+from knoria_core.query.firewall import DataScope, Refused
+from knoria_core.sources import athena_glue, scope_policy
+from knoria_core.sources.athena_glue import AthenaGlueConfig
+from knoria_core.sources.catalog import Catalog, Column, Table
+
+NOW = datetime.now(UTC)
+CONFIG = AthenaGlueConfig(
+    role_arn="arn:aws:iam::210987654321:role/Customer",
+    region="ap-northeast-2",
+    databases=["dw"],
+    output_location="s3://customer-results/athena/",
+)
+
+
+def source(**config):
+    return Source(
+        id="source-0000000000w1",
+        project_id="project-0000000000p1",
+        kind="athena_glue",
+        name="dw",
+        config=CONFIG.model_copy(update=config),
+        created_at=NOW,
+        updated_at=NOW,
+        capture=CaptureSummary(captured_at=NOW, table_count=2, catalog_key="catalog.json"),
+    )
+
+
+CATALOG = Catalog(
+    captured_at=NOW,
+    databases=["dw"],
+    tables=[
+        Table(
+            database="dw",
+            name=n,
+            location=f"s3://lake/dw/{n}/",
+            columns=[Column(name="x", type="int")],
+        )
+        for n in ("sales", "salaries")
+    ],
+)
+
+
+def runner(found, catalog=CATALOG):
+    ran: list[tuple[str, str | None]] = []
+
+    def scoped(source, policy, asked=None):
+        return lambda sql: ran.append((sql, policy))
+
+    held = SimpleNamespace(
+        sources=SimpleNamespace(get=lambda *_: found),
+        query_factory=lambda *_: lambda sql: ran.append((sql, None)),
+        scoped_query=scoped,
+        artifacts=SimpleNamespace(get_json=lambda key: catalog.model_dump_json()),
+        _places={},
+    )
+    held._scope_policy = lambda *a: QuestionRunner._scope_policy(held, *a)
+    held._located = lambda *a: QuestionRunner._located(held, *a)
+    held._csv_policy = lambda *a: QuestionRunner._csv_policy(held, *a)
+    return held, ran
+
+
+def snapshot():
+    from test_query_semantics import column, table
+    from test_query_semantics import snapshot as made
+
+    return made(
+        [
+            table(f"dw.{n}", [column("x", "int", "measure")]).model_copy(
+                update={"source_id": "source-0000000000w1"}
+            )
+            for n in ("sales", "salaries")
+        ]
+    )
+
+
+@pytest.fixture(autouse=True)
+def semantics_path(monkeypatch):
+    import sys
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[2] / "core/tests"))
+    del sys
+
+
+def test_a_scoped_person_s_query_runs_in_a_session_held_to_their_tables():
+    held, ran = runner(source())
+    scope = DataScope(tables=frozenset({"dw.sales"}))
+
+    QuestionRunner.sql_runner(held, "p", snapshot(), scope)("dw.sales", "SELECT x FROM dw.sales")
+
+    [(_, policy)] = ran
+    granted = json.loads(policy)
+    tables = [
+        r for s in granted["Statement"] if "glue:GetTable" in s["Action"] for r in s["Resource"]
+    ]
+    assert "arn:aws:glue:ap-northeast-2:210987654321:table/dw/sales" in tables
+    assert not [r for r in tables if "salaries" in r or r.endswith("/*")]
+
+
+def test_a_person_with_no_table_scope_runs_as_before():
+    held, ran = runner(source())
+
+    QuestionRunner.sql_runner(held, "p", snapshot(), DataScope())(
+        "dw.sales", "SELECT x FROM dw.sales"
+    )
+
+    assert ran == [("SELECT x FROM dw.sales", None)]
+
+
+def test_a_scope_the_engine_cannot_hold_is_refused_by_its_code_before_any_query():
+    many = Catalog(
+        captured_at=NOW,
+        databases=["dw"],
+        tables=[
+            Table(database="dw", name=f"t{i:03d}", location=f"s3://lake/dw/t{i:03d}/", columns=[])
+            for i in range(80)
+        ]
+        + CATALOG.tables,
+    )
+    held, ran = runner(source(), many)
+    readable = frozenset({"dw.sales", *(f"dw.t{i:03d}" for i in range(79))})
+
+    with pytest.raises(Refused, match=r"scope\.policy_too_large"):
+        QuestionRunner.sql_runner(held, "p", snapshot(), DataScope(tables=readable))(
+            "dw.sales", "SELECT x FROM dw.sales"
+        )
+    assert ran == []
+
+
+def test_a_source_glue_does_not_guard_is_the_firewall_s_alone(caplog):
+    import logging
+
+    caplog.set_level(logging.INFO, logger="knoria_api.questions")
+    held, ran = runner(source(connection="jdbc"))
+
+    QuestionRunner.sql_runner(held, "p", snapshot(), DataScope(tables=frozenset({"dw.sales"})))(
+        "dw.sales", "SELECT x FROM dw.sales"
+    )
+
+    assert ran == [("SELECT x FROM dw.sales", None)]
+    assert "scope.engine_unenforced source_kind=jdbc" in caplog.text
+
+
+def test_the_policy_goes_with_the_query_to_the_worker_and_to_aws(monkeypatch):
+    sent = {}
+    monkeypatch.setattr(
+        analysis.lambdas,
+        "call",
+        lambda name, event, **_: (
+            sent.update(event) or {"columns": [], "rows": [], "scanned_bytes": 0}
+        ),
+    )
+    analysis.worker_scoped_query("worker")(source(), '{"Version":"2012-10-17"}')("SELECT 1")
+    assert sent["policy"] == '{"Version":"2012-10-17"}'
+
+    asked = {}
+
+    class Sts:
+        def assume_role(self, **request):
+            asked.update(request)
+            return {
+                "Credentials": {"AccessKeyId": "a", "SecretAccessKey": "b", "SessionToken": "c"},
+                "PackedPolicySize": 12,
+            }
+
+    monkeypatch.setattr(athena_glue.boto3, "client", lambda *a, **k: Sts())
+    athena_glue.assume(CONFIG, "project-0000000000p1", '{"Version":"2012-10-17"}')
+    assert asked["Policy"] == '{"Version":"2012-10-17"}'
+    asked.clear()
+    athena_glue.assume(CONFIG, "project-0000000000p1")
+    assert "Policy" not in asked  # a person with no scope: the role's session as before
+
+
+def test_the_policy_only_names_tables_the_source_holds():
+    policy = json.loads(
+        scope_policy.session_policy(
+            account="210987654321",
+            region="ap-northeast-2",
+            workgroup="primary",
+            output_location="s3://r/",
+            readable={"dw.sales", "other.table"},
+            known=[scope_policy.Located("dw", "sales", "s3://lake/dw/sales/")],
+        )
+    )
+    assert "other" not in json.dumps(policy)
+
+
+def test_the_owner_is_told_whether_the_engine_holds_the_scope_they_set(app, client, as_user):
+    from knoria_api.repository import Role
+
+    project = client.post("/projects", json={"name": "p"}, headers=as_user("alice")).json()["id"]
+    connected = client.post(
+        f"/projects/{project}/sources",
+        json={
+            "name": "DW",
+            "config": {
+                "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
+                "region": "ap-northeast-2",
+                "databases": ["game_dw"],
+                "output_location": "s3://results/athena/",
+            },
+        },
+        headers=as_user("alice"),
+    ).json()
+    app.state.projects.add_member(project, "vera", Role.VIEWER)
+    tables = app.state.question_runner.snapshot(project).tables
+
+    said = client.put(
+        f"/projects/{project}/members/vera/scope",
+        json={"tables": [tables[0].id], "denied_columns": []},
+        headers=as_user("alice"),
+    ).json()
+
+    assert said["engine"] == {connected["id"]: "held"}
+
+
+def test_a_scoped_member_s_csv_questions_are_read_as_the_csv_reader_held_to_the_policy(
+    monkeypatch,
+):
+    from knoria_api import source_access
+    from knoria_api.settings import get_settings
+    from knoria_api.source_store import CsvConfig
+
+    monkeypatch.setenv(
+        "KNORIA_CSV_SCOPED_READER_ROLE_ARN", "arn:aws:iam::123456789012:role/CsvScopedReader"
+    )
+    monkeypatch.setenv("KNORIA_CSV_QUERY_OUTPUT", "s3://lake/athena-results/")
+    monkeypatch.setenv("KNORIA_AUTH_MODE", "dev")
+    get_settings.cache_clear()
+    csv = source().model_copy(
+        update={"kind": "csv_upload", "config": CsvConfig(glue_database="dw", tables=[])}
+    )
+    held, ran = runner(csv)
+
+    QuestionRunner.sql_runner(held, "p", snapshot(), DataScope(tables=frozenset({"dw.sales"})))(
+        "dw.sales", "SELECT x FROM dw.sales"
+    )
+    [(_, policy)] = ran
+    assert ":123456789012:table/dw/sales" in policy and "salaries" not in policy
+    assert "arn:aws:s3:::lake/athena-results/project-0000000000p1/*" in policy
+
+    asked = {}
+
+    class Sts:
+        def assume_role(self, **request):
+            asked.update(request)
+            return {
+                "Credentials": {"AccessKeyId": "a", "SecretAccessKey": "b", "SessionToken": "c"}
+            }
+
+    monkeypatch.setattr(source_access.boto3, "client", lambda *a, **k: Sts())
+    source_access.session_for(csv, policy)
+    assert asked["RoleArn"].endswith(":role/CsvScopedReader") and asked["Policy"] == policy
+    get_settings.cache_clear()
+
+
+def test_the_scope_probe_reads_inside_and_is_refused_outside_saying_what_aws_took(monkeypatch):
+    from knoria_api.settings import get_settings
+    from knoria_api.workers import analysis_worker
+    from knoria_core.analysis.athena import QueryFailed, QueryResult
+
+    monkeypatch.setenv("KNORIA_AUTH_MODE", "dev")
+    get_settings.cache_clear()
+    held, _ = runner(source())
+    monkeypatch.setattr(analysis_worker, "_questions", lambda: held)
+    asked = {}
+
+    class Sts:
+        def assume_role(self, **request):
+            asked.update(request)
+            return {
+                "Credentials": {"AccessKeyId": "a", "SecretAccessKey": "b", "SessionToken": "c"},
+                "PackedPolicySize": 31,
+            }
+
+    monkeypatch.setattr(analysis_worker.boto3, "client", lambda *a, **k: Sts())
+
+    def query(session, target, sql, **_):
+        if "salaries" in sql:
+            raise QueryFailed("AccessDeniedException: glue:GetTable")
+        return QueryResult(["_col0"], [["1"]], 0)
+
+    monkeypatch.setattr(analysis_worker, "run_query", query)
+    monkeypatch.setattr(analysis_worker, "target_for", lambda *a: None)
+
+    said = analysis_worker._scope_probe(
+        {"project_id": "p", "source_id": "s", "inside": "dw.sales", "outside": "dw.salaries"}
+    )
+
+    assert said["packed_percent"] == 31 and said["inside"] == "read"
+    assert said["outside"].startswith("refused: AccessDenied")
+    assert "salaries" not in asked["Policy"]
+    get_settings.cache_clear()

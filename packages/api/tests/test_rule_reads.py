@@ -57,6 +57,7 @@ def test_sql_written_for_a_member_does_not_run_over_a_table_whose_rule_is_hidden
     runner = SimpleNamespace(
         sources=SimpleNamespace(get=lambda *_: object()),
         query_factory=lambda *_: lambda sql: ran.append(sql),
+        scoped_query=None,
     )
     scope = KEPT[kept]
     seen = visible(WHOLE, scope)
@@ -114,6 +115,7 @@ def _ontop_for(kept: str, ontop_sql: str):
     runner = SimpleNamespace(
         sources=SimpleNamespace(get=lambda *_: object()),
         query_factory=lambda *_: query,
+        scoped_query=None,
     )
     path = sparql_path(
         project_id="p",

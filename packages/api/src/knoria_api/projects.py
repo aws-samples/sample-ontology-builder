@@ -60,6 +60,9 @@ class MemberOut(BaseModel):
     role: Role
     tables: list[str] | None
     denied_columns: list[str]
+    # Source -> whether the engine holds the scope there (held; firewall_only; a refusal's
+    # code, scope.policy_too_large: the scope is too fine for it, and questions are refused).
+    engine: dict[str, str] = {}
 
     @classmethod
     def of(cls, member: Member) -> MemberOut:
@@ -233,4 +236,8 @@ def set_member_scope(
         )
     scope = _checked_scope(request, project_id, body)
     repo.set_scope(project_id, sub, scope)
-    return MemberOut.of(Member(sub, role, scope))
+    said = MemberOut.of(Member(sub, role, scope))
+    runner = getattr(request.app.state, "question_runner", None)
+    if runner is not None and scope.tables is not None:
+        said.engine = runner.engine_holds(project_id, sub)
+    return said

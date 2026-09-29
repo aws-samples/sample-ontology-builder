@@ -11,6 +11,7 @@ version by an editor.
 import contextlib
 import json
 import logging
+import os
 import re
 import threading
 import uuid
@@ -28,7 +29,7 @@ from sqlglot import exp
 
 from knoria_api import lambdas
 from knoria_api.access import Role, require
-from knoria_api.analysis import QueryFactory, source_query
+from knoria_api.analysis import QueryFactory, ScopedQuery, source_query
 from knoria_api.analysis_store import profile_path
 from knoria_api.artifacts import ArtifactStore
 from knoria_api.auth import CurrentPrincipal
@@ -37,6 +38,7 @@ from knoria_api.change_store import (
     InMemoryChangeRepository,
     new_change_set,
 )
+from knoria_api.csv_warehouse import project_output
 from knoria_api.deadlines import START_FAILED
 from knoria_api.evidence import Evidence
 from knoria_api.fallthroughs import FallthroughReport, report
@@ -58,7 +60,8 @@ from knoria_api.question_store import (
     QuestionRepository,
     TermAnswer,
 )
-from knoria_api.source_store import SourceRepository
+from knoria_api.settings import get_settings
+from knoria_api.source_store import CsvConfig, Source, SourceRepository, load_catalog
 from knoria_api.verified_store import (
     InMemoryVerifiedRepository,
     VerifiedQuery,
@@ -97,6 +100,8 @@ from knoria_core.query.terms import (
     term_from_option,
     term_from_text,
 )
+from knoria_core.sources import scope_policy
+from knoria_core.sources.athena_glue import AthenaGlueConfig
 from knoria_core.sqltree import all_of, any_of, cast, fragment, render, string, subquery
 from knoria_core.sqltree import column as col
 from knoria_core.sqltree import table as table_ref
@@ -201,6 +206,12 @@ class QuestionRunner:
     model_id: str
     model_client: Callable[[], Any] = bedrock_client
     query_factory: QueryFactory = source_query
+    # A scoped person's SQL is run in a session held to their tables by the engine
+    # (knoria_core.sources.scope_policy): our firewall's check, and AWS's beside it.
+    # None: the firewall's alone (locally, in tests).
+    scoped_query: ScopedQuery | None = None
+    # Each capture's tables and where their data lies, read once (a catalog is immutable).
+    _places: dict[str, list[scope_policy.Located]] = field(default_factory=dict)
     # Where a word someone taught waits for review.
     changes: ChangeRepository = field(default_factory=InMemoryChangeRepository)
     # What of the data each member may read: (project, user) -> scope.
@@ -857,11 +868,96 @@ class QuestionRunner:
                 # `checked` is `sql` without the row rules the person may not see: what
                 # they asked is theirs to read; the rules may read those columns too.
                 guard_sql(sql, *_with_rules(snapshot, source_id, columns, scope))
+            if self.scoped_query is not None:
+                try:
+                    policy = self._scope_policy(source, snapshot, scope)
+                except scope_policy.PolicyRefused as error:
+                    log.warning("%s source=%s", error.code, source.id)
+                    raise Refused(str(error)) from error
+                if policy is not None:
+                    return self.scoped_query(source, policy, max_scanned_bytes)(sql)
             if max_scanned_bytes is not None:
                 return self.query_factory(source, lambda _: None, max_scanned_bytes)(sql)
             return self.query_factory(source, lambda _: None)(sql)
 
         return run
+
+    def _scope_policy(
+        self, source: Source, snapshot: KnowledgeSnapshot, scope: DataScope
+    ) -> str | None:
+        """The session policy a scoped person's queries of `source` are held to; None
+        for a person with no table scope, or a source the engine cannot hold (not a Glue
+        catalog: JDBC, a connector, S3 Tables), which the firewall alone guards.
+        PolicyRefused, coded, when the scope cannot be held within what AWS takes."""
+        if scope.tables is None:
+            return None
+        # What the person reads, and what the rules they cannot see read for them.
+        readable = set(scope.tables) | set(hidden_rule_reads(snapshot))
+        if isinstance(source.config, CsvConfig):
+            return self._csv_policy(source, readable)
+        if not isinstance(source.config, AthenaGlueConfig):
+            return None
+        if source.config.connection not in (None, "glue"):
+            log.info("scope.engine_unenforced source_kind=%s", source.config.connection)
+            return None
+        return scope_policy.session_policy(
+            account=scope_policy.account_of(source.config.role_arn),
+            region=source.config.region,
+            workgroup=source.config.workgroup,
+            output_location=source.config.output_location,
+            readable=readable,
+            known=self._located(source),
+        )
+
+    def _csv_policy(self, source: Source, readable: set[str]) -> str | None:
+        """The policy a scoped member's CSV questions are read under, as the CSV reader
+        role (ours); None where no reader is deployed (locally): the firewall's alone."""
+        settings = get_settings()
+        role = settings.csv_scoped_reader_role_arn
+        if not role:
+            return None
+        return scope_policy.session_policy(
+            account=scope_policy.account_of(role),
+            region=os.environ.get("AWS_REGION", "ap-northeast-2"),
+            workgroup=settings.csv_workgroup,
+            output_location=project_output(settings.csv_query_output, source.project_id),
+            readable=readable,
+            known=self._located(source),
+        )
+
+    def engine_holds(self, project_id: str, sub: str) -> dict[str, str]:
+        """For each source, whether the engine holds this member's scope on it: held, a
+        refusal's code (their questions of it are refused), or firewall_only (a source
+        Glue does not guard). Told to the owner who set the scope."""
+        scope = self.scopes(project_id, sub)
+        if scope.tables is None:
+            return {}
+        try:
+            view = self.snapshot(project_id, sub)
+        except LookupError:  # no knowledge yet: nothing to hold
+            return {}
+        said: dict[str, str] = {}
+        for source in self.sources.list(project_id):
+            try:
+                held = self._scope_policy(source, view, scope)
+            except scope_policy.PolicyRefused as error:
+                said[source.id] = error.code
+                continue
+            said[source.id] = "held" if held is not None else "firewall_only"
+        return said
+
+    def _located(self, source: Source) -> list[scope_policy.Located]:
+        """Every table the source's last capture found (Glue's list, whole), where its
+        data lies: what a database's `*` would match."""
+        if source.capture is None:
+            return []
+        key = source.capture.catalog_key
+        if key not in self._places:
+            catalog = load_catalog(self.artifacts, key)
+            self._places[key] = [
+                scope_policy.Located(t.database, t.name, t.location) for t in catalog.tables
+            ]
+        return self._places[key]
 
 
 # How long the newest data measured of a project's tables is taken as it is; a

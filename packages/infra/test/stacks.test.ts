@@ -629,4 +629,17 @@ describe('the worker and the API are granted every AWS call their code makes', (
       );
     expect(missing).toEqual([]);
   });
+test('the CSV scoped reader reads CSV data alone, and only the worker may assume it', () => {
+  const roles = app.findResources('AWS::IAM::Role');
+  const [reader] = Object.entries(roles).filter(([id]) => id.startsWith('CsvScopedReader'));
+  expect(reader).toBeDefined();
+  const trust = JSON.stringify(reader[1].Properties.AssumeRolePolicyDocument);
+  expect(trust).toContain('text2sql-api-role');
+  const granted = Object.values(app.findResources('AWS::IAM::Policy'))
+    .filter((p) => JSON.stringify(p.Properties.Roles).includes(reader[0]))
+    .flatMap((p) => p.Properties.PolicyDocument.Statement)
+    .flatMap((s: { Action: string | string[] }) => [s.Action].flat());
+  // Reads and query results: nothing that deletes or creates.
+  expect(granted.filter((a: string) => /Delete|Create|BatchCreate/.test(a))).toEqual([]);
+  expect(granted).toContain('athena:StartQueryExecution');
 });
