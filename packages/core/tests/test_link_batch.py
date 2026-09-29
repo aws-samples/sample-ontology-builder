@@ -103,15 +103,84 @@ def test_the_parents_repeated_reads_are_one_query_each_as_the_tables_grow(monkey
     assert together * 4 < alone, (alone, together)
 
 
-@pytest.mark.parametrize(
-    "error",
-    ["TOO_MANY_REQUESTS", "query timed out after 240s", "EXCEEDED_LOCAL_MEMORY_LIMIT"],
-)
-def test_a_batch_that_fails_is_measured_again_one_by_one(error, monkeypatch):
-    alone, _ = discover(star(12, "id")[0], 1, monkeypatch)
-    together, batches = discover(star(12, "id")[0], 16, monkeypatch, fail_batches=error)
+def children(sql: str) -> int:
+    return sql.count(" AS n, k, f, nulls FROM c")
 
-    assert batches > 0 and together == alone
+
+def run_with(db, monkeypatch, fail) -> tuple[dict, list[str], int]:
+    """Discovered at FANOUT_BATCH 16, `fail(sql, tries)` raising for a query sent its
+    `tries`-th time: the outcome, the batches sent, and the single queries sent."""
+    monkeypatch.setattr(link, "FANOUT_BATCH", 16)
+    monkeypatch.setattr(link, "_wait", lambda seconds: None)
+    answer = linkbench.querier(db)
+    sent: list[str] = []
+    singles = [0]
+    tries: dict[str, int] = {}
+
+    def query(sql: str):
+        if "c_all AS (" in sql:
+            sent.append(sql)
+        elif "FULL OUTER JOIN" in sql:
+            singles[0] += 1
+        tries[sql] = tries.get(sql, 0) + 1
+        fail(sql, tries[sql])
+        return answer(sql)
+
+    result = link.discover(linkbench.profiles(db), {}, query)
+    return outcome(result), sent, singles[0]
+
+
+def test_a_throttled_batch_is_asked_again_as_it_was_and_sends_no_more_queries(monkeypatch):
+    base, batches, singles = run_with(star(12, "id")[0], monkeypatch, lambda sql, n: None)
+
+    def throttle_twice(sql, n):
+        if "c_all AS (" in sql and n <= 2:
+            raise QueryFailed("TOO_MANY_REQUESTS: rate exceeded")
+
+    got, sent, sent_singles = run_with(star(12, "id")[0], monkeypatch, throttle_twice)
+
+    assert got == base
+    # Each batch three times (throttled, throttled, answered); no query of its own
+    # relationships besides.
+    assert len(sent) == 3 * len(batches) and sent_singles == singles
+
+
+def test_a_batch_still_throttled_fails_its_relationships_by_the_refusal(monkeypatch):
+    base, batches, singles = run_with(star(12, "id")[0], monkeypatch, lambda sql, n: None)
+
+    def always(sql, n):
+        if "c_all AS (" in sql:
+            raise QueryFailed("ThrottlingException: Rate exceeded")
+
+    got, sent, sent_singles = run_with(star(12, "id")[0], monkeypatch, always)
+
+    assert len(sent) == link.THROTTLE_TRIES * len(batches) and sent_singles == singles
+    failed = [v for k, v in got.items() if v != base[k]]
+    assert failed and all(v[0] == "failed" and "Throttling" in v[2] for v in failed)
+
+
+@pytest.mark.parametrize(
+    "error", ["query timed out after 240s", "EXCEEDED_LOCAL_MEMORY_LIMIT", "TYPE_MISMATCH"]
+)
+def test_a_batch_too_big_for_its_query_is_measured_in_halves_to_what_fits(error, monkeypatch):
+    base, batches, singles = run_with(star(16, "id")[0], monkeypatch, lambda sql, n: None)
+    assert max(children(sql) for sql in batches) > 4  # the case: batches over the line
+
+    def over_four(sql, n):
+        if children(sql) > 4:
+            raise QueryFailed(error)
+
+    got, sent, sent_singles = run_with(star(16, "id")[0], monkeypatch, over_four)
+
+    def queries(n: int) -> int:
+        # A batch over the line: its query, then each half's.
+        return 1 if n <= 4 else 1 + queries(n // 2) + queries(n - n // 2)
+
+    assert got == base
+    # Halved to batches of four or fewer that answer, not sent one by one: 16 is sent
+    # as 16, 8, 8, then four of 4 (7 queries), not 16 and sixteen alone.
+    assert len(sent) == sum(queries(children(sql)) for sql in batches)
+    assert sent_singles == singles
 
 
 def test_a_batch_longer_than_athena_takes_is_measured_in_halves(monkeypatch):

@@ -28,6 +28,7 @@ import hashlib
 import math
 import re
 import threading
+import time
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
@@ -1061,6 +1062,21 @@ def fanout_sql(
 FANOUT_BATCH = 16
 # Athena's longest query, in bytes: a batch longer is measured in halves.
 QUERY_BYTES = 262_144
+# The source's engine turning queries away for its quota, not for the query: asked again
+# as it was, after a wait, this many times; its codes as Athena and Trino give them.
+THROTTLE_TRIES = 3
+_THROTTLED = re.compile(
+    r"TOO_MANY_REQUESTS|Throttl|TooManyRequests|Rate exceeded|SlowDown|QUERY_QUEUE_FULL",
+    re.IGNORECASE,
+)
+
+
+def _wait(seconds: float) -> None:
+    time.sleep(seconds)
+
+
+def throttled(error: QueryFailed) -> bool:
+    return bool(_THROTTLED.search(str(error)))
 
 
 def batch_fanout_sql(
@@ -1722,6 +1738,18 @@ def discover(
                 ),
             )
 
+        def ask(sql: str) -> QueryResult:
+            """The query's result; asked again after a wait while the source's quota turns
+            it away (throttled), THROTTLE_TRIES times, the last refusal raised."""
+            for attempt in range(THROTTLE_TRIES):
+                try:
+                    return reading("fanout")(sql)
+                except QueryFailed as error:
+                    if not throttled(error) or attempt == THROTTLE_TRIES - 1:
+                        raise
+                    _wait(2**attempt)
+            raise AssertionError("unreachable")
+
         def run(rel: Relationship) -> None:
             sql = fanout_sql(
                 rel,
@@ -1731,7 +1759,7 @@ def discover(
                 shapes,
             )
             try:
-                values = [int(v or 0) for v in reading("fanout")(sql).rows[0]]
+                values = [int(v or 0) for v in ask(sql).rows[0]]
             except QueryFailed as error:
                 rel.status, rel.error = "failed", str(error)[:500]
                 return
@@ -1739,9 +1767,13 @@ def discover(
 
         def measure_all(rels: list[Relationship]) -> None:
             """Every relationship measured: those of one parent key together, up to
-            FANOUT_BATCH in a query no longer than QUERY_BYTES, the parent read once; a
-            batch that fails (a timeout too) is measured again one by one, each failing
-            with its own error."""
+            FANOUT_BATCH in a query, the parent read once. A batch that fails:
+            - throttled (the source's quota): asked again as it was, after a wait (ask);
+              still throttled, each of its relationships fails with that refusal, rather
+              than sending the quota more queries;
+            - too long for Athena (QUERY_BYTES), or failed for itself (a type, memory,
+              the time it took): measured in halves, each half the same way;
+            - one relationship alone: its own query, failing with its own error."""
             by_parent: dict[str, list[Relationship]] = defaultdict(list)
             for rel in rels:
                 where = (filters.get(rel.child_table, ""), filters.get(rel.parent_table, ""))
@@ -1752,22 +1784,27 @@ def discover(
                 for start in range(0, len(group), FANOUT_BATCH)
             ]
 
+            def halves(batch: list[Relationship]) -> None:
+                half = len(batch) // 2
+                measure(batch[:half])
+                measure(batch[half:])
+
             def measure(batch: list[Relationship]) -> None:
                 if len(batch) == 1:
                     run(batch[0])
                     return
                 sql = batch_fanout_sql(batch, filters, markers, shapes)
                 if len(sql.encode()) > QUERY_BYTES:
-                    half = len(batch) // 2
-                    measure(batch[:half])
-                    measure(batch[half:])
+                    halves(batch)
                     return
                 try:
-                    rows = reading("fanout")(sql).rows
-                except QueryFailed:
-                    # Refused, out of memory, timed out: each measured by its own query.
-                    for rel in batch:
-                        run(rel)
+                    rows = ask(sql).rows
+                except QueryFailed as error:
+                    if throttled(error):
+                        for rel in batch:
+                            rel.status, rel.error = "failed", str(error)[:500]
+                    else:
+                        halves(batch)
                     return
                 for rel, values in zip(batch, batch_measurements(rows, len(batch)), strict=True):
                     measured(rel, values)
