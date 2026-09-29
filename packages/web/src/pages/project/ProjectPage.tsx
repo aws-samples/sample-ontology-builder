@@ -18,6 +18,7 @@ import { currentDocuments, useDocuments } from '../documents/DocumentsView';
 import type { View } from '../source/knowledge-focus';
 import { useKnowledge } from '../source/KnowledgeView';
 import { AnswerCard } from './AnswerCard';
+import { BrandOrbit } from './BrandOrbit';
 import type { AnswerTrace } from '../source/knowledge-search';
 import { AnswerDesk } from './AnswerDesk';
 import { StewardDock, useSteward } from './StewardDock';
@@ -235,13 +236,19 @@ function Questions({
                 onRetry={() => void conversations.refetch()}
               />
             )}
-            <img className="question-mark" src="/brand-mark.svg" alt="" />
+            <BrandOrbit />
             <h1>{t('page.welcome')}</h1>
             <p>{t('page.welcomeCaption')}</p>
             {ready && (
               <div className="question-examples">
-                {examples(knowledge.data.snapshot).map((example) => (
-                  <button key={example} type="button" onClick={() => send(example)}>
+                {examples(knowledge.data.snapshot).map((example, i) => (
+                  <button
+                    key={example}
+                    type="button"
+                    className="glass"
+                    style={{ ['--i' as string]: i }}
+                    onClick={() => send(example)}
+                  >
                     {example}
                   </button>
                 ))}

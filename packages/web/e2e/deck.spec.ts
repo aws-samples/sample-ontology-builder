@@ -115,6 +115,10 @@ test('the open conversation and what is being written survive leaving the page a
   await expect(page).toHaveURL(/conversation=c1/);
   const box = page.getByLabel('질문', { exact: true });
   await box.fill('and by region?');
+  // Kept once written (a sign-in begun again comes a while after, never mid-keystroke).
+  await expect
+    .poll(() => page.evaluate(() => Object.values(sessionStorage).includes('and by region?')))
+    .toBe(true);
   // As a sign-in begun again does: away from the page, then back to its address.
   const address = page.url();
   await page.goto('about:blank');

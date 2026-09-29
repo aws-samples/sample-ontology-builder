@@ -13,6 +13,10 @@ export default {
     day: '{{m}}/{{d}}',
     trend: '{{label}} over time',
     peak: 'Peak {{value}}',
+    trendHint:
+      'Use the left and right arrow keys to move through time and hear the values there; Home and End go to the first and last.',
+    noValue: 'no value',
+    series: 'Series of {{label}} · press to hide or show',
     empty: 'No data matches these conditions.',
     collapseTable: 'Hide table',
     showTable: 'Show as table ({{count}} rows)',

@@ -18,3 +18,21 @@ Element.prototype.scrollIntoView ??= function scrollIntoView() {};
 
 // A draft is kept in localStorage; each test starts without one.
 afterEach(() => localStorage.clear());
+
+// jsdom does not lay out or paint: observers that never report, and a canvas with no
+// context (components/useAmbient then draws nothing). Tests that need them stub their own.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+globalThis.IntersectionObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+  takeRecords() {
+    return [];
+  }
+} as unknown as typeof IntersectionObserver;
+HTMLCanvasElement.prototype.getContext = (() =>
+  null) as typeof HTMLCanvasElement.prototype.getContext;

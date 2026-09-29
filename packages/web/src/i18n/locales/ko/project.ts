@@ -10,6 +10,10 @@ export default {
     day: '{{m}}월 {{d}}일',
     trend: '{{label}} 추이',
     peak: '최고 {{value}}',
+    trendHint:
+      '왼쪽·오른쪽 방향키로 시점을 옮기면 그때의 값을 읽어 줍니다. Home·End는 처음과 끝입니다.',
+    noValue: '값 없음',
+    series: '{{label}}의 계열 · 누르면 숨기거나 보입니다',
     empty: '조건에 맞는 데이터가 없습니다.',
     collapseTable: '표 접기',
     showTable: '표로 보기 ({{count}}행)',

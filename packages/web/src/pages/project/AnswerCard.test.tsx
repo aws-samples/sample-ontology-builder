@@ -1,4 +1,7 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
+import { answerColumns } from '../../lib/answer-columns';
+import { answerTrend } from '../../lib/answer-trend';
+import { trendGeometry } from '../../lib/trend';
 import type { Answer, Measure, Question } from '../../lib/questions';
 import i18n from '../../i18n';
 import { AnswerCard, OntopStep } from './AnswerCard';
@@ -283,26 +286,77 @@ const monthly = (groups: string[]) =>
     ),
   });
 
+/** What the chart is given for an answer: its times and one series per group. */
+const trendOf = (question: Question) => {
+  const answer = question.answer!;
+  const formats = answerColumns(answer);
+  return answerTrend(
+    answer,
+    formats,
+    formats.findIndex((f) => f.kind === 'measure'),
+  );
+};
+
 test('a time axis with another dimension draws one line per group, never one line across groups', () => {
-  const { container } = render(<AnswerCard question={monthly(['A', 'B'])} />);
-  const lines = container.querySelectorAll('.answer-chart-line');
-  expect(lines).toHaveLength(2);
-  // Each line runs along the three months of its own group.
-  lines.forEach((line) => expect(line.getAttribute('d')!.match(/[ML]/g)).toHaveLength(3));
-  const legend = screen.getByRole('list', { name: '건수' });
-  expect(legend).toHaveTextContent('A');
-  expect(legend).toHaveTextContent('B');
+  const two = monthly(['A', 'B']);
+  // Each line runs along the three months of its own group, with its own values.
+  expect(trendOf(two)).toEqual({
+    xs: ['2026년 1월', '2026년 2월', '2026년 3월'],
+    series: [
+      { name: 'A', values: [10, 11, 12] },
+      { name: 'B', values: [20, 21, 22] },
+    ],
+  });
+  render(<AnswerCard question={two} />);
+  expect(screen.getByRole('group', { name: '건수 추이' })).toBeInTheDocument();
+  const legend = screen.getByRole('list', { name: /건수의 계열/ });
+  expect(
+    within(legend)
+      .getAllByRole('button')
+      .map((b) => b.textContent),
+  ).toEqual(['A', 'B']);
 });
 
 test('four groups are four lines, as many as the chart tells apart', () => {
-  const { container } = render(<AnswerCard question={monthly(['A', 'B', 'C', 'D'])} />);
-  expect(container.querySelectorAll('.answer-chart-line')).toHaveLength(4);
+  expect(trendOf(monthly(['A', 'B', 'C', 'D']))!.series).toHaveLength(4);
+  render(<AnswerCard question={monthly(['A', 'B', 'C', 'D'])} />);
+  expect(
+    within(screen.getByRole('list', { name: /건수의 계열/ })).getAllByRole('button'),
+  ).toHaveLength(4);
 });
 
 test('too many groups for lines to be told apart are shown as the table', () => {
-  const { container } = render(<AnswerCard question={monthly(['A', 'B', 'C', 'D', 'E'])} />);
-  expect(container.querySelector('.answer-chart')).toBeNull();
+  expect(trendOf(monthly(['A', 'B', 'C', 'D', 'E']))).toBeNull();
+  render(<AnswerCard question={monthly(['A', 'B', 'C', 'D', 'E'])} />);
+  expect(screen.queryByRole('group', { name: /추이/ })).toBeNull();
   expect(screen.getByRole('table')).toBeInTheDocument();
+});
+
+test('a series is hidden and shown from its legend, the last one shown staying', async () => {
+  const { default: userEvent } = await import('@testing-library/user-event');
+  render(<AnswerCard question={monthly(['A', 'B'])} />);
+  const [a, b] = within(screen.getByRole('list', { name: /건수의 계열/ })).getAllByRole('button');
+  expect(a).toHaveAttribute('aria-pressed', 'true');
+  await userEvent.click(a);
+  expect(a).toHaveAttribute('aria-pressed', 'false');
+  // B is the only one shown: it cannot be hidden too.
+  expect(b).toBeDisabled();
+  await userEvent.click(a);
+  expect(b).toBeEnabled();
+});
+
+test('the chart is read from the keyboard: the arrows move through time and say each value', async () => {
+  const { default: userEvent } = await import('@testing-library/user-event');
+  render(<AnswerCard question={monthly(['A', 'B'])} />);
+  const chart = screen.getByRole('group', { name: '건수 추이' });
+  expect(chart).toHaveAccessibleDescription(/방향키/);
+  chart.focus();
+  await userEvent.keyboard('{ArrowRight}');
+  expect(screen.getByText('2026년 1월: A 10, B 20')).toBeInTheDocument();
+  await userEvent.keyboard('{End}');
+  expect(screen.getByText('2026년 3월: A 12, B 22')).toBeInTheDocument();
+  await userEvent.keyboard('{ArrowLeft}');
+  expect(screen.getByText('2026년 2월: A 11, B 21')).toBeInTheDocument();
 });
 
 const daily = (days: number, measures: string[]) =>
@@ -323,7 +377,7 @@ const daily = (days: number, measures: string[]) =>
 test('the table is open under a chart when it is the answer: few rows, or measures the chart does not draw', async () => {
   const { default: userEvent } = await import('@testing-library/user-event');
   const { rerender } = render(<AnswerCard question={daily(3, ['건수'])} />);
-  expect(screen.getByRole('img')).toBeInTheDocument();
+  expect(screen.getByRole('group', { name: '건수 추이' })).toBeInTheDocument();
   expect(screen.getByRole('table')).toBeInTheDocument();
   // The toggle stays: the table folds away under the chart.
   await userEvent.click(screen.getByRole('button', { name: '표 접기' }));
@@ -358,12 +412,6 @@ test('one value is said as it came when nothing says it is a figure: a code keep
   expect(container.querySelector('.answer-figure small')?.textContent).toBe('1,234,567');
 });
 
-/** The points a chart line passes through, as [x, y], and how many runs it is drawn in. */
-const pathPoints = (d: string) => ({
-  runs: (d.match(/M /g) ?? []).length,
-  points: [...d.matchAll(/[ML] ([\d.]+) ([\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])]),
-});
-
 const byMonth = (values: (string | null)[]) =>
   answered({
     spec: {
@@ -376,36 +424,46 @@ const byMonth = (values: (string | null)[]) =>
     rows: values.map((v, i) => [`2026-0${i + 1}-01`, v]),
   });
 
+/** Where the chart puts a series of one measure by month, in a 640 by 232 box. */
+const placed = (values: (string | null)[]) => {
+  const trend = trendOf(byMonth(values))!;
+  return trendGeometry(
+    trend.series.map((line) => line.values),
+    trend.xs.length,
+    { width: 640, height: 232, left: 52, right: 24, top: 18, bottom: 30 },
+  );
+};
+
 test('a month with no value is a gap in the line and its area, never a 0', () => {
-  const { container } = render(<AnswerCard question={byMonth(['50', '60', null, '70', '80'])} />);
-  const line = pathPoints(container.querySelector('.answer-chart-line')!.getAttribute('d')!);
+  const { runs, x } = placed(['50', '60', null, '70', '80']);
   // Two runs, Jan–Feb and Apr–May, and no point at all for March.
-  expect(line.runs).toBe(2);
-  expect(line.points).toHaveLength(4);
-  const xs = line.points.map(([x]) => x);
-  const step = xs[1] - xs[0];
-  expect(xs[2] - xs[1]).toBeCloseTo(2 * step);
-  const area = container.querySelector('.answer-chart-area')!.getAttribute('d')!;
-  expect(area.match(/Z/g)).toHaveLength(2);
+  expect(runs[0].map((run) => run.map((p) => p.i))).toEqual([
+    [0, 1],
+    [3, 4],
+  ]);
+  expect(runs[0].flat().some((p) => p.x === x(2))).toBe(false);
+  render(<AnswerCard question={byMonth(['50', '60', null, '70', '80'])} />);
+  screen.getByRole('group', { name: '매출 추이' }).focus();
 });
 
 test('a real 0 beside a gap is drawn at 0, and the gap is still no point', () => {
-  const { container } = render(<AnswerCard question={byMonth(['40', '0', null, '20'])} />);
-  const line = pathPoints(container.querySelector('.answer-chart-line')!.getAttribute('d')!);
-  expect(line.runs).toBe(2);
-  expect(line.points).toHaveLength(3);
-  const [[, forty], [, zero], [, twenty]] = line.points;
-  // y grows downwards: 0 is the lowest point drawn, 40 the highest, 20 half way.
-  expect(zero).toBeGreaterThan(twenty);
-  expect(twenty).toBeGreaterThan(forty);
-  expect((zero + forty) / 2).toBeCloseTo(twenty);
-  // The peak named is the highest value, never a gap.
-  expect(container.querySelector('.answer-chart-value')?.textContent).toContain('40');
+  const { runs, y } = placed(['40', '0', null, '20']);
+  expect(runs[0].map((run) => run.map((p) => p.value))).toEqual([[40, 0], [20]]);
+  const [[forty, zero], [twenty]] = runs[0];
+  // y grows downwards: 0 sits on the baseline, 20 half way to 40.
+  expect(zero.y).toBe(y(0));
+  expect(zero.y).toBeGreaterThan(twenty.y);
+  expect(twenty.y).toBeGreaterThan(forty.y);
+  expect((zero.y + forty.y) / 2).toBeCloseTo(twenty.y);
 });
 
 test('a line of no values at all draws no point and names no peak', () => {
-  const { container } = render(<AnswerCard question={byMonth([null, null, null])} />);
-  const d = container.querySelector('.answer-chart-line')?.getAttribute('d') ?? '';
-  expect(pathPoints(d).points).toHaveLength(0);
-  expect(container.querySelector('.answer-chart-peak')).toBeNull();
+  expect(placed([null, null, null]).runs[0]).toEqual([]);
+  render(<AnswerCard question={byMonth([null, null, null])} />);
+  expect(screen.queryByText(/최고/)).toBeNull();
+});
+
+test('the peak named is the highest value, never a gap', () => {
+  render(<AnswerCard question={byMonth(['40', null, '90', '20'])} />);
+  expect(screen.getByText('최고 90')).toBeInTheDocument();
 });

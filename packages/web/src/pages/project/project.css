@@ -327,12 +327,35 @@
   text-align: center;
 }
 
-.question-mark {
-  width: 132px;
-  height: 132px;
-  margin-bottom: 18px;
-  opacity: 0.85;
-  filter: drop-shadow(0 0 28px rgb(var(--metal-rgb) / 22%));
+/* The brand mark held in light (BrandOrbit.tsx) */
+.brand-orbit {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 220px;
+  height: 220px;
+  margin-bottom: 6px;
+}
+
+.brand-orbit canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.brand-orbit img {
+  width: 104px;
+  height: 104px;
+  opacity: 0.9;
+  filter: drop-shadow(0 0 22px rgb(87 196 216 / 35%));
+  animation: brand-breathe 6s var(--ease-in-out) infinite;
+}
+
+@keyframes brand-breathe {
+  50% {
+    filter: drop-shadow(0 0 34px rgb(87 196 216 / 55%));
+  }
 }
 
 .question-welcome h1 {
@@ -343,6 +366,7 @@
   line-height: 1.5;
   letter-spacing: -0.03em;
   word-break: keep-all;
+  overflow-wrap: anywhere;
   text-wrap: balance;
 }
 
@@ -1097,17 +1121,30 @@
 }
 
 .question-examples button {
-  padding: 8px 14px;
-  border: 1px solid rgb(var(--shine-rgb) / 14%);
-  border-radius: 999px;
-  background: rgb(var(--surface-rgb) / 45%);
+  padding: 9px 16px;
+  border-radius: var(--radius-pill);
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
+  animation: example-in 0.6s var(--ease-out) both;
+  animation-delay: calc(0.25s + var(--i, 0) * 90ms);
+  transition:
+    transform var(--dur-quick) var(--ease-out),
+    box-shadow var(--dur-base) var(--ease-out);
 }
 
 .question-examples button:hover {
-  border-color: rgb(var(--shine-rgb) / 30%);
-  background: var(--hover);
+  box-shadow:
+    inset 0 1px 0 rgb(var(--glass-edge-rgb) / 20%),
+    0 0 0 1px rgb(87 196 216 / 45%),
+    0 0 24px rgb(87 196 216 / 25%);
+  transform: translateY(-1px);
+}
+
+@keyframes example-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
 }
 
 .question-thread {
@@ -1168,8 +1205,38 @@
 }
 
 .answer-figure {
+  position: relative;
   display: grid;
+  justify-items: start;
   gap: 2px;
+  isolation: isolate;
+}
+
+/* The figure's light: a halo behind the number, opening once as it arrives. */
+.answer-figure::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  top: 10%;
+  left: -6%;
+  width: min(360px, 90%);
+  height: 90%;
+  background: radial-gradient(
+    ellipse at 30% 55%,
+    rgb(87 196 216 / 22%),
+    rgb(var(--blue-rgb) / 8%) 45%,
+    transparent 70%
+  );
+  filter: blur(6px);
+  animation: figure-halo 1.4s var(--ease-out) both;
+  pointer-events: none;
+}
+
+@keyframes figure-halo {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
 }
 
 .answer-figure-label {
@@ -1178,10 +1245,22 @@
 }
 
 .answer-figure strong {
-  font-size: 40px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  font-variant-numeric: tabular-nums;
+  /* A hero number is set in proportional figures: tabular ones look loose this large. */
+  font-size: var(--text-display);
+  font-weight: 620;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  text-shadow: 0 0 28px rgb(87 196 216 / 35%);
+  animation: figure-in 0.9s var(--ease-out) both;
+}
+
+/* The number comes out of the light as itself: never a count toward it, never another value. */
+@keyframes figure-in {
+  from {
+    opacity: 0;
+    filter: blur(10px);
+    transform: translateY(6px);
+  }
 }
 
 .answer-figure small {
@@ -1325,7 +1404,31 @@
   bottom: 3px;
   left: 0;
   border-radius: 5px;
-  background: linear-gradient(90deg, rgb(var(--teal-rgb) / 30%), rgb(var(--teal-rgb) / 12%));
+  background: linear-gradient(90deg, rgb(87 196 216 / 6%), rgb(87 196 216 / 30%));
+  transform-origin: left center;
+  animation: bar-grow 0.8s var(--ease-out) both;
+  animation-delay: calc(var(--row, 0) * 45ms);
+}
+
+/* The bar's head: a line of light where its value is. */
+.measure-bar::after {
+  content: '';
+  position: absolute;
+  top: 1px;
+  right: 0;
+  bottom: 1px;
+  width: 2px;
+  border-radius: 1px;
+  background: rgb(160 230 242);
+  box-shadow:
+    0 0 8px 1px rgb(87 196 216 / 70%),
+    0 0 18px 2px rgb(87 196 216 / 30%);
+}
+
+@keyframes bar-grow {
+  from {
+    transform: scaleX(0);
+  }
 }
 
 .measure-value {

@@ -172,10 +172,10 @@ test('a time axis with a second dimension draws a line per group', async ({ page
       ]),
     }),
   );
-  const chart = page.locator('.question-thread .answer-chart').first();
+  const chart = page.getByRole('group', { name: 'amount 추이' });
   await expect(chart).toBeVisible();
-  await expect(chart.locator('.answer-chart-line')).toHaveCount(2);
-  await expect(page.locator('.question-thread .answer-chart-legend li')).toHaveCount(2);
+  const legend = page.getByRole('list', { name: /amount의 계열/ });
+  await expect(legend.getByRole('button')).toHaveText(['A', 'B']);
 });
 
 test("the steward's markdown makes the browser fetch nothing it names", async ({ page }) => {
@@ -326,4 +326,51 @@ test('a question asked back is answered from the keyboard with the option reache
   await expect(options.getByRole('radio', { name: /visited/ })).toBeFocused();
   await page.keyboard.press('Enter');
   await expect.poll(() => replies).toEqual([{ option: 2, remember: false }]);
+});
+
+test('a month with no value is drawn as no light at all, in the browser', async ({ page }) => {
+  await projectWith(
+    page,
+    answered({
+      spec: {
+        measures: [{ metric: null, label: 'amount', divide_by: null }],
+        dimensions: [{ table: 'db.items', column: 'day', label: 'month', time_grain: 'month' }],
+        period: null,
+        reason: '',
+      },
+      columns: ['month', 'amount'],
+      rows: [
+        ['2026-01-01', '50'],
+        ['2026-02-01', '60'],
+        ['2026-03-01', null],
+        ['2026-04-01', '70'],
+        ['2026-05-01', '80'],
+      ],
+    }),
+  );
+  const plot = page.getByRole('group', { name: 'amount 추이' });
+  await expect(plot).toBeVisible();
+  await page.waitForTimeout(1400);
+  // How much light the canvas holds in a column: at a month with a value, and at the gap.
+  const light = await plot.evaluate((el) => {
+    const canvas = el.querySelector('canvas')!;
+    const ctx = canvas.getContext('2d')!;
+    const ratio = canvas.width / el.clientWidth;
+    const ticks = [...el.querySelectorAll<HTMLElement>('.trend-tick-x')].map((t) => t.offsetLeft);
+    const column = (x: number) => {
+      const data = ctx.getImageData(Math.round(x * ratio), 0, 1, canvas.height).data;
+      let most = 0;
+      // Colors come back unpremultiplied: a pixel all but transparent reads as white, so
+      // its light is weighed by how opaque it is.
+      for (let i = 0; i < data.length; i += 4) {
+        most = Math.max(most, ((data[i] + data[i + 1] + data[i + 2]) * data[i + 3]) / 255);
+      }
+      return most;
+    };
+    // Half way between January and February, and at March, which has no value.
+    return { value: column((ticks[0] + ticks[1]) / 2), gap: column(ticks[2]) };
+  });
+  expect(light.value).toBeGreaterThan(300);
+  // Only the hairline grid is there: no line, no strand, no curtain, no 0.
+  expect(light.gap).toBeLessThan(120);
 });
