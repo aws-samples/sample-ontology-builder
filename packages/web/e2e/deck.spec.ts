@@ -107,3 +107,21 @@ test('the open conversation and what is being written survive leaving the page a
   await expect(page.getByRole('article', { name: /Revenue by channel/ })).toBeVisible();
   await expect(page.getByLabel('질문', { exact: true })).toHaveValue('and by region?');
 });
+
+test('an answer pointed at or focused lights what it was counted from in the knowledge', async ({
+  page,
+}) => {
+  await page.goto(`/projects/${id}?conversation=c1`);
+  const glance = page.locator('.graph-glance');
+  await expect(glance).not.toHaveAttribute('data-traced');
+  const card = page.getByRole('article', { name: /Daily visitors/ });
+  await card.scrollIntoViewIfNeeded();
+  await card.hover();
+  // Its tables (from the spec and the SQL) and the concepts they record.
+  await expect(glance).toHaveAttribute('data-traced', /^[1-9]\d*$/);
+  await page.mouse.move(2, 2);
+  await expect(glance).not.toHaveAttribute('data-traced');
+  // From the keyboard too: focus inside the answer traces it.
+  await card.getByRole('button', { name: '작업대에서 보기' }).focus();
+  await expect(glance).toHaveAttribute('data-traced', /^[1-9]\d*$/);
+});

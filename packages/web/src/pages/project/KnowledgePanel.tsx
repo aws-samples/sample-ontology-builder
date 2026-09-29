@@ -100,6 +100,7 @@ export function KnowledgePanel({
   onOpenSources,
   passedOn = 0,
   onOpenPassedOn,
+  tracing = null,
 }: {
   snapshot: KnowledgeSnapshot | undefined;
   changes: ChangeSet[];
@@ -116,6 +117,8 @@ export function KnowledgePanel({
   /** Questions the QuerySpec passed on to a later path, for those who improve it. */
   passedOn?: number;
   onOpenPassedOn?: () => void;
+  /** Tables an answer being looked at was counted from: lit in the graph at a glance. */
+  tracing?: Set<string> | null;
 }) {
   const { t } = useTranslation('project');
   const openSteward = useSteward();
@@ -198,7 +201,7 @@ export function KnowledgePanel({
           </span>
           {snapshot?.tables.length ? (
             <>
-              <GraphGlance snapshot={snapshot} recent={lit} />
+              <GraphGlance snapshot={snapshot} recent={lit} tracing={tracing} />
               <span className="deck-figures">
                 <Figure value={graph?.concepts.length ?? 0} label={t('panel.deck.concepts')} />
                 <Figure value={metrics.length} label={t('panel.deck.metrics')} />
