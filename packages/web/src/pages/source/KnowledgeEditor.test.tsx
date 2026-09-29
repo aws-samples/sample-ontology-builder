@@ -61,7 +61,10 @@ test('an edit waits in the draft until it is reviewed and applied', async () => 
   expect(sent).toEqual([]);
   await userEvent.click(screen.getByRole('button', { name: '검토하고 적용' }));
   expect(screen.getByText('매출: 이름 → 공통 매출')).toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: '적용하기 (v8)' }));
+  // What it would do is read first; applying waits for it.
+  const apply = screen.getByRole('button', { name: '적용하기 (v8)' });
+  await vi.waitFor(() => expect(apply).toBeEnabled());
+  await userEvent.click(apply);
   await vi.waitFor(() =>
     expect(sent).toEqual([
       {
@@ -181,10 +184,75 @@ test('a concept is renamed, merged into another, or tied to the columns that nam
   await userEvent.click(screen.getByLabelText(/상세ID/));
   await userEvent.click(screen.getByRole('button', { name: '변경에 담기' }));
 
-  expect(JSON.parse(localStorage.getItem('knoria:draft:p1')!)).toEqual([
-    { kind: 'concept.update', concept: 'payment', label: '결제 건', synonyms: ['구매'] },
-    { kind: 'concept.merge', concept: 'payment', into: 'order' },
-    { kind: 'concept.bind', concept: 'payment', table: 'dw.sales', columns: ['txn_id', 'line_id'] },
-  ]);
+  // Kept with the version it was begun on.
+  expect(JSON.parse(localStorage.getItem('knoria:draft:p1')!)).toEqual({
+    base: snapshot.version,
+    changes: [
+      { kind: 'concept.update', concept: 'payment', label: '결제 건', synonyms: ['구매'] },
+      { kind: 'concept.merge', concept: 'payment', into: 'order' },
+      {
+        kind: 'concept.bind',
+        concept: 'payment',
+        table: 'dw.sales',
+        columns: ['txn_id', 'line_id'],
+      },
+    ],
+  });
   expect(screen.getByText('변경 3개')).toBeInTheDocument();
+});
+
+test('applying waits for what the change would do, and a change that would break an answer waits for a person', async () => {
+  let release: (response: Response) => void = () => {};
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url.endsWith('/knowledge/impact'))
+        return new Promise<Response>((done) => (release = done));
+      return Response.json({ id: 'change-1', status: 'applied' }, { status: 201 });
+    }),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DraftProvider projectId="p1" canApply>
+        <TableEdit table={table} />
+        <DraftBar projectId="p1" snapshot={snapshot} />
+      </DraftProvider>
+    </QueryClientProvider>,
+  );
+  await userEvent.click(screen.getByRole('button', { name: '매출 편집' }));
+  await userEvent.type(screen.getByLabelText('설명'), '결제 한 줄');
+  await userEvent.click(screen.getByRole('button', { name: '변경에 담기' }));
+  await userEvent.click(screen.getByRole('button', { name: '검토하고 적용' }));
+  const apply = screen.getByRole('button', { name: '적용하기 (v8)' });
+  expect(apply).toBeDisabled();
+  release(
+    Response.json({
+      base_version: 7,
+      reached: [],
+      reached_total: 0,
+      questions_read: 3,
+      counts: { same: 2, changes: 0, breaks: 1, mends: 0 },
+      differing: [],
+      safe: false,
+    }),
+  );
+  await screen.findByText(/질문/);
+  expect(apply).toBeDisabled();
+});
+
+test('a draft begun on another version says so and is looked at again before it is applied', async () => {
+  localStorage.setItem(
+    'knoria:draft:p1',
+    JSON.stringify({ base: 5, changes: [{ kind: 'table.update', table: 'dw.sales', label: 'x' }] }),
+  );
+  renderEditor(true);
+  expect(screen.getByText(/v5에서 만든 초안입니다. 지금 지식은 v7/)).toBeInTheDocument();
+  cleanup();
+  // A draft kept before versions were kept: its base is not known.
+  localStorage.setItem(
+    'knoria:draft:p1',
+    JSON.stringify([{ kind: 'table.update', table: 'dw.sales', label: 'x' }]),
+  );
+  renderEditor(true);
+  expect(screen.getByText(/\?에서 만든 초안입니다/)).toBeInTheDocument();
 });
