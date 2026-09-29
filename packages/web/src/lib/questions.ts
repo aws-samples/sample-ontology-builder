@@ -82,6 +82,8 @@ export type Answer = {
   sql: string;
   sql_pretty?: string;
   columns: string[];
+  /** Each column's type as the engine said it, beside `columns`; '' where not known. */
+  column_types?: string[];
   rows: (string | null)[][];
   notes: Note[];
   message: string;
@@ -163,6 +165,8 @@ export type OntopRun = {
   sparql: string;
   sql: string;
   columns: string[];
+  /** Each column's type as the engine said it, beside `columns`; '' where not known. */
+  column_types?: string[];
   rows: (string | null)[][];
   message: string;
   /** Null when the two were not compared: either result was cut at the rows shown. */

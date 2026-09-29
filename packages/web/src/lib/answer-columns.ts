@@ -39,14 +39,15 @@ function knownType(snapshot: KnowledgeSnapshot | undefined, table: string, colum
 }
 
 /**
- * Each column's format. What says so, first to last: the engine's type for the column; the
- * spec (a measure is a figure, a dimension with a grain is time, and a dimension's type is
- * its column's in the knowledge); nothing else. A column nothing describes is text.
+ * Each column's format. What says so, first to last: the engine's type for the column (the
+ * answer's column_types, '' where the engine did not say); the spec (a measure is a figure,
+ * a dimension with a grain is time, and a dimension's type is its column's in the
+ * knowledge); nothing else. A column nothing describes is text.
  */
 export function answerColumns(
   answer: Answer,
   snapshot?: KnowledgeSnapshot,
-  engineTypes: readonly string[] = [],
+  engineTypes: readonly string[] = answer.column_types ?? [],
 ): ColumnFormat[] {
   const spec = answer.spec;
   const measures = spec?.measures.length ?? 0;
