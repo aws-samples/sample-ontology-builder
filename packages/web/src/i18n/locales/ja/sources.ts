@@ -38,6 +38,14 @@ export default {
     summary: '概要を見る',
   },
   analysis: {
+    flow: {
+      label: 'テーブルがナレッジになる過程',
+      key: '1マスが1テーブルです。分析が進むと右へ移っていきます。',
+      catalog: '一覧',
+      read: '読み取り済み',
+      interpreted: '解釈済み',
+      knowledge: 'ナレッジ',
+    },
     overBudget: '予算を {{bytes}} 超過 · 分析は最後まで続けます',
     runningStage: '{{stage}}中 · {{step}}/{{steps}} ステップ',
     elapsed: '経過 {{time}}',
