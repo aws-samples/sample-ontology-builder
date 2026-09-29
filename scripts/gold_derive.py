@@ -181,8 +181,11 @@ def derive(args: argparse.Namespace) -> int:
     snapshot = KnowledgeSnapshot.model_validate_json(Path(args.snapshot).read_text())
     cases = [json.loads(line) for line in Path(args.cases).read_text().splitlines() if line.strip()]
     cases = cases[: args.limit] if args.limit else cases
+    from model_account import as_profile
+
     from knoria_core.bedrock import model_client
 
+    as_profile()
     client = model_client(Config(read_timeout=300, retries={"max_attempts": 8, "mode": "adaptive"}))
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -272,9 +275,6 @@ def agree(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
-    from model_account import as_profile
-
-    as_profile()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
     deriving = commands.add_parser("derive")
