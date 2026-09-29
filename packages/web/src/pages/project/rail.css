@@ -1,0 +1,201 @@
+/* A question on its way to an answer (PipelineRail.tsx) */
+.rail {
+  --rail-left: 96px;
+  --rail-right: 30px;
+  display: grid;
+  gap: 10px;
+  padding: 6px 2px 2px;
+}
+
+.rail-track {
+  position: relative;
+  height: 46px;
+}
+
+/* The path taking the question, riding at the front of the rail. */
+.rail-path {
+  position: absolute;
+  top: 6px;
+  left: 0;
+  padding: 2px 9px;
+  border: 1px solid rgb(87 196 216 / 45%);
+  border-radius: var(--radius-pill);
+  background: rgb(87 196 216 / 12%);
+  color: var(--link);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  box-shadow: 0 0 14px rgb(87 196 216 / 25%);
+}
+
+.rail-path[data-path='ontop'] {
+  border-color: rgb(144 133 233 / 55%);
+  background: rgb(144 133 233 / 14%);
+  box-shadow: 0 0 14px rgb(144 133 233 / 25%);
+}
+
+.rail-path[data-path='direct'] {
+  border-color: var(--warning-border);
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+  box-shadow: none;
+}
+
+.rail-line,
+.rail-flow {
+  position: absolute;
+  top: 16px;
+  right: var(--rail-right);
+  left: var(--rail-left);
+  height: 2px;
+}
+
+.rail-line {
+  border-radius: 1px;
+  background: linear-gradient(
+    90deg,
+    rgb(87 196 216 / 70%) 0,
+    rgb(87 196 216 / 70%) calc(var(--at) * 100%),
+    rgb(var(--glass-edge-rgb) / 12%) calc(var(--at) * 100%)
+  );
+  box-shadow: 0 0 10px rgb(87 196 216 / 30%);
+  transition: background var(--dur-slow) var(--ease-out);
+}
+
+/* Light flowing along the stretch being worked: from the station the question is at to
+   the next, steadily, never jumping or stopping. At the last station it only pulses. */
+.rail-flow {
+  --track: calc(100% - var(--rail-left) - var(--rail-right));
+  left: calc(var(--rail-left) + var(--track) * var(--at));
+  right: auto;
+  width: calc(var(--track) / 2);
+  overflow: hidden;
+  transition: left var(--dur-slow) var(--ease-out);
+}
+
+.rail[data-last] .rail-flow {
+  display: none;
+}
+
+.rail-flow i {
+  position: absolute;
+  top: -2px;
+  left: 0;
+  width: 26px;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, transparent, rgb(217 243 246 / 95%), transparent);
+  animation: rail-flow 2.4s linear infinite;
+  animation-delay: calc(var(--k) * -0.4s);
+}
+
+/* Along the stretch, as a share of it: the same speed at any width. */
+@keyframes rail-flow {
+  from {
+    left: -26px;
+    opacity: 0;
+  }
+
+  12% {
+    opacity: 1;
+  }
+
+  88% {
+    opacity: 1;
+  }
+
+  to {
+    left: 100%;
+    opacity: 0;
+  }
+}
+
+.rail-stations {
+  position: absolute;
+  top: 8px;
+  right: var(--rail-right);
+  left: var(--rail-left);
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rail-stations li {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  width: 0;
+}
+
+.rail-stations small {
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  white-space: nowrap;
+}
+
+.rail-node {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  border: 2px solid rgb(var(--glass-edge-rgb) / 22%);
+  border-radius: 50%;
+  background: rgb(var(--glass-rgb));
+  transition:
+    border-color var(--dur-base) var(--ease-out),
+    background var(--dur-base) var(--ease-out);
+}
+
+.rail-stations [data-state='done'] .rail-node {
+  border-color: rgb(87 196 216);
+  background: radial-gradient(circle, rgb(217 243 246), rgb(87 196 216) 60%);
+  box-shadow: 0 0 12px rgb(87 196 216 / 60%);
+}
+
+.rail-stations [data-state='now'] .rail-node {
+  border-color: rgb(87 196 216);
+  box-shadow:
+    0 0 0 4px rgb(87 196 216 / 14%),
+    0 0 18px rgb(87 196 216 / 60%);
+}
+
+.rail-stations [data-state='now'] .rail-node::after {
+  content: '';
+  position: absolute;
+  inset: -7px;
+  border: 1px solid rgb(87 196 216 / 60%);
+  border-radius: 50%;
+  animation: rail-ping 1.6s var(--ease-out) infinite;
+}
+
+.rail-stations [data-state='now'] small {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+@keyframes rail-ping {
+  from {
+    opacity: 1;
+    transform: scale(0.7);
+  }
+
+  to {
+    opacity: 0;
+    transform: scale(1.6);
+  }
+}
+
+.rail-said {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  color: var(--ink);
+  font-size: var(--text-sm);
+}
+
+.rail-seconds {
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+}
