@@ -4,6 +4,7 @@ added up as if its subjects were new each day, and a long series keeps its newes
 """
 
 import sys
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -13,6 +14,8 @@ from knoria_core.knowledge.model import MetricKnowledge
 from knoria_core.query.answer import answer
 from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.notes import texts
+from knoria_core.query.plan import compile_plan
+from knoria_core.query.plan.shadow import OFF, PlanUse, shapes_of
 from knoria_core.query.spec import (
     ROWS_SHOWN,
     Condition,
@@ -506,6 +509,38 @@ def test_groups_of_the_lookback_alone_are_left_out_and_named():
     assert left.startswith("CN은(는) 질문 기간에 행이 없어 뺐습니다.")
     none = answered(SHOPPED, asked, MONTHS)
     assert not [n for n in none.notes if n.code.startswith("groups.lookback_only")]
+
+
+@pytest.mark.parametrize("planned", [False, True])
+def test_the_columns_carried_after_the_answers_own_take_their_types_off_with_them(planned):
+    asked = spec([REV, derived("previous", "직전")], [by("month"), COUNTRY])
+    on_rows = on_duck(SHOPPED, LEFT)
+    told: list[tuple[str, ...]] = []
+
+    def run_sql(table: str, sql: str, *checked: str):
+        found = on_rows(table, sql, *checked)
+        told.append(tuple(f"t{i}" for i in range(len(found.rows[0]))))
+        return replace(found, types=told[-1])
+
+    today = date(2026, 9, 27)
+    use = OFF
+    if planned:
+        shapes = shapes_of(compile_plan(SHOPPED, asked, today_is=today, question="질문"))
+        use = PlanUse(shapes=shapes)
+    said = answer(
+        "질문",
+        SHOPPED,
+        client=FakeModel(asked.model_dump(mode="json")),
+        model_id="m",
+        run_sql=run_sql,
+        today=today,
+        plan=use,
+    )
+    assert any(n.code.startswith("groups.lookback_only") for n in said.notes)
+    # The SQL returned the groups only the lookback holds after the answer's own columns:
+    # their types go with them, and each shown column keeps its own.
+    assert len(told[0]) > len(said.columns) == 4
+    assert said.column_types == list(told[0][:4])
 
 
 def answered(knowledge, asked: QuerySpec, rows):
