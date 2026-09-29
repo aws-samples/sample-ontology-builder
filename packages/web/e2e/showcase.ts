@@ -1,0 +1,346 @@
+import type { Page } from '@playwright/test';
+
+// A made-up online shop, rich enough to show every part of a project's page: tables,
+// joins, concepts, metrics, versions, changes to review, and a conversation whose answers
+// are a trend by group, a breakdown with shares, and one figure. Nothing here is any
+// real company's data.
+
+const column = (name: string, label: string, role: string, type = 'varchar') => ({
+  name,
+  type,
+  label,
+  description: '',
+  role,
+  synonyms: [],
+  unit: null,
+  partition_key: name === 'day',
+  code_domain: null,
+  values: [],
+  excludes_rows_when: null,
+  excluded_rows: null,
+});
+
+const table = (id: string, label: string, role: string, rows: number, columns: unknown[]) => {
+  const [database, name] = id.split('.');
+  return {
+    id,
+    source_id: 's1',
+    database,
+    name,
+    label,
+    description: '',
+    role,
+    grain: '',
+    temporal_partition_keys: role === 'event' ? ['day'] : [],
+    latest_partition: role === 'event' ? { day: '2026-09-28' } : {},
+    rows,
+    columns,
+    key_columns: ['id'],
+    key_verified: true,
+  };
+};
+
+const tables = [
+  table('shop.orders', 'Orders', 'event', 4_812_330, [
+    column('id', 'Order', 'identifier'),
+    column('day', 'Order day', 'time', 'date'),
+    column('customer_id', 'Customer', 'identifier'),
+    column('product_id', 'Product', 'identifier'),
+    column('channel', 'Channel', 'code'),
+    column('amount', 'Amount', 'measure', 'decimal(18,2)'),
+  ]),
+  table('shop.sessions', 'Sessions', 'event', 38_120_004, [
+    column('id', 'Session', 'identifier'),
+    column('day', 'Visit day', 'time', 'date'),
+    column('customer_id', 'Customer', 'identifier'),
+    column('device', 'Device', 'code'),
+  ]),
+  table('shop.returns', 'Returns', 'event', 211_902, [
+    column('id', 'Return', 'identifier'),
+    column('day', 'Return day', 'time', 'date'),
+    column('order_id', 'Order', 'identifier'),
+    column('reason', 'Reason', 'code'),
+  ]),
+  table('shop.customers', 'Customers', 'dimension', 612_455, [
+    column('id', 'Customer', 'identifier'),
+    column('region', 'Region', 'code'),
+    column('tier', 'Tier', 'code'),
+  ]),
+  table('shop.products', 'Products', 'dimension', 18_240, [
+    column('id', 'Product', 'identifier'),
+    column('category', 'Category', 'code'),
+    column('brand', 'Brand', 'dimension'),
+  ]),
+];
+
+const join = (id: string, child: string, parent: string, key: string) => ({
+  id,
+  child_table: child,
+  parent_table: parent,
+  pairs: [[key, 'id']],
+  parent_conditions: [],
+  cardinality: 'N:1',
+  inner_safe: true,
+  coverage: 0.998,
+});
+
+const metric = (
+  id: string,
+  label: string,
+  table: string,
+  aggregation: string,
+  target: string | null,
+) => ({
+  id,
+  label,
+  description: '',
+  synonyms: [],
+  table,
+  aggregation,
+  target_column: target,
+  filters: [],
+  time_column: 'day',
+  divide_by: null,
+  unknowns: [],
+  status: 'valid',
+  problems: [],
+  proposed: null,
+});
+
+const binding = (table: string, column: string, identity: boolean, joinId: string | null) => ({
+  table,
+  columns: [column],
+  identity,
+  join: joinId,
+  coverage: joinId ? 0.998 : null,
+  aligned: true,
+});
+
+export const showcaseSnapshot = {
+  project_id: 'p1',
+  version: 12,
+  created_at: '2026-09-28T09:00:00Z',
+  tables,
+  joins: [
+    join('j1', 'shop.orders', 'shop.customers', 'customer_id'),
+    join('j2', 'shop.orders', 'shop.products', 'product_id'),
+    join('j3', 'shop.sessions', 'shop.customers', 'customer_id'),
+    { ...join('j4', 'shop.returns', 'shop.orders', 'order_id') },
+  ],
+  code_domains: [],
+  metrics: [
+    metric('shop.orders:revenue', 'Revenue', 'shop.orders', 'sum', 'amount'),
+    metric('shop.orders:orders', 'Orders', 'shop.orders', 'count', null),
+    metric('shop.orders:buyers', 'Buyers', 'shop.orders', 'count_distinct', 'customer_id'),
+    metric('shop.sessions:visitors', 'Visitors', 'shop.sessions', 'count_distinct', 'customer_id'),
+    metric('shop.returns:returns', 'Returns', 'shop.returns', 'count', null),
+  ],
+  concepts: [
+    {
+      name: 'customer',
+      label: 'Customer',
+      synonyms: ['buyer', 'member'],
+      identifiers: ['shop.customers.id', 'shop.orders.customer_id', 'shop.sessions.customer_id'],
+      bindings: [
+        binding('shop.customers', 'id', true, null),
+        binding('shop.orders', 'customer_id', false, 'j1'),
+        binding('shop.sessions', 'customer_id', false, 'j3'),
+      ],
+      key_size: 1,
+      problems: [],
+    },
+    {
+      name: 'product',
+      label: 'Product',
+      synonyms: ['item', 'sku'],
+      identifiers: ['shop.products.id', 'shop.orders.product_id'],
+      bindings: [
+        binding('shop.products', 'id', true, null),
+        binding('shop.orders', 'product_id', false, 'j2'),
+      ],
+      key_size: 1,
+      problems: [],
+    },
+    {
+      name: 'order',
+      label: 'Order',
+      synonyms: [],
+      identifiers: ['shop.orders.id', 'shop.returns.order_id'],
+      bindings: [
+        binding('shop.orders', 'id', true, null),
+        binding('shop.returns', 'order_id', false, 'j4'),
+      ],
+      key_size: 1,
+      problems: [],
+    },
+  ],
+  terms: [
+    {
+      term: 'VIP',
+      meaning: 'Customers of the gold and platinum tiers',
+      refers: [{ table: 'shop.customers', column: 'tier', values: ['gold', 'platinum'] }],
+      synonyms: [],
+      source: 'conversation',
+      added_by: 'u1',
+      added_at: '2026-09-24T00:00:00Z',
+    },
+  ],
+};
+
+const version = (n: number, metrics: number, day: string) => ({
+  version: n,
+  created_at: `2026-09-${day}T09:00:00Z`,
+  origin: n % 3 ? 'analysis' : 'review',
+  applied: n % 3 ? 'automatic' : 'approved',
+  tables: 5,
+  joins: 4,
+  metrics,
+  valid_metrics: metrics,
+  graph_loaded: true,
+  status: 'published',
+});
+
+const versions = [
+  version(12, 5, '28'),
+  version(11, 5, '26'),
+  version(10, 4, '24'),
+  version(9, 4, '21'),
+  version(8, 3, '18'),
+  version(7, 3, '15'),
+  version(6, 2, '12'),
+];
+
+const months = ['2026-03-01', '2026-04-01', '2026-05-01', '2026-06-01', '2026-07-01', '2026-08-01'];
+const channels: [string, number[]][] = [
+  ['web', [182, 196, 214, 205, 238, 261]],
+  ['app', [120, 141, 163, 190, 224, 252]],
+  ['store', [96, 92, 88, 91, 85, 83]],
+];
+
+const asked = (id: string, question: string, answer: Record<string, unknown>, at: string) => ({
+  id,
+  conversation_id: 'c1',
+  question,
+  asked_at: at,
+  finished_at: at,
+  status: 'answered',
+  error: '',
+  answer: {
+    question,
+    status: 'answered',
+    engine: 'queryspec',
+    fallthrough: [],
+    sql: "SELECT channel, date_trunc('month', day) AS month, sum(amount) FROM shop.orders GROUP BY 1, 2",
+    notes: [],
+    message: '',
+    clarification: null,
+    knowledge_version: 12,
+    elapsed_ms: { total: 2310 },
+    scanned_bytes: 1_840_000_000,
+    ...answer,
+  },
+});
+
+const spec = (measures: unknown[], dimensions: unknown[]) => ({
+  measures,
+  dimensions,
+  period: { start: '2026-03-01', end: '2026-08-31' },
+  reason: '',
+});
+
+export const showcaseQuestions = [
+  asked(
+    'q1',
+    'Revenue by channel each month since March',
+    {
+      spec: spec(
+        [{ metric: 'shop.orders:revenue', label: 'Revenue', divide_by: null }],
+        [
+          { table: 'shop.orders', column: 'day', label: 'Month', time_grain: 'month' },
+          { table: 'shop.orders', column: 'channel', label: 'Channel', time_grain: null },
+        ],
+      ),
+      columns: ['Month', 'Channel', 'Revenue'],
+      rows: months.flatMap((m, i) => channels.map(([c, v]) => [m, c, String(v[i] * 1_000_000)])),
+    },
+    '2026-09-28T10:00:00Z',
+  ),
+  asked(
+    'q2',
+    'Share of orders by product category in August',
+    {
+      spec: spec(
+        [
+          { metric: 'shop.orders:orders', label: 'Orders', divide_by: null },
+          { metric: null, label: 'Share', divide_by: null, derive: { op: 'share', of: 0 } },
+        ],
+        [{ table: 'shop.products', column: 'category', label: 'Category', time_grain: null }],
+      ),
+      columns: ['Category', 'Orders', 'Share'],
+      rows: [
+        ['apparel', '184220', '0.3121'],
+        ['home', '131904', '0.2235'],
+        ['beauty', '98211', '0.1664'],
+        ['electronics', '87650', '0.1485'],
+        ['sports', '52109', '0.0883'],
+        ['books', '36103', '0.0612'],
+      ],
+    },
+    '2026-09-28T10:02:00Z',
+  ),
+  asked(
+    'q3',
+    'How many customers bought in the last 30 days?',
+    {
+      spec: spec([{ metric: 'shop.orders:buyers', label: 'Buyers', divide_by: null }], []),
+      columns: ['Buyers'],
+      rows: [['148302']],
+    },
+    '2026-09-28T10:04:00Z',
+  ),
+];
+
+const source = {
+  id: 's1',
+  project_id: 'p1',
+  name: 'Shop warehouse',
+  kind: 'athena_glue',
+  config: { databases: ['shop'] },
+  capture: { table_count: 5, captured_at: '2026-09-23T00:00:00Z' },
+  last_error: '',
+};
+
+/** Every read of one project answered from the made-up shop, so its page draws in full. */
+export async function showcase(page: Page, projectId: string) {
+  const json = (data: unknown) => ({ json: data });
+  const at = (path: string) => `**/api/projects/${projectId}${path}`;
+  await page.route(at('/knowledge'), (r) =>
+    r.fulfill(json({ version: versions[0], snapshot: showcaseSnapshot })),
+  );
+  await page.route(at('/knowledge/versions'), (r) => r.fulfill(json({ versions })));
+  await page.route(at('/knowledge/changes'), (r) => r.fulfill(json({ changes: [] })));
+  await page.route(at('/knowledge/recent'), (r) => r.fulfill(json({ since: 11, reached: [] })));
+  await page.route(at('/sources'), (r) =>
+    r.request().method() === 'GET' ? r.fulfill(json({ sources: [source] })) : r.fallback(),
+  );
+  await page.route(at('/sources/s1'), (r) => r.fulfill(json(source)));
+  await page.route(at('/sources/s1/analyses'), (r) => r.fulfill(json({ analyses: [] })));
+  await page.route(at('/conversations'), (r) =>
+    r.fulfill(
+      json({
+        conversations: [
+          {
+            id: 'c1',
+            title: showcaseQuestions[0].question,
+            created_at: '',
+            updated_at: '2026-09-28T10:04:00Z',
+          },
+        ],
+      }),
+    ),
+  );
+  await page.route(at('/conversations/c1/questions'), (r) =>
+    r.fulfill(json({ questions: showcaseQuestions })),
+  );
+  await page.route(at('/fallthroughs'), (r) => r.fulfill(json({ passed_on: 0, questions: [] })));
+}
