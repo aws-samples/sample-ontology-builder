@@ -205,9 +205,19 @@ def partition_pin(
     not a snapshot, reads every partition (the question's scan limit bounds it), for a
     number read on the period's own days can be low. No period: the snapshot's newest
     day, the latest day, or every day by `grain`, as the compilers do today, to be moved
-    here (the Ontop rows views and Direct then read the same)."""
+    here (the Ontop rows views read it through here; Direct's prompt says it)."""
     if period is None:
-        raise NotImplementedError("the no-period partitions are still each compiler's own")
+        # No period (the decision of 2026-09-29, PROGRESS): a trend over every partition
+        # (period.whole); anything else the newest partition, a state now or the latest
+        # day's events (period.latest); a table whose newest is not known is not pinned.
+        # `grain`: a time grain the table's partitions carry (a snapshot's on its own
+        # partition key: a trend over another date of its rows reads its newest day).
+        if grain:
+            return PartitionRead(None, None, "period.whole")
+        newest = _day(table.latest_partition.get(key))
+        if newest is None:
+            return PartitionRead(None, None, None)
+        return PartitionRead(newest, newest, "period.latest")
     start, end = period
     if not [d for d in dates if d != key]:
         return PartitionRead(start, end, None)

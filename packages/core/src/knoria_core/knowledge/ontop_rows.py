@@ -282,22 +282,6 @@ def _partition_value(table: TableKnowledge, key: str, day: date) -> str | None:
     return None
 
 
-def _no_period_pin(table: TableKnowledge, grain: bool) -> Pin | None:
-    """No period: with a time grain every partition (period.whole), without one the
-    newest (period.latest), as the compilers read it today. The part of the rule that
-    moves into knowledge/sql.py partition_pin (which raises for no period for now)."""
-    if grain:
-        return Pin(note="period.whole")
-    if not table.latest_partition:
-        return None
-    latest = ", ".join(f"{k}={v}" for k, v in table.latest_partition.items())
-    return Pin(
-        tuple((k, v, v) for k, v in table.latest_partition.items()),
-        "period.latest",
-        (("latest", latest),),
-    )
-
-
 def _read_pin(table: TableKnowledge, key: str, read: PartitionRead) -> Pin:
     """knowledge/sql.py partition_pin's reading as the view's pin, with its note's values."""
     label = table.label or table.id
@@ -308,6 +292,8 @@ def _read_pin(table: TableKnowledge, key: str, read: PartitionRead) -> Pin:
         params = (("table", label),)
     elif read.note == "period.partition_other":
         params = (("tables", label),)
+    elif read.note == "period.latest":
+        params = (("latest", ", ".join(f"{k}={v}" for k, v in table.latest_partition.items())),)
     if read.start is None or read.end is None:
         return Pin((), read.note, params)
     low, high = (_partition_value(table, key, d) for d in (read.start, read.end))
@@ -339,7 +325,7 @@ def pin_for(table: TableKnowledge, asked: TableAsk) -> Pin | None:
     key = table.temporal_partition_keys[0]
     if not asked.compared:
         grain = bool(asked.grains) and (table.role != "snapshot" or key in asked.grains)
-        return _no_period_pin(table, grain)
+        return _read_pin(table, key, partition_pin(table, key, [], None, grain))
     if not asked.bounds:
         return None
     column = next((c for c, _, _ in asked.bounds if c == key), asked.bounds[0][0])
