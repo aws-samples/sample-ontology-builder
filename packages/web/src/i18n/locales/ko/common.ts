@@ -22,6 +22,11 @@ export default {
     body: '다시 불러오면 대부분 해결됩니다. 계속되면 이 주소와 함께 알려 주세요.',
     reload: '다시 불러오기',
   },
+  refused: {
+    baseMoved:
+      '지식이 v{{base_version}}에서 v{{active_version}}로 바뀌었습니다. 무엇이 바뀌는지 다시 확인한 뒤 적용해 주세요.',
+    impactStale: '영향을 확인한 뒤 지식이 v{{active_version}}로 바뀌었습니다. 다시 확인해 주세요.',
+  },
   job: {
     deadlinePassed: '제한 시간 안에 끝나지 않아 중단된 것으로 봅니다. 다시 시도해 주세요.',
     startFailed: '시작하지 못했습니다. 잠시 뒤 다시 시도해 주세요.',
