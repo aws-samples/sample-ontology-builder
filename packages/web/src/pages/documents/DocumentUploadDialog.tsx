@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { documentsApi } from '../../lib/documents';
+import { keys } from '../../lib/query-keys';
 
 const ACCEPT = [
   '.pdf',
@@ -51,7 +52,7 @@ export function DocumentUploadDialog({
     onSuccess: () => close(),
     onSettled: () => {
       setProgress({});
-      void queryClient.invalidateQueries({ queryKey: ['documents', projectId] });
+      void queryClient.invalidateQueries({ queryKey: keys.documents(projectId) });
     },
   });
   const send = (files: FileList | null) => {

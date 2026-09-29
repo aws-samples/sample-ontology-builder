@@ -10,6 +10,7 @@ import { CreateProjectDialog } from './CreateProjectDialog';
 import { ProjectCard } from './ProjectCard';
 import { WelcomeFirstProject } from './WelcomeFirstProject';
 import './projects.css';
+import { keys } from '../../lib/query-keys';
 
 type Sort = 'recent' | 'name';
 
@@ -30,7 +31,7 @@ export function ProjectsPage() {
   const [filter, setFilter] = useState('');
   const [sort, setSort] = useState<Sort>('recent');
   const [creating, setCreating] = useState(false);
-  const projects = useQuery({ queryKey: ['projects'], queryFn: projectsApi.list });
+  const projects = useQuery({ queryKey: keys.projects, queryFn: projectsApi.list });
 
   const { name } = useSession();
   const all = projects.data?.projects ?? [];

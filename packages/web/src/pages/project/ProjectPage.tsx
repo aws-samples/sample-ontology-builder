@@ -26,6 +26,7 @@ import { KnowledgePanel, summaries } from './KnowledgePanel';
 import { SourcesModal, type ModalView } from './SourcesModal';
 import { useWindowInUrl } from './window-url';
 import './project.css';
+import { keys } from '../../lib/query-keys';
 
 /** The modal grows out of whatever was clicked. */
 function originOf(rect: DOMRect): CSSProperties {
@@ -79,12 +80,12 @@ function Questions({
   const [current, setCurrent] = useState<string | null>(null);
   const openSteward = useSteward();
   const conversations = useQuery({
-    queryKey: ['conversations', projectId],
+    queryKey: keys.conversations(projectId),
     queryFn: () => questionsApi.conversations(projectId),
     enabled,
   });
   const questions = useQuery({
-    queryKey: ['conversation', projectId, current],
+    queryKey: keys.conversation(projectId, current),
     queryFn: () => questionsApi.inConversation(projectId, current!),
     enabled: enabled && current !== null,
     refetchInterval: (query) =>
@@ -103,8 +104,8 @@ function Questions({
     onSuccess: (question) => refresh(question.conversation_id),
   });
   const refresh = (conversationId: string) => {
-    void queryClient.invalidateQueries({ queryKey: ['conversation', projectId, conversationId] });
-    void queryClient.invalidateQueries({ queryKey: ['conversations', projectId] });
+    void queryClient.invalidateQueries({ queryKey: keys.conversation(projectId, conversationId) });
+    void queryClient.invalidateQueries({ queryKey: keys.conversations(projectId) });
   };
   // The question just sent, shown at once until the conversation read back holds it.
   const [sent, setSent] = useState<Question | null>(null);
@@ -138,7 +139,7 @@ function Questions({
       questionsApi.reply(projectId, id, answer),
     onSuccess: (asked) => {
       refresh(asked.conversation_id);
-      void queryClient.invalidateQueries({ queryKey: ['knowledge', projectId] });
+      void queryClient.invalidateQueries({ queryKey: keys.knowledge.all(projectId) });
     },
   });
   const remember = useMutation({
@@ -146,7 +147,7 @@ function Questions({
       questionsApi.remember(projectId, id, index),
     onSuccess: (question) => {
       refresh(question.conversation_id);
-      void queryClient.invalidateQueries({ queryKey: ['knowledge', projectId] });
+      void queryClient.invalidateQueries({ queryKey: keys.knowledge.all(projectId) });
     },
   });
   const fetched = current ? (questions.data?.questions ?? []) : [];
@@ -179,7 +180,7 @@ function Questions({
   // A reply's new knowledge version arrives when the repeated question finishes.
   const learned = thread.filter((q) => q.knowledge_added).length;
   useEffect(() => {
-    if (learned) void queryClient.invalidateQueries({ queryKey: ['knowledge', projectId] });
+    if (learned) void queryClient.invalidateQueries({ queryKey: keys.knowledge.all(projectId) });
   }, [learned, projectId, queryClient]);
   // Followed while the reader is at the end; scrolled up, it stays where they read.
   const {
@@ -368,11 +369,11 @@ export function ProjectPage() {
   const [connecting, setConnecting] = useState(false);
   const [uploading, setUploading] = useState(false);
   const project = useQuery({
-    queryKey: ['projects', projectId],
+    queryKey: keys.projectDetail(projectId),
     queryFn: () => projectsApi.get(projectId),
   });
   const sources = useQuery({
-    queryKey: ['sources', projectId],
+    queryKey: keys.sources(projectId),
     queryFn: () => sourcesApi.list(projectId),
     enabled: project.isSuccess,
   });
@@ -381,23 +382,23 @@ export function ProjectPage() {
   const canImprove = project.data !== undefined && project.data.role !== 'viewer';
   // Questions the QuerySpec passed on: editors see what it should learn next.
   const passedOn = useQuery({
-    queryKey: ['fallthroughs', projectId],
+    queryKey: keys.fallthroughs(projectId),
     queryFn: () => fallthroughsApi.report(projectId),
     enabled: canImprove,
   });
   const [passedOnOpen, setPassedOnOpen] = useState(false);
   const changes = useQuery({
-    queryKey: ['knowledge-changes', projectId],
+    queryKey: keys.knowledge.changes(projectId),
     queryFn: () => knowledgeApi.changes(projectId),
     enabled: project.isSuccess,
   });
   const recent = useQuery({
-    queryKey: ['knowledge-recent', projectId],
+    queryKey: keys.knowledge.recent(projectId),
     queryFn: () => knowledgeApi.recent(projectId),
     enabled: project.isSuccess,
   });
   const versions = useQuery({
-    queryKey: ['knowledge-versions', projectId],
+    queryKey: keys.knowledge.versions(projectId),
     queryFn: () => knowledgeApi.versions(projectId),
     enabled: project.isSuccess,
   });
