@@ -501,6 +501,16 @@ class Pipeline:
             semantics_budget,
         )
         fresh = verify_identities(verify_exclusions(fresh, query), query)
+        # A table this run failed keeps what the active version knew of it: one timed-out
+        # profile must not take a table's labels, keys and joins out of the knowledge.
+        failed = {
+            **{i: p.error or "profile failed" for i, p in profiles.items() if p.status == "failed"},
+            **{
+                i: r.error or "interpretation failed"
+                for i, r in interpretations.items()
+                if r.status == "failed"
+            },
+        }
         # Published over the version active when it is published, not the one active when
         # the run began: an edit applied while it verified (minutes of the source's
         # queries) makes a newer active version, which is read again and the analysis
@@ -511,7 +521,10 @@ class Pipeline:
             number = next_version(self.knowledge, run.project_id)
             previous = load_snapshot(self.artifacts, active) if active else None
             snapshot = replace_source(
-                previous, fresh.model_copy(update={"version": number}), run.source_id
+                previous,
+                fresh.model_copy(update={"version": number}),
+                run.source_id,
+                held=frozenset(failed),
             )
             # People's corrections come after the analysis: they win where both speak.
             snapshot, skipped = replay(snapshot)
@@ -555,6 +568,7 @@ class Pipeline:
                     "knowledge_version": version.version,
                     "skipped_edits": skipped,
                     "unverified": unverified,
+                    "failed_tables": failed,
                     "semantics": movements,
                     "semantics_budget_bytes": semantics_budget,
                 }
