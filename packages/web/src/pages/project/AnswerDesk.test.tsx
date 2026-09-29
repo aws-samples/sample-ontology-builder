@@ -4,6 +4,7 @@ import { expect, test, vi } from 'vitest';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import type { Question } from '../../lib/questions';
 import { AnswerDesk } from './AnswerDesk';
+import { waitUntil } from '../../test-wait';
 
 const snapshot = {
   version: 4,
@@ -176,7 +177,7 @@ test('the desk writes keys as they came, sorts them as words, and exports what n
   expect(cells().map((r) => r[2])).toEqual(['-5', '1,234,567', '—']);
 
   await userEvent.click(screen.getByRole('button', { name: /CSV/ }));
-  await vi.waitFor(() => expect(exported).not.toBe(''));
+  await waitUntil(() => expect(exported).not.toBe(''));
   expect(exported.split('\n')).toEqual([
     '﻿월,매장,매출',
     "202607,'=cmd(),-5",

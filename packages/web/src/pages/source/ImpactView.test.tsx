@@ -5,6 +5,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { overlapping, type ChangeSet } from '../../lib/knowledge';
 import { ImpactView } from './ImpactView';
 import { VersionChanges } from './VersionChanges';
+import { waitUntil } from '../../test-wait';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -84,7 +85,7 @@ test('a version tells what it changed, and an editor goes back to it after confi
   await userEvent.click(screen.getByRole('button', { name: /v5로 되돌리기/ }));
   expect(posted).toEqual([]);
   await userEvent.click(screen.getByRole('button', { name: '되돌리기' }));
-  await vi.waitFor(() => expect(restored).toHaveBeenCalledWith(9));
+  await waitUntil(() => expect(restored).toHaveBeenCalledWith(9));
   expect(posted).toEqual(['/api/projects/p1/knowledge/versions/5/restore']);
 });
 
