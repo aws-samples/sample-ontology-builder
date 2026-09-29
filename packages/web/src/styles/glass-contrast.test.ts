@@ -53,3 +53,11 @@ test('text on glass keeps WCAG AA over the brightest backdrop, lit by the pointe
     }
   }
 });
+
+test('nothing read is smaller than 12px at the default size', () => {
+  const sizes = [...css.matchAll(/--text-[\w-]+:\s*([^;]+);/g)].map(([, v]) => {
+    const rem = v.match(/calc\(([\d.]+)rem \/ 14\)/);
+    return rem ? Number(rem[1]) : Number(v.replace('rem', '')) * 14;
+  });
+  expect(Math.min(...sizes)).toBeGreaterThanOrEqual(12);
+});
