@@ -113,8 +113,8 @@ def measure_tables(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[str]:
             if metric is None:
                 raise CompileError("비율은 등록된 지표끼리만 계산합니다.")
             below_metric = denominator_metric(snapshot, measure, metric)
-            assert below_metric is not None
-            tables.append(below_metric.table)
+            if below_metric is not None:  # denominator() named one: metric_by_id raised if not
+                tables.append(below_metric.table)
     return list(dict.fromkeys(tables))
 
 
