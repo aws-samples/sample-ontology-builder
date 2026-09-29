@@ -5,7 +5,7 @@
   align-self: start;
   gap: 12px;
   grid-column: 1;
-  margin-top: clamp(40px, 8vh, 96px);
+  margin-top: clamp(20px, 3vh, 56px);
 }
 
 .deck-card-head {
@@ -95,21 +95,30 @@
   font-size: var(--text-xs);
 }
 
+/* The kinds of source side by side, as chips: each its mark, name and count. */
 .deck-sources {
-  display: grid;
+  display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
 .deck-sources > span {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-size: var(--text-sm);
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: var(--radius-pill);
+  background: rgb(var(--glass-edge-rgb) / 6%);
+  font-size: var(--text-xs);
+  white-space: nowrap;
 }
 
 .deck-sources > span > span {
-  flex: 1;
   color: var(--muted);
+}
+
+.deck-sources > span > strong {
+  font-variant-numeric: tabular-nums;
 }
 
 .deck-sources > span[data-none] strong {
@@ -138,8 +147,8 @@
 
 .deck-check {
   display: grid;
-  gap: 8px;
-  padding: 16px 12px 10px 18px;
+  gap: 4px;
+  padding: 11px 8px 6px 14px;
 }
 
 .deck-check h2 {
@@ -161,10 +170,11 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 7px 8px;
+  min-height: 28px;
+  padding: 3px 6px;
   border-radius: var(--radius-sm);
   color: var(--ink);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   text-align: left;
   transition: background var(--dur-quick) var(--ease-out);
 }
@@ -177,6 +187,9 @@
 .deck-check-list span {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .deck-check-list strong {
@@ -226,3 +239,19 @@
 }
 
 /* Inside a popover and a panel */
+
+/* A short screen: the pictures give up height before anything scrolls. */
+@media (height < 820px) {
+  .knowledge-deck {
+    gap: 10px;
+    margin-top: 14px;
+  }
+
+  .knowledge-deck .graph-glance {
+    height: 92px;
+  }
+
+  .knowledge-deck .growth-strands {
+    height: 40px;
+  }
+}
