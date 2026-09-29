@@ -327,3 +327,18 @@ test('a question asked back is answered from the keyboard with the option reache
   await page.keyboard.press('Enter');
   await expect.poll(() => replies).toEqual([{ option: 2, remember: false }]);
 });
+
+test('a question refused for a table outside what the member can read says so, not that it is missing', async ({
+  page,
+}) => {
+  await projectWith(page, {
+    ...answered({}),
+    status: 'failed',
+    error: '[source.out_of_scope] TABLE_NOT_FOUND: Table awsdatacatalog.db.items does not exist',
+    answer: null,
+  } as unknown as ReturnType<typeof answered>);
+  const problem = page.locator('.answer-problem');
+  await expect(problem).toContainText('읽을 수 있는 범위 밖의 테이블입니다.');
+  await expect(problem).not.toContainText('does not exist');
+  await expect(problem).not.toContainText('[source.out_of_scope]');
+});
