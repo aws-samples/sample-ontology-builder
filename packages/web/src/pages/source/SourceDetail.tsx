@@ -19,6 +19,7 @@ import { AnalysisProgress, useLatestAnalysis } from './AnalysisProgress';
 import { KnowledgeView, useKnowledge } from './KnowledgeView';
 import './source.css';
 import { jobError } from '../../lib/jobs';
+import { keys } from '../../lib/query-keys';
 
 const dateTime = (value: Date) =>
   new Intl.DateTimeFormat(locale(), { dateStyle: 'medium', timeStyle: 'short' }).format(value);
@@ -102,11 +103,11 @@ function CsvTables({
   const queryClient = useQueryClient();
   const remove = useMutation({
     mutationFn: (table: string) => csvApi.deleteTable(projectId, source.id, table),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['sources', projectId] }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: keys.sources(projectId) }),
   });
   const retry = useMutation({
     mutationFn: () => csvApi.retryTables(projectId, source.id),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['sources', projectId] }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: keys.sources(projectId) }),
   });
   const failed = source.config.tables.filter((table) => table.status === 'failed').length;
   return (
@@ -185,7 +186,7 @@ function Tables({ projectId, source }: { projectId: string; source: Source }) {
   const [filter, setFilter] = useState('');
   const catalogKey = source.capture?.catalog_key;
   const catalog = useQuery({
-    queryKey: ['catalog', projectId, source.id, catalogKey],
+    queryKey: keys.catalog(projectId, source.id, catalogKey),
     queryFn: () => sourcesApi.catalog(projectId, source.id),
     enabled: Boolean(catalogKey),
   });
@@ -263,13 +264,13 @@ export function SourceDetail({
   const [chosen, setChosen] = useState<Tab | null>(null);
   const [adding, setAdding] = useState(false);
   const source = useQuery({
-    queryKey: ['sources', projectId, sourceId],
+    queryKey: keys.source(projectId, sourceId),
     queryFn: () => sourcesApi.get(projectId, sourceId),
     refetchInterval: (query) => (query.state.data?.status === 'importing' ? 4000 : false),
   });
   const recapture = useMutation({
     mutationFn: () => sourcesApi.recapture(projectId, sourceId),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['sources', projectId] }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: keys.sources(projectId) }),
   });
 
   if (source.isPending) return <p className="page-status">{t('common:loading')}</p>;

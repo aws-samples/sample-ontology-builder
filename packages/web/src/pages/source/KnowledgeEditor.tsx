@@ -19,6 +19,7 @@ import {
   type TableKnowledge,
   type TermKnowledge,
 } from '../../lib/knowledge';
+import { keys } from '../../lib/query-keys';
 
 /**
  * Edits gather in a draft while one looks around the knowledge; nothing changes until
@@ -871,8 +872,7 @@ export function DraftBar({
       draft!.clear();
       setReviewing(false);
       setTitle('');
-      void queryClient.invalidateQueries({ queryKey: ['knowledge', projectId] });
-      void queryClient.invalidateQueries({ queryKey: ['knowledge-changes', projectId] });
+      void queryClient.invalidateQueries({ queryKey: keys.knowledge.all(projectId) });
     },
   });
   if (!draft || draft.changes.length === 0) return null;
@@ -946,7 +946,7 @@ export function DraftBar({
 
 export function usePendingChanges(projectId: string) {
   return useQuery({
-    queryKey: ['knowledge-changes', projectId],
+    queryKey: keys.knowledge.changes(projectId),
     queryFn: () => knowledgeApi.changes(projectId),
     select: (data) => data.changes.filter((c) => c.status === 'pending'),
   });
@@ -990,8 +990,7 @@ export function PendingChanges({
   const [left, setLeft] = useState<Set<string>>(new Set());
   const [allowed, setAllowed] = useState(false);
   const settle = () => {
-    void queryClient.invalidateQueries({ queryKey: ['knowledge', projectId] });
-    void queryClient.invalidateQueries({ queryKey: ['knowledge-changes', projectId] });
+    void queryClient.invalidateQueries({ queryKey: keys.knowledge.all(projectId) });
   };
   const apply = useMutation({
     mutationFn: (ids: string[]) => knowledgeApi.applyTogether(projectId, ids),

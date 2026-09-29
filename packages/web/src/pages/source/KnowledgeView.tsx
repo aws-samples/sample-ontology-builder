@@ -32,9 +32,10 @@ import {
   type AnswerTrace,
 } from './knowledge-search';
 
+import { keys } from '../../lib/query-keys';
 export function useKnowledge(projectId: string) {
   return useQuery({
-    queryKey: ['knowledge', projectId],
+    queryKey: keys.knowledge.active(projectId),
     queryFn: () => knowledgeApi.active(projectId),
     retry: false,
   });
@@ -117,12 +118,12 @@ export function KnowledgeView({
   const [told, setTold] = useState(initialVersion !== undefined);
   const [shownTrace, setShownTrace] = useState<AnswerTrace | null>(trace ?? null);
   const versions = useQuery({
-    queryKey: ['knowledge-versions', projectId],
+    queryKey: keys.knowledge.versions(projectId),
     queryFn: () => knowledgeApi.versions(projectId),
     select: (data) => data.versions,
   });
   const earlier = useQuery({
-    queryKey: ['knowledge', projectId, 'version', at],
+    queryKey: keys.knowledge.at(projectId, at),
     queryFn: () => knowledgeApi.version(projectId, at!),
     enabled: at !== null,
     staleTime: Infinity,
@@ -132,7 +133,7 @@ export function KnowledgeView({
   const documents = useDocumentSources(projectId, mode === 'graph');
   const pending = usePendingChanges(projectId);
   const recent = useQuery({
-    queryKey: ['knowledge-recent', projectId],
+    queryKey: keys.knowledge.recent(projectId),
     queryFn: () => knowledgeApi.recent(projectId),
     enabled: mode === 'graph' && !past,
   });

@@ -22,6 +22,7 @@ import { useKnowledge } from '../source/KnowledgeView';
 import { useSteward } from '../project/StewardDock';
 import { DocumentViewer, type Mark } from './DocumentViewer';
 import { jobError } from '../../lib/jobs';
+import { keys } from '../../lib/query-keys';
 
 type Tab = 'summary' | 'entities' | 'relations' | 'statements' | 'proposals';
 /** What is chosen on the right; its words light up on the left. */
@@ -40,7 +41,7 @@ const statementKey = (kind: string) =>
   kind in STATEMENT ? STATEMENT[kind as keyof typeof STATEMENT] : undefined;
 
 const segmentQuery = (projectId: string, documentId: string, index: number) => ({
-  queryKey: ['document-segment', projectId, documentId, index],
+  queryKey: keys.documentPart(projectId, documentId, 'segment', index),
   queryFn: async () => (await documentsApi.segments(projectId, documentId, index, 1)).segments[0],
   staleTime: Infinity, // a segment of an analysed document does not change
 });
@@ -136,7 +137,7 @@ export function DocumentDetail({
   const openSteward = useSteward();
   const [confirming, setConfirming] = useState(false);
   const doc = useQuery({
-    queryKey: ['document', projectId, documentId],
+    queryKey: keys.document(projectId, documentId),
     queryFn: () => documentsApi.get(projectId, documentId),
     refetchInterval: (query) =>
       refetchWhile(
@@ -145,7 +146,7 @@ export function DocumentDetail({
   });
   const analysed = doc.data?.analysis_version !== null && doc.data?.analysis_version !== undefined;
   const outline = useQuery({
-    queryKey: ['document-outline', projectId, documentId, doc.data?.analysis_version],
+    queryKey: keys.documentPart(projectId, documentId, 'outline', doc.data?.analysis_version),
     queryFn: () => documentsApi.outline(projectId, documentId),
     enabled: analysed,
     retry: false,
@@ -156,13 +157,13 @@ export function DocumentDetail({
   const at = page ?? items.find((i) => i.evidence > 0)?.index ?? items[0]?.index ?? null;
   const segment = useSegment(projectId, documentId, at, doc.data?.segments ?? 0);
   const analysis = useQuery({
-    queryKey: ['document-analysis', projectId, documentId, doc.data?.analysis_version],
+    queryKey: keys.documentPart(projectId, documentId, 'analysis', doc.data?.analysis_version),
     queryFn: () => documentsApi.analysis(projectId, documentId),
     enabled: analysed,
   });
   const refresh = () => {
-    void queryClient.invalidateQueries({ queryKey: ['documents', projectId] });
-    void queryClient.invalidateQueries({ queryKey: ['document', projectId, documentId] });
+    void queryClient.invalidateQueries({ queryKey: keys.documents(projectId) });
+    void queryClient.invalidateQueries({ queryKey: keys.document(projectId, documentId) });
   };
   const reanalyze = useMutation({
     mutationFn: () => documentsApi.reanalyze(projectId, documentId),

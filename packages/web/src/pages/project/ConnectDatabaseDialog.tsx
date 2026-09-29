@@ -6,6 +6,7 @@ import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { sourcesApi, type AthenaGlueAccess } from '../../lib/sources';
 import { CONNECTION_ICON } from './connection-icon';
+import { keys } from '../../lib/query-keys';
 
 const EMPTY_ACCESS: AthenaGlueAccess = {
   role_arn: '',
@@ -57,7 +58,7 @@ export function ConnectDatabaseDialog({
   // The External ID this project's sessions carry: Knoria makes it, the customer's role
   // trust names it, so only this project reaches that role.
   const trust = useQuery({
-    queryKey: ['sources', projectId, 'trust'],
+    queryKey: keys.sourceTrust(projectId),
     queryFn: () => sourcesApi.trust(projectId),
     enabled: open,
     staleTime: Infinity,
@@ -76,7 +77,7 @@ export function ConnectDatabaseDialog({
         connection: catalog ?? undefined,
       }),
     onSuccess: async (source) => {
-      await queryClient.invalidateQueries({ queryKey: ['sources', projectId] });
+      await queryClient.invalidateQueries({ queryKey: keys.sources(projectId) });
       close();
       onSaved(source.id);
     },

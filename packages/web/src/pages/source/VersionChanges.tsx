@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { knowledgeApi, type Reached } from '../../lib/knowledge';
 import './impact.css';
+import { keys } from '../../lib/query-keys';
 
 const ORDER: Reached['how'][] = ['added', 'changed', 'removed', 'depends'];
 // What people name first; columns, joins and code lists are the detail under them.
@@ -48,16 +49,14 @@ export function VersionChanges({
   const [confirming, setConfirming] = useState(false);
   const [detail, setDetail] = useState(false);
   const changes = useQuery({
-    queryKey: ['knowledge-version-changes', projectId, version],
+    queryKey: keys.knowledge.versionChanges(projectId, version),
     queryFn: () => knowledgeApi.versionChanges(projectId, version),
     staleTime: Infinity,
   });
   const restore = useMutation({
     mutationFn: () => knowledgeApi.restore(projectId, version),
     onSuccess: (restored) => {
-      for (const key of ['knowledge', 'knowledge-versions', 'knowledge-recent']) {
-        void queryClient.invalidateQueries({ queryKey: [key, projectId] });
-      }
+      void queryClient.invalidateQueries({ queryKey: keys.knowledge.all(projectId) });
       onRestored(restored.version);
     },
   });
