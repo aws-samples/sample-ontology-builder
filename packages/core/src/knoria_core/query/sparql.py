@@ -20,6 +20,7 @@ import json
 import re
 import threading
 from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
@@ -32,7 +33,7 @@ from rdflib.plugins.sparql.parserutils import CompValue
 from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.ontop_rows import mapped_joins, mapped_tables
 from knoria_core.knowledge.rdf import column_property, join_property, table_class
-from knoria_core.knowledge.sql import date_form, entity_rules, row_rules
+from knoria_core.knowledge.sql import date_form, entity_rules, is_time, row_rules
 from knoria_core.query.notes import Note, note, texts
 from knoria_core.untrusted import BLOCK
 
@@ -531,6 +532,87 @@ def literal_mismatches(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:
                 + "."
             )
     return said
+
+
+@dataclass(frozen=True)
+class TableAsk:
+    """What a SPARQL asks of one dated table's days: the comparisons it makes of the
+    table's date columns with values ((column, op, value), a triple's fixed value as "="),
+    and whether it groups by one of them or by what is made of one (a month of it): a
+    time grain. What decides the table's partition pin, as the compiler's is decided."""
+
+    table: str
+    bounds: tuple[tuple[str, str, str], ...] = ()
+    grain: bool = False
+
+
+def asked_periods(snapshot: KnowledgeSnapshot, sparql: str) -> dict[str, TableAsk]:
+    """Each dated table the SPARQL reads (a temporal partition, or a date column), with
+    what it asks of its days; read from the algebra. Unreadable when it cannot be read."""
+    try:
+        algebra = parse(sparql).algebra
+    except Exception as error:  # the parser raises several kinds
+        raise Unreadable(str(error)[:200]) from error
+    dated = {
+        t.id: {c.name for c in t.columns if is_time(c)} | set(t.temporal_partition_keys)
+        for t in mapped_tables(snapshot)
+    }
+    dated = {t: cs for t, cs in dated.items() if cs}
+    columns = {
+        URIRef(str(column_property(snapshot, t, c))): (t, c) for t, cs in dated.items() for c in cs
+    }
+    others = {
+        URIRef(str(column_property(snapshot, t.id, c.name))): t.id
+        for t in mapped_tables(snapshot)
+        if t.id in dated
+        for c in t.columns
+    }
+    classes = {URIRef(str(table_class(snapshot, t))): t for t in dated}
+    read: set[str] = set()
+    bound: dict[Variable, tuple[str, str]] = {}
+    bounds: dict[str, list[tuple[str, str, str]]] = {}
+    derived: dict[Variable, set[Variable]] = {}
+    grouped: set[Variable] = set()
+    for node in _nodes(algebra):
+        if node.name in ("BGP", "TriplesBlock"):
+            for _, p, o in node["triples"]:
+                if p == RDF.type and o in classes:
+                    read.add(classes[o])
+                elif p in columns:
+                    table, column = columns[p]
+                    read.add(table)
+                    if isinstance(o, Variable):
+                        bound[o] = (table, column)
+                    elif isinstance(o, Literal):
+                        bounds.setdefault(table, []).append((column, "=", str(o)))
+                elif p in others:
+                    # Another column of a dated table: read, without a date asked.
+                    read.add(others[p])
+        elif node.name == "Extend":
+            derived.setdefault(node["var"], set()).update(_variables(node["expr"]))
+        elif node.name == "Group" and node.get("expr"):
+            grouped |= _variables(node["expr"])
+    for node in _nodes(algebra):
+        if node.name != "RelationalExpression":
+            continue
+        left, op, right = node["expr"], node["op"], node["other"]
+        values = right if isinstance(right, list) else [right]
+        if isinstance(left, Variable) and left in bound:
+            table, column = bound[left]
+            bounds.setdefault(table, []).extend(
+                (column, op, str(v)) for v in values if isinstance(v, Literal)
+            )
+        elif isinstance(right, Variable) and right in bound and isinstance(left, Literal):
+            table, column = bound[right]
+            bounds.setdefault(table, []).append((column, _FLIP.get(op, op), str(left)))
+    reached, todo = set(grouped), list(grouped)
+    while todo:
+        for w in derived.get(todo.pop(), ()):
+            if w not in reached:
+                reached.add(w)
+                todo.append(w)
+    grains = {bound[v][0] for v in reached if v in bound}
+    return {t: TableAsk(t, tuple(bounds.get(t, ())), t in grains) for t in sorted(read)}
 
 
 def rule_notes(snapshot: KnowledgeSnapshot, tables: Iterable[TableKnowledge]) -> list[str]:
