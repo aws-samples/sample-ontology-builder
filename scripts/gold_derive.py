@@ -106,6 +106,12 @@ only through the `record_gold` tool.
   table's `newest`), not today: the year is the newest data's, and a period that runs
   past the newest data is read up to it. A question with no period reads as the
   definitions say for a question with no period.
+- A count of payments, refunds, orders or other transactions counts distinct
+  transaction ids, not rows: a table can hold a transaction's line items.
+- Empty groups: a period or bucket inside the range the data covers is 0 for a sum, a
+  count or a distinct count; a period outside that range is not a row.
+- A percentile or a median is deterministic: approx_percentile(x, 1, p, 0.0001), or an
+  exact one; never approx_percentile's default accuracy, which drifts between runs.
 - ORDER BY and LIMIT only when the question asks for an order or a top N.
 - Say every assumption you made in `assumptions` (Korean), and set answerable=false if
   the schema cannot answer the question."""
@@ -259,6 +265,9 @@ def derive(args: argparse.Namespace) -> int:
     snapshot = KnowledgeSnapshot.model_validate_json(Path(args.snapshot).read_text())
     cases = [json.loads(line) for line in Path(args.cases).read_text().splitlines() if line.strip()]
     cases = cases[: args.limit] if args.limit else cases
+    if args.ids:
+        wanted = set(args.ids.split(","))
+        cases = [c for c in cases if c["id"] in wanted]
     meter = Meter(args.max_usd)
     for model in (args.model_a, args.model_b):
         price = PRICES.get(model)
@@ -568,6 +577,7 @@ def main() -> int:
     deriving.add_argument("--model-a", default=MODEL_A)
     deriving.add_argument("--model-b", default=MODEL_B)
     deriving.add_argument("--limit", type=int)
+    deriving.add_argument("--ids", help="comma-separated case ids: these alone")
     deriving.add_argument(
         "--max-usd", type=float, required=True, help="stop before the spend could pass this"
     )

@@ -104,6 +104,7 @@ def derive(tmp_path, monkeypatch, cases, max_usd):
         model_a=SONNET,
         model_b=OPUS,
         limit=None,
+        ids=None,
         no_samples=True,
         today="2026-07-30",
         max_usd=max_usd,
