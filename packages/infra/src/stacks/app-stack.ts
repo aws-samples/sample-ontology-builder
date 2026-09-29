@@ -626,6 +626,14 @@ export class AppStack extends Stack {
       'project_id.$': '$$.Execution.Input.project_id',
       'document_id.$': '$$.Execution.Input.document_id',
     };
+    // One batch of a document's segments (a Map item).
+    const batch = {
+      'project_id.$': '$.project_id',
+      'document_id.$': '$.document_id',
+      'version.$': '$.version',
+      'number.$': '$.number',
+      'segments.$': '$.segments',
+    };
     const extractBatches = new MapState(this, 'ExtractBatches', {
       itemsPath: JsonPath.stringAt('$.batches'),
       itemSelector: {
@@ -638,13 +646,15 @@ export class AppStack extends Stack {
       maxConcurrency: 8,
       resultPath: '$.extracted',
     }).itemProcessor(
-      stage('DocumentExtract', 'document_extract', {
-        'project_id.$': '$.project_id',
-        'document_id.$': '$.document_id',
-        'version.$': '$.version',
-        'number.$': '$.number',
-        'segments.$': '$.segments',
-      }),
+      // A batch whose extraction crashed (the worker timed out, after its retries) is
+      // written as extracting nothing, with why: the document is analyzed from the rest.
+      stage('DocumentExtract', 'document_extract', batch).addCatch(
+        stage('DocumentExtractFailed', 'document_extract_failed', {
+          ...batch,
+          'error.$': '$.error',
+        }),
+        { resultPath: '$.error' },
+      ),
     );
     const documentPipeline = new Parallel(this, 'DocumentPipeline', { outputPath: '$[0]' })
       .branch(

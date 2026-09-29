@@ -189,6 +189,11 @@ def _part_key(document: Document, version: int, number: int) -> str:
     return f"{_work_prefix(document, version)}/{number:04d}.json"
 
 
+def _failed_key(part_key: str) -> str:
+    """Beside a batch's part: why its extraction failed (extract_failed)."""
+    return part_key.removesuffix(".json") + ".failed.json"
+
+
 def graph_key(document: Document, version: int) -> str:
     return f"{document_prefix(document.project_id, document.id)}/analysis/v{version:04d}.ttl"
 
@@ -280,8 +285,31 @@ class DocumentPipeline:
         self.files.put_json(
             _part_key(document, event["version"], event["number"]), part.model_dump_json()
         )
-        self.documents.add_extracted(document.project_id, document.id, len(segments))
+        self.documents.add_extracted(
+            document.project_id, document.id, len(segments), event["number"]
+        )
         return {"number": event["number"], "entities": len(part.entities)}
+
+    def extract_failed(self, event: dict[str, Any]) -> dict[str, Any]:
+        """A batch whose extraction crashed (the state machine's Map caught it): written
+        as extracting nothing, with why beside it, so the document is published from the
+        other batches and says which failed."""
+        document = self._document(event)
+        caught = event.get("error") or {}
+        why = f"{caught.get('Error', '')}: {str(caught.get('Cause', ''))[:400]}".strip(": ")
+        empty = Validated(
+            summary="",
+            entities=[],
+            relations=[],
+            statements=[],
+            class_proposals=[],
+            relation_proposals=[],
+            rejected=[],
+        )
+        key = _part_key(document, event["version"], event["number"])
+        self.files.put_json(key, empty.model_dump_json())
+        self.files.put_json(_failed_key(key), json.dumps({"error": why}, ensure_ascii=False))
+        return {"number": event["number"], "entities": 0, "failed": why}
 
     def _read_pages(self, document: Document, segments: list[Segment]) -> list[Segment]:
         """Each page read as a whole, its pictures included; kept with the segment."""
@@ -310,6 +338,11 @@ class DocumentPipeline:
             )
             for b in event["batches"]
         ]
+        failed: dict[int, str] = {}
+        for b in event["batches"]:
+            said = _failed_key(_part_key(document, version, b["number"]))
+            if self.files.size_of(said) is not None:
+                failed[b["number"]] = json.loads(self.files.get_json(said))["error"]
         # A run's per-batch results are read once, here.
         self.files.delete_prefix(_work_prefix(document, version))
         snapshot = self._snapshot(document.project_id)
@@ -343,6 +376,7 @@ class DocumentPipeline:
                     "error": "",
                     "summary": analysis.summary[:1000],
                     "concepts": dict(Counter(e.concept for e in analysis.entities)),
+                    "failed_batches": failed,
                 }
             )
         )
@@ -467,13 +501,23 @@ class DocumentPipeline:
         )
         return {"failed": document.id}
 
+    def _each(self, batch: dict[str, Any]) -> dict[str, Any]:
+        """A batch extracted, or failed alone, as the state machine's Map catches it."""
+        try:
+            return self.extract(batch)
+        except Exception as error:
+            log.exception("batch extraction failed")
+            return self.extract_failed(
+                {**batch, "error": {"Error": type(error).__name__, "Cause": str(error)}}
+            )
+
     def run(self, document: Document) -> None:
         """All steps in this process: local runs and tests."""
         ids = {"project_id": document.project_id, "document_id": document.id}
         try:
             prepared = self.prepare(ids)
             with ThreadPoolExecutor(max_workers=EXTRACT_WORKERS) as pool:
-                list(pool.map(lambda b: self.extract({**prepared, **b}), prepared["batches"]))
+                list(pool.map(lambda b: self._each({**prepared, **b}), prepared["batches"]))
             self.publish(prepared)
         except Exception as error:
             log.exception("run failed")

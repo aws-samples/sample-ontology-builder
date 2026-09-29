@@ -255,3 +255,53 @@ def test_a_document_too_large_to_analyze_is_refused_and_not_kept(app, client, pr
     )
     assert refused.status_code == 413 and "최대" in refused.json()["detail"]
     assert app.state.documents.get(project_id, document_id) is None
+
+
+def test_a_batch_whose_extraction_crashed_is_left_out_and_said_the_others_are_published(
+    documents_app, client, project_id, as_user, monkeypatch
+):
+    """As the state machine's Map catches an item (a worker timed out): that batch is
+    failed with the error, the document is analyzed from the others and says which."""
+    from knoria_api import document_pipeline
+
+    monkeypatch.setattr(document_pipeline, "BATCH_SEGMENTS", 1)  # one segment a batch
+    pipeline = documents_app.state.document_starter._pipeline
+    read = pipeline.page_fn
+
+    def crashes(segment, image):
+        if segment.index == 1:
+            raise TimeoutError("Task timed out after 900.00 seconds")
+        return read(segment, image)
+
+    monkeypatch.setattr(pipeline, "page_fn", crashes)
+    document_id = upload(documents_app, client, project_id, as_user)
+    done = client.post(
+        f"/projects/{project_id}/documents/{document_id}/complete", headers=as_user("alice")
+    ).json()
+
+    assert done["status"] == "analyzed"
+    # Batches count from 1: the second segment is the second batch.
+    assert list(done["failed_batches"]) == ["2"] and "timed out" in done["failed_batches"]["2"]
+
+
+def test_a_batch_extracted_twice_is_counted_once(documents_app):
+    from datetime import UTC, datetime
+
+    from knoria_core.documents.model import Document
+
+    documents = documents_app.state.documents
+    documents.put(
+        Document(
+            id="document-1",
+            project_id="p",
+            name="memo.md",
+            media_type="text/markdown",
+            size=1,
+            status="processing",
+            uploaded_by="alice",
+            uploaded_at=datetime.now(UTC),
+        )
+    )
+    for batch in (0, 0, 1):
+        documents.add_extracted("p", "document-1", 5, batch)
+    assert documents.get("p", "document-1").extracted == 10

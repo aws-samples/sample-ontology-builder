@@ -2307,6 +2307,13 @@ export interface components {
             concepts: {
                 [key: string]: number;
             };
+            /**
+             * Failed Batches
+             * @default {}
+             */
+            failed_batches: {
+                [key: string]: string;
+            };
         };
         /** DocumentAnalysis */
         DocumentAnalysis: {
