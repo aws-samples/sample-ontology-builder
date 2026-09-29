@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUp } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -11,7 +11,13 @@ import { ApiError } from '../../lib/api';
 import { fallthroughsApi } from '../../lib/fallthroughs';
 import { knowledgeApi, type KnowledgeSnapshot } from '../../lib/knowledge';
 import { projectsApi } from '../../lib/projects';
-import { questionsApi, sending, type ClarifyReply, type Question } from '../../lib/questions';
+import {
+  isRunning,
+  questionsApi,
+  sending,
+  type ClarifyReply,
+  type Question,
+} from '../../lib/questions';
 import { sourcesApi } from '../../lib/sources';
 import { currentDocuments, useDocuments } from '../documents/DocumentsView';
 import type { View } from '../source/knowledge-focus';
@@ -91,12 +97,27 @@ function Questions({
     queryKey: keys.conversation(projectId, current),
     queryFn: () => questionsApi.inConversation(projectId, current!),
     enabled: enabled && current !== null,
-    refetchInterval: (query) =>
-      query.state.data?.questions.some(
-        (q) => q.status === 'running' || q.ontop?.status === 'running',
-      )
-        ? 2000
-        : false,
+  });
+  // While a question runs, it alone is read again, every two seconds, not the whole
+  // conversation with every answer's rows; each reading takes its place in the
+  // conversation, and a question settled is read no more.
+  const runningQuestions = (questions.data?.questions ?? []).filter(isRunning);
+  useQueries({
+    queries: runningQuestions.map((running) => ({
+      queryKey: keys.question(projectId, running.conversation_id, running.id),
+      queryFn: async () => {
+        const read = await questionsApi.question(projectId, running.id);
+        queryClient.setQueryData<{ questions: Question[] }>(
+          keys.conversation(projectId, read.conversation_id),
+          (held) => held && { questions: held.questions.map((q) => (q.id === read.id ? read : q)) },
+        );
+        return read;
+      },
+      initialData: running,
+      initialDataUpdatedAt: questions.dataUpdatedAt,
+      staleTime: 1000,
+      refetchInterval: 2000,
+    })),
   });
   const compare = useMutation({
     mutationFn: (id: string) => questionsApi.compare(projectId, id),
