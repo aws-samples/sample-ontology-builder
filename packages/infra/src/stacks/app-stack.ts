@@ -673,6 +673,24 @@ export class AppStack extends Stack {
       'number.$': '$.number',
       'segments.$': '$.segments',
     };
+    // Each page without a text layer read on its own (OCR and the vision model), eight at
+    // once: a run cut short is asked again from the pages not yet read.
+    const readPages = new MapState(this, 'ReadPages', {
+      itemsPath: JsonPath.stringAt('$.unread'),
+      itemSelector: {
+        'project_id.$': '$.project_id',
+        'document_id.$': '$.document_id',
+        'index.$': '$$.Map.Item.Value',
+      },
+      maxConcurrency: 8,
+      resultPath: '$.read',
+    }).itemProcessor(
+      stage('DocumentReadPage', 'document_read_page', {
+        'project_id.$': '$.project_id',
+        'document_id.$': '$.document_id',
+        'index.$': '$.index',
+      }),
+    );
     const extractBatches = new MapState(this, 'ExtractBatches', {
       itemsPath: JsonPath.stringAt('$.batches'),
       itemSelector: {
@@ -698,6 +716,14 @@ export class AppStack extends Stack {
     const documentPipeline = new Parallel(this, 'DocumentPipeline', { outputPath: '$[0]' })
       .branch(
         stage('DocumentPrepare', 'document_prepare', documentIds)
+          .next(readPages)
+          .next(
+            stage('DocumentBatches', 'document_batches', {
+              ...documentIds,
+              'version.$': '$.version',
+              'segments.$': '$.segments',
+            }),
+          )
           .next(extractBatches)
           .next(
             stage('DocumentPublish', 'document_publish', {

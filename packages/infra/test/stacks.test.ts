@@ -482,6 +482,18 @@ describe('app', () => {
     expect(JSON.stringify(stack.resolve(originSecret(secret)))).not.toContain('v-2');
   });
 
+  test('the scanned pages of a document are read one an item, then cut into batches', () => {
+    const definition = JSON.stringify(
+      Object.values(app.findResources('AWS::StepFunctions::StateMachine')).map(
+        (m) => m.Properties.DefinitionString,
+      ),
+    );
+    for (const action of ['document_read_page', 'document_batches']) {
+      expect(definition).toContain(`\\"action\\":\\"${action}\\"`);
+    }
+    expect(definition).toContain('\\"ItemsPath\\":\\"$.unread\\"');
+  });
+
   test('a document batch whose extraction crashed fails alone', () => {
     const definition = JSON.stringify(
       Object.values(app.findResources('AWS::StepFunctions::StateMachine')).map(

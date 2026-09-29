@@ -385,3 +385,71 @@ def test_a_document_analysed_again_twice_at_once_is_analysed_once(
     assert started == [document_id]
     refused = next(a for a in answers if a.status_code == 409)
     assert refused.json()["detail"]["code"] == "document.busy"
+
+
+def scanned(pages: int) -> bytes:
+    """A PDF of `pages` pages with no text layer: each is read from its image."""
+    import pypdfium2
+
+    pdf = pypdfium2.PdfDocument.new()
+    for _ in range(pages):
+        pdf.new_page(300, 400)
+    import io
+
+    out = io.BytesIO()
+    pdf.save(out)
+    return out.getvalue()
+
+
+def upload_scan(app, client, project_id, as_user, pages: int) -> str:
+    [ticket] = client.post(
+        f"/projects/{project_id}/documents", json={"files": ["scan.pdf"]}, headers=as_user("alice")
+    ).json()["uploads"]
+    document = app.state.documents.get(project_id, ticket["document"]["id"])
+    app.state.document_files.write(original_key(document), scanned(pages), "application/pdf")
+    return document.id
+
+
+def test_a_scanned_page_is_read_once_so_a_run_cut_short_goes_on_from_where_it_was(
+    documents_app, client, project_id, as_user, monkeypatch
+):
+    """Each page is read on its own (the state machine's ReadPages, a Map): a run whose
+    worker died after two pages reads the third alone when it is asked again, and an
+    analysis again reads none."""
+    from knoria_api import document_pipeline
+
+    monkeypatch.setattr(document_pipeline, "READ_WORKERS", 1)  # the pages in order
+    pipeline = documents_app.state.document_starter._pipeline
+    read, failing = [], {"page": 2}
+
+    def reading(png, reference):
+        if len(read) == failing["page"]:
+            failing["page"] = -1
+            raise TimeoutError("Task timed out after 900.00 seconds")
+        read.append(1)
+        return f"{len(read)}쪽 글"
+
+    monkeypatch.setattr(pipeline, "read_fn", reading)
+    document_id = upload_scan(documents_app, client, project_id, as_user, pages=3)
+    base = f"/projects/{project_id}/documents/{document_id}"
+    first = client.post(f"{base}/complete", headers=as_user("alice")).json()
+    assert first["status"] == "failed" and len(read) == 2
+
+    again = client.post(f"{base}/reanalyze", headers=as_user("alice")).json()
+    assert again["status"] == "analyzed" and len(read) == 3  # the third page alone
+    client.post(f"{base}/reanalyze", headers=as_user("alice"))
+    assert len(read) == 3  # read once for good
+
+
+def test_a_document_past_the_pages_it_may_have_is_refused_by_its_code(
+    documents_app, client, project_id, as_user, monkeypatch
+):
+    from knoria_api import document_pipeline
+
+    monkeypatch.setattr(document_pipeline, "MOST_PAGES", 2)
+    document_id = upload_scan(documents_app, client, project_id, as_user, pages=3)
+    done = client.post(
+        f"/projects/{project_id}/documents/{document_id}/complete", headers=as_user("alice")
+    ).json()
+
+    assert done["status"] == "failed" and "document.too_many_pages" in done["error"]
