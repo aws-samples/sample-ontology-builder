@@ -255,7 +255,7 @@ def test_the_catalog_is_cached_and_a_wrapped_spec_is_unwrapped():
     model = FakeModel({"query_spec": spec})
     parsed, tokens = to_spec("국가별 매출", SNAPSHOT, model, "m", date(2026, 9, 24))
     assert parsed == by_country()
-    assert tokens == {"input": 10, "cached": 900, "output": 5}
+    assert tokens == {"input": 10, "cached": 900, "written": 0, "output": 5}
     system = model.calls[0]["system"]
     assert system[-1] == {"cachePoint": {"type": "default"}}
     assert "dw.sales.broken" not in system[1]["text"]  # invalid metrics are not offered
