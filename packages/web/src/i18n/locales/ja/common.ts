@@ -25,6 +25,12 @@ export default {
     body: '再読み込みでほとんど直ります。続く場合はこのアドレスと一緒にお知らせください。',
     reload: '再読み込み',
   },
+  refused: {
+    baseMoved:
+      'ナレッジが v{{base_version}} から v{{active_version}} に変わりました。何が変わるかを確認し直してから適用してください。',
+    impactStale:
+      '影響を確認した後にナレッジが v{{active_version}} に変わりました。もう一度確認してください。',
+  },
   job: {
     deadlinePassed:
       '制限時間内に終わらなかったため、中断したものとみなします。もう一度お試しください。',
