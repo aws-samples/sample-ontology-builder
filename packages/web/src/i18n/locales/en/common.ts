@@ -14,6 +14,17 @@ export default {
   },
   account: { label: 'Account: {{name}}', signOut: 'Sign out' },
   auth: { failed: 'Sign-in failed: {{message}}', signingIn: 'Signing in' },
+  load: { failed: "Couldn't load this", retry: 'Try again' },
+  notFound: {
+    title: 'There is no page here',
+    body: 'The address may have changed, the project may have been deleted, or you may not have access to it.',
+    home: 'Go to all projects',
+  },
+  crashed: {
+    title: 'Something went wrong drawing this page',
+    body: 'Reloading usually fixes it. If it keeps happening, report it with this address.',
+    reload: 'Reload',
+  },
   job: {
     deadlinePassed:
       'It did not finish within its time limit and is taken as stopped. Please try again.',

@@ -13,14 +13,15 @@ import {
   type ChatQuestion,
   type KnowledgeChat,
 } from '../../lib/knowledgeChat';
+import { LoadError } from '../../components/LoadError';
 import { ModelMarkdown } from '../../components/ModelMarkdown';
 import { ToEndButton, useStickToBottom } from '../../components/StickToBottom';
 import { ImpactView } from '../source/ImpactView';
 import { usePendingChanges } from '../source/KnowledgeEditor';
 import { useKnowledge } from '../source/KnowledgeView';
 import './steward.css';
-
 import { keys } from '../../lib/query-keys';
+
 /** What the conversation opens with: what it is about, and words to start from. */
 export type StewardStart = { about?: ChatAbout; seed?: string };
 
@@ -431,8 +432,11 @@ export function StewardChat({
         </p>
       )}
       <div ref={followThread} className="steward-thread">
-        {messages.length === 0 && !thinking && (
-          <p className="steward-empty">{t('steward.empty')}</p>
+        {chat.isError ? (
+          <LoadError error={chat.error} compact onRetry={() => void chat.refetch()} />
+        ) : (
+          messages.length === 0 &&
+          !thinking && <p className="steward-empty">{t('steward.empty')}</p>
         )}
         {messages.map((message, index) => (
           <div key={index} className="steward-message" data-role={message.role}>

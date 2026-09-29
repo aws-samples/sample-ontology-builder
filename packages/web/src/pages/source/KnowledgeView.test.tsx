@@ -370,3 +370,43 @@ test('a count opened lights what it counts on the map, and says so', async () =>
   await user.click(screen.getByRole('button', { name: '밝힌 것 지우기' }));
   expect(screen.queryByRole('status')).toBeNull();
 });
+
+test('knowledge not applied yet is empty; knowledge that failed to load says it failed', async () => {
+  const user = userEvent.setup();
+  let status = 404;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      async (url: string) =>
+        sideKnowledge(url) ??
+        (url.endsWith('/documents')
+          ? Response.json({ documents: [] })
+          : status === 200
+            ? Response.json({
+                version: { version: 4, applied: 'approved', created_at: '2026-09-24T00:00:00Z' },
+                snapshot,
+              })
+            : Response.json({ detail: `status ${status}` }, { status })),
+    ),
+  );
+  const { unmount } = render(
+    <QueryClientProvider client={new QueryClient()}>
+      <KnowledgeView projectId="p1" mode="tables" />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText(/지식이 적용되면 여기에 지도가/)).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).toBeNull();
+  unmount();
+
+  status = 500;
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <KnowledgeView projectId="p1" mode="tables" />
+    </QueryClientProvider>,
+  );
+  const failed = await screen.findByRole('alert');
+  expect(failed).toHaveTextContent('status 500');
+  status = 200;
+  await user.click(within(failed).getByRole('button', { name: '다시 시도' }));
+  expect(await screen.findByRole('button', { name: '배운 용어 1' })).toBeInTheDocument();
+});

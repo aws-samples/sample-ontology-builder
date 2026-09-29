@@ -1,22 +1,35 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ApiError } from '../lib/api';
-import { createBrowserRouter, RouterProvider } from 'react-router';
+import { createBrowserRouter, RouterProvider, type RouteObject } from 'react-router';
 import { ProjectPage } from '../pages/project/ProjectPage';
 import { ProjectsPage } from '../pages/projects/ProjectsPage';
 import { AppShell } from './AppShell';
+import { NotFound, RouteError } from './RouteError';
 
-const router = createBrowserRouter([
+export const routes: RouteObject[] = [
   {
     element: <AppShell />,
+    // The shell itself failing: the error page alone.
+    errorElement: <RouteError />,
     children: [
-      { index: true, element: <ProjectsPage /> },
-      { path: 'projects/:projectId', element: <ProjectPage /> },
+      {
+        // A page failing, or no page for the address: said inside the shell.
+        errorElement: <RouteError />,
+        children: [
+          { index: true, element: <ProjectsPage /> },
+          { path: 'projects/:projectId', element: <ProjectPage /> },
+          { path: '*', element: <NotFound /> },
+        ],
+      },
     ],
   },
-]);
+];
 
 export function App() {
+  // Made once signed in, not when the module loads: after the hosted sign-in the address
+  // is put back where it began, and the router has to start from that one.
+  const [router] = useState(() => createBrowserRouter(routes));
   const [queryClient] = useState(
     () =>
       new QueryClient({
