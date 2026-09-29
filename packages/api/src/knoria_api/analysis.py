@@ -122,9 +122,15 @@ def _bedrock() -> Any:
 
 
 def source_query(
-    source: Source, consume: Callable[[int], None], max_scanned_bytes: int | None = None
+    source: Source,
+    consume: Callable[[int], None],
+    max_scanned_bytes: int | None = None,
+    *,
+    policy: str | None = None,
 ) -> Callable[[str], QueryResult]:
-    session = session_for(source)
+    """`policy`: the session policy a scoped person's queries are held to by the engine
+    (knoria_core.sources.scope_policy)."""
+    session = session_for(source, policy)
     target = target_for(source, get_settings())
 
     def query(sql: str) -> QueryResult:
@@ -149,11 +155,48 @@ def capped_query(max_scanned_bytes: int) -> QueryFactory:
     return factory
 
 
+class ScopedQuery(Protocol):
+    """source_query held to a scoped person's session policy."""
+
+    def __call__(
+        self, source: Source, policy: str, max_scanned_bytes: int | None = None, /
+    ) -> Callable[[str], QueryResult]: ...
+
+
+def scoped_query(max_scanned_bytes: int) -> ScopedQuery:
+    """capped_query's, held to `policy`."""
+
+    def factory(
+        source: Source, policy: str, asked: int | None = None, /
+    ) -> Callable[[str], QueryResult]:
+        return source_query(
+            source, lambda _: None, _within(max_scanned_bytes, asked), policy=policy
+        )
+
+    return factory
+
+
+def worker_scoped_query(function_name: str, max_scanned_bytes: int | None = None) -> ScopedQuery:
+    """scoped_query, run in the worker (the API's own role cannot reach customer accounts)."""
+    run = worker_query(function_name, max_scanned_bytes)
+
+    def factory(
+        source: Source, policy: str, asked: int | None = None, /
+    ) -> Callable[[str], QueryResult]:
+        return run(source, lambda _: None, asked, policy)
+
+    return factory
+
+
 def worker_query(function_name: str, max_scanned_bytes: int | None = None) -> QueryFactory:
     """source_query, run in the worker: the API's own role cannot reach customer accounts."""
 
     def factory(
-        source: Source, consume: Callable[[int], None], asked: int | None = None, /
+        source: Source,
+        consume: Callable[[int], None],
+        asked: int | None = None,
+        policy: str | None = None,
+        /,
     ) -> Callable[[str], QueryResult]:
         def query(sql: str) -> QueryResult:
             body = lambdas.call(
@@ -164,6 +207,7 @@ def worker_query(function_name: str, max_scanned_bytes: int | None = None) -> Qu
                     "source_id": source.id,
                     "sql": sql,
                     "max_scanned_bytes": _within(max_scanned_bytes, asked),
+                    **({"policy": policy} if policy else {}),
                 },
                 read_timeout=300,
             )

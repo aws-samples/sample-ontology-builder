@@ -24,6 +24,7 @@ from knoria_api.analysis import (
     Starter,
     StepFunctionsStarter,
     worker_query,
+    worker_scoped_query,
 )
 from knoria_api.analysis_store import DynamoAnalysisRepository, InMemoryAnalysisRepository
 from knoria_api.artifacts import InMemoryArtifactStore, S3ArtifactStore
@@ -209,6 +210,10 @@ def create_app(
         runner.query_factory = worker_query(
             settings.source_function_name, settings.question_scan_limit_bytes
         )
+        if settings.scope_engine:
+            runner.scoped_query = worker_scoped_query(
+                settings.source_function_name, settings.question_scan_limit_bytes
+            )
     runner.scopes = app.state.projects.scope_of
     runner.verified = app.state.verified
     # The API learns a confirmed term itself; questions are answered in the worker.

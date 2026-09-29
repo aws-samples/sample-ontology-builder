@@ -1,6 +1,7 @@
 """Worker Lambda. `action` selects a stage of analysis, CSV import or document analysis,
 or answers a question."""
 
+import json
 import logging
 import os
 import time
@@ -8,8 +9,10 @@ from datetime import UTC, datetime
 from functools import cache
 from typing import Any
 
+import boto3
+
 from knoria_api import logs
-from knoria_api.analysis import Pipeline, capped_query, source_query
+from knoria_api.analysis import Pipeline, capped_query, scoped_query, source_query
 from knoria_api.analysis_store import DynamoAnalysisRepository
 from knoria_api.artifacts import S3ArtifactStore
 from knoria_api.change_store import DynamoChangeRepository
@@ -50,16 +53,19 @@ from knoria_api.questions import LOCAL_ZONE, QuestionRunner, graph_loader, later
 from knoria_api.replay import ReplayCase, replay
 from knoria_api.repository import DynamoProjectRepository
 from knoria_api.settings import get_settings
+from knoria_api.source_access import target_for
 from knoria_api.source_store import DynamoSourceRepository
 from knoria_api.sources import BotoAthenaGlueConnector, connect
 from knoria_api.verified_store import DynamoVerifiedRepository
-from knoria_core.analysis.athena import AthenaTarget, QueryFailed, QueryResult
+from knoria_core.analysis.athena import AthenaTarget, QueryFailed, QueryResult, run_query
 from knoria_core.knowledge.model import STORED
 from knoria_core.knowledge.steward import MeasureInput
 from knoria_core.query.evaluate import same_result
 from knoria_core.query.firewall import EVERYTHING, guard_sql, source_columns
 from knoria_core.query.notes import TRUNCATED
 from knoria_core.query.spec import ROWS_SHOWN
+from knoria_core.sources import athena_glue, scope_policy
+from knoria_core.sources.athena_glue import AthenaGlueConfig
 
 log = logging.getLogger(__name__)
 logs.configure()
@@ -134,6 +140,9 @@ def _questions() -> QuestionRunner:
         spec_engine=settings.spec_engine,
         plan=settings.plan,
         query_factory=capped_query(settings.question_scan_limit_bytes),
+        scoped_query=(
+            scoped_query(settings.question_scan_limit_bytes) if settings.scope_engine else None
+        ),
         evidence=with_evidence(
             graph_evidence(
                 settings.graph_reader_function_name,
@@ -430,6 +439,52 @@ def _athena_glue(event: dict[str, Any]) -> dict[str, Any]:
     return connect(BotoAthenaGlueConnector(get_settings().trusted_roles), event)
 
 
+def _scope_probe(event: dict[str, Any]) -> dict[str, Any]:
+    """Operators only: whether the engine holds a scope on this source. A session held to
+    `inside` alone (scope_policy) reads one row of it, and is asked one of `outside`:
+    what AWS took of the policy, and whether each read ran or was refused, by its code.
+    Read only; nothing is kept."""
+    runner = _questions()
+    source = runner.sources.get(event["project_id"], event["source_id"])
+    if source is None or not isinstance(source.config, AthenaGlueConfig):
+        return {"failed": "a warehouse source is needed"}
+    policy = scope_policy.session_policy(
+        account=scope_policy.account_of(source.config.role_arn),
+        region=source.config.region,
+        workgroup=source.config.workgroup,
+        output_location=source.config.output_location,
+        readable={event["inside"]},
+        known=runner._located(source),
+    )
+    said: dict[str, Any] = {"policy_chars": len(policy)}
+    request = {
+        "RoleArn": source.config.role_arn,
+        "RoleSessionName": (athena_glue.SESSION_PREFIX + source.project_id)[:64],
+        "DurationSeconds": 900,
+        "ExternalId": athena_glue.external_id(source.project_id),
+        "Policy": policy,
+    }
+    assumed = boto3.client("sts", region_name=source.config.region).assume_role(**request)
+    said["packed_percent"] = assumed.get("PackedPolicySize")
+    credentials = assumed["Credentials"]
+    session = boto3.Session(
+        aws_access_key_id=credentials["AccessKeyId"],
+        aws_secret_access_key=credentials["SecretAccessKey"],
+        aws_session_token=credentials["SessionToken"],
+        region_name=source.config.region,
+    )
+    target = target_for(source, get_settings())
+    for side in ("inside", "outside"):
+        database, table = event[side].split(".", 1)
+        try:
+            run_query(session, target, f'SELECT 1 FROM "{database}"."{table}" LIMIT 1', max_rows=1)
+            said[side] = "read"
+        except QueryFailed as error:
+            said[side] = f"refused: {str(error)[:200]}"
+    log.info("scope.probe %s", json.dumps(said))
+    return said
+
+
 def _source_query(event: dict[str, Any]) -> dict[str, Any]:
     """A query the API asked for (an edit's effect measured before it is applied). The API
     guarded it over its person's scope; here it must still read only that source's
@@ -441,7 +496,9 @@ def _source_query(event: dict[str, Any]) -> dict[str, Any]:
         return {"failed": f"소스 {source_id}가 없습니다."}
     try:
         guard_sql(event["sql"], source_columns(runner.snapshot(project_id), source_id))
-        result = source_query(source, lambda _: None, event.get("max_scanned_bytes"))(event["sql"])
+        result = source_query(
+            source, lambda _: None, event.get("max_scanned_bytes"), policy=event.get("policy")
+        )(event["sql"])
     except QueryFailed as error:
         return {"failed": str(error)[:1000], "transient": error.transient}
     return {
@@ -481,6 +538,7 @@ ACTIONS = {
     "discard_version": lambda: _discard_version,
     "athena_glue": lambda: _athena_glue,
     "source_query": lambda: _source_query,
+    "scope_probe": lambda: _scope_probe,
 }
 
 
