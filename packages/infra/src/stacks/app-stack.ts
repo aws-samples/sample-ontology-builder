@@ -17,7 +17,14 @@ import { AccountRecovery, OAuthScope, UserPool } from 'aws-cdk-lib/aws-cognito';
 import type { ITableV2 } from 'aws-cdk-lib/aws-dynamodb';
 import { Rule, RuleTargetInput, Schedule } from 'aws-cdk-lib/aws-events';
 import { LambdaFunction } from 'aws-cdk-lib/aws-events-targets';
-import { ArnPrincipal, Effect, Policy, PolicyStatement, Role } from 'aws-cdk-lib/aws-iam';
+import {
+  ArnPrincipal,
+  Effect,
+  type IRole,
+  Policy,
+  PolicyStatement,
+  Role,
+} from 'aws-cdk-lib/aws-iam';
 import {
   Architecture,
   DockerImageCode,
@@ -180,10 +187,12 @@ export class AppStack extends Stack {
       logGroup: apiLogs,
     });
     const apiRole = apiFunction.role!;
-    for (const role of [apiRole, workerRole]) {
-      props.table.grantReadWriteData(role);
-      props.artifacts.grantReadWrite(role);
-    }
+    // What their calls need (docs/aws-calls.txt), no more: CDK's grantReadWriteData and
+    // grantReadWrite add streams, table descriptions and object locks and tags.
+    grantItems(props.table, apiRole);
+    grantItems(props.table, workerRole, ['dynamodb:Scan']);
+    grantObjects(props.artifacts, apiRole);
+    grantObjects(props.artifacts, workerRole);
     workerRole.addToPrincipalPolicy(
       new PolicyStatement({
         effect: Effect.ALLOW,
@@ -386,7 +395,8 @@ export class AppStack extends Stack {
       roles: [apiRole, workerRole],
       statements: [
         new PolicyStatement({
-          actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
+          // Converse alone: only the steward streams (its own statement).
+          actions: ['bedrock:InvokeModel'],
           resources: [
             `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/${props.llmModelId}`,
             // A global inference profile routes to the model in any region.
@@ -433,8 +443,8 @@ export class AppStack extends Stack {
         engineVersion: { selectedEngineVersion: 'Athena engine version 3' },
       },
     });
-    props.datalake.grantReadWrite(apiRole);
-    props.datalake.grantReadWrite(workerRole);
+    grantObjects(props.datalake, apiRole);
+    grantObjects(props.datalake, workerRole);
     new Policy(this, 'CsvCatalog', {
       roles: [apiRole, workerRole],
       statements: [
@@ -618,10 +628,8 @@ export class AppStack extends Stack {
 
     // Documents: prepare, extract batches in parallel, publish. Extraction waits on the
     // model; a throttled call retries with backoff (document_pipeline.py).
-    for (const role of [apiRole, workerRole]) {
-      props.documents.grantReadWrite(role);
-      props.documents.grantDelete(role);
-    }
+    grantObjects(props.documents, apiRole);
+    grantObjects(props.documents, workerRole);
     const documentIds = {
       'project_id.$': '$$.Execution.Input.project_id',
       'document_id.$': '$$.Execution.Input.document_id',
@@ -915,4 +923,35 @@ export class AppStack extends Stack {
     new CfnOutput(this, 'StewardRuntimeArn', { value: steward.agentRuntimeArn });
     new CfnOutput(this, 'CognitoDomain', { value: domain.baseUrl() });
   }
+}
+
+/** A table's items as the API's and the worker's calls read and write them (and `more`). */
+function grantItems(table: ITableV2, role: IRole, more: string[] = []) {
+  role.addToPrincipalPolicy(
+    new PolicyStatement({
+      actions: [
+        'dynamodb:GetItem',
+        'dynamodb:BatchGetItem',
+        'dynamodb:Query',
+        'dynamodb:PutItem',
+        'dynamodb:UpdateItem',
+        'dynamodb:DeleteItem',
+        'dynamodb:BatchWriteItem',
+        'dynamodb:ConditionCheckItem',
+        ...more,
+      ],
+      resources: [table.tableArn, `${table.tableArn}/index/*`],
+    }),
+  );
+}
+
+/** A bucket's objects read, listed (versions too), written and deleted: its calls' needs. */
+function grantObjects(bucket: IBucket, role: IRole) {
+  bucket.grantRead(role);
+  role.addToPrincipalPolicy(
+    new PolicyStatement({
+      actions: ['s3:PutObject', 's3:DeleteObject*', 's3:Abort*'],
+      resources: [bucket.arnForObjects('*')],
+    }),
+  );
 }
