@@ -134,7 +134,9 @@ function placeBeside(card: DOMRect | null, width: number) {
     right + width + margin <= window.innerWidth
       ? right
       : Math.max(margin, Math.min(card.left, window.innerWidth - width - margin));
-  const top = Math.max(margin + 64, Math.min(card.top, window.innerHeight - 420));
+  // The popover may be as tall as its max-height: it starts high enough to end on screen.
+  const tall = Math.min(640, window.innerHeight - 120);
+  const top = Math.max(margin + 64, Math.min(card.top, window.innerHeight - tall - margin));
   return { left, top };
 }
 

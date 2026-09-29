@@ -3,6 +3,7 @@ import { useAmbient, type Frame } from '../../components/useAmbient';
 import { conceptGraph, layoutGraph } from '../../lib/concept-graph';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { laneOf } from '../../lib/knowledge-map';
+import { growthOrder } from '../../lib/growth-order';
 
 // The hues of the knowledge graph's kinds (as the full graph draws them): concepts in
 // teal light, event tables warm, reference tables blue, the others teal; terms green.
@@ -26,12 +27,13 @@ type Placed = {
 };
 
 /**
- * The knowledge graph in miniature, as light: the same concepts, tables and relations the
- * full graph has, laid out the same way. Each node glows in its kind's hue and breathes;
- * a pulse of light travels each relation, from table to concept. What changed lately
- * burns brighter. Decoration over counts said in words beside it (aria-hidden).
+ * The knowledge graph at a glance: the same concepts, tables and relations the full graph
+ * has, laid out the same way, in the same hues. It grows into view as knowledge spreads,
+ * from the most connected concept out along its relations (lib/growth-order), what was
+ * learned lately arriving last and blooming. Grown, a pulse travels each relation now and
+ * then. Decoration over counts said in words beside it (aria-hidden).
  */
-export function Constellation({
+export function GraphGlance({
   snapshot,
   recent,
 }: {
@@ -65,34 +67,64 @@ export function Constellation({
         phase: (i * 0.618) % 1,
       }))
       .filter((e) => e.a && e.b);
-    return { nodes, edges, bounds: layout.bounds };
+    const grown = growthOrder(
+      nodes.map((n) => n.id),
+      edges.map((e) => [e.a.id, e.b.id]),
+      new Set(nodes.filter((n) => n.lit).map((n) => n.id)),
+    );
+    return { nodes, edges, bounds: layout.bounds, grown };
   }, [snapshot, recent]);
 
   const canvas = useAmbient(
-    ({ ctx, width, height, t }: Frame) => {
-      const { bounds } = scene;
+    ({ ctx, width, height, t, still }: Frame) => {
+      const { bounds, grown } = scene;
+      // Time since the graph began to grow; fully grown for a reader who asks for less motion.
+      const age = still ? grown.done + 1 : t;
+      const bornOf = (n: Placed) => grown.born.get(n.id) ?? 0;
+      // How far a node has arrived (0..1): it grows in with a soft overshoot.
+      const arrived = (n: Placed) => {
+        const u = Math.min(1, Math.max(0, (age - bornOf(n)) / 0.45));
+        return u === 0 ? 0 : 1 + 2.2 * (u - 1) ** 3 + 1.2 * (u - 1) ** 2;
+      };
       const pad = 14;
       const k = Math.min((width - pad * 2) / bounds.width, (height - pad * 2) / bounds.height);
       const ox = (width - bounds.width * k) / 2 - bounds.x * k;
       const oy = (height - bounds.height * k) / 2 - bounds.y * k;
-      // A slow sway, as if the constellation hung in water.
+      // A slight drift, so the graph reads as alive rather than printed.
       const sway = (n: Placed) => ({
         x: ox + n.x * k + Math.sin(t * 0.35 + n.phase) * 1.6,
         y: oy + n.y * k + Math.cos(t * 0.28 + n.phase) * 1.3,
       });
       ctx.globalCompositeOperation = 'lighter';
-      for (const e of scene.edges) {
-        const [a, b] = [sway(e.a), sway(e.b)];
+      scene.edges.forEach((e, index) => {
+        // An edge reaches out from the node known first to the one it brings, arriving with it.
+        const [near, far] = grown.from[index] === 'a' ? [e.a, e.b] : [e.b, e.a];
+        const reach = Math.min(1, Math.max(0, (age - (bornOf(far) - 0.3)) / 0.3));
+        if (reach <= 0) return;
+        const a = sway(near);
+        const full = sway(far);
+        const b = { x: a.x + (full.x - a.x) * reach, y: a.y + (full.y - a.y) * reach };
         const line = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
-        line.addColorStop(0, `rgb(${e.a.hue} / ${e.strong ? 0.34 : 0.16})`);
-        line.addColorStop(1, `rgb(${e.b.hue} / ${e.strong ? 0.34 : 0.16})`);
+        line.addColorStop(0, `rgb(${near.hue} / ${e.strong ? 0.34 : 0.16})`);
+        line.addColorStop(1, `rgb(${far.hue} / ${e.strong ? 0.34 : 0.16})`);
         ctx.strokeStyle = line;
         ctx.lineWidth = e.strong ? 1.4 : 1;
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
         ctx.lineTo(b.x, b.y);
         ctx.stroke();
-        // The pulse: a bead of light running the relation once every few seconds.
+        // The growing tip is bright, like a line being drawn.
+        if (reach < 1) {
+          const tip = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, 5);
+          tip.addColorStop(0, 'rgb(217 243 246 / 0.9)');
+          tip.addColorStop(1, 'rgb(217 243 246 / 0)');
+          ctx.fillStyle = tip;
+          ctx.fillRect(b.x - 5, b.y - 5, 10, 10);
+          return;
+        }
+        // Once grown, a pulse runs each relation now and then: what is known moving along
+        // what joins it.
+        if (age < grown.done + 0.4) return;
         const p = (t / 3.6 + e.phase) % 1;
         const px = a.x + (b.x - a.x) * p;
         const py = a.y + (b.y - a.y) * p;
@@ -101,14 +133,25 @@ export function Constellation({
         bead.addColorStop(1, 'rgb(217 243 246 / 0)');
         ctx.fillStyle = bead;
         ctx.fillRect(px - 6, py - 6, 12, 12);
-      }
+      });
       for (const n of scene.nodes) {
+        const grow = arrived(n);
+        if (grow <= 0) continue;
         const { x, y } = sway(n);
-        const r = n.r * k;
+        const r = n.r * k * grow;
+        // What was learned lately blooms once as it arrives: a ring opening out.
+        const since = age - bornOf(n);
+        if (n.lit && since > 0 && since < 1.2) {
+          ctx.strokeStyle = `rgb(${n.hue} / ${0.6 * (1 - since / 1.2)})`;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(x, y, n.r * k * (1 + since * 2.2), 0, Math.PI * 2);
+          ctx.stroke();
+        }
         const breathe = 0.85 + Math.sin(t * 1.1 + n.phase) * 0.15;
-        const halo = r * (n.lit ? 4.2 : 3) * breathe;
+        const halo = r * (n.lit ? 2.6 : 1.8) * breathe;
         const glow = ctx.createRadialGradient(x, y, r * 0.2, x, y, halo);
-        glow.addColorStop(0, `rgb(${n.hue} / ${n.lit ? 0.55 : 0.32})`);
+        glow.addColorStop(0, `rgb(${n.hue} / ${n.lit ? 0.4 : 0.18})`);
         glow.addColorStop(1, `rgb(${n.hue} / 0)`);
         ctx.fillStyle = glow;
         ctx.fillRect(x - halo, y - halo, halo * 2, halo * 2);
@@ -117,15 +160,10 @@ export function Constellation({
         if (n.concept) ctx.arc(x, y, Math.max(2.5, r * 0.55), 0, Math.PI * 2);
         else ctx.roundRect(x - r * 0.5, y - r * 0.5, r, r, r * 0.3);
         ctx.fill();
-        // A bright core, like a star seen through thin air.
-        ctx.fillStyle = `rgb(240 252 255 / ${n.concept ? 0.8 : 0.45})`;
-        ctx.beginPath();
-        ctx.arc(x, y, Math.max(1, r * 0.16), 0, Math.PI * 2);
-        ctx.fill();
       }
       ctx.globalCompositeOperation = 'source-over';
     },
     [scene],
   );
-  return <canvas ref={canvas} className="constellation" aria-hidden="true" />;
+  return <canvas ref={canvas} className="graph-glance" aria-hidden="true" />;
 }

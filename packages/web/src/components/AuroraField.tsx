@@ -48,35 +48,12 @@ function paint({ ctx, width, height, t }: Frame) {
     ctx.fillRect(-r, -r, r * 2, r * 2);
     ctx.restore();
   }
-  // A floor of light in perspective, far below: lines running to one vanishing point,
-  // and rows closing up toward the horizon, sliding slowly toward the reader.
-  const horizon = height * 0.62;
-  const vanishX = width * 0.5;
-  ctx.lineWidth = 1;
-  for (let i = -14; i <= 14; i++) {
-    const x = vanishX + i * width * 0.09;
-    const fadeOut = 1 - Math.abs(i) / 15;
-    ctx.strokeStyle = `rgb(184 202 209 / ${0.035 * fadeOut})`;
-    ctx.beginPath();
-    ctx.moveTo(vanishX, horizon);
-    ctx.lineTo(x + (x - vanishX) * 2.2, height);
-    ctx.stroke();
-  }
-  const slide = (t / 9) % 1;
-  for (let row = 0; row < 12; row++) {
-    const k = (row + slide) / 12;
-    const y = horizon + (height - horizon) * k * k;
-    ctx.strokeStyle = `rgb(184 202 209 / ${0.04 * k})`;
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(width, y);
-    ctx.stroke();
-  }
 }
 
 /**
- * The app's backdrop: soft lights drifting over the deep slate, and a floor of light in
- * perspective. Decoration only (aria-hidden); still for a reader who asks for less motion.
+ * The app's backdrop: soft lights drifting over the deep slate, slowly enough to be felt
+ * rather than seen. Decoration only (aria-hidden); still for a reader who asks for less
+ * motion.
  */
 export function AuroraField() {
   const canvas = useAmbient(paint);

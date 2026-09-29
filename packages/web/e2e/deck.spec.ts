@@ -17,7 +17,8 @@ test.afterEach(async ({ request }) => {
   expect(gone.ok()).toBe(true);
 });
 
-const knowledgeCard = (page: Page) => page.getByRole('button', { name: '지식', exact: true });
+const knowledgeCard = (page: Page) =>
+  page.getByRole('button', { name: '지식 그래프 보기', exact: true });
 
 /** Tab until the focus is on `target`, as a keyboard user would. */
 async function tabTo(page: Page, target: ReturnType<Page['getByRole']>) {
@@ -28,50 +29,40 @@ async function tabTo(page: Page, target: ReturnType<Page['getByRole']>) {
   throw new Error('never reached by Tab');
 }
 
-test('the deck is drilled into from the keyboard alone, one step back at a time', async ({
+const growthCard = (page: Page) => page.getByRole('button', { name: '지식의 흐름', exact: true });
+
+test('the knowledge card opens the knowledge graph itself, with nothing on the way', async ({
   page,
 }) => {
   await page.goto(`/projects/${id}`);
   await tabTo(page, knowledgeCard(page));
   await page.keyboard.press('Enter');
-
-  const popover = page.getByRole('dialog', { name: '지식' });
-  await expect(popover).toBeFocused();
-  await tabTo(page, popover.getByRole('button', { name: /Customer/ }));
-  await page.keyboard.press('Enter');
-
-  const panel = page.getByRole('dialog', { name: 'Customer' });
-  await expect(panel).toBeFocused();
-  await expect(
-    panel.getByRole('list', { name: '이 개념이 기록된 곳' }).getByRole('listitem'),
-  ).toHaveCount(3);
-  // Tab stays in the panel.
-  for (let i = 0; i < 6; i++) await page.keyboard.press('Tab');
-  await expect(panel.locator(':focus')).toHaveCount(1);
-
-  await page.keyboard.press('Escape');
-  await expect(panel).toHaveCount(0);
-  await expect(popover.getByRole('button', { name: /Customer/ })).toBeFocused();
-
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(knowledgeCard(page)).toBeFocused();
+  await expect(page.getByRole('dialog', { name: '지식 그래프' })).toBeVisible();
+  await expect(page).toHaveURL(/open=knowledge/);
 });
 
-test('with less motion the steps are the same, nothing flows, and the backdrop is still', async ({
-  page,
-}) => {
+test('how the knowledge grew opens the graph on its newest version', async ({ page }) => {
+  await page.goto(`/projects/${id}`);
+  await tabTo(page, growthCard(page));
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog', { name: '지식 그래프' })).toBeVisible();
+  await expect(page).toHaveURL(/version=12/);
+});
+
+test('what waits for a person is listed in its card, each opened from there', async ({ page }) => {
+  await page.goto(`/projects/${id}`);
+  const check = page.getByRole('region', { name: /확인할 것/ });
+  const items = check.getByRole('button');
+  await expect(items.first()).toBeVisible();
+  await tabTo(page, items.first());
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog', { name: '지식 그래프' })).toBeVisible();
+});
+
+test('with less motion the backdrop is still', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(`/projects/${id}`);
-  await knowledgeCard(page).click();
-  await page
-    .getByRole('dialog', { name: '지식' })
-    .getByRole('button', { name: /Customer/ })
-    .click();
-  const panel = page.getByRole('dialog', { name: 'Customer' });
-  await expect(panel).toBeVisible();
-  await expect(panel.locator('.link-web-bead').first()).toBeHidden();
-  // A still frame: the backdrop is not redrawn.
+  await expect(knowledgeCard(page)).toBeVisible();
   const frames = await page.evaluate(
     () =>
       new Promise<number>((done) => {
@@ -81,29 +72,17 @@ test('with less motion the steps are the same, nothing flows, and the backdrop i
       }),
   );
   expect(frames).toBe(0);
-  await page.keyboard.press('Escape');
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
-test('axe finds nothing serious on the deck, its popover or its panel', async ({ page }) => {
+test('axe finds nothing serious on the deck', async ({ page }) => {
   await page.goto(`/projects/${id}`);
-  const scan = async () =>
-    (await new AxeBuilder({ page }).include('.knowledge-deck, .drill-layer').analyze()).violations
-      .filter((v) => v.impact === 'serious' || v.impact === 'critical')
-      .map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
   await expect(knowledgeCard(page)).toBeVisible();
-  expect(await scan()).toEqual([]);
-  await knowledgeCard(page).click();
-  await expect(page.getByRole('dialog', { name: '지식' })).toBeVisible();
-  expect(await scan()).toEqual([]);
-  await page
-    .getByRole('dialog', { name: '지식' })
-    .getByRole('button', { name: /Customer/ })
-    .click();
-  await expect(page.getByRole('dialog', { name: 'Customer' })).toBeVisible();
-  await page.waitForTimeout(600);
-  expect(await scan()).toEqual([]);
+  const violations = (
+    await new AxeBuilder({ page }).include('.knowledge-deck').analyze()
+  ).violations
+    .filter((v) => v.impact === 'serious' || v.impact === 'critical')
+    .map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
+  expect(violations).toEqual([]);
 });
 
 test('the open conversation and what is being written survive leaving the page and coming back', async ({
