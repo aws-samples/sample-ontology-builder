@@ -15,6 +15,8 @@ import {
 import { HttpOrigin, S3BucketOrigin } from 'aws-cdk-lib/aws-cloudfront-origins';
 import { AccountRecovery, OAuthScope, UserPool } from 'aws-cdk-lib/aws-cognito';
 import type { ITableV2 } from 'aws-cdk-lib/aws-dynamodb';
+import { Rule, RuleTargetInput, Schedule } from 'aws-cdk-lib/aws-events';
+import { LambdaFunction } from 'aws-cdk-lib/aws-events-targets';
 import { Effect, Policy, PolicyStatement, Role } from 'aws-cdk-lib/aws-iam';
 import {
   Architecture,
@@ -211,6 +213,18 @@ export class AppStack extends Stack {
       // Questions arrive as async invocations; the worker records its own failures, and a
       // retry would run the question's query again.
       retryAttempts: 0,
+    });
+    // Projects their owner deleted whose erasure did not end (its start lost, or it
+    // stopped): erased again by the worker's sweep (project_deletion.redrive), which
+    // says what it would erase until KNORIA_ERASE_REDRIVE turns it on.
+    new Rule(this, 'EraseRedrive', {
+      schedule: Schedule.rate(Duration.minutes(30)),
+      targets: [
+        new LambdaFunction(worker, {
+          event: RuleTargetInput.fromObject({ action: 'redrive_erasures' }),
+          retryAttempts: 0,
+        }),
+      ],
     });
     const stage = (
       id: string,

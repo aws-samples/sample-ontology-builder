@@ -41,7 +41,9 @@ class ProjectRepository(Protocol):
     def add_member(self, project_id: str, sub: str, role: Role) -> None: ...
 
     def close(self, project_id: str) -> None:
-        """No one is a member any longer: the project leaves every list, before it is erased."""
+        """Its owner deleted it: marked closed first (then no one reaches it, whatever
+        membership is left), then no one is a member. It leaves every list, before it is
+        erased; a close stopped between the two is still closed, and re-driven."""
 
     def closed(self, project_id: str) -> bool:
         """Its owner deleted it (close ran): what it made may be erased."""
@@ -73,17 +75,18 @@ class InMemoryProjectRepository:
         self._projects: dict[str, Project] = {}
         self._roles: dict[tuple[str, str], Role] = {}
         self._scopes: dict[tuple[str, str], DataScope] = {}
-        self._closed: set[str] = set()
+        # When each was closed.
+        self._closed: dict[str, datetime] = {}
 
     def create(self, project: Project, owner_sub: str) -> None:
         self._projects[project.id] = project
         self._roles[(project.id, owner_sub)] = Role.OWNER
 
     def get(self, project_id: str) -> Project | None:
-        return self._projects.get(project_id)
+        return None if project_id in self._closed else self._projects.get(project_id)
 
     def rename(self, project_id: str, name: str, description: str, at: datetime) -> Project | None:
-        project = self._projects.get(project_id)
+        project = self.get(project_id)
         if project is None:
             return None
         renamed = replace(project, name=name, description=description, updated_at=at)
@@ -94,25 +97,29 @@ class InMemoryProjectRepository:
         self._roles[(project_id, sub)] = role
 
     def close(self, project_id: str) -> None:
+        self._closed.setdefault(project_id, datetime.now(UTC))
         for key in [k for k in self._roles if k[0] == project_id]:
             self._roles.pop(key)
             self._scopes.pop(key, None)
-        self._closed.add(project_id)
 
     def closed(self, project_id: str) -> bool:
         return project_id in self._closed
+
+    def closed_since(self) -> dict[str, datetime]:
+        """Each closed project, and when it was closed."""
+        return dict(self._closed)
 
     def reopen(self, project_id: str, members: list[Member]) -> None:
         for member in members:
             self.add_member(project_id, member.sub, member.role)
             if member.scope != EVERYTHING:
                 self._scopes[(project_id, member.sub)] = member.scope
-        self._closed.discard(project_id)
+        self._closed.pop(project_id, None)
 
     def forget(self, project_id: str) -> None:
         self.close(project_id)
         self._projects.pop(project_id, None)
-        self._closed.discard(project_id)
+        self._closed.pop(project_id, None)
 
     def role_of(self, project_id: str, sub: str) -> Role | None:
         return self._roles.get((project_id, sub))
@@ -121,7 +128,7 @@ class InMemoryProjectRepository:
         return [
             (self._projects[project_id], role)
             for (project_id, member), role in self._roles.items()
-            if member == sub
+            if member == sub and project_id not in self._closed
         ]
 
     def members(self, project_id: str) -> list[Member]:
@@ -226,7 +233,8 @@ class DynamoProjectRepository:
 
     def get(self, project_id: str) -> Project | None:
         item = self._table.get_item(Key=_project_key(project_id)).get("Item")
-        return _to_project(item) if item else None
+        # A project its owner deleted is none, whatever membership a stopped close left.
+        return _to_project(item) if item and "deleting_at" not in item else None
 
     def rename(self, project_id: str, name: str, description: str, at: datetime) -> Project | None:
         try:
@@ -250,14 +258,16 @@ class DynamoProjectRepository:
         self._table.put_item(Item=_member_item(project_id, sub, role))
 
     def close(self, project_id: str) -> None:
+        # Marked first: stopped before the members are gone, it is closed all the same.
+        self._table.update_item(
+            Key=_project_key(project_id),
+            UpdateExpression="SET deleting_at = if_not_exists(deleting_at, :at)",
+            ExpressionAttributeValues={":at": datetime.now(UTC).isoformat()},
+            ConditionExpression="attribute_exists(PK)",
+        )
         with self._table.batch_writer() as batch:
             for member in self.members(project_id):
                 batch.delete_item(Key=_member_key(project_id, member.sub))
-        self._table.update_item(
-            Key=_project_key(project_id),
-            UpdateExpression="SET deleting_at = :at",
-            ExpressionAttributeValues={":at": datetime.now(UTC).isoformat()},
-        )
 
     def closed(self, project_id: str) -> bool:
         item = self._table.get_item(Key=_project_key(project_id), ConsistentRead=True).get("Item")
@@ -357,7 +367,9 @@ class DynamoProjectRepository:
             for attempt in range(8):
                 response = self._resource.batch_get_item(RequestItems=pending)
                 projects += [
-                    _to_project(i) for i in response["Responses"].get(self._table.name, [])
+                    _to_project(i)
+                    for i in response["Responses"].get(self._table.name, [])
+                    if "deleting_at" not in i  # deleted by its owner: in no list
                 ]
                 pending = response.get("UnprocessedKeys") or {}
                 if not pending:
