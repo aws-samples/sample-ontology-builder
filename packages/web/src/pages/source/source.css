@@ -2887,3 +2887,25 @@
 .graph-concept:not(.lit) .graph-ring {
   opacity: 0.35;
 }
+
+/* The table map grows the same way: tables out of the blur, joins drawn from the table
+   known first. */
+.map-node {
+  animation: graph-arrive 0.6s var(--ease-out) both;
+  animation-delay: var(--born, 0s);
+}
+
+.map-join:not(.partial) .map-join-line {
+  stroke-dasharray: 1;
+  animation: graph-draw 0.45s var(--ease-out) both;
+  animation-delay: calc(var(--born, 0s) - 0.3s);
+}
+
+.map-join[data-from='b']:not(.partial) .map-join-line {
+  animation-name: graph-draw-back;
+}
+
+.map-join.partial .map-join-line {
+  animation: graph-arrive 0.6s var(--ease-out) both;
+  animation-delay: var(--born, 0s);
+}
