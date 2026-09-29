@@ -430,6 +430,7 @@ def _answer(notes: list[Any]) -> Any:
         sql="SELECT 1",
         sql_pretty="SELECT\n  1",
         columns=["국가", "매출"],
+        column_types=["varchar", "decimal(38,2)"],
         rows=[["KR", "1000"], ["JP", None]],
         notes=notes,
         knowledge_version=2,
@@ -551,7 +552,13 @@ def _write() -> dict[str, Any]:
             answer=_answer(notes),
             applied_answer=KnowledgeAdded(term="주요 국가", meaning="한국과 일본", version=2),
             remembered=[0],
-            ontop=OntopRun(status="not_answerable", message="매핑에 없음"),
+            ontop=OntopRun(
+                status="answered",
+                sql="SELECT 1",
+                columns=["국가", "매출"],
+                column_types=["varchar", "decimal(38,2)"],
+                rows=[["KR", "1000"]],
+            ),
         )
     )
     questions.put(
@@ -567,6 +574,7 @@ def _write() -> dict[str, Any]:
                 update={
                     "engine": "direct",
                     "columns": ["유저", "일", "매출", "게임", "채널"],
+                    "column_types": ["varchar", "date", "bigint", "varchar", ""],
                     "rows": [
                         [f"user-{i:08d}", "2026-09-01", str(i * 1234567), "게임", None]
                         for i in range(LARGE_ROWS)

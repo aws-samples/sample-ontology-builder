@@ -28,9 +28,10 @@ from knoria_core.knowledge.sql import (
     metric_sql,
     newest_partition,
     row_rules,
+    with_row_rules,
 )
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
-from knoria_core.query.path import PathAnswer
+from knoria_core.query.path import PathAnswer, types_for
 from knoria_core.query.tooluse import decoded
 from knoria_core.sqltree import Names, render
 from knoria_core.untrusted import BLOCK
@@ -104,6 +105,8 @@ def _partition(table: TableKnowledge) -> dict[str, Any] | None:
 
 def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
     """What the model writes SQL over: every table it may read, and their rules."""
+    # Every metric's SQL below reads its table's rules: worked out once, not per metric.
+    snapshot = with_row_rules(snapshot)
     tables = []
     for table in snapshot.tables:
         if row_rules(snapshot, table).hidden:
@@ -333,6 +336,7 @@ def answer_directly(
                 status="answered",
                 sql=pretty,
                 columns=found.columns,
+                column_types=types_for(found.columns, found.types),
                 rows=found.rows,
                 notes=[
                     *([written.reason] if written.reason else []),

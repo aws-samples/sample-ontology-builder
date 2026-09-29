@@ -52,6 +52,7 @@ from knoria_core.analysis.interpret import InterpretationResult, bedrock_invoke,
 from knoria_core.analysis.lag import measure_lags
 from knoria_core.analysis.link import Axis, Markers, Relationship, discover
 from knoria_core.analysis.profile import ScanMeter, TableProfile, partition_filter, profile_table
+from knoria_core.bedrock import model_client
 from knoria_core.knowledge.assemble import assemble
 from knoria_core.knowledge.edit import replay
 from knoria_core.knowledge.merge import replace_source
@@ -117,10 +118,7 @@ def interpret_with_bedrock(
 @cache
 def _bedrock() -> Any:
     # Every table is interpreted at once; a throttled call waits and tries again.
-    return boto3.client(
-        "bedrock-runtime",
-        config=Config(retries={"mode": "adaptive", "max_attempts": 10}, read_timeout=300),
-    )
+    return model_client(Config(retries={"mode": "adaptive", "max_attempts": 10}, read_timeout=300))
 
 
 def source_query(

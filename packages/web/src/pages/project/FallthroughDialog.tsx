@@ -3,6 +3,7 @@ import { Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Dialog } from '../../components/Dialog';
 import { fallthroughsApi, type PassedOnGroup } from '../../lib/fallthroughs';
+import { keys } from '../../lib/query-keys';
 
 /**
  * The questions the QuerySpec passed on to Ontop or to SQL the model wrote, gathered by
@@ -20,7 +21,7 @@ export function FallthroughDialog({
 }) {
   const { t } = useTranslation('project');
   const found = useQuery({
-    queryKey: ['fallthroughs', projectId, 'merged'],
+    queryKey: keys.fallthroughs(projectId, 'merged'),
     queryFn: () => fallthroughsApi.report(projectId, true),
     enabled: open,
   });

@@ -12,6 +12,7 @@ import {
   type CsvTableSpec,
   type Source,
 } from '../../lib/sources';
+import { keys } from '../../lib/query-keys';
 
 const TYPES: ColumnType[] = ['string', 'bigint', 'double', 'date', 'timestamp', 'boolean'];
 
@@ -98,7 +99,7 @@ export function CsvUploadDialog({
         : csvApi.createSource(projectId, name.trim(), tables);
     },
     onSuccess: async (saved) => {
-      await queryClient.invalidateQueries({ queryKey: ['sources', projectId] });
+      await queryClient.invalidateQueries({ queryKey: keys.sources(projectId) });
       close();
       onSaved?.(saved.id);
     },

@@ -245,3 +245,85 @@ test("the steward's markdown makes the browser fetch nothing it names", async ({
   await page.waitForTimeout(500);
   expect(outside).toEqual([]);
 });
+
+test('the desk writes keys as they came, and its CSV is one no spreadsheet runs', async ({
+  page,
+}) => {
+  await projectWith(
+    page,
+    answered({
+      spec: {
+        measures: [{ metric: null, label: 'amount', divide_by: null }],
+        dimensions: [
+          { table: 'db.items', column: 'month_key', label: 'month_key', time_grain: null },
+          { table: 'db.items', column: 'store', label: 'store', time_grain: null },
+        ],
+        period: null,
+        reason: '',
+      },
+      columns: ['month_key', 'store', 'amount'],
+      rows: [
+        ['202606', '001', '1234567'],
+        ['202607', '=cmd()', '-5'],
+      ],
+    }),
+  );
+  const desk = page.getByRole('complementary', { name: '답 작업대' });
+  const table = desk.getByRole('table');
+  await expect(table.getByRole('cell', { name: '202606', exact: true })).toBeVisible();
+  await expect(table.getByRole('cell', { name: '001', exact: true })).toBeVisible();
+  await expect(table.getByRole('cell', { name: '1,234,567', exact: true })).toBeVisible();
+  await expect(table.getByText('202,606')).toHaveCount(0);
+
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    desk.getByRole('button', { name: 'CSV 받기 (Excel)' }).click(),
+  ]);
+  const bytes = await (await download.createReadStream()).toArray();
+  const csv = Buffer.concat(bytes).toString('utf-8');
+  expect(csv.split('\n')).toEqual([
+    '﻿month_key,store,amount',
+    '202606,001,1234567',
+    "202607,'=cmd(),-5",
+  ]);
+});
+
+test('a question asked back is answered from the keyboard with the option reached', async ({
+  page,
+}) => {
+  const replies: unknown[] = [];
+  await page.route('**/api/projects/*/questions/q1/reply', (route) => {
+    replies.push(route.request().postDataJSON());
+    return route.fulfill({ status: 202, json: { ...asking, id: 'q2', status: 'running' } });
+  });
+  const asking = {
+    ...answered({}),
+    status: 'needs_clarification',
+    answer: {
+      ...answered({}).answer,
+      status: 'needs_clarification',
+      spec: null,
+      columns: [],
+      rows: [],
+      clarification: {
+        kind: 'term',
+        term: 'active',
+        question: 'Which members are active?',
+        options: [
+          { label: 'signed in', description: '', meaning: 'login', refers: [] },
+          { label: 'paid', description: '', meaning: 'paid', refers: [] },
+          { label: 'visited', description: '', meaning: 'visit', refers: [] },
+        ],
+      },
+    },
+  };
+  await projectWith(page, asking);
+  const options = page.getByRole('radiogroup', { name: 'Which members are active?' });
+  await options.getByRole('radio', { name: /signed in/ }).click();
+  // Moved on from the one checked, Enter sends the one reached.
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await expect(options.getByRole('radio', { name: /visited/ })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => replies).toEqual([{ option: 2, remember: false }]);
+});

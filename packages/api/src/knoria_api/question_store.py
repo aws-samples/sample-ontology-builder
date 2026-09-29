@@ -6,15 +6,16 @@ import json
 import logging
 import time
 from datetime import datetime
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, Self
 
 import boto3
 from boto3.dynamodb.conditions import Attr, Key
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from knoria_api.artifacts import ArtifactStore
 from knoria_core.knowledge.model import STORED
 from knoria_core.query.answer import Answer
+from knoria_core.query.path import parallel_types
 
 log = logging.getLogger(__name__)
 
@@ -66,6 +67,8 @@ class OntopRun(BaseModel):
     sparql: str = ""
     sql: str = ""
     columns: list[str] = []
+    # Each column's type as the engine said it, as an answer's (Answer.column_types).
+    column_types: list[str] = []
     rows: list[list[str | None]] = []
     message: str = ""
     # When it was asked for: past its deadline unanswered, it failed (deadlines.py).
@@ -75,6 +78,11 @@ class OntopRun(BaseModel):
     # Whether its result equals the QuerySpec answer's, compared as in the evaluation.
     same_as_answer: bool | None = None
     elapsed_ms: int = 0
+
+    @model_validator(mode="after")
+    def _types_parallel(self) -> Self:
+        parallel_types(self.columns, self.column_types)
+        return self
 
 
 class Question(BaseModel):

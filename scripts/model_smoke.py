@@ -498,9 +498,14 @@ def main() -> int:
         default=os.environ.get("KNORIA_LLM_MODEL_ID", "global.anthropic.claude-sonnet-5"),
     )
     args = parser.parse_args()
+    from model_account import as_profile
+
+    from knoria_core.bedrock import model_client
+
+    as_profile()
     started = time.monotonic()
     session = boto3.Session()
-    client = session.client("bedrock-runtime")
+    client = model_client(session=session)
     with ThreadPoolExecutor(max_workers=8) as pool:
         replays = [pool.submit(replay, p, args.model, client) for p in paths(args.model)]
         turn = pool.submit(steward_turn, args.model, session.region_name)

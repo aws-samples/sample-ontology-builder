@@ -178,3 +178,33 @@
     max-width: 45vw;
   }
 }
+
+/* No page for the address, or a page that failed while drawing */
+.route-state {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  max-width: 480px;
+  margin: 12vh auto 0;
+  padding: 0 24px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.route-state h1 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 20px;
+}
+
+.route-state p {
+  margin: 0;
+  line-height: 1.6;
+}
+
+.route-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}

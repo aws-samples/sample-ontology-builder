@@ -1182,6 +1182,11 @@ export interface components {
              */
             columns: string[];
             /**
+             * Column Types
+             * @default []
+             */
+            column_types: string[];
+            /**
              * Rows
              * @default []
              */
@@ -3392,6 +3397,11 @@ export interface components {
              * @default []
              */
             columns: string[];
+            /**
+             * Column Types
+             * @default []
+             */
+            column_types: string[];
             /**
              * Rows
              * @default []
