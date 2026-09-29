@@ -498,7 +498,9 @@ def resolve(args: argparse.Namespace) -> int:
             "tags": case.get("tags", []),
             **({"as_of": case["as_of"]} if case.get("as_of") else {}),
         }
-        if case_id in agreed:
+        # A ruling stands over an agreement: two writers can agree on a gold the
+        # definitions rule out (a percentile at the default accuracy).
+        if case_id in agreed and case_id not in rulings:
             line = {**base, "gold_sql": agreed[case_id]["gold_sql"], "gold_by": "derived:2-blind"}
             line["notes"] = agreed[case_id]["notes"]
             gold.append(line)
