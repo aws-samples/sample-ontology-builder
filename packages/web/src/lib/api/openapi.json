@@ -7644,6 +7644,14 @@
       "title": "Shared Domains",
       "default": []
      },
+     "unconfirmed_pairs": {
+      "items": {
+       "$ref": "#/components/schemas/UnconfirmedPair"
+      },
+      "type": "array",
+      "title": "Unconfirmed Pairs",
+      "default": []
+     },
      "code_domains": {
       "items": {
        "$ref": "#/components/schemas/CodeDomain"
@@ -10921,6 +10929,56 @@
      "external_id"
     ],
     "title": "Trust"
+   },
+   "UnconfirmedPair": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "table": {
+      "type": "string",
+      "title": "Table"
+     },
+     "column": {
+      "type": "string",
+      "title": "Column"
+     },
+     "other_table": {
+      "type": "string",
+      "title": "Other Table"
+     },
+     "other_column": {
+      "type": "string",
+      "title": "Other Column"
+     },
+     "shared": {
+      "type": "integer",
+      "title": "Shared"
+     },
+     "overlap": {
+      "type": "number",
+      "title": "Overlap"
+     },
+     "reason": {
+      "type": "string",
+      "title": "Reason"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "id",
+     "table",
+     "column",
+     "other_table",
+     "other_column",
+     "shared",
+     "overlap",
+     "reason"
+    ],
+    "title": "UnconfirmedPair",
+    "description": "Two columns holding the same values that nothing else ties (link.UNCONFIRMED):\ntwo tables numbering their own rows, or a detail table and its entity; the values\ncannot say which. Neither a join nor an axis until the steward confirms it."
    },
    "UploadRequest": {
     "properties": {

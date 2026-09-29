@@ -150,6 +150,7 @@ def _snapshot() -> Any:
         TableKnowledge,
         TermKnowledge,
         TermRef,
+        UnconfirmedPair,
     )
 
     def column(name: str, type_: str, role: str, **more: Any) -> ColumnKnowledge:
@@ -297,6 +298,19 @@ def _snapshot() -> Any:
                 other_column="channel",
                 shared=2,
                 overlap=1.0,
+            )
+        ],
+        # Two tables' own row numbers holding the same values: not published.
+        unconfirmed_pairs=[
+            UnconfirmedPair(
+                id="payments.id~users.id",
+                table="game.payments",
+                column="id",
+                other_table="game.users",
+                other_column="id",
+                shared=40,
+                overlap=1.0,
+                reason="link.dense_keys",
             )
         ],
         code_domains=[

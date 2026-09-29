@@ -123,6 +123,10 @@ def replace_source(
                 d for d in active.shared_domains if keeps(d.table) and keeps(d.other_table)
             ]
             + fresh.shared_domains,
+            "unconfirmed_pairs": [
+                d for d in active.unconfirmed_pairs if keeps(d.table) and keeps(d.other_table)
+            ]
+            + fresh.unconfirmed_pairs,
             "code_domains": [d for d in active.code_domains if keeps(d.table)] + fresh.code_domains,
             "concepts": sorted(concepts.values(), key=lambda c: c.name),
             "metrics": metrics,
