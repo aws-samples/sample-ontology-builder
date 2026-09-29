@@ -53,6 +53,10 @@ class AnalysisRun(BaseModel):
     # People's edits the re-analysis could not apply again (their table or metric is
     # gone), each with why: kept for them to see, not dropped.
     skipped_edits: list[str] = []
+    # What of its tables the engine turned away, by kind (metrics, key, unique_sets,
+    # partition_lag, exclusions): held from the previous version, counted again at the
+    # next analysis (verify.carry_unverified).
+    unverified: dict[str, int] = {}
     # Its knowledge is published as a candidate, not made active (knowledge_store).
     candidate: bool = False
     started_at: datetime

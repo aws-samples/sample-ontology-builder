@@ -8,6 +8,10 @@ Each table's row key (the grain the model stated, plus the temporal partition
 keys) is counted on the newest partition: rows against distinct keys. So are the
 columns said to identify a concept, when they are not the key: counted unique, the
 table's rows are that concept's instances.
+
+A check the engine turned away (athena QueryFailed.transient, after retrying) is no
+verdict: the metric or the table says it as `unverified`, and carry_unverified holds the
+previous version's finding for it until the next analysis counts it.
 """
 
 import re
@@ -33,6 +37,10 @@ from knoria_core.sqltree import all_of, render
 from knoria_core.sqltree import table as table_ref
 
 _UNSEEN = re.compile(r"^(?P<column>\w+)에 없는 값 '(?P<value>.*)'$")
+# The problem a metric with no verdict and none held for it shows, a release that reads
+# no `unverified` included: a code, "verify.unverified: <the engine's reason>", said in
+# the reader's language by the web (lib/problems.ts).
+UNVERIFIED = "verify.unverified"
 
 
 def plans_once(query: Callable[[str], QueryResult]) -> Callable[[str], QueryResult]:
@@ -72,6 +80,7 @@ def _verify(
     snapshot: KnowledgeSnapshot, metric: MetricKnowledge, query: Callable[[str], QueryResult]
 ) -> MetricKnowledge:
     problems: list[str] = []
+    unverified: list[str] = []
     for problem in metric.problems:
         unseen = _UNSEEN.match(problem)
         if not unseen:
@@ -87,7 +96,10 @@ def _verify(
         try:
             found = int(query(sql).rows[0][0] or 0)
         except QueryFailed as error:
-            problems.append(f"값 확인 실패: {error}"[:300])
+            if error.transient:
+                unverified.append(str(error))
+            else:
+                problems.append(f"값 확인 실패: {error}"[:300])
             continue
         if found == 0:
             problems.append(f"{unseen['column']} = '{unseen['value']}'인 행이 최신 파티션에 없음")
@@ -98,10 +110,32 @@ def _verify(
     except LiteralError as error:
         problems.append(f"필터 값이 컬럼 타입과 맞지 않음: {error}")
     except QueryFailed as error:
-        problems.append(f"SQL 계획 실패: {error}"[:300])
+        if error.transient:
+            unverified.append(str(error))
+        else:
+            problems.append(f"SQL 계획 실패: {error}"[:300])
+    if problems or not unverified:
+        # A definite problem is the verdict whatever was turned away beside it.
+        return metric.model_copy(
+            update={
+                "problems": problems,
+                "status": "invalid" if problems else "valid",
+                "unverified": None,
+            }
+        )
+    reason = "; ".join(unverified)[:300]
     return metric.model_copy(
-        update={"problems": problems, "status": "invalid" if problems else "valid"}
+        update={"problems": [f"{UNVERIFIED}: {reason}"], "status": "invalid", "unverified": reason}
     )
+
+
+def _turned_away(
+    table: TableKnowledge, part: str, error: QueryFailed | None
+) -> dict[str, dict[str, str]]:
+    """The update saying `part` of `table` was not counted, the engine turning it away."""
+    if error is None:
+        return {}
+    return {"unverified": {**table.unverified, part: str(error)[:300]}}
 
 
 def row_key(table: TableKnowledge) -> list[str]:
@@ -124,7 +158,9 @@ def _unique(table: TableKnowledge, key: list[str], query: Callable[[str], QueryR
     sql = render(counting.where(where) if where is not None else counting)
     try:
         rows, distinct = (int(v or 0) for v in query(sql).rows[0])
-    except QueryFailed:
+    except QueryFailed as error:
+        if error.transient:
+            raise  # not counted: no verdict
         return False
     return rows == distinct > 0
 
@@ -136,17 +172,27 @@ def _verify_key(table: TableKnowledge, query: Callable[[str], QueryResult]) -> T
     if not key or key == table.temporal_partition_keys:
         return table.model_copy(update={"key_columns": key, "key_verified": False})
     extra = [c.name for c in table.columns if c.role == "identifier" and c.name not in key]
+    away = None
     for candidate in [key, *([*key, c] for c in extra[: MAX_KEY_TRIES - 1])]:
-        if _unique(table, candidate, query):
-            return table.model_copy(update={"key_columns": candidate, "key_verified": True})
-    return table.model_copy(update={"key_columns": key, "key_verified": False})
+        try:
+            if _unique(table, candidate, query):
+                return table.model_copy(update={"key_columns": candidate, "key_verified": True})
+        except QueryFailed as error:
+            away = error
+    return table.model_copy(
+        update={"key_columns": key, "key_verified": False, **_turned_away(table, "key", away)}
+    )
 
 
 def _excluded_rows(table: TableKnowledge, column: str, value: str, query) -> int | None:
     try:
         sql = _count(table, [condition(table, column, "=", value), *newest_partition(table)])
         return int(query(sql).rows[0][0] or 0)
-    except QueryFailed, LiteralError:
+    except QueryFailed as error:
+        if error.transient:
+            raise  # not counted: no verdict
+        return None
+    except LiteralError:
         return None
 
 
@@ -166,7 +212,13 @@ def _count_excluded(table: TableKnowledge, query: Callable[[str], QueryResult]) 
             columns.append(column)
             continue
         # A reference table names things; its rows are not figures to leave out.
-        rows = None if reference else _excluded_rows(table, column.name, value, query)
+        try:
+            rows = None if reference else _excluded_rows(table, column.name, value, query)
+        except QueryFailed as error:
+            # Not counted: a proposal, as one too wide is, unless the previous version
+            # applied it (carry_unverified).
+            table = table.model_copy(update=_turned_away(table, f"exclusion:{column.name}", error))
+            rows = None
         share = rows / table.rows if rows is not None and table.rows else None
         if reference or rows is None or (share is not None and share > MAX_EXCLUDED_SHARE):
             column = column.model_copy(
@@ -244,7 +296,11 @@ def verify_changed(
             # Its words changed (a label, synonyms, a description), not what it computes:
             # the analysis planned this SQL already, and its verdict stands.
             return metric.model_copy(
-                update={"status": verified.status, "problems": verified.problems}
+                update={
+                    "status": verified.status,
+                    "problems": verified.problems,
+                    "unverified": verified.unverified,
+                }
             )
         return _verify(snapshot, metric, query)
 
@@ -268,21 +324,112 @@ def verify_identities(
     tables = {t.id: t for t in snapshot.tables}
     candidates = uniqueness_candidates(snapshot)
 
-    def unique(candidate: tuple[str, list[str]]) -> bool:
+    def unique(candidate: tuple[str, list[str]]) -> bool | QueryFailed:
         table = tables[candidate[0]]
-        return _unique(table, [*table.temporal_partition_keys, *candidate[1]], query)
+        try:
+            return _unique(table, [*table.temporal_partition_keys, *candidate[1]], query)
+        except QueryFailed as error:
+            return error
 
     with ThreadPoolExecutor(max_workers=6) as pool:
         found = list(pool.map(unique, candidates))
     unique_sets: dict[str, list[list[str]]] = {}
+    away: dict[str, QueryFailed] = {}
     for (table_id, columns), is_unique in zip(candidates, found, strict=True):
-        if is_unique:
+        if isinstance(is_unique, QueryFailed):
+            away[table_id] = is_unique
+        elif is_unique:
             unique_sets.setdefault(table_id, []).append(columns)
     return snapshot.model_copy(
         update={
             "tables": [
-                t.model_copy(update={"unique_sets": unique_sets.get(t.id, [])})
+                t.model_copy(
+                    update={
+                        "unique_sets": unique_sets.get(t.id, []),
+                        **_turned_away(t, "unique_sets", away.get(t.id)),
+                    }
+                )
                 for t in snapshot.tables
             ]
         }
     )
+
+
+def carry_unverified(
+    snapshot: KnowledgeSnapshot, previous: KnowledgeSnapshot | None
+) -> KnowledgeSnapshot:
+    """What this analysis could not count (unverified) holds what `previous` found for it:
+    a metric the verdict of the same SQL (as verify_changed reads alike); a table its key,
+    its unique sets and its date lags, over columns it still has; an exclusion the value
+    it applied. With none to hold (a new metric, a first analysis, the SQL changed) the
+    metric stays invalid saying why, the key unverified, the exclusion a proposal. What
+    was held still says `unverified`, and the next analysis counts it again."""
+    if previous is None:
+        return snapshot
+    metrics_before = {m.id: m for m in previous.metrics}
+    tables_before = {t.id: t for t in previous.tables}
+
+    def metric(m: MetricKnowledge) -> MetricKnowledge:
+        before = metrics_before.get(m.id)
+        if m.unverified is None or before is None:
+            return m
+        if not _computes_alike(snapshot, m, previous, before):
+            return m
+        return m.model_copy(update={"status": before.status, "problems": before.problems})
+
+    def table(t: TableKnowledge) -> TableKnowledge:
+        before = tables_before.get(t.id)
+        if not t.unverified or before is None:
+            return t
+        names = {c.name for c in t.columns}
+        update: dict[str, object] = {}
+        if "key" in t.unverified and set(before.key_columns) <= names:
+            update["key_columns"] = before.key_columns
+            update["key_verified"] = before.key_verified
+        if "unique_sets" in t.unverified:
+            update["unique_sets"] = [u for u in before.unique_sets if set(u) <= names]
+        if "partition_lag" in t.unverified:
+            update["partition_lag"] = {
+                c: lag for c, lag in before.partition_lag.items() if c in names
+            }
+        columns_before = {c.name: c for c in before.columns}
+        columns = []
+        for c in t.columns:
+            was = columns_before.get(c.name)
+            if (
+                f"exclusion:{c.name}" in t.unverified
+                and was is not None
+                and c.proposed_exclusion is not None
+                and was.excludes_rows_when == c.proposed_exclusion
+            ):
+                c = c.model_copy(
+                    update={
+                        "excludes_rows_when": c.proposed_exclusion,
+                        "excluded_rows": was.excluded_rows,
+                        "proposed_exclusion": None,
+                    }
+                )
+            columns.append(c)
+        return t.model_copy(update={**update, "columns": columns})
+
+    return snapshot.model_copy(
+        update={
+            "metrics": [metric(m) for m in snapshot.metrics],
+            "tables": [table(t) for t in snapshot.tables],
+        }
+    )
+
+
+def unverified_counts(snapshot: KnowledgeSnapshot, table_ids: set[str]) -> dict[str, int]:
+    """How much of the tables `table_ids` the engine turned away, by kind, for a run's
+    summary: none counted, none said."""
+    counts = {
+        "metrics": sum(m.unverified is not None for m in snapshot.metrics if m.table in table_ids)
+    }
+    for t in snapshot.tables:
+        if t.id not in table_ids:
+            continue
+        for part in t.unverified:
+            kind = "exclusions" if part.startswith("exclusion:") else part
+            counts[kind] = counts.get(kind, 0) + 1
+    return {kind: n for kind, n in counts.items() if n}
