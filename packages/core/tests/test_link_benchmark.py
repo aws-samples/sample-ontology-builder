@@ -226,3 +226,21 @@ def test_keys_written_as_no_value_are_joined_as_if_they_were_empty(written, lett
     assert found == joins([(t, c, None, every) for t, c, _, every in written])
     # And judged as the keys alone are.
     assert [f[:5] for f in found] == [f[:5] for f in joins([])]
+
+
+def test_the_link_stage_logs_what_it_worked_on_and_how_long_each_stage_took(caplog):
+    import json
+
+    from knoria_core.analysis import link
+
+    db = duckdb.connect()
+    linkbench.generate(db, text_keys=False)
+    caplog.set_level("INFO", logger="knoria_core.analysis.link")
+
+    result = link.discover(linkbench.profiles(db), {}, linkbench.querier(db))
+
+    [line] = [r.getMessage() for r in caplog.records if r.getMessage().startswith("link.")]
+    found = json.loads(line.removeprefix("link.candidates "))
+    assert found["tables"] == 8 and found["columns"] > 0
+    assert found["measured"] + found["regrouped"] + found["again"] >= len(result.relationships)
+    assert set(found["ms"]) == {"sketch", "lookup", "candidates", "dictionary", "fanout", "align"}

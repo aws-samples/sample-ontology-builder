@@ -16,10 +16,12 @@ from typing import Any
 import boto3
 from bedrock_agentcore.runtime import BedrockAgentCoreApp, RequestContext
 
+from knoria_api import deadlines
 from knoria_api.artifacts import S3ArtifactStore
 from knoria_api.auth import Unauthenticated, build_authenticator
 from knoria_api.change_store import DynamoChangeRepository
 from knoria_api.chat_store import DynamoChatRepository
+from knoria_api.deadlines import Overdue
 from knoria_api.document_store import DynamoDocumentRepository, S3DocumentFiles
 from knoria_api.knowledge_store import DynamoKnowledgeRepository
 from knoria_api.question_store import DynamoQuestionRepository
@@ -72,14 +74,15 @@ def services() -> Services:
     table = settings.table_name
     artifacts = S3ArtifactStore(settings.artifact_bucket)
     changes = DynamoChangeRepository(table)
-    questions = DynamoQuestionRepository(table, artifacts)
+    # Jobs read as the API reads them: past their deadline, failed (deadlines.py).
+    questions = Overdue(DynamoQuestionRepository(table, artifacts), deadlines.question)
     projects = DynamoProjectRepository(table)
     # What each member may read of the data: the snapshot the steward sees is narrowed to it.
     runner = QuestionRunner(
         questions,
         DynamoKnowledgeRepository(table),
         artifacts,
-        DynamoSourceRepository(table),
+        Overdue(DynamoSourceRepository(table), deadlines.source),
         settings.llm_model_id,
         changes=changes,
         scopes=projects.scope_of,
@@ -88,7 +91,7 @@ def services() -> Services:
         projects=projects,
         chats=DynamoChatRepository(table),
         changes=changes,
-        documents=DynamoDocumentRepository(table),
+        documents=Overdue(DynamoDocumentRepository(table), deadlines.document),
         questions=questions,
         artifacts=artifacts,
         files=S3DocumentFiles(settings.document_bucket),

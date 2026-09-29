@@ -8,6 +8,7 @@ these; the analysis runs the metric's SQL before publishing it.
 
 import re
 from dataclasses import dataclass
+from datetime import date, timedelta
 
 from sqlglot import exp
 
@@ -133,6 +134,119 @@ def condition(
 
 # The conditions that are the rows another leaves, a row without a value among them.
 NEGATIVE = {"!=": "=", "not in": "in", "not like": "like"}
+
+
+@dataclass(frozen=True)
+class PartitionDays:
+    """The days of a partition key a period on some dates of the rows can be in."""
+
+    start: date
+    end: date
+    # Every date other than the key had its distance from the partition measured.
+    measured: bool
+
+    def widened(self, period_start: date, period_end: date) -> tuple[int, int]:
+        """(days read before the period, after it)."""
+        return (period_start - self.start).days, (self.end - period_end).days
+
+
+def partition_days(
+    table: TableKnowledge, key: str, dates: list[str], start: date, end: date
+) -> PartitionDays:
+    """The partitions of `key` a period [start, end] on `dates` can be in. A date measured
+    to be [min, max] days from its partition (date - partition, partition_lag) is in the
+    partitions from start - max to end - min; the key itself is 0 days from itself; a date
+    not measured reads the period's own days (and the answer says so). The pin only
+    prunes: the filter on the date decides what is counted."""
+    starts, ends, measured = [start], [end], True
+    for column in dict.fromkeys(dates):
+        if column == key:
+            continue
+        lag = table.partition_lag.get(column)
+        if lag is None:
+            measured = False
+            continue
+        starts.append(_shifted(start, -lag.max_days))
+        ends.append(_shifted(end, -lag.min_days))
+    low, high = min(starts), max(ends)
+    # No wider than the partitions the table holds: a lag past them (a date of another
+    # meaning, thousands of years off) widens to all of them, and says no more.
+    first, last = _day(table.earliest_partition.get(key)), _day(table.latest_partition.get(key))
+    if first is not None and low < first:
+        low = min(first, start)
+    if last is not None and high > last:
+        high = max(last, end)
+    return PartitionDays(low, high, measured)
+
+
+@dataclass(frozen=True)
+class PartitionRead:
+    """The partitions of a key a query reads: from `start` to `end`, or (None) every one;
+    `note`, the note code the answer says it with (None: nothing to say)."""
+
+    start: date | None
+    end: date | None
+    note: str | None
+    # Days read before and after the period (a measured lag widening it).
+    before: int = 0
+    after: int = 0
+
+
+def partition_pin(
+    table: TableKnowledge,
+    key: str,
+    dates: list[str],
+    period: tuple[date, date] | None,
+    grain: bool = False,
+) -> PartitionRead:
+    """The one place a table's dated partitions are chosen for a query, and what the
+    answer says of it. A period [start, end] on `dates` reads the partitions those dates
+    can be in (partition_days); a date never measured from its partition, of a table
+    not a snapshot, reads every partition (the question's scan limit bounds it), for a
+    number read on the period's own days can be low. No period: the snapshot's newest
+    day, the latest day, or every day by `grain`, as the compilers do today, to be moved
+    here (the Ontop rows views read it through here; Direct's prompt says it)."""
+    if period is None:
+        # No period (the decision of 2026-09-29, PROGRESS): a trend over every partition
+        # (period.whole); anything else the newest partition, a state now or the latest
+        # day's events (period.latest); a table whose newest is not known is not pinned.
+        # `grain`: a time grain the table's partitions carry (a snapshot's on its own
+        # partition key: a trend over another date of its rows reads its newest day).
+        if grain:
+            return PartitionRead(None, None, "period.whole")
+        newest = _day(table.latest_partition.get(key))
+        if newest is None:
+            return PartitionRead(None, None, None)
+        return PartitionRead(newest, newest, "period.latest")
+    start, end = period
+    if not [d for d in dates if d != key]:
+        return PartitionRead(start, end, None)
+    days = partition_days(table, key, dates, start, end)
+    if not days.measured and table.role != "snapshot":
+        return PartitionRead(None, None, "period.lag_unmeasured")
+    before, after = days.widened(start, end)
+    if before or after:
+        return PartitionRead(days.start, days.end, "period.partition_lag", before, after)
+    return PartitionRead(days.start, days.end, None if days.measured else "period.partition_other")
+
+
+def _shifted(day: date, days: int) -> date:
+    """`day` moved by `days`, held at the calendar's ends."""
+    try:
+        return day + timedelta(days=days)
+    except OverflowError:
+        return date.max if days > 0 else date.min
+
+
+def _day(value: str | None) -> date | None:
+    """A partition value as the day it names (2026-07-29 or 20260729), else None."""
+    if not value:
+        return None
+    digits = value.replace("-", "")[:8]
+    try:
+        return date(int(digits[:4]), int(digits[4:6]), int(digits[6:8]))
+    except ValueError:
+        return None
 
 
 def newest_partition(table: TableKnowledge, alias: str | None = None) -> list[exp.Expression]:

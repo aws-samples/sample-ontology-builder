@@ -267,3 +267,104 @@ def test_a_ratio_lost_by_an_older_writer_is_not_folded_into_the_sum_it_now_looks
     by_id = {m.id: m for m in merged.metrics}
     assert "ARPPU" not in by_id["dw.sales.total"].synonyms
     assert by_id["dw.sales.arppu"].proposed.divide_by == "dw.sales.rows"
+
+
+def test_a_metric_whose_words_were_edited_is_not_planned_again_and_keeps_its_verdict():
+    from knoria_core.knowledge.verify import verify_changed
+
+    fresh = snapshot(2, revenue(status="invalid", problems=["SQL 계획 실패: x"]))
+    # The published metric kept over the analysis: another label and synonyms, the
+    # same figure.
+    renamed = revenue(label="총매출", synonyms=["매출액"])
+    merged = replace_source(snapshot(1, renamed), fresh, "s1").model_copy(
+        update={"metrics": [renamed]}
+    )
+    asked: list[str] = []
+
+    [metric] = verify_changed(merged, fresh, lambda sql: asked.append(sql)).metrics
+
+    assert asked == []
+    assert (metric.label, metric.status, metric.problems) == (
+        "총매출",
+        "invalid",
+        ["SQL 계획 실패: x"],
+    )
+
+
+def test_a_metric_whose_figure_was_edited_is_planned_again():
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.knowledge.verify import verify_changed
+
+    fresh = snapshot(2, revenue())
+    counted = revenue(aggregation="count", target_column=None)
+    merged = replace_source(snapshot(1, counted), fresh, "s1").model_copy(
+        update={"metrics": [counted]}
+    )
+    asked: list[str] = []
+
+    verify_changed(
+        merged, fresh, lambda sql: asked.append(sql) or QueryResult(["p"], [["plan"]], 0)
+    )
+
+    assert len(asked) == 1 and asked[0].startswith("EXPLAIN ")
+
+
+def test_a_plan_asked_for_by_many_at_once_is_asked_of_the_source_once():
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    import pytest
+
+    from knoria_core.analysis.athena import QueryFailed, QueryResult
+    from knoria_core.knowledge.verify import plans_once
+
+    sent: list[str] = []
+    gate = threading.Event()
+
+    def source(sql: str) -> QueryResult:
+        sent.append(sql)
+        gate.wait(1)  # every asker arrives while the first one's plan is out
+        if "bad" in sql:
+            raise QueryFailed("SYNTAX_ERROR")
+        return QueryResult(["p"], [[sql]], 0)
+
+    ask = plans_once(source)
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futures = [pool.submit(ask, "EXPLAIN SELECT 1") for _ in range(6)]
+        gate.set()
+        answers = [f.result() for f in futures]
+    assert sent == ["EXPLAIN SELECT 1"] and {a.rows[0][0] for a in answers} == {"EXPLAIN SELECT 1"}
+    # A failure is each asker's, asked once too; a count is no plan, asked each time.
+    for _ in range(2):
+        with pytest.raises(QueryFailed, match="SYNTAX_ERROR"):
+            ask("EXPLAIN SELECT bad")
+    ask("SELECT count(*) FROM t")
+    ask("SELECT count(*) FROM t")
+    assert sent.count("EXPLAIN SELECT bad") == 1 and sent.count("SELECT count(*) FROM t") == 2
+
+
+def test_a_publish_asks_the_source_one_plan_per_distinct_sql():
+    from collections import Counter
+
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.knowledge.verify import plans_once, verify_changed, verify_metrics
+
+    # Three metrics the analysis found computing alike; kept over it, one with its words
+    # edited and one redefined: as publish verifies them (analysis.Pipeline.publish).
+    alike = revenue(id="dw.sales.revenue2", name="revenue2", label="매출 2")
+    fresh = snapshot(2, revenue(), alike, revenue(id="dw.sales.n", name="n"))
+    kept = [
+        revenue(label="총매출"),
+        alike,
+        revenue(id="dw.sales.n", name="n", aggregation="count", target_column=None),
+    ]
+    merged = replace_source(snapshot(1, *kept), fresh, "s1").model_copy(update={"metrics": kept})
+    sent: list[str] = []
+    planned = plans_once(lambda sql: sent.append(sql) or QueryResult(["p"], [["plan"]], 0))
+
+    verified = verify_metrics(fresh, planned)
+    verify_changed(merged, verified, planned)
+
+    assert sent and set(Counter(sent).values()) == {1}
+    # Two plans: the sum all three were found computing, and n redefined as a count.
+    assert len(sent) == 2

@@ -8,6 +8,7 @@ from knoria_api import (
     analyses,
     csp_reports,
     csv_sources,
+    deadlines,
     documents,
     knowledge,
     knowledge_changes,
@@ -37,6 +38,7 @@ from knoria_api.csv_import import (
     StepFunctionsCsvImportStarter,
 )
 from knoria_api.csv_warehouse import AwsCsvWarehouse, CsvWarehouse
+from knoria_api.deadlines import Overdue
 from knoria_api.document_pipeline import (
     DocumentPipeline,
     InlineDocumentStarter,
@@ -123,6 +125,11 @@ def create_app(
         app.state.knowledge_chats = InMemoryChatRepository()
         app.state.documents = InMemoryDocumentRepository()
         app.state.verified = InMemoryVerifiedRepository()
+    # A job past its deadline reads as failed wherever it is read from here (deadlines.py).
+    app.state.questions = Overdue(app.state.questions, deadlines.question)
+    app.state.analyses = Overdue(app.state.analyses, deadlines.run)
+    app.state.documents = Overdue(app.state.documents, deadlines.document)
+    app.state.sources = Overdue(app.state.sources, deadlines.source)
     # Customer accounts are reached from the worker, whose role they trust; the API's own
     # role holds no such access. Locally and in tests this process reaches them itself.
     app.state.athena_glue = athena_glue or (

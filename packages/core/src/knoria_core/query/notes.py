@@ -101,6 +101,14 @@ _KO = {
     ),
     "period.whole": "기간을 지정하지 않아 전체 기간을 읽었습니다.",
     "period.latest": "기간을 지정하지 않아 최신 데이터({latest}) 기준입니다.",
+    "period.partition_lag": (
+        "{table}: 날짜가 적재된 파티션과 떨어진 만큼(측정: 기간 앞 {before}일, 뒤 {after}일) "
+        "파티션을 넓혀 읽었습니다. 측정은 최신 파티션들에서 했습니다."
+    ),
+    "period.lag_unmeasured": (
+        "{table}: 날짜가 적재된 파티션과 얼마나 떨어지는지 재지 않아 모든 파티션을 읽었습니다. "
+        "다시 분석하면 재어 필요한 파티션만 읽습니다."
+    ),
     "period.partition_other": (
         "{tables}: 파티션은 기간의 날짜 범위로만 읽어, 늦게 적재된 행은 빠졌을 수 있습니다."
     ),
@@ -221,6 +229,8 @@ _KO = {
 }
 
 CODES = frozenset(_KO)
+# The notes of an answer whose rows are the first of more than it shows.
+TRUNCATED = frozenset({"answer.truncated", "answer.truncated_newest"})
 
 
 class Note(BaseModel):

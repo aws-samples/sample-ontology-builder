@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -126,6 +126,31 @@ describe('app', () => {
     expect(documents).toBeDefined();
     for (const action of ['document_extract', 'document_publish', 'document_fail']) {
       expect(documents).toContain(action);
+    }
+  });
+
+  test('jobs live no longer than the deadlines the API reads assume, and a question is never retried', () => {
+    // knoria_api/deadlines.py reads a job past these as stopped for certain.
+    const source = readFileSync(
+      path.join(repoRoot, 'packages/api/src/knoria_api/deadlines.py'),
+      'utf8',
+    );
+    const limit = (name: string) => Number(source.match(new RegExp(`^${name} = (\\d+)`, 'm'))![1]);
+    const [worker] = Object.entries(
+      app.findResources('AWS::Lambda::Function', {
+        Properties: { Handler: 'knoria_api.workers.analysis_worker.handler' },
+      }),
+    );
+    expect(worker[1].Properties.Timeout).toBe(limit('WORKER_TIMEOUT_SECONDS'));
+    app.hasResourceProperties('AWS::Lambda::EventInvokeConfig', {
+      FunctionName: { Ref: worker[0] },
+      MaximumRetryAttempts: 0,
+    });
+    const machines = Object.values(app.findResources('AWS::StepFunctions::StateMachine'));
+    expect(machines.length).toBeGreaterThanOrEqual(3);
+    for (const machine of machines) {
+      const definition = JSON.stringify(machine.Properties.DefinitionString);
+      expect(definition).toContain(`\\"TimeoutSeconds\\":${limit('PIPELINE_TIMEOUT_SECONDS')}`);
     }
   });
 
