@@ -125,3 +125,55 @@ test('an answer pointed at or focused lights what it was counted from in the kno
   await card.getByRole('button', { name: '작업대에서 보기' }).focus();
   await expect(glance).toHaveAttribute('data-traced', /^[1-9]\d*$/);
 });
+
+const seriousIn = async (page: Page, selector: string) =>
+  (await new AxeBuilder({ page }).include(selector).analyze()).violations
+    .filter((v) => v.impact === 'serious' || v.impact === 'critical')
+    .map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
+
+test('the change sets waiting open in their own window, where pointing at one lights where it lands', async ({
+  page,
+}) => {
+  await showcase(page, id, { review: true });
+  await page.goto(`/projects/${id}`);
+  const item = page
+    .getByRole('region', { name: /확인할 것/ })
+    .getByRole('button', { name: /^검토 대기 제안/ });
+  await tabTo(page, item);
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: '검토 대기 제안' });
+  await expect(dialog.getByText('Revenue as the finance team counts it')).toBeVisible();
+  await expect(dialog.getByText('다른 제안과 겹침')).toHaveCount(2);
+  const glance = dialog.locator('.graph-glance');
+  // Pointed at, a set lights only the tables it reaches.
+  await dialog.getByText('Repeat buyer', { exact: true }).hover();
+  await expect(glance).toHaveAttribute('data-traced', /.+/);
+  await expect(dialog.getByText(/지금 1개 테이블/)).toBeVisible();
+  expect(await seriousIn(page, '.review-dialog')).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(item).toBeFocused();
+});
+
+test('what the analysis proposes opens in its own window, whose map fills in as it is answered', async ({
+  page,
+}) => {
+  await showcase(page, id, { review: true });
+  await page.goto(`/projects/${id}`);
+  await page
+    .getByRole('region', { name: /확인할 것/ })
+    .getByRole('button', { name: /^분석이 제안한 변경/ })
+    .click();
+  const dialog = page.getByRole('dialog', { name: '분석이 제안한 변경' });
+  const map = dialog.getByRole('complementary', { name: '제안이 놓인 곳' });
+  await expect(map.getByText('답한 것 0 / 6')).toBeVisible();
+  // A row goes to its table's first card.
+  await map.getByRole('button', { name: /^Customers:/ }).click();
+  const card = dialog.locator('[data-table="shop.customers"]').first();
+  await expect(card).toBeFocused();
+  await card.getByRole('button', { name: '확인' }).click();
+  await expect(map.getByText('답한 것 1 / 6')).toBeVisible();
+  await expect(map.locator('.proposal-map-units i[data-answer="accept"]')).toHaveCount(1);
+  await expect(map.getByRole('status')).toContainText('변경 1개');
+  expect(await seriousIn(page, '.review-dialog')).toEqual([]);
+});

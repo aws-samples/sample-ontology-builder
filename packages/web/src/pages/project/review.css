@@ -1,0 +1,429 @@
+/* Reviewing what waits for a person (PendingReview.tsx, ProposalReview.tsx) */
+.dialog.review-dialog {
+  width: min(1080px, calc(100vw - 48px));
+  max-height: calc(100dvh - 48px);
+}
+
+/* The hues of what a change is (families) and of what a proposal says (kinds): the data
+   palette, in its order. */
+[data-family='word'],
+[data-kind='metric'] {
+  --hue: var(--viz-1);
+}
+
+[data-family='metric'],
+[data-kind='exclusion'] {
+  --hue: var(--viz-2);
+}
+
+[data-family='rule'],
+[data-kind='no_value'] {
+  --hue: var(--viz-3);
+}
+
+[data-family='shape'],
+[data-kind='exclusion_scope'] {
+  --hue: var(--viz-4);
+}
+
+/* Change sets waiting, beside the knowledge they land in */
+.review-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 20px;
+  padding: 4px 20px 20px;
+}
+
+.review-main {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.review-sets {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.review-set {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid rgb(var(--glass-edge-rgb) / 9%);
+  border-radius: var(--radius-md);
+  background: rgb(var(--glass-rgb) / 45%);
+  transition:
+    border-color var(--dur-base) var(--ease-out),
+    background var(--dur-base) var(--ease-out),
+    opacity var(--dur-base) var(--ease-out);
+}
+
+/* Arriving one after another, as what waits is gathered. */
+.review-set {
+  animation: review-in 420ms var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 60ms);
+}
+
+@keyframes review-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+.review-set[data-pointed] {
+  border-color: rgb(87 196 216 / 45%);
+  background: rgb(87 196 216 / 7%);
+}
+
+/* Left out of what goes in: still there, quieter. */
+.review-sets:has([data-chosen]) .review-set:not([data-chosen]):not([data-pointed]) {
+  opacity: 0.62;
+}
+
+.review-set-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.review-set-head input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--brand);
+}
+
+.review-origin {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: rgb(var(--glass-edge-rgb) / 8%);
+  color: var(--link);
+}
+
+.review-set-title {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+
+.review-set-title strong {
+  overflow: hidden;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.review-set-title small {
+  color: var(--muted);
+  font-size: var(--text-2xs);
+}
+
+.review-overlap {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid var(--warning-border);
+  border-radius: var(--radius-pill);
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+  font-size: var(--text-2xs);
+}
+
+/* One mark per change, in its family's hue: what a set is made of, before reading it. */
+.review-units {
+  display: flex;
+  gap: 3px;
+}
+
+.review-units i {
+  width: 22px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--hue);
+}
+
+.review-changes {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.review-changes li {
+  position: relative;
+  padding-left: 16px;
+  color: var(--ink);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+
+.review-changes li::before {
+  content: '';
+  position: absolute;
+  top: 0.45em;
+  left: 2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--hue);
+}
+
+.review-side {
+  position: sticky;
+  top: 0;
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  align-self: start;
+}
+
+.review-side h3,
+.proposal-map h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.review-glance {
+  overflow: hidden;
+  border: 1px solid rgb(var(--glass-edge-rgb) / 9%);
+  border-radius: var(--radius-md);
+  background: rgb(var(--glass-rgb) / 40%);
+}
+
+.review-glance .graph-glance {
+  height: 200px;
+}
+
+.review-tally {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.review-tally li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  font-size: var(--text-xs);
+}
+
+.review-tally li[data-none] {
+  color: var(--muted);
+}
+
+.review-tally i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--hue);
+}
+
+.review-tally li[data-none] i {
+  opacity: 0.35;
+}
+
+.review-tally strong {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+/* What the analysis proposes: the cards, beside a map of them */
+.proposal-progress {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.proposal-progress > span {
+  flex: 1;
+  max-width: 180px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgb(var(--glass-edge-rgb) / 12%);
+}
+
+.proposal-progress > span > span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--viz-single);
+  transition: width var(--dur-slow) var(--ease-out);
+}
+
+.proposal-map-rows {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.proposal-map-rows button {
+  display: grid;
+  grid-template-columns: minmax(0, 118px) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  text-align: left;
+  transition: background var(--dur-quick) var(--ease-out);
+}
+
+.proposal-map-rows button:hover,
+.proposal-map-rows button:focus-visible,
+.proposal-map-rows [data-pointed] button {
+  background: rgb(var(--glass-edge-rgb) / 7%);
+}
+
+.proposal-map-table {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.proposal-map-units {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+/* A proposal waiting: its hue, dim; taken: filled and lit; kept as it is: a ring. The
+   change of state is the map filling in, not a jump. */
+.proposal-map-units i,
+.proposal-legend i {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--hue, var(--muted));
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--hue, var(--muted)) 35%, transparent);
+  transition:
+    background var(--dur-slow) var(--ease-out),
+    box-shadow var(--dur-slow) var(--ease-out),
+    transform var(--dur-base) var(--ease-out);
+}
+
+.proposal-map-units i[data-answer='accept'],
+.proposal-legend [data-answer='accept'] i {
+  background: var(--hue, var(--ink));
+  box-shadow: 0 0 10px color-mix(in srgb, var(--hue, var(--ink)) 55%, transparent);
+}
+
+.proposal-map-units i {
+  animation: unit-in 420ms var(--ease-out) both;
+  animation-delay: calc(160ms + var(--i, 0) * 40ms);
+}
+
+@keyframes unit-in {
+  from {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+}
+
+.proposal-map-units i[data-answer] {
+  animation: unit-settle 480ms var(--ease-out);
+}
+
+@keyframes unit-settle {
+  40% {
+    transform: scale(1.35);
+  }
+}
+
+.proposal-map-units i[data-answer='reject'],
+.proposal-legend [data-answer='reject'] i {
+  background: transparent;
+}
+
+.proposal-legend [data-answer] i {
+  --hue: var(--muted);
+}
+
+.proposal-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 10px 2px 0;
+  border-top: 1px solid rgb(var(--glass-edge-rgb) / 8%);
+  list-style: none;
+}
+
+.proposal-legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+}
+
+.proposal-legend i {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+}
+
+.proposal-legend strong {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The cards: each edged in its kind's hue, the same as its mark in the map. */
+.proposal-cards .item.proposal {
+  border-left: 3px solid var(--hue);
+  scroll-margin: 24px;
+}
+
+.proposal-cards .item.proposal:focus {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.proposal-cards .item.proposal[data-answer] {
+  opacity: 0.72;
+}
+
+.proposal-map .draft-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin-top: 4px;
+}
+
+.proposal-map .draft-bar > strong,
+.proposal-map .draft-bar > span {
+  grid-column: 1 / -1;
+}
+
+@media (width < 860px) {
+  .review-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .review-side {
+    position: static;
+  }
+}

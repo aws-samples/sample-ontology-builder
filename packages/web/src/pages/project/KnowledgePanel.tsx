@@ -100,6 +100,8 @@ export function KnowledgePanel({
   onOpenSources,
   passedOn = 0,
   onOpenPassedOn,
+  onOpenPending,
+  onOpenProposals,
   tracing = null,
 }: {
   snapshot: KnowledgeSnapshot | undefined;
@@ -117,6 +119,10 @@ export function KnowledgePanel({
   /** Questions the QuerySpec passed on to a later path, for those who improve it. */
   passedOn?: number;
   onOpenPassedOn?: () => void;
+  /** Opens the change sets waiting, to review them. */
+  onOpenPending: () => void;
+  /** Opens what the analysis proposes, to review it. */
+  onOpenProposals: () => void;
   /** Tables an answer being looked at was counted from: lit in the graph at a glance. */
   tracing?: Set<string> | null;
 }) {
@@ -147,14 +153,6 @@ export function KnowledgePanel({
       count: recent.filter((r) => r.kind === kind && r.how === 'added').length,
     }))
     .filter((g) => g.count > 0);
-  const review = [
-    { label: t('panel.pendingChanges'), count: pending, list: 'proposals' as const },
-    { label: t('panel.changedMetrics'), count: proposals, list: 'proposals' as const },
-    { label: t('panel.doubtedConcepts'), count: doubted, list: 'reviews' as const },
-  ].filter((r) => r.count > 0);
-
-  const metrics = snapshot?.metrics.filter((m) => m.status === 'valid') ?? [];
-  const latest = [...versions].sort((x, y) => y.version - x.version);
   const checks = [
     ...(repeated > 0
       ? [
@@ -168,12 +166,17 @@ export function KnowledgePanel({
     ...(passedOn > 0 && onOpenPassedOn
       ? [{ label: t('panel.passedOn'), count: passedOn, open: onOpenPassedOn }]
       : []),
-    ...review.map((r) => ({
-      label: r.label,
-      count: r.count,
-      open: () => onOpenKnowledge({ focus: { kind: 'list', list: r.list }, drill: null }),
-    })),
-  ];
+    // Each reviewed where it can be reviewed best: its own window, not a list in the graph.
+    { label: t('panel.pendingChanges'), count: pending, open: onOpenPending },
+    { label: t('panel.changedMetrics'), count: proposals, open: onOpenProposals },
+    {
+      label: t('panel.doubtedConcepts'),
+      count: doubted,
+      open: () => onOpenKnowledge({ focus: { kind: 'list', list: 'reviews' }, drill: null }),
+    },
+  ].filter((c) => c.count > 0);
+  const metrics = snapshot?.metrics.filter((m) => m.status === 'valid') ?? [];
+  const latest = [...versions].sort((x, y) => y.version - x.version);
   const toCheck = checks.reduce((sum, c) => sum + c.count, 0);
 
   return (

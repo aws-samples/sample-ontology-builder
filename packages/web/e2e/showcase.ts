@@ -333,15 +333,148 @@ const source = {
   last_error: '',
 };
 
+// What waits for a person, when asked for: what the latest analysis saw differently
+// (a metric's definition, rows to exclude, a value standing for none, whom a rule is
+// about), and change sets people sent.
+const withColumn = (
+  tableId: string,
+  name: string,
+  more: Record<string, unknown>,
+  snapshot: typeof showcaseSnapshot,
+) => ({
+  ...snapshot,
+  tables: snapshot.tables.map((t) =>
+    t.id !== tableId
+      ? t
+      : { ...t, columns: t.columns.map((c) => (c.name === name ? { ...c, ...more } : c)) },
+  ),
+});
+
+export const showcaseReviewSnapshot = [
+  (s: typeof showcaseSnapshot) =>
+    withColumn('shop.orders', 'channel', { proposed_exclusion: 'test', excluded_rows: 48_120 }, s),
+  (s: typeof showcaseSnapshot) =>
+    withColumn(
+      'shop.sessions',
+      'device',
+      { proposed_exclusion: 'bot', excluded_rows: 6_904_400 },
+      s,
+    ),
+  (s: typeof showcaseSnapshot) =>
+    withColumn(
+      'shop.customers',
+      'region',
+      { proposed_no_value_marker: 'UNKNOWN', proposed_no_value_share: 0.043 },
+      s,
+    ),
+  (s: typeof showcaseSnapshot) =>
+    withColumn(
+      'shop.returns',
+      'reason',
+      {
+        excludes_rows_when: 'fraud',
+        proposed_exclusion_scope: 'entity',
+        proposed_exclusion_scope_reason: 'every return of an account closed for fraud is marked so',
+      },
+      s,
+    ),
+].reduce((s, f) => f(s), {
+  ...showcaseSnapshot,
+  metrics: showcaseSnapshot.metrics.map((m) =>
+    m.id === 'shop.orders:revenue'
+      ? {
+          ...m,
+          proposed: {
+            ...m,
+            proposed: null,
+            filters: [{ column: 'channel', op: '!=', value: 'test' }],
+          },
+        }
+      : m.id === 'shop.sessions:visitors'
+        ? { ...m, proposed: { ...m, proposed: null, target_column: 'id', aggregation: 'count' } }
+        : m,
+  ),
+} as typeof showcaseSnapshot);
+
+const waiting = (
+  id: string,
+  title: string,
+  author: string,
+  origin: string,
+  hoursAgo: number,
+  changes: unknown[],
+) => ({
+  id,
+  title,
+  changes,
+  status: 'pending',
+  author,
+  created_at: new Date(Date.UTC(2026, 8, 28, 12 - hoursAgo)).toISOString(),
+  base_version: 12,
+  applied_version: null,
+  decided_by: null,
+  origin,
+});
+
+export const showcaseChanges = [
+  waiting('cs1', 'Repeat buyer', 'mina', 'conversation:c1', 2, [
+    {
+      kind: 'term.add',
+      term: {
+        term: 'Repeat buyer',
+        meaning: 'A customer with two or more orders',
+        refers: [{ table: 'shop.orders', column: 'customer_id', values: [] }],
+        synonyms: ['returning customer'],
+        source: 'conversation',
+        added_by: 'mina',
+        added_at: '2026-09-28T10:00:00Z',
+      },
+    },
+  ]),
+  waiting('cs2', 'Revenue as the finance team counts it', 'jun', 'document:d1', 5, [
+    { kind: 'metric.update', metric: 'shop.orders:revenue', synonyms: ['sales', 'GMV'] },
+    { kind: 'exclusion.set', table: 'shop.orders', column: 'channel', value: 'test' },
+    { kind: 'concept.update', concept: 'customer', synonyms: ['buyer', 'member', 'account'] },
+  ]),
+  waiting('cs3', 'Leave test orders out', 'ara', '', 20, [
+    { kind: 'exclusion.set', table: 'shop.orders', column: 'channel', value: 'test' },
+  ]),
+  waiting('cs4', 'VIP includes the silver tier', 'mina', 'conversation:c1', 30, [
+    {
+      kind: 'term.update',
+      term: 'VIP',
+      meaning: 'Customers of the silver, gold and platinum tiers',
+    },
+    { kind: 'table.update', table: 'shop.customers', description: 'One row per account' },
+  ]),
+];
+
+const impact = {
+  base_version: 12,
+  reached: [
+    { kind: 'metric', id: 'shop.orders:revenue', label: 'Revenue', how: 'changed', through: '' },
+    { kind: 'term', id: 'VIP', label: 'VIP', how: 'changed', through: '' },
+  ],
+  reached_total: 2,
+  questions_read: 14,
+  counts: { same: 12, changes: 2, breaks: 0, mends: 0 },
+  differing: [],
+  safe: true,
+};
+
 /** Every read of one project answered from the made-up shop, so its page draws in full. */
-export async function showcase(page: Page, projectId: string) {
+export async function showcase(page: Page, projectId: string, { review = false } = {}) {
   const json = (data: unknown) => ({ json: data });
   const at = (path: string) => `**/api/projects/${projectId}${path}`;
-  await page.route(at('/knowledge'), (r) =>
-    r.fulfill(json({ version: versions[0], snapshot: showcaseSnapshot })),
-  );
+  const snapshot = review ? showcaseReviewSnapshot : showcaseSnapshot;
+  await page.route(at('/knowledge'), (r) => r.fulfill(json({ version: versions[0], snapshot })));
   await page.route(at('/knowledge/versions'), (r) => r.fulfill(json({ versions })));
-  await page.route(at('/knowledge/changes'), (r) => r.fulfill(json({ changes: [] })));
+  await page.route(at('/knowledge/changes'), (r) =>
+    r.request().method() === 'GET'
+      ? r.fulfill(json({ changes: review ? showcaseChanges : [] }))
+      : r.fallback(),
+  );
+  await page.route(at('/knowledge/impact'), (r) => r.fulfill(json(impact)));
   await page.route(at('/knowledge/recent'), (r) => r.fulfill(json({ since: 11, reached: [] })));
   await page.route(at('/sources'), (r) =>
     r.request().method() === 'GET' ? r.fulfill(json({ sources: [source] })) : r.fallback(),
