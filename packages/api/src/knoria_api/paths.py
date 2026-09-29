@@ -73,9 +73,7 @@ def sparql_path(
 
     def run(question: str, snapshot: KnowledgeSnapshot) -> PathAnswer:
         fitted = fitted_vocabulary(snapshot)
-        written, tokens = to_sparql(
-            question, snapshot, client, model_id, today, vocabulary_text=fitted.text
-        )
+        written, tokens = to_sparql(question, snapshot, client, model_id, today, fitted=fitted)
         if not written.answerable:
             return PathAnswer(status="not_answerable", message=written.reason, tokens=tokens)
         try:
@@ -173,6 +171,7 @@ def sparql_path(
                 *rule_notes(snapshot, expanded.tables),
                 # How its periods were read, as the compiler says it (period.latest, …).
                 *texts([note(code, **dict(params)) for code, params in expanded.notes]),
+                *(texts([note("answer.catalog_linked")]) if fitted.linked else []),
                 *(texts([note("answer.catalog_trimmed")]) if fitted.dropped else []),
             ],
             tokens=tokens,

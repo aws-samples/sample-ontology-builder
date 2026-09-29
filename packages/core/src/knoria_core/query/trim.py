@@ -10,12 +10,15 @@ Each kind is taken out of the knowledge the prompt shows, never out of what the 
 is compiled and checked against: a value not shown is still a value.
 """
 
+import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.context import estimated_tokens
+from knoria_core.query.linking import restricted
 
 log = logging.getLogger(__name__)
 
@@ -84,10 +87,35 @@ TRIM_ORDER = tuple(_TAKEN)
 
 @dataclass(frozen=True)
 class Fitted:
-    """The catalog text a path sends, and what was taken out to fit it."""
+    """The catalog text a path sends, and what was taken out to fit it. Linked (the
+    question's tables chosen, query/linking.py): `text` is one line of every table,
+    cached like any catalog, and `detail` the chosen tables in full, after the cache
+    point (it is the question's)."""
 
     text: str
     dropped: tuple[str, ...] = ()
+    detail: str = ""
+
+    @property
+    def linked(self) -> bool:
+        return bool(self.detail)
+
+    def blocks(self) -> list[dict[str, Any]]:
+        """The system blocks of the catalog: cached, then the question's own."""
+        return [
+            {"text": self.text},
+            {"cachePoint": {"type": "default"}},
+            *([{"text": self.detail}] if self.detail else []),
+        ]
+
+
+# Said before the chosen tables, so that a question needing another is not answered from
+# the wrong one.
+_LINKED = (
+    "LINKED: the tables chosen for this question, in full. TABLES above names every "
+    "table; a question that needs one not given here in full is not answerable here: say "
+    "so (answerable false), never answer it from another table.\n"
+)
 
 
 def fit(
@@ -98,7 +126,12 @@ def fit(
     kinds: tuple[str, ...] = TRIM_ORDER,
 ) -> Fitted:
     """`render(snapshot, taken)`: the path's catalog text with the kinds `taken` out;
-    `around`: the rest of its prompt (system, tools), counted with it."""
+    `around`: the rest of its prompt (system, tools), counted with it. A snapshot linked
+    for its question (snapshot._linked) is sent as every table's line and the chosen
+    tables in full, those cut as any catalog when past the target."""
+    linked = snapshot._linked
+    if linked is not None:
+        return _fit_linked(path, snapshot, linked, render, around, kinds)
     text = render(snapshot, frozenset())
     before = estimated_tokens(around + text)
     if before <= TARGET_TOKENS:
@@ -123,3 +156,37 @@ def fit(
         " over_target" if size > TARGET_TOKENS else "",
     )
     return Fitted(text, taken)
+
+
+def _fit_linked(
+    path: str,
+    snapshot: KnowledgeSnapshot,
+    linked: Any,
+    render: Callable[[KnowledgeSnapshot, frozenset[str]], str],
+    around: str,
+    kinds: tuple[str, ...],
+) -> Fitted:
+    tier = "TABLES " + json.dumps(linked.tier0, ensure_ascii=False)
+    shown = restricted(snapshot, linked.tables)
+    taken: tuple[str, ...] = ()
+    detail = _LINKED + render(shown, frozenset())
+    size = estimated_tokens(around + tier + detail)
+    for kind in kinds if size > TARGET_TOKENS else ():
+        step = _TAKEN[kind]
+        if step is not None:
+            shown = step(shown)
+        taken = (*taken, kind)
+        detail = _LINKED + render(shown, frozenset(taken))
+        size = estimated_tokens(around + tier + detail)
+        if size <= TARGET_TOKENS:
+            break
+    log.info(
+        "context.linked path=%s tables=%d of=%d to=%d dropped=[%s]%s",
+        path,
+        len(linked.tables),
+        len(snapshot.tables),
+        size,
+        ",".join(taken),
+        " over_target" if size > TARGET_TOKENS else "",
+    )
+    return Fitted(tier, taken, detail)

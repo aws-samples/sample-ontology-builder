@@ -15,14 +15,18 @@ Every function reads the snapshot it is given: a person's is their view already
 """
 
 import json
+import logging
 import math
 import re
 from collections import Counter
 from collections.abc import Iterable
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
-from knoria_core.query.context import converse_within
+from knoria_core.query.context import ContextTooLarge, converse_within, estimated_tokens
+
+log = logging.getLogger(__name__)
 
 _HANGUL_RUN = re.compile(r"[가-힣]+")
 _WORD = re.compile(r"[a-z0-9]+")
@@ -257,3 +261,60 @@ def pick_tables(
     named = (tool or {}).get("input", {}).get("tables", []) if tool else []
     picked = list(dict.fromkeys(t for t in named if isinstance(t, str) and t in ids))
     return picked[:most], tokens
+
+
+# How many tables each retriever gives before expansion (the bench's k).
+MOST = 8
+
+
+@dataclass(frozen=True)
+class Linked:
+    """The tables a question's prompt is sent in full, and the one line each of all."""
+
+    tables: frozenset[str]
+    tier0: list[list[str]]
+    most: int
+    tokens: dict[str, int] = field(default_factory=dict)
+
+
+def needed(snapshot: KnowledgeSnapshot) -> bool:
+    """Whether the whole catalog is past the target, the size linking is for: below it
+    every prompt is the catalog as it always was."""
+    from knoria_core.query import intent, trim
+
+    whole = "CATALOG " + json.dumps(intent.catalog(snapshot), ensure_ascii=False)
+    around = (
+        intent.SYSTEM + intent.BLOCK["text"] + json.dumps(intent.tool_spec(), ensure_ascii=False)
+    )
+    return estimated_tokens(around + whole) > trim.TARGET_TOKENS
+
+
+def link(
+    question: str, snapshot: KnowledgeSnapshot, client: Any, model_id: str, *, most: int = MOST
+) -> Linked:
+    """The question's tables: BM25's top `most` and the model's pick of as many (R1 + R2,
+    the one that found every answer's tables at every size measured), with what they need
+    beside them one join away either way. The model failing leaves BM25's."""
+    ranked = [i for i, _ in Bm25(documents(snapshot)).rank(question)]
+    picked: list[str] = []
+    tokens: dict[str, int] = {}
+    try:
+        picked, tokens = pick_tables(question, snapshot, client, model_id, most=most)
+    except ContextTooLarge:
+        raise
+    except Exception as error:  # the pick is a help: BM25's tables are sent without it
+        log.warning("linking.pick_failed error=%s", type(error).__name__)
+    tables = expanded(snapshot, [*ranked[:most], *picked], question, joined="both")
+    log.info(
+        "linking.chosen %s",
+        json.dumps({"tables": len(tables), "of": len(snapshot.tables), "most": most}),
+    )
+    return Linked(frozenset(tables), tier0(snapshot), most, tokens)
+
+
+def linked(snapshot: KnowledgeSnapshot, chosen: Linked) -> KnowledgeSnapshot:
+    """`snapshot` whose prompts send `chosen` (trim.fit); what it compiles and checks
+    against is the whole of it still."""
+    marked = snapshot.model_copy()
+    marked._linked = chosen
+    return marked
