@@ -105,8 +105,10 @@ def test_erasing_takes_every_record_file_and_database_of_that_project_and_nothin
     assert [p.id for p, _ in repo.list_for("alice")] == ["project-2"]
     assert repo.list_for("bob") == []
     DynamoRecords(TABLE).erase("project-1")
-    left = {i["PK"] for i in table.scan()["Items"]}
-    assert left == {"PROJECT#project-2"}
+    # Of the erased project, its tombstone alone (project_deletion.ERASED).
+    left = {(i["PK"], i["SK"]) for i in table.scan()["Items"] if i["PK"] == "PROJECT#project-1"}
+    assert left == {("PROJECT#project-1", "ERASED")}
+    assert {i["PK"] for i in table.scan()["Items"]} == {"PROJECT#project-1", "PROJECT#project-2"}
     assert repo.get("project-2") is not None
 
     s3 = boto3.client("s3")
@@ -316,7 +318,10 @@ def test_the_eraser_refuses_an_active_project_and_erases_a_deleted_one_everywher
     ]
     assert len([k for k, _ in everything("artifacts") if "project-abc/" in k]) == 2
     assert [d["Name"] for d in glue.get_databases()["DatabaseList"]] == ["knoria_source_bbb"]
-    assert {i["PK"] for i in table.scan()["Items"]} == {"PROJECT#project-abc"}
+    assert {i["PK"] for i in table.scan()["Items"] if i["SK"] != "ERASED"} == {
+        "PROJECT#project-abc"
+    }
+    assert [i["PK"] for i in table.scan()["Items"] if i["SK"] == "ERASED"] == ["PROJECT#project-ab"]
 
     again = eraser.erase("project-ab")  # a run that stopped runs again
     assert again[0] == "project project-ab (gone)" and again[-1] == "records: 0"
@@ -392,13 +397,16 @@ def listed():
 @pytest.fixture
 def stores(aws):
     """project-ab active; project-abc deleted, its files hidden by delete markers;
-    project-dd being deleted; and data no project can be told from."""
+    project-dd being deleted; project-ee erased, its tombstone alone; and data no project
+    can be told from."""
     table = boto3.resource("dynamodb").Table(TABLE)
     now = datetime(2026, 9, 25, tzinfo=UTC).isoformat()
     table.put_item(Item={"PK": "PROJECT#project-ab", "SK": "META", "id": "project-ab"})
     table.put_item(Item={"PK": "PROJECT#project-ab", "SK": "SOURCE#source-aaa"})
     table.put_item(Item={"PK": "PROJECT#project-dd", "SK": "META", "deleting_at": now})
     table.put_item(Item={"PK": "PROJECT#project-dd", "SK": "QUESTION#q1"})
+    # An erased project's tombstone, and nothing beside it: no leftover.
+    table.put_item(Item={"PK": "PROJECT#project-ee", "SK": "ERASED", "erased_at": now})
     table.put_item(Item={"PK": "SETTINGS", "SK": "GLOBAL"})
     s3 = bucket("artifacts")
     bucket("documents", versioned=False)
@@ -512,6 +520,7 @@ def test_the_listed_deletion_takes_exactly_what_was_listed(stores):
     assert {i["PK"] for i in table.scan()["Items"]} == {
         "PROJECT#project-ab",
         "PROJECT#project-dd",
+        "PROJECT#project-ee",  # its tombstone: not listed, not deleted
         "SETTINGS",
     }
     assert dropped == ["project-abc"]
