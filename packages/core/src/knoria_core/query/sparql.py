@@ -258,7 +258,11 @@ def to_sparql(
         else:
             # A value not written as its column holds them compares with nothing, or
             # leaves a day out: sent back, with how the column writes its values.
-            if not (wrong := literal_mismatches(snapshot, written.sparql)):
+            wrong = [
+                *classes_as_properties(snapshot, written.sparql),
+                *literal_mismatches(snapshot, written.sparql),
+            ]
+            if not wrong:
                 return written, tokens
             said = "값의 형식이 컬럼과 맞지 않습니다:\n" + "\n".join(f"- {w}" for w in wrong)
         messages += [
@@ -454,6 +458,23 @@ _FLIP = {">=": "<=", "<=": ">=", ">": "<", "<": ">", "=": "=", "!=": "!="}
 
 def _example(table: TableKnowledge, column: ColumnKnowledge) -> str:
     return table.latest_partition.get(column.name) or next(iter(column.values), "")
+
+
+def classes_as_properties(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:
+    """Table class IRIs the SPARQL writes as a property (?row <class> ?x): no triple has
+    one, so Ontop proves the answer empty. Said so the model writes `?row a <class>`."""
+    try:
+        algebra = parse(sparql).algebra
+    except Exception:  # the parser raises several kinds; the parse check says it
+        return []
+    classes = {URIRef(str(table_class(snapshot, t.id))): t.id for t in snapshot.tables}
+    return [
+        f"<{p}>은(는) 테이블의 클래스입니다. 속성이 아니라 `?row a <{p}>`로 쓰세요."
+        for n in _nodes(algebra)
+        if n.name in ("BGP", "TriplesBlock")
+        for _, p, _ in n["triples"]
+        if p in classes
+    ]
 
 
 def literal_mismatches(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:
