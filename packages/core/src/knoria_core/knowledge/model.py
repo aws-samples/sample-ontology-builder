@@ -161,6 +161,11 @@ class TableKnowledge(Persisted):
     names: dict[str, str] = {}
     # A date column -> its measured distance from the dated partition (analysis/lag.py).
     partition_lag: dict[str, PartitionLag] = {}
+    # What the last analysis could not count because the engine turned its query away
+    # (athena QueryFailed.transient), each by why: "key", "unique_sets",
+    # "partition_lag", "exclusion:<column>". Each holds the previous version's finding
+    # (verify.carry_unverified) until the next analysis counts it.
+    unverified: dict[str, str] = {}
 
 
 class SharedAxis(Persisted):
@@ -315,6 +320,11 @@ class MetricKnowledge(Persisted):
     unknowns: list[str] = []
     status: Literal["valid", "invalid"] = "valid"
     problems: list[str] = []
+    # Why its last check has no verdict: the engine turned its query away (athena
+    # QueryFailed.transient). Its status is the previous version's for the same SQL, or
+    # invalid when there is none (verify.carry_unverified); checked again at the next
+    # analysis. Not a third status: a release that reads two reads this one.
+    unverified: str | None = None
     # A later analysis defined this metric differently; published definitions change
     # only by approval, so the new one waits here.
     proposed: MetricKnowledge | None = None
