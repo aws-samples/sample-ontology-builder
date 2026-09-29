@@ -31,6 +31,15 @@ QuestionStatus = Literal[
 ]
 
 
+class ConversationMissing(Exception):
+    """A question asked in a conversation that is not there: not written."""
+
+    code = "question.conversation_missing"
+
+    def __init__(self, project_id: str, conversation_id: str) -> None:
+        super().__init__(f"[{self.code}] {project_id}: 대화 {conversation_id}가 없습니다.")
+
+
 class Conversation(BaseModel):
     id: str
     project_id: str
@@ -219,9 +228,10 @@ class DynamoQuestionRepository:
             item["question"] = _without_rows(question)
         else:
             item["question"] = body
-        old = self._table.put_item(Item=item, ReturnValues="ALL_OLD").get("Attributes", {})
         if question.conversation_id:
-            self._hold(question)
+            old = self._held_with(question, item)
+        else:
+            old = self._table.put_item(Item=item, ReturnValues="ALL_OLD").get("Attributes", {})
         replaced = old.get("body_key")
         if replaced and replaced != item.get("body_key"):
             try:
@@ -268,22 +278,59 @@ class DynamoQuestionRepository:
             query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
         return questions
 
-    def _hold(self, question: Question) -> None:
-        """The question among those its conversation holds: added once, whatever the
-        number of its writes (a set), and only to a conversation that exists."""
-        try:
-            self._table.update_item(
-                Key={
-                    "PK": f"PROJECT#{question.project_id}",
-                    "SK": f"CONVERSATION#{question.conversation_id}",
-                },
-                UpdateExpression="ADD question_ids :id",
-                ConditionExpression="attribute_exists(SK)",
-                ExpressionAttributeValues={":id": {question.id}},
+    def _held_with(self, question: Question, item: dict[str, Any]) -> dict[str, Any]:
+        """The question written and held by its conversation in one write (a transaction):
+        never a question that is there and listed nowhere. A conversation it leaves lets
+        it go in the same write. What the item was before, for the body it pointed at."""
+        key = {"PK": item["PK"], "SK": item["SK"]}
+        old = self._table.get_item(
+            Key=key, ProjectionExpression="body_key, conversation_id", ConsistentRead=True
+        ).get("Item", {})
+
+        # The resource's client takes plain values, as the table does.
+        def conversation(conversation_id: str) -> dict[str, Any]:
+            return {
+                "PK": f"PROJECT#{question.project_id}",
+                "SK": f"CONVERSATION#{conversation_id}",
+            }
+
+        writes: list[dict[str, Any]] = [
+            {
+                "Put": {
+                    "TableName": self._table.name,
+                    "Item": item,
+                }
+            },
+            {
+                "Update": {
+                    "TableName": self._table.name,
+                    "Key": conversation(question.conversation_id),
+                    "UpdateExpression": "ADD question_ids :id",
+                    "ConditionExpression": "attribute_exists(SK)",
+                    "ExpressionAttributeValues": {":id": {question.id}},
+                }
+            },
+        ]
+        left = old.get("conversation_id")
+        if left and left != question.conversation_id:
+            writes.append(
+                {
+                    "Update": {
+                        "TableName": self._table.name,
+                        "Key": conversation(left),
+                        "UpdateExpression": "DELETE question_ids :id",
+                        "ExpressionAttributeValues": {":id": {question.id}},
+                    }
+                }
             )
+        try:
+            self._dynamo.meta.client.transact_write_items(TransactItems=writes)
         except ClientError as error:
-            if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
-                raise
+            reasons = error.response.get("CancellationReasons") or []
+            if len(reasons) > 1 and reasons[1].get("Code") == "ConditionalCheckFailed":
+                raise ConversationMissing(question.project_id, question.conversation_id) from error
+            raise
+        return old
 
     def in_conversation(self, project_id: str, conversation_id: str) -> builtins.list[Question]:
         """The questions the conversation holds, each read by its key: not every question
