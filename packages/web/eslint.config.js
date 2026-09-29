@@ -34,4 +34,22 @@ export default tseslint.config(
       ],
     },
   },
+  {
+    // A model's markdown may carry what a prompt told it to leak: it is drawn in one place.
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/components/ModelMarkdown.tsx'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'react-markdown',
+              message: 'Render model markdown with components/ModelMarkdown.',
+            },
+          ],
+        },
+      ],
+    },
+  },
 );

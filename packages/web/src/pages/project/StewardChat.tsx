@@ -2,8 +2,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUp, Check, Database, GitPullRequestArrow, Minus, Sparkles, X } from 'lucide-react';
 import { useState, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import Markdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { describeChange, type ChangeSet, type KnowledgeSnapshot } from '../../lib/knowledge';
 import {
   chatApi,
@@ -15,6 +13,7 @@ import {
   type ChatQuestion,
   type KnowledgeChat,
 } from '../../lib/knowledgeChat';
+import { ModelMarkdown } from '../../components/ModelMarkdown';
 import { ToEndButton, useStickToBottom } from '../../components/StickToBottom';
 import { ImpactView } from '../source/ImpactView';
 import { usePendingChanges } from '../source/KnowledgeEditor';
@@ -190,7 +189,7 @@ function ProposalView({
 function Said({ text }: { text: string }) {
   return (
     <div className="steward-text">
-      <Markdown remarkPlugins={[remarkGfm]}>{text}</Markdown>
+      <ModelMarkdown text={text} />
     </div>
   );
 }
