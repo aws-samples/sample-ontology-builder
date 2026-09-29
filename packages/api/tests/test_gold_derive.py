@@ -187,6 +187,7 @@ def test_agree_bounds_every_query_and_lists_a_builder_gold_the_two_blind_ones_co
         out=str(tmp_path / "agreed"),
         cases=str(cases),
         max_scanned_gib=2.0,
+        snapshot=None,
     )
     assert gold_derive.agree(args) == 0
     out = tmp_path / "agreed"
@@ -196,3 +197,21 @@ def test_agree_bounds_every_query_and_lists_a_builder_gold_the_two_blind_ones_co
     [builder] = read("builder.jsonl")
     assert (builder["id"], builder["agrees"]) == ("same", False) and builder["why"]
     assert set(asked) == {2 * 1024**3}
+
+
+def test_a_gold_without_the_rules_no_person_confirmed_leaves_out_each_condition_on_them():
+    """Writer B is told only the rules a person confirmed: A's gold without the others
+    says whether those rules alone set the two apart."""
+    sql = (
+        "SELECT k, count(DISTINCT u) FROM dw.t AS t"
+        " WHERE (t.flag IS NULL OR t.flag <> 'Y') AND t.day = '2026-07-29'"
+        " AND NOT EXISTS (SELECT 1 FROM dw.x AS x0 WHERE x0.u = t.u AND x0.flag = 'Y')"
+        " GROUP BY 1"
+    )
+    assert gold_derive.unruled(sql, {"flag"}) == (
+        "SELECT k, COUNT(DISTINCT u) FROM dw.t AS t WHERE t.day = '2026-07-29' GROUP BY 1"
+    )
+    assert gold_derive.unruled("SELECT sum(n) FROM dw.t WHERE flag <> 'Y'", {"flag"}) == (
+        "SELECT SUM(n) FROM dw.t"
+    )
+    assert gold_derive.unruled("SELECT sum(n) FROM dw.t WHERE day = '1'", {"flag"}) is None

@@ -306,6 +306,32 @@ def derive(args: argparse.Namespace) -> int:
     return 2 if stopped else 0
 
 
+def unruled(sql: str, columns: set[str]) -> str | None:
+    """`sql` without the conditions that read a column a rule excludes rows by (each
+    conjunct of a WHERE naming one): writer A's gold as it reads without the rules the
+    analysis applied and no person confirmed. None when it has none to leave out."""
+    import sqlglot
+    from sqlglot import exp
+
+    tree = sqlglot.parse_one(sql, dialect="trino")
+    dropped = False
+    for where in list(tree.find_all(exp.Where)):
+        if where.parent is None:
+            continue  # inside a condition already left out
+        conjuncts = list(where.this.flatten()) if isinstance(where.this, exp.And) else [where.this]
+        left = [
+            c for c in conjuncts if not any(col.name in columns for col in c.find_all(exp.Column))
+        ]
+        if len(left) == len(conjuncts):
+            continue
+        dropped = True
+        if left:
+            where.set("this", exp.and_(*left))
+        else:
+            where.pop()
+    return tree.sql(dialect="trino") if dropped else None
+
+
 def agree(args: argparse.Namespace) -> int:
     sys.path.insert(0, str(ROOT / "scripts"))
     from knoria_ops import deployed_function, invoke, load_deployed_settings
@@ -348,6 +374,18 @@ def agree(args: argparse.Namespace) -> int:
         )
         return verdict.match, verdict.reason
 
+    # The rules the analysis applied and no person confirmed: writer B was not told them.
+    unconfirmed: set[str] = set()
+    if args.snapshot:
+        from knoria_core.knowledge.model import KnowledgeSnapshot
+
+        known = KnowledgeSnapshot.model_validate_json(Path(args.snapshot).read_text())
+        unconfirmed = {
+            c.name
+            for t in known.tables
+            for c in t.columns
+            if c.excludes_rows_when is not None and c.exclusion_scope is None
+        }
     builder = {}
     if args.cases:
         for line in Path(args.cases).read_text().splitlines():
@@ -390,7 +428,10 @@ def agree(args: argparse.Namespace) -> int:
                     }
                 )
         else:
-            review.append({**case, "why": why})
+            # Whether A without those rules is B: the rules alone set them apart.
+            variant = unruled(a["sql"], unconfirmed) if unconfirmed else None
+            alone = compared(variant, b["sql"])[0] if variant else None
+            review.append({**case, "why": why, "same_without_unconfirmed_rules": alone})
     (out / "gold.jsonl").write_text("".join(json.dumps(g, ensure_ascii=False) + "\n" for g in gold))
     (out / "review.jsonl").write_text(
         "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in review)
@@ -427,6 +468,7 @@ def main() -> int:
     agreeing.add_argument("--source", required=True)
     agreeing.add_argument("--out", required=True)
     agreeing.add_argument("--cases", help="the builder's cases (JSONL with gold_sql) to check")
+    agreeing.add_argument("--snapshot", help="the knowledge A read: its unconfirmed rules")
     agreeing.add_argument("--max-scanned-gib", type=float, default=20.0)
     args = parser.parse_args()
     return derive(args) if args.command == "derive" else agree(args)
