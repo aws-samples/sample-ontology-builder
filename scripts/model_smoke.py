@@ -519,12 +519,13 @@ def main() -> int:
     args = parser.parse_args()
     from model_account import as_profile
 
-    from knoria_core.bedrock import model_client
+    from knoria_core.bedrock import QUESTION_CONFIG, model_client
 
     as_profile()
     started = time.monotonic()
     session = boto3.Session()
-    client = model_client(session=session)
+    # The question path's client as it is made (its timeouts and retries), asked for real.
+    client = model_client(QUESTION_CONFIG, session=session)
     with ThreadPoolExecutor(max_workers=8) as pool:
         replays = [pool.submit(replay, p, args.model, client) for p in paths(args.model)]
         turn = pool.submit(steward_turn, args.model, session.region_name)

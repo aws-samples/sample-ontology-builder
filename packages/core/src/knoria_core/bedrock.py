@@ -7,6 +7,7 @@ left as they are. Which account answers is said by the scripts that ask
 
 import logging
 import os
+from functools import cache
 from typing import Any
 
 import boto3
@@ -31,3 +32,20 @@ def model_client(config: Config | None = None, session: boto3.Session | None = N
     """A bedrock-runtime client asked as the profile's credentials."""
     drop_foreign_key()
     return (session or boto3.Session()).client("bedrock-runtime", config=config)
+
+
+# A question's model calls: a person waits, and the worker has 900 s for the question and
+# every path it passes to. A call waits at most 120 s for its answer (the largest prompt
+# answers well inside it) and is asked 3 times in all, the client waiting between them as
+# the service throttles; past that the path is refused as model.busy (query/context.py).
+QUESTION_CONFIG = Config(
+    connect_timeout=10,
+    read_timeout=120,
+    retries={"mode": "adaptive", "max_attempts": 3},
+)
+
+
+@cache
+def question_client() -> Any:
+    """The question path's client, made once: its adaptive retries learn the rate."""
+    return model_client(QUESTION_CONFIG)
