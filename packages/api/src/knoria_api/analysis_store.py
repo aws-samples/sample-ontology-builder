@@ -2,11 +2,13 @@
 
 import builtins
 import json
-from datetime import datetime
+import threading
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, Protocol
 
 import boto3
 from boto3.dynamodb.conditions import Attr, Key
+from botocore.exceptions import ClientError
 from pydantic import BaseModel
 
 from knoria_api.artifacts import ArtifactStore
@@ -82,6 +84,11 @@ class AnalysisRepository(Protocol):
     def add_progress(self, project_id: str, run_id: str, stage: str) -> None:
         """Count one more table done in a per-table stage ("profiled" or "interpreted")."""
 
+    def hold_source(self, run: AnalysisRun) -> None:
+        """The run's source held for it, or SourceBusy while another run holds it: taken
+        before the run is written, so two starts at once are one run. A run written ended
+        lets it go; one whose end never came, after SOURCE_HELD_FOR."""
+
 
 def profile_key(run: AnalysisRun, database: str, table: str) -> str:
     return profile_path(run.project_id, run.source_id, run.id, database, table)
@@ -133,11 +140,38 @@ def save_profile(store: ArtifactStore, run: AnalysisRun, profile: TableProfile) 
     store.put_json(profile_key(run, profile.database, profile.table), profile.model_dump_json())
 
 
+# How long a source is held for its run, when the run's end never came to let it go: as
+# long as the run could live (deadlines.PIPELINE_DEADLINE, the same; a test holds them so).
+SOURCE_HELD_FOR = timedelta(hours=2, minutes=10)
+
+
+class SourceBusy(Exception):
+    """The source is held for another run."""
+
+
 class InMemoryAnalysisRepository:
     def __init__(self) -> None:
         self._runs: dict[tuple[str, str], AnalysisRun] = {}
+        self._held: dict[tuple[str, str], tuple[str, datetime]] = {}
+        self._lock = threading.Lock()
+
+    def hold_source(self, run: AnalysisRun) -> None:
+        key, now = (run.project_id, run.source_id), datetime.now(UTC)
+        with self._lock:
+            held = self._held.get(key)
+            if held and held[0] != run.id and held[1] > now:
+                raise SourceBusy(run.source_id)
+            self._held[key] = (run.id, now + SOURCE_HELD_FOR)
+
+    def _let_go(self, run: AnalysisRun) -> None:
+        with self._lock:
+            key = (run.project_id, run.source_id)
+            if self._held.get(key, ("",))[0] == run.id:
+                del self._held[key]
 
     def put(self, run: AnalysisRun) -> None:
+        if run.status != "running":
+            self._let_go(run)
         # Like the Dynamo table: counters belong to add_scanned/add_progress, not to put.
         existing = self._runs.get((run.project_id, run.id))
         if existing:
@@ -189,7 +223,39 @@ class DynamoAnalysisRepository:
     def _key(project_id: str, run_id: str) -> dict[str, str]:
         return {"PK": f"PROJECT#{project_id}", "SK": f"ANALYSIS#{run_id}"}
 
+    def hold_source(self, run: AnalysisRun) -> None:
+        now = datetime.now(UTC)
+        try:
+            self._table.put_item(
+                Item={
+                    "PK": f"PROJECT#{run.project_id}",
+                    "SK": f"RUNLOCK#{run.source_id}",
+                    "run_id": run.id,
+                    "until": (now + SOURCE_HELD_FOR).isoformat(),
+                },
+                ConditionExpression="attribute_not_exists(SK) OR #until < :now OR run_id = :run",
+                ExpressionAttributeNames={"#until": "until"},
+                ExpressionAttributeValues={":now": now.isoformat(), ":run": run.id},
+            )
+        except ClientError as error:
+            if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                raise SourceBusy(run.source_id) from error
+            raise
+
+    def _let_go(self, run: AnalysisRun) -> None:
+        try:
+            self._table.delete_item(
+                Key={"PK": f"PROJECT#{run.project_id}", "SK": f"RUNLOCK#{run.source_id}"},
+                ConditionExpression="run_id = :run",
+                ExpressionAttributeValues={":run": run.id},
+            )
+        except ClientError as error:
+            if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+
     def put(self, run: AnalysisRun) -> None:
+        if run.status != "running":
+            self._let_go(run)
         # scanned_bytes belongs to add_scanned: create it if missing, never overwrite it,
         # so a worker's ADD cannot be lost to a concurrent put.
         self._table.update_item(
