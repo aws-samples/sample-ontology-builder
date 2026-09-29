@@ -53,6 +53,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import sqlglot
+from model_budget import Budgeted, BudgetSpent
 from sqlglot import exp
 
 if TYPE_CHECKING:
@@ -877,10 +878,19 @@ def _client(workers: int) -> Any:
 
 
 def measure(
-    inputs: Inputs, paths: list[str], runs: int, model: str, workers: int
+    inputs: Inputs,
+    paths: list[str],
+    runs: int,
+    model: str,
+    workers: int,
+    max_usd: float | None = None,
 ) -> list[dict[str, Any]]:
-    """Each case of each path asked `runs` times, its answers read."""
+    """Each case of each path asked `runs` times, its answers read; within `max_usd` (a
+    side's share of the ceiling, model_budget.Budgeted): a call that would pass it is not
+    made, its run marked unasked."""
     client = _client(workers)
+    if max_usd is not None:
+        client = Budgeted(client, max_usd)
     jobs = [
         (path, case, run, request(path, case, inputs))
         for path in paths
@@ -893,6 +903,8 @@ def measure(
         head = {"path": path, "case": case.get("id", ""), "run": run}
         try:
             response = client.converse(**(sent | {"modelId": model}))
+        except BudgetSpent:
+            return head | {"unasked": True}
         except Exception as error:
             out = dict.fromkeys(BAD[path] + INFO[path], 0) | {"invalid": 1}
             return head | out | {"detail": {"error": str(error)[:400]}}
@@ -924,7 +936,7 @@ def worker(args: argparse.Namespace) -> int:
                 found[path] = [{"error": f"{type(error).__name__}: {error}"}]
         out: dict[str, Any] = {"requests": found}
     else:
-        out = {"runs": measure(inputs, paths, args.runs, args.model, args.workers)}
+        out = {"runs": measure(inputs, paths, args.runs, args.model, args.workers, args.max_usd)}
     out["core"] = str(Path(knoria_core.__file__).parent)
     Path(args.out).write_text(json.dumps(out, ensure_ascii=False, default=str), encoding="utf-8")
     return 0
@@ -1099,10 +1111,17 @@ def main() -> int:
     )
     parser.add_argument("--workers", type=int, default=6, help="model calls at once, a side")
     parser.add_argument(
+        "--max-usd",
+        type=float,
+        help="what the run may cost, both sides (default $5, --wide $25), at list prices",
+    )
+    parser.add_argument(
         "--detect-only", action="store_true", help="say which paths' requests changed, no model"
     )
     args = parser.parse_args()
     args.limit, args.max_calls = budget(args.wide, args.limit, args.max_calls, bool(args.cases))
+    if args.max_usd is None:
+        args.max_usd = 25.0 if args.wide else 5.0
     if args.reports:
         before, after = (
             [json.loads(Path(f).read_text(encoding="utf-8")) for f in side.split(",") if f]
@@ -1210,9 +1229,20 @@ def main() -> int:
                 str(runs),
                 "--workers",
                 str(args.workers),
+                "--max-usd",
+                str(args.max_usd / 2),  # each side's share
             ],
             folder,
         )
+        stopped = sum(
+            r.get("unasked", False) for side in measured_runs.values() for r in side["runs"]
+        )
+        if stopped:
+            print(
+                f"prompt-ab: stopped at the cost ceiling (${args.max_usd:.2f}):"
+                f" {stopped} calls not made, no verdict"
+            )
+            return 2
     measured = {
         p: totals(
             p,
@@ -1264,6 +1294,7 @@ def _worker_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--model", default=MODEL)
     parser.add_argument("--workers", type=int, default=6)
+    parser.add_argument("--max-usd", type=float)
     parser.add_argument("--out", required=True)
     return parser.parse_args(argv)
 
