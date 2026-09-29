@@ -14,6 +14,7 @@ export function sideKnowledge(url: string): Response | null {
       counts: { same: 0, changes: 0, breaks: 0, mends: 0 },
       differing: [],
       safe: true,
+      impact_token: 'impact-7-a',
     });
   }
   return null;
