@@ -1,6 +1,6 @@
 """The rule for a question with no period lives in knowledge/sql.py partition_pin (the
-decision of 2026-09-29). Until the compiler calls it, its own copy (compiler/single.py)
-is held to it: for each kind of table, both read the same partitions and say the same."""
+decision of 2026-09-29), and the compiler (compiler/single.py) asks it: for each kind of
+table, what the compiler reads and says is what partition_pin chose."""
 
 import pytest
 from test_query_semantics import column, snapshot, table
