@@ -36,6 +36,7 @@ from knoria_core.knowledge.semantics import READING, namesake_counts
 from knoria_core.knowledge.sql import date_form, entity_rules, is_time, row_rules
 from knoria_core.query.context import converse_within
 from knoria_core.query.notes import Note, note, texts
+from knoria_core.query.trim import TRIM_ORDER, Fitted, fit
 from knoria_core.untrusted import BLOCK
 
 SYSTEM = f"""You translate a business question into one SPARQL 1.1 SELECT query over a
@@ -258,10 +259,29 @@ def tool_spec() -> dict[str, Any]:
     }
 
 
+def fitted_vocabulary(snapshot: KnowledgeSnapshot) -> Fitted:
+    """The VOCABULARY block the model is sent: cut toward the target when past it."""
+    return fit(
+        "sparql",
+        snapshot,
+        lambda shown, taken: "VOCABULARY " + json.dumps(vocabulary(shown), ensure_ascii=False),
+        SYSTEM + BLOCK["text"] + json.dumps(tool_spec(), ensure_ascii=False),
+        kinds=tuple(k for k in TRIM_ORDER if k != "alike"),
+    )
+
+
 def to_sparql(
-    question: str, snapshot: KnowledgeSnapshot, client: Any, model_id: str, today: date
+    question: str,
+    snapshot: KnowledgeSnapshot,
+    client: Any,
+    model_id: str,
+    today: date,
+    *,
+    vocabulary_text: str | None = None,
 ) -> tuple[SparqlAnswer, dict[str, int]]:
-    """One model call; SPARQL that does not parse goes back once with the parser's error."""
+    """One model call; SPARQL that does not parse goes back once with the parser's error.
+    `vocabulary_text`: the VOCABULARY block, fitted already (fitted_vocabulary)."""
+    text = vocabulary_text if vocabulary_text is not None else fitted_vocabulary(snapshot).text
     messages: list[dict[str, Any]] = [
         {
             "role": "user",
@@ -276,7 +296,7 @@ def to_sparql(
     ]
     tokens: dict[str, int] = {}
     for _ in range(2):
-        written, used = _write(snapshot, client, model_id, messages)
+        written, used = _write(text, client, model_id, messages)
         tokens = {k: tokens.get(k, 0) + v for k, v in used.items()}
         if not written.answerable:
             return written, tokens
@@ -304,7 +324,7 @@ def to_sparql(
 
 
 def _write(
-    snapshot: KnowledgeSnapshot, client: Any, model_id: str, messages: list[dict[str, Any]]
+    vocabulary_text: str, client: Any, model_id: str, messages: list[dict[str, Any]]
 ) -> tuple[SparqlAnswer, dict[str, int]]:
     response = converse_within(
         client,
@@ -313,7 +333,7 @@ def _write(
         system=[
             {"text": SYSTEM},
             BLOCK,
-            {"text": "VOCABULARY " + json.dumps(vocabulary(snapshot), ensure_ascii=False)},
+            {"text": vocabulary_text},
             {"cachePoint": {"type": "default"}},
         ],
         messages=messages,

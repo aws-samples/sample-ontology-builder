@@ -177,6 +177,8 @@ export default {
   },
   answer: {
     retried: 'The first reading failed and the question was read again: {{reason}}',
+    catalog_trimmed:
+      'The knowledge is large, so part of the catalog sent with the question (sample values, synonyms and the like) was cut.',
     truncated: 'The result was cut at {{limit}} rows. Ask for all of them to see every row.',
     truncated_newest:
       'The result was cut at {{limit}} rows: the newest {{limit}} are shown. Ask with a period to see earlier ones.',

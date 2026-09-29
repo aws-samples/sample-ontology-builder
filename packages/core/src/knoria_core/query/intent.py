@@ -11,6 +11,7 @@ from knoria_core.knowledge.model import MODEL, KnowledgeSnapshot
 from knoria_core.knowledge.semantics import namesake_counts
 from knoria_core.query.context import converse_within
 from knoria_core.query.spec import QuerySpec
+from knoria_core.query.trim import Fitted, fit
 from knoria_core.untrusted import BLOCK
 
 SYSTEM = """You translate a business question into a QuerySpec for a data warehouse.
@@ -201,8 +202,10 @@ def _newest_data(snapshot: KnowledgeSnapshot) -> str:
     return max(normal) if normal else ""
 
 
-def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
-    """What the model may choose from, compact."""
+def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = False) -> dict[str, Any]:
+    """What the model may choose from, compact. `alike_grouped`: the metrics alike listed
+    once, each group of ids together, not beside each metric (a cut catalog, trim.py:
+    with a figure defined on P tables, P groups of P ids instead of P x (P - 1))."""
     tables = []
     for table in snapshot.tables:
         columns = [
@@ -249,12 +252,14 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             **({"counts": counts[m.id]} if m.id in counts else {}),
             **(
                 {"alike": [i for i in alike if i != m.id]}
-                if len(alike := named[re.sub(r"[^0-9a-z가-힣]", "", m.name.lower())]) > 1
+                if not alike_grouped
+                and len(alike := named[re.sub(r"[^0-9a-z가-힣]", "", m.name.lower())]) > 1
                 else {}
             ),
         }
         for m in valid
     ]
+    groups = [ids for ids in named.values() if len(ids) > 1] if alike_grouped else []
     joins = sorted({f"{j.child_table} -> {j.parent_table}" for j in snapshot.joins})
     codes = {d.id: d.values for d in snapshot.code_domains if d.values}
     terms = [
@@ -280,7 +285,21 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
         "joins": joins,
         **({"shared_axes": axes} if axes else {}),
         "code_lists": codes,
+        **({"alike": groups} if groups else {}),
     }
+
+
+def fitted_catalog(snapshot: KnowledgeSnapshot) -> Fitted:
+    """The CATALOG block the model is sent: cut toward the target when past it (trim.py)."""
+    return fit(
+        "intent",
+        snapshot,
+        lambda shown, taken: (
+            "CATALOG "
+            + json.dumps(catalog(shown, alike_grouped="alike" in taken), ensure_ascii=False)
+        ),
+        SYSTEM + BLOCK["text"] + json.dumps(tool_spec(), ensure_ascii=False),
+    )
 
 
 def tool_spec() -> dict[str, Any]:
@@ -332,14 +351,16 @@ def to_spec(
     history: list[dict[str, str]] | None = None,
     failed: tuple[QuerySpec | None, str] | None = None,
     answered: list[dict[str, str]] | None = None,
+    catalog_text: str | None = None,
 ) -> tuple[QuerySpec, dict[str, int]]:
     """`failed`: a previous spec for this question and why it could not run.
-    `answered`: the user's answers to what was asked back about it."""
+    `answered`: the user's answers to what was asked back about it. `catalog_text`: the
+    CATALOG block, fitted already (fitted_catalog), else fitted here."""
     # The catalog is the same for every question on this version: cache it.
     system = [
         {"text": SYSTEM},
         BLOCK,
-        {"text": "CATALOG " + json.dumps(catalog(snapshot), ensure_ascii=False)},
+        {"text": catalog_text if catalog_text is not None else fitted_catalog(snapshot).text},
         {"cachePoint": {"type": "default"}},
     ]
     payload: dict[str, Any] = {"today": today.isoformat(), "question": question}

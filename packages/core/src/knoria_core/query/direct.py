@@ -33,8 +33,10 @@ from knoria_core.knowledge.sql import (
 )
 from knoria_core.query.context import converse_within
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
+from knoria_core.query.notes import note, texts
 from knoria_core.query.path import PathAnswer, types_for
 from knoria_core.query.tooluse import decoded
+from knoria_core.query.trim import TRIM_ORDER, Fitted, fit
 from knoria_core.sqltree import Names, render
 from knoria_core.untrusted import BLOCK
 
@@ -218,6 +220,17 @@ def tool_spec() -> dict[str, Any]:
     }
 
 
+def fitted_catalog(snapshot: KnowledgeSnapshot) -> Fitted:
+    """The CATALOG block the model is sent: cut toward the target when past it."""
+    return fit(
+        "direct",
+        snapshot,
+        lambda shown, taken: "CATALOG " + json.dumps(catalog(shown), ensure_ascii=False),
+        SYSTEM + BLOCK["text"] + json.dumps(tool_spec(), ensure_ascii=False),
+        kinds=tuple(k for k in TRIM_ORDER if k != "alike"),
+    )
+
+
 def write_sql(
     question: str,
     snapshot: KnowledgeSnapshot,
@@ -228,12 +241,14 @@ def write_sql(
     history: list[dict[str, str]] | None = None,
     examples: list[dict[str, str]] | None = None,
     failed: tuple[str, str] | None = None,
+    catalog_text: str | None = None,
 ) -> tuple[WrittenSql, dict[str, int]]:
-    """`failed`: SQL written before for this question, and why it did not run."""
+    """`failed`: SQL written before for this question, and why it did not run.
+    `catalog_text`: the CATALOG block, fitted already (fitted_catalog)."""
     system = [
         {"text": SYSTEM},
         BLOCK,
-        {"text": "CATALOG " + json.dumps(catalog(snapshot), ensure_ascii=False)},
+        {"text": catalog_text if catalog_text is not None else fitted_catalog(snapshot).text},
         {"cachePoint": {"type": "default"}},
     ]
     payload: dict[str, Any] = {"today": today.isoformat(), "question": question}
@@ -316,6 +331,7 @@ def answer_directly(
     tokens: dict[str, int] = {}
     failed: tuple[str, str] | None = None
     last_error = ""
+    fitted = fitted_catalog(snapshot)
     for _ in range(2):
         try:
             written, used = write_sql(
@@ -327,6 +343,7 @@ def answer_directly(
                 history=history,
                 examples=examples,
                 failed=failed,
+                catalog_text=fitted.text,
             )
         except DirectError as error:
             return PathAnswer(status="failed", message=str(error), tokens=tokens)
@@ -353,6 +370,7 @@ def answer_directly(
                 notes=[
                     *([written.reason] if written.reason else []),
                     *unkept_rules(snapshot, sql, tables),
+                    *(texts([note("answer.catalog_trimmed")]) if fitted.dropped else []),
                 ],
                 tokens=tokens,
                 scanned_bytes=found.scanned_bytes,

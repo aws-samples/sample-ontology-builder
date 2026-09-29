@@ -305,6 +305,9 @@ def _by_spec(
             continue
         if attempt and failed:
             result.notes.append(note("answer.retried", reason=failed[1]))
+        if authored.trimmed:
+            # Written over a cut catalog (trim.py): a reader knows not all of it was shown.
+            result.notes.append(note("answer.catalog_trimmed"))
         result.notes += said
         if len(rows.rows) > spec.limit:
             # Read one row beyond those shown: cut only when there were more. A series

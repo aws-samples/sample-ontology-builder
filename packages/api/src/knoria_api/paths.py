@@ -20,6 +20,7 @@ from knoria_core.query.sparql import (
     Unreadable,
     aggregates_through_unmapped,
     asked_periods,
+    fitted_vocabulary,
     rule_notes,
     to_sparql,
     unmapped_namesakes,
@@ -71,7 +72,10 @@ def sparql_path(
     """`run_sql(snapshot)`: the runner for the knowledge the question is read with."""
 
     def run(question: str, snapshot: KnowledgeSnapshot) -> PathAnswer:
-        written, tokens = to_sparql(question, snapshot, client, model_id, today)
+        fitted = fitted_vocabulary(snapshot)
+        written, tokens = to_sparql(
+            question, snapshot, client, model_id, today, vocabulary_text=fitted.text
+        )
         if not written.answerable:
             return PathAnswer(status="not_answerable", message=written.reason, tokens=tokens)
         try:
@@ -169,6 +173,7 @@ def sparql_path(
                 *rule_notes(snapshot, expanded.tables),
                 # How its periods were read, as the compiler says it (period.latest, …).
                 *texts([note(code, **dict(params)) for code, params in expanded.notes]),
+                *(texts([note("answer.catalog_trimmed")]) if fitted.dropped else []),
             ],
             tokens=tokens,
             scanned_bytes=found.scanned_bytes,
