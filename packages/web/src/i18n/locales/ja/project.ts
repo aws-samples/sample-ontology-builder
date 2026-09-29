@@ -13,6 +13,10 @@ export default {
     day: '{{m}}月{{d}}日',
     trend: '{{label}}の推移',
     peak: '最高 {{value}}',
+    trendHint:
+      '左右の矢印キーで時点を移すと、その時の値を読み上げます。Home と End は最初と最後です。',
+    noValue: '値なし',
+    series: '{{label}} の系列 · 押すと隠す・表示する',
     empty: '条件に合うデータがありません。',
     collapseTable: '表を閉じる',
     showTable: '表で見る（{{count}}行）',

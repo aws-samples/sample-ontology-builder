@@ -248,6 +248,16 @@ const spec = (measures: unknown[], dimensions: unknown[]) => ({
   reason: '',
 });
 
+// Thirty days of visitors, a weekly rhythm on a rising trend, and one day with no data.
+const days = Array.from({ length: 30 }, (_, i) => {
+  const day = new Date(Date.UTC(2026, 7, 30 + i)).toISOString().slice(0, 10);
+  const value =
+    i === 17
+      ? null
+      : Math.round(52000 + i * 620 + Math.sin(i * 0.9) * 6400 + (i % 7 === 5 ? 9000 : 0));
+  return [day, value === null ? null : String(value)];
+});
+
 export const showcaseQuestions = [
   asked(
     'q1',
@@ -287,6 +297,19 @@ export const showcaseQuestions = [
       ],
     },
     '2026-09-28T10:02:00Z',
+  ),
+  asked(
+    'q4',
+    'Daily visitors over the last 30 days',
+    {
+      spec: spec(
+        [{ metric: 'shop.sessions:visitors', label: 'Visitors', divide_by: null }],
+        [{ table: 'shop.sessions', column: 'day', label: 'Day', time_grain: 'day' }],
+      ),
+      columns: ['Day', 'Visitors'],
+      rows: days,
+    },
+    '2026-09-28T10:03:00Z',
   ),
   asked(
     'q3',

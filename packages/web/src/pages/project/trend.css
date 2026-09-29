@@ -1,0 +1,219 @@
+/* An answer along time, drawn as light (TrendChart.tsx) */
+.trend {
+  display: grid;
+  gap: 10px;
+  margin: 4px 0 2px;
+}
+
+.trend-plot {
+  position: relative;
+  border-radius: var(--radius-md);
+  background:
+    radial-gradient(ellipse 80% 90% at 50% 100%, rgb(var(--teal-rgb) / 7%), transparent 70%),
+    linear-gradient(180deg, rgb(var(--shadow-rgb) / 12%), rgb(var(--shadow-rgb) / 26%));
+  cursor: crosshair;
+}
+
+.trend-plot:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+}
+
+.trend-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.trend-axis {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.trend-tick-y,
+.trend-tick-x {
+  position: absolute;
+  color: var(--viz-axis);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.trend-tick-y {
+  left: 0;
+  width: 44px;
+  text-align: right;
+  transform: translateY(-50%);
+}
+
+.trend-tick-x {
+  bottom: 6px;
+  transform: translateX(-50%);
+}
+
+.trend-tick-x[data-edge='start'] {
+  transform: none;
+}
+
+.trend-tick-x[data-edge='end'] {
+  transform: translateX(-100%);
+}
+
+/* A series named at its end, keyed by a short stroke of its color. */
+.trend-end {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 80px;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: var(--text-2xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transform: translateY(-50%);
+}
+
+.trend-end::before {
+  content: '';
+  flex: none;
+  width: 10px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--series);
+}
+
+.trend-peak {
+  position: absolute;
+  padding: 1px 8px;
+  border: 1px solid rgb(87 196 216 / 40%);
+  border-radius: var(--radius-pill);
+  background: rgb(var(--glass-rgb) / 80%);
+  color: var(--ink);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  white-space: nowrap;
+  transform: translate(-50%, -100%);
+}
+
+.trend-crosshair {
+  position: absolute;
+  top: 12px;
+  bottom: 26px;
+  width: 1px;
+  background: linear-gradient(
+    180deg,
+    transparent,
+    rgb(var(--shine-rgb) / 55%) 20%,
+    rgb(var(--shine-rgb) / 55%) 80%,
+    transparent
+  );
+  pointer-events: none;
+}
+
+.trend-tooltip {
+  position: absolute;
+  display: grid;
+  gap: 4px;
+  min-width: 150px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  pointer-events: none;
+}
+
+.trend-tooltip-time {
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+}
+
+/* Values lead, labels follow; each row keyed by a short stroke of its series. */
+.trend-tooltip-row {
+  display: grid;
+  grid-template-columns: 12px auto 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.trend-tooltip-row i {
+  width: 12px;
+  height: 2px;
+  border-radius: 1px;
+}
+
+.trend-tooltip-row strong {
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.trend-tooltip-row small {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The legend: a series is shown or hidden by its checked square, its color its own. */
+.trend-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.trend-legend button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: var(--radius-xs);
+  color: var(--ink);
+  font-size: var(--text-xs);
+  transition: color var(--dur-quick) var(--ease-out);
+}
+
+.trend-legend button[aria-pressed='false'] {
+  color: var(--muted);
+}
+
+.trend-legend-key {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--series);
+  border-radius: 4px;
+  box-shadow: 0 0 8px color-mix(in srgb, var(--series) 45%, transparent);
+}
+
+.trend-legend button[aria-pressed='true'] .trend-legend-key::after {
+  content: '';
+  position: absolute;
+  inset: 2.5px;
+  border-radius: 2px;
+  background: var(--series);
+}
+
+.trend-legend button[aria-pressed='false'] .trend-legend-key {
+  box-shadow: none;
+  opacity: 0.6;
+}
+
+/* Where the crosshair meets each line: a point of its light, ringed by the surface. */
+.trend-dot {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border: 2px solid rgb(var(--glass-rgb));
+  border-radius: 50%;
+  background: var(--series);
+  box-shadow:
+    0 0 0 1px var(--series),
+    0 0 14px 2px color-mix(in srgb, var(--series) 70%, transparent);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
