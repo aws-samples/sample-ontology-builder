@@ -13,6 +13,7 @@ import {
   tableTitle,
   type Change,
   type ConceptKnowledge,
+  type Impact,
   type KnowledgeSnapshot,
   type MetricFilter,
   type MetricKnowledge,
@@ -20,6 +21,7 @@ import {
   type TermKnowledge,
 } from '../../lib/knowledge';
 import { keys } from '../../lib/query-keys';
+import { ApiError } from '../../lib/api';
 
 /**
  * Edits gather in a draft while one looks around the knowledge; nothing changes until
@@ -885,6 +887,8 @@ export function DraftBar({
   const [title, setTitle] = useState('');
   // Applying waits for what the change would do: safe, or the person said it is meant.
   const [allowed, setAllowed] = useState(false);
+  // The impact read in the review: its token goes with the apply.
+  const [read, setRead] = useState<Impact | null>(null);
   const begun = Boolean(draft?.changes.length);
   useEffect(() => {
     if (begun) draft?.begin(snapshot.version);
@@ -898,12 +902,23 @@ export function DraftBar({
         title,
         changes: draft!.changes,
         apply: draft!.canApply,
+        // Checked on the version shown now (the review read its impact on it), so the
+        // server refuses it if the knowledge moves on before it lands.
+        base_version: snapshot.version,
+        impact_token: draft!.canApply ? (read?.impact_token ?? null) : null,
       }),
     onSuccess: () => {
       draft!.clear();
       setReviewing(false);
       setTitle('');
       void queryClient.invalidateQueries({ queryKey: keys.knowledge.all(projectId) });
+    },
+    // Refused because the knowledge moved on: read it again, so the review is of what is
+    // in force now.
+    onError: (error) => {
+      if (error instanceof ApiError && error.status === 409) {
+        void queryClient.invalidateQueries({ queryKey: keys.knowledge.all(projectId) });
+      }
     },
   });
   if (!draft || draft.changes.length === 0) return null;
@@ -961,7 +976,12 @@ export function DraftBar({
             ))}
           </ol>
           {draft.canApply && reviewing && (
-            <ImpactView projectId={projectId} changes={draft.changes} onAllowed={setAllowed} />
+            <ImpactView
+              projectId={projectId}
+              changes={draft.changes}
+              onAllowed={setAllowed}
+              onRead={setRead}
+            />
           )}
           <Field label={t('draft.whatChanged')}>
             <input

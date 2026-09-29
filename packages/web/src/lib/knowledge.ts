@@ -326,6 +326,8 @@ export type Impact = {
   counts: Record<Reread['how'], number>;
   differing: Reread[];
   safe: boolean;
+  /** Names this reading of the impact: sent back with an apply, refused if it is stale. */
+  impact_token: string;
 };
 
 export type VersionChanges = {
@@ -447,7 +449,18 @@ export const knowledgeApi = {
     ),
   changes: (projectId: string) =>
     request<{ changes: ChangeSet[] }>(`${project(projectId)}/knowledge/changes`),
-  propose: (projectId: string, body: { title: string; changes: Change[]; apply: boolean }) =>
+  propose: (
+    projectId: string,
+    body: {
+      title: string;
+      changes: Change[];
+      apply: boolean;
+      /** The version the draft was checked on: refused (409) if the knowledge has moved on. */
+      base_version?: number | null;
+      /** The impact the person read before applying: refused (409) if it no longer holds. */
+      impact_token?: string | null;
+    },
+  ) =>
     request<ChangeSet>(`${project(projectId)}/knowledge/changes`, {
       method: 'POST',
       body: JSON.stringify(body),
