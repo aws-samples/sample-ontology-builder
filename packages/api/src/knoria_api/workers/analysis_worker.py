@@ -38,7 +38,7 @@ from knoria_api.project_deletion import (
     SharedQueryResults,
     athena_executions,
     glue_dropper,
-    glue_projects,
+    glue_existence,
     graph_counter,
     graph_dropper,
     project_places,
@@ -225,7 +225,7 @@ def _eraser() -> ProjectEraser:
             if settings.graph_loader_function_name
             else None
         ),
-        glue_projects=glue_projects(),
+        glue_exists=glue_existence(),
         count_graphs=(
             graph_counter(settings.graph_loader_function_name)
             if settings.graph_loader_function_name

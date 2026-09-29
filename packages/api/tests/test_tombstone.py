@@ -19,7 +19,7 @@ from knoria_api.project_deletion import (
     ProjectEraser,
     S3Prefixes,
     glue_dropper,
-    glue_projects,
+    glue_existence,
     redrive,
 )
 from knoria_api.repository import DynamoProjectRepository, Project
@@ -80,7 +80,7 @@ class World:
             records=self.records,
             files=[(S3Prefixes(BUCKET), "projects/")],
             drop_database=glue_dropper(self.glue),
-            glue_projects=glue_projects(self.glue),
+            glue_exists=glue_existence(self.glue),
             count_graphs=lambda p: self.graphs,
             drop_graphs=self.drop_graphs,
         )
@@ -141,21 +141,18 @@ def test_what_a_job_wrote_after_the_erasure_is_erased_again_by_the_next_sweep(aw
     assert tomb.late_at is not None
 
 
-def test_a_glue_database_a_late_import_made_again_is_dropped_by_the_next_sweep(aws):
+def test_a_database_under_a_name_the_erasure_never_dropped_is_not_found(aws):
+    # The limit: the catalog is not listed (the worker may not, and need not), so a
+    # database is found by the names the erasure dropped alone.
     world = World()
     world.erased()
     world.glue.create_database(
         DatabaseInput={"Name": "knoria_source_abc", "Parameters": {"knoria_project": P}}
     )
-    world.glue.create_database(
-        DatabaseInput={"Name": "knoria_source_other", "Parameters": {"knoria_project": "x"}}
-    )
 
-    [line] = world.sweep()
-
-    assert line["late"] == {"glue": 1}
+    assert world.sweep() == []
     names = [d["Name"] for d in world.glue.get_databases()["DatabaseList"]]
-    assert names == ["knoria_source_other"]
+    assert names == ["knoria_source_abc"]
 
 
 def test_a_graph_loaded_late_is_counted_while_a_load_may_still_write_and_dropped(aws):
@@ -318,28 +315,23 @@ class Refusing:
         return getattr(self.client, name)
 
 
-def test_a_project_is_erased_without_listing_the_catalog_the_worker_may_not_list(aws):
-    world = World()
-    refusing = Refusing(world.glue, "get_databases")
-    world.eraser.glue_projects = glue_projects(refusing)
-
-    world.erased()
-
-    assert world.keys() == [ERASED] and "get_databases" not in refusing.asked
-
-
-def test_a_sweep_that_may_not_list_the_catalog_says_so_and_finishes(aws, caplog):
+def test_a_sweep_whose_look_for_a_database_is_refused_says_so_and_finishes(aws, caplog):
     world = World()
     world.erased()
-    world.eraser.glue_projects = glue_projects(Refusing(world.glue, "get_databases"))
+    world.eraser.glue_exists = glue_existence(Refusing(world.glue, "get_database"))
     world.table.put_item(Item={"PK": f"PROJECT#{P}", "SK": "QUESTION#q2", "question": "{}"})
+    world.records._table.update_item(  # a name the erasure dropped
+        Key={"PK": f"PROJECT#{P}", "SK": ERASED},
+        UpdateExpression="ADD glue_databases :n",
+        ExpressionAttributeValues={":n": {"knoria_source_abc"}},
+    )
 
     [line] = world.sweep()
 
-    # What it may read it still finds and erases; the catalog it says it could not read.
+    # What it may read it still finds and erases; the store it could not read, it says.
     assert line["late"] == {"records": 1} and line["ok"] is True
-    assert "late_write.unreadable store=glue call=GetDatabases" in caplog.text
-    assert '"glue_listing": "unreadable"' in caplog.text
+    assert "late_write.unreadable store=glue" in caplog.text
+    assert '"glue": 1' in caplog.text
 
 
 def test_a_store_the_sweep_may_not_read_keeps_the_tombstone_it_cannot_vouch_for(aws, caplog):
@@ -354,3 +346,35 @@ def test_a_store_the_sweep_may_not_read_keeps_the_tombstone_it_cannot_vouch_for(
 
     assert world.keys() == [ERASED]  # not forgotten: a late file may be there unseen
     assert "late_write.unreadable store=s3" in caplog.text
+
+
+def test_a_database_a_late_import_made_again_is_found_by_its_name_where_the_catalog_is_unlisted(
+    aws, caplog
+):
+    from knoria_api.csv_import import glue_database_for
+    from knoria_api.source_store import CsvConfig, Source
+
+    world = World()
+    source = Source(
+        id="source-0000000000c1",
+        project_id=P,
+        kind="csv_upload",
+        name="csv",
+        config=CsvConfig(glue_database=glue_database_for("source-0000000000c1"), tables=[]),
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    world.eraser.sources.put(source)
+    name = glue_database_for(source.id)
+    world.glue.create_database(DatabaseInput={"Name": name, "Parameters": {"knoria_project": P}})
+    world.eraser.glue_exists = glue_existence(Refusing(world.glue, "get_databases"))
+    world.erased()
+    [tomb] = world.records.tombstones()
+    assert tomb.databases == (name,)
+    # An import that read its source before the erasure makes the database again.
+    world.glue.create_database(DatabaseInput={"Name": name, "Parameters": {"knoria_project": P}})
+
+    [line] = world.sweep()
+
+    assert line["late"] == {"glue": 1} and line["ok"] is True
+    assert [d["Name"] for d in world.glue.get_databases()["DatabaseList"]] == []
