@@ -31,6 +31,7 @@ from knoria_core.knowledge.sql import (
     row_rules,
     with_row_rules,
 )
+from knoria_core.query.context import converse_within
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.path import PathAnswer, types_for
 from knoria_core.query.tooluse import decoded
@@ -256,7 +257,9 @@ def write_sql(
                 ],
             }
         )
-    response = client.converse(
+    response = converse_within(
+        client,
+        "direct",
         modelId=model_id,
         system=system,
         messages=messages,

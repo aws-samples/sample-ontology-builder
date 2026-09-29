@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from knoria_core.knowledge.model import MODEL, KnowledgeSnapshot
 from knoria_core.knowledge.semantics import namesake_counts
+from knoria_core.query.context import converse_within
 from knoria_core.query.spec import QuerySpec
 from knoria_core.untrusted import BLOCK
 
@@ -371,7 +372,9 @@ def to_spec(
                 "카탈로그에 있는 지표 id와 컬럼만 써서 다시 답하세요."
             )
         messages.append({"role": "user", "content": [{"text": retry}]})
-    response = client.converse(
+    response = converse_within(
+        client,
+        "intent",
         modelId=model_id,
         system=system,
         messages=messages,
