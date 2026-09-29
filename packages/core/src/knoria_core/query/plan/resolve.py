@@ -474,6 +474,22 @@ def table_rules(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> tuple[Bou
 # ======================================================================================
 
 
+def _denominator(
+    snapshot: KnowledgeSnapshot, m: Measure, metric: MetricKnowledge | None
+) -> str | None:
+    """The id a measure is divided by: the question's (a metric it must name, _metric), or
+    the metric's own, which the knowledge must hold (metric.denominator_missing)."""
+    if m.divide_by:
+        return m.divide_by
+    if metric is None or metric.divide_by is None:
+        return None
+    if not any(other.id == metric.divide_by for other in snapshot.metrics):
+        raise ResolveError(
+            "metric.denominator_missing", metric=metric.label, denominator=metric.divide_by
+        )
+    return metric.divide_by
+
+
 def _metric(snapshot: KnowledgeSnapshot, metric_id: str) -> MetricKnowledge:
     for metric in snapshot.metrics:
         if metric.id == metric_id:
@@ -576,7 +592,7 @@ def _measure(
             for f in metric.filters
         ]
         conditions = list(m.filters)
-        below = (m.divide_by or metric.divide_by) if divide else None
+        below = _denominator(snapshot, m, metric) if divide else None
         caveats = tuple(metric.unknowns)
     else:
         if not m.table or not m.aggregation:
@@ -1542,7 +1558,7 @@ def _placed(
             *_part_of(snapshot, spec, table, metric.time_column if metric else None, axis),
             m.period_shift,
         )
-        below_id = (m.divide_by or metric.divide_by) if metric else m.divide_by
+        below_id = _denominator(snapshot, m, metric)
         if below_id is None:
             parts.setdefault(key, []).append(Placed(i, m))
             continue

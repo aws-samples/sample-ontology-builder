@@ -28,9 +28,9 @@ from knoria_core.query.compiler.empty import (
 from knoria_core.query.compiler.knowledge import (
     column_label,
     denominator,
+    denominator_metric,
     labelled,
     measure_tables,
-    metric_by_id,
     metric_of,
     named_period,
     own_trend_date,
@@ -173,9 +173,8 @@ def measure_parts(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Part]:
         assert table is not None
         key = part_of(snapshot, spec, table, metric, tables)
         parts.append(key)
-        below = denominator(measure, metric)
-        if below:
-            below_metric = metric_by_id(snapshot, below)
+        below_metric = denominator_metric(snapshot, measure, metric)
+        if below_metric is not None:
             parts.append(below_part(snapshot, spec, key, metric, below_metric, tables))
     return list(dict.fromkeys(parts))
 
@@ -210,8 +209,7 @@ def across_query(
         table = metric.table if metric else measure.table
         assert table is not None
         key = part_of(snapshot, spec, table, metric, tables)
-        below_id = denominator(measure, metric)
-        below = metric_by_id(snapshot, below_id) if below_id else None
+        below = denominator_metric(snapshot, measure, metric)
         below_key = below_part(snapshot, spec, key, metric, below, tables) if below else None
         if below and below_key != key:
             numerator = add(key, measure.model_copy(update={"divide_by": None}))
