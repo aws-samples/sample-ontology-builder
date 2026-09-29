@@ -99,7 +99,8 @@ class Meter:
 COMMON = """You write the gold SQL for an evaluation: the one query whose result is the
 correct answer to a business question over an Athena (Trino) data warehouse. Answer
 only through the `record_gold` tool.
-- One read-only SELECT, Trino dialect, tables as database.table.
+- One read-only SELECT, Trino dialect, tables as database.table; column aliases in
+  ASCII or double-quoted (Athena refuses a bare non-ASCII alias).
 - Follow the definitions of meaning given (DEFINITIONS): empty groups, NULL against 0,
   predicates on NULL, the order rules apply in, and how periods read partitions.
 - Relative dates ("7월", "지난주") resolve against the newest date the data holds (each
