@@ -64,7 +64,13 @@ class Client:
                     "content": [{"toolUse": {"input": {"answerable": True, "sql": "SELECT 1"}}}]
                 }
             },
-            "usage": {**spent, "outputTokens": 500},
+            # As Bedrock reports it: a total and cache details beside the counts.
+            "usage": {
+                **spent,
+                "outputTokens": 500,
+                "totalTokens": 1,
+                "cacheDetails": [{"inputTokens": 1, "ttl": "5m"}],
+            },
         }
 
 
