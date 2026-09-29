@@ -251,9 +251,11 @@ def digest(text: str) -> str:
 
 def _client() -> Any:
     from botocore.config import Config
+    from model_account import as_profile
 
     from knoria_core.bedrock import model_client
 
+    as_profile()  # said where the model is asked, not before agree or resolve
     return model_client(Config(read_timeout=300, retries={"max_attempts": 8, "mode": "adaptive"}))
 
 
@@ -566,9 +568,6 @@ def chosen_of(both: dict[str, Any], writer: str) -> str:
 
 
 def main() -> int:
-    from model_account import as_profile
-
-    as_profile()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
     deriving = commands.add_parser("derive")

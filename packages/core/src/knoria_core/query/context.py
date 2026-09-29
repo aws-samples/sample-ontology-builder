@@ -49,7 +49,7 @@ class ContextTooLarge(Exception):
         )
 
 
-def _prompt_text(request: dict[str, Any]) -> str:
+def prompt_text(request: dict[str, Any]) -> str:
     """What of a Converse request the model reads: tools, system and messages."""
     parts = [json.dumps(request.get("toolConfig", {}), ensure_ascii=False)]
     for block in request.get("system", []):
@@ -61,7 +61,7 @@ def _prompt_text(request: dict[str, Any]) -> str:
 
 def converse_within(client: Any, path: str, **request: Any) -> Any:
     """`client.converse(**request)`, unless the prompt is past CONTEXT_BUDGET."""
-    tokens = estimated_tokens(_prompt_text(request))
+    tokens = estimated_tokens(prompt_text(request))
     if tokens > CONTEXT_BUDGET:
         log.warning(
             "%s path=%s tokens=%d budget=%d", ContextTooLarge.code, path, tokens, CONTEXT_BUDGET
