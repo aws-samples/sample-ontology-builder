@@ -52,6 +52,9 @@ export const keys = {
   conversations: (projectId: string) => [...project(projectId), 'conversations'] as const,
   conversation: (projectId: string, conversationId: string | null) =>
     [...project(projectId), 'conversations', conversationId] as const,
+  /** One question of a conversation, read on its own while it runs. */
+  question: (projectId: string, conversationId: string, questionId: string) =>
+    [...project(projectId), 'conversations', conversationId, 'question', questionId] as const,
 
   fallthroughs: (projectId: string, ...of: unknown[]) =>
     [...project(projectId), 'fallthroughs', ...of] as const,

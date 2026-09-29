@@ -26,8 +26,6 @@ When it is:
 
 ## Next (behaviour and performance)
 
-- A running question is read on its own while it runs, not its whole conversation every
-  two seconds.
 - Routes load when first visited (code splitting); the first screen does not wait for
   the knowledge map and the graph.
 - The concept graph's force layout off the main thread.

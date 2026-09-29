@@ -327,3 +327,26 @@ test('a question asked back is answered from the keyboard with the option reache
   await page.keyboard.press('Enter');
   await expect.poll(() => replies).toEqual([{ option: 2, remember: false }]);
 });
+
+test('while a question runs only it is read again, and its answer comes in through that read', async ({
+  page,
+}) => {
+  const done = answered({ spec: null, engine: 'direct', columns: ['value'], rows: [['42']] });
+  const running = { ...done, status: 'running', step: 'query', answer: null };
+  let questionReads = 0;
+  const conversationReads: number[] = [];
+  page.on('request', (request) => {
+    if (request.url().endsWith('/conversations/c1/questions')) conversationReads.push(Date.now());
+  });
+  await page.route('**/api/projects/*/questions/q1', (route) => {
+    questionReads += 1;
+    return route.fulfill({ json: questionReads < 2 ? running : done });
+  });
+  await projectWith(page, running as unknown as ReturnType<typeof answered>);
+  await expect(page.getByText('42', { exact: true }).first()).toBeVisible({
+    timeout: 10_000,
+  });
+  expect(questionReads).toBeGreaterThanOrEqual(2);
+  // The conversation is read as it opens, not again every two seconds while it waits.
+  expect(conversationReads.length).toBeLessThanOrEqual(2);
+});
