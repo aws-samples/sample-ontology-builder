@@ -37,6 +37,9 @@ class VerifiedRepository(Protocol):
 
 
 class InMemoryVerifiedRepository:
+    """The DynamoDB store's stand-in for tests, held to it by test_store_contract.py:
+    a stand-in that fails it is wrong, not the store."""
+
     def __init__(self) -> None:
         self._items: dict[tuple[str, str], VerifiedQuery] = {}
 
