@@ -42,7 +42,7 @@ from knoria_api.source_store import SourceRepository
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
 RUNS_AS = {
     "DynamoRecords": ("worker",),
-    "S3Prefixes": ("worker",),
+    "S3Prefixes": ("api", "worker"),  # the API deletes a document's versions too
     "athena_executions": ("worker",),
     "delete_keys": ("worker",),
     "glue_dropper": ("worker",),

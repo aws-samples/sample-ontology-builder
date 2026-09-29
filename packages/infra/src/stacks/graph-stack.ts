@@ -61,6 +61,9 @@ export class GraphStack extends Stack {
       iamAuthEnabled: true,
       storageEncrypted: true,
       deletionProtection: true,
+      // A week of daily backups: the graph can be rebuilt from the published Turtle, but
+      // a week back is a restore, not a republish of every project.
+      backupRetentionPeriod: 7,
       // 1 NCU is the floor: Neptune Serverless does not scale to zero.
       serverlessScalingConfiguration: { minCapacity: 1, maxCapacity: 2.5 },
     });
