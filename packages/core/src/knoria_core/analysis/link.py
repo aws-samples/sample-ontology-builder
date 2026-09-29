@@ -553,20 +553,32 @@ def row_numbers(columns: Iterable[Column]) -> frozenset[str]:
     ever its numbering starts, says only which row of its own table it is. A name
     naming a table (user_id) is a reference's. `id` always is. A subject's id a table
     issues and others repeat (a guid) may be learned so too: a column repeating it is
-    still judged a reference (names_agree)."""
+    still judged a reference (names_agree). So is the suffix tables end their own key
+    with after their name (no, of customer_no and product_no): a reference ending in it
+    names its parent by what comes before it (names_agree), not by the suffix."""
     columns = list(columns)
     stems = set()
     for table in {c.table.lower() for c in columns}:
         stem = _singular(table)
         stems |= {stem, stem.rsplit("_", 1)[-1]}
     tables: dict[str, set[str]] = defaultdict(set)
+    # What follows a table's own name in its key (the no of customer_no in customer):
+    # held by two or more tables, it is how the warehouse names its keys, not a name.
+    suffixes: dict[str, set[str]] = defaultdict(set)
     for column in columns:
         name = column.name.lower()
+        key = column.unique and _numeric(column) and _dense(column)
+        mine = next((s for s in _stems(column.table) if name.startswith(f"{s}_")), None)
+        if mine is not None:
+            if key:
+                suffixes[name[len(mine) + 1 :]].add(column.table_id)
+            continue
         if any(name.startswith(f"{stem}_") for stem in stems):
             continue
-        if column.unique and _numeric(column) and _dense(column):
+        if key:
             tables[name].add(column.table_id)
-    return frozenset({"id", *(name for name, held in tables.items() if len(held) >= 2)})
+    learned = [*tables.items(), *suffixes.items()]
+    return frozenset({"id", *(name for name, held in learned if len(held) >= 2)})
 
 
 # A single pair of two dense sequences of keys tied by nothing but their values: two
