@@ -32,6 +32,7 @@ from knoria_core.knowledge.sql import (
     condition,
     metric_sql,
     newest_partition,
+    with_row_rules,
 )
 from knoria_core.sqltree import all_of, render
 from knoria_core.sqltree import table as table_ref
@@ -282,6 +283,8 @@ def verify_changed(
     (a column gone is known without asking), then planned like any metric."""
     found = {m.id: m for m in fresh.metrics}
     analysed = {t.id for t in fresh.tables}
+    # Each metric's SQL reads its table's rules: worked out once for each side.
+    ruled, fresh_ruled = with_row_rules(snapshot), with_row_rules(fresh)
 
     def check(metric: MetricKnowledge) -> MetricKnowledge:
         if metric.table not in analysed or found.get(metric.id) == metric:
@@ -292,7 +295,7 @@ def verify_changed(
         except EditError as error:
             return metric.model_copy(update={"status": "invalid", "problems": [str(error)]})
         verified = found.get(metric.id)
-        if verified is not None and _computes_alike(snapshot, metric, fresh, verified):
+        if verified is not None and _computes_alike(ruled, metric, fresh_ruled, verified):
             # Its words changed (a label, synonyms, a description), not what it computes:
             # the analysis planned this SQL already, and its verdict stands.
             return metric.model_copy(
@@ -302,7 +305,7 @@ def verify_changed(
                     "unverified": verified.unverified,
                 }
             )
-        return _verify(snapshot, metric, query)
+        return _verify(ruled, metric, query)
 
     with ThreadPoolExecutor(max_workers=6) as pool:
         metrics = list(pool.map(check, snapshot.metrics))
@@ -312,8 +315,11 @@ def verify_changed(
 def verify_metrics(
     snapshot: KnowledgeSnapshot, query: Callable[[str], QueryResult]
 ) -> KnowledgeSnapshot:
+    # Each metric's SQL reads its table's rules: worked out once, not per metric. Only the
+    # metrics are returned on `snapshot`, so the rules are not carried past the checks.
+    ruled = with_row_rules(snapshot)
     with ThreadPoolExecutor(max_workers=6) as pool:
-        metrics = list(pool.map(lambda m: _verify(snapshot, m, query), snapshot.metrics))
+        metrics = list(pool.map(lambda m: _verify(ruled, m, query), snapshot.metrics))
     return snapshot.model_copy(update={"metrics": metrics})
 
 
@@ -366,6 +372,8 @@ def carry_unverified(
     was held still says `unverified`, and the next analysis counts it again."""
     if previous is None:
         return snapshot
+    # A held metric's SQL is written on both sides: each side's rules worked out once.
+    ruled, previous_ruled = with_row_rules(snapshot), with_row_rules(previous)
     metrics_before = {m.id: m for m in previous.metrics}
     tables_before = {t.id: t for t in previous.tables}
 
@@ -373,7 +381,7 @@ def carry_unverified(
         before = metrics_before.get(m.id)
         if m.unverified is None or before is None:
             return m
-        if not _computes_alike(snapshot, m, previous, before):
+        if not _computes_alike(ruled, m, previous_ruled, before):
             return m
         return m.model_copy(update={"status": before.status, "problems": before.problems})
 
