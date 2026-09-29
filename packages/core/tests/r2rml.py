@@ -23,6 +23,9 @@ from knoria_core.knowledge.ontop_rows import (
     relation_name,
     relation_schema,
     rows_view,
+    via_joins,
+    via_relation_name,
+    via_view,
 )
 from knoria_core.sqltree import render
 
@@ -40,10 +43,14 @@ def _rows(db: duckdb.DuckDBPyConnection, snapshot: KnowledgeSnapshot, g: Graph, 
     if name is not None:
         schema, relation = (part.strip('"') for part in str(name).split('"."'))
         assert schema == relation_schema(snapshot), name
-        newest = relation.endswith(NEWEST)
-        own = relation.removesuffix(NEWEST) if newest else relation
-        table = next(t for t in snapshot.tables if relation_name(t) == own)
-        sql = render(rows_view(snapshot, table, newest=newest))
+        via = next((j for j in via_joins(snapshot) if via_relation_name(j) == relation), None)
+        if via is not None:
+            sql = render(via_view(snapshot, via))
+        else:
+            newest = relation.endswith(NEWEST)
+            own = relation.removesuffix(NEWEST) if newest else relation
+            table = next(t for t in snapshot.tables if relation_name(t) == own)
+            sql = render(rows_view(snapshot, table, newest=newest))
     else:
         sql = expand(str(query), snapshot).sql
     found = db.execute(_duck(sql))

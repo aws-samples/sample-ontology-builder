@@ -18,6 +18,7 @@ from knoria_core.query.notes import note, texts
 from knoria_core.query.path import PathAnswer
 from knoria_core.query.sparql import (
     Unreadable,
+    aggregates_through_unmapped,
     asked_periods,
     rule_notes,
     to_sparql,
@@ -55,6 +56,7 @@ def sparql_path(
             return PathAnswer(status="not_answerable", message=written.reason, tokens=tokens)
         try:
             namesakes = unmapped_namesakes(snapshot, written.sparql)
+            through = aggregates_through_unmapped(snapshot, written.sparql)
             # What it asks of each dated table's days: the partitions each is read on.
             asked = asked_periods(snapshot, written.sparql)
         except Unreadable as error:
@@ -63,6 +65,17 @@ def sparql_path(
                 status="not_answerable",
                 source=written.sparql,
                 message=f"SPARQL이 계산하는 지표를 읽지 못했습니다: {error}"[:500],
+                tokens=tokens,
+            )
+        if through:
+            # A row of such a table, reached through a join, stands for the rows joined.
+            return PathAnswer(
+                status="not_answerable",
+                source=written.sparql,
+                message=(
+                    f"{', '.join(through)}: 이 경로에서는 조인으로 닿은 행을 세거나 더하지 "
+                    "않습니다(그 테이블의 행이 아니라 조인된 행입니다)."
+                ),
                 tokens=tokens,
             )
         if namesakes:

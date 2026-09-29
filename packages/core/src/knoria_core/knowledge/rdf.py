@@ -31,6 +31,9 @@ from knoria_core.knowledge.ontop_rows import (
     newest_relation_name,
     relation_name,
     relation_schema,
+    via_day,
+    via_joins,
+    via_relation_name,
 )
 
 RR = Namespace("http://www.w3.org/ns/r2rml#")
@@ -393,6 +396,52 @@ def mapping_graph(snapshot: KnowledgeSnapshot) -> Graph:
                     day_column(snapshot, parent, parent_day),
                 )
             )
+        for child, parent_column in pairs:
+            condition = BNode()
+            g.add((ref, RR.joinCondition, condition))
+            g.add((condition, RR.child, Literal(_quoted(child))))
+            g.add((condition, RR.parent, Literal(_quoted(parent_column))))
+    # A parent the mapping cannot hold (no counted key), reached through each join that
+    # measured its key unique where it reads it: a subject of that join alone, never a
+    # row of the parent's class (knowledge/ontop_rows.py via_joins).
+    for join in via_joins(snapshot):
+        child_map = maps.get(join.child_table)
+        if child_map is None:
+            continue
+        parent = snapshot.table(join.parent_table)
+        view = ns[f"map/{_local(join.parent_table)}/via/{_local(join.id)}"]
+        g.add((view, RDF.type, RR.TriplesMap))
+        logical = BNode()
+        g.add((view, RR.logicalTable, logical))
+        g.add(
+            (
+                logical,
+                RR.tableName,
+                Literal(f"{_quoted(relation_schema(snapshot))}.{_quoted(via_relation_name(join))}"),
+            )
+        )
+        day = via_day(join)
+        parts = "/".join(f"{{{p}}}" for _, p in join.pairs) + (f"/{{{day}}}" if day else "")
+        subject = BNode()
+        g.add((view, RR.subjectMap, subject))
+        at = f"urn:knoria:{snapshot.project_id}:row/{_local(parent.id)}/via/{_local(join.id)}"
+        template = f"{at}/{parts}"
+        g.add((subject, RR.template, Literal(template)))
+        for column in parent.columns:
+            pom, obj = BNode(), BNode()
+            g.add((view, RR.predicateObjectMap, pom))
+            g.add((pom, RR.predicate, column_property(snapshot, parent.id, column.name)))
+            g.add((pom, RR.objectMap, obj))
+            g.add((obj, RR.column, Literal(_quoted(column.name))))
+        pom, ref = BNode(), BNode()
+        g.add((child_map, RR.predicateObjectMap, pom))
+        g.add((pom, RR.predicate, join_property(snapshot, join.id)))
+        g.add((pom, RR.objectMap, ref))
+        g.add((ref, RR.parentTriplesMap, view))
+        pairs = list(join.pairs)
+        if join.aligned_on and day:
+            child_day = day_column(snapshot, snapshot.table(join.child_table), join.aligned_on[0])
+            pairs.append((child_day, day))
         for child, parent_column in pairs:
             condition = BNode()
             g.add((ref, RR.joinCondition, condition))
