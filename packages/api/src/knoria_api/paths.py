@@ -15,7 +15,7 @@ from knoria_core.knowledge.ontop_rows import ExpandError, expand
 from knoria_core.knowledge.sql import row_rules, without_hidden_rules
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.notes import note, texts
-from knoria_core.query.path import PathAnswer
+from knoria_core.query.path import PathAnswer, types_for
 from knoria_core.query.sparql import (
     Unreadable,
     aggregates_through_unmapped,
@@ -162,6 +162,7 @@ def sparql_path(
             source=written.sparql,
             sql=shown,
             columns=found.columns,
+            column_types=types_for(found.columns, found.types),
             rows=found.rows,
             notes=[
                 *([written.reason] if written.reason else []),
