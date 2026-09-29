@@ -19,18 +19,18 @@ athena ListQueryExecutions | athena:ListQueryExecutions | worker
 athena ListTableMetadata | athena:ListTableMetadata | customer
 athena StartQueryExecution | athena:StartQueryExecution | worker api customer
 athena StopQueryExecution | athena:StopQueryExecution | worker api customer
-bedrock-runtime Converse | bedrock:InvokeModel | worker api
-dynamodb BatchGetItem | dynamodb:BatchGetItem | worker api
+bedrock-runtime Converse | bedrock:InvokeModel | worker api steward
+dynamodb BatchGetItem | dynamodb:BatchGetItem | worker api steward
 dynamodb BatchWriteItem | dynamodb:BatchWriteItem | worker api
-dynamodb DeleteItem | dynamodb:DeleteItem | worker api
+dynamodb DeleteItem | dynamodb:DeleteItem | worker api steward
 dynamodb DeleteTable | - | none
-dynamodb GetItem | dynamodb:GetItem | worker api
+dynamodb GetItem | dynamodb:GetItem | worker api steward
 dynamodb ImportTable | - | none
-dynamodb PutItem | dynamodb:PutItem | worker api
-dynamodb Query | dynamodb:Query | worker api
+dynamodb PutItem | dynamodb:PutItem | worker api steward
+dynamodb Query | dynamodb:Query | worker api steward
 dynamodb Scan | dynamodb:Scan | worker operator
-dynamodb TransactWriteItems | dynamodb:PutItem dynamodb:UpdateItem dynamodb:DeleteItem dynamodb:ConditionCheckItem | worker api
-dynamodb UpdateItem | dynamodb:UpdateItem | worker api
+dynamodb TransactWriteItems | dynamodb:PutItem dynamodb:UpdateItem dynamodb:DeleteItem dynamodb:ConditionCheckItem | worker api steward
+dynamodb UpdateItem | dynamodb:UpdateItem | worker api steward
 glue BatchCreatePartition | glue:BatchCreatePartition | worker api
 glue CreateDatabase | glue:CreateDatabase | worker api
 glue CreateTable | glue:CreateTable | worker api
@@ -42,13 +42,13 @@ glue GetPartitions | glue:GetPartitions | worker api customer
 glue GetTable | glue:GetTable | worker api customer
 glue GetTables | glue:GetTables | worker api customer
 lambda Invoke | lambda:InvokeFunction | worker api steward
-s3 DeleteObject | s3:DeleteObject | worker api
-s3 DeleteObjects | s3:DeleteObject s3:DeleteObjectVersion | worker api
-s3 GetObject | s3:GetObject | worker api
-s3 HeadObject | s3:GetObject | worker api
+s3 DeleteObject | s3:DeleteObject | worker api steward
+s3 DeleteObjects | s3:DeleteObject s3:DeleteObjectVersion | worker api steward
+s3 GetObject | s3:GetObject | worker api steward
+s3 HeadObject | s3:GetObject | worker api steward
 s3 ListObjectVersions | s3:ListBucketVersions | worker
-s3 ListObjectsV2 | s3:ListBucket | worker api customer
-s3 PutObject | s3:PutObject | worker api
+s3 ListObjectsV2 | s3:ListBucket | worker api steward customer
+s3 PutObject | s3:PutObject | worker api steward
 stepfunctions StartExecution | states:StartExecution | api
 sts AssumeRole | sts:AssumeRole | worker
 sts GetCallerIdentity | - | operator
