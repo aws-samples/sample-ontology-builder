@@ -435,6 +435,7 @@ _NUMERIC_TYPES = (
     "double",
     "decimal",
 )
+_DATE_XSD = {XSD.date, XSD.dateTime}
 _NUMERIC_XSD = {XSD.integer, XSD.decimal, XSD.double, XSD.float, XSD.int, XSD.long}
 # A text date written as one of the column's forms (knowledge/sql.py date_form).
 _LITERAL_FORMS = {
@@ -500,6 +501,11 @@ def literal_mismatches(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:
             said.append(f"{where}: {column.name}은(는) 숫자 컬럼입니다. 따옴표 없이 숫자로 쓰세요.")
         elif not kind.startswith(_NUMERIC_TYPES) and value.datatype in _NUMERIC_XSD:
             said.append(f"{where}: {column.name}은(는) 문자 컬럼입니다. 따옴표로 쓰세요.")
+        elif not kind.startswith(("date", "timestamp")) and value.datatype in _DATE_XSD:
+            said.append(
+                f"{where}: {column.name}은(는) 문자로 쓰인 날짜입니다. 타입 없이 "
+                f"{_example(table, column)!r}처럼 따옴표로만 쓰세요."
+            )
         elif kind.startswith("date") and text:
             said.append(
                 f'{where}: {column.name}은(는) DATE입니다. "2026-07-01"^^xsd:date처럼 쓰세요.'
