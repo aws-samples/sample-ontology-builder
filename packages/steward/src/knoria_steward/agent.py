@@ -6,7 +6,7 @@ from typing import Any
 
 from pydantic import ValidationError
 from strands import Agent, tool
-from strands.models import BedrockModel, Model
+from strands.models import BedrockModel, CacheConfig, Model
 
 from knoria_core.bedrock import drop_foreign_key
 from knoria_core.knowledge.steward import (
@@ -114,7 +114,15 @@ def steward_agent(
     if model is None:
         drop_foreign_key()  # the Bedrock client strands makes reads the environment
     return Agent(
-        model=model or BedrockModel(model_id=model_id, region_name=region, max_tokens=16000),
+        # A turn is several calls (each tool's result goes back): the conversation so far
+        # is cached for the next step (strategy auto), besides the knowledge's own point.
+        model=model
+        or BedrockModel(
+            model_id=model_id,
+            region_name=region,
+            max_tokens=16000,
+            cache_config=CacheConfig(strategy="auto"),
+        ),
         system_prompt=context_of(desk.snapshot, today),
         tools=tools_for(desk, source),
         messages=messages,
