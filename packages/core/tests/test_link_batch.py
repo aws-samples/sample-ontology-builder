@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import linkbench
 from test_dense_keys import star, warehouse
 
-from knoria_core.analysis import link
+from knoria_core.analysis import athena, link
 from knoria_core.analysis.athena import QueryFailed
 
 
@@ -111,7 +111,7 @@ def run_with(db, monkeypatch, fail) -> tuple[dict, list[str], int]:
     """Discovered at FANOUT_BATCH 16, `fail(sql, tries)` raising for a query sent its
     `tries`-th time: the outcome, the batches sent, and the single queries sent."""
     monkeypatch.setattr(link, "FANOUT_BATCH", 16)
-    monkeypatch.setattr(link, "_wait", lambda seconds: None)
+    monkeypatch.setattr(athena, "_sleep", lambda seconds: None)
     answer = linkbench.querier(db)
     sent: list[str] = []
     singles = [0]
@@ -154,7 +154,7 @@ def test_a_batch_still_throttled_fails_its_relationships_by_the_refusal(monkeypa
 
     got, sent, sent_singles = run_with(star(12, "id")[0], monkeypatch, always)
 
-    assert len(sent) == link.THROTTLE_TRIES * len(batches) and sent_singles == singles
+    assert len(sent) == athena.RETRY_TRIES * len(batches) and sent_singles == singles
     failed = [v for k, v in got.items() if v != base[k]]
     assert failed and all(v[0] == "failed" and "Throttling" in v[2] for v in failed)
 
