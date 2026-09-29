@@ -105,3 +105,20 @@ test('axe finds nothing serious on the deck, its popover or its panel', async ({
   await page.waitForTimeout(600);
   expect(await scan()).toEqual([]);
 });
+
+test('the open conversation and what is being written survive leaving the page and coming back', async ({
+  page,
+}) => {
+  await page.goto(`/projects/${id}`);
+  await page.getByRole('button', { name: /대화 이력/ }).click();
+  await page.getByRole('menuitem').first().click();
+  await expect(page).toHaveURL(/conversation=c1/);
+  const box = page.getByLabel('질문', { exact: true });
+  await box.fill('and by region?');
+  // As a sign-in begun again does: away from the page, then back to its address.
+  const address = page.url();
+  await page.goto('about:blank');
+  await page.goto(address);
+  await expect(page.getByRole('article', { name: /Revenue by channel/ })).toBeVisible();
+  await expect(page.getByLabel('질문', { exact: true })).toHaveValue('and by region?');
+});
