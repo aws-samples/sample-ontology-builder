@@ -338,3 +338,50 @@ def test_a_reanalysis_with_a_batch_that_crashed_keeps_the_analysis_before_it(
     assert now["status"] == "analyzed" and now["analysis_version"] == 1
     assert list(now["failed_batches"]) == ["2"]
     assert client.get(f"{base}/analysis", headers=as_user("alice")).json() == before
+
+
+def test_a_document_analysed_again_twice_at_once_is_analysed_once(
+    documents_app, client, project_id, as_user, monkeypatch
+):
+    """Both read it analyzed, both started it: two pipelines over one document. Now the
+    start is written only while the document is as it was read: the other is refused."""
+    import threading
+
+    document_id = upload(documents_app, client, project_id, as_user)
+    base = f"/projects/{project_id}/documents/{document_id}"
+    client.post(f"{base}/complete", headers=as_user("alice"))
+    documents = documents_app.state.documents
+    both_read = threading.Barrier(2)
+    read = documents.get
+
+    reads = []
+
+    def get_then_wait(*args):
+        found = read(*args)
+        reads.append(1)
+        if len(reads) <= 2:  # the two requests' first reads meet here
+            both_read.wait(5)
+        return found
+
+    started = []
+    starter = documents_app.state.document_starter
+    monkeypatch.setattr(starter, "start", lambda document: started.append(document.id))
+    monkeypatch.setattr(documents, "get", get_then_wait)
+    answers = []
+    threads = [
+        threading.Thread(
+            target=lambda: answers.append(
+                client.post(f"{base}/reanalyze", headers=as_user("alice"))
+            )
+        )
+        for _ in range(2)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+
+    assert sorted(a.status_code for a in answers) == [200, 409]
+    assert started == [document_id]
+    refused = next(a for a in answers if a.status_code == 409)
+    assert refused.json()["detail"]["code"] == "document.busy"
