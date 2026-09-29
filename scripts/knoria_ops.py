@@ -61,6 +61,7 @@ import os
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 import boto3
@@ -113,11 +114,21 @@ def independence_lines(report: dict[str, Any]) -> list[str]:
 
     scored = [c for c in report["cases"] if c.get("status") not in ("no_gold", "gold_failed")]
     levels = list(dict.fromkeys(c.get("gold_by") or "builder" for c in scored))
+
+    def on(path: str) -> Callable[[dict[str, Any]], bool | None]:
+        def matched(c: dict[str, Any]) -> bool | None:
+            found = (
+                c.get("match_v2") if path == "queryspec" else (c.get(path) or {}).get("match_v2")
+            )
+            return None if found is None else bool(found)
+
+        return matched
+
     lines = []
     for name, matched in (
-        ("QuerySpec", lambda c: c.get("match_v2")),
-        ("Ontop", lambda c: (c.get("ontop") or {}).get("match_v2")),
-        ("Direct", lambda c: (c.get("direct") or {}).get("match_v2")),
+        ("QuerySpec", on("queryspec")),
+        ("Ontop", on("ontop")),
+        ("Direct", on("direct")),
     ):
         if all(matched(c) is None for c in scored):
             continue
@@ -620,8 +631,8 @@ def main() -> None:
         if report.get("matched_v2") is not None and total:
             # The comparison by type (finding 5), beside the six-digit one for a release.
             # Each path's, and the same by who wrote each gold: its independence.
-            for line in independence_lines(report):
-                print(line)
+            for said in independence_lines(report):
+                print(said)
             for flip in report.get("flipped_v2") or []:
                 turned = f"{flip['path']:<9} {flip['id']:<26} was {flip['v1']:<5}"
                 print(f"  v2 turned {turned} {flip['why'][:80]}")
