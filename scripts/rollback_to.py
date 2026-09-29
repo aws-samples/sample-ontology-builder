@@ -6,6 +6,9 @@ A release before candidate versions reads a candidate as a version like any othe
 its analysis numbers a new version after the active one, where a candidate waits: it
 must not meet one. So, in order:
 
+0. The release deployed is known: the commit deploy-app stamped on the API function,
+   the deployed-app tag agreeing (scripts/deployed_commit.py), or, for one deployed before
+   the stamp, the operator's --running REF. <ref> must not be it.
 1. <tree> must be a clean checkout of <ref> (a worktree made for it: `git worktree add
    <tree> <ref>`), or nothing happens: the deploy is of exactly that commit.
 2. Every project's active knowledge version must be of a form of the Ontop mapping the
@@ -17,10 +20,11 @@ must not meet one. So, in order:
 4. Every waiting candidate of every project is discarded, recorded (by "rollback", the
    reason naming <ref>), and listed; its files are kept. Listed again: one still
    waiting refuses the rollback.
-4. <ref>'s own deploy-app runs in <tree>, through its gates (the model smoke check on
+5. <ref>'s own deploy-app runs in <tree>, through its gates (the model smoke check on
    that commit, the deploy environment check, a clean HEAD).
+   Once it has deployed, deployed-app is moved to <ref>'s commit.
 
---dry-run checks steps 1-3, lists what step 4 would discard and stops. Runs with the operator's AWS
+--dry-run checks steps 0-3, lists what step 4 would discard and stops. Runs with the operator's AWS
 credentials (AWS_PROFILE), the settings read from the deployed API function.
 """
 
@@ -197,8 +201,11 @@ def rollback(
     dry_run: bool = False,
     format_of: FormatOf,
     deploy: Callable[[Path], int] = deploy_app,
+    running: str = "",
 ) -> int:
     commit = check_tree(ref, tree)
+    if running == commit:
+        raise Refused(f"{ref} ({commit[:12]}) is the release deployed")
     from mapping_format import readable
 
     reads = readable(tree)
@@ -218,8 +225,13 @@ def rollback(
         )
     if dry_run:
         return 0
-    print(f"deploying {ref} ({commit[:12]}) from {tree}")
-    return deploy(tree)
+    print(f"deploying {ref} ({commit[:12]}) from {tree}, in place of {running[:12] or '?'}")
+    done = deploy(tree)
+    if done == 0:
+        # An earlier release's deploy-app does not stamp or tag what it deployed.
+        _git(tree, "tag", "-f", "deployed-app", commit)
+        print(f"deployed-app moved to {commit[:12]}; it is unstamped: name it with --running")
+    return done
 
 
 def main() -> int:
@@ -227,10 +239,19 @@ def main() -> int:
     parser.add_argument("ref")
     parser.add_argument("tree", type=Path, help="a clean checkout of <ref>")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--running", default="", help="the release deployed, when its deploy did not stamp it"
+    )
     args = parser.parse_args()
     sys.path.insert(0, str(Path(__file__).parent))
+    from deployed_commit import Unknown, deployed
     from knoria_ops import load_deployed_settings
 
+    try:
+        running = deployed(args.running)
+    except Unknown as error:
+        print(f"rollback-to refused: {error}", file=sys.stderr)
+        return 1
     load_deployed_settings()
     from knoria_api.settings import get_settings
 
@@ -242,6 +263,7 @@ def main() -> int:
             settings.table_name,
             dry_run=args.dry_run,
             format_of=s3_format(settings.artifact_bucket),
+            running=running,
         )
     except Refused as error:
         print(f"rollback-to refused: {error}", file=sys.stderr)
