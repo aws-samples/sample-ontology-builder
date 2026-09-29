@@ -3358,6 +3358,14 @@
       "title": "Unverified",
       "default": {}
      },
+     "failed_tables": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Failed Tables",
+      "default": {}
+     },
      "semantics": {
       "items": {
        "$ref": "#/components/schemas/MovementRead"
