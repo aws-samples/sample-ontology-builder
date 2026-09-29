@@ -8,6 +8,7 @@ import { NotFound } from '../../app/RouteError';
 import { isAbsent, LoadError } from '../../components/LoadError';
 import { useProjectActivity } from '../../lib/activity';
 import { ApiError } from '../../lib/api';
+import { answerTables } from '../../lib/answer-basis';
 import { useDraft } from '../../lib/draft';
 import { fallthroughsApi } from '../../lib/fallthroughs';
 import { knowledgeApi, type KnowledgeSnapshot } from '../../lib/knowledge';
@@ -60,10 +61,13 @@ function Questions({
   enabled,
   canEdit,
   onOpenKnowledge,
+  onTrace,
 }: {
   projectId: string;
   name: string;
   enabled: boolean;
+  /** The tables an answer was counted from, while it is pointed at or focused (null after). */
+  onTrace: (tables: Set<string> | null) => void;
   /** Editors confirm answers into examples. */
   canEdit: boolean;
   /** Opens the knowledge graph, lit with what an answer was counted from when given. */
@@ -187,6 +191,10 @@ function Questions({
     setPicked(id);
     setFollow(null);
   };
+  const trace = (question: Question) =>
+    question.answer && question.status === 'answered'
+      ? onTrace(new Set(answerTables(question.answer, knowledge.data?.snapshot).map((t) => t.id)))
+      : undefined;
   const openDesk = (id: string) => {
     pick(id);
     setDeskOpen(true);
@@ -256,6 +264,12 @@ function Questions({
                 key={cards[question.id] ?? question.id}
                 className="answer-slot"
                 data-picked={question.id === onDesk?.id || undefined}
+                // Pointed at or focused, an answer lights what it was counted from in the
+                // knowledge beside it.
+                onPointerEnter={() => trace(question)}
+                onPointerLeave={() => onTrace(null)}
+                onFocus={() => trace(question)}
+                onBlur={() => onTrace(null)}
                 onClick={(event) => {
                   // A click on the card, not on what it holds, puts it on the desk.
                   const target = event.target as HTMLElement;
@@ -404,6 +418,8 @@ export function ProjectPage() {
   const { projectId = '' } = useParams();
   const [modal, setModal] = useWindowInUrl<Modal>(MODAL_VIEWS, blankModal);
   const [connecting, setConnecting] = useState(false);
+  // What an answer pointed at in the thread was counted from, lit in the knowledge.
+  const [tracing, setTracing] = useState<Set<string> | null>(null);
   const [uploading, setUploading] = useState(false);
   const project = useQuery({
     queryKey: keys.projectDetail(projectId),
@@ -499,8 +515,10 @@ export function ProjectPage() {
             onOpenSources={(selected, rect) => setModal({ selected, origin: originOf(rect) })}
             passedOn={passedOn.data?.passed_on ?? 0}
             onOpenPassedOn={() => setPassedOnOpen(true)}
+            tracing={tracing}
           />
           <Questions
+            onTrace={setTracing}
             projectId={projectId}
             name={project.data.name}
             enabled={(sources.data?.sources.length ?? 0) > 0}

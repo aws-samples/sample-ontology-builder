@@ -1,4 +1,5 @@
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
+import { prefersReducedMotion } from '../../components/motion';
 import { useAmbient, type Frame } from '../../components/useAmbient';
 import { conceptGraph, layoutGraph } from '../../lib/concept-graph';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
@@ -36,9 +37,12 @@ type Placed = {
 export function GraphGlance({
   snapshot,
   recent,
+  tracing = null,
 }: {
   snapshot: KnowledgeSnapshot;
   recent?: Map<string, 'added' | 'changed'>;
+  /** Tables an answer was counted from: they and their concepts are lit, the rest recede. */
+  tracing?: Set<string> | null;
 }) {
   const scene = useMemo(() => {
     const layout = layoutGraph(conceptGraph(snapshot, snapshot.tables), snapshot.tables);
@@ -75,6 +79,20 @@ export function GraphGlance({
     return { nodes, edges, bounds: layout.bounds, grown };
   }, [snapshot, recent]);
 
+  // What an answer was counted from: its tables, and the concepts they are joined to here.
+  const traced = useMemo(() => {
+    if (!tracing?.size) return null;
+    const ids = new Set([...tracing].map((id) => `t:${id}`));
+    for (const e of scene.edges) {
+      if (ids.has(e.a.id) && e.b.concept) ids.add(e.b.id);
+      if (ids.has(e.b.id) && e.a.concept) ids.add(e.a.id);
+    }
+    return ids;
+  }, [tracing, scene]);
+  // How far the graph has turned to what is traced (0..1), eased a little each frame.
+  const turn = useRef(0);
+  const still = prefersReducedMotion();
+
   const canvas = useAmbient(
     ({ ctx, width, height, t, still }: Frame) => {
       const { bounds, grown } = scene;
@@ -95,6 +113,11 @@ export function GraphGlance({
         x: ox + n.x * k + Math.sin(t * 0.35 + n.phase) * 1.6,
         y: oy + n.y * k + Math.cos(t * 0.28 + n.phase) * 1.3,
       });
+      turn.current += ((traced ? 1 : 0) - turn.current) * (still ? 1 : 0.14);
+      const blend = turn.current;
+      // A traced node shines; one not traced recedes as the trace comes in.
+      const weight = (id: string) =>
+        traced ? (traced.has(id) ? 1 + 0.9 * blend : 1 - 0.75 * blend) : 1;
       ctx.globalCompositeOperation = 'lighter';
       scene.edges.forEach((e, index) => {
         // An edge reaches out from the node known first to the one it brings, arriving with it.
@@ -105,8 +128,9 @@ export function GraphGlance({
         const full = sway(far);
         const b = { x: a.x + (full.x - a.x) * reach, y: a.y + (full.y - a.y) * reach };
         const line = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
-        line.addColorStop(0, `rgb(${near.hue} / ${e.strong ? 0.34 : 0.16})`);
-        line.addColorStop(1, `rgb(${far.hue} / ${e.strong ? 0.34 : 0.16})`);
+        const w = Math.min(weight(near.id), weight(far.id));
+        line.addColorStop(0, `rgb(${near.hue} / ${(e.strong ? 0.34 : 0.16) * w})`);
+        line.addColorStop(1, `rgb(${far.hue} / ${(e.strong ? 0.34 : 0.16) * w})`);
         ctx.strokeStyle = line;
         ctx.lineWidth = e.strong ? 1.4 : 1;
         ctx.beginPath();
@@ -125,11 +149,14 @@ export function GraphGlance({
         // Once grown, a pulse runs each relation now and then: what is known moving along
         // what joins it.
         if (age < grown.done + 0.4) return;
-        const p = (t / 3.6 + e.phase) % 1;
+        // Along what an answer drew on, the pulses run quicker and brighter.
+        const along = traced?.has(near.id) && traced.has(far.id);
+        if (traced && !along && blend > 0.5) return;
+        const p = (t / (along ? 1.4 : 3.6) + e.phase) % 1;
         const px = a.x + (b.x - a.x) * p;
         const py = a.y + (b.y - a.y) * p;
         const bead = ctx.createRadialGradient(px, py, 0, px, py, 6);
-        bead.addColorStop(0, `rgb(217 243 246 / ${0.55 * Math.sin(p * Math.PI)})`);
+        bead.addColorStop(0, `rgb(217 243 246 / ${(along ? 0.9 : 0.55) * Math.sin(p * Math.PI)})`);
         bead.addColorStop(1, 'rgb(217 243 246 / 0)');
         ctx.fillStyle = bead;
         ctx.fillRect(px - 6, py - 6, 12, 12);
@@ -138,7 +165,8 @@ export function GraphGlance({
         const grow = arrived(n);
         if (grow <= 0) continue;
         const { x, y } = sway(n);
-        const r = n.r * k * grow;
+        // Never too small to read as a node, however many the graph holds.
+        const r = Math.max(n.concept ? 7 : 5, n.r * k) * grow;
         // What was learned lately blooms once as it arrives: a ring opening out.
         const since = age - bornOf(n);
         if (n.lit && since > 0 && since < 1.2) {
@@ -149,13 +177,14 @@ export function GraphGlance({
           ctx.stroke();
         }
         const breathe = 0.85 + Math.sin(t * 1.1 + n.phase) * 0.15;
-        const halo = r * (n.lit ? 2.6 : 1.8) * breathe;
+        const w = weight(n.id);
+        const halo = r * (n.lit ? 2.6 : 1.8) * breathe * Math.max(1, w);
         const glow = ctx.createRadialGradient(x, y, r * 0.2, x, y, halo);
-        glow.addColorStop(0, `rgb(${n.hue} / ${n.lit ? 0.4 : 0.18})`);
+        glow.addColorStop(0, `rgb(${n.hue} / ${Math.min(0.6, (n.lit ? 0.4 : 0.18) * w)})`);
         glow.addColorStop(1, `rgb(${n.hue} / 0)`);
         ctx.fillStyle = glow;
         ctx.fillRect(x - halo, y - halo, halo * 2, halo * 2);
-        ctx.fillStyle = `rgb(${n.hue} / ${n.concept ? 0.85 : 0.75})`;
+        ctx.fillStyle = `rgb(${n.hue} / ${Math.min(1, (n.concept ? 0.85 : 0.75) * w)})`;
         ctx.beginPath();
         if (n.concept) ctx.arc(x, y, Math.max(2.5, r * 0.55), 0, Math.PI * 2);
         else ctx.roundRect(x - r * 0.5, y - r * 0.5, r, r, r * 0.3);
@@ -163,7 +192,16 @@ export function GraphGlance({
       }
       ctx.globalCompositeOperation = 'source-over';
     },
-    [scene],
+    // Still, the one frame is drawn again when the trace changes; moving, every frame reads it.
+    [scene, still ? traced : null],
   );
-  return <canvas ref={canvas} className="graph-glance" aria-hidden="true" />;
+  return (
+    <canvas
+      ref={canvas}
+      className="graph-glance"
+      aria-hidden="true"
+      // How many nodes an answer being looked at lights (for the tests, and a look in devtools).
+      data-traced={traced?.size}
+    />
+  );
 }
