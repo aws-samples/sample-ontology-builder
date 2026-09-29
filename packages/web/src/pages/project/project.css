@@ -2417,3 +2417,10 @@ button.sources-panel-preview:hover .mini-graph circle {
   color: var(--link);
   font-weight: 500;
 }
+
+/* A read of the project that failed, above its workspace */
+.project-load-error {
+  position: relative;
+  z-index: 2;
+  margin: 0 0 12px;
+}

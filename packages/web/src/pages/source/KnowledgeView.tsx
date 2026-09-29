@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { History, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { isAbsent, LoadError } from '../../components/LoadError';
 import i18n, { locale } from '../../i18n';
 import { conceptGraph } from '../../lib/concept-graph';
 import { knowledgeApi, reachedNodes, tableTitle } from '../../lib/knowledge';
@@ -31,8 +32,8 @@ import {
   traceNodes,
   type AnswerTrace,
 } from './knowledge-search';
-
 import { keys } from '../../lib/query-keys';
+
 export function useKnowledge(projectId: string) {
   return useQuery({
     queryKey: keys.knowledge.active(projectId),
@@ -178,6 +179,10 @@ export function KnowledgeView({
   }, [knowledge.data, sourceId, documents, past, pending.data]);
 
   if (knowledge.isPending) return <p className="page-status">{t('view.loading')}</p>;
+  // No knowledge applied yet is empty; a read that failed is said as a failure.
+  if (knowledge.isError && !isAbsent(knowledge.error)) {
+    return <LoadError error={knowledge.error} onRetry={() => void knowledge.refetch()} />;
+  }
   if (knowledge.isError || !scope) {
     return <p className="sources-empty-copy">{t('view.empty')}</p>;
   }

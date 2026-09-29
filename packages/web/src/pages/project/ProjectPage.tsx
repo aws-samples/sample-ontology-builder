@@ -4,7 +4,10 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router';
 import i18n from '../../i18n';
+import { NotFound } from '../../app/RouteError';
+import { isAbsent, LoadError } from '../../components/LoadError';
 import { useProjectActivity } from '../../lib/activity';
+import { ApiError } from '../../lib/api';
 import { fallthroughsApi } from '../../lib/fallthroughs';
 import { knowledgeApi, type KnowledgeSnapshot } from '../../lib/knowledge';
 import { projectsApi } from '../../lib/projects';
@@ -203,8 +206,19 @@ function Questions({
       <main className="question-main">
         {current && questions.isPending && !pending ? (
           <div className="question-thread" />
+        ) : current && questions.isError && !pending ? (
+          <div className="question-thread">
+            <LoadError error={questions.error} onRetry={() => void questions.refetch()} />
+          </div>
         ) : thread.length === 0 ? (
           <div className="question-welcome">
+            {conversations.isError && (
+              <LoadError
+                error={conversations.error}
+                compact
+                onRetry={() => void conversations.refetch()}
+              />
+            )}
             <img className="question-mark" src="/brand-mark.svg" alt="" />
             <h1>{t('page.welcome')}</h1>
             <p>{t('page.welcomeCaption')}</p>
@@ -409,12 +423,21 @@ export function ProjectPage() {
 
   if (project.isPending) return <p className="page-status">{t('loading', { ns: 'common' })}</p>;
   if (project.isError) {
+    // A project not there, or not this person's, has no page; any other failure is said.
+    const status = project.error instanceof ApiError ? project.error.status : 0;
+    if (status === 404 || status === 403) return <NotFound />;
     return (
-      <p className="page-status" role="alert">
-        {project.error.message}
-      </p>
+      <div className="page-status">
+        <LoadError error={project.error} onRetry={() => void project.refetch()} />
+      </div>
     );
   }
+  // What the project is made of, when a read of it failed: said, with a way to read again,
+  // rather than shown as a project with no data. No knowledge applied yet is not a failure.
+  const failed: { error: Error | null; refetch: () => unknown }[] = [
+    knowledge.isError && !isAbsent(knowledge.error) ? knowledge : null,
+    ...[sources, documents, changes, versions, recent].filter((q) => q.isError),
+  ].filter((q) => q !== null);
 
   const items = summaries(
     sources.data?.sources.length,
@@ -432,6 +455,15 @@ export function ProjectPage() {
   return (
     <StewardDock projectId={projectId} canEdit={project.data.role !== 'viewer'}>
       <div className="project-canvas">
+        {failed.length > 0 && (
+          <div className="project-load-error">
+            <LoadError
+              error={failed[0].error}
+              compact
+              onRetry={() => failed.forEach((q) => void q.refetch())}
+            />
+          </div>
+        )}
         <div className="glass-workspace">
           <KnowledgePanel
             snapshot={knowledge.data?.snapshot}

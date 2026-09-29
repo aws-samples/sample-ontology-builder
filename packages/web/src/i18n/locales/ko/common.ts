@@ -11,6 +11,17 @@ export default {
   },
   account: { label: '계정: {{name}}', signOut: '로그아웃' },
   auth: { failed: '로그인에 실패했습니다: {{message}}', signingIn: '로그인 중' },
+  load: { failed: '불러오지 못했습니다', retry: '다시 시도' },
+  notFound: {
+    title: '찾는 화면이 없습니다',
+    body: '주소가 바뀌었거나, 삭제된 프로젝트이거나, 볼 권한이 없는 곳일 수 있습니다.',
+    home: '모든 프로젝트로',
+  },
+  crashed: {
+    title: '화면을 그리다 문제가 생겼습니다',
+    body: '다시 불러오면 대부분 해결됩니다. 계속되면 이 주소와 함께 알려 주세요.',
+    reload: '다시 불러오기',
+  },
   job: {
     deadlinePassed: '제한 시간 안에 끝나지 않아 중단된 것으로 봅니다. 다시 시도해 주세요.',
     startFailed: '시작하지 못했습니다. 잠시 뒤 다시 시도해 주세요.',

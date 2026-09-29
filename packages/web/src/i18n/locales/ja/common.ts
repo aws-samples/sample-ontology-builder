@@ -14,6 +14,17 @@ export default {
   },
   account: { label: 'アカウント: {{name}}', signOut: 'ログアウト' },
   auth: { failed: 'ログインに失敗しました: {{message}}', signingIn: 'ログイン中' },
+  load: { failed: '読み込めませんでした', retry: '再試行' },
+  notFound: {
+    title: 'このページはありません',
+    body: 'アドレスが変わったか、プロジェクトが削除されたか、閲覧権限がない可能性があります。',
+    home: 'すべてのプロジェクトへ',
+  },
+  crashed: {
+    title: '画面の表示中に問題が発生しました',
+    body: '再読み込みでほとんど直ります。続く場合はこのアドレスと一緒にお知らせください。',
+    reload: '再読み込み',
+  },
   job: {
     deadlinePassed:
       '制限時間内に終わらなかったため、中断したものとみなします。もう一度お試しください。',
