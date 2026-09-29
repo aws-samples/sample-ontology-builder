@@ -72,13 +72,15 @@ class DocumentRepository(Protocol):
         """Newest first."""
 
     def delete(self, project_id: str, document_id: str) -> None: ...
-    def add_extracted(self, project_id: str, document_id: str, count: int) -> None:
-        """Count segments whose extraction finished; parallel workers add at once."""
+    def add_extracted(self, project_id: str, document_id: str, count: int, batch: int) -> None:
+        """Count the segments of `batch`, whose extraction finished, once: parallel
+        workers add at once, and a batch the state machine asks again is not more."""
 
 
 class InMemoryDocumentRepository:
     def __init__(self) -> None:
         self._items: dict[tuple[str, str], Document] = {}
+        self._batches: dict[tuple[str, str], set[int]] = {}
 
     def put(self, document: Document) -> None:
         self._items[(document.project_id, document.id)] = document
@@ -93,7 +95,11 @@ class InMemoryDocumentRepository:
     def delete(self, project_id: str, document_id: str) -> None:
         self._items.pop((project_id, document_id), None)
 
-    def add_extracted(self, project_id: str, document_id: str, count: int) -> None:
+    def add_extracted(self, project_id: str, document_id: str, count: int, batch: int) -> None:
+        done = self._batches.setdefault((project_id, document_id), set())
+        if batch in done:
+            return
+        done.add(batch)
         document = self._items[(project_id, document_id)]
         self.put(document.model_copy(update={"extracted": document.extracted + count}))
 
@@ -140,12 +146,19 @@ class DynamoDocumentRepository:
     def delete(self, project_id: str, document_id: str) -> None:
         self._table.delete_item(Key=self._key(project_id, document_id))
 
-    def add_extracted(self, project_id: str, document_id: str, count: int) -> None:
-        self._table.update_item(
-            Key=self._key(project_id, document_id),
-            UpdateExpression="ADD extracted :n",
-            ExpressionAttributeValues={":n": count},
-        )
+    def add_extracted(self, project_id: str, document_id: str, count: int, batch: int) -> None:
+        # The count and the batches counted move together, only for a batch not counted
+        # yet: `extracted_batches` is beside the count, which every release reads as before.
+        try:
+            self._table.update_item(
+                Key=self._key(project_id, document_id),
+                UpdateExpression="ADD extracted :n, extracted_batches :batch",
+                ConditionExpression="NOT contains(extracted_batches, :number)",
+                ExpressionAttributeValues={":n": count, ":batch": {batch}, ":number": batch},
+            )
+        except ClientError as error:
+            if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
 
 
 class DocumentFiles(Protocol):

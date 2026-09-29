@@ -6259,6 +6259,14 @@
       "type": "object",
       "title": "Concepts",
       "default": {}
+     },
+     "failed_batches": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Failed Batches",
+      "default": {}
      }
     },
     "type": "object",

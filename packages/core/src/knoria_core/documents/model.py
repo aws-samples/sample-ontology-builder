@@ -35,6 +35,9 @@ class Document(BaseModel):
     summary: str = ""
     # Concept -> how many of its instances the document names.
     concepts: dict[str, int] = {}
+    # Batches of the current analysis whose extraction failed (the state machine's Map
+    # caught it: a worker timed out), each with why: the analysis is of the others.
+    failed_batches: dict[int, str] = {}
 
 
 class Box(BaseModel):

@@ -407,6 +407,19 @@ describe('app', () => {
     });
   });
 
+  test('a document batch whose extraction crashed fails alone', () => {
+    const definition = JSON.stringify(
+      Object.values(app.findResources('AWS::StepFunctions::StateMachine')).map(
+        (m) => m.Properties.DefinitionString,
+      ),
+    );
+    expect(definition).toContain('\\"action\\":\\"document_extract_failed\\"');
+    // The item's catch goes to the failed batch's task.
+    expect(definition).toContain(
+      '\\"ResultPath\\":\\"$.error\\",\\"Next\\":\\"DocumentExtractFailed\\"',
+    );
+  });
+
   test('failures are alarmed, functions traced and runs logged', () => {
     const alarms = Object.values(app.findResources('AWS::CloudWatch::Alarm'));
     // Errors and throttles of five functions, three kinds of run, the API's 5xx.
