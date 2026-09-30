@@ -1,4 +1,4 @@
-import { ArrowDownUp, Download, GitBranch, Search, Sparkles, X } from 'lucide-react';
+import { ArrowDownUp, Code2, Download, GitBranch, Search, Sparkles, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -19,6 +19,7 @@ import {
 import { answerTables } from '../../lib/answer-basis';
 import type { AnswerTrace } from '../source/knowledge-search';
 import { AnswerBasisDialog } from './AnswerBasisDialog';
+import { SqlDialog } from './SqlDialog';
 import './answer-desk.css';
 
 type Tab = 'data' | 'next' | 'basis';
@@ -105,6 +106,7 @@ function DataTab({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSna
   }, [answer.rows, filter, sort, formats]);
   const sql = answer.sql_pretty || answer.sql;
   const laidSql = useFormattedSql(sql ?? '');
+  const [showSql, setShowSql] = useState(false);
   return (
     <div className="desk-data">
       <div className="desk-tools">
@@ -172,6 +174,12 @@ function DataTab({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSna
           {t('desk.csv')}
         </button>
         {sql && (
+          <button type="button" onClick={() => setShowSql(true)}>
+            <Code2 size={13} aria-hidden="true" />
+            {t('basis.showSql')}
+          </button>
+        )}
+        {sql && (
           <CopyButton
             text={laidSql}
             said={{
@@ -182,6 +190,7 @@ function DataTab({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSna
           />
         )}
       </div>
+      {sql && <SqlDialog sql={sql} open={showSql} onClose={() => setShowSql(false)} />}
     </div>
   );
 }
