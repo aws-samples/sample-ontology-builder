@@ -261,3 +261,62 @@ def test_a_question_written_since_it_was_read_is_refused_the_older_read(kind):
     with pytest.raises(QuestionChanged):
         questions.put(second.model_copy(update={"error": "x"}))
     assert questions.get("p", "question-1").verified_id == "v"
+
+
+def test_an_overdue_run_is_kept_failed_only_while_it_is_as_it_was_read(kind):
+    from knoria_api.analysis_store import (
+        AnalysisRun,
+        DynamoAnalysisRepository,
+        InMemoryAnalysisRepository,
+    )
+
+    runs = store(kind, InMemoryAnalysisRepository, DynamoAnalysisRepository)
+    running = AnalysisRun(
+        id="run-1",
+        project_id="p",
+        source_id="s",
+        catalog_key="k",
+        status="running",
+        stage="profile",
+        budget_bytes=1,
+        table_count=1,
+        started_at=AT,
+    )
+    runs.put(running)
+    read = runs.get("p", "run-1")
+    failed = read.model_copy(update={"status": "failed", "error": "deadline"})
+    assert runs.settle_overdue(read, failed) is True
+    assert runs.get("p", "run-1").status == "failed"
+
+    # A result that came between the read and the write is not taken back.
+    runs.put(running.model_copy(update={"id": "run-2"}))
+    read = runs.get("p", "run-2")
+    runs.put(read.model_copy(update={"status": "succeeded"}))
+    assert runs.settle_overdue(read, read.model_copy(update={"status": "failed"})) is False
+    assert runs.get("p", "run-2").status == "succeeded"
+
+
+def test_an_overdue_document_is_kept_failed_only_while_it_is_as_it_was_read(kind):
+    documents = store(kind, InMemoryDocumentRepository, DynamoDocumentRepository)
+    processing = Document(
+        id="document-1",
+        project_id="p",
+        name="d.md",
+        media_type="text/markdown",
+        uploaded_by="alice",
+        uploaded_at=AT,
+        status="processing",
+        started_at=AT,
+    )
+    documents.put(processing)
+    read = documents.get("p", "document-1")
+    failed = read.model_copy(update={"status": "failed", "error": "deadline"})
+    assert documents.settle_overdue(read, failed) is True
+    assert documents.get("p", "document-1").status == "failed"
+
+    # Started again since (a reanalysis): what was read is not what is there.
+    documents.put(processing.model_copy(update={"id": "document-2"}))
+    read = documents.get("p", "document-2")
+    documents.put(read.model_copy(update={"started_at": later(5)}))
+    assert documents.settle_overdue(read, read.model_copy(update={"status": "failed"})) is False
+    assert documents.get("p", "document-2").status == "processing"

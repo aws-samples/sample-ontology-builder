@@ -201,6 +201,9 @@ class InMemoryQuestionRepository:
         found = self._questions.get((project_id, question_id))
         return found.model_copy() if found else None
 
+    def settle_overdue(self, read: Question, settled: Question) -> bool:
+        return _settled(self, read, settled)
+
     def list(self, project_id: str, limit: int) -> builtins.list[Question]:
         mine = [q for (p, _), q in self._questions.items() if p == project_id]
         return sorted(mine, key=lambda q: q.id, reverse=True)[:limit]
@@ -243,6 +246,14 @@ def _as_read(question: Question) -> dict[str, Any]:
         ),
         "ExpressionAttributeValues": {":seen": question.rev},
     }
+
+
+def _settled(questions: QuestionRepository, read: Question, settled: Question) -> bool:
+    try:
+        questions.put(settled.at_rev(read.rev))
+    except QuestionChanged:
+        return False
+    return True
 
 
 def update(
@@ -343,6 +354,11 @@ class DynamoQuestionRepository:
             except Exception:
                 # Left over until the project is deleted, its folder with it.
                 log.warning("question body %s not deleted", replaced, exc_info=True)
+
+    def settle_overdue(self, read: Question, settled: Question) -> bool:
+        """`settled` (read past its deadline, failed) kept only while the question is the
+        write `read` was (its rev): a result that came late is not taken back."""
+        return _settled(self, read, settled)
 
     def _put_alone(self, question: Question, item: dict[str, Any]) -> dict[str, Any]:
         try:
