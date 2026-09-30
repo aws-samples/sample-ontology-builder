@@ -8,7 +8,7 @@ from datetime import date
 
 from knoria_api.paths import sparql_path
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.sparql import dropped_projection, ungrouped
+from knoria_core.query.sparql import dropped_projection, named_keys, ungrouped
 
 ROWS = "?r <urn:x:d> ?d . ?r <urn:x:a> ?a"
 MONTH = "SUBSTR(STR(?d), 1, 7)"
@@ -85,3 +85,18 @@ def test_the_path_refuses_both_before_asking_ontop_or_the_warehouse():
     got = run("월별 매출", SNAPSHOT)
     assert (got.status, len(translated), ran) == ("not_answerable", 1, [])
     assert got.message.startswith("[ontop.projection_dropped]")
+
+
+REPEATED = f"SELECT ({MONTH} AS ?월) (SUM(?a) AS ?s) WHERE {{ {ROWS} }} GROUP BY ({MONTH} AS ?월)"
+
+
+def test_a_group_key_the_select_writes_out_again_is_read_by_its_name():
+    assert ungrouped(REPEATED) == ["d"]
+    named = named_keys(REPEATED)
+    assert named.startswith("SELECT ?월 (SUM(?a) AS ?s) WHERE")
+    assert ungrouped(named) == []
+    # A key grouped on without its name is named there.
+    unnamed = named_keys(UNNAMED)
+    assert f"GROUP BY ({MONTH} AS ?m)" in unnamed and ungrouped(unnamed) == []
+    # Anything else is left as written.
+    assert named_keys(ALIASED) == ALIASED and named_keys(BOUND) == BOUND

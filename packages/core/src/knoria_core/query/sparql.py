@@ -70,7 +70,15 @@ Rules:
 - Periods: resolve relative dates against the newest data date, not today.
 - Rows no figure counts (the knowledge's exclusion rules) are not in the graph: never
   filter them out yourself.
-- A ratio (one figure per another) is one expression over two aggregates.
+- A ratio (one figure per another) is one expression over two aggregates, divided as
+  they are: never multiplied by 1.0 or cast first.
+- Group by a computed value as GROUP BY (expression AS ?name), and SELECT ?name. Every
+  variable the SELECT reads outside an aggregate is a GROUP BY key; with aggregates and
+  no key, the SELECT reads aggregates alone.
+- A breakdown is one row per group, never the groups' figures side by side in one row.
+  A number split into ranges is labelled "< a", "a~b" and "≥ c" (the question's edges),
+  a missing value its own group; a split by whether rows exist elsewhere is "있음" and
+  "없음".
   No metric for what is asked is no reason to refuse: aggregate the column directly.
 - When one table answers the question as asked (a total over every value of a column
   the question does not narrow), answer from it and state the assumption in `reason`.
@@ -493,6 +501,30 @@ def ungrouped(sparql: str) -> list[str]:
             if a.name == "Aggregate_Sample" and a.get("vars") not in keys
         ]
     return list(dict.fromkeys(found))
+
+
+_GROUP_BY = re.compile(r"\bGROUP\s+BY\b", re.IGNORECASE)
+_NAMED_KEY = re.compile(r"\((.+?)\s+AS\s+\?(\w+)\s*\)", re.DOTALL)
+
+
+def named_keys(sparql: str) -> str:
+    """The SPARQL with each GROUP BY key the SELECT writes out again read by its name:
+    SELECT (expr AS ?v) beside GROUP BY (expr AS ?v), or beside GROUP BY (expr) (named
+    there too), is SELECT ?v; what SPARQL 1.1 asks, and all Ontop translates. Written
+    exactly alike or left as it was."""
+    at = _GROUP_BY.search(sparql)
+    where = sparql.upper().find("WHERE")
+    if at is None or where < 0 or where > at.start():
+        return sparql
+    head, body, grouped = sparql[:where], sparql[where : at.end()], sparql[at.end() :]
+    for expression, name in _NAMED_KEY.findall(head):
+        written = f"({expression} AS ?{name})"
+        if written in grouped:
+            head = head.replace(written, f"?{name}", 1)
+        elif f"({expression})" in grouped:
+            grouped = grouped.replace(f"({expression})", written, 1)
+            head = head.replace(written, f"?{name}", 1)
+    return head + body + grouped
 
 
 def dropped_projection(sparql: str, sql: str) -> bool:
