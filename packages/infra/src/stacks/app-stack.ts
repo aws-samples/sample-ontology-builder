@@ -160,6 +160,8 @@ export class AppStack extends Stack {
       signInCaseSensitive: false,
       accountRecovery: AccountRecovery.EMAIL_ONLY,
       removalPolicy: RemovalPolicy.RETAIN,
+      // Every sign-in lives here: a stack mistake must not take it.
+      deletionProtection: true,
     });
     const domain = userPool.addDomain('LoginDomain', {
       cognitoDomain: { domainPrefix: `knoria-login-${this.account}` },

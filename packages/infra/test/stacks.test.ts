@@ -67,11 +67,22 @@ describe('data', () => {
     });
   });
 
-  test('documents live in a bucket of their own that forgets what is deleted', () => {
+  test('documents live in a versioned bucket of their own whose old versions go after 30 days', () => {
+    // A document overwritten or deleted by mistake can be had back for 30 days; one a
+    // person deletes loses every version at once (S3DocumentFiles.delete_prefix).
     data.hasResource('AWS::S3::Bucket', {
       DeletionPolicy: 'Retain',
       Properties: Match.objectLike({
-        VersioningConfiguration: Match.absent(),
+        VersioningConfiguration: { Status: 'Enabled' },
+        LifecycleConfiguration: {
+          Rules: [
+            Match.objectLike({
+              NoncurrentVersionExpiration: { NoncurrentDays: 30 },
+              ExpiredObjectDeleteMarker: true,
+              Status: 'Enabled',
+            }),
+          ],
+        },
         CorsConfiguration: {
           CorsRules: [Match.objectLike({ AllowedMethods: ['PUT', 'GET'] })],
         },
@@ -79,10 +90,11 @@ describe('data', () => {
     });
   });
 
-  test('only uploads lose their old versions, 30 days after they expire', () => {
-    const rules = Object.values(data.findResources('AWS::S3::Bucket')).flatMap(
-      (b) => b.Properties.LifecycleConfiguration?.Rules ?? [],
-    );
+  test('besides documents, only uploads lose their old versions, 30 days after they expire', () => {
+    // Documents have a rule of their own (above): what a person deletes goes at once.
+    const rules = Object.entries(data.findResources('AWS::S3::Bucket'))
+      .filter(([id]) => !id.startsWith('Documents'))
+      .flatMap(([, b]) => b.Properties.LifecycleConfiguration?.Rules ?? []);
     const forgetting = rules.filter(
       (r) => r.NoncurrentVersionExpiration || r.NoncurrentVersionExpirationInDays,
     );
@@ -172,6 +184,10 @@ describe('app', () => {
         }),
       ]),
     });
+  });
+
+  test('the user pool cannot be deleted with the stack by mistake', () => {
+    app.hasResourceProperties('AWS::Cognito::UserPool', { DeletionProtection: 'ACTIVE' });
   });
 
   test('users are created by administrators and sign in with a username or email', () => {
@@ -542,6 +558,10 @@ describe('app', () => {
 });
 
 describe('graph', () => {
+  test('the graph keeps a week of backups', () => {
+    graph.hasResourceProperties('AWS::Neptune::DBCluster', { BackupRetentionPeriod: 7 });
+  });
+
   test('Neptune is serverless at the 1 NCU floor, IAM-authenticated, encrypted and protected', () => {
     graph.hasResource('AWS::Neptune::DBCluster', {
       DeletionPolicy: 'Retain',
