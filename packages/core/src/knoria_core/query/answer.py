@@ -26,6 +26,7 @@ from knoria_core.query.path import Fallthrough, Path, PathAnswer, parallel_types
 from knoria_core.query.plan.shadow import OFF, PlanUse, Shadow, digest, shapes_of, unplanned_field
 from knoria_core.query.review import read_of, review
 from knoria_core.query.settle import SenseReading, by_sense, settle
+from knoria_core.query.sparql import CONSTRUCT_MISSING, construct_refusal
 from knoria_core.query.spec import ROWS_SHOWN, Clarification, QuerySpec
 from knoria_core.query.terms import grounded_options
 
@@ -604,6 +605,14 @@ def answer(
         cut = [note("answer.truncated", limit=ROWS_SHOWN)] if len(got.rows) > ROWS_SHOWN else []
         got = got.model_copy(update={"rows": got.rows[:ROWS_SHOWN]}) if cut else got
         tokens = {k: tokens.get(k, 0) + got.tokens.get(k, 0) for k in {*tokens, *got.tokens}}
+        # SPARQL that relates no rows cannot compute a figure the question relates them
+        # for (a running total, the top n in each group): it answers another question.
+        missed = construct_refusal(first.spec, got.source) if got.source else ""
+        if got.status == "answered" and missed:
+            passed.append(
+                Fallthrough(engine=path.engine, kind=CONSTRUCT_MISSING, reason=missed, sql=got.sql)
+            )
+            continue
         if got.status == "answered" and got.rows and not _all_empty(got.rows, 1):
             doubt = None
             if check:

@@ -21,7 +21,7 @@ import re
 import threading
 from collections.abc import Iterable, Iterator
 from datetime import date
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field
 from rdflib import RDF, Literal, URIRef, Variable
@@ -39,6 +39,9 @@ from knoria_core.query.context import converse_within
 from knoria_core.query.notes import Note, note, texts
 from knoria_core.query.trim import TRIM_ORDER, Fitted, fit
 from knoria_core.untrusted import BLOCK
+
+if TYPE_CHECKING:
+    from knoria_core.query.spec import QuerySpec
 
 SYSTEM = f"""You translate a business question into one SPARQL 1.1 SELECT query over a
 virtual knowledge graph of a data warehouse. Answer only through the `record_sparql` tool.
@@ -383,6 +386,75 @@ def _variables(node: Any) -> set[Variable]:
 # is one: which the model writes for a count is not what the check turns on).
 _COMPUTED = {"sum": "SUM", "avg": "AVG", "min": "MIN", "max": "MAX"}
 _COUNTS = {"count", "count_distinct"}
+
+
+# The figures of a QuerySpec that relate each row to others: none is an aggregate of a
+# row's own values, so SPARQL (no window functions) writes each as a subquery joined on
+# a comparison of two variables (a running total: the periods up to this one).
+_RELATING = ("running_total", "moving_average", "previous", "change_rate")
+
+
+def missing_constructs(spec: QuerySpec | None, sparql: str) -> list[str]:
+    """What the question, as the QuerySpec read it, asks that relates rows to each other
+    (a running total, a moving average, the previous period's value or a change over it,
+    the top n in each group), when the SPARQL compares no two variables anywhere: it
+    cannot compute such a figure, and computes another under its label. Empty when
+    nothing of the kind is asked, or the question was not read. Unreadable when the
+    algebra cannot be read: the check fails closed."""
+    if spec is None:
+        return []
+    wanted = [
+        m.derive.op
+        for m in spec.measures
+        if m.derive is not None
+        and m.derive.op in _RELATING
+        and not (m.derive.op == "change_rate" and m.derive.other is not None)
+    ]
+    wanted += ["period_shift"] if any(m.period_shift for m in spec.measures) else []
+    wanted += ["top_per_group"] if spec.top_per_group is not None else []
+    if not wanted:
+        return []
+    try:
+        algebra = parse(sparql).algebra
+    except Exception as error:  # the parser raises several kinds
+        raise Unreadable(str(error)[:200]) from error
+    relates = any(
+        node.name == "RelationalExpression"
+        and _variables(node.get("expr"))
+        and _variables(node.get("other"))
+        for node in _nodes(algebra)
+    )
+    return [] if relates else list(dict.fromkeys(wanted))
+
+
+# How each figure is said when SPARQL did not compute it.
+_SAID = {
+    "running_total": "누적 합계",
+    "moving_average": "이동 평균",
+    "previous": "직전 기간의 값",
+    "change_rate": "직전 대비 증감률",
+    "period_shift": "다른 기간의 같은 값",
+    "top_per_group": "그룹마다 상위 n개",
+}
+CONSTRUCT_MISSING = "sparql.construct_missing"
+
+
+def construct_refusal(spec: QuerySpec | None, sparql: str) -> str:
+    """Why an answer the SPARQL gave is not the question's (missing_constructs, said),
+    or empty. SPARQL that cannot be read for the check is not taken either."""
+    try:
+        missing = missing_constructs(spec, sparql)
+    except Unreadable as error:
+        return (
+            f"[{CONSTRUCT_MISSING}] SPARQL을 읽지 못해 계산하는 값을 확인하지 못했습니다: {error}"
+        )
+    if not missing:
+        return ""
+    said = ", ".join(_SAID[m] for m in missing)
+    return (
+        f"[{CONSTRUCT_MISSING}] 질문은 {said}을(를) 묻는데 SPARQL은 행끼리 비교하지 않아 "
+        "그 값을 계산하지 않습니다."
+    )
 
 
 def unmapped_namesakes(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:

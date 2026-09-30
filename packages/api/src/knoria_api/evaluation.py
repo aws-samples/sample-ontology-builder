@@ -25,6 +25,7 @@ from knoria_core.query.evaluate import (
     tie_query,
 )
 from knoria_core.query.path import Fallthrough, PathAnswer
+from knoria_core.query.sparql import construct_refusal
 from knoria_core.query.spec import QuerySpec, spec_hash
 
 SAMPLE_ROWS = 5
@@ -285,7 +286,10 @@ def _case(
     matched = answer.status == "answered" and same_result(gold, got)
     judge = _judge(runner, project_id, snapshot, case.gold_sql, gold)
     verdict = judge(got) if answer.status == "answered" else None
-    engines = {name: _engine_case(engine, case, snapshot, gold, judge) for name, engine in later}
+    engines = {
+        name: _engine_case(engine, case, snapshot, gold, judge, answer.spec)
+        for name, engine in later
+    }
     cascade_engine, cascade_match, cascade_answered = cascade(
         answer.status, matched, answer.fallthrough, engines
     )
@@ -373,11 +377,19 @@ def _engine_case(
     snapshot: KnowledgeSnapshot,
     gold: QueryResult,
     judge: Callable[[QueryResult], Verdict] | None = None,
+    asked: QuerySpec | None = None,
 ) -> EngineResult:
+    """`asked`: the question as the QuerySpec read it. A later path's SPARQL that cannot
+    compute a figure it asks is passed on, as in the cascade (construct_refusal)."""
     try:
         got = engine(case.question, snapshot)
     except Exception as error:
         return EngineResult(status="failed", message=f"{type(error).__name__}: {error}"[:500])
+    missed = construct_refusal(asked, got.source) if got.source else ""
+    if got.status == "answered" and missed:
+        return EngineResult(
+            status="not_answerable", message=missed[:500], sparql=got.source, sql=got.sql
+        )
     answered = got.status == "answered"
     typed = QueryResult(got.columns, got.rows, 0, types=tuple(got.column_types))
     verdict = judge(typed) if judge and answered else None
