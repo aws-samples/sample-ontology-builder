@@ -2934,11 +2934,38 @@ def test_one_figure_defined_on_several_tables_is_listed_alike_with_each_tables_r
             "metrics": [*SNAPSHOT.metrics, on_daily],
         }
     )
-    found = {m["id"]: m for m in catalog(snapshot)["metrics"]}
-    assert found["dw.sales.payers"]["alike"] == ["dw.user_daily.payers"]
+    shown = catalog(snapshot)
+    found = {m["id"]: m for m in shown["metrics"]}
+    # Listed once, the group of ids together, beside neither metric.
+    assert shown["alike"] == [["dw.sales.payers", "dw.user_daily.payers"]]
+    assert "alike" not in found["dw.sales.payers"]
     assert found["dw.user_daily.payers"]["table_role"] == "snapshot"
     assert found["dw.sales.payers"]["table_role"] == "event"
-    assert "alike" not in found["dw.sales.revenue"]
+
+
+def test_a_column_s_values_are_shown_where_they_name_a_category_or_a_key():
+    from knoria_core.query.intent import catalog
+
+    kinds = {
+        "game_cd": "code",
+        "channel": "dimension",
+        "guid": "identifier",
+        "paid_at": "time",
+        "amount": "measure",
+    }
+    table = TableKnowledge(
+        id="dw.t",
+        source_id="s",
+        database="dw",
+        name="t",
+        columns=[
+            ColumnKnowledge(name=n, type="string", role=r, values=["a", "b"])
+            for n, r in kinds.items()
+        ],
+    )
+    [shown] = catalog(SNAPSHOT.model_copy(update={"tables": [table], "metrics": []}))["tables"]
+    with_values = {c["name"] for c in shown["columns"] if "values" in c}
+    assert with_values == {"game_cd", "channel", "guid"}
 
 
 def test_an_aggregate_that_is_a_published_metric_is_read_as_that_metric():
