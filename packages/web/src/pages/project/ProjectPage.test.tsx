@@ -173,6 +173,36 @@ test('the sources open from the knowledge panel, and a source on what its analys
   expect(router.state.location.pathname).toBe('/projects/p1');
 });
 
+test('the pending count reads the sets waiting for review alone, not the history', async () => {
+  const asked: string[] = [];
+  const waiting = (id: string) => ({
+    id,
+    title: id,
+    changes: [],
+    status: 'pending',
+    author: 'vera',
+    origin: '',
+    created_at: '2026-09-30T00:00:00Z',
+    base_version: 3,
+  });
+  renderPage([source]);
+  const shown = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    const at = String(url);
+    if (at.includes('/knowledge/changes')) {
+      asked.push(at);
+      // Only the pending endpoint is what the count is of (rel#8).
+      return at.endsWith('/knowledge/changes?status=pending')
+        ? Response.json({ changes: [waiting('c1'), waiting('c2')], next: null })
+        : Response.json({ changes: [waiting('h1')], next: 'h1' });
+    }
+    return shown(url, init);
+  });
+  const row = await screen.findByRole('button', { name: /검토 대기 제안/ });
+  expect(within(row).getByText('2')).toBeInTheDocument();
+  expect(asked.every((a) => a.endsWith('?status=pending'))).toBe(true);
+});
+
 test('a question is asked once knowledge is active, and waits for its answer', async () => {
   renderPage([source]);
 

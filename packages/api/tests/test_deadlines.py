@@ -108,6 +108,22 @@ def test_a_question_fails_past_its_deadline_from_when_the_worker_began_it():
     assert deadlines.question(begun, NOW).status == "running"
 
 
+def test_a_part_waiting_its_turn_fails_only_past_its_question_s_run_and_the_turns_before():
+    """A part not yet handed to a run is asked at its question's time and waits for its
+    question's run and the parts before it: read at a question's deadline it is still
+    waiting; handed on, its deadline counts from then."""
+    waits = deadlines.PART_WAITING_DEADLINE
+    assert waits == QUESTION_DEADLINE * 3  # its question's run, one turn before, its own
+    waiting = question(QUESTION_DEADLINE * 2, parent_id="question-0")
+    assert deadlines.question(waiting, NOW).status == "running"
+    past = deadlines.question(question(waits + SECOND, parent_id="question-0"), NOW)
+    assert (past.status, past.error) == ("failed", DEADLINE_PASSED)
+    handed = question(QUESTION_DEADLINE * 2, parent_id="q0", started_at=NOW - QUESTION_DEADLINE)
+    assert deadlines.question(handed, NOW).status == "running"
+    late = handed.model_copy(update={"started_at": NOW - QUESTION_DEADLINE - SECOND})
+    assert deadlines.question(late, NOW).status == "failed"
+
+
 @pytest.mark.parametrize("status", ["answered", "failed", "needs_clarification", "chat"])
 def test_a_question_that_ended_is_as_it_ended(status):
     ended = question(QUESTION_DEADLINE * 10).model_copy(update={"status": status})
@@ -485,9 +501,11 @@ def test_a_comparison_is_begun_once_and_not_at_all_after_its_deadline(app, monke
     )
 
     def compared(started_at):
-        stored.put(
-            answered.model_copy(update={"ontop": OntopRun(status="running", started_at=started_at)})
+        was = stored._repository.get("p", "question-1")  # written over as it is now
+        asked = answered.model_copy(
+            update={"ontop": OntopRun(status="running", started_at=started_at)}
         )
+        stored.put(asked.at_rev(was.rev) if was else asked)
         return analysis_worker._compare({"project_id": "p", "question_id": "question-1"})
 
     # Waited in Lambda's queue past its deadline: not run, what is stored left as it was.
@@ -505,3 +523,51 @@ def test_a_comparison_is_begun_once_and_not_at_all_after_its_deadline(app, monke
         "status": "failed"
     }
     assert stored.get("p", "question-1").ontop == ran
+
+
+@pytest.mark.parametrize(
+    "stored, record, settle, done",
+    [
+        (
+            InMemoryQuestionRepository,
+            lambda: question(QUESTION_DEADLINE + SECOND),
+            "question",
+            "answered",
+        ),
+        (InMemoryAnalysisRepository, lambda: run(PIPELINE_DEADLINE + SECOND), "run", "succeeded"),
+        (
+            InMemoryDocumentRepository,
+            lambda: document("processing", PIPELINE_DEADLINE + SECOND, PIPELINE_DEADLINE + SECOND),
+            "document",
+            "analyzed",
+        ),
+    ],
+    ids=["question", "run", "document"],
+)
+def test_what_overdue_settles_is_kept_where_asked_and_a_late_result_is_not_taken_back(
+    stored, record, settle, done, caplog
+):
+    import logging
+
+    kept = stored()
+    read = Overdue(kept, getattr(deadlines, settle), clock=lambda: NOW, keep=True)
+    kept.put(record())
+    assert read.get("p", record().id).status == "failed"
+    assert kept.get("p", record().id).status == "failed"  # kept, as settled
+
+    # Read past its deadline; its result is written before the write-back.
+    kept.put(record().model_copy(update={"id": "late"}))
+    caplog.set_level(logging.INFO, logger="knoria_api.deadlines")
+    raw_get = kept.get
+
+    def result_first(project_id, record_id):
+        found = raw_get(project_id, record_id)
+        if record_id == "late" and found.status != done:
+            kept.put(found.model_copy(update={"status": done}))
+        return found
+
+    kept.get = result_first
+    assert read.get("p", "late").status == "failed"  # what was read, settled
+    kept.get = raw_get
+    assert kept.get("p", "late").status == done  # the late result stays
+    assert "overdue.raced" in caplog.text

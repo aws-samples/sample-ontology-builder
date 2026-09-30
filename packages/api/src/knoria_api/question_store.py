@@ -4,14 +4,16 @@ import builtins
 import hashlib
 import json
 import logging
+import random
 import time
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any, Literal, Protocol, Self
 
 import boto3
 from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, PrivateAttr, model_validator
 
 from knoria_api.artifacts import ArtifactStore
 from knoria_core.knowledge.model import STORED
@@ -46,6 +48,14 @@ QuestionStatus = Literal[
     "chat",
     "split",
 ]
+
+
+class QuestionChanged(Exception):
+    """The question was written since it was read (its rev moved): read it again."""
+
+    def __init__(self, project_id: str, question_id: str) -> None:
+        super().__init__(f"question {question_id} of {project_id} was written since it was read")
+        self.project_id, self.question_id = project_id, question_id
 
 
 class ConversationMissing(Exception):
@@ -146,6 +156,29 @@ class Question(BaseModel):
     # conversation, by its person: it reads that day and that history, and its scope.
     parts: list[str] = []
     parent_id: str = ""
+    # How many times it was written, as the store holds it: the item's own attribute,
+    # never in the stored body nor what makes two questions the same (one owner). A put
+    # names the rev it read, and one read before the last write is refused
+    # (QuestionChanged). 0: not stored yet, or stored by a release before revs, which any
+    # write may take. Kept by model_copy; a put that succeeds sets it on the question it
+    # wrote, so its writer's next write names it.
+    _rev: int = PrivateAttr(default=0)
+
+    @property
+    def rev(self) -> int:
+        return self._rev
+
+    def __eq__(self, other: object) -> bool:
+        # The same question whichever write of the store it was read at.
+        return isinstance(other, Question) and self.__dict__ == other.__dict__
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def at_rev(self, rev: int) -> Self:
+        """This question as the store's write `rev` holds it."""
+        copied = self.model_copy()
+        copied._rev = rev
+        return copied
 
 
 class QuestionRepository(Protocol):
@@ -170,10 +203,19 @@ class InMemoryQuestionRepository:
         self._questions: dict[tuple[str, str], Question] = {}
 
     def put(self, question: Question) -> None:
-        self._questions[(question.project_id, question.id)] = question
+        key = (question.project_id, question.id)
+        stored = self._questions.get(key)
+        if stored is not None and stored.rev and stored.rev != question.rev:
+            raise QuestionChanged(question.project_id, question.id)
+        question._rev += 1
+        self._questions[key] = question.model_copy()
 
     def get(self, project_id: str, question_id: str) -> Question | None:
-        return self._questions.get((project_id, question_id))
+        found = self._questions.get((project_id, question_id))
+        return found.model_copy() if found else None
+
+    def settle_overdue(self, read: Question, settled: Question) -> bool:
+        return _settled(self, read, settled)
 
     def list(self, project_id: str, limit: int) -> builtins.list[Question]:
         mine = [q for (p, _), q in self._questions.items() if p == project_id]
@@ -206,6 +248,60 @@ class InMemoryConversationRepository:
     def of_user(self, project_id: str, user: str) -> list[Conversation]:
         mine = [c for (p, _), c in self._items.items() if p == project_id and c.created_by == user]
         return sorted(mine, key=lambda c: c.updated_at, reverse=True)
+
+
+def _as_read(question: Question) -> dict[str, Any]:
+    """The put's condition: the item is as `question` was read (its rev), or not there, or
+    written by a release before revs."""
+    return {
+        "ConditionExpression": (
+            "attribute_not_exists(SK) OR attribute_not_exists(rev) OR rev = :seen"
+        ),
+        "ExpressionAttributeValues": {":seen": question.rev},
+    }
+
+
+def _settled(questions: QuestionRepository, read: Question, settled: Question) -> bool:
+    try:
+        questions.put(settled.at_rev(read.rev))
+    except QuestionChanged:
+        return False
+    return True
+
+
+def update(
+    questions: QuestionRepository,
+    project_id: str,
+    question_id: str,
+    change: Callable[[Question], Question | None],
+    *,
+    tries: int = 3,
+) -> Question | None:
+    """`change` applied to the question as it is now, and written: read again and applied
+    again when it was written in between, `tries` times. `change` sets only the fields
+    its step owns, from the question it is given (never an older copy of it); None
+    writes nothing. The question as written (None: not there, or nothing to write)."""
+    for attempt in range(tries):
+        current = questions.get(project_id, question_id)
+        if current is None:
+            return None
+        changed = change(current)
+        if changed is None:
+            return None
+        try:
+            questions.put(changed)
+        except QuestionChanged:
+            if attempt + 1 == tries:
+                raise
+            _pause(attempt)
+            continue
+        return changed
+    return None
+
+
+def _pause(attempt: int) -> None:
+    """Before reading again: longer each time, jittered (writers met each other)."""
+    time.sleep(random.uniform(0, 0.05 * 2**attempt))
 
 
 def _without_rows(question: Question) -> str:
@@ -253,10 +349,17 @@ class DynamoQuestionRepository:
             item["question"] = _without_rows(question)
         else:
             item["question"] = body
-        if question.conversation_id:
-            old = self._held_with(question, item)
-        else:
-            old = self._table.put_item(Item=item, ReturnValues="ALL_OLD").get("Attributes", {})
+        item["rev"] = question.rev + 1
+        try:
+            if question.conversation_id:
+                old = self._held_with(question, item)
+            else:
+                old = self._put_alone(question, item)
+        except QuestionChanged:
+            # The body written for a write refused: not what the item points at.
+            self._drop_unheld(item)
+            raise
+        question._rev += 1
         replaced = old.get("body_key")
         if replaced and replaced != item.get("body_key"):
             try:
@@ -265,7 +368,35 @@ class DynamoQuestionRepository:
                 # Left over until the project is deleted, its folder with it.
                 log.warning("question body %s not deleted", replaced, exc_info=True)
 
+    def settle_overdue(self, read: Question, settled: Question) -> bool:
+        """`settled` (read past its deadline, failed) kept only while the question is the
+        write `read` was (its rev): a result that came late is not taken back."""
+        return _settled(self, read, settled)
+
+    def _put_alone(self, question: Question, item: dict[str, Any]) -> dict[str, Any]:
+        try:
+            put = self._table.put_item(Item=item, ReturnValues="ALL_OLD", **_as_read(question))
+        except ClientError as error:
+            if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                raise QuestionChanged(question.project_id, question.id) from error
+            raise
+        return dict(put.get("Attributes", {}))
+
+    def _drop_unheld(self, item: dict[str, Any]) -> None:
+        mine = item.get("body_key")
+        if not mine:
+            return
+        now = self._table.get_item(
+            Key={"PK": item["PK"], "SK": item["SK"]}, ProjectionExpression="body_key"
+        ).get("Item", {})
+        if now.get("body_key") != mine:
+            self._bodies.delete(mine)
+
     def _read(self, item: dict[str, Any]) -> Question:
+        found = self._body(item)
+        return found.at_rev(int(item.get("rev", 0)))
+
+    def _body(self, item: dict[str, Any]) -> Question:
         if "body_key" not in item:
             return Question.model_validate_json(item["question"], context=STORED)
         started = time.monotonic()
@@ -324,6 +455,7 @@ class DynamoQuestionRepository:
                 "Put": {
                     "TableName": self._table.name,
                     "Item": item,
+                    **_as_read(question),
                 }
             },
             {
@@ -352,6 +484,8 @@ class DynamoQuestionRepository:
             self._dynamo.meta.client.transact_write_items(TransactItems=writes)
         except ClientError as error:
             reasons = error.response.get("CancellationReasons") or []
+            if reasons and reasons[0].get("Code") == "ConditionalCheckFailed":
+                raise QuestionChanged(question.project_id, question.id) from error
             if len(reasons) > 1 and reasons[1].get("Code") == "ConditionalCheckFailed":
                 raise ConversationMissing(question.project_id, question.conversation_id) from error
             raise

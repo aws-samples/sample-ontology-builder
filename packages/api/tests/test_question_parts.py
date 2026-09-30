@@ -221,3 +221,83 @@ def test_a_split_question_starts_two_parts_and_each_part_starts_the_one_two_afte
     assert started == [("결제 건수", ""), ("환불 건수", "결제 건수"), ("유저 수", "")]
     got = client.get(f"/projects/{project_id}/questions/{parent['id']}", headers=as_user("alice"))
     assert len(got.json()["parts"]) == 3
+
+
+THREE = "7월 결제 건수, 유저 수, 그리고 환불 건수"
+
+
+class Three(Routed):
+    def converse(self, **request):
+        text = request["messages"][-1]["content"][0]["text"]
+        if THREE in text:
+            parts = ["결제 건수", "유저 수", "환불 건수"]
+            spec = {"answerable": False, "reason": "세 계산", "parts": parts}
+            return {
+                "output": {"message": {"content": [{"toolUse": {"input": spec}}]}},
+                "usage": {"inputTokens": 1, "outputTokens": 1},
+            }
+        return super().converse(**request)
+
+
+def _split_runner(app, start):
+    runner = app.state.question_runner
+    runner.model_client = Three
+    runner.split_questions = True
+    runner.start_part = start
+    return runner
+
+
+def test_a_waiting_part_is_started_once_however_often_it_is_handed_on(app, client, as_user):
+    """A part is claimed with the time it is handed on (its deadline counts from it): a
+    second hand, as a part's run delivered again, finds it claimed and starts nothing."""
+    started: list[str] = []
+    runner = _split_runner(app, lambda part: started.append(part.question))
+    project_id = project(client, as_user)
+    parent = ask(client, project_id, THREE, as_user("alice"))
+    first, _, third = parent["parts"]
+    assert started == ["결제 건수", "유저 수"]
+    part = runner.questions.get(project_id, first)
+    assert part.started_at is not None  # claimed when handed on
+    runner.run({"project_id": project_id, "question_id": first})
+    runner.run({"project_id": project_id, "question_id": first})  # delivered again
+    assert started == ["결제 건수", "유저 수", "환불 건수"]
+    assert runner.questions.get(project_id, third).started_at is not None
+
+
+def test_a_part_that_cannot_be_started_fails_and_the_line_goes_on(app, client, as_user):
+    started: list[str] = []
+
+    def start(part):
+        if part.question == "결제 건수":
+            raise RuntimeError("throttled")
+        started.append(part.question)
+
+    runner = _split_runner(app, start)
+    project_id = project(client, as_user)
+    parent = ask(client, project_id, THREE, as_user("alice"))
+    first = runner.questions.get(project_id, parent["parts"][0])
+    assert (first.status, first.error) == ("failed", "job.start_failed")
+    assert started == ["환불 건수", "유저 수"]  # the part after the one that failed, then its own
+
+
+def test_a_split_that_cannot_be_kept_fails_its_parts_and_starts_none(
+    app, client, as_user, monkeypatch
+):
+    started: list[str] = []
+    runner = _split_runner(app, lambda part: started.append(part.question))
+    kept = runner._finish
+
+    def full(question, finished):
+        if finished["status"] == "split":
+            raise RuntimeError("item too large")
+        kept(question, finished)
+
+    monkeypatch.setattr(runner, "_finish", full)
+    project_id = project(client, as_user)
+    parent = ask(client, project_id, THREE, as_user("alice"))
+    assert parent["status"] == "failed" and started == []
+    parts = [q for q in runner.questions.list(project_id, 50) if q.parent_id == parent["id"]]
+    assert len(parts) == 3
+    assert {(q.status, q.error.startswith("답을 저장하지 못했습니다")) for q in parts} == {
+        ("failed", True)
+    }

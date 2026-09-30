@@ -56,3 +56,20 @@ def test_a_deleted_project_leaves_no_document_version_and_no_marker(s3):
 
     assert everything(s3, "projects/p/") == []
     assert len(everything(s3, "projects/q/")) == 4
+
+
+def test_a_file_is_read_as_the_version_stated_not_the_newest(s3):
+    """An original put again after its upload completed is a new version: what stated
+    the version it read (the analysis, the link to it) reads that one."""
+    files = S3DocumentFiles(BUCKET)
+    key = "projects/p/documents/d1/original.pdf"
+    files.write(key, b"first", "application/pdf")
+    stored = files.stat(key)
+    assert stored is not None and stored.size == 5 and stored.version
+    files.write(key, b"second, longer", "application/pdf")
+
+    assert files.read(key, stored.version) == b"first"
+    assert files.read(key) == b"second, longer"
+    assert f"versionId={stored.version}" in files.view_url(key, 60, stored.version)
+    assert "versionId" not in files.view_url(key, 60)
+    assert files.stat("projects/p/documents/d1/none.pdf") is None

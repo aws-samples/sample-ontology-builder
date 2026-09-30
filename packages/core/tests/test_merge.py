@@ -368,3 +368,34 @@ def test_a_publish_asks_the_source_one_plan_per_distinct_sql():
     assert sent and set(Counter(sent).values()) == {1}
     # Two plans: the sum all three were found computing, and n redefined as a count.
     assert len(sent) == 2
+
+
+def test_a_table_the_analysis_failed_is_held_with_its_joins_to_tables_analysed_again():
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_query_semantics import column, join, table
+    from test_query_semantics import snapshot as made
+
+    def orders(*names):
+        return table("dw.orders", [column(n, "string", "identifier") for n in names]).model_copy(
+            update={"source_id": "s"}
+        )
+
+    users = table("dw.users", [column("user_id", "string", "identifier")]).model_copy(
+        update={"source_id": "s", "label": "사용자"}
+    )
+    bought = join("dw.orders", "dw.users", ("user_id", "user_id"))
+    active = made([orders("user_id"), users], joins=[bought])
+    bare = users.model_copy(update={"label": ""})  # the analysis failed it: knows nothing
+
+    held = replace_source(active, made([orders("user_id"), bare]), "s", frozenset({"dw.users"}))
+    assert held.table("dw.users").label == "사용자"
+    assert [j.id for j in held.joins] == [bought.id]
+
+    gone = replace_source(active, made([orders("buyer_id"), bare]), "s", frozenset({"dw.users"}))
+    assert gone.joins == []  # the column the join read is no longer there
+    assert (
+        replace_source(active, made([orders("user_id"), bare]), "s").table("dw.users").label == ""
+    )

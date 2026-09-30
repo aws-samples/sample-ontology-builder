@@ -6,6 +6,7 @@ from knoria_core.knowledge.model import (
     NO_SCOPE_PROPOSAL,
     ColumnKnowledge,
     Concept,
+    JoinKnowledge,
     KnowledgeSnapshot,
     MetricComputation,
     MetricKnowledge,
@@ -17,9 +18,17 @@ class SourceConflict(ValueError):
 
 
 def replace_source(
-    active: KnowledgeSnapshot | None, fresh: KnowledgeSnapshot, source_id: str
+    active: KnowledgeSnapshot | None,
+    fresh: KnowledgeSnapshot,
+    source_id: str,
+    held: frozenset[str] = frozenset(),
 ) -> KnowledgeSnapshot:
     """`fresh` replaces everything `active` knew about `source_id`; other sources stay.
+
+    `held`: tables this analysis failed (their profile or interpretation crashed or
+    failed): what `active` knows of them stays as it is, as another source's tables do,
+    rather than being replaced by a table the analysis knows nothing of. Its joins with
+    tables analysed again stay too, where those still have the columns.
 
     Concepts are shared across sources, so they are merged by name, identifiers
     of the replaced source dropped first. Like metrics, a published concept keeps its
@@ -37,6 +46,9 @@ def replace_source(
     run = fresh.analysis_runs[-1] if fresh.analysis_runs else None
     if active is None:
         return _stamped(fresh, run)
+    held = frozenset(held) & {t.id for t in active.tables if t.source_id == source_id}
+    if held:
+        fresh = _without(fresh, held)
     owner = {t.id: t.source_id for t in active.tables}
     clash = sorted(t.id for t in fresh.tables if owner.get(t.id, source_id) != source_id)
     if clash:
@@ -44,7 +56,7 @@ def replace_source(
             f"다른 소스가 이미 같은 이름의 테이블을 읽습니다: {', '.join(clash)}. "
             "한 테이블은 한 소스에서만 읽습니다."
         )
-    replaced = {t.id for t in active.tables if t.source_id == source_id}
+    replaced = {t.id for t in active.tables if t.source_id == source_id and t.id not in held}
     fresh_tables = {t.id for t in fresh.tables}
     gone = replaced | fresh_tables
 
@@ -121,6 +133,7 @@ def replace_source(
             ],
             "tables": [t for t in active.tables if keeps(t.id)] + tables,
             "joins": [j for j in active.joins if keeps(j.child_table) and keeps(j.parent_table)]
+            + _held_joins(active, fresh, held)
             + fresh.joins,
             "shared_axes": [
                 a for a in active.shared_axes if keeps(a.table) and keeps(a.other_table)
@@ -144,6 +157,56 @@ def replace_source(
         }
     )
     return _stamped(merged, run)
+
+
+def _without(fresh: KnowledgeSnapshot, held: frozenset[str]) -> KnowledgeSnapshot:
+    """`fresh` with nothing of the `held` tables: their knowledge is the active one's."""
+    return fresh.model_copy(
+        update={
+            "tables": [t for t in fresh.tables if t.id not in held],
+            "metrics": [m for m in fresh.metrics if m.table not in held],
+            "joins": [
+                j for j in fresh.joins if j.child_table not in held and j.parent_table not in held
+            ],
+            "shared_axes": [
+                a for a in fresh.shared_axes if a.table not in held and a.other_table not in held
+            ],
+            "shared_domains": [
+                d for d in fresh.shared_domains if d.table not in held and d.other_table not in held
+            ],
+            "unconfirmed_pairs": [
+                d
+                for d in fresh.unconfirmed_pairs
+                if d.table not in held and d.other_table not in held
+            ],
+            "code_domains": [d for d in fresh.code_domains if d.table not in held],
+        }
+    )
+
+
+def _held_joins(
+    active: KnowledgeSnapshot, fresh: KnowledgeSnapshot, held: frozenset[str]
+) -> list[JoinKnowledge]:
+    """The active joins between a held table and one analysed again (fresh), where that
+    table still has the join's columns: the analysis could not measure them again."""
+    columns = {t.id: {c.name for c in t.columns} for t in fresh.tables}
+    kept = []
+    for join in active.joins:
+        sides = {join.child_table, join.parent_table}
+        other = sides - held
+        if not sides & held or len(other) != 1:
+            continue
+        [table] = other
+        if table not in columns:
+            continue
+        used = (
+            {c for c, _ in join.pairs}
+            if table == join.child_table
+            else {p for _, p in join.pairs} | {c for c, _ in join.parent_conditions}
+        )
+        if used <= columns[table]:
+            kept.append(join)
+    return kept
 
 
 def _carried(column: ColumnKnowledge, old: ColumnKnowledge | None) -> ColumnKnowledge:

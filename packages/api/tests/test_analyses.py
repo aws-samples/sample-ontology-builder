@@ -115,7 +115,10 @@ def test_viewers_see_runs_but_cannot_start_one(app, client, source, as_user):
 
 def test_pipeline_failure_is_recorded_on_the_run(app, source):
     pipeline = Pipeline(app.state.analyses, app.state.sources, app.state.artifacts)
-    pipeline.profile_fn = lambda *_: (_ for _ in ()).throw(RuntimeError("athena exploded"))
+    # A stage of the whole run: a table's own stage failing fails that table alone
+    # (test_analysis_progress.py).
+    pipeline.profile_fn = app.state.analysis_starter._pipeline.profile_fn
+    pipeline.link = lambda *_: (_ for _ in ()).throw(RuntimeError("athena exploded"))
     stored = app.state.sources.get(source["project_id"], source["id"])
 
     run = start_run(app.state.analyses, InlineStarter(pipeline), stored, 10**9)

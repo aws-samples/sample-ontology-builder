@@ -1,0 +1,168 @@
+"""A per-table stage's progress counts each table once: a table the state machine asks
+again (a Lambda retried, a Map item run twice) is not a table more done."""
+
+from datetime import UTC, datetime
+
+import boto3
+import pytest
+from moto import mock_aws
+
+from knoria_api.analysis_store import (
+    AnalysisRun,
+    DynamoAnalysisRepository,
+    InMemoryAnalysisRepository,
+)
+
+TABLE = "knoria-test"
+
+
+@pytest.fixture(params=["memory", "dynamo"])
+def runs(request, monkeypatch):
+    if request.param == "memory":
+        yield InMemoryAnalysisRepository()
+        return
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")
+    for name in ("AWS_PROFILE", "AWS_REGION"):
+        monkeypatch.delenv(name, raising=False)
+    with mock_aws():
+        boto3.client("dynamodb").create_table(
+            TableName=TABLE,
+            BillingMode="PAY_PER_REQUEST",
+            AttributeDefinitions=[{"AttributeName": n, "AttributeType": "S"} for n in ("PK", "SK")],
+            KeySchema=[
+                {"AttributeName": "PK", "KeyType": "HASH"},
+                {"AttributeName": "SK", "KeyType": "RANGE"},
+            ],
+        )
+        yield DynamoAnalysisRepository(TABLE)
+
+
+def test_a_table_done_twice_is_counted_once(runs):
+    runs.put(
+        AnalysisRun(
+            id="analysis-1",
+            project_id="p",
+            source_id="s",
+            catalog_key="k",
+            status="running",
+            stage="profile",
+            budget_bytes=1,
+            table_count=2,
+            started_at=datetime.now(UTC),
+        )
+    )
+
+    for table in ("dw.sales", "dw.sales", "dw.users"):
+        runs.add_progress("p", "analysis-1", "profiled", table)
+    runs.add_progress("p", "analysis-1", "interpreted", "dw.sales")
+
+    run = runs.get("p", "analysis-1")
+    assert (run.profiled_done, run.interpreted_done) == (2, 1)
+
+
+CONFIG = {
+    "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
+    "region": "ap-northeast-2",
+    "databases": ["game_dw"],
+    "output_location": "s3://results/athena/",
+}
+
+
+@pytest.mark.parametrize("stage", ["profile", "interpret"])
+def test_a_table_whose_stage_crashed_is_failed_alone_and_the_run_goes_on(
+    app, client, as_user, stage, monkeypatch
+):
+    """As the state machine's Map catches an item (a Lambda timed out, out of memory):
+    that table is failed with the error, the others are analysed and published."""
+    pipeline = app.state.analysis_starter._pipeline
+    crashed = "profile_fn" if stage == "profile" else "interpret_fn"
+    kept = getattr(pipeline, crashed)
+
+    def crashes(*args):
+        # profile_fn(source, table, meter); interpret_fn(table, profile, ...)
+        table = args[1] if stage == "profile" else args[0]
+        if table.name == "user_mst":
+            raise TimeoutError("Task timed out after 900.00 seconds")
+        return kept(*args)
+
+    monkeypatch.setattr(pipeline, crashed, crashes)
+    alice = as_user("alice")
+    project = client.post("/projects", json={"name": "p"}, headers=alice).json()["id"]
+    source = client.post(
+        f"/projects/{project}/sources", json={"name": "DW", "config": CONFIG}, headers=alice
+    ).json()
+
+    [run] = app.state.analyses.list(project, source["id"])
+    assert run.status == "succeeded"
+    if stage == "profile":
+        failed = {t.table: t for t in run.tables if t.status == "failed"}
+        assert set(failed) == {"user_mst"} and "timed out" in failed["user_mst"].error
+    assert app.state.knowledge.active(project) is not None
+
+
+@pytest.mark.parametrize("stage", ["profile", "interpret"])
+def test_a_table_that_failed_a_reanalysis_keeps_its_published_knowledge(
+    app, client, as_user, stage, monkeypatch
+):
+    from knoria_api.analysis import start_run
+    from knoria_api.knowledge_store import load_snapshot
+    from knoria_core.analysis.interpret import TableInterpretation
+
+    pipeline = app.state.analysis_starter._pipeline
+    interpret_fn = pipeline.interpret_fn
+
+    def explained(table, *rest):
+        # The first analysis says what the table is: what a bare table would lose.
+        result = interpret_fn(table, *rest)
+        if table.name != "user_mst" or not first:
+            return result
+        meaning = TableInterpretation(
+            label="사용자 마스터",
+            description="사용자 한 명에 한 행",
+            role="dimension",
+            grain="사용자",
+            grain_columns=[],
+            concepts=[],
+            columns=[],
+        )
+        return result.model_copy(update={"status": "interpreted", "interpretation": meaning})
+
+    first = [True]
+    monkeypatch.setattr(pipeline, "interpret_fn", explained)
+    alice = as_user("alice")
+    project = client.post("/projects", json={"name": "p"}, headers=alice).json()["id"]
+    client.post(
+        f"/projects/{project}/sources", json={"name": "DW", "config": CONFIG}, headers=alice
+    )
+    before = load_snapshot(app.state.artifacts, app.state.knowledge.active(project))
+    kept_table = before.table("game_dw.user_mst")
+    assert kept_table.label == "사용자 마스터"
+    first.clear()  # analysed again, the model says nothing of it
+    kept_metrics = [m for m in before.metrics if m.table == kept_table.id]
+    kept_joins = [j for j in before.joins if kept_table.id in (j.child_table, j.parent_table)]
+
+    crashed = "profile_fn" if stage == "profile" else "interpret_fn"
+    kept = getattr(pipeline, crashed)
+
+    def crashes(*args):
+        table = args[1] if stage == "profile" else args[0]
+        if table.name == "user_mst":
+            raise TimeoutError("Task timed out after 900.00 seconds")
+        return kept(*args)
+
+    monkeypatch.setattr(pipeline, crashed, crashes)
+    [source] = app.state.sources.list(project)
+    run = start_run(
+        app.state.analyses, app.state.analysis_starter, source, app.state.analysis_budget_bytes
+    )
+
+    finished = app.state.analyses.get(project, run.id)
+    assert finished.status == "succeeded"
+    assert list(finished.failed_tables) == ["game_dw.user_mst"]
+    assert "timed out" in finished.failed_tables["game_dw.user_mst"]
+    after = load_snapshot(app.state.artifacts, app.state.knowledge.active(project))
+    assert after.table(kept_table.id) == kept_table  # its label, description, columns
+    assert [m.id for m in after.metrics if m.table == kept_table.id] == [m.id for m in kept_metrics]
+    assert [j.id for j in after.joins if kept_table.id in (j.child_table, j.parent_table)] == [
+        j.id for j in kept_joins
+    ]

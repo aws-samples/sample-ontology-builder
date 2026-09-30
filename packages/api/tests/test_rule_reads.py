@@ -140,6 +140,12 @@ def test_ontop_for_a_member_applies_the_rule_they_may_not_see_and_shows_none_of_
     assert "daily_users" not in answer.sql and "excl_user_yn" not in answer.sql
     assert not any("excl_user_yn" in n for n in answer.notes)
     assert answer.notes
+    # What it says it read (answer.read) is what they are shown: the rule applied, unnamed.
+    assert answer.read is not None
+    assert [t.id for t in answer.read.tables] == ["dw.sales"]
+    assert {r.how for r in answer.read.rules or []} == {"hidden"}
+    said = answer.read.model_dump_json()
+    assert "daily_users" not in said and "hidden_flag_yn" not in said
 
 
 @pytest.mark.parametrize("kept", list(KEPT))
