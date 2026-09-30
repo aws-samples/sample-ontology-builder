@@ -13,7 +13,7 @@ from knoria_core.query.firewall import DataScope, Refused, guard_sql, reads
 TABLES = {
     "dw.sales": {"guid", "amt", "country_cd", "base_dt"},
     "dw.users": {"guid", "email", "manager"},
-    "meta.country": {"col_04", "col_06"},
+    "meta.country": {"iso2_cd", "local_nm"},
 }
 
 # Every call guard_sql had over the Python suite and the phase 0 attack corpus (with its
@@ -77,10 +77,10 @@ def _joins(sql, tables=TABLES):
 
 def test_a_join_is_the_columns_its_on_equates():
     sql = (
-        'SELECT t1."col_06", sum(t0."amt") FROM "dw"."sales" t0 '
-        'LEFT JOIN "meta"."country" t1 ON t0."country_cd" = t1."col_04" GROUP BY 1'
+        'SELECT t1."local_nm", sum(t0."amt") FROM "dw"."sales" t0 '
+        'LEFT JOIN "meta"."country" t1 ON t0."country_cd" = t1."iso2_cd" GROUP BY 1'
     )
-    assert _joins(sql) == (("dw.sales.country_cd", "meta.country.col_04"),)
+    assert _joins(sql) == (("dw.sales.country_cd", "meta.country.iso2_cd"),)
     assert reads(sql, TABLES).joins_complete
 
 
