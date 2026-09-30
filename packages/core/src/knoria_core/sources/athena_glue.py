@@ -22,6 +22,18 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from knoria_core.sources.catalog import Catalog, Column, Table
 
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "assume": ("worker",),
+    "capture_catalog": ("api", "customer", "worker"),
+    "capture_catalog_metadata": ("customer",),
+    "list_catalog_databases": ("customer",),
+    "list_databases": ("customer",),
+    "require_bound": ("worker",),
+}
+
+
 log = logging.getLogger(__name__)
 
 ROLE_ARN = re.compile(r"^arn:aws:iam::\d{12}:role/[\w+=,.@/-]{1,512}$")

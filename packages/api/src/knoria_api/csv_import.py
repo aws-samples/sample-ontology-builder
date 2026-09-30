@@ -32,6 +32,16 @@ from knoria_api.source_store import (
 from knoria_core.analysis.athena import QueryFailed
 from knoria_core.sources.csv_files import ctas_sql, lossy_rows_sql, raw_table_ddl
 
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "CsvImportPipeline": ("api", "worker"),
+    "DynamoUploadRepository": ("api", "worker"),
+    "InlineCsvImportStarter": ("none",),
+    "StepFunctionsCsvImportStarter": ("api",),
+}
+
+
 log = logging.getLogger(__name__)
 
 

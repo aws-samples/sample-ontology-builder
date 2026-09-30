@@ -12,6 +12,12 @@ from pydantic import BaseModel
 
 from knoria_core.knowledge.model import STORED
 
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "DynamoVerifiedRepository": ("api", "worker"),
+}
+
 
 class VerifiedQuery(BaseModel):
     id: str

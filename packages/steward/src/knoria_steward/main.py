@@ -32,6 +32,13 @@ from knoria_api.source_store import DynamoSourceRepository
 from knoria_core.knowledge.steward import Check, MeasureInput
 from knoria_steward.conversation import Services, turn
 
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "_measurer": ("steward",),
+}
+
+
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
 REGION = os.environ.get("AWS_REGION", "ap-northeast-2")
 

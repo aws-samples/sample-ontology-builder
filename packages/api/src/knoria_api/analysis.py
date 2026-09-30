@@ -70,6 +70,13 @@ from knoria_core.knowledge.verify import (
 )
 from knoria_core.sources.catalog import Table
 
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "StepFunctionsStarter": ("api",),
+}
+
+
 log = logging.getLogger(__name__)
 
 ProfileFn = Callable[[Source, Table, ScanMeter], TableProfile]
