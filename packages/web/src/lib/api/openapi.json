@@ -10936,6 +10936,17 @@
       ],
       "title": "Newest Date"
      },
+     "earliest_date": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Earliest Date"
+     },
      "columns": {
       "items": {
        "$ref": "#/components/schemas/ColumnKnowledge"

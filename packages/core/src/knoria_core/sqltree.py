@@ -125,3 +125,41 @@ class Names:
         index = self._next.get(prefix, 0)
         self._next[prefix] = index + 1
         return f"{prefix}{index}"
+
+
+# A row's place in the order an answer is cut by (`cut_first`).
+KEPT_AT = "kept_at"
+# An output's position (from 1), whether descending, whether NULL first.
+Key = tuple[int, bool, bool]
+
+
+def cut_first(
+    query: exp.Select, cut: list[Key], shown: list[Key], read: int, names: Names
+) -> exp.Select:
+    """`query`'s first `read` rows in the `cut` order, shown in the `shown` order but for
+    the last of them, which is put first: an answer showing `read - 1` rows drops that
+    one, and knows there were more. The orders are of `query`'s outputs, each named."""
+    outputs = query.named_selects
+    if not all(outputs) or len({*outputs, KEPT_AT}) != len(outputs) + 1:
+        raise ValueError(f"cut_first: the outputs are not named apart: {outputs}")
+
+    def ordered(keys: list[Key]) -> list[exp.Ordered]:
+        return [
+            exp.Ordered(this=column(None, outputs[p - 1]), desc=desc, nulls_first=first)
+            for p, desc, first in keys
+        ]
+
+    place = exp.Window(this=exp.RowNumber(), order=exp.Order(expressions=ordered(cut)))
+    numbered = select(*(column(None, o) for o in outputs), aliased(place, KEPT_AT)).from_(
+        subquery(query, names("rows"))
+    )
+    at = column(None, KEPT_AT)
+    return (
+        select(*(column(None, o) for o in outputs))
+        .from_(subquery(numbered, names("kept")))
+        .where(exp.LTE(this=at, expression=number(read)))
+        .order_by(
+            exp.Ordered(this=exp.EQ(this=at.copy(), expression=number(read)), desc=True),
+            *ordered(shown),
+        )
+    )

@@ -297,7 +297,7 @@ def test_figures_of_two_tables_meet_on_the_same_month_whatever_their_times_are_w
     # so the SQL is read for that and the rows for the figures.
     sql = compile_spec(MARKET, spec).sql
     assert '"started_at" as date))' in sql.lower() and "date_trunc('month', cast(" in sql.lower()
-    found = [(month[:10], ratio) for month, ratio in run(MARKET, spec, MARKET_ROWS)]
+    found = [(str(month)[:10], ratio) for month, ratio in run(MARKET, spec, MARKET_ROWS)]
     assert found == [("2026-07-01", 2.0), ("2026-08-01", 0.5)]
 
 
@@ -309,7 +309,14 @@ def test_a_time_bucket_is_a_day_whatever_the_column_is_written_as():
             Dimension(table="g.campaigns", column="started_at", label="일", time_grain="day")
         ],
     )
-    assert run(MARKET, spec, MARKET_ROWS) == [(date(2026, 7, 1), 20.0), (date(2026, 8, 1), 10.0)]
+    # Every day of the calendar is a row (§2.3): with no period and no first day
+    # measured, from its rows' first day to their last, an empty one 0.
+    july = [(date(2026, 7, d), 0.0) for d in range(2, 32)]
+    assert run(MARKET, spec, MARKET_ROWS) == [
+        (date(2026, 7, 1), 20.0),
+        *july,
+        (date(2026, 8, 1), 10.0),
+    ]
 
 
 # Sales during events of their game; two events of one game overlap.
@@ -882,8 +889,8 @@ def test_figures_that_add_up_are_shared_and_run_and_an_empty_day_is_zero_only_fo
         Measure(metric="dw.pay.revenue", label="매출"),
         Measure(label="누적", derive=Derived(op="running_total", of=0)),
     )
-    # A running total alone is shown on the days it has rows: it is the same there.
-    assert [row[-1] for row in run(PAYING, running, PAY_ROWS)] == [200.0, 300.0]
+    # Every day of the period is a row (§2.3): 7/2 had none, its total runs on.
+    assert [row[-1] for row in run(PAYING, running, PAY_ROWS)] == [200.0, 200.0, 300.0]
     filled = Dimension(table="dw.pay", column="paid_on", label="일", time_grain="day", fill=True)
     payers = _pay(Measure(metric="dw.pay.payers", label="결제자"), dimensions=(filled,))
     assert [row[1] for row in run(PAYING, payers, PAY_ROWS)] == [2, 0, 1]
@@ -942,10 +949,11 @@ def test_the_month_before_is_the_calendar_month_before_even_when_it_is_empty_or_
     previous = run(
         PAYING, _monthly(Measure(label="전월", derive=Derived(op="previous", of=0))), MONTHLY
     )
-    # February follows January (outside the period); April follows an empty March, read
-    # and not shown: no row of it is asked for (fill).
+    # February follows January (outside the period); March is covered and empty, a row
+    # of 0 (§2.3), and April follows it.
     assert previous == [
         (date(2026, 2, 1), 100.0, 50.0),
+        (date(2026, 3, 1), 0.0, 100.0),
         (date(2026, 4, 1), 330.0, 0.0),
     ]
 
@@ -956,8 +964,8 @@ def test_a_moving_average_reads_the_months_before_the_period_and_the_empty_ones(
         _monthly(Measure(label="2개월 평균", derive=Derived(op="moving_average", of=0, periods=2))),
         MONTHLY,
     )
-    # April's is of an empty March and itself.
-    assert [row[-1] for row in moving] == [75.0, 165.0]
+    # March is a row of 0 (§2.3); April's is of an empty March and itself.
+    assert [row[-1] for row in moving] == [75.0, 50.0, 165.0]
 
 
 def test_the_month_before_is_found_within_each_group_of_another_breakdown():
@@ -970,8 +978,10 @@ def test_the_month_before_is_found_within_each_group_of_another_breakdown():
         MONTHLY,
     )
     aos = [row for row in by_platform if row[1] == "aos"]
+    # Each platform has every month of the period (§2.3), aos's empty March too.
     assert [(row[0], row[2], row[3]) for row in aos] == [
         (date(2026, 2, 1), 100.0, 50.0),
+        (date(2026, 3, 1), 0.0, 100.0),
         (date(2026, 4, 1), 300.0, 0.0),
     ]
 
@@ -1001,8 +1011,8 @@ def test_what_is_read_back_for_one_figure_changes_no_other():
     )
     # The months and their revenue are the same; the running total starts with February.
     assert [(row[0], row[1]) for row in with_more] == sorted(alone)
-    assert [row[2] for row in with_more] == [100.0, 430.0]
-    assert [row[3] for row in with_more] == [75.0, 165.0]
+    assert [row[2] for row in with_more] == [100.0, 100.0, 430.0]
+    assert [row[3] for row in with_more] == [75.0, 50.0, 165.0]
 
 
 # Days written as 20260701: a date column of text that is not ISO.
@@ -1041,9 +1051,11 @@ def test_days_written_without_dashes_are_read_as_days_in_a_period_and_a_trend():
         measures=[Measure(metric="dw.csales.revenue", label="매출")],
         dimensions=[Dimension(table="dw.csales", column="paymt_dt", label="일", time_grain="day")],
     )
+    # Every day from the rows' first to their last is a row (§2.3), an empty one 0.
     assert run(COMPACT_SHOP, daily, COMPACT_ROWS) == [
         (date(2026, 7, 1), 10.0),
         (date(2026, 7, 2), 20.0),
+        *((date(2026, 7, d), 0.0) for d in range(3, 32)),
         (date(2026, 8, 1), 5.0),
     ]
 
@@ -1343,6 +1355,35 @@ def test_a_question_over_an_inner_one_keeps_its_period():
     assert run(PAYING, spec, PAY_ROWS) == [(100.0,)]
 
 
+def test_new_subjects_by_their_first_day_are_0_on_the_days_between_and_so_many_so_far():
+    from knoria_core.query.spec import InnerQuery
+
+    first_paid = InnerQuery(
+        measures=[Measure(table="dw.pay", column="paid_on", aggregation="min", label="첫 결제일")],
+        dimensions=[Dimension(table="dw.pay", column="guid", label="결제자")],
+    )
+    spec = QuerySpec(
+        answerable=True,
+        over=first_paid,
+        measures=[
+            Measure(table="over", aggregation="count", label="새 결제자"),
+            Measure(label="누적", derive=Derived(op="running_total", of=0)),
+        ],
+        dimensions=[Dimension(table="over", column="m0", label="일", time_grain="day")],
+    )
+    rows = {"dw.pay": [*PAY_ROWS["dw.pay"], (date(2026, 7, 4), "u3", "aos", 50.0)]}
+    # u1 and u2 first paid on 7/1, u3 on 7/4. The inner question's rows bound the
+    # calendar (§2.3): 7/2 and 7/3 are days of no new payer, and nothing is left unmeasured.
+    assert run(PAYING, spec, rows) == [
+        (date(2026, 7, 1), 2, 2),
+        (date(2026, 7, 2), 0, 2),
+        (date(2026, 7, 3), 0, 2),
+        (date(2026, 7, 4), 1, 3),
+    ]
+    compiled = compile_spec(PAYING, spec)
+    assert "period.spine_from_rows" not in [n.code for n in compiled.notes]
+
+
 # Revenue beside refunds, met on the month: the drill-across shape with the rest.
 REFUNDS = table(
     "dw.refunds",
@@ -1396,8 +1437,8 @@ def test_figures_of_two_tables_are_ranked_and_read_along_time_like_one():
         ),
         BOTH_ROWS,
     )
-    # February reads January's refund back; March has none of either, and is no row.
-    assert [row[-1] for row in moving] == [2.5, 3.5]
+    # February reads January's refund back; March has none of either, a row of 0 (§2.3).
+    assert [row[-1] for row in moving] == [2.5, 0.0, 3.5]
 
 
 def test_a_moving_average_over_days_written_without_dashes_reads_the_day_before():
@@ -1410,8 +1451,11 @@ def test_a_moving_average_over_days_written_without_dashes_reads_the_day_before(
         dimensions=[Dimension(table="dw.csales", column="paymt_dt", label="일", time_grain="day")],
         period=Period(start=date(2026, 7, 2), end=date(2026, 7, 3)),
     )
-    # 7/3 has no rows: read as 0 for what follows it, and no row of the answer.
-    assert run(COMPACT_SHOP, spec, COMPACT_ROWS) == [(date(2026, 7, 2), 20.0, 15.0)]
+    # 7/3 has no rows: a row of 0 (§2.3), its average of 7/2 and itself.
+    assert run(COMPACT_SHOP, spec, COMPACT_ROWS) == [
+        (date(2026, 7, 2), 20.0, 15.0),
+        (date(2026, 7, 3), 0.0, 10.0),
+    ]
 
 
 def test_a_breakdown_by_rows_elsewhere_does_not_hang_on_the_master_row_either():
