@@ -79,7 +79,7 @@
 .passed-on-bar i {
   min-width: 3px;
   background: var(--hue);
-  animation: passed-grow 700ms var(--ease-out) both;
+  animation: passed-grow 480ms var(--ease-out) both;
   transform-origin: left;
 }
 
@@ -146,8 +146,8 @@
   border: 1px solid rgb(var(--glass-edge-rgb) / 7%);
   border-radius: var(--radius-sm);
   background: rgb(var(--glass-rgb) / 35%);
-  animation: passed-in 420ms var(--ease-out) both;
-  animation-delay: calc(var(--i, 0) * 50ms);
+  animation: passed-in 280ms var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 35ms);
 }
 
 .passed-on-shape[data-first] {
@@ -234,8 +234,8 @@
   display: flex;
   gap: 2px;
   height: 100%;
-  animation: passed-grow 700ms var(--ease-out) both;
-  animation-delay: calc(120ms + var(--i, 0) * 50ms);
+  animation: passed-grow 480ms var(--ease-out) both;
+  animation-delay: calc(60ms + var(--i, 0) * 35ms);
   transform-origin: left;
 }
 

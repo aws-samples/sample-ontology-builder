@@ -10,11 +10,11 @@ export const spring = {
   /** A control answering a press: a card lifting, a chip checked. */
   snappy: { type: 'spring', stiffness: 520, damping: 40, mass: 0.7 },
   /** Something opening out of what was pressed: a card becoming a popover. */
-  morph: { type: 'spring', stiffness: 360, damping: 36, mass: 0.9 },
+  morph: { type: 'spring', stiffness: 520, damping: 44, mass: 0.8 },
   /** A panel arriving from the side, the page behind it giving way. */
-  panel: { type: 'spring', stiffness: 300, damping: 34, mass: 1 },
+  panel: { type: 'spring', stiffness: 460, damping: 42, mass: 0.9 },
   /** Many things arriving one after another: rows, nodes, bars. */
-  gentle: { type: 'spring', stiffness: 220, damping: 30, mass: 1 },
+  gentle: { type: 'spring', stiffness: 300, damping: 34, mass: 0.9 },
 } satisfies Record<string, Transition>;
 
 /** A fade, in the curve and durations of tokens.css. */

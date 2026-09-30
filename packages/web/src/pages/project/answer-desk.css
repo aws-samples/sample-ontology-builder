@@ -299,7 +299,7 @@
   left: 5px;
   width: 1.5px;
   background: linear-gradient(rgb(87 196 216 / 20%), rgb(87 196 216 / 70%));
-  animation: strand-grow 900ms var(--ease-out) both;
+  animation: strand-grow 560ms var(--ease-out) both;
   transform-origin: top;
 }
 
@@ -313,8 +313,8 @@
   position: relative;
   display: grid;
   gap: 5px;
-  animation: strand-in 380ms var(--ease-out) both;
-  animation-delay: calc(var(--i, 0) * 90ms);
+  animation: strand-in 260ms var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 55ms);
 }
 
 @keyframes strand-in {

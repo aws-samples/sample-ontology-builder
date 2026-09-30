@@ -64,8 +64,8 @@
 
 /* Arriving one after another, as what waits is gathered. */
 .review-set {
-  animation: review-in 420ms var(--ease-out) both;
-  animation-delay: calc(var(--i, 0) * 60ms);
+  animation: review-in 280ms var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 35ms);
 }
 
 @keyframes review-in {
@@ -333,8 +333,8 @@
 }
 
 .proposal-map-units i {
-  animation: unit-in 420ms var(--ease-out) both;
-  animation-delay: calc(160ms + var(--i, 0) * 40ms);
+  animation: unit-in 300ms var(--ease-out) both;
+  animation-delay: calc(80ms + var(--i, 0) * 25ms);
 }
 
 @keyframes unit-in {
@@ -629,8 +629,8 @@
   border: 1px solid rgb(var(--glass-edge-rgb) / 9%);
   border-radius: var(--radius-md);
   background: rgb(var(--glass-rgb) / 45%);
-  animation: review-in 420ms var(--ease-out) both;
-  animation-delay: calc(var(--i, 0) * 60ms);
+  animation: review-in 280ms var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 35ms);
 }
 
 .overlap-group[data-same] {
