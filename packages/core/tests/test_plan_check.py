@@ -758,6 +758,26 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
         _refusal(spec(measures=[amount()], filters=[condition("like", "", "status")])),
         _refusal(spec(measures=[amount()], filters=[condition("between", ["1"])])),
         _refusal(spec(measures=[amount()], filters=[condition(">", "many")])),
+        # A code another column names, compared with a value nothing checked
+        # (test_code_values): the orders' user, whose users name each one.
+        _refusal(
+            spec(measures=[amount()], filters=[condition("=", "u1", "user_id")]),
+            SHOP.model_copy(
+                update={
+                    "tables": [
+                        t.model_copy(
+                            update={
+                                "columns": [*t.columns, column("user_nm", "string", "attribute")],
+                                "names": {"user_id": "user_nm"},
+                            }
+                        )
+                        if t.id == "dw.users"
+                        else t
+                        for t in SHOP.tables
+                    ]
+                }
+            ),
+        ),
         _refusal(
             spec(dimensions=[Dimension(table=orders, column="status", label="x")], top=Top(n=1))
         ),

@@ -13,6 +13,7 @@ from datetime import date
 from typing import Any
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.query.code_values import ValueUnchecked, refuse_unchecked_values
 from knoria_core.query.notes import Note, note
 from knoria_core.query.plan.bound import BoundSpec
 from knoria_core.query.plan.check import (
@@ -116,6 +117,10 @@ def compile_plan(
     (every rewrite is checked with it on and off); `scan_sizes`: the bytes of one
     partition of each table (of the table when it has none), the profiles', which the
     reads are estimated with and refused over `budget_bytes` (I15)."""
+    try:
+        refuse_unchecked_values(snapshot, spec, question)
+    except ValueUnchecked as error:
+        raise ResolveError(error.code, **error.params) from error
     bound = resolve(snapshot, spec, today=today_is or today(), question=question)
     if bound.steps:
         plan: Plan = plan_funnel(bound)

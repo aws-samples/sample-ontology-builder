@@ -148,10 +148,10 @@ class Asked:
     confirmed: bool = False
 
 
-def _compiled(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[str, str, str]:
+def _compiled(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str) -> tuple[str, str, str]:
     """The SQL, its base table, and the error when it cannot be written."""
     try:
-        compiled = compile_spec(snapshot, spec)
+        compiled = compile_spec(snapshot, spec, question)
     except (CompileError, KeyError, ValueError) as error:
         return "", "", str(error)
     return compiled.sql, compiled.base_table, ""
@@ -163,8 +163,8 @@ def reread(
     """Each question compiled on both snapshots; those whose SQL differs come first."""
     found = []
     for question in asked:
-        old_sql, old_table, old_error = _compiled(before, question.spec)
-        new_sql, new_table, new_error = _compiled(after, question.spec)
+        old_sql, old_table, old_error = _compiled(before, question.spec, question.question)
+        new_sql, new_table, new_error = _compiled(after, question.spec, question.question)
         if old_sql and not new_sql:
             how = "breaks"
         elif new_sql and not old_sql:
