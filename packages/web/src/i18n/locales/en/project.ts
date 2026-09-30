@@ -326,8 +326,8 @@ export default {
     empty: 'Your conversations appear here once you ask.',
   },
   desk: {
-    open: 'Open on the desk',
-    title: 'Answer desk',
+    open: 'See in detail',
+    title: 'Answer details',
     shelf: 'Results of this conversation',
     empty:
       'Once the conversation has answers, sort and filter their data here, take it away, and see what to ask next and what they rest on.',

@@ -102,7 +102,7 @@ test('the desk is there only when opened, takes the focus, and gives it back whe
   const { rerender } = render(<AnswerDesk {...props} open={false} />);
   expect(screen.queryByRole('complementary')).toBeNull();
   rerender(<AnswerDesk {...props} open />);
-  const desk = screen.getByRole('complementary', { name: '답 작업대' });
+  const desk = screen.getByRole('complementary', { name: '답 살펴보기' });
   expect(within(desk).getByRole('heading', { name: '채널별 매출' })).toHaveFocus();
   await userEvent.keyboard('{Escape}');
   expect(closed).toHaveBeenCalledTimes(1);

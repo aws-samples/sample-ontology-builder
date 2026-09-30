@@ -1,3 +1,8 @@
+/* The desk is as wide as the screen allows beside the conversation: 360 to 440px. */
+:root {
+  --desk-width: min(440px, max(360px, 30vw), calc(100vw - 32px));
+}
+
 /* The answer desk: one answer worked on, in a panel come in from the side (over .glass,
    which is position: relative wherever it is loaded) */
 .glass.answer-desk {
@@ -9,7 +14,7 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  width: min(440px, calc(100vw - 32px));
+  width: var(--desk-width);
   padding: 18px;
   overflow: hidden;
   border-radius: var(--radius-xl);
