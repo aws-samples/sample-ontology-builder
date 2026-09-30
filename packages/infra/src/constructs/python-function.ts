@@ -45,7 +45,6 @@ function bundle(repoRoot: string, pkg: string, outputDir: string) {
     '--frozen',
     '--no-dev',
     '--no-emit-workspace',
-    '--no-hashes',
     '--package',
     pkg,
     '--output-file',
@@ -60,7 +59,18 @@ function bundle(repoRoot: string, pkg: string, outputDir: string) {
     '--python-version',
     '3.14',
   ];
-  uv(['pip', 'install', ...target, '--only-binary', ':all:', '--requirements', requirements]);
+  // Every wheel by the hash the lock holds: a wheel the index serves differently later
+  // fails the bundle rather than being shipped.
+  uv([
+    'pip',
+    'install',
+    ...target,
+    '--only-binary',
+    ':all:',
+    '--require-hashes',
+    '--requirements',
+    requirements,
+  ]);
   // Built from the sources as they are now: uv would reuse the wheel it built last time
   // for a local package whose version and pyproject did not change, shipping the code of
   // the deploy before.
