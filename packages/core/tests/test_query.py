@@ -1260,6 +1260,22 @@ def test_a_measure_moved_in_time_is_read_over_the_period_before_and_met_on_the_b
         )
 
 
+def test_a_trend_moved_in_time_is_told_to_compare_with_the_value_before_first():
+    # The intent's retry reads this error: naming the period first sent it on to add one,
+    # and the trend was refused again (a month-over-month question, twice in a row).
+    monthly = Dimension(table="dw.sales", column="payment_time", label="월", time_grain="month")
+    moved = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(metric="dw.sales.revenue", label="매출"),
+            Measure(metric="dw.sales.revenue", label="전월", period_shift="previous"),
+        ],
+        dimensions=[monthly],
+    )
+    with pytest.raises(CompileError, match=r"직전 값\(previous\)"):
+        compile_spec(SNAPSHOT, moved)
+
+
 def test_the_first_n_of_each_group_and_rows_after_an_offset():
     spec = QuerySpec(
         answerable=True,
