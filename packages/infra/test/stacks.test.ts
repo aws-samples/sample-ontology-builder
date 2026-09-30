@@ -713,6 +713,29 @@ describe('the worker and the API are granted every AWS call their code makes', (
   });
 });
 
+// The roles narrower than their code's classes: granted docs/narrow-roles.json's actions
+// and CDK's own for the construct, and nothing else (packages/api/tests/test_narrow_roles.py
+// keeps the file up with the code).
+const narrow = JSON.parse(readFileSync(path.join(repoRoot, 'docs/narrow-roles.json'), 'utf-8'));
+test.each(['graph', 'steward'])('the %s role is granted what it does and nothing else', (who) => {
+  const spec = narrow[who] as { role: string; actions: string[]; own: string[] };
+  const granted = new Set<string>();
+  for (const resource of Object.values(app.toJSON().Resources) as {
+    Type: string;
+    Properties: {
+      Roles?: unknown[];
+      PolicyDocument: { Statement: { Action: string | string[] }[] };
+    };
+  }[]) {
+    if (resource.Type !== 'AWS::IAM::Policy') continue;
+    if (!(resource.Properties.Roles ?? []).some((r) => JSON.stringify(r).includes(spec.role)))
+      continue;
+    for (const s of resource.Properties.PolicyDocument.Statement)
+      for (const a of [s.Action].flat()) granted.add(a);
+  }
+  expect([...granted].sort()).toEqual([...new Set([...spec.actions, ...spec.own])].sort());
+});
+
 test('the CSV scoped reader reads CSV data alone, and only the worker may assume it', () => {
   const roles = app.findResources('AWS::IAM::Role');
   const [reader] = Object.entries(roles).filter(([id]) => id.startsWith('CsvScopedReader'));

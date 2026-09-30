@@ -1,0 +1,99 @@
+{
+  "_": "The roles narrower than their code's classes (docs/SECURITY.md): each grants exactly `actions`. `not_made`: calls its entry points reach through a class it uses that it does not make, each decided by a person. `own`: what CDK grants the construct for itself. Checked by packages/api/tests/test_narrow_roles.py (every reached call is in `actions` or `not_made`) and packages/infra/test/stacks.test.ts (the role is granted `actions` and `own`, nothing else). s3:ListBucket is kept for a missing key: without it S3 answers 403, not 404 (NoSuchKey), and a file read that may be absent would fail.",
+  "graph": {
+    "role": "GraphLoaderServiceRole",
+    "entry": "knoria_api/workers/graph_loader.py",
+    "actions": [
+      "dynamodb:GetItem",
+      "dynamodb:Query",
+      "dynamodb:PutItem",
+      "s3:GetObject",
+      "s3:ListBucket",
+      "neptune-db:connect",
+      "neptune-db:ReadDataViaQuery",
+      "neptune-db:WriteDataViaQuery",
+      "neptune-db:DeleteDataViaQuery"
+    ],
+    "not_made": {
+      "knoria_api.artifacts:S3ArtifactStore": [
+        "s3 PutObject",
+        "s3 DeleteObject"
+      ],
+      "knoria_api.knowledge_store:DynamoKnowledgeRepository": [
+        "dynamodb DeleteItem",
+        "dynamodb UpdateItem"
+      ]
+    },
+    "own": [
+      "xray:PutTraceSegments",
+      "xray:PutTelemetryRecords"
+    ]
+  },
+  "steward": {
+    "role": "StewardExecutionRole",
+    "entry": "knoria_steward/main.py",
+    "actions": [
+      "dynamodb:GetItem",
+      "dynamodb:BatchGetItem",
+      "dynamodb:Query",
+      "dynamodb:PutItem",
+      "dynamodb:UpdateItem",
+      "dynamodb:DeleteItem",
+      "s3:GetObject",
+      "s3:ListBucket",
+      "s3:PutObject",
+      "bedrock:InvokeModel",
+      "bedrock:InvokeModelWithResponseStream",
+      "lambda:InvokeFunction"
+    ],
+    "not_made": {
+      "knoria_api.artifacts:S3ArtifactStore": [
+        "s3 DeleteObject"
+      ],
+      "knoria_api.document_store:DynamoDocumentRepository": [
+        "dynamodb PutItem",
+        "dynamodb UpdateItem",
+        "dynamodb DeleteItem"
+      ],
+      "knoria_api.document_store:S3DocumentFiles": [
+        "s3 PutObject",
+        "s3 DeleteObjects",
+        "s3 ListObjectsV2"
+      ],
+      "knoria_api.repository:DynamoProjectRepository": [
+        "dynamodb TransactWriteItems"
+      ],
+      "knoria_api.source_access:_as_csv_reader": [
+        "sts AssumeRole"
+      ],
+      "knoria_core.sources.athena_glue:assume": [
+        "sts AssumeRole"
+      ],
+      "knoria_core.analysis.athena:run_query": [
+        "athena GetQueryExecution",
+        "athena GetQueryResults",
+        "athena StartQueryExecution",
+        "athena StopQueryExecution"
+      ]
+    },
+    "own": [
+      "bedrock-agentcore:GetWorkloadAccessToken",
+      "bedrock-agentcore:GetWorkloadAccessTokenForJWT",
+      "bedrock-agentcore:GetWorkloadAccessTokenForUserId",
+      "cloudwatch:PutMetricData",
+      "ecr:BatchCheckLayerAvailability",
+      "ecr:BatchGetImage",
+      "ecr:GetAuthorizationToken",
+      "ecr:GetDownloadUrlForLayer",
+      "logs:CreateLogGroup",
+      "logs:CreateLogStream",
+      "logs:DescribeLogGroups",
+      "logs:DescribeLogStreams",
+      "logs:PutLogEvents",
+      "xray:GetSamplingRules",
+      "xray:GetSamplingTargets",
+      "xray:PutTelemetryRecords",
+      "xray:PutTraceSegments"
+    ]
+  }
+}
