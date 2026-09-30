@@ -3574,6 +3574,14 @@
        }
       ]
      },
+     "parts": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Parts",
+      "default": []
+     },
      "elapsed_ms": {
       "additionalProperties": {
        "type": "integer"
@@ -9631,6 +9639,15 @@
       ],
       "description": "모르는 말이 있어 되물어야 할 때. 이때 answerable=false"
      },
+     "parts": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Parts",
+      "description": "서로 독립된 계산 둘 이상을 묻는 질문일 때만: 각각을 혼자 읽히는 질문으로 (원래 질문의 기간·대상·조건을 각 질문에 그대로). 이때 answerable=false, 다른 필드는 비운다",
+      "default": []
+     },
      "funnel": {
       "anyOf": [
        {
@@ -11952,7 +11969,8 @@
        "clarified",
        "not_answerable",
        "failed",
-       "chat"
+       "chat",
+       "split"
       ],
       "title": "Status"
      },
@@ -12056,6 +12074,19 @@
      "verified_id": {
       "type": "string",
       "title": "Verified Id",
+      "default": ""
+     },
+     "parts": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Parts",
+      "default": []
+     },
+     "parent_id": {
+      "type": "string",
+      "title": "Parent Id",
       "default": ""
      }
     },

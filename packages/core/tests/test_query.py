@@ -3076,6 +3076,34 @@ def test_a_later_path_s_sparql_that_relates_no_rows_is_not_taken_for_a_running_t
     assert "누적 합계" in refused[0].reason
 
 
+def test_a_question_asking_independent_computations_is_split_and_goes_no_further():
+    """Two computations of different shapes are two questions: the answer is their split,
+    not a fall-through (a later path would answer one of them under both labels)."""
+    parts = ["7월 매출 전후 비교", "7월 20일 국가별 매출"]
+    called = []
+    split = {"answerable": False, "reason": "두 계산", "parts": parts}
+    result = ask(
+        FakeModel(split),
+        lambda *_: result_rows(),
+        [Path("direct", lambda *_: called.append(1) or PathAnswer(status="failed"))],
+    )
+    assert (result.status, result.parts, result.fallthrough, called) == ("split", parts, [], [])
+    # More than four are asked back; one being answered as a part does not split again.
+    many = {**split, "parts": [f"질문 {i}" for i in range(5)]}
+    assert ask(FakeModel(many), lambda *_: result_rows()).status == "needs_clarification"
+    again = answer(
+        "질문",
+        SNAPSHOT,
+        client=FakeModel(split),
+        model_id="m",
+        run_sql=lambda *_: result_rows(),
+        today=PATH_DAY,
+        split=False,
+    )
+    assert (again.status, again.parts) == ("not_answerable", [])
+    assert "7월 20일 국가별 매출" in again.message
+
+
 def test_a_retried_reading_says_why_in_words_never_the_model_s_output():
     """The first answer is no QuerySpec (its raw output: JSON, ids, tool markup); read
     again, the answer's note says the kind of failure, and nothing of that output."""

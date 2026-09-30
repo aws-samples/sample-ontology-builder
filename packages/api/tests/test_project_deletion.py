@@ -533,3 +533,54 @@ def test_a_manifest_of_another_account_is_refused(stores):
     manifest = listed()
     with pytest.raises(ValueError):
         Deleter("999999999999", None, None, None, print).run(manifest)
+
+
+def test_a_split_question_and_its_parts_are_held_by_their_conversation_and_erased_with_it(aws):
+    """A part is a question of its conversation (question_ids, written with it) and of its
+    project: erasing the project takes the question, its parts and the conversation."""
+    from knoria_api.artifacts import InMemoryArtifactStore
+    from knoria_api.question_store import (
+        Conversation,
+        DynamoConversationRepository,
+        DynamoQuestionRepository,
+        Question,
+    )
+
+    repo = DynamoProjectRepository(TABLE)
+    repo.create(project(1), "alice")
+    now = datetime(2026, 9, 25, tzinfo=UTC)
+    DynamoConversationRepository(TABLE).put(
+        Conversation(
+            id="c1",
+            project_id="project-1",
+            title="t",
+            created_by="alice",
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    questions = DynamoQuestionRepository(TABLE, InMemoryArtifactStore())
+
+    def asked(i, **extra):
+        return Question(
+            id=i,
+            project_id="project-1",
+            conversation_id="c1",
+            question=i,
+            asked_by="alice",
+            asked_at=now,
+            status="running",
+            **extra,
+        )
+
+    for part in ("q2", "q3"):
+        questions.put(asked(part, parent_id="q1"))
+    questions.put(asked("q1", parts=["q2", "q3"]).model_copy(update={"status": "split"}))
+    held = [q.id for q in questions.in_conversation("project-1", "c1")]
+    assert sorted(held) == ["q1", "q2", "q3"]
+
+    repo.close("project-1")
+    DynamoRecords(TABLE).erase("project-1")
+    table = boto3.resource("dynamodb").Table(TABLE)
+    left = {i["SK"] for i in table.scan()["Items"] if i["PK"] == "PROJECT#project-1"}
+    assert left == {"ERASED"}

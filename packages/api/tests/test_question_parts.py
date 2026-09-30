@@ -1,0 +1,303 @@
+"""A question asking independent computations is answered as its parts: the question
+split (status split, its parts' ids), each part a question of its own in the same
+conversation, asked at its question's time by its person, read within that person's
+scope exactly as if asked alone (erased with the project like any question:
+test_project_deletion.py)."""
+
+from knoria_api.access import Role
+
+CONFIG = {
+    "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
+    "region": "ap-northeast-2",
+    "databases": ["game_dw"],
+    "output_location": "s3://results/athena/",
+}
+SALES = "game_dw.sales_txn.sales_txn_rows"
+COMPOUND = "7월 결제 건수와 가입 유저 수"
+
+
+class Routed:
+    """The model: a spec for each question it is asked, by its words."""
+
+    def __init__(self):
+        self.calls = []
+
+    def converse(self, **request):
+        # The question is the conversation's last asking; a retry follows it.
+        asked = [m for m in request["messages"] if '"question"' in m["content"][0]["text"]]
+        text = asked[-1]["content"][0]["text"]
+        self.calls.append(text)
+        if COMPOUND in text:
+            spec = {"answerable": False, "reason": "두 계산", "parts": ["결제 건수", "유저 수"]}
+        elif "유저 수" in text:
+            users = {"table": "game_dw.user_mst", "column": "guid", "aggregation": "count_distinct"}
+            spec = {"answerable": True, "measures": [{**users, "label": "유저 수"}]}
+        else:
+            spec = {"answerable": True, "measures": [{"metric": SALES, "label": "결제 건수"}]}
+        return {
+            "output": {"message": {"content": [{"toolUse": {"input": spec}}]}},
+            "usage": {"inputTokens": 1, "outputTokens": 1},
+        }
+
+
+def project(client, as_user):
+    alice = as_user("alice")
+    found = client.post("/projects", json={"name": "p"}, headers=alice).json()["id"]
+    client.post(f"/projects/{found}/sources", json={"name": "DW", "config": CONFIG}, headers=alice)
+    return found
+
+
+def ask(client, project_id, text, who, conversation=None):
+    body = {"question": text, **({"conversation_id": conversation} if conversation else {})}
+    return client.post(f"/projects/{project_id}/questions", json=body, headers=who).json()
+
+
+def test_a_compound_question_is_split_and_each_part_answered_in_its_conversation(
+    app, client, as_user
+):
+    app.state.question_runner.model_client = Routed
+    app.state.question_runner.split_questions = True
+    project_id = project(client, as_user)
+    alice = as_user("alice")
+    parent = ask(client, project_id, COMPOUND, alice)
+    got = client.get(f"/projects/{project_id}/questions/{parent['id']}", headers=alice).json()
+    assert got["status"] == "split" and len(got["parts"]) == 2
+    listed = client.get(
+        f"/projects/{project_id}/conversations/{parent['conversation_id']}/questions",
+        headers=alice,
+    ).json()["questions"]
+    parts = [q for q in listed if q["parent_id"] == parent["id"]]
+    assert [q["id"] for q in parts] == got["parts"]
+    assert [q["question"] for q in parts] == ["결제 건수", "유저 수"]
+    assert {q["status"] for q in parts} == {"answered"}
+    # Asked at the question's time, by its person.
+    assert {(q["asked_at"], q["asked_by"]) for q in parts} == {(got["asked_at"], "alice")}
+
+
+def test_each_part_is_read_within_the_askers_scope_as_if_asked_alone(app, client, as_user):
+    app.state.question_runner.model_client = Routed
+    app.state.question_runner.split_questions = True
+    project_id = project(client, as_user)
+    alice, vera = as_user("alice"), as_user("vera")
+    app.state.projects.add_member(project_id, "vera", Role.VIEWER)
+    shown = SALES.rsplit(".", 1)[0]
+    client.put(
+        f"/projects/{project_id}/members/vera/scope", json={"tables": [shown]}, headers=alice
+    )
+    parent = ask(client, project_id, COMPOUND, vera)
+    listed = client.get(
+        f"/projects/{project_id}/conversations/{parent['conversation_id']}/questions",
+        headers=vera,
+    ).json()["questions"]
+    by_part = {q["question"]: q["status"] for q in listed if q["parent_id"] == parent["id"]}
+    alone = {
+        text: client.get(
+            f"/projects/{project_id}/questions/{ask(client, project_id, text, vera)['id']}",
+            headers=vera,
+        ).json()["status"]
+        for text in by_part
+    }
+    assert by_part == alone
+    assert by_part["결제 건수"] == "answered" and by_part["유저 수"] != "answered"
+
+
+def test_an_evaluation_scores_a_compound_case_by_its_parts_and_counts_it_split(
+    app, client, as_user, source_queries
+):
+    """The case's question is split, each part answered as the question it is and each
+    gold read against the parts' answers: matched when every gold is one part's answer.
+    A case whose golds outnumber the parts does not match; the report counts both as
+    split, neither a fall-through nor a refusal."""
+    from knoria_api.evaluation import EvalCase, EvalPart, evaluate
+    from knoria_core.analysis.athena import QueryResult
+
+    app.state.question_runner.model_client = Routed
+    app.state.question_runner.split_questions = True
+    project_id = project(client, as_user)
+    source_queries.result = QueryResult(["n"], [["7"]], 0, types=("bigint",))
+    gold = EvalPart(gold_sql="SELECT count(*) FROM game_dw.sales_txn")
+    cases = [
+        EvalCase(id="two", question=COMPOUND, parts=[gold, gold]),
+        EvalCase(id="three", question=COMPOUND, parts=[gold, gold, gold]),
+    ]
+    report = evaluate(app.state.question_starter._runner, project_id, cases, workers=1)
+    found = {
+        c.id: (c.status, c.match_v2, c.parts_matched, len(c.parts_asked)) for c in report.cases
+    }
+    assert found == {"two": ("split", True, 2, 2), "three": ("split", False, 2, 2)}
+    assert report.split == 2 and report.scored == 2
+    assert all(not c.fallthrough for c in report.cases)
+
+
+def test_a_part_that_names_nothing_the_knowledge_decides_is_asked_back_on_its_own(
+    app, client, as_user
+):
+    """A part whose subject is ambiguous (which game) is asked back as any question
+    is, through its own clarification; the other part is answered."""
+    ambiguous = "그 게임의 유저 수"
+
+    class Asking(Routed):
+        def converse(self, **request):
+            text = request["messages"][-1]["content"][0]["text"]
+            if COMPOUND in text:
+                parts = ["결제 건수", ambiguous]
+                spec = {"answerable": False, "reason": "두 계산", "parts": parts}
+            elif ambiguous in text:
+                asked = {"kind": "choice", "term": "그 게임", "question": "어느 게임인가요?"}
+                spec = {"answerable": False, "clarify": asked}
+            else:
+                return super().converse(**request)
+            return {
+                "output": {"message": {"content": [{"toolUse": {"input": spec}}]}},
+                "usage": {"inputTokens": 1, "outputTokens": 1},
+            }
+
+    app.state.question_runner.model_client = Asking
+    app.state.question_runner.split_questions = True
+    project_id = project(client, as_user)
+    alice = as_user("alice")
+    parent = ask(client, project_id, COMPOUND, alice)
+    listed = client.get(
+        f"/projects/{project_id}/conversations/{parent['conversation_id']}/questions",
+        headers=alice,
+    ).json()["questions"]
+    by_part = {q["question"]: q["status"] for q in listed if q["parent_id"] == parent["id"]}
+    assert by_part == {"결제 건수": "answered", ambiguous: "needs_clarification"}
+
+
+def test_with_splitting_off_a_compound_question_is_not_answered_and_its_parts_named(
+    app, client, as_user
+):
+    """Off (the default until the release before reads a split question): nothing is
+    split, no part is asked, and the answer names the parts to ask one by one."""
+    app.state.question_runner.model_client = Routed
+    project_id = project(client, as_user)
+    alice = as_user("alice")
+    parent = ask(client, project_id, COMPOUND, alice)
+    got = client.get(f"/projects/{project_id}/questions/{parent['id']}", headers=alice).json()
+    assert (got["status"], got["parts"]) == ("not_answerable", [])
+    assert "유저 수" in got["answer"]["message"]
+
+
+def test_a_split_question_starts_two_parts_and_each_part_starts_the_one_two_after_it(
+    app, client, as_user
+):
+    """Each part is its own worker run (start_part), and one question asks the model no
+    more at a time than PARTS_AT_ONCE questions would: the question starts the first
+    two, and each part, done, starts the part two after it."""
+    from knoria_api.questions import PARTS_AT_ONCE
+
+    three = "7월 결제 건수, 유저 수, 그리고 환불 건수"
+
+    class Three(Routed):
+        def converse(self, **request):
+            text = request["messages"][-1]["content"][0]["text"]
+            if three in text:
+                parts = ["결제 건수", "유저 수", "환불 건수"]
+                spec = {"answerable": False, "reason": "세 계산", "parts": parts}
+                return {
+                    "output": {"message": {"content": [{"toolUse": {"input": spec}}]}},
+                    "usage": {"inputTokens": 1, "outputTokens": 1},
+                }
+            return super().converse(**request)
+
+    runner = app.state.question_runner
+    runner.model_client = Three
+    runner.split_questions = True
+    started: list[tuple[str, str]] = []
+
+    def start(part):
+        # Who started it: the question (no part running) or the part running now.
+        started.append((part.question, running[-1] if running else ""))
+        running.append(part.question)
+        runner.run({"project_id": part.project_id, "question_id": part.id})
+        running.pop()
+
+    running: list[str] = []
+    runner.start_part = start
+    project_id = project(client, as_user)
+    parent = ask(client, project_id, three, as_user("alice"))
+    assert PARTS_AT_ONCE == 2
+    assert started == [("결제 건수", ""), ("환불 건수", "결제 건수"), ("유저 수", "")]
+    got = client.get(f"/projects/{project_id}/questions/{parent['id']}", headers=as_user("alice"))
+    assert len(got.json()["parts"]) == 3
+
+
+THREE = "7월 결제 건수, 유저 수, 그리고 환불 건수"
+
+
+class Three(Routed):
+    def converse(self, **request):
+        text = request["messages"][-1]["content"][0]["text"]
+        if THREE in text:
+            parts = ["결제 건수", "유저 수", "환불 건수"]
+            spec = {"answerable": False, "reason": "세 계산", "parts": parts}
+            return {
+                "output": {"message": {"content": [{"toolUse": {"input": spec}}]}},
+                "usage": {"inputTokens": 1, "outputTokens": 1},
+            }
+        return super().converse(**request)
+
+
+def _split_runner(app, start):
+    runner = app.state.question_runner
+    runner.model_client = Three
+    runner.split_questions = True
+    runner.start_part = start
+    return runner
+
+
+def test_a_waiting_part_is_started_once_however_often_it_is_handed_on(app, client, as_user):
+    """A part is claimed with the time it is handed on (its deadline counts from it): a
+    second hand, as a part's run delivered again, finds it claimed and starts nothing."""
+    started: list[str] = []
+    runner = _split_runner(app, lambda part: started.append(part.question))
+    project_id = project(client, as_user)
+    parent = ask(client, project_id, THREE, as_user("alice"))
+    first, _, third = parent["parts"]
+    assert started == ["결제 건수", "유저 수"]
+    part = runner.questions.get(project_id, first)
+    assert part.started_at is not None  # claimed when handed on
+    runner.run({"project_id": project_id, "question_id": first})
+    runner.run({"project_id": project_id, "question_id": first})  # delivered again
+    assert started == ["결제 건수", "유저 수", "환불 건수"]
+    assert runner.questions.get(project_id, third).started_at is not None
+
+
+def test_a_part_that_cannot_be_started_fails_and_the_line_goes_on(app, client, as_user):
+    started: list[str] = []
+
+    def start(part):
+        if part.question == "결제 건수":
+            raise RuntimeError("throttled")
+        started.append(part.question)
+
+    runner = _split_runner(app, start)
+    project_id = project(client, as_user)
+    parent = ask(client, project_id, THREE, as_user("alice"))
+    first = runner.questions.get(project_id, parent["parts"][0])
+    assert (first.status, first.error) == ("failed", "job.start_failed")
+    assert started == ["환불 건수", "유저 수"]  # the part after the one that failed, then its own
+
+
+def test_a_split_that_cannot_be_kept_fails_its_parts_and_starts_none(
+    app, client, as_user, monkeypatch
+):
+    started: list[str] = []
+    runner = _split_runner(app, lambda part: started.append(part.question))
+    kept = runner._finish
+
+    def full(question, finished):
+        if finished["status"] == "split":
+            raise RuntimeError("item too large")
+        kept(question, finished)
+
+    monkeypatch.setattr(runner, "_finish", full)
+    project_id = project(client, as_user)
+    parent = ask(client, project_id, THREE, as_user("alice"))
+    assert parent["status"] == "failed" and started == []
+    parts = [q for q in runner.questions.list(project_id, 50) if q.parent_id == parent["id"]]
+    assert len(parts) == 3
+    assert {(q.status, q.error.startswith("답을 저장하지 못했습니다")) for q in parts} == {
+        ("failed", True)
+    }

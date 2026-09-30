@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import cache
 from typing import Any
@@ -48,10 +49,17 @@ from knoria_api.project_deletion import (
     redrive,
     split_s3,
 )
-from knoria_api.question_store import DynamoQuestionRepository, OntopRun, QuestionChanged, update
+from knoria_api.question_store import (
+    DynamoQuestionRepository,
+    OntopRun,
+    Question,
+    QuestionChanged,
+    update,
+)
 from knoria_api.questions import (
     FINISH_TRIES,
     LOCAL_ZONE,
+    LambdaQuestionStarter,
     QuestionRunner,
     comparing,
     graph_loader,
@@ -131,6 +139,12 @@ def _documents() -> DocumentPipeline:
     )
 
 
+def _part_starter(configured: str) -> Callable[[Question], None] | None:
+    """This worker invoking itself for a part: its name as configured, else its own."""
+    name = configured or os.environ.get("AWS_LAMBDA_FUNCTION_NAME", "")
+    return LambdaQuestionStarter(name).start if name else None
+
+
 @cache
 def _questions() -> QuestionRunner:
     settings = get_settings()
@@ -154,6 +168,9 @@ def _questions() -> QuestionRunner:
         ),
         verified=DynamoVerifiedRepository(settings.table_name),
         spec_engine=settings.spec_engine,
+        split_questions=settings.split_questions,
+        # A part of a split question is a run of this worker of its own (its own time).
+        start_part=_part_starter(settings.question_function_name),
         plan=settings.plan,
         query_factory=capped_query(settings.question_scan_limit_bytes),
         scoped_query=(

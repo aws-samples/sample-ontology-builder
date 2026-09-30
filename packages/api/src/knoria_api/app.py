@@ -201,6 +201,7 @@ def create_app(
         settings.llm_model_id,
         changes=app.state.knowledge_changes,
         spec_engine=settings.spec_engine,
+        split_questions=settings.split_questions,
         plan=settings.plan,
     )
     if model_client:

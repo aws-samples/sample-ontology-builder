@@ -40,7 +40,7 @@ from knoria_api.change_store import (
     new_change_set,
 )
 from knoria_api.csv_warehouse import project_output
-from knoria_api.deadlines import START_FAILED
+from knoria_api.deadlines import PARTS_AT_ONCE, START_FAILED
 from knoria_api.evidence import Evidence
 from knoria_api.fallthroughs import FallthroughReport, report
 from knoria_api.knowledge import Knowledge
@@ -278,6 +278,12 @@ class QuestionRunner:
     review: bool = True
     # Who writes the QuerySpec (knoria_core.query.engines).
     spec_engine: str = DEFAULT_ENGINE
+    # Whether a question asking independent computations is answered as its parts
+    # (Settings.split_questions); off: it is not answered, its parts named.
+    split_questions: bool = False
+    # How a part is started as a question of its own (the worker invokes itself); None:
+    # answered here (local development and tests).
+    start_part: Callable[[Question], None] | None = None
     # The plan compiler beside phase 1: compiled and logged, answering the shapes it
     # switches (knoria_core.query.plan.shadow). Off: phase 1 alone.
     plan: PlanUse = OFF
@@ -297,6 +303,15 @@ class QuestionRunner:
         question = self.questions.get(event["project_id"], event["question_id"])
         if question is None:
             raise LookupError(f"question {event['question_id']} not found")
+        try:
+            return self._run(question)
+        finally:
+            # A part, however its run ended, starts the one PARTS_AT_ONCE after it: the
+            # line goes on (not in a deleted project).
+            if question.parent_id and self.project_open(question.project_id):
+                self._next_part(question)
+
+    def _run(self, question: Question) -> dict[str, Any]:
         if question.status != "running":
             # Delivered again (an async invoke is at least once), or read past its deadline
             # after waiting in Lambda's queue: answered once, or not at all.
@@ -328,9 +343,13 @@ class QuestionRunner:
         if not self.project_open(question.project_id):
             log.info("question.project_deleted")  # deleted while it was answered
             return {"status": "skipped"}
+        parts = self._parts(question, said) if finished["status"] == "split" and said else []
+        if parts:
+            finished["parts"] = [p.id for p in parts]
         try:
             self._finish(question, finished)
         except QuestionChanged:
+            self._drop_parts(parts, "question.finish_lost")
             return {"status": "lost"}  # said by _finish: question.finish_lost
         except Exception as error:
             # An answer that cannot be kept leaves the question failed, not running.
@@ -343,7 +362,91 @@ class QuestionRunner:
                 "step": "",
             }
             self._finish(question, finished)
+            self._drop_parts(parts, finished["error"])
+            parts = []
+        # The first parts start now; each part, done, starts the one PARTS_AT_ONCE after it.
+        for part in parts[:PARTS_AT_ONCE]:
+            self._start_part(part)
         return {"status": finished["status"]}
+
+    def _parts(self, question: Question, answer: Answer) -> list[Question]:
+        """The questions a split question asks, written before it (each held by the
+        conversation in the same write): asked at its time, in its conversation, by its
+        person. Each is new: its first write names no rev (none is stored)."""
+        found = []
+        for text in answer.parts:
+            part = Question(
+                id=_new_id("question"),
+                project_id=question.project_id,
+                conversation_id=question.conversation_id,
+                question=text,
+                asked_by=question.asked_by,
+                asked_at=question.asked_at,
+                status="running",
+                parent_id=question.id,
+            )
+            self.questions.put(part)
+            found.append(part)
+        return found
+
+    def _drop_parts(self, parts: list[Question], error: str) -> None:
+        """Parts written for a question whose split could not be kept: failed with why,
+        never left waiting for a start that does not come."""
+        for part in parts:
+            update(
+                self.questions,
+                part.project_id,
+                part.id,
+                lambda q: (
+                    q.model_copy(update={"status": "failed", "error": error[:1000]})
+                    if q.status == "running"
+                    else None
+                ),
+            )
+
+    def _next_part(self, part: Question) -> None:
+        """The part PARTS_AT_ONCE after this one, started: each waiting part has one part
+        before it in the line to start it, and a part started twice is not (_start_part)."""
+        try:
+            parent = self.questions.get(part.project_id, part.parent_id)
+            if parent is None or part.id not in parent.parts:
+                return
+            at = parent.parts.index(part.id) + PARTS_AT_ONCE
+            if at < len(parent.parts):
+                waiting = self.questions.get(part.project_id, parent.parts[at])
+                if waiting is not None:
+                    self._start_part(waiting)
+        except Exception:
+            # Its own answer is kept; the part after it is read failed past its deadline.
+            log.exception("question.next_part_failed question=%s", part.id)
+
+    def _start_part(self, part: Question) -> None:
+        """A part answered as a question of its own: in its own worker run where there is
+        one (start_part), each with a question's time; here, before this returns. Handed
+        on once: the part is claimed with the time it was handed (its deadline counts from
+        it) while it waits, so a second hand (a run delivered again) finds it claimed."""
+        handed = datetime.now(UTC)
+        claimed = update(
+            self.questions,
+            part.project_id,
+            part.id,
+            lambda q: (
+                q.model_copy(update={"started_at": handed})
+                if q.status == "running" and q.started_at is None
+                else None
+            ),
+        )
+        if claimed is None:
+            return
+        try:
+            if self.start_part is not None:
+                self.start_part(claimed)
+            else:
+                self.run({"project_id": part.project_id, "question_id": part.id})
+        except Exception:
+            log.exception("question.part_start_failed question=%s", part.id)
+            self._drop_parts([claimed], START_FAILED)
+            self._next_part(claimed)  # the line goes on past it
 
     def _finish(self, question: Question, finished: dict[str, Any]) -> None:
         """The answer's own fields written over the question as it is now: read again as
@@ -412,6 +515,9 @@ class QuestionRunner:
             later=self.later(question.project_id, scope, earlier),
             on_path=on_path,
             on_step=on_step,
+            # A part reads the day its question was asked on, and is not split again.
+            today=question.asked_at.astimezone(LOCAL_ZONE).date() if question.parent_id else None,
+            split=self.split_questions and not question.parent_id,
         )
         # The question as the spec read it (its words, the instances it picked), whichever
         # path wrote the SQL: what the documents say is most wanted where the paths differ.
@@ -572,6 +678,7 @@ class QuestionRunner:
         today: date | None = None,
         engine: SpecEngine | None = None,
         pins: Pins | None = None,
+        split: bool = True,
     ) -> Answer:
         """`today`: the day relative dates count from; None: today where the users are.
         `engine`: who writes the spec; None: the deployment's (a replay gives one).
@@ -603,6 +710,7 @@ class QuestionRunner:
                 check=self.review,
                 plan=self.plan,
                 start_by=start_by,
+                split=split,
             )
 
         if not linking.needed(snapshot):
