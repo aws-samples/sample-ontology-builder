@@ -386,3 +386,48 @@ test('while a question runs only it is read again, and its answer comes in throu
   // The conversation is read as it opens, not again every two seconds while it waits.
   expect(conversationReads.length).toBeLessThanOrEqual(2);
 });
+
+test('the knowledge graph is laid out off the page, in a worker, and drawn when it has settled', async ({
+  page,
+}) => {
+  const workers: string[] = [];
+  page.on('worker', (worker) => workers.push(worker.url()));
+  await projectWith(
+    page,
+    answered({ spec: null, engine: 'direct', columns: ['value'], rows: [['1']] }),
+  );
+  // One concept the table records, so there is a graph to lay out.
+  const known = {
+    ...snapshot,
+    concepts: [
+      {
+        name: 'item',
+        label: 'Item',
+        synonyms: [],
+        identifiers: ['db.items.id'],
+        bindings: [
+          {
+            table: 'db.items',
+            columns: ['id'],
+            identity: true,
+            join: null,
+            coverage: null,
+            aligned: true,
+          },
+        ],
+        key_size: 1,
+        problems: [],
+      },
+    ],
+  };
+  await page.route('**/api/projects/*/knowledge', (route) =>
+    route.fulfill({
+      json: { version: { version: 3, applied: 'automatic', created_at: '' }, snapshot: known },
+    }),
+  );
+  await page.reload();
+  const mini = page.locator('.mini-graph');
+  await expect(mini.locator('rect, circle').first()).toBeAttached();
+  await expect(mini).toHaveAttribute('viewBox', /.+/);
+  expect(workers.some((url) => url.includes('graph-layout.worker'))).toBe(true);
+});

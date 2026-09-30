@@ -1,13 +1,4 @@
-import {
-  forceCollide,
-  forceLink,
-  forceManyBody,
-  forceSimulation,
-  forceX,
-  forceY,
-  type SimulationLinkDatum,
-  type SimulationNodeDatum,
-} from 'd3-force';
+import { settle, type SettleLink } from './graph-settle';
 import type {
   ConceptBinding,
   RelationType,
@@ -164,7 +155,7 @@ export function conceptGraph(
   };
 }
 
-export type GraphNode = SimulationNodeDatum & {
+export type GraphNode = {
   id: string;
   kind: 'concept' | 'table' | 'term' | 'document';
   /** Concept name, table id, the term, or a document id. */
@@ -188,19 +179,33 @@ export type GraphLayout = {
   bounds: { x: number; y: number; width: number; height: number };
 };
 
-type Link = SimulationLinkDatum<GraphNode> & { kind: GraphEdge['kind']; link?: ConceptLink };
+type Link = SettleLink & { link?: ConceptLink };
+
+/** The graph's nodes where they start, and its links, before the layout has run. */
+export type PreparedLayout = { nodes: GraphNode[]; links: Link[] };
 
 export const conceptRadius = (info: ConceptInfo) => 14 + 5 * Math.sqrt(info.tables.length);
 
 /**
- * A force layout, run to rest before drawing. The nodes go in a fixed order from fixed
- * starting places, so the same knowledge always draws the same picture.
+ * A force layout, run to rest before drawing (on the page's thread; use-graph-layout.ts
+ * runs it in a worker). The nodes go in a fixed order from fixed starting places, so the
+ * same knowledge always draws the same picture.
  */
 export function layoutGraph(
   graph: ConceptGraph,
   tables: TableKnowledge[],
   documents: DocumentSource[] = [],
 ): GraphLayout {
+  const prepared = prepareLayout(graph, tables, documents);
+  return assembleLayout(prepared, settle(prepared.nodes, prepared.links));
+}
+
+/** The nodes, in their fixed order and starting places, and the links between them. */
+export function prepareLayout(
+  graph: ConceptGraph,
+  tables: TableKnowledge[],
+  documents: DocumentSource[] = [],
+): PreparedLayout {
   const nodes: GraphNode[] = [];
   const at = new Map<string, GraphNode>();
   const add = (node: Omit<GraphNode, 'x' | 'y'>) => {
@@ -256,50 +261,22 @@ export function layoutGraph(
     }
   }
 
-  const simulation = forceSimulation<GraphNode>(nodes)
-    .force(
-      'link',
-      forceLink<GraphNode, Link>(links)
-        .id((n) => n.id)
-        .distance((l) =>
-          l.kind === 'relation'
-            ? 150
-            : l.kind === 'mention'
-              ? 110
-              : l.kind === 'document'
-                ? 96
-                : 64,
-        )
-        .strength((l) =>
-          l.kind === 'relation'
-            ? 0.25
-            : l.kind === 'mention'
-              ? 0.15
-              : l.kind === 'document'
-                ? 0.3
-                : 0.9,
-        ),
-    )
-    .force(
-      'charge',
-      forceManyBody<GraphNode>()
-        .strength((n) => (n.kind === 'concept' ? -700 : -120))
-        .distanceMax(520),
-    )
-    .force(
-      'collide',
-      forceCollide<GraphNode>((n) => (n.kind === 'concept' ? n.r + 34 : 30)),
-    )
-    .force('x', forceX<GraphNode>(0).strength(0.07))
-    .force('y', forceY<GraphNode>(0).strength(0.12))
-    .stop();
-  simulation.tick(420);
+  return { nodes, links };
+}
 
-  const edges: GraphEdge[] = links.map((l, i) => ({
-    id: `${(l.source as GraphNode).id}>${(l.target as GraphNode).id}:${i}`,
+/** The laid-out graph: the nodes where the layout left them (x, y in order), and bounds. */
+export function assembleLayout(prepared: PreparedLayout, positions: number[]): GraphLayout {
+  const nodes = prepared.nodes.map((n, i) => ({
+    ...n,
+    x: positions[2 * i],
+    y: positions[2 * i + 1],
+  }));
+  const at = new Map(nodes.map((n) => [n.id, n]));
+  const edges: GraphEdge[] = prepared.links.map((l, i) => ({
+    id: `${l.source}>${l.target}:${i}`,
     kind: l.kind,
-    source: l.source as GraphNode,
-    target: l.target as GraphNode,
+    source: at.get(l.source)!,
+    target: at.get(l.target)!,
     link: l.link,
   }));
   const pad = 70;

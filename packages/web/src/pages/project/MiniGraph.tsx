@@ -1,7 +1,8 @@
 import { useMemo } from 'react';
-import { conceptGraph, layoutGraph } from '../../lib/concept-graph';
+import { conceptGraph } from '../../lib/concept-graph';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { laneOf } from '../../lib/knowledge-map';
+import { useGraphLayout } from '../../lib/use-graph-layout';
 
 /** The knowledge graph in miniature: the same concepts, lines and tables, no words. */
 export function MiniGraph({
@@ -12,11 +13,11 @@ export function MiniGraph({
   /** Nodes that are new lately, lit. */
   recent?: Map<string, 'added' | 'changed'>;
 }) {
-  const layout = useMemo(
-    () => layoutGraph(conceptGraph(snapshot, snapshot.tables), snapshot.tables),
-    [snapshot],
-  );
+  const graph = useMemo(() => conceptGraph(snapshot, snapshot.tables), [snapshot]);
+  const layout = useGraphLayout(graph, snapshot.tables);
   const tables = new Map(snapshot.tables.map((t) => [t.id, t]));
+  // Until the layout has settled, the space it will be drawn in.
+  if (!layout) return <svg className="mini-graph" aria-hidden="true" />;
   const { x, y, width, height } = layout.bounds;
   return (
     <svg className="mini-graph" viewBox={`${x} ${y} ${width} ${height}`} aria-hidden="true">
