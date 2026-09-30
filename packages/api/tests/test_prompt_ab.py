@@ -434,3 +434,15 @@ def test_a_run_that_reaches_its_cost_ceiling_stops_saying_so_not_as_bad_answers(
     assert Model.calls == 0
     assert runs and all(r.get("unasked") for r in runs)
     assert not any(r.get("invalid") for r in runs)
+
+
+def test_an_intent_answer_split_in_parts_is_counted_as_a_split_not_a_refusal():
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    case = inputs.questions[0]
+    split = {"answerable": False, "reason": "두 계산", "parts": ["7월 매출", "매장별 주문 건수"]}
+    read = prompt_ab.read_answer("intent", case, _tool(split), inputs, "m")
+    assert (read["split"], read["refused"]) == (1, 0)
+    one = prompt_ab.read_answer(
+        "intent", case, _tool({"answerable": False, "reason": "없음"}), inputs, "m"
+    )
+    assert (one["split"], one["refused"]) == (0, 1)
