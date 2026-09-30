@@ -41,6 +41,7 @@ LARGE_ROWS = 6_000
 CONVERSATION = "conv-rollback"
 CHAT = "chat-rollback"
 VERIFIED = "verified-rollback"
+DOCUMENT = "document-rollback"
 USER = "alice"
 TABLE = "knoria-rollback-check"
 BUCKET = "knoria-rollback-check"
@@ -489,6 +490,7 @@ def _write() -> dict[str, Any]:
         KnowledgeChat,
         save_transcript,
     )
+    from knoria_api.document_store import DynamoDocumentRepository
     from knoria_api.evaluation import CaseResult, EngineResult, EvaluationReport
     from knoria_api.knowledge_store import (
         DynamoKnowledgeRepository,
@@ -515,6 +517,7 @@ def _write() -> dict[str, Any]:
     )
     from knoria_core.analysis.link import Axis, Evidence, Measurement, Pair, Relationship
     from knoria_core.analysis.profile import ColumnProfile, TableProfile, ValueCount
+    from knoria_core.documents.model import Document
     from knoria_core.knowledge.edit import (
         Change,
         ColumnUpdate,
@@ -675,6 +678,25 @@ def _write() -> dict[str, Any]:
             {"role": "user", "content": [{"text": "고래를 정의해 줘"}]},
             {"role": "assistant", "content": [{"toolUse": {"name": "measure", "input": {}}}]},
         ],
+    )
+    DynamoDocumentRepository(TABLE).put(
+        Document(
+            id=DOCUMENT,
+            project_id=PROJECT,
+            name="운영 정책.pdf",
+            media_type="application/pdf",
+            size=2048,
+            # The original's version its upload completed with (a newer tree's field).
+            file_version="3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY",
+            uploaded_by=USER,
+            uploaded_at=AT,
+            status="analyzed",
+            segments=2,
+            analysis_version=1,
+            summary="운영 정책",
+            concepts={"game": 1},
+            failed_batches={1: "Task timed out"},
+        )
     )
     DynamoVerifiedRepository(TABLE).put(
         VerifiedQuery(
@@ -996,6 +1018,7 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
     from knoria_api.artifacts import S3ArtifactStore
     from knoria_api.change_store import DynamoChangeRepository
     from knoria_api.chat_store import DynamoChatRepository, load_transcript
+    from knoria_api.document_store import DynamoDocumentRepository
     from knoria_api.knowledge_store import DynamoKnowledgeRepository, load_snapshot
     from knoria_api.question_store import DynamoConversationRepository, DynamoQuestionRepository
     from knoria_api.questions import QuestionRunner
@@ -1075,6 +1098,12 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         got = repo.list(PROJECT)
         assert len(got) == 1 and repo.get(PROJECT, got[0].id) is not None
         return f"{len(got[0].changes)} changes"
+
+    def document() -> str:
+        repo = DynamoDocumentRepository(TABLE)
+        got = repo.get(PROJECT, DOCUMENT)
+        assert got is not None and [d.id for d in repo.list(PROJECT)] == [DOCUMENT]
+        return _lost(_stored(f"DOCUMENT#{DOCUMENT}", "document"), got, beside="extracted")[2:]
 
     def verified_query() -> str:
         repo = DynamoVerifiedRepository(TABLE)
@@ -1183,6 +1212,7 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         ("steward chat + transcript", steward_chat),
         ("change set", change_set),
         ("verified query", verified_query),
+        ("document", document),
         ("knowledge version", knowledge_version),
         ("knowledge snapshot + replay", snapshot),
         ("knowledge candidates", candidates),
