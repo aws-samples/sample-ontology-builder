@@ -18,6 +18,7 @@ from sqlglot.optimizer.scope import Scope, traverse_scope
 from knoria_core.analysis.athena import QueryFailed
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.sql import Inherited, TableRules, entity_rules, row_rules
+from knoria_core.query.sql_reads import joins_of
 
 # Statements that change something, wherever they appear in the tree.
 _WRITES = (
@@ -82,6 +83,18 @@ def source_columns(
     }
 
 
+@dataclass(frozen=True)
+class Reads:
+    """What a query guard_sql lets run reads: its tables (database.table) and the
+    equalities its rows are matched on, each side a table's column (database.table.column,
+    as the knowledge names it). `joins_complete` False: an equality reads a column a
+    subquery or a CTE computes, and is not among `joins`."""
+
+    tables: frozenset[str]
+    joins: tuple[tuple[str, str], ...] = ()
+    joins_complete: bool = True
+
+
 def guard_sql(
     sql: str,
     source_tables: Mapping[str, Iterable[str]],
@@ -93,6 +106,15 @@ def guard_sql(
     knowledge holds them (`source_columns`). Names are compared the way Athena reads
     them: without regard to case, quoted or not.
     """
+    return set(reads(sql, source_tables, scope).tables)
+
+
+def reads(
+    sql: str,
+    source_tables: Mapping[str, Iterable[str]],
+    scope: DataScope = EVERYTHING,
+) -> Reads:
+    """What `sql` reads, or Refused: guard_sql's check, and what an answer says it read."""
     statement = _parse(sql)
     known = {t.lower(): t for t in source_tables}
     columns = {t: {c.lower() for c in cs} for t, cs in source_tables.items()}
@@ -103,9 +125,10 @@ def guard_sql(
             continue
         read.add(_base(table, known, scope))
     _check_columns(statement, known, columns, scope)
-    _check_bound(statement, known, columns, scope)
+    levels = _check_bound(statement, known, columns, scope)
     _check_shadowing(statement)
-    return read
+    joins, complete = joins_of(levels, known)
+    return Reads(frozenset(read), joins, complete)
 
 
 def _check_shadowing(statement: exp.Expression) -> None:
@@ -386,11 +409,11 @@ def _check_bound(
     known: dict[str, str],
     columns: dict[str, set[str]],
     scope: DataScope,
-) -> None:
+) -> list[Scope]:
     """The same question asked a second way: sqlglot binds every column to the relation
     it reads (qualify, over the knowledge's columns), and a denied one bound to a table
     is refused, as is a name it cannot bind. Each check has caught what the other let
-    through; a query runs only when both find nothing."""
+    through; a query runs only when both find nothing. The bound query's levels."""
     schema: dict[str, dict[str, dict[str, str]]] = {}
     for table, names in columns.items():
         database, name = table.split(".", 1)
@@ -416,6 +439,7 @@ def _check_bound(
             table = known.get(f"{source.db}.{source.name}".lower())
             if table and column.name.lower() in {c.lower() for c in scope.denied_in(table)}:
                 raise Refused(f"{table}.{column.name}을(를) 볼 권한이 없습니다.")
+    return levels
 
 
 def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
