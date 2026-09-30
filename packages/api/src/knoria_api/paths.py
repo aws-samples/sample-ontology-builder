@@ -24,6 +24,7 @@ from knoria_core.query.sparql import (
     asked_periods,
     dropped_projection,
     fitted_vocabulary,
+    named_keys,
     rule_notes,
     to_sparql,
     ungrouped,
@@ -80,6 +81,8 @@ def sparql_path(
         written, tokens = to_sparql(question, snapshot, client, model_id, today, fitted=fitted)
         if not written.answerable:
             return PathAnswer(status="not_answerable", message=written.reason, tokens=tokens)
+        # A key the SELECT writes out again is read by its name, as SPARQL 1.1 asks.
+        written = written.model_copy(update={"sparql": named_keys(written.sparql)})
         try:
             namesakes = unmapped_namesakes(snapshot, written.sparql)
             through = aggregates_through_unmapped(snapshot, written.sparql)
