@@ -455,6 +455,28 @@ class Expanded:
     notes: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = ()
 
 
+# Ontop's type for an xsd:decimal. Two multiplied have a scale of 36, which overflows.
+_ONTOP_DECIMAL = "DECIMAL(38, 18)"
+_ARITHMETIC = (exp.Add, exp.Sub, exp.Mul, exp.Div)
+
+
+def _as_numbers(tree: exp.Expression) -> bool:
+    """Ontop's decimals as DOUBLE, and a figure it computes and writes as text (its
+    typed-literal CASE: CAST((a / b) AS VARCHAR)) as the number it is. Whether anything
+    was changed."""
+    changed = False
+    # Innermost first: a cast replaced keeps the nodes under it.
+    for node in reversed(list(tree.find_all(exp.Cast))):
+        inner = node.this.unnest() if isinstance(node.this, exp.Paren) else node.this
+        if node.to.sql(dialect=DIALECT).upper() == _ONTOP_DECIMAL:
+            node.set("to", exp.DataType.build("DOUBLE"))
+            changed = True
+        elif node.to.is_type(exp.DataType.Type.VARCHAR) and isinstance(inner, _ARITHMETIC):
+            node.replace(exp.Paren(this=inner.copy()))
+            changed = True
+    return changed
+
+
 def expand(
     sql: str, snapshot: KnowledgeSnapshot, asked: Mapping[str, TableAsk] | None = None
 ) -> Expanded:
@@ -462,15 +484,16 @@ def expand(
     only the columns the query reads of it, and on the partitions the question asks
     (`asked`: query/sparql.py asked_periods; the rule for periods, `pin_for`);
     ExpandError when it names a relation of another version, or one this knowledge does
-    not map. SQL naming none is as it was."""
+    not map. SQL naming none is as it was. Its numbers are read as numbers (_as_numbers)."""
     tree = sqlglot.parse_one(sql, dialect=DIALECT)
+    numbers = _as_numbers(tree)
     ours = relation_schema(snapshot).lower()
     tables = {relation_name(t).lower(): (t, False) for t in mapped_tables(snapshot)}
     tables |= {newest_relation_name(t).lower(): (t, True) for t in newest_tables(snapshot)}
     vias = {via_relation_name(j).lower(): j for j in via_joins(snapshot)}
     found = [t for t in tree.find_all(exp.Table) if t.db.lower().startswith("knoria_rows_v")]
     if not found:
-        return Expanded(sql)
+        return Expanded(render(tree) if numbers else sql)
     taken = {i.name.lower() for i in tree.find_all(exp.Identifier)}
     names = _Fresh(taken)
     read_tables: dict[str, TableKnowledge] = {}
