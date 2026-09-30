@@ -179,6 +179,16 @@ export default {
   },
   answer: {
     retried: 'The first reading failed and the question was read again: {{reason}}',
+    retried_unreadable:
+      'The first reading was not in the expected form, so the question was read again.',
+    retried_compile:
+      'The first reading could not be made into a query, so the question was read again.',
+    retried_run: 'The first query did not run, so the question was read again.',
+    retried_picked_none:
+      "The first reading's reference point had no rows, so the question was read again.",
+    retried_empty: "The first result's figures were all empty, so the question was read again.",
+    retried_doubted:
+      'The first result looked like a different calculation from the question, so the question was read again.',
     catalog_linked:
       'Only the tables this question is about were sent in full (the others by name only).',
     catalog_trimmed:

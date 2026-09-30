@@ -110,10 +110,7 @@ class Desk:
         part of the data."""
         if not self.whole:
             return {}
-        waiting = sorted(
-            (c for c in self.changes.list(self.project_id) if c.status == "pending"),
-            key=lambda c: c.created_at,
-        )
+        waiting = sorted(self.changes.pending(self.project_id), key=lambda c: c.created_at)
         return {c.id: c for c in waiting}
 
     def look_up(self, request: LookUp) -> dict[str, Any]:
