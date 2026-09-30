@@ -97,3 +97,65 @@ def test_each_part_is_read_within_the_askers_scope_as_if_asked_alone(app, client
     }
     assert by_part == alone
     assert by_part["결제 건수"] == "answered" and by_part["유저 수"] != "answered"
+
+
+def test_an_evaluation_scores_a_compound_case_by_its_parts_and_counts_it_split(
+    app, client, as_user, source_queries
+):
+    """The case's question is split, each part answered as the question it is and each
+    gold read against the parts' answers: matched when every gold is one part's answer.
+    A case whose golds outnumber the parts does not match; the report counts both as
+    split, neither a fall-through nor a refusal."""
+    from knoria_api.evaluation import EvalCase, EvalPart, evaluate
+    from knoria_core.analysis.athena import QueryResult
+
+    app.state.question_runner.model_client = Routed
+    project_id = project(client, as_user)
+    source_queries.result = QueryResult(["n"], [["7"]], 0, types=("bigint",))
+    gold = EvalPart(gold_sql="SELECT count(*) FROM game_dw.sales_txn")
+    cases = [
+        EvalCase(id="two", question=COMPOUND, parts=[gold, gold]),
+        EvalCase(id="three", question=COMPOUND, parts=[gold, gold, gold]),
+    ]
+    report = evaluate(app.state.question_starter._runner, project_id, cases, workers=1)
+    found = {
+        c.id: (c.status, c.match_v2, c.parts_matched, len(c.parts_asked)) for c in report.cases
+    }
+    assert found == {"two": ("split", True, 2, 2), "three": ("split", False, 2, 2)}
+    assert report.split == 2 and report.scored == 2
+    assert all(not c.fallthrough for c in report.cases)
+
+
+def test_a_part_that_names_nothing_the_knowledge_decides_is_asked_back_on_its_own(
+    app, client, as_user
+):
+    """A part whose subject is ambiguous (which game) is asked back as any question
+    is, through its own clarification; the other part is answered."""
+    ambiguous = "그 게임의 유저 수"
+
+    class Asking(Routed):
+        def converse(self, **request):
+            text = request["messages"][-1]["content"][0]["text"]
+            if COMPOUND in text:
+                parts = ["결제 건수", ambiguous]
+                spec = {"answerable": False, "reason": "두 계산", "parts": parts}
+            elif ambiguous in text:
+                asked = {"kind": "choice", "term": "그 게임", "question": "어느 게임인가요?"}
+                spec = {"answerable": False, "clarify": asked}
+            else:
+                return super().converse(**request)
+            return {
+                "output": {"message": {"content": [{"toolUse": {"input": spec}}]}},
+                "usage": {"inputTokens": 1, "outputTokens": 1},
+            }
+
+    app.state.question_runner.model_client = Asking
+    project_id = project(client, as_user)
+    alice = as_user("alice")
+    parent = ask(client, project_id, COMPOUND, alice)
+    listed = client.get(
+        f"/projects/{project_id}/conversations/{parent['conversation_id']}/questions",
+        headers=alice,
+    ).json()["questions"]
+    by_part = {q["question"]: q["status"] for q in listed if q["parent_id"] == parent["id"]}
+    assert by_part == {"결제 건수": "answered", ambiguous: "needs_clarification"}
