@@ -11,13 +11,12 @@ import {
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CopyButton } from '../../components/CopyButton';
 import { Dialog } from '../../components/Dialog';
-import { SqlView, useFormattedSql } from '../../components/SqlView';
 import { answerBasis } from '../../lib/answer-basis';
 import { tableTitle, type KnowledgeSnapshot } from '../../lib/knowledge';
 import type { Question } from '../../lib/questions';
 import './answer-basis.css';
+import { SqlDialog } from './SqlDialog';
 
 const bytes = (n: number) =>
   n >= 1024 ** 3
@@ -82,7 +81,6 @@ export function AnswerBasisDialog({
   const basis = answerBasis(answer, snapshot);
   const engine = answer.engine ?? 'queryspec';
   const sql = answer.sql || answer.sql_pretty || '';
-  const laidSql = useFormattedSql(sql ?? '');
   const tableName = (id: string) => {
     const table = basis.tables.find((x) => x.id === id);
     return table ? tableTitle(table) : id;
@@ -200,21 +198,7 @@ export function AnswerBasisDialog({
             {t('desk.basis.openGraph')}
           </button>
         </div>
-        {showSql && (
-          <Dialog open title="SQL" onClose={() => setShowSql(false)} className="basis-sql-dialog">
-            <div className="basis-sql">
-              <SqlView sql={sql} />
-              <CopyButton
-                text={laidSql}
-                said={{
-                  copy: t('desk.copySql'),
-                  copied: t('desk.copied'),
-                  failed: t('desk.copyFailed'),
-                }}
-              />
-            </div>
-          </Dialog>
-        )}
+        <SqlDialog sql={sql} open={showSql} onClose={() => setShowSql(false)} />
       </div>
     </Dialog>
   );
