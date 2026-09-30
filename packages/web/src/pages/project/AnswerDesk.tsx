@@ -379,7 +379,7 @@ export function AnswerDesk({
             className="desk-tabs"
             label={t('desk.title')}
             idBase={ids}
-            tabs={['data', 'next', 'basis'] as const}
+            tabs={['data', 'basis', 'next'] as const}
             value={tab}
             onChange={setTab}
             render={(key) => t(`desk.tab.${key}`)}

@@ -272,7 +272,7 @@ test('the desk writes keys as they came, and its CSV is one no spreadsheet runs'
   const open = page.getByRole('button', { name: '자세히 보기' });
   await open.focus();
   await page.keyboard.press('Enter');
-  const desk = page.getByRole('complementary', { name: '답 살펴보기' });
+  const desk = page.getByRole('complementary', { name: '결과' });
   await expect(desk.getByRole('heading', { level: 3 })).toBeFocused();
   const table = desk.getByRole('table');
   await expect(table.getByRole('cell', { name: '202606', exact: true })).toBeVisible();

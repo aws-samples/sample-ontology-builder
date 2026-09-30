@@ -327,7 +327,7 @@ export default {
   },
   desk: {
     open: 'See in detail',
-    title: 'Answer details',
+    title: 'Result',
     shelf: 'Results of this conversation',
     empty:
       'Once the conversation has answers, sort and filter their data here, take it away, and see what to ask next and what they rest on.',
