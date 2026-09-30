@@ -4,6 +4,9 @@ import type ko from '../ko/project';
 export default {
   answer: {
     table: '結果の表',
+    notes: '解釈ノート {{count}}',
+    notesTitle: 'この回答の読み方と数え方',
+    shareOf: '{{part}} = {{whole}}の{{share}}',
     documentsSay: 'ドキュメントより',
     statementKind: { definition: '定義', rule: 'ルール', metric: '指標', fact: '事実' },
     documentAt: '{{document}} · {{segment}}番目の断片',

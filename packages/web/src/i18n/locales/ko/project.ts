@@ -1,6 +1,9 @@
 export default {
   answer: {
     table: '결과 표',
+    notes: '해석 노트 {{count}}',
+    notesTitle: '이 답을 어떻게 읽고 셌는지',
+    shareOf: '{{part}} = {{whole}}의 {{share}}',
     documentsSay: '문서에서',
     statementKind: { definition: '정의', rule: '규칙', metric: '지표', fact: '사실' },
     documentAt: '{{document}} · {{segment}}번째 조각',

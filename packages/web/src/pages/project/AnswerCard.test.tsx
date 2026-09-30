@@ -162,6 +162,14 @@ test('how an answer was computed is said in the reader language, from its code',
     answer: { ...answer, engine: 'queryspec', fallthrough: [], notes: [note, unknown] },
   });
   const { rerender } = render(<AnswerCard question={asked} />);
+  const { default: userEvent } = await import('@testing-library/user-event');
+  // Out of the answer's way: a button that says how many, opening them.
+  const toggle = screen.getByRole('button', { name: '해석 노트 2' });
+  expect(screen.queryByText(/기간을 지정하지 않아/)).toBeNull();
+  await userEvent.click(toggle);
+  // In a window of their own: the thread does not grow for them.
+  const sheet = screen.getByRole('dialog', { name: '이 답을 어떻게 읽고 셌는지' });
+  expect(sheet.querySelector('[data-family="time"]')).toHaveTextContent(/기간을 지정하지 않아/);
   expect(
     screen.getByText('기간을 지정하지 않아 최신 데이터(base_dt=2026-07-29) 기준입니다.'),
   ).toBeInTheDocument();
@@ -466,4 +474,31 @@ test('a line of no values at all draws no point and names no peak', () => {
 test('the peak named is the highest value, never a gap', () => {
   render(<AnswerCard question={byMonth(['40', null, '90', '20'])} />);
   expect(screen.getByText('최고 90')).toBeInTheDocument();
+});
+
+test('a few measures of one row are figures side by side on one scale, not a table of full bars', () => {
+  const figures = question({
+    answer: {
+      ...answer,
+      spec: {
+        measures: [
+          { metric: null, label: '표준 AU', divide_by: null },
+          { metric: null, label: '사업 AU', divide_by: null },
+        ],
+        dimensions: [],
+        period: null,
+        reason: '',
+      },
+      columns: ['표준 AU', '사업 AU'],
+      column_types: ['bigint', 'bigint'],
+      rows: [['306899', '245634']],
+    },
+  });
+  const { container } = render(<AnswerCard question={figures} />);
+  expect(screen.queryByRole('table')).toBeNull();
+  expect(screen.getByText('표준 AU')).toBeInTheDocument();
+  expect(screen.getByText('306,899')).toBeInTheDocument();
+  const bars = [...container.querySelectorAll<HTMLElement>('.answer-figure-scale > span')];
+  expect(bars.map((b) => b.style.width)).toEqual(['100%', `${(245634 / 306899) * 100}%`]);
+  expect(screen.getByText('사업 AU = 표준 AU의 80%')).toBeInTheDocument();
 });
