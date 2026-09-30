@@ -831,3 +831,35 @@ def test_every_group_every_bucket_is_cut_at_the_rows_shown_the_same_way_and_said
     assert {(m, p) for m, p in kept} == {(4, "aos"), (4, "ios"), (3, "aos"), (3, "ios"), (2, "aos")}
     again = interpret(_dated("2026-04-30"), spec, S.MONTHLY)
     assert [r.values for r in again.rows] == [r.values for r in first.rows]
+
+
+def test_new_subjects_by_their_first_day_count_each_by_the_min_of_a_date():
+    """An inner min of a date column read as the day it is (not a number): the payers of
+    each first day (u1 and u2 both first paid July 1st)."""
+    from knoria_core.query.spec import InnerQuery
+
+    first_day = InnerQuery(
+        measures=[Measure(table="dw.pay", column="paid_on", aggregation="min", label="첫날")],
+        dimensions=[Dimension(table="dw.pay", column="guid", label="결제자")],
+    )
+    spec = q(
+        over=first_day,
+        measures=[Measure(table="over", aggregation="count", label="신규")],
+        dimensions=[Dimension(table="over", column="m0", label="첫날", time_grain="day")],
+    )
+    assert values(S.PAYING, spec, S.PAY_ROWS) == [(date(2026, 7, 1), 2)]
+
+
+def test_a_cut_takes_the_groups_by_their_values_not_as_text(monkeypatch):
+    """Within the oldest bucket kept, groups go by value, NULL last: 30 before 100 (as text
+    "100" would come first)."""
+    from oracle import interpreter
+
+    monkeypatch.setattr(interpreter.contract, "ROWS_SHOWN", 4)
+    by_amount = Dimension(table="dw.pay", column="amt", label="금액")
+    spec = q(measures=[REVENUE], dimensions=[S.BY_MONTH, by_amount], period=S.FEB_TO_APR)
+    got = interpret(_dated("2026-04-30"), spec, S.MONTHLY)
+    kept = {(r.values[0].month, r.values[1]) for r in got.rows}
+    # The period's amounts are 30, 100 and 300: April's three, then March's first by value.
+    april = {(4, a) for a in (30.0, 100.0, 300.0)}
+    assert got.truncated and kept == april | {(3, 30.0)}
