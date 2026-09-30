@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { HeaderSlotContext } from '../../app/HeaderSlot';
 import { ProjectPage } from './ProjectPage';
 import { sideKnowledge } from '../../test-knowledge';
+import { waitUntil } from '../../test-wait';
 
 const project = { id: 'p1', name: '게임 분석', description: '', role: 'owner' };
 const source = {
@@ -174,7 +175,7 @@ test('a question is asked once knowledge is active, and waits for its answer', a
   renderPage([source]);
 
   const box = await screen.findByLabelText('질문');
-  await vi.waitFor(() => expect(box).toBeEnabled());
+  await waitUntil(() => expect(box).toBeEnabled());
   await userEvent.type(box, '7월 매출{Enter}');
 
   expect(await screen.findByRole('article', { name: '7월 매출' })).toBeInTheDocument();
@@ -187,7 +188,7 @@ test('a question shows the moment it is sent, and the desk waits until data is o
   renderPage([source]);
 
   const box = await screen.findByLabelText('질문');
-  await vi.waitFor(() => expect(box).toBeEnabled());
+  await waitUntil(() => expect(box).toBeEnabled());
   await userEvent.type(box, '7월 매출{Enter}');
 
   // The API has not answered the send yet: the question is on the screen all the same.
@@ -199,12 +200,12 @@ test('a question shows the moment it is sent, and the desk waits until data is o
 
   release();
   // Read back from the conversation, it is the same card: its seconds go on counting.
-  await vi.waitFor(() =>
+  await waitUntil(() =>
     expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith('/c1/questions'))).toBe(
       true,
     ),
   );
-  await vi.waitFor(() => expect(screen.getByRole('article', { name: '7월 매출' })).toBe(card));
+  await waitUntil(() => expect(screen.getByRole('article', { name: '7월 매출' })).toBe(card));
 });
 
 test('without knowledge the question box explains why it is closed', async () => {
@@ -305,7 +306,7 @@ test('an unknown word is asked back; the answer serves the question, kept only w
   // Answered at once: the button goes, and the card says it is finding the answer.
   expect(screen.queryByRole('button', { name: '답하기' })).toBeNull();
   expect(screen.getByText('답을 찾는 중')).toBeInTheDocument();
-  await vi.waitFor(() => expect(replies).toEqual([{ option: 0, remember: true }]));
+  await waitUntil(() => expect(replies).toEqual([{ option: 0, remember: true }]));
 });
 
 test('a value the question left open is chosen for that question alone', async () => {
@@ -336,7 +337,7 @@ test('a value the question left open is chosen for that question alone', async (
   // A viewer answers their own question too.
   await userEvent.click(screen.getAllByRole('radio')[0]);
   await userEvent.click(screen.getByRole('button', { name: '답하기' }));
-  await vi.waitFor(() => expect(replies).toEqual([{ option: 0, remember: false }]));
+  await waitUntil(() => expect(replies).toEqual([{ option: 0, remember: false }]));
 });
 
 test('a window is part of the address: a link opens it, back closes it', async () => {
@@ -353,5 +354,5 @@ test('a window is part of the address: a link opens it, back closes it', async (
   expect(router.state.location.search).toBe('?open=documents');
   await act(() => router.navigate(-1));
   expect(router.state.location.search).toBe('');
-  await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await waitUntil(() => expect(screen.queryByRole('dialog')).toBeNull());
 });
