@@ -32,6 +32,7 @@ from knoria_core.documents.model import Document
 
 # The platform's limits, as the infra sets them (infra test: stacks.test.ts).
 WORKER_TIMEOUT_SECONDS = 900  # the AnalysisWorker Lambda: questions and comparisons
+API_TIMEOUT_SECONDS = 29  # the API Lambda: a request, as a knowledge change's decision
 PIPELINE_TIMEOUT_SECONDS = 7200  # every state machine: analysis, CSV import, documents
 
 QUESTION_DEADLINE = timedelta(seconds=WORKER_TIMEOUT_SECONDS) + timedelta(minutes=1)

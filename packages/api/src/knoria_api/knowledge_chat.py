@@ -17,7 +17,7 @@ from knoria_api.auth import CurrentPrincipal
 from knoria_api.change_store import ChangeRepository, ChangeSet, new_change_set
 from knoria_api.chat_store import ChatMessage, ChatProposal, ChatRepository, KnowledgeChat
 from knoria_api.knowledge import Knowledge
-from knoria_api.knowledge_changes import apply_sets, pending_set
+from knoria_api.knowledge_changes import applied_once, decided, pending_set, written
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.sources import Artifacts
 
@@ -134,8 +134,11 @@ def accept_proposal(
         return chat
     withdrawn = _withdrawn(changes, chat, proposal, principal.sub, role)
     change = _new_set(chat, proposal, principal.sub)
-    for decided in [*withdrawn, *([change] if change else [])]:
-        changes.put(decided)
+    with decided(changes, withdrawn) as claims:
+        for made in withdrawn:
+            written(changes, made, claims.pop(made.id))
+    if change:
+        changes.put(change)
     return _recorded(
         chats,
         chat,
@@ -170,13 +173,19 @@ def apply_proposal(
     waiting = [pending_set(changes, project_id, i) for i in proposal.applies]
     change = _new_set(chat, proposal, principal.sub)
     sets = [*waiting, *([change] if change else [])]
-    applied = (
-        apply_sets(request.app.state.graph_loader, knowledge, artifacts, sets, principal.sub)
-        if sets
-        else []
-    )
-    for decided in [*applied, *withdrawn]:
-        changes.put(decided)
+    # The waiting sets it applies and the ones it withdraws are held for this decision,
+    # as an apply or a discard holds them (knowledge_changes.decided).
+    with decided(changes, [*waiting, *withdrawn]) as claims:
+        applied = (
+            applied_once(request.app.state.graph_loader, knowledge, artifacts, sets, principal.sub)
+            if sets
+            else []
+        )
+        for made in [*applied, *withdrawn]:
+            if made.id in claims:
+                written(changes, made, claims.pop(made.id))
+            else:
+                changes.put(made)  # its own new set: no one else knew of it
     return _recorded(
         chats,
         chat,
