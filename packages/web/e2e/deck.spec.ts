@@ -202,7 +202,7 @@ test('what the QuerySpec passed on opens as where the questions went and what it
   await expect(item).toBeFocused();
 });
 
-test('a window opened while Knoria AI is open does not bring it over the window: it folds to its mark', async ({
+test('a window opened while Knoria AI is open does not bring it over the window, and closing it brings it back', async ({
   page,
 }) => {
   await showcase(page, id, { review: true });
@@ -212,15 +212,18 @@ test('a window opened while Knoria AI is open does not bring it over the window:
   await check.getByRole('button', { name: /^겹치는 검토 대기 제안/ }).click();
   const box = page.getByLabel('Knoria AI에게');
   await expect(box).toBeVisible();
+  await box.fill('keep this');
   await check.getByRole('button', { name: /^검토 대기 제안/ }).click();
   const dialog = page.getByRole('dialog', { name: '검토 대기 제안' });
   await expect(dialog).toBeVisible();
+  // Neither the steward nor its mark over the window, nothing of it to move out of the way.
   await expect(box).toBeHidden();
-  // Folded, it waits where it can be reached, inside the window, and opens when asked.
-  const mark = dialog.getByRole('button', { name: 'Knoria AI 펼치기' });
-  await expect(mark).toBeVisible();
-  await mark.click();
+  await expect(page.getByRole('button', { name: 'Knoria AI 펼치기' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  // Back as it was, what was being written kept, and within the screen.
   await expect(box).toBeVisible();
+  await expect(box).toHaveValue('keep this');
   const panel = await page.locator('.steward-dock').boundingBox();
   const view = page.viewportSize()!;
   expect(panel!.y + panel!.height).toBeLessThanOrEqual(view.height);
