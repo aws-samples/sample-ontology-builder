@@ -532,8 +532,7 @@ class QuestionRunner:
         snapshot = visible(snapshot, self.scopes(project_id, user))
         taught = [
             change
-            for pending in reversed(self.changes.list(project_id))
-            if pending.status == "pending" and pending.author == user
+            for pending in reversed(self.changes.pending_by(project_id, user))
             for change in pending.changes
             if isinstance(change, TermAdd)
         ]

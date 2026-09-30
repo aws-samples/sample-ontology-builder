@@ -308,6 +308,31 @@ def test_a_follow_up_is_read_with_the_conversation_so_far(client, project_id, as
     assert "결제 건수" in last[1]["content"][0]["text"]  # the earlier answer, summarized
 
 
+def test_a_question_reads_its_asker_s_waiting_words_alone_not_every_change_set(
+    client, project_id, as_user, model, monkeypatch
+):
+    """rel#8: a person's pending change sets are read by their own entry (pending_by),
+    not found among every change the project ever had."""
+    connected(client, project_id, as_user)
+    model.spec = CLARIFY
+    asked = ask(client, project_id, as_user("alice"), "하늘별 결제 건수").json()
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
+    client.post(
+        f"/projects/{project_id}/questions/{asked['id']}/reply",
+        json={"option": 0, "remember": True},
+        headers=as_user("alice"),
+    )
+    changes = client.app.state.question_runner.changes
+
+    def every(*_args, **_kwargs):
+        raise AssertionError("a question read more change sets than its asker's")
+
+    monkeypatch.setattr(changes, "history", every)
+    monkeypatch.setattr(changes, "pending", every)
+    ask(client, project_id, as_user("alice"), "하늘별 결제 건수")
+    assert "하늘별는 sales_txn" in str(model.calls[-1])
+
+
 def test_only_members_teach_words(client, project_id, as_user, model):
     connected(client, project_id, as_user)
     model.spec = CLARIFY
