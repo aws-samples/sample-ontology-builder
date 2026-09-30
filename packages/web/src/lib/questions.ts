@@ -199,6 +199,10 @@ export function sending(question: string, conversationId: string | null): Questi
   };
 }
 
+/** Still being answered: the question, or the Ontop reading compared with it. */
+export const isRunning = (question: Question) =>
+  question.status === 'running' || question.ontop?.status === 'running';
+
 const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
 
 export const questionsApi = {
@@ -208,6 +212,8 @@ export const questionsApi = {
     request<{ questions: Question[] }>(
       `${base(projectId)}/conversations/${encodeURIComponent(conversationId)}/questions`,
     ),
+  question: (projectId: string, questionId: string) =>
+    request<Question>(`${base(projectId)}/questions/${encodeURIComponent(questionId)}`),
   ask: (projectId: string, question: string, conversationId?: string) =>
     request<Question>(`${base(projectId)}/questions`, {
       method: 'POST',

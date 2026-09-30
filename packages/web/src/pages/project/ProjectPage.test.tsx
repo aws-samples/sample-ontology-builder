@@ -108,6 +108,8 @@ function renderPage(
         });
       }
       if (url.endsWith('/conversations/c1/questions')) return Response.json({ questions });
+      const one = /\/questions\/([\w-]+)$/.exec(url);
+      if (one && !init?.method) return Response.json(questions.find((q) => q.id === one[1]));
       if (url.endsWith('/questions') && init?.method === 'POST') {
         if (holdAsk) await holdAsk;
         const asked = JSON.parse(String(init.body)).question;
@@ -356,3 +358,31 @@ test('a window is part of the address: a link opens it, back closes it', async (
   expect(router.state.location.search).toBe('');
   await waitUntil(() => expect(screen.queryByRole('dialog')).toBeNull());
 });
+
+test('a running question alone is read again until it settles, not its whole conversation', async () => {
+  const running = {
+    id: 'q1',
+    question: '지난달 매출',
+    conversation_id: 'c1',
+    asked_at: new Date().toISOString(),
+    status: 'running',
+    step: 'query',
+    answer: null,
+    error: '',
+  } as unknown as Question;
+  const questions = [running];
+  renderPage([source], 'owner', questions);
+  const calls = () => vi.mocked(fetch).mock.calls.map(([url]) => String(url));
+  const read = (end: string) => calls().filter((url) => url.endsWith(end)).length;
+  await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
+  // By its words: the history list is a menu before web-a11y and buttons after it.
+  await userEvent.click(await screen.findByText('지난달 매출'));
+  await vi.waitUntil(() => read('/questions/q1') > 0, { timeout: 5000 });
+  questions[0] = { ...running, status: 'not_answerable', error: '모르는 표입니다.' } as Question;
+  expect(await screen.findByText('모르는 표입니다.', {}, { timeout: 5000 })).toBeInTheDocument();
+  // The conversation was read once, as it was opened; settled, the question is read no more.
+  expect(read('/conversations/c1/questions')).toBe(1);
+  const settled = read('/questions/q1');
+  await new Promise((wait) => setTimeout(wait, 2500));
+  expect(read('/questions/q1')).toBe(settled);
+}, 15_000);
