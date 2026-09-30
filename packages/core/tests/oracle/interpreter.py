@@ -2235,6 +2235,12 @@ def _derived_value(d, values, key, required, t_i, grain, series, covers, ctx, ze
 
 
 def _rank_key(value: Any, descending: bool) -> tuple:
+    """D11: a value's place in the ranking, NULL last. A day or an instant (a min or max
+    of a date) ranks by its time, not as a number."""
+    if isinstance(value, datetime):
+        value = value.timestamp()
+    elif isinstance(value, date):
+        value = float(value.toordinal())
     v = number(value)
     if v is None:
         return (1, 0.0)
@@ -2319,7 +2325,10 @@ def _cut(answer: Answer, spec: QuerySpec, dims: list[DimRead], t_i: int | None) 
             # The newest buckets; within the oldest bucket kept, the groups in their order
             # (the other keys ascending): a cut that is the same every time.
             others = [i for i in range(k) if i != t_i]
-            by_group = sorted(ranked, key=lambda r: [repr(r.values[i]) for i in others])
+            # By each key's value, NULL last (not as text: 9 before 10, a day before NULL).
+            by_group = sorted(
+                ranked, key=lambda r: [(r.values[i] is None, r.values[i] or 0) for i in others]
+            )
             by_time = sorted(
                 by_group, key=lambda r: (r.values[t_i] is not None, r.values[t_i]), reverse=True
             )
