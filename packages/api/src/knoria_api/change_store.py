@@ -18,6 +18,7 @@ from knoria_core.knowledge.model import STORED
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
 RUNS_AS = {
     "DynamoChangeRepository": ("api", "steward", "worker"),
+    "index_pending": ("operator",),  # knoria_ops index-pending
 }
 
 
@@ -94,6 +95,10 @@ class ChangeRepository(Protocol):
     def list(self, project_id: str) -> builtins.list[ChangeSet]:
         """Newest first."""
 
+    def pending_by(self, project_id: str, author: str) -> builtins.list[ChangeSet]:
+        """`author`'s change sets waiting for review, newest first: read alone, not found
+        among every change the project ever had."""
+
 
 class InMemoryChangeRepository:
     """The DynamoDB store's stand-in for tests, held to it by test_store_contract.py:
@@ -140,6 +145,9 @@ class InMemoryChangeRepository:
         mine = [c for (p, _), c in self._items.items() if p == project_id]
         return sorted(mine, key=lambda c: c.created_at, reverse=True)
 
+    def pending_by(self, project_id: str, author: str) -> builtins.list[ChangeSet]:
+        return [c for c in self.list(project_id) if c.status == "pending" and c.author == author]
+
 
 class DynamoChangeRepository:
     """PK PROJECT#{project}, SK CHANGE#{id}."""
@@ -150,14 +158,17 @@ class DynamoChangeRepository:
     def put(self, change: ChangeSet, claimed: str | None = None) -> None:
         # Its status beside the record, for a claim's condition to read; a claim is not
         # in the item written, so writing it lets the claim go.
-        request: dict[str, Any] = {
-            "Item": {
-                "PK": f"PROJECT#{change.project_id}",
-                "SK": f"CHANGE#{change.id}",
-                "change": change.model_dump_json(),
-                "status": change.status,
-            }
+        item: dict[str, Any] = {
+            "PK": f"PROJECT#{change.project_id}",
+            "SK": f"CHANGE#{change.id}",
+            "change": change.model_dump_json(),
+            "status": change.status,
         }
+        if change.status == "pending":
+            # In GSI1 while it waits, by its author (pending_by); the write that decides
+            # it writes the item without them, and it leaves the index.
+            item |= pending_key(change.project_id, change.author, change.id)
+        request: dict[str, Any] = {"Item": item}
         if claimed is not None:
             request["ConditionExpression"] = "claimed = :claimed"
             request["ExpressionAttributeValues"] = {":claimed": claimed}
@@ -216,6 +227,26 @@ class DynamoChangeRepository:
         ).get("Item")
         return ChangeSet.model_validate_json(item["change"], context=STORED) if item else None
 
+    def pending_by(self, project_id: str, author: str) -> builtins.list[ChangeSet]:
+        query: dict[str, Any] = {
+            "IndexName": "GSI1",
+            "KeyConditionExpression": Key("GSI1PK").eq(
+                pending_key(project_id, author, "")["GSI1PK"]
+            ),
+            "ScanIndexForward": False,
+        }
+        found: builtins.list[ChangeSet] = []
+        while True:
+            page = self._table.query(**query)
+            found += [
+                ChangeSet.model_validate_json(i["change"], context=STORED) for i in page["Items"]
+            ]
+            if "LastEvaluatedKey" not in page:
+                # The index is read a moment behind: what was decided since is not pending.
+                pending = [c for c in found if c.status == "pending"]
+                return sorted(pending, key=lambda c: c.created_at, reverse=True)
+            query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
     def list(self, project_id: str) -> builtins.list[ChangeSet]:
         query: dict[str, Any] = {
             "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
@@ -230,3 +261,52 @@ class DynamoChangeRepository:
             if "LastEvaluatedKey" not in page:
                 return sorted(found, key=lambda c: c.created_at, reverse=True)
             query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+
+def pending_key(project_id: str, author: str, change_id: str) -> dict[str, str]:
+    """A pending change set's entry in GSI1, beside the USER# entries a person's projects
+    are listed by (repository.py): PENDING#{project}#{author}, never a USER# key."""
+    return {"GSI1PK": f"PENDING#{project_id}#{author}", "GSI1SK": f"CHANGE#{change_id}"}
+
+
+def index_pending(table: Any, project_id: str, *, apply: bool) -> dict[str, int]:
+    """Each pending change set of the project written before pending ones were in GSI1
+    given its entry (pending_key): once, around the deploy that reads them by it, and
+    again at no cost. `apply` False only counts."""
+    query: dict[str, Any] = {
+        "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
+        & Key("SK").begins_with("CHANGE#"),
+        "ProjectionExpression": "SK, #status, #change, GSI1PK",
+        "ExpressionAttributeNames": {"#status": "status", "#change": "change"},
+    }
+    waiting: list[ChangeSet] = []
+    while True:
+        page = table.query(**query)
+        for item in page["Items"]:
+            change = ChangeSet.model_validate_json(item["change"], context=STORED)
+            if change.status == "pending" and "GSI1PK" not in item:
+                waiting.append(change)
+        if "LastEvaluatedKey" not in page:
+            break
+        query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+    indexed = 0
+    for change in waiting if apply else []:
+        entry = pending_key(change.project_id, change.author, change.id)
+        try:
+            table.update_item(
+                Key={"PK": f"PROJECT#{project_id}", "SK": f"CHANGE#{change.id}"},
+                UpdateExpression="SET GSI1PK = :pk, GSI1SK = :sk",
+                # Still pending as it was read (a decision since wrote it without).
+                ConditionExpression="contains(#change, :pending_json)",
+                ExpressionAttributeNames={"#change": "change"},
+                ExpressionAttributeValues={
+                    ":pk": entry["GSI1PK"],
+                    ":sk": entry["GSI1SK"],
+                    ":pending_json": '"status":"pending"',
+                },
+            )
+            indexed += 1
+        except ClientError as error:
+            if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+    return {"pending": indexed if apply else len(waiting)}

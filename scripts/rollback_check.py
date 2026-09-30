@@ -537,6 +537,18 @@ def _write() -> dict[str, Any]:
     discard_version(knowledge, PROJECT, 3, by=USER, reason="조인 회귀")
 
     notes = _notes()
+    # The conversation first: a question is written with the conversation holding it
+    # (conversation-read), which must be there.
+    DynamoConversationRepository(TABLE).put(
+        Conversation(
+            id=CONVERSATION,
+            project_id=PROJECT,
+            title="7월 매출",
+            created_by=USER,
+            created_at=AT,
+            updated_at=AT,
+        )
+    )
     questions = DynamoQuestionRepository(TABLE, artifacts)
     questions.put(
         Question(
@@ -581,16 +593,6 @@ def _write() -> dict[str, Any]:
                     ],
                 }
             ),
-        )
-    )
-    DynamoConversationRepository(TABLE).put(
-        Conversation(
-            id=CONVERSATION,
-            project_id=PROJECT,
-            title="7월 매출",
-            created_by=USER,
-            created_at=AT,
-            updated_at=AT,
         )
     )
     term = TermKnowledge(
@@ -945,6 +947,15 @@ def _lost(stored: str, read: Any, *, beside: str = "") -> str:
     return f"; drops on write-back: {', '.join(sorted(gone))}" if gone else ""
 
 
+def _item(project: str, sk: str) -> dict[str, Any]:
+    import boto3
+
+    found: dict[str, Any] = boto3.client("dynamodb").get_item(
+        TableName=TABLE, Key={"PK": {"S": f"PROJECT#{project}"}, "SK": {"S": sk}}
+    )["Item"]
+    return found
+
+
 def _stored(sk: str, attribute: str) -> str:
     import boto3
 
@@ -1044,7 +1055,14 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         repo = DynamoChangeRepository(TABLE)
         got = repo.list(PROJECT)
         assert len(got) == 1 and repo.get(PROJECT, got[0].id) is not None
-        return f"{len(got[0].changes)} changes"
+        # What of the item beside its body a write-back keeps (a pending set's GSI1
+        # entry): written by this release's put, as a change of a project of its own.
+        back = got[0].model_copy(update={"project_id": f"{PROJECT}-back"})
+        repo.put(back)
+        sk = f"CHANGE#{back.id}"
+        dropped = sorted(set(_item(PROJECT, sk)) - set(_item(back.project_id, sk)))
+        beside = f"; item attributes dropped on write-back: {', '.join(dropped)}" if dropped else ""
+        return f"{len(got[0].changes)} changes{beside}"
 
     def verified_query() -> str:
         repo = DynamoVerifiedRepository(TABLE)
