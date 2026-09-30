@@ -2327,7 +2327,12 @@ def _cut(answer: Answer, spec: QuerySpec, dims: list[DimRead], t_i: int | None) 
             others = [i for i in range(k) if i != t_i]
             # By each key's value, NULL last (not as text: 9 before 10, a day before NULL).
             by_group = sorted(
-                ranked, key=lambda r: [(r.values[i] is None, r.values[i] or 0) for i in others]
+                ranked,
+                # The 0 stands in for NULL only, beside another NULL (never a real value).
+                key=lambda r: [
+                    (r.values[i] is None, r.values[i] if r.values[i] is not None else 0)
+                    for i in others
+                ],
             )
             by_time = sorted(
                 by_group, key=lambda r: (r.values[t_i] is not None, r.values[t_i]), reverse=True
