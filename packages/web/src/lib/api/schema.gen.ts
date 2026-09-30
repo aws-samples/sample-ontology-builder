@@ -1205,6 +1205,11 @@ export interface components {
             knowledge_version: number;
             clarification?: components["schemas"]["Clarification"] | null;
             /**
+             * Parts
+             * @default []
+             */
+            parts: string[];
+            /**
              * Elapsed Ms
              * @default {}
              */
@@ -3773,6 +3778,12 @@ export interface components {
             assumed_terms: components["schemas"]["AssumedTerm"][];
             /** @description 모르는 말이 있어 되물어야 할 때. 이때 answerable=false */
             clarify?: components["schemas"]["Clarification"] | null;
+            /**
+             * Parts
+             * @description 서로 독립된 계산 둘 이상을 묻는 질문일 때만: 각각을 혼자 읽히는 질문으로 (원래 질문의 기간·대상·조건을 각 질문에 그대로). 이때 answerable=false, 다른 필드는 비운다
+             * @default []
+             */
+            parts: string[];
             /** @description 순서 있는 단계마다 도달한 대상 수 (앞 단계 뒤에 도달한 대상만). 있으면 measures·dimensions는 비운다 */
             funnel?: components["schemas"]["Funnel"] | null;
             /** @description 다른 테이블 행의 기간(시작~끝) 안에 든 행만, 그 행의 컬럼과 함께 (예: 이벤트 기간 중 매출을 이벤트 종류별로). dimensions·filters는 그 테이블 컬럼을 쓸 수 있다 */
@@ -4756,7 +4767,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "running" | "answered" | "needs_clarification" | "clarified" | "not_answerable" | "failed" | "chat";
+            status: "running" | "answered" | "needs_clarification" | "clarified" | "not_answerable" | "failed" | "chat" | "split";
             /**
              * Stage
              * @default
@@ -4791,6 +4802,16 @@ export interface components {
              * @default
              */
             verified_id: string;
+            /**
+             * Parts
+             * @default []
+             */
+            parts: string[];
+            /**
+             * Parent Id
+             * @default
+             */
+            parent_id: string;
         };
         /**
          * Question

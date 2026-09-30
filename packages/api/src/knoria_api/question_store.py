@@ -34,9 +34,17 @@ log = logging.getLogger(__name__)
 # it: stored at any size, rather than left running when its answer cannot be written.
 INLINE_MOST = 350_000
 
-# chat: not a question about the data (a greeting), replied to in words.
+# chat: not a question about the data (a greeting), replied to in words. split: asking
+# independent computations, answered as its parts (Question.parts), each on its own.
 QuestionStatus = Literal[
-    "running", "answered", "needs_clarification", "clarified", "not_answerable", "failed", "chat"
+    "running",
+    "answered",
+    "needs_clarification",
+    "clarified",
+    "not_answerable",
+    "failed",
+    "chat",
+    "split",
 ]
 
 
@@ -133,6 +141,11 @@ class Question(BaseModel):
     ontop: OntopRun | None = None
     # Confirmed right by an editor: the example it became.
     verified_id: str = ""
+    # A question split in parts (status split): the parts' ids, in order. A part: the
+    # question it was split from. A part is asked at its question's time, in its
+    # conversation, by its person: it reads that day and that history, and its scope.
+    parts: list[str] = []
+    parent_id: str = ""
 
 
 class QuestionRepository(Protocol):

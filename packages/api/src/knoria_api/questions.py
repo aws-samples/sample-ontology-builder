@@ -278,6 +278,9 @@ class QuestionRunner:
         if not self.project_open(question.project_id):
             log.info("question.project_deleted")  # deleted while it was answered
             return {"status": "skipped"}
+        parts = self._parts(finished) if finished.status == "split" else []
+        if parts:
+            finished = finished.model_copy(update={"parts": [p.id for p in parts]})
         try:
             self.questions.put(finished)
         except Exception as error:
@@ -291,7 +294,41 @@ class QuestionRunner:
                 }
             )
             self.questions.put(finished)
+            parts = []
+        self._answer_parts(parts)
         return {"status": finished.status}
+
+    def _parts(self, question: Question) -> list[Question]:
+        """The questions a split question asks, written before it (each held by the
+        conversation in the same write): asked at its time, in its conversation, by its
+        person."""
+        found = []
+        for text in question.answer.parts if question.answer else []:
+            part = Question(
+                id=_new_id("question"),
+                project_id=question.project_id,
+                conversation_id=question.conversation_id,
+                question=text,
+                asked_by=question.asked_by,
+                asked_at=question.asked_at,
+                status="running",
+                parent_id=question.id,
+            )
+            self.questions.put(part)
+            found.append(part)
+        return found
+
+    def _answer_parts(self, parts: list[Question]) -> None:
+        """Each part answered as a question of its own, at once (each within its own
+        deadline), in this worker: one fails alone."""
+        if not parts:
+            return
+        with ThreadPoolExecutor(max_workers=len(parts)) as pool:
+            list(
+                pool.map(
+                    lambda p: self.run({"project_id": p.project_id, "question_id": p.id}), parts
+                )
+            )
 
     def _answer(self, question: Question) -> Question:
         snapshot = self.snapshot(question.project_id, question.asked_by)
@@ -331,6 +368,9 @@ class QuestionRunner:
             later=self.later(question.project_id, scope, earlier),
             on_path=on_path,
             on_step=on_step,
+            # A part reads the day its question was asked on, and is not split again.
+            today=question.asked_at.astimezone(LOCAL_ZONE).date() if question.parent_id else None,
+            split=not question.parent_id,
         )
         # The question as the spec read it (its words, the instances it picked), whichever
         # path wrote the SQL: what the documents say is most wanted where the paths differ.
@@ -494,6 +534,7 @@ class QuestionRunner:
         today: date | None = None,
         engine: SpecEngine | None = None,
         pins: Pins | None = None,
+        split: bool = True,
     ) -> Answer:
         """`today`: the day relative dates count from; None: today where the users are.
         `engine`: who writes the spec; None: the deployment's (a replay gives one).
@@ -525,6 +566,7 @@ class QuestionRunner:
                 check=self.review,
                 plan=self.plan,
                 start_by=start_by,
+                split=split,
             )
 
         if not linking.needed(snapshot):
