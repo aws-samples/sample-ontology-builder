@@ -214,6 +214,7 @@ export default {
     openSources: 'ソースを見る',
     sources: 'ソース',
     toCheck: '確認すること',
+    foldCheck: '確認すること {{count}}',
   },
   review: {
     nothing: '今レビューするものはありません。',

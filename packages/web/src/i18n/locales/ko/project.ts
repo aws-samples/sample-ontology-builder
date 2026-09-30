@@ -211,6 +211,7 @@ export default {
     openSources: '소스 보기',
     sources: '소스',
     toCheck: '확인할 것',
+    foldCheck: '확인할 것 {{count}}',
   },
   review: {
     nothing: '지금 검토할 것이 없습니다.',

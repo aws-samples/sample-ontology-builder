@@ -528,7 +528,7 @@ export async function showcase(page: Page, projectId: string, { review = false }
       : r.fallback(),
   );
   await page.route(at('/knowledge/impact'), (r) => r.fulfill(json(impact)));
-  await page.route(at('/knowledge/recent'), (r) => r.fulfill(json({ since: 11, reached: [] })));
+  await page.route(at('/knowledge/recent**'), (r) => r.fulfill(json({ since: 11, reached: [] })));
   await page.route(at('/sources'), (r) =>
     r.request().method() === 'GET' ? r.fulfill(json({ sources: [source] })) : r.fallback(),
   );

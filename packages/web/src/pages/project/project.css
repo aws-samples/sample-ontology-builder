@@ -1536,6 +1536,17 @@
   opacity: 0.8;
 }
 
+/* Its name is one word, never broken to fit: the summary beside it gives way. */
+.answer-evidence-label {
+  flex: none;
+  font-weight: inherit;
+  white-space: nowrap;
+}
+
+.answer-evidence > button svg {
+  flex: none;
+}
+
 .answer-evidence > button svg {
   transition: transform 160ms;
 }

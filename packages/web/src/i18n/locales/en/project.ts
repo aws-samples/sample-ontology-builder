@@ -222,6 +222,7 @@ export default {
     openSources: 'Open the sources',
     sources: 'Sources',
     toCheck: 'To check',
+    foldCheck: '{{count}} to check',
   },
   review: {
     nothing: 'Nothing to review now.',

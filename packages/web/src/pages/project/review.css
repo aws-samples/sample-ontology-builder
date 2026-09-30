@@ -532,3 +532,52 @@
     position: static;
   }
 }
+
+/* A phone: a set's title has the line to itself, what it is and its withdrawing under it;
+   a proposal's answers go under what it says. */
+@media (width < 560px) {
+  .review-body,
+  .proposal-review {
+    padding-inline: 14px;
+  }
+
+  .review-set {
+    padding: 12px;
+  }
+
+  .review-set-head {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .review-set-head > :is(.review-overlap, .draft-button) {
+    grid-row: 2;
+    justify-self: start;
+  }
+
+  .review-set-head > .review-overlap {
+    grid-column: 3;
+  }
+
+  .review-set-head > .draft-button {
+    grid-column: 3;
+    justify-self: end;
+  }
+
+  .review-set-title strong {
+    white-space: normal;
+  }
+
+  .proposal-cards .item.proposal {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .proposal-cards .item.proposal > .proposal-actions {
+    flex-direction: row;
+    grid-row: auto;
+    grid-column: 1;
+    justify-content: flex-end;
+    padding: 6px 11px 0;
+  }
+}

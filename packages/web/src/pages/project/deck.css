@@ -240,6 +240,66 @@
 
 /* Inside a popover and a panel */
 
+/* Open everywhere but a phone: the fold is not there, and the cards are the deck's own. */
+.deck-fold {
+  display: none;
+}
+
+.deck-body {
+  display: contents;
+}
+
+@media (max-width: 680px) {
+  .knowledge-deck {
+    margin-top: 12px;
+  }
+
+  .deck-fold {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 12px 14px;
+    border: 1px solid rgb(var(--glass-edge-rgb) / 10%);
+    border-radius: var(--radius-md);
+    background: rgb(var(--glass-rgb) / 55%);
+    color: var(--ink);
+    text-align: left;
+    backdrop-filter: blur(14px);
+  }
+
+  .deck-fold > svg:first-child {
+    color: var(--link);
+  }
+
+  .deck-fold > span:not(.deck-count) {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--muted);
+    font-size: var(--text-xs);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .deck-fold .deck-count {
+    font-size: var(--text-2xs);
+  }
+
+  .deck-fold > svg:last-child {
+    color: var(--muted);
+    transition: transform var(--dur-base) var(--ease-out);
+  }
+
+  .deck-fold[aria-expanded='true'] > svg:last-child {
+    transform: rotate(180deg);
+  }
+
+  .knowledge-deck[data-folded] .deck-body {
+    display: none;
+  }
+}
+
 /* A short screen: the pictures give up height before anything scrolls. */
 @media (height < 820px) {
   .knowledge-deck {
