@@ -41,3 +41,19 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 5. 되돌린 뒤 다시 배포할 때도 3을 한 번 돌린다. 옛 릴리스의 대화 put은 `question_ids`를 지운다.
 
 `--apply`는 운영 데이터를 쓴다(대화마다 `question_ids`를 채운다). 배포 요청에는 이것을 데이터 옮겨 담기로 적고, 1의 건수를 함께 적는다.
+
+## CI: 원격을 만드는 날
+
+- **무엇을 돌리나:** `.github/workflows/ci.yml`과 `.gitlab-ci.yml`은 `mise run ci-setup`, `mise run ci`만 부른다. 정의는 `mise.toml` 한 곳에 있다.
+- **AWS 자격 증명은 두지 않는다.** 테스트는 네트워크 가드(루트 `conftest.py`) 아래에서 돈다.
+  - 배포, model-smoke, 배포된 릴리스를 상대로 한 rollback-check는 AWS가 필요하다. 이 셋은 OIDC(이 저장소를 신뢰하는 역할)를 만든 뒤에 붙인다.
+- **롤백 읽기 ref:** 저장소(GitHub) 또는 프로젝트(GitLab) 변수 `KNORIA_ROLLBACK_REF`에 릴리스 태그를 둔다(예: `release-4`).
+  - 태그는 push해야 CI의 clone에 있다. 두 파이프라인은 전체 이력을 받는다(GitHub `fetch-depth: 0`, GitLab `GIT_DEPTH: 0`).
+  - 변수가 없으면 이 단계는 건너뛰고 그렇다고 말한다.
+  - 릴리스를 배포할 때마다 태그를 새로 달고 변수를 옮긴다.
+- **건너뛴 테스트:** 모든 실행이 건너뛴 수를 이유별로 적는다.
+  - CI(`CI` 변수가 있을 때)에서는 `conftest.py`의 `CI_SKIPS`에 없는 이유로 건너뛴 테스트가 있으면 실패한다. 돌지 않아서 통과한 게이트를 막기 위해서다.
+  - 새 이유를 허락하려면 `CI_SKIPS`에 그 이유를 한 줄로 더한다.
+- **처음 돌린 날:** 두 파일은 원격이 없어 아직 돌지 않았다.
+  - `mise run ci`는 GitLab 작업의 이미지(digest 고정) 안에서 새 clone으로, 자격 증명 없이 리허설해 모두 통과했다(2026-09-30).
+  - 첫 실행이 실패하면 러너와 권한부터 본다.
