@@ -145,6 +145,7 @@ def _questions() -> QuestionRunner:
         ),
         verified=DynamoVerifiedRepository(settings.table_name),
         spec_engine=settings.spec_engine,
+        split_questions=settings.split_questions,
         plan=settings.plan,
         query_factory=capped_query(settings.question_scan_limit_bytes),
         scoped_query=(

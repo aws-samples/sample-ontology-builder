@@ -238,6 +238,9 @@ class QuestionRunner:
     review: bool = True
     # Who writes the QuerySpec (knoria_core.query.engines).
     spec_engine: str = DEFAULT_ENGINE
+    # Whether a question asking independent computations is answered as its parts
+    # (Settings.split_questions); off: it is not answered, its parts named.
+    split_questions: bool = False
     # The plan compiler beside phase 1: compiled and logged, answering the shapes it
     # switches (knoria_core.query.plan.shadow). Off: phase 1 alone.
     plan: PlanUse = OFF
@@ -370,7 +373,7 @@ class QuestionRunner:
             on_step=on_step,
             # A part reads the day its question was asked on, and is not split again.
             today=question.asked_at.astimezone(LOCAL_ZONE).date() if question.parent_id else None,
-            split=not question.parent_id,
+            split=self.split_questions and not question.parent_id,
         )
         # The question as the spec read it (its words, the instances it picked), whichever
         # path wrote the SQL: what the documents say is most wanted where the paths differ.
