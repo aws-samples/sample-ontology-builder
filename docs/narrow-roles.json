@@ -51,7 +51,6 @@
         "s3 DeleteObject"
       ],
       "knoria_api.document_store:DynamoDocumentRepository": [
-        "dynamodb PutItem",
         "dynamodb UpdateItem",
         "dynamodb DeleteItem"
       ],
