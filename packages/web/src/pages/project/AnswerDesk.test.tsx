@@ -233,3 +233,26 @@ test('copying the SQL says it was copied only once it was, and says so when it w
   expect(await screen.findByText('복사했습니다')).toBeInTheDocument();
   expect(writeText).toHaveBeenCalledTimes(2);
 });
+
+test('the basis is one strand from what was asked to what came out, only the steps the answer has', async () => {
+  render(
+    <AnswerDesk
+      answered={[question]}
+      picked={question}
+      snapshot={snapshot}
+      onPick={() => {}}
+      onAsk={() => {}}
+      onOpenKnowledge={() => {}}
+      open
+      onClose={() => {}}
+    />,
+  );
+  await userEvent.click(screen.getByRole('tab', { name: '근거' }));
+  const strand = screen.getByRole('list', { name: '이 답이 나온 길' });
+  const steps = within(strand)
+    .getAllByRole('listitem')
+    .map((li) => li.querySelector('.desk-strand-title')?.textContent);
+  expect(steps).toEqual(['지표', '테이블', '빼고 센 것', '기간', '기준', '결과']);
+  expect(within(strand).getByText('3행 × 2열')).toBeInTheDocument();
+  expect(screen.getByText('검증된 경로 · QuerySpec')).toBeInTheDocument();
+});

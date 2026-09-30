@@ -204,48 +204,62 @@ function BasisTab({
       .filter((c) => c.excludes_rows_when)
       .map((c) => `${c.label || c.name} = ${c.excludes_rows_when}`),
   );
-  const rows: [string, string[]][] = spec
-    ? [
-        [t('desk.basis.measures'), spec.measures.map((m) => m.label)],
-        [t('desk.basis.dimensions'), spec.dimensions.map((d) => d.label)],
-        [
-          t('desk.basis.filters'),
-          (spec.filters ?? []).map(
-            (f) => `${f.column} ${f.op} ${Array.isArray(f.value) ? f.value.join(', ') : f.value}`,
-          ),
-        ],
-        [t('desk.basis.period'), spec.period ? [`${spec.period.start} ~ ${spec.period.end}`] : []],
-        [t('desk.basis.tables'), tables.map((table) => table.label || table.name)],
-        [
-          t('desk.basis.terms'),
-          [
-            ...(spec.used_terms ?? []),
-            ...(spec.assumed_terms ?? []).map((a) => `${a.term} (${t('desk.basis.assumed')})`),
-          ],
-        ],
-        [t('desk.basis.rules'), rules],
-      ]
-    : [];
+  // How the answer came to be, as one strand from what was asked to what came out: only
+  // the steps it has, each with what it was.
+  const steps: { step: string; values: string[] }[] = [
+    {
+      step: 'terms',
+      values: [
+        ...(spec?.used_terms ?? []),
+        ...(spec?.assumed_terms ?? []).map((a) => `${a.term} (${t('desk.basis.assumed')})`),
+      ],
+    },
+    { step: 'measures', values: spec?.measures.map((m) => m.label) ?? [] },
+    { step: 'tables', values: tables.map((table) => table.label || table.name) },
+    {
+      step: 'filters',
+      values: (spec?.filters ?? []).map(
+        (f) => `${f.column} ${f.op} ${Array.isArray(f.value) ? f.value.join(', ') : f.value}`,
+      ),
+    },
+    { step: 'rules', values: rules },
+    { step: 'period', values: spec?.period ? [`${spec.period.start} ~ ${spec.period.end}`] : [] },
+    { step: 'dimensions', values: spec?.dimensions.map((d) => d.label) ?? [] },
+  ].filter((s) => s.values.length);
+  const single = answer.rows.length === 1 && answer.columns.length === 1;
+  const result = single
+    ? `${answer.columns[0]} ${cellText(answer.rows[0][0], answerColumns(answer, snapshot)[0], true)}`
+    : t('desk.basis.resultRows', { rows: answer.rows.length, columns: answer.columns.length });
+  const engine = answer.engine || 'queryspec';
   return (
     <div className="desk-basis">
-      {!spec ? (
-        <p className="desk-empty">{t('desk.basis.noSpec')}</p>
-      ) : (
-        <dl>
-          {rows
-            .filter(([, values]) => values.length)
-            .map(([title, values]) => (
-              <div key={title}>
-                <dt>{title}</dt>
-                <dd>
-                  {values.map((v) => (
-                    <span key={v}>{v}</span>
-                  ))}
-                </dd>
-              </div>
-            ))}
-        </dl>
-      )}
+      <p className="desk-basis-path">
+        <span>{t('desk.basis.path')}</span>
+        <strong data-engine={engine}>
+          {t(`basis.engine.${engine}` as never, { defaultValue: engine })}
+        </strong>
+      </p>
+      {!spec && <p className="desk-empty">{t('desk.basis.noSpec')}</p>}
+      <ol className="desk-strand" aria-label={t('desk.basis.strand')}>
+        {steps.map(({ step, values }, i) => (
+          <li key={step} style={{ ['--i' as string]: i }}>
+            <span className="desk-strand-node" aria-hidden="true" />
+            <span className="desk-strand-title">{t(`desk.basis.${step}` as never)}</span>
+            <span className="desk-strand-values">
+              {values.map((v) => (
+                <span key={v}>{v}</span>
+              ))}
+            </span>
+          </li>
+        ))}
+        <li className="desk-strand-result" style={{ ['--i' as string]: steps.length }}>
+          <span className="desk-strand-node" aria-hidden="true" />
+          <span className="desk-strand-title">{t('desk.basis.result')}</span>
+          <span className="desk-strand-values">
+            <strong>{result}</strong>
+          </span>
+        </li>
+      </ol>
       <button type="button" className="desk-flow" onClick={() => setFlow(true)}>
         <GitBranch size={14} aria-hidden="true" />
         {t('desk.basis.openFlow')}
