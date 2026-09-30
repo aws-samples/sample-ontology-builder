@@ -24,6 +24,7 @@ from knoria_core.query.intent import IntentError
 from knoria_core.query.notes import Note, note, texts
 from knoria_core.query.path import Fallthrough, Path, PathAnswer, parallel_types
 from knoria_core.query.plan.shadow import OFF, PlanUse, Shadow, digest, shapes_of, unplanned_field
+from knoria_core.query.read import Read, answer_read
 from knoria_core.query.review import read_of, review
 from knoria_core.query.settle import SenseReading, by_sense, settle
 from knoria_core.query.sparql import CONSTRUCT_MISSING, construct_refusal
@@ -66,6 +67,9 @@ class Answer(BaseModel):
     fallthrough: list[Fallthrough] = []
     # What the project's documents say about what the answer is about (from the graph).
     evidence: list[DocumentEvidence] = []
+    # What the answering path read (read.py); None: not recorded (an answer stored before
+    # it was, or one that did not answer).
+    read: Read | None = None
 
     @model_validator(mode="after")
     def _types_parallel(self) -> Self:
@@ -325,6 +329,7 @@ def _by_spec(
                 "column_types": column_types,
                 "rows": rendered,
                 "scanned_bytes": rows.scanned_bytes,
+                "read": answer_read(snapshot, shown, result.notes),
             }
         )
         if rendered and _all_empty(rendered, len(spec.measures)):
@@ -581,6 +586,7 @@ def answer(
                 "tokens": tokens,
                 "elapsed_ms": elapsed,
                 "scanned_bytes": got.scanned_bytes,
+                "read": got.read,
             }
         )
 
