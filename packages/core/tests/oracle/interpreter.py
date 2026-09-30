@@ -233,6 +233,13 @@ class Answer:
     candidates: list[Row] = field(default_factory=list)
     count_bounds: tuple[int, int] | None = None
     shape: str = ""
+    # With no period, what a time bucket's calendar covers (D9): the partitions'
+    # ("partitions"), the time column's measured first day to newest ("earliest_date"), or
+    # the first to the last bucket with rows ("rows"); "" when there is no calendar.
+    cover: str = ""
+    # More rows than shown: the rows kept are the newest buckets (D11), a cut said, never
+    # silent.
+    truncated: bool = False
 
 
 # ======================================================================================
@@ -817,10 +824,13 @@ def coverage_end(t: TableKnowledge) -> date | None:
 
 
 def coverage_start(t: TableKnowledge) -> date | None:
-    """D6: the first day the knowledge says the table holds (its first partition)."""
+    """D6: the first day the knowledge says the table holds: its first partition; with no
+    partition, its time column's measured first day (`earliest_date`, measured with its
+    newest; a knowledge before it has none)."""
     if t.temporal_partition_keys and t.earliest_partition.get(t.temporal_partition_keys[0]):
         return day(t.earliest_partition[t.temporal_partition_keys[0]])
-    return None
+    first = getattr(t, "earliest_date", None)
+    return day(first) if first else None
 
 
 def pinned_rows(
@@ -1991,6 +2001,7 @@ def aggregated_answer(ctx: Context) -> Answer:
         if t_i is not None
         else None
     )
+    calendar_cover = ""
     if spine:
         if ctx.period is not None:
             calendar = buckets(ctx.period.start, ctx.period.end, grain)
@@ -2006,6 +2017,10 @@ def aggregated_answer(ctx: Context) -> Answer:
             bounded = modern and all(starts) and all(ends)
             lo = min(starts) if bounded else (seen[0] if seen else None)
             hi = max(ends) if bounded else (seen[-1] if seen else None)
+            partitioned = all(data.table(f.table).temporal_partition_keys for f in everything)
+            calendar_cover = (
+                ("partitions" if partitioned else "earliest_date") if bounded else "rows"
+            )
             calendar = buckets(lo, hi, grain) if lo and hi else []
             wider = buckets(every[0], every[-1], grain) if every else []
             for w in wider:
@@ -2045,7 +2060,8 @@ def aggregated_answer(ctx: Context) -> Answer:
 
     rows = [Row(tuple(key) + tuple(values[key]), req) for key, req in keys.items()]
     labels = [d.label for d in spec.dimensions] + [m.label for m in spec.measures]
-    return _cut(Answer(labels, len(dims), rows, shape=shape), spec, dims, order_dim(dims))
+    answer = Answer(labels, len(dims), rows, shape=shape, cover=calendar_cover)
+    return _cut(answer, spec, dims, order_dim(dims))
 
 
 def _loosened(value: Any, raw: list) -> Any:
@@ -2298,9 +2314,16 @@ def _cut(answer: Answer, spec: QuerySpec, dims: list[DimRead], t_i: int | None) 
         hi = len((ranked + optional)[start:stop])
         rows = chosen
     elif len(ranked) > limit:
+        answer.truncated = True
         if t_i is not None:
-            by_time = sorted(ranked, key=lambda r: (r.values[t_i] is None, r.values[t_i]))
-            rows = by_time[-limit:]
+            # The newest buckets; within the oldest bucket kept, the groups in their order
+            # (the other keys ascending): a cut that is the same every time.
+            others = [i for i in range(k) if i != t_i]
+            by_group = sorted(ranked, key=lambda r: [repr(r.values[i]) for i in others])
+            by_time = sorted(
+                by_group, key=lambda r: (r.values[t_i] is not None, r.values[t_i]), reverse=True
+            )
+            rows = by_time[:limit]
         else:
             rows = ranked[:limit]
             if _rank_key(ranked[limit - 1].values[k], descending) == _rank_key(
