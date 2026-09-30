@@ -75,6 +75,9 @@
       "knoria_api.project_deletion:S3Prefixes": [
         "s3 DeleteObjects",
         "s3 ListObjectVersions"
+      ],
+      "knoria_api.question_store:DynamoQuestionRepository": [
+        "dynamodb TransactWriteItems"
       ]
     },
     "own": [

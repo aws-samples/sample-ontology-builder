@@ -23,6 +23,7 @@ from knoria_core.query.path import parallel_types
 RUNS_AS = {
     "DynamoConversationRepository": ("api",),
     "DynamoQuestionRepository": ("api", "steward", "worker"),
+    "hold_in_conversations": ("operator",),  # knoria_ops hold-conversations
 }
 
 
