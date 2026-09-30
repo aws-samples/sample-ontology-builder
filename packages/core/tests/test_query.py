@@ -2927,7 +2927,7 @@ def test_one_figure_defined_on_several_tables_is_listed_alike_with_each_tables_r
     assert found["dw.sales.payers"]["table_role"] == "event"
 
 
-def test_a_column_s_values_are_shown_where_they_name_a_category():
+def test_a_column_s_values_are_shown_where_they_name_a_category_or_a_key():
     from knoria_core.query.intent import catalog
 
     kinds = {
@@ -2949,7 +2949,7 @@ def test_a_column_s_values_are_shown_where_they_name_a_category():
     )
     [shown] = catalog(SNAPSHOT.model_copy(update={"tables": [table], "metrics": []}))["tables"]
     with_values = {c["name"] for c in shown["columns"] if "values" in c}
-    assert with_values == {"game_cd", "channel"}
+    assert with_values == {"game_cd", "channel", "guid"}
 
 
 def test_an_aggregate_that_is_a_published_metric_is_read_as_that_metric():
