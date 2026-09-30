@@ -29,6 +29,7 @@ import { ConversationMenu } from './ConversationMenu';
 import { CsvUploadDialog } from './CsvUploadDialog';
 import { FallthroughDialog } from './FallthroughDialog';
 import { StartPath, type StartWith } from './StartPath';
+import { OverlapReview } from './OverlapReview';
 import { PendingReview } from './PendingReview';
 import { ProposalReview } from './ProposalReview';
 import { KnowledgePanel, summaries } from './KnowledgePanel';
@@ -468,7 +469,7 @@ export function ProjectPage() {
     enabled: canImprove,
   });
   const [passedOnOpen, setPassedOnOpen] = useState(false);
-  const [reviewing, setReviewing] = useState<'pending' | 'proposals' | null>(null);
+  const [reviewing, setReviewing] = useState<'pending' | 'proposals' | 'overlaps' | null>(null);
   const changes = useQuery({
     queryKey: keys.knowledge.changes(projectId),
     queryFn: () => knowledgeApi.changes(projectId),
@@ -546,6 +547,7 @@ export function ProjectPage() {
             onOpenPassedOn={() => setPassedOnOpen(true)}
             onOpenPending={() => setReviewing('pending')}
             onOpenProposals={() => setReviewing('proposals')}
+            onOpenOverlaps={() => setReviewing('overlaps')}
             tracing={tracing}
           />
           <Questions
@@ -603,6 +605,12 @@ export function ProjectPage() {
           snapshot={knowledge.data?.snapshot}
           canApply={canImprove}
           open={reviewing === 'pending'}
+          onClose={() => setReviewing(null)}
+        />
+        <OverlapReview
+          projectId={projectId}
+          snapshot={knowledge.data?.snapshot}
+          open={reviewing === 'overlaps'}
           onClose={() => setReviewing(null)}
         />
         <ProposalReview

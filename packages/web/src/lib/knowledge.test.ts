@@ -1,5 +1,8 @@
 import {
   changeFamily,
+  overlapGroups,
+  overlapSubject,
+  type ChangeSet,
   changeTables,
   describeChange,
   proposalAnswer,
@@ -240,4 +243,32 @@ describe('reviewing what waits', () => {
     expect(family({ kind: 'column.update', label: 'x' })).toBe('shape');
     expect(family({ kind: 'join.remove' })).toBe('shape');
   });
+});
+
+test('sets that speak of one thing are gathered by it, said the same or not, and named in words', () => {
+  const set = (id: string, changes: object[]) => ({ id, changes }) as unknown as ChangeSet;
+  const exclude = { kind: 'exclusion.set', table: 'db.orders', column: 'channel', value: 'test' };
+  const groups = overlapGroups([
+    set('a', [exclude, { kind: 'term.update', term: 'VIP', meaning: 'gold' }]),
+    set('b', [exclude]),
+    set('c', [{ kind: 'term.update', term: 'VIP', meaning: 'gold and silver' }]),
+    set('d', [{ kind: 'term.remove', term: 'churn' }]),
+  ]);
+  expect(groups.map((g) => [g.key, g.entries.map((e) => e.set.id), g.same])).toEqual([
+    ['column:db.orders.channel', ['a', 'b'], true],
+    ['term:VIP', ['a', 'c'], false],
+  ]);
+  const snapshot = {
+    tables: [
+      {
+        id: 'db.orders',
+        name: 'orders',
+        label: 'Orders',
+        columns: [{ name: 'channel', label: 'Channel' }],
+      },
+    ],
+    metrics: [],
+  } as unknown as KnowledgeSnapshot;
+  expect(overlapSubject('column:db.orders.channel', snapshot)).toMatch(/^컬럼 Orders · Channel/);
+  expect(overlapSubject('term:VIP', snapshot)).toBe('용어 VIP');
 });

@@ -400,19 +400,68 @@ function changeKey(change: Change): string {
   }
 }
 
-/** Waiting change sets that say something another waiting set also says. */
-export function overlapping(pending: ChangeSet[]): ChangeSet[] {
-  const seen = new Map<string, Set<string>>();
+/** What two or more waiting change sets each say about one thing. */
+export type Overlap = {
+  /** The thing, as `kind:id` (a column, a metric, a term …). */
+  key: string;
+  /** Each set's change about it, in the order the sets wait. */
+  entries: { set: ChangeSet; change: Change }[];
+  /** Whether they all say the same. */
+  same: boolean;
+};
+
+/** The things more than one waiting change set says something about. */
+export function overlapGroups(pending: ChangeSet[]): Overlap[] {
+  const about = new Map<string, { set: ChangeSet; change: Change }[]>();
   for (const set of pending) {
     for (const change of set.changes) {
       const key = changeKey(change);
-      seen.set(key, (seen.get(key) ?? new Set()).add(set.id));
+      about.set(key, [...(about.get(key) ?? []), { set, change }]);
     }
   }
-  const shared = new Set(
-    [...seen.values()].filter((ids) => ids.size > 1).flatMap((ids) => [...ids]),
-  );
+  return [...about]
+    .filter(([, entries]) => new Set(entries.map((e) => e.set.id)).size > 1)
+    .map(([key, entries]) => ({
+      key,
+      entries,
+      same: entries.every((e) => JSON.stringify(e.change) === JSON.stringify(entries[0].change)),
+    }));
+}
+
+/** Waiting change sets that say something another waiting set also says. */
+export function overlapping(pending: ChangeSet[]): ChangeSet[] {
+  const shared = new Set(overlapGroups(pending).flatMap((o) => o.entries.map((e) => e.set.id)));
   return pending.filter((set) => shared.has(set.id));
+}
+
+/** The thing an overlap is about, in words: its kind and its name in the knowledge. */
+export function overlapSubject(key: string, snapshot: KnowledgeSnapshot): string {
+  const at = key.indexOf(':');
+  const kind = key.slice(0, at);
+  const id = key.slice(at + 1);
+  const table = (tableId: string) => {
+    const found = snapshot.tables.find((t) => t.id === tableId);
+    return found ? tableTitle(found) : tableId;
+  };
+  const name = (() => {
+    switch (kind) {
+      case 'column': {
+        const dot = id.lastIndexOf('.');
+        const tableId = id.slice(0, dot);
+        const found = snapshot.tables.find((t) => t.id === tableId);
+        return `${table(tableId)} · ${columnName(found, id.slice(dot + 1))}`;
+      }
+      case 'metric':
+        return snapshot.metrics.find((m) => m.id === id)?.label ?? id;
+      case 'table':
+        return table(id);
+      case 'concept':
+        return snapshot.concepts?.find((c) => c.name === id)?.label ?? id;
+      default:
+        return id;
+    }
+  })();
+  return `${i18n.t(`knowledge:impact.kind.${kind as Reached['kind']}`, { defaultValue: kind })} ${name}`;
 }
 
 export const knowledgeApi = {

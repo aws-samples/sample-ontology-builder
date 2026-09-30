@@ -259,6 +259,16 @@ export default {
       caption: 'ナレッジができたらここで質問します。知らない言葉は聞き返して学びます。',
     },
   },
+  overlap: {
+    summary:
+      '同じものについて述べる保留中の提案が {{places}} か所にあります (提案 {{sets}} 件)。同じ内容なら一緒に適用でき、異なるなら一つだけ残して他を取り消してください。',
+    same: '{{count}} 件が同じ内容',
+    differ: '{{count}} 件が異なる',
+    more: 'この提案の他の変更 {{count}} 件も一緒に取り消されます',
+    withdraw: '{{title}} の提案を取り消す',
+    ask: 'Knoria AI で一つにまとめる',
+    none: '重なる保留中の提案はありません。',
+  },
   page: {
     exampleLastMonth: '先月の{{metric}}',
     exampleDaily: '直近7日間の日別{{metric}}',

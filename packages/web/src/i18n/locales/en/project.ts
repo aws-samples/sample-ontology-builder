@@ -272,6 +272,16 @@ export default {
       caption: 'With knowledge, ask here; a word it does not know it asks back and learns.',
     },
   },
+  overlap: {
+    summary:
+      'Waiting proposals say something about the same thing in {{places}} places ({{sets}} proposals). Where they say the same, they can be applied together; where they differ, keep one and withdraw the others.',
+    same: '{{count}} say the same',
+    differ: '{{count}} differ',
+    more: 'Its {{count}} other changes are withdrawn with it',
+    withdraw: 'Withdraw {{title}}',
+    ask: 'Gather them into one with Knoria AI',
+    none: 'No waiting proposals overlap.',
+  },
   page: {
     exampleLastMonth: '{{metric}} last month',
     exampleDaily: 'Daily {{metric}} over the last 7 days',

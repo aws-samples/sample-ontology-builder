@@ -143,7 +143,7 @@ test('the change sets waiting open in their own window, where pointing at one li
   await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog', { name: '검토 대기 제안' });
   await expect(dialog.getByText('Revenue as the finance team counts it')).toBeVisible();
-  await expect(dialog.getByText('다른 제안과 겹침')).toHaveCount(2);
+  await expect(dialog.getByText('다른 제안과 겹침')).toHaveCount(4);
   const glance = dialog.locator('.graph-glance');
   // Pointed at, a set lights only the tables it reaches.
   await dialog.getByText('Repeat buyer', { exact: true }).hover();
@@ -206,10 +206,10 @@ test('a window opened while Knoria AI is open does not bring it over the window,
   page,
 }) => {
   await showcase(page, id, { review: true });
-  await page.goto(`/projects/${id}`);
+  await page.goto(`/projects/${id}?conversation=c1`);
   const check = page.getByRole('region', { name: /확인할 것/ });
-  // Opened by asking: the overlapping proposals are the steward's to gather.
-  await check.getByRole('button', { name: /^겹치는 검토 대기 제안/ }).click();
+  // Opened on the page, from an answer.
+  await page.getByRole('button', { name: 'Knoria AI' }).first().click();
   const box = page.getByLabel('Knoria AI에게');
   await expect(box).toBeVisible();
   await box.fill('keep this');
@@ -228,4 +228,34 @@ test('a window opened while Knoria AI is open does not bring it over the window,
   const view = page.viewportSize()!;
   expect(panel!.y + panel!.height).toBeLessThanOrEqual(view.height);
   expect(panel!.x + panel!.width).toBeLessThanOrEqual(view.width);
+});
+
+test('waiting proposals that speak of the same thing are laid side by side, and one can be withdrawn there', async ({
+  page,
+}) => {
+  const withdrawn: string[] = [];
+  await showcase(page, id, { review: true });
+  await page.route(`**/api/projects/${id}/knowledge/changes/*/discard`, (r) => {
+    withdrawn.push(r.request().url());
+    return r.fulfill({ json: {} });
+  });
+  await page.goto(`/projects/${id}`);
+  await page
+    .getByRole('region', { name: /확인할 것/ })
+    .getByRole('button', { name: /^겹치는 검토 대기 제안/ })
+    .click();
+  const dialog = page.getByRole('dialog', { name: '겹치는 검토 대기 제안' });
+  const group = dialog.getByRole('listitem').filter({ hasText: '2건이 같은 내용' });
+  await expect(group).toContainText('Orders · Channel');
+  // Withdrawing a set that changes more says so first.
+  await expect(group.getByText('이 제안의 다른 변경 2건도 함께 취소됩니다')).toBeVisible();
+  // Where they say different things, it says so.
+  await expect(dialog.getByRole('listitem').filter({ hasText: '2건이 서로 다름' })).toContainText(
+    '용어 VIP',
+  );
+  expect(await seriousIn(page, '.review-dialog')).toEqual([]);
+  await group.getByRole('button', { name: 'Leave test orders out 제안 취소' }).click();
+  await expect
+    .poll(() => withdrawn)
+    .toEqual([expect.stringContaining('/knowledge/changes/cs3/discard')]);
 });

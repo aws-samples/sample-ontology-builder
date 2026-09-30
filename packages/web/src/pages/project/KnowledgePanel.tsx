@@ -29,7 +29,6 @@ import { useSpecular } from '../../components/Glass';
 import { GraphGlance } from './GraphGlance';
 import { GrowthStrands } from './GrowthStrands';
 import './deck.css';
-import { useSteward } from './StewardDock';
 
 /** The kinds of source: where the knowledge comes from. */
 export type SourceKind = 'databases' | 'documents' | 'apis';
@@ -106,6 +105,7 @@ export function KnowledgePanel({
   onOpenPassedOn,
   onOpenPending,
   onOpenProposals,
+  onOpenOverlaps,
   tracing = null,
 }: {
   snapshot: KnowledgeSnapshot | undefined;
@@ -127,13 +127,14 @@ export function KnowledgePanel({
   onOpenPending: () => void;
   /** Opens what the analysis proposes, to review it. */
   onOpenProposals: () => void;
+  /** Opens the waiting sets that speak of the same thing, side by side. */
+  onOpenOverlaps: () => void;
   /** Tables an answer being looked at was counted from: lit in the graph at a glance. */
   tracing?: Set<string> | null;
 }) {
   const { t } = useTranslation('project');
   const [unfolded, setUnfolded] = useState(false);
   const bodyId = useId();
-  const openSteward = useSteward();
   const specular = useSpecular<HTMLButtonElement>();
   const graph = snapshot ? conceptGraph(snapshot, snapshot.tables) : undefined;
   const pending = changes.filter((c) => c.status === 'pending').length;
@@ -169,7 +170,7 @@ export function KnowledgePanel({
           {
             label: t('panel.repeated'),
             count: repeated,
-            open: () => openSteward({ seed: t('panel.repeatedSeed') }),
+            open: onOpenOverlaps,
           },
         ]
       : []),

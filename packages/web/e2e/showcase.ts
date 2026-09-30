@@ -447,6 +447,9 @@ export const showcaseChanges = [
     },
     { kind: 'table.update', table: 'shop.customers', description: 'One row per account' },
   ]),
+  waiting('cs5', 'VIP is the gold tier alone', 'jun', 'conversation:c2', 8, [
+    { kind: 'term.update', term: 'VIP', meaning: 'Customers of the gold tier alone' },
+  ]),
 ];
 
 const example = (id: string, question: string, engine: string, reason = '') => ({
