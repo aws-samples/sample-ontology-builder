@@ -10,7 +10,6 @@ from knoria_core.query.plan.nodes import (
     Derive,
     Limit,
     Project,
-    Rows,
     Scan,
     Sort,
     TimedAgg,
@@ -32,8 +31,8 @@ def window_over_an_aggregate(grouped: Aggregate) -> Window:
     return Window(input=grouped, figures=())  # refused: arg-type
 
 
-def window_over_the_rows_of_a_calendar(rows: Rows) -> Window:
-    return Window(input=rows, figures=())  # refused: arg-type
+def window_over_the_figures_of_a_calendar_s_rows(derived: Derive) -> Window:
+    return Window(input=derived, figures=())  # refused: arg-type
 
 
 def calendar_of_an_aggregate(grouped: Aggregate) -> TimeSpine:

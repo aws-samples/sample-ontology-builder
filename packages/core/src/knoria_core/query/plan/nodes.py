@@ -503,10 +503,19 @@ class TotalOrder:
 class Sort(Part):
     input: Plan
     keys: TotalOrder
+    # Over a Limit: the row it read beyond those an answer shows is put first, where the
+    # answer cuts it (sqltree.cut_first).
+    beyond_first: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.keys, TotalOrder):
             _refuse(self, "a sort's keys are a TotalOrder")
+        if self.beyond_first and not (
+            isinstance(self.input, Limit)
+            and not self.input.offset
+            and not any(k.among for k in (*self.keys.keys, *self.input.input.keys.keys))
+        ):
+            _refuse(self, "the row read beyond is put first over a plain limit only")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -653,6 +662,9 @@ class TimeSpine(Part):
     groups: tuple[str, ...]
     figures: tuple[SpineFigure, ...]
     question_start: date | None = None
+    # The tables whose first day was never measured: the calendar is the question's
+    # period, or the rows', said (period.spine_from_rows).
+    unmeasured: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.input, Combine | Meet) and not is_part(self.input):
@@ -744,19 +756,6 @@ def _answers_only(node: object, what: Part) -> None:
         below = getattr(below, "input", None)
     if isinstance(below, TimeSpine) and below.read_back:
         _refuse(what, "the answer's figures read the question's buckets only (Trim first)")
-
-
-@dataclass(frozen=True, kw_only=True)
-class Rows(Part):
-    """The calendar's buckets the question's rows hold: without fill, a calendar is for
-    computing only and adds no row (F3)."""
-
-    input: SpineAligned
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.input, _SPINE_ALIGNED):
-            _refuse(self, "the rows of a calendar")
-        _answers_only(self.input, self)
 
 
 DeriveOp = Literal["difference", "sum", "ratio", "change_rate", "share"]
@@ -875,10 +874,8 @@ class Funnel(Part):
                 _refuse(self, "a step repeats a step before it")
 
 
-Relation = (
-    Project | Combine | Meet | TimeSpine | Window | Trim | Rows | Derive | Rank | Keep | Funnel
-)
-_RELATIONS = (Project, Combine, Meet, TimeSpine, Window, Trim, Rows, Derive, Rank, Keep, Funnel)
+Relation = Project | Combine | Meet | TimeSpine | Window | Trim | Derive | Rank | Keep | Funnel
+_RELATIONS = (Project, Combine, Meet, TimeSpine, Window, Trim, Derive, Rank, Keep, Funnel)
 
 Plan = (
     Scan
@@ -895,7 +892,6 @@ Plan = (
     | TimeSpine
     | Window
     | Trim
-    | Rows
     | Derive
     | Rank
     | Keep

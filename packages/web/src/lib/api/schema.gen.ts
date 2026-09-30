@@ -4429,6 +4429,8 @@ export interface components {
             partition_bytes?: number | null;
             /** Newest Date */
             newest_date?: string | null;
+            /** Earliest Date */
+            earliest_date?: string | null;
             /** Columns */
             columns: components["schemas"]["ColumnKnowledge"][];
             /**

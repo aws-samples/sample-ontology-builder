@@ -258,3 +258,47 @@ def test_ontop_is_told_a_join_key_is_unique_only_when_measured_on_the_whole_pare
     # A child row in twenty without a parent: a key, but no foreign key.
     unique, foreign = told(join(coverage=0.95, parent_unique=True))
     assert unique and not foreign
+
+
+def test_a_calendar_spans_the_period_where_the_data_covers_it_both_compilers_alike():
+    from datetime import date
+
+    from knoria_core.knowledge.model import ColumnKnowledge, TableKnowledge
+    from knoria_core.knowledge.sql import spine_range
+
+    def made(**update):
+        return TableKnowledge(
+            id="d.t",
+            source_id="s",
+            database="d",
+            name="t",
+            columns=[ColumnKnowledge(name="day", type="date", role="time")],
+            **update,
+        )
+
+    july = (date(2026, 7, 1), date(2026, 7, 31))
+    dated = made(
+        temporal_partition_keys=["base_dt"],
+        earliest_partition={"base_dt": "2026-07-15"},
+        latest_partition={"base_dt": "20260729"},
+    )
+    assert spine_range([dated], july) == spine_range([dated], july)  # one answer
+    # A period is its calendar as asked: what the data does not cover is a row of no
+    # value with its note (the ruling of 2026-09-30), not taken off.
+    got = spine_range([dated], july)
+    assert (got.start, got.end, got.measured) == (date(2026, 7, 1), date(2026, 7, 31), True)
+    # No period: the whole cover.
+    whole = spine_range([dated], None)
+    assert (whole.start, whole.end) == (date(2026, 7, 15), date(2026, 7, 29))
+    # A table with no dated partition: its time column's oldest and newest days.
+    measured = made(earliest_date="2026-06-02", newest_date="2026-07-20")
+    both = spine_range([measured], None)
+    assert (both.start, both.end, both.measured) == (date(2026, 6, 2), date(2026, 7, 20), True)
+    # Its first day never measured: the period's start, said (period.spine_from_rows).
+    unmeasured = made(newest_date="2026-07-20")
+    open_start = spine_range([unmeasured], july)
+    assert (open_start.start, open_start.measured) == (date(2026, 7, 1), False)
+    assert spine_range([unmeasured], None).start is None  # the rows' own
+    # Two tables: the cover of either.
+    many = spine_range([dated, measured], None)
+    assert (many.start, many.end) == (date(2026, 6, 2), date(2026, 7, 29))
