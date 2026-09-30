@@ -530,6 +530,8 @@ ACTIONS = {
     "csv_finalize": lambda: _csv_import().finalize,
     "csv_fail": lambda: _csv_import().fail,
     "document_prepare": lambda: _documents().prepare,
+    "document_read_page": lambda: _documents().read_page,
+    "document_batches": lambda: _documents().batches,
     "document_extract": lambda: _documents().extract,
     "document_extract_failed": lambda: _documents().extract_failed,
     "document_publish": lambda: _documents().publish,
