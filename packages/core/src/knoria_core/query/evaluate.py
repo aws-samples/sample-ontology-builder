@@ -107,7 +107,8 @@ _TIMESTAMP = re.compile(r"(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.(\d+))?
 class Kind:
     """How a column's values compare: int exactly, decimal at its scale, float within the
     tolerance, date as a day, timestamp as an instant, text exactly; day_or_month (a DATE
-    against text) as the day, a month read as its first day. `inferred`: from
+    against text) as the day, a month read as its first day; day_or_instant (a DATE against
+    a TIMESTAMP) as the day when the time is midnight, else as the instant. `inferred`: from
     the values, the engine did not say."""
 
     name: str
@@ -179,6 +180,10 @@ def _key(kind: Kind, value: str | None) -> object:
         if match := _MONTH.fullmatch(text):
             return f"{match[1]}-{match[2]}-01"
         return ("text", text)
+    if kind.name == "day_or_instant":
+        if match := _DAY.fullmatch(text):
+            return "-".join(match.groups())
+        kind = Kind("timestamp")
     if kind.name == "timestamp":
         match = _TIMESTAMP.fullmatch(text)
         if not match:
@@ -212,6 +217,10 @@ def _compatible(gold: Kind, answer: Kind) -> Kind | None:
         if "float" in (gold.name, answer.name):
             return Kind("float", inferred=gold.inferred or answer.inferred)
         return gold
+    if {gold.name, answer.name} == {"date", "timestamp"}:
+        # A DATE beside a TIMESTAMP: a day is that day at midnight (a month keyed by
+        # DATE_TRUNC over a timestamp against the same over a date).
+        return Kind("day_or_instant", inferred=gold.inferred or answer.inferred)
     if {gold.name, answer.name} == {"date", "text"}:
         # A DATE beside text: a day written as text is that day, a month (2026-07) the
         # first day of it, which a monthly bucket is keyed by as a DATE.
