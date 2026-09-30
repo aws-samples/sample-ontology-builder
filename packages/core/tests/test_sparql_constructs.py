@@ -54,3 +54,17 @@ def test_a_question_that_asks_no_such_figure_or_was_not_read_is_not_checked():
     assert missing_constructs(spec(), PLAIN) == []
     assert missing_constructs(spec(derive="share"), PLAIN) == []
     assert missing_constructs(None, PLAIN) == []
+
+
+WIDE = """SELECT (COUNT(DISTINCT ?p) AS ?yes) (COUNT(DISTINCT ?q) AS ?no) WHERE {
+  ?p <urn:x:id> ?i . OPTIONAL { ?q <urn:x:id> ?i } }"""
+
+
+def test_a_breakdown_answered_in_one_row_is_refused_and_one_grouped_is_not():
+    split = spec()  # by month
+    assert missing_constructs(split, WIDE) == ["breakdown"]
+    assert missing_constructs(split, PLAIN) == []
+    total = QuerySpec(
+        answerable=True, measures=[Measure(table=T, column="amt", aggregation="sum", label="매출")]
+    )
+    assert missing_constructs(total, WIDE) == []
