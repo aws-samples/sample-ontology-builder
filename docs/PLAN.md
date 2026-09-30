@@ -8,7 +8,7 @@ DB·문서·API를 하나의 온톨로지로 연결하고, 질문을 근거 있�
 | 항목 | 결정 |
 | --- | --- |
 | 저장소 | `~/PrototypingProjects/knoria`, pnpm workspace + mise tasks (Nx 없음) |
-| AWS | profile `customer_01`, account 111122223333, `ap-northeast-2`, 스택 접두어 `Knoria-` |
+| AWS | profile은 `~/.config/knoria/aws.env`(AWS_PROFILE, 저장소 밖), account 111122223333, `ap-northeast-2`, 스택 접두어 `Knoria-` |
 | UI | 기존 platform/web 디자인(다크 테마)만 가져와 새로 구현. React + Vite, 스타일은 CSS + 디자인 토큰(`styles/tokens.css`) |
 | 로컬 실행 | `mise run frontend` (http://localhost:4400), `mise run backend` (http://localhost:8400), `mise run dev` (둘 다) |
 | 백엔드 | Python (API·분석·질의), TypeScript (CDK·UI) |
@@ -93,7 +93,7 @@ DB·문서·API를 하나의 온톨로지로 연결하고, 질문을 근거 있�
 | 단계 | 내용 | 완료 기준 |
 | --- | --- | --- |
 | 0. 기반 ✅ | 모노레포, CDK(Knoria-Data, Knoria-App: Cognito·API·Web), UI 셸. Vpc·Neptune·Agent는 필요한 단계에서 추가 | 로그인 → 프로젝트 목록·생성 (2026-09-23 확인) |
-| 1. DB 연결 | 연결 등록(assume_role), 연결 테스트, Glue 카탈로그 수집 | customer_01 17개 테이블 수집 |
+| 1. DB 연결 | 연결 등록(assume_role), 연결 테스트, Glue 카탈로그 수집 | gamecorp 17개 테이블 수집 |
 | 2. 초기 분석 → v1 자동 반영 | 경량 프로파일링(Athena, 예산 제한), LLM 의미 초안(개념·설명·동의어·지표·코드 도메인), TTL·R2RML 생성, Neptune 적재 | 실행 가능한 지표·차원이 0개보다 많고 그래프 UI에서 확인 |
 | 3. 질의 | Intent → QuerySpec → AST → Athena, 평가셋 작성·EX 측정, Ontop 병행 시험 | EX 수치, Ontop 채택 여부 판단 |
 | 4. 지식 편집 | 설명·FK·동의어·업무 규칙·유사 SQL·코드 도메인 편집/추가, 재분석, 버전·승인 | 승인 후 재질의로 개선 확인 |

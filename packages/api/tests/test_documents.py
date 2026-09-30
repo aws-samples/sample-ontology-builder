@@ -13,7 +13,7 @@ CONFIG = {
 }
 MEMO = """# 운영 정책
 
-라이브운영팀은 game_01_ko 나이트메어를 운영한다.
+라이브운영팀은 아스트라리 나이트메어를 운영한다.
 
 ## 용어
 
@@ -25,10 +25,10 @@ EXTRACTION = {
     "entities": [
         {
             "ref": "e1",
-            "name": "game_01_ko 나이트메어",
+            "name": "아스트라리 나이트메어",
             "concept": "game",
             "new_concept": {"name": "game", "label": "게임", "description": "회사의 게임"},
-            "mentions": [{"segment": 0, "quote": "game_01_ko 나이트메어를"}],
+            "mentions": [{"segment": 0, "quote": "아스트라리 나이트메어를"}],
         },
         {
             "ref": "e2",
@@ -131,10 +131,10 @@ def test_a_document_is_analyzed_into_assertions_with_their_words(app, client, pr
     ]
     assert outline["items"][0]["evidence"] == 3 and outline["items"][1]["evidence"] == 1
     analysis = client.get(f"{base}/analysis", headers=as_user("vera")).json()
-    game = next(e for e in analysis["entities"] if e["name"] == "game_01_ko 나이트메어")
+    game = next(e for e in analysis["entities"] if e["name"] == "아스트라리 나이트메어")
     mention = game["mentions"][0]
     text = segments["segments"][0]["text"]
-    assert text[mention["start"] : mention["end"]] == "game_01_ko 나이트메어를"
+    assert text[mention["start"] : mention["end"]] == "아스트라리 나이트메어를"
     assert analysis["relations"][0]["proposed_predicate"] is True
 
     [change] = [
@@ -213,11 +213,11 @@ def test_a_scanned_page_gets_its_words_read_and_its_lines_placed(app, client, pr
     from knoria_core.documents.model import Box
 
     app.state.document_starter._pipeline.read_fn = lambda png, reference: (
-        "라이브운영팀은 game_01_ko 나이트메어를 운영한다.\n"
+        "라이브운영팀은 아스트라리 나이트메어를 운영한다.\n"
         "NPU는 첫 결제일이 기준일인 유저를 말한다."
     )
     app.state.document_starter._pipeline.ocr_fn = lambda key: [
-        (Box(left=0.1, top=0.2, width=0.6, height=0.05), "라이브운영팀은 game_01_ko"),
+        (Box(left=0.1, top=0.2, width=0.6, height=0.05), "라이브운영팀은 아스트라리"),
         (Box(left=0.1, top=0.3, width=0.6, height=0.05), "NPU는 첫 결제일"),
     ]
     out = io.BytesIO()

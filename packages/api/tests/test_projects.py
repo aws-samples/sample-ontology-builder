@@ -10,13 +10,13 @@ def test_requests_without_a_principal_are_rejected(client):
 def test_creator_owns_the_project(client, as_user):
     created = client.post(
         "/projects",
-        json={"name": "  customer_01  ", "description": "게임 DB"},
+        json={"name": "  Gamecorp  ", "description": "게임 DB"},
         headers=as_user("alice"),
     )
 
     assert created.status_code == 201
     project = created.json()
-    assert project["name"] == "customer_01"
+    assert project["name"] == "Gamecorp"
     assert project["role"] == "owner"
     assert client.get("/projects", headers=as_user("alice")).json()["projects"] == [project]
     assert client.get(f"/projects/{project['id']}", headers=as_user("alice")).json() == project
@@ -47,12 +47,12 @@ def test_an_editor_renames_a_project_and_a_viewer_cannot(client, as_user):
     client.app.state.projects.add_member(project["id"], "bob", Role.VIEWER)
     renamed = client.patch(
         f"/projects/{project['id']}",
-        json={"name": " 게임 분석 ", "description": "customer_02 DW"},
+        json={"name": " 게임 분석 ", "description": "게임사 DW"},
         headers=as_user("alice"),
     ).json()
     assert (renamed["name"], renamed["description"], renamed["role"]) == (
         "게임 분석",
-        "customer_02 DW",
+        "게임사 DW",
         "owner",
     )
     assert client.get("/projects", headers=as_user("alice")).json()["projects"] == [renamed]

@@ -46,7 +46,7 @@ SNAPSHOT = {
             "status": "invalid",
         },
     ],
-    "terms": [{"term": "term_01", "meaning": "code_04", "synonyms": []}],
+    "terms": [{"term": "하늘별", "meaning": "PC_ASTRARI", "synonyms": []}],
 }
 
 
@@ -93,7 +93,7 @@ def test_metrics_are_the_checked_ones_with_what_they_compute():
             "computes": "sum(amt) / dw.sales.payers",
         }
     ]
-    assert found["terms"][0]["term"] == "term_01"
+    assert found["terms"][0]["term"] == "하늘별"
     described = call(server, "describe_knowledge", project_id="p1")
     assert described["joins"] == [{"from": "dw.sales", "to": "dw.users", "on": [["guid", "guid"]]}]
     table = call(server, "describe_knowledge", project_id="p1", table="dw.sales")
@@ -128,17 +128,17 @@ def test_asked_back_the_options_come_back_and_a_choice_is_a_reply():
         "status": "needs_clarification",
         "answer": {
             "clarification": {
-                "term": "term_01",
+                "term": "하늘별",
                 "question": "어느 게임인가요?",
-                "options": [{"label": "game_01_ko", "meaning": "code_04"}],
+                "options": [{"label": "아스트라리", "meaning": "PC_ASTRARI"}],
             },
             "message": "",
         },
     }
     server, seen = serve([asked_back, {"id": "q2", "status": "answered", "answer": {}}])
-    found = call(server, "ask", project_id="p1", question="term_01 매출")
+    found = call(server, "ask", project_id="p1", question="하늘별 매출")
     assert found["clarification"]["options"] == [
-        {"option": 0, "label": "game_01_ko", "meaning": "code_04"}
+        {"option": 0, "label": "아스트라리", "meaning": "PC_ASTRARI"}
     ]
     replied = call(server, "reply", project_id="p1", question_id="q1", option=0)
     assert replied["status"] == "answered"

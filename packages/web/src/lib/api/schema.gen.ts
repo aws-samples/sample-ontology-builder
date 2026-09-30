@@ -4429,7 +4429,7 @@ export interface components {
         };
         /**
          * TermKnowledge
-         * @description A word of this project's own ("term_01", "주요 국가"), defined by its users.
+         * @description A word of this project's own ("하늘별", "주요 국가"), defined by its users.
          *
          *     Analysis cannot know these; a question that meets one asks, and the answer is kept
          *     here, versioned like the rest of the knowledge.
