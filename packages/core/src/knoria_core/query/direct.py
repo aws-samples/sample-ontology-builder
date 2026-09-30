@@ -232,6 +232,9 @@ def fitted_catalog(snapshot: KnowledgeSnapshot) -> Fitted:
     )
 
 
+EMPTY_SQL = "[direct.empty_sql] 모델이 답할 수 있다고 하고 SQL을 쓰지 않았습니다."
+
+
 def write_sql(
     question: str,
     snapshot: KnowledgeSnapshot,
@@ -347,6 +350,11 @@ def answer_directly(
         if not written.answerable:
             return PathAnswer(status="not_answerable", message=written.reason, tokens=tokens)
         sql = written.sql.strip().rstrip(";")
+        if not sql:
+            # Said answerable with no SQL (a compound question it could not write as one):
+            # not written again over nothing, which the model refuses as an empty block.
+            said = written.reason.strip() or EMPTY_SQL
+            return PathAnswer(status="not_answerable", message=said, tokens=tokens)
         try:
             tables = read_only_tables(sql)
             base = next(known[t] for t in sorted(tables) if t in known)
