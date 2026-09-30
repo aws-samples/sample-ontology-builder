@@ -1,0 +1,20 @@
+# The merge gate, as `mise run ci` defines it (mise.toml): this file only runs it.
+# No AWS credentials here: the tests' network guard (conftest.py) keeps them off AWS.
+# Deploys, model-smoke and the rollback read against the deployed release need AWS; they
+# come with OIDC (a role that trusts this project's ID tokens) once the remote exists.
+gate:
+  # mise 2026.1.7 (Debian 13), pinned by digest as supply-pins pins images.
+  image: jdxcode/mise:2026.1.7@sha256:2c236f9c79cc17cbac4d212f52f0a2682380aa919e5149f8304923619aacee95
+  timeout: 90m
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  variables:
+    GIT_DEPTH: 0 # the rollback read archives a ref of this history
+    MISE_TRUSTED_CONFIG_PATHS: $CI_PROJECT_DIR
+    # KNORIA_ROLLBACK_REF, a release ref to read this tree's stored objects with (offline),
+    # is a project CI variable; unset: skipped.
+  script:
+    - mise install
+    - mise run ci-setup
+    - mise run ci

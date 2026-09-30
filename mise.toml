@@ -140,6 +140,24 @@ run = [
 description = "What a commit checks: ruff on staged Python files and the test modules of what they change"
 run = "uv run python scripts/precommit.py"
 
+[tasks.ci-setup]
+description = "What CI installs before `mise run ci`: the locked dependencies and the browser the smoke tests drive"
+run = [
+  "pnpm install --frozen-lockfile",
+  "uv sync --all-packages --locked",
+  "pnpm --filter @knoria/web exec playwright install --with-deps chromium",
+]
+
+[tasks.ci]
+description = "The merge gate as CI runs it, with no AWS (the tests' network guard keeps them off it): lint with mypy, the commit checks over every tracked file, every test (web and infra too), the browser smoke tests, and the rollback read against KNORIA_ROLLBACK_REF when it is set (offline: moto, the ref's own read paths)"
+run = [
+  "mise run lint",
+  "uv run python scripts/precommit.py --tree",
+  "mise run test",
+  "mise run e2e",
+  'if [ -n "${KNORIA_ROLLBACK_REF:-}" ]; then uv run python scripts/rollback_check.py "$KNORIA_ROLLBACK_REF"; else echo "rollback-check skipped: KNORIA_ROLLBACK_REF is not set"; fi',
+]
+
 [tasks.hooks]
 description = "Install the git pre-commit hook that runs `mise run precommit` (every worktree shares it)"
 run = """
