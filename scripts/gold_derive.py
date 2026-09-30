@@ -565,6 +565,62 @@ def resolve(args: argparse.Namespace) -> int:
     return 1 if problems else 0
 
 
+def rescore(args: argparse.Namespace) -> int:
+    """A stored evaluation read again by this tree's comparison by type, against a gold
+    file: for the cases asked (all when none), the gold and each path's SQL as the report
+    kept it are run once more, where the data lives, and compared (with the gold's key
+    alternatives). The answers are the SQL's rows as they ran, before the product adds
+    code names to them. Writes the report with each case's match_v2 and verdict_v2 read
+    again, and `rescored` saying which."""
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.query.evaluate import compare_results, tie_query
+
+    report = json.loads(Path(args.report).read_text())
+    gold = {
+        c["id"]: c
+        for c in (json.loads(x) for x in Path(args.cases).read_text().splitlines() if x.strip())
+    }
+    wanted = set(args.ids.split(",")) if args.ids else None
+    warehouse = Warehouse(args.project, args.source, args.max_scanned_gib)
+    rescored = []
+    for case in report["cases"]:
+        if (wanted and case["id"] not in wanted) or case["id"] not in gold:
+            continue
+        found = gold[case["id"]]
+        expected = warehouse.run(found["gold_sql"])
+        if isinstance(expected, str):
+            print(f"{case['id']}: the gold did not run: {expected[:200]}")
+            continue
+        ranked = tie_query(found["gold_sql"])
+        ties = warehouse.run(ranked) if ranked else None
+        at = {name: i for i, name in enumerate(expected.columns)}
+        keys = [[at[n] for n in g if n in at] for g in found.get("key_alternatives", [])]
+
+        alternatives = [g for g in keys if len(g) > 1] or None
+        parts = [case, *(case[p] for p in ("ontop", "direct") if isinstance(case.get(p), dict))]
+        for part in parts:
+            if part.get("status") != "answered":
+                continue
+            got = warehouse.run(part["sql"]) if part.get("sql") else "no SQL"
+            if isinstance(got, str):
+                part["match_v2"], part["verdict_v2"] = False, f"did not run: {got[:120]}"
+                continue
+            said = compare_results(
+                expected,
+                got,
+                ordered=ranked is not None,
+                ties=ties if isinstance(ties, QueryResult) else None,
+                alternatives=alternatives,
+            )
+            part["match_v2"], part["verdict_v2"] = said.match, said.reason
+        case["gold_sql"], case["gold_by"] = found["gold_sql"], found.get("gold_by", "")
+        rescored.append(case["id"])
+    report["rescored"] = rescored
+    Path(args.out).write_text(json.dumps(report, ensure_ascii=False))
+    print(f"rescored {len(rescored)}: {', '.join(rescored)}")
+    return 0
+
+
 def chosen_of(both: dict[str, Any], writer: str) -> str:
     return str(both["a" if writer == "A" else "b"]["sql"])
 
@@ -605,8 +661,17 @@ def main() -> int:
     resolving.add_argument("--source", required=True)
     resolving.add_argument("--out", required=True)
     resolving.add_argument("--max-scanned-gib", type=float, default=20.0)
+    rescoring = commands.add_parser("rescore")
+    rescoring.add_argument("--report", required=True, help="a stored evaluation (JSON)")
+    rescoring.add_argument("--cases", required=True, help="the gold file (JSONL)")
+    rescoring.add_argument("--ids", help="comma-separated case ids: these alone")
+    rescoring.add_argument("--project", required=True)
+    rescoring.add_argument("--source", required=True)
+    rescoring.add_argument("--out", required=True)
+    rescoring.add_argument("--max-scanned-gib", type=float, default=20.0)
     args = parser.parse_args()
-    return {"derive": derive, "agree": agree, "resolve": resolve}[args.command](args)
+    commands_run = {"derive": derive, "agree": agree, "resolve": resolve, "rescore": rescore}
+    return commands_run[args.command](args)
 
 
 if __name__ == "__main__":
