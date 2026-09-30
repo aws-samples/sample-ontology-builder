@@ -121,13 +121,20 @@ export default {
     },
   },
   passedOn: {
+    shapes: 'What the QuerySpec could not say (most met first)',
+    next: 'Learn next',
+    path: {
+      queryspec: 'Answered by QuerySpec',
+      ontop: 'Answered by Ontop',
+      direct: 'Answered by SQL the model wrote',
+      none: 'Not answered',
+    },
     title: 'Questions the QuerySpec could not do',
     loading: 'Gathering the questions passed on by shape',
     summary:
       'Of the last {{asked}} questions, the QuerySpec passed {{passed}} on to a later path. The shapes gathered most are what to add to the QuerySpec first.',
     empty: 'The QuerySpec has passed no question on yet.',
     count: '{{count}}',
-    unanswered: 'Unanswered',
   },
   steward: {
     tools: {

@@ -177,3 +177,27 @@ test('what the analysis proposes opens in its own window, whose map fills in as 
   await expect(map.getByRole('status')).toContainText('변경 1개');
   expect(await seriousIn(page, '.review-dialog')).toEqual([]);
 });
+
+test('what the QuerySpec passed on opens as where the questions went and what it should learn next', async ({
+  page,
+}) => {
+  await showcase(page, id, { review: true });
+  await page.goto(`/projects/${id}`);
+  const item = page
+    .getByRole('region', { name: /확인할 것/ })
+    .getByRole('button', { name: /^QuerySpec이 못 한 질문/ });
+  await tabTo(page, item);
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'QuerySpec이 못 한 질문' });
+  await expect(dialog.getByText('34%')).toBeVisible();
+  const shapes = dialog.getByRole('button', { expanded: true });
+  await expect(shapes).toHaveCount(1);
+  await expect(shapes).toContainText('다음에 배울 것');
+  const running = dialog.getByRole('button', { name: /running total over days/ });
+  await running.focus();
+  await page.keyboard.press('Enter');
+  await expect(dialog.getByText('Cumulative orders through September')).toBeVisible();
+  expect(await seriousIn(page, '.passed-on-dialog')).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(item).toBeFocused();
+});

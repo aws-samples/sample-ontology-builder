@@ -449,6 +449,59 @@ export const showcaseChanges = [
   ]),
 ];
 
+const example = (id: string, question: string, engine: string, reason = '') => ({
+  question_id: id,
+  question,
+  asked_at: '2026-09-28T09:00:00Z',
+  engine,
+  reason,
+});
+
+/** What the QuerySpec passed on, gathered by shape, when asked for. */
+export const showcasePassedOn = {
+  asked: 64,
+  passed_on: 22,
+  groups: [
+    {
+      name: 'share of a total within each group',
+      kind: 'shape',
+      count: 9,
+      answered_by: { ontop: 6, direct: 2, '': 1 },
+      examples: [
+        example('p1', "What share of each channel's revenue came from VIP customers?", 'ontop'),
+        example('p2', 'Share of returns by reason within each category', 'direct'),
+        example(
+          'p3',
+          'Per region, what part of orders were repeat buyers?',
+          '',
+          'no path could say it',
+        ),
+      ],
+    },
+    {
+      name: 'change against the same period last year',
+      kind: 'shape',
+      count: 6,
+      answered_by: { ontop: 4, direct: 2 },
+      examples: [example('p4', 'Revenue this August against last August', 'ontop')],
+    },
+    {
+      name: 'running total over days',
+      kind: 'shape',
+      count: 4,
+      answered_by: { direct: 4 },
+      examples: [example('p5', 'Cumulative orders through September', 'direct')],
+    },
+    {
+      name: '',
+      kind: 'empty',
+      count: 3,
+      answered_by: { '': 3 },
+      examples: [example('p6', 'Visitors from the kiosk', '', 'every figure was empty')],
+    },
+  ],
+};
+
 const impact = {
   base_version: 12,
   reached: [
@@ -498,5 +551,7 @@ export async function showcase(page: Page, projectId: string, { review = false }
   await page.route(at('/conversations/c1/questions'), (r) =>
     r.fulfill(json({ questions: showcaseQuestions })),
   );
-  await page.route(at('/fallthroughs'), (r) => r.fulfill(json({ passed_on: 0, questions: [] })));
+  await page.route(at('/fallthroughs**'), (r) =>
+    r.fulfill(json(review ? showcasePassedOn : { asked: 0, passed_on: 0, groups: [] })),
+  );
 }
