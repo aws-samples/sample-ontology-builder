@@ -195,6 +195,14 @@ def pinned(snapshot: KnowledgeSnapshot, pins: Pins) -> KnowledgeSnapshot:
     return snapshot.model_copy(update={"tables": tables})
 
 
+def readable_under(snapshot: KnowledgeSnapshot, scope: DataScope) -> set[str]:
+    """What a scoped person's session policy lets them read: their tables, and what the
+    rules they cannot see read for them; every table for a person with no table scope."""
+    if scope.tables is None:
+        return {t.id for t in snapshot.tables}
+    return set(scope.tables) | set(hidden_rule_reads(snapshot))
+
+
 def later_sql(sql: str) -> str:
     """SQL a path after the QuerySpec wrote, as it runs: it reads what it says, so one row
     beyond those shown, and the answer says it was cut only when there were more."""
@@ -202,9 +210,10 @@ def later_sql(sql: str) -> str:
 
 
 # A table the engine refused under a scope's session policy, as Athena says it: named as
-# not there (TABLE_NOT_FOUND), and said to the person as outside their scope.
+# not there (TABLE_NOT_FOUND), and said to the person as outside their scope when it is.
 OUT_OF_SCOPE = "source.out_of_scope"
-_NOT_THERE = re.compile(r"TABLE_NOT_FOUND|does not exist", re.I)
+# The table Athena says is not there: [catalog.]database.table, quoted or not.
+_NOT_THERE = re.compile(r"Table '?(?:[\w-]+\.)?([\w-]+\.[\w-]+)'? does not exist", re.I)
 
 # A later path starts only this long after the question began to be answered: one more
 # model call's every try (bedrock.QUESTION_CONFIG) still fits in the worker's 900 s.
@@ -908,8 +917,12 @@ class QuestionRunner:
                         return self.scoped_query(source, policy, max_scanned_bytes)(sql)
                     except QueryFailed as error:
                         # Under the session's policy Athena says a table outside it does
-                        # not exist (scope-probe): it is there, and not the person's.
-                        if _NOT_THERE.search(str(error)):
+                        # not exist (scope-probe): it is there, and not the person's. One
+                        # inside what the policy was built from is missing, as it says.
+                        named = _NOT_THERE.search(str(error))
+                        if named and named.group(1).lower() not in {
+                            t.lower() for t in readable_under(snapshot, scope)
+                        }:
                             log.warning("%s source=%s", OUT_OF_SCOPE, source.id)
                             raise Refused(
                                 f"[{OUT_OF_SCOPE}] 읽을 수 있는 범위 밖의 테이블입니다."
@@ -930,8 +943,7 @@ class QuestionRunner:
         PolicyRefused, coded, when the scope cannot be held within what AWS takes."""
         if scope.tables is None:
             return None
-        # What the person reads, and what the rules they cannot see read for them.
-        readable = set(scope.tables) | set(hidden_rule_reads(snapshot))
+        readable = readable_under(snapshot, scope)
         if isinstance(source.config, CsvConfig):
             return self._csv_policy(source, readable)
         if not isinstance(source.config, AthenaGlueConfig):

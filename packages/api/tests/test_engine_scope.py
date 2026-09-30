@@ -384,3 +384,63 @@ def test_a_table_the_engine_says_is_not_there_under_a_scope_is_out_of_the_person
         Refused, match=r"^\[source\.out_of_scope\] 읽을 수 있는 범위 밖의 테이블입니다"
     ):
         run("dw.sales", "SELECT x FROM dw.sales")
+
+
+def _not_there(table):
+    from knoria_core.analysis.athena import QueryFailed
+
+    def made(*_args, **_kwargs):
+        def query(sql):
+            raise QueryFailed(
+                f"TABLE_NOT_FOUND: line 1:15: Table 'awsdatacatalog.{table}' does not exist"
+            )
+
+        return query
+
+    return made
+
+
+def test_a_table_in_the_person_s_scope_that_is_not_there_is_said_missing_not_out_of_scope():
+    """Only a table outside what the session's policy was built from is out of scope: one
+    inside it that Athena cannot find is missing (or the catalog is stale), and says so."""
+    from knoria_core.analysis.athena import QueryFailed
+
+    held, _ = runner(source())
+    held.scoped_query = _not_there("dw.sales")
+    run = QuestionRunner.sql_runner(
+        held, "p", snapshot(), DataScope(tables=frozenset({"dw.sales"}))
+    )
+    with pytest.raises(QueryFailed) as raised:
+        run("dw.sales", "SELECT x FROM dw.sales")
+    assert not isinstance(raised.value, Refused) and "TABLE_NOT_FOUND" in str(raised.value)
+
+
+def test_an_owner_s_missing_table_is_missing():
+    from knoria_core.analysis.athena import QueryFailed
+
+    held, _ = runner(source())
+    held.query_factory = _not_there("dw.salaries")
+    run = QuestionRunner.sql_runner(held, "p", snapshot())
+    with pytest.raises(QueryFailed) as raised:
+        run("dw.sales", "SELECT x FROM dw.sales")
+    assert "source.out_of_scope" not in str(raised.value)
+
+
+def test_a_refusal_that_names_no_table_is_left_as_it_came():
+    from knoria_core.analysis.athena import QueryFailed
+
+    held, _ = runner(source())
+
+    def vague(*_args, **_kwargs):
+        def query(sql):
+            raise QueryFailed("TABLE_NOT_FOUND")
+
+        return query
+
+    held.scoped_query = vague
+    run = QuestionRunner.sql_runner(
+        held, "p", snapshot(), DataScope(tables=frozenset({"dw.sales"}))
+    )
+    with pytest.raises(QueryFailed) as raised:
+        run("dw.sales", "SELECT x FROM dw.sales")
+    assert "source.out_of_scope" not in str(raised.value)
