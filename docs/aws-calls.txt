@@ -11,7 +11,8 @@
 # call is matched to a permission on purpose. An action a service takes as the caller is
 # on the call's line: an Athena query reads the catalog and writes its results as the
 # caller (GetWorkGroup, the Glue reads, GetBucketLocation); upload_fileobj (boto3's transfer,
-# no operation of its own) makes a large upload in parts (AbortMultipartUpload).
+# no operation of its own) makes a large upload in parts (AbortMultipartUpload). GetObject
+# of one version (VersionId) is its own line: it needs s3:GetObjectVersion, not s3:GetObject.
 #
 # service operation | iam actions | roles
 athena BatchGetQueryExecution | athena:BatchGetQueryExecution | worker
@@ -49,6 +50,7 @@ lambda Invoke | lambda:InvokeFunction | worker api steward
 s3 DeleteObject | s3:DeleteObject | worker api steward
 s3 DeleteObjects | s3:DeleteObject s3:DeleteObjectVersion | worker api steward
 s3 GetObject | s3:GetObject | worker api steward
+s3 GetObjectVersion | s3:GetObjectVersion | worker api steward
 s3 HeadObject | s3:GetObject | worker api steward
 s3 ListObjectVersions | s3:ListBucketVersions | worker api steward
 s3 ListObjectsV2 | s3:ListBucket | worker api customer

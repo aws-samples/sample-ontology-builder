@@ -20,6 +20,10 @@ class Document(BaseModel):
     name: str
     media_type: str
     size: int = 0
+    # The original's version its upload completed with: what every analysis of it and
+    # the link to it read, a later PUT of the same key being another file. None: a
+    # bucket that keeps no versions (the newest is read).
+    file_version: str | None = None
     sha256: str = ""
     uploaded_by: str
     uploaded_at: datetime
