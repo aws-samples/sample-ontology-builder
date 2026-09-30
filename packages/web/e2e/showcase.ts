@@ -5,6 +5,16 @@ import type { Page } from '@playwright/test';
 // are a trend by group, a breakdown with shares, and one figure. Nothing here is any
 // real company's data.
 
+// The values seen in a code column, as an analysis samples them.
+const SEEN: Record<string, string[]> = {
+  channel: ['web', 'app', 'store'],
+  device: ['ios', 'android', 'desktop', 'tablet', 'tv'],
+  reason: ['size', 'damaged', 'late'],
+  region: ['APAC', 'EMEA', 'AMER'],
+  tier: ['gold', 'silver', 'platinum'],
+  category: ['apparel', 'home', 'beauty', 'sports', 'books'],
+};
+
 const column = (name: string, label: string, role: string, type = 'varchar') => ({
   name,
   type,
@@ -15,7 +25,7 @@ const column = (name: string, label: string, role: string, type = 'varchar') => 
   unit: null,
   partition_key: name === 'day',
   code_domain: null,
-  values: [],
+  values: role === 'code' ? (SEEN[name] ?? []) : [],
   excludes_rows_when: null,
   excluded_rows: null,
 });
@@ -329,7 +339,7 @@ const source = {
   name: 'Shop warehouse',
   kind: 'athena_glue',
   config: { databases: ['shop'] },
-  capture: { table_count: 5, captured_at: '2026-09-23T00:00:00Z' },
+  capture: { table_count: 5, captured_at: '2026-09-23T00:00:00Z', catalog_key: 'catalog-1' },
   last_error: '',
 };
 
@@ -536,6 +546,27 @@ export async function showcase(page: Page, projectId: string, { review = false }
     r.request().method() === 'GET' ? r.fulfill(json({ sources: [source] })) : r.fallback(),
   );
   await page.route(at('/sources/s1'), (r) => r.fulfill(json(source)));
+  await page.route(at('/sources/s1/catalog'), (r) =>
+    r.fulfill(
+      json({
+        captured_at: '2026-09-23T00:00:00Z',
+        databases: ['shop'],
+        tables: tables.map((t) => ({
+          database: t.database,
+          name: t.name,
+          description: '',
+          table_type: 'EXTERNAL_TABLE',
+          location: '',
+          columns: t.columns
+            .filter((c) => !c.partition_key)
+            .map((c) => ({ name: c.name, type: c.type, description: '' })),
+          partition_keys: t.columns
+            .filter((c) => c.partition_key)
+            .map((c) => ({ name: c.name, type: c.type, description: '' })),
+        })),
+      }),
+    ),
+  );
   await page.route(at('/sources/s1/analyses'), (r) => r.fulfill(json({ analyses: [] })));
   await page.route(at('/conversations'), (r) =>
     r.fulfill(
