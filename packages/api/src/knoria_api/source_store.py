@@ -87,6 +87,9 @@ def catalog_key(project_id: str, source_id: str, captured_at: datetime) -> str:
 
 
 class InMemorySourceRepository:
+    """The DynamoDB store's stand-in for tests, held to it by test_store_contract.py:
+    a stand-in that fails it is wrong, not the store."""
+
     def __init__(self) -> None:
         self._items: dict[tuple[str, str], Source] = {}
 
