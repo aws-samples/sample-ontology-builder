@@ -20,10 +20,27 @@ import os
 import shutil
 import socket
 import tempfile
+from collections import Counter
 
 import pytest
 
-_THIS_MACHINE = {"127.0.0.1", "::1", "localhost", "0.0.0.0"}
+
+def own_basetemp(config) -> str | None:
+    """A directory no other run shares, unless the run was given one; None then."""
+    if config.option.basetemp:
+        return None
+    made = tempfile.mkdtemp(prefix=f"knoria-pytest-{os.getpid()}-")
+    config.option.basetemp = made
+    return made
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config):
+    # Before pytest's own tmp_path factory reads the option.
+    config._knoria_basetemp = own_basetemp(config)
+    config.addinivalue_line("markers", "network: the test calls out; the network guard is off")
+
+
 # What names the machine's own AWS. Taken out as the suite starts, before any module is
 # collected: a module making a client as it is imported reads the environment then, and
 # failed where the profile does not exist (CI, 2026-09-30). A test marked network gets
@@ -33,6 +50,47 @@ _MACHINE_AWS = {
     for name in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_BEARER_TOKEN_BEDROCK")
     if name in os.environ
 }
+
+
+# The skips CI may have, by reason (or its start): an opt-in run (the oracle), a case its
+# own shape rules out, data kept off the repository. Any other skip in CI fails the run:
+# a gate that passes because it did not run (the link benchmark's TPC-H cases, skipped
+# where DuckDB's extension was not installed, 2026-09-30).
+CI_SKIPS = (
+    "the M0 oracle runs with KNORIA_ORACLE=1",
+    "the oracle runs with KNORIA_ORACLE=1",
+    "not single-table: ",
+    "the live corpus is local only",
+)
+_skipped: Counter[str] = Counter()
+
+
+def pytest_runtest_logreport(report):
+    if report.skipped and isinstance(report.longrepr, tuple):
+        _skipped[str(report.longrepr[2]).removeprefix("Skipped: ")] += 1
+
+
+def pytest_terminal_summary(terminalreporter):
+    if not _skipped:
+        return
+    terminalreporter.section("skipped, by reason")
+    for reason, count in _skipped.most_common():
+        terminalreporter.line(f"{count} {reason}")
+    if os.environ.get("CI"):
+        for reason in _unexpected():
+            terminalreporter.line(f"skipped in CI for a reason not named in CI_SKIPS: {reason}")
+
+
+def _unexpected() -> list[str]:
+    return [r for r in _skipped if not r.startswith(CI_SKIPS)]
+
+
+def pytest_sessionfinish(session):
+    if os.environ.get("CI") and _unexpected() and session.exitstatus == 0:
+        session.exitstatus = 1
+
+
+_THIS_MACHINE = {"127.0.0.1", "::1", "localhost", "0.0.0.0"}
 
 
 class NetworkClosed(RuntimeError):
@@ -86,22 +144,6 @@ def _no_network(request, monkeypatch):
     monkeypatch.setattr(socket.socket, "connect", guarded)
     monkeypatch.setattr(socket.socket, "connect_ex", guarded_ex)
     monkeypatch.setattr(socket, "getaddrinfo", resolved)
-
-
-def own_basetemp(config) -> str | None:
-    """A directory no other run shares, unless the run was given one; None then."""
-    if config.option.basetemp:
-        return None
-    made = tempfile.mkdtemp(prefix=f"knoria-pytest-{os.getpid()}-")
-    config.option.basetemp = made
-    return made
-
-
-@pytest.hookimpl(tryfirst=True)
-def pytest_configure(config):
-    # Before pytest's own tmp_path factory reads the option.
-    config._knoria_basetemp = own_basetemp(config)
-    config.addinivalue_line("markers", "network: the test calls out; the network guard is off")
 
 
 def pytest_unconfigure(config):
