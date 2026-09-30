@@ -232,3 +232,108 @@ def test_uploads_read_back_by_project(kind):
 
     assert uploads.get("p", "upload-1") == upload
     assert uploads.get("q", "upload-1") is None
+
+
+def _change(i: int, author: str = "alice", status: str = "pending", project: str = "p"):
+    return ChangeSet(
+        id=f"change-{i}",
+        project_id=project,
+        title=f"t{i}",
+        changes=[],
+        status=status,
+        author=author,
+        created_at=later(i),
+        base_version=1,
+    )
+
+
+def test_a_person_s_pending_change_sets_are_read_alone_and_a_decided_one_leaves(kind):
+    changes = store(kind, InMemoryChangeRepository, DynamoChangeRepository)
+    for c in (_change(1), _change(2, "bob"), _change(3, status="applied"), _change(4, project="q")):
+        changes.put(c)
+    changes.put(_change(5))
+
+    assert [c.id for c in changes.pending_by("p", "alice")] == ["change-5", "change-1"]
+    changes.put(_change(1).model_copy(update={"status": "discarded"}))  # decided
+    assert [c.id for c in changes.pending_by("p", "alice")] == ["change-5"]
+    assert [c.id for c in changes.pending_by("p", "bob")] == ["change-2"]
+    assert changes.pending_by("q", "bob") == []
+
+
+def test_the_index_s_two_readers_never_see_each_other_s_items():
+    """GSI1 holds a person's projects (USER#) and their pending change sets (PENDING#):
+    neither read finds the other's."""
+    import boto3
+    from moto import mock_aws
+
+    from knoria_api.repository import DynamoProjectRepository, Project
+
+    with mock_aws():
+        boto3.setup_default_session(region_name="ap-northeast-2")
+        boto3.client("dynamodb").create_table(
+            TableName=TABLE,
+            BillingMode="PAY_PER_REQUEST",
+            AttributeDefinitions=[
+                {"AttributeName": n, "AttributeType": "S"} for n in ("PK", "SK", "GSI1PK", "GSI1SK")
+            ],
+            KeySchema=[
+                {"AttributeName": "PK", "KeyType": "HASH"},
+                {"AttributeName": "SK", "KeyType": "RANGE"},
+            ],
+            GlobalSecondaryIndexes=[
+                {
+                    "IndexName": "GSI1",
+                    "KeySchema": [
+                        {"AttributeName": "GSI1PK", "KeyType": "HASH"},
+                        {"AttributeName": "GSI1SK", "KeyType": "RANGE"},
+                    ],
+                    "Projection": {"ProjectionType": "ALL"},
+                }
+            ],
+        )
+        projects = DynamoProjectRepository(TABLE)
+        projects.create(
+            Project(id="p", name="P", description="", created_at=AT, updated_at=AT), "alice"
+        )
+        changes = DynamoChangeRepository(TABLE)
+        changes.put(_change(1))
+
+        assert [p.id for p, _ in projects.list_for("alice")] == ["p"]
+        assert [c.id for c in changes.pending_by("p", "alice")] == ["change-1"]
+        index = boto3.resource("dynamodb").Table(TABLE)
+        users = index.query(
+            IndexName="GSI1",
+            KeyConditionExpression="GSI1PK = :k",
+            ExpressionAttributeValues={":k": "USER#alice"},
+        )["Items"]
+        assert users and not [i for i in users if i["SK"].startswith("CHANGE#")]
+        pending = index.query(
+            IndexName="GSI1",
+            KeyConditionExpression="GSI1PK = :k",
+            ExpressionAttributeValues={":k": "PENDING#p#alice"},
+        )["Items"]
+        assert [i["SK"] for i in pending] == ["CHANGE#change-1"]
+
+
+@pytest.mark.parametrize("kind", ["dynamo"], indirect=True)  # the index is DynamoDB's
+def test_pending_change_sets_written_before_the_index_are_given_their_entry_once(kind):
+    import boto3
+
+    from knoria_api.change_store import index_pending
+
+    table = boto3.resource("dynamodb").Table(TABLE)
+    changes = DynamoChangeRepository(TABLE)
+    for c in (_change(1), _change(2, status="applied"), _change(3, "bob")):
+        changes.put(c)
+    for sk in ("CHANGE#change-1", "CHANGE#change-3"):  # as a release before the index wrote them
+        table.update_item(
+            Key={"PK": "PROJECT#p", "SK": sk}, UpdateExpression="REMOVE GSI1PK, GSI1SK"
+        )
+    assert changes.pending_by("p", "alice") == []
+
+    assert index_pending(table, "p", apply=False) == {"pending": 2}
+    assert changes.pending_by("p", "alice") == []  # counted, not written
+    assert index_pending(table, "p", apply=True) == {"pending": 2}
+    assert [c.id for c in changes.pending_by("p", "alice")] == ["change-1"]
+    assert [c.id for c in changes.pending_by("p", "bob")] == ["change-3"]
+    assert index_pending(table, "p", apply=True) == {"pending": 0}  # again: nothing left

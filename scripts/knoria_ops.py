@@ -25,6 +25,7 @@
     uv run python scripts/knoria_ops.py csp-reports [--hours 24]   # read-only: Logs Insights
     uv run python scripts/knoria_ops.py cost [--days 7]   # read-only: questions' spend by day
     uv run python scripts/knoria_ops.py hold-conversations [--apply]  # counts; --apply writes
+    uv run python scripts/knoria_ops.py index-pending [--apply]       # counts; --apply writes
     uv run python scripts/knoria_ops.py shadow-report [--hours 24] # read-only: plan beside phase 1
     uv run python scripts/knoria_ops.py leftovers [--out docs/local/deletion-dryrun-<date>.txt]
     uv run python scripts/knoria_ops.py delete-leftovers --from <dry-run .txt|.json> [--confirm]
@@ -449,6 +450,8 @@ def main() -> None:
     shadow.add_argument("--hours", type=float, default=24)
     cost = commands.add_parser("cost")
     cost.add_argument("--days", type=int, default=7)
+    index = commands.add_parser("index-pending")
+    index.add_argument("--apply", action="store_true", help="write; without, only count")
     hold = commands.add_parser("hold-conversations")
     hold.add_argument("--apply", action="store_true")
     csp = commands.add_parser("csp-reports")
@@ -533,6 +536,32 @@ def main() -> None:
         cost_usd = sum(d.usd for d in cost_days)
         cost_questions = sum(d.questions for d in cost_days)
         print(f"{cost_questions} questions, ${cost_usd:.2f} in the last {args.days} days")
+        return
+
+    if args.command == "index-pending":
+        # Once, around the deploy that reads a person's pending change sets by GSI1
+        # (pending_by): the pending ones written before are given their entry.
+        from boto3.dynamodb.conditions import Attr as ChangeAttr
+
+        from knoria_api.change_store import index_pending
+        from knoria_api.settings import get_settings as deployed_settings
+
+        load_deployed_settings()
+        change_table = boto3.resource("dynamodb").Table(deployed_settings().table_name)
+        scan_changes: dict[str, Any] = {
+            "FilterExpression": ChangeAttr("SK").begins_with("CHANGE#"),
+            "ProjectionExpression": "PK",
+        }
+        changing: set[str] = set()
+        while True:
+            page = change_table.scan(**scan_changes)
+            changing |= {i["PK"].removeprefix("PROJECT#") for i in page["Items"]}
+            if "LastEvaluatedKey" not in page:
+                break
+            scan_changes["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+        for change_project in sorted(changing):
+            indexed = index_pending(change_table, change_project, apply=args.apply)
+            print(change_project, json.dumps(indexed), "" if args.apply else "(dry run)")
         return
 
     if args.command == "hold-conversations":
