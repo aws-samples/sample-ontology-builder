@@ -201,3 +201,28 @@ test('what the QuerySpec passed on opens as where the questions went and what it
   await page.keyboard.press('Escape');
   await expect(item).toBeFocused();
 });
+
+test('a window opened while Knoria AI is open does not bring it over the window: it folds to its mark', async ({
+  page,
+}) => {
+  await showcase(page, id, { review: true });
+  await page.goto(`/projects/${id}`);
+  const check = page.getByRole('region', { name: /확인할 것/ });
+  // Opened by asking: the overlapping proposals are the steward's to gather.
+  await check.getByRole('button', { name: /^겹치는 검토 대기 제안/ }).click();
+  const box = page.getByLabel('Knoria AI에게');
+  await expect(box).toBeVisible();
+  await check.getByRole('button', { name: /^검토 대기 제안/ }).click();
+  const dialog = page.getByRole('dialog', { name: '검토 대기 제안' });
+  await expect(dialog).toBeVisible();
+  await expect(box).toBeHidden();
+  // Folded, it waits where it can be reached, inside the window, and opens when asked.
+  const mark = dialog.getByRole('button', { name: 'Knoria AI 펼치기' });
+  await expect(mark).toBeVisible();
+  await mark.click();
+  await expect(box).toBeVisible();
+  const panel = await page.locator('.steward-dock').boundingBox();
+  const view = page.viewportSize()!;
+  expect(panel!.y + panel!.height).toBeLessThanOrEqual(view.height);
+  expect(panel!.x + panel!.width).toBeLessThanOrEqual(view.width);
+});

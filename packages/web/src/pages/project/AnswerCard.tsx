@@ -186,7 +186,7 @@ function Evidence({ question, onCompare }: { question: Question; onCompare?: () 
     <div className="answer-evidence">
       <button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
         <ListTree size={14} aria-hidden="true" />
-        {t('evidence.button')}
+        <strong className="answer-evidence-label">{t('evidence.button')}</strong>
         <span>
           {byOther
             ? t(answer.engine === 'direct' ? 'paths.summaryDirect' : 'paths.summaryOntop', {

@@ -167,17 +167,54 @@
   outline: none;
 }
 
+/* A phone: the header's controls are their marks alone (their words are still said to a
+   screen reader), and the project's name takes what room is left. */
 @media (max-width: 680px) {
   .global-header {
-    padding-inline: 16px;
+    gap: 8px;
+    padding-inline: 12px;
   }
 
-  .brand {
-    font-size: 20px;
+  .global-header-left {
+    flex: 1;
+    min-width: 0;
+    gap: 8px;
+  }
+
+  .global-header-right {
+    flex: none;
+    gap: 6px;
+  }
+
+  .brand span,
+  .header-label,
+  .conversation-current,
+  .header-button small {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .header-divider,
+  .header-button .lucide-chevron-down,
+  .language-menu > svg {
+    display: none;
   }
 
   .header-project {
-    max-width: 45vw;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .header-button {
+    padding-inline: 9px;
+  }
+
+  .language-menu {
+    padding-left: 6px;
   }
 }
 
