@@ -409,7 +409,11 @@ def missing_constructs(spec: QuerySpec | None, sparql: str) -> list[str]:
     breakdown the SPARQL answers in one row (no GROUP BY, figures side by side): it
     cannot compute such a figure, and computes another under its label. Empty when
     nothing of the kind is asked, or the question was not read. Unreadable when the
-    algebra cannot be read: the check fails closed."""
+    algebra cannot be read: the check fails closed.
+
+    A coarse first wall: comparing two variables is necessary for such a figure, not
+    sufficient. SPARQL with an unrelated comparison (a date range) that still lacks the
+    running total or the per-group limit passes (backlog: a signature per construct)."""
     if spec is None:
         return []
     wanted = [
