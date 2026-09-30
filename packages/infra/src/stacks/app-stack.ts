@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   CfnOutput,
@@ -25,7 +27,14 @@ import { AccountRecovery, OAuthScope, UserPool } from 'aws-cdk-lib/aws-cognito';
 import type { ITableV2 } from 'aws-cdk-lib/aws-dynamodb';
 import { Rule, RuleTargetInput, Schedule } from 'aws-cdk-lib/aws-events';
 import { LambdaFunction } from 'aws-cdk-lib/aws-events-targets';
-import { ArnPrincipal, Effect, Policy, PolicyStatement, Role } from 'aws-cdk-lib/aws-iam';
+import {
+  ArnPrincipal,
+  Effect,
+  type IRole,
+  Policy,
+  PolicyStatement,
+  Role,
+} from 'aws-cdk-lib/aws-iam';
 import {
   Architecture,
   DockerImageCode,
@@ -153,6 +162,8 @@ export class AppStack extends Stack {
       signInCaseSensitive: false,
       accountRecovery: AccountRecovery.EMAIL_ONLY,
       removalPolicy: RemovalPolicy.RETAIN,
+      // Every sign-in lives here: a stack mistake must not take it.
+      deletionProtection: true,
     });
     const domain = userPool.addDomain('LoginDomain', {
       cognitoDomain: { domainPrefix: `knoria-login-${this.account}` },
@@ -204,10 +215,12 @@ export class AppStack extends Stack {
       reservedConcurrentExecutions: 50,
     });
     const apiRole = apiFunction.role!;
-    for (const role of [apiRole, workerRole]) {
-      props.table.grantReadWriteData(role);
-      props.artifacts.grantReadWrite(role);
-    }
+    // What their calls need (docs/aws-calls.txt), no more: CDK's grantReadWriteData and
+    // grantReadWrite add streams, table descriptions and object locks and tags.
+    grantItems(props.table, apiRole);
+    grantItems(props.table, workerRole, [...ITEMS, 'dynamodb:Scan']);
+    grantObjects(props.artifacts, apiRole);
+    grantObjects(props.artifacts, workerRole);
     workerRole.addToPrincipalPolicy(
       new PolicyStatement({
         effect: Effect.ALLOW,
@@ -317,9 +330,14 @@ export class AppStack extends Stack {
     // Its own role: the graph's only writer. It reads the published Turtle and records
     // whether the version loaded.
     const graphLoaderRole = graphLoader.role!;
-    props.table.grantReadWriteData(graphLoaderRole);
-    props.artifacts.grantRead(graphLoaderRole);
-    props.documents.grantRead(graphLoaderRole);
+    // Exactly what it does (docs/narrow-roles.json): reads a version's record and its
+    // Turtle, says whether it loaded; no more of the table or the buckets.
+    grantItems(props.table, graphLoaderRole, [
+      'dynamodb:GetItem',
+      'dynamodb:Query',
+      'dynamodb:PutItem',
+    ]);
+    grantReads([props.artifacts, props.documents], graphLoaderRole);
     graphLoaderRole.addToPrincipalPolicy(
       new PolicyStatement({
         actions: [
@@ -410,7 +428,8 @@ export class AppStack extends Stack {
       roles: [apiRole, workerRole],
       statements: [
         new PolicyStatement({
-          actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
+          // Converse alone: only the steward streams (its own statement).
+          actions: ['bedrock:InvokeModel'],
           resources: [
             `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/${props.llmModelId}`,
             // A global inference profile routes to the model in any region.
@@ -457,8 +476,8 @@ export class AppStack extends Stack {
         engineVersion: { selectedEngineVersion: 'Athena engine version 3' },
       },
     });
-    props.datalake.grantReadWrite(apiRole);
-    props.datalake.grantReadWrite(workerRole);
+    grantObjects(props.datalake, apiRole);
+    grantObjects(props.datalake, workerRole);
     new Policy(this, 'CsvCatalog', {
       roles: [apiRole, workerRole],
       statements: [
@@ -639,17 +658,45 @@ export class AppStack extends Stack {
       ],
     });
     worker.addEnvironment('KNORIA_OCR_FUNCTION_NAME', ocr.functionName);
+    // What the OCR image is (its sources' digest): a page read by another is read again.
+    worker.addEnvironment('KNORIA_OCR_READER', ocrReader(props.repoRoot));
 
     // Documents: prepare, extract batches in parallel, publish. Extraction waits on the
     // model; a throttled call retries with backoff (document_pipeline.py).
-    for (const role of [apiRole, workerRole]) {
-      props.documents.grantReadWrite(role);
-      props.documents.grantDelete(role);
-    }
+    grantObjects(props.documents, apiRole);
+    grantObjects(props.documents, workerRole);
     const documentIds = {
       'project_id.$': '$$.Execution.Input.project_id',
       'document_id.$': '$$.Execution.Input.document_id',
     };
+    // One batch of a document's segments (a Map item).
+    const batch = {
+      'project_id.$': '$.project_id',
+      'document_id.$': '$.document_id',
+      'version.$': '$.version',
+      'number.$': '$.number',
+      'segments.$': '$.segments',
+    };
+    // Each page without a text layer read on its own (OCR and the vision model), eight at
+    // once: a run cut short is asked again from the pages not yet read.
+    const readPages = new MapState(this, 'ReadPages', {
+      itemsPath: JsonPath.stringAt('$.unread'),
+      itemSelector: {
+        'project_id.$': '$.project_id',
+        'document_id.$': '$.document_id',
+        'index.$': '$$.Map.Item.Value',
+        'reader.$': '$.reader',
+      },
+      maxConcurrency: 8,
+      resultPath: '$.read',
+    }).itemProcessor(
+      stage('DocumentReadPage', 'document_read_page', {
+        'project_id.$': '$.project_id',
+        'document_id.$': '$.document_id',
+        'index.$': '$.index',
+        'reader.$': '$.reader',
+      }),
+    );
     const extractBatches = new MapState(this, 'ExtractBatches', {
       itemsPath: JsonPath.stringAt('$.batches'),
       itemSelector: {
@@ -662,17 +709,27 @@ export class AppStack extends Stack {
       maxConcurrency: 8,
       resultPath: '$.extracted',
     }).itemProcessor(
-      stage('DocumentExtract', 'document_extract', {
-        'project_id.$': '$.project_id',
-        'document_id.$': '$.document_id',
-        'version.$': '$.version',
-        'number.$': '$.number',
-        'segments.$': '$.segments',
-      }),
+      // A batch whose extraction crashed (the worker timed out, after its retries) is
+      // written as extracting nothing, with why: the document is analyzed from the rest.
+      stage('DocumentExtract', 'document_extract', batch).addCatch(
+        stage('DocumentExtractFailed', 'document_extract_failed', {
+          ...batch,
+          'error.$': '$.error',
+        }),
+        { resultPath: '$.error' },
+      ),
     );
     const documentPipeline = new Parallel(this, 'DocumentPipeline', { outputPath: '$[0]' })
       .branch(
         stage('DocumentPrepare', 'document_prepare', documentIds)
+          .next(readPages)
+          .next(
+            stage('DocumentBatches', 'document_batches', {
+              ...documentIds,
+              'version.$': '$.version',
+              'segments.$': '$.segments',
+            }),
+          )
           .next(extractBatches)
           .next(
             stage('DocumentPublish', 'document_publish', {
@@ -904,10 +961,24 @@ export class AppStack extends Stack {
         KNORIA_QUESTION_FUNCTION_NAME: worker.functionName,
       },
     });
-    props.table.grantReadWriteData(steward.role);
-    props.artifacts.grantReadWrite(steward.role);
-    // Document analyses are kept beside the documents.
-    props.documents.grantRead(steward.role);
+    // Exactly what it does (docs/narrow-roles.json): the stores it reads and writes
+    // through the API's code, knowledge it publishes, and document analyses it reads
+    // (kept beside the documents); no deletion of files, no member changes.
+    grantItems(props.table, steward.role, [
+      'dynamodb:GetItem',
+      'dynamodb:BatchGetItem',
+      'dynamodb:Query',
+      'dynamodb:PutItem',
+      'dynamodb:UpdateItem',
+      'dynamodb:DeleteItem',
+    ]);
+    grantReads([props.artifacts, props.documents], steward.role);
+    steward.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['s3:PutObject'],
+        resources: [props.artifacts.arnForObjects('*')],
+      }),
+    );
     worker.grantInvoke(steward.role);
     steward.role.addToPrincipalPolicy(
       new PolicyStatement({
@@ -968,4 +1039,60 @@ export function originSecret(secret: ISecret, versionId?: string): string {
     ? SecretValue.secretsManager(secret.secretArn, { versionId })
     : secret.secretValue;
   return value.unsafeUnwrap();
+}
+
+// A table's items as the API's and the worker's calls read and write them.
+const ITEMS = [
+  'dynamodb:GetItem',
+  'dynamodb:BatchGetItem',
+  'dynamodb:Query',
+  'dynamodb:PutItem',
+  'dynamodb:UpdateItem',
+  'dynamodb:DeleteItem',
+  'dynamodb:BatchWriteItem',
+  'dynamodb:ConditionCheckItem',
+];
+
+/** `actions` (ITEMS unless said) on a table's items and its indexes. */
+function grantItems(table: ITableV2, role: IRole, actions: string[] = ITEMS) {
+  role.addToPrincipalPolicy(
+    new PolicyStatement({
+      actions,
+      resources: [table.tableArn, `${table.tableArn}/index/*`],
+    }),
+  );
+}
+
+/** Objects read, and listed so that a missing key is a 404, not a 403. */
+function grantReads(buckets: IBucket[], role: IRole) {
+  role.addToPrincipalPolicy(
+    new PolicyStatement({
+      actions: ['s3:GetObject'],
+      resources: buckets.map((b) => b.arnForObjects('*')),
+    }),
+  );
+  role.addToPrincipalPolicy(
+    new PolicyStatement({ actions: ['s3:ListBucket'], resources: buckets.map((b) => b.bucketArn) }),
+  );
+}
+
+/** A bucket's objects read, listed (versions too), written and deleted: its calls' needs. */
+function grantObjects(bucket: IBucket, role: IRole) {
+  bucket.grantRead(role);
+  role.addToPrincipalPolicy(
+    new PolicyStatement({
+      actions: ['s3:PutObject', 's3:DeleteObject*', 's3:Abort*'],
+      resources: [bucket.arnForObjects('*')],
+    }),
+  );
+}
+
+/** The OCR image's sources (its Dockerfile, pins and handler) by their digest. */
+export function ocrReader(repoRoot: string): string {
+  const digest = createHash('sha256');
+  for (const name of ['Dockerfile', 'requirements.txt', 'handler.py']) {
+    const file = path.join(repoRoot, 'packages/ocr', name);
+    if (existsSync(file)) digest.update(`${name}\n`).update(readFileSync(file));
+  }
+  return `ocr-${digest.digest('hex').slice(0, 12)}`;
 }

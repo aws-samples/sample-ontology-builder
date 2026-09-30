@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, ExternalLink, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { refetchWhile } from '../../lib/activity';
@@ -23,6 +23,7 @@ import { useSteward } from '../project/StewardDock';
 import { DocumentViewer, type Mark } from './DocumentViewer';
 import { jobError } from '../../lib/jobs';
 import { keys } from '../../lib/query-keys';
+import { panelId, TabList, tabId } from '../../components/Tabs';
 
 type Tab = 'summary' | 'entities' | 'relations' | 'statements' | 'proposals';
 /** What is chosen on the right; its words light up on the left. */
@@ -371,6 +372,7 @@ function Analysis({
   onDiscuss: () => void;
 }) {
   const { t } = useTranslation('documents');
+  const tabsId = useId();
   const conceptLabel = (name: string) =>
     snapshot?.concepts?.find((c) => c.name === name)?.label ??
     analysis.class_proposals.find((c) => c.name === name)?.label ??
@@ -402,21 +404,29 @@ function Analysis({
 
   return (
     <div className="inspector">
-      <div className="inspector-tabs" role="tablist" aria-label={t('analysis.tablist')}>
-        {tabs.map((item) => (
-          <button
-            key={item.tab}
-            type="button"
-            role="tab"
-            aria-selected={tab === item.tab}
-            onClick={() => onTab(item.tab)}
-          >
-            {item.title}
-            {item.count !== undefined && <span>{item.count}</span>}
-          </button>
-        ))}
-      </div>
-      <div role="tabpanel" className="inspector-panel">
+      <TabList
+        className="inspector-tabs"
+        label={t('analysis.tablist')}
+        idBase={tabsId}
+        tabs={tabs.map((item) => item.tab)}
+        value={tab}
+        onChange={onTab}
+        render={(key) => {
+          const item = tabs.find((each) => each.tab === key)!;
+          return (
+            <>
+              {item.title}
+              {item.count !== undefined && <span>{item.count}</span>}
+            </>
+          );
+        }}
+      />
+      <div
+        role="tabpanel"
+        className="inspector-panel"
+        id={panelId(tabsId, tab)}
+        aria-labelledby={tabId(tabsId, tab)}
+      >
         {tab === 'summary' && (
           <>
             <p className="inspector-lead">{analysis.summary}</p>

@@ -161,6 +161,7 @@ export default {
     hint: '{{concept}}: 테이블 {{tables}}개의 컬럼 {{columns}}개가 가리킵니다. 컬럼을 누르면 뜻을, 테이블 이름을 누르면 그 테이블의 컬럼과 연결을 봅니다.',
   },
   conceptMap: {
+    laying: '지식 그래프를 그리는 중',
     label: '지식 그래프: 개념과 그 관계',
     hintSelected:
       '한 번 더 누르면 펼쳐 봅니다: 개념은 어느 테이블의 어느 컬럼에 있는지, 테이블은 컬럼과 연결을.',

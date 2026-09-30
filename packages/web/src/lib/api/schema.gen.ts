@@ -2307,6 +2307,13 @@ export interface components {
             concepts: {
                 [key: string]: number;
             };
+            /**
+             * Failed Batches
+             * @default {}
+             */
+            failed_batches: {
+                [key: string]: string;
+            };
         };
         /** DocumentAnalysis */
         DocumentAnalysis: {
@@ -4048,6 +4055,16 @@ export interface components {
             /** Image Key */
             image_key?: string | null;
             analysis?: components["schemas"]["PageAnalysis"] | null;
+            /**
+             * Unread
+             * @default false
+             */
+            unread: boolean;
+            /**
+             * Read By
+             * @default
+             */
+            read_by: string;
         };
         /** SegmentPage */
         SegmentPage: {
@@ -4412,7 +4429,7 @@ export interface components {
         };
         /**
          * TermKnowledge
-         * @description A word of this project's own ("term_01", "주요 국가"), defined by its users.
+         * @description A word of this project's own ("하늘별", "주요 국가"), defined by its users.
          *
          *     Analysis cannot know these; a question that meets one asks, and the answer is kept
          *     here, versioned like the rest of the knowledge.

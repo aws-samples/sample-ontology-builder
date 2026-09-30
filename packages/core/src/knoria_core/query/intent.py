@@ -203,10 +203,17 @@ def _newest_data(snapshot: KnowledgeSnapshot) -> str:
     return max(normal) if normal else ""
 
 
-def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = False) -> dict[str, Any]:
-    """What the model may choose from, compact. `alike_grouped`: the metrics alike listed
-    once, each group of ids together, not beside each metric (a cut catalog, trim.py:
-    with a figure defined on P tables, P groups of P ids instead of P x (P - 1))."""
+# Roles whose sample values name no category (a time, an amount). An id's values stay:
+# they show which column is the key, and without them a name beside it wins the group by.
+VALUELESS_ROLES = frozenset({"time", "measure"})
+
+
+def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[str, Any]:
+    """What the model may choose from, compact. The metrics alike are listed once, each
+    group of ids together, not beside each metric (with a figure defined on P tables, P
+    groups of P ids instead of P x (P - 1)); `alike_grouped` False lists them beside each,
+    as before (prompt A/B's base). A column's sample values are shown where they name a
+    category or a key: a time or an amount is rarely what a question filters by."""
     tables = []
     for table in snapshot.tables:
         columns = [
@@ -216,7 +223,11 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = False) -> dict
                 "role": c.role,
                 **({"synonyms": c.synonyms} if c.synonyms else {}),
                 **({"code_list": c.code_domain} if c.code_domain else {}),
-                **({"values": c.values} if c.values and not c.code_domain else {}),
+                **(
+                    {"values": c.values}
+                    if c.values and not c.code_domain and c.role not in VALUELESS_ROLES
+                    else {}
+                ),
             }
             for c in table.columns
             if c.role in {"dimension", "code", "time", "identifier", "attribute", "measure"}

@@ -1,10 +1,11 @@
 import { ArrowDownUp, Download, GitBranch, Search, Sparkles } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { KnowledgeSnapshot, TableKnowledge } from '../../lib/knowledge';
 import type { Answer, Question } from '../../lib/questions';
 import { CopyButton } from '../../components/CopyButton';
-import { formatSql } from '../../components/SqlView';
+import { panelId, TabList, tabId } from '../../components/Tabs';
+import { useFormattedSql } from '../../components/SqlView';
 import {
   answerColumns,
   cellText,
@@ -101,6 +102,7 @@ function DataTab({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSna
     });
   }, [answer.rows, filter, sort, formats]);
   const sql = answer.sql_pretty || answer.sql;
+  const laidSql = useFormattedSql(sql ?? '');
   return (
     <div className="desk-data">
       <div className="desk-tools">
@@ -115,7 +117,8 @@ function DataTab({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSna
         </label>
         <small>{t('desk.rows', { shown: rows.length, count: answer.rows.length })}</small>
       </div>
-      <div className="desk-table">
+      {/* Reachable by Tab and scrolled by the arrow keys, its bar hidden or not. */}
+      <div className="desk-table" tabIndex={0} role="region" aria-label={t('answer.table')}>
         <table>
           <thead>
             <tr>
@@ -168,7 +171,7 @@ function DataTab({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSna
         </button>
         {sql && (
           <CopyButton
-            text={formatSql(sql)}
+            text={laidSql}
             said={{
               copy: t('desk.copySql'),
               copied: t('desk.copied'),
@@ -317,6 +320,8 @@ export function AnswerDesk({
 }) {
   const { t } = useTranslation('project');
   const [tab, setTab] = useState<Tab>('data');
+  const shelfId = useId();
+  const tabsId = useId();
   // An answer just come in is shown by its data, whichever tab the one before was read by.
   const [shown, setShown] = useState(picked?.id);
   if (picked && picked.id !== shown) {
@@ -342,62 +347,71 @@ export function AnswerDesk({
         </p>
       )}
       {answered.length > 1 && (
-        <div className="desk-shelf" role="tablist" aria-label={t('desk.shelf')}>
-          {answered.map((q) => (
-            <button
-              key={q.id}
-              type="button"
-              role="tab"
-              aria-selected={q.id === picked.id}
-              title={q.question}
-              onClick={() => onPick(q.id)}
-            >
-              {q.question}
-            </button>
-          ))}
-        </div>
+        <TabList
+          className="desk-shelf"
+          label={t('desk.shelf')}
+          tabs={answered.map((q) => q.id)}
+          value={picked.id}
+          onChange={onPick}
+          idBase={shelfId}
+          render={(id) => {
+            const question = answered.find((q) => q.id === id)?.question;
+            return <span title={question}>{question}</span>;
+          }}
+        />
       )}
-      <header className="desk-head">
-        <small>{t('desk.title')}</small>
-        <h3 title={picked.question}>{picked.question}</h3>
-      </header>
-      <div className="desk-tabs" role="tablist">
-        {(['data', 'next', 'basis'] as const).map((key) => (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            aria-selected={tab === key}
-            onClick={() => setTab(key)}
-          >
-            {t(`desk.tab.${key}`)}
-          </button>
-        ))}
-      </div>
-      <div className="desk-body" key={picked.id}>
-        {tab === 'data' && <DataTab key={picked.id} answer={answer} snapshot={snapshot} />}
-        {tab === 'next' &&
-          (next.length ? (
-            <div className="desk-next">
-              <p>{t('desk.nextNote')}</p>
-              {next.map((text) => (
-                <button key={text} type="button" onClick={() => onAsk(text)}>
-                  <Sparkles size={13} aria-hidden="true" />
-                  {text}
-                </button>
-              ))}
-            </div>
-          ) : (
-            <p className="desk-empty">{t('desk.noNext')}</p>
-          ))}
-        {tab === 'basis' && (
-          <BasisTab
-            question={picked}
-            answer={answer}
-            snapshot={snapshot}
-            onOpenKnowledge={onOpenKnowledge}
-          />
-        )}
+      <div
+        className="desk-answer"
+        {...(answered.length > 1 && {
+          role: 'tabpanel',
+          id: panelId(shelfId, picked.id),
+          'aria-labelledby': tabId(shelfId, picked.id),
+        })}
+      >
+        <header className="desk-head">
+          <small>{t('desk.title')}</small>
+          <h3 title={picked.question}>{picked.question}</h3>
+        </header>
+        <TabList
+          className="desk-tabs"
+          label={picked.question}
+          tabs={['data', 'next', 'basis'] as const}
+          value={tab}
+          onChange={setTab}
+          idBase={tabsId}
+          render={(key) => t(`desk.tab.${key}`)}
+        />
+        <div
+          className="desk-body"
+          key={picked.id}
+          role="tabpanel"
+          id={panelId(tabsId, tab)}
+          aria-labelledby={tabId(tabsId, tab)}
+        >
+          {tab === 'data' && <DataTab key={picked.id} answer={answer} snapshot={snapshot} />}
+          {tab === 'next' &&
+            (next.length ? (
+              <div className="desk-next">
+                <p>{t('desk.nextNote')}</p>
+                {next.map((text) => (
+                  <button key={text} type="button" onClick={() => onAsk(text)}>
+                    <Sparkles size={13} aria-hidden="true" />
+                    {text}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="desk-empty">{t('desk.noNext')}</p>
+            ))}
+          {tab === 'basis' && (
+            <BasisTab
+              question={picked}
+              answer={answer}
+              snapshot={snapshot}
+              onOpenKnowledge={onOpenKnowledge}
+            />
+          )}
+        </div>
       </div>
     </aside>
   );

@@ -7,7 +7,11 @@
 # Checked both ways: packages/api/tests/test_aws_calls.py (every call the code makes is
 # here, and each line's roles are what its callers' RUNS_AS declare) and
 # packages/infra/test/aws-calls.test.ts (each worker/api line is granted by the
-# synthesized policies of that role). A new call is matched to a permission on purpose.
+# synthesized policies of that role, and nothing is granted that no line needs). A new
+# call is matched to a permission on purpose. An action a service takes as the caller is
+# on the call's line: an Athena query reads the catalog and writes its results as the
+# caller (GetWorkGroup, the Glue reads, GetBucketLocation); upload_fileobj (boto3's transfer,
+# no operation of its own) makes a large upload in parts (AbortMultipartUpload).
 #
 # service operation | iam actions | roles
 athena BatchGetQueryExecution | athena:BatchGetQueryExecution | worker
@@ -17,7 +21,7 @@ athena GetQueryResults | athena:GetQueryResults | worker api customer
 athena ListDatabases | athena:ListDatabases | customer
 athena ListQueryExecutions | athena:ListQueryExecutions | worker
 athena ListTableMetadata | athena:ListTableMetadata | customer
-athena StartQueryExecution | athena:StartQueryExecution | worker api customer
+athena StartQueryExecution | athena:StartQueryExecution athena:GetWorkGroup glue:GetDatabase glue:GetTable glue:GetPartitions s3:GetBucketLocation | worker api customer
 athena StopQueryExecution | athena:StopQueryExecution | worker api customer
 bedrock-runtime Converse | bedrock:InvokeModel | worker api steward
 dynamodb BatchGetItem | dynamodb:BatchGetItem | worker api steward
@@ -27,10 +31,10 @@ dynamodb DeleteTable | - | none
 dynamodb GetItem | dynamodb:GetItem | worker api steward
 dynamodb ImportTable | - | none
 dynamodb PutItem | dynamodb:PutItem | worker api steward
-dynamodb Query | dynamodb:Query | worker api steward
+dynamodb Query | dynamodb:Query | worker api steward operator
 dynamodb Scan | dynamodb:Scan | worker operator
 dynamodb TransactWriteItems | dynamodb:PutItem dynamodb:UpdateItem dynamodb:DeleteItem dynamodb:ConditionCheckItem | worker api steward
-dynamodb UpdateItem | dynamodb:UpdateItem | worker api steward
+dynamodb UpdateItem | dynamodb:UpdateItem | worker api steward operator
 glue BatchCreatePartition | glue:BatchCreatePartition | worker api
 glue CreateDatabase | glue:CreateDatabase | worker api
 glue CreateTable | glue:CreateTable | worker api
@@ -46,9 +50,10 @@ s3 DeleteObject | s3:DeleteObject | worker api steward
 s3 DeleteObjects | s3:DeleteObject s3:DeleteObjectVersion | worker api steward
 s3 GetObject | s3:GetObject | worker api steward
 s3 HeadObject | s3:GetObject | worker api steward
-s3 ListObjectVersions | s3:ListBucketVersions | worker
-s3 ListObjectsV2 | s3:ListBucket | worker api steward customer
+s3 ListObjectVersions | s3:ListBucketVersions | worker api steward
+s3 ListObjectsV2 | s3:ListBucket | worker api customer
 s3 PutObject | s3:PutObject | worker api steward
+s3 upload_fileobj | s3:PutObject s3:AbortMultipartUpload | worker api
 stepfunctions StartExecution | states:StartExecution | api
 sts AssumeRole | sts:AssumeRole | worker
 sts GetCallerIdentity | - | operator

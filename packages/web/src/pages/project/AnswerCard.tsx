@@ -245,7 +245,13 @@ function Result({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSnap
         </button>
       )}
       {(!chart || table) && (
-        <div className="answer-table-wrap">
+        // Reachable by Tab and scrolled by the arrow keys, its bar hidden or not.
+        <div
+          className="answer-table-wrap"
+          tabIndex={0}
+          role="region"
+          aria-label={t('answer.table')}
+        >
           <table className="answer-table">
             <thead>
               <tr>
@@ -919,7 +925,7 @@ export function AnswerCard({
             <p className="answer-problem">
               <AlertTriangle size={15} aria-hidden="true" />
               {question.status === 'not_answerable'
-                ? question.error || t('answer.cannotAnswer')
+                ? jobError(question.error) || t('answer.cannotAnswer')
                 : t('answer.failed', { error: jobError(question.error) })}
             </p>
             {question.status === 'failed' && onAsk && (

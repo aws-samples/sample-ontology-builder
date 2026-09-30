@@ -327,3 +327,107 @@ test('a question asked back is answered from the keyboard with the option reache
   await page.keyboard.press('Enter');
   await expect.poll(() => replies).toEqual([{ option: 2, remember: false }]);
 });
+
+test('an answer come in is said once to a screen reader, in a page with one main', async ({
+  page,
+}) => {
+  await projectWith(
+    page,
+    answered({ spec: null, engine: 'direct', columns: ['value'], rows: [['1']] }),
+  );
+  await expect(page.getByRole('main')).toHaveCount(1);
+  await expect(page.locator('.question-thread')).not.toHaveAttribute('aria-live');
+  await expect(page.getByRole('status').filter({ hasText: '답이 왔습니다' })).toHaveText(
+    '답이 왔습니다: grade share',
+  );
+  // The result table is reached by Tab and scrolled by the arrows.
+  const table = page.getByRole('region', { name: '결과 표' });
+  await table.focus();
+  await expect(table).toBeFocused();
+  // The steward, opened, has the focus where one writes to it.
+  await page.getByRole('button', { name: 'Knoria AI' }).first().click();
+  await expect(page.getByLabel('Knoria AI에게')).toBeFocused();
+});
+
+test('a question refused for a table outside what the member can read says so, not that it is missing', async ({
+  page,
+}) => {
+  await projectWith(page, {
+    ...answered({}),
+    status: 'failed',
+    error: '[source.out_of_scope] TABLE_NOT_FOUND: Table awsdatacatalog.db.items does not exist',
+    answer: null,
+  } as unknown as ReturnType<typeof answered>);
+  const problem = page.locator('.answer-problem');
+  await expect(problem).toContainText('읽을 수 있는 범위 밖의 테이블입니다.');
+  await expect(problem).not.toContainText('does not exist');
+  await expect(problem).not.toContainText('[source.out_of_scope]');
+});
+
+test('while a question runs only it is read again, and its answer comes in through that read', async ({
+  page,
+}) => {
+  const done = answered({ spec: null, engine: 'direct', columns: ['value'], rows: [['42']] });
+  const running = { ...done, status: 'running', step: 'query', answer: null };
+  let questionReads = 0;
+  const conversationReads: number[] = [];
+  page.on('request', (request) => {
+    if (request.url().endsWith('/conversations/c1/questions')) conversationReads.push(Date.now());
+  });
+  await page.route('**/api/projects/*/questions/q1', (route) => {
+    questionReads += 1;
+    return route.fulfill({ json: questionReads < 2 ? running : done });
+  });
+  await projectWith(page, running as unknown as ReturnType<typeof answered>);
+  await expect(page.getByText('42', { exact: true }).first()).toBeVisible({
+    timeout: 10_000,
+  });
+  expect(questionReads).toBeGreaterThanOrEqual(2);
+  // The conversation is read as it opens, not again every two seconds while it waits.
+  expect(conversationReads.length).toBeLessThanOrEqual(2);
+});
+
+test('the knowledge graph is laid out off the page, in a worker, and drawn when it has settled', async ({
+  page,
+}) => {
+  const workers: string[] = [];
+  page.on('worker', (worker) => workers.push(worker.url()));
+  await projectWith(
+    page,
+    answered({ spec: null, engine: 'direct', columns: ['value'], rows: [['1']] }),
+  );
+  // One concept the table records, so there is a graph to lay out.
+  const known = {
+    ...snapshot,
+    concepts: [
+      {
+        name: 'item',
+        label: 'Item',
+        synonyms: [],
+        identifiers: ['db.items.id'],
+        bindings: [
+          {
+            table: 'db.items',
+            columns: ['id'],
+            identity: true,
+            join: null,
+            coverage: null,
+            aligned: true,
+          },
+        ],
+        key_size: 1,
+        problems: [],
+      },
+    ],
+  };
+  await page.route('**/api/projects/*/knowledge', (route) =>
+    route.fulfill({
+      json: { version: { version: 3, applied: 'automatic', created_at: '' }, snapshot: known },
+    }),
+  );
+  await page.reload();
+  const mini = page.locator('.mini-graph');
+  await expect(mini.locator('rect, circle').first()).toBeAttached();
+  await expect(mini).toHaveAttribute('viewBox', /.+/);
+  expect(workers.some((url) => url.includes('graph-layout.worker'))).toBe(true);
+});

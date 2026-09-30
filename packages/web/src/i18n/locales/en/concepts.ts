@@ -187,6 +187,7 @@ export default {
     hint: '{{concept}}: {{columns}} columns in {{tables}} tables point to it. Click a column to see its meaning, or a table name to see its columns and links.',
   },
   conceptMap: {
+    laying: 'Drawing the knowledge graph',
     label: 'Knowledge graph: concepts and their relations',
     hintSelected:
       'Click again to unfold: for a concept, which columns of which tables; for a table, its columns and links.',

@@ -7,6 +7,8 @@ test('a new project opens, and its window lives in the address', async ({ page }
   await page.getByRole('button', { name: '첫 프로젝트 만들기' }).click();
 
   const create = page.getByRole('dialog');
+  // Opening gives the focus to the first field, not to the close button.
+  await expect(create.getByLabel('이름')).toBeFocused();
   await create.getByLabel('이름').fill('e2e 스모크');
   await create.getByRole('button', { name: '만들기', exact: true }).click();
 

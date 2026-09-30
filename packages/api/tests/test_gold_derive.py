@@ -287,7 +287,13 @@ def test_resolve_writes_each_case_s_gold_with_its_independence_and_a_rule_free_t
             tmp_path / "r.jsonl",
             [
                 {"id": "rule", "take": "A", "reason": "the rule stands", "rule_only": True},
-                {"id": "own", "take": "sql", "sql": "SELECT max(n) + 1 FROM dw.t", "reason": "D2"},
+                {
+                    "id": "own",
+                    "take": "sql",
+                    "sql": "SELECT max(n) + 1 FROM dw.t",
+                    "reason": "D2",
+                    "keys": [["k", "name"]],
+                },
                 {"id": "over", "take": "builder", "reason": "the agreed gold is ruled out"},
             ],
         ),
@@ -309,8 +315,73 @@ def test_resolve_writes_each_case_s_gold_with_its_independence_and_a_rule_free_t
     assert gold["over"]["gold_sql"] == "SELECT max(n) FROM dw.t"
     assert gold["rule"]["gold_sql"] == ruled and gold["rule"]["tags"] == ["t"]
     assert gold["own"]["notes"].endswith("(written by the reviewer; equals A)")
+    assert gold["own"]["key_alternatives"] == [["k", "name"]]
     twin = {
         g["id"]: g for g in map(json.loads, (out / "gold-norule.jsonl").read_text().splitlines())
     }
     assert twin["rule"]["gold_sql"] == "SELECT sum(n) FROM dw.t"
     assert twin["own"]["gold_sql"] == gold["own"]["gold_sql"]
+
+
+def test_rescore_reads_a_stored_report_again_against_a_gold_file_by_its_keys(tmp_path, monkeypatch):
+    import types
+
+    import duckdb
+    import sqlglot
+
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA dw; CREATE TABLE dw.g (id BIGINT, name VARCHAR, n BIGINT)")
+    db.executemany("INSERT INTO dw.g VALUES (?, ?, ?)", [(1, "Alpha", 10), (2, "Beta", 20)])
+
+    def invoke(_function, payload):
+        [duck] = sqlglot.transpile(payload["sql"], read="trino", write="duckdb")
+        found = db.sql(duck)
+        rows = [[None if v is None else str(v) for v in row] for row in found.fetchall()]
+        types_ = [str(t).lower() for t in found.types]
+        return {
+            "columns": [c[0] for c in found.description],
+            "rows": rows,
+            "types": types_,
+            "scanned_bytes": 0,
+        }
+
+    ops = types.SimpleNamespace(
+        deployed_function=lambda _: "worker", invoke=invoke, load_deployed_settings=lambda: None
+    )
+    monkeypatch.setitem(sys.modules, "knoria_ops", ops)
+    by_name = "SELECT name, sum(n) FROM dw.g GROUP BY 1"
+    report = {
+        "cases": [
+            {
+                "id": "c",
+                "status": "answered",
+                "sql": by_name,
+                "match_v2": False,
+                "gold_by": "",
+                "direct": {"status": "answered", "sql": "SELECT 1", "match_v2": True},
+            },
+            {"id": "other", "status": "answered", "sql": by_name, "match_v2": False},
+        ]
+    }
+    (tmp_path / "r.json").write_text(json.dumps(report))
+    gold = {
+        "id": "c",
+        "gold_sql": "SELECT id, name, sum(n) AS n FROM dw.g GROUP BY 1, 2",
+        "gold_by": "reviewer:rev",
+        "key_alternatives": [["id", "name"]],
+    }
+    (tmp_path / "g.jsonl").write_text(json.dumps(gold) + "\n")
+    args = SimpleNamespace(
+        report=str(tmp_path / "r.json"),
+        cases=str(tmp_path / "g.jsonl"),
+        ids=None,
+        project="p",
+        source="s",
+        out=str(tmp_path / "o.json"),
+        max_scanned_gib=1.0,
+    )
+    assert gold_derive.rescore(args) == 0
+    out = json.loads((tmp_path / "o.json").read_text())
+    [c, other] = out["cases"]
+    assert (c["match_v2"], c["direct"]["match_v2"], c["gold_by"]) == (True, False, "reviewer:rev")
+    assert other["match_v2"] is False and out["rescored"] == ["c"]

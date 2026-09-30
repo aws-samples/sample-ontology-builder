@@ -30,6 +30,9 @@ export default {
   job: {
     deadlinePassed: '제한 시간 안에 끝나지 않아 중단된 것으로 봅니다. 다시 시도해 주세요.',
     startFailed: '시작하지 못했습니다. 잠시 뒤 다시 시도해 주세요.',
+    outOfScope: '읽을 수 있는 범위 밖의 테이블입니다.',
+    scopeTooFine:
+      '읽을 수 있는 테이블이 너무 잘게 정해져 있어 질문에 답할 수 없습니다. 프로젝트 소유자에게 알려 주세요.',
   },
   upload: { failed: '업로드 실패 ({{status}})', disconnected: '업로드 중 연결이 끊겼습니다.' },
 } as const;
