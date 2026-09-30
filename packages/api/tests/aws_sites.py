@@ -14,7 +14,9 @@ from botocore import xform_name
 ROOT = Path(__file__).parents[3]
 SOURCES = [ROOT / "packages/api/src", ROOT / "packages/core/src", ROOT / "packages/steward/src"]
 SERVICES = ["athena", "dynamodb", "glue", "lambda", "s3", "stepfunctions", "sts"]
-ROLES = {"worker", "api", "steward", "customer", "none"}
+# operator: code in the packages an operator's script runs with their own profile
+# (knoria_ops), no role of ours; its lines in aws-calls.txt say it, not checked.
+ROLES = {"worker", "api", "steward", "customer", "operator", "none"}
 # What each role runs first: the API's function (its app, its routes), the worker's.
 ENTRY = {
     "api": ("knoria_api/app.py", "knoria_api/lambda_handler.py"),

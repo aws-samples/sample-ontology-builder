@@ -97,7 +97,7 @@ def test_the_list_s_roles_are_those_its_callers_declare_no_more_no_fewer():
     by_call: dict[str, set[str]] = {}
     for site, calls in SITES.items():
         for call in calls:
-            by_call.setdefault(call, set()).update(declared(site) - {"none"})
+            by_call.setdefault(call, set()).update(declared(site) - {"none", "operator"})
     wrong = {}
     for call, (_, roles) in listed().items():
         if roles == "none":
