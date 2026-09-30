@@ -234,6 +234,28 @@ export default {
     },
     state: { accept: '받아들임 (채움)', reject: '지금대로 (테두리)' },
   },
+  start: {
+    title: '먼저 데이터를 이어 주세요',
+    growing: '지식이 자라는 중입니다',
+    connect: {
+      title: '데이터 잇기',
+      caption: '데이터베이스나 CSV, 문서를 이으면 Knoria가 읽기 시작합니다.',
+      database: '데이터베이스 연결',
+      csv: 'CSV 올리기',
+      documents: '문서 올리기',
+      viewer: '프로젝트 편집자가 데이터를 이으면 시작됩니다.',
+    },
+    grow: {
+      title: '지식이 자라기',
+      caption: '테이블과 컬럼을 읽어 개념·관계·지표로 엮습니다. 몇 분 걸립니다.',
+      running: '분석 중 · {{progress}}',
+      open: '소스에서 분석 보기',
+    },
+    ask: {
+      title: '물어보기',
+      caption: '지식이 생기면 여기에서 바로 질문하고, 모르는 말은 되물어 배웁니다.',
+    },
+  },
   page: {
     exampleLastMonth: '지난달 {{metric}}',
     exampleDaily: '최근 7일 일별 {{metric}}',

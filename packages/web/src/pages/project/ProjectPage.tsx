@@ -7,6 +7,7 @@ import i18n from '../../i18n';
 import { NotFound } from '../../app/RouteError';
 import { isAbsent, LoadError } from '../../components/LoadError';
 import { useProjectActivity } from '../../lib/activity';
+import type { AnalysisRun } from '../../lib/analyses';
 import { ApiError } from '../../lib/api';
 import { answerTables } from '../../lib/answer-basis';
 import { useDraft } from '../../lib/draft';
@@ -27,6 +28,7 @@ import { ConnectDatabaseDialog } from './ConnectDatabaseDialog';
 import { ConversationMenu } from './ConversationMenu';
 import { CsvUploadDialog } from './CsvUploadDialog';
 import { FallthroughDialog } from './FallthroughDialog';
+import { StartPath, type StartWith } from './StartPath';
 import { PendingReview } from './PendingReview';
 import { ProposalReview } from './ProposalReview';
 import { KnowledgePanel, summaries } from './KnowledgePanel';
@@ -61,13 +63,23 @@ function Questions({
   projectId,
   name,
   enabled,
+  sourceCount,
+  running,
   canEdit,
+  canConnect,
+  onStart,
   onOpenKnowledge,
   onTrace,
 }: {
   projectId: string;
   name: string;
   enabled: boolean;
+  /** How many sources the project has, and an analysis under way: for its first steps. */
+  sourceCount: number;
+  running: AnalysisRun | undefined;
+  /** Who may join data to the project (an editor). */
+  canConnect: boolean;
+  onStart: (how: StartWith) => void;
   /** The tables an answer was counted from, while it is pointed at or focused (null after). */
   onTrace: (tables: Set<string> | null) => void;
   /** Editors confirm answers into examples. */
@@ -213,6 +225,8 @@ function Questions({
     toEnd,
   } = useStickToBottom<HTMLDivElement>([thread.length, last?.status, last?.answer]);
   const ready = enabled && knowledge.isSuccess;
+  // No source yet, or no knowledge applied from them yet.
+  const starting = !enabled || (knowledge.isError && isAbsent(knowledge.error));
   // One question at a time: the next waits for this one's answer.
   const answering = ask.isPending || thread.some((q) => q.status === 'running');
   const send = (question: string) => {
@@ -240,9 +254,21 @@ function Questions({
                 onRetry={() => void conversations.refetch()}
               />
             )}
-            <img className="question-mark" src="/brand-mark.svg" alt="" />
-            <h1>{t('page.welcome')}</h1>
-            <p>{t('page.welcomeCaption')}</p>
+            {starting ? (
+              // Nothing known yet: the way to a first answer, not a greeting.
+              <StartPath
+                sources={sourceCount}
+                running={running}
+                canEdit={canConnect}
+                onStart={onStart}
+              />
+            ) : (
+              <>
+                <img className="question-mark" src="/brand-mark.svg" alt="" />
+                <h1>{t('page.welcome')}</h1>
+                <p>{t('page.welcomeCaption')}</p>
+              </>
+            )}
             {ready && (
               <div className="question-examples">
                 {examples(knowledge.data.snapshot).map((example, i) => (
@@ -527,6 +553,15 @@ export function ProjectPage() {
             projectId={projectId}
             name={project.data.name}
             enabled={(sources.data?.sources.length ?? 0) > 0}
+            sourceCount={sources.data?.sources.length ?? 0}
+            running={activity.running[0]}
+            canConnect={project.data.role !== 'viewer'}
+            onStart={(how) => {
+              if (how === 'database') setConnecting(true);
+              else if (how === 'csv') setUploading(true);
+              else
+                setModal({ selected: how === 'documents' ? 'documents' : 'databases', origin: {} });
+            }}
             canEdit={canImprove}
             onOpenKnowledge={(trace) => openKnowledge(undefined, undefined, trace)}
           />
