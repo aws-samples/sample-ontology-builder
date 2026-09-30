@@ -100,6 +100,7 @@ export default {
       empty: '수치가 모두 비어 있음',
       intent: '해석 실패',
       failed: '실패',
+      sparql: { construct_missing: '행끼리 비교하는 계산이 SPARQL에 없음' },
     },
   },
   passedOn: {
