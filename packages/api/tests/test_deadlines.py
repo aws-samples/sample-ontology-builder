@@ -485,9 +485,11 @@ def test_a_comparison_is_begun_once_and_not_at_all_after_its_deadline(app, monke
     )
 
     def compared(started_at):
-        stored.put(
-            answered.model_copy(update={"ontop": OntopRun(status="running", started_at=started_at)})
+        was = stored._repository.get("p", "question-1")  # written over as it is now
+        asked = answered.model_copy(
+            update={"ontop": OntopRun(status="running", started_at=started_at)}
         )
+        stored.put(asked.at_rev(was.rev) if was else asked)
         return analysis_worker._compare({"project_id": "p", "question_id": "question-1"})
 
     # Waited in Lambda's queue past its deadline: not run, what is stored left as it was.

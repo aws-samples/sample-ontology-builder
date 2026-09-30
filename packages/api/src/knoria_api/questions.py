@@ -58,8 +58,10 @@ from knoria_api.question_store import (
     KnowledgeAdded,
     OntopRun,
     Question,
+    QuestionChanged,
     QuestionRepository,
     TermAnswer,
+    update,
 )
 from knoria_api.settings import get_settings
 from knoria_api.source_store import CsvConfig, Source, SourceRepository, load_catalog
@@ -115,6 +117,9 @@ RUNS_AS = {
 
 
 log = logging.getLogger(__name__)
+# An answer's write, read again as often as others write between: the paths it took
+# cost more than waiting (a person's edit reads again the store's three times).
+FINISH_TRIES = 6
 
 # How many answers to one question's clarifications are followed back.
 _MOST_REPLIES = 6
@@ -262,38 +267,67 @@ class QuestionRunner:
             # after waiting in Lambda's queue: answered once, or not at all.
             return {"status": question.status}
         # Its deadline counts from now (deadlines.py): read within it, it is not past.
-        question = question.model_copy(update={"started_at": datetime.now(UTC)})
-        self.questions.put(question)
+        begun = datetime.now(UTC)
+        started = update(
+            self.questions,
+            question.project_id,
+            question.id,
+            lambda q: q.model_copy(update={"started_at": begun}) if q.status == "running" else None,
+        )
+        if started is None:
+            return {"status": "skipped"}  # no longer running: another write settled it
+        question = started
         try:
             finished = self._answer(question)
         except Exception as error:
             log.exception("run failed")
             # Recorded, not raised: a retried question would run its query twice.
-            finished = question.model_copy(update={"status": "failed", "error": str(error)[:1000]})
-        finished.finished_at = datetime.now(UTC)
-        if finished.answer is not None:
+            finished = {"status": "failed", "error": str(error)[:1000]}
+        # What the answer's step owns, and nothing else: what the person did meanwhile
+        # (remembered, confirmed, compared) is theirs, read again as it is.
+        finished |= {"finished_at": datetime.now(UTC), "stage": "", "step": ""}
+        said = finished.get("answer")
+        if isinstance(said, Answer):
             # Spent whether or not it is kept: said once, by the path that answered.
-            said = finished.answer
             cost_metrics.question(said.tokens, said.engine if said.status == "answered" else "")
         if not self.project_open(question.project_id):
             log.info("question.project_deleted")  # deleted while it was answered
             return {"status": "skipped"}
         try:
-            self.questions.put(finished)
+            self._finish(question, finished)
+        except QuestionChanged:
+            return {"status": "lost"}  # said by _finish: question.finish_lost
         except Exception as error:
             # An answer that cannot be kept leaves the question failed, not running.
             log.exception("answer not stored")
-            finished = question.model_copy(
-                update={
-                    "status": "failed",
-                    "error": f"답을 저장하지 못했습니다: {error}"[:1000],
-                    "finished_at": finished.finished_at,
-                }
-            )
-            self.questions.put(finished)
-        return {"status": finished.status}
+            finished = {
+                "status": "failed",
+                "error": f"답을 저장하지 못했습니다: {error}"[:1000],
+                "finished_at": finished["finished_at"],
+                "stage": "",
+                "step": "",
+            }
+            self._finish(question, finished)
+        return {"status": finished["status"]}
 
-    def _answer(self, question: Question) -> Question:
+    def _finish(self, question: Question, finished: dict[str, Any]) -> None:
+        """The answer's own fields written over the question as it is now: read again as
+        often as others write between (FINISH_TRIES), for an answer costs its paths to
+        compute again. Not written in the end: said, never dropped in silence."""
+        try:
+            update(
+                self.questions,
+                question.project_id,
+                question.id,
+                lambda q: q.model_copy(update=finished),
+                tries=FINISH_TRIES,
+            )
+        except QuestionChanged:
+            log.error("question.finish_lost question=%s", question.id)
+            raise
+
+    def _answer(self, question: Question) -> dict[str, Any]:
+        """The fields the answer sets, computed for `question`."""
         snapshot = self.snapshot(question.project_id, question.asked_by)
         added = applied = None
         answered: list[TermKnowledge] = []
@@ -313,13 +347,26 @@ class QuestionRunner:
         # The path now trying and its step, for the person watching the question run.
         live = {"stage": "", "step": ""}
 
+        def shown() -> None:
+            # The path and step alone, read again once: a step seen late is no loss.
+            try:
+                update(
+                    self.questions,
+                    question.project_id,
+                    question.id,
+                    lambda q: q.model_copy(update=live),
+                    tries=2,
+                )
+            except QuestionChanged:
+                log.info("question.step_unshown")
+
         def on_path(engine: str) -> None:
             live.update(stage=engine, step="")
-            self.questions.put(question.model_copy(update=live))
+            shown()
 
         def on_step(step: str) -> None:
             live["step"] = step
-            self.questions.put(question.model_copy(update=live))
+            shown()
 
         result = self.ask(
             question.project_id,
@@ -338,15 +385,13 @@ class QuestionRunner:
         whole = scope == EVERYTHING
         if self.evidence and whole and result.status == "answered" and result.spec is not None:
             result.evidence = self.evidence(question.project_id, snapshot, result.spec)
-        return question.model_copy(
-            update={
-                "status": result.status,
-                "answer": result,
-                "error": result.message,
-                "knowledge_added": added,
-                "applied_answer": applied,
-            }
-        )
+        return {
+            "status": result.status,
+            "answer": result,
+            "error": result.message,
+            "knowledge_added": added,
+            "applied_answer": applied,
+        }
 
     def _replies(self, question: Question) -> list[tuple[Question, Question]]:
         """The answers given to this question's clarifications, oldest first: each as
@@ -1187,6 +1232,11 @@ class LambdaQuestionStarter:
         )
 
 
+def comparing(question: Question) -> bool:
+    """Whether its comparison through Ontop is under way."""
+    return question.ontop is not None and question.ontop.status == "running"
+
+
 class InlineQuestionStarter:
     """Answers before returning. Local development and tests."""
 
@@ -1197,10 +1247,12 @@ class InlineQuestionStarter:
         self._runner.run({"project_id": question.project_id, "question_id": question.id})
 
     def compare(self, question: Question) -> None:
-        self._runner.questions.put(
-            question.model_copy(
-                update={"ontop": OntopRun(status="failed", message="이 환경에는 Ontop이 없습니다.")}
-            )
+        none = OntopRun(status="failed", message="이 환경에는 Ontop이 없습니다.")
+        update(
+            self._runner.questions,
+            question.project_id,
+            question.id,
+            lambda q: q.model_copy(update={"ontop": none}),
         )
 
 
@@ -1258,7 +1310,12 @@ def _start(questions: QuestionRepository, starter: QuestionStarter, question: Qu
         starter.start(question)
     except Exception:
         log.exception("_start failed")
-        questions.put(question.model_copy(update={"status": "failed", "error": START_FAILED}))
+        update(
+            questions,
+            question.project_id,
+            question.id,
+            lambda q: q.model_copy(update={"status": "failed", "error": START_FAILED}),
+        )
         raise
     return questions.get(question.project_id, question.id) or question
 
@@ -1366,7 +1423,18 @@ def reply(
     if body.option is not None and not 0 <= body.option < len(clarification.options):
         raise HTTPException(422, "없는 선택지입니다.")
     now = datetime.now(UTC)
-    questions.put(asked.model_copy(update={"status": "clarified"}))
+    clarified = update(
+        questions,
+        project_id,
+        question_id,
+        lambda q: (
+            q.model_copy(update={"status": "clarified"})
+            if q.status == "needs_clarification"
+            else None
+        ),
+    )
+    if clarified is None:
+        raise HTTPException(409, "되묻는 중인 질문이 아닙니다.")
     conversation = conversations.get(project_id, asked.conversation_id)
     if conversation:
         conversations.put(conversation.model_copy(update={"updated_at": now}))
@@ -1421,14 +1489,23 @@ def remember(
         source=f"conversation:{question.conversation_id}",
         added_by=principal.sub,
     )
-    remembered = question.model_copy(
-        update={
-            "remembered": [*question.remembered, body.assumption],
-            "knowledge_added": runner.learn(snapshot, term),
-        }
+    learned = runner.learn(snapshot, term)  # once: it proposes the term for review
+    remembered = update(
+        questions,
+        project_id,
+        question_id,
+        lambda q: (
+            None
+            if body.assumption in q.remembered
+            else q.model_copy(
+                update={
+                    "remembered": [*q.remembered, body.assumption],
+                    "knowledge_added": learned,
+                }
+            )
+        ),
     )
-    questions.put(remembered)
-    return remembered
+    return remembered or questions.get(project_id, question_id) or question
 
 
 @router.post("/questions/{question_id}/compare", status_code=202)
@@ -1447,18 +1524,23 @@ def compare(
         raise HTTPException(404, "질문을 찾을 수 없습니다.")
     if question.status != "answered":
         raise HTTPException(409, "답이 나온 질문만 비교할 수 있습니다.")
-    if question.ontop and question.ontop.status == "running":
+    if comparing(question):
         return question
-    running = question.model_copy(
-        update={"ontop": OntopRun(status="running", started_at=datetime.now(UTC))}
+    asked = OntopRun(status="running", started_at=datetime.now(UTC))
+    running = update(
+        questions,
+        project_id,
+        question_id,
+        lambda q: None if comparing(q) else q.model_copy(update={"ontop": asked}),
     )
-    questions.put(running)
+    if running is None:
+        return questions.get(project_id, question_id) or question
     try:
         starter.compare(running)
     except Exception:
         log.exception("compare failed to start")
         failed = OntopRun(status="failed", message=START_FAILED)
-        questions.put(question.model_copy(update={"ontop": failed}))
+        update(questions, project_id, question_id, lambda q: q.model_copy(update={"ontop": failed}))
         raise
     return questions.get(project_id, question_id) or running
 
@@ -1500,9 +1582,13 @@ def verify(
         knowledge_version=found.knowledge_version,
     )
     runner.verified.put(kept)
-    confirmed = question.model_copy(update={"verified_id": kept.id})
-    questions.put(confirmed)
-    return confirmed
+    confirmed = update(
+        questions,
+        project_id,
+        question_id,
+        lambda q: None if q.verified_id else q.model_copy(update={"verified_id": kept.id}),
+    )
+    return confirmed or questions.get(project_id, question_id) or question
 
 
 class VerifiedList(BaseModel):

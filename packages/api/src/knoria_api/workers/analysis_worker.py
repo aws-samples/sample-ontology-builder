@@ -48,8 +48,15 @@ from knoria_api.project_deletion import (
     redrive,
     split_s3,
 )
-from knoria_api.question_store import DynamoQuestionRepository, OntopRun
-from knoria_api.questions import LOCAL_ZONE, QuestionRunner, graph_loader, later_sql
+from knoria_api.question_store import DynamoQuestionRepository, OntopRun, QuestionChanged, update
+from knoria_api.questions import (
+    FINISH_TRIES,
+    LOCAL_ZONE,
+    QuestionRunner,
+    comparing,
+    graph_loader,
+    later_sql,
+)
 from knoria_api.replay import ReplayCase, replay
 from knoria_api.repository import DynamoProjectRepository
 from knoria_api.settings import get_settings
@@ -293,8 +300,15 @@ def _compare(event: dict[str, Any]) -> dict[str, Any]:
         return {"status": question.ontop.status if question and question.ontop else "missing"}
     # Its deadline counts from now (deadlines.py): read within it, it is not past.
     begun = question.ontop.model_copy(update={"started_at": datetime.now(UTC)})
-    question = question.model_copy(update={"ontop": begun})
-    runner.questions.put(question)
+    started = update(
+        runner.questions,
+        question.project_id,
+        question.id,
+        lambda q: q.model_copy(update={"ontop": begun}) if comparing(q) else None,
+    )
+    if started is None:
+        return {"status": "skipped"}
+    question = started
     started = time.monotonic()
     try:
         if runner.translate is None:
@@ -337,8 +351,19 @@ def _compare(event: dict[str, Any]) -> dict[str, Any]:
         run = OntopRun(status="failed", message=f"{type(error).__name__}: {error}"[:500])
     run.elapsed_ms = int((time.monotonic() - started) * 1000)
     run.started_at = begun.started_at
-    latest = runner.questions.get(question.project_id, question.id) or question
-    runner.questions.put(latest.model_copy(update={"ontop": run}))
+    # The comparison's field alone, over the question as it is now (its answer is not
+    # this step's to write), read again as often as an answer's is.
+    try:
+        update(
+            runner.questions,
+            question.project_id,
+            question.id,
+            lambda q: q.model_copy(update={"ontop": run}),
+            tries=FINISH_TRIES,
+        )
+    except QuestionChanged:
+        log.error("question.compare_lost question=%s", question.id)
+        return {"status": "lost"}
     return {"status": run.status}
 
 
