@@ -102,7 +102,7 @@ test('the desk is there only when opened, takes the focus, and gives it back whe
   const { rerender } = render(<AnswerDesk {...props} open={false} />);
   expect(screen.queryByRole('complementary')).toBeNull();
   rerender(<AnswerDesk {...props} open />);
-  const desk = screen.getByRole('complementary', { name: '답 살펴보기' });
+  const desk = screen.getByRole('complementary', { name: '결과' });
   expect(within(desk).getByRole('heading', { name: '채널별 매출' })).toHaveFocus();
   await userEvent.keyboard('{Escape}');
   expect(closed).toHaveBeenCalledTimes(1);
@@ -125,6 +125,8 @@ test("the desk's tabs are one Tab stop, the arrows move between them, and each n
     />,
   );
   const tabs = screen.getAllByRole('tab');
+  // Its data, then what it was counted from, then what to ask next.
+  expect(tabs.map((t) => t.textContent)).toEqual(['데이터', '근거', '이어서']);
   expect(tabs.map((t) => t.tabIndex)).toEqual([0, -1, -1]);
   tabs[0].focus();
   await userEvent.keyboard('{ArrowRight}');
