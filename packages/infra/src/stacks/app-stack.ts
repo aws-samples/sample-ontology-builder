@@ -49,6 +49,7 @@ import {
   Condition,
   DefinitionBody,
   Fail,
+  JitterType,
   JsonPath,
   LogLevel,
   Map as MapState,
@@ -271,16 +272,25 @@ export class AppStack extends Stack {
       fields: Record<string, string>,
       resultPath?: string,
     ) =>
-      new LambdaInvoke(this, id, {
-        lambdaFunction: worker,
-        payload: TaskInput.fromObject({ action, ...fields }),
-        payloadResponseOnly: true,
-        retryOnServiceExceptions: true,
-        resultPath,
-      });
+      throttledAgain(
+        new LambdaInvoke(this, id, {
+          lambdaFunction: worker,
+          payload: TaskInput.fromObject({ action, ...fields }),
+          payloadResponseOnly: true,
+          retryOnServiceExceptions: true,
+          resultPath,
+        }),
+      );
     const ids = {
       'project_id.$': '$$.Execution.Input.project_id',
       'run_id.$': '$$.Execution.Input.run_id',
+    };
+    // One table of a per-table stage (a Map item).
+    const table = {
+      'project_id.$': '$.project_id',
+      'run_id.$': '$.run_id',
+      'database.$': '$.database',
+      'table.$': '$.table',
     };
     // Profiling runs Athena in the customer's account, whose concurrent-query limit (about
     // 20 per account) their own work shares: eight at a time leaves them room.
@@ -289,12 +299,12 @@ export class AppStack extends Stack {
       maxConcurrency: 8,
       resultPath: '$.results',
     }).itemProcessor(
-      stage('Profile', 'profile', {
-        'project_id.$': '$.project_id',
-        'run_id.$': '$.run_id',
-        'database.$': '$.database',
-        'table.$': '$.table',
-      }),
+      // A table whose stage crashed (the worker timed out, ran out of memory, or kept
+      // failing) is failed alone, with what was caught: the other tables go on.
+      stage('Profile', 'profile', table).addCatch(
+        stage('ProfileFailed', 'profile_failed', { ...table, 'error.$': '$.error' }),
+        { resultPath: '$.error' },
+      ),
     );
     // One model call per table, nearly all at once: the calls wait on the model, and a
     // throttled one retries with backoff (see analysis.py).
@@ -303,12 +313,10 @@ export class AppStack extends Stack {
       maxConcurrency: 16,
       resultPath: '$.interpretations',
     }).itemProcessor(
-      stage('Interpret', 'interpret', {
-        'project_id.$': '$.project_id',
-        'run_id.$': '$.run_id',
-        'database.$': '$.database',
-        'table.$': '$.table',
-      }),
+      stage('Interpret', 'interpret', table).addCatch(
+        stage('InterpretFailed', 'interpret_failed', { ...table, 'error.$': '$.error' }),
+        { resultPath: '$.error' },
+      ),
     );
     // The graph is rebuilt from the published Turtle, from inside the graph VPC.
     const graphLogs = new LogGroup(this, 'GraphLoaderLogs', {
@@ -378,16 +386,18 @@ export class AppStack extends Stack {
       }),
     );
 
-    const loadGraph = new LambdaInvoke(this, 'LoadGraph', {
-      lambdaFunction: graphLoader,
-      payload: TaskInput.fromObject({
-        'project_id.$': '$$.Execution.Input.project_id',
-        'version.$': '$.publish.version',
+    const loadGraph = throttledAgain(
+      new LambdaInvoke(this, 'LoadGraph', {
+        lambdaFunction: graphLoader,
+        payload: TaskInput.fromObject({
+          'project_id.$': '$$.Execution.Input.project_id',
+          'version.$': '$.publish.version',
+        }),
+        payloadResponseOnly: true,
+        retryOnServiceExceptions: true,
+        resultPath: '$.graph',
       }),
-      payloadResponseOnly: true,
-      retryOnServiceExceptions: true,
-      resultPath: '$.graph',
-    });
+    );
 
     const pipeline = new Parallel(this, 'Pipeline', { outputPath: '$[0]' })
       .branch(
@@ -1095,4 +1105,20 @@ export function ocrReader(repoRoot: string): string {
     if (existsSync(file)) digest.update(`${name}\n`).update(readFileSync(file));
   }
   return `ocr-${digest.digest('hex').slice(0, 12)}`;
+}
+
+/**
+ * A worker invocation the Lambda service throttled (TooManyRequests: the account's or the
+ * function's concurrency full) is asked again, waiting longer each time; the retries the
+ * task has for the service's own errors (retryOnServiceExceptions) do not cover it.
+ */
+function throttledAgain<T extends LambdaInvoke>(task: T): T {
+  task.addRetry({
+    errors: ['Lambda.TooManyRequestsException'],
+    interval: Duration.seconds(2),
+    maxAttempts: 6,
+    backoffRate: 2,
+    jitterStrategy: JitterType.FULL,
+  });
+  return task;
 }

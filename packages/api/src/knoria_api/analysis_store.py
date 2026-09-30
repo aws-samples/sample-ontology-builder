@@ -67,6 +67,9 @@ class AnalysisRun(BaseModel):
     # partition_lag, exclusions): held from the previous version, counted again at the
     # next analysis (verify.carry_unverified).
     unverified: dict[str, int] = {}
+    # Tables whose profile or interpretation failed this run, each with why: what the
+    # active version knew of them was kept as it was (merge.replace_source's held).
+    failed_tables: dict[str, str] = {}
     # Each movement query that measured metrics' time semantics: its bound, what it
     # scanned, and why a table's stay unknown (semantics.over_budget, semantics.failed).
     semantics: list[MovementRead] = []
@@ -88,8 +91,9 @@ class AnalysisRepository(Protocol):
         """Atomically add to the run's scanned bytes (and its stage's, one of
         SCAN_STAGES); returns the new total."""
 
-    def add_progress(self, project_id: str, run_id: str, stage: str) -> None:
-        """Count one more table done in a per-table stage ("profiled" or "interpreted")."""
+    def add_progress(self, project_id: str, run_id: str, stage: str, table: str) -> None:
+        """Count `table` done in a per-table stage ("profiled" or "interpreted"), once: a
+        table the state machine asks again (a retry, a Map item run twice) is not one more."""
 
     def hold_source(self, run: AnalysisRun) -> None:
         """The run's source held for it, or SourceBusy while another run holds it: taken
@@ -161,6 +165,7 @@ class InMemoryAnalysisRepository:
         self._runs: dict[tuple[str, str], AnalysisRun] = {}
         self._held: dict[tuple[str, str], tuple[str, datetime]] = {}
         self._lock = threading.Lock()
+        self._done: dict[tuple[str, str, str], set[str]] = {}
 
     def hold_source(self, run: AnalysisRun) -> None:
         key, now = (run.project_id, run.source_id), datetime.now(UTC)
@@ -213,7 +218,11 @@ class InMemoryAnalysisRepository:
             }
         return run.scanned_bytes
 
-    def add_progress(self, project_id: str, run_id: str, stage: str) -> None:
+    def add_progress(self, project_id: str, run_id: str, stage: str, table: str) -> None:
+        done = self._done.setdefault((project_id, run_id, stage), set())
+        if table in done:
+            return
+        done.add(table)
         run = self._runs[(project_id, run_id)]
         setattr(run, f"{stage}_done", getattr(run, f"{stage}_done") + 1)
 
@@ -323,9 +332,16 @@ class DynamoAnalysisRepository:
         )
         return int(response["Attributes"]["scanned_bytes"])
 
-    def add_progress(self, project_id: str, run_id: str, stage: str) -> None:
-        self._table.update_item(
-            Key=self._key(project_id, run_id),
-            UpdateExpression=f"ADD {stage}_done :one",
-            ExpressionAttributeValues={":one": 1},
-        )
+    def add_progress(self, project_id: str, run_id: str, stage: str, table: str) -> None:
+        # The count and the tables counted move together, only for a table not counted
+        # yet: `{stage}_tables` is beside the count, which every release reads as before.
+        try:
+            self._table.update_item(
+                Key=self._key(project_id, run_id),
+                UpdateExpression=f"ADD {stage}_done :one, {stage}_tables :table",
+                ConditionExpression=f"NOT contains({stage}_tables, :id)",
+                ExpressionAttributeValues={":one": 1, ":table": {table}, ":id": table},
+            )
+        except ClientError as error:
+            if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
