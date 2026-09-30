@@ -882,3 +882,18 @@ def test_a_cut_orders_an_empty_text_group_as_text_beside_another(monkeypatch):
     got = interpret(_dated("2026-04-30"), spec, rows)
     kept = {(r.values[0].month, r.values[1]) for r in got.rows}
     assert got.truncated and kept == {(4, ""), (4, "abc"), (3, ""), (3, "abc")}
+
+
+def test_a_breakdown_beside_the_time_bucket_with_no_group_in_the_period_has_no_row():
+    """§2.3 rule 1: each group of the other dimension has every bucket; no group (no rows
+    in the period) is no row, not a bucket row without its group."""
+    july = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    spec = q(
+        measures=[
+            REVENUE,
+            Measure(label="2개월", derive=Derived(op="moving_average", of=0, periods=2)),
+        ],
+        dimensions=[S.BY_MONTH, S.PAY_BY_PLATFORM],
+        period=july,
+    )
+    assert interpret(_dated("2026-07-31"), spec, S.MONTHLY).rows == []
