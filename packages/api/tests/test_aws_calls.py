@@ -49,6 +49,8 @@ def called() -> dict[str, set[str]]:
                         )
             if ".converse(" in text:
                 found.setdefault("bedrock-runtime Converse", set()).add(file.name)
+            if "s3" in here and re.search(r"\.get_object\([^)]*VersionId=", text):
+                found.setdefault("s3 GetObjectVersion", set()).add(file.name)
     return found
 
 

@@ -481,9 +481,47 @@ def test_a_page_read_by_another_reader_or_of_another_file_is_read_again(
     assert len(read) == 4
     assert "document.page_reread" in caplog.text and "reader_changed" in caplog.text
 
+    # The file put again is another version: not what this document's analyses read.
     document = documents_app.state.documents.get(project_id, document_id)
     documents_app.state.document_files.write(
         original_key(document), scanned(2) + b"\n%", "application/pdf"
     )
     client.post(f"{base}/reanalyze", headers=as_user("alice"))
+    assert len(read) == 4 and "file_changed" not in caplog.text
+    # Where the bucket keeps no version, the newest is read: another file, read again.
+    documents_app.state.documents.put(document.model_copy(update={"file_version": None}))
+    client.post(f"{base}/reanalyze", headers=as_user("alice"))
     assert len(read) == 6 and "file_changed" in caplog.text
+
+
+def test_a_file_put_again_after_its_upload_completed_is_not_what_is_analysed(
+    documents_app, client, project_id, as_user, monkeypatch
+):
+    """The upload link can be used again while it lasts: a second PUT is a new version of
+    the original. The analysis, every analysis after it, and the link to the original
+    read the version its upload completed with."""
+    pipeline = documents_app.state.document_starter._pipeline
+    files = documents_app.state.document_files
+    document_id = upload(documents_app, client, project_id, as_user)
+    key = original_key(documents_app.state.documents.get(project_id, document_id))
+    prepare = pipeline.prepare
+
+    def put_again_first(event):
+        # Between the upload's completion and the analysis reading it.
+        files.write(key, b"# other\n\nnot the file uploaded", "text/markdown")
+        return prepare(event)
+
+    monkeypatch.setattr(pipeline, "prepare", put_again_first)
+    base = f"/projects/{project_id}/documents/{document_id}"
+    done = client.post(f"{base}/complete", headers=as_user("alice")).json()
+    assert done["status"] == "analyzed" and done["file_version"]
+
+    def texts():
+        segments = client.get(f"{base}/segments", headers=as_user("vera")).json()["segments"]
+        return " ".join(s["text"] for s in segments)
+
+    assert "운영 정책" in texts() and "not the file uploaded" not in texts()
+    again = client.post(f"{base}/reanalyze", headers=as_user("alice")).json()
+    assert again["status"] == "analyzed" and "not the file uploaded" not in texts()
+    link = client.get(f"{base}/file", headers=as_user("vera")).json()["url"]
+    assert link.endswith(f"version={done['file_version']}")

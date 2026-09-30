@@ -6166,6 +6166,17 @@
       "title": "Size",
       "default": 0
      },
+     "file_version": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "File Version"
+     },
      "sha256": {
       "type": "string",
       "title": "Sha256",

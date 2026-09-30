@@ -2256,6 +2256,8 @@ export interface components {
              * @default 0
              */
             size: number;
+            /** File Version */
+            file_version?: string | null;
             /**
              * Sha256
              * @default
