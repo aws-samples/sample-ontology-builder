@@ -799,3 +799,35 @@ def test_an_empty_covered_month_ranks_as_its_0_and_an_uncovered_one_last():
     highest = lowest.model_copy(update={"top": Top(n=4)})
     ranked = [m.month for m, _ in values(_dated("2026-04-15"), highest, S.MONTHLY)]
     assert sorted(ranked) == [2, 3, 4, 5]
+
+
+def test_an_unpartitioned_table_is_covered_from_its_measured_first_day():
+    """No partitions: the time column's first day (earliest_date, measured with the
+    newest) starts the cover; a month of the period before it is a NULL row, and with no
+    period the calendar is from that month to the newest's."""
+    pay = S.PAY.model_copy(update={"newest_date": "2026-04-30", "earliest_date": "2026-01-10"})
+    measured = S.PAYING.model_copy(update={"tables": [pay]})
+    from_dec = Period(start=date(2025, 12, 1), end=date(2026, 4, 30))
+    got = sorted(values(measured, _by_month(REVENUE, period=from_dec), S.MONTHLY))
+    assert got[:2] == [(date(2025, 12, 1), None), (date(2026, 1, 1), 50.0)]  # before: NULL
+    whole = interpret(measured, q(measures=[REVENUE], dimensions=[S.BY_MONTH]), S.MONTHLY)
+    assert whole.cover == "earliest_date"
+    assert sorted(r.values[0].month for r in whole.rows) == [1, 2, 3, 4]  # January has rows
+    # Not measured: the calendar is the rows' first to last bucket, said so.
+    rows_only = interpret(S.PAYING, q(measures=[REVENUE], dimensions=[S.BY_MONTH]), S.MONTHLY)
+    assert rows_only.cover == "rows"
+
+
+def test_every_group_every_bucket_is_cut_at_the_rows_shown_the_same_way_and_said(monkeypatch):
+    """Groups x buckets may pass the rows an answer shows: the newest buckets are kept,
+    within the oldest one kept the groups in their order, and the cut is said."""
+    from oracle import interpreter
+
+    monkeypatch.setattr(interpreter.contract, "ROWS_SHOWN", 5)
+    spec = q(measures=[REVENUE], dimensions=[S.BY_MONTH, S.PAY_BY_PLATFORM], period=S.FEB_TO_APR)
+    first = interpret(_dated("2026-04-30"), spec, S.MONTHLY)
+    kept = sorted((r.values[0].month, r.values[1]) for r in first.rows)
+    assert first.truncated and len(first.rows) == 5
+    assert {(m, p) for m, p in kept} == {(4, "aos"), (4, "ios"), (3, "aos"), (3, "ios"), (2, "aos")}
+    again = interpret(_dated("2026-04-30"), spec, S.MONTHLY)
+    assert [r.values for r in again.rows] == [r.values for r in first.rows]
