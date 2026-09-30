@@ -195,7 +195,7 @@ test('a question shows the moment it is sent, and the desk waits until data is o
   expect(box).toHaveValue('');
   expect(screen.getByText(/질문을 해석하는 중/)).toBeInTheDocument();
   // Only the question is being read: nothing is coming to the desk yet.
-  expect(screen.queryByRole('complementary', { name: '답 작업대' })).toBeNull();
+  expect(screen.queryByRole('complementary', { name: '답 살펴보기' })).toBeNull();
 
   release();
   // Read back from the conversation, it is the same card: its seconds go on counting.

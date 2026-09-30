@@ -269,10 +269,10 @@ test('the desk writes keys as they came, and its CSV is one no spreadsheet runs'
     }),
   );
   // The desk comes in when the answer is opened on it.
-  const open = page.getByRole('button', { name: '작업대에서 보기' });
+  const open = page.getByRole('button', { name: '자세히 보기' });
   await open.focus();
   await page.keyboard.press('Enter');
-  const desk = page.getByRole('complementary', { name: '답 작업대' });
+  const desk = page.getByRole('complementary', { name: '답 살펴보기' });
   await expect(desk.getByRole('heading', { level: 3 })).toBeFocused();
   const table = desk.getByRole('table');
   await expect(table.getByRole('cell', { name: '202606', exact: true })).toBeVisible();

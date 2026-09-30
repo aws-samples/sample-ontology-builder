@@ -122,7 +122,7 @@ test('an answer pointed at or focused lights what it was counted from in the kno
   await page.mouse.move(2, 2);
   await expect(glance).not.toHaveAttribute('data-traced');
   // From the keyboard too: focus inside the answer traces it.
-  await card.getByRole('button', { name: '작업대에서 보기' }).focus();
+  await card.getByRole('button', { name: '자세히 보기' }).focus();
   await expect(glance).toHaveAttribute('data-traced', /^[1-9]\d*$/);
 });
 

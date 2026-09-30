@@ -2474,18 +2474,21 @@ button.sources-panel-preview:hover .mini-graph circle {
 }
 
 /* With the desk open, the conversation makes room for it where the screen is wide
-   enough for both (what is left beside the deck and the desk); narrower, the desk comes
-   over it. */
+   enough for both (what is left beside the deck and the desk: its width, its 16px from
+   the edge, and 48px between them); narrower, the desk comes over it. */
 .question-main {
   transition: max-width var(--dur-slow) var(--ease-out);
 }
 
-@media (min-width: 1300px) {
+@media (min-width: 1180px) {
   .question-main[data-desk] {
     justify-self: start;
     max-width: min(
       900px,
-      calc(100vw - 48px - clamp(220px, 18vw, 280px) - clamp(24px, 2.5vw, 48px) - 472px)
+      calc(
+        100vw - 48px - clamp(220px, 18vw, 280px) - clamp(24px, 2.5vw, 48px) - var(--desk-width) -
+          64px
+      )
     );
   }
 }
