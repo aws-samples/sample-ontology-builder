@@ -14,6 +14,7 @@ from knoria_api.access import Role, require_whole_data
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.deadlines import START_FAILED
 from knoria_api.document_store import (
+    DocumentBusy,
     DocumentFiles,
     DocumentRepository,
     document_prefix,
@@ -23,6 +24,7 @@ from knoria_api.document_store import (
     outline_key,
     page_key,
 )
+from knoria_api.errors import coded
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_core.documents.model import Document, DocumentAnalysis, Outline, Segment
 
@@ -210,7 +212,12 @@ def _start(documents: DocumentRepository, starter: DocumentAnalysisStarter, docu
             "started_at": datetime.now(UTC),
         }
     )
-    documents.put(started)
+    try:
+        documents.start(started, seen=document.status)
+    except DocumentBusy as busy:
+        raise coded(
+            409, DocumentBusy.code, "다른 요청이 이 문서를 방금 분석하기 시작했습니다."
+        ) from busy
     try:
         starter.start(started)
     except Exception:
