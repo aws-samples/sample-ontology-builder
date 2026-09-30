@@ -179,7 +179,8 @@ def _key(kind: Kind, value: str | None) -> object:
             return "-".join(match.groups())
         if match := _MONTH.fullmatch(text):
             return f"{match[1]}-{match[2]}-01"
-        return ("text", text)
+        # A time after midnight is the instant, which no day or month written as text is.
+        return _key(Kind("timestamp"), text) if _TIMESTAMP.fullmatch(text) else ("text", text)
     if kind.name == "day_or_instant":
         if match := _DAY.fullmatch(text):
             return "-".join(match.groups())
@@ -221,9 +222,10 @@ def _compatible(gold: Kind, answer: Kind) -> Kind | None:
         # A DATE beside a TIMESTAMP: a day is that day at midnight (a month keyed by
         # DATE_TRUNC over a timestamp against the same over a date).
         return Kind("day_or_instant", inferred=gold.inferred or answer.inferred)
-    if {gold.name, answer.name} == {"date", "text"}:
-        # A DATE beside text: a day written as text is that day, a month (2026-07) the
-        # first day of it, which a monthly bucket is keyed by as a DATE.
+    if {gold.name, answer.name} in ({"date", "text"}, {"timestamp", "text"}):
+        # A DATE or a TIMESTAMP beside text: a day written as text is that day (a
+        # timestamp at its midnight), a month (2026-07) the first day of it, which a
+        # monthly bucket is keyed by.
         return Kind("day_or_month", inferred=gold.inferred or answer.inferred)
     if {gold.name, answer.name} <= {"date", "timestamp", "text"}:
         return gold if gold.name == answer.name else Kind("text", inferred=True)
