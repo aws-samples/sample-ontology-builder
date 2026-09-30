@@ -10,10 +10,16 @@ own profile (a pipeline test went on to STS, 2026-09-30): its outcome was the
 machine's, and a call a mock should have answered went out unseen. Every test has fake
 credentials and no profile or Bedrock key, and a connection to anywhere but this
 machine fails. A test that must call out says so: @pytest.mark.network.
+
+A temporary directory of its own for every run (basetemp), removed at its end. Runs of
+several sessions shared pytest's one per-user root, and one run's cleanup removed
+another's numbered directory under it (2026-09-30): a run given --basetemp keeps it.
 """
 
 import os
+import shutil
 import socket
+import tempfile
 
 import pytest
 
@@ -71,5 +77,23 @@ def _no_network(request, monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", resolved)
 
 
+def own_basetemp(config) -> str | None:
+    """A directory no other run shares, unless the run was given one; None then."""
+    if config.option.basetemp:
+        return None
+    made = tempfile.mkdtemp(prefix=f"knoria-pytest-{os.getpid()}-")
+    config.option.basetemp = made
+    return made
+
+
+@pytest.hookimpl(tryfirst=True)
 def pytest_configure(config):
+    # Before pytest's own tmp_path factory reads the option.
+    config._knoria_basetemp = own_basetemp(config)
     config.addinivalue_line("markers", "network: the test calls out; the network guard is off")
+
+
+def pytest_unconfigure(config):
+    made = getattr(config, "_knoria_basetemp", None)
+    if made:
+        shutil.rmtree(made, ignore_errors=True)
