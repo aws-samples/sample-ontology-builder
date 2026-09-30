@@ -76,6 +76,34 @@ class ModelBusy(Exception):
         )
 
 
+class EmptyBlock(Exception):
+    """A request with an empty text block, which the model refuses whole
+    (ValidationException): not sent, said with where it is. A mistake of what built it."""
+
+    code = "model.empty_block"
+
+    def __init__(self, path: str, role: str, position: int) -> None:
+        self.path = path
+        super().__init__(
+            f"[{self.code}] {path}: {position + 1}번째 메시지({role})의 글이 비어 있어 "
+            "묻지 않았습니다."
+        )
+
+
+def _no_empty_block(path: str, request: dict[str, Any]) -> None:
+    for position, message in enumerate(request.get("messages", [])):
+        for block in message.get("content", []):
+            if "text" in block and not str(block["text"]).strip():
+                log.warning(
+                    "%s path=%s role=%s position=%d",
+                    EmptyBlock.code,
+                    path,
+                    message.get("role", ""),
+                    position,
+                )
+                raise EmptyBlock(path, message.get("role", ""), position)
+
+
 def prompt_text(request: dict[str, Any]) -> str:
     """What of a Converse request the model reads: tools, system and messages."""
     parts = [json.dumps(request.get("toolConfig", {}), ensure_ascii=False)]
@@ -87,7 +115,9 @@ def prompt_text(request: dict[str, Any]) -> str:
 
 
 def converse_within(client: Any, path: str, **request: Any) -> Any:
-    """`client.converse(**request)`, unless the prompt is past CONTEXT_BUDGET."""
+    """`client.converse(**request)`, unless the prompt is past CONTEXT_BUDGET or holds an
+    empty text block (EmptyBlock)."""
+    _no_empty_block(path, request)
     tokens = estimated_tokens(prompt_text(request))
     if tokens > CONTEXT_BUDGET:
         log.warning(
