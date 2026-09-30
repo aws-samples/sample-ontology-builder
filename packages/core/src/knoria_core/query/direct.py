@@ -36,6 +36,7 @@ from knoria_core.query.context import converse_within
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.notes import note, texts
 from knoria_core.query.path import PathAnswer, types_for
+from knoria_core.query.read import answer_read
 from knoria_core.query.tooluse import decoded
 from knoria_core.query.trim import TRIM_ORDER, Fitted, fit
 from knoria_core.sqltree import Names, render
@@ -371,6 +372,8 @@ def answer_directly(
                 ],
                 tokens=tokens,
                 scanned_bytes=found.scanned_bytes,
+                # It says nothing of rules as a fact (unkept_rules reads names in the SQL).
+                read=answer_read(snapshot, sql, None),
             )
         failed = (sql, last_error)
     return PathAnswer(

@@ -129,3 +129,47 @@ def test_what_the_firewall_refuses_reads_nothing():
     scope = DataScope(denied_columns=frozenset({"dw.users.email"}))
     with pytest.raises(Refused):
         reads("SELECT email FROM dw.users", TABLES, scope)
+
+
+def _ranges(sql, *columns):
+    return dict(reads(sql, TABLES, ranged=columns).ranges)
+
+
+def test_a_column_s_range_is_what_its_comparisons_keep():
+    key = "dw.sales.base_dt"
+    between = "SELECT sum(amt) FROM dw.sales WHERE base_dt BETWEEN '2026-07-01' AND '2026-07-31'"
+    assert _ranges(between, key) == {key: ("2026-07-01", "2026-07-31")}
+    both = (
+        "SELECT sum(amt) FROM dw.sales s WHERE '2026-07-01' <= s.base_dt "
+        "AND s.base_dt < DATE '2026-08-01' AND s.amt > 0"
+    )
+    assert _ranges(both, key) == {key: ("2026-07-01", "2026-08-01")}
+    listed = "SELECT sum(amt) FROM dw.sales WHERE base_dt IN ('2026-07-03', '2026-07-01')"
+    assert _ranges(listed, key) == {key: ("2026-07-01", "2026-07-03")}
+    assert _ranges("SELECT sum(amt) FROM dw.sales WHERE base_dt = '2026-07-29'", key) == {
+        key: ("2026-07-29", "2026-07-29")
+    }
+
+
+def test_a_range_kept_outside_a_cte_keeps_what_it_reads_and_a_reading_unkept_is_whole():
+    key = "dw.sales.base_dt"
+    outer = (
+        "WITH s AS (SELECT base_dt, amt FROM dw.sales) "
+        "SELECT sum(amt) FROM s WHERE base_dt >= '2026-07-01'"
+    )
+    assert _ranges(outer, key) == {key: ("2026-07-01", None)}
+    twice = (
+        "SELECT (SELECT sum(amt) FROM dw.sales WHERE base_dt = '2026-07-01'), "
+        "(SELECT sum(amt) FROM dw.sales)"
+    )
+    assert _ranges(twice, key) == {key: (None, None)}
+    widened = (
+        "SELECT a.amt - b.amt FROM (SELECT sum(amt) AS amt FROM dw.sales "
+        "WHERE base_dt = '2026-07-02') a CROSS JOIN (SELECT sum(amt) AS amt FROM dw.sales "
+        "WHERE base_dt = '2026-06-02') b"
+    )
+    assert _ranges(widened, key) == {key: ("2026-06-02", "2026-07-02")}
+
+
+def test_a_range_is_said_only_of_a_table_the_query_reads():
+    assert _ranges("SELECT count(*) FROM dw.users", "dw.sales.base_dt") == {}

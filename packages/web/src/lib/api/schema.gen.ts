@@ -1238,6 +1238,7 @@ export interface components {
              * @default []
              */
             evidence: components["schemas"]["DocumentEvidence"][];
+            read?: components["schemas"]["Read"] | null;
         };
         /** ApplyInput */
         ApplyInput: {
@@ -3832,6 +3833,111 @@ export interface components {
              * @default
              */
             through: string;
+        };
+        /** Read */
+        Read: {
+            /** Knowledge Version */
+            knowledge_version: number;
+            /** Tables */
+            tables: components["schemas"]["ReadTable"][];
+            /**
+             * Joins
+             * @default []
+             */
+            joins: components["schemas"]["ReadJoin"][];
+            /**
+             * Joins Complete
+             * @default true
+             */
+            joins_complete: boolean;
+            /** Rules */
+            rules?: components["schemas"]["ReadRule"][] | null;
+            /**
+             * Periods
+             * @default []
+             */
+            periods: components["schemas"]["ReadPeriod"][];
+        };
+        /**
+         * ReadJoin
+         * @description Two columns (database.table.column) rows were matched on: child and parent as the
+         *     knowledge's join (`join`) has them, else as the SQL wrote them (`join` "").
+         */
+        ReadJoin: {
+            /** Child */
+            child: string;
+            /** Parent */
+            parent: string;
+            /**
+             * Join
+             * @default
+             */
+            join: string;
+        };
+        /**
+         * ReadPeriod
+         * @description The partitions of a table read, from `start` to `end` as the SQL keeps them (None:
+         *     not kept on that side, every partition when both are); `how`, the note code they
+         *     were chosen with ("" the question's period).
+         */
+        ReadPeriod: {
+            /** Table */
+            table: string;
+            /** Key */
+            key: string;
+            /** Start */
+            start?: string | null;
+            /** End */
+            end?: string | null;
+            /**
+             * How
+             * @default
+             */
+            how: string;
+        };
+        /**
+         * ReadRule
+         * @description A rule that left rows out. `hidden`: one the person may not see, applied and not
+         *     named (no table, column or value).
+         */
+        ReadRule: {
+            /**
+             * How
+             * @enum {string}
+             */
+            how: "excluded" | "inherited" | "hidden";
+            /**
+             * Table
+             * @default
+             */
+            table: string;
+            /**
+             * Table Label
+             * @default
+             */
+            table_label: string;
+            /**
+             * Column
+             * @default
+             */
+            column: string;
+            /**
+             * Column Label
+             * @default
+             */
+            column_label: string;
+            /**
+             * Value
+             * @default
+             */
+            value: string;
+        };
+        /** ReadTable */
+        ReadTable: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
         };
         /**
          * Recent
