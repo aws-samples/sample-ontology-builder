@@ -14,7 +14,7 @@ from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.knowledge.ontop_rows import ExpandError, expand
 from knoria_core.knowledge.sql import row_rules, without_hidden_rules
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
-from knoria_core.query.notes import note, texts
+from knoria_core.query.notes import note, plain, texts
 from knoria_core.query.path import PathAnswer, types_for
 from knoria_core.query.sparql import (
     PROJECTION_DROPPED,
@@ -80,7 +80,7 @@ def sparql_path(
         fitted = fitted_vocabulary(snapshot)
         written, tokens = to_sparql(question, snapshot, client, model_id, today, fitted=fitted)
         if not written.answerable:
-            return PathAnswer(status="not_answerable", message=written.reason, tokens=tokens)
+            return PathAnswer(status="not_answerable", message=plain(written.reason), tokens=tokens)
         # A key the SELECT writes out again is read by its name, as SPARQL 1.1 asks.
         written = written.model_copy(update={"sparql": named_keys(written.sparql)})
         try:
@@ -199,7 +199,7 @@ def sparql_path(
             column_types=types_for(found.columns, found.types),
             rows=found.rows,
             notes=[
-                *([written.reason] if written.reason else []),
+                *([plain(written.reason)] if plain(written.reason) else []),
                 *rule_notes(snapshot, expanded.tables),
                 # How its periods were read, as the compiler says it (period.latest, …).
                 *texts([note(code, **dict(params)) for code, params in expanded.notes]),

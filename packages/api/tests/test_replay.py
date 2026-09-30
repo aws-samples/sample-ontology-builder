@@ -251,4 +251,5 @@ def test_a_report_keeps_why_a_case_s_first_reading_was_read_again(
     model.converse = then_good
     [case] = evaluated(app, project_id)["cases"]
     assert case["status"] == "answered"
-    assert case["retried"].startswith("없는 테이블 game_dw.no_such_table")
+    # Its kind; the reason (the missing table) is the server log's, never the answer's.
+    assert case["retried"] == "compile"

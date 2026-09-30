@@ -387,7 +387,7 @@ def test_a_date_picked_among_no_row_sends_the_spec_back_with_the_conditions_that
     said = model.calls[1]["messages"][-1]["content"][0]["text"]
     assert "events에서 kind = promotion인 행이 없어" in said
     assert (result.status, result.rows) == ("answered", [["2"]])
-    assert any(n.code == "answer.retried" for n in result.notes)
+    assert any(n.code == "answer.retried_picked_none" for n in result.notes)
 
 
 def test_a_date_picked_among_no_row_twice_is_not_answered_with_zeros():

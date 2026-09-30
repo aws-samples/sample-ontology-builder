@@ -3074,3 +3074,43 @@ def test_a_later_path_s_sparql_that_relates_no_rows_is_not_taken_for_a_running_t
     refused = [f for f in result.fallthrough if f.engine == "ontop"]
     assert [f.kind for f in refused] == ["sparql.construct_missing"]
     assert "누적 합계" in refused[0].reason
+
+
+def test_a_retried_reading_says_why_in_words_never_the_model_s_output():
+    """The first answer is no QuerySpec (its raw output: JSON, ids, tool markup); read
+    again, the answer's note says the kind of failure, and nothing of that output."""
+    import json as _json
+
+    from knoria_core.query.notes import plain
+
+    raw = {"measures": "<invoke>dw.sales.revenue</invoke>", "unsupported": 3}
+    good = by_country().model_dump(mode="json")
+    answers = [raw, good]
+
+    class Twice(FakeModel):
+        def converse(self, **request):
+            self.spec = answers.pop(0)
+            return super().converse(**request)
+
+    result = ask(Twice(good), lambda *_: result_rows())
+    assert result.status == "answered"
+    said = [n for n in result.notes if n.code.startswith("answer.retried")]
+    assert [n.code for n in said] == ["answer.retried_unreadable"]
+    shown = _json.dumps([n.text for n in result.notes], ensure_ascii=False)
+    assert "{" not in shown and "invoke" not in shown and "dw.sales.revenue" not in shown
+    # A model's own words shown: markup out, JSON rather than words dropped, capped.
+    assert plain("국가별로 </invoke> 봤습니다") == "국가별로  봤습니다"
+    assert plain('{"answerable": true}') == ""
+    assert len(plain("가" * 900)) == 500
+
+
+def test_an_answer_out_of_shape_is_said_by_its_fields_not_its_values():
+    from knoria_core.query.intent import IntentError, to_spec
+
+    bad = {"answerable": True, "measures": [{"metric": 7, "label": "<invoke>secret</invoke>"}]}
+    try:
+        to_spec("질문", SNAPSHOT, FakeModel(bad), "m", PATH_DAY)
+    except IntentError as error:
+        assert "measures" in str(error) and "secret" not in str(error)
+    else:
+        raise AssertionError("an answer out of shape is an IntentError")
