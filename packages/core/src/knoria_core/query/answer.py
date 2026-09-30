@@ -142,7 +142,7 @@ def _compiled(
     line saying both (Shadow). The plan failing in any way never changes the answer."""
     started = time.monotonic()
     try:
-        first: Compiled | None = compile_spec(snapshot, spec)
+        first: Compiled | None = compile_spec(snapshot, spec, question)
         refused = ""
     except CompileError as error:
         first, refused = None, str(error)

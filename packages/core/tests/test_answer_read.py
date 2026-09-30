@@ -18,12 +18,12 @@ from test_query import JULY, FakeModel
 from test_scope_rules import KEPT, REVENUE, WHOLE
 
 
-def _answered(snapshot, spec):
+def _answered(snapshot, spec, question="매출"):
     def run_sql(table, sql, *checked):
         return QueryResult(columns=["m0"], rows=[["10"]], scanned_bytes=0)
 
     given = answer(
-        "매출",
+        question,
         snapshot,
         client=FakeModel(spec.model_dump(mode="json")),
         model_id="m",
@@ -116,7 +116,8 @@ def test_a_question_s_conditions_are_read_and_the_rules_and_partitions_are_not_a
             ],
         }
     )
-    read = _answered(WHOLE, spec)
+    # The question says the codes: a named code the question does not say is refused.
+    read = _answered(WHOLE, spec, "KR, JP 매출")
     said = [(f.table, f.column, f.op, f.values) for f in read.filters]
     assert said == [("dw.sales", "country_cd", "in", ["KR", "JP"])]
     # The rules' columns, the partitions' keys: said as rules and periods, not here.
