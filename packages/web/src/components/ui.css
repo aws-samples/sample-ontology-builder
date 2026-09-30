@@ -255,3 +255,8 @@
 .load-error-retry:hover {
   background: rgb(var(--shadow-rgb) / 20%);
 }
+
+/* A model's markdown before its renderer has come: its words, kept to their lines. */
+.model-md-waiting {
+  white-space: pre-wrap;
+}
