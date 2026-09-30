@@ -18,6 +18,7 @@ from datetime import timedelta
 from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
+from knoria_core.knowledge.sql import SpineRange, spine_range
 from knoria_core.query.compiler.across import read_along
 from knoria_core.query.compiler.dates import grain_start, shifted
 from knoria_core.query.compiler.empty import (
@@ -33,6 +34,7 @@ from knoria_core.query.compiler.knowledge import (
     labelled,
     metric_by_id,
     metric_of,
+    period_column,
     table_label,
 )
 from knoria_core.query.compiler.meet import meet, merged
@@ -100,6 +102,22 @@ def additive(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure) -> bool:
 def _counted_on(snapshot: KnowledgeSnapshot, measure) -> str | None:
     metric = metric_of(snapshot, measure)
     return metric.table if metric else measure.table
+
+
+def _own_date(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure, table_id: str) -> str | None:
+    """The date a figure is counted by in the period, or None where it is not decided
+    (a table of several dates, none named; or two of its dates as buckets, which is the
+    figure's is not the breakdown's order): then no bucket is its own (§2.1)."""
+    metric = metric_of(snapshot, measure)
+    named = spec.period.column if spec.period else None
+    if not (metric and metric.time_column) and not (named and named.table == table_id):
+        grained = {d.column for d in spec.dimensions if d.time_grain and d.table == table_id}
+        if len(grained) > 1:
+            return None
+    try:
+        return period_column(snapshot, snapshot.table(table_id), metric, spec)
+    except CompileError:
+        return None
 
 
 def _denominator(snapshot: KnowledgeSnapshot, measure) -> MetricKnowledge | None:
@@ -227,8 +245,13 @@ def needs_post(spec: QuerySpec) -> bool:
         or spec.top_per_group
         or spec.offset
         or any(m.derive or m.period_shift for m in spec.measures)
-        or any(d.fill for d in spec.dimensions)
+        # A time-bucketed answer is read over a calendar of its periods (§2.3).
+        or any(d.fill or d.time_grain for d in spec.dimensions)
     )
+
+
+# Beside the question's rows over a calendar: 1 on each of them, NULL on a period of none.
+PRESENT = "present"
 
 
 def _calendar(
@@ -329,10 +352,19 @@ def post_query(
     # row, an empty one too, and a moving average or the period before reads back past
     # the question's start as far as it needs, cut to the question's period after.
     grain = spec.dimensions[time_at].time_grain if time_at is not None else None
-    # A running total alone is the same on the days it has rows: only these read a period
-    # that may have none.
+    # A time-bucketed answer on each figure's own time has a row for every period of the
+    # question's, or of what its data covers (COMPILER-DESIGN §2.3): an empty one too,
+    # 0 for a count or a sum; a bucket on another date is a calendar of no figure's data
+    # (only fill asks for every period of it). A figure reading periods before its own
+    # walks a calendar to compute (a period of no rows adds no row then).
+    own_time = time_at is not None and all(
+        _own_date(snapshot, spec, m, t) == _along(snapshot, spec, m, time_at).column
+        for m in measures
+        if (t := _counted_on(snapshot, m)) and t != "over"
+    )
+    filled = any(d.fill for d in spec.dimensions) or own_time
     reads_back = [m for m in along if _reads_back(m.derive)]
-    spine = grain is not None and (bool(reads_back) or any(d.fill for d in spec.dimensions))
+    spine = grain is not None and (bool(reads_back) or filled)
     lookback = max(
         [
             (m.derive.periods or 1) - 1 if m.derive.op == "moving_average" else 1
@@ -404,7 +436,6 @@ def post_query(
         if f"d{i}" in name_columns:
             dims.append(f"d{i}_name")
     level1: list[exp.Expression] = [aliased(merged(d, aliases, len(parts)), d) for d in dims]
-    filled = any(d.fill for d in spec.dimensions)
     # The groups the lookback alone holds, carried after the answer's columns.
     side: list[str] = []
     covered: Covered | None = None
@@ -414,13 +445,55 @@ def post_query(
         if len(parts) != 1:
             raise CompileError("시간 축 위의 값은 기간을 옮긴 비교와 함께 구하지 않습니다.")
         rows, time = aliases[0], f"d{time_at}"
+        # The calendar's days: the question's period where the figures' data covers it,
+        # or the whole cover (knowledge.sql.spine_range, both compilers); the rows' own
+        # where a first day was never measured, and said.
+        counted = sorted({t for m in measures if (t := _counted_on(snapshot, m)) and t != "over"})
+        # The period bounds the calendar where each figure counts it by the date it is
+        # bucketed by; a period on another date leaves the buckets to the data's cover.
+        on_axis = spec.period is not None and own_time
+        # With no period, a figure's data bounds the calendar where the bucket is its
+        # table's partition key or an event table's own time; another date's range is
+        # not measured, and is the rows' own.
+        dated = all(
+            (bucket := _along(snapshot, spec, m, time_at).column)
+            == (snapshot.table(t).temporal_partition_keys or [None])[0]
+            or (snapshot.table(t).role == "event" and bucket == _own_date(snapshot, spec, m, t))
+            for m in measures
+            if (t := _counted_on(snapshot, m)) and t != "over"
+        )
+        if not counted:
+            # Figures of an inner question's rows (over): its rows bound the calendar.
+            bounded = SpineRange(None, None, measured=True)
+        elif spec.period and on_axis:
+            bounded = spine_range(
+                [snapshot.table(t) for t in counted], (spec.period.start, spec.period.end)
+            )
+        elif dated:
+            bounded = spine_range([snapshot.table(t) for t in counted], None)
+        else:
+            bounded = SpineRange(None, None, measured=True)  # the rows' own, by definition
+        if not bounded.measured:
+            said = note(
+                "period.spine_from_rows",
+                tables=", ".join(table_label(snapshot, t) for t in counted),
+            )
+            if said not in notes:
+                notes.append(said)
+        calendar_period = (
+            Period(start=bounded.start, end=bounded.end)
+            if bounded.start is not None and bounded.end is not None
+            else None
+        )
+        # Periods before the question's are read for its first ones; with no period, the
+        # calendar is the data's cover and nothing is before it.
         extended = bool(spec.period and lookback)
         read = (
-            spec.period.model_copy(
-                update={"start": grain_start(spec.period.start, grain, -lookback)}
+            calendar_period.model_copy(
+                update={"start": grain_start(calendar_period.start, grain, -lookback)}
             )
-            if spec.period
-            else None
+            if calendar_period and extended
+            else calendar_period
         )
         if extended and spec.period:
             # The first period of the question's, where what was read back before it ends.
@@ -430,12 +503,23 @@ def post_query(
                 d=string(str(spec.period.start)),
             )
         calendar = _calendar(grain, read, first[2], names, time)
+        # Unless the period is on the date it is bucketed by, rows of no such date are a
+        # group of their own (after the dated ones): the calendar holds one bucket of
+        # none, a row only where rows have none.
+        undated = not on_axis
+        if undated:
+            calendar = exp.union(
+                calendar,
+                exp.select(aliased(cast(exp.Null(), "DATE"), "d")),
+                distinct=False,
+            )
         others = [d for d in dims if d != time]
         groups = ""
         periods = names("c")
         source = exp.Select().from_(subquery(calendar, periods))
+        joined = exp.NullSafeEQ if undated else exp.EQ
         on: list[exp.Expression] = [
-            exp.EQ(this=cast(col(rows, time), "DATE"), expression=col(periods, "d"))
+            joined(this=cast(col(rows, time), "DATE"), expression=col(periods, "d"))
         ]
         if others:
             # Every group of the rest of the breakdown has every period: the groups of the
@@ -452,14 +536,28 @@ def post_query(
                 )
             source = source.join(subquery(values, groups), join_type="CROSS")
             on += [exp.NullSafeEQ(this=col(rows, d), expression=col(groups, d)) for d in others]
-        source = source.join(subquery(first[2], rows), on=exp.and_(*on), join_type="LEFT")
+        # Each row of the question's marked: a period of none is told apart from a row of
+        # no date.
+        present = exp.select(exp.Star(), aliased(number(1), PRESENT)).from_(
+            subquery(first[2], names("p"))
+        )
+        source = source.join(subquery(present, rows), on=exp.and_(*on), join_type="LEFT")
+        if undated:
+            source = source.where(
+                exp.or_(
+                    exp.not_(exp.Is(this=col(periods, "d"), expression=exp.Null())),
+                    exp.EQ(this=col(rows, PRESENT), expression=number(1)),
+                )
+            )
         level1 = [aliased(col(periods, "d") if d == time else col(groups, d), d) for d in dims]
         if not filled:
             # A period of no rows of the question's is read for the figures before it, and
-            # shown only when the calendar is asked for (fill).
+            # shown only when the calendar is its figures' own (or asked for: fill).
             had = exp.Case(
                 ifs=[
-                    exp.If(this=exp.Is(this=col(rows, time), expression=exp.Null()), true=number(0))
+                    exp.If(
+                        this=exp.Is(this=col(rows, PRESENT), expression=exp.Null()), true=number(0)
+                    )
                 ],
                 default=number(1),
             )
@@ -493,7 +591,7 @@ def post_query(
                     _along(snapshot, spec, measures[i], time_at),
                     col(periods, "d"),
                 )
-                none = exp.Is(this=col(aliases[0], f"d{time_at}"), expression=exp.Null())
+                none = exp.Is(this=col(aliases[0], PRESENT), expression=exp.Null())
                 value = when_empty(value, counts(snapshot, measures[i]), within, none)
                 if counts(snapshot, measures[i]) or i in averaged:
                     # Whether the data covers the period, told apart from a sum not known:
@@ -639,16 +737,29 @@ def post_query(
             )
             # Of as many periods as it says, or none: a calendar's first periods have fewer
             # before them, as its first has no period before; a period the data does not
-            # cover is none either, whatever the figure.
+            # cover is none either, whatever the figure, and nor is a period of no value (an
+            # average's empty one): the window is strict (§2.3).
             held = windowed(
                 fragment("sum(:a)", a=col(None, f"cv{d.of}")),
                 **over(along_time=True, frame=rows_frame(number(d.periods - 1), "CURRENT ROW")),
             )
-            value = exp.Case(
-                ifs=[exp.If(this=exp.EQ(this=held, expression=number(d.periods)), true=average)]
+            valued = windowed(
+                fragment("count(:a)", a=of.copy()),
+                **over(along_time=True, frame=rows_frame(number(d.periods - 1), "CURRENT ROW")),
             )
+            whole = exp.and_(
+                exp.EQ(this=held, expression=number(d.periods)),
+                exp.EQ(this=valued, expression=number(d.periods)),
+            )
+            value = exp.Case(ifs=[exp.If(this=whole, true=average)])
         else:  # previous
             value = windowed(fragment("lag(:a)", a=of), **over(along_time=True))
+        if time_at is not None and (
+            d.op in _ALONG_TIME or (d.op == "change_rate" and other is None)
+        ):
+            # A figure read along time is of a dated row only: rows of no date have none.
+            undated_row = exp.Is(this=col(None, f"d{time_at}"), expression=exp.Null())
+            value = exp.Case(ifs=[exp.If(this=undated_row, true=exp.Null())], default=value)
         if _reads_back(d):
             level2.append(aliased(value, f"m{index}"))
             level3.append(col(None, f"m{index}"))

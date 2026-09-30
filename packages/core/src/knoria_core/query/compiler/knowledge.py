@@ -342,11 +342,14 @@ def _partition_day(value: str) -> date | None:
 
 
 def earliest_day(table: TableKnowledge) -> date | None:
-    """The oldest day the table holds, when its dated partition's first is known."""
+    """The oldest day the table holds: its dated partition's first, or its time column's
+    oldest (measured with its newest), when known."""
     for key in table.temporal_partition_keys:
         found = _partition_day(table.earliest_partition.get(key, ""))
         if found is not None:
             return found
+    if table.earliest_date and re.fullmatch(r"\d{4}-\d{2}-\d{2}", table.earliest_date[:10]):
+        return date.fromisoformat(table.earliest_date[:10])
     return None
 
 

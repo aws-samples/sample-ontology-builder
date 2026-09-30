@@ -16,6 +16,7 @@ from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.spec import (
     ColumnRef,
     Condition,
+    Derived,
     Dimension,
     Gap,
     Measure,
@@ -193,10 +194,12 @@ BY_DAY = Dimension(table="g.pay", column="paid_on", label="일", time_grain="day
 def test_a_day_of_rows_none_of_a_figure_counts_is_0_for_its_sum():
     spec = QuerySpec(answerable=True, measures=[AOS_SUM, PAID], dimensions=[BY_DAY], period=JULY)
     # 7/1 has an iOS purchase only: no AOS purchase, 0; 7/3's AOS purchase has no amount.
+    # The days of July after them, of no purchase, are 0 of both (§2.3).
     assert sorted(run(PAYING, spec, PAYING_ROWS)) == [
         (date(2026, 7, 1), 0.0, 1),
         (date(2026, 7, 2), 3.0, 2),
         (date(2026, 7, 3), None, 1),
+        *[(date(2026, 7, d), 0.0, 0) for d in range(4, 32)],
     ]
 
 
@@ -260,6 +263,23 @@ def test_a_group_of_no_date_is_in_no_period_the_data_covers():
     ]
 
 
+def test_a_group_of_no_date_has_no_figure_read_along_time():
+    spec = QuerySpec(
+        answerable=True,
+        measures=[PAID, Measure(label="누적", derive=Derived(op="running_total", of=0))],
+        dimensions=[
+            Dimension(table="g.members", column="signup_on", label="가입월", time_grain="month")
+        ],
+        period=JULY,
+    )
+    # p3's month is no month: its purchases are a row, and no total so far is of it.
+    assert sorted(run(PAYING, spec, PAYING_ROWS), key=repr) == [
+        (None, 1, None),
+        (date(2026, 6, 1), 1, 1),
+        (date(2026, 7, 1), 2, 3),
+    ]
+
+
 @pytest.mark.parametrize("fill", [False, True])
 def test_a_sum_of_rows_of_no_value_is_empty_on_the_calendar_or_off_it(fill):
     spec = QuerySpec(
@@ -268,9 +288,9 @@ def test_a_sum_of_rows_of_no_value_is_empty_on_the_calendar_or_off_it(fill):
         dimensions=[BY_DAY.model_copy(update={"fill": fill})],
         period=Period(start=date(2026, 7, 3), end=date(2026, 7, 4)),
     )
-    # 7/3 has a purchase of no amount: not known, not 0; 7/4 has none: 0.
-    days = [(date(2026, 7, 3), None), (date(2026, 7, 4), 0.0)]
-    assert run(PAYING, spec, PAYING_ROWS) == (days if fill else days[:1])
+    # 7/3 has a purchase of no amount: not known, not 0; 7/4 has none: 0. Each day of the
+    # period is a row, filled or not (§2.3).
+    assert run(PAYING, spec, PAYING_ROWS) == [(date(2026, 7, 3), None), (date(2026, 7, 4), 0.0)]
 
 
 def test_rows_of_no_subject_are_no_subject_s_rows_before_or_after():

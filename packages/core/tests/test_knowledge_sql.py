@@ -283,15 +283,17 @@ def test_a_calendar_spans_the_period_where_the_data_covers_it_both_compilers_ali
         latest_partition={"base_dt": "20260729"},
     )
     assert spine_range([dated], july) == spine_range([dated], july)  # one answer
+    # A period is its calendar as asked: what the data does not cover is a row of no
+    # value with its note (the ruling of 2026-09-30), not taken off.
     got = spine_range([dated], july)
-    assert (got.start, got.end, got.measured) == (date(2026, 7, 15), date(2026, 7, 29), True)
+    assert (got.start, got.end, got.measured) == (date(2026, 7, 1), date(2026, 7, 31), True)
     # No period: the whole cover.
     whole = spine_range([dated], None)
     assert (whole.start, whole.end) == (date(2026, 7, 15), date(2026, 7, 29))
     # A table with no dated partition: its time column's oldest and newest days.
     measured = made(earliest_date="2026-06-02", newest_date="2026-07-20")
-    both = spine_range([measured], july)
-    assert (both.start, both.end, both.measured) == (date(2026, 7, 1), date(2026, 7, 20), True)
+    both = spine_range([measured], None)
+    assert (both.start, both.end, both.measured) == (date(2026, 6, 2), date(2026, 7, 20), True)
     # Its first day never measured: the period's start, said (period.spine_from_rows).
     unmeasured = made(newest_date="2026-07-20")
     open_start = spine_range([unmeasured], july)
@@ -300,5 +302,3 @@ def test_a_calendar_spans_the_period_where_the_data_covers_it_both_compilers_ali
     # Two tables: the cover of either.
     many = spine_range([dated, measured], None)
     assert (many.start, many.end) == (date(2026, 6, 2), date(2026, 7, 29))
-    # A period the data does not reach: no bucket.
-    assert spine_range([dated], (date(2026, 8, 1), date(2026, 8, 31))).empty
