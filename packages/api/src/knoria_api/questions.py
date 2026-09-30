@@ -662,6 +662,9 @@ class QuestionRunner:
                     entry["partition"] = found
                 if oldest := _kept_earliest(before.get("earliest"), got.get("earliest"), today):
                     entry["earliest"] = oldest
+                # The oldest day: now's, as the oldest partition (it moves either way).
+                if first := got.get("earliest_date") or before.get("earliest_date"):
+                    entry["earliest_date"] = first
                 kept[table] = entry
             with contextlib.suppress(Exception):  # measured again next time
                 self.artifacts.put_json(key, json.dumps({"tables": kept}))
@@ -770,8 +773,10 @@ class QuestionRunner:
                 return {"too_large": size, "profiled_bytes": size}
             day = as_day(table, column, col(None, column))
             latest = exp.cast(exp.Max(this=day), "VARCHAR", dialect="trino")
+            # Its oldest in the same read: where the data's cover begins (§2.3).
+            oldest = exp.cast(exp.Min(this=day.copy()), "VARCHAR", dialect="trino")
             sql = render(
-                exp.select(exp.alias_(latest, "newest"))
+                exp.select(exp.alias_(latest, "newest"), exp.alias_(oldest, "earliest"))
                 .from_(table_ref(table.database, table.name))
                 .where(exp.LTE(this=day.copy(), expression=cast(string(today.isoformat()), "DATE")))
             )
@@ -781,11 +786,14 @@ class QuestionRunner:
                 log.warning("newest day of %s not measured: %s", table.id, error)
                 return {"failed": True}
             log.info("newest day of %s measured: %d bytes scanned", table.id, result.scanned_bytes)
-            found = result.rows[0][0] if result.rows and result.rows[0] else None
+            row = result.rows[0] if result.rows else []
+            found = row[0] if row else None
+            first = row[1] if len(row) > 1 else None
             return {
                 "scanned_bytes": result.scanned_bytes,
                 "profiled_bytes": size,
                 **({"date": found} if found else {}),
+                **({"earliest_date": first} if first else {}),
             }
 
         def newest(table: TableKnowledge) -> tuple[str, dict[str, Any]]:
@@ -1055,6 +1063,9 @@ def _with_newest(
         day = entry.get("date")
         if day and _not_after(day, today):
             update["newest_date"] = day
+            first = entry.get("earliest_date")
+            if first and first <= day:
+                update["earliest_date"] = first
         keys = _dated_keys(table)
         found = _partition(entry.get("partition") or {}, keys, today)
         if found and _order(found) > _order([table.latest_partition[k] for k in keys]):

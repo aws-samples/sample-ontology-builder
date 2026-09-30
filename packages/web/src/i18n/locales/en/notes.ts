@@ -102,6 +102,8 @@ export default {
     latest: 'No period was given: this is the newest data ({{latest}}).',
     partition_lag:
       '{{table}}: partitions read wider by how far its dates were measured from their partitions ({{before}} days before the period, {{after}} after), measured on the newest partitions.',
+    spine_from_rows:
+      '{{tables}}: when its data begins is not measured yet, so every period of the question (of its rows, without one) is counted; once measured, only the periods its data covers are.',
     lag_unmeasured:
       '{{table}}: every partition was read, as how far its dates lie from their partitions was not measured; a new analysis measures it and reads only those needed.',
     partition_other:
