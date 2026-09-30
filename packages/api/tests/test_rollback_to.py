@@ -2,7 +2,7 @@
 
 import subprocess
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import boto3
@@ -152,7 +152,7 @@ def test_a_running_candidate_analysis_refuses_the_rollback(table, tree):
             stage="interpret",
             budget_bytes=1,
             table_count=1,
-            started_at=AT,
+            started_at=datetime.now(UTC),  # still within its deadline
             candidate=True,
         )
     )
@@ -294,3 +294,24 @@ def test_deployed_app_moves_to_the_ref_only_once_its_deploy_succeeded(table, tre
     )
     assert done == deployed
     assert bool(_tagged(tree)) == (deployed == 0)
+
+
+def test_a_candidate_analysis_past_its_deadline_does_not_hold_the_rollback(table, tree):
+    """It stopped for certain (deadlines.py): read as failed, it publishes nothing later."""
+    from knoria_api.deadlines import PIPELINE_DEADLINE
+
+    DynamoAnalysisRepository(table).put(
+        AnalysisRun(
+            id="analysis-1",
+            project_id="p1",
+            source_id="s",
+            catalog_key="k",
+            status="running",
+            stage="interpret",
+            budget_bytes=1,
+            table_count=1,
+            started_at=datetime.now(UTC) - PIPELINE_DEADLINE - timedelta(minutes=1),
+            candidate=True,
+        )
+    )
+    assert rollback_to.running_candidates(table) == []

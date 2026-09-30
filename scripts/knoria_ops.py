@@ -693,13 +693,17 @@ def main() -> None:
         return
     from boto3.dynamodb.conditions import Attr
 
+    from knoria_api import deadlines
     from knoria_api.analysis import StepFunctionsStarter, start_run
     from knoria_api.analysis_store import DynamoAnalysisRepository
+    from knoria_api.deadlines import Overdue
     from knoria_api.settings import get_settings
     from knoria_api.source_store import DynamoSourceRepository, Source
 
     settings = get_settings()
-    runs = DynamoAnalysisRepository(settings.table_name)
+    # Read as the API reads it (deadlines.Overdue): a run past its deadline is failed,
+    # so a wait on it ends, rather than polling a stale record forever.
+    runs = Overdue(DynamoAnalysisRepository(settings.table_name), deadlines.run)
     sources = DynamoSourceRepository(settings.table_name)
 
     if args.command == "ask":
