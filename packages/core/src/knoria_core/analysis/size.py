@@ -21,6 +21,14 @@ import boto3
 
 from knoria_core.sources.catalog import Table
 
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "_whole": ("api", "customer", "worker"),
+    "listed": ("api", "customer", "worker"),
+}
+
+
 if TYPE_CHECKING:
     from knoria_core.analysis.profile import PartitionPin
 

@@ -17,6 +17,14 @@ from knoria_core.knowledge.model import STORED
 from knoria_core.query.answer import Answer
 from knoria_core.query.path import parallel_types
 
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "DynamoConversationRepository": ("api",),
+    "DynamoQuestionRepository": ("api", "steward", "worker"),
+}
+
+
 log = logging.getLogger(__name__)
 
 # DynamoDB refuses an item over 400 KB (its names and values in UTF-8 bytes). A question
