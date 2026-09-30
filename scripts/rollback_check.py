@@ -537,6 +537,18 @@ def _write() -> dict[str, Any]:
     discard_version(knowledge, PROJECT, 3, by=USER, reason="조인 회귀")
 
     notes = _notes()
+    # The conversation first: a question is written with the conversation holding it
+    # (conversation-read), which must be there.
+    DynamoConversationRepository(TABLE).put(
+        Conversation(
+            id=CONVERSATION,
+            project_id=PROJECT,
+            title="7월 매출",
+            created_by=USER,
+            created_at=AT,
+            updated_at=AT,
+        )
+    )
     questions = DynamoQuestionRepository(TABLE, artifacts)
     questions.put(
         Question(
@@ -581,16 +593,6 @@ def _write() -> dict[str, Any]:
                     ],
                 }
             ),
-        )
-    )
-    DynamoConversationRepository(TABLE).put(
-        Conversation(
-            id=CONVERSATION,
-            project_id=PROJECT,
-            title="7월 매출",
-            created_by=USER,
-            created_at=AT,
-            updated_at=AT,
         )
     )
     term = TermKnowledge(
