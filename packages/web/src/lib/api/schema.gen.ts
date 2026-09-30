@@ -706,7 +706,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Changes */
+        /**
+         * List Changes
+         * @description The sets waiting for review (`status=pending`), all of them, read by their own
+         *     entry; or the history, newest first, a page of `limit` at a time (`before`: the
+         *     `next` of the page before).
+         */
         get: operations["list_changes_projects__project_id__knowledge_changes_get"];
         put?: never;
         /** Propose */
@@ -1400,6 +1405,8 @@ export interface components {
         ChangeList: {
             /** Changes */
             changes: components["schemas"]["ChangeSet"][];
+            /** Next */
+            next?: string | null;
         };
         /** ChangeSet */
         ChangeSet: {
@@ -6185,7 +6192,11 @@ export interface operations {
     };
     list_changes_projects__project_id__knowledge_changes_get: {
         parameters: {
-            query?: never;
+            query?: {
+                status?: "pending" | null;
+                limit?: number;
+                before?: string | null;
+            };
             header?: never;
             path: {
                 project_id: string;

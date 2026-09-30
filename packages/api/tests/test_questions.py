@@ -324,10 +324,11 @@ def test_a_question_reads_its_asker_s_waiting_words_alone_not_every_change_set(
     )
     changes = client.app.state.question_runner.changes
 
-    def every(*_args):
-        raise AssertionError("a question read every change set")
+    def every(*_args, **_kwargs):
+        raise AssertionError("a question read more change sets than its asker's")
 
-    monkeypatch.setattr(changes, "list", every)
+    monkeypatch.setattr(changes, "history", every)
+    monkeypatch.setattr(changes, "pending", every)
     ask(client, project_id, as_user("alice"), "term_01 결제 건수")
     assert "term_01는 sales_txn" in str(model.calls[-1])
 

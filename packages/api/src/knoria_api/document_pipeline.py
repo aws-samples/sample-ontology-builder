@@ -536,8 +536,8 @@ class DocumentPipeline:
         A re-analysis replaces the document's earlier pending set.
         """
         origin = f"document:{document.id}"
-        for earlier in self.changes.list(document.project_id):
-            if earlier.origin == origin and earlier.status == "pending":
+        for earlier in self.changes.pending(document.project_id):
+            if earlier.origin == origin:
                 self.changes.put(earlier.model_copy(update={"status": "discarded"}))
         known = {c.name for c in snapshot.concepts} if snapshot else set()
         terms = {t.term for t in snapshot.terms} if snapshot else set()

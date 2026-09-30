@@ -17,9 +17,9 @@ import logging
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, StringConstraints
 
 from knoria_api.access import Role, require, require_whole_data
@@ -46,6 +46,9 @@ class ChangeInput(BaseModel):
 
 class ChangeList(BaseModel):
     changes: list[ChangeSet]
+    # The history's next page: the change id to read on from (`before`); None: no more,
+    # or the pending sets (all of them, at once).
+    next: str | None = None
 
 
 def _changes(request: Request) -> ChangeRepository:
@@ -159,10 +162,22 @@ def apply_sets(
 
 @router.get("")
 def list_changes(
-    project_id: str, principal: CurrentPrincipal, projects: ProjectRepo, changes: Changes
+    project_id: str,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    changes: Changes,
+    status: Literal["pending"] | None = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    before: str | None = None,
 ) -> ChangeList:
+    """The sets waiting for review (`status=pending`), all of them, read by their own
+    entry; or the history, newest first, a page of `limit` at a time (`before`: the
+    `next` of the page before)."""
     require_whole_data(projects, project_id, principal.sub)
-    return ChangeList(changes=changes.list(project_id))
+    if status == "pending":
+        return ChangeList(changes=changes.pending(project_id))
+    page, following = changes.history(project_id, limit, before)
+    return ChangeList(changes=page, next=following)
 
 
 @router.post("", status_code=201)
