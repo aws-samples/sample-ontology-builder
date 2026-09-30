@@ -256,6 +256,16 @@ export default {
       caption: '지식이 생기면 여기에서 바로 질문하고, 모르는 말은 되물어 배웁니다.',
     },
   },
+  overlap: {
+    summary:
+      '같은 것을 말하는 검토 대기 제안이 {{places}}곳에 있습니다 (제안 {{sets}}건). 같은 내용이면 함께 적용해도 되고, 서로 다르면 하나만 남기고 나머지를 취소하세요.',
+    same: '{{count}}건이 같은 내용',
+    differ: '{{count}}건이 서로 다름',
+    more: '이 제안의 다른 변경 {{count}}건도 함께 취소됩니다',
+    withdraw: '{{title}} 제안 취소',
+    ask: 'Knoria AI와 하나로 합치기',
+    none: '겹치는 검토 대기 제안이 없습니다.',
+  },
   page: {
     exampleLastMonth: '지난달 {{metric}}',
     exampleDaily: '최근 7일 일별 {{metric}}',
