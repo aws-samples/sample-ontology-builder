@@ -6259,6 +6259,14 @@
       "type": "object",
       "title": "Concepts",
       "default": {}
+     },
+     "failed_batches": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Failed Batches",
+      "default": {}
      }
     },
     "type": "object",
@@ -10155,6 +10163,16 @@
         "type": "null"
        }
       ]
+     },
+     "unread": {
+      "type": "boolean",
+      "title": "Unread",
+      "default": false
+     },
+     "read_by": {
+      "type": "string",
+      "title": "Read By",
+      "default": ""
      }
     },
     "type": "object",
@@ -10959,7 +10977,7 @@
      "added_at"
     ],
     "title": "TermKnowledge",
-    "description": "A word of this project's own (\"term_01\", \"주요 국가\"), defined by its users.\n\nAnalysis cannot know these; a question that meets one asks, and the answer is kept\nhere, versioned like the rest of the knowledge."
+    "description": "A word of this project's own (\"하늘별\", \"주요 국가\"), defined by its users.\n\nAnalysis cannot know these; a question that meets one asks, and the answer is kept\nhere, versioned like the rest of the knowledge."
    },
    "TermRef": {
     "properties": {

@@ -12,10 +12,18 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
+from knoria_core.bedrock import tokens_of
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.spec import QuerySpec
 from knoria_core.query.tooluse import decoded
 from knoria_core.untrusted import BLOCK
+
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "review": ("api", "worker"),
+}
+
 
 log = logging.getLogger(__name__)
 
@@ -134,11 +142,7 @@ def review(
         log.exception("review failed")
         return Review(answers=True), {}
     usage = response.get("usage", {})
-    tokens = {
-        "input": usage.get("inputTokens", 0),
-        "cached": usage.get("cacheReadInputTokens", 0),
-        "output": usage.get("outputTokens", 0),
-    }
+    tokens = tokens_of(usage)
     blocks = response.get("output", {}).get("message", {}).get("content", [])
     tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
     try:

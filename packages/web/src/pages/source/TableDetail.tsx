@@ -7,7 +7,7 @@ import {
   GitPullRequestArrow,
   Network,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useState, useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { fullKo, percent } from '../../lib/format';
 import {
@@ -39,6 +39,7 @@ import {
 } from './inspector-parts';
 import type { Focus, TableTab } from './knowledge-focus';
 import { ColumnEdit, DraftButton, MetricAddButton, MetricEdit, TableEdit } from './KnowledgeEditor';
+import { panelId, TabList, tabId } from '../../components/Tabs';
 
 type Go = (focus: Focus, replace?: boolean) => void;
 
@@ -67,6 +68,7 @@ export function TableDetail({
   onDrill: () => void;
 }) {
   const { t } = useTranslation('sources');
+  const tabsId = useId();
   const metrics = snapshot.metrics.filter((m) => m.table === table.id);
   const joins = snapshot.joins.filter(
     (j) => j.child_table === table.id || j.parent_table === table.id,
@@ -125,23 +127,33 @@ export function TableDetail({
         )}
       </header>
 
-      <div className="inspector-tabs" role="tablist" aria-label={t('table.tabs')}>
-        {tabs.map((each) => (
-          <button
-            key={each.tab}
-            type="button"
-            role="tab"
-            aria-selected={tab === each.tab}
-            onClick={() => open(each.tab)}
-          >
-            {each.title}
-            {each.count !== undefined && <span>{each.count}</span>}
-            {each.attention && <i className="tab-attention" aria-label={t('table.hasProposals')} />}
-          </button>
-        ))}
-      </div>
+      <TabList
+        className="inspector-tabs"
+        label={t('table.tabs')}
+        idBase={tabsId}
+        tabs={tabs.map((each) => each.tab)}
+        value={tab}
+        onChange={open}
+        render={(key) => {
+          const each = tabs.find((item) => item.tab === key)!;
+          return (
+            <>
+              {each.title}
+              {each.count !== undefined && <span>{each.count}</span>}
+              {each.attention && (
+                <i className="tab-attention" aria-label={t('table.hasProposals')} />
+              )}
+            </>
+          );
+        }}
+      />
 
-      <div role="tabpanel" className="inspector-panel">
+      <div
+        role="tabpanel"
+        className="inspector-panel"
+        id={panelId(tabsId, tab)}
+        aria-labelledby={tabId(tabsId, tab)}
+      >
         {tab === 'overview' && <Overview table={table} />}
         {tab === 'metrics' && (
           <Metrics

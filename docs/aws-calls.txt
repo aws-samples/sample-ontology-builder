@@ -1,11 +1,17 @@
 # Every AWS operation the code makes, the IAM actions it needs, and who makes it.
 # roles: worker (text2sql-api-role, the analysis worker), api (the API function's role),
+#   steward (the knowledge steward's AgentCore role),
 #   customer (a session assumed in a customer's account: their role's policy, not ours),
 #   operator (scripts an operator runs with their own profile), none (a name the scan
 #   matches that is not an AWS call).
 # Checked both ways: packages/api/tests/test_aws_calls.py (every call the code makes is
-# here) and packages/infra/test/aws-calls.test.ts (each worker/api line is granted by the
-# synthesized policies of that role). A new call is matched to a permission on purpose.
+# here, and each line's roles are what its callers' RUNS_AS declare) and
+# packages/infra/test/aws-calls.test.ts (each worker/api line is granted by the
+# synthesized policies of that role, and nothing is granted that no line needs). A new
+# call is matched to a permission on purpose. An action a service takes as the caller is
+# on the call's line: an Athena query reads the catalog and writes its results as the
+# caller (GetWorkGroup, the Glue reads, GetBucketLocation); upload_fileobj (boto3's transfer,
+# no operation of its own) makes a large upload in parts (AbortMultipartUpload).
 #
 # service operation | iam actions | roles
 athena BatchGetQueryExecution | athena:BatchGetQueryExecution | worker
@@ -15,20 +21,20 @@ athena GetQueryResults | athena:GetQueryResults | worker api customer
 athena ListDatabases | athena:ListDatabases | customer
 athena ListQueryExecutions | athena:ListQueryExecutions | worker
 athena ListTableMetadata | athena:ListTableMetadata | customer
-athena StartQueryExecution | athena:StartQueryExecution | worker api customer
+athena StartQueryExecution | athena:StartQueryExecution athena:GetWorkGroup glue:GetDatabase glue:GetTable glue:GetPartitions s3:GetBucketLocation | worker api customer
 athena StopQueryExecution | athena:StopQueryExecution | worker api customer
-bedrock-runtime Converse | bedrock:InvokeModel | worker api
-dynamodb BatchGetItem | dynamodb:BatchGetItem | worker api
+bedrock-runtime Converse | bedrock:InvokeModel | worker api steward
+dynamodb BatchGetItem | dynamodb:BatchGetItem | worker api steward
 dynamodb BatchWriteItem | dynamodb:BatchWriteItem | worker api
-dynamodb DeleteItem | dynamodb:DeleteItem | worker api
+dynamodb DeleteItem | dynamodb:DeleteItem | worker api steward
 dynamodb DeleteTable | - | none
-dynamodb GetItem | dynamodb:GetItem | worker api
+dynamodb GetItem | dynamodb:GetItem | worker api steward
 dynamodb ImportTable | - | none
-dynamodb PutItem | dynamodb:PutItem | worker api
-dynamodb Query | dynamodb:Query | worker api
-dynamodb Scan | dynamodb:Scan | worker api operator
-dynamodb TransactWriteItems | dynamodb:PutItem dynamodb:UpdateItem dynamodb:DeleteItem dynamodb:ConditionCheckItem | worker api
-dynamodb UpdateItem | dynamodb:UpdateItem | worker api
+dynamodb PutItem | dynamodb:PutItem | worker api steward
+dynamodb Query | dynamodb:Query | worker api steward operator
+dynamodb Scan | dynamodb:Scan | worker operator
+dynamodb TransactWriteItems | dynamodb:PutItem dynamodb:UpdateItem dynamodb:DeleteItem dynamodb:ConditionCheckItem | worker api steward
+dynamodb UpdateItem | dynamodb:UpdateItem | worker api steward operator
 glue BatchCreatePartition | glue:BatchCreatePartition | worker api
 glue CreateDatabase | glue:CreateDatabase | worker api
 glue CreateTable | glue:CreateTable | worker api
@@ -39,14 +45,15 @@ glue GetDatabases | glue:GetDatabases | customer operator
 glue GetPartitions | glue:GetPartitions | worker api customer
 glue GetTable | glue:GetTable | worker api customer
 glue GetTables | glue:GetTables | worker api customer
-lambda Invoke | lambda:InvokeFunction | worker api
-s3 DeleteObject | s3:DeleteObject | worker api
-s3 DeleteObjects | s3:DeleteObject s3:DeleteObjectVersion | worker api
-s3 GetObject | s3:GetObject | worker api
-s3 HeadObject | s3:GetObject | worker api
-s3 ListObjectVersions | s3:ListBucketVersions | worker
+lambda Invoke | lambda:InvokeFunction | worker api steward
+s3 DeleteObject | s3:DeleteObject | worker api steward
+s3 DeleteObjects | s3:DeleteObject s3:DeleteObjectVersion | worker api steward
+s3 GetObject | s3:GetObject | worker api steward
+s3 HeadObject | s3:GetObject | worker api steward
+s3 ListObjectVersions | s3:ListBucketVersions | worker api steward
 s3 ListObjectsV2 | s3:ListBucket | worker api customer
-s3 PutObject | s3:PutObject | worker api
+s3 PutObject | s3:PutObject | worker api steward
+s3 upload_fileobj | s3:PutObject s3:AbortMultipartUpload | worker api
 stepfunctions StartExecution | states:StartExecution | api
 sts AssumeRole | sts:AssumeRole | worker
 sts GetCallerIdentity | - | operator

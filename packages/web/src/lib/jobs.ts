@@ -1,14 +1,21 @@
 import i18n from '../i18n';
 
 // The codes a job's error is given when it stopped without saying why
-// (knoria_api/deadlines.py): said in the reader's language. Any other error is the
-// job's own words.
-const CODES: Record<string, 'deadlinePassed' | 'startFailed'> = {
+// (knoria_api/deadlines.py), and the codes a question is refused with, written before
+// the refusal's words as "[code] words" (knoria_core: scope_policy.PolicyRefused and the
+// engine's scope): said in the reader's language. An error with a code this screen does
+// not know is its own words, without the code; any other error is the job's own words.
+const CODES: Record<string, 'deadlinePassed' | 'startFailed' | 'outOfScope' | 'scopeTooFine'> = {
   'job.deadline_passed': 'deadlinePassed',
   'job.start_failed': 'startFailed',
+  'source.out_of_scope': 'outOfScope',
+  'scope.policy_too_large': 'scopeTooFine',
 };
 
+const CODED = /^\[([a-z_]+(?:\.[a-z_]+)+)\]\s*([\s\S]*)$/;
+
 export function jobError(error: string): string {
-  const code = CODES[error];
-  return code ? i18n.t(`common:job.${code}`) : error;
+  const [, code, words] = CODED.exec(error) ?? [null, error, error];
+  const known = CODES[code];
+  return known ? i18n.t(`common:job.${known}`) : words;
 }

@@ -23,6 +23,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from knoria_core.bedrock import tokens_of
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from knoria_core.query.context import ContextTooLarge, converse_within, estimated_tokens
 
@@ -250,12 +251,7 @@ def pick_tables(
         inferenceConfig={"maxTokens": 400},
     )
     usage = response.get("usage", {})
-    tokens = {
-        "input": usage.get("inputTokens", 0),
-        "cached": usage.get("cacheReadInputTokens", 0),
-        "written": usage.get("cacheWriteInputTokens", 0),
-        "output": usage.get("outputTokens", 0),
-    }
+    tokens = tokens_of(usage)
     blocks = response["output"]["message"]["content"]
     tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
     named = (tool or {}).get("input", {}).get("tables", []) if tool else []

@@ -32,6 +32,13 @@ from knoria_core.documents.model import (
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.untrusted import BLOCK
 
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "bedrock_invoke": ("api", "worker"),
+}
+
+
 PROMPT_VERSION = "documents-extract-5"
 MAX_KNOWN_NAMES = 40
 

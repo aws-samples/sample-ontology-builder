@@ -119,7 +119,7 @@ const snapshot: KnowledgeSnapshot = {
   ],
   terms: [
     {
-      term: 'term_01',
+      term: '하늘별',
       meaning: '카오스 제로 나이트메어',
       refers: [{ table: 'dw.sales', column: 'country_cd', values: ['KR'] }],
       synonyms: [],
@@ -341,11 +341,11 @@ test('a search finds terms, metrics, tables and columns, and each opens where it
   const user = userEvent.setup();
   renderView('graph');
   const box = await screen.findByRole('searchbox');
-  await user.type(box, 'term_01');
+  await user.type(box, '하늘별');
   expect(
-    within(inspector()).getByRole('heading', { name: "'term_01' 찾은 것 1" }),
+    within(inspector()).getByRole('heading', { name: "'하늘별' 찾은 것 1" }),
   ).toBeInTheDocument();
-  expect(within(inspector()).getByRole('button', { name: /#term_01/ })).toBeInTheDocument();
+  expect(within(inspector()).getByRole('button', { name: /#하늘별/ })).toBeInTheDocument();
 
   await user.clear(box);
   await user.type(box, '매출');

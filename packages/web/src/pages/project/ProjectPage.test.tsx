@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { HeaderSlotContext } from '../../app/HeaderSlot';
 import { ProjectPage } from './ProjectPage';
 import { sideKnowledge } from '../../test-knowledge';
+import { waitUntil } from '../../test-wait';
 
 const project = { id: 'p1', name: '게임 분석', description: '', role: 'owner' };
 const source = {
@@ -107,6 +108,8 @@ function renderPage(
         });
       }
       if (url.endsWith('/conversations/c1/questions')) return Response.json({ questions });
+      const one = /\/questions\/([\w-]+)$/.exec(url);
+      if (one && !init?.method) return Response.json(questions.find((q) => q.id === one[1]));
       if (url.endsWith('/questions') && init?.method === 'POST') {
         if (holdAsk) await holdAsk;
         const asked = JSON.parse(String(init.body)).question;
@@ -174,7 +177,7 @@ test('a question is asked once knowledge is active, and waits for its answer', a
   renderPage([source]);
 
   const box = await screen.findByLabelText('질문');
-  await vi.waitFor(() => expect(box).toBeEnabled());
+  await waitUntil(() => expect(box).toBeEnabled());
   await userEvent.type(box, '7월 매출{Enter}');
 
   expect(await screen.findByRole('article', { name: '7월 매출' })).toBeInTheDocument();
@@ -187,7 +190,7 @@ test('a question shows the moment it is sent, and the desk waits until data is o
   renderPage([source]);
 
   const box = await screen.findByLabelText('질문');
-  await vi.waitFor(() => expect(box).toBeEnabled());
+  await waitUntil(() => expect(box).toBeEnabled());
   await userEvent.type(box, '7월 매출{Enter}');
 
   // The API has not answered the send yet: the question is on the screen all the same.
@@ -199,12 +202,12 @@ test('a question shows the moment it is sent, and the desk waits until data is o
 
   release();
   // Read back from the conversation, it is the same card: its seconds go on counting.
-  await vi.waitFor(() =>
+  await waitUntil(() =>
     expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith('/c1/questions'))).toBe(
       true,
     ),
   );
-  await vi.waitFor(() => expect(screen.getByRole('article', { name: '7월 매출' })).toBe(card));
+  await waitUntil(() => expect(screen.getByRole('article', { name: '7월 매출' })).toBe(card));
 });
 
 test('without knowledge the question box explains why it is closed', async () => {
@@ -276,18 +279,18 @@ test('an unknown word is asked back; the answer serves the question, kept only w
   const clarifying = {
     id: 'q1',
     conversation_id: 'c1',
-    question: 'term_01 매출',
+    question: '하늘별 매출',
     asked_at: new Date().toISOString(),
     status: 'needs_clarification',
     error: '',
     answer: {
       status: 'needs_clarification',
       clarification: {
-        term: 'term_01',
-        question: "'term_01'는 어떤 게임인가요?",
+        term: '하늘별',
+        question: "'하늘별'는 어떤 게임인가요?",
         options: [
-          { label: 'game_01_ko 나이트메어', description: '', meaning: 'game_02', refers: [] },
-          { label: 'game_04_ko', description: '', meaning: 'LORD', refers: [] },
+          { label: '아스트라리 나이트메어', description: '', meaning: 'ASR', refers: [] },
+          { label: '아이언윙', description: '', meaning: 'IRON', refers: [] },
         ],
       },
     },
@@ -295,17 +298,17 @@ test('an unknown word is asked back; the answer serves the question, kept only w
   renderPage([source], 'owner', [clarifying]);
 
   await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
-  await userEvent.click(await screen.findByRole('menuitem', { name: /term_01 매출/ }));
-  expect(await screen.findByText("'term_01'는 어떤 게임인가요?")).toBeInTheDocument();
+  await userEvent.click(await screen.findByRole('button', { name: /하늘별 매출/ }));
+  expect(await screen.findByText("'하늘별'는 어떤 게임인가요?")).toBeInTheDocument();
   await userEvent.click(screen.getAllByRole('radio')[0]);
-  const keep = screen.getByRole('checkbox', { name: /"term_01"의 뜻을 지식에 기억하기/ });
+  const keep = screen.getByRole('checkbox', { name: /"하늘별"의 뜻을 지식에 기억하기/ });
   expect(keep).not.toBeChecked();
   await userEvent.click(keep);
   await userEvent.click(screen.getByRole('button', { name: '답하기' }));
   // Answered at once: the button goes, and the card says it is finding the answer.
   expect(screen.queryByRole('button', { name: '답하기' })).toBeNull();
   expect(screen.getByText('답을 찾는 중')).toBeInTheDocument();
-  await vi.waitFor(() => expect(replies).toEqual([{ option: 0, remember: true }]));
+  await waitUntil(() => expect(replies).toEqual([{ option: 0, remember: true }]));
 });
 
 test('a value the question left open is chosen for that question alone', async () => {
@@ -329,14 +332,14 @@ test('a value the question left open is chosen for that question alone', async (
   renderPage([source], 'viewer', [choosing]);
 
   await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
-  await userEvent.click(await screen.findByRole('menuitem', { name: /패치 전후/ }));
+  await userEvent.click(await screen.findByRole('button', { name: /패치 전후/ }));
   expect(await screen.findByText('어느 패치를 기준으로 비교할까요?')).toBeInTheDocument();
   expect(screen.getByText('고른 답은 이 질문에만 씁니다.')).toBeInTheDocument();
   expect(screen.queryByRole('checkbox')).toBeNull();
   // A viewer answers their own question too.
   await userEvent.click(screen.getAllByRole('radio')[0]);
   await userEvent.click(screen.getByRole('button', { name: '답하기' }));
-  await vi.waitFor(() => expect(replies).toEqual([{ option: 0, remember: false }]));
+  await waitUntil(() => expect(replies).toEqual([{ option: 0, remember: false }]));
 });
 
 test('a window is part of the address: a link opens it, back closes it', async () => {
@@ -353,5 +356,33 @@ test('a window is part of the address: a link opens it, back closes it', async (
   expect(router.state.location.search).toBe('?open=documents');
   await act(() => router.navigate(-1));
   expect(router.state.location.search).toBe('');
-  await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await waitUntil(() => expect(screen.queryByRole('dialog')).toBeNull());
 });
+
+test('a running question alone is read again until it settles, not its whole conversation', async () => {
+  const running = {
+    id: 'q1',
+    question: '지난달 매출',
+    conversation_id: 'c1',
+    asked_at: new Date().toISOString(),
+    status: 'running',
+    step: 'query',
+    answer: null,
+    error: '',
+  } as unknown as Question;
+  const questions = [running];
+  renderPage([source], 'owner', questions);
+  const calls = () => vi.mocked(fetch).mock.calls.map(([url]) => String(url));
+  const read = (end: string) => calls().filter((url) => url.endsWith(end)).length;
+  await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
+  // By its words: the history list is a menu before web-a11y and buttons after it.
+  await userEvent.click(await screen.findByText('지난달 매출'));
+  await vi.waitUntil(() => read('/questions/q1') > 0, { timeout: 5000 });
+  questions[0] = { ...running, status: 'not_answerable', error: '모르는 표입니다.' } as Question;
+  expect(await screen.findByText('모르는 표입니다.', {}, { timeout: 5000 })).toBeInTheDocument();
+  // The conversation was read once, as it was opened; settled, the question is read no more.
+  expect(read('/conversations/c1/questions')).toBe(1);
+  const settled = read('/questions/q1');
+  await new Promise((wait) => setTimeout(wait, 2500));
+  expect(read('/questions/q1')).toBe(settled);
+}, 15_000);

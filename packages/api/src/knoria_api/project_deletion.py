@@ -38,6 +38,20 @@ from knoria_api.document_store import DocumentRepository
 from knoria_api.repository import ProjectRepository
 from knoria_api.source_store import SourceRepository
 
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "DynamoRecords": ("worker",),
+    # The API deletes a document's versions too; the steward reaches it through the
+    # document files it reads, and deletes nothing (docs/narrow-roles.json, not_made).
+    "S3Prefixes": ("api", "steward", "worker"),
+    "athena_executions": ("worker",),
+    "delete_keys": ("worker",),
+    "glue_dropper": ("worker",),
+    "glue_existence": ("worker",),
+}
+
+
 log = logging.getLogger(__name__)
 
 # A project's id names a folder of its own in every store; nothing else may.

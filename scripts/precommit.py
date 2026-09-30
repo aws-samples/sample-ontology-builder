@@ -4,6 +4,9 @@ a changed source module). While no one watches, this is the net under each commi
 A staged change to the core package that alters what an answer path sends the model (its
 request on the prompt A/B's fixture, built with no model call) is warned about unless a
 prompt A/B report measured that request; the warning never fails the commit.
+A staged line naming an identifier of the local list (a customer's names: identifier_list,
+kept in git's own folder, so no commit holds it and every worktree shares it) fails it,
+said by where alone; with no list, nothing is checked.
 
     uv run python scripts/precommit.py      (the git hook: mise run hooks)
 """
@@ -28,6 +31,52 @@ def staged() -> list[str]:
         check=True,
     ).stdout
     return [p for p in out.splitlines() if p.endswith(".py")]
+
+
+def identifier_list(root: Path = ROOT) -> Path:
+    """<git common dir>/knoria/identifiers.txt: one identifier a line, `#` a comment."""
+    common = subprocess.run(
+        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    return Path(common) / "knoria" / "identifiers.txt"
+
+
+def identifier_problems(listed: Path, root: Path = ROOT) -> list[str]:
+    """The staged lines (path:line) that name an identifier of the list, as a word."""
+    if not listed.is_file():
+        return []
+    names = [
+        n.strip()
+        for n in listed.read_text(encoding="utf-8").splitlines()
+        if n.strip() and not n.lstrip().startswith("#")
+    ]
+    if not names:
+        return []
+    named = re.compile(
+        r"(?<![A-Za-z0-9_])(" + "|".join(map(re.escape, names)) + r")(?![A-Za-z0-9_])"
+    )
+    diff = subprocess.run(
+        ["git", "diff", "--cached", "-U0", "--no-color", "--no-ext-diff", "--diff-filter=ACMR"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    found, path, line = [], "", 0
+    for text in diff.splitlines():
+        if text.startswith("+++ "):
+            path = text.removeprefix("+++ b/")
+        elif hunk := re.match(r"@@ -\S+ \+(\d+)", text):
+            line = int(hunk.group(1))
+        elif text.startswith("+"):
+            if named.search(text):
+                found.append(f"{path}:{line}")
+            line += 1
+    return found
 
 
 def module_of(path: str) -> str | None:
@@ -94,6 +143,11 @@ def prompt_warning(paths: list[str], reports: Path, commits: set[str], root: Pat
 def main() -> int:
     # Said every time: a hook a hooks path stopped reaching would be silent otherwise.
     print("precommit ran", flush=True)
+    listed = identifier_list()
+    if named := identifier_problems(listed):
+        print(f"precommit: a line names an identifier of {listed}: {', '.join(named)}")
+        print("precommit: put a neutral name in its place (the list itself is never committed)")
+        return 1
     paths = staged()
     if not paths:
         return 0

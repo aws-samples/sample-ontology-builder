@@ -80,8 +80,8 @@ def test_terms_users_defined_survive_a_reanalysis():
     from knoria_core.knowledge.model import TermKnowledge
 
     term = TermKnowledge(
-        term="term_01",
-        meaning="game_01_ko 나이트메어",
+        term="하늘별",
+        meaning="아스트라리 나이트메어",
         source="conversation:c1",
         added_by="alice",
         added_at=datetime.now(UTC),

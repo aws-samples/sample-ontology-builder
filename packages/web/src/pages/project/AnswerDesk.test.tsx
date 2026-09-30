@@ -4,6 +4,7 @@ import { expect, test, vi } from 'vitest';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import type { Question } from '../../lib/questions';
 import { AnswerDesk } from './AnswerDesk';
+import { waitUntil } from '../../test-wait';
 
 const snapshot = {
   version: 4,
@@ -176,7 +177,7 @@ test('the desk writes keys as they came, sorts them as words, and exports what n
   expect(cells().map((r) => r[2])).toEqual(['-5', '1,234,567', '—']);
 
   await userEvent.click(screen.getByRole('button', { name: /CSV/ }));
-  await vi.waitFor(() => expect(exported).not.toBe(''));
+  await waitUntil(() => expect(exported).not.toBe(''));
   expect(exported.split('\n')).toEqual([
     '﻿월,매장,매출',
     "202607,'=cmd(),-5",
@@ -204,4 +205,36 @@ test('copying the SQL says it was copied only once it was, and says so when it w
   await userEvent.click(screen.getByRole('button', { name: /복사하지 못했습니다/ }));
   expect(await screen.findByText('복사했습니다')).toBeInTheDocument();
   expect(writeText).toHaveBeenCalledTimes(2);
+});
+
+test('the desk is worked by the keys: its answers and its views are tabs, its table a stop', async () => {
+  const picked = vi.fn();
+  const next = { ...question, id: 'q2', question: '국가별 매출' } as Question;
+  render(
+    <AnswerDesk
+      answered={[question, next]}
+      picked={next}
+      snapshot={snapshot}
+      onPick={picked}
+      onAsk={() => {}}
+      onOpenKnowledge={() => {}}
+    />,
+  );
+  const shelf = screen.getByRole('tablist', { name: '이 대화의 결과' });
+  const views = screen.getByRole('tablist', { name: '국가별 매출' });
+  // The answer shown is the shelf's one stop, and names the panel it shows.
+  const now = within(shelf).getByRole('tab', { name: '국가별 매출' });
+  expect(now).toHaveAttribute('tabindex', '0');
+  expect(screen.getByRole('tabpanel', { name: '국가별 매출' })).toContainElement(views);
+  now.focus();
+  await userEvent.keyboard('{ArrowLeft}');
+  expect(picked).toHaveBeenCalledWith('q1');
+
+  const data = within(views).getByRole('tab', { name: '데이터' });
+  data.focus();
+  await userEvent.keyboard('{End}');
+  expect(within(views).getByRole('tab', { name: '근거' })).toHaveFocus();
+  expect(screen.getByRole('tabpanel', { name: '근거' })).toHaveTextContent('구매');
+  await userEvent.keyboard('{Home}');
+  expect(screen.getByRole('region', { name: '결과 표' })).toHaveAttribute('tabindex', '0');
 });

@@ -6,6 +6,13 @@ from typing import Any
 import boto3
 from botocore.config import Config
 
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "call": ("api", "worker"),
+    "start": ("api", "worker"),
+}
+
 
 def call(function_name: str, payload: dict[str, Any], *, read_timeout: int = 120) -> Any:
     """Run `function_name` and return what it returned. A function that raised raises here.

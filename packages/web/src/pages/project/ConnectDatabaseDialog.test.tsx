@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, vi } from 'vitest';
 import { ConnectDatabaseDialog } from './ConnectDatabaseDialog';
+import { waitUntil } from '../../test-wait';
 
 type Handler = (body: unknown) => [number, unknown];
 
@@ -68,7 +69,7 @@ test('tests access, captures the chosen databases and opens the source', async (
   await userEvent.type(screen.getByLabelText('쿼리 결과 위치'), 's3://results/');
   await userEvent.click(screen.getByRole('button', { name: '연결하고 가져오기' }));
 
-  await vi.waitFor(() => expect(saved).toHaveBeenCalledWith('source-1'));
+  await waitUntil(() => expect(saved).toHaveBeenCalledWith('source-1'));
   expect(calls[1].body).toEqual({
     name: '게임 DW',
     config: {

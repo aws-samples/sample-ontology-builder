@@ -12,6 +12,7 @@ import {
   TableEdit,
 } from './KnowledgeEditor';
 import { sideKnowledge } from '../../test-knowledge';
+import { waitUntil } from '../../test-wait';
 
 const table = {
   id: 'dw.sales',
@@ -63,9 +64,9 @@ test('an edit waits in the draft until it is reviewed and applied', async () => 
   expect(screen.getByText('매출: 이름 → 공통 매출')).toBeInTheDocument();
   // What it would do is read first; applying waits for it.
   const apply = screen.getByRole('button', { name: '적용하기 (v8)' });
-  await vi.waitFor(() => expect(apply).toBeEnabled());
+  await waitUntil(() => expect(apply).toBeEnabled());
   await userEvent.click(apply);
-  await vi.waitFor(() =>
+  await waitUntil(() =>
     expect(sent).toEqual([
       {
         title: '',
@@ -86,7 +87,7 @@ test('without edit rights the draft is sent as a proposal', async () => {
   await userEvent.click(screen.getByRole('button', { name: '변경에 담기' }));
   await userEvent.click(screen.getByRole('button', { name: '검토하고 제안' }));
   await userEvent.click(screen.getByRole('button', { name: '제안 보내기' }));
-  await vi.waitFor(() => expect(sent).toHaveLength(1));
+  await waitUntil(() => expect(sent).toHaveLength(1));
   expect((sent[0] as { apply: boolean }).apply).toBe(false);
 });
 
@@ -126,7 +127,7 @@ test('words waiting for review are chosen and applied together as one version', 
         return Response.json({ changes: [] });
       }
       return Response.json({
-        changes: [word('term_01', 'c-1'), word('game_04_ko', 'c-2'), word('보류', 'c-3')],
+        changes: [word('하늘별', 'c-1'), word('아이언윙', 'c-2'), word('보류', 'c-3')],
       });
     }),
   );
@@ -138,10 +139,10 @@ test('words waiting for review are chosen and applied together as one version', 
     </QueryClientProvider>,
   );
   expect(await screen.findByText('검토 대기 제안 3')).toBeInTheDocument();
-  expect(screen.getByText('용어 term_01: 게임')).toBeInTheDocument();
+  expect(screen.getByText('용어 하늘별: 게임')).toBeInTheDocument();
   await userEvent.click(screen.getByLabelText('대화에서 배운 용어: 보류 적용에 포함'));
   await userEvent.click(screen.getByRole('button', { name: '선택한 2건 적용 (v8)' }));
-  await vi.waitFor(() => expect(sent).toEqual([{ ids: ['c-1', 'c-2'] }]));
+  await waitUntil(() => expect(sent).toEqual([{ ids: ['c-1', 'c-2'] }]));
 });
 
 test('a concept is renamed, merged into another, or tied to the columns that name it', async () => {
@@ -296,7 +297,7 @@ test('an apply refused because the knowledge moved on says so, and the knowledge
   await userEvent.click(screen.getByRole('button', { name: '변경에 담기' }));
   await userEvent.click(screen.getByRole('button', { name: '검토하고 적용' }));
   const apply = screen.getByRole('button', { name: '적용하기 (v8)' });
-  await vi.waitFor(() => expect(apply).toBeEnabled());
+  await waitUntil(() => expect(apply).toBeEnabled());
   await userEvent.click(apply);
   expect(await screen.findByText(/지식이 v7에서 v8로 바뀌었습니다/)).toBeInTheDocument();
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ['project', 'p1', 'knowledge'] });

@@ -1,17 +1,26 @@
 import { Check, ChevronDown, History, Plus } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { HeaderPortal } from '../../app/HeaderSlot';
+import { locale } from '../../i18n';
 import type { Conversation } from '../../lib/questions';
 
-const dayTime = new Intl.DateTimeFormat('ko', {
-  month: 'short',
-  day: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-});
+/** When a conversation was last spoken in, in the reader's language (and year when not this one). */
+const dayTime = (at: Date) =>
+  new Intl.DateTimeFormat(locale(), {
+    ...(at.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }),
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(at);
 
-/** Conversation history and a new conversation, in the top bar. */
+/**
+ * Conversation history and a new conversation, in the top bar. The history is a disclosure:
+ * a button that shows a list of conversations to open. Opened, the conversation open now
+ * (else the first) has the focus; Escape, a click outside or a choice close it, and the
+ * focus goes back to the button.
+ */
 export function ConversationMenu({
   conversations,
   current,
@@ -26,6 +35,19 @@ export function ConversationMenu({
   const { t } = useTranslation('project');
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const listId = useId();
+  const close = (back: boolean) => {
+    setOpen(false);
+    if (back) trigger.current?.focus();
+  };
+  useEffect(() => {
+    if (!open) return;
+    const items = list.current?.querySelectorAll<HTMLButtonElement>('button');
+    const now = list.current?.querySelector<HTMLButtonElement>('button[aria-current="true"]');
+    (now ?? items?.[0])?.focus();
+  }, [open]);
   const title = conversations.find((c) => c.id === current)?.title;
   useEffect(() => {
     if (!open) return;
@@ -36,6 +58,7 @@ export function ConversationMenu({
           : !box.current?.contains(event.target as Node)
       ) {
         setOpen(false);
+        if (event instanceof KeyboardEvent) trigger.current?.focus();
       }
     };
     document.addEventListener('mousedown', close);
@@ -50,10 +73,11 @@ export function ConversationMenu({
     <HeaderPortal>
       <div className="conversation-menu" ref={box}>
         <button
+          ref={trigger}
           type="button"
           className="header-button"
           aria-expanded={open}
-          aria-haspopup="menu"
+          aria-controls={open ? listId : undefined}
           onClick={() => setOpen((v) => !v)}
         >
           <History size={15} aria-hidden="true" />
@@ -66,7 +90,13 @@ export function ConversationMenu({
           {t('conversations.new')}
         </button>
         {open && (
-          <div className="conversation-popover" role="menu" aria-label={t('conversations.history')}>
+          <div
+            ref={list}
+            id={listId}
+            className="conversation-popover"
+            role="region"
+            aria-label={t('conversations.history')}
+          >
             {conversations.length === 0 ? (
               <p>{t('conversations.empty')}</p>
             ) : (
@@ -75,15 +105,14 @@ export function ConversationMenu({
                   <li key={conversation.id}>
                     <button
                       type="button"
-                      role="menuitem"
                       aria-current={conversation.id === current}
                       onClick={() => {
                         onPick(conversation.id);
-                        setOpen(false);
+                        close(true);
                       }}
                     >
                       <span>{conversation.title}</span>
-                      <small>{dayTime.format(new Date(conversation.updated_at))}</small>
+                      <small>{dayTime(new Date(conversation.updated_at))}</small>
                       {conversation.id === current && <Check size={14} aria-hidden="true" />}
                     </button>
                   </li>

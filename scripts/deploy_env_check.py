@@ -5,6 +5,7 @@ roles trusted before the External ID check, and whether Ontop is wired in. A dep
 a tree without local.env, or with it cut short, would take those away from the running
 app: a customer project loses its access. This compares local.env (as mise loads it) with
 the deployed worker's environment and prints only whether each is there, never a value.
+With no AWS profile (the machine's ~/.config/knoria/aws.env) it refuses before asking AWS.
 
     uv run python scripts/deploy_env_check.py
     (KNORIA_ALLOW_ENV_CHANGE=1 to drop one on purpose)
@@ -34,6 +35,9 @@ def _pairs(value: str) -> set[str]:
 
 
 def main() -> int:
+    if not os.environ.get("AWS_PROFILE"):
+        print("deploy-env: AWS_PROFILE is not set (~/.config/knoria/aws.env, read by mise.toml)")
+        return 1
     deployed = _worker_env()
     problems = []
     kept_roles = _pairs(deployed.get("KNORIA_TRUSTED_ROLES", ""))

@@ -16,6 +16,12 @@ from knoria_core.sources.athena_glue import AthenaGlueConfig
 from knoria_core.sources.catalog import Catalog
 from knoria_core.sources.csv_files import CsvTableSpec
 
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "DynamoSourceRepository": ("api", "steward", "worker"),
+}
+
 
 class CaptureSummary(BaseModel):
     captured_at: datetime
@@ -81,6 +87,9 @@ def catalog_key(project_id: str, source_id: str, captured_at: datetime) -> str:
 
 
 class InMemorySourceRepository:
+    """The DynamoDB store's stand-in for tests, held to it by test_store_contract.py:
+    a stand-in that fails it is wrong, not the store."""
+
     def __init__(self) -> None:
         self._items: dict[tuple[str, str], Source] = {}
 

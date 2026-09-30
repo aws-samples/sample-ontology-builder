@@ -35,6 +35,9 @@ export default {
     deadlinePassed:
       'It did not finish within its time limit and is taken as stopped. Please try again.',
     startFailed: 'It could not be started. Please try again in a moment.',
+    outOfScope: 'That table is outside what you can read.',
+    scopeTooFine:
+      'What you can read is set too finely to be held, so questions cannot be answered. Tell the project owner.',
   },
   upload: {
     failed: 'Upload failed ({{status}})',

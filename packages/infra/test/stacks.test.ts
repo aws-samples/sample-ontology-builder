@@ -6,7 +6,7 @@ import { App, Stack } from 'aws-cdk-lib';
 import { Secret } from 'aws-cdk-lib/aws-secretsmanager';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { beforeAll, describe, expect, test } from 'vitest';
-import { AppStack, originSecret } from '../src/stacks/app-stack.js';
+import { AppStack, ocrReader, originSecret } from '../src/stacks/app-stack.js';
 import { DataStack } from '../src/stacks/data-stack.js';
 import { EdgeStack, REQUESTS_PER_IP_PER_5_MIN } from '../src/stacks/edge-stack.js';
 import { GraphStack } from '../src/stacks/graph-stack.js';
@@ -67,11 +67,22 @@ describe('data', () => {
     });
   });
 
-  test('documents live in a bucket of their own that forgets what is deleted', () => {
+  test('documents live in a versioned bucket of their own whose old versions go after 30 days', () => {
+    // A document overwritten or deleted by mistake can be had back for 30 days; one a
+    // person deletes loses every version at once (S3DocumentFiles.delete_prefix).
     data.hasResource('AWS::S3::Bucket', {
       DeletionPolicy: 'Retain',
       Properties: Match.objectLike({
-        VersioningConfiguration: Match.absent(),
+        VersioningConfiguration: { Status: 'Enabled' },
+        LifecycleConfiguration: {
+          Rules: [
+            Match.objectLike({
+              NoncurrentVersionExpiration: { NoncurrentDays: 30 },
+              ExpiredObjectDeleteMarker: true,
+              Status: 'Enabled',
+            }),
+          ],
+        },
         CorsConfiguration: {
           CorsRules: [Match.objectLike({ AllowedMethods: ['PUT', 'GET'] })],
         },
@@ -79,10 +90,11 @@ describe('data', () => {
     });
   });
 
-  test('only uploads lose their old versions, 30 days after they expire', () => {
-    const rules = Object.values(data.findResources('AWS::S3::Bucket')).flatMap(
-      (b) => b.Properties.LifecycleConfiguration?.Rules ?? [],
-    );
+  test('besides documents, only uploads lose their old versions, 30 days after they expire', () => {
+    // Documents have a rule of their own (above): what a person deletes goes at once.
+    const rules = Object.entries(data.findResources('AWS::S3::Bucket'))
+      .filter(([id]) => !id.startsWith('Documents'))
+      .flatMap(([, b]) => b.Properties.LifecycleConfiguration?.Rules ?? []);
     const forgetting = rules.filter(
       (r) => r.NoncurrentVersionExpiration || r.NoncurrentVersionExpirationInDays,
     );
@@ -145,6 +157,10 @@ describe('app', () => {
       }),
     );
     expect(worker[1].Properties.Timeout).toBe(limit('WORKER_TIMEOUT_SECONDS'));
+    app.hasResourceProperties('AWS::Lambda::Function', {
+      Handler: 'knoria_api.lambda_handler.handler',
+      Timeout: limit('API_TIMEOUT_SECONDS'),
+    });
     app.hasResourceProperties('AWS::Lambda::EventInvokeConfig', {
       FunctionName: { Ref: worker[0] },
       MaximumRetryAttempts: 0,
@@ -172,6 +188,10 @@ describe('app', () => {
         }),
       ]),
     });
+  });
+
+  test('the user pool cannot be deleted with the stack by mistake', () => {
+    app.hasResourceProperties('AWS::Cognito::UserPool', { DeletionProtection: 'ACTIVE' });
   });
 
   test('users are created by administrators and sign in with a username or email', () => {
@@ -462,6 +482,39 @@ describe('app', () => {
     expect(JSON.stringify(stack.resolve(originSecret(secret)))).not.toContain('v-2');
   });
 
+  test('the worker knows the OCR image it reads pages with, by its sources', () => {
+    app.hasResourceProperties('AWS::Lambda::Function', {
+      Handler: 'knoria_api.workers.analysis_worker.handler',
+      Environment: { Variables: Match.objectLike({ KNORIA_OCR_READER: ocrReader(repoRoot) }) },
+    });
+    expect(ocrReader(repoRoot)).toMatch(/^ocr-[0-9a-f]{12}$/);
+  });
+
+  test('the scanned pages of a document are read one an item, then cut into batches', () => {
+    const definition = JSON.stringify(
+      Object.values(app.findResources('AWS::StepFunctions::StateMachine')).map(
+        (m) => m.Properties.DefinitionString,
+      ),
+    );
+    for (const action of ['document_read_page', 'document_batches']) {
+      expect(definition).toContain(`\\"action\\":\\"${action}\\"`);
+    }
+    expect(definition).toContain('\\"ItemsPath\\":\\"$.unread\\"');
+  });
+
+  test('a document batch whose extraction crashed fails alone', () => {
+    const definition = JSON.stringify(
+      Object.values(app.findResources('AWS::StepFunctions::StateMachine')).map(
+        (m) => m.Properties.DefinitionString,
+      ),
+    );
+    expect(definition).toContain('\\"action\\":\\"document_extract_failed\\"');
+    // The item's catch goes to the failed batch's task.
+    expect(definition).toContain(
+      '\\"ResultPath\\":\\"$.error\\",\\"Next\\":\\"DocumentExtractFailed\\"',
+    );
+  });
+
   test('failures are alarmed, functions traced and runs logged', () => {
     const alarms = Object.values(app.findResources('AWS::CloudWatch::Alarm'));
     // Errors and throttles of five functions, three kinds of run, the API's 5xx.
@@ -542,6 +595,10 @@ describe('app', () => {
 });
 
 describe('graph', () => {
+  test('the graph keeps a week of backups', () => {
+    graph.hasResourceProperties('AWS::Neptune::DBCluster', { BackupRetentionPeriod: 7 });
+  });
+
   test('Neptune is serverless at the 1 NCU floor, IAM-authenticated, encrypted and protected', () => {
     graph.hasResource('AWS::Neptune::DBCluster', {
       DeletionPolicy: 'Retain',
@@ -635,6 +692,16 @@ describe('edge', () => {
   });
 });
 
+// Actions CDK grants for its own constructs (X-Ray tracing, a Lambda's logs), which no
+// call of our code makes: what the reverse check below leaves to CDK.
+const CDK_OWN = new Set([
+  'xray:PutTraceSegments',
+  'xray:PutTelemetryRecords',
+  // The worker's role is imported: its Lambda's logs are granted to it by hand.
+  'logs:CreateLogStream',
+  'logs:PutLogEvents',
+]);
+
 describe('the worker and the API are granted every AWS call their code makes', () => {
   // docs/aws-calls.txt lists each call, its IAM actions and who makes it; the Python
   // test keeps it complete against the code. moto enforces no IAM, so this is where a
@@ -684,6 +751,46 @@ describe('the worker and the API are granted every AWS call their code makes', (
       );
     expect(missing).toEqual([]);
   });
+
+  // The other way: a granted action no listed call of that role needs is a permission
+  // the role holds for nothing. CDK's own grants for its constructs are named here.
+  test.each(['worker', 'api'] as const)('%s is granted nothing its calls do not need', (who) => {
+    const roles = {
+      worker: granted((r) => r.includes('text2sql-api-role')),
+      api: granted((r) => r.some((x) => JSON.stringify(x).includes('ApiFunctionServiceRole'))),
+    };
+    const needed = lines
+      .filter(([, , by]) => by.split(/\s+/).includes(who))
+      .flatMap(([, actions]) => actions.split(/\s+/));
+    const unused = [...new Set(roles[who])]
+      .filter((g) => !CDK_OWN.has(g))
+      .filter((g) => !needed.some((a) => matches(g, a)))
+      .sort();
+    expect(unused).toEqual([]);
+  });
+});
+
+// The roles narrower than their code's classes: granted docs/narrow-roles.json's actions
+// and CDK's own for the construct, and nothing else (packages/api/tests/test_narrow_roles.py
+// keeps the file up with the code).
+const narrow = JSON.parse(readFileSync(path.join(repoRoot, 'docs/narrow-roles.json'), 'utf-8'));
+test.each(['graph', 'steward'])('the %s role is granted what it does and nothing else', (who) => {
+  const spec = narrow[who] as { role: string; actions: string[]; own: string[] };
+  const granted = new Set<string>();
+  for (const resource of Object.values(app.toJSON().Resources) as {
+    Type: string;
+    Properties: {
+      Roles?: unknown[];
+      PolicyDocument: { Statement: { Action: string | string[] }[] };
+    };
+  }[]) {
+    if (resource.Type !== 'AWS::IAM::Policy') continue;
+    if (!(resource.Properties.Roles ?? []).some((r) => JSON.stringify(r).includes(spec.role)))
+      continue;
+    for (const s of resource.Properties.PolicyDocument.Statement)
+      for (const a of [s.Action].flat()) granted.add(a);
+  }
+  expect([...granted].sort()).toEqual([...new Set([...spec.actions, ...spec.own])].sort());
 });
 
 test('the CSV scoped reader reads CSV data alone, and only the worker may assume it', () => {

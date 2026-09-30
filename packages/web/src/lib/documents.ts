@@ -240,7 +240,7 @@ export function linkKind(link: EntityLink): 'data' | 'model' | 'term' | 'documen
   return link.model_read ? 'model' : 'data';
 }
 
-/** `…:entity/game/code_04` → `entity/game/code_04`, readable. */
+/** `…:entity/game/PC_ASTRARI` → `entity/game/PC_ASTRARI`, readable. */
 export function shortIri(iri: string): string {
   const path = iri.replace(/^urn:knoria:[^:]+:/, '');
   try {
