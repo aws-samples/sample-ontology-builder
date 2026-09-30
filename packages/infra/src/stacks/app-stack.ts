@@ -214,7 +214,7 @@ export class AppStack extends Stack {
     // What their calls need (docs/aws-calls.txt), no more: CDK's grantReadWriteData and
     // grantReadWrite add streams, table descriptions and object locks and tags.
     grantItems(props.table, apiRole);
-    grantItems(props.table, workerRole, ['dynamodb:Scan']);
+    grantItems(props.table, workerRole, [...ITEMS, 'dynamodb:Scan']);
     grantObjects(props.artifacts, apiRole);
     grantObjects(props.artifacts, workerRole);
     workerRole.addToPrincipalPolicy(
@@ -326,9 +326,14 @@ export class AppStack extends Stack {
     // Its own role: the graph's only writer. It reads the published Turtle and records
     // whether the version loaded.
     const graphLoaderRole = graphLoader.role!;
-    props.table.grantReadWriteData(graphLoaderRole);
-    props.artifacts.grantRead(graphLoaderRole);
-    props.documents.grantRead(graphLoaderRole);
+    // Exactly what it does (docs/narrow-roles.json): reads a version's record and its
+    // Turtle, says whether it loaded; no more of the table or the buckets.
+    grantItems(props.table, graphLoaderRole, [
+      'dynamodb:GetItem',
+      'dynamodb:Query',
+      'dynamodb:PutItem',
+    ]);
+    grantReads([props.artifacts, props.documents], graphLoaderRole);
     graphLoaderRole.addToPrincipalPolicy(
       new PolicyStatement({
         actions: [
@@ -912,10 +917,24 @@ export class AppStack extends Stack {
         KNORIA_QUESTION_FUNCTION_NAME: worker.functionName,
       },
     });
-    props.table.grantReadWriteData(steward.role);
-    props.artifacts.grantReadWrite(steward.role);
-    // Document analyses are kept beside the documents.
-    props.documents.grantRead(steward.role);
+    // Exactly what it does (docs/narrow-roles.json): the stores it reads and writes
+    // through the API's code, knowledge it publishes, and document analyses it reads
+    // (kept beside the documents); no deletion of files, no member changes.
+    grantItems(props.table, steward.role, [
+      'dynamodb:GetItem',
+      'dynamodb:BatchGetItem',
+      'dynamodb:Query',
+      'dynamodb:PutItem',
+      'dynamodb:UpdateItem',
+      'dynamodb:DeleteItem',
+    ]);
+    grantReads([props.artifacts, props.documents], steward.role);
+    steward.role.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['s3:PutObject'],
+        resources: [props.artifacts.arnForObjects('*')],
+      }),
+    );
     worker.grantInvoke(steward.role);
     steward.role.addToPrincipalPolicy(
       new PolicyStatement({
@@ -978,23 +997,38 @@ export function originSecret(secret: ISecret, versionId?: string): string {
   return value.unsafeUnwrap();
 }
 
-/** A table's items as the API's and the worker's calls read and write them (and `more`). */
-function grantItems(table: ITableV2, role: IRole, more: string[] = []) {
+// A table's items as the API's and the worker's calls read and write them.
+const ITEMS = [
+  'dynamodb:GetItem',
+  'dynamodb:BatchGetItem',
+  'dynamodb:Query',
+  'dynamodb:PutItem',
+  'dynamodb:UpdateItem',
+  'dynamodb:DeleteItem',
+  'dynamodb:BatchWriteItem',
+  'dynamodb:ConditionCheckItem',
+];
+
+/** `actions` (ITEMS unless said) on a table's items and its indexes. */
+function grantItems(table: ITableV2, role: IRole, actions: string[] = ITEMS) {
   role.addToPrincipalPolicy(
     new PolicyStatement({
-      actions: [
-        'dynamodb:GetItem',
-        'dynamodb:BatchGetItem',
-        'dynamodb:Query',
-        'dynamodb:PutItem',
-        'dynamodb:UpdateItem',
-        'dynamodb:DeleteItem',
-        'dynamodb:BatchWriteItem',
-        'dynamodb:ConditionCheckItem',
-        ...more,
-      ],
+      actions,
       resources: [table.tableArn, `${table.tableArn}/index/*`],
     }),
+  );
+}
+
+/** Objects read, and listed so that a missing key is a 404, not a 403. */
+function grantReads(buckets: IBucket[], role: IRole) {
+  role.addToPrincipalPolicy(
+    new PolicyStatement({
+      actions: ['s3:GetObject'],
+      resources: buckets.map((b) => b.arnForObjects('*')),
+    }),
+  );
+  role.addToPrincipalPolicy(
+    new PolicyStatement({ actions: ['s3:ListBucket'], resources: buckets.map((b) => b.bucketArn) }),
   );
 }
 
