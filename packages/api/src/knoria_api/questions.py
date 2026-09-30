@@ -204,6 +204,9 @@ def later_sql(sql: str) -> str:
 # A later path starts only this long after the question began to be answered: one more
 # model call's every try (bedrock.QUESTION_CONFIG) still fits in the worker's 900 s.
 LATER_PATHS_BY = 480
+# A split question's parts answered at once, at most: one question asks the model no more
+# at a time than this many questions would. Each part is its own worker run.
+PARTS_AT_ONCE = 2
 
 # A linked question's statuses that may be its tables' fault: linked once more, wider.
 _LINKING_MISSES = {"not_answerable", "needs_clarification", "failed"}
@@ -241,6 +244,9 @@ class QuestionRunner:
     # Whether a question asking independent computations is answered as its parts
     # (Settings.split_questions); off: it is not answered, its parts named.
     split_questions: bool = False
+    # How a part is started as a question of its own (the worker invokes itself); None:
+    # answered here (local development and tests).
+    start_part: Callable[[Question], None] | None = None
     # The plan compiler beside phase 1: compiled and logged, answering the shapes it
     # switches (knoria_core.query.plan.shadow). Off: phase 1 alone.
     plan: PlanUse = OFF
@@ -298,7 +304,11 @@ class QuestionRunner:
             )
             self.questions.put(finished)
             parts = []
-        self._answer_parts(parts)
+        # The first parts start now; each part, done, starts the one PARTS_AT_ONCE after it.
+        for part in parts[:PARTS_AT_ONCE]:
+            self._start_part(part)
+        if question.parent_id:
+            self._next_part(question)
         return {"status": finished.status}
 
     def _parts(self, question: Question) -> list[Question]:
@@ -321,17 +331,25 @@ class QuestionRunner:
             found.append(part)
         return found
 
-    def _answer_parts(self, parts: list[Question]) -> None:
-        """Each part answered as a question of its own, at once (each within its own
-        deadline), in this worker: one fails alone."""
-        if not parts:
+    def _next_part(self, part: Question) -> None:
+        """The part PARTS_AT_ONCE after this one, started: each part is started by the one
+        before it in its turn, once, and never two at a time more than PARTS_AT_ONCE."""
+        parent = self.questions.get(part.project_id, part.parent_id)
+        if parent is None or part.id not in parent.parts:
             return
-        with ThreadPoolExecutor(max_workers=len(parts)) as pool:
-            list(
-                pool.map(
-                    lambda p: self.run({"project_id": p.project_id, "question_id": p.id}), parts
-                )
-            )
+        at = parent.parts.index(part.id) + PARTS_AT_ONCE
+        if at < len(parent.parts):
+            waiting = self.questions.get(part.project_id, parent.parts[at])
+            if waiting is not None and waiting.status == "running":
+                self._start_part(waiting)
+
+    def _start_part(self, part: Question) -> None:
+        """A part answered as a question of its own: in its own worker run where there is
+        one (start_part), each with a question's time; here, before this returns."""
+        if self.start_part is not None:
+            self.start_part(part)
+        else:
+            self.run({"project_id": part.project_id, "question_id": part.id})
 
     def _answer(self, question: Question) -> Question:
         snapshot = self.snapshot(question.project_id, question.asked_by)
