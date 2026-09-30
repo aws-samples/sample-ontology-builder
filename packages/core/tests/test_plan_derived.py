@@ -17,7 +17,6 @@ from knoria_core.query.plan.nodes import (
     Keep,
     Meet,
     Rank,
-    Rows,
     TimeSpine,
     Trim,
     Window,
@@ -131,8 +130,10 @@ def test_a_lookback_is_read_inside_and_cut_before_a_share_is_taken():
     asked = spec([TOTAL, derived("share"), derived("previous")], [month(), KIND])
     rows, said = answer(asked)
     # February and March make 45: January's 100 is A's February previous, not a share's.
+    # Each group of the period has each month (§2.3): C's February is 0.
     assert sorted(rows) == [
         (date(2026, 2, 1), "A", 10.0, round(10 / 45, 6), 100.0),
+        (date(2026, 2, 1), "C", 0.0, 0.0, 0.0),
         (date(2026, 3, 1), "A", 30.0, round(30 / 45, 6), 10.0),
         (date(2026, 3, 1), "C", 5.0, round(5 / 45, 6), 0.0),
     ]
@@ -141,13 +142,12 @@ def test_a_lookback_is_read_inside_and_cut_before_a_share_is_taken():
     assert said[0].params["names"] == "B" and said[0].params["start"] == "2026-01-01"
     c = compile_plan(KNOWN, asked, today_is=T, rewrite=False)
     # The shape is §2.3's order: Combine(question, lookback) -> calendar -> window -> trim
-    # -> the question's rows -> the share.
+    # -> the share. The trimmed calendar is the answer's rows: each bucket is one.
     [combine] = nodes(c, Combine)
     [spine] = nodes(c, TimeSpine)
     [derive] = nodes(c, Derive)
     assert spine.input is combine and spine.question_start == date(2026, 2, 1)
-    assert isinstance(derive.input, Rows) and isinstance(derive.input.input, Trim)
-    assert isinstance(derive.input.input.input, Window)
+    assert isinstance(derive.input, Trim) and isinstance(derive.input.input, Window)
     assert "period.read_back" in [n.code for n in c.notes]
     assert c.carried and c.lookback_only == "2026-01-01"
     assert "Combine" in c.explain and "Trim" in c.explain
@@ -163,16 +163,32 @@ def test_a_figure_read_back_adds_no_row_and_leaves_the_others():
     assert sorted(r[:-1] for r in within) == sorted(without)
 
 
-def test_the_calendar_is_shown_only_when_filled():
+def test_a_calendar_of_the_rows_own_buckets_beside_a_figure_s_own_conditions_is_unplanned():
+    # Of no measured first day, the calendar is the buckets of the rows a figure counts;
+    # a figure's own conditions keep the groups of the question's rows, of more buckets.
+    only_a = TOTAL.model_copy(
+        update={"filters": [Condition(table="x.events", column="kind", op="=", value="A")]}
+    )
+    asked = spec([only_a, ROWS], [month(), KIND], period=None)
+    assert refused(asked).code == "plan.unplanned"
+
+
+def test_the_calendar_is_shown_filled_or_not():
     asked = spec([TOTAL, derived("previous")], [month()], period=None)
     far = {"x.events": [event(date(2026, 1, 5), "A", 1.0), event(date(2026, 4, 5), "A", 4.0)]}
+    # Every month the data covers is a row (§2.3): February and March are months of 0,
+    # and April's previous is March's 0.
+    covered = [
+        (date(2026, 1, 1), 1.0, None),
+        (date(2026, 2, 1), 0.0, 1.0),
+        (date(2026, 3, 1), 0.0, 0.0),
+        (date(2026, 4, 1), 4.0, 0.0),
+    ]
     rows, _ = answer(asked, far)
-    # February and March are read (April's previous is March's 0), not shown.
-    assert rows == [(date(2026, 1, 1), 1.0, None), (date(2026, 4, 1), 4.0, 0.0)]
+    assert rows == covered
     filled = asked.model_copy(update={"dimensions": [month(fill=True)]})
     rows, _ = answer(filled, far)
-    assert [r[0].month for r in rows] == [1, 2, 3, 4]
-    assert [r[1] for r in rows] == [1.0, 0.0, 0.0, 4.0]
+    assert rows == covered
 
 
 # ======================================================================================
@@ -231,20 +247,23 @@ def test_a_moving_average_has_a_value_only_over_a_whole_covered_window():
             event(date(2026, 5, 5), "A", 90.0, 10.0),
         ]
     }
-    # Without a period the calendar starts with the rows: two months have no whole window.
+    # Without a period the calendar is the months the data covers: two months have no
+    # whole window, and April is a month of 0.
     whole, _ = answer(spec([TOTAL, three], [month()], period=None), rows)
     assert whole == [
         (date(2026, 2, 1), 60.0, None),
         (date(2026, 3, 1), 30.0, None),
+        (date(2026, 4, 1), 0.0, 30.0),
         (date(2026, 5, 1), 90.0, 40.0),
     ]
-    # With one, it reads the months before; an average's empty month is not 0.
+    # With one, it reads the months before; an average's empty month is not 0 but NULL,
+    # and a window holding it is NULL (§2.3). March's reaches January, before the data.
     spring = Period(start=date(2026, 3, 1), end=date(2026, 5, 31))
     scores, _ = answer(spec([AVERAGE, three], [month(fill=True)], spring), rows)
     assert scores == [
-        (date(2026, 3, 1), 2.0, 4.0),
-        (date(2026, 4, 1), None, 4.0),
-        (date(2026, 5, 1), 10.0, 6.0),
+        (date(2026, 3, 1), 2.0, None),
+        (date(2026, 4, 1), None, None),
+        (date(2026, 5, 1), 10.0, None),
     ]
     # A window reaching past the data's newest day is no whole window.
     held = snapshot([EVENTS.model_copy(update={"newest_date": "2026-04-10"}), TAKEN])
@@ -327,10 +346,17 @@ def test_a_long_calendar_keeps_its_newest_buckets_and_reads_one_more():
     by_day = Dimension(table="x.events", column="day", label="일", time_grain="day", fill=True)
     asked = spec([TOTAL, derived("previous")], [by_day], period=None)
     c = compiled(asked)
-    assert c.newest_kept and f"LIMIT {ROWS_SHOWN + 1}" in c.sql
+    assert c.newest_kept and f'"kept_at" <= {ROWS_SHOWN + 1}' in c.sql
     rows, _ = answer(asked, days)
     assert len(rows) == ROWS_SHOWN + 1
-    assert rows[-1] == (start + timedelta(days=1100), 2.0, 0.0)
+    # The row read beyond those shown is first, where the answer cuts it; the rest in
+    # time order up to the newest.
+    newest = start + timedelta(days=1100)
+    assert rows[0][0] == newest - timedelta(days=ROWS_SHOWN)
+    assert [r[0] for r in rows[1:]] == [
+        newest - timedelta(days=n) for n in range(ROWS_SHOWN - 1, -1, -1)
+    ]
+    assert rows[-1] == (newest, 2.0, 0.0)
 
 
 # ======================================================================================
@@ -372,9 +398,15 @@ def test_a_snapshot_s_counts_are_not_added_across_its_days():
         days,
     )
     rows, _ = answer(one, {"x.taken": [("2026-03-01", "p1"), ("2026-03-01", "p2")]})
-    assert sorted(rows) == [
+    # 3/2 and 3/3, days of the period no snapshot was taken on, are rows of no value
+    # (§2.3), not days of 0 members.
+    assert sorted(rows, key=repr) == [
         (date(2026, 3, 1), "p1", 1, 0.5),
         (date(2026, 3, 1), "p2", 1, 0.5),
+        (date(2026, 3, 2), "p1", None, None),
+        (date(2026, 3, 2), "p2", None, None),
+        (date(2026, 3, 3), "p1", None, None),
+        (date(2026, 3, 3), "p2", None, None),
     ]
 
 

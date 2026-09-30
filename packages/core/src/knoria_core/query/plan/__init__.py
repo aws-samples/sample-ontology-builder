@@ -27,7 +27,7 @@ from knoria_core.query.plan.derived import made_after, plan_derived
 from knoria_core.query.plan.errors import PlanBug, PlanRefusal, ResolveError, Unsupported
 from knoria_core.query.plan.funnel import plan_funnel
 from knoria_core.query.plan.lower import LOOKBACK_ONLY, lower
-from knoria_core.query.plan.nodes import Filter, Limit, Part, Plan, Sort, TimeSpine, walk
+from knoria_core.query.plan.nodes import Filter, Part, Plan, Sort, TimeSpine, walk
 from knoria_core.query.plan.periods import LOCAL_ZONE, today
 from knoria_core.query.plan.render import derive_notes, describe, explain_text
 from knoria_core.query.plan.resolve import resolve
@@ -94,11 +94,8 @@ def _without_hidden(plan: Any) -> Any:
 
 
 def _newest_kept(plan: Plan) -> bool:
-    """A series cut to its newest rows: read newest first, cut, then shown in time order."""
-    if not (isinstance(plan, Sort) and isinstance(plan.input, Limit)):
-        return False
-    inner = plan.input.input.keys.keys
-    return bool(inner) and inner[0].desc and inner[0].output == plan.keys.keys[0].output
+    """A series cut to its newest rows: the row read beyond them is first."""
+    return isinstance(plan, Sort) and plan.beyond_first
 
 
 def compile_plan(

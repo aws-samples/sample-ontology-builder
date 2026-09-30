@@ -3,16 +3,16 @@
 The first n asked for (`top`, `offset`) are the first n by the first measure's value,
 whatever else orders the rows: a time series is cut by rank first and read in time order
 only after. Without them, rows read in time order, else in their bins' order, else by
-the first measure; every answer stops at ROWS_SHOWN, a time series at its newest rows.
-One row more than that is read, so that the answer cuts it, and says so, only when there
-were more.
+the first measure; every answer stops at ROWS_SHOWN, a time series at its newest rows
+(COMPILER-DESIGN §2.3 rule 1). One row more than that is read, so that the answer cuts
+it, and says so, only when there were more.
 """
 
 from sqlglot import exp
 
 from knoria_core.query.compiler.result import CompileError
 from knoria_core.query.spec import ROWS_SHOWN, QuerySpec
-from knoria_core.sqltree import Names, number, subquery
+from knoria_core.sqltree import Names, cut_first, number, subquery
 
 # Marks a query cut to its newest periods (`newest_kept`).
 _NEWEST = "newest_kept"
@@ -59,17 +59,16 @@ def finished(
         shown = exp.select(exp.Star()).from_(subquery(cut, names("ranked")))
         return shown.order_by(exp.Ordered(this=number(time)))
     if time is not None:
-        # A series longer than an answer keeps its newest periods, read in time order, the
-        # rows of no date after them: the rest of the breakdown breaks the ties of the
-        # oldest period kept. Read back in the very reverse, the row beyond those shown is
-        # the first.
+        # A series longer than an answer keeps its newest periods, in the oldest period kept
+        # its groups in their order, and the rows of no date only after every period's: the
+        # same rows every time. It is shown in time order, the rows of no date last.
         others = [p for p in range(1, rank or 1) if p != time]
-        newest = query.order_by(
-            *(exp.Ordered(this=number(p), desc=True, nulls_first=True) for p in [time, *others])
-        ).limit(READ)
-        shown = exp.select(exp.Star()).from_(subquery(newest, names("newest")))
-        shown = shown.order_by(
-            *(exp.Ordered(this=number(p), nulls_first=False) for p in [time, *others])
+        shown = cut_first(
+            query,
+            cut=[(time, True, False), *((p, False, False) for p in others)],
+            shown=[(p, False, False) for p in [time, *others]],
+            read=READ,
+            names=names,
         )
         shown.meta[_NEWEST] = True
         return shown

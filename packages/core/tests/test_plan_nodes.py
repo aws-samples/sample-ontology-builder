@@ -29,7 +29,6 @@ from knoria_core.query.plan.nodes import (
     Output,
     Project,
     Rank,
-    Rows,
     Scan,
     Sort,
     SortKey,
@@ -126,7 +125,6 @@ def test_i7_a_time_ordered_window_cannot_be_made_over_anything_but_a_calendar():
     previous = (WindowFigure(name="m1", op="previous", of="m0"),)
     refuses(lambda: Window(input=shown.input, figures=previous), "SpineAligned")
     refuses(lambda: Window(input=shown, figures=previous), "SpineAligned")
-    refuses(lambda: Window(input=Rows(input=_spine(shown)), figures=previous), "SpineAligned")
     refuses(lambda: _spine(shown.input), "aligns a part")
     spine = _spine(shown)
     assert Window(input=spine, figures=previous).input is spine
@@ -157,7 +155,6 @@ def test_the_answer_s_figures_read_the_question_s_buckets_only_once_trimmed():
     back = _back(shown)
     share = (DerivedFigure(name="m1", op="share", of="m0"),)
     refuses(lambda: Derive(input=back, figures=share), "Trim first")
-    refuses(lambda: Rows(input=back), "Trim first")
     refuses(
         lambda: Rank(input=Window(input=back, figures=()), by="m0", per="d1", n=1, grain=()),
         "Trim first",
@@ -165,7 +162,7 @@ def test_the_answer_s_figures_read_the_question_s_buckets_only_once_trimmed():
     refuses(lambda: Keep(input=back, compared=()), "Trim first")
     refuses(lambda: Trim(input=back, start=date(2026, 6, 1)), "question's buckets start")
     trimmed = Trim(input=back, start=JULY.start)
-    assert Derive(input=Rows(input=trimmed), figures=share).input.input is trimmed
+    assert Derive(input=trimmed, figures=share).input is trimmed
     refuses(lambda: _spine(shown, question_start=JULY.start), "before the question's")
     refuses(lambda: _spine(Combine(parts=(shown, shown))), "read back before")
     refuses(lambda: Combine(parts=(shown,)), "two or more parts")

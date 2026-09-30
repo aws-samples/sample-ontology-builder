@@ -462,7 +462,12 @@ def test_a_trend_without_a_period_reads_every_partition():
         ],
     )
     compiled = compile_spec(SNAPSHOT, spec)
-    assert texts(compiled.notes) == ["기간을 지정하지 않아 전체 기간을 읽었습니다."]
+    # Of no first day measured, the calendar is of the months with rows, and it says so.
+    assert texts(compiled.notes) == [
+        "기간을 지정하지 않아 전체 기간을 읽었습니다.",
+        "sales: 데이터가 언제부터 있는지 아직 재지 않아, 기간은 질문 기간(없으면 행이 있는 "
+        "기간)의 구간마다 셌습니다. 재고 나면 데이터가 덮는 구간만 셉니다.",
+    ]
 
 
 def test_a_ratio_divides_two_metrics_each_with_its_own_filters():

@@ -46,7 +46,6 @@ from knoria_core.query.plan.nodes import (
     Rank,
     Ratio,
     Relation,
-    Rows,
     Scan,
     SemiJoin,
     Sort,
@@ -61,12 +60,14 @@ from knoria_core.query.plan.nodes import (
 )
 from knoria_core.query.plan.periods import bucket_start
 from knoria_core.sqltree import (
+    Key,
     Names,
     aliased,
     all_of,
     any_of,
     cast,
     compact_day,
+    cut_first,
     fragment,
     iso_day,
     number,
@@ -751,6 +752,15 @@ def lower(plan: Plan, *, drop_hidden: bool = False) -> Lowered:
     assert isinstance(select, exp.Select)
     query: exp.Query = select
     positions = {o.name: i + 1 for i, o in enumerate(node.outputs)}
+    if layers and isinstance(layers[0], Sort) and layers[0].beyond_first:
+        shown, limit, cut = layers
+        assert isinstance(shown, Sort) and isinstance(limit, Limit) and isinstance(cut, Sort)
+
+        def keys(sort: Sort) -> list[Key]:
+            return [(positions[k.output], k.desc, k.nulls_first) for k in sort.keys.keys]
+
+        query = cut_first(select, keys(cut), keys(shown), limit.n, ctx.names)
+        layers = []
     for layer in reversed(layers):
         if isinstance(layer, Sort):
             among = any(k.among for k in layer.keys.keys)
@@ -880,9 +890,6 @@ def _relation(ctx: _Lowering, node: Relation) -> _Rel:
             exp.Is(this=col(None, axis), expression=exp.Null()),
         )
         return _where(ctx, below, kept)
-    if isinstance(node, Rows):
-        below = _relation(ctx, node.input)
-        return _where(ctx, below, exp.EQ(this=col(None, HAD), expression=number(1)))
     if isinstance(node, Derive):
         return _derive(ctx, node)
     if isinstance(node, Rank):
@@ -1421,14 +1428,18 @@ def _along(f: WindowFigure, spine: TimeSpine) -> exp.Expr:
     if f.op == "running_total":
         return over(fragment("sum(:a)", a=of), _rows_up_to("UNBOUNDED"))
     assert f.periods is not None
-    # Of as many buckets as it says, all of them covered, or none (§2.3).
+    # Of as many buckets as it says, all of them covered and of a value, or none: a window
+    # holding a NULL bucket (an average's empty one) is NULL (§2.3).
     held = over(
         fragment("sum(:a)", a=col(None, covered_name(f.of))), _rows_up_to(number(f.periods - 1))
     )
+    valued = over(fragment("count(:a)", a=of.copy()), _rows_up_to(number(f.periods - 1)))
     average = over(fragment("avg(:a)", a=of), _rows_up_to(number(f.periods - 1)))
-    return exp.Case(
-        ifs=[exp.If(this=exp.EQ(this=held, expression=number(f.periods)), true=average)]
+    whole = exp.and_(
+        exp.EQ(this=held, expression=number(f.periods)),
+        exp.EQ(this=valued, expression=number(f.periods)),
     )
+    return exp.Case(ifs=[exp.If(this=whole, true=average)])
 
 
 def _dated(axis: exp.Expr, value: exp.Expr) -> exp.Expr:
