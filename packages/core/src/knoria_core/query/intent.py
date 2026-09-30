@@ -425,4 +425,7 @@ def to_spec(
         return QuerySpec.model_validate(answer, context=MODEL), tokens
     except ValidationError as error:
         raw = json.dumps(tool["input"], ensure_ascii=False, default=str)[:4000]
-        raise IntentError(f"해석 결과가 형식에 맞지 않습니다: {error}", raw=raw) from error
+        # Which fields, never the values the model wrote in them (its raw output).
+        fields = sorted({".".join(str(p) for p in e["loc"]) or "(전체)" for e in error.errors()})
+        said = f"해석 결과가 형식에 맞지 않습니다(필드: {', '.join(fields[:5])})."
+        raise IntentError(said, raw=raw) from error
