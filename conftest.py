@@ -24,6 +24,15 @@ import tempfile
 import pytest
 
 _THIS_MACHINE = {"127.0.0.1", "::1", "localhost", "0.0.0.0"}
+# What names the machine's own AWS. Taken out as the suite starts, before any module is
+# collected: a module making a client as it is imported reads the environment then, and
+# failed where the profile does not exist (CI, 2026-09-30). A test marked network gets
+# them back.
+_MACHINE_AWS = {
+    name: os.environ.pop(name)
+    for name in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_BEARER_TOKEN_BEDROCK")
+    if name in os.environ
+}
 
 
 class NetworkClosed(RuntimeError):
@@ -40,6 +49,8 @@ def _no_git_environment(monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_network(request, monkeypatch):
     if request.node.get_closest_marker("network"):
+        for name, value in _MACHINE_AWS.items():
+            monkeypatch.setenv(name, value)
         return
     for name in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_BEARER_TOKEN_BEDROCK"):
         monkeypatch.delenv(name, raising=False)
