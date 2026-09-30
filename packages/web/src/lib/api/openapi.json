@@ -3561,6 +3561,16 @@
       "type": "array",
       "title": "Evidence",
       "default": []
+     },
+     "read": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Read"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "type": "object",
@@ -9722,6 +9732,239 @@
      "how"
     ],
     "title": "Reached"
+   },
+   "Read": {
+    "properties": {
+     "knowledge_version": {
+      "type": "integer",
+      "title": "Knowledge Version"
+     },
+     "tables": {
+      "items": {
+       "$ref": "#/components/schemas/ReadTable"
+      },
+      "type": "array",
+      "title": "Tables"
+     },
+     "joins": {
+      "items": {
+       "$ref": "#/components/schemas/ReadJoin"
+      },
+      "type": "array",
+      "title": "Joins",
+      "default": []
+     },
+     "joins_complete": {
+      "type": "boolean",
+      "title": "Joins Complete",
+      "default": true
+     },
+     "rules": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/ReadRule"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rules"
+     },
+     "periods": {
+      "items": {
+       "$ref": "#/components/schemas/ReadPeriod"
+      },
+      "type": "array",
+      "title": "Periods",
+      "default": []
+     },
+     "filters": {
+      "items": {
+       "$ref": "#/components/schemas/ReadFilter"
+      },
+      "type": "array",
+      "title": "Filters",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "knowledge_version",
+     "tables"
+    ],
+    "title": "Read"
+   },
+   "ReadFilter": {
+    "properties": {
+     "table": {
+      "type": "string",
+      "title": "Table"
+     },
+     "column": {
+      "type": "string",
+      "title": "Column"
+     },
+     "column_label": {
+      "type": "string",
+      "title": "Column Label"
+     },
+     "op": {
+      "type": "string",
+      "title": "Op"
+     },
+     "values": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Values",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "table",
+     "column",
+     "column_label",
+     "op"
+    ],
+    "title": "ReadFilter",
+    "description": "A condition the rows read were kept by (the question's: `country_cd in (KR, JP)`),\nof a column the person may see, with the literals the SQL shown to them compares it\nwith. The partitions (periods), the rules (rules), a join's own conditions and a\nmetric's own (its definition) are said where they belong, not here."
+   },
+   "ReadJoin": {
+    "properties": {
+     "child": {
+      "type": "string",
+      "title": "Child"
+     },
+     "parent": {
+      "type": "string",
+      "title": "Parent"
+     },
+     "join": {
+      "type": "string",
+      "title": "Join",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "child",
+     "parent"
+    ],
+    "title": "ReadJoin",
+    "description": "Two columns (database.table.column) rows were matched on: child and parent as the\nknowledge's join (`join`) has them, else as the SQL wrote them (`join` \"\")."
+   },
+   "ReadPeriod": {
+    "properties": {
+     "table": {
+      "type": "string",
+      "title": "Table"
+     },
+     "key": {
+      "type": "string",
+      "title": "Key"
+     },
+     "start": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Start"
+     },
+     "end": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "End"
+     },
+     "how": {
+      "type": "string",
+      "title": "How",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "table",
+     "key"
+    ],
+    "title": "ReadPeriod",
+    "description": "The partitions of a table read, from `start` to `end` as the SQL keeps them (None:\nnot kept on that side, every partition when both are); `how`, the note code they\nwere chosen with (\"\" the question's period)."
+   },
+   "ReadRule": {
+    "properties": {
+     "how": {
+      "type": "string",
+      "enum": [
+       "excluded",
+       "inherited",
+       "hidden"
+      ],
+      "title": "How"
+     },
+     "table": {
+      "type": "string",
+      "title": "Table",
+      "default": ""
+     },
+     "table_label": {
+      "type": "string",
+      "title": "Table Label",
+      "default": ""
+     },
+     "column": {
+      "type": "string",
+      "title": "Column",
+      "default": ""
+     },
+     "column_label": {
+      "type": "string",
+      "title": "Column Label",
+      "default": ""
+     },
+     "value": {
+      "type": "string",
+      "title": "Value",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "how"
+    ],
+    "title": "ReadRule",
+    "description": "A rule that left rows out. `hidden`: one the person may not see, applied and not\nnamed (no table, column or value)."
+   },
+   "ReadTable": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "label"
+    ],
+    "title": "ReadTable"
    },
    "Recent": {
     "properties": {

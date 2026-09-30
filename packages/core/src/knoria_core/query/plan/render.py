@@ -358,13 +358,25 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                 if n.hidden:
                     said.add(n, note("rows.hidden_rule"))
                 elif isinstance(p, OwnRule):
-                    said.add(n, note("rows.excluded", column=p.column.label, value=p.value))
+                    said.add(
+                        n,
+                        note(
+                            "rows.excluded",
+                            column=p.column.label,
+                            value=p.value,
+                            table_id=p.column.table.id,
+                            column_id=p.column.name,
+                        ),
+                    )
                 elif isinstance(p, ParentRule):
                     parent = p.join.parent
                     said.add(
                         n,
                         note(
-                            "rows.inherited", table=parent.label or parent.name, rule=_rule_text(p)
+                            "rows.inherited",
+                            table=parent.label or parent.name,
+                            rule=_rule_text(p),
+                            table_id=parent.id,
                         ),
                     )
             elif isinstance(p, Pin):

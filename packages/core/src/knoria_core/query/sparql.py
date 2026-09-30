@@ -960,6 +960,11 @@ def asked_periods(snapshot: KnowledgeSnapshot, sparql: str) -> dict[str, TableAs
 
 
 def rule_notes(snapshot: KnowledgeSnapshot, tables: Iterable[TableKnowledge]) -> list[str]:
+    """What an answer reading `tables`' rows views left out, in words, each said once."""
+    return list(dict.fromkeys(texts(rules_said(snapshot, tables))))
+
+
+def rules_said(snapshot: KnowledgeSnapshot, tables: Iterable[TableKnowledge]) -> list[Note]:
     """What an answer reading `tables`' rows views left out, as the compiler says it: each
     rule the person may see, and that one they may not was applied."""
     said: list[Note] = []
@@ -972,7 +977,15 @@ def rule_notes(snapshot: KnowledgeSnapshot, tables: Iterable[TableKnowledge]) ->
         rules = row_rules(snapshot, table)
         for c, hidden in rules.own:
             if not hidden:
-                add(note("rows.excluded", column=c.label or c.name, value=c.excludes_rows_when))
+                add(
+                    note(
+                        "rows.excluded",
+                        column=c.label or c.name,
+                        value=c.excludes_rows_when,
+                        table_id=table.id,
+                        column_id=c.name,
+                    )
+                )
         for inherited in rules.inherited:
             if inherited.hidden:
                 continue
@@ -980,10 +993,17 @@ def rule_notes(snapshot: KnowledgeSnapshot, tables: Iterable[TableKnowledge]) ->
                 rule = ", ".join(
                     f"{c.label or c.name} = {c.excludes_rows_when}" for c in entity_rules(parent)
                 )
-                add(note("rows.inherited", table=parent.label or parent.name, rule=rule))
+                add(
+                    note(
+                        "rows.inherited",
+                        table=parent.label or parent.name,
+                        rule=rule,
+                        table_id=parent.id,
+                    )
+                )
         if rules.hidden:
             add(note("rows.hidden_rule"))
-    return texts(said)
+    return said
 
 
 class TranslationError(ValueError):
