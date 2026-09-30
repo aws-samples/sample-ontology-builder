@@ -457,6 +457,54 @@ def construct_refusal(spec: QuerySpec | None, sparql: str) -> str:
     )
 
 
+UNGROUPED = "sparql.ungrouped"
+PROJECTION_DROPPED = "ontop.projection_dropped"
+
+
+def _algebra(sparql: str) -> Any:
+    try:
+        return parse(sparql).algebra
+    except Exception as error:  # the parser raises several kinds
+        raise Unreadable(str(error)[:200]) from error
+
+
+def ungrouped(sparql: str) -> list[str]:
+    """The variables an aggregate query's SELECT reads that its GROUP BY does not keep:
+    the name of a SELECT expression grouped on (GROUP BY ?m for (SUBSTR(…) AS ?m)), a
+    variable under an expression grouped without a name, a variable beside aggregates
+    and no GROUP BY. SPARQL 1.1 allows none (GROUP BY (expr AS ?v) names the key), and
+    Ontop fails on each."""
+    found = []
+    for node in _nodes(_algebra(sparql)):
+        if node.name != "AggregateJoin":
+            continue
+        group = node.get("p")
+        keys = {v for v in (group.get("expr") or []) if isinstance(v, Variable)}
+        found += [
+            str(a.get("vars"))
+            for a in node.get("A") or []
+            if a.name == "Aggregate_Sample" and a.get("vars") not in keys
+        ]
+    return list(dict.fromkeys(found))
+
+
+def dropped_projection(sparql: str, sql: str) -> bool:
+    """Whether the SQL Ontop wrote returns fewer columns than the SPARQL projects: a
+    variable lost in translation (a breakdown's key, its GROUP BY with it), so the rows
+    are another figure's. Not said when the SQL's top level is not one SELECT."""
+    import sqlglot
+    from sqlglot import exp
+
+    projected = _algebra(sparql).get("PV") or []
+    try:
+        tree = sqlglot.parse_one(sql, dialect="trino")
+    except sqlglot.errors.ParseError:
+        return False
+    if not isinstance(tree, exp.Select) or any(isinstance(e, exp.Star) for e in tree.expressions):
+        return False
+    return len(tree.expressions) < len(projected)
+
+
 def unmapped_namesakes(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:
     """The metrics the SPARQL computes whose name a metric of a table the mapping cannot
     hold has too: the question may mean that one, which this path cannot read, so it is
