@@ -146,6 +146,8 @@ run = [
   "pnpm install --frozen-lockfile",
   "uv sync --all-packages --locked",
   "pnpm --filter @knoria/web exec playwright install --with-deps chromium",
+  # The link benchmark's TPC-H schemas (skipped without it); DuckDB checks its signature.
+  "uv run python -c \"import duckdb; duckdb.connect().execute('INSTALL tpch')\"",
 ]
 
 [tasks.ci]
