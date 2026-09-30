@@ -392,6 +392,111 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* A card to review in a row: what it says in a few lines, its answers beside it. */
+.proposal-cards .item.proposal {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 172px;
+  column-gap: 14px;
+  align-items: center;
+  padding-bottom: 10px;
+}
+
+.proposal-cards .item.proposal > * {
+  grid-column: 1;
+}
+
+.proposal-cards .item.proposal > .proposal-actions {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  grid-row: 1 / span 6;
+  grid-column: 2;
+  padding: 10px 12px 0 0;
+}
+
+.proposal-cards .item-head {
+  padding-bottom: 2px;
+}
+
+.proposal-cards .proposal-actions .draft-button {
+  justify-content: center;
+  white-space: normal;
+  text-align: center;
+}
+
+/* What is in force, as one line beside its name, not a box. */
+.proposal-cards .proposal-now {
+  display: flex;
+  gap: 10px;
+  padding: 0;
+  background: none;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.proposal-cards .proposal-now span {
+  flex: none;
+  min-width: 44px;
+  font-size: inherit;
+}
+
+.proposal-cards .proposal-diff[data-compact] {
+  gap: 3px;
+  padding-bottom: 0;
+}
+
+.proposal-cards :is(.proposal-now, .proposal-said, .proposal-why) {
+  overflow: hidden;
+  margin: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.proposal-cards .proposal-why {
+  padding-bottom: 0;
+}
+
+.proposal-cards .proposal-share {
+  margin-top: 2px;
+  margin-bottom: 4px;
+}
+
+.proposal-diff-lines {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+
+.proposal-diff-lines > div {
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+  font-size: var(--text-xs);
+}
+
+.proposal-diff-lines dt {
+  flex: none;
+  min-width: 44px;
+  color: var(--muted);
+}
+
+.proposal-diff-lines dd {
+  overflow: hidden;
+  min-width: 0;
+  margin: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.proposal-was {
+  color: var(--muted);
+}
+
+.proposal-diff-lines strong {
+  color: var(--warning-ink);
+  font-weight: 600;
+}
+
 /* The cards: each edged in its kind's hue, the same as its mark in the map. */
 .proposal-cards .item.proposal {
   border-left: 3px solid var(--hue);

@@ -128,6 +128,7 @@ function ProposalBody({
           proposals={proposals}
           metrics={snapshot.metrics}
           onFocus={(focus) => onOpenKnowledge({ focus, drill: null })}
+          compact
         />
       </div>
       <aside className="review-side proposal-map" aria-labelledby="proposal-map-title">
