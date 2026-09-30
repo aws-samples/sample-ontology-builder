@@ -1,3 +1,4 @@
+import { motion, useReducedMotion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import './rail.css';
 import type { Question } from '../../lib/questions';
@@ -13,9 +14,9 @@ export function stationOf(step: Question['step']): number {
 
 /**
  * A question on its way to an answer, as a rail: reading it, querying the data, checking
- * the result. The stations passed are lit, and from the one it is at the light reaches on
- * toward the next, steadily and slower as it goes, as a line, never dashes: it arrives
- * when the step does. The path taking it (QuerySpec, Ontop, SQL the model writes) rides at the front.
+ * the result. One line of light: when a step arrives it reaches that station from wherever
+ * it was, then goes on toward the next, steadily and slower as it goes, never dashes and
+ * never back; a station lights as the light arrives at it. The path taking it (QuerySpec, Ontop, SQL the model writes) rides at the front.
  * What it is doing is said once per step (role=status); the seconds are for the eye only.
  */
 export function PipelineRail({
@@ -33,6 +34,12 @@ export function PipelineRail({
   const { t } = useTranslation('project');
   const at = stationOf(step);
   const path = stage || 'queryspec';
+  const still = useReducedMotion();
+  const last = at === STATIONS.length - 1;
+  const station = (at / (STATIONS.length - 1)) * 100;
+  // Where the light goes: to the station, then most of the way to the next.
+  const onward = station + (100 / (STATIONS.length - 1)) * 0.86;
+  const reach = still || last ? `${last ? 100 : onward}%` : [null, `${station}%`, `${onward}%`];
   return (
     <div
       className="rail"
@@ -44,10 +51,28 @@ export function PipelineRail({
           {t(`answer.rail.path.${path}` as never)}
         </span>
         <span className="rail-line">
-          <span className="rail-done" />
+          {/* One light, never two: from wherever it is it reaches the station arrived at,
+              then goes on toward the next, ever slower, never quite there. */}
+          <motion.span
+            className="rail-lit"
+            initial={false}
+            animate={{ width: reach }}
+            transition={
+              still
+                ? { duration: 0 }
+                : last
+                  ? { duration: 0.55, ease: [0.16, 1, 0.3, 1] }
+                  : {
+                      duration: 16,
+                      times: [0, 0.035, 1],
+                      ease: [
+                        [0.16, 1, 0.3, 1],
+                        [0.12, 0.7, 0.2, 1],
+                      ],
+                    }
+            }
+          />
         </span>
-        {/* Keyed by the station, so the reach begins again from each one. */}
-        <span className="rail-reach" key={at} />
         <ol className="rail-stations">
           {STATIONS.map((station, i) => (
             <li key={station} data-state={i < at ? 'done' : i === at ? 'now' : 'next'}>
