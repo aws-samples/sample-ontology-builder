@@ -31,10 +31,10 @@ dynamodb DeleteTable | - | none
 dynamodb GetItem | dynamodb:GetItem | worker api steward
 dynamodb ImportTable | - | none
 dynamodb PutItem | dynamodb:PutItem | worker api steward
-dynamodb Query | dynamodb:Query | worker api steward
+dynamodb Query | dynamodb:Query | worker api steward operator
 dynamodb Scan | dynamodb:Scan | worker operator
 dynamodb TransactWriteItems | dynamodb:PutItem dynamodb:UpdateItem dynamodb:DeleteItem dynamodb:ConditionCheckItem | worker api steward
-dynamodb UpdateItem | dynamodb:UpdateItem | worker api steward
+dynamodb UpdateItem | dynamodb:UpdateItem | worker api steward operator
 glue BatchCreatePartition | glue:BatchCreatePartition | worker api
 glue CreateDatabase | glue:CreateDatabase | worker api
 glue CreateTable | glue:CreateTable | worker api
