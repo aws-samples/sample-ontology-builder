@@ -171,18 +171,19 @@ def complete_upload(
     document = document_or_404(documents, project_id, document_id)
     if document.status != "uploaded":
         raise HTTPException(409, "이미 분석을 시작한 문서입니다.")
-    size = files.size_of(original_key(document))
-    if size is None:
+    stored = files.stat(original_key(document))
+    if stored is None:
         raise HTTPException(422, "업로드한 파일이 없습니다. 파일을 먼저 올려 주세요.")
     limit = request.app.state.document_max_bytes
-    if size > limit:
+    if stored.size > limit:
         # Not kept: a file too large to analyze would sit in the bucket unread.
         files.delete_prefix(document_prefix(project_id, document_id))
         documents.delete(project_id, document_id)
         raise HTTPException(
             413, f"파일이 너무 큽니다. 최대 {limit // 1024**2}MB까지 올릴 수 있습니다."
         )
-    return _start(documents, starter, document.model_copy(update={"size": size}))
+    pinned = {"size": stored.size, "file_version": stored.version}
+    return _start(documents, starter, document.model_copy(update=pinned))
 
 
 @router.post("/{document_id}/reanalyze")
@@ -260,7 +261,8 @@ def get_file(
     require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
     document = document_or_404(documents, project_id, document_id)
     return FileLink(
-        url=files.view_url(original_key(document), URL_TTL_S), media_type=document.media_type
+        url=files.view_url(original_key(document), URL_TTL_S, document.file_version),
+        media_type=document.media_type,
     )
 
 
@@ -315,7 +317,7 @@ def get_page_image(
     require_whole_data(projects, project_id, principal.sub, Role.VIEWER)
     document_or_404(documents, project_id, document_id)
     key = page_key(project_id, document_id, index)
-    if files.size_of(key) is None:
+    if files.stat(key) is None:
         raise HTTPException(404, "이 조각에는 페이지 이미지가 없습니다.")
     return FileLink(url=files.view_url(key, URL_TTL_S), media_type="image/png")
 

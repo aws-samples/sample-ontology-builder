@@ -249,7 +249,7 @@ class DocumentPipeline:
         document = self._document(event)
         if document.media_type.startswith(("audio/", "video/")):
             raise UnsupportedDocument("음성·영상 문서는 아직 분석하지 못합니다(곧 지원).")
-        original = self.files.read(original_key(document))
+        original = self.files.read(original_key(document), document.file_version)
         prepared = prepare(document.name, document.media_type, original)
         # What a page's text is read of and by: kept while both are the same.
         reader = "|".join(
@@ -416,7 +416,7 @@ class DocumentPipeline:
         failed: dict[int, str] = {}
         for b in event["batches"]:
             said = _failed_key(_part_key(document, version, b["number"]))
-            if self.files.size_of(said) is not None:
+            if self.files.stat(said) is not None:
                 failed[b["number"]] = json.loads(self.files.get_json(said))["error"]
         if failed and document.analysis_version is not None:
             # A re-analysis a batch failed: the graph is one per analysis and batches are
@@ -536,8 +536,8 @@ class DocumentPipeline:
         A re-analysis replaces the document's earlier pending set.
         """
         origin = f"document:{document.id}"
-        for earlier in self.changes.list(document.project_id):
-            if earlier.origin == origin and earlier.status == "pending":
+        for earlier in self.changes.pending(document.project_id):
+            if earlier.origin == origin:
                 self.changes.put(earlier.model_copy(update={"status": "discarded"}))
         known = {c.name for c in snapshot.concepts} if snapshot else set()
         terms = {t.term for t in snapshot.terms} if snapshot else set()

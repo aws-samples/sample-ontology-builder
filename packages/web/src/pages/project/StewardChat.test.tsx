@@ -126,7 +126,7 @@ test('a conversation about a document streams, and an editor applies what it pro
         stored = chat('idle', [said, reply(applied)]);
         return Response.json(stored);
       }
-      if (url.endsWith('/knowledge/changes')) {
+      if (url.endsWith('/knowledge/changes?status=pending')) {
         return Response.json({
           changes: [
             waiting('change-doc', "문서 'memo.md'에서 제안"),
@@ -221,7 +221,7 @@ test("the steward asks with choices; a pick, or the person's own words, is the a
         ]);
       }
       if (url.endsWith('/knowledge/chats/chat-1')) return Response.json(asked);
-      if (url.endsWith('/knowledge/changes')) return Response.json({ changes: [] });
+      if (url.endsWith('/knowledge/changes?status=pending')) return Response.json({ changes: [] });
       return Response.json({ chats: [] });
     }),
   );

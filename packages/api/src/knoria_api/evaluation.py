@@ -111,8 +111,9 @@ class CaseResult(BaseModel):
     # a replay compiles the spec with exactly these. None: kept before they were.
     pins: Pins | None = None
     message: str = ""
-    # Why the first reading was sent back, when the answer is a second one (the
-    # compiler's refusal, a date picked among no row): what each refusal costs a release.
+    # Why the first reading was sent back, when the answer is a second one, as its kind
+    # (unreadable, compile, run, picked_none, empty, doubted): what each costs a release.
+    # Its words are in the server log (answer.retried), never in an answer.
     retried: str = ""
     gold_rows: int = 0
     # A compound case: the parts its question was split in, and how many golds were one
@@ -336,8 +337,14 @@ def _case(
             "answer_digest": result_digest(rows) if answer.status == "answered" else "",
             "gold_digest": result_digest(gold.rows),
             "message": answer.message,
+            # Why the first reading was sent back: its kind (answer.retried_<kind>).
             "retried": next(
-                (str(n.params["reason"]) for n in answer.notes if n.code == "answer.retried"), ""
+                (
+                    n.code.removeprefix("answer.retried_")
+                    for n in answer.notes
+                    if n.code.startswith("answer.retried_")
+                ),
+                "",
             ),
             "gold_rows": len(gold.rows),
             "answer_rows": len(rows),

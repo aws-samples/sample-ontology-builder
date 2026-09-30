@@ -25,6 +25,9 @@ ENTRY = {
 }
 MODULE = "<module>"
 # boto3's S3 transfers: several operations each (a large upload in parts), listed by name.
+# A GetObject of one version (VersionId) needs s3:GetObjectVersion, not s3:GetObject: its
+# own line in aws-calls.txt, so a role reading only the newest is not granted it.
+VERSION_READ = "s3 GetObjectVersion"
 TRANSFERS = {
     "upload_file",
     "upload_fileobj",
@@ -144,6 +147,8 @@ def sites(every: dict[str, Module]) -> dict[tuple[str, str], set[str]]:
                 for service in here:
                     if named in operations[service]:
                         call = f"{service} {operations[service][named]}"
+                        if call == "s3 GetObject" and any(k.arg == "VersionId" for k in n.keywords):
+                            call = VERSION_READ  # another permission than the newest's
                         found.setdefault((module.name, owner), set()).add(call)
                 if "s3" in here and named in TRANSFERS:  # boto3's, no operation of its own
                     found.setdefault((module.name, owner), set()).add(f"s3 {named}")

@@ -127,9 +127,10 @@ def create_app(
         app.state.documents = InMemoryDocumentRepository()
         app.state.verified = InMemoryVerifiedRepository()
     # A job past its deadline reads as failed wherever it is read from here (deadlines.py).
-    app.state.questions = Overdue(app.state.questions, deadlines.question)
-    app.state.analyses = Overdue(app.state.analyses, deadlines.run)
-    app.state.documents = Overdue(app.state.documents, deadlines.document)
+    # Settled records written back, guarded: the API writes questions, runs and documents.
+    app.state.questions = Overdue(app.state.questions, deadlines.question, keep=True)
+    app.state.analyses = Overdue(app.state.analyses, deadlines.run, keep=True)
+    app.state.documents = Overdue(app.state.documents, deadlines.document, keep=True)
     app.state.sources = Overdue(app.state.sources, deadlines.source)
     # Customer accounts are reached from the worker, whose role they trust; the API's own
     # role holds no such access. Locally and in tests this process reaches them itself.

@@ -139,7 +139,7 @@ function renderDocuments() {
         });
       }
       if (url.endsWith('/documents/d-new/analysis')) return Response.json(analysis);
-      if (url.endsWith('/knowledge/changes')) {
+      if (url.endsWith('/knowledge/changes?status=pending')) {
         return Response.json({
           changes: [
             {
@@ -317,7 +317,7 @@ test('documents are added from a dialog, and a long list pages and filters by na
       const side = sideKnowledge(url);
       if (side) return side;
       if (url.endsWith('/documents')) return Response.json({ documents: many });
-      if (url.endsWith('/knowledge/changes')) return Response.json({ changes: [] });
+      if (url.endsWith('/knowledge/changes?status=pending')) return Response.json({ changes: [] });
       return Response.json({});
     }),
   );

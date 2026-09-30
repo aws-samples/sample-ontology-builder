@@ -1,0 +1,121 @@
+# 보안 모델
+
+Knoria가 무엇을 누구에게 허락하는지, 그것을 어디서 지키는지, 무엇이 남는 위험인지, 그리고 아직 열어 둔 선택지. 각 항목은 그것을 지키는 코드나 테스트를 가리킨다. 릴리스 4 기준이다(2026-09-30).
+
+## 위협 모델
+
+- **지키는 것:**
+  - 고객 웨어하우스의 데이터와 스키마(질문의 답, 표본, 테이블·컬럼 이름).
+  - 프로젝트의 지식(용어, 지표, 규칙), 올린 문서, 질문과 답.
+  - 우리 계정의 권한.
+- **믿지 않는 것:**
+  - 프로젝트 멤버: 그 사람의 스코프 밖을 읽으려 할 수 있다.
+  - 모델이 쓴 SQL과 SPARQL, 모델이 고른 이름: 스코프 밖을 가리키거나 쓰기를 섞을 수 있다.
+  - 인터넷에서 온 요청: CloudFront를 거치지 않고 API 원점을 직접 부를 수 있다.
+  - 빌드가 받는 이미지와 패키지.
+- **경계:**
+  - 브라우저 ↔ CloudFront/WAF ↔ API.
+  - API와 worker ↔ 고객 계정(가정한 역할).
+  - 코드 ↔ 모델(Bedrock).
+  - 저장소 ↔ 원격(아직 없음).
+
+## 사람: 로그인과 역할
+
+- **로그인:** Cognito 사용자 풀이다. 가입은 관리자만 받는다(`selfSignUpEnabled: false`). 사용자 이름이나 이메일로 로그인한다. 사용자 풀에는 삭제 보호가 켜져 있다(`packages/infra/src/stacks/app-stack.ts`).
+- **토큰:** API는 Cognito 토큰을 검증한다. `KNORIA_AUTH_MODE=dev`는 명시할 때만 켜지고, Cognito 설정이 빠진 배포는 시작하지 않는다(`packages/api/src/knoria_api/settings.py`).
+- **MFA:** 끔(사용자 결정). 켜면 로그인 흐름이 바뀐다.
+- **프로젝트 역할:** owner, editor, viewer. 라우트마다 필요한 역할을 요구한다(`access.py`의 `require`). 스코프가 걸린 멤버는 프로젝트 전체를 보는 화면(문서, 변경 묶음)을 읽지 못한다(`require_whole_data`).
+
+## 테넌시: 데이터 스코프
+
+owner가 멤버의 스코프(테이블, 컬럼)를 정한다. 두 벽이 지킨다.
+
+1. **SQL 방화벽(`knoria_core/query/firewall.py` `guard_sql`):**
+   - 어느 경로가 쓴 SQL이든(QuerySpec 컴파일러, Ontop, 모델이 쓴 SQL, steward의 측정) 실행 전에 검사한다.
+     - 한 문장의 조회여야 한다.
+     - 지식에 있는 한 소스의 테이블만 읽어야 한다.
+     - 그 사람이 볼 수 없는 테이블과 컬럼은 읽지 못한다.
+   - 스코프를 확인하는 두 방식이 서로를 교차 검사한다: 이름 해석(`_check_columns`)과 sqlglot 바인딩(`_check_bound`).
+   - 모델이 보는 지식도 스코프만큼 좁힌다(`visible`).
+   - 다음 릴리스(5)에서는 방화벽의 입력을 차등 테스트로 고정한다. 공격 모음과 그 변형, 스위트의 호출 1179건을 옮기기 전의 방화벽과 같게 읽는지 본다(`test_firewall_reads.py`).
+2. **엔진(`knoria_core/sources/scope_policy.py`):**
+   - 테이블 스코프가 있는 사람의 쿼리는 STS 세션 정책으로 가정한 세션에서 돈다. 그 정책은 스코프의 테이블만 허락하므로, 방화벽에 결함이 있어도 AWS가 스코프 밖 테이블을 거부한다.
+   - 웨어하우스 소스는 고객 역할로, CSV 소스는 우리 계정의 `CsvScopedReader`로 가정한다. 운영 확인은 `knoria_ops scope-probe`로 한다.
+- **남는 위험:**
+  - 컬럼은 엔진이 지키지 못한다. Athena는 파일 전체를 읽는다. 컬럼 거부는 방화벽만 지킨다.
+  - JDBC와 connector 소스는 방화벽만 지킨다. 화면에 그렇게 표시한다.
+- **볼 수 없는 규칙:** 행 규칙(표시된 행 빼기, 부모 테이블의 규칙)은 스코프와 상관없이 적용한다. 그 사람이 볼 수 없는 규칙은 적용하되 이름을 대지 않는다.
+  - 답의 SQL과 알림 어디에도 그 규칙의 컬럼, 값, 규칙만 읽는 테이블은 나오지 않는다(`test_scope_rules.py`). 다음 릴리스의 답이 읽은 것(`answer.read`)도 같다.
+
+## 고객 계정
+
+- **가정:**
+  - 고객 역할을 가정하는 것은 worker 역할(`text2sql-api-role`)뿐이다(`sts:AssumeRole`).
+  - RoleSessionName은 `text2sql-*` 조건을 따른다.
+  - 프로젝트마다 Knoria가 만든 External ID(`knoria-<project>`)를 쓴다(`athena_glue.external_id`).
+  - 신뢰 정책이 External ID를 검사하지 않는 역할은 거부한다. 예외는 `KNORIA_TRUSTED_ROLES`에 적힌 옛 역할이 그것이 섬기는 한 프로젝트에 쓰일 때뿐이다.
+- **고객 쪽 정책:** Knoria는 고객 쪽 `assume-customer-db-role` 정책을 바꾸지 않는다. 엔진 스코프도 세션 정책으로 좁히기만 한다.
+- **삭제:** 프로젝트나 소스를 지우면 Knoria가 만든 것만 지운다. 고객의 웨어하우스나 다른 계정의 리소스는 건드리지 않는다.
+  - 지우는 것은 세 가지다: 우리 계정의 `knoria_*` Glue 데이터베이스, 우리 버킷의 프로젝트 접두사(모든 버전과 삭제 마커 포함), 우리 테이블의 항목.
+  - Glue는 묘비에 남긴 이름으로만 찾는다. 카탈로그를 나열하지 않는다(`project_deletion.py`, `test_erase_boundary.py`, `test_document_versions.py`).
+
+## 우리 계정의 권한
+
+- **최소 권한:** API, worker, steward, 그래프 로더는 각자 역할이 있다.
+  - 모든 AWS 호출은 그 호출을 하는 코드 옆에 `RUNS_AS`로 누가 부르는지 적는다.
+  - `docs/aws-calls.txt`는 호출마다 IAM 액션과 역할을 적는다.
+  - steward와 그래프 로더처럼 코드의 클래스보다 좁은 역할은 `docs/narrow-roles.json`에 손으로 적은 집합을 둔다. 그 역할이 닿지만 하지 않는 호출은 `not_made`로 둔다.
+- **양쪽 검사:**
+  - `packages/api/tests/test_aws_calls.py`: 코드의 모든 호출이 목록에 있는지, 목록의 역할이 선언과 같은지, 한 역할의 코드가 다른 역할만 선언한 코드로 건너가지 않는지 본다. 늦은 import도 잡는다.
+  - `packages/api/tests/test_narrow_roles.py`: 좁은 역할이 닿는 모든 호출이 허락됐거나 `not_made`인지, `not_made`가 코드에 실제로 있는지 본다.
+  - `packages/infra/test/stacks.test.ts`: 목록의 모든 호출이 합성된 정책에 허락되는지 본다. 거꾸로, 목록이 필요로 하지 않는 권한이 없는지, 좁은 역할이 적힌 집합과 정확히 같은지도 본다.
+- **우리 역할의 IAM 변경:** 넓히는 변경은 배포 전에 보안 diff를 `docs/PROGRESS.md`에 먼저 적는다.
+
+## 엣지
+
+- **CloudFront의 web ACL:** 평판 목록, IP별 요청 상한(`RequestsPerIp`), 알려진 나쁜 입력, 일반 공격(`edge-stack.ts`)을 둔다. 응답 헤더는 HSTS, CSP, X-Frame-Options DENY, nosniff, Referrer-Policy다.
+- **API 원점:** CloudFront가 붙이는 비밀 헤더(`x-knoria-origin`, 비밀은 `OriginVerify`)가 없으면 403이다. 기본은 `enforce`다(`lambda_handler.py`, 교체는 `docs/RUNBOOK.md`).
+- **예약 동시성과 요청 상한:** API 예약 동시성은 50이다. 스테이지 요청 상한은 초당 50, 버스트 50이다.
+- **남는 위험:** HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 요청은 Lambda가 몇 ms 안에 403으로 끝낸다. 그래서 예약 실행을 거의 쓰지 않지만, 스테이지 요청 상한은 실제 사용자와 나눠 쓴다. 위조 요청이 그 상한을 채우면 실제 사용자도 429를 받을 수 있다.
+
+## 데이터
+
+- **저장:**
+  - DynamoDB: PITR과 삭제 보호가 켜져 있다.
+  - 산출물, 데이터 레이크, 문서 버킷: 버전 관리가 켜져 있다. 이전 버전은 30일 뒤 만료된다. 사람이 지운 문서는 모든 버전이 곧바로 지워진다.
+  - 문서 분석은 업로드를 마친 그 버전만 읽는다(다음 릴리스).
+  - Neptune: 삭제 보호와 7일 백업이 있다.
+- **동시 쓰기:** 결정은 claim으로 한 번만 한다. 실행과 문서는 상태를 조건으로 쓴다. 기한을 넘긴 기록은 읽을 때 실패로 본다(`deadlines.Overdue`).
+- **모델에 보내는 것:**
+  - 고객 데이터(스키마, 표본, 질문)는 Claude 모델에만 보낸다(설정: `global.anthropic.claude-sonnet-5`). 다른 공급자나 다른 계열 모델은 사용자 승인이 있어야 한다.
+  - 추론 프로필은 global이다. apac은 쓸 수 없다(아래 선택지).
+  - 모델 호출에는 요청 크기 한도(`CONTEXT_BUDGET`)가 있다. 빈 글 블록이 든 요청은 보내지 않는다(`model.empty_block`, 릴리스 3.1).
+- **로그:** 고객 데이터의 값은 로그에 남기지 않는다(`logs.py`). 질문은 id의 해시로, 코드는 코드로만 남긴다.
+
+## 저장소와 빌드
+
+- **고객 이름:**
+  - 고객의 이름과 식별자는 커밋하지 않는다. 커밋 훅이 로컬 식별자 목록(`<git common dir>/knoria/identifiers.txt`)과 맞는 줄을 막는다. 보고는 파일:줄만 한다.
+  - lockfile의 integrity 해시는 이름으로 읽지 않는다.
+  - 이름은 이력에는 아직 남아 있다. 이력을 다시 쓸지는 push할 때 사용자가 정한다.
+- **AWS 프로필:** 프로필 이름은 저장소에 없다(`~/.config/knoria/aws.env`).
+- **공급망:** 빌드는 검토된 것만 받는다. 이미지는 digest로, 내려받는 파일은 SHA-256으로, Python 패키지는 해시로(`--require-hashes`) 고정한다(`test_supply_chain.py`, 갱신 절차는 RUNBOOK).
+- **테스트:**
+  - 테스트는 네트워크에 닿지 못한다. 가짜 AWS 자격 증명을 쓰고, 이 머신 밖으로의 연결은 막힌다(루트 `conftest.py`).
+  - 커밋 훅(ruff, 바뀐 모듈의 테스트, 식별자)은 우회하지 않는다.
+- **다음 릴리스(5):**
+  - 커밋 훅이 바이너리 파일을 막는다.
+  - `mise run ci`로 병합 게이트를 한 곳에 정의한다. GitHub와 GitLab 파이프라인은 그것만 부르고 AWS 자격 증명이 없다.
+  - CI에서는 이름 없는 이유로 건너뛴 테스트가 실패한다.
+
+## 열어 둔 선택지 (사용자 결정)
+
+| 선택지 | 무엇이 달라지나 | 상태 |
+|---|---|---|
+| 사용자 풀 MFA | 로그인 흐름이 바뀐다 | 끔(사용자 결정) |
+| Lake Formation 세밀 권한 | 컬럼과 행까지 엔진이 지킨다. 고객 쪽 설정이 크다 | 요청하는 고객이 생기면 |
+| 추론 프로필 global → apac | 고객 데이터가 리전 안에 머문다. 처리량과 가격이 바뀐다 | **할 수 없음(2026-09-30 확인):** Claude Sonnet 5와 Opus 5.5에는 apac 프로필이 없고, 리전 안 on-demand도 없다. apac 프로필이 있는 가장 새 Claude는 Sonnet 4다. 그래서 global을 쓰고, bedrock IAM도 global이 보내는 모든 리전의 foundation-model을 허락한다. 프로필이 나오면 다시 잰다(`aws bedrock list-inference-profiles`) |
+| dev/prod 두 단계 | 운영과 분리된 시험 환경 | 한 단계로 간다(사용자 결정, 설계는 다음 릴리스의 `docs/DEPLOY-STAGES.md`). 배포 뒤 연습은 합성 데이터의 스크래치 프로젝트로 하고, 끝나면 지운다 |
+| 비용 할당 태그 활성화 | 서비스 비용을 스택별로 나눠 본다 | 권장 |
+| Renovate / Dependabot, ECR scan-on-push, CI의 OIDC | 고정값 갱신을 PR로 받고, 이미지를 스캔한다. AWS가 필요한 작업을 CI에서 한다 | 원격 저장소가 생긴 뒤 |
+| 이력 다시 쓰기(filter-repo) | 이력에서 고객 식별자를 지운다 | push할 때 사용자 결정 |
