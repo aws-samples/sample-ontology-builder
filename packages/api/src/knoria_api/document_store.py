@@ -246,8 +246,8 @@ class S3DocumentFiles:
         self._s3.put_object(Bucket=self._bucket, Key=key, Body=body, ContentType=media_type)
 
     def delete_prefix(self, prefix: str) -> None:
-        paginator = self._s3.get_paginator("list_objects_v2")
-        for page in paginator.paginate(Bucket=self._bucket, Prefix=prefix + "/"):
-            keys = [{"Key": o["Key"]} for o in page.get("Contents", [])]
-            if keys:
-                self._s3.delete_objects(Bucket=self._bucket, Delete={"Objects": keys})
+        # Every version and delete marker, as the project eraser takes them: the bucket
+        # is versioned for mistakes, and a document a person deletes is gone at once.
+        from knoria_api.project_deletion import S3Prefixes
+
+        S3Prefixes(self._bucket, self._s3).delete_prefix(prefix + "/")
