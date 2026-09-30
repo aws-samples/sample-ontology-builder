@@ -176,7 +176,7 @@ export default {
       'How {{column}} writes days was not measured: it was read both as YYYY-MM-DD and as YYYYMMDD.',
   },
   answer: {
-    retried: 'The first reading failed and the question was read again.',
+    retried: 'The first reading failed and the question was read again: {{reason}}',
     retried_unreadable:
       'The first reading was not in the expected form, so the question was read again.',
     retried_compile:
