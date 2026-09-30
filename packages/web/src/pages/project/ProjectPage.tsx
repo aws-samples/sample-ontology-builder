@@ -75,6 +75,7 @@ function Questions({
   canEdit,
   canConnect,
   onStart,
+  onAskReady,
   onOpenKnowledge,
   onTrace,
 }: {
@@ -87,6 +88,8 @@ function Questions({
   /** Who may join data to the project (an editor). */
   canConnect: boolean;
   onStart: (how: StartWith) => void;
+  /** Given the way to ask a question here, for what asks from elsewhere on the page. */
+  onAskReady?: (ask: (question: string) => void) => void;
   /** The tables an answer was counted from, while it is pointed at or focused (null after). */
   onTrace: (tables: Set<string> | null) => void;
   /** Editors confirm answers into examples. */
@@ -282,6 +285,10 @@ function Questions({
       ask.mutate(question.trim());
     }
   };
+  // What asks from elsewhere on the page (a table explored in the sources) asks here.
+  useEffect(() => {
+    onAskReady?.(send);
+  });
 
   return (
     <>
@@ -522,6 +529,8 @@ export function ProjectPage() {
     enabled: canImprove,
   });
   const [passedOnOpen, setPassedOnOpen] = useState(false);
+  // The conversation's way to ask, for what asks from the sources window.
+  const askHere = useRef<((question: string) => void) | null>(null);
   const [reviewing, setReviewing] = useState<'pending' | 'proposals' | 'overlaps' | null>(null);
   const changes = useQuery({
     queryKey: keys.knowledge.changes(projectId),
@@ -611,6 +620,9 @@ export function ProjectPage() {
             sourceCount={sources.data?.sources.length ?? 0}
             running={activity.running[0]}
             canConnect={project.data.role !== 'viewer'}
+            onAskReady={(send) => {
+              askHere.current = send;
+            }}
             onStart={(how) => {
               if (how === 'database') setConnecting(true);
               else if (how === 'csv') setUploading(true);
@@ -640,6 +652,10 @@ export function ProjectPage() {
           onConnect={() => {
             setModal(null);
             setConnecting(true);
+          }}
+          onAsk={(question) => {
+            setModal(null);
+            askHere.current?.(question);
           }}
         />
         {activity.finished && (

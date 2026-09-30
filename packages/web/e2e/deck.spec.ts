@@ -263,3 +263,23 @@ test('waiting proposals that speak of the same thing are laid side by side, and 
     .poll(() => withdrawn)
     .toEqual([expect.stringContaining('/knowledge/changes/cs3/discard')]);
 });
+
+test("a source's tables are explored and asked from, the question going to the conversation", async ({
+  page,
+}) => {
+  await page.goto(`/projects/${id}?open=databases&source=s1`);
+  await page.getByRole('tab', { name: '테이블', exact: true }).click();
+  const orders = page.getByRole('region', { name: 'Orders', exact: true });
+  await expect(orders.getByText('4,812,330')).toBeVisible();
+  const ask = orders.getByRole('region', { name: '이 테이블로 물어보기' });
+  await ask.getByRole('button', { name: 'Channel', exact: true }).click();
+  await ask.getByRole('button', { name: '지난달', exact: true }).click();
+  await expect(ask.getByLabel('물어볼 질문')).toHaveValue('지난달 Channel별 Revenue');
+  expect(await seriousIn(page, '.sources-modal')).toEqual([]);
+  const sent = page.waitForRequest(
+    (r) => r.method() === 'POST' && r.url().endsWith(`/projects/${id}/questions`),
+  );
+  await ask.getByRole('button', { name: '대화에서 묻기' }).click();
+  expect((await sent).postDataJSON().question).toBe('지난달 Channel별 Revenue');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
