@@ -920,7 +920,12 @@ def _write() -> dict[str, Any]:
     runner = object.__new__(QuestionRunner)
     runner.artifacts = artifacts
     measured = {
-        "game.daily_users": {"date": "2026-09-19", "scanned_bytes": 2048},
+        # An unpartitioned table's first day, measured with its newest (TimeSpine).
+        "game.daily_users": {
+            "date": "2026-09-19",
+            "earliest_date": "2026-03-02",
+            "scanned_bytes": 2048,
+        },
         "game.payments": {
             "partition": {"dt": "2026-09-19"},
             "earliest": {"dt": "2026-03-01"},
