@@ -2026,8 +2026,9 @@ def aggregated_answer(ctx: Context) -> Answer:
             for w in wider:
                 if w not in calendar and len(dims) == 1 and (w,) not in keys:
                     keys[(w,)] = False
-        # Every group of the other dimensions has every bucket (one dimension: none).
-        others = {k[:t_i] + k[t_i + 1 :] for k in keys if k[t_i] is not None} or {()}
+        # Every group of the other dimensions has every bucket (one dimension: none). With
+        # other dimensions and no group in the period there is no row (§2.3 rule 1).
+        others = {k[:t_i] + k[t_i + 1 :] for k in keys if k[t_i] is not None}
         if len(dims) == 1:
             others = {()}
         for rest in sorted(others, key=repr):
