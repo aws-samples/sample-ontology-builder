@@ -72,3 +72,122 @@ def _origin(level: Scope, column: exp.Column, known: dict[str, str]) -> str | No
         inner = projection.this if isinstance(projection, exp.Alias) else projection
         return _origin(source, inner, known) if isinstance(inner, exp.Column) else None
     return None
+
+
+# The range a column is kept within: (lowest, highest) as the query writes them, None
+# where nothing keeps it on that side.
+Range = tuple[str | None, str | None]
+
+
+def ranges_of(levels: list[Scope], known: dict[str, str], columns: set[str]) -> dict[str, Range]:
+    """The range each of `columns` (database.table.column) of a table the query reads is
+    read within: its comparisons with literals in a WHERE or a join's ON, all of one
+    level holding together, the levels reading it through subqueries and CTEs taken
+    together as the widest they make; a reading of its table none of them keeps reads
+    it whole (None, None)."""
+    kept: dict[str, list[Range]] = {}
+    covered: dict[str, set[int]] = {}
+    for level in levels:
+        here = _bounds(level, known)
+        for column, bound in here.items():
+            if column in columns:
+                kept.setdefault(column, []).append(bound)
+                covered.setdefault(column, set()).update(_reached(level))
+    found: dict[str, Range] = {}
+    for column in columns:
+        table = column.rsplit(".", 1)[0]
+        readings = [
+            level
+            for level in levels
+            for source in level.sources.values()
+            if isinstance(source, exp.Table)
+            and known.get(f"{source.db}.{source.name}".lower()) == table
+        ]
+        if not readings:
+            continue
+        if any(id(r) not in covered.get(column, set()) for r in readings):
+            found[column] = (None, None)
+            continue
+        lows = [low for low, _ in kept[column]]
+        highs = [high for _, high in kept[column]]
+        found[column] = (
+            None if None in lows else min(v for v in lows if v is not None),
+            None if None in highs else max(v for v in highs if v is not None),
+        )
+    return found
+
+
+def _reached(level: Scope) -> set[int]:
+    """The levels a condition of `level` keeps: itself and what it selects from."""
+    seen: set[int] = set()
+    todo = [level]
+    while todo:
+        at = todo.pop()
+        if id(at) in seen:
+            continue
+        seen.add(id(at))
+        todo += [s for s in at.sources.values() if isinstance(s, Scope)]
+    return seen
+
+
+def _bounds(level: Scope, known: dict[str, str]) -> dict[str, Range]:
+    """The columns one level's conditions compare with literals, each with its range."""
+    root = level.expression
+    if not isinstance(root, exp.Select):
+        return {}
+    conditions = [j.args.get("on") for j in root.args.get("joins") or []]
+    where = root.args.get("where")
+    conditions.append(where.this if isinstance(where, exp.Where) else None)
+    found: dict[str, Range] = {}
+    for condition in conditions:
+        for part in _conjuncts(condition):
+            said = _compared(part)
+            if said is None:
+                continue
+            column, low, high = said
+            origin = _origin(level, column, known)
+            if origin is None:
+                continue
+            was_low, was_high = found.get(origin, (None, None))
+            found[origin] = (
+                max((v for v in (was_low, low) if v is not None), default=None),
+                min((v for v in (was_high, high) if v is not None), default=None),
+            )
+    return found
+
+
+_LOW = {exp.GTE: exp.LTE, exp.GT: exp.LT}
+
+
+def _compared(part: exp.Expression) -> tuple[exp.Column, str | None, str | None] | None:
+    """A column compared with literals (c >= 'a', 'a' <= c, c = 'a', c BETWEEN, c IN):
+    the column and the range it keeps; None for anything else."""
+    if isinstance(part, exp.Between) and isinstance(part.this, exp.Column):
+        low, high = _literal(part.args.get("low")), _literal(part.args.get("high"))
+        return (part.this, low, high) if low is not None and high is not None else None
+    if isinstance(part, exp.In) and isinstance(part.this, exp.Column):
+        values = [_literal(v) for v in part.expressions]
+        if not values or None in values:
+            return None
+        listed = [v for v in values if v is not None]
+        return part.this, min(listed), max(listed)
+    if not isinstance(part, (exp.EQ, exp.GTE, exp.GT, exp.LTE, exp.LT)):
+        return None
+    column, value, kind = part.this, _literal(part.expression), type(part)
+    if not isinstance(column, exp.Column):
+        # 'a' <= c: the same as c >= 'a'.
+        column, value = part.expression, _literal(part.this)
+        flipped = {v: k for k, v in _LOW.items()}
+        kind = _LOW.get(kind) or flipped.get(kind) or kind
+    if not isinstance(column, exp.Column) or value is None:
+        return None
+    if kind is exp.EQ:
+        return column, value, value
+    return (column, value, None) if kind in _LOW else (column, None, value)
+
+
+def _literal(node: exp.Expression | None) -> str | None:
+    """A literal as written ('2026-07-01', DATE '2026-07-01', 20260701); None otherwise."""
+    if isinstance(node, exp.Cast):
+        node = node.this
+    return node.name if isinstance(node, exp.Literal) else None

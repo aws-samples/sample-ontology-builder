@@ -16,12 +16,14 @@ from knoria_core.knowledge.sql import row_rules, without_hidden_rules
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.notes import note, texts
 from knoria_core.query.path import PathAnswer, types_for
+from knoria_core.query.read import answer_read
 from knoria_core.query.sparql import (
     Unreadable,
     aggregates_through_unmapped,
     asked_periods,
     fitted_vocabulary,
     rule_notes,
+    rules_said,
     to_sparql,
     unmapped_namesakes,
 )
@@ -159,10 +161,12 @@ def sparql_path(
                 message=f"실행 실패: {error}"[:500],
                 tokens=tokens,
             )
+        periods = [note(code, **dict(params)) for code, params in expanded.notes]
         return PathAnswer(
             status="answered",
             source=written.sparql,
             sql=shown,
+            read=answer_read(snapshot, shown, [*rules_said(snapshot, expanded.tables), *periods]),
             columns=found.columns,
             column_types=types_for(found.columns, found.types),
             rows=found.rows,
@@ -170,7 +174,7 @@ def sparql_path(
                 *([written.reason] if written.reason else []),
                 *rule_notes(snapshot, expanded.tables),
                 # How its periods were read, as the compiler says it (period.latest, …).
-                *texts([note(code, **dict(params)) for code, params in expanded.notes]),
+                *texts(periods),
                 *(texts([note("answer.catalog_linked")]) if fitted.linked else []),
                 *(texts([note("answer.catalog_trimmed")]) if fitted.dropped else []),
             ],
