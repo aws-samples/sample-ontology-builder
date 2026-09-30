@@ -10,7 +10,8 @@
   z-index: 40;
   top: calc(var(--header-height) + 16px);
   right: 16px;
-  bottom: 16px;
+  /* As tall as what it holds, up to the screen; what is longer scrolls inside. */
+  max-height: calc(100dvh - var(--header-height) - 32px);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -200,6 +201,188 @@
 }
 
 .desk-actions button,
+.desk-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border: 1px solid rgb(var(--shine-rgb) / 12%);
+  border-radius: 10px;
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.desk-actions button:hover,
+.desk-link:hover,
+.desk-next button:hover {
+  background: var(--hover);
+}
+
+.desk-next {
+  display: grid;
+  gap: 6px;
+}
+
+.desk-next p {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.desk-next button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border: 1px solid rgb(var(--teal-rgb) / 30%);
+  border-radius: 12px;
+  background: rgb(var(--teal-rgb) / 6%);
+  color: var(--ink);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.desk-next button svg {
+  flex-shrink: 0;
+  color: var(--link);
+}
+
+.desk-basis {
+  display: grid;
+  gap: 14px;
+}
+
+.desk-basis-path {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+}
+
+.desk-basis-path strong {
+  padding: 1px 9px;
+  border: 1px solid rgb(87 196 216 / 45%);
+  border-radius: var(--radius-pill);
+  color: var(--link);
+  font-family: var(--font-mono);
+  font-weight: 500;
+}
+
+.desk-basis-path strong[data-engine='ontop'] {
+  border-color: rgb(144 133 233 / 55%);
+  color: rgb(190 183 244);
+}
+
+.desk-basis-path strong[data-engine='direct'] {
+  border-color: var(--warning-border);
+  color: var(--warning-ink);
+}
+
+/* How the answer came to be: one strand down from what was asked to what came out, a
+   node for each step, lit in turn. */
+.desk-strand {
+  position: relative;
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 0 0 0 22px;
+  list-style: none;
+}
+
+.desk-strand::before {
+  content: '';
+  position: absolute;
+  top: 8px;
+  bottom: 10px;
+  left: 5px;
+  width: 1.5px;
+  background: linear-gradient(rgb(87 196 216 / 20%), rgb(87 196 216 / 70%));
+  animation: strand-grow 900ms var(--ease-out) both;
+  transform-origin: top;
+}
+
+@keyframes strand-grow {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+.desk-strand > li {
+  position: relative;
+  display: grid;
+  gap: 5px;
+  animation: strand-in 380ms var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 90ms);
+}
+
+@keyframes strand-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+.desk-strand-node {
+  position: absolute;
+  top: 3px;
+  left: -21px;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid rgb(87 196 216 / 80%);
+  border-radius: 50%;
+  background: rgb(var(--surface-rgb));
+}
+
+.desk-strand-result .desk-strand-node {
+  background: radial-gradient(circle, rgb(217 243 246), rgb(87 196 216) 70%);
+  box-shadow: 0 0 12px rgb(87 196 216 / 60%);
+}
+
+.desk-strand-title {
+  color: var(--muted);
+  font-size: var(--text-2xs);
+}
+
+.desk-strand-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.desk-strand-values span {
+  padding: 2px 9px;
+  border-radius: var(--radius-sm);
+  background: rgb(var(--shine-rgb) / 6%);
+  color: var(--ink);
+  font-size: var(--text-xs);
+}
+
+.desk-strand-values strong {
+  color: var(--ink);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.desk-flow {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 1px solid rgb(var(--glass-edge-rgb) / 14%);
+  border-radius: var(--radius-pill);
+  color: var(--ink);
+  font-size: var(--text-xs);
+}
+
+.desk-flow:hover,
+.desk-flow:focus-visible {
+  background: rgb(var(--glass-edge-rgb) / 7%);
+}
+
 .desk-link {
   display: inline-flex;
   align-items: center;

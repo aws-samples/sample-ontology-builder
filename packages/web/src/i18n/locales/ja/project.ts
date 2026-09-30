@@ -342,7 +342,11 @@ export default {
       rules: '除外したもの',
       noSpec:
         'この回答は QuerySpec を使わず別の経路で答えました。根拠は回答カードの SQL にあります。',
-      openFlow: '根拠の流れを見る',
+      openFlow: '根拠の流れを詳しく見る',
+      strand: 'この回答ができた道筋',
+      path: '経路',
+      result: '結果',
+      resultRows: '{{rows}} 行 × {{columns}} 列',
       openGraph: 'ナレッジグラフで見る',
     },
   },

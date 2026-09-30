@@ -358,7 +358,11 @@ export default {
       rules: 'Left out',
       noSpec:
         'Another path answered this without a QuerySpec; its basis is the SQL on the answer card.',
-      openFlow: 'See how it was made',
+      openFlow: 'See the basis in detail',
+      strand: 'How this answer came to be',
+      path: 'Path',
+      result: 'Result',
+      resultRows: '{{rows}} rows × {{columns}} columns',
       openGraph: 'Open in the knowledge graph',
     },
   },
