@@ -123,11 +123,32 @@ _MOST_REPLIES = 6
 LOCAL_ZONE = ZoneInfo("Asia/Seoul")
 
 
+def history_of(turns: list[Question], question: Question) -> list[dict[str, str]]:
+    """The conversation's turns before `question` it is read in the light of, the last
+    four answered or clarified: a turn that says nothing is left out, since the model
+    refuses a request holding an empty text block."""
+    return [
+        turn
+        for q in turns
+        if q.asked_at < question.asked_at and q.status in {"answered", "clarified"}
+        for turn in [{"question": q.question, "summary": _summary(q)}]
+        if turn["summary"].strip() and turn["question"].strip()
+    ][-4:]
+
+
 def _summary(question: Question) -> str:
     """What an earlier turn answered, for reading the next question in its light."""
     found = question.answer
     if found is None or found.spec is None:
-        return found.message if found else question.error
+        # A turn with no spec (a later path's answer, a clarified one): its words, else what
+        # it showed; "" when it said nothing, and the turn is left out (_earlier).
+        said = (found.message if found else question.error).strip()
+        if said or found is None:
+            return said
+        shown = (
+            f"답: 컬럼 {', '.join(found.columns)} / {len(found.rows)}행" if found.columns else ""
+        )
+        return shown
     spec = found.spec
     parts = [
         "측정: " + ", ".join(m.label for m in spec.measures),
@@ -303,11 +324,10 @@ class QuestionRunner:
                 added = self.learn(snapshot, found)
             else:
                 applied = KnowledgeAdded(term=found.term, meaning=found.meaning)
-        earlier = [
-            {"question": q.question, "summary": _summary(q)}
-            for q in self.questions.in_conversation(question.project_id, question.conversation_id)
-            if q.asked_at < question.asked_at and q.status in {"answered", "clarified"}
-        ][-4:]
+        earlier = history_of(
+            self.questions.in_conversation(question.project_id, question.conversation_id),
+            question,
+        )
         scope = self.scopes(question.project_id, question.asked_by)
 
         # The path now trying and its step, for the person watching the question run.
