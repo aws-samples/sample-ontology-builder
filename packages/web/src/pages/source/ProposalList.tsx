@@ -100,10 +100,12 @@ function Card({
   proposal,
   metrics,
   onFocus,
+  compact,
 }: {
   proposal: Proposal;
   metrics: MetricKnowledge[];
   onFocus: Go;
+  compact: boolean;
 }) {
   const { t } = useTranslation('knowledge');
   switch (proposal.kind) {
@@ -120,7 +122,7 @@ function Card({
           accept={t('lists.acceptProposal')}
           reject={t('lists.keepDefinition')}
         >
-          <ProposalDiff metric={metric} table={table} metrics={metrics} />
+          <ProposalDiff metric={metric} table={table} metrics={metrics} compact={compact} />
         </ProposalCard>
       );
     }
@@ -229,12 +231,15 @@ export function Proposals({
   proposals,
   metrics,
   onFocus,
+  compact = false,
 }: {
   projectId: string;
   proposals: Proposal[];
   /** Every metric, for the ones a ratio is divided by. */
   metrics: MetricKnowledge[];
   onFocus: Go;
+  /** Each card a few lines, its answers beside it: for reviewing many in a row. */
+  compact?: boolean;
 }) {
   const { t } = useTranslation('knowledge');
   if (!proposals.length) {
@@ -255,7 +260,13 @@ export function Proposals({
       <p className="inspector-note">{t('lists.proposalsNote')}</p>
       <ul className="item-list">
         {proposals.map((p) => (
-          <Card key={proposalKey(p)} proposal={p} metrics={metrics} onFocus={onFocus} />
+          <Card
+            key={proposalKey(p)}
+            proposal={p}
+            metrics={metrics}
+            onFocus={onFocus}
+            compact={compact}
+          />
         ))}
       </ul>
     </>
