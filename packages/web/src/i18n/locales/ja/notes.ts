@@ -173,7 +173,7 @@ export default {
       '{{column}}の日付形式を測っていないため、YYYY-MM-DDとYYYYMMDDの両方で読みました。',
   },
   answer: {
-    retried: '最初の解釈が失敗したため、解釈し直しました。',
+    retried: '最初の解釈が失敗したため、解釈し直しました: {{reason}}',
     retried_unreadable: '最初の解釈が形式に合わなかったため、解釈し直しました。',
     retried_compile: '最初の解釈をクエリにできなかったため、解釈し直しました。',
     retried_run: '最初のクエリが実行できなかったため、解釈し直しました。',

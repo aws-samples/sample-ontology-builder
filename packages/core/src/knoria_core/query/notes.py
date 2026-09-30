@@ -223,8 +223,9 @@ _KO = {
         "{table}에 {column} 값이 있는 행이 없어 기준 시점을 찾지 못했습니다. 다른 기준 날짜로 "
         "다시 답하세요."
     ),
-    # An answer stored before the reason was said by its kind: its reason not shown.
-    "answer.retried": "첫 해석이 실패해 다시 해석했습니다.",
+    # Stored before the reason was said by its kind (answer.retried_<kind>): read as it
+    # was stored (a release before writes and reads it), never written now.
+    "answer.retried": "첫 해석이 실패해 다시 해석했습니다: {reason}",
     "answer.retried_unreadable": "첫 해석이 형식에 맞지 않아 다시 해석했습니다.",
     "answer.retried_compile": "첫 해석을 쿼리로 만들 수 없어 다시 해석했습니다.",
     "answer.retried_run": "첫 쿼리가 실행되지 않아 다시 해석했습니다.",

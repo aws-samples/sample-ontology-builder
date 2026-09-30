@@ -189,7 +189,7 @@ export default {
       '{{column}}의 날짜 형식을 재지 않아 YYYY-MM-DD와 YYYYMMDD 두 형식으로 읽었습니다.',
   },
   answer: {
-    retried: '첫 해석이 실패해 다시 해석했습니다.',
+    retried: '첫 해석이 실패해 다시 해석했습니다: {{reason}}',
     retried_unreadable: '첫 해석이 형식에 맞지 않아 다시 해석했습니다.',
     retried_compile: '첫 해석을 쿼리로 만들 수 없어 다시 해석했습니다.',
     retried_run: '첫 쿼리가 실행되지 않아 다시 해석했습니다.',
