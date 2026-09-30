@@ -7,6 +7,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from knoria_core.bedrock import tokens_of
 from knoria_core.knowledge.model import MODEL, KnowledgeSnapshot
 from knoria_core.knowledge.semantics import namesake_counts
 from knoria_core.query.context import converse_within
@@ -403,11 +404,7 @@ def to_spec(
         inferenceConfig={"maxTokens": 4000},
     )
     usage = response.get("usage", {})
-    tokens = {
-        "input": usage.get("inputTokens", 0),
-        "cached": usage.get("cacheReadInputTokens", 0),
-        "output": usage.get("outputTokens", 0),
-    }
+    tokens = tokens_of(usage)
     blocks = response["output"]["message"]["content"]
     tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
     if tool is None:

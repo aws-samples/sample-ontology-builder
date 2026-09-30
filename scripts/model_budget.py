@@ -20,10 +20,10 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+# Dollars a million tokens: the one table (knoria_core.bedrock.PRICES).
+from knoria_core.bedrock import PRICES
 from knoria_core.query.context import estimated_tokens, prompt_text
 
-# Dollars a million tokens: the Sonnet-class list prices, as the reports use them.
-PRICES = {"input": 3.0, "write": 3.75, "read": 0.30, "output": 15.0}
 # How long a written prefix is read from the cache (Bedrock's default).
 CACHE_S = 300
 

@@ -23,6 +23,7 @@
     uv run python scripts/knoria_ops.py golden-capture <project_id>... --out <capture.jsonl>
     uv run python scripts/knoria_ops.py document <project_id> <file> [--by <sub>]
     uv run python scripts/knoria_ops.py csp-reports [--hours 24]   # read-only: Logs Insights
+    uv run python scripts/knoria_ops.py cost [--days 7]   # read-only: questions' spend by day
     uv run python scripts/knoria_ops.py shadow-report [--hours 24] # read-only: plan beside phase 1
     uv run python scripts/knoria_ops.py leftovers [--out docs/local/deletion-dryrun-<date>.txt]
     uv run python scripts/knoria_ops.py delete-leftovers --from <dry-run .txt|.json> [--confirm]
@@ -445,6 +446,8 @@ def main() -> None:
     differ.add_argument("after", type=int)
     shadow = commands.add_parser("shadow-report")
     shadow.add_argument("--hours", type=float, default=24)
+    cost = commands.add_parser("cost")
+    cost.add_argument("--days", type=int, default=7)
     csp = commands.add_parser("csp-reports")
     csp.add_argument("--hours", type=float, default=24)
     csp.add_argument("--top", type=int, default=15)
@@ -510,6 +513,23 @@ def main() -> None:
         ):
             raw += [e["message"] for e in page["events"]]
         print("\n".join(shadow_summary(shadow_entries(raw))))
+        return
+
+    if args.command == "cost":
+        # What questions cost (the worker's Knoria metrics, cost_metrics.py): no alarm
+        # reads them, this does. Dollars at knoria_core.bedrock.PRICES, list prices.
+        from knoria_api.cost_metrics import spend
+
+        cost_days = spend(args.days, boto3.client("cloudwatch"))
+        print(f"{'day':10}  {'path':10} {'questions':>9} {'usd':>9} {'cache written':>14}")
+        for spent in cost_days:
+            print(
+                f"{spent.day:10}  {spent.engine:10} {spent.questions:>9}"
+                f" {spent.usd:>9.2f} {spent.written:>14,}"
+            )
+        cost_usd = sum(d.usd for d in cost_days)
+        cost_questions = sum(d.questions for d in cost_days)
+        print(f"{cost_questions} questions, ${cost_usd:.2f} in the last {args.days} days")
         return
 
     if args.command == "csp-reports":
