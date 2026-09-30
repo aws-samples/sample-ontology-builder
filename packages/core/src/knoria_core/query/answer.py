@@ -38,7 +38,7 @@ log = logging.getLogger(__name__)
 
 class Answer(BaseModel):
     question: str
-    status: str  # answered | needs_clarification | not_answerable | failed | chat
+    status: str  # answered | needs_clarification | not_answerable | failed | chat | split
     spec: QuerySpec | None = None
     # The path that wrote the SQL: the QuerySpec, compiled to SQL here; or a later path.
     engine: str = "queryspec"
@@ -60,6 +60,8 @@ class Answer(BaseModel):
     knowledge_version: int
     # Asked back: a word the knowledge does not know, with candidates to choose from.
     clarification: Clarification | None = None
+    # Split (status split): the independent questions it asks, each answered on its own.
+    parts: list[str] = []
     elapsed_ms: dict[str, int] = {}
     tokens: dict[str, int] = {}
     scanned_bytes: int = 0
@@ -179,6 +181,39 @@ def _name_label(label: str) -> str:
     return f"{label.removesuffix('코드').strip() or label} 이름"
 
 
+# At most this many independent questions are answered from one: more are asked back.
+MOST_PARTS = 4
+
+
+def _split(result: Answer, parts: list[str], split: bool) -> Answer:
+    """A question asking independent computations: split in its parts (status split),
+    each asked on its own by the runner; more than MOST_PARTS asked back to be narrowed;
+    a part that splits again (`split` false) not answered, its parts named. Neither is a
+    fall-through: a later path would answer one of them, or all under one label."""
+    listed = " / ".join(parts)
+    if not split:
+        said = f"이 질문은 다시 여러 계산으로 나뉩니다: {listed}. 하나씩 물어 주세요."
+        return result.model_copy(update={"status": "not_answerable", "message": said})
+    if len(parts) > MOST_PARTS:
+        asked = Clarification(
+            kind="choice",
+            term=result.question,
+            question=(
+                f"한 번에 {MOST_PARTS}가지까지 나눠 답합니다. 먼저 알고 싶은 것을 "
+                f"{MOST_PARTS}가지 이하로 물어 주세요: {listed}"
+            ),
+        )
+        return result.model_copy(
+            update={
+                "status": "needs_clarification",
+                "clarification": asked,
+                "message": asked.question,
+            }
+        )
+    said = f"{len(parts)}개의 질문으로 나눠 답합니다: {listed}"
+    return result.model_copy(update={"status": "split", "parts": parts, "message": said})
+
+
 def _by_spec(
     question: str,
     snapshot: KnowledgeSnapshot,
@@ -193,6 +228,7 @@ def _by_spec(
     check: bool,
     on_step: Callable[[str], None],
     plan: PlanUse = OFF,
+    split: bool = True,
 ) -> tuple[Answer, Fallthrough | None]:
     """The QuerySpec path, and why a later path should try when it did not answer."""
     result = Answer(
@@ -249,6 +285,8 @@ def _by_spec(
         if not spec.answerable and spec.chat.strip() and not spec.clarify:
             # Not a question about the data (a greeting): replied to, no path after tries.
             return result.model_copy(update={"status": "chat", "message": plain(spec.chat)}), None
+        if not spec.answerable and len(spec.parts) >= 2:
+            return _split(result, spec.parts, split), None
         if not spec.answerable and spec.clarify:
             asked = result.model_copy(
                 update={
@@ -542,6 +580,7 @@ def answer(
     engine: SpecEngine | None = None,
     plan: PlanUse = OFF,
     start_by: float | None = None,
+    split: bool = True,
 ) -> Answer:
     """`run_sql(base_table, sql)` runs where the base table's source lives. `answered`:
     what the user already said about this question's words when it asked back.
@@ -559,7 +598,9 @@ def answer(
     doubted again. `plan`: the plan compiler beside phase 1 (plan/shadow.py): compiled
     and logged, and answering the shapes it switches. `start_by` (time.monotonic()): a
     later path not started by then is not started (question.out_of_time), so the question
-    ends inside the worker's time with the reasons it has.
+    ends inside the worker's time with the reasons it has. A question asking independent
+    computations is split (status split, `parts`), each asked on its own by the runner;
+    `split` false (a part being answered) does not split it again.
     """
     step = on_step or (lambda _: None)
     if on_path:
@@ -577,6 +618,7 @@ def answer(
         check=check,
         on_step=step,
         plan=plan,
+        split=split,
     )
     if fell is None or not goes_on(fell) or not later:
         return first.model_copy(update={"fallthrough": [fell] if fell else []})

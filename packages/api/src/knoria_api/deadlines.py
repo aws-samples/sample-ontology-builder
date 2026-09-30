@@ -30,6 +30,7 @@ from knoria_api.analysis_store import AnalysisRun
 from knoria_api.question_store import Question
 from knoria_api.source_store import CsvConfig, Source
 from knoria_core.documents.model import Document
+from knoria_core.query.answer import MOST_PARTS
 
 # The platform's limits, as the infra sets them (infra test: stacks.test.ts).
 WORKER_TIMEOUT_SECONDS = 900  # the AnalysisWorker Lambda: questions and comparisons
@@ -37,6 +38,13 @@ API_TIMEOUT_SECONDS = 29  # the API Lambda: a request, as a knowledge change's d
 PIPELINE_TIMEOUT_SECONDS = 7200  # every state machine: analysis, CSV import, documents
 
 QUESTION_DEADLINE = timedelta(seconds=WORKER_TIMEOUT_SECONDS) + timedelta(minutes=1)
+# A split question's parts answered at once, at most: one question asks the model no more
+# at a time than this many questions would. Each part is its own worker run, and one
+# waiting its turn is started when the part PARTS_AT_ONCE before it ends.
+PARTS_AT_ONCE = 2
+# A part not yet handed to a run waits, from its question's asking, for its question's
+# run and each turn of the parts before it: its deadline is that many runs and its own.
+PART_WAITING_DEADLINE = QUESTION_DEADLINE * (2 + (MOST_PARTS - 1) // PARTS_AT_ONCE)
 PIPELINE_DEADLINE = timedelta(seconds=PIPELINE_TIMEOUT_SECONDS) + timedelta(minutes=10)
 # A document's upload URL lasts an hour (documents.URL_TTL_S).
 UPLOAD_DEADLINE = timedelta(hours=1) + timedelta(minutes=10)
@@ -56,7 +64,9 @@ def _past(since: datetime, deadline: timedelta, now: datetime) -> bool:
 def question(found: Question, now: datetime) -> Question:
     """The question, and its comparison through the other engine, failed when past."""
     since = found.started_at or found.asked_at
-    if found.status == "running" and _past(since, QUESTION_DEADLINE, now):
+    waiting = found.parent_id and found.started_at is None  # a part not yet handed on
+    deadline = PART_WAITING_DEADLINE if waiting else QUESTION_DEADLINE
+    if found.status == "running" and _past(since, deadline, now):
         found = found.model_copy(
             update={"status": "failed", "error": DEADLINE_PASSED, "stage": "", "step": ""}
         )

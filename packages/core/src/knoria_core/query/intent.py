@@ -182,6 +182,12 @@ Rules:
 - When you tie a word to the catalog by your own reading, not through `terms` or an
   exact label or synonym, answer and list it in `assumed_terms`: the user confirms it
   once, and it becomes a term.
+- A question asking two or more independent computations (a before-and-after
+  comparison and a breakdown by something else; figures over different periods or
+  different groupings) is not one spec: set answerable=false and write each one in
+  `parts` as a question that reads alone, carrying the question's period, subjects and
+  conditions in the question's own words. Figures of one shape (the same breakdown, the
+  same period, a ratio of two) are one spec, never parts.
 - If the question cannot be answered from this catalog for another reason, set
   answerable=false and explain in Korean what is missing. When the data is there but
   these fields cannot say the calculation, name its shape in `unsupported` in a few

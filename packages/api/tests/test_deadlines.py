@@ -108,6 +108,22 @@ def test_a_question_fails_past_its_deadline_from_when_the_worker_began_it():
     assert deadlines.question(begun, NOW).status == "running"
 
 
+def test_a_part_waiting_its_turn_fails_only_past_its_question_s_run_and_the_turns_before():
+    """A part not yet handed to a run is asked at its question's time and waits for its
+    question's run and the parts before it: read at a question's deadline it is still
+    waiting; handed on, its deadline counts from then."""
+    waits = deadlines.PART_WAITING_DEADLINE
+    assert waits == QUESTION_DEADLINE * 3  # its question's run, one turn before, its own
+    waiting = question(QUESTION_DEADLINE * 2, parent_id="question-0")
+    assert deadlines.question(waiting, NOW).status == "running"
+    past = deadlines.question(question(waits + SECOND, parent_id="question-0"), NOW)
+    assert (past.status, past.error) == ("failed", DEADLINE_PASSED)
+    handed = question(QUESTION_DEADLINE * 2, parent_id="q0", started_at=NOW - QUESTION_DEADLINE)
+    assert deadlines.question(handed, NOW).status == "running"
+    late = handed.model_copy(update={"started_at": NOW - QUESTION_DEADLINE - SECOND})
+    assert deadlines.question(late, NOW).status == "failed"
+
+
 @pytest.mark.parametrize("status", ["answered", "failed", "needs_clarification", "chat"])
 def test_a_question_that_ended_is_as_it_ended(status):
     ended = question(QUESTION_DEADLINE * 10).model_copy(update={"status": status})
