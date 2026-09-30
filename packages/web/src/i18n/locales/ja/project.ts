@@ -103,6 +103,7 @@ export default {
       empty: '数値がすべて空',
       intent: '解釈に失敗',
       failed: '失敗',
+      sparql: { construct_missing: '行どうしを比べる計算がSPARQLにない' },
     },
   },
   passedOn: {

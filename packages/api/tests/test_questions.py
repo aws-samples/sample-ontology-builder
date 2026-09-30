@@ -1866,3 +1866,75 @@ def test_an_evaluation_reads_each_answer_by_type_too_and_lists_what_that_turns(
     why = "gold column 1 (n): no answer column holds its values"
     assert report.flipped_v2 == [{"id": "a", "path": "direct", "v1": "True", "why": why}]
     assert (report.matched_v2, report.direct_matched_v2) == (1, 0)
+
+
+def test_an_evaluation_passes_on_a_later_path_s_sparql_that_cannot_compute_the_asked_figure():
+    """As the cascade does: the QuerySpec read a top three per group, and the SPARQL
+    ranks nothing; the path is scored as not answering, not as a wrong answer."""
+    from knoria_api.evaluation import EvalCase, _engine_case
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.query.path import PathAnswer
+    from knoria_core.query.spec import Dimension, Measure, QuerySpec, TopPerGroup
+
+    asked = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="t.p", column="amt", aggregation="sum", label="금액")],
+        dimensions=[Dimension(table="t.p", column="game", label="게임")],
+        top_per_group=TopPerGroup(dimension=0, n=3),
+    )
+    sparql = "SELECT ?g (SUM(?a) AS ?s) WHERE { ?x <urn:x:g> ?g . ?x <urn:x:a> ?a } GROUP BY ?g"
+    got = PathAnswer(status="answered", source=sparql, columns=["g", "s"], rows=[["a", "1"]])
+    case = EvalCase(id="c", question="게임별 상위 3개")
+    gold = QueryResult(["g", "s"], [["a", "1"]], 0)
+    found = _engine_case(lambda *_: got, case, None, gold, lambda _: None, asked)
+    assert found.status == "not_answerable" and "sparql.construct_missing" in found.message
+    plain = _engine_case(lambda *_: got, case, None, gold, None, None)
+    assert plain.status == "answered"
+
+
+# The fake warehouse answers every query with `source_queries.result`: its columns name
+# the gold's.
+GAMES_GOLD = (
+    "SELECT guid AS game_id, guid AS game_name, count(*) AS n FROM game_dw.sales_txn GROUP BY 1"
+)
+
+
+def test_an_evaluation_reads_a_key_s_alternatives_a_name_one_to_one_with_its_code(
+    app, client, project_id, as_user, model, source_queries
+):
+    from knoria_api.evaluation import EvalCase, evaluate
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.query.path import PathAnswer
+
+    client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "DW", "config": CONFIG},
+        headers=as_user("alice"),
+    )
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "건수"}]}
+    source_queries.result = QueryResult(
+        ["game_id", "game_name", "n"],
+        [["1", "Alpha", "10"], ["2", "Beta", "20"]],
+        0,
+        types=("bigint", "varchar", "bigint"),
+    )
+    by_name = PathAnswer(
+        status="answered",
+        columns=["게임", "건수"],
+        rows=[["Alpha", "10"], ["Beta", "20"]],
+        column_types=["varchar", "bigint"],
+    )
+    cases = [
+        EvalCase(
+            id=i,
+            question="게임별 결제 건수",
+            gold_sql=GAMES_GOLD,
+            key_alternatives=keys,
+        )
+        for i, keys in (("keyed", [["game_id", "game_name"]]), ("plain", []))
+    ]
+    report = evaluate(
+        app.state.question_starter._runner, project_id, cases, workers=1, direct=lambda *_: by_name
+    )
+    found = {c.id: c.direct.match_v2 for c in report.cases}
+    assert found == {"keyed": True, "plain": False}

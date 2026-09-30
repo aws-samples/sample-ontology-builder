@@ -3043,3 +3043,34 @@ def test_every_column_the_vocabulary_names_is_shown_whatever_its_role():
     properties = {p["property"].rsplit("/", 1)[1] for p in shown["columns"]}
     assert "exclude_rows" not in shown
     assert named <= properties
+
+
+def test_a_later_path_s_sparql_that_relates_no_rows_is_not_taken_for_a_running_total():
+    """The spec asks a running total and falls through; Ontop's SPARQL sums each month
+    twice under the running total's label: another figure, refused with its code, and the
+    question goes on to the next path."""
+    from knoria_core.query.spec import Derived
+
+    running = by_country(
+        measures=[
+            Measure(metric="dw.sales.nothing", label="매출"),
+            Measure(label="누적 매출", derive=Derived(op="running_total", of=0)),
+        ]
+    )
+    plain = (
+        "SELECT ?m (SUM(?a) AS ?s) (SUM(?a) AS ?r)"
+        " WHERE { ?x <urn:x:d> ?m . ?x <urn:x:a> ?a } GROUP BY ?m"
+    )
+    by_ontop = PathAnswer(
+        status="answered", source=plain, sql="SELECT 1", columns=["월"], rows=[["7"]]
+    )
+    direct = PathAnswer(status="answered", sql="SELECT 2", columns=["월"], rows=[["8"]])
+    result = ask(
+        FakeModel(running.model_dump(mode="json")),
+        lambda *_: result_rows(),
+        [Path("ontop", lambda *_: by_ontop), Path("direct", lambda *_: direct)],
+    )
+    assert (result.engine, result.rows) == ("direct", [["8"]])
+    refused = [f for f in result.fallthrough if f.engine == "ontop"]
+    assert [f.kind for f in refused] == ["sparql.construct_missing"]
+    assert "누적 합계" in refused[0].reason

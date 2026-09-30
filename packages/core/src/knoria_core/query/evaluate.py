@@ -107,7 +107,8 @@ _TIMESTAMP = re.compile(r"(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.(\d+))?
 class Kind:
     """How a column's values compare: int exactly, decimal at its scale, float within the
     tolerance, date as a day, timestamp as an instant, text exactly; day_or_month (a DATE
-    against text) as the day, a month read as its first day. `inferred`: from
+    against text) as the day, a month read as its first day; day_or_instant (a DATE against
+    a TIMESTAMP) as the day when the time is midnight, else as the instant. `inferred`: from
     the values, the engine did not say."""
 
     name: str
@@ -178,7 +179,12 @@ def _key(kind: Kind, value: str | None) -> object:
             return "-".join(match.groups())
         if match := _MONTH.fullmatch(text):
             return f"{match[1]}-{match[2]}-01"
-        return ("text", text)
+        # A time after midnight is the instant, which no day or month written as text is.
+        return _key(Kind("timestamp"), text) if _TIMESTAMP.fullmatch(text) else ("text", text)
+    if kind.name == "day_or_instant":
+        if match := _DAY.fullmatch(text):
+            return "-".join(match.groups())
+        kind = Kind("timestamp")
     if kind.name == "timestamp":
         match = _TIMESTAMP.fullmatch(text)
         if not match:
@@ -212,9 +218,14 @@ def _compatible(gold: Kind, answer: Kind) -> Kind | None:
         if "float" in (gold.name, answer.name):
             return Kind("float", inferred=gold.inferred or answer.inferred)
         return gold
-    if {gold.name, answer.name} == {"date", "text"}:
-        # A DATE beside text: a day written as text is that day, a month (2026-07) the
-        # first day of it, which a monthly bucket is keyed by as a DATE.
+    if {gold.name, answer.name} == {"date", "timestamp"}:
+        # A DATE beside a TIMESTAMP: a day is that day at midnight (a month keyed by
+        # DATE_TRUNC over a timestamp against the same over a date).
+        return Kind("day_or_instant", inferred=gold.inferred or answer.inferred)
+    if {gold.name, answer.name} in ({"date", "text"}, {"timestamp", "text"}):
+        # A DATE or a TIMESTAMP beside text: a day written as text is that day (a
+        # timestamp at its midnight), a month (2026-07) the first day of it, which a
+        # monthly bucket is keyed by.
         return Kind("day_or_month", inferred=gold.inferred or answer.inferred)
     if {gold.name, answer.name} <= {"date", "timestamp", "text"}:
         return gold if gold.name == answer.name else Kind("text", inferred=True)
@@ -289,7 +300,59 @@ def _contains(pool: list[tuple], rows: list[tuple], kinds: list[Kind]) -> bool:
     return True
 
 
+def _one_to_one(rows: list[list[str | None]], code: int, name: int) -> bool:
+    """Whether a name column names one code and a code one name, in these rows."""
+    pairs = {(row[code], row[name]) for row in rows}
+    return len(pairs) == len({c for c, _ in pairs}) == len({n for _, n in pairs})
+
+
+def _project(result: QueryResult, keep: list[int], width: int) -> QueryResult:
+    """`result`'s columns `keep`, and every column past the gold's `width` (a tie query's
+    rank and places before)."""
+    columns = [*keep, *range(width, len(result.rows[0]) if result.rows else width)]
+    return QueryResult(
+        [result.columns[i] for i in keep if i < len(result.columns)],
+        [[row[i] for i in columns] for row in result.rows],
+        result.scanned_bytes,
+        types=tuple(result.types[i] for i in keep) if len(result.types) == width else (),
+    )
+
+
 def compare_results(
+    gold: QueryResult,
+    answer: QueryResult,
+    *,
+    ordered: bool = False,
+    ties: QueryResult | None = None,
+    alternatives: list[list[int]] | None = None,
+) -> Verdict:
+    """`alternatives`: groups of the gold's columns that key one entity, its code first
+    and then its names. The answer holds one of each group: the code, or a name that is
+    one to one with the code in the gold's rows (a name two codes share would merge
+    them). Without them every gold column is wanted."""
+    if alternatives:
+        width = len(gold.rows[0]) if gold.rows else len(gold.types)
+        grouped = {i for group in alternatives for i in group}
+        choices = [
+            [group[0], *(n for n in group[1:] if _one_to_one(gold.rows, group[0], n))]
+            for group in alternatives
+        ]
+        verdict = Verdict(False, "no key of the gold's is held")
+        for picked in product(*choices):
+            keep = sorted({*(i for i in range(width) if i not in grouped), *picked})
+            verdict = _compare(
+                _project(gold, keep, width),
+                answer,
+                ordered=ordered,
+                ties=_project(ties, keep, width) if ties is not None else None,
+            )
+            if verdict.match:
+                return verdict
+        return verdict
+    return _compare(gold, answer, ordered=ordered, ties=ties)
+
+
+def _compare(
     gold: QueryResult,
     answer: QueryResult,
     *,

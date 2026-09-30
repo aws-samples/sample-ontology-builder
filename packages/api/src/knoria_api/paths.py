@@ -17,12 +17,17 @@ from knoria_core.query.evaluate import NotReadOnly, read_only_tables
 from knoria_core.query.notes import note, texts
 from knoria_core.query.path import PathAnswer, types_for
 from knoria_core.query.sparql import (
+    PROJECTION_DROPPED,
+    UNGROUPED,
     Unreadable,
     aggregates_through_unmapped,
     asked_periods,
+    dropped_projection,
     fitted_vocabulary,
+    named_keys,
     rule_notes,
     to_sparql,
+    ungrouped,
     unmapped_namesakes,
 )
 
@@ -76,17 +81,31 @@ def sparql_path(
         written, tokens = to_sparql(question, snapshot, client, model_id, today, fitted=fitted)
         if not written.answerable:
             return PathAnswer(status="not_answerable", message=written.reason, tokens=tokens)
+        # A key the SELECT writes out again is read by its name, as SPARQL 1.1 asks.
+        written = written.model_copy(update={"sparql": named_keys(written.sparql)})
         try:
             namesakes = unmapped_namesakes(snapshot, written.sparql)
             through = aggregates_through_unmapped(snapshot, written.sparql)
             # What it asks of each dated table's days: the partitions each is read on.
             asked = asked_periods(snapshot, written.sparql)
+            loose = ungrouped(written.sparql)
         except Unreadable as error:
             # Which figure it computes cannot be told: not answered here, passed on.
             return PathAnswer(
                 status="not_answerable",
                 source=written.sparql,
                 message=f"SPARQL이 계산하는 지표를 읽지 못했습니다: {error}"[:500],
+                tokens=tokens,
+            )
+        if loose:
+            # Not SPARQL 1.1, and Ontop fails on it: passed on before it is asked.
+            return PathAnswer(
+                status="not_answerable",
+                source=written.sparql,
+                message=(
+                    f"[{UNGROUPED}] {', '.join('?' + v for v in loose)}: GROUP BY가 두지 않는 "
+                    "값을 SELECT가 읽습니다(묶는 식은 GROUP BY (식 AS ?v)로 이름 붙여야 합니다)."
+                ),
                 tokens=tokens,
             )
         if through:
@@ -123,6 +142,19 @@ def sparql_path(
             # Proved empty from the mapping before any data is read: a query that asks
             # what the graph cannot hold, not an answer of no rows. Passed on.
             return _proved_empty(written.sparql, tokens)
+        if dropped_projection(written.sparql, sql):
+            # A variable lost in translation (a breakdown's key with its GROUP BY): the
+            # rows would be another figure's. Passed on before it runs.
+            return PathAnswer(
+                status="not_answerable",
+                source=written.sparql,
+                sql=sql,
+                message=(
+                    f"[{PROJECTION_DROPPED}] Ontop의 SQL이 SPARQL이 고른 값보다 적은 "
+                    "컬럼을 돌려줍니다: 묶는 기준이 번역에서 빠졌습니다."
+                ),
+                tokens=tokens,
+            )
         try:
             # Ontop's SQL reads the mapping's relations: each is its table's rows view, the
             # rows its rules keep (knowledge/ontop_rows.py).

@@ -21,7 +21,7 @@ import re
 import threading
 from collections.abc import Iterable, Iterator
 from datetime import date
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field
 from rdflib import RDF, Literal, URIRef, Variable
@@ -39,6 +39,9 @@ from knoria_core.query.context import converse_within
 from knoria_core.query.notes import Note, note, texts
 from knoria_core.query.trim import TRIM_ORDER, Fitted, fit
 from knoria_core.untrusted import BLOCK
+
+if TYPE_CHECKING:
+    from knoria_core.query.spec import QuerySpec
 
 SYSTEM = f"""You translate a business question into one SPARQL 1.1 SELECT query over a
 virtual knowledge graph of a data warehouse. Answer only through the `record_sparql` tool.
@@ -67,7 +70,15 @@ Rules:
 - Periods: resolve relative dates against the newest data date, not today.
 - Rows no figure counts (the knowledge's exclusion rules) are not in the graph: never
   filter them out yourself.
-- A ratio (one figure per another) is one expression over two aggregates.
+- A ratio (one figure per another) is one expression over two aggregates, divided as
+  they are: never multiplied by 1.0 or cast first.
+- Group by a computed value as GROUP BY (expression AS ?name), and SELECT ?name. Every
+  variable the SELECT reads outside an aggregate is a GROUP BY key; with aggregates and
+  no key, the SELECT reads aggregates alone.
+- A breakdown is one row per group, never the groups' figures side by side in one row.
+  A number split into ranges is labelled "< a", "a~b" and "≥ c" (the question's edges),
+  a missing value its own group; a split by whether rows exist elsewhere is "있음" and
+  "없음".
   No metric for what is asked is no reason to refuse: aggregate the column directly.
 - When one table answers the question as asked (a total over every value of a column
   the question does not narrow), answer from it and state the assumption in `reason`.
@@ -383,6 +394,158 @@ def _variables(node: Any) -> set[Variable]:
 # is one: which the model writes for a count is not what the check turns on).
 _COMPUTED = {"sum": "SUM", "avg": "AVG", "min": "MIN", "max": "MAX"}
 _COUNTS = {"count", "count_distinct"}
+
+
+# The figures of a QuerySpec that relate each row to others: none is an aggregate of a
+# row's own values, so SPARQL (no window functions) writes each as a subquery joined on
+# a comparison of two variables (a running total: the periods up to this one).
+_RELATING = ("running_total", "moving_average", "previous", "change_rate")
+
+
+def missing_constructs(spec: QuerySpec | None, sparql: str) -> list[str]:
+    """What the question, as the QuerySpec read it, asks that relates rows to each other
+    (a running total, a moving average, the previous period's value or a change over it,
+    the top n in each group), when the SPARQL compares no two variables anywhere; and a
+    breakdown the SPARQL answers in one row (no GROUP BY, figures side by side): it
+    cannot compute such a figure, and computes another under its label. Empty when
+    nothing of the kind is asked, or the question was not read. Unreadable when the
+    algebra cannot be read: the check fails closed.
+
+    A coarse first wall: comparing two variables is necessary for such a figure, not
+    sufficient. SPARQL with an unrelated comparison (a date range) that still lacks the
+    running total or the per-group limit passes (backlog: a signature per construct)."""
+    if spec is None:
+        return []
+    wanted = [
+        m.derive.op
+        for m in spec.measures
+        if m.derive is not None
+        and m.derive.op in _RELATING
+        and not (m.derive.op == "change_rate" and m.derive.other is not None)
+    ]
+    wanted += ["period_shift"] if any(m.period_shift for m in spec.measures) else []
+    wanted += ["top_per_group"] if spec.top_per_group is not None else []
+    if not wanted and not spec.dimensions:
+        return []
+    try:
+        algebra = parse(sparql).algebra
+    except Exception as error:  # the parser raises several kinds
+        raise Unreadable(str(error)[:200]) from error
+    relates = any(
+        node.name == "RelationalExpression"
+        and _variables(node.get("expr"))
+        and _variables(node.get("other"))
+        for node in _nodes(algebra)
+    )
+    missing = [] if relates else list(dict.fromkeys(wanted))
+    # A question split by something answered in one row (its figures side by side).
+    outer = next((n for n in _nodes(algebra) if n.name == "AggregateJoin"), None)
+    if spec.dimensions and outer is not None and not (outer.get("p").get("expr") or []):
+        missing.append("breakdown")
+    return missing
+
+
+# How each figure is said when SPARQL did not compute it.
+_SAID = {
+    "running_total": "누적 합계",
+    "moving_average": "이동 평균",
+    "previous": "직전 기간의 값",
+    "change_rate": "직전 대비 증감률",
+    "period_shift": "다른 기간의 같은 값",
+    "top_per_group": "그룹마다 상위 n개",
+    "breakdown": "나눠 본 그룹마다의 행",
+}
+CONSTRUCT_MISSING = "sparql.construct_missing"
+
+
+def construct_refusal(spec: QuerySpec | None, sparql: str) -> str:
+    """Why an answer the SPARQL gave is not the question's (missing_constructs, said),
+    or empty. SPARQL that cannot be read for the check is not taken either."""
+    try:
+        missing = missing_constructs(spec, sparql)
+    except Unreadable as error:
+        return (
+            f"[{CONSTRUCT_MISSING}] SPARQL을 읽지 못해 계산하는 값을 확인하지 못했습니다: {error}"
+        )
+    if not missing:
+        return ""
+    said = ", ".join(_SAID[m] for m in missing)
+    return (
+        f"[{CONSTRUCT_MISSING}] 질문은 {said}을(를) 묻는데 SPARQL은 행끼리 비교하지 않아 "
+        "그 값을 계산하지 않습니다."
+    )
+
+
+UNGROUPED = "sparql.ungrouped"
+PROJECTION_DROPPED = "ontop.projection_dropped"
+
+
+def _algebra(sparql: str) -> Any:
+    try:
+        return parse(sparql).algebra
+    except Exception as error:  # the parser raises several kinds
+        raise Unreadable(str(error)[:200]) from error
+
+
+def ungrouped(sparql: str) -> list[str]:
+    """The variables an aggregate query's SELECT reads that its GROUP BY does not keep:
+    the name of a SELECT expression grouped on (GROUP BY ?m for (SUBSTR(…) AS ?m)), a
+    variable under an expression grouped without a name, a variable beside aggregates
+    and no GROUP BY. SPARQL 1.1 allows none (GROUP BY (expr AS ?v) names the key), and
+    Ontop fails on each."""
+    found = []
+    for node in _nodes(_algebra(sparql)):
+        if node.name != "AggregateJoin":
+            continue
+        group = node.get("p")
+        keys = {v for v in (group.get("expr") or []) if isinstance(v, Variable)}
+        found += [
+            str(a.get("vars"))
+            for a in node.get("A") or []
+            if a.name == "Aggregate_Sample" and a.get("vars") not in keys
+        ]
+    return list(dict.fromkeys(found))
+
+
+_GROUP_BY = re.compile(r"\bGROUP\s+BY\b", re.IGNORECASE)
+_NAMED_KEY = re.compile(r"\((.+?)\s+AS\s+\?(\w+)\s*\)", re.DOTALL)
+
+
+def named_keys(sparql: str) -> str:
+    """The SPARQL with each GROUP BY key the SELECT writes out again read by its name:
+    SELECT (expr AS ?v) beside GROUP BY (expr AS ?v), or beside GROUP BY (expr) (named
+    there too), is SELECT ?v; what SPARQL 1.1 asks, and all Ontop translates. Written
+    exactly alike or left as it was."""
+    at = _GROUP_BY.search(sparql)
+    where = sparql.upper().find("WHERE")
+    if at is None or where < 0 or where > at.start():
+        return sparql
+    head, body, grouped = sparql[:where], sparql[where : at.end()], sparql[at.end() :]
+    for expression, name in _NAMED_KEY.findall(head):
+        written = f"({expression} AS ?{name})"
+        if written in grouped:
+            head = head.replace(written, f"?{name}", 1)
+        elif f"({expression})" in grouped:
+            grouped = grouped.replace(f"({expression})", written, 1)
+            head = head.replace(written, f"?{name}", 1)
+    return head + body + grouped
+
+
+def dropped_projection(sparql: str, sql: str) -> bool:
+    """Whether the SQL Ontop wrote returns fewer columns than the SPARQL projects: a
+    variable lost in translation (a breakdown's key, its GROUP BY with it), so the rows
+    are another figure's. Not said when the SQL's top level is not one SELECT."""
+    import sqlglot
+    from sqlglot import exp
+
+    projected = _algebra(sparql).get("PV") or []
+    try:
+        tree = sqlglot.parse_one(sql, dialect="trino")
+    except sqlglot.errors.ParseError:
+        return False
+    if not isinstance(tree, exp.Select) or any(isinstance(e, exp.Star) for e in tree.expressions):
+        return False
+    return len(tree.expressions) < len(projected)
 
 
 def unmapped_namesakes(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:
