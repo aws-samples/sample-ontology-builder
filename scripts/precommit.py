@@ -17,14 +17,15 @@ import json
 import re
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from prompt_ab import CORE, REPORTS, staged_changes
 
 ROOT = Path(__file__).resolve().parents[1]
-# The binary files a commit may hold, each named: none so far.
-BINARY_ALLOWED: frozenset[str] = frozenset()
+# The binary files a commit may hold: each one path (no folder, no pattern) and why it
+# is binary (a web icon, a font); none so far.
+BINARY_ALLOWED: dict[str, str] = {}
 _PACKED = (".gz", ".tgz", ".zip", ".bz2", ".xz", ".zst", ".7z", ".tar", ".jar", ".whl", ".pkl")
 
 
@@ -111,7 +112,7 @@ def staged_bytes(path: str, root: Path = ROOT) -> bytes:
 def binary_problems(
     paths: list[str],
     read: Callable[[str], bytes],
-    allowed: frozenset[str] = BINARY_ALLOWED,
+    allowed: Mapping[str, str] = BINARY_ALLOWED,
 ) -> list[str]:
     """A line for each staged binary file not in `allowed`: packed by its name, or a NUL
     byte in its first 8 KiB."""
