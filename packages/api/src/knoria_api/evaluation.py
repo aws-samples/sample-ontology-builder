@@ -382,7 +382,9 @@ def _compound(
         return result.model_copy(update={"status": "gold_failed", "message": str(error)[:500]})
     try:
         pins = runner.pin(project_id, snapshot, case.as_of)
-        answer = runner.ask(project_id, case.question, snapshot, pins=pins)
+        answer = runner.ask(
+            project_id, case.question, snapshot, pins=pins, split=runner.split_questions
+        )
         if answer.status != "split":
             return result.model_copy(update={"status": answer.status, "message": answer.message})
         asked = [

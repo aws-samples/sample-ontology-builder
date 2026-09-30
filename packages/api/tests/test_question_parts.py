@@ -56,6 +56,7 @@ def test_a_compound_question_is_split_and_each_part_answered_in_its_conversation
     app, client, as_user
 ):
     app.state.question_runner.model_client = Routed
+    app.state.question_runner.split_questions = True
     project_id = project(client, as_user)
     alice = as_user("alice")
     parent = ask(client, project_id, COMPOUND, alice)
@@ -75,6 +76,7 @@ def test_a_compound_question_is_split_and_each_part_answered_in_its_conversation
 
 def test_each_part_is_read_within_the_askers_scope_as_if_asked_alone(app, client, as_user):
     app.state.question_runner.model_client = Routed
+    app.state.question_runner.split_questions = True
     project_id = project(client, as_user)
     alice, vera = as_user("alice"), as_user("vera")
     app.state.projects.add_member(project_id, "vera", Role.VIEWER)
@@ -110,6 +112,7 @@ def test_an_evaluation_scores_a_compound_case_by_its_parts_and_counts_it_split(
     from knoria_core.analysis.athena import QueryResult
 
     app.state.question_runner.model_client = Routed
+    app.state.question_runner.split_questions = True
     project_id = project(client, as_user)
     source_queries.result = QueryResult(["n"], [["7"]], 0, types=("bigint",))
     gold = EvalPart(gold_sql="SELECT count(*) FROM game_dw.sales_txn")
@@ -150,6 +153,7 @@ def test_a_part_that_names_nothing_the_knowledge_decides_is_asked_back_on_its_ow
             }
 
     app.state.question_runner.model_client = Asking
+    app.state.question_runner.split_questions = True
     project_id = project(client, as_user)
     alice = as_user("alice")
     parent = ask(client, project_id, COMPOUND, alice)
@@ -159,3 +163,17 @@ def test_a_part_that_names_nothing_the_knowledge_decides_is_asked_back_on_its_ow
     ).json()["questions"]
     by_part = {q["question"]: q["status"] for q in listed if q["parent_id"] == parent["id"]}
     assert by_part == {"결제 건수": "answered", ambiguous: "needs_clarification"}
+
+
+def test_with_splitting_off_a_compound_question_is_not_answered_and_its_parts_named(
+    app, client, as_user
+):
+    """Off (the default until the release before reads a split question): nothing is
+    split, no part is asked, and the answer names the parts to ask one by one."""
+    app.state.question_runner.model_client = Routed
+    project_id = project(client, as_user)
+    alice = as_user("alice")
+    parent = ask(client, project_id, COMPOUND, alice)
+    got = client.get(f"/projects/{project_id}/questions/{parent['id']}", headers=alice).json()
+    assert (got["status"], got["parts"]) == ("not_answerable", [])
+    assert "유저 수" in got["answer"]["message"]
