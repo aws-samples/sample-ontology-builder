@@ -539,6 +539,8 @@ def resolve(args: argparse.Namespace) -> int:
             same = [w for w in equals if warehouse.compared(chosen, chosen_of(both, w))[0]]
             said += f" (written by the reviewer; equals {' and '.join(same) or 'neither A nor B'})"
         line = {**base, "gold_sql": chosen, "gold_by": f"reviewer:{args.reviewer}", "notes": said}
+        if ruling.get("keys"):
+            line["key_alternatives"] = ruling["keys"]  # the gold's code and its names
         gold.append(line)
         if ruling.get("rule_only"):
             norule.append(
@@ -595,7 +597,9 @@ def main() -> int:
     resolving.add_argument("--derived", required=True)
     resolving.add_argument("--agreed", required=True, help="agree's output directory")
     resolving.add_argument("--cases", required=True, help="the eval's cases (JSONL)")
-    resolving.add_argument("--rulings", required=True, help="JSONL: id, take, sql, reason")
+    resolving.add_argument(
+        "--rulings", required=True, help="JSONL: id, take, sql, reason, rule_only, keys"
+    )
     resolving.add_argument("--reviewer", required=True)
     resolving.add_argument("--project", required=True)
     resolving.add_argument("--source", required=True)

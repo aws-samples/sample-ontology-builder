@@ -187,3 +187,26 @@ def test_a_day_as_a_date_is_that_day_at_midnight_as_a_timestamp():
     assert compare_results(by_date, gold).match
     later = result([["2026-07-01 09:30:00.000", "10"]], ["timestamp(3)", "bigint"])
     assert not compare_results(later, by_date).match
+
+
+GAME_KEY = [[0, 1]]  # game_id, and its name as an alternative key
+
+
+def test_an_answer_by_the_name_matches_a_gold_keyed_by_the_code_when_they_are_one_to_one():
+    gold = result([["1", "Alpha", "10"], ["2", "Beta", "20"]], ["bigint", "varchar", "bigint"])
+    by_name = result([["Beta", "20"], ["Alpha", "10"]], ["varchar", "bigint"])
+    by_code = result([["2", "20"], ["1", "10"]], ["bigint", "bigint"])
+    assert compare_results(gold, by_name, alternatives=GAME_KEY).match
+    assert compare_results(gold, by_code, alternatives=GAME_KEY).match
+    # Without alternatives every gold column is wanted.
+    assert not compare_results(gold, by_name).match
+
+
+def test_a_name_two_codes_share_is_no_key_an_answer_by_it_merges_them():
+    gold = result([["1", "Alpha", "10"], ["2", "Alpha", "20"]], ["bigint", "varchar", "bigint"])
+    merged = result([["Alpha", "30"]], ["varchar", "bigint"])
+    split = result([["Alpha", "10"], ["Alpha", "20"]], ["varchar", "bigint"])
+    assert not compare_results(gold, merged, alternatives=GAME_KEY).match
+    assert not compare_results(gold, split, alternatives=GAME_KEY).match
+    by_code = result([["1", "10"], ["2", "20"]], ["bigint", "bigint"])
+    assert compare_results(gold, by_code, alternatives=GAME_KEY).match
