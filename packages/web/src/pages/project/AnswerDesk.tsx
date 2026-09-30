@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { KnowledgeSnapshot, TableKnowledge } from '../../lib/knowledge';
 import type { Answer, Question } from '../../lib/questions';
 import { CopyButton } from '../../components/CopyButton';
-import { formatSql } from '../../components/SqlView';
+import { useFormattedSql } from '../../components/SqlView';
 import {
   answerColumns,
   cellText,
@@ -101,6 +101,7 @@ function DataTab({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSna
     });
   }, [answer.rows, filter, sort, formats]);
   const sql = answer.sql_pretty || answer.sql;
+  const laidSql = useFormattedSql(sql ?? '');
   return (
     <div className="desk-data">
       <div className="desk-tools">
@@ -168,7 +169,7 @@ function DataTab({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSna
         </button>
         {sql && (
           <CopyButton
-            text={formatSql(sql)}
+            text={laidSql}
             said={{
               copy: t('desk.copySql'),
               copied: t('desk.copied'),

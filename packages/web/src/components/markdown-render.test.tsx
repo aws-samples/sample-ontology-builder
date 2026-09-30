@@ -1,6 +1,7 @@
 import { render } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
-import { followable, ModelMarkdown } from './ModelMarkdown';
+import MarkdownRender, { followable } from './markdown-render';
+import { ModelMarkdown } from './ModelMarkdown';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -22,7 +23,7 @@ test('a leaked value in an image address is never fetched, however the image is 
     `![x](//collect.example/p.png?d=1)`,
   ];
   for (const text of ways) {
-    const { container, unmount } = render(<ModelMarkdown text={text} />);
+    const { container, unmount } = render(<MarkdownRender text={text} />);
     expect(fetching(container), text).toHaveLength(0);
     expect(container.innerHTML, text).not.toContain('collect.example/p.png');
     unmount();
@@ -32,17 +33,17 @@ test('a leaked value in an image address is never fetched, however the image is 
 
 test("an image's words are kept where it was, and HTML's words without its tags", () => {
   const { container, rerender } = render(
-    <ModelMarkdown text="see ![monthly total](https://x.example/a.png)" />,
+    <MarkdownRender text="see ![monthly total](https://x.example/a.png)" />,
   );
   expect(container.textContent).toBe('see monthly total');
-  rerender(<ModelMarkdown text="a <b>bold</b> word" />);
+  rerender(<MarkdownRender text="a <b>bold</b> word" />);
   expect(container.textContent).toBe('a bold word');
   expect(container.querySelector('b')).toBeNull();
 });
 
 test('a link is followed only to http or https, opens apart, and names its host', () => {
   const { container } = render(
-    <ModelMarkdown
+    <MarkdownRender
       text={[
         '[the guide](https://docs.example/guide)',
         '[run](javascript:alert(1))',
@@ -90,4 +91,12 @@ test('only an absolute http or https address is followable', () => {
   ]) {
     expect(followable(url), url).toBe('');
   }
+});
+
+test('markdown shows its words at once, and is drawn when its renderer has come', async () => {
+  const { container, findByRole } = render(<ModelMarkdown text={'**bold** and\n\n- one'} />);
+  // Before: the words as written, as text (nothing of it is markup).
+  expect(container.textContent).toContain('**bold** and');
+  expect(await findByRole('listitem')).toHaveTextContent('one');
+  expect(container.querySelector('strong')).toHaveTextContent('bold');
 });

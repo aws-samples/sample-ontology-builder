@@ -13,7 +13,7 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CopyButton } from '../../components/CopyButton';
 import { Dialog } from '../../components/Dialog';
-import { formatSql, SqlView } from '../../components/SqlView';
+import { SqlView, useFormattedSql } from '../../components/SqlView';
 import { answerBasis } from '../../lib/answer-basis';
 import { tableTitle, type KnowledgeSnapshot } from '../../lib/knowledge';
 import type { Question } from '../../lib/questions';
@@ -82,6 +82,7 @@ export function AnswerBasisDialog({
   const basis = answerBasis(answer, snapshot);
   const engine = answer.engine ?? 'queryspec';
   const sql = answer.sql || answer.sql_pretty || '';
+  const laidSql = useFormattedSql(sql ?? '');
   const tableName = (id: string) => {
     const table = basis.tables.find((x) => x.id === id);
     return table ? tableTitle(table) : id;
@@ -204,7 +205,7 @@ export function AnswerBasisDialog({
             <div className="basis-sql">
               <SqlView sql={sql} />
               <CopyButton
-                text={formatSql(sql)}
+                text={laidSql}
                 said={{
                   copy: t('desk.copySql'),
                   copied: t('desk.copied'),
