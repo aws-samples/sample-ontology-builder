@@ -103,3 +103,44 @@ def test_an_answer_stored_before_reads_had_none():
 
     old = Answer.model_validate({"question": "q", "status": "answered", "knowledge_version": 3})
     assert old.read is None
+
+
+def test_a_question_s_conditions_are_read_and_the_rules_and_partitions_are_not_among_them():
+    from knoria_core.query.spec import Condition
+
+    spec = REVENUE.model_copy(
+        update={
+            "period": JULY,
+            "filters": [
+                Condition(table="dw.sales", column="country_cd", op="in", value=["KR", "JP"])
+            ],
+        }
+    )
+    read = _answered(WHOLE, spec)
+    said = [(f.table, f.column, f.op, f.values) for f in read.filters]
+    assert said == [("dw.sales", "country_cd", "in", ["KR", "JP"])]
+    # The rules' columns, the partitions' keys: said as rules and periods, not here.
+    assert not [f for f in read.filters if f.column in {"expt_yn", "col_07", "base_dt"}]
+
+
+@pytest.mark.parametrize("kept", list(KEPT))
+def test_a_member_s_conditions_name_no_column_their_rule_hides(kept):
+    read = _answered(visible(WHOLE, KEPT[kept]), REVENUE)
+    assert "col_07" not in read.model_dump_json()
+    assert all(f.table != "dw.daily_users" for f in read.filters)
+
+
+def test_sql_a_model_wrote_says_its_conditions_as_its_sql_keeps_them():
+    sql = (
+        "SELECT sum(amt) FROM dw.sales WHERE country_cd = 'KR' AND guid IS NOT NULL "
+        "AND NOT country_cd IN ('JP') AND (country_cd = 'US' OR amt > 0)"
+    )
+    read = answer_read(WHOLE, sql, None)
+    assert read is not None
+    said = [(f.column, f.op, f.values) for f in read.filters]
+    # A part of an OR keeps no rows alone: not said.
+    assert said == [
+        ("country_cd", "=", ["KR"]),
+        ("guid", "is not null", []),
+        ("country_cd", "not in", ["JP"]),
+    ]
