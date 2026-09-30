@@ -58,14 +58,16 @@ function inside(place: Place, width: number, height: number, bounds: Box = WINDO
  * Where the dock can be used: a modal dialog makes everything outside it inert, so while
  * one is open the dock lives inside the topmost one; otherwise in the page.
  */
+/** The topmost modal dialog open, or the page. */
+const topmost = (): HTMLElement =>
+  [...document.querySelectorAll<HTMLDialogElement>('dialog[open]')]
+    .filter((d) => d.matches(':modal'))
+    .at(-1) ?? document.body;
+
 function useHost(): HTMLElement {
-  const find = () =>
-    [...document.querySelectorAll<HTMLDialogElement>('dialog[open]')]
-      .filter((d) => d.matches(':modal'))
-      .at(-1) ?? document.body;
-  const [host, setHost] = useState<HTMLElement>(() => find());
+  const [host, setHost] = useState<HTMLElement>(() => topmost());
   useEffect(() => {
-    const observer = new MutationObserver(() => setHost(find()));
+    const observer = new MutationObserver(() => setHost(topmost()));
     observer.observe(document.body, {
       subtree: true,
       childList: true,
@@ -163,15 +165,17 @@ export function StewardDock({
     localStorage.setItem(STORED, JSON.stringify(next));
   }, []);
   const host = useHost();
-  // A window opened over the page while the steward is open does not bring the steward
-  // over it: it folds to its mark there, and opens again when asked. Opened from inside
-  // a window, it stays open in it.
-  const [lastHost, setLastHost] = useState(host);
-  if (host !== lastHost) {
-    setLastHost(host);
-    if (opened && host !== document.body) setFolded(true);
-  }
-  const drag = useDrag(place, size, () => boundsOf(host), move);
+  // Where the steward was opened: the page, or the window it was asked for in. A window
+  // opened over that does not bring it along: while one is, the steward is out of sight
+  // (its conversation kept), and it is back as it was when that window closes. The window
+  // it was opened in closed, it is back on the page.
+  const [home, setHome] = useState<HTMLElement>(() => document.body);
+  const where =
+    home !== document.body && home.isConnected && (home as HTMLDialogElement).open
+      ? home
+      : document.body;
+  const away = host !== where;
+  const drag = useDrag(place, size, () => boundsOf(where), move);
   // Inside a dialog, a fixed box is placed from the dialog's box, not the window's.
   const probe = useRef<HTMLSpanElement>(null);
   const [origin, setOrigin] = useState<Place>({ x: 0, y: 0 });
@@ -188,11 +192,11 @@ export function StewardDock({
       clearTimeout(settled);
       removeEventListener('resize', measure);
     };
-  }, [host, opened, folded]);
+  }, [where, opened, folded]);
   // Kept inside where it lives: moving into a dialog brings it within the dialog.
   useEffect(() => {
     const keep = () => {
-      const bounds = boundsOf(host);
+      const bounds = boundsOf(where);
       setRoom({ width: bounds.right - bounds.left, height: bounds.bottom - bounds.top });
       setPlace((p) => inside(p, size.width, size.height, bounds));
     };
@@ -203,10 +207,11 @@ export function StewardDock({
       clearTimeout(settled);
       removeEventListener('resize', keep);
     };
-  }, [size.width, size.height, host, opened]);
+  }, [size.width, size.height, where, opened]);
 
   const open = useCallback((start: StewardStart = {}) => {
     setOpened((current) => ({ start, key: (current?.key ?? 0) + 1 }));
+    setHome(topmost());
     setChatId(null);
     setFolded(false);
   }, []);
@@ -218,7 +223,7 @@ export function StewardDock({
       {children}
       {opened &&
         createPortal(
-          <>
+          <div className="steward-layer" hidden={away}>
             <span ref={probe} className="steward-probe" aria-hidden="true" />
             {folded && (
               <button
@@ -249,8 +254,8 @@ export function StewardDock({
                 onClose={() => setOpened(null)}
               />
             </div>
-          </>,
-          host,
+          </div>,
+          where,
         )}
     </Steward.Provider>
   );
