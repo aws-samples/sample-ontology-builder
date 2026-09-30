@@ -107,6 +107,7 @@ export default {
       empty: 'Every figure came back empty',
       intent: 'Could not interpret',
       failed: 'Failed',
+      sparql: { construct_missing: 'The SPARQL lacks the row-to-row calculation asked' },
     },
   },
   passedOn: {
