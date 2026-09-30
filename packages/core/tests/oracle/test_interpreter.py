@@ -863,3 +863,22 @@ def test_a_cut_takes_the_groups_by_their_values_not_as_text(monkeypatch):
     # The period's amounts are 30, 100 and 300: April's three, then March's first by value.
     april = {(4, a) for a in (30.0, 100.0, 300.0)}
     assert got.truncated and kept == april | {(3, 30.0)}
+
+
+def test_a_cut_orders_an_empty_text_group_as_text_beside_another(monkeypatch):
+    """An empty string is a value, not NULL: it sorts as text before "abc", and the cut
+    compares it with "abc" as text (not as a stand-in 0)."""
+    from oracle import interpreter
+
+    monkeypatch.setattr(interpreter.contract, "ROWS_SHOWN", 4)
+    rows = {
+        "dw.pay": [
+            (date(2026, 2, 10), "u1", "", 100.0),
+            (date(2026, 3, 10), "u1", "abc", 50.0),
+            (date(2026, 4, 10), "u2", "", 30.0),
+        ]
+    }
+    spec = q(measures=[REVENUE], dimensions=[S.BY_MONTH, S.PAY_BY_PLATFORM], period=S.FEB_TO_APR)
+    got = interpret(_dated("2026-04-30"), spec, rows)
+    kept = {(r.values[0].month, r.values[1]) for r in got.rows}
+    assert got.truncated and kept == {(4, ""), (4, "abc"), (3, ""), (3, "abc")}
