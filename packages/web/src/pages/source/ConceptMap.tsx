@@ -1,7 +1,5 @@
-import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  layoutGraph,
   type ConceptGraph,
   type DocumentSource,
   type GraphEdge,
@@ -9,6 +7,7 @@ import {
 } from '../../lib/concept-graph';
 import { tableTitle, type TableKnowledge } from '../../lib/knowledge';
 import { laneOf } from '../../lib/knowledge-map';
+import { useGraphLayout } from '../../lib/use-graph-layout';
 import { fit, press } from './FocusMap';
 import type { Drill, Focus } from './knowledge-focus';
 import { ArrowMarker, MapCanvas } from './MapCanvas';
@@ -36,6 +35,8 @@ function edgePath(edge: GraphEdge, bend: boolean): string {
   return `M ${start.x} ${start.y} Q ${mx - (dy / length) * off} ${my + (dx / length) * off}, ${end.x} ${end.y}`;
 }
 
+const NO_DOCUMENTS: DocumentSource[] = [];
+
 /**
  * The knowledge as concepts: 유저, 결제, 상품 … sized by how many tables hold them, joined
  * by what refers to what; the tables that record each hang off it, and so do learned words.
@@ -43,7 +44,7 @@ function edgePath(edge: GraphEdge, bend: boolean): string {
 export function ConceptMap({
   graph,
   tables,
-  documents = [],
+  documents = NO_DOCUMENTS,
   focus,
   highlight,
   recent,
@@ -67,7 +68,14 @@ export function ConceptMap({
   onBackground: () => void;
 }) {
   const { t } = useTranslation('concepts');
-  const layout = useMemo(() => layoutGraph(graph, tables, documents), [graph, tables, documents]);
+  const layout = useGraphLayout(graph, tables, documents);
+  if (!layout) {
+    return (
+      <p className="page-status" role="status">
+        {t('conceptMap.laying')}
+      </p>
+    );
+  }
   const byDocument = new Map(documents.map((d) => [d.id, d]));
   const byTable = new Map(tables.map((t) => [t.id, t]));
   const info = new Map(graph.concepts.map((c) => [c.concept.name, c]));
