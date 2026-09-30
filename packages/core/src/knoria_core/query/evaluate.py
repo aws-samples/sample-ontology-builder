@@ -298,7 +298,59 @@ def _contains(pool: list[tuple], rows: list[tuple], kinds: list[Kind]) -> bool:
     return True
 
 
+def _one_to_one(rows: list[list[str | None]], code: int, name: int) -> bool:
+    """Whether a name column names one code and a code one name, in these rows."""
+    pairs = {(row[code], row[name]) for row in rows}
+    return len(pairs) == len({c for c, _ in pairs}) == len({n for _, n in pairs})
+
+
+def _project(result: QueryResult, keep: list[int], width: int) -> QueryResult:
+    """`result`'s columns `keep`, and every column past the gold's `width` (a tie query's
+    rank and places before)."""
+    columns = [*keep, *range(width, len(result.rows[0]) if result.rows else width)]
+    return QueryResult(
+        [result.columns[i] for i in keep if i < len(result.columns)],
+        [[row[i] for i in columns] for row in result.rows],
+        result.scanned_bytes,
+        types=tuple(result.types[i] for i in keep) if len(result.types) == width else (),
+    )
+
+
 def compare_results(
+    gold: QueryResult,
+    answer: QueryResult,
+    *,
+    ordered: bool = False,
+    ties: QueryResult | None = None,
+    alternatives: list[list[int]] | None = None,
+) -> Verdict:
+    """`alternatives`: groups of the gold's columns that key one entity, its code first
+    and then its names. The answer holds one of each group: the code, or a name that is
+    one to one with the code in the gold's rows (a name two codes share would merge
+    them). Without them every gold column is wanted."""
+    if alternatives:
+        width = len(gold.rows[0]) if gold.rows else len(gold.types)
+        grouped = {i for group in alternatives for i in group}
+        choices = [
+            [group[0], *(n for n in group[1:] if _one_to_one(gold.rows, group[0], n))]
+            for group in alternatives
+        ]
+        verdict = Verdict(False, "no key of the gold's is held")
+        for picked in product(*choices):
+            keep = sorted({*(i for i in range(width) if i not in grouped), *picked})
+            verdict = _compare(
+                _project(gold, keep, width),
+                answer,
+                ordered=ordered,
+                ties=_project(ties, keep, width) if ties is not None else None,
+            )
+            if verdict.match:
+                return verdict
+        return verdict
+    return _compare(gold, answer, ordered=ordered, ties=ties)
+
+
+def _compare(
     gold: QueryResult,
     answer: QueryResult,
     *,

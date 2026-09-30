@@ -287,7 +287,13 @@ def test_resolve_writes_each_case_s_gold_with_its_independence_and_a_rule_free_t
             tmp_path / "r.jsonl",
             [
                 {"id": "rule", "take": "A", "reason": "the rule stands", "rule_only": True},
-                {"id": "own", "take": "sql", "sql": "SELECT max(n) + 1 FROM dw.t", "reason": "D2"},
+                {
+                    "id": "own",
+                    "take": "sql",
+                    "sql": "SELECT max(n) + 1 FROM dw.t",
+                    "reason": "D2",
+                    "keys": [["k", "name"]],
+                },
                 {"id": "over", "take": "builder", "reason": "the agreed gold is ruled out"},
             ],
         ),
@@ -309,6 +315,7 @@ def test_resolve_writes_each_case_s_gold_with_its_independence_and_a_rule_free_t
     assert gold["over"]["gold_sql"] == "SELECT max(n) FROM dw.t"
     assert gold["rule"]["gold_sql"] == ruled and gold["rule"]["tags"] == ["t"]
     assert gold["own"]["notes"].endswith("(written by the reviewer; equals A)")
+    assert gold["own"]["key_alternatives"] == [["k", "name"]]
     twin = {
         g["id"]: g for g in map(json.loads, (out / "gold-norule.jsonl").read_text().splitlines())
     }

@@ -42,6 +42,9 @@ class EvalCase(BaseModel):
     as_of: date | None = None
     tags: list[str] = []
     notes: str = ""
+    # Gold columns that key one entity, by name: its code first, then its names. An
+    # answer holds one of each (a name only where it is one to one with the code).
+    key_alternatives: list[list[str]] = []
 
 
 log = logging.getLogger(__name__)
@@ -283,7 +286,7 @@ def _case(
     # The answer with the engine's types for its columns: compared by them, not guessed.
     got = QueryResult(answer.columns, rows, 0, types=tuple(answer.column_types))
     matched = answer.status == "answered" and same_result(gold, got)
-    judge = _judge(runner, project_id, snapshot, case.gold_sql, gold)
+    judge = _judge(runner, project_id, snapshot, case.gold_sql, gold, case.key_alternatives)
     verdict = judge(got) if answer.status == "answered" else None
     engines = {name: _engine_case(engine, case, snapshot, gold, judge) for name, engine in later}
     cascade_engine, cascade_match, cascade_answered = cascade(
@@ -343,6 +346,7 @@ def _judge(
     snapshot: KnowledgeSnapshot,
     gold_sql: str,
     gold: QueryResult,
+    keys: list[list[str]] | None = None,
 ) -> Callable[[QueryResult], Verdict]:
     """How an answer is compared with this case's gold by type: in order for a gold that
     ends in ORDER BY and LIMIT, with its ranked rows when its last places can tie (one
@@ -355,7 +359,12 @@ def _judge(
         except GoldFailed as error:
             log.warning("tie query of the gold failed: %s", error)
     ordered = ranked is not None
-    return lambda answer: compare_results(gold, answer, ordered=ordered, ties=ties)
+    at = {name: i for i, name in enumerate(gold.columns)}
+    alternatives = [[at[n] for n in group if n in at] for group in keys or []]
+    alternatives = [group for group in alternatives if len(group) > 1]
+    return lambda answer: compare_results(
+        gold, answer, ordered=ordered, ties=ties, alternatives=alternatives or None
+    )
 
 
 def _said(verdict: Verdict) -> str:
