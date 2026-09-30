@@ -279,18 +279,18 @@ test('an unknown word is asked back; the answer serves the question, kept only w
   const clarifying = {
     id: 'q1',
     conversation_id: 'c1',
-    question: 'term_01 매출',
+    question: '하늘별 매출',
     asked_at: new Date().toISOString(),
     status: 'needs_clarification',
     error: '',
     answer: {
       status: 'needs_clarification',
       clarification: {
-        term: 'term_01',
-        question: "'term_01'는 어떤 게임인가요?",
+        term: '하늘별',
+        question: "'하늘별'는 어떤 게임인가요?",
         options: [
-          { label: 'game_01_ko 나이트메어', description: '', meaning: 'game_02', refers: [] },
-          { label: 'game_04_ko', description: '', meaning: 'LORD', refers: [] },
+          { label: '아스트라리 나이트메어', description: '', meaning: 'ASR', refers: [] },
+          { label: '아이언윙', description: '', meaning: 'IRON', refers: [] },
         ],
       },
     },
@@ -298,10 +298,10 @@ test('an unknown word is asked back; the answer serves the question, kept only w
   renderPage([source], 'owner', [clarifying]);
 
   await userEvent.click(await screen.findByRole('button', { name: /대화 이력/ }));
-  await userEvent.click(await screen.findByRole('button', { name: /term_01 매출/ }));
-  expect(await screen.findByText("'term_01'는 어떤 게임인가요?")).toBeInTheDocument();
+  await userEvent.click(await screen.findByRole('button', { name: /하늘별 매출/ }));
+  expect(await screen.findByText("'하늘별'는 어떤 게임인가요?")).toBeInTheDocument();
   await userEvent.click(screen.getAllByRole('radio')[0]);
-  const keep = screen.getByRole('checkbox', { name: /"term_01"의 뜻을 지식에 기억하기/ });
+  const keep = screen.getByRole('checkbox', { name: /"하늘별"의 뜻을 지식에 기억하기/ });
   expect(keep).not.toBeChecked();
   await userEvent.click(keep);
   await userEvent.click(screen.getByRole('button', { name: '답하기' }));
