@@ -176,3 +176,14 @@ def test_a_month_written_as_text_is_the_first_day_of_that_month_as_a_date():
     # Text against text is compared as written: nothing says either is a day.
     as_text = result([["2026-07-01", "10"], ["2026-08-01", "20"]], ["varchar", "bigint"])
     assert not compare_results(gold, as_text).match
+
+
+def test_a_day_as_a_date_is_that_day_at_midnight_as_a_timestamp():
+    """DATE_TRUNC('month', <timestamp>) keys a month by a TIMESTAMP at midnight, the same
+    over a DATE by a DATE: the same months. A time after midnight is not that day."""
+    gold = result([["2026-07-01 00:00:00.000", "10"]], ["timestamp(3)", "bigint"])
+    by_date = result([["2026-07-01", "10"]], ["date", "bigint"])
+    assert compare_results(gold, by_date).match
+    assert compare_results(by_date, gold).match
+    later = result([["2026-07-01 09:30:00.000", "10"]], ["timestamp(3)", "bigint"])
+    assert not compare_results(later, by_date).match
