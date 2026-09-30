@@ -997,6 +997,15 @@ def _lost(stored: str, read: Any, *, beside: str = "") -> str:
     return f"; drops on write-back: {', '.join(sorted(gone))}" if gone else ""
 
 
+def _item(project: str, sk: str) -> dict[str, Any]:
+    import boto3
+
+    found: dict[str, Any] = boto3.client("dynamodb").get_item(
+        TableName=TABLE, Key={"PK": {"S": f"PROJECT#{project}"}, "SK": {"S": sk}}
+    )["Item"]
+    return found
+
+
 def _stored(sk: str, attribute: str) -> str:
     import boto3
 
@@ -1049,7 +1058,18 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         ]
         # Written back and sent to the screen; a note read as its words keeps only them.
         lost = _lost(_stored(f"QUESTION#{QUESTION}", "question"), got, beside="answer.notes.")
-        return f"{len(got.answer.notes)} notes; codes this release lacks: {len(added)}{lost}"
+        # And what of the item beside its body a write-back keeps (rev, its writes' count):
+        # written by this release's put, as a question of a project of its own.
+        back = got.model_copy(update={"project_id": f"{PROJECT}-back", "conversation_id": ""})
+        repo.put(back)
+        dropped = sorted(
+            set(_item(PROJECT, f"QUESTION#{QUESTION}"))
+            - set(_item(back.project_id, f"QUESTION#{QUESTION}"))
+        )
+        beside = f"; item attributes dropped on write-back: {', '.join(dropped)}" if dropped else ""
+        return (
+            f"{len(got.answer.notes)} notes; codes this release lacks: {len(added)}{lost}{beside}"
+        )
 
     def large_question() -> str:
         got = questions().get(PROJECT, LARGE_QUESTION)

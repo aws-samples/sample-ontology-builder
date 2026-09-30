@@ -14,6 +14,7 @@ from boto3.dynamodb.conditions import Key
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
+from knoria_api.analysis_store import as_json
 from knoria_api.artifacts import ArtifactStore
 from knoria_core.documents.model import Document, DocumentAnalysis, Segment
 
@@ -114,6 +115,15 @@ class InMemoryDocumentRepository:
             counted = kept.extracted if kept else document.extracted
             self._items[key] = document.model_copy(update={"extracted": counted})
 
+    def settle_overdue(self, read: Document, settled: Document) -> bool:
+        with self._lock:
+            key = (read.project_id, read.id)
+            now = self._items.get(key)
+            if now is None or (now.status, now.started_at) != (read.status, read.started_at):
+                return False
+            self._items[key] = settled.model_copy(update={"extracted": now.extracted})
+            return True
+
     def start(self, document: Document, seen: str) -> None:
         with self._lock:
             key = (document.project_id, document.id)
@@ -169,6 +179,29 @@ class DynamoDocumentRepository:
                 ":zero": 0,
             },
         )
+
+    def settle_overdue(self, read: Document, settled: Document) -> bool:
+        """`settled` (a document read past its deadline, failed) kept, only while the stored
+        one still is as `read` was: its status, and when its analysis began (a reanalysis
+        since is another). Whether it was kept."""
+        try:
+            self._table.update_item(
+                Key=self._key(read.project_id, read.id),
+                UpdateExpression="SET document = :document, #status = :status",
+                ConditionExpression="#status = :seen AND contains(document, :started)",
+                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeValues={
+                    ":document": settled.model_dump_json(exclude={"extracted"}),
+                    ":status": settled.status,
+                    ":seen": read.status,
+                    **as_json(read, started_at=":started"),
+                },
+            )
+        except ClientError as error:
+            if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return False
+            raise
+        return True
 
     def start(self, document: Document, seen: str) -> None:
         # Only while its status is as the request read it; a document written before
