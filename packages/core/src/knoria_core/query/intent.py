@@ -392,7 +392,10 @@ def to_spec(
         spec, error = failed
         if spec is None:
             # The answer did not hold a QuerySpec at all.
-            messages.append({"role": "assistant", "content": [{"text": error}]})
+            # Its turn as it answered; never an empty block (Bedrock refuses one).
+            messages.append(
+                {"role": "assistant", "content": [{"text": error.strip() or "(빈 답)"}]}
+            )
             retry = (
                 "이 답은 QuerySpec 형식이 아니었습니다. record_query 도구의 입력으로 "
                 "QuerySpec의 필드(answerable부터)를 그대로 채워 다시 답하세요."
