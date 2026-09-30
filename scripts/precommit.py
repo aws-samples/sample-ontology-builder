@@ -45,6 +45,11 @@ def identifier_list(root: Path = ROOT) -> Path:
     return Path(common) / "knoria" / "identifiers.txt"
 
 
+# A subresource integrity hash (a lockfile's sha512-<base64>): base64's + / = break its
+# letters into what reads as words, and a listed name of three letters is found in them.
+_INTEGRITY = re.compile(r"\bsha(?:1|256|384|512)-[A-Za-z0-9+/]+=*")
+
+
 def identifier_problems(listed: Path, root: Path = ROOT) -> list[str]:
     """The staged lines (path:line) that name an identifier of the list, as a word."""
     if not listed.is_file():
@@ -73,7 +78,7 @@ def identifier_problems(listed: Path, root: Path = ROOT) -> list[str]:
         elif hunk := re.match(r"@@ -\S+ \+(\d+)", text):
             line = int(hunk.group(1))
         elif text.startswith("+"):
-            if named.search(text):
+            if named.search(_INTEGRITY.sub("", text)):
                 found.append(f"{path}:{line}")
             line += 1
     return found
