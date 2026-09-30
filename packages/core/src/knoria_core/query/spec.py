@@ -470,6 +470,12 @@ class QuerySpec(BaseModel):
     clarify: Clarification | None = Field(
         default=None, description="모르는 말이 있어 되물어야 할 때. 이때 answerable=false"
     )
+    parts: list[str] = Field(
+        default=[],
+        description="서로 독립된 계산 둘 이상을 묻는 질문일 때만: 각각을 혼자 읽히는 "
+        "질문으로 (원래 질문의 기간·대상·조건을 각 질문에 그대로). 이때 answerable=false, "
+        "다른 필드는 비운다",
+    )
     funnel: Funnel | None = Field(
         default=None,
         description="순서 있는 단계마다 도달한 대상 수 (앞 단계 뒤에 도달한 대상만). 있으면 "
