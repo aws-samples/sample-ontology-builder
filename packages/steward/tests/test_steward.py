@@ -353,3 +353,21 @@ def test_each_step_of_a_turn_reads_what_came_before_from_the_cache(monkeypatch):
         messages=[],
     )
     assert made.model.config["cache_config"].strategy == "auto"
+
+
+def test_what_a_turn_cost_is_said_as_a_question_s_is(services, monkeypatch):
+    """One line of the Knoria metrics a turn (cost_metrics), by Engine steward: its tokens
+    across every model call of the turn, the cache written and read included."""
+    from knoria_api import cost_metrics
+
+    said = []
+    monkeypatch.setattr(
+        cost_metrics, "question", lambda tokens, engine: said.append((engine, tokens))
+    )
+    services.model = Scripted("안녕하세요")
+
+    talk(services, {"project_id": "p", "message": "안녕"})
+
+    [(engine, tokens)] = said
+    assert engine == "steward"
+    assert set(tokens) == {"input", "cached", "written", "output"}
