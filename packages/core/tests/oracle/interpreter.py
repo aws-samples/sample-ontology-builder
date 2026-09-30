@@ -1875,18 +1875,24 @@ def aggregated_answer(ctx: Context) -> Answer:
         if "missing_as_zero" in data.readings:
             return True
         known = coverage_start(data.table(f.table)) if dated(f) else None
-        if ctx.period is None and known is not None and "spine_fill_only" not in data.readings:
-            # D9: with no period the calendar is the covered range; a bucket before it is
-            # not covered.
-            return bucket_end(b, grain) >= known
-        if ctx.period is None and first is not None and b < first:
-            return None
         within = Range(b, bucket_end(b, grain))
         if ctx.period is not None and not lookback(key, f):
             within = within.meet(ctx.period)
         t = data.table(f.table)
         day_col = snapshot_day(t)
-        if day_col is not None and _bucket_column(dims[t_i], f, data.readings) == day_col:
+        modern = "spine_fill_only" not in data.readings
+        on_day = day_col is not None and _bucket_column(dims[t_i], f, data.readings) == day_col
+        if on_day and modern:
+            # §2.3 rule 2 (snap.day): a bucket none of whose days the snapshot was taken is
+            # NULL, with a period or without.
+            return any(within.holds(day(r.get(day_col))) for r in data.rows[f.table])
+        if ctx.period is None and known is not None and modern:
+            # D9: with no period the calendar is the covered range; a bucket before it is
+            # not covered.
+            return bucket_end(b, grain) >= known
+        if ctx.period is None and first is not None and b < first:
+            return None
+        if on_day:
             return any(within.holds(day(r.get(day_col))) for r in data.rows[f.table])
         if ctx.period is None:
             return True
@@ -2027,15 +2033,20 @@ def aggregated_answer(ctx: Context) -> Answer:
                 if w not in calendar and len(dims) == 1 and (w,) not in keys:
                     keys[(w,)] = False
         # Every group of the other dimensions has every bucket (one dimension: none). With
-        # other dimensions and no group in the period there is no row (§2.3 rule 1).
-        others = {k[:t_i] + k[t_i + 1 :] for k in keys if k[t_i] is not None}
+        # other dimensions and no group in the period there is no row (§2.3 rule 1). A
+        # bucket is as required as its group: one a figure has rows of in any bucket, or
+        # one only the question's rows make, which may be shown or not.
+        others: dict[tuple, bool] = {}
+        for k, req in keys.items():
+            if k[t_i] is not None:
+                rest = k[:t_i] + k[t_i + 1 :]
+                others[rest] = others.get(rest, False) or req
         if len(dims) == 1:
-            others = {()}
-        for rest in sorted(others, key=repr):
+            others = {(): True}
+        for rest, req in sorted(others.items(), key=repr):
             for w in calendar:
                 full = (*rest[:t_i], w, *rest[t_i:])
-                if full not in keys:
-                    keys[full] = True
+                keys[full] = keys.get(full, False) or req
     values: dict[tuple, list[Any]] = {}
     for key in keys:
         values[key] = [None] * len(resolved)
