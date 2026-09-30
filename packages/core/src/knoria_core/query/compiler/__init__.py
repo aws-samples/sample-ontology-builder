@@ -15,6 +15,7 @@ from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.knowledge.sql import JoinDayMismatch, LiteralError, row_rules, without_hidden_rules
+from knoria_core.query.code_values import ValueUnchecked, refuse_unchecked_values
 from knoria_core.query.compiler.across import across_query, measure_parts
 from knoria_core.query.compiler.elsewhere import one_partition_note
 from knoria_core.query.compiler.fields import refuse_left_out
@@ -37,9 +38,18 @@ from knoria_core.sqltree import Names, render
 __all__ = ["CompileError", "Compiled", "compile_spec", "join_path", "measure_tables"]
 
 
-def compile_spec(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Compiled:
+def compile_spec(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None = None
+) -> Compiled:
+    """`question`: the words asked, which check a value a condition compares a named
+    code with when they say it (code_values.py); none, only the knowledge does."""
     refuse_left_out(spec)
     refuse_unknown_tables(snapshot, spec)
+    try:
+        refuse_unchecked_values(snapshot, spec, question)
+    except ValueUnchecked as error:
+        # A code compared with a value guessed for a name: another thing's figures.
+        raise CompileError(f"[{error.code}] {error}") from error
     try:
         compiled = _compile(snapshot, spec, Names())
         if any(row_rules(snapshot, t).hidden for t in snapshot.tables):
