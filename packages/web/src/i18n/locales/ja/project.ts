@@ -237,6 +237,28 @@ export default {
     },
     state: { accept: '採用 (塗り)', reject: '現状維持 (輪郭)' },
   },
+  start: {
+    title: 'まずデータをつないでください',
+    growing: 'ナレッジが育っています',
+    connect: {
+      title: 'データをつなぐ',
+      caption: 'データベース、CSV、文書をつなぐと Knoria が読み始めます。',
+      database: 'データベースを接続',
+      csv: 'CSV をアップロード',
+      documents: '文書をアップロード',
+      viewer: 'プロジェクトの編集者がデータをつなぐと始まります。',
+    },
+    grow: {
+      title: 'ナレッジが育つ',
+      caption: 'テーブルとカラムを読み、概念・関係・指標に編みます。数分かかります。',
+      running: '分析中 · {{progress}}',
+      open: 'ソースで分析を見る',
+    },
+    ask: {
+      title: '質問する',
+      caption: 'ナレッジができたらここで質問します。知らない言葉は聞き返して学びます。',
+    },
+  },
   page: {
     exampleLastMonth: '先月の{{metric}}',
     exampleDaily: '直近7日間の日別{{metric}}',

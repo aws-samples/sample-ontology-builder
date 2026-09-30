@@ -249,6 +249,29 @@ export default {
     },
     state: { accept: 'Taken (filled)', reject: 'Kept as is (ring)' },
   },
+  start: {
+    title: 'Join your data first',
+    growing: 'The knowledge is growing',
+    connect: {
+      title: 'Join data',
+      caption: 'Connect a database, a CSV or documents, and Knoria starts reading.',
+      database: 'Connect a database',
+      csv: 'Upload a CSV',
+      documents: 'Upload documents',
+      viewer: 'It starts when an editor of the project joins data to it.',
+    },
+    grow: {
+      title: 'The knowledge grows',
+      caption:
+        'Tables and columns are read and woven into concepts, relations and metrics. It takes a few minutes.',
+      running: 'Analyzing · {{progress}}',
+      open: 'See the analysis in the sources',
+    },
+    ask: {
+      title: 'Ask',
+      caption: 'With knowledge, ask here; a word it does not know it asks back and learns.',
+    },
+  },
   page: {
     exampleLastMonth: '{{metric}} last month',
     exampleDaily: 'Daily {{metric}} over the last 7 days',
