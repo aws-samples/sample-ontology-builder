@@ -92,6 +92,15 @@ test('a table is explored by what its columns are, and a question is put togethe
     'channel · varchar · 코드',
   );
 
+  // Its values in a window of their own, not on the line: there may be very many.
+  await userEvent.click(within(orders).getByRole('button', { name: 'Channel의 값 2개 보기' }));
+  const values = screen.getByRole('dialog', { name: 'Channel의 값' });
+  expect(
+    within(values)
+      .getAllByRole('listitem')
+      .map((li) => li.textContent),
+  ).toEqual(['web', 'app']);
+  await userEvent.keyboard('{Escape}');
   const ask = within(orders).getByRole('region', { name: '이 테이블로 물어보기' });
   await userEvent.click(within(ask).getByRole('button', { name: 'Channel' }));
   await userEvent.click(within(ask).getByRole('button', { name: '지난달' }));
@@ -99,6 +108,13 @@ test('a table is explored by what its columns are, and a question is put togethe
   expect(question).toHaveValue('지난달 Channel별 Revenue');
   await userEvent.click(within(ask).getByRole('button', { name: '대화에서 묻기' }));
   expect(asked).toHaveBeenCalledWith('지난달 Channel별 Revenue');
+
+  // A table is found by a column too, and says which.
+  await userEvent.type(screen.getByLabelText('테이블이나 컬럼 검색'), 'amount');
+  const found = within(screen.getByRole('list', { name: '테이블' })).getAllByRole('button');
+  expect(found).toHaveLength(1);
+  expect(found[0]).toHaveTextContent('컬럼 Amount');
+  await userEvent.clear(screen.getByLabelText('테이블이나 컬럼 검색'));
 
   await userEvent.click(within(list).getByRole('button', { name: /raw_logs/ }));
   expect(await screen.findByText(/분석이 아직 이 테이블을 읽지 않았습니다/)).toBeInTheDocument();
