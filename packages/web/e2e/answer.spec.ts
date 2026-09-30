@@ -172,10 +172,10 @@ test('a time axis with a second dimension draws a line per group', async ({ page
       ]),
     }),
   );
-  const chart = page.locator('.question-thread .answer-chart').first();
+  const chart = page.getByRole('group', { name: 'amount 추이' });
   await expect(chart).toBeVisible();
-  await expect(chart.locator('.answer-chart-line')).toHaveCount(2);
-  await expect(page.locator('.question-thread .answer-chart-legend li')).toHaveCount(2);
+  const legend = page.getByRole('list', { name: /amount의 계열/ });
+  await expect(legend.getByRole('button')).toHaveText(['A', 'B']);
 });
 
 test("the steward's markdown makes the browser fetch nothing it names", async ({ page }) => {
@@ -268,7 +268,12 @@ test('the desk writes keys as they came, and its CSV is one no spreadsheet runs'
       ],
     }),
   );
-  const desk = page.getByRole('complementary', { name: '답 작업대' });
+  // The desk comes in when the answer is opened on it.
+  const open = page.getByRole('button', { name: '자세히 보기' });
+  await open.focus();
+  await page.keyboard.press('Enter');
+  const desk = page.getByRole('complementary', { name: '결과' });
+  await expect(desk.getByRole('heading', { level: 3 })).toBeFocused();
   const table = desk.getByRole('table');
   await expect(table.getByRole('cell', { name: '202606', exact: true })).toBeVisible();
   await expect(table.getByRole('cell', { name: '001', exact: true })).toBeVisible();
@@ -286,6 +291,11 @@ test('the desk writes keys as they came, and its CSV is one no spreadsheet runs'
     '202606,001,1234567',
     "202607,'=cmd(),-5",
   ]);
+  // Put away from the keyboard, it gives the focus back to what opened it.
+  await desk.getByRole('heading', { level: 3 }).focus();
+  await page.keyboard.press('Escape');
+  await expect(desk).toHaveCount(0);
+  await expect(open).toBeFocused();
 });
 
 test('a question asked back is answered from the keyboard with the option reached', async ({
@@ -340,8 +350,11 @@ test('an answer come in is said once to a screen reader, in a page with one main
   await expect(page.getByRole('status').filter({ hasText: '답이 왔습니다' })).toHaveText(
     '답이 왔습니다: grade share',
   );
-  // The result table is reached by Tab and scrolled by the arrows.
-  const table = page.getByRole('region', { name: '결과 표' });
+  // The result table, on the answer's panel, is reached by Tab and scrolled by the arrows.
+  await page.getByRole('button', { name: '자세히 보기' }).first().click();
+  const table = page
+    .getByRole('complementary', { name: '결과' })
+    .getByRole('region', { name: '결과 표' });
   await table.focus();
   await expect(table).toBeFocused();
   // The steward, opened, has the focus where one writes to it.
@@ -426,8 +439,54 @@ test('the knowledge graph is laid out off the page, in a worker, and drawn when 
     }),
   );
   await page.reload();
-  const mini = page.locator('.mini-graph');
-  await expect(mini.locator('rect, circle').first()).toBeAttached();
-  await expect(mini).toHaveAttribute('viewBox', /.+/);
+  // The deck's glance draws once its layout has come from the worker.
+  await expect(page.locator('.graph-glance[data-laid]').first()).toBeAttached();
   expect(workers.some((url) => url.includes('graph-layout.worker'))).toBe(true);
+});
+
+test('a month with no value is drawn as no light at all, in the browser', async ({ page }) => {
+  await projectWith(
+    page,
+    answered({
+      spec: {
+        measures: [{ metric: null, label: 'amount', divide_by: null }],
+        dimensions: [{ table: 'db.items', column: 'day', label: 'month', time_grain: 'month' }],
+        period: null,
+        reason: '',
+      },
+      columns: ['month', 'amount'],
+      rows: [
+        ['2026-01-01', '50'],
+        ['2026-02-01', '60'],
+        ['2026-03-01', null],
+        ['2026-04-01', '70'],
+        ['2026-05-01', '80'],
+      ],
+    }),
+  );
+  const plot = page.getByRole('group', { name: 'amount 추이' });
+  await expect(plot).toBeVisible();
+  await page.waitForTimeout(1400);
+  // How much light the canvas holds in a column: at a month with a value, and at the gap.
+  const light = await plot.evaluate((el) => {
+    const canvas = el.querySelector('canvas')!;
+    const ctx = canvas.getContext('2d')!;
+    const ratio = canvas.width / el.clientWidth;
+    const ticks = [...el.querySelectorAll<HTMLElement>('.trend-tick-x')].map((t) => t.offsetLeft);
+    const column = (x: number) => {
+      const data = ctx.getImageData(Math.round(x * ratio), 0, 1, canvas.height).data;
+      let most = 0;
+      // Colors come back unpremultiplied: a pixel all but transparent reads as white, so
+      // its light is weighed by how opaque it is.
+      for (let i = 0; i < data.length; i += 4) {
+        most = Math.max(most, ((data[i] + data[i + 1] + data[i + 2]) * data[i + 3]) / 255);
+      }
+      return most;
+    };
+    // Half way between January and February, and at March, which has no value.
+    return { value: column((ticks[0] + ticks[1]) / 2), gap: column(ticks[2]) };
+  });
+  expect(light.value).toBeGreaterThan(300);
+  // Only the hairline grid is there: no line, no strand, no curtain, no 0.
+  expect(light.gap).toBeLessThan(120);
 });

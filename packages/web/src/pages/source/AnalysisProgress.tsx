@@ -9,6 +9,7 @@ import { analysesApi, formatBytes, type AnalysisRun, type TableStatus } from '..
 import { sourcesApi, type Source } from '../../lib/sources';
 import { jobError } from '../../lib/jobs';
 import { keys } from '../../lib/query-keys';
+import { AnalysisFlow } from './AnalysisFlow';
 
 const dateTime = (value: Date) =>
   new Intl.DateTimeFormat(locale(), { dateStyle: 'medium', timeStyle: 'short' }).format(value);
@@ -202,36 +203,13 @@ export function AnalysisProgress({
   const startedAt = run?.started_at ?? source?.updated_at;
   const problems = run?.tables.filter((table) => table.status !== 'profiled') ?? [];
 
-  // One tile per table: its file while importing, its profile once read.
-  const profiled = new Map(run?.tables.map((r) => [`${r.database}.${r.table}`, r.status]));
-  const tiles: { key: string; name: string; state: string; title: string }[] = importing
-    ? (files ?? []).map((f) => ({
-        key: f.table_name,
-        name: f.table_name,
-        state: f.status === 'importing' ? 'active' : f.status === 'ready' ? 'done' : 'failed',
-        title: f.file_name,
-      }))
-    : (catalog.data?.tables ?? []).map((table) => {
-        const id = `${table.database}.${table.name}`;
-        const result = profiled.get(id);
-        const profiling = run?.status === 'running' && run.stage === 'profile';
-        return {
-          key: id,
-          name: table.name,
-          state: result
-            ? result === 'profiled'
-              ? 'done'
-              : result === 'failed'
-                ? 'failed'
-                : 'partial'
-            : profiling
-              ? 'active'
-              : run?.status === 'running'
-                ? 'waiting'
-                : 'done',
-          title: result ? t(`analysis.tableStatus.${result}`) : '',
-        };
-      });
+  // While importing, one tile per file; once read, the tables flow (AnalysisFlow).
+  const tiles = (files ?? []).map((f) => ({
+    key: f.table_name,
+    name: f.table_name,
+    state: f.status === 'importing' ? 'active' : f.status === 'ready' ? 'done' : 'failed',
+    title: f.file_name,
+  }));
 
   return (
     <section className="analysis-progress" aria-label={t('analysis.label')}>
@@ -373,10 +351,16 @@ export function AnalysisProgress({
           {jobError(run.error)}
         </p>
       )}
-      {tiles.length > 0 && (
-        <section className="analysis-tiles" aria-label={t('analysis.tables')}>
+      {!importing && (catalog.data?.tables.length ?? 0) > 0 && (
+        <AnalysisFlow
+          tables={catalog.data!.tables.map((table) => `${table.database}.${table.name}`)}
+          run={run}
+        />
+      )}
+      {importing && tiles.length > 0 && (
+        <section className="analysis-tiles" aria-label={t('analysis.files')}>
           <h4>
-            {importing ? t('analysis.files') : t('analysis.tables')} <span>{tiles.length}</span>
+            {t('analysis.files')} <span>{tiles.length}</span>
           </h4>
           <ul>
             {tiles.map((tile) => (

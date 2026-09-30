@@ -9,6 +9,7 @@ import {
   type TableKnowledge,
   type TermKnowledge,
 } from '../../lib/knowledge';
+import { growthOrder } from '../../lib/growth-order';
 import { LANES, NODE_HEIGHT, NODE_WIDTH, joinPath, layoutMap } from '../../lib/knowledge-map';
 import type { Focus } from './knowledge-focus';
 import { ArrowMarker, MapCanvas } from './MapCanvas';
@@ -39,6 +40,17 @@ export function KnowledgeMap({
 }) {
   const { t } = useTranslation('concepts');
   const layout = useMemo(() => layoutMap(tables, joins), [tables, joins]);
+  // The map grows into view as knowledge spreads: from the most joined table out along its
+  // joins (lib/growth-order).
+  const grown = useMemo(
+    () =>
+      growthOrder(
+        tables.map((t) => t.id),
+        joins.map((j) => [j.child_table, j.parent_table]),
+      ),
+    [tables, joins],
+  );
+  const bornAt = (id: string) => ({ ['--born' as string]: `${grown.born.get(id) ?? 0}s` });
   const at = new Map(layout.nodes.map((node) => [node.table.id, node]));
   const termsOf = new Map<string, string[]>();
   for (const term of terms) {
@@ -97,7 +109,7 @@ export function KnowledgeMap({
           </g>
         );
       })}
-      {joins.map((join) => {
+      {joins.map((join, index) => {
         const child = at.get(join.child_table);
         const parent = at.get(join.parent_table);
         if (!child || !parent) return null;
@@ -107,6 +119,8 @@ export function KnowledgeMap({
           <g
             key={join.id}
             data-selectable
+            data-from={grown.from[index]}
+            style={bornAt(grown.from[index] === 'a' ? join.parent_table : join.child_table)}
             className={`map-join${on ? ' lit' : ''}${join.inner_safe ? '' : ' partial'}${selectedJoin?.id === join.id ? ' selected' : ''}`}
             onClick={() =>
               selectedJoin?.id === join.id
@@ -115,9 +129,25 @@ export function KnowledgeMap({
             }
           >
             <path d={joinPath(child, parent)} className="map-join-hit" />
-            <path d={joinPath(child, parent)} className="map-join-line" markerEnd="url(#map-arrow)">
+            <path
+              d={joinPath(child, parent)}
+              className="map-join-line"
+              markerEnd="url(#map-arrow)"
+              // Drawn in along its length; a partial join keeps its dashes.
+              pathLength={join.inner_safe ? 1 : undefined}
+            >
               <title>{`${tableTitle(child.table)} → ${tableTitle(parent.table)} (${label})`}</title>
             </path>
+            {(selectedTable || selectedJoin) && on && (
+              // What the selected table knows travelling along its joins.
+              <path
+                d={joinPath(child, parent)}
+                className="graph-edge-flow"
+                pathLength={1}
+                data-toward={join.parent_table === selectedTable ? 'in' : 'out'}
+                aria-hidden="true"
+              />
+            )}
           </g>
         );
       })}
@@ -129,6 +159,7 @@ export function KnowledgeMap({
             key={table.id}
             data-selectable
             data-role={table.role}
+            style={bornAt(table.id)}
             className={`map-node${lit(table.id) ? ' lit' : ''}${selected ? ' selected' : ''}`}
             transform={`translate(${x} ${y})`}
             role="button"

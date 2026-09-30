@@ -8,7 +8,7 @@
 
 .glass-workspace {
   display: grid;
-  grid-template-columns: clamp(220px, 18vw, 280px) minmax(0, 1fr) clamp(300px, 24vw, 400px);
+  grid-template-columns: clamp(220px, 18vw, 280px) minmax(0, 1fr);
   gap: clamp(24px, 2.5vw, 48px);
   max-width: 1600px;
   min-height: calc(100dvh - var(--header-height) - 24px);
@@ -343,6 +343,7 @@
   line-height: 1.5;
   letter-spacing: -0.03em;
   word-break: keep-all;
+  overflow-wrap: anywhere;
   text-wrap: balance;
 }
 
@@ -559,7 +560,8 @@
 }
 
 .dialog.sources-modal[open] {
-  animation: source-panel-open 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: source-panel-open 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
 }
 
 .dialog.sources-modal::backdrop {
@@ -575,7 +577,7 @@
   display: grid;
   gap: 14px;
   padding: 8px 28px 28px;
-  animation: source-view-open 220ms ease-out both;
+  animation: source-view-open 160ms ease-out both;
 }
 
 .sources-modal-back {
@@ -727,7 +729,11 @@
 @keyframes source-panel-open {
   from {
     opacity: 0;
-    transform: translate(var(--source-entry-x, 0px), var(--source-entry-y, 20px)) scale(0.76);
+    transform: translate(
+        calc(var(--source-entry-x, 0px) * 0.35),
+        calc(var(--source-entry-y, 12px) * 0.35)
+      )
+      scale(0.95);
   }
 }
 
@@ -1097,17 +1103,30 @@
 }
 
 .question-examples button {
-  padding: 8px 14px;
-  border: 1px solid rgb(var(--shine-rgb) / 14%);
-  border-radius: 999px;
-  background: rgb(var(--surface-rgb) / 45%);
+  padding: 9px 16px;
+  border-radius: var(--radius-pill);
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
+  animation: example-in 0.6s var(--ease-out) both;
+  animation-delay: calc(0.25s + var(--i, 0) * 90ms);
+  transition:
+    transform var(--dur-quick) var(--ease-out),
+    box-shadow var(--dur-base) var(--ease-out);
 }
 
 .question-examples button:hover {
-  border-color: rgb(var(--shine-rgb) / 30%);
-  background: var(--hover);
+  box-shadow:
+    inset 0 1px 0 rgb(var(--glass-edge-rgb) / 20%),
+    0 0 0 1px rgb(87 196 216 / 45%),
+    0 0 24px rgb(87 196 216 / 25%);
+  transform: translateY(-1px);
+}
+
+@keyframes example-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
 }
 
 .question-thread {
@@ -1168,8 +1187,38 @@
 }
 
 .answer-figure {
+  position: relative;
   display: grid;
+  justify-items: start;
   gap: 2px;
+  isolation: isolate;
+}
+
+/* The figure's light: a halo behind the number, opening once as it arrives. */
+.answer-figure::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  top: 10%;
+  left: -6%;
+  width: min(360px, 90%);
+  height: 90%;
+  background: radial-gradient(
+    ellipse at 30% 55%,
+    rgb(87 196 216 / 22%),
+    rgb(var(--blue-rgb) / 8%) 45%,
+    transparent 70%
+  );
+  filter: blur(6px);
+  animation: figure-halo 1.4s var(--ease-out) both;
+  pointer-events: none;
+}
+
+@keyframes figure-halo {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
 }
 
 .answer-figure-label {
@@ -1178,10 +1227,22 @@
 }
 
 .answer-figure strong {
-  font-size: 40px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  font-variant-numeric: tabular-nums;
+  /* A hero number is set in proportional figures: tabular ones look loose this large. */
+  font-size: var(--text-display);
+  font-weight: 620;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  text-shadow: 0 0 28px rgb(87 196 216 / 35%);
+  animation: figure-in 0.9s var(--ease-out) both;
+}
+
+/* The number comes out of the light as itself: never a count toward it, never another value. */
+@keyframes figure-in {
+  from {
+    opacity: 0;
+    filter: blur(10px);
+    transform: translateY(6px);
+  }
 }
 
 .answer-figure small {
@@ -1325,7 +1386,31 @@
   bottom: 3px;
   left: 0;
   border-radius: 5px;
-  background: linear-gradient(90deg, rgb(var(--teal-rgb) / 30%), rgb(var(--teal-rgb) / 12%));
+  background: linear-gradient(90deg, rgb(87 196 216 / 6%), rgb(87 196 216 / 30%));
+  transform-origin: left center;
+  animation: bar-grow 0.8s var(--ease-out) both;
+  animation-delay: calc(var(--row, 0) * 45ms);
+}
+
+/* The bar's head: a line of light where its value is. */
+.measure-bar::after {
+  content: '';
+  position: absolute;
+  top: 1px;
+  right: 0;
+  bottom: 1px;
+  width: 2px;
+  border-radius: 1px;
+  background: rgb(160 230 242);
+  box-shadow:
+    0 0 8px 1px rgb(87 196 216 / 70%),
+    0 0 18px 2px rgb(87 196 216 / 30%);
+}
+
+@keyframes bar-grow {
+  from {
+    transform: scaleX(0);
+  }
 }
 
 .measure-value {
@@ -1454,6 +1539,17 @@
 
 .answer-evidence > button span {
   opacity: 0.8;
+}
+
+/* Its name is one word, never broken to fit: the summary beside it gives way. */
+.answer-evidence-label {
+  flex: none;
+  font-weight: inherit;
+  white-space: nowrap;
+}
+
+.answer-evidence > button svg {
+  flex: none;
 }
 
 .answer-evidence > button svg {
@@ -2310,69 +2406,6 @@ button.sources-panel-preview:hover .mini-graph circle {
   overflow-wrap: anywhere;
 }
 
-/* Questions the QuerySpec passed on, gathered by shape. */
-.passed-on-groups {
-  display: grid;
-  gap: 12px;
-  margin: 12px 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.passed-on-group {
-  display: grid;
-  gap: 6px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-}
-
-.passed-on-head {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 13px;
-}
-
-.passed-on-count {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.passed-on-by {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  font-size: 11px;
-}
-
-.passed-on-by span {
-  padding: 1px 7px;
-  border: 1px solid var(--info-border);
-  border-radius: 999px;
-  color: var(--info-ink);
-}
-
-.passed-on-by span[data-engine='none'] {
-  border-color: var(--warning-border);
-  color: var(--warning-ink);
-}
-
-.passed-on-examples {
-  display: grid;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: 12px;
-  line-height: 1.6;
-}
-
-.passed-on-examples small {
-  display: block;
-  color: var(--muted);
-}
-
 .answer-engine span {
   flex: 1;
 }
@@ -2402,13 +2435,6 @@ button.sources-panel-preview:hover .mini-graph circle {
   margin: 0;
 }
 
-.passed-on {
-  min-height: 0;
-  overflow-y: auto;
-  padding: 4px 20px 20px;
-  scrollbar-width: thin;
-}
-
 .clarify-working {
   display: inline-flex;
   align-items: center;
@@ -2423,4 +2449,51 @@ button.sources-panel-preview:hover .mini-graph circle {
   position: relative;
   z-index: 2;
   margin: 0 0 12px;
+}
+
+/* What can be done with an answer: open it on the desk, discuss it with the steward */
+.answer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.answer-open-desk {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid rgb(87 196 216 / 40%);
+  border-radius: var(--radius-pill);
+  background: rgb(87 196 216 / 10%);
+  color: var(--link);
+  font-size: var(--text-xs);
+  transition:
+    background var(--dur-quick) var(--ease-out),
+    box-shadow var(--dur-base) var(--ease-out);
+}
+
+.answer-open-desk:hover {
+  background: rgb(87 196 216 / 18%);
+  box-shadow: 0 0 18px rgb(87 196 216 / 25%);
+}
+
+/* With the desk open, the conversation makes room for it where the screen is wide
+   enough for both (what is left beside the deck and the desk: its width, its 16px from
+   the edge, and 48px between them); narrower, the desk comes over it. */
+.question-main {
+  transition: max-width var(--dur-slow) var(--ease-out);
+}
+
+@media (min-width: 1180px) {
+  .question-main[data-desk] {
+    justify-self: start;
+    max-width: min(
+      900px,
+      calc(
+        100vw - 48px - clamp(220px, 18vw, 280px) - clamp(24px, 2.5vw, 48px) - var(--desk-width) -
+          64px
+      )
+    );
+  }
 }
