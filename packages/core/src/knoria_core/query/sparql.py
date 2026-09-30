@@ -397,7 +397,8 @@ _RELATING = ("running_total", "moving_average", "previous", "change_rate")
 def missing_constructs(spec: QuerySpec | None, sparql: str) -> list[str]:
     """What the question, as the QuerySpec read it, asks that relates rows to each other
     (a running total, a moving average, the previous period's value or a change over it,
-    the top n in each group), when the SPARQL compares no two variables anywhere: it
+    the top n in each group), when the SPARQL compares no two variables anywhere; and a
+    breakdown the SPARQL answers in one row (no GROUP BY, figures side by side): it
     cannot compute such a figure, and computes another under its label. Empty when
     nothing of the kind is asked, or the question was not read. Unreadable when the
     algebra cannot be read: the check fails closed."""
@@ -412,7 +413,7 @@ def missing_constructs(spec: QuerySpec | None, sparql: str) -> list[str]:
     ]
     wanted += ["period_shift"] if any(m.period_shift for m in spec.measures) else []
     wanted += ["top_per_group"] if spec.top_per_group is not None else []
-    if not wanted:
+    if not wanted and not spec.dimensions:
         return []
     try:
         algebra = parse(sparql).algebra
@@ -424,7 +425,12 @@ def missing_constructs(spec: QuerySpec | None, sparql: str) -> list[str]:
         and _variables(node.get("other"))
         for node in _nodes(algebra)
     )
-    return [] if relates else list(dict.fromkeys(wanted))
+    missing = [] if relates else list(dict.fromkeys(wanted))
+    # A question split by something answered in one row (its figures side by side).
+    outer = next((n for n in _nodes(algebra) if n.name == "AggregateJoin"), None)
+    if spec.dimensions and outer is not None and not (outer.get("p").get("expr") or []):
+        missing.append("breakdown")
+    return missing
 
 
 # How each figure is said when SPARQL did not compute it.
@@ -435,6 +441,7 @@ _SAID = {
     "change_rate": "직전 대비 증감률",
     "period_shift": "다른 기간의 같은 값",
     "top_per_group": "그룹마다 상위 n개",
+    "breakdown": "나눠 본 그룹마다의 행",
 }
 CONSTRUCT_MISSING = "sparql.construct_missing"
 
