@@ -188,6 +188,11 @@ def test_a_staged_binary_is_refused_unless_it_is_listed():
         "docs/archive.zip",
     ]
     allowed = precommit.binary_problems(
-        ["docs/diagram.bin"], read, allowed=frozenset({"docs/diagram.bin"})
+        ["docs/diagram.bin"], read, allowed={"docs/diagram.bin": "the diagram's image"}
     )
     assert allowed == []
+
+
+def test_every_allowed_binary_is_one_path_with_why():
+    for path, why in precommit.BINARY_ALLOWED.items():
+        assert why.strip() and not path.endswith("/") and not set("*?[") & set(path)
