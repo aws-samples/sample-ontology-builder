@@ -35,6 +35,9 @@ class Document(BaseModel):
     summary: str = ""
     # Concept -> how many of its instances the document names.
     concepts: dict[str, int] = {}
+    # Batches of the current analysis whose extraction failed (the state machine's Map
+    # caught it: a worker timed out), each with why: the analysis is of the others.
+    failed_batches: dict[int, str] = {}
 
 
 class Box(BaseModel):
@@ -94,6 +97,11 @@ class Segment(BaseModel):
     blocks: list[Block] = []
     image_key: str | None = None
     analysis: PageAnalysis | None = None
+    # Its text is yet to be read from its image (a scanned page): read on its own
+    # (document_pipeline.read_page), and kept while `read_by` (the file's digest and what
+    # read it: the vision model, its prompt, the OCR image) is still the one reading.
+    unread: bool = False
+    read_by: str = ""
 
 
 class Evidence(BaseModel):
@@ -120,7 +128,7 @@ class EntityLink(BaseModel):
     # entity/{concept}/{key}: the same IRI as the database's, or a document entity's.
     iri: str | None = None
     by: Resolution = "none"
-    # What matched: "table_03 게임 코드 code_04", "용어 term_01".
+    # What matched: "dim_common_code 게임 코드 PC_ASTRARI", "용어 하늘별".
     reason: str = ""
     # The words that matched were the model's (it read a name it knew), not the
     # document's; the data confirmed the value.

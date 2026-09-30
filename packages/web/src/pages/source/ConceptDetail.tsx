@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { ArrowLeft, ArrowRight, ChevronRight, Network, Sparkles } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { ConceptGraph, ConceptInfo, DocumentSource } from '../../lib/concept-graph';
@@ -10,6 +11,7 @@ import {
 import { useSteward } from '../project/StewardDock';
 import { ConceptBindButton, ConceptEdit, DraftButton } from './KnowledgeEditor';
 import type { ConceptTab, Drill, Focus } from './knowledge-focus';
+import { panelId, TabList, tabId } from '../../components/Tabs';
 
 type Go = (focus: Focus, replace?: boolean) => void;
 
@@ -37,6 +39,7 @@ export function ConceptDetail({
   onDrill: (drill: Drill) => void;
 }) {
   const { t } = useTranslation('concepts');
+  const tabsId = useId();
   const openSteward = useSteward();
   const { concept } = info;
   const label = (name: string) =>
@@ -121,22 +124,30 @@ export function ConceptDetail({
         )}
       </header>
 
-      <div className="inspector-tabs" role="tablist" aria-label={t('concept.tabs')}>
-        {tabs.map((item) => (
-          <button
-            key={item.tab}
-            type="button"
-            role="tab"
-            aria-selected={tab === item.tab}
-            onClick={() => open(item.tab)}
-          >
-            {item.title}
-            {item.count !== undefined && <span>{item.count}</span>}
-          </button>
-        ))}
-      </div>
+      <TabList
+        className="inspector-tabs"
+        label={t('concept.tabs')}
+        idBase={tabsId}
+        tabs={tabs.map((item) => item.tab)}
+        value={tab}
+        onChange={open}
+        render={(key) => {
+          const item = tabs.find((each) => each.tab === key)!;
+          return (
+            <>
+              {item.title}
+              {item.count !== undefined && <span>{item.count}</span>}
+            </>
+          );
+        }}
+      />
 
-      <div role="tabpanel" className="inspector-panel">
+      <div
+        role="tabpanel"
+        className="inspector-panel"
+        id={panelId(tabsId, tab)}
+        aria-labelledby={tabId(tabsId, tab)}
+      >
         {tab === 'overview' && (
           <>
             {[

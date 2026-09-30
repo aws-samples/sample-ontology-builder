@@ -24,6 +24,7 @@
     uv run python scripts/knoria_ops.py document <project_id> <file> [--by <sub>]
     uv run python scripts/knoria_ops.py csp-reports [--hours 24]   # read-only: Logs Insights
     uv run python scripts/knoria_ops.py cost [--days 7]   # read-only: questions' spend by day
+    uv run python scripts/knoria_ops.py hold-conversations [--apply]  # counts; --apply writes
     uv run python scripts/knoria_ops.py shadow-report [--hours 24] # read-only: plan beside phase 1
     uv run python scripts/knoria_ops.py leftovers [--out docs/local/deletion-dryrun-<date>.txt]
     uv run python scripts/knoria_ops.py delete-leftovers --from <dry-run .txt|.json> [--confirm]
@@ -448,6 +449,8 @@ def main() -> None:
     shadow.add_argument("--hours", type=float, default=24)
     cost = commands.add_parser("cost")
     cost.add_argument("--days", type=int, default=7)
+    hold = commands.add_parser("hold-conversations")
+    hold.add_argument("--apply", action="store_true")
     csp = commands.add_parser("csp-reports")
     csp.add_argument("--hours", type=float, default=24)
     csp.add_argument("--top", type=int, default=15)
@@ -530,6 +533,32 @@ def main() -> None:
         cost_usd = sum(d.usd for d in cost_days)
         cost_questions = sum(d.questions for d in cost_days)
         print(f"{cost_questions} questions, ${cost_usd:.2f} in the last {args.days} days")
+        return
+
+    if args.command == "hold-conversations":
+        # Once, around the deploy that reads conversations by the questions they hold
+        # (question_ids): the questions asked before are given to theirs. Again is free.
+        from boto3.dynamodb.conditions import Attr as HeldAttr
+
+        from knoria_api.question_store import hold_in_conversations
+        from knoria_api.settings import get_settings as deployed_settings
+
+        load_deployed_settings()
+        conversation_table = boto3.resource("dynamodb").Table(deployed_settings().table_name)
+        scan: dict[str, Any] = {
+            "FilterExpression": HeldAttr("SK").begins_with("CONVERSATION#"),
+            "ProjectionExpression": "PK",
+        }
+        holding: set[str] = set()
+        while True:
+            page = conversation_table.scan(**scan)
+            holding |= {i["PK"].removeprefix("PROJECT#") for i in page["Items"]}
+            if "LastEvaluatedKey" not in page:
+                break
+            scan["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+        for held_project in sorted(holding):
+            held_counts = hold_in_conversations(conversation_table, held_project, apply=args.apply)
+            print(held_project, json.dumps(held_counts), "" if args.apply else "(dry run)")
         return
 
     if args.command == "csp-reports":

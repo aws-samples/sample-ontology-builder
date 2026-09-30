@@ -1,30 +1,43 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ApiError } from '../lib/api';
 import { createBrowserRouter, RouterProvider, type RouteObject } from 'react-router';
-import { ProjectPage } from '../pages/project/ProjectPage';
-import { ProjectsPage } from '../pages/projects/ProjectsPage';
 import { AppShell } from './AppShell';
 import { NotFound, RouteError } from './RouteError';
+
+// Each page's code is fetched when the page is first visited, so the list of projects
+// does not wait for the knowledge graph, SQL highlighting or model markdown.
+const projectsPage = () =>
+  import('../pages/projects/ProjectsPage').then((m) => ({ Component: m.ProjectsPage }));
+const projectPage = () =>
+  import('../pages/project/ProjectPage').then((m) => ({ Component: m.ProjectPage }));
 
 export const routes: RouteObject[] = [
   {
     element: <AppShell />,
     // The shell itself failing: the error page alone.
     errorElement: <RouteError />,
+    // Before the first page's code has come: the page's own waiting line.
+    hydrateFallbackElement: <PageLoading />,
     children: [
       {
         // A page failing, or no page for the address: said inside the shell.
         errorElement: <RouteError />,
         children: [
-          { index: true, element: <ProjectsPage /> },
-          { path: 'projects/:projectId', element: <ProjectPage /> },
+          { index: true, lazy: projectsPage },
+          { path: 'projects/:projectId', lazy: projectPage },
           { path: '*', element: <NotFound /> },
         ],
       },
     ],
   },
 ];
+
+function PageLoading() {
+  const { t } = useTranslation();
+  return <p className="page-status">{t('loading')}</p>;
+}
 
 export function App() {
   // Made once signed in, not when the module loads: after the hosted sign-in the address

@@ -137,8 +137,8 @@ def test_ontop_for_a_member_applies_the_rule_they_may_not_see_and_shows_none_of_
     [sql] = ran
     assert "NOT EXISTS" in sql and "daily_users" in sql
     # What they are shown reads only what they may.
-    assert "daily_users" not in answer.sql and "col_07" not in answer.sql
-    assert not any("col_07" in n for n in answer.notes)
+    assert "daily_users" not in answer.sql and "excl_user_yn" not in answer.sql
+    assert not any("excl_user_yn" in n for n in answer.notes)
     assert answer.notes
 
 
@@ -146,6 +146,6 @@ def test_ontop_for_a_member_applies_the_rule_they_may_not_see_and_shows_none_of_
 def test_ontop_sql_reading_what_a_member_may_not_see_does_not_run(kept):
     answer, ran = _ontop_for(
         kept,
-        'SELECT COUNT(*) AS "s" FROM "{rows}"."dw__daily_users" r1 WHERE r1."col_07" = \'Y\'',
+        'SELECT COUNT(*) AS "s" FROM "{rows}"."dw__daily_users" r1 WHERE r1."excl_user_yn" = \'Y\'',
     )
     assert (answer.status, ran) == ("failed", [])

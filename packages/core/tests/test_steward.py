@@ -103,3 +103,27 @@ def test_the_knowledge_goes_to_the_model_once_cached_with_every_exclusion():
 def test_looking_up_what_is_not_there_says_what_is():
     found = look_up(SNAPSHOT, LookUp(kind="table", id="dw.nope"))
     assert found["tables"] == ["dw.sales"]
+
+
+def test_the_knowledge_past_the_target_is_cut_as_a_question_s_is(monkeypatch, caplog):
+    import logging
+
+    from knoria_core.query import trim
+
+    caplog.set_level(logging.WARNING, logger="knoria_core.query.trim")
+    whole = context_of(SNAPSHOT, date(2026, 7, 30))[2]["text"]
+    monkeypatch.setattr(trim, "TARGET_TOKENS", 10)
+
+    cut = context_of(SNAPSHOT, date(2026, 7, 30))[2]["text"]
+
+    assert cut.startswith("KNOWLEDGE ") and len(cut) <= len(whole)
+    assert "context.trimmed path=steward" in caplog.text
+
+
+def test_the_knowledge_past_the_model_s_budget_is_not_sent(monkeypatch):
+    from knoria_core.query import context
+    from knoria_core.query.context import ContextTooLarge
+
+    monkeypatch.setattr(context, "CONTEXT_BUDGET", 10)
+    with pytest.raises(ContextTooLarge):
+        context_of(SNAPSHOT, date(2026, 7, 30))

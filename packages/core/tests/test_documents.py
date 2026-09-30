@@ -30,9 +30,9 @@ from knoria_core.knowledge.model import (
     TableKnowledge,
 )
 
-MEMO = """# game_01_ko 나이트메어 운영 정책
+MEMO = """# 아스트라리 나이트메어 운영 정책
 
-라이브운영팀은 game_01_ko 나이트메어(game_02)를 운영한다.
+라이브운영팀은 아스트라리 나이트메어(ASR)를 운영한다.
 
 ## 용어
 
@@ -42,7 +42,7 @@ NPU는 첫 결제일이 기준일인 유저를 말한다.
 
 def test_text_is_cut_into_sections_at_headings():
     prepared = prepare("memo.md", "text/markdown", MEMO.encode())
-    assert [s.title for s in prepared.segments] == ["game_01_ko 나이트메어 운영 정책", "용어"]
+    assert [s.title for s in prepared.segments] == ["아스트라리 나이트메어 운영 정책", "용어"]
     assert "라이브운영팀" in prepared.segments[0].text
     assert prepared.unread == []
 
@@ -86,11 +86,11 @@ def test_office_documents_become_sections_slides_and_sheets():
     book = Workbook()
     book.active.title = "일정"
     book.active.append(["게임", "출시"])
-    book.active.append(["game_02", "2026-10"])
+    book.active.append(["ASR", "2026-10"])
     out = io.BytesIO()
     book.save(out)
     [sheet] = prepare("a.xlsx", MEDIA["xlsx"], out.getvalue()).segments
-    assert sheet.title == "일정" and "| game_02 | 2026-10 |" in sheet.text
+    assert sheet.title == "일정" and "| ASR | 2026-10 |" in sheet.text
 
 
 def test_a_scanned_pdf_page_is_left_to_be_read_from_its_image():
@@ -125,10 +125,10 @@ def extraction() -> Extraction:
         entities=[
             ExtractedEntity(
                 ref="e1",
-                name="game_01_ko 나이트메어",
-                aliases=["game_02"],
+                name="아스트라리 나이트메어",
+                aliases=["ASR"],
                 concept="game",
-                mentions=[Quote(segment=0, quote="game_01_ko 나이트메어(game_02)")],
+                mentions=[Quote(segment=0, quote="아스트라리 나이트메어(ASR)")],
             ),
             ExtractedEntity(
                 ref="e2",
@@ -168,7 +168,7 @@ def extraction() -> Extraction:
 
 def test_what_the_document_does_not_say_is_dropped_and_new_kinds_are_proposed():
     part = validate(extraction(), SEGMENTS, {"game", "user"}, set(), "b1-")
-    assert [e.name for e in part.entities] == ["game_01_ko 나이트메어", "라이브운영팀"]
+    assert [e.name for e in part.entities] == ["아스트라리 나이트메어", "라이브운영팀"]
     assert part.rejected and "문서에 없는 말" in part.rejected[0]
     game, team = part.entities
     assert not game.proposed_concept and team.proposed_concept
@@ -206,7 +206,7 @@ def snapshot() -> KnowledgeSnapshot:
                 table="dw.codes",
                 code_column="cd",
                 label_column="nm",
-                values={"code_04": "game_01_ko 나이트메어", "code_05": "game_04_ko"},
+                values={"PC_ASTRARI": "아스트라리 나이트메어", "PC_IRONWING": "아이언윙"},
             )
         ],
         concepts=[
@@ -222,14 +222,14 @@ def snapshot() -> KnowledgeSnapshot:
 
 def test_an_entity_named_like_a_code_is_the_databases_instance():
     context = ontology_context(snapshot())
-    assert "game_01_ko 나이트메어 (code_04)" in context["known_names"]["game"]
+    assert "아스트라리 나이트메어 (PC_ASTRARI)" in context["known_names"]["game"]
     first = validate(extraction(), SEGMENTS, {"game"}, set(), "b1-")
     second = validate(extraction(), SEGMENTS, {"game"}, set(), "b2-")
     resolved = resolve([first, second], snapshot(), "p")
     # The two batches name the same game and the same team: one each.
     assert len(resolved.entities) == 2
     game, team = resolved.entities
-    assert (game.link.iri, game.link.by) == ("urn:knoria:p:entity/game/code_04", "code")
+    assert (game.link.iri, game.link.by) == ("urn:knoria:p:entity/game/PC_ASTRARI", "code")
     assert team.link.by == "document" and team.link.iri.startswith("urn:knoria:p:named/team/")
     assert len(game.mentions) == 2
     assert {(r.subject, r.object) for r in resolved.relations} == {("b1-e2", "b1-e1")}
@@ -255,12 +255,12 @@ def test_the_documents_graph_types_instances_and_keeps_the_words():
         uploaded_at=datetime.now(UTC),
     )
     g = document_graph(document, analysis, approved=set())
-    game = URIRef("urn:knoria:p:entity/game/code_04")
+    game = URIRef("urn:knoria:p:entity/game/PC_ASTRARI")
     assert (game, RDF.type, URIRef("urn:knoria:p:concept/game")) in g
     operates = URIRef("urn:knoria:p:relation-type/operates")
     assert any(g.triples((None, operates, game)))
     quotes = {str(o) for o in g.objects(None, URIRef("urn:knoria:vocab#quote"))}
-    assert "game_01_ko 나이트메어(game_02)" in quotes
+    assert "아스트라리 나이트메어(ASR)" in quotes
 
 
 def test_segments_keep_their_text_for_the_viewer():
@@ -434,9 +434,9 @@ def test_what_documents_say_about_an_answer_is_read_from_their_graphs():
     rule = DocumentStatement(
         id="s2",
         kind="rule",
-        text="game_01_ko 나이트메어 매출은 테스트 계정을 뺀다.",
+        text="아스트라리 나이트메어 매출은 테스트 계정을 뺀다.",
         entities=[game.id],
-        evidence=Evidence(segment=0, quote="game_01_ko 나이트메어(game_02)", start=0, end=16),
+        evidence=Evidence(segment=0, quote="아스트라리 나이트메어(ASR)", start=0, end=16),
     )
     analysis = DocumentAnalysis(
         project_id="p",
@@ -468,10 +468,10 @@ def test_what_documents_say_about_an_answer_is_read_from_their_graphs():
         measures=[
             Measure(aggregation="count_distinct", table="dw.user", column="guid", label="NPU")
         ],
-        filters=[Condition(table="dw.sales", column="game_id", op="=", value="code_04")],
+        filters=[Condition(table="dw.sales", column="game_id", op="=", value="PC_ASTRARI")],
     )
     entities, words = asked_about(known, spec)
-    assert entities == ["urn:knoria:p:entity/game/code_04"] and "NPU" in words
+    assert entities == ["urn:knoria:p:entity/game/PC_ASTRARI"] and "NPU" in words
     query = evidence_sparql([name], entities, words)
     found = read_evidence(
         [{k: {"value": str(v)} for k, v in row.asdict().items()} for row in graphs.query(query)]
@@ -480,8 +480,8 @@ def test_what_documents_say_about_an_answer_is_read_from_their_graphs():
         ("definition", "d1", "memo.md"),
         ("rule", "d1", "memo.md"),
     ]
-    assert found[0].about == "NPU" and found[1].about == "game_01_ko 나이트메어"
-    assert found[1].quote == "game_01_ko 나이트메어(game_02)"
+    assert found[0].about == "NPU" and found[1].about == "아스트라리 나이트메어"
+    assert found[1].quote == "아스트라리 나이트메어(ASR)"
     # The same passage quoted by another document (the memo uploaded twice) is said once.
     rows = [{k: {"value": str(v)} for k, v in row.asdict().items()} for row in graphs.query(query)]
     again = [r | {"doc": {"value": "urn:knoria:p:document/d2"}} for r in rows]

@@ -332,3 +332,42 @@ def test_a_member_kept_to_part_of_the_data_opens_no_conversation_about_a_documen
     [refused] = talk(services, payload, user="vera")
     assert (refused["type"], refused["status"]) == ("error", 403)
     assert "d1" not in str(refused) and not services.chats.list("p", "vera")
+
+
+def test_each_step_of_a_turn_reads_what_came_before_from_the_cache(monkeypatch):
+    """A turn is several model calls (each tool's result goes back): the conversation so
+    far is cached, not billed again in full at each step. The knowledge is cached by the
+    system prompt's own cache point."""
+    from datetime import date
+
+    from knoria_steward import agent as steward
+
+    monkeypatch.setattr(steward, "context_of", lambda snapshot, today: [{"text": "k"}])
+    monkeypatch.setattr(steward, "tools_for", lambda desk, source: [])
+    made = steward.steward_agent(
+        type("Desk", (), {"snapshot": None})(),
+        model_id="global.anthropic.claude-sonnet-5",
+        region="ap-northeast-2",
+        today=date(2026, 9, 30),
+        source="",
+        messages=[],
+    )
+    assert made.model.config["cache_config"].strategy == "auto"
+
+
+def test_what_a_turn_cost_is_said_as_a_question_s_is(services, monkeypatch):
+    """One line of the Knoria metrics a turn (cost_metrics), by Engine steward: its tokens
+    across every model call of the turn, the cache written and read included."""
+    from knoria_api import cost_metrics
+
+    said = []
+    monkeypatch.setattr(
+        cost_metrics, "question", lambda tokens, engine: said.append((engine, tokens))
+    )
+    services.model = Scripted("안녕하세요")
+
+    talk(services, {"project_id": "p", "message": "안녕"})
+
+    [(engine, tokens)] = said
+    assert engine == "steward"
+    assert set(tokens) == {"input", "cached", "written", "output"}

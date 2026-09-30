@@ -14,14 +14,23 @@ from botocore import xform_name
 ROOT = Path(__file__).parents[3]
 SOURCES = [ROOT / "packages/api/src", ROOT / "packages/core/src", ROOT / "packages/steward/src"]
 SERVICES = ["athena", "dynamodb", "glue", "lambda", "s3", "stepfunctions", "sts"]
-ROLES = {"worker", "api", "steward", "customer", "none"}
+# operator: code in the packages an operator's script runs with their own profile
+# (knoria_ops), no role of ours; its lines in aws-calls.txt say it, not checked.
+ROLES = {"worker", "api", "steward", "customer", "operator", "none"}
 # What each role runs first: the API's function (its app, its routes), the worker's.
 ENTRY = {
     "api": ("knoria_api/app.py", "knoria_api/lambda_handler.py"),
     "worker": ("knoria_api/workers/analysis_worker.py",),
     "steward": ("knoria_steward/main.py", "knoria_steward/agent.py"),
 }
-MODULE = "<module>"  # a module's own statements, outside any class or function
+MODULE = "<module>"
+# boto3's S3 transfers: several operations each (a large upload in parts), listed by name.
+TRANSFERS = {
+    "upload_file",
+    "upload_fileobj",
+    "download_file",
+    "download_fileobj",
+}  # a module's own statements, outside any class or function
 
 
 @dataclass
@@ -136,6 +145,8 @@ def sites(every: dict[str, Module]) -> dict[tuple[str, str], set[str]]:
                     if named in operations[service]:
                         call = f"{service} {operations[service][named]}"
                         found.setdefault((module.name, owner), set()).add(call)
+                if "s3" in here and named in TRANSFERS:  # boto3's, no operation of its own
+                    found.setdefault((module.name, owner), set()).add(f"s3 {named}")
     return found
 
 

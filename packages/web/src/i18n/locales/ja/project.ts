@@ -3,6 +3,7 @@ import type ko from '../ko/project';
 
 export default {
   answer: {
+    table: '結果の表',
     documentsSay: 'ドキュメントより',
     statementKind: { definition: '定義', rule: 'ルール', metric: '指標', fact: '事実' },
     documentAt: '{{document}} · {{segment}}番目の断片',
@@ -147,6 +148,7 @@ export default {
     connecting: 'Knoria AIに伝えています',
     working: '{{tool}}中',
     thinking: 'ナレッジ、文書、保留中の変更を確認しています',
+    replied: 'Knoria AIの返答: {{text}}',
     failed: '回答できませんでした。{{error}}',
     to: 'Knoria AIへ',
     placeholder: '例: この文書が述べるチームの概念、既存のものと重なるならまとめて',
@@ -194,6 +196,8 @@ export default {
     toCheck: '確認すること',
   },
   page: {
+    conversation: '会話',
+    arrived: '回答が届きました: {{question}}',
     exampleLastMonth: '先月の{{metric}}',
     exampleDaily: '直近7日間の日別{{metric}}',
     welcome: '接続したナレッジから答えを見つけましょう。',

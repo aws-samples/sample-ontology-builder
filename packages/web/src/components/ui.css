@@ -81,7 +81,14 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 18px 20px 6px;
+  padding: 18px 60px 6px 20px;
+}
+
+/* The close button comes last in the dialog (Dialog.tsx) and sits at its top right. */
+.dialog > .dialog-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
 }
 
 .dialog-header h2 {
@@ -247,4 +254,9 @@
 
 .load-error-retry:hover {
   background: rgb(var(--shadow-rgb) / 20%);
+}
+
+/* A model's markdown before its renderer has come: its words, kept to their lines. */
+.model-md-waiting {
+  white-space: pre-wrap;
 }

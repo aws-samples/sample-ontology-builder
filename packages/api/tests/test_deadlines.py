@@ -317,6 +317,7 @@ def test_a_document_analysis_that_cannot_start_is_failed_not_left_processing():
 
     documents = InMemoryDocumentRepository()
     uploaded = document("uploaded", timedelta(minutes=1))
+    documents.put(uploaded)  # a document is started from what is stored
 
     with pytest.raises(RuntimeError):
         _start(documents, Refused(), uploaded)

@@ -13,7 +13,9 @@ so a draft reviewed on one version never lands silently on another.
 
 import hashlib
 import json
-from collections.abc import Callable, Iterable
+import logging
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -22,7 +24,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from knoria_api.access import Role, require, require_whole_data
 from knoria_api.auth import CurrentPrincipal
-from knoria_api.change_store import ChangeRepository, ChangeSet, new_change_set
+from knoria_api.change_store import ChangeBusy, ChangeRepository, ChangeSet, new_change_set
 from knoria_api.errors import coded
 from knoria_api.knowledge import Knowledge
 from knoria_api.knowledge_store import load_snapshot, next_version, publish_version
@@ -55,6 +57,7 @@ def _graph(request: Request):
 
 
 Changes = Annotated[ChangeRepository, Depends(_changes)]
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/projects/{project_id}/knowledge/changes", tags=["knowledge"])
 
 
@@ -197,6 +200,74 @@ def propose(
     return change
 
 
+def applied_in(knowledge, project_id: str) -> dict[str, int]:
+    """Each change set id a version applied (its origin, change:<id>) -> that version."""
+    found: dict[str, int] = {}
+    for version in knowledge.list(project_id):
+        for part in version.origin.split(","):
+            if part.startswith("change:") and version.status != "discarded":
+                found.setdefault(part.removeprefix("change:"), version.version)
+    return found
+
+
+def applied_once(load_graph, knowledge, artifacts, sets: list[ChangeSet], user: str):
+    """apply_sets, but a change a version already applied (a decision whose claim ran out
+    while it published, then decided again) is not applied twice: it is written applied
+    with the version that applied it."""
+    before = applied_in(knowledge, sets[0].project_id)
+    now = datetime.now(UTC)
+    done = [
+        c.model_copy(
+            update={
+                "status": "applied",
+                "applied_version": before[c.id],
+                "decided_by": user,
+                "decided_at": now,
+            }
+        )
+        for c in sets
+        if c.id in before
+    ]
+    rest = [c for c in sets if c.id not in before]
+    return [*done, *(apply_sets(load_graph, knowledge, artifacts, rest, user) if rest else [])]
+
+
+def written(changes: ChangeRepository, change: ChangeSet, claimed: str) -> None:
+    """The decision written while its claim holds. An apply refused after it published
+    (its claim ran out and was taken) is written still: what it applied is in the
+    knowledge, and its record says so (a decision after it finds the change applied,
+    applied_once). Any other decision refused so is refused: it acted on nothing."""
+    try:
+        changes.put(change, claimed)
+    except ChangeBusy as busy:
+        if change.status != "applied":
+            raise coded(409, ChangeBusy.code, "다른 요청이 이 변경을 이미 처리했습니다.") from busy
+        log.warning("change.decision_lost %s", json.dumps({"change": change.id}))
+        changes.put(change)
+
+
+@contextmanager
+def decided(changes: ChangeRepository, sets: list[ChangeSet]) -> Iterator[dict[str, str]]:
+    """Each change held for this request to decide (change_store.claim), so that a
+    decision made at the same moment is refused, not made twice; the claims of what was
+    not written let go if the decision failed. Yields change id -> its claim."""
+    claims: dict[str, str] = {}
+    try:
+        for change in sets:
+            claims[change.id] = changes.claim(change.project_id, change.id)
+    except ChangeBusy as busy:
+        for change_id, token in claims.items():
+            changes.release(sets[0].project_id, change_id, token)
+        raise coded(
+            409, ChangeBusy.code, "다른 요청이 이 변경을 처리하고 있거나 이미 처리했습니다."
+        ) from busy
+    try:
+        yield claims
+    finally:
+        for change_id, token in claims.items():  # the ones not written
+            changes.release(sets[0].project_id, change_id, token)
+
+
 def pending_set(changes: ChangeRepository, project_id: str, change_id: str) -> ChangeSet:
     change = changes.get(project_id, change_id)
     if change is None:
@@ -218,14 +289,10 @@ def apply(
     changes: Changes,
 ) -> ChangeSet:
     require(projects, project_id, principal.sub, Role.EDITOR)
-    [change] = apply_sets(
-        _graph(request),
-        knowledge,
-        artifacts,
-        [pending_set(changes, project_id, change_id)],
-        principal.sub,
-    )
-    changes.put(change)
+    pending = pending_set(changes, project_id, change_id)
+    with decided(changes, [pending]) as claims:
+        [change] = applied_once(_graph(request), knowledge, artifacts, [pending], principal.sub)
+        written(changes, change, claims.pop(change.id))
     return change
 
 
@@ -250,9 +317,10 @@ def apply_together(
         (pending_set(changes, project_id, i) for i in dict.fromkeys(body.ids)),
         key=lambda c: c.created_at,
     )
-    applied = apply_sets(_graph(request), knowledge, artifacts, pending, principal.sub)
-    for change in applied:
-        changes.put(change)
+    with decided(changes, pending) as claims:
+        applied = applied_once(_graph(request), knowledge, artifacts, pending, principal.sub)
+        for change in applied:
+            written(changes, change, claims.pop(change.id))
     return ChangeList(changes=applied)
 
 
@@ -271,5 +339,6 @@ def discard(
     discarded = change.model_copy(
         update={"status": "discarded", "decided_by": principal.sub, "decided_at": datetime.now(UTC)}
     )
-    changes.put(discarded)
+    with decided(changes, [change]) as claims:
+        written(changes, discarded, claims.pop(change.id))
     return discarded

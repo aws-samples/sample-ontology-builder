@@ -689,7 +689,7 @@ export function describeMetric(
 
 /**
  * A table's name for a card or a heading. Labels the model wrote sometimes run on into
- * a description ("game_02 공통캐릭터마스터 - 캐릭터 생성일, ..."); the title is the part before.
+ * a description ("ASR 공통캐릭터마스터 - 캐릭터 생성일, ..."); the title is the part before.
  */
 export function tableTitle(table: TableKnowledge): string {
   const label = (table.label || table.name).split(/\s[-—–:]\s|,\s|\.\s/)[0].trim();
@@ -697,7 +697,7 @@ export function tableTitle(table: TableKnowledge): string {
   return label.replace(/ ?\uD14C\uC774\uBE14(\uB85C)?$/, '') || table.name;
 }
 
-/** "제외유저여부(col_07)" — a column as people read it, with the name it has. */
+/** "제외유저여부(excl_user_yn)" — a column as people read it, with the name it has. */
 export function columnName(table: TableKnowledge | undefined, name: string): string {
   const found = table?.columns.find((c) => c.name === name);
   return found?.label && found.label !== name ? `${found.label}(${name})` : name;

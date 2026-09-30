@@ -61,11 +61,11 @@ COUNTRY = TableKnowledge(
     name="country",
     role="dimension",
     # Measured by the analysis: the text as varied as the codes.
-    names={"col_04": "col_06"},
+    names={"country_iso2_cd": "country_ko_nm"},
     columns=[
-        ColumnKnowledge(name="col_04", type="string", role="identifier"),
-        ColumnKnowledge(name="col_03", type="string", role="attribute"),
-        ColumnKnowledge(name="col_06", type="string", role="attribute"),
+        ColumnKnowledge(name="country_iso2_cd", type="string", role="identifier"),
+        ColumnKnowledge(name="continent_ko_nm", type="string", role="attribute"),
+        ColumnKnowledge(name="country_ko_nm", type="string", role="attribute"),
     ],
 )
 SERVER = TableKnowledge(
@@ -79,7 +79,7 @@ SERVER = TableKnowledge(
         ColumnKnowledge(name="game_id", type="string", role="identifier"),
         ColumnKnowledge(name="server_cd", type="string", role="identifier"),
         ColumnKnowledge(name="server_nm", type="string", role="attribute"),
-        ColumnKnowledge(name="col_09", type="string", role="attribute"),
+        ColumnKnowledge(name="server_ko_nm", type="string", role="attribute"),
     ],
 )
 USERS = TableKnowledge(
@@ -116,7 +116,7 @@ SNAPSHOT = KnowledgeSnapshot(
             id="j1",
             child_table="dw.sales",
             parent_table="meta.country",
-            pairs=[("country_cd", "col_04")],
+            pairs=[("country_cd", "country_iso2_cd")],
             cardinality="N:1",
             inner_safe=True,
         ),
@@ -160,7 +160,7 @@ def by_country(**extra) -> QuerySpec:
 def test_a_code_that_joins_a_reference_table_shows_its_own_name_and_ranks_by_the_measure():
     compiled = compile_spec(SNAPSHOT, by_country(period=JULY, top=Top(n=5)))
     # The period restricts the time column and prunes the partition key.
-    assert compiled.name_columns == {"d0": "col_06"}
+    assert compiled.name_columns == {"d0": "country_ko_nm"}
 
 
 def test_a_composite_key_names_only_the_column_it_is_named_for():
@@ -217,7 +217,7 @@ def test_beside_other_measures_a_metric_keeps_its_filters_to_itself():
                     Measure(aggregation="count", table="dw.users", label="유저"),
                 ],
                 # Users reach no country: their count cannot be broken down by it.
-                dimensions=[Dimension(table="meta.country", column="col_06", label="국가")],
+                dimensions=[Dimension(table="meta.country", column="country_ko_nm", label="국가")],
             ),
             "나눌 방법이 없습니다",
         ),
@@ -438,7 +438,7 @@ def test_two_joins_into_one_table_are_two_aliases():
         id="first",
         child_table="dw.sales",
         parent_table="meta.country",
-        pairs=[("first_cd", "col_04")],
+        pairs=[("first_cd", "country_iso2_cd")],
         cardinality="N:1",
         inner_safe=True,
     )
@@ -695,9 +695,9 @@ def test_the_sparql_vocabulary_carries_the_learned_terms():
     from knoria_core.query.sparql import vocabulary
 
     term = TermKnowledge(
-        term="term_01",
+        term="하늘별",
         meaning="게임",
-        refers=[TermRef(table="dw.sales", column="game_id", values=["code_04"])],
+        refers=[TermRef(table="dw.sales", column="game_id", values=["PC_ASTRARI"])],
         source="conversation:c1",
         added_by="alice",
         added_at=datetime.now(UTC),
@@ -707,7 +707,7 @@ def test_the_sparql_vocabulary_carries_the_learned_terms():
         {
             "class": "urn:knoria:p:table/dw__sales",
             "property": "urn:knoria:p:column/dw__sales/game_id",
-            "values": ["code_04"],
+            "values": ["PC_ASTRARI"],
         }
     ]
 
@@ -785,7 +785,7 @@ def test_rows_of_what_another_table_excludes_leave_a_table_that_marks_none():
         columns=[
             ColumnKnowledge(name="base_dt", type="string", role="time", partition_key=True),
             ColumnKnowledge(name="guid", type="string", role="identifier"),
-            ColumnKnowledge(name="col_07", type="string", excludes_rows_when="Y"),
+            ColumnKnowledge(name="excl_user_yn", type="string", excludes_rows_when="Y"),
         ],
     )
     join = JoinKnowledge(
@@ -804,7 +804,7 @@ def test_rows_of_what_another_table_excludes_leave_a_table_that_marks_none():
         )
 
     compiled = compile_spec(snapshot(join), spec)
-    assert "유저에서 col_07 = Y인 대상의 행은 집계에서 뺐습니다." in texts(compiled.notes)
+    assert "유저에서 excl_user_yn = Y인 대상의 행은 집계에서 뺐습니다." in texts(compiled.notes)
     # Aligned by date: the user as of the sale's own day.
     aligned = compile_spec(
         snapshot(join.model_copy(update={"aligned_on": ("base_dt", "base_dt")})), spec
@@ -845,7 +845,7 @@ def test_a_key_several_tables_exclude_by_is_checked_against_each_of_them():
             key_verified=True,
             columns=[
                 ColumnKnowledge(name="guid", type="string", role="identifier"),
-                ColumnKnowledge(name="col_07", type="string", excludes_rows_when="Y"),
+                ColumnKnowledge(name="excl_user_yn", type="string", excludes_rows_when="Y"),
             ],
         )
 
@@ -1258,6 +1258,22 @@ def test_a_measure_moved_in_time_is_read_over_the_period_before_and_met_on_the_b
                 measures=[Measure(metric="dw.sales.revenue", label="x", period_shift="previous")]
             ),
         )
+
+
+def test_a_trend_moved_in_time_is_told_to_compare_with_the_value_before_first():
+    # The intent's retry reads this error: naming the period first sent it on to add one,
+    # and the trend was refused again (a month-over-month question, twice in a row).
+    monthly = Dimension(table="dw.sales", column="payment_time", label="월", time_grain="month")
+    moved = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(metric="dw.sales.revenue", label="매출"),
+            Measure(metric="dw.sales.revenue", label="전월", period_shift="previous"),
+        ],
+        dimensions=[monthly],
+    )
+    with pytest.raises(CompileError, match=r"직전 값\(previous\)"):
+        compile_spec(SNAPSHOT, moved)
 
 
 def test_the_first_n_of_each_group_and_rows_after_an_offset():
@@ -1966,7 +1982,7 @@ def test_a_query_over_another_aggregates_the_rows_the_inner_one_made():
     )
     compiled = compile_spec(SNAPSHOT, spec)
     # The inner query keeps the knowledge's rules: the metric's filter, the period.
-    assert compiled.name_columns == {"d0": "col_06"}
+    assert compiled.name_columns == {"d0": "country_ko_nm"}
     assert texts(compiled.notes)[0].startswith("먼저 대상, 국가마다 대상별 매출을(를) 구한 뒤")
 
     # How many subjects fall in each range of their totals, kept to those above a line.
@@ -2918,11 +2934,38 @@ def test_one_figure_defined_on_several_tables_is_listed_alike_with_each_tables_r
             "metrics": [*SNAPSHOT.metrics, on_daily],
         }
     )
-    found = {m["id"]: m for m in catalog(snapshot)["metrics"]}
-    assert found["dw.sales.payers"]["alike"] == ["dw.user_daily.payers"]
+    shown = catalog(snapshot)
+    found = {m["id"]: m for m in shown["metrics"]}
+    # Listed once, the group of ids together, beside neither metric.
+    assert shown["alike"] == [["dw.sales.payers", "dw.user_daily.payers"]]
+    assert "alike" not in found["dw.sales.payers"]
     assert found["dw.user_daily.payers"]["table_role"] == "snapshot"
     assert found["dw.sales.payers"]["table_role"] == "event"
-    assert "alike" not in found["dw.sales.revenue"]
+
+
+def test_a_column_s_values_are_shown_where_they_name_a_category_or_a_key():
+    from knoria_core.query.intent import catalog
+
+    kinds = {
+        "game_cd": "code",
+        "channel": "dimension",
+        "guid": "identifier",
+        "paid_at": "time",
+        "amount": "measure",
+    }
+    table = TableKnowledge(
+        id="dw.t",
+        source_id="s",
+        database="dw",
+        name="t",
+        columns=[
+            ColumnKnowledge(name=n, type="string", role=r, values=["a", "b"])
+            for n, r in kinds.items()
+        ],
+    )
+    [shown] = catalog(SNAPSHOT.model_copy(update={"tables": [table], "metrics": []}))["tables"]
+    with_values = {c["name"] for c in shown["columns"] if "values" in c}
+    assert with_values == {"game_cd", "channel", "guid"}
 
 
 def test_an_aggregate_that_is_a_published_metric_is_read_as_that_metric():

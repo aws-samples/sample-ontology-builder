@@ -179,12 +179,12 @@ def test_an_evaluation_keeps_what_each_answer_and_each_gold_query_scanned(
 CLARIFY = {
     "answerable": False,
     "clarify": {
-        "term": "term_01",
-        "question": "'term_01'는 어떤 게임인가요?",
+        "term": "하늘별",
+        "question": "'하늘별'는 어떤 게임인가요?",
         "options": [
             {
                 "label": "sales_txn의 게임",
-                "meaning": "term_01는 sales_txn 테이블의 게임이다.",
+                "meaning": "하늘별는 sales_txn 테이블의 게임이다.",
                 "refers": [{"table": "game_dw.sales_txn"}],
             },
             {
@@ -208,11 +208,11 @@ def connected(client, project_id, as_user):
 def test_an_unknown_word_is_asked_back_with_grounded_options(client, project_id, as_user, model):
     connected(client, project_id, as_user)
     model.spec = CLARIFY
-    question = ask(client, project_id, as_user("alice"), "term_01 결제 건수").json()
+    question = ask(client, project_id, as_user("alice"), "하늘별 결제 건수").json()
 
     assert question["status"] == "needs_clarification"
     clarification = question["answer"]["clarification"]
-    assert clarification["term"] == "term_01"
+    assert clarification["term"] == "하늘별"
     # An option cannot point at a table the knowledge does not have.
     assert clarification["options"][1]["refers"] == []
 
@@ -223,7 +223,7 @@ def test_a_reply_kept_becomes_a_term_its_teacher_uses_now_and_others_after_revie
     connected(client, project_id, as_user)
     client.app.state.projects.add_member(project_id, "bob", Role.VIEWER)
     model.spec = CLARIFY
-    asked = ask(client, project_id, as_user("alice"), "term_01 결제 건수").json()
+    asked = ask(client, project_id, as_user("alice"), "하늘별 결제 건수").json()
     model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
 
     again = client.post(
@@ -235,7 +235,7 @@ def test_a_reply_kept_becomes_a_term_its_teacher_uses_now_and_others_after_revie
     answered = again.json()
     assert answered["status"] == "answered"
     added = answered["knowledge_added"]
-    assert (added["term"], added["meaning"]) == ("term_01", "term_01는 sales_txn 테이블의 게임이다.")
+    assert (added["term"], added["meaning"]) == ("하늘별", "하늘별는 sales_txn 테이블의 게임이다.")
     # No version per word: the term waits, and the knowledge in use is still v1 …
     assert answered["answer"]["knowledge_version"] == 1
     knowledge = client.get(f"/projects/{project_id}/knowledge", headers=as_user("alice")).json()
@@ -249,9 +249,9 @@ def test_a_reply_kept_becomes_a_term_its_teacher_uses_now_and_others_after_revie
         f"conversation:{asked['conversation_id']}",
     )
     # … yet its teacher's question was read with it, and another member's is not.
-    assert "term_01는 sales_txn" in str(model.calls[-1])
-    ask(client, project_id, as_user("bob"), "term_01 결제 건수")
-    assert "term_01는 sales_txn" not in str(model.calls[-1])
+    assert "하늘별는 sales_txn" in str(model.calls[-1])
+    ask(client, project_id, as_user("bob"), "하늘별 결제 건수")
+    assert "하늘별는 sales_txn" not in str(model.calls[-1])
     # Asked once more, the reply is refused: the clarification is settled.
     repeat = client.post(
         f"/projects/{project_id}/questions/{asked['id']}/reply",
@@ -266,7 +266,7 @@ def test_words_waiting_for_review_are_applied_together_as_one_version(
 ):
     connected(client, project_id, as_user)
     ids = []
-    for word in ("term_01", "game_04_ko"):
+    for word in ("하늘별", "아이언윙"):
         model.spec = {
             "answerable": True,
             "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}],
@@ -291,7 +291,7 @@ def test_words_waiting_for_review_are_applied_together_as_one_version(
     assert {c["applied_version"] for c in applied.json()["changes"]} == {2}
     knowledge = client.get(f"/projects/{project_id}/knowledge", headers=as_user("alice")).json()
     assert knowledge["version"]["version"] == 2
-    assert sorted(t["term"] for t in knowledge["snapshot"]["terms"]) == ["game_04_ko", "term_01"]
+    assert sorted(t["term"] for t in knowledge["snapshot"]["terms"]) == ["아이언윙", "하늘별"]
 
 
 def test_a_follow_up_is_read_with_the_conversation_so_far(client, project_id, as_user, model):
@@ -311,7 +311,7 @@ def test_a_follow_up_is_read_with_the_conversation_so_far(client, project_id, as
 def test_only_members_teach_words(client, project_id, as_user, model):
     connected(client, project_id, as_user)
     model.spec = CLARIFY
-    asked = ask(client, project_id, as_user("alice"), "term_01 결제 건수").json()
+    asked = ask(client, project_id, as_user("alice"), "하늘별 결제 건수").json()
     response = client.post(
         f"/projects/{project_id}/questions/{asked['id']}/reply",
         json={"option": 0},
@@ -329,13 +329,13 @@ def test_an_assumption_the_answer_made_is_remembered_once_confirmed(
         "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}],
         "assumed_terms": [
             {
-                "term": "term_01",
+                "term": "하늘별",
                 "meaning": "sales_txn의 게임",
                 "refers": [{"table": "game_dw.sales_txn"}],
             }
         ],
     }
-    asked = ask(client, project_id, as_user("alice"), "term_01 결제 건수").json()
+    asked = ask(client, project_id, as_user("alice"), "하늘별 결제 건수").json()
     remembered = client.post(
         f"/projects/{project_id}/questions/{asked['id']}/remember",
         json={"assumption": 0},
@@ -509,7 +509,7 @@ def test_a_member_kept_to_part_of_the_data_sees_only_that_knowledge_and_no_raw_s
 def test_a_reply_answers_its_question_alone_unless_it_is_kept(client, project_id, as_user, model):
     connected(client, project_id, as_user)
     model.spec = CLARIFY
-    asked = ask(client, project_id, as_user("alice"), "term_01 결제 건수").json()
+    asked = ask(client, project_id, as_user("alice"), "하늘별 결제 건수").json()
     model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
 
     answered = client.post(
@@ -519,24 +519,24 @@ def test_a_reply_answers_its_question_alone_unless_it_is_kept(client, project_id
     ).json()
     assert answered["status"] == "answered"
     # Read with the answer, and nothing kept: no term, no change waiting for review.
-    assert "term_01는 sales_txn" in str(model.calls[-1])
+    assert "하늘별는 sales_txn" in str(model.calls[-1])
     assert answered["knowledge_added"] is None
-    assert answered["applied_answer"]["term"] == "term_01"
+    assert answered["applied_answer"]["term"] == "하늘별"
     changes = client.get(f"/projects/{project_id}/knowledge/changes", headers=as_user("alice"))
     assert changes.json()["changes"] == []
-    ask(client, project_id, as_user("alice"), "term_01 결제 건수")
-    assert "term_01는 sales_txn" not in str(model.calls[-1])
+    ask(client, project_id, as_user("alice"), "하늘별 결제 건수")
+    assert "하늘별는 sales_txn" not in str(model.calls[-1])
 
 
 def test_answers_about_one_word_add_up_and_are_not_asked_again(client, project_id, as_user, model):
     connected(client, project_id, as_user)
     model.spec = CLARIFY
-    first = ask(client, project_id, as_user("alice"), "term_01 결제 건수").json()
+    first = ask(client, project_id, as_user("alice"), "하늘별 결제 건수").json()
     # Asked back once more about the same word, narrowing it.
     model.spec = {
         "answerable": False,
         "clarify": {
-            "term": "term_01",
+            "term": "하늘별",
             "kind": "choice",
             "question": "어느 기록 기준인가요?",
             "options": [
@@ -561,7 +561,7 @@ def test_answers_about_one_word_add_up_and_are_not_asked_again(client, project_i
     assert third["status"] == "answered"
     # Read with both answers, and told they were given: the first is not lost to the second.
     request = str(model.calls[-1])
-    assert "term_01는 sales_txn 테이블의 게임이다. · 가장 최근 기록 기준" in request
+    assert "하늘별는 sales_txn 테이블의 게임이다. · 가장 최근 기록 기준" in request
     assert '"answered"' in request
     # What this reply itself said is what it shows.
     assert third["applied_answer"]["meaning"] == "가장 최근 기록 기준"
@@ -1890,3 +1890,51 @@ def test_an_evaluation_passes_on_a_later_path_s_sparql_that_cannot_compute_the_a
     assert found.status == "not_answerable" and "sparql.construct_missing" in found.message
     plain = _engine_case(lambda *_: got, case, None, gold, None, None)
     assert plain.status == "answered"
+
+
+# The fake warehouse answers every query with `source_queries.result`: its columns name
+# the gold's.
+GAMES_GOLD = (
+    "SELECT guid AS game_id, guid AS game_name, count(*) AS n FROM game_dw.sales_txn GROUP BY 1"
+)
+
+
+def test_an_evaluation_reads_a_key_s_alternatives_a_name_one_to_one_with_its_code(
+    app, client, project_id, as_user, model, source_queries
+):
+    from knoria_api.evaluation import EvalCase, evaluate
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.query.path import PathAnswer
+
+    client.post(
+        f"/projects/{project_id}/sources",
+        json={"name": "DW", "config": CONFIG},
+        headers=as_user("alice"),
+    )
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "건수"}]}
+    source_queries.result = QueryResult(
+        ["game_id", "game_name", "n"],
+        [["1", "Alpha", "10"], ["2", "Beta", "20"]],
+        0,
+        types=("bigint", "varchar", "bigint"),
+    )
+    by_name = PathAnswer(
+        status="answered",
+        columns=["게임", "건수"],
+        rows=[["Alpha", "10"], ["Beta", "20"]],
+        column_types=["varchar", "bigint"],
+    )
+    cases = [
+        EvalCase(
+            id=i,
+            question="게임별 결제 건수",
+            gold_sql=GAMES_GOLD,
+            key_alternatives=keys,
+        )
+        for i, keys in (("keyed", [["game_id", "game_name"]]), ("plain", []))
+    ]
+    report = evaluate(
+        app.state.question_starter._runner, project_id, cases, workers=1, direct=lambda *_: by_name
+    )
+    found = {c.id: c.direct.match_v2 for c in report.cases}
+    assert found == {"keyed": True, "plain": False}

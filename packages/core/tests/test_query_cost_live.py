@@ -46,8 +46,8 @@ def _weights() -> list[tuple[str, int, int, str]]:
     found = []
     for key, case in live["cases"].items():
         raw = live["snapshots"][key.split(":")[0]]
-        if "customer_01" not in json.dumps(raw)[:20000]:
-            continue
+        if all(t["id"].startswith("knoria_") for t in raw["tables"]):
+            continue  # a CSV upload's: the numbers above are the warehouse's questions
         snapshot = KnowledgeSnapshot.model_validate(raw)
         try:
             sql = compile_spec(snapshot, QuerySpec.model_validate(case["spec"])).sql
