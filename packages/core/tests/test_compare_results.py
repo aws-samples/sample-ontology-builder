@@ -210,3 +210,13 @@ def test_a_name_two_codes_share_is_no_key_an_answer_by_it_merges_them():
     assert not compare_results(gold, split, alternatives=GAME_KEY).match
     by_code = result([["1", "10"], ["2", "20"]], ["bigint", "bigint"])
     assert compare_results(gold, by_code, alternatives=GAME_KEY).match
+
+
+def test_a_month_written_as_text_is_a_timestamp_at_its_first_midnight_too():
+    """A month keyed by DATE_TRUNC over a timestamp in the gold, by SUBSTR(…, 1, 7) in the
+    answer: the same months."""
+    gold = result([["2026-07-01 00:00:00.000", "10"]], ["timestamp(3)", "double"])
+    as_text = result([["2026-07", "10"]], ["varchar", "double"])
+    assert compare_results(gold, as_text).match
+    mid = result([["2026-07-15 00:00:00.000", "10"]], ["timestamp(3)", "double"])
+    assert not compare_results(mid, as_text).match
