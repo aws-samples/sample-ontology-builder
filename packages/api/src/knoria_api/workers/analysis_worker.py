@@ -67,6 +67,13 @@ from knoria_core.query.spec import ROWS_SHOWN
 from knoria_core.sources import athena_glue, scope_policy
 from knoria_core.sources.athena_glue import AthenaGlueConfig
 
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "_scope_probe": ("worker",),
+}
+
+
 log = logging.getLogger(__name__)
 logs.configure()
 
@@ -523,7 +530,10 @@ ACTIONS = {
     "csv_finalize": lambda: _csv_import().finalize,
     "csv_fail": lambda: _csv_import().fail,
     "document_prepare": lambda: _documents().prepare,
+    "document_read_page": lambda: _documents().read_page,
+    "document_batches": lambda: _documents().batches,
     "document_extract": lambda: _documents().extract,
+    "document_extract_failed": lambda: _documents().extract_failed,
     "document_publish": lambda: _documents().publish,
     "document_fail": lambda: _documents().fail,
     "ask": lambda: _questions().run,

@@ -23,6 +23,8 @@
     uv run python scripts/knoria_ops.py golden-capture <project_id>... --out <capture.jsonl>
     uv run python scripts/knoria_ops.py document <project_id> <file> [--by <sub>]
     uv run python scripts/knoria_ops.py csp-reports [--hours 24]   # read-only: Logs Insights
+    uv run python scripts/knoria_ops.py cost [--days 7]   # read-only: questions' spend by day
+    uv run python scripts/knoria_ops.py hold-conversations [--apply]  # counts; --apply writes
     uv run python scripts/knoria_ops.py shadow-report [--hours 24] # read-only: plan beside phase 1
     uv run python scripts/knoria_ops.py leftovers [--out docs/local/deletion-dryrun-<date>.txt]
     uv run python scripts/knoria_ops.py delete-leftovers --from <dry-run .txt|.json> [--confirm]
@@ -445,6 +447,10 @@ def main() -> None:
     differ.add_argument("after", type=int)
     shadow = commands.add_parser("shadow-report")
     shadow.add_argument("--hours", type=float, default=24)
+    cost = commands.add_parser("cost")
+    cost.add_argument("--days", type=int, default=7)
+    hold = commands.add_parser("hold-conversations")
+    hold.add_argument("--apply", action="store_true")
     csp = commands.add_parser("csp-reports")
     csp.add_argument("--hours", type=float, default=24)
     csp.add_argument("--top", type=int, default=15)
@@ -510,6 +516,49 @@ def main() -> None:
         ):
             raw += [e["message"] for e in page["events"]]
         print("\n".join(shadow_summary(shadow_entries(raw))))
+        return
+
+    if args.command == "cost":
+        # What questions cost (the worker's Knoria metrics, cost_metrics.py): no alarm
+        # reads them, this does. Dollars at knoria_core.bedrock.PRICES, list prices.
+        from knoria_api.cost_metrics import spend
+
+        cost_days = spend(args.days, boto3.client("cloudwatch"))
+        print(f"{'day':10}  {'path':10} {'questions':>9} {'usd':>9} {'cache written':>14}")
+        for spent in cost_days:
+            print(
+                f"{spent.day:10}  {spent.engine:10} {spent.questions:>9}"
+                f" {spent.usd:>9.2f} {spent.written:>14,}"
+            )
+        cost_usd = sum(d.usd for d in cost_days)
+        cost_questions = sum(d.questions for d in cost_days)
+        print(f"{cost_questions} questions, ${cost_usd:.2f} in the last {args.days} days")
+        return
+
+    if args.command == "hold-conversations":
+        # Once, around the deploy that reads conversations by the questions they hold
+        # (question_ids): the questions asked before are given to theirs. Again is free.
+        from boto3.dynamodb.conditions import Attr as HeldAttr
+
+        from knoria_api.question_store import hold_in_conversations
+        from knoria_api.settings import get_settings as deployed_settings
+
+        load_deployed_settings()
+        conversation_table = boto3.resource("dynamodb").Table(deployed_settings().table_name)
+        scan: dict[str, Any] = {
+            "FilterExpression": HeldAttr("SK").begins_with("CONVERSATION#"),
+            "ProjectionExpression": "PK",
+        }
+        holding: set[str] = set()
+        while True:
+            page = conversation_table.scan(**scan)
+            holding |= {i["PK"].removeprefix("PROJECT#") for i in page["Items"]}
+            if "LastEvaluatedKey" not in page:
+                break
+            scan["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+        for held_project in sorted(holding):
+            held_counts = hold_in_conversations(conversation_table, held_project, apply=args.apply)
+            print(held_project, json.dumps(held_counts), "" if args.apply else "(dry run)")
         return
 
     if args.command == "csp-reports":
@@ -673,13 +722,17 @@ def main() -> None:
         return
     from boto3.dynamodb.conditions import Attr
 
+    from knoria_api import deadlines
     from knoria_api.analysis import StepFunctionsStarter, start_run
     from knoria_api.analysis_store import DynamoAnalysisRepository
+    from knoria_api.deadlines import Overdue
     from knoria_api.settings import get_settings
     from knoria_api.source_store import DynamoSourceRepository, Source
 
     settings = get_settings()
-    runs = DynamoAnalysisRepository(settings.table_name)
+    # Read as the API reads it (deadlines.Overdue): a run past its deadline is failed,
+    # so a wait on it ends, rather than polling a stale record forever.
+    runs = Overdue(DynamoAnalysisRepository(settings.table_name), deadlines.run)
     sources = DynamoSourceRepository(settings.table_name)
 
     if args.command == "ask":

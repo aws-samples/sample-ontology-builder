@@ -154,10 +154,18 @@ def unreadable(table_name: str, reads: tuple[int, ...], format_of: FormatOf) -> 
 
 def running_candidates(table_name: str) -> list[Any]:
     """Candidate analyses still running: each would publish a candidate later."""
+    from datetime import UTC, datetime
+
+    from knoria_api import deadlines
     from knoria_api.analysis_store import AnalysisRun
 
     runs = [AnalysisRun.model_validate_json(i["run"]) for i in _items(table_name, "ANALYSIS#")]
-    return [r for r in runs if r.candidate and r.status == "running"]
+    # Read as the API reads it: one past its deadline stopped for certain and publishes
+    # nothing later, so it does not hold the rollback (a stale record would, forever).
+    now = datetime.now(UTC)
+    return [
+        r for r in (deadlines.run(r, now) for r in runs) if r.candidate and r.status == "running"
+    ]
 
 
 def discard_waiting(table_name: str, ref: str, *, dry_run: bool = False) -> list[Any]:

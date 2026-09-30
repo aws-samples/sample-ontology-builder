@@ -31,6 +31,13 @@ from knoria_core.knowledge.ontop import db_metadata
 from knoria_core.knowledge.ontop_rows import MAPPING_FORMAT, MAPPING_FORMAT_FILE
 from knoria_core.knowledge.rdf import mapping_graph, ontology_graph
 
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "DynamoKnowledgeRepository": ("api", "steward", "worker"),
+}
+
+
 log = logging.getLogger(__name__)
 
 
@@ -114,6 +121,9 @@ class KnowledgeRepository(Protocol):
 
     def list(self, project_id: str) -> builtins.list[KnowledgeVersion]: ...
 
+    def get(self, project_id: str, number: int) -> KnowledgeVersion | None:
+        """One version by its number, read by its key (not every version listed)."""
+
 
 def version_prefix(project_id: str, version: int) -> str:
     return f"projects/{project_id}/knowledge/v{version:04d}"
@@ -122,7 +132,7 @@ def version_prefix(project_id: str, version: int) -> str:
 def find_version(
     knowledge: KnowledgeRepository, project_id: str, number: int
 ) -> KnowledgeVersion | None:
-    return next((v for v in knowledge.list(project_id) if v.version == number), None)
+    return knowledge.get(project_id, number)
 
 
 def next_version(knowledge: KnowledgeRepository, project_id: str) -> int:
@@ -163,6 +173,9 @@ class InMemoryKnowledgeRepository:
     def active(self, project_id: str) -> KnowledgeVersion | None:
         number = self._active.get(project_id)
         return self._versions[(project_id, number)] if number else None
+
+    def get(self, project_id: str, number: int) -> KnowledgeVersion | None:
+        return self._versions.get((project_id, number))
 
     def claim(self, version: KnowledgeVersion) -> None:
         if (version.project_id, version.version) in self._versions:
@@ -257,6 +270,12 @@ class DynamoKnowledgeRepository:
             )
         except self._table.meta.client.exceptions.ConditionalCheckFailedException as error:
             raise VersionConflict(version.project_id) from error
+
+    def get(self, project_id: str, number: int) -> KnowledgeVersion | None:
+        item = self._table.get_item(
+            Key={"PK": f"PROJECT#{project_id}", "SK": f"KNOWLEDGE#v{number:06d}"}
+        ).get("Item")
+        return KnowledgeVersion.model_validate_json(item["knowledge"]) if item else None
 
     def list(self, project_id: str) -> builtins.list[KnowledgeVersion]:
         query: dict[str, Any] = {

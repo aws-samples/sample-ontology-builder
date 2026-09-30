@@ -19,6 +19,7 @@ import sqlglot
 from pydantic import BaseModel, Field, ValidationError
 
 from knoria_core.analysis.athena import QueryFailed, QueryResult
+from knoria_core.bedrock import tokens_of
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.semantics import READING, namesake_counts
 from knoria_core.knowledge.sql import (
@@ -282,11 +283,7 @@ def write_sql(
         inferenceConfig={"maxTokens": 4000},
     )
     usage = response.get("usage", {})
-    tokens = {
-        "input": usage.get("inputTokens", 0),
-        "cached": usage.get("cacheReadInputTokens", 0),
-        "output": usage.get("outputTokens", 0),
-    }
+    tokens = tokens_of(usage)
     blocks = response["output"]["message"]["content"]
     tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
     if tool is None:

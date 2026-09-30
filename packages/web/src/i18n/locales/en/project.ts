@@ -3,6 +3,7 @@ import type ko from '../ko/project';
 
 export default {
   answer: {
+    table: 'Result table',
     documentsSay: 'From the documents',
     statementKind: { definition: 'Definition', rule: 'Rule', metric: 'Metric', fact: 'Fact' },
     documentAt: '{{document}} · part {{segment}}',
@@ -152,6 +153,7 @@ export default {
     connecting: 'Reaching Knoria AI',
     working: '{{tool}}…',
     thinking: 'Looking through the knowledge, documents and pending changes',
+    replied: 'Knoria AI replied: {{text}}',
     failed: 'Could not answer. {{error}}',
     to: 'To Knoria AI',
     placeholder:
@@ -201,6 +203,8 @@ export default {
     toCheck: 'To check',
   },
   page: {
+    conversation: 'Conversation',
+    arrived: 'Answered: {{question}}',
     exampleLastMonth: '{{metric}} last month',
     exampleDaily: 'Daily {{metric}} over the last 7 days',
     welcome: 'Find answers in your connected knowledge.',

@@ -13,7 +13,7 @@ CONFIG = {
 }
 MEMO = """# 운영 정책
 
-라이브운영팀은 game_01_ko 나이트메어를 운영한다.
+라이브운영팀은 아스트라리 나이트메어를 운영한다.
 
 ## 용어
 
@@ -25,10 +25,10 @@ EXTRACTION = {
     "entities": [
         {
             "ref": "e1",
-            "name": "game_01_ko 나이트메어",
+            "name": "아스트라리 나이트메어",
             "concept": "game",
             "new_concept": {"name": "game", "label": "게임", "description": "회사의 게임"},
-            "mentions": [{"segment": 0, "quote": "game_01_ko 나이트메어를"}],
+            "mentions": [{"segment": 0, "quote": "아스트라리 나이트메어를"}],
         },
         {
             "ref": "e2",
@@ -131,10 +131,10 @@ def test_a_document_is_analyzed_into_assertions_with_their_words(app, client, pr
     ]
     assert outline["items"][0]["evidence"] == 3 and outline["items"][1]["evidence"] == 1
     analysis = client.get(f"{base}/analysis", headers=as_user("vera")).json()
-    game = next(e for e in analysis["entities"] if e["name"] == "game_01_ko 나이트메어")
+    game = next(e for e in analysis["entities"] if e["name"] == "아스트라리 나이트메어")
     mention = game["mentions"][0]
     text = segments["segments"][0]["text"]
-    assert text[mention["start"] : mention["end"]] == "game_01_ko 나이트메어를"
+    assert text[mention["start"] : mention["end"]] == "아스트라리 나이트메어를"
     assert analysis["relations"][0]["proposed_predicate"] is True
 
     [change] = [
@@ -213,11 +213,11 @@ def test_a_scanned_page_gets_its_words_read_and_its_lines_placed(app, client, pr
     from knoria_core.documents.model import Box
 
     app.state.document_starter._pipeline.read_fn = lambda png, reference: (
-        "라이브운영팀은 game_01_ko 나이트메어를 운영한다.\n"
+        "라이브운영팀은 아스트라리 나이트메어를 운영한다.\n"
         "NPU는 첫 결제일이 기준일인 유저를 말한다."
     )
     app.state.document_starter._pipeline.ocr_fn = lambda key: [
-        (Box(left=0.1, top=0.2, width=0.6, height=0.05), "라이브운영팀은 game_01_ko"),
+        (Box(left=0.1, top=0.2, width=0.6, height=0.05), "라이브운영팀은 아스트라리"),
         (Box(left=0.1, top=0.3, width=0.6, height=0.05), "NPU는 첫 결제일"),
     ]
     out = io.BytesIO()
@@ -255,3 +255,235 @@ def test_a_document_too_large_to_analyze_is_refused_and_not_kept(app, client, pr
     )
     assert refused.status_code == 413 and "최대" in refused.json()["detail"]
     assert app.state.documents.get(project_id, document_id) is None
+
+
+def test_a_batch_whose_extraction_crashed_is_left_out_and_said_the_others_are_published(
+    documents_app, client, project_id, as_user, monkeypatch
+):
+    """As the state machine's Map catches an item (a worker timed out): that batch is
+    failed with the error, the document is analyzed from the others and says which."""
+    from knoria_api import document_pipeline
+
+    monkeypatch.setattr(document_pipeline, "BATCH_SEGMENTS", 1)  # one segment a batch
+    pipeline = documents_app.state.document_starter._pipeline
+    read = pipeline.page_fn
+
+    def crashes(segment, image):
+        if segment.index == 1:
+            raise TimeoutError("Task timed out after 900.00 seconds")
+        return read(segment, image)
+
+    monkeypatch.setattr(pipeline, "page_fn", crashes)
+    document_id = upload(documents_app, client, project_id, as_user)
+    done = client.post(
+        f"/projects/{project_id}/documents/{document_id}/complete", headers=as_user("alice")
+    ).json()
+
+    assert done["status"] == "analyzed"
+    # Batches count from 1: the second segment is the second batch.
+    assert list(done["failed_batches"]) == ["2"] and "timed out" in done["failed_batches"]["2"]
+
+
+def test_a_batch_extracted_twice_is_counted_once(documents_app):
+    from datetime import UTC, datetime
+
+    from knoria_core.documents.model import Document
+
+    documents = documents_app.state.documents
+    documents.put(
+        Document(
+            id="document-1",
+            project_id="p",
+            name="memo.md",
+            media_type="text/markdown",
+            size=1,
+            status="processing",
+            uploaded_by="alice",
+            uploaded_at=datetime.now(UTC),
+        )
+    )
+    for batch in (0, 0, 1):
+        documents.add_extracted("p", "document-1", 5, batch)
+    assert documents.get("p", "document-1").extracted == 10
+
+
+def test_a_reanalysis_with_a_batch_that_crashed_keeps_the_analysis_before_it(
+    documents_app, client, project_id, as_user, monkeypatch
+):
+    """The document's graph is one per analysis, and batches are cut anew each time: a
+    batch's facts cannot be carried alone. So a re-analysis a batch failed publishes
+    nothing: the analysis before stays, and the document says which batches failed."""
+    from knoria_api import document_pipeline
+
+    monkeypatch.setattr(document_pipeline, "BATCH_SEGMENTS", 1)
+    document_id = upload(documents_app, client, project_id, as_user)
+    base = f"/projects/{project_id}/documents/{document_id}"
+    first = client.post(f"{base}/complete", headers=as_user("alice")).json()
+    assert (first["analysis_version"], first["failed_batches"]) == (1, {})
+    before = client.get(f"{base}/analysis", headers=as_user("alice")).json()
+
+    pipeline = documents_app.state.document_starter._pipeline
+    read = pipeline.page_fn
+
+    def crashes(segment, image):
+        if segment.index == 1:
+            raise TimeoutError("Task timed out after 900.00 seconds")
+        return read(segment, image)
+
+    monkeypatch.setattr(pipeline, "page_fn", crashes)
+    again = client.post(f"{base}/reanalyze", headers=as_user("alice"))
+    assert again.status_code < 300
+    now = client.get(base, headers=as_user("alice")).json()
+
+    assert now["status"] == "analyzed" and now["analysis_version"] == 1
+    assert list(now["failed_batches"]) == ["2"]
+    assert client.get(f"{base}/analysis", headers=as_user("alice")).json() == before
+
+
+def test_a_document_analysed_again_twice_at_once_is_analysed_once(
+    documents_app, client, project_id, as_user, monkeypatch
+):
+    """Both read it analyzed, both started it: two pipelines over one document. Now the
+    start is written only while the document is as it was read: the other is refused."""
+    import threading
+
+    document_id = upload(documents_app, client, project_id, as_user)
+    base = f"/projects/{project_id}/documents/{document_id}"
+    client.post(f"{base}/complete", headers=as_user("alice"))
+    documents = documents_app.state.documents
+    both_read = threading.Barrier(2)
+    read = documents.get
+
+    reads = []
+
+    def get_then_wait(*args):
+        found = read(*args)
+        reads.append(1)
+        if len(reads) <= 2:  # the two requests' first reads meet here
+            both_read.wait(5)
+        return found
+
+    started = []
+    starter = documents_app.state.document_starter
+    monkeypatch.setattr(starter, "start", lambda document: started.append(document.id))
+    monkeypatch.setattr(documents, "get", get_then_wait)
+    answers = []
+    threads = [
+        threading.Thread(
+            target=lambda: answers.append(
+                client.post(f"{base}/reanalyze", headers=as_user("alice"))
+            )
+        )
+        for _ in range(2)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+
+    assert sorted(a.status_code for a in answers) == [200, 409]
+    assert started == [document_id]
+    refused = next(a for a in answers if a.status_code == 409)
+    assert refused.json()["detail"]["code"] == "document.busy"
+
+
+def scanned(pages: int) -> bytes:
+    """A PDF of `pages` pages with no text layer: each is read from its image."""
+    import pypdfium2
+
+    pdf = pypdfium2.PdfDocument.new()
+    for _ in range(pages):
+        pdf.new_page(300, 400)
+    import io
+
+    out = io.BytesIO()
+    pdf.save(out)
+    return out.getvalue()
+
+
+def upload_scan(app, client, project_id, as_user, pages: int) -> str:
+    [ticket] = client.post(
+        f"/projects/{project_id}/documents", json={"files": ["scan.pdf"]}, headers=as_user("alice")
+    ).json()["uploads"]
+    document = app.state.documents.get(project_id, ticket["document"]["id"])
+    app.state.document_files.write(original_key(document), scanned(pages), "application/pdf")
+    return document.id
+
+
+def test_a_scanned_page_is_read_once_so_a_run_cut_short_goes_on_from_where_it_was(
+    documents_app, client, project_id, as_user, monkeypatch
+):
+    """Each page is read on its own (the state machine's ReadPages, a Map): a run whose
+    worker died after two pages reads the third alone when it is asked again, and an
+    analysis again reads none."""
+    from knoria_api import document_pipeline
+
+    monkeypatch.setattr(document_pipeline, "READ_WORKERS", 1)  # the pages in order
+    pipeline = documents_app.state.document_starter._pipeline
+    read, failing = [], {"page": 2}
+
+    def reading(png, reference):
+        if len(read) == failing["page"]:
+            failing["page"] = -1
+            raise TimeoutError("Task timed out after 900.00 seconds")
+        read.append(1)
+        return f"{len(read)}쪽 글"
+
+    monkeypatch.setattr(pipeline, "read_fn", reading)
+    document_id = upload_scan(documents_app, client, project_id, as_user, pages=3)
+    base = f"/projects/{project_id}/documents/{document_id}"
+    first = client.post(f"{base}/complete", headers=as_user("alice")).json()
+    assert first["status"] == "failed" and len(read) == 2
+
+    again = client.post(f"{base}/reanalyze", headers=as_user("alice")).json()
+    assert again["status"] == "analyzed" and len(read) == 3  # the third page alone
+    client.post(f"{base}/reanalyze", headers=as_user("alice"))
+    assert len(read) == 3  # read once for good
+
+
+def test_a_document_past_the_pages_it_may_have_is_refused_by_its_code(
+    documents_app, client, project_id, as_user, monkeypatch
+):
+    from knoria_api import document_pipeline
+
+    monkeypatch.setattr(document_pipeline, "MOST_PAGES", 2)
+    document_id = upload_scan(documents_app, client, project_id, as_user, pages=3)
+    done = client.post(
+        f"/projects/{project_id}/documents/{document_id}/complete", headers=as_user("alice")
+    ).json()
+
+    assert done["status"] == "failed" and "document.too_many_pages" in done["error"]
+
+
+def test_a_page_read_by_another_reader_or_of_another_file_is_read_again(
+    documents_app, client, project_id, as_user, monkeypatch, caplog
+):
+    """A read is kept only while what read it (the vision model, its prompt, the OCR
+    image) and what it read (the file, which a still valid upload URL could replace) are
+    the same: an upgrade reaches the documents analysed before it."""
+    import logging
+
+    from knoria_api import document_pipeline
+
+    pipeline = documents_app.state.document_starter._pipeline
+    read = []
+    monkeypatch.setattr(pipeline, "read_fn", lambda png, reference: read.append(1) or "글")
+    document_id = upload_scan(documents_app, client, project_id, as_user, pages=2)
+    base = f"/projects/{project_id}/documents/{document_id}"
+    client.post(f"{base}/complete", headers=as_user("alice"))
+    assert len(read) == 2
+    client.post(f"{base}/reanalyze", headers=as_user("alice"))
+    assert len(read) == 2  # the same reader, the same file: kept
+
+    caplog.set_level(logging.INFO, logger="knoria_api.document_pipeline")
+    monkeypatch.setattr(document_pipeline, "OCR_READER", "ocr-2")
+    client.post(f"{base}/reanalyze", headers=as_user("alice"))
+    assert len(read) == 4
+    assert "document.page_reread" in caplog.text and "reader_changed" in caplog.text
+
+    document = documents_app.state.documents.get(project_id, document_id)
+    documents_app.state.document_files.write(
+        original_key(document), scanned(2) + b"\n%", "application/pdf"
+    )
+    client.post(f"{base}/reanalyze", headers=as_user("alice"))
+    assert len(read) == 6 and "file_changed" in caplog.text

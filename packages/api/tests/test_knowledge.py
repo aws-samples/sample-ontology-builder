@@ -204,3 +204,20 @@ def test_a_linked_question_its_tables_do_not_answer_is_linked_wider_once_then_a_
     assert picks == [linking.MOST, 2 * linking.MOST]
     assert got.status == "not_answerable"
     assert ("linking", "linking.miss") in [(f.engine, f.kind) for f in got.fallthrough]
+
+
+def test_a_linked_question_counts_every_model_call_it_made(
+    app, client, project_id, as_user, model, monkeypatch
+):
+    from knoria_core.query import linking
+
+    connect(client, project_id, as_user)
+    monkeypatch.setattr(linking, "needed", lambda snapshot: True)
+    model.spec = {"answerable": False, "reason": "이 테이블로는 모름"}
+    runner = app.state.question_runner
+    before = len(model.calls)
+
+    got = runner.ask(project_id, "매출", runner.snapshot(project_id))
+
+    # Each fake call reads one token: the tables picked twice, each answer's calls too.
+    assert got.tokens["input"] == len(model.calls) - before

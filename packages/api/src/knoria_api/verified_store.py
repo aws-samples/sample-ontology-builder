@@ -12,6 +12,12 @@ from pydantic import BaseModel
 
 from knoria_core.knowledge.model import STORED
 
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "DynamoVerifiedRepository": ("api", "worker"),
+}
+
 
 class VerifiedQuery(BaseModel):
     id: str
@@ -37,6 +43,9 @@ class VerifiedRepository(Protocol):
 
 
 class InMemoryVerifiedRepository:
+    """The DynamoDB store's stand-in for tests, held to it by test_store_contract.py:
+    a stand-in that fails it is wrong, not the store."""
+
     def __init__(self) -> None:
         self._items: dict[tuple[str, str], VerifiedQuery] = {}
 

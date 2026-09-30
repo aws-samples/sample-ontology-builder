@@ -19,6 +19,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, StringConstraints, ValidationError
 from strands.types.exceptions import MaxTokensReachedException
 
+from knoria_api import cost_metrics
 from knoria_api.access import Role, require
 from knoria_api.artifacts import ArtifactStore
 from knoria_api.change_store import ChangeRepository
@@ -35,6 +36,7 @@ from knoria_api.document_store import DocumentRepository
 from knoria_api.question_store import Question, QuestionRepository
 from knoria_api.questions import LOCAL_ZONE
 from knoria_api.repository import ProjectRepository
+from knoria_core.bedrock import tokens_of
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.knowledge.steward import Check, MeasureInput
 from knoria_core.query.firewall import EVERYTHING
@@ -270,6 +272,10 @@ async def turn(services: Services, user: str, payload: dict[str, Any]) -> AsyncI
                 yield {"type": "check", "check": desk.checks[shown].model_dump(mode="json")}
                 shown += 1
         save_transcript(services.artifacts, chat, agent.messages)
+        # What the turn cost, every model call of it: one line of the Knoria metrics.
+        cost_metrics.question(
+            tokens_of(dict(agent.event_loop_metrics.accumulated_usage)), engine="steward"
+        )
         last = next((m for m in reversed(agent.messages) if m["role"] == "assistant"), {})
         proposal = desk.proposal
         reply = ChatMessage(

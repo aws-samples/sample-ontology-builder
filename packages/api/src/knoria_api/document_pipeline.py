@@ -7,8 +7,10 @@ change set for review.
 """
 
 import contextlib
+import hashlib
 import json
 import logging
+import os
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -19,6 +21,7 @@ from typing import Any, Protocol
 
 import boto3
 from botocore.config import Config
+from botocore.exceptions import ClientError
 
 from knoria_api import lambdas
 from knoria_api.analysis import QueryFactory, source_query
@@ -66,12 +69,26 @@ from knoria_core.knowledge.edit import ConceptAdd, RelationTypeAdd, TermAdd
 from knoria_core.knowledge.model import KnowledgeSnapshot, RelationType, TermKnowledge
 from knoria_core.untrusted import BLOCK
 
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "StepFunctionsDocumentStarter": ("api",),
+    "read_with_bedrock": ("api", "worker"),
+}
+
+
 log = logging.getLogger(__name__)
 
 # A batch is what one extraction call reads: whole segments, up to this much text.
 BATCH_CHARS = 14_000
 BATCH_SEGMENTS = 8
 READ_WORKERS = 8
+# The most pages (segments) a document may have: past it, it is refused by its code
+# before any page is read.
+MOST_PAGES = 300
+# The OCR image the worker's pages are read with (the stack stamps its sources' digest):
+# a page read by another is read again.
+OCR_READER = os.environ.get("KNORIA_OCR_READER", "")
 EXTRACT_WORKERS = 8
 
 READ_PROMPT = """이 페이지 이미지에 쓰인 글을 빠짐없이, 쓰인 그대로 옮겨 적어라.
@@ -189,6 +206,11 @@ def _part_key(document: Document, version: int, number: int) -> str:
     return f"{_work_prefix(document, version)}/{number:04d}.json"
 
 
+def _failed_key(part_key: str) -> str:
+    """Beside a batch's part: why its extraction failed (extract_failed)."""
+    return part_key.removesuffix(".json") + ".failed.json"
+
+
 def graph_key(document: Document, version: int) -> str:
     return f"{document_prefix(document.project_id, document.id)}/analysis/v{version:04d}.ttl"
 
@@ -227,30 +249,88 @@ class DocumentPipeline:
         document = self._document(event)
         if document.media_type.startswith(("audio/", "video/")):
             raise UnsupportedDocument("음성·영상 문서는 아직 분석하지 못합니다(곧 지원).")
-        prepared = prepare(
-            document.name, document.media_type, self.files.read(original_key(document))
+        original = self.files.read(original_key(document))
+        prepared = prepare(document.name, document.media_type, original)
+        # What a page's text is read of and by: kept while both are the same.
+        reader = "|".join(
+            [
+                hashlib.sha256(original).hexdigest()[:16],
+                self.model_id,
+                hashlib.sha256((READ_PROMPT + BLOCK["text"]).encode()).hexdigest()[:12],
+                OCR_READER,
+            ]
         )
         segments = list(prepared.segments)
+        if len(segments) > MOST_PAGES:
+            raise UnsupportedDocument(
+                f"[document.too_many_pages] 쪽이 너무 많습니다({len(segments)}쪽). "
+                f"최대 {MOST_PAGES}쪽까지 분석합니다."
+            )
         for index, image in prepared.images.items():
             key = page_key(document.project_id, document.id, index)
             self.files.write(key, image, "image/png")
             segments[index] = segments[index].model_copy(update={"image_key": key})
-        # A page without a text layer: its words read by the vision model, where its lines
-        # are found by OCR, the two paired line by line.
-        read = self.read_fn or read_with_bedrock(self.model_id)
-
-        def read_page(index: int) -> Segment:
-            segment = segments[index]
-            detected = self.ocr_fn(segment.image_key or "") if self.ocr_fn else []
-            text = read(prepared.images[index], "\n".join(line for _, line in detected))
-            return segment.model_copy(update={"text": text, "blocks": align(text, detected)})
-
-        with ThreadPoolExecutor(max_workers=READ_WORKERS) as pool:
-            for segment in pool.map(read_page, prepared.unread):
-                segments[segment.index] = segment
+        unread = set(prepared.unread)
         for segment in segments:
+            if segment.index in unread:
+                kept = self._segment(document, segment.index)
+                if kept is not None and not kept.unread and kept.text:
+                    if kept.read_by == reader:
+                        continue  # read of this file by this reader: kept
+                    same_file = kept.read_by.split("|")[0] == reader.split("|")[0]
+                    said = {
+                        "document": document.id,
+                        "page": segment.index,
+                        "reason": "reader_changed" if same_file else "file_changed",
+                    }
+                    log.info("document.page_reread %s", json.dumps(said))
+                segment = segment.model_copy(update={"unread": True})
             save_segment(self.files, document.project_id, document.id, segment)
-        version = (document.analysis_version or 0) + 1
+        return {
+            "project_id": document.project_id,
+            "document_id": document.id,
+            "version": (document.analysis_version or 0) + 1,
+            "unread": [i for i in sorted(unread) if (s := self._segment(document, i)) and s.unread],
+            "segments": len(segments),
+            "reader": reader,
+        }
+
+    def _segment(self, document: Document, index: int) -> Segment | None:
+        try:
+            return load_segment(self.files, document.project_id, document.id, index)
+        except KeyError, FileNotFoundError, ClientError:
+            return None
+
+    def read_page(self, event: dict[str, Any]) -> dict[str, Any]:
+        """One page without a text layer, its words read by the vision model where OCR
+        found its lines, the two paired line by line. A page read already is not read
+        again: asked twice, or a run cut short and asked again, goes on from there."""
+        document = self._document(event)
+        segment = load_segment(self.files, document.project_id, document.id, event["index"])
+        if not segment.unread:
+            return {"index": segment.index, "read": False}
+        read = self.read_fn or read_with_bedrock(self.model_id)
+        detected = self.ocr_fn(segment.image_key or "") if self.ocr_fn else []
+        image = self.files.read(segment.image_key) if segment.image_key else b""
+        text = read(image, "\n".join(line for _, line in detected))
+        done = segment.model_copy(
+            update={
+                "text": text,
+                "blocks": align(text, detected),
+                "unread": False,
+                "read_by": event["reader"],
+            }
+        )
+        save_segment(self.files, document.project_id, document.id, done)
+        return {"index": segment.index, "read": True}
+
+    def batches(self, event: dict[str, Any]) -> dict[str, Any]:
+        """Its segments, every page read, cut into the batches the extraction reads."""
+        document = self._document(event)
+        segments = [
+            load_segment(self.files, document.project_id, document.id, i)
+            for i in range(event["segments"])
+        ]
         self.documents.put(
             document.model_copy(
                 update={"stage": "extract", "segments": len(segments), "extracted": 0}
@@ -259,7 +339,7 @@ class DocumentPipeline:
         return {
             "project_id": document.project_id,
             "document_id": document.id,
-            "version": version,
+            "version": event["version"],
             "batches": [
                 {"number": n, "segments": b} for n, b in enumerate(batches(segments), start=1)
             ],
@@ -280,8 +360,31 @@ class DocumentPipeline:
         self.files.put_json(
             _part_key(document, event["version"], event["number"]), part.model_dump_json()
         )
-        self.documents.add_extracted(document.project_id, document.id, len(segments))
+        self.documents.add_extracted(
+            document.project_id, document.id, len(segments), event["number"]
+        )
         return {"number": event["number"], "entities": len(part.entities)}
+
+    def extract_failed(self, event: dict[str, Any]) -> dict[str, Any]:
+        """A batch whose extraction crashed (the state machine's Map caught it): written
+        as extracting nothing, with why beside it, so the document is published from the
+        other batches and says which failed."""
+        document = self._document(event)
+        caught = event.get("error") or {}
+        why = f"{caught.get('Error', '')}: {str(caught.get('Cause', ''))[:400]}".strip(": ")
+        empty = Validated(
+            summary="",
+            entities=[],
+            relations=[],
+            statements=[],
+            class_proposals=[],
+            relation_proposals=[],
+            rejected=[],
+        )
+        key = _part_key(document, event["version"], event["number"])
+        self.files.put_json(key, empty.model_dump_json())
+        self.files.put_json(_failed_key(key), json.dumps({"error": why}, ensure_ascii=False))
+        return {"number": event["number"], "entities": 0, "failed": why}
 
     def _read_pages(self, document: Document, segments: list[Segment]) -> list[Segment]:
         """Each page read as a whole, its pictures included; kept with the segment."""
@@ -310,6 +413,32 @@ class DocumentPipeline:
             )
             for b in event["batches"]
         ]
+        failed: dict[int, str] = {}
+        for b in event["batches"]:
+            said = _failed_key(_part_key(document, version, b["number"]))
+            if self.files.size_of(said) is not None:
+                failed[b["number"]] = json.loads(self.files.get_json(said))["error"]
+        if failed and document.analysis_version is not None:
+            # A re-analysis a batch failed: the graph is one per analysis and batches are
+            # cut anew each time, so what that batch said before cannot be carried alone.
+            # The analysis before stays in force; asked again, the document completes.
+            log.warning(
+                "document.reanalysis_partial %s",
+                json.dumps({"document": document.id, "failed": sorted(failed)}),
+            )
+            kept = self._document(event).model_copy(
+                update={
+                    "status": "analyzed",
+                    "stage": "done",
+                    "failed_batches": failed,
+                    "error": (
+                        f"다시 분석하던 중 {len(failed)}개 묶음이 실패해 이전 분석을 "
+                        "유지합니다. 다시 분석해 주세요."
+                    ),
+                }
+            )
+            self.documents.put(kept)
+            return {"version": document.analysis_version, "kept": True, "failed": sorted(failed)}
         # A run's per-batch results are read once, here.
         self.files.delete_prefix(_work_prefix(document, version))
         snapshot = self._snapshot(document.project_id)
@@ -343,6 +472,7 @@ class DocumentPipeline:
                     "error": "",
                     "summary": analysis.summary[:1000],
                     "concepts": dict(Counter(e.concept for e in analysis.entities)),
+                    "failed_batches": failed,
                 }
             )
         )
@@ -467,14 +597,33 @@ class DocumentPipeline:
         )
         return {"failed": document.id}
 
+    def _each(self, batch: dict[str, Any]) -> dict[str, Any]:
+        """A batch extracted, or failed alone, as the state machine's Map catches it."""
+        try:
+            return self.extract(batch)
+        except Exception as error:
+            log.exception("batch extraction failed")
+            return self.extract_failed(
+                {**batch, "error": {"Error": type(error).__name__, "Cause": str(error)}}
+            )
+
     def run(self, document: Document) -> None:
         """All steps in this process: local runs and tests."""
         ids = {"project_id": document.project_id, "document_id": document.id}
         try:
             prepared = self.prepare(ids)
+            # As the state machine's ReadPages, one page an item.
+            with ThreadPoolExecutor(max_workers=READ_WORKERS) as pool:
+                list(
+                    pool.map(
+                        lambda i: self.read_page({**ids, "index": i, "reader": prepared["reader"]}),
+                        prepared["unread"],
+                    )
+                )
+            cut = self.batches({**ids, **prepared})
             with ThreadPoolExecutor(max_workers=EXTRACT_WORKERS) as pool:
-                list(pool.map(lambda b: self.extract({**prepared, **b}), prepared["batches"]))
-            self.publish(prepared)
+                list(pool.map(lambda b: self._each({**cut, **b}), cut["batches"]))
+            self.publish(cut)
         except Exception as error:
             log.exception("run failed")
             self.fail({**ids, "error": {"Cause": str(error)}})

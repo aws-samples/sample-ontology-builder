@@ -411,3 +411,26 @@ def test_the_reports_comparison_prints_moves_that_matched_the_gold(tmp_path, cap
     printed = capsys.readouterr().out
     assert "moved, matched gold: 1" in printed
     assert "q: 0 away, 0 toward, 1 moved and matched gold" in printed
+
+
+def test_a_run_that_reaches_its_cost_ceiling_stops_saying_so_not_as_bad_answers(monkeypatch):
+    """The ceiling is in code (model_budget.Budgeted): a call that would pass it is not
+    made, and the run says the ceiling stopped it, with no answer counted as invalid."""
+
+    class Model:
+        calls = 0
+
+        def converse(self, **request):
+            Model.calls += 1
+            raise AssertionError("asked past the ceiling")
+
+    monkeypatch.setattr(prompt_ab, "_client", lambda workers: Model())
+    inputs = prompt_ab.load_inputs(
+        prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES, None, 2, None
+    )
+
+    runs = prompt_ab.measure(inputs, ["intent"], 1, "m", 1, max_usd=0.0001)
+
+    assert Model.calls == 0
+    assert runs and all(r.get("unasked") for r in runs)
+    assert not any(r.get("invalid") for r in runs)

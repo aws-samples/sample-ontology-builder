@@ -25,6 +25,8 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/test-setup.ts'],
+    // Room for a find that waits its whole asyncUtilTimeout (test-setup.ts) under load.
+    testTimeout: 15_000,
     // The browser tests run under Playwright (`pnpm e2e`).
     exclude: [...configDefaults.exclude, 'e2e/**'],
   },

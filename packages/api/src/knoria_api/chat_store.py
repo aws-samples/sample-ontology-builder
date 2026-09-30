@@ -19,6 +19,12 @@ from knoria_core.knowledge.edit import Change
 from knoria_core.knowledge.model import STORED
 from knoria_core.knowledge.steward import Check, Question
 
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "DynamoChatRepository": ("api", "steward"),
+}
+
 
 class ChatProposal(BaseModel):
     """What the steward proposed: new changes, waiting change sets to apply with them, and
@@ -77,6 +83,9 @@ class ChatRepository(Protocol):
 
 
 class InMemoryChatRepository:
+    """The DynamoDB store's stand-in for tests, held to it by test_store_contract.py:
+    a stand-in that fails it is wrong, not the store."""
+
     def __init__(self) -> None:
         self._items: dict[tuple[str, str], KnowledgeChat] = {}
 

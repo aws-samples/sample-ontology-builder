@@ -1,12 +1,13 @@
 [env]
-_.file = { path = "local.env", redact = true }
-AWS_PROFILE = "customer_01"
+# The AWS profile is the machine's, not the repo's: ~/.config/knoria/aws.env
+# (AWS_PROFILE=<profile>), shared by every worktree. deploy_env_check refuses without it.
+_.file = [{ path = "local.env", redact = true }, "{{env.HOME}}/.config/knoria/aws.env"]
 AWS_REGION = "ap-northeast-2"
 
 [tools]
 node = "24"
 python = "3.14"
-uv = "latest"
+uv = "0.12.0"  # the version the steward image copies too (packages/steward/Dockerfile)
 pnpm = "10"
 
 [tasks.install]

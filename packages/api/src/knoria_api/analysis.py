@@ -22,6 +22,7 @@ from knoria_api import lambdas
 from knoria_api.analysis_store import (
     AnalysisRepository,
     AnalysisRun,
+    SourceBusy,
     TableResult,
     interpretation_key,
     profile_key,
@@ -69,6 +70,13 @@ from knoria_core.knowledge.verify import (
     verify_metrics,
 )
 from knoria_core.sources.catalog import Table
+
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "StepFunctionsStarter": ("api",),
+}
+
 
 log = logging.getLogger(__name__)
 
@@ -650,6 +658,12 @@ def start_run(
         started_at=datetime.now(UTC),
         candidate=candidate,
     )
+    # Held before the run is written: a start at the same moment, past the check above
+    # too, is refused here rather than making a second run.
+    try:
+        runs.hold_source(run)
+    except SourceBusy as busy:
+        raise AlreadyRunning(source.id) from busy
     runs.put(run)
     try:
         starter.start(run)

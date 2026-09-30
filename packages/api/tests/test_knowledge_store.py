@@ -10,6 +10,7 @@ from knoria_api.knowledge_store import (
     DynamoKnowledgeRepository,
     InMemoryKnowledgeRepository,
     VersionConflict,
+    find_version,
     next_version,
     publish_version,
 )
@@ -44,7 +45,7 @@ def test_a_publish_that_changes_nothing_makes_no_version():
     assert publish(snapshot(2, "run2"), 1) == first
     assert knowledge.active("p").version == 1
     word = TermKnowledge(
-        term="term_01", meaning="게임", refers=[], source="", added_by="", added_at=datetime.now(UTC)
+        term="하늘별", meaning="게임", refers=[], source="", added_by="", added_at=datetime.now(UTC)
     )
     assert publish(snapshot(2, "run2", word), 1).version == 2
     assert knowledge.active("p").version == 2
@@ -64,7 +65,7 @@ def test_two_publishes_of_one_number_cannot_write_over_each_others_files():
 
     publish(snapshot(1, "run1"), None)
     word = TermKnowledge(
-        term="term_01", meaning="게임", refers=[], source="", added_by="", added_at=datetime.now(UTC)
+        term="하늘별", meaning="게임", refers=[], source="", added_by="", added_at=datetime.now(UTC)
     )
     other = TermKnowledge(
         term="로드", meaning="게임", refers=[], source="", added_by="", added_at=datetime.now(UTC)
@@ -86,7 +87,7 @@ def test_a_publish_that_fails_after_claiming_its_number_frees_it():
         artifacts, knowledge, snapshot(1, "run1"), origin="x", applied="automatic", replaces=None
     )
     word = TermKnowledge(
-        term="term_01", meaning="게임", refers=[], source="", added_by="", added_at=datetime.now(UTC)
+        term="하늘별", meaning="게임", refers=[], source="", added_by="", added_at=datetime.now(UTC)
     )
     real = artifacts.put_json
     artifacts.put_json = lambda key, body: (_ for _ in ()).throw(OSError("S3 down"))
@@ -180,7 +181,7 @@ def dynamo(monkeypatch):
 
 def second(artifacts, knowledge):
     word = TermKnowledge(
-        term="term_01", meaning="게임", refers=[], source="", added_by="", added_at=datetime.now(UTC)
+        term="하늘별", meaning="게임", refers=[], source="", added_by="", added_at=datetime.now(UTC)
     )
     return publish_version(
         artifacts, knowledge, snapshot(2, "r2", word), origin="x", applied="a", replaces=1
@@ -273,3 +274,23 @@ def test_the_versions_are_read_past_one_page_of_the_table(dynamo):
 
     assert [v.version for v in knowledge.list("p")] == [1, 2]
     assert next_version(knowledge, "p") == 3
+
+
+@pytest.mark.parametrize("kind", ["memory", "dynamo"])
+def test_one_version_is_read_by_its_key_not_by_listing_them_all(kind, request):
+    if kind == "dynamo":
+        _, knowledge = request.getfixturevalue("dynamo")
+    else:
+        knowledge = InMemoryKnowledgeRepository()
+        publish_version(
+            InMemoryArtifactStore(),
+            knowledge,
+            snapshot(1, "r1"),
+            origin="x",
+            applied="a",
+            replaces=None,
+        )
+    knowledge.list = lambda *_: pytest.fail("listed every version for one")
+
+    assert find_version(knowledge, "p", 1).version == 1
+    assert find_version(knowledge, "p", 7) is None

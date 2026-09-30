@@ -10,12 +10,22 @@ from typing import Any, Literal, Protocol, Self
 
 import boto3
 from boto3.dynamodb.conditions import Attr, Key
+from botocore.exceptions import ClientError
 from pydantic import BaseModel, model_validator
 
 from knoria_api.artifacts import ArtifactStore
 from knoria_core.knowledge.model import STORED
 from knoria_core.query.answer import Answer
 from knoria_core.query.path import parallel_types
+
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "DynamoConversationRepository": ("api",),
+    "DynamoQuestionRepository": ("api", "steward", "worker"),
+    "hold_in_conversations": ("operator",),  # knoria_ops hold-conversations
+}
+
 
 log = logging.getLogger(__name__)
 
@@ -28,6 +38,15 @@ INLINE_MOST = 350_000
 QuestionStatus = Literal[
     "running", "answered", "needs_clarification", "clarified", "not_answerable", "failed", "chat"
 ]
+
+
+class ConversationMissing(Exception):
+    """A question asked in a conversation that is not there: not written."""
+
+    code = "question.conversation_missing"
+
+    def __init__(self, project_id: str, conversation_id: str) -> None:
+        super().__init__(f"[{self.code}] {project_id}: 대화 {conversation_id}가 없습니다.")
 
 
 class Conversation(BaseModel):
@@ -159,6 +178,9 @@ class InMemoryQuestionRepository:
 
 
 class InMemoryConversationRepository:
+    """The DynamoDB store's stand-in for tests, held to it by test_store_contract.py:
+    a stand-in that fails it is wrong, not the store."""
+
     def __init__(self) -> None:
         self._items: dict[tuple[str, str], Conversation] = {}
 
@@ -196,7 +218,8 @@ class DynamoQuestionRepository:
     question without its rows."""
 
     def __init__(self, table_name: str, bodies: ArtifactStore) -> None:
-        self._table = boto3.resource("dynamodb").Table(table_name)
+        self._dynamo = boto3.resource("dynamodb")
+        self._table = self._dynamo.Table(table_name)
         self._bodies = bodies
 
     def put(self, question: Question) -> None:
@@ -217,7 +240,10 @@ class DynamoQuestionRepository:
             item["question"] = _without_rows(question)
         else:
             item["question"] = body
-        old = self._table.put_item(Item=item, ReturnValues="ALL_OLD").get("Attributes", {})
+        if question.conversation_id:
+            old = self._held_with(question, item)
+        else:
+            old = self._table.put_item(Item=item, ReturnValues="ALL_OLD").get("Attributes", {})
         replaced = old.get("body_key")
         if replaced and replaced != item.get("body_key"):
             try:
@@ -264,19 +290,85 @@ class DynamoQuestionRepository:
             query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
         return questions
 
+    def _held_with(self, question: Question, item: dict[str, Any]) -> dict[str, Any]:
+        """The question written and held by its conversation in one write (a transaction):
+        never a question that is there and listed nowhere. A conversation it leaves lets
+        it go in the same write. What the item was before, for the body it pointed at."""
+        key = {"PK": item["PK"], "SK": item["SK"]}
+        old = self._table.get_item(
+            Key=key, ProjectionExpression="body_key, conversation_id", ConsistentRead=True
+        ).get("Item", {})
+
+        # The resource's client takes plain values, as the table does.
+        def conversation(conversation_id: str) -> dict[str, Any]:
+            return {
+                "PK": f"PROJECT#{question.project_id}",
+                "SK": f"CONVERSATION#{conversation_id}",
+            }
+
+        writes: list[dict[str, Any]] = [
+            {
+                "Put": {
+                    "TableName": self._table.name,
+                    "Item": item,
+                }
+            },
+            {
+                "Update": {
+                    "TableName": self._table.name,
+                    "Key": conversation(question.conversation_id),
+                    "UpdateExpression": "ADD question_ids :id",
+                    "ConditionExpression": "attribute_exists(SK)",
+                    "ExpressionAttributeValues": {":id": {question.id}},
+                }
+            },
+        ]
+        left = old.get("conversation_id")
+        if left and left != question.conversation_id:
+            writes.append(
+                {
+                    "Update": {
+                        "TableName": self._table.name,
+                        "Key": conversation(left),
+                        "UpdateExpression": "DELETE question_ids :id",
+                        "ExpressionAttributeValues": {":id": {question.id}},
+                    }
+                }
+            )
+        try:
+            self._dynamo.meta.client.transact_write_items(TransactItems=writes)
+        except ClientError as error:
+            reasons = error.response.get("CancellationReasons") or []
+            if len(reasons) > 1 and reasons[1].get("Code") == "ConditionalCheckFailed":
+                raise ConversationMissing(question.project_id, question.conversation_id) from error
+            raise
+        return old
+
     def in_conversation(self, project_id: str, conversation_id: str) -> builtins.list[Question]:
-        query: dict[str, Any] = {
-            "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
-            & Key("SK").begins_with("QUESTION#"),
-            "FilterExpression": Attr("conversation_id").eq(conversation_id),
-        }
+        """The questions the conversation holds, each read by its key: not every question
+        of the project filtered, and read at once (strongly), so one just asked is there
+        when the screen polls."""
+        held = self._table.get_item(
+            Key={"PK": f"PROJECT#{project_id}", "SK": f"CONVERSATION#{conversation_id}"},
+            ProjectionExpression="question_ids",
+            ConsistentRead=True,
+        ).get("Item", {})
+        keys = [
+            {"PK": f"PROJECT#{project_id}", "SK": f"QUESTION#{i}"}
+            for i in sorted(held.get("question_ids", set()))
+        ]
         questions: list[Question] = []
-        while True:
-            page = self._table.query(**query)
-            questions += [self._read(i) for i in page["Items"]]
-            if "LastEvaluatedKey" not in page:
-                return sorted(questions, key=lambda q: q.asked_at)
-            query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+        for start in range(0, len(keys), 100):
+            ask: dict[str, Any] = {
+                self._table.name: {"Keys": keys[start : start + 100], "ConsistentRead": True}
+            }
+            while ask:
+                page = self._dynamo.batch_get_item(RequestItems=ask)
+                items = page["Responses"].get(self._table.name, [])
+                questions += [self._read(i) for i in items]
+                ask = page.get("UnprocessedKeys") or {}
+        mine = [q for q in questions if q.conversation_id == conversation_id]
+        return sorted(mine, key=lambda q: q.asked_at)
 
 
 class DynamoConversationRepository:
@@ -286,13 +378,18 @@ class DynamoConversationRepository:
         self._table = boto3.resource("dynamodb").Table(table_name)
 
     def put(self, conversation: Conversation) -> None:
-        self._table.put_item(
-            Item={
+        # Its fields set, the questions it holds (question_ids) kept: they are the
+        # question store's, added as each is asked.
+        self._table.update_item(
+            Key={
                 "PK": f"PROJECT#{conversation.project_id}",
                 "SK": f"CONVERSATION#{conversation.id}",
-                "created_by": conversation.created_by,
-                "conversation": conversation.model_dump_json(),
-            }
+            },
+            UpdateExpression="SET created_by = :by, conversation = :conversation",
+            ExpressionAttributeValues={
+                ":by": conversation.created_by,
+                ":conversation": conversation.model_dump_json(),
+            },
         )
 
     def get(self, project_id: str, conversation_id: str) -> Conversation | None:
@@ -314,3 +411,41 @@ class DynamoConversationRepository:
             if "LastEvaluatedKey" not in page:
                 return sorted(found, key=lambda c: c.updated_at, reverse=True)
             query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+
+def hold_in_conversations(table: Any, project_id: str, *, apply: bool) -> dict[str, int]:
+    """Each conversation of the project given the questions of it written before they
+    were held (question_ids): once, and again at no cost. `apply` False only counts."""
+    query: dict[str, Any] = {
+        "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
+        & Key("SK").begins_with("QUESTION#"),
+        "ProjectionExpression": "SK, conversation_id",
+    }
+    by_conversation: dict[str, set[str]] = {}
+    while True:
+        page = table.query(**query)
+        for item in page["Items"]:
+            if item.get("conversation_id"):
+                by_conversation.setdefault(item["conversation_id"], set()).add(
+                    item["SK"].removeprefix("QUESTION#")
+                )
+        if "LastEvaluatedKey" not in page:
+            break
+        query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+    held = 0
+    for conversation_id, ids in sorted(by_conversation.items()):
+        if not apply:
+            continue
+        try:
+            table.update_item(
+                Key={"PK": f"PROJECT#{project_id}", "SK": f"CONVERSATION#{conversation_id}"},
+                UpdateExpression="ADD question_ids :ids",
+                ConditionExpression="attribute_exists(SK)",
+                ExpressionAttributeValues={":ids": ids},
+            )
+            held += 1
+        except ClientError as error:
+            if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+    count = held if apply else len(by_conversation)
+    return {"conversations": count, "questions": sum(len(i) for i in by_conversation.values())}

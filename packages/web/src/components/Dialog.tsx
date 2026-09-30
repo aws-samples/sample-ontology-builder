@@ -44,11 +44,13 @@ export function Dialog({
     >
       <header className="dialog-header">
         <h2>{title}</h2>
-        <button type="button" className="dialog-close" aria-label={t('close')} onClick={onClose}>
-          <X size={18} aria-hidden="true" />
-        </button>
       </header>
       {open && children}
+      {/* After the content, so opening gives the focus to the first thing in it (the
+          dialog focuses its first focusable); drawn at the top right all the same. */}
+      <button type="button" className="dialog-close" aria-label={t('close')} onClick={onClose}>
+        <X size={18} aria-hidden="true" />
+      </button>
     </dialog>
   );
 }

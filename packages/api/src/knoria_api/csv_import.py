@@ -32,6 +32,16 @@ from knoria_api.source_store import (
 from knoria_core.analysis.athena import QueryFailed
 from knoria_core.sources.csv_files import ctas_sql, lossy_rows_sql, raw_table_ddl
 
+# Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
+# steward, customer (in a customer's session), none (a name the scan matches, not a call).
+RUNS_AS = {
+    "CsvImportPipeline": ("api", "worker"),
+    "DynamoUploadRepository": ("api", "worker"),
+    "InlineCsvImportStarter": ("none",),
+    "StepFunctionsCsvImportStarter": ("api",),
+}
+
+
 log = logging.getLogger(__name__)
 
 
@@ -56,6 +66,9 @@ class CsvUploadRepository(Protocol):
 
 
 class InMemoryUploadRepository:
+    """The DynamoDB store's stand-in for tests, held to it by test_store_contract.py:
+    a stand-in that fails it is wrong, not the store."""
+
     def __init__(self) -> None:
         self._items: dict[tuple[str, str], Upload] = {}
 

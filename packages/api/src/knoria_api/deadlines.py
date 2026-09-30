@@ -32,6 +32,7 @@ from knoria_core.documents.model import Document
 
 # The platform's limits, as the infra sets them (infra test: stacks.test.ts).
 WORKER_TIMEOUT_SECONDS = 900  # the AnalysisWorker Lambda: questions and comparisons
+API_TIMEOUT_SECONDS = 29  # the API Lambda: a request, as a knowledge change's decision
 PIPELINE_TIMEOUT_SECONDS = 7200  # every state machine: analysis, CSV import, documents
 
 QUESTION_DEADLINE = timedelta(seconds=WORKER_TIMEOUT_SECONDS) + timedelta(minutes=1)
@@ -109,7 +110,15 @@ def failed_import(found: Source, error: str) -> Source:
 
 class Overdue:
     """`repository`, each record it reads (`reads`) as `settle` finds it now: past its
-    deadline, failed. Everything else is the repository's own."""
+    deadline, failed. Everything else is the repository's own.
+
+    What it settles is not written back, on purpose. The repositories' puts are
+    unconditional, so a write-back would race a result that came late after all
+    (test_what_is_read_through_overdue_is_settled_and_what_is_stored_is_not): written
+    between the read and the put, it would be overwritten as failed, and lost in silence.
+    The readers of stored records read through it instead (scripts/knoria_ops.py,
+    rollback_to.running_candidates). Once puts can be conditional, a guarded write-back
+    is possible: ConditionExpression status = running AND started_at = the one read."""
 
     def __init__(
         self,
