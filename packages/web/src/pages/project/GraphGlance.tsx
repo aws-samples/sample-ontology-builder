@@ -5,6 +5,7 @@ import { conceptGraph, layoutGraph } from '../../lib/concept-graph';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import { laneOf } from '../../lib/knowledge-map';
 import { growthOrder } from '../../lib/growth-order';
+import { grownKey, useGrownOnce } from '../../lib/grown-once';
 
 // The hues of the knowledge graph's kinds (as the full graph draws them): concepts in
 // teal light, event tables warm, reference tables blue, the others teal; terms green.
@@ -92,12 +93,14 @@ export function GraphGlance({
   // How far the graph has turned to what is traced (0..1), eased a little each frame.
   const turn = useRef(0);
   const still = prefersReducedMotion();
+  // Grown once already: drawn grown, its growth not played again.
+  const grownBefore = useGrownOnce(grownKey(scene.nodes.map((n) => n.id)));
 
   const canvas = useAmbient(
     ({ ctx, width, height, t, still }: Frame) => {
       const { bounds, grown } = scene;
       // Time since the graph began to grow; fully grown for a reader who asks for less motion.
-      const age = still ? grown.done + 1 : t;
+      const age = still ? grown.done + 1 : grownBefore ? t + grown.done + 1.2 : t;
       const bornOf = (n: Placed) => grown.born.get(n.id) ?? 0;
       // How far a node has arrived (0..1): it grows in with a soft overshoot.
       const arrived = (n: Placed) => {
@@ -193,7 +196,7 @@ export function GraphGlance({
       ctx.globalCompositeOperation = 'source-over';
     },
     // Still, the one frame is drawn again when the trace changes; moving, every frame reads it.
-    [scene, still ? traced : null],
+    [scene, grownBefore, still ? traced : null],
   );
   return (
     <canvas

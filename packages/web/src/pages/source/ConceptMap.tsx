@@ -10,6 +10,7 @@ import {
 import { tableTitle, type TableKnowledge } from '../../lib/knowledge';
 import { laneOf } from '../../lib/knowledge-map';
 import { growthOrder } from '../../lib/growth-order';
+import { grownKey, useGrownOnce } from '../../lib/grown-once';
 import { fit, press } from './FocusMap';
 import type { Drill, Focus } from './knowledge-focus';
 import { ArrowMarker, MapCanvas } from './MapCanvas';
@@ -114,7 +115,11 @@ export function ConceptMap({
       ),
     [layout, recent],
   );
-  const bornAt = (id: string) => ({ ['--born' as string]: `${grown.born.get(id) ?? 0}s` });
+  // Grown once already in this tab: every arrival is already over, nothing replays.
+  const grownBefore = useGrownOnce(grownKey(layout.nodes.map((n) => n.id)));
+  const bornAt = (id: string) => ({
+    ['--born' as string]: grownBefore ? '-60s' : `${grown.born.get(id) ?? 0}s`,
+  });
   const byDocument = new Map(documents.map((d) => [d.id, d]));
   const byTable = new Map(tables.map((t) => [t.id, t]));
   const info = new Map(graph.concepts.map((c) => [c.concept.name, c]));
