@@ -145,6 +145,22 @@ def test_a_staged_line_naming_a_listed_identifier_is_refused_by_where_it_is(tmp_
     assert "acme" not in " ".join(said)  # where, never what
 
 
+def test_an_integrity_hash_is_no_word_but_a_name_beside_it_still_is(tmp_path):
+    """A lockfile's integrity hashes are base64, whose + / and = the guard reads as word
+    breaks: letters of a hash are not a name (pnpm-lock.yaml, 2026-09-30)."""
+    root = _bare(tmp_path)
+    listed = tmp_path / "identifiers.txt"
+    listed.write_text("abc\n", encoding="utf-8")
+    (root / "pnpm-lock.yaml").write_text(
+        "    resolution: {integrity: sha512-Qx+abc/Zy9=}\n"
+        "    resolution: {integrity: sha256-abc+q/w==, name: abc}\n",
+        encoding="utf-8",
+    )
+    _git(root, "add", "-A")
+
+    assert precommit.identifier_problems(listed, root) == ["pnpm-lock.yaml:2"]
+
+
 def test_with_no_identifier_list_nothing_is_checked(tmp_path):
     root = _bare(tmp_path)
     (root / "notes.md").write_text("acme_dw\n", encoding="utf-8")
