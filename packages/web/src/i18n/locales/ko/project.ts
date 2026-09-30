@@ -113,13 +113,20 @@ export default {
     },
   },
   passedOn: {
+    shapes: 'QuerySpec이 말하지 못한 모양 (많은 순)',
+    next: '다음에 배울 것',
+    path: {
+      queryspec: 'QuerySpec이 답함',
+      ontop: 'Ontop이 답함',
+      direct: '직접 쓴 SQL이 답함',
+      none: '못 답함',
+    },
     title: 'QuerySpec이 못 한 질문',
     loading: '넘어간 질문을 모양별로 묶는 중',
     summary:
       '최근 질문 {{asked}}개 중 {{passed}}개를 QuerySpec이 다음 경로로 넘겼습니다. 많이 모인 모양부터 QuerySpec에 더하면 됩니다.',
     empty: 'QuerySpec이 넘긴 질문이 아직 없습니다.',
     count: '{{count}}개',
-    unanswered: '못 답함',
   },
   steward: {
     tools: {

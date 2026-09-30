@@ -116,13 +116,20 @@ export default {
     },
   },
   passedOn: {
+    shapes: 'QuerySpecで表せなかった形 (多い順)',
+    next: '次に学ぶもの',
+    path: {
+      queryspec: 'QuerySpecが回答',
+      ontop: 'Ontopが回答',
+      direct: 'モデルが書いたSQLが回答',
+      none: '回答できず',
+    },
     title: 'QuerySpecで扱えなかった質問',
     loading: '引き継がれた質問を形ごとにまとめています',
     summary:
       '最近の質問{{asked}}件のうち{{passed}}件を、QuerySpecが次の経路に引き継ぎました。多く集まった形からQuerySpecに加えてください。',
     empty: 'QuerySpecが引き継いだ質問はまだありません。',
     count: '{{count}}件',
-    unanswered: '未回答',
   },
   steward: {
     tools: {
