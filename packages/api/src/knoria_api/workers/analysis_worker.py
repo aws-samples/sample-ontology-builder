@@ -137,7 +137,9 @@ def _questions() -> QuestionRunner:
     artifacts = S3ArtifactStore(settings.artifact_bucket)
     return QuestionRunner(
         # Read as the API reads it: a question past its deadline is not answered.
-        questions=Overdue(DynamoQuestionRepository(settings.table_name, artifacts), question),
+        questions=Overdue(
+            DynamoQuestionRepository(settings.table_name, artifacts), question, keep=True
+        ),
         project_open=project_open,
         knowledge=DynamoKnowledgeRepository(settings.table_name),
         artifacts=artifacts,

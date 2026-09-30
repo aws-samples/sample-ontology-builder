@@ -195,6 +195,13 @@ class InMemoryAnalysisRepository:
             )
         self._runs[(run.project_id, run.id)] = run
 
+    def settle_overdue(self, read: AnalysisRun, settled: AnalysisRun) -> bool:
+        now = self._runs.get((read.project_id, read.id))
+        if now is None or (now.status, now.started_at) != (read.status, read.started_at):
+            return False
+        self.put(settled)
+        return True
+
     def get(self, project_id: str, run_id: str) -> AnalysisRun | None:
         return self._runs.get((project_id, run_id))
 
@@ -280,6 +287,28 @@ class DynamoAnalysisRepository:
             },
         )
 
+    def settle_overdue(self, read: AnalysisRun, settled: AnalysisRun) -> bool:
+        """`settled` (a run read past its deadline, failed) kept, only while the stored run
+        still is as `read` was: its status and when it began, as its JSON says them (a
+        result that came late is not taken back). Whether it was kept."""
+        try:
+            self._table.update_item(
+                Key=self._key(read.project_id, read.id),
+                UpdateExpression="SET #run = :run",
+                ConditionExpression="contains(#run, :status) AND contains(#run, :started)",
+                ExpressionAttributeNames={"#run": "run"},
+                ExpressionAttributeValues={
+                    ":run": settled.model_dump_json(),
+                    **as_json(read, status=":status", started_at=":started"),
+                },
+            )
+        except ClientError as error:
+            if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return False
+            raise
+        self._let_go(settled)
+        return True
+
     def _load(self, item: dict[str, Any]) -> AnalysisRun:
         run = AnalysisRun.model_validate_json(item["run"])
         return run.model_copy(
@@ -329,3 +358,13 @@ class DynamoAnalysisRepository:
             UpdateExpression=f"ADD {stage}_done :one",
             ExpressionAttributeValues={":one": 1},
         )
+
+
+def as_json(record: BaseModel, **fields: str) -> dict[str, str]:
+    """Each field of `record` as its stored JSON writes it (`"status":"running"`), by the
+    placeholder it is given: what a condition finds with contains() in that JSON."""
+    said = record.model_dump(mode="json")
+    return {
+        placeholder: f'"{name}":{json.dumps(said[name], separators=(",", ":"))}'
+        for name, placeholder in fields.items()
+    }

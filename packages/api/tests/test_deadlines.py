@@ -507,3 +507,51 @@ def test_a_comparison_is_begun_once_and_not_at_all_after_its_deadline(app, monke
         "status": "failed"
     }
     assert stored.get("p", "question-1").ontop == ran
+
+
+@pytest.mark.parametrize(
+    "stored, record, settle, done",
+    [
+        (
+            InMemoryQuestionRepository,
+            lambda: question(QUESTION_DEADLINE + SECOND),
+            "question",
+            "answered",
+        ),
+        (InMemoryAnalysisRepository, lambda: run(PIPELINE_DEADLINE + SECOND), "run", "succeeded"),
+        (
+            InMemoryDocumentRepository,
+            lambda: document("processing", PIPELINE_DEADLINE + SECOND, PIPELINE_DEADLINE + SECOND),
+            "document",
+            "analyzed",
+        ),
+    ],
+    ids=["question", "run", "document"],
+)
+def test_what_overdue_settles_is_kept_where_asked_and_a_late_result_is_not_taken_back(
+    stored, record, settle, done, caplog
+):
+    import logging
+
+    kept = stored()
+    read = Overdue(kept, getattr(deadlines, settle), clock=lambda: NOW, keep=True)
+    kept.put(record())
+    assert read.get("p", record().id).status == "failed"
+    assert kept.get("p", record().id).status == "failed"  # kept, as settled
+
+    # Read past its deadline; its result is written before the write-back.
+    kept.put(record().model_copy(update={"id": "late"}))
+    caplog.set_level(logging.INFO, logger="knoria_api.deadlines")
+    raw_get = kept.get
+
+    def result_first(project_id, record_id):
+        found = raw_get(project_id, record_id)
+        if record_id == "late" and found.status != done:
+            kept.put(found.model_copy(update={"status": done}))
+        return found
+
+    kept.get = result_first
+    assert read.get("p", "late").status == "failed"  # what was read, settled
+    kept.get = raw_get
+    assert kept.get("p", "late").status == done  # the late result stays
+    assert "overdue.raced" in caplog.text
