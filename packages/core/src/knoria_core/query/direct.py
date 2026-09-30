@@ -267,7 +267,8 @@ def write_sql(
     )
     if failed:
         sql, error = failed
-        messages.append({"role": "assistant", "content": [{"text": sql}]})
+        # Its turn as it answered; never an empty block (Bedrock refuses one).
+        messages.append({"role": "assistant", "content": [{"text": sql.strip() or "(빈 SQL)"}]})
         messages.append(
             {
                 "role": "user",

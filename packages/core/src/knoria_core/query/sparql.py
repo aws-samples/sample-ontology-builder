@@ -313,6 +313,8 @@ def to_sparql(
         if not written.answerable:
             return written, tokens
         try:
+            if not written.sparql.strip():
+                raise ValueError("SPARQL이 비어 있습니다")
             parse(written.sparql)
         except Exception as error:  # the parser raises several kinds
             said = f"SPARQL 문법 오류: {error}"
@@ -327,7 +329,8 @@ def to_sparql(
                 return written, tokens
             said = "값의 형식이 컬럼과 맞지 않습니다:\n" + "\n".join(f"- {w}" for w in wrong)
         messages += [
-            {"role": "assistant", "content": [{"text": written.sparql}]},
+            # Its turn as it answered; never an empty block (Bedrock refuses one).
+            {"role": "assistant", "content": [{"text": written.sparql.strip() or "(빈 SPARQL)"}]},
             {"role": "user", "content": [{"text": f"{said}\n고쳐서 다시 답하세요."}]},
         ]
     return SparqlAnswer(
