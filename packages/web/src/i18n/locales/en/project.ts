@@ -4,6 +4,9 @@ import type ko from '../ko/project';
 export default {
   answer: {
     table: 'Result table',
+    notes: '{{count}} notes on how it was read',
+    notesTitle: 'How this answer was read and counted',
+    shareOf: '{{part}} is {{share}} of {{whole}}',
     documentsSay: 'From the documents',
     statementKind: { definition: 'Definition', rule: 'Rule', metric: 'Metric', fact: 'Fact' },
     documentAt: '{{document}} · part {{segment}}',

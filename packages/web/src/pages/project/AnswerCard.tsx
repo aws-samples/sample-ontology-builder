@@ -2,7 +2,6 @@ import {
   AlertTriangle,
   BookPlus,
   Check,
-  Info,
   ListTree,
   Loader2,
   MessageSquareReply,
@@ -18,9 +17,10 @@ import { Dialog } from '../../components/Dialog';
 import { SqlView } from '../../components/SqlView';
 import { formatBytes } from '../../lib/analyses';
 import { answerTrend } from '../../lib/answer-trend';
-import { answerColumns, cellText, figure } from '../../lib/answer-columns';
+import { answerColumns, cellText, figure, type ColumnFormat } from '../../lib/answer-columns';
+import { compactKo } from '../../lib/format';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
-import { sayNote } from '../../lib/notes';
+import { AnswerNotes } from './AnswerNotes';
 import type {
   Answer,
   ClarifyReply,
@@ -37,6 +37,53 @@ import { jobError } from '../../lib/jobs';
 
 /** Rows few enough that the table is the answer even under a chart. */
 const SMALL_TABLE_ROWS = 12;
+
+/**
+ * A few measures of one row, as figures side by side. Read the same way (all counts or
+ * amounts, or all shares), they share one scale: a bar under each says how big it is
+ * beside the others, and two are said as one of the other.
+ */
+function Figures({ answer, formats }: { answer: Answer; formats: ColumnFormat[] }) {
+  const { t } = useTranslation('project');
+  const values = answer.rows[0].map((value, i) => figure(value, formats[i]));
+  const alike = formats.every((f) => f.reading === formats[0].reading);
+  const most = Math.max(0, ...values.map((v) => v ?? 0));
+  const scaled = alike && most > 0 && values.every((v) => v !== null && v >= 0);
+  const [a, b] = values;
+  const pair =
+    scaled && values.length === 2 && a !== null && b !== null && a > 0 && b > 0
+      ? a >= b
+        ? { part: answer.columns[1], whole: answer.columns[0], share: b / a }
+        : { part: answer.columns[0], whole: answer.columns[1], share: a / b }
+      : null;
+  return (
+    <div className="answer-figures-box">
+      <div className="answer-figures" data-count={values.length}>
+        {answer.columns.map((column, i) => (
+          <div key={column} className="answer-figure" style={{ ['--i' as string]: i }}>
+            <span className="answer-figure-label">{column}</span>
+            <strong>{cellText(answer.rows[0][i], formats[i])}</strong>
+            {values[i] !== null && <small>{cellText(answer.rows[0][i], formats[i], true)}</small>}
+            {scaled && (
+              <span className="answer-figure-scale" aria-hidden="true">
+                <span style={{ width: `${((values[i] ?? 0) / most) * 100}%` }} />
+              </span>
+            )}
+          </div>
+        ))}
+      </div>
+      {pair && (
+        <p className="answer-figures-relation">
+          {t('answer.shareOf', {
+            part: pair.part,
+            whole: pair.whole,
+            share: compactKo(pair.share, 'percent'),
+          })}
+        </p>
+      )}
+    </div>
+  );
+}
 
 function Result({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSnapshot }) {
   const { t } = useTranslation('project');
@@ -63,6 +110,17 @@ function Result({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSnap
         {figure(value, formats[0]) !== null && <small>{cellText(value, formats[0], true)}</small>}
       </div>
     );
+  }
+
+  // One row of a few measures and nothing else (표준 AU and 사업 AU): figures side by side,
+  // not a table of one row whose every bar is full.
+  if (
+    answer.rows.length === 1 &&
+    answer.columns.length >= 2 &&
+    answer.columns.length <= 4 &&
+    formats.every((f) => f.kind === 'measure' && f.numeric)
+  ) {
+    return <Figures answer={answer} formats={formats} />;
   }
 
   const maxOf = formats.map((format, index) =>
@@ -639,11 +697,9 @@ export function AnswerCard({
   snapshot?: KnowledgeSnapshot;
 }) {
   const { t } = useTranslation('project');
-  const { t: tn } = useTranslation('notes');
   const assumed = question.answer?.spec?.assumed_terms ?? [];
   const answer = question.answer;
   // Each note said in the reader's language.
-  const assumptions = (answer?.notes ?? []).map((note) => sayNote(tn, note));
   const asking = question.status === 'needs_clarification' || question.status === 'clarified';
   // A question asked again after a reply shows once: the reply above already holds it.
   const repeated = Boolean(question.term_answer);
@@ -692,18 +748,10 @@ export function AnswerCard({
           />
         ) : question.status === 'answered' && answer ? (
           <>
-            <AnsweredBy answer={answer} />
             <Result answer={answer} snapshot={snapshot} />
-            {assumptions.length > 0 && (
-              <ul className="answer-notes">
-                {assumptions.map((note) => (
-                  <li key={note}>
-                    <Info size={13} aria-hidden="true" />
-                    {note}
-                  </li>
-                ))}
-              </ul>
-            )}
+            {/* What to heed and how it was read come after the answer, not before it. */}
+            <AnsweredBy answer={answer} />
+            <AnswerNotes notes={answer.notes ?? []} />
             {assumed.length > 0 && (
               <ul className="answer-assumed">
                 {assumed.map((item, index) => {

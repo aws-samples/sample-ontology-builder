@@ -490,3 +490,30 @@ test('a month with no value is drawn as no light at all, in the browser', async 
   // Only the hairline grid is there: no line, no strand, no curtain, no 0.
   expect(light.gap).toBeLessThan(120);
 });
+
+test('how an answer was read opens in its own window from a button, and closing it goes back to the button', async ({
+  page,
+}) => {
+  const note = (code: string, text: string) => ({ code, params: {}, text });
+  await projectWith(
+    page,
+    answered({
+      spec: null,
+      engine: 'direct',
+      columns: ['value'],
+      rows: [['1']],
+      notes: [
+        note('from.a.newer.server', 'a note this screen does not know'),
+        note('another.one', 'and another'),
+      ],
+    }),
+  );
+  const button = page.getByRole('button', { name: '해석 노트 2' });
+  await expect(page.getByText('a note this screen does not know')).toHaveCount(0);
+  await button.click();
+  const dialog = page.getByRole('dialog', { name: '이 답을 어떻게 읽고 셌는지' });
+  await expect(dialog.getByRole('listitem')).toHaveCount(2);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(button).toBeFocused();
+});
