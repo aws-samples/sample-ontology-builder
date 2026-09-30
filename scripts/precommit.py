@@ -3,7 +3,9 @@ test modules of what they change (a test module itself, or every test module imp
 a changed source module). While no one watches, this is the net under each commit.
 A staged change to the core package that alters what an answer path sends the model (its
 request on the prompt A/B's fixture, built with no model call) is warned about unless a
-prompt A/B report measured that request; the warning never fails the commit.
+prompt A/B report measured that request; the warning never fails the commit. A staged
+binary file (compressed, archived, or holding a NUL byte) is refused: no scanner reads
+one, ours or Code Defender, so a fixture is kept as text.
 A staged line naming an identifier of the local list (a customer's names: identifier_list,
 kept in git's own folder, so no commit holds it and every worktree shares it) fails it,
 said by where alone; with no list, nothing is checked.
@@ -15,11 +17,15 @@ import json
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from prompt_ab import CORE, REPORTS, staged_changes
 
 ROOT = Path(__file__).resolve().parents[1]
+# The binary files a commit may hold, each named: none so far.
+BINARY_ALLOWED: frozenset[str] = frozenset()
+_PACKED = (".gz", ".tgz", ".zip", ".bz2", ".xz", ".zst", ".7z", ".tar", ".jar", ".whl", ".pkl")
 
 
 def staged() -> list[str]:
@@ -82,6 +88,38 @@ def identifier_problems(listed: Path, root: Path = ROOT) -> list[str]:
                 found.append(f"{path}:{line}")
             line += 1
     return found
+
+
+def staged_files(root: Path = ROOT) -> list[str]:
+    out = subprocess.run(
+        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    return out.splitlines()
+
+
+def staged_bytes(path: str, root: Path = ROOT) -> bytes:
+    """The file as it is staged (the index), not as the working tree has it."""
+    return subprocess.run(
+        ["git", "show", f":{path}"], cwd=root, capture_output=True, check=True
+    ).stdout
+
+
+def binary_problems(
+    paths: list[str],
+    read: Callable[[str], bytes],
+    allowed: frozenset[str] = BINARY_ALLOWED,
+) -> list[str]:
+    """A line for each staged binary file not in `allowed`: packed by its name, or a NUL
+    byte in its first 8 KiB."""
+    return [
+        f"{p}: a binary file no scanner reads; keep it as text (or name it in BINARY_ALLOWED)"
+        for p in paths
+        if p not in allowed and (p.lower().endswith(_PACKED) or b"\0" in read(p)[:8192])
+    ]
 
 
 def module_of(path: str) -> str | None:
@@ -148,6 +186,10 @@ def prompt_warning(paths: list[str], reports: Path, commits: set[str], root: Pat
 def main() -> int:
     # Said every time: a hook a hooks path stopped reaching would be silent otherwise.
     print("precommit ran", flush=True)
+    binaries = binary_problems(staged_files(), staged_bytes)
+    if binaries:
+        print("\n".join(binaries))
+        return 1
     listed = identifier_list()
     if named := identifier_problems(listed):
         print(f"precommit: a line names an identifier of {listed}: {', '.join(named)}")

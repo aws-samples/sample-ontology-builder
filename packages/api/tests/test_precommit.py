@@ -172,3 +172,22 @@ def test_the_identifier_list_is_one_every_worktree_shares_and_git_never_holds():
     listed = precommit.identifier_list(ROOT)
     common = Path(_git(ROOT, "rev-parse", "--path-format=absolute", "--git-common-dir"))
     assert listed.parent.parent == common
+
+
+def test_a_staged_binary_is_refused_unless_it_is_listed():
+    read = {
+        "packages/core/tests/golden/corpus.json.gz": b"\x1f\x8b\x08\x00",
+        "docs/diagram.bin": b"PNG\x00\x01",
+        "packages/core/tests/golden/corpus.jsonl": b'{"sql": "SELECT 1"}\n',
+        "docs/archive.zip": b"PK text only",
+    }.__getitem__
+    problems = precommit.binary_problems(list(read.__self__), read)
+    assert [p.split(":")[0] for p in problems] == [
+        "packages/core/tests/golden/corpus.json.gz",
+        "docs/diagram.bin",
+        "docs/archive.zip",
+    ]
+    allowed = precommit.binary_problems(
+        ["docs/diagram.bin"], read, allowed=frozenset({"docs/diagram.bin"})
+    )
+    assert allowed == []
