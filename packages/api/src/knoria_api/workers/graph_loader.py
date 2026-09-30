@@ -85,7 +85,12 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         triples = load(endpoint, name, turtle)
         drop_others(endpoint, prefix, {name})
         return {"loaded": True, "graph": name, "triples": triples}
-    version = next(v for v in repo.list(project_id) if v.version == event["version"])
+    version = repo.get(project_id, int(event["version"]))
+    if version is None:
+        # Released after it was claimed (its activation lost), or never written: there
+        # is nothing to load, and the graph stays as it is.
+        log.warning("graph.version_missing %s", json.dumps({"version": event["version"]}))
+        return {"loaded": False, "skipped": "missing"}
     if version.status != "published":
         # A candidate is not what questions read: its graph is loaded when it is promoted,
         # and loading it now would drop the active version's.

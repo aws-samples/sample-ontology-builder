@@ -304,6 +304,9 @@ def test_the_graph_is_not_loaded_for_a_candidate(
         skipped = graph_loader.handler({"project_id": project_id, "version": 2}, None)
         assert skipped == {"loaded": False, "skipped": "candidate"} and loaded == []
         assert graph_loader.handler({"project_id": project_id, "version": 1}, None)["loaded"]
+        # A number released after its activation lost: nothing to load, said so.
+        missing = graph_loader.handler({"project_id": project_id, "version": 99}, None)
+        assert missing == {"loaded": False, "skipped": "missing"}
     assert len(loaded) == 2  # the active version's ontology and mapping
 
 
