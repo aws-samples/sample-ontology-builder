@@ -1053,7 +1053,9 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
 
     def change_set() -> str:
         repo = DynamoChangeRepository(TABLE)
-        got = repo.list(PROJECT)
+        # A release's history, as it reads it: paged since pending-index, whole before.
+        paged = getattr(repo, "history", None)
+        got = paged(PROJECT, 50)[0] if paged else repo.list(PROJECT)  # type: ignore[attr-defined]
         assert len(got) == 1 and repo.get(PROJECT, got[0].id) is not None
         # What of the item beside its body a write-back keeps (a pending set's GSI1
         # entry): written by this release's put, as a change of a project of its own.

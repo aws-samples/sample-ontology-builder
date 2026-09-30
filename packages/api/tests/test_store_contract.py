@@ -91,7 +91,7 @@ def test_change_sets_read_back_newest_first_and_by_project(kind):
 
     assert changes.get("p", "change-1").status == "applied"
     assert changes.get("p", "change-9") is None
-    assert [c.id for c in changes.list("p")] == ["change-2", "change-1"]
+    assert [c.id for c in changes.history("p", 50)[0]] == ["change-2", "change-1"]
 
 
 def test_sources_read_back_by_project(kind):
@@ -310,7 +310,7 @@ def test_the_index_s_two_readers_never_see_each_other_s_items():
         pending = index.query(
             IndexName="GSI1",
             KeyConditionExpression="GSI1PK = :k",
-            ExpressionAttributeValues={":k": "PENDING#p#alice"},
+            ExpressionAttributeValues={":k": "PENDING#p"},
         )["Items"]
         assert [i["SK"] for i in pending] == ["CHANGE#change-1"]
 
@@ -337,3 +337,19 @@ def test_pending_change_sets_written_before_the_index_are_given_their_entry_once
     assert [c.id for c in changes.pending_by("p", "alice")] == ["change-1"]
     assert [c.id for c in changes.pending_by("p", "bob")] == ["change-3"]
     assert index_pending(table, "p", apply=True) == {"pending": 0}  # again: nothing left
+
+
+def test_the_project_s_pending_sets_are_read_by_their_entry_and_the_history_by_pages(kind):
+    changes = store(kind, InMemoryChangeRepository, DynamoChangeRepository)
+    for i, author in enumerate(["alice", "bob", "alice", "carol"], start=1):
+        changes.put(_change(i, author))
+    changes.put(_change(3, "alice").model_copy(update={"status": "applied"}))  # decided
+
+    assert [c.id for c in changes.pending("p")] == ["change-4", "change-2", "change-1"]
+    assert [c.id for c in changes.pending_by("p", "alice")] == ["change-1"]
+
+    first, following = changes.history("p", 2)
+    assert [c.id for c in first] == ["change-4", "change-3"] and following == "change-3"
+    second, _ = changes.history("p", 2, before=following)
+    assert [c.id for c in second] == ["change-2", "change-1"]
+    assert changes.history("p", 2, before="change-1") == ([], None)

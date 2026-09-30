@@ -2106,6 +2106,7 @@
      "knowledge"
     ],
     "summary": "List Changes",
+    "description": "The sets waiting for review (`status=pending`), all of them, read by their own\nentry; or the history, newest first, a page of `limit` at a time (`before`: the\n`next` of the page before).",
     "operationId": "list_changes_projects__project_id__knowledge_changes_get",
     "parameters": [
      {
@@ -2115,6 +2116,51 @@
       "schema": {
        "type": "string",
        "title": "Project Id"
+      }
+     },
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "const": "pending",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Status"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 200,
+       "minimum": 1,
+       "default": 50,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "before",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Before"
       }
      }
     ],
@@ -4015,6 +4061,17 @@
       },
       "type": "array",
       "title": "Changes"
+     },
+     "next": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Next"
      }
     },
     "type": "object",
