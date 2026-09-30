@@ -903,11 +903,14 @@ def test_a_table_with_no_dated_partition_is_read_with_its_newest_day_measured_on
     )
     # The measured days are kept beside the version: asked once.
     runner.snapshot = lambda *_a, **_k: snapshot.model_copy(update={"tables": [undated]})
-    source_queries.result = QueryResult(["newest"], [["2024-11-26"]], 0)
+    source_queries.result = QueryResult(["newest", "earliest"], [["2024-11-26", "2024-01-03"]], 0)
     source_queries.sql.clear()
     read = runner.with_newest(project_id, runner.snapshot(project_id))
     assert read.tables[0].newest_date == "2024-11-26"
-    assert any("max(" in sql.lower() for sql in source_queries.sql)
+    # Its oldest day in the same read: what a calendar of its periods begins at (§2.3).
+    assert read.tables[0].earliest_date == "2024-01-03"
+    [measured] = [sql.lower() for sql in source_queries.sql if "max(" in sql.lower()]
+    assert "min(" in measured
     source_queries.sql.clear()
     assert runner.with_newest(project_id, runner.snapshot(project_id)).tables[0].newest_date
     assert source_queries.sql == []
