@@ -108,18 +108,23 @@ ADDING = frozenset({"sum", "count", "count_distinct"})
 # group (decided, §2.3, C8: no NULL group; the compiler says so). A rows_in with no
 # period reads the other table's newest partition, the question's own scope (C4).
 # within="ever" reads every row of every day, a snapshot's too (decided).
-# D9 = F3 (decided) Answer rows of a time bucket dimension. With fill: every calendar
-# bucket of the period (no period: from the first to the last bucket with rows). Without
-# fill: exactly the buckets that have rows in the question's period, the same set with
-# or without a figure read back; a calendar built because a derived figure reads back
-# (previous, moving_average, change_rate with no other) is for computing it only. A group
-# only the lookback holds is no answer row (the compiler names it in a note).
+# D9 (decided 2026-09-30, §2.3 덮는 범위와 버킷) Answer rows of a time bucket dimension:
+# every calendar bucket of the question's period, with fill or not; with no period,
+# every bucket of the range the figures' tables cover (earliest_partition to the newest
+# day; not known: from the first to the last bucket with rows). A bucket the data covers
+# holds 0 for sum, count and count_distinct and NULL otherwise (D6); a bucket of the
+# period the data does not cover is a NULL row (and a note). With other dimensions,
+# each of their groups (those with rows in the period) has every bucket. A calendar
+# walked because a derived figure reads back (previous, moving_average, change_rate
+# with no other) adds no row before the period. A group only the lookback holds is no
+# answer row (the compiler names it in a note).
 READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # D10 Lookback (§2.3.2): previous, moving_average and change_rate (no other) read calendar
 # buckets before the period in full; a bucket inside the period reads bucket ∩ period.
 # A moving average (decided) has a value only when all its n buckets are covered (D6),
-# else NULL; over a count or sum the n covered buckets are counted (an empty one is 0),
-# over an average its non-NULL buckets. running_total adds up the answer's rows up to
+# else NULL; over a count or sum an empty covered bucket is 0 and counted. Strict
+# (decided 2026-09-30): a window holding a NULL bucket (an average's empty one) is NULL,
+# and previous or a change against a NULL is NULL. running_total adds up the answer's rows up to
 # each, in time order: it starts at the first answer row, never at a bucket read back
 # (1단계 test: "starts with February"), and a row bucketed before the period's start on
 # another date than the period's is an answer row like any.
@@ -1780,15 +1785,20 @@ def aggregated_answer(ctx: Context) -> Answer:
         _check_derived(data, spec, resolved, dims, t_i, d)
     shape = "across" if len({f.table for f in base}) > 1 else "single"
     fill = any(d.dim.fill for d in dims)
-    # D9 (F3): the calendar shows its buckets only with fill; a figure read back walks it
-    # to compute, and adds no row.
-    spine = t_i is not None and fill
+    # D9: a time bucket dimension shows every bucket, with fill or not ("spine_fill_only":
+    # the reading before 2026-09-30, only with fill), where it buckets each figure by its
+    # own time (a bucket on another date than a figure's is not a calendar of its data);
+    # a figure read back walks it to compute, and adds no row before the period.
+    own_times = t_i is not None and all(
+        _bucket_column(dims[t_i], f, data.readings) == f.time for f in everything
+    )
+    spine = t_i is not None and (fill or (own_times and "spine_fill_only" not in data.readings))
     reads_back = t_i is not None and any(
         x.derive.op in READ_BACK_OPS or (x.derive.op == "change_rate" and x.derive.other is None)
         for x in derived
     )
     calendar_walked = spine or reads_back
-    if fill and len(dims) != 1:
+    if fill and len(dims) != 1 and "spine_fill_only" in data.readings:
         raise uncovered("dimension.fill_many")
     if calendar_walked and sum(d.kind in ("own_time", "bucket") for d in dims) > 1:
         raise uncovered("spine.two_time_buckets")
@@ -1854,6 +1864,11 @@ def aggregated_answer(ctx: Context) -> Answer:
         b = key[t_i]
         if "missing_as_zero" in data.readings:
             return True
+        known = coverage_start(data.table(f.table)) if dated(f) else None
+        if ctx.period is None and known is not None and "spine_fill_only" not in data.readings:
+            # D9: with no period the calendar is the covered range; a bucket before it is
+            # not covered.
+            return bucket_end(b, grain) >= known
         if ctx.period is None and first is not None and b < first:
             return None
         within = Range(b, bucket_end(b, grain))
@@ -1867,6 +1882,17 @@ def aggregated_answer(ctx: Context) -> Answer:
             return True
         end, start = coverage_end(t), coverage_start(t)
         return (end is None or b <= end) and (start is None or bucket_end(b, grain) >= start)
+
+    def dated(f: Figure) -> bool:
+        """D9: the table's partitions bound the bucket's date: it buckets by the partition
+        key, or an event table's figure by its own time. Another date (a snapshot's signup
+        day) has a range of its own, not measured."""
+        if t_i is None:
+            return False
+        t = data.table(f.table)
+        column = _bucket_column(dims[t_i], f, data.readings)
+        key = t.temporal_partition_keys[0] if t.temporal_partition_keys else None
+        return column is not None and (column == key or (t.role == "event" and column == f.time))
 
     def timed(f: Figure, key: tuple) -> bool:
         """The key's time bucket buckets the figure (on its period's date or another)."""
@@ -1969,18 +1995,31 @@ def aggregated_answer(ctx: Context) -> Answer:
         if ctx.period is not None:
             calendar = buckets(ctx.period.start, ctx.period.end, grain)
         else:
-            # D9: from the first to the last bucket with a figure's rows; the buckets out
-            # to the question's rows beside them are optional.
+            # D9: the range the figures' tables cover; not known, from the first to the
+            # last bucket with a figure's rows (the buckets out to the question's rows
+            # beside them are optional).
             seen = sorted(k[t_i] for k, req in keys.items() if req and k[t_i] is not None)
             every = sorted(k[t_i] for k in keys if k[t_i] is not None)
-            calendar = buckets(seen[0], seen[-1], grain) if seen else []
+            starts = [coverage_start(data.table(f.table)) if dated(f) else None for f in everything]
+            ends = [coverage_end(data.table(f.table)) if dated(f) else None for f in everything]
+            modern = "spine_fill_only" not in data.readings
+            bounded = modern and all(starts) and all(ends)
+            lo = min(starts) if bounded else (seen[0] if seen else None)
+            hi = max(ends) if bounded else (seen[-1] if seen else None)
+            calendar = buckets(lo, hi, grain) if lo and hi else []
             wider = buckets(every[0], every[-1], grain) if every else []
-            for b in wider:
-                if b not in calendar and (b,) not in keys:
-                    keys[(b,)] = False
-        for b in calendar:
-            if (b,) not in keys:
-                keys[(b,)] = True
+            for w in wider:
+                if w not in calendar and len(dims) == 1 and (w,) not in keys:
+                    keys[(w,)] = False
+        # Every group of the other dimensions has every bucket (one dimension: none).
+        others = {k[:t_i] + k[t_i + 1 :] for k in keys if k[t_i] is not None} or {()}
+        if len(dims) == 1:
+            others = {()}
+        for rest in sorted(others, key=repr):
+            for w in calendar:
+                full = (*rest[:t_i], w, *rest[t_i:])
+                if full not in keys:
+                    keys[full] = True
     values: dict[tuple, list[Any]] = {}
     for key in keys:
         values[key] = [None] * len(resolved)
@@ -2166,8 +2205,11 @@ def _derived_value(d, values, key, required, t_i, grain, series, covers, ctx, ze
         elif not all(c is True or (c is None and zero) for c in cover):
             return None
         raw = [v if n == 0 else series(figure, key, x) for n, x in enumerate(window_buckets)]
-        window = [x for x in (num(r) for r in raw) if x is not None]
-        return _loosened(sum(window) / len(window) if window else None, raw)
+        window = [num(r) for r in raw]
+        if any(x is None for x in window):
+            # Strict: a window holding a NULL bucket (an average's empty one) is NULL.
+            return _loosened(None, raw)
+        return _loosened(sum(window) / len(window), raw)
     raise uncovered("derive.op", op)
 
 
