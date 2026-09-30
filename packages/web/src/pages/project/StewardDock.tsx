@@ -151,12 +151,26 @@ export function StewardDock({
         y: Math.max(MARGIN, innerHeight - PANEL.height - 24),
       },
   );
-  const size = folded ? { width: BUBBLE, height: BUBBLE } : PANEL;
+  // Never larger than where it lives, so nothing of it is cut off on a small window.
+  const [room, setRoom] = useState(() => ({ width: innerWidth, height: innerHeight }));
+  const panel = {
+    width: Math.min(PANEL.width, room.width - MARGIN * 2),
+    height: Math.min(PANEL.height, room.height - MARGIN * 2),
+  };
+  const size = folded ? { width: BUBBLE, height: BUBBLE } : panel;
   const move = useCallback((next: Place) => {
     setPlace(next);
     localStorage.setItem(STORED, JSON.stringify(next));
   }, []);
   const host = useHost();
+  // A window opened over the page while the steward is open does not bring the steward
+  // over it: it folds to its mark there, and opens again when asked. Opened from inside
+  // a window, it stays open in it.
+  const [lastHost, setLastHost] = useState(host);
+  if (host !== lastHost) {
+    setLastHost(host);
+    if (opened && host !== document.body) setFolded(true);
+  }
   const drag = useDrag(place, size, () => boundsOf(host), move);
   // Inside a dialog, a fixed box is placed from the dialog's box, not the window's.
   const probe = useRef<HTMLSpanElement>(null);
@@ -177,7 +191,11 @@ export function StewardDock({
   }, [host, opened, folded]);
   // Kept inside where it lives: moving into a dialog brings it within the dialog.
   useEffect(() => {
-    const keep = () => setPlace((p) => inside(p, size.width, size.height, boundsOf(host)));
+    const keep = () => {
+      const bounds = boundsOf(host);
+      setRoom({ width: bounds.right - bounds.left, height: bounds.bottom - bounds.top });
+      setPlace((p) => inside(p, size.width, size.height, bounds));
+    };
     keep();
     const settled = setTimeout(keep, 450);
     addEventListener('resize', keep);
@@ -218,7 +236,7 @@ export function StewardDock({
               </button>
             )}
             {/* Folded, the conversation keeps going: a turn under way still arrives. */}
-            <div className="steward-dock" hidden={folded} style={{ ...at, ...PANEL }}>
+            <div className="steward-dock" hidden={folded} style={{ ...at, ...panel }}>
               <StewardChat
                 key={opened.key}
                 projectId={projectId}
