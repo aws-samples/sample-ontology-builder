@@ -3,8 +3,11 @@
 # Deploys, model-smoke and the rollback read against the deployed release need AWS; they
 # come with OIDC (a role that trusts this project's ID tokens) once the remote exists.
 gate:
-  # mise 2026.1.7 (Debian 13), pinned by digest as supply-pins pins images.
-  image: jdxcode/mise:2026.1.7@sha256:2c236f9c79cc17cbac4d212f52f0a2682380aa919e5149f8304923619aacee95
+  # mise 2026.1.7 (Debian 13), pinned by digest as supply-pins pins images. Its entrypoint
+  # is mise itself: the runner's shell starts only with it cleared.
+  image:
+    name: jdxcode/mise:2026.1.7@sha256:2c236f9c79cc17cbac4d212f52f0a2682380aa919e5149f8304923619aacee95
+    entrypoint: [""]
   timeout: 90m
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
