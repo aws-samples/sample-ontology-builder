@@ -123,6 +123,18 @@ def binary_problems(
     ]
 
 
+def tree_problems(root: Path = ROOT, allowed: Mapping[str, str] = BINARY_ALLOWED) -> list[str]:
+    """binary_problems over every file the tree tracks (CI: what no one commit staged)."""
+    tracked = subprocess.run(
+        ["git", "ls-files", "-z"], cwd=root, capture_output=True, text=True, check=True
+    ).stdout.split("\0")
+    return binary_problems(
+        [p for p in tracked if p and (root / p).is_file()],
+        lambda p: (root / p).read_bytes()[:8192],
+        allowed,
+    )
+
+
 def module_of(path: str) -> str | None:
     """packages/core/src/knoria_core/analysis/link.py -> knoria_core.analysis.link"""
     found = re.match(r"packages/[^/]+/src/(.+)\.py$", path)
@@ -184,7 +196,12 @@ def prompt_warning(paths: list[str], reports: Path, commits: set[str], root: Pat
     return warning_for(staged_changes(root), reports, commits)
 
 
-def main() -> int:
+def main(argv: list[str]) -> int:
+    if argv == ["--tree"]:
+        # CI: the checks a commit makes of what it stages, over every tracked file.
+        problems = tree_problems()
+        print("\n".join(problems) or "precommit --tree: no binary file")
+        return 1 if problems else 0
     # Said every time: a hook a hooks path stopped reaching would be silent otherwise.
     print("precommit ran", flush=True)
     binaries = binary_problems(staged_files(), staged_bytes)
@@ -213,4 +230,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
