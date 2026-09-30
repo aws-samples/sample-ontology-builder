@@ -635,6 +635,16 @@ describe('edge', () => {
   });
 });
 
+// Actions CDK grants for its own constructs (X-Ray tracing, a Lambda's logs), which no
+// call of our code makes: what the reverse check below leaves to CDK.
+const CDK_OWN = new Set([
+  'xray:PutTraceSegments',
+  'xray:PutTelemetryRecords',
+  // The worker's role is imported: its Lambda's logs are granted to it by hand.
+  'logs:CreateLogStream',
+  'logs:PutLogEvents',
+]);
+
 describe('the worker and the API are granted every AWS call their code makes', () => {
   // docs/aws-calls.txt lists each call, its IAM actions and who makes it; the Python
   // test keeps it complete against the code. moto enforces no IAM, so this is where a
@@ -683,6 +693,23 @@ describe('the worker and the API are granted every AWS call their code makes', (
           .map((a) => `${call}: ${a}`),
       );
     expect(missing).toEqual([]);
+  });
+
+  // The other way: a granted action no listed call of that role needs is a permission
+  // the role holds for nothing. CDK's own grants for its constructs are named here.
+  test.each(['worker', 'api'] as const)('%s is granted nothing its calls do not need', (who) => {
+    const roles = {
+      worker: granted((r) => r.includes('text2sql-api-role')),
+      api: granted((r) => r.some((x) => JSON.stringify(x).includes('ApiFunctionServiceRole'))),
+    };
+    const needed = lines
+      .filter(([, , by]) => by.split(/\s+/).includes(who))
+      .flatMap(([, actions]) => actions.split(/\s+/));
+    const unused = [...new Set(roles[who])]
+      .filter((g) => !CDK_OWN.has(g))
+      .filter((g) => !needed.some((a) => matches(g, a)))
+      .sort();
+    expect(unused).toEqual([]);
   });
 });
 
