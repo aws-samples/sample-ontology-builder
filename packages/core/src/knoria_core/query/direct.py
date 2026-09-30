@@ -34,7 +34,7 @@ from knoria_core.knowledge.sql import (
 )
 from knoria_core.query.context import converse_within
 from knoria_core.query.evaluate import NotReadOnly, read_only_tables
-from knoria_core.query.notes import note, texts
+from knoria_core.query.notes import note, plain, texts
 from knoria_core.query.path import PathAnswer, types_for
 from knoria_core.query.read import answer_read
 from knoria_core.query.tooluse import decoded
@@ -350,12 +350,12 @@ def answer_directly(
             return PathAnswer(status="failed", message=str(error), tokens=tokens)
         tokens = {k: tokens.get(k, 0) + v for k, v in used.items()}
         if not written.answerable:
-            return PathAnswer(status="not_answerable", message=written.reason, tokens=tokens)
+            return PathAnswer(status="not_answerable", message=plain(written.reason), tokens=tokens)
         sql = written.sql.strip().rstrip(";")
         if not sql:
             # Said answerable with no SQL (a compound question it could not write as one):
             # not written again over nothing, which the model refuses as an empty block.
-            said = written.reason.strip() or EMPTY_SQL
+            said = plain(written.reason) or EMPTY_SQL
             return PathAnswer(status="not_answerable", message=said, tokens=tokens)
         try:
             tables = read_only_tables(sql)
@@ -374,7 +374,7 @@ def answer_directly(
                 column_types=types_for(found.columns, found.types),
                 rows=found.rows,
                 notes=[
-                    *([written.reason] if written.reason else []),
+                    *([plain(written.reason)] if plain(written.reason) else []),
                     *unkept_rules(snapshot, sql, tables),
                     *(texts([note("answer.catalog_linked")]) if fitted.linked else []),
                     *(texts([note("answer.catalog_trimmed")]) if fitted.dropped else []),

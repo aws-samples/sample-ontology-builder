@@ -1,5 +1,7 @@
 """Answer a question: spec, SQL, execution, and results with code names."""
 
+import hashlib
+import json
 import logging
 import time
 from collections.abc import Callable, Sequence
@@ -21,7 +23,7 @@ from knoria_core.query.compiler.result import carried as phase1_carried
 from knoria_core.query.context import ContextTooLarge, ModelBusy
 from knoria_core.query.engines import ModelSpecEngine, SpecEngine, SpecRequest
 from knoria_core.query.intent import IntentError
-from knoria_core.query.notes import Note, note, texts
+from knoria_core.query.notes import Note, note, plain, texts
 from knoria_core.query.path import Fallthrough, Path, PathAnswer, parallel_types
 from knoria_core.query.plan.shadow import OFF, PlanUse, Shadow, digest, shapes_of, unplanned_field
 from knoria_core.query.read import Read, answer_read
@@ -200,6 +202,9 @@ def _by_spec(
         spec_engine=engine.name,
     )
     failed: tuple[QuerySpec | None, str] | None = None
+    # Why the first reading was sent back, as a kind (notes answer.retried_<kind>): the
+    # reason itself is for the model, never shown (it may be the model's raw output).
+    why = ""
     # An answer read as computing another thing, kept while the engine reads once more.
     doubted: tuple[Answer, Fallthrough] | None = None
     # A spec that does not compile or run, or whose answer is doubted, is sent back once
@@ -223,7 +228,7 @@ def _by_spec(
                 message = str(error)
                 return result.model_copy(update={"message": message}), _fell("intent", message)
             # An answer out of shape is sent back once, as a spec that does not compile is.
-            failed = (None, error.raw)
+            failed, why = (None, error.raw), "unreadable"
             continue
         spec = settle(snapshot, authored.spec)
         # Each metric among its namesakes as the question's sense of time says (events,
@@ -243,25 +248,26 @@ def _by_spec(
         )
         if not spec.answerable and spec.chat.strip() and not spec.clarify:
             # Not a question about the data (a greeting): replied to, no path after tries.
-            return result.model_copy(update={"status": "chat", "message": spec.chat.strip()}), None
+            return result.model_copy(update={"status": "chat", "message": plain(spec.chat)}), None
         if not spec.answerable and spec.clarify:
             asked = result.model_copy(
                 update={
                     "status": "needs_clarification",
                     "clarification": grounded_options(spec.clarify, snapshot),
-                    "message": spec.clarify.question,
+                    "message": plain(spec.clarify.question),
                 }
             )
             return asked, None
         if not spec.answerable:
             kind = "shape" if spec.unsupported else "not_answerable"
-            refused = result.model_copy(update={"status": "not_answerable", "message": spec.reason})
-            return refused, _fell(kind, spec.reason, shape=spec.unsupported)
+            said = plain(spec.reason)
+            refused = result.model_copy(update={"status": "not_answerable", "message": said})
+            return refused, _fell(kind, said, shape=spec.unsupported)
         compiled, refused, shadow = _compiled(snapshot, spec, question, today, plan)
         if compiled is None:
             if shadow:
                 shadow.write()
-            failed = (spec, refused)
+            failed, why = (spec, refused), "compile"
             continue
         # The SQL shown is what the person asked for: a rule they may not see is applied,
         # and neither its column nor its table is shown to them.
@@ -271,7 +277,7 @@ def _by_spec(
             dialect="trino", pretty=True
         )
         result.notes = [
-            *([Note.model_validate(spec.reason)] if spec.reason else []),
+            *([Note.model_validate(plain(spec.reason))] if plain(spec.reason) else []),
             *reading.notes,
             *compiled.notes,
         ]
@@ -285,7 +291,7 @@ def _by_spec(
             if shadow:
                 shadow.run_code = "run.failed"
                 shadow.write()
-            failed = (spec, f"쿼리 실행 실패: {error}")
+            failed, why = (spec, f"쿼리 실행 실패: {error}"), "run"
             continue
         result.elapsed_ms["query"] = int((time.monotonic() - started) * 1000)
         own, said = compiled.rows(rows.rows)
@@ -299,15 +305,16 @@ def _by_spec(
         if none:
             # A date picked among no row leaves every row without one: not an answer of
             # empty values, but a spec to read again with the conditions that chose none.
-            failed = (spec, none)
+            failed, why = (spec, none), "picked_none"
             continue
         if not attempt and rows.rows and _all_empty(rows.rows, len(spec.measures)):
             # Conditions that miss each other (an id guessed beside a name) leave nothing:
             # read once more before another path tries.
-            failed = (spec, _EMPTY)
+            failed, why = (spec, _EMPTY), "empty"
             continue
         if attempt and failed:
-            result.notes.append(note("answer.retried", reason=failed[1]))
+            result.notes.append(note(f"answer.retried_{why}"))
+            _log_retried(question, why, failed[1])
         if authored.linked:
             result.notes.append(note("answer.catalog_linked"))
         if authored.trimmed:
@@ -356,13 +363,13 @@ def _by_spec(
         found = found.model_copy(update={"elapsed_ms": result.elapsed_ms, "tokens": result.tokens})
         if verdict.answers:
             return found, None
-        doubt = _fell("doubted", verdict.problem, sql=result.sql)
+        doubt = _fell("doubted", plain(verdict.problem), sql=result.sql)
         if attempt:
             return found, doubt
         # Doubted once: the engine reads the question again with the doubt before any other
         # path is tried. The compiled answer stays unless another reading holds.
         doubted = (found, doubt)
-        failed = (spec, _DOUBTED.format(problem=verdict.problem))
+        failed, why = (spec, _DOUBTED.format(problem=verdict.problem)), "doubted"
     if doubted:
         return doubted
     message = failed[1] if failed else ""
@@ -421,6 +428,17 @@ def _types_of(layout: list[tuple[str, str | None]], told: tuple[str, ...], width
 
 def _added(tokens: dict[str, int], more: dict[str, int]) -> dict[str, int]:
     return {k: tokens.get(k, 0) + more.get(k, 0) for k in {*tokens, *more}}
+
+
+def _log_retried(question: str, why: str, reason: str) -> None:
+    """The first reading's reason, kept for debugging where the answer never shows it:
+    the question by a hash of its words, the reason capped."""
+    line = {
+        "question_hash": hashlib.sha256(question.encode()).hexdigest()[:12],
+        "why": why,
+        "reason": reason[:500],
+    }
+    log.info("answer.retried %s", json.dumps(line, ensure_ascii=False))
 
 
 _DOUBTED = (
@@ -636,7 +654,10 @@ def answer(
                 tokens = {k: tokens.get(k, 0) + used.get(k, 0) for k in {*tokens, *used}}
                 if not verdict.answers:
                     doubt = Fallthrough(
-                        engine=path.engine, kind="doubted", reason=verdict.problem, sql=got.sql
+                        engine=path.engine,
+                        kind="doubted",
+                        reason=plain(verdict.problem),
+                        sql=got.sql,
                     )
             if doubt is None:
                 return by(path, got, cut)
