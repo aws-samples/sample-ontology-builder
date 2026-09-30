@@ -59,7 +59,7 @@ def test_a_member_kept_from_a_rule_reads_it_applied_and_neither_it_nor_its_table
     assert all(not r.value and not r.table for r in read.rules or [] if r.how == "hidden")
     assert "dw.daily_users" not in {t.id for t in read.tables}
     assert not [j for j in read.joins if "daily_users" in j.child + j.parent]
-    assert "col_07" not in read.model_dump_json()
+    assert "hidden_flag_yn" not in read.model_dump_json()
 
 
 def test_the_partitions_read_are_what_the_sql_keeps_and_how_the_note_says_they_were_chosen():
@@ -121,13 +121,13 @@ def test_a_question_s_conditions_are_read_and_the_rules_and_partitions_are_not_a
     said = [(f.table, f.column, f.op, f.values) for f in read.filters]
     assert said == [("dw.sales", "country_cd", "in", ["KR", "JP"])]
     # The rules' columns, the partitions' keys: said as rules and periods, not here.
-    assert not [f for f in read.filters if f.column in {"expt_yn", "col_07", "base_dt"}]
+    assert not [f for f in read.filters if f.column in {"expt_yn", "hidden_flag_yn", "base_dt"}]
 
 
 @pytest.mark.parametrize("kept", list(KEPT))
 def test_a_member_s_conditions_name_no_column_their_rule_hides(kept):
     read = _answered(visible(WHOLE, KEPT[kept]), REVENUE)
-    assert "col_07" not in read.model_dump_json()
+    assert "hidden_flag_yn" not in read.model_dump_json()
     assert all(f.table != "dw.daily_users" for f in read.filters)
 
 
