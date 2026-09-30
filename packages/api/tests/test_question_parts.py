@@ -177,3 +177,47 @@ def test_with_splitting_off_a_compound_question_is_not_answered_and_its_parts_na
     got = client.get(f"/projects/{project_id}/questions/{parent['id']}", headers=alice).json()
     assert (got["status"], got["parts"]) == ("not_answerable", [])
     assert "유저 수" in got["answer"]["message"]
+
+
+def test_a_split_question_starts_two_parts_and_each_part_starts_the_one_two_after_it(
+    app, client, as_user
+):
+    """Each part is its own worker run (start_part), and one question asks the model no
+    more at a time than PARTS_AT_ONCE questions would: the question starts the first
+    two, and each part, done, starts the part two after it."""
+    from knoria_api.questions import PARTS_AT_ONCE
+
+    three = "7월 결제 건수, 유저 수, 그리고 환불 건수"
+
+    class Three(Routed):
+        def converse(self, **request):
+            text = request["messages"][-1]["content"][0]["text"]
+            if three in text:
+                parts = ["결제 건수", "유저 수", "환불 건수"]
+                spec = {"answerable": False, "reason": "세 계산", "parts": parts}
+                return {
+                    "output": {"message": {"content": [{"toolUse": {"input": spec}}]}},
+                    "usage": {"inputTokens": 1, "outputTokens": 1},
+                }
+            return super().converse(**request)
+
+    runner = app.state.question_runner
+    runner.model_client = Three
+    runner.split_questions = True
+    started: list[tuple[str, str]] = []
+
+    def start(part):
+        # Who started it: the question (no part running) or the part running now.
+        started.append((part.question, running[-1] if running else ""))
+        running.append(part.question)
+        runner.run({"project_id": part.project_id, "question_id": part.id})
+        running.pop()
+
+    running: list[str] = []
+    runner.start_part = start
+    project_id = project(client, as_user)
+    parent = ask(client, project_id, three, as_user("alice"))
+    assert PARTS_AT_ONCE == 2
+    assert started == [("결제 건수", ""), ("환불 건수", "결제 건수"), ("유저 수", "")]
+    got = client.get(f"/projects/{project_id}/questions/{parent['id']}", headers=as_user("alice"))
+    assert len(got.json()["parts"]) == 3

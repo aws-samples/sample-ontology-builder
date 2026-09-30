@@ -905,6 +905,18 @@ export class AppStack extends Stack {
         }),
       ],
     });
+    // A split question's parts: each a run of the worker of its own, which it starts
+    // itself (its own name from AWS_LAMBDA_FUNCTION_NAME: an environment naming it would
+    // be a cycle).
+    new Policy(this, 'AnswerQuestionParts', {
+      roles: [workerRole],
+      statements: [
+        new PolicyStatement({
+          actions: ['lambda:InvokeFunction'],
+          resources: [worker.functionArn],
+        }),
+      ],
+    });
     apiFunction.addEnvironment('KNORIA_GRAPH_LOADER_FUNCTION_NAME', graphLoader.functionName);
     new Policy(this, 'LoadLearnedKnowledge', {
       roles: [apiRole, workerRole],
