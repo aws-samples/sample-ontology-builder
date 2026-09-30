@@ -356,6 +356,45 @@ describe('app', () => {
     });
   });
 
+  test('a throttled worker is asked again, and a table whose stage crashed fails alone', () => {
+    // The definition as Step Functions reads it: the ARNs CloudFormation fills in, blank.
+    const parsed = Object.values(app.findResources('AWS::StepFunctions::StateMachine')).map((m) => {
+      const body = m.Properties.DefinitionString;
+      const parts = body['Fn::Join'] ? body['Fn::Join'][1] : [body];
+      return JSON.parse(parts.map((p: unknown) => (typeof p === 'string' ? p : 'ARN')).join(''));
+    });
+    type State = { Type: string; Resource?: string; Retry?: { ErrorEquals: string[] }[] };
+    const tasks: [string, State][] = [];
+    const walk = (states: Record<string, State & Record<string, unknown>>) => {
+      for (const [name, state] of Object.entries(states)) {
+        // A Lambda asked for its payload alone is named by its ARN (filled in: 'ARN').
+        const lambda = state.Resource === 'ARN' || String(state.Resource).includes('lambda:invoke');
+        if (state.Type === 'Task' && lambda) tasks.push([name, state]);
+        for (const branch of (state.Branches as { States: never }[] | undefined) ?? [])
+          walk(branch.States);
+        const items = (state.ItemProcessor ?? state.Iterator) as { States: never } | undefined;
+        if (items) walk(items.States);
+      }
+    };
+    for (const definition of parsed) walk(definition.States);
+    expect(tasks.length).toBeGreaterThan(10);
+    for (const [name, task] of tasks) {
+      const retried = (task.Retry ?? []).flatMap((r) => r.ErrorEquals);
+      expect(retried, name).toContain('Lambda.TooManyRequestsException');
+    }
+    const byName = Object.fromEntries(tasks);
+    for (const [stage, failed] of [
+      ['Profile', 'ProfileFailed'],
+      ['Interpret', 'InterpretFailed'],
+    ]) {
+      const catches = (byName[stage] as { Catch?: { Next: string }[] }).Catch ?? [];
+      expect(
+        catches.map((c) => c.Next),
+        stage,
+      ).toEqual([failed]);
+    }
+  });
+
   test('CSV imports run as their own state machine that starts the analysis', () => {
     const machines = Object.values(app.findResources('AWS::StepFunctions::StateMachine')).map((m) =>
       JSON.stringify(m.Properties.DefinitionString),

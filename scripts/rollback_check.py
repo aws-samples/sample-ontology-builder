@@ -41,6 +41,7 @@ LARGE_ROWS = 6_000
 CONVERSATION = "conv-rollback"
 CHAT = "chat-rollback"
 VERIFIED = "verified-rollback"
+DOCUMENT = "document-rollback"
 USER = "alice"
 TABLE = "knoria-rollback-check"
 BUCKET = "knoria-rollback-check"
@@ -384,6 +385,14 @@ def _answer(notes: list[Any]) -> Any:
     from knoria_core.knowledge.model import TermRef
     from knoria_core.query.answer import Answer
     from knoria_core.query.path import Fallthrough
+    from knoria_core.query.read import (
+        Read,
+        ReadFilter,
+        ReadJoin,
+        ReadPeriod,
+        ReadRule,
+        ReadTable,
+    )
     from knoria_core.query.spec import (
         AssumedTerm,
         ColumnRef,
@@ -438,6 +447,26 @@ def _answer(notes: list[Any]) -> Any:
         tokens={"input": 100, "output": 10},
         scanned_bytes=1024,
         fallthrough=[Fallthrough(engine="ontop", kind="not_answerable", reason="매핑에 없음")],
+        # What it read (answer.read): a release before it drops it on write-back.
+        read=Read(
+            knowledge_version=2,
+            tables=[ReadTable(id="game.payments", label="결제")],
+            joins=[ReadJoin(child="game.payments.user_id", parent="game.users.id", join="j")],
+            rules=[
+                ReadRule(how="excluded", table="game.payments", column="test", value="Y"),
+                ReadRule(how="hidden"),
+            ],
+            periods=[ReadPeriod(table="game.payments", key="dt", start="2026-07-01", how="")],
+            filters=[
+                ReadFilter(
+                    table="game.users",
+                    column="country",
+                    column_label="국가",
+                    op="in",
+                    values=["KR", "JP"],
+                )
+            ],
+        ),
     )
 
 
@@ -461,6 +490,7 @@ def _write() -> dict[str, Any]:
         KnowledgeChat,
         save_transcript,
     )
+    from knoria_api.document_store import DynamoDocumentRepository
     from knoria_api.evaluation import CaseResult, EngineResult, EvaluationReport
     from knoria_api.knowledge_store import (
         DynamoKnowledgeRepository,
@@ -487,6 +517,7 @@ def _write() -> dict[str, Any]:
     )
     from knoria_core.analysis.link import Axis, Evidence, Measurement, Pair, Relationship
     from knoria_core.analysis.profile import ColumnProfile, TableProfile, ValueCount
+    from knoria_core.documents.model import Document
     from knoria_core.knowledge.edit import (
         Change,
         ColumnUpdate,
@@ -647,6 +678,25 @@ def _write() -> dict[str, Any]:
             {"role": "user", "content": [{"text": "고래를 정의해 줘"}]},
             {"role": "assistant", "content": [{"toolUse": {"name": "measure", "input": {}}}]},
         ],
+    )
+    DynamoDocumentRepository(TABLE).put(
+        Document(
+            id=DOCUMENT,
+            project_id=PROJECT,
+            name="운영 정책.pdf",
+            media_type="application/pdf",
+            size=2048,
+            # The original's version its upload completed with (a newer tree's field).
+            file_version="3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY",
+            uploaded_by=USER,
+            uploaded_at=AT,
+            status="analyzed",
+            segments=2,
+            analysis_version=1,
+            summary="운영 정책",
+            concepts={"game": 1},
+            failed_batches={1: "Task timed out"},
+        )
     )
     DynamoVerifiedRepository(TABLE).put(
         VerifiedQuery(
@@ -947,6 +997,15 @@ def _lost(stored: str, read: Any, *, beside: str = "") -> str:
     return f"; drops on write-back: {', '.join(sorted(gone))}" if gone else ""
 
 
+def _item(project: str, sk: str) -> dict[str, Any]:
+    import boto3
+
+    found: dict[str, Any] = boto3.client("dynamodb").get_item(
+        TableName=TABLE, Key={"PK": {"S": f"PROJECT#{project}"}, "SK": {"S": sk}}
+    )["Item"]
+    return found
+
+
 def _stored(sk: str, attribute: str) -> str:
     import boto3
 
@@ -968,6 +1027,7 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
     from knoria_api.artifacts import S3ArtifactStore
     from knoria_api.change_store import DynamoChangeRepository
     from knoria_api.chat_store import DynamoChatRepository, load_transcript
+    from knoria_api.document_store import DynamoDocumentRepository
     from knoria_api.knowledge_store import DynamoKnowledgeRepository, load_snapshot
     from knoria_api.question_store import DynamoConversationRepository, DynamoQuestionRepository
     from knoria_api.questions import QuestionRunner
@@ -998,7 +1058,18 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         ]
         # Written back and sent to the screen; a note read as its words keeps only them.
         lost = _lost(_stored(f"QUESTION#{QUESTION}", "question"), got, beside="answer.notes.")
-        return f"{len(got.answer.notes)} notes; codes this release lacks: {len(added)}{lost}"
+        # And what of the item beside its body a write-back keeps (rev, its writes' count):
+        # written by this release's put, as a question of a project of its own.
+        back = got.model_copy(update={"project_id": f"{PROJECT}-back", "conversation_id": ""})
+        repo.put(back)
+        dropped = sorted(
+            set(_item(PROJECT, f"QUESTION#{QUESTION}"))
+            - set(_item(back.project_id, f"QUESTION#{QUESTION}"))
+        )
+        beside = f"; item attributes dropped on write-back: {', '.join(dropped)}" if dropped else ""
+        return (
+            f"{len(got.answer.notes)} notes; codes this release lacks: {len(added)}{lost}{beside}"
+        )
 
     def large_question() -> str:
         got = questions().get(PROJECT, LARGE_QUESTION)
@@ -1044,9 +1115,24 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
 
     def change_set() -> str:
         repo = DynamoChangeRepository(TABLE)
-        got = repo.list(PROJECT)
+        # A release's history, as it reads it: paged since pending-index, whole before.
+        paged = getattr(repo, "history", None)
+        got = paged(PROJECT, 50)[0] if paged else repo.list(PROJECT)  # type: ignore[attr-defined]
         assert len(got) == 1 and repo.get(PROJECT, got[0].id) is not None
-        return f"{len(got[0].changes)} changes"
+        # What of the item beside its body a write-back keeps (a pending set's GSI1
+        # entry): written by this release's put, as a change of a project of its own.
+        back = got[0].model_copy(update={"project_id": f"{PROJECT}-back"})
+        repo.put(back)
+        sk = f"CHANGE#{back.id}"
+        dropped = sorted(set(_item(PROJECT, sk)) - set(_item(back.project_id, sk)))
+        beside = f"; item attributes dropped on write-back: {', '.join(dropped)}" if dropped else ""
+        return f"{len(got[0].changes)} changes{beside}"
+
+    def document() -> str:
+        repo = DynamoDocumentRepository(TABLE)
+        got = repo.get(PROJECT, DOCUMENT)
+        assert got is not None and [d.id for d in repo.list(PROJECT)] == [DOCUMENT]
+        return _lost(_stored(f"DOCUMENT#{DOCUMENT}", "document"), got, beside="extracted")[2:]
 
     def verified_query() -> str:
         repo = DynamoVerifiedRepository(TABLE)
@@ -1155,6 +1241,7 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         ("steward chat + transcript", steward_chat),
         ("change set", change_set),
         ("verified query", verified_query),
+        ("document", document),
         ("knowledge version", knowledge_version),
         ("knowledge snapshot + replay", snapshot),
         ("knowledge candidates", candidates),

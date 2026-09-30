@@ -67,6 +67,9 @@ class AnalysisRun(BaseModel):
     # partition_lag, exclusions): held from the previous version, counted again at the
     # next analysis (verify.carry_unverified).
     unverified: dict[str, int] = {}
+    # Tables whose profile or interpretation failed this run, each with why: what the
+    # active version knew of them was kept as it was (merge.replace_source's held).
+    failed_tables: dict[str, str] = {}
     # Each movement query that measured metrics' time semantics: its bound, what it
     # scanned, and why a table's stay unknown (semantics.over_budget, semantics.failed).
     semantics: list[MovementRead] = []
@@ -88,8 +91,9 @@ class AnalysisRepository(Protocol):
         """Atomically add to the run's scanned bytes (and its stage's, one of
         SCAN_STAGES); returns the new total."""
 
-    def add_progress(self, project_id: str, run_id: str, stage: str) -> None:
-        """Count one more table done in a per-table stage ("profiled" or "interpreted")."""
+    def add_progress(self, project_id: str, run_id: str, stage: str, table: str) -> None:
+        """Count `table` done in a per-table stage ("profiled" or "interpreted"), once: a
+        table the state machine asks again (a retry, a Map item run twice) is not one more."""
 
     def hold_source(self, run: AnalysisRun) -> None:
         """The run's source held for it, or SourceBusy while another run holds it: taken
@@ -161,6 +165,7 @@ class InMemoryAnalysisRepository:
         self._runs: dict[tuple[str, str], AnalysisRun] = {}
         self._held: dict[tuple[str, str], tuple[str, datetime]] = {}
         self._lock = threading.Lock()
+        self._done: dict[tuple[str, str, str], set[str]] = {}
 
     def hold_source(self, run: AnalysisRun) -> None:
         key, now = (run.project_id, run.source_id), datetime.now(UTC)
@@ -195,6 +200,13 @@ class InMemoryAnalysisRepository:
             )
         self._runs[(run.project_id, run.id)] = run
 
+    def settle_overdue(self, read: AnalysisRun, settled: AnalysisRun) -> bool:
+        now = self._runs.get((read.project_id, read.id))
+        if now is None or (now.status, now.started_at) != (read.status, read.started_at):
+            return False
+        self.put(settled)
+        return True
+
     def get(self, project_id: str, run_id: str) -> AnalysisRun | None:
         return self._runs.get((project_id, run_id))
 
@@ -213,7 +225,11 @@ class InMemoryAnalysisRepository:
             }
         return run.scanned_bytes
 
-    def add_progress(self, project_id: str, run_id: str, stage: str) -> None:
+    def add_progress(self, project_id: str, run_id: str, stage: str, table: str) -> None:
+        done = self._done.setdefault((project_id, run_id, stage), set())
+        if table in done:
+            return
+        done.add(table)
         run = self._runs[(project_id, run_id)]
         setattr(run, f"{stage}_done", getattr(run, f"{stage}_done") + 1)
 
@@ -280,6 +296,28 @@ class DynamoAnalysisRepository:
             },
         )
 
+    def settle_overdue(self, read: AnalysisRun, settled: AnalysisRun) -> bool:
+        """`settled` (a run read past its deadline, failed) kept, only while the stored run
+        still is as `read` was: its status and when it began, as its JSON says them (a
+        result that came late is not taken back). Whether it was kept."""
+        try:
+            self._table.update_item(
+                Key=self._key(read.project_id, read.id),
+                UpdateExpression="SET #run = :run",
+                ConditionExpression="contains(#run, :status) AND contains(#run, :started)",
+                ExpressionAttributeNames={"#run": "run"},
+                ExpressionAttributeValues={
+                    ":run": settled.model_dump_json(),
+                    **as_json(read, status=":status", started_at=":started"),
+                },
+            )
+        except ClientError as error:
+            if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return False
+            raise
+        self._let_go(settled)
+        return True
+
     def _load(self, item: dict[str, Any]) -> AnalysisRun:
         run = AnalysisRun.model_validate_json(item["run"])
         return run.model_copy(
@@ -323,9 +361,26 @@ class DynamoAnalysisRepository:
         )
         return int(response["Attributes"]["scanned_bytes"])
 
-    def add_progress(self, project_id: str, run_id: str, stage: str) -> None:
-        self._table.update_item(
-            Key=self._key(project_id, run_id),
-            UpdateExpression=f"ADD {stage}_done :one",
-            ExpressionAttributeValues={":one": 1},
-        )
+    def add_progress(self, project_id: str, run_id: str, stage: str, table: str) -> None:
+        # The count and the tables counted move together, only for a table not counted
+        # yet: `{stage}_tables` is beside the count, which every release reads as before.
+        try:
+            self._table.update_item(
+                Key=self._key(project_id, run_id),
+                UpdateExpression=f"ADD {stage}_done :one, {stage}_tables :table",
+                ConditionExpression=f"NOT contains({stage}_tables, :id)",
+                ExpressionAttributeValues={":one": 1, ":table": {table}, ":id": table},
+            )
+        except ClientError as error:
+            if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+
+
+def as_json(record: BaseModel, **fields: str) -> dict[str, str]:
+    """Each field of `record` as its stored JSON writes it (`"status":"running"`), by the
+    placeholder it is given: what a condition finds with contains() in that JSON."""
+    said = record.model_dump(mode="json")
+    return {
+        placeholder: f'"{name}":{json.dumps(said[name], separators=(",", ":"))}'
+        for name, placeholder in fields.items()
+    }

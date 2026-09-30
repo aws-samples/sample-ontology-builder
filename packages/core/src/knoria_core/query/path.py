@@ -8,6 +8,7 @@ from typing import Self
 from pydantic import BaseModel, model_validator
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.query.read import Read
 
 
 class PathAnswer(BaseModel):
@@ -24,6 +25,8 @@ class PathAnswer(BaseModel):
     message: str = ""
     tokens: dict[str, int] = {}
     scanned_bytes: int = 0
+    # What it read (read.py), when it answered; None: not recorded.
+    read: Read | None = None
 
     @model_validator(mode="after")
     def _types_parallel(self) -> Self:
