@@ -344,12 +344,13 @@ def post_query(
     shifts = sorted({measures[i].period_shift for i in base if measures[i].period_shift})
     if shifts and spec.over is not None:
         raise CompileError("안쪽 질의 위에서는 기간을 옮겨 비교하는 것을 아직 지원하지 않습니다.")
-    if shifts and spec.period is None:
-        raise CompileError("이전 기간과 비교하려면 질문의 기간이 필요합니다.")
+    # Before the period's check: a retry that adds a period is refused again here.
     if shifts and time_at is not None:
         raise CompileError(
             "시간 기준으로 나눈 추이에서는 기간을 옮기지 않고 직전 값(previous)으로 비교합니다."
         )
+    if shifts and spec.period is None:
+        raise CompileError("이전 기간과 비교하려면 질문의 기간이 필요합니다.")
 
     notes: list[Note] = []
     # One aggregation per period: the question's, and each shifted one.
