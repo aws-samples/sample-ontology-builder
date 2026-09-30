@@ -12,7 +12,7 @@
   --soft: #233139;
   --line: #35464e;
   --ink: #e8f0f2;
-  --muted: #afbec5;
+  --muted: #b7c5cb;
   --primary: #375c69;
   --primary-hover: #426a78;
   --brand: #9dc9d4;
@@ -55,6 +55,57 @@
 
   --glass-fill: color-mix(in srgb, var(--surface) 48%, transparent);
   --glass-border: color-mix(in srgb, var(--ink) 18%, transparent);
+
+  /* Type scale, in rem so it follows the reader's own size (the root is 14px, so each is
+     written as its size at the default over 14). 12px is the floor for anything read;
+     body text is 14px. */
+  --text-2xs: calc(12rem / 14);
+  --text-xs: calc(12.5rem / 14);
+  --text-sm: calc(13rem / 14);
+  --text-md: 1rem;
+  --text-lg: calc(16rem / 14);
+  --text-xl: calc(19rem / 14);
+  --text-2xl: calc(24rem / 14);
+  --text-3xl: calc(32rem / 14);
+  --text-display: calc(46rem / 14);
+
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
+  --radius-pill: 999px;
+
+  /* Motion: how long, and how it settles. Springs for what moves in space (motion's
+     presets in components/motion.ts), these curves for what only fades or tints. */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-instant: 90ms;
+  --dur-quick: 160ms;
+  --dur-base: 260ms;
+  --dur-slow: 480ms;
+  --dur-ambient: 24s;
+
+  /* Liquid glass: a tint over what lies behind, a blur, an edge of light. The tint is
+     dense enough that ink on it keeps WCAG AA over the brightest light behind it
+     (--backdrop-peak), measured in styles/glass-contrast.test.ts. */
+  --glass-rgb: 15 24 29;
+  --glass-alpha: 0.66;
+  --glass-alpha-strong: 0.8;
+  --glass-blur: 22px;
+  --glass-edge-rgb: 214 240 246;
+  --backdrop-peak: #3b5f6b;
+
+  /* Data: identity hues for up to four series, validated all-pairs on the dark surface
+     (dataviz validate_palette: CVD ΔE 9.4, normal 17.1, contrast ≥ 3:1); the glow drawn
+     around a line is its own hue, never another. */
+  --viz-1: #0072b2;
+  --viz-2: #d95926;
+  --viz-3: #199e70;
+  --viz-4: #9085e9;
+  --viz-single: #57c4d8;
+  --viz-grid: rgb(var(--pearl-rgb) / 9%);
+  --viz-axis: rgb(var(--pearl-rgb) / 55%);
 
   --header-height: 64px;
 }

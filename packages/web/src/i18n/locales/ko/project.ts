@@ -11,11 +11,22 @@ export default {
     day: '{{m}}월 {{d}}일',
     trend: '{{label}} 추이',
     peak: '최고 {{value}}',
+    trendHint:
+      '왼쪽·오른쪽 방향키로 시점을 옮기면 그때의 값을 읽어 줍니다. Home·End는 처음과 끝입니다.',
+    noValue: '값 없음',
+    series: '{{label}}의 계열 · 누르면 숨기거나 보입니다',
     empty: '조건에 맞는 데이터가 없습니다.',
     collapseTable: '표 접기',
     showTable: '표로 보기 ({{count}}행)',
     seconds: '{{value}}초',
     // What the question is doing now, as the answer reports it.
+    rail: {
+      interpret: '해석',
+      query: '조회',
+      review: '검토',
+      path: { queryspec: 'QuerySpec', ontop: 'Ontop', direct: 'SQL' },
+      label: '답을 만드는 단계',
+    },
     step: {
       interpret: '질문을 해석하는 중',
       interpretSlow: '질문에 맞는 테이블과 지표를 고르는 중',
@@ -104,13 +115,20 @@ export default {
     },
   },
   passedOn: {
+    shapes: 'QuerySpec이 말하지 못한 모양 (많은 순)',
+    next: '다음에 배울 것',
+    path: {
+      queryspec: 'QuerySpec이 답함',
+      ontop: 'Ontop이 답함',
+      direct: '직접 쓴 SQL이 답함',
+      none: '못 답함',
+    },
     title: 'QuerySpec이 못 한 질문',
     loading: '넘어간 질문을 모양별로 묶는 중',
     summary:
       '최근 질문 {{asked}}개 중 {{passed}}개를 QuerySpec이 다음 경로로 넘겼습니다. 많이 모인 모양부터 QuerySpec에 더하면 됩니다.',
     empty: 'QuerySpec이 넘긴 질문이 아직 없습니다.',
     count: '{{count}}개',
-    unanswered: '못 답함',
   },
   steward: {
     tools: {
@@ -164,6 +182,11 @@ export default {
     apisCaption: '등록된 호출 계약',
   },
   panel: {
+    deck: {
+      concepts: '개념',
+      metrics: '검증된 지표',
+      terms: '배운 용어',
+    },
     passedOn: 'QuerySpec이 못 한 질문',
     growth: '지식의 흐름',
     growthLast: 'v{{version}} · 검증된 지표 {{count}}',
@@ -191,6 +214,60 @@ export default {
     openSources: '소스 보기',
     sources: '소스',
     toCheck: '확인할 것',
+    foldCheck: '확인할 것 {{count}}',
+  },
+  review: {
+    nothing: '지금 검토할 것이 없습니다.',
+    origin: { conversation: '대화에서', document: '문서에서', proposal: '제안' },
+    overlaps: '다른 제안과 겹침',
+    family: { word: '용어', metric: '지표', rule: '규칙', shape: '구조' },
+    lands: '지식에 닿는 곳',
+    landsNote:
+      '제안에 마우스를 올리거나 초점을 두면 그 제안이 닿는 테이블과 개념만 밝아집니다. 지금 {{count}}개 테이블.',
+    version: '고른 것으로 만들 버전 v{{from}} → v{{to}}',
+    map: '제안이 놓인 곳',
+    answered: '답한 것 {{done}} / {{count}}',
+    row: '{{table}}: 제안 {{count}}건, 카드로 가기',
+    legend: '표시',
+    kind: {
+      metric: '지표 정의',
+      exclusion: '제외할 행',
+      no_value: '값 없음 표시',
+      exclusion_scope: '제외 대상',
+    },
+    state: { accept: '받아들임 (채움)', reject: '지금대로 (테두리)' },
+  },
+  start: {
+    title: '먼저 데이터를 이어 주세요',
+    growing: '지식이 자라는 중입니다',
+    connect: {
+      title: '데이터 잇기',
+      caption: '데이터베이스나 CSV, 문서를 이으면 Knoria가 읽기 시작합니다.',
+      database: '데이터베이스 연결',
+      csv: 'CSV 올리기',
+      documents: '문서 올리기',
+      viewer: '프로젝트 편집자가 데이터를 이으면 시작됩니다.',
+    },
+    grow: {
+      title: '지식이 자라기',
+      caption: '테이블과 컬럼을 읽어 개념·관계·지표로 엮습니다. 몇 분 걸립니다.',
+      running: '분석 중 · {{progress}}',
+      open: '소스에서 분석 보기',
+    },
+    ask: {
+      title: '물어보기',
+      caption: '지식이 생기면 여기에서 바로 질문하고, 모르는 말은 되물어 배웁니다.',
+    },
+  },
+  overlap: {
+    summary:
+      '같은 것을 말하는 검토 대기 제안이 {{places}}곳에 있습니다 (제안 {{sets}}건). 같은 내용이면 함께 적용해도 되고, 서로 다르면 하나만 남기고 나머지를 취소하세요.',
+    same: '{{count}}건이 같은 내용',
+    differ: '{{count}}건이 서로 다름',
+    more: '이 제안의 다른 변경 {{count}}건도 함께 취소됩니다',
+    withdraw: '{{title}} 제안 취소',
+    ask: 'Knoria AI와 하나로 합치기',
+    none: '겹치는 검토 대기 제안이 없습니다.',
   },
   page: {
     conversation: '대화',
@@ -235,11 +312,8 @@ export default {
     empty: '질문하면 대화가 여기에 남습니다.',
   },
   desk: {
-    waiting: {
-      making: '답을 가져오는 중',
-      next: '새 답을 가져오는 중',
-    },
-    title: '답 작업대',
+    open: '자세히 보기',
+    title: '결과',
     shelf: '이 대화의 결과',
     empty:
       '대화에서 답이 나오면 여기에서 데이터를 정렬·필터하고, 받아 가고, 이어서 물을 것과 근거를 볼 수 있습니다.',
@@ -269,7 +343,11 @@ export default {
       assumed: '가정',
       rules: '빼고 센 것',
       noSpec: '이 답은 QuerySpec 없이 다른 경로로 답했습니다. 근거는 답 카드의 SQL에 있습니다.',
-      openFlow: '근거 흐름 보기',
+      openFlow: '근거 흐름 자세히 보기',
+      strand: '이 답이 나온 길',
+      path: '경로',
+      result: '결과',
+      resultRows: '{{rows}}행 × {{columns}}열',
       openGraph: '지식 그래프에서 보기',
     },
   },

@@ -2773,3 +2773,156 @@
   stroke-width: 1.8;
   filter: drop-shadow(0 0 6px rgb(var(--teal-rgb) / 70%));
 }
+
+/* The graph grows into view as knowledge spreads (ConceptMap, lib/growth-order): each
+   node comes out of the blur at its time, each edge is drawn from the node known first
+   toward the one it brings. */
+.graph-concept,
+.graph-table,
+.graph-document,
+.graph-term {
+  animation: graph-arrive 0.6s var(--ease-out) both;
+  animation-delay: var(--born, 0s);
+}
+
+@keyframes graph-arrive {
+  from {
+    opacity: 0;
+    filter: blur(5px);
+  }
+}
+
+.graph-edge.relation:not(.stated) > path:first-child {
+  stroke-dasharray: 1;
+  animation: graph-draw 0.45s var(--ease-out) both;
+  animation-delay: calc(var(--born, 0s) - 0.3s);
+}
+
+.graph-edge.relation[data-from='b']:not(.stated) > path:first-child {
+  animation-name: graph-draw-back;
+}
+
+.graph-edge.stated > path:first-child,
+.graph-edge:not(.relation) > path:first-child {
+  animation: graph-arrive 0.6s var(--ease-out) both;
+  animation-delay: var(--born, 0s);
+}
+
+@keyframes graph-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes graph-draw-back {
+  from {
+    stroke-dashoffset: -1;
+  }
+
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* What the selected node knows travelling along what joins it to its neighbours. */
+.graph-edge-flow {
+  fill: none;
+  stroke: rgb(217 243 246 / 85%);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-dasharray: 0.07 0.93;
+  filter: drop-shadow(0 0 3px rgb(87 196 216 / 90%));
+  pointer-events: none;
+  animation: graph-flow 1.6s linear infinite;
+}
+
+.graph-edge-flow[data-toward='in'] {
+  animation-direction: reverse;
+}
+
+@keyframes graph-flow {
+  from {
+    stroke-dashoffset: 1;
+  }
+
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* What a concept is made of: an arc per table that records it, in its kind's hue. */
+.graph-ring path,
+.graph-ring circle {
+  fill: none;
+  stroke-width: 3;
+  stroke-linecap: round;
+  opacity: 0.9;
+  animation: graph-draw 0.5s var(--ease-out) both;
+  animation-delay: calc(var(--born, 0s) + 0.15s + var(--i, 0) * 60ms);
+}
+
+.graph-ring path {
+  stroke-dasharray: 1;
+}
+
+.graph-ring [data-lane='event'] {
+  stroke: rgb(200 154 110);
+  filter: drop-shadow(0 0 3px rgb(200 154 110 / 50%));
+}
+
+.graph-ring [data-lane='reference'] {
+  stroke: rgb(125 151 201);
+  filter: drop-shadow(0 0 3px rgb(125 151 201 / 50%));
+}
+
+.graph-ring [data-lane='snapshot'] {
+  stroke: rgb(83 156 158);
+  filter: drop-shadow(0 0 3px rgb(83 156 158 / 50%));
+}
+
+.graph-concept:not(.lit) .graph-ring {
+  opacity: 0.35;
+}
+
+/* The table map grows the same way: tables out of the blur, joins drawn from the table
+   known first. */
+.map-node {
+  animation: graph-arrive 0.6s var(--ease-out) both;
+  animation-delay: var(--born, 0s);
+}
+
+.map-join:not(.partial) .map-join-line {
+  stroke-dasharray: 1;
+  animation: graph-draw 0.45s var(--ease-out) both;
+  animation-delay: calc(var(--born, 0s) - 0.3s);
+}
+
+.map-join[data-from='b']:not(.partial) .map-join-line {
+  animation-name: graph-draw-back;
+}
+
+.map-join.partial .map-join-line {
+  animation: graph-arrive 0.6s var(--ease-out) both;
+  animation-delay: var(--born, 0s);
+}
+
+/* A share of the rows a proposal is about, drawn under its words (ProposalList.tsx). */
+.proposal-share {
+  display: block;
+  height: 4px;
+  margin: 0 11px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgb(var(--glass-edge-rgb) / 12%);
+}
+
+.proposal-share > span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--hue, var(--viz-single));
+}

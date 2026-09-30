@@ -14,11 +14,22 @@ export default {
     day: '{{m}}月{{d}}日',
     trend: '{{label}}の推移',
     peak: '最高 {{value}}',
+    trendHint:
+      '左右の矢印キーで時点を移すと、その時の値を読み上げます。Home と End は最初と最後です。',
+    noValue: '値なし',
+    series: '{{label}} の系列 · 押すと隠す・表示する',
     empty: '条件に合うデータがありません。',
     collapseTable: '表を閉じる',
     showTable: '表で見る（{{count}}行）',
     seconds: '{{value}}秒',
     // What the question is doing now, as the answer reports it.
+    rail: {
+      interpret: '解釈',
+      query: '照会',
+      review: '確認',
+      path: { queryspec: 'QuerySpec', ontop: 'Ontop', direct: 'SQL' },
+      label: '回答をつくる段階',
+    },
     step: {
       interpret: '質問を解釈しています',
       interpretSlow: '質問に合うテーブルと指標を選んでいます',
@@ -107,13 +118,20 @@ export default {
     },
   },
   passedOn: {
+    shapes: 'QuerySpecで表せなかった形 (多い順)',
+    next: '次に学ぶもの',
+    path: {
+      queryspec: 'QuerySpecが回答',
+      ontop: 'Ontopが回答',
+      direct: 'モデルが書いたSQLが回答',
+      none: '回答できず',
+    },
     title: 'QuerySpecで扱えなかった質問',
     loading: '引き継がれた質問を形ごとにまとめています',
     summary:
       '最近の質問{{asked}}件のうち{{passed}}件を、QuerySpecが次の経路に引き継ぎました。多く集まった形からQuerySpecに加えてください。',
     empty: 'QuerySpecが引き継いだ質問はまだありません。',
     count: '{{count}}件',
-    unanswered: '未回答',
   },
   steward: {
     tools: {
@@ -167,6 +185,11 @@ export default {
     apisCaption: '登録された呼び出し契約',
   },
   panel: {
+    deck: {
+      concepts: '概念',
+      metrics: '検証済みの指標',
+      terms: '学んだ用語',
+    },
     passedOn: 'QuerySpecで扱えなかった質問',
     growth: 'ナレッジの推移',
     growthLast: 'v{{version}} · 検証済み指標 {{count}}',
@@ -194,6 +217,60 @@ export default {
     openSources: 'ソースを見る',
     sources: 'ソース',
     toCheck: '確認すること',
+    foldCheck: '確認すること {{count}}',
+  },
+  review: {
+    nothing: '今レビューするものはありません。',
+    origin: { conversation: '会話から', document: '文書から', proposal: '提案' },
+    overlaps: '他の提案と重複',
+    family: { word: '用語', metric: '指標', rule: 'ルール', shape: '構造' },
+    lands: 'ナレッジで触れるところ',
+    landsNote:
+      '提案にポインタを合わせるかフォーカスすると、触れるテーブルと概念だけが明るくなります。今 {{count}} テーブル。',
+    version: '選んだもので作るバージョン v{{from}} → v{{to}}',
+    map: '提案の位置',
+    answered: '回答済み {{done}} / {{count}}',
+    row: '{{table}}: 提案 {{count}}件、カードへ',
+    legend: '凡例',
+    kind: {
+      metric: '指標の定義',
+      exclusion: '除外する行',
+      no_value: '値なしの印',
+      exclusion_scope: '除外の対象',
+    },
+    state: { accept: '採用 (塗り)', reject: '現状維持 (輪郭)' },
+  },
+  start: {
+    title: 'まずデータをつないでください',
+    growing: 'ナレッジが育っています',
+    connect: {
+      title: 'データをつなぐ',
+      caption: 'データベース、CSV、文書をつなぐと Knoria が読み始めます。',
+      database: 'データベースを接続',
+      csv: 'CSV をアップロード',
+      documents: '文書をアップロード',
+      viewer: 'プロジェクトの編集者がデータをつなぐと始まります。',
+    },
+    grow: {
+      title: 'ナレッジが育つ',
+      caption: 'テーブルとカラムを読み、概念・関係・指標に編みます。数分かかります。',
+      running: '分析中 · {{progress}}',
+      open: 'ソースで分析を見る',
+    },
+    ask: {
+      title: '質問する',
+      caption: 'ナレッジができたらここで質問します。知らない言葉は聞き返して学びます。',
+    },
+  },
+  overlap: {
+    summary:
+      '同じものについて述べる保留中の提案が {{places}} か所にあります (提案 {{sets}} 件)。同じ内容なら一緒に適用でき、異なるなら一つだけ残して他を取り消してください。',
+    same: '{{count}} 件が同じ内容',
+    differ: '{{count}} 件が異なる',
+    more: 'この提案の他の変更 {{count}} 件も一緒に取り消されます',
+    withdraw: '{{title}} の提案を取り消す',
+    ask: 'Knoria AI で一つにまとめる',
+    none: '重なる保留中の提案はありません。',
   },
   page: {
     conversation: '会話',
@@ -238,11 +315,8 @@ export default {
     empty: '質問すると会話がここに残ります。',
   },
   desk: {
-    waiting: {
-      making: '回答を取得しています',
-      next: '新しい回答を取得しています',
-    },
-    title: '回答ワークデスク',
+    open: '詳しく見る',
+    title: '結果',
     shelf: 'この会話の結果',
     empty:
       '会話で回答が出ると、ここでデータを並べ替え・絞り込み、持ち出し、次に聞けることと根拠を見られます。',
@@ -273,7 +347,11 @@ export default {
       rules: '除外したもの',
       noSpec:
         'この回答は QuerySpec を使わず別の経路で答えました。根拠は回答カードの SQL にあります。',
-      openFlow: '根拠の流れを見る',
+      openFlow: '根拠の流れを詳しく見る',
+      strand: 'この回答ができた道筋',
+      path: '経路',
+      result: '結果',
+      resultRows: '{{rows}} 行 × {{columns}} 列',
       openGraph: 'ナレッジグラフで見る',
     },
   },

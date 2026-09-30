@@ -1,5 +1,15 @@
 import {
+  changeFamily,
+  overlapGroups,
+  overlapSubject,
+  type ChangeSet,
+  changeTables,
   describeChange,
+  proposalAnswer,
+  proposalChoices,
+  proposalKey,
+  proposalsOf,
+  type Change,
   describeMetric,
   metricDifferences,
   type KnowledgeSnapshot,
@@ -110,4 +120,155 @@ test('a change to the denominator says so in the review', () => {
       snapshot,
     ),
   ).toBe('지표 회원당 금액: 분모 없앰');
+});
+
+describe('reviewing what waits', () => {
+  const table = {
+    id: 'shop.orders',
+    rows: 1000,
+    role: 'event',
+    columns: [
+      { name: 'channel', proposed_exclusion: 'test', proposed_exclusion_scope: 'row' },
+      { name: 'region', proposed_no_value_marker: 'NONE' },
+      { name: 'reason', excludes_rows_when: 'fraud', proposed_exclusion_scope: 'entity' },
+    ],
+  } as unknown as TableKnowledge;
+  const metric = {
+    id: 'shop.orders:revenue',
+    table: 'shop.orders',
+    proposed: {},
+  } as MetricKnowledge;
+  const proposals = proposalsOf([table], [metric]);
+
+  test('each proposal is answered by the change taking it, or by the one keeping what is in force', () => {
+    expect(proposals.map((p) => p.kind)).toEqual([
+      'metric',
+      'exclusion',
+      'no_value',
+      'exclusion_scope',
+    ]);
+    expect(proposals.map((p) => proposalChoices(p))).toEqual([
+      {
+        accept: { kind: 'proposal.accept', metric: 'shop.orders:revenue' },
+        reject: { kind: 'proposal.reject', metric: 'shop.orders:revenue' },
+      },
+      {
+        accept: {
+          kind: 'exclusion.set',
+          table: 'shop.orders',
+          column: 'channel',
+          value: 'test',
+          scope: 'row',
+        },
+        reject: { kind: 'exclusion.reject', table: 'shop.orders', column: 'channel' },
+      },
+      {
+        accept: {
+          kind: 'column.update',
+          table: 'shop.orders',
+          column: 'region',
+          no_value_marker: 'NONE',
+        },
+        reject: {
+          kind: 'column.update',
+          table: 'shop.orders',
+          column: 'region',
+          declined_no_value_marker: 'NONE',
+        },
+      },
+      {
+        accept: {
+          kind: 'exclusion.set',
+          table: 'shop.orders',
+          column: 'reason',
+          value: 'fraud',
+          scope: 'entity',
+        },
+        reject: {
+          kind: 'exclusion.set',
+          table: 'shop.orders',
+          column: 'reason',
+          value: 'fraud',
+          scope: 'row',
+        },
+      },
+    ]);
+  });
+
+  test('how a proposal was answered is read from the draft, whatever else it holds', () => {
+    const [m, e, n] = proposals;
+    const draft = [
+      { kind: 'term.remove', term: 'VIP' },
+      proposalChoices(m).accept,
+      proposalChoices(e).reject,
+    ] as Change[];
+    expect([m, e, n].map((p) => proposalAnswer(p, draft))).toEqual(['accept', 'reject', null]);
+    expect(new Set(proposals.map(proposalKey)).size).toBe(4);
+  });
+
+  test('a change reaches the tables it names, through a metric, a term, a join or a concept', () => {
+    const snapshot = {
+      tables: [],
+      metrics: [{ id: 'shop.orders:revenue', table: 'shop.orders' }],
+      joins: [{ id: 'j1', child_table: 'shop.orders', parent_table: 'shop.customers' }],
+      terms: [
+        { term: 'VIP', refers: [{ table: 'shop.customers', column: 'tier' }, { table: null }] },
+      ],
+      concepts: [
+        { name: 'customer', bindings: [{ table: 'shop.customers' }, { table: 'shop.orders' }] },
+      ],
+    } as unknown as KnowledgeSnapshot;
+    const reach = (change: object) => changeTables(change as Change, snapshot);
+    expect(reach({ kind: 'metric.update', metric: 'shop.orders:revenue' })).toEqual([
+      'shop.orders',
+    ]);
+    expect(reach({ kind: 'term.update', term: 'VIP' })).toEqual(['shop.customers']);
+    expect(reach({ kind: 'join.remove', join: 'j1' })).toEqual(['shop.orders', 'shop.customers']);
+    expect(reach({ kind: 'concept.update', concept: 'customer' })).toEqual([
+      'shop.customers',
+      'shop.orders',
+    ]);
+    expect(
+      reach({ kind: 'exclusion.set', table: 'shop.returns', column: 'x', value: null }),
+    ).toEqual(['shop.returns']);
+    expect(reach({ kind: 'concept.add', name: 'x', label: 'x', synonyms: [] })).toEqual([]);
+  });
+
+  test('a change is of one family: words, metrics, rules, or the shape of the knowledge', () => {
+    const family = (change: object) => changeFamily(change as Change);
+    expect(family({ kind: 'term.add' })).toBe('word');
+    expect(family({ kind: 'proposal.reject' })).toBe('metric');
+    expect(family({ kind: 'exclusion.reject' })).toBe('rule');
+    expect(family({ kind: 'column.update', declined_no_value_marker: 'x' })).toBe('rule');
+    expect(family({ kind: 'column.update', label: 'x' })).toBe('shape');
+    expect(family({ kind: 'join.remove' })).toBe('shape');
+  });
+});
+
+test('sets that speak of one thing are gathered by it, said the same or not, and named in words', () => {
+  const set = (id: string, changes: object[]) => ({ id, changes }) as unknown as ChangeSet;
+  const exclude = { kind: 'exclusion.set', table: 'db.orders', column: 'channel', value: 'test' };
+  const groups = overlapGroups([
+    set('a', [exclude, { kind: 'term.update', term: 'VIP', meaning: 'gold' }]),
+    set('b', [exclude]),
+    set('c', [{ kind: 'term.update', term: 'VIP', meaning: 'gold and silver' }]),
+    set('d', [{ kind: 'term.remove', term: 'churn' }]),
+  ]);
+  expect(groups.map((g) => [g.key, g.entries.map((e) => e.set.id), g.same])).toEqual([
+    ['column:db.orders.channel', ['a', 'b'], true],
+    ['term:VIP', ['a', 'c'], false],
+  ]);
+  const snapshot = {
+    tables: [
+      {
+        id: 'db.orders',
+        name: 'orders',
+        label: 'Orders',
+        columns: [{ name: 'channel', label: 'Channel' }],
+      },
+    ],
+    metrics: [],
+  } as unknown as KnowledgeSnapshot;
+  expect(overlapSubject('column:db.orders.channel', snapshot)).toMatch(/^컬럼 Orders · Channel/);
+  expect(overlapSubject('term:VIP', snapshot)).toBe('용어 VIP');
 });

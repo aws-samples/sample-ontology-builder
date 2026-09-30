@@ -1,9 +1,11 @@
-import { ArrowDownUp, Download, GitBranch, Search, Sparkles } from 'lucide-react';
-import { useId, useMemo, useState } from 'react';
+import { ArrowDownUp, Download, GitBranch, Search, Sparkles, X } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { KnowledgeSnapshot, TableKnowledge } from '../../lib/knowledge';
 import type { Answer, Question } from '../../lib/questions';
 import { CopyButton } from '../../components/CopyButton';
+import { spring } from '../../components/motion';
 import { panelId, TabList, tabId } from '../../components/Tabs';
 import { useFormattedSql } from '../../components/SqlView';
 import {
@@ -204,48 +206,62 @@ function BasisTab({
       .filter((c) => c.excludes_rows_when)
       .map((c) => `${c.label || c.name} = ${c.excludes_rows_when}`),
   );
-  const rows: [string, string[]][] = spec
-    ? [
-        [t('desk.basis.measures'), spec.measures.map((m) => m.label)],
-        [t('desk.basis.dimensions'), spec.dimensions.map((d) => d.label)],
-        [
-          t('desk.basis.filters'),
-          (spec.filters ?? []).map(
-            (f) => `${f.column} ${f.op} ${Array.isArray(f.value) ? f.value.join(', ') : f.value}`,
-          ),
-        ],
-        [t('desk.basis.period'), spec.period ? [`${spec.period.start} ~ ${spec.period.end}`] : []],
-        [t('desk.basis.tables'), tables.map((table) => table.label || table.name)],
-        [
-          t('desk.basis.terms'),
-          [
-            ...(spec.used_terms ?? []),
-            ...(spec.assumed_terms ?? []).map((a) => `${a.term} (${t('desk.basis.assumed')})`),
-          ],
-        ],
-        [t('desk.basis.rules'), rules],
-      ]
-    : [];
+  // How the answer came to be, as one strand from what was asked to what came out: only
+  // the steps it has, each with what it was.
+  const steps: { step: string; values: string[] }[] = [
+    {
+      step: 'terms',
+      values: [
+        ...(spec?.used_terms ?? []),
+        ...(spec?.assumed_terms ?? []).map((a) => `${a.term} (${t('desk.basis.assumed')})`),
+      ],
+    },
+    { step: 'measures', values: spec?.measures.map((m) => m.label) ?? [] },
+    { step: 'tables', values: tables.map((table) => table.label || table.name) },
+    {
+      step: 'filters',
+      values: (spec?.filters ?? []).map(
+        (f) => `${f.column} ${f.op} ${Array.isArray(f.value) ? f.value.join(', ') : f.value}`,
+      ),
+    },
+    { step: 'rules', values: rules },
+    { step: 'period', values: spec?.period ? [`${spec.period.start} ~ ${spec.period.end}`] : [] },
+    { step: 'dimensions', values: spec?.dimensions.map((d) => d.label) ?? [] },
+  ].filter((s) => s.values.length);
+  const single = answer.rows.length === 1 && answer.columns.length === 1;
+  const result = single
+    ? `${answer.columns[0]} ${cellText(answer.rows[0][0], answerColumns(answer, snapshot)[0], true)}`
+    : t('desk.basis.resultRows', { rows: answer.rows.length, columns: answer.columns.length });
+  const engine = answer.engine || 'queryspec';
   return (
     <div className="desk-basis">
-      {!spec ? (
-        <p className="desk-empty">{t('desk.basis.noSpec')}</p>
-      ) : (
-        <dl>
-          {rows
-            .filter(([, values]) => values.length)
-            .map(([title, values]) => (
-              <div key={title}>
-                <dt>{title}</dt>
-                <dd>
-                  {values.map((v) => (
-                    <span key={v}>{v}</span>
-                  ))}
-                </dd>
-              </div>
-            ))}
-        </dl>
-      )}
+      <p className="desk-basis-path">
+        <span>{t('desk.basis.path')}</span>
+        <strong data-engine={engine}>
+          {t(`basis.engine.${engine}` as never, { defaultValue: engine })}
+        </strong>
+      </p>
+      {!spec && <p className="desk-empty">{t('desk.basis.noSpec')}</p>}
+      <ol className="desk-strand" aria-label={t('desk.basis.strand')}>
+        {steps.map(({ step, values }, i) => (
+          <li key={step} style={{ ['--i' as string]: i }}>
+            <span className="desk-strand-node" aria-hidden="true" />
+            <span className="desk-strand-title">{t(`desk.basis.${step}` as never)}</span>
+            <span className="desk-strand-values">
+              {values.map((v) => (
+                <span key={v}>{v}</span>
+              ))}
+            </span>
+          </li>
+        ))}
+        <li className="desk-strand-result" style={{ ['--i' as string]: steps.length }}>
+          <span className="desk-strand-node" aria-hidden="true" />
+          <span className="desk-strand-title">{t('desk.basis.result')}</span>
+          <span className="desk-strand-values">
+            <strong>{result}</strong>
+          </span>
+        </li>
+      </ol>
       <button type="button" className="desk-flow" onClick={() => setFlow(true)}>
         <GitBranch size={14} aria-hidden="true" />
         {t('desk.basis.openFlow')}
@@ -270,31 +286,12 @@ function BasisTab({
   );
 }
 
-/** The Knoria mark, turning its ring while an answer is made. */
-function MarkLoading({ size = 'large' }: { size?: 'large' | 'small' }) {
-  return (
-    <span className="desk-mark-loading" data-size={size} aria-hidden="true">
-      <span className="desk-mark-ring" />
-      <img src="/brand-mark.svg" alt="" />
-    </span>
-  );
-}
-
-/** An answer's data on its way, and nothing yet on the desk: the mark and a line. */
-function DeskWaiting() {
-  const { t } = useTranslation('project');
-  return (
-    <div className="desk-waiting" role="status">
-      <MarkLoading />
-      <p>{t('desk.waiting.making')}</p>
-    </div>
-  );
-}
-
 /**
- * Beside the conversation, one answer worked on: its data to sort, filter and take
- * away, what to ask next from the knowledge, and what it was counted from. The
- * conversation's results sit above it, to move between.
+ * One answer worked on, in a panel that comes in from the side when it is asked for: its
+ * data to sort, filter and take away, what to ask next from the knowledge, and what it
+ * was counted from. The conversation's other results sit above it, to move between. It
+ * sits beside the conversation, not over it: the conversation can still be read and asked
+ * in. Escape or the close button put it away, and the focus goes back where it came from.
  */
 export function AnswerDesk({
   answered,
@@ -303,13 +300,9 @@ export function AnswerDesk({
   onPick,
   onAsk,
   onOpenKnowledge,
-  waiting = false,
-  arrived = false,
+  open,
+  onClose,
 }: {
-  /** A question of the conversation is fetching its data (not merely being read). */
-  waiting?: boolean;
-  /** The answer on the desk is the one just asked for, come in. */
-  arrived?: boolean;
   /** The conversation's answered questions, oldest first. */
   answered: Question[];
   picked: Question | undefined;
@@ -317,102 +310,128 @@ export function AnswerDesk({
   onPick: (id: string) => void;
   onAsk: (text: string) => void;
   onOpenKnowledge: (trace: AnswerTrace) => void;
+  open: boolean;
+  onClose: () => void;
 }) {
   const { t } = useTranslation('project');
   const [tab, setTab] = useState<Tab>('data');
-  const shelfId = useId();
-  const tabsId = useId();
-  // An answer just come in is shown by its data, whichever tab the one before was read by.
-  const [shown, setShown] = useState(picked?.id);
-  if (picked && picked.id !== shown) {
-    setShown(picked.id);
-    if (arrived) setTab('data');
-  }
+  const ids = useId();
+  const head = useRef<HTMLHeadingElement>(null);
+  // Opening gives the panel the focus; closing gives it back to what opened it.
+  const opener = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (open) {
+      opener.current = document.activeElement as HTMLElement | null;
+      head.current?.focus();
+    } else {
+      opener.current?.focus();
+      opener.current = null;
+    }
+  }, [open]);
   const answer = picked?.answer;
-  // Nothing to work on: the desk is not there, until an answer's data is on its way.
-  if (!picked || !answer) {
-    return waiting ? (
-      <aside className="answer-desk desk-only-waiting" aria-label={t('desk.title')}>
-        <DeskWaiting />
-      </aside>
-    ) : null;
-  }
-  const next = nextQuestions(answer, snapshot, (key, options) => t(key as never, options));
+  const shown = open && picked && answer;
   return (
-    <aside className="answer-desk" aria-label={t('desk.title')} data-arrived={arrived || undefined}>
-      {waiting && (
-        <p className="desk-making" role="status">
-          <MarkLoading size="small" />
-          {t('desk.waiting.next')}
-        </p>
-      )}
-      {answered.length > 1 && (
-        <TabList
-          className="desk-shelf"
-          label={t('desk.shelf')}
-          tabs={answered.map((q) => q.id)}
-          value={picked.id}
-          onChange={onPick}
-          idBase={shelfId}
-          render={(id) => {
-            const question = answered.find((q) => q.id === id)?.question;
-            return <span title={question}>{question}</span>;
+    <AnimatePresence>
+      {shown && (
+        <motion.aside
+          key="desk"
+          className="glass answer-desk"
+          data-strength="strong"
+          data-refract=""
+          aria-label={t('desk.title')}
+          initial={{ x: 48, opacity: 0 }}
+          animate={{ x: 0, opacity: 1 }}
+          exit={{ x: 48, opacity: 0 }}
+          transition={spring.panel}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.stopPropagation();
+              onClose();
+            }
           }}
-        />
-      )}
-      <div
-        className="desk-answer"
-        {...(answered.length > 1 && {
-          role: 'tabpanel',
-          id: panelId(shelfId, picked.id),
-          'aria-labelledby': tabId(shelfId, picked.id),
-        })}
-      >
-        <header className="desk-head">
-          <small>{t('desk.title')}</small>
-          <h3 title={picked.question}>{picked.question}</h3>
-        </header>
-        <TabList
-          className="desk-tabs"
-          label={picked.question}
-          tabs={['data', 'next', 'basis'] as const}
-          value={tab}
-          onChange={setTab}
-          idBase={tabsId}
-          render={(key) => t(`desk.tab.${key}`)}
-        />
-        <div
-          className="desk-body"
-          key={picked.id}
-          role="tabpanel"
-          id={panelId(tabsId, tab)}
-          aria-labelledby={tabId(tabsId, tab)}
         >
-          {tab === 'data' && <DataTab key={picked.id} answer={answer} snapshot={snapshot} />}
-          {tab === 'next' &&
-            (next.length ? (
-              <div className="desk-next">
-                <p>{t('desk.nextNote')}</p>
-                {next.map((text) => (
-                  <button key={text} type="button" onClick={() => onAsk(text)}>
-                    <Sparkles size={13} aria-hidden="true" />
-                    {text}
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <p className="desk-empty">{t('desk.noNext')}</p>
-            ))}
-          {tab === 'basis' && (
-            <BasisTab
-              question={picked}
-              answer={answer}
-              snapshot={snapshot}
-              onOpenKnowledge={onOpenKnowledge}
+          {answered.length > 1 && (
+            <TabList
+              className="desk-shelf"
+              label={t('desk.shelf')}
+              idBase={`${ids}-shelf`}
+              tabs={answered.map((q) => q.id)}
+              value={picked.id}
+              onChange={onPick}
+              render={(id) => answered.find((q) => q.id === id)!.question}
             />
           )}
-        </div>
-      </div>
-    </aside>
+          <header className="desk-head">
+            <div>
+              <small>{t('desk.title')}</small>
+              <h3 ref={head} tabIndex={-1} title={picked.question}>
+                {picked.question}
+              </h3>
+            </div>
+            <button
+              type="button"
+              className="drill-close"
+              aria-label={t('close', { ns: 'common' })}
+              onClick={onClose}
+            >
+              <X size={16} aria-hidden="true" />
+            </button>
+          </header>
+          <TabList
+            className="desk-tabs"
+            label={t('desk.title')}
+            idBase={ids}
+            tabs={['data', 'basis', 'next'] as const}
+            value={tab}
+            onChange={setTab}
+            render={(key) => t(`desk.tab.${key}`)}
+          />
+          <div
+            className="desk-body"
+            key={picked.id}
+            role="tabpanel"
+            id={panelId(ids, tab)}
+            aria-labelledby={tabId(ids, tab)}
+          >
+            {tab === 'data' && <DataTab key={picked.id} answer={answer} snapshot={snapshot} />}
+            {tab === 'next' && <NextTab answer={answer} snapshot={snapshot} onAsk={onAsk} />}
+            {tab === 'basis' && (
+              <BasisTab
+                question={picked}
+                answer={answer}
+                snapshot={snapshot}
+                onOpenKnowledge={onOpenKnowledge}
+              />
+            )}
+          </div>
+        </motion.aside>
+      )}
+    </AnimatePresence>
+  );
+}
+
+function NextTab({
+  answer,
+  snapshot,
+  onAsk,
+}: {
+  answer: Answer;
+  snapshot: KnowledgeSnapshot | undefined;
+  onAsk: (text: string) => void;
+}) {
+  const { t } = useTranslation('project');
+  const next = nextQuestions(answer, snapshot, (key, options) => t(key as never, options));
+  return next.length ? (
+    <div className="desk-next">
+      <p>{t('desk.nextNote')}</p>
+      {next.map((text) => (
+        <button key={text} type="button" onClick={() => onAsk(text)}>
+          <Sparkles size={13} aria-hidden="true" />
+          {text}
+        </button>
+      ))}
+    </div>
+  ) : (
+    <p className="desk-empty">{t('desk.noNext')}</p>
   );
 }

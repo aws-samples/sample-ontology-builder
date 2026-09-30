@@ -14,12 +14,23 @@ export default {
     day: '{{m}}/{{d}}',
     trend: '{{label}} over time',
     peak: 'Peak {{value}}',
+    trendHint:
+      'Use the left and right arrow keys to move through time and hear the values there; Home and End go to the first and last.',
+    noValue: 'no value',
+    series: 'Series of {{label}} · press to hide or show',
     empty: 'No data matches these conditions.',
     collapseTable: 'Hide table',
     showTable: 'Show as table ({{count}} rows)',
     showTable_one: 'Show as table ({{count}} row)',
     seconds: '{{value}}s',
     // What the question is doing now, as the answer reports it.
+    rail: {
+      interpret: 'Read',
+      query: 'Query',
+      review: 'Check',
+      path: { queryspec: 'QuerySpec', ontop: 'Ontop', direct: 'SQL' },
+      label: 'Steps of the answer',
+    },
     step: {
       interpret: 'Reading the question',
       interpretSlow: 'Choosing the tables and figures it needs',
@@ -112,13 +123,20 @@ export default {
     },
   },
   passedOn: {
+    shapes: 'What the QuerySpec could not say (most met first)',
+    next: 'Learn next',
+    path: {
+      queryspec: 'Answered by QuerySpec',
+      ontop: 'Answered by Ontop',
+      direct: 'Answered by SQL the model wrote',
+      none: 'Not answered',
+    },
     title: 'Questions the QuerySpec could not do',
     loading: 'Gathering the questions passed on by shape',
     summary:
       'Of the last {{asked}} questions, the QuerySpec passed {{passed}} on to a later path. The shapes gathered most are what to add to the QuerySpec first.',
     empty: 'The QuerySpec has passed no question on yet.',
     count: '{{count}}',
-    unanswered: 'Unanswered',
   },
   steward: {
     tools: {
@@ -174,6 +192,11 @@ export default {
     apisCaption: 'Registered call contracts',
   },
   panel: {
+    deck: {
+      concepts: 'Concepts',
+      metrics: 'Checked metrics',
+      terms: 'Learned terms',
+    },
     passedOn: 'Questions the QuerySpec could not do',
     growth: 'How the knowledge grew',
     growthLast: 'v{{version}} · {{count}} checked metrics',
@@ -202,6 +225,65 @@ export default {
     openSources: 'Open the sources',
     sources: 'Sources',
     toCheck: 'To check',
+    foldCheck: '{{count}} to check',
+  },
+  review: {
+    nothing: 'Nothing to review now.',
+    origin: {
+      conversation: 'From a conversation',
+      document: 'From a document',
+      proposal: 'Proposal',
+    },
+    overlaps: 'Overlaps another',
+    family: { word: 'Words', metric: 'Metrics', rule: 'Rules', shape: 'Structure' },
+    lands: 'Where they land in the knowledge',
+    landsNote:
+      'Point at or focus a proposal to light only the tables and concepts it reaches. {{count}} tables now.',
+    version: 'The version the chosen ones make, v{{from}} → v{{to}}',
+    map: 'Where the proposals are',
+    answered: 'Answered {{done}} of {{count}}',
+    row: '{{table}}: {{count}} proposals, go to them',
+    legend: 'Key',
+    kind: {
+      metric: 'Metric definition',
+      exclusion: 'Rows to exclude',
+      no_value: 'No-value marker',
+      exclusion_scope: 'Whom an exclusion is about',
+    },
+    state: { accept: 'Taken (filled)', reject: 'Kept as is (ring)' },
+  },
+  start: {
+    title: 'Join your data first',
+    growing: 'The knowledge is growing',
+    connect: {
+      title: 'Join data',
+      caption: 'Connect a database, a CSV or documents, and Knoria starts reading.',
+      database: 'Connect a database',
+      csv: 'Upload a CSV',
+      documents: 'Upload documents',
+      viewer: 'It starts when an editor of the project joins data to it.',
+    },
+    grow: {
+      title: 'The knowledge grows',
+      caption:
+        'Tables and columns are read and woven into concepts, relations and metrics. It takes a few minutes.',
+      running: 'Analyzing · {{progress}}',
+      open: 'See the analysis in the sources',
+    },
+    ask: {
+      title: 'Ask',
+      caption: 'With knowledge, ask here; a word it does not know it asks back and learns.',
+    },
+  },
+  overlap: {
+    summary:
+      'Waiting proposals say something about the same thing in {{places}} places ({{sets}} proposals). Where they say the same, they can be applied together; where they differ, keep one and withdraw the others.',
+    same: '{{count}} say the same',
+    differ: '{{count}} differ',
+    more: 'Its {{count}} other changes are withdrawn with it',
+    withdraw: 'Withdraw {{title}}',
+    ask: 'Gather them into one with Knoria AI',
+    none: 'No waiting proposals overlap.',
   },
   page: {
     conversation: 'Conversation',
@@ -249,11 +331,8 @@ export default {
     empty: 'Your conversations appear here once you ask.',
   },
   desk: {
-    waiting: {
-      making: 'Fetching the answer',
-      next: 'Fetching the new answer',
-    },
-    title: 'Answer desk',
+    open: 'See in detail',
+    title: 'Result',
     shelf: 'Results of this conversation',
     empty:
       'Once the conversation has answers, sort and filter their data here, take it away, and see what to ask next and what they rest on.',
@@ -284,7 +363,11 @@ export default {
       rules: 'Left out',
       noSpec:
         'Another path answered this without a QuerySpec; its basis is the SQL on the answer card.',
-      openFlow: 'See how it was made',
+      openFlow: 'See the basis in detail',
+      strand: 'How this answer came to be',
+      path: 'Path',
+      result: 'Result',
+      resultRows: '{{rows}} rows × {{columns}} columns',
       openGraph: 'Open in the knowledge graph',
     },
   },

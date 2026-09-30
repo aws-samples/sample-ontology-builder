@@ -1,31 +1,24 @@
-/* The answer desk: one answer worked on, beside the conversation */
-.answer-desk {
-  display: flex;
-  flex-direction: column;
-  grid-column: 3;
-  align-self: start;
-  gap: 12px;
-  max-height: calc(100dvh - var(--header-height) - 48px);
-  margin-top: 24px;
-  padding: 18px;
-  overflow: hidden;
-  border: 1px solid rgb(var(--shine-rgb) / 10%);
-  border-radius: 24px;
-  background:
-    radial-gradient(ellipse at 100% 0%, rgb(var(--teal-rgb) / 12%), transparent 55%),
-    rgb(var(--surface-rgb) / 55%);
-  box-shadow: 0 26px 60px -30px rgb(var(--shadow-rgb) / 70%);
-  backdrop-filter: blur(26px);
-  position: sticky;
-  top: 24px;
-  animation: desk-in 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+/* The desk is as wide as the screen allows beside the conversation: 360 to 440px. */
+:root {
+  --desk-width: min(440px, max(360px, 30vw), calc(100vw - 32px));
 }
 
-@keyframes desk-in {
-  from {
-    opacity: 0;
-    transform: translateX(14px);
-  }
+/* The answer desk: one answer worked on, in a panel come in from the side (over .glass,
+   which is position: relative wherever it is loaded) */
+.glass.answer-desk {
+  position: fixed;
+  z-index: 40;
+  top: calc(var(--header-height) + 16px);
+  right: 16px;
+  /* As tall as what it holds, up to the screen; what is longer scrolls inside. */
+  max-height: calc(100dvh - var(--header-height) - 32px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: var(--desk-width);
+  padding: 18px;
+  overflow: hidden;
+  border-radius: var(--radius-xl);
 }
 
 .desk-empty {
@@ -263,6 +256,188 @@
 
 .desk-basis {
   display: grid;
+  gap: 14px;
+}
+
+.desk-basis-path {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+}
+
+.desk-basis-path strong {
+  padding: 1px 9px;
+  border: 1px solid rgb(87 196 216 / 45%);
+  border-radius: var(--radius-pill);
+  color: var(--link);
+  font-family: var(--font-mono);
+  font-weight: 500;
+}
+
+.desk-basis-path strong[data-engine='ontop'] {
+  border-color: rgb(144 133 233 / 55%);
+  color: rgb(190 183 244);
+}
+
+.desk-basis-path strong[data-engine='direct'] {
+  border-color: var(--warning-border);
+  color: var(--warning-ink);
+}
+
+/* How the answer came to be: one strand down from what was asked to what came out, a
+   node for each step, lit in turn. */
+.desk-strand {
+  position: relative;
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 0 0 0 22px;
+  list-style: none;
+}
+
+.desk-strand::before {
+  content: '';
+  position: absolute;
+  top: 8px;
+  bottom: 10px;
+  left: 5px;
+  width: 1.5px;
+  background: linear-gradient(rgb(87 196 216 / 20%), rgb(87 196 216 / 70%));
+  animation: strand-grow 560ms var(--ease-out) both;
+  transform-origin: top;
+}
+
+@keyframes strand-grow {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+.desk-strand > li {
+  position: relative;
+  display: grid;
+  gap: 5px;
+  animation: strand-in 260ms var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 55ms);
+}
+
+@keyframes strand-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+.desk-strand-node {
+  position: absolute;
+  top: 3px;
+  left: -21px;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid rgb(87 196 216 / 80%);
+  border-radius: 50%;
+  background: rgb(var(--surface-rgb));
+}
+
+.desk-strand-result .desk-strand-node {
+  background: radial-gradient(circle, rgb(217 243 246), rgb(87 196 216) 70%);
+  box-shadow: 0 0 12px rgb(87 196 216 / 60%);
+}
+
+.desk-strand-title {
+  color: var(--muted);
+  font-size: var(--text-2xs);
+}
+
+.desk-strand-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.desk-strand-values span {
+  padding: 2px 9px;
+  border-radius: var(--radius-sm);
+  background: rgb(var(--shine-rgb) / 6%);
+  color: var(--ink);
+  font-size: var(--text-xs);
+}
+
+.desk-strand-values strong {
+  color: var(--ink);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.desk-flow {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 1px solid rgb(var(--glass-edge-rgb) / 14%);
+  border-radius: var(--radius-pill);
+  color: var(--ink);
+  font-size: var(--text-xs);
+}
+
+.desk-flow:hover,
+.desk-flow:focus-visible {
+  background: rgb(var(--glass-edge-rgb) / 7%);
+}
+
+.desk-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border: 1px solid rgb(var(--shine-rgb) / 12%);
+  border-radius: 10px;
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.desk-actions button:hover,
+.desk-link:hover,
+.desk-next button:hover {
+  background: var(--hover);
+}
+
+.desk-next {
+  display: grid;
+  gap: 6px;
+}
+
+.desk-next p {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.desk-next button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border: 1px solid rgb(var(--teal-rgb) / 30%);
+  border-radius: 12px;
+  background: rgb(var(--teal-rgb) / 6%);
+  color: var(--ink);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.desk-next button svg {
+  flex-shrink: 0;
+  color: var(--link);
+}
+
+.desk-basis {
+  display: grid;
   gap: 12px;
 }
 
@@ -310,132 +485,18 @@
   box-shadow: 0 0 0 3px rgb(var(--teal-rgb) / 10%);
 }
 
-@media (max-width: 1100px) {
-  .answer-desk {
-    display: none;
-  }
-}
-
-/* An answer being made: the mark, its ring turning, and a line */
-.desk-waiting {
+.desk-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
+  justify-content: space-between;
   gap: 12px;
 }
 
-.desk-waiting p {
-  margin: 0;
-  color: var(--ink);
-  font-size: 13px;
+.desk-head h3:focus {
+  outline: none;
 }
 
-.desk-making {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  padding-bottom: 8px;
-  border-bottom: 1px solid rgb(var(--shine-rgb) / 8%);
-  color: var(--link);
-  font-size: 12.5px;
-}
-
-.desk-mark-loading {
-  position: relative;
-  display: grid;
-  flex-shrink: 0;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-}
-
-.desk-mark-loading[data-size='small'] {
-  width: 22px;
-  height: 22px;
-}
-
-.desk-mark-loading img {
-  width: 62%;
-  height: 62%;
-  animation: desk-mark-breathe 1.8s ease-in-out infinite;
-}
-
-.desk-mark-ring {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  background: conic-gradient(from 0deg, transparent 0 55%, rgb(var(--teal-rgb) / 90%) 100%);
-  mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 2px));
-  animation: desk-mark-turn 1.1s linear infinite;
-}
-
-/* Only a slow answer shows its waiting, after a moment: the mark alone, in the
-   middle of the column, without the desk's frame */
-.answer-desk.desk-only-waiting {
-  position: static;
-  align-self: stretch;
-  justify-content: center;
-  max-height: none;
-  margin-top: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  box-shadow: none;
-  backdrop-filter: none;
-  animation: desk-fade 300ms ease both;
-}
-
-/* The answer just asked for, come in: the desk turns to it for a moment. */
-.answer-desk[data-arrived] {
-  animation:
-    desk-in 360ms cubic-bezier(0.16, 1, 0.3, 1) both,
-    desk-arrive 900ms ease-out;
-}
-
-@keyframes desk-arrive {
-  from {
-    box-shadow:
-      0 26px 60px -30px rgb(var(--shadow-rgb) / 70%),
-      0 0 0 2px rgb(var(--shine-rgb) / 35%);
-  }
-}
-
-.desk-only-waiting .desk-waiting {
-  flex-direction: column;
-  gap: 14px;
-}
-
-.desk-only-waiting .desk-mark-loading {
-  width: 60px;
-  height: 60px;
-}
-
-.desk-only-waiting .desk-waiting p {
-  color: var(--muted);
-}
-
-@keyframes desk-fade {
-  from {
-    opacity: 0;
-  }
-}
-
-@keyframes desk-mark-turn {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes desk-mark-breathe {
-  50% {
-    opacity: 0.7;
-    transform: scale(0.92);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .desk-mark-ring,
-  .desk-mark-loading img {
-    animation: none;
-  }
+.desk-head h3:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
 }
