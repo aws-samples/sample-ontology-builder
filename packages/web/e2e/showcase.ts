@@ -137,7 +137,21 @@ export const showcaseSnapshot = {
     join('j3', 'shop.sessions', 'shop.customers', 'customer_id'),
     { ...join('j4', 'shop.returns', 'shop.orders', 'order_id') },
   ],
-  code_domains: [],
+  code_domains: [
+    {
+      id: 'tiers',
+      table: 'shop.customers',
+      code_column: 'tier',
+      label_column: null,
+      conditions: [],
+      values: {
+        GLD: 'Gold members, the top spenders of the year',
+        SLV: 'Silver members',
+        PLT: 'Platinum members, invited only',
+        STD: 'Standard members',
+      },
+    },
+  ],
   metrics: [
     metric('shop.orders:revenue', 'Revenue', 'shop.orders', 'sum', 'amount'),
     metric('shop.orders:orders', 'Orders', 'shop.orders', 'count', null),

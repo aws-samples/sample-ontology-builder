@@ -4,10 +4,16 @@ import type { LucideIcon } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Dialog } from '../../components/Dialog';
 import { spring } from '../../components/motion';
 import { locale } from '../../i18n';
 import { compactKo, fullKo } from '../../lib/format';
-import type { ColumnKnowledge, KnowledgeSnapshot, TableKnowledge } from '../../lib/knowledge';
+import type {
+  CodeDomain,
+  ColumnKnowledge,
+  KnowledgeSnapshot,
+  TableKnowledge,
+} from '../../lib/knowledge';
 import { tableTitle } from '../../lib/knowledge';
 import { laneOf } from '../../lib/knowledge-map';
 import { keys } from '../../lib/query-keys';
@@ -82,10 +88,26 @@ export function TableExplorer({
     return { table, known: known.get(id), status: status.get(id) };
   });
   const search = filter.trim().toLocaleLowerCase(locale());
-  const shown = rows.filter(({ table, known }) =>
-    `${table.name} ${table.description} ${known?.label ?? ''}`
-      .toLocaleLowerCase(locale())
-      .includes(search),
+  const has = (text: string | null | undefined) =>
+    Boolean(text) && text!.toLocaleLowerCase(locale()).includes(search);
+  // A table is found by its own name and words, or by a column's: its name, its label in
+  // the knowledge, its description; the columns that were are said under it.
+  const found = rows.map((row) => {
+    const { table, known } = row;
+    if (!search) return { row, columns: [] as string[] };
+    const own = has(table.name) || has(table.description) || has(known?.label);
+    const columns = [...table.columns, ...table.partition_keys]
+      .filter((c) => {
+        const about = known?.columns.find((k) => k.name === c.name);
+        return has(c.name) || has(c.description) || has(about?.label) || has(about?.description);
+      })
+      .map((c) => known?.columns.find((k) => k.name === c.name)?.label || c.name);
+    return own || columns.length ? { row, columns: own ? [] : columns } : null;
+  });
+  const matches = found.filter((f) => f !== null);
+  const shown = matches.map((f) => f.row);
+  const byColumn = new Map(
+    matches.map((f) => [`${f.row.table.database}.${f.row.table.name}`, f.columns]),
   );
   const most = Math.max(1, ...rows.map((r) => r.known?.rows ?? 0));
   const chosen = rows.find((r) => `${r.table.database}.${r.table.name}` === picked) ?? shown[0];
@@ -98,8 +120,8 @@ export function TableExplorer({
           <Search size={16} aria-hidden="true" />
           <input
             type="search"
-            aria-label={t('detail.searchLabel')}
-            placeholder={t('detail.searchPlaceholder')}
+            aria-label={t('explore.searchLabel')}
+            placeholder={t('explore.searchPlaceholder')}
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
           />
@@ -122,6 +144,13 @@ export function TableExplorer({
                       <strong>{known ? tableTitle(known) : table.name}</strong>
                       <small>
                         <code>{table.name}</code>
+                        {(byColumn.get(id) ?? []).length > 0 && (
+                          <mark className="explorer-hit">
+                            {t('explore.hit', {
+                              columns: byColumn.get(id)!.slice(0, 3).join(', '),
+                            })}
+                          </mark>
+                        )}
                         {status && status.status !== 'profiled' && (
                           <em data-status={status.status}>
                             {t(`detail.profile.${status.status}`)}
@@ -243,13 +272,13 @@ function TableView({
                   </em>
                 )}
               </span>
-              {about && about.values.length > 0 && (
-                <span className="explorer-values">
-                  {about.values.slice(0, 4).map((v) => (
-                    <span key={v}>{v}</span>
-                  ))}
-                  {about.values.length > 4 && <span>+{about.values.length - 4}</span>}
-                </span>
+              {about && (
+                <ColumnValues
+                  column={about}
+                  domain={snapshot?.code_domains?.find(
+                    (d) => d.table === known?.id && d.code_column === about.name,
+                  )}
+                />
               )}
             </li>
           );
@@ -371,5 +400,90 @@ function Ask({
       </form>
       <p className="field-hint">{t('explore.askNote')}</p>
     </section>
+  );
+}
+
+/**
+ * The values a column holds, as the analysis saw them, and what each code means when the
+ * knowledge has a code list for it: behind a button that says how many, in a window of
+ * their own (there may be very many), found by what one types.
+ */
+function ColumnValues({ column, domain }: { column: ColumnKnowledge; domain?: CodeDomain }) {
+  const { t } = useTranslation('sources');
+  const [open, setOpen] = useState(false);
+  const [find, setFind] = useState('');
+  const pairs: [string, string | undefined][] = domain
+    ? Object.entries(domain.values)
+    : column.values.map((v) => [v, undefined]);
+  if (!pairs.length) return null;
+  const words = find.trim().toLocaleLowerCase(locale());
+  const shown = pairs.filter(([code, label]) =>
+    `${code} ${label ?? ''}`.toLocaleLowerCase(locale()).includes(words),
+  );
+  const name = column.label || column.name;
+  return (
+    <>
+      <button
+        type="button"
+        className="explorer-values-open"
+        aria-haspopup="dialog"
+        aria-label={t('explore.valuesOf', { column: name, count: pairs.length })}
+        onClick={() => setOpen(true)}
+      >
+        {t('explore.values', { count: pairs.length })}
+      </button>
+      <Dialog
+        open={open}
+        title={t('explore.valuesTitle', { column: name })}
+        onClose={() => setOpen(false)}
+        className="explorer-values-dialog"
+      >
+        <div className="explorer-values-body">
+          <p className="explorer-values-about">
+            <span>{domain ? t('explore.valuesDomain') : t('explore.valuesSeen')}</span>
+            <strong>{t('explore.values', { count: pairs.length })}</strong>
+          </p>
+          {pairs.length > 12 && (
+            <div className="source-search">
+              <Search size={16} aria-hidden="true" />
+              <input
+                type="search"
+                aria-label={t('explore.valuesFind')}
+                placeholder={t('explore.valuesFind')}
+                value={find}
+                onChange={(event) => setFind(event.target.value)}
+              />
+            </div>
+          )}
+          {domain ? (
+            // A code list reads as a dictionary: each code, then what it means.
+            <ol
+              className="explorer-codes"
+              aria-label={name}
+              style={{
+                ['--code' as string]: `${Math.min(18, Math.max(4, ...shown.map(([c]) => c.length)))}ch`,
+              }}
+            >
+              {shown.map(([code, label], i) => (
+                <li key={code} style={{ ['--i' as string]: i }}>
+                  <code>{code}</code>
+                  <span className="explorer-code-line" aria-hidden="true" />
+                  <span className="explorer-code-meaning">{label}</span>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <ul className="explorer-seen" aria-label={name}>
+              {shown.map(([code], i) => (
+                <li key={code} style={{ ['--i' as string]: i }}>
+                  {code}
+                </li>
+              ))}
+            </ul>
+          )}
+          {shown.length === 0 && <p className="field-hint">{t('detail.noMatch')}</p>}
+        </div>
+      </Dialog>
+    </>
   );
 }
