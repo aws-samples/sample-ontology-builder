@@ -1875,18 +1875,24 @@ def aggregated_answer(ctx: Context) -> Answer:
         if "missing_as_zero" in data.readings:
             return True
         known = coverage_start(data.table(f.table)) if dated(f) else None
-        if ctx.period is None and known is not None and "spine_fill_only" not in data.readings:
-            # D9: with no period the calendar is the covered range; a bucket before it is
-            # not covered.
-            return bucket_end(b, grain) >= known
-        if ctx.period is None and first is not None and b < first:
-            return None
         within = Range(b, bucket_end(b, grain))
         if ctx.period is not None and not lookback(key, f):
             within = within.meet(ctx.period)
         t = data.table(f.table)
         day_col = snapshot_day(t)
-        if day_col is not None and _bucket_column(dims[t_i], f, data.readings) == day_col:
+        modern = "spine_fill_only" not in data.readings
+        on_day = day_col is not None and _bucket_column(dims[t_i], f, data.readings) == day_col
+        if on_day and modern:
+            # §2.3 rule 2 (snap.day): a bucket none of whose days the snapshot was taken is
+            # NULL, with a period or without.
+            return any(within.holds(day(r.get(day_col))) for r in data.rows[f.table])
+        if ctx.period is None and known is not None and modern:
+            # D9: with no period the calendar is the covered range; a bucket before it is
+            # not covered.
+            return bucket_end(b, grain) >= known
+        if ctx.period is None and first is not None and b < first:
+            return None
+        if on_day:
             return any(within.holds(day(r.get(day_col))) for r in data.rows[f.table])
         if ctx.period is None:
             return True
@@ -2026,15 +2032,21 @@ def aggregated_answer(ctx: Context) -> Answer:
             for w in wider:
                 if w not in calendar and len(dims) == 1 and (w,) not in keys:
                     keys[(w,)] = False
-        # Every group of the other dimensions has every bucket (one dimension: none).
-        others = {k[:t_i] + k[t_i + 1 :] for k in keys if k[t_i] is not None} or {()}
+        # Every group of the other dimensions has every bucket (one dimension: none). With
+        # other dimensions and no group in the period there is no row (§2.3 rule 1). A
+        # bucket is as required as its group: one a figure has rows of in any bucket, or
+        # one only the question's rows make, which may be shown or not.
+        others: dict[tuple, bool] = {}
+        for k, req in keys.items():
+            if k[t_i] is not None:
+                rest = k[:t_i] + k[t_i + 1 :]
+                others[rest] = others.get(rest, False) or req
         if len(dims) == 1:
-            others = {()}
-        for rest in sorted(others, key=repr):
+            others = {(): True}
+        for rest, req in sorted(others.items(), key=repr):
             for w in calendar:
                 full = (*rest[:t_i], w, *rest[t_i:])
-                if full not in keys:
-                    keys[full] = True
+                keys[full] = keys.get(full, False) or req
     values: dict[tuple, list[Any]] = {}
     for key in keys:
         values[key] = [None] * len(resolved)
@@ -2235,6 +2247,12 @@ def _derived_value(d, values, key, required, t_i, grain, series, covers, ctx, ze
 
 
 def _rank_key(value: Any, descending: bool) -> tuple:
+    """D11: a value's place in the ranking, NULL last. A day or an instant (a min or max
+    of a date) ranks by its time, not as a number."""
+    if isinstance(value, datetime):
+        value = value.timestamp()
+    elif isinstance(value, date):
+        value = float(value.toordinal())
     v = number(value)
     if v is None:
         return (1, 0.0)
@@ -2319,7 +2337,15 @@ def _cut(answer: Answer, spec: QuerySpec, dims: list[DimRead], t_i: int | None) 
             # The newest buckets; within the oldest bucket kept, the groups in their order
             # (the other keys ascending): a cut that is the same every time.
             others = [i for i in range(k) if i != t_i]
-            by_group = sorted(ranked, key=lambda r: [repr(r.values[i]) for i in others])
+            # By each key's value, NULL last (not as text: 9 before 10, a day before NULL).
+            by_group = sorted(
+                ranked,
+                # The 0 stands in for NULL only, beside another NULL (never a real value).
+                key=lambda r: [
+                    (r.values[i] is None, r.values[i] if r.values[i] is not None else 0)
+                    for i in others
+                ],
+            )
             by_time = sorted(
                 by_group, key=lambda r: (r.values[t_i] is not None, r.values[t_i]), reverse=True
             )

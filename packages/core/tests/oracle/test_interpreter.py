@@ -831,3 +831,117 @@ def test_every_group_every_bucket_is_cut_at_the_rows_shown_the_same_way_and_said
     assert {(m, p) for m, p in kept} == {(4, "aos"), (4, "ios"), (3, "aos"), (3, "ios"), (2, "aos")}
     again = interpret(_dated("2026-04-30"), spec, S.MONTHLY)
     assert [r.values for r in again.rows] == [r.values for r in first.rows]
+
+
+def test_new_subjects_by_their_first_day_count_each_by_the_min_of_a_date():
+    """An inner min of a date column read as the day it is (not a number): the payers of
+    each first day (u1 and u2 both first paid July 1st)."""
+    from knoria_core.query.spec import InnerQuery
+
+    first_day = InnerQuery(
+        measures=[Measure(table="dw.pay", column="paid_on", aggregation="min", label="첫날")],
+        dimensions=[Dimension(table="dw.pay", column="guid", label="결제자")],
+    )
+    spec = q(
+        over=first_day,
+        measures=[Measure(table="over", aggregation="count", label="신규")],
+        dimensions=[Dimension(table="over", column="m0", label="첫날", time_grain="day")],
+    )
+    assert values(S.PAYING, spec, S.PAY_ROWS) == [(date(2026, 7, 1), 2)]
+
+
+def test_a_cut_takes_the_groups_by_their_values_not_as_text(monkeypatch):
+    """Within the oldest bucket kept, groups go by value, NULL last: 30 before 100 (as text
+    "100" would come first)."""
+    from oracle import interpreter
+
+    monkeypatch.setattr(interpreter.contract, "ROWS_SHOWN", 4)
+    by_amount = Dimension(table="dw.pay", column="amt", label="금액")
+    spec = q(measures=[REVENUE], dimensions=[S.BY_MONTH, by_amount], period=S.FEB_TO_APR)
+    got = interpret(_dated("2026-04-30"), spec, S.MONTHLY)
+    kept = {(r.values[0].month, r.values[1]) for r in got.rows}
+    # The period's amounts are 30, 100 and 300: April's three, then March's first by value.
+    april = {(4, a) for a in (30.0, 100.0, 300.0)}
+    assert got.truncated and kept == april | {(3, 30.0)}
+
+
+def test_a_cut_orders_an_empty_text_group_as_text_beside_another(monkeypatch):
+    """An empty string is a value, not NULL: it sorts as text before "abc", and the cut
+    compares it with "abc" as text (not as a stand-in 0)."""
+    from oracle import interpreter
+
+    monkeypatch.setattr(interpreter.contract, "ROWS_SHOWN", 4)
+    rows = {
+        "dw.pay": [
+            (date(2026, 2, 10), "u1", "", 100.0),
+            (date(2026, 3, 10), "u1", "abc", 50.0),
+            (date(2026, 4, 10), "u2", "", 30.0),
+        ]
+    }
+    spec = q(measures=[REVENUE], dimensions=[S.BY_MONTH, S.PAY_BY_PLATFORM], period=S.FEB_TO_APR)
+    got = interpret(_dated("2026-04-30"), spec, rows)
+    kept = {(r.values[0].month, r.values[1]) for r in got.rows}
+    assert got.truncated and kept == {(4, ""), (4, "abc"), (3, ""), (3, "abc")}
+
+
+def test_a_breakdown_beside_the_time_bucket_with_no_group_in_the_period_has_no_row():
+    """§2.3 rule 1: each group of the other dimension has every bucket; no group (no rows
+    in the period) is no row, not a bucket row without its group."""
+    july = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    spec = q(
+        measures=[
+            REVENUE,
+            Measure(label="2개월", derive=Derived(op="moving_average", of=0, periods=2)),
+        ],
+        dimensions=[S.BY_MONTH, S.PAY_BY_PLATFORM],
+        period=july,
+    )
+    assert interpret(_dated("2026-07-31"), spec, S.MONTHLY).rows == []
+
+
+def test_the_buckets_of_a_group_no_figure_has_rows_of_are_as_optional_as_the_group():
+    """A group only the question's rows make (its figure's own condition keeps none) may
+    be shown or not: the buckets the calendar gives it are too. A group a figure has rows
+    of has every bucket, one only the question's rows fall in as well."""
+    rows = {"dw.pay": [*S.MONTHLY["dw.pay"], (date(2026, 3, 5), "u1", "aos", 20.0)]}
+    large = Measure(
+        metric="dw.pay.revenue",
+        label="큰 결제",
+        filters=[Condition(table="dw.pay", column="amt", op=">=", value="100")],
+    )
+    spec = q(measures=[large], dimensions=[S.BY_MONTH, S.PAY_BY_PLATFORM], period=S.FEB_TO_APR)
+    got = interpret(_dated("2026-04-30"), spec, rows).rows
+    required = {(r.values[0].month, r.values[1]) for r in got if r.required}
+    optional = {(r.values[0].month, r.values[1]) for r in got if not r.required}
+    assert required == {(2, "aos"), (3, "aos"), (4, "aos")}
+    assert optional == {(2, "ios"), (3, "ios"), (4, "ios")}
+
+
+def test_a_snapshot_s_bucket_with_no_day_taken_is_null_with_no_period():
+    """§2.3 rule 2 (snap.day): a day the snapshot was not taken is NULL, not 0 users; a
+    week none of whose days was taken is NULL with no period as with one."""
+    users = S.DAILY_USERS.model_copy(
+        update={
+            "latest_partition": {"base_dt": "2026-07-20"},
+            "earliest_partition": {"base_dt": "2026-07-01"},
+        }
+    )
+    rows = {
+        "dw.daily_users": [
+            (d, g, date(2026, 6, 20), "VIP") for d in ("2026-07-01", "2026-07-20") for g in ("u1",)
+        ]
+    }
+    weekly = Dimension(table="dw.daily_users", column="base_dt", label="주", time_grain="week")
+    spec = q(
+        measures=[
+            Measure(table="dw.daily_users", column="guid", aggregation="count_distinct", label="u")
+        ],
+        dimensions=[weekly],
+    )
+    got = sorted(values(S.snapshot([users]), spec, rows))
+    assert got == [
+        (date(2026, 6, 29), 1),
+        (date(2026, 7, 6), None),
+        (date(2026, 7, 13), None),
+        (date(2026, 7, 20), 1),
+    ]
