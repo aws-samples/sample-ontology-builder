@@ -191,3 +191,70 @@ def _literal(node: exp.Expression | None) -> str | None:
     if isinstance(node, exp.Cast):
         node = node.this
     return node.name if isinstance(node, exp.Literal) else None
+
+
+# A column's condition as it reads: the column (database.table.column), the comparison,
+# the literals it compares with.
+Condition = tuple[str, str, tuple[str, ...]]
+
+_OPS = {exp.EQ: "=", exp.NEQ: "<>", exp.GT: ">", exp.GTE: ">=", exp.LT: "<", exp.LTE: "<="}
+_FLIPPED = {exp.GT: "<", exp.GTE: "<=", exp.LT: ">", exp.LTE: ">="}
+
+
+def conditions_of(levels: list[Scope], known: dict[str, str]) -> tuple[Condition, ...]:
+    """The conditions a query keeps its rows by, each a table column compared with
+    literals, in a WHERE or a join's ON, all of whose parts hold (one inside an OR is
+    not a condition the rows keep alone, and is not said)."""
+    found: list[Condition] = []
+    for level in levels:
+        root = level.expression
+        if not isinstance(root, exp.Select):
+            continue
+        parts = [j.args.get("on") for j in root.args.get("joins") or []]
+        where = root.args.get("where")
+        parts.append(where.this if isinstance(where, exp.Where) else None)
+        for part in (p for condition in parts for p in _conjuncts(condition)):
+            said = _condition(part)
+            if said is None:
+                continue
+            column, op, values = said
+            origin = _origin(level, column, known)
+            if origin is not None and (origin, op, values) not in found:
+                found.append((origin, op, values))
+    return tuple(found)
+
+
+def _condition(part: exp.Expression) -> tuple[exp.Column, str, tuple[str, ...]] | None:
+    negated = isinstance(part, exp.Not)
+    inner = part.this if negated else part
+    if isinstance(inner, exp.Paren):
+        inner = inner.this
+    if isinstance(inner, exp.In) and isinstance(inner.this, exp.Column):
+        values = [_literal(v) for v in inner.expressions]
+        if not values or None in values:
+            return None
+        return inner.this, "not in" if negated else "in", tuple(v for v in values if v)
+    if isinstance(inner, exp.Like) and isinstance(inner.this, exp.Column):
+        value = _literal(inner.expression)
+        return None if value is None else (inner.this, "not like" if negated else "like", (value,))
+    if isinstance(inner, exp.Is) and isinstance(inner.this, exp.Column):
+        if isinstance(inner.expression, exp.Null):
+            return inner.this, "is not null" if negated else "is null", ()
+        return None
+    if isinstance(inner, exp.Between) and isinstance(inner.this, exp.Column) and not negated:
+        low, high = _literal(inner.args.get("low")), _literal(inner.args.get("high"))
+        return None if low is None or high is None else (inner.this, "between", (low, high))
+    kind = type(inner)
+    if kind not in _OPS:
+        return None
+    column, value, op = inner.this, _literal(inner.expression), _OPS[kind]
+    if not isinstance(column, exp.Column):
+        # 'a' <= c: the same as c >= 'a'.
+        column, value, op = inner.expression, _literal(inner.this), _FLIPPED.get(kind, op)
+    if not isinstance(column, exp.Column) or value is None:
+        return None
+    if negated:
+        op = {"=": "<>", "<>": "="}.get(op, "")
+        if not op:
+            return None  # NOT (c > 1) and alike: said as they are nowhere else
+    return column, op, (value,)

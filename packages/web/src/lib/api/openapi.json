@@ -9772,6 +9772,14 @@
       "type": "array",
       "title": "Periods",
       "default": []
+     },
+     "filters": {
+      "items": {
+       "$ref": "#/components/schemas/ReadFilter"
+      },
+      "type": "array",
+      "title": "Filters",
+      "default": []
      }
     },
     "type": "object",
@@ -9780,6 +9788,43 @@
      "tables"
     ],
     "title": "Read"
+   },
+   "ReadFilter": {
+    "properties": {
+     "table": {
+      "type": "string",
+      "title": "Table"
+     },
+     "column": {
+      "type": "string",
+      "title": "Column"
+     },
+     "column_label": {
+      "type": "string",
+      "title": "Column Label"
+     },
+     "op": {
+      "type": "string",
+      "title": "Op"
+     },
+     "values": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Values",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "table",
+     "column",
+     "column_label",
+     "op"
+    ],
+    "title": "ReadFilter",
+    "description": "A condition the rows read were kept by (the question's: `country_cd in (KR, JP)`),\nof a column the person may see, with the literals the SQL shown to them compares it\nwith. The partitions (periods), the rules (rules), a join's own conditions and a\nmetric's own (its definition) are said where they belong, not here."
    },
    "ReadJoin": {
     "properties": {

@@ -3857,6 +3857,33 @@ export interface components {
              * @default []
              */
             periods: components["schemas"]["ReadPeriod"][];
+            /**
+             * Filters
+             * @default []
+             */
+            filters: components["schemas"]["ReadFilter"][];
+        };
+        /**
+         * ReadFilter
+         * @description A condition the rows read were kept by (the question's: `country_cd in (KR, JP)`),
+         *     of a column the person may see, with the literals the SQL shown to them compares it
+         *     with. The partitions (periods), the rules (rules), a join's own conditions and a
+         *     metric's own (its definition) are said where they belong, not here.
+         */
+        ReadFilter: {
+            /** Table */
+            table: string;
+            /** Column */
+            column: string;
+            /** Column Label */
+            column_label: string;
+            /** Op */
+            op: string;
+            /**
+             * Values
+             * @default []
+             */
+            values: string[];
         };
         /**
          * ReadJoin

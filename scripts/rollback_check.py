@@ -384,7 +384,14 @@ def _answer(notes: list[Any]) -> Any:
     from knoria_core.knowledge.model import TermRef
     from knoria_core.query.answer import Answer
     from knoria_core.query.path import Fallthrough
-    from knoria_core.query.read import Read, ReadJoin, ReadPeriod, ReadRule, ReadTable
+    from knoria_core.query.read import (
+        Read,
+        ReadFilter,
+        ReadJoin,
+        ReadPeriod,
+        ReadRule,
+        ReadTable,
+    )
     from knoria_core.query.spec import (
         AssumedTerm,
         ColumnRef,
@@ -449,6 +456,15 @@ def _answer(notes: list[Any]) -> Any:
                 ReadRule(how="hidden"),
             ],
             periods=[ReadPeriod(table="game.payments", key="dt", start="2026-07-01", how="")],
+            filters=[
+                ReadFilter(
+                    table="game.users",
+                    column="country",
+                    column_label="국가",
+                    op="in",
+                    values=["KR", "JP"],
+                )
+            ],
         ),
     )
 

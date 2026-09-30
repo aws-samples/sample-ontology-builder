@@ -18,7 +18,7 @@ from sqlglot.optimizer.scope import Scope, traverse_scope
 from knoria_core.analysis.athena import QueryFailed
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.sql import Inherited, TableRules, entity_rules, row_rules
-from knoria_core.query.sql_reads import Range, joins_of, ranges_of
+from knoria_core.query.sql_reads import Condition, Range, conditions_of, joins_of, ranges_of
 
 # Statements that change something, wherever they appear in the tree.
 _WRITES = (
@@ -95,6 +95,8 @@ class Reads:
     joins_complete: bool = True
     # The range each column asked for (`ranged`) is read within (sql_reads.ranges_of).
     ranges: Mapping[str, Range] = field(default_factory=dict)
+    # The conditions its rows are kept by, when asked (`conditioned`, sql_reads).
+    conditions: tuple[Condition, ...] = ()
 
 
 def guard_sql(
@@ -117,6 +119,7 @@ def reads(
     scope: DataScope = EVERYTHING,
     *,
     ranged: Iterable[str] = (),
+    conditioned: bool = False,
 ) -> Reads:
     """What `sql` reads, or Refused: guard_sql's check, and what an answer says it read;
     `ranged`, the columns (database.table.column) whose range read it says too."""
@@ -134,7 +137,8 @@ def reads(
     _check_shadowing(statement)
     joins, complete = joins_of(levels, known)
     ranges = ranges_of(levels, known, set(ranged)) if ranged else {}
-    return Reads(frozenset(read), joins, complete, ranges)
+    conditions = conditions_of(levels, known) if conditioned else ()
+    return Reads(frozenset(read), joins, complete, ranges, conditions)
 
 
 def _check_shadowing(statement: exp.Expression) -> None:

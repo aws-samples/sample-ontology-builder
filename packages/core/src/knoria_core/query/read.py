@@ -14,9 +14,10 @@ from typing import Literal
 from pydantic import BaseModel
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.compiler.knowledge import table_label
+from knoria_core.query.compiler.knowledge import labelled, table_label
 from knoria_core.query.firewall import Refused, reads, source_columns
 from knoria_core.query.notes import Note
+from knoria_core.query.sql_reads import Condition
 
 log = logging.getLogger(__name__)
 
@@ -72,6 +73,19 @@ class ReadPeriod(BaseModel):
     how: str = ""
 
 
+class ReadFilter(BaseModel):
+    """A condition the rows read were kept by (the question's: `country_cd in (KR, JP)`),
+    of a column the person may see, with the literals the SQL shown to them compares it
+    with. The partitions (periods), the rules (rules), a join's own conditions and a
+    metric's own (its definition) are said where they belong, not here."""
+
+    table: str
+    column: str
+    column_label: str
+    op: str  # = <> > >= < <= in "not in" like "not like" between "is null" "is not null"
+    values: list[str] = []
+
+
 class Read(BaseModel):
     knowledge_version: int
     tables: list[ReadTable]
@@ -82,6 +96,7 @@ class Read(BaseModel):
     # is not "none were applied".
     rules: list[ReadRule] | None = None
     periods: list[ReadPeriod] = []
+    filters: list[ReadFilter] = []
 
 
 def answer_read(snapshot: KnowledgeSnapshot, sql: str, notes: Iterable[Note] | None) -> Read | None:
@@ -90,7 +105,7 @@ def answer_read(snapshot: KnowledgeSnapshot, sql: str, notes: Iterable[Note] | N
     rules). None when the firewall does not read it (never an answer's SQL: it ran)."""
     keys = {f"{t.id}.{k.lower()}" for t in snapshot.tables for k in t.temporal_partition_keys}
     try:
-        found = reads(sql, source_columns(snapshot), ranged=keys)
+        found = reads(sql, source_columns(snapshot), ranged=keys, conditioned=True)
     except Refused as refused:
         log.warning("answer.read_unread reason=%s", type(refused).__name__)
         return None
@@ -105,7 +120,46 @@ def answer_read(snapshot: KnowledgeSnapshot, sql: str, notes: Iterable[Note] | N
             _period(snapshot, column, start, end, said)
             for column, (start, end) in sorted(found.ranges.items())
         ],
+        filters=_filters(snapshot, found.conditions, keys),
     )
+
+
+def _filters(
+    snapshot: KnowledgeSnapshot, conditions: Iterable[Condition], keys: set[str]
+) -> list[ReadFilter]:
+    ruled = {
+        f"{t.id}.{c.name}".lower()
+        for t in snapshot.tables
+        for c in t.columns
+        if c.excludes_rows_when
+    }
+    joined = {
+        f"{j.parent_table}.{column}".lower()
+        for j in snapshot.joins
+        for column, _ in j.parent_conditions
+    }
+    defined = {
+        (f"{m.table}.{f.column}".lower(), f.op, tuple(_values(f.value)))
+        for m in snapshot.metrics
+        for f in m.filters
+    }
+    found = []
+    for column, op, values in conditions:
+        if column in keys or column in ruled or column in joined:
+            continue
+        if (column, op, tuple(values)) in defined:
+            continue
+        table, name = column.rsplit(".", 1)
+        found.append(
+            ReadFilter(
+                table=table,
+                column=name,
+                column_label=labelled(snapshot, table, name),
+                op=op,
+                values=list(values),
+            )
+        )
+    return found
 
 
 def _join(snapshot: KnowledgeSnapshot, a: str, b: str) -> ReadJoin:
@@ -161,3 +215,7 @@ def _period(
             how = n.code
             break
     return ReadPeriod(table=table, key=key, start=start, end=end, how=how)
+
+
+def _values(value: object) -> list[str]:
+    return [str(v) for v in value] if isinstance(value, list) else [str(value)]
