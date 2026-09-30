@@ -17,6 +17,9 @@ from knoria_api.question_store import (
     Conversation,
     DynamoConversationRepository,
     InMemoryConversationRepository,
+    InMemoryQuestionRepository,
+    Question,
+    QuestionChanged,
 )
 from knoria_api.source_store import DynamoSourceRepository, InMemorySourceRepository, Source
 from knoria_api.verified_store import (
@@ -232,3 +235,29 @@ def test_uploads_read_back_by_project(kind):
 
     assert uploads.get("p", "upload-1") == upload
     assert uploads.get("q", "upload-1") is None
+
+
+def test_a_question_written_since_it_was_read_is_refused_the_older_read(kind):
+    from knoria_api.artifacts import InMemoryArtifactStore
+    from knoria_api.question_store import DynamoQuestionRepository
+
+    questions = (
+        InMemoryQuestionRepository()
+        if kind == "memory"
+        else DynamoQuestionRepository(TABLE, InMemoryArtifactStore())
+    )
+    questions.put(
+        Question(
+            id="question-1",
+            project_id="p",
+            question="q",
+            asked_by="alice",
+            asked_at=AT,
+            status="answered",
+        )
+    )
+    first, second = questions.get("p", "question-1"), questions.get("p", "question-1")
+    questions.put(first.model_copy(update={"verified_id": "v"}))
+    with pytest.raises(QuestionChanged):
+        questions.put(second.model_copy(update={"error": "x"}))
+    assert questions.get("p", "question-1").verified_id == "v"
