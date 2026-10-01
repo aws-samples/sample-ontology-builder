@@ -61,6 +61,8 @@ export default {
     lacks: '{{measure}}: {{other}}に{{later}}行がない対象だけを数えました。',
   },
   measure: {
+    namesake_period:
+      '{{metric}}：期間を問う質問のため、期間にわたって数えた指標で読みました（日ごとの状態で数えた同名の指標もあります）。',
     period_on: '{{measure}}：期間は{{column}}基準で数えました。',
     bucket_on: '{{measure}}：{{dimension}}は自身の日付である{{column}}基準で分けました。',
     window: '{{measure}}: {{window}}の行だけを数えました。',
