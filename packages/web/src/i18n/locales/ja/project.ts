@@ -276,6 +276,7 @@ export default {
     none: '重なる保留中の提案はありません。',
   },
   page: {
+    loadingProject: 'プロジェクトを読み込み中',
     conversation: '会話',
     arrived: '回答が届きました: {{question}}',
     exampleLastMonth: '先月の{{metric}}',

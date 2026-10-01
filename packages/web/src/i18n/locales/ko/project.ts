@@ -273,6 +273,7 @@ export default {
     none: '겹치는 검토 대기 제안이 없습니다.',
   },
   page: {
+    loadingProject: '프로젝트를 불러오는 중',
     conversation: '대화',
     arrived: '답이 왔습니다: {{question}}',
     exampleLastMonth: '지난달 {{metric}}',

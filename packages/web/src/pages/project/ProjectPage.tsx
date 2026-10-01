@@ -35,6 +35,7 @@ import { ConversationMenu } from './ConversationMenu';
 import { CsvUploadDialog } from './CsvUploadDialog';
 import { FallthroughDialog } from './FallthroughDialog';
 import { StartPath, type StartWith } from './StartPath';
+import { KnowledgeMark } from '../../components/KnowledgeMark';
 import { OverlapReview } from './OverlapReview';
 import { PendingReview } from './PendingReview';
 import { ProposalReview } from './ProposalReview';
@@ -67,10 +68,12 @@ function examples(snapshot: KnowledgeSnapshot | undefined): string[] {
 }
 
 function Questions({
+  arriving,
   projectId,
   name,
   enabled,
   sourceCount,
+  sourcesKnown,
   running,
   canEdit,
   canConnect,
@@ -79,11 +82,15 @@ function Questions({
   onOpenKnowledge,
   onTrace,
 }: {
+  /** The page is still being read: it is in its places, not yet shown. */
+  arriving: boolean;
   projectId: string;
   name: string;
   enabled: boolean;
   /** How many sources the project has, and an analysis under way: for its first steps. */
   sourceCount: number;
+  /** Whether its sources have been read yet: until then, nothing is said of what it lacks. */
+  sourcesKnown: boolean;
   running: AnalysisRun | undefined;
   /** Who may join data to the project (an editor). */
   canConnect: boolean;
@@ -290,6 +297,13 @@ function Questions({
     onAskReady?.(send);
   });
 
+  // Not read yet, the page or this conversation: neither the way to begin nor a greeting,
+  // only that it comes.
+  const unread =
+    arriving ||
+    !sourcesKnown ||
+    (enabled && knowledge.isPending) ||
+    Boolean(current && questions.isPending && !pending);
   return (
     <>
       <section
@@ -297,14 +311,12 @@ function Questions({
         aria-label={t('page.conversation')}
         data-desk={deskOpen || undefined}
       >
-        {current && questions.isPending && !pending ? (
-          <div className="question-thread" />
-        ) : current && questions.isError && !pending ? (
+        {current && questions.isError && !pending && !unread ? (
           <div className="question-thread">
             <LoadError error={questions.error} onRetry={() => void questions.refetch()} />
           </div>
-        ) : thread.length === 0 ? (
-          <div className="question-welcome">
+        ) : unread || thread.length === 0 ? (
+          <div className="question-welcome" data-unread={unread || undefined}>
             {conversations.isError && (
               <LoadError
                 error={conversations.error}
@@ -312,7 +324,20 @@ function Questions({
                 onRetry={() => void conversations.refetch()}
               />
             )}
-            {starting ? (
+            {unread || !starting ? (
+              // While it is read, the mark draws itself where it will rest, the words of the
+              // greeting already in their places for when it settles.
+              <>
+                <KnowledgeMark className="question-mark" drawing={unread} />
+                <h1 aria-hidden={unread || undefined}>{t('page.welcome')}</h1>
+                <p aria-hidden={unread || undefined}>{t('page.welcomeCaption')}</p>
+                {unread && (
+                  <p className="visually-hidden" role="status">
+                    {t('page.loadingProject')}
+                  </p>
+                )}
+              </>
+            ) : (
               // Nothing known yet: the way to a first answer, not a greeting.
               <StartPath
                 sources={sourceCount}
@@ -320,26 +345,23 @@ function Questions({
                 canEdit={canConnect}
                 onStart={onStart}
               />
-            ) : (
-              <>
-                <img className="question-mark" src="/brand-mark.svg" alt="" />
-                <h1>{t('page.welcome')}</h1>
-                <p>{t('page.welcomeCaption')}</p>
-              </>
             )}
-            {ready && (
+            {/* Its row kept while the page is read, so the chips coming do not move the mark. */}
+            {(unread || !starting || ready) && (
               <div className="question-examples">
-                {examples(knowledge.data.snapshot).map((example, i) => (
-                  <button
-                    key={example}
-                    type="button"
-                    className="glass"
-                    style={{ ['--i' as string]: i }}
-                    onClick={() => send(example)}
-                  >
-                    {example}
-                  </button>
-                ))}
+                {ready &&
+                  !unread &&
+                  examples(knowledge.data.snapshot).map((example, i) => (
+                    <button
+                      key={example}
+                      type="button"
+                      className="glass"
+                      style={{ ['--i' as string]: i }}
+                      onClick={() => send(example)}
+                    >
+                      {example}
+                    </button>
+                  ))}
               </div>
             )}
           </div>
@@ -397,6 +419,7 @@ function Questions({
           {told.text}
         </p>
         <form
+          inert={arriving}
           className="question-composer"
           onSubmit={(event) => {
             event.preventDefault();
@@ -410,7 +433,8 @@ function Questions({
             id="question"
             rows={1}
             ref={grow}
-            disabled={!ready}
+            // Not to be written in before the page has come in: what is sent then is lost.
+            disabled={!ready || arriving}
             value={text}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={(event) => {
@@ -500,6 +524,8 @@ type Modal = {
 };
 
 const MODAL_VIEWS = ['databases', 'documents', 'apis', 'knowledge'] as const;
+/** How long a project, once read, waits for what shapes its page before coming in anyway. */
+const ARRIVAL_WAIT_MS = 4000;
 const blankModal = () => ({ origin: {} });
 
 export function ProjectPage() {
@@ -510,6 +536,7 @@ export function ProjectPage() {
   // What an answer pointed at in the thread was counted from, lit in the knowledge.
   const [tracing, setTracing] = useState<Set<string> | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [arrivedAt, setArrivedAt] = useState<string | null>(null);
   const project = useQuery({
     queryKey: keys.projectDetail(projectId),
     queryFn: () => projectsApi.get(projectId),
@@ -552,7 +579,25 @@ export function ProjectPage() {
     (sources.data?.sources ?? []).map((s) => s.id),
   );
 
-  if (project.isPending) return <p className="page-status">{t('loading', { ns: 'common' })}</p>;
+  // The page is laid out at once, in its final places, and comes in whole once what
+  // shapes it is read: shown piece by piece, the panel and the conversation would each
+  // jump as their reads came in. Meanwhile only the mark at its head draws itself. Each
+  // read once, answered or failed; one asked again (no knowledge yet, asked again) is
+  // pending again, and must not take the page away. One that hangs is not waited for
+  // past ARRIVAL_WAIT_MS: the page comes in, and that read fills in when it comes.
+  const shaping =
+    project.isSuccess &&
+    ([sources, knowledge, documents, changes, versions, recent].some((q) => !q.isFetched) ||
+      (canImprove && !passedOn.isFetched));
+  const arriving = project.isPending || (arrivedAt !== projectId && shaping);
+  if (project.isSuccess && !shaping && arrivedAt !== projectId) setArrivedAt(projectId);
+  const waitingOn = project.isSuccess && arrivedAt !== projectId ? projectId : null;
+  useEffect(() => {
+    if (!waitingOn) return;
+    const id = setTimeout(() => setArrivedAt(waitingOn), ARRIVAL_WAIT_MS);
+    return () => clearTimeout(id);
+  }, [waitingOn]);
+  const role = project.data?.role ?? 'viewer';
   if (project.isError) {
     // A project not there, or not this person's, has no page; any other failure is said.
     const status = project.error instanceof ApiError ? project.error.status : 0;
@@ -584,7 +629,7 @@ export function ProjectPage() {
   const openSource = (sourceId: string) =>
     setModal({ selected: 'databases', sourceId, origin: {} });
   return (
-    <StewardDock projectId={projectId} canEdit={project.data.role !== 'viewer'}>
+    <StewardDock projectId={projectId} canEdit={role !== 'viewer'}>
       <div className="project-canvas">
         {failed.length > 0 && (
           <div className="project-load-error">
@@ -595,31 +640,35 @@ export function ProjectPage() {
             />
           </div>
         )}
-        <div className="glass-workspace">
-          <KnowledgePanel
-            snapshot={knowledge.data?.snapshot}
-            changes={changes.data?.changes ?? []}
-            versions={versions.data?.versions ?? []}
-            sources={items}
-            running={activity.running}
-            recent={recent.data?.reached}
-            onOpenKnowledge={openKnowledge}
-            onOpenSources={(selected, rect) => setModal({ selected, origin: originOf(rect) })}
-            passedOn={passedOn.data?.passed_on ?? 0}
-            onOpenPassedOn={() => setPassedOnOpen(true)}
-            onOpenPending={() => setReviewing('pending')}
-            onOpenProposals={() => setReviewing('proposals')}
-            onOpenOverlaps={() => setReviewing('overlaps')}
-            tracing={tracing}
-          />
+        <div className="glass-workspace" data-arriving={arriving || undefined}>
+          <div className="arrival-part" inert={arriving}>
+            <KnowledgePanel
+              snapshot={knowledge.data?.snapshot}
+              changes={changes.data?.changes ?? []}
+              versions={versions.data?.versions ?? []}
+              sources={items}
+              running={activity.running}
+              recent={recent.data?.reached}
+              onOpenKnowledge={openKnowledge}
+              onOpenSources={(selected, rect) => setModal({ selected, origin: originOf(rect) })}
+              passedOn={passedOn.data?.passed_on ?? 0}
+              onOpenPassedOn={() => setPassedOnOpen(true)}
+              onOpenPending={() => setReviewing('pending')}
+              onOpenProposals={() => setReviewing('proposals')}
+              onOpenOverlaps={() => setReviewing('overlaps')}
+              tracing={tracing}
+            />
+          </div>
           <Questions
+            arriving={arriving}
             onTrace={setTracing}
             projectId={projectId}
-            name={project.data.name}
+            name={project.data?.name ?? ''}
             enabled={(sources.data?.sources.length ?? 0) > 0}
             sourceCount={sources.data?.sources.length ?? 0}
+            sourcesKnown={sources.isSuccess}
             running={activity.running[0]}
-            canConnect={project.data.role !== 'viewer'}
+            canConnect={role !== 'viewer'}
             onAskReady={(send) => {
               askHere.current = send;
             }}
@@ -645,7 +694,7 @@ export function ProjectPage() {
           origin={modal?.origin ?? {}}
           items={items}
           sources={sources.data?.sources}
-          canEdit={project.data.role !== 'viewer'}
+          canEdit={role !== 'viewer'}
           onSelect={(selected) => setModal((current) => current && { ...current, selected })}
           onOpenSource={(sourceId) => setModal((current) => current && { ...current, sourceId })}
           onClose={() => setModal(null)}
