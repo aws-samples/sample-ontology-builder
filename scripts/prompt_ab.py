@@ -691,6 +691,14 @@ def _read_intent(
         out["detail"]["error"] = str(error)[:400]
         return
     out["detail"]["spec"] = spec.model_dump(mode="json", exclude_defaults=True)
+    if spec.answerable and spec.clarify is not None:
+        # Answered and asking back at once: the compiler refuses it as a contradiction
+        # (compiler.fields.refuse_contradictions), so it is counted where the compiler
+        # counts it, never also as an answer nor as a choice of figures.
+        out["compile_error"] = 1
+        out["detail"]["compile_error"] = "answerable with a clarify (a contradiction)"
+        out["detail"]["contradictory"] = True
+        return
     if not spec.answerable:
         out["split" if len(spec.parts) >= 2 else "asked" if spec.clarify else "refused"] = 1
         return
@@ -1250,9 +1258,6 @@ def main() -> int:
                 f" {stopped} calls not made, no verdict"
             )
             return 2
-    # Each answer as read (its spec, a clarify's options): the report is under
-    # docs/local, gitignored, so a case can be read beside its counts.
-    report["answers"] = {side: measured_runs[side]["runs"] for side in ("base", "candidate")}
     report["spent"] = {side: measured_runs[side].get("spent") for side in ("base", "candidate")}
     measured = {
         p: totals(
