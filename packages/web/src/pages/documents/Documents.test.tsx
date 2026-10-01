@@ -377,6 +377,12 @@ test('a document analysed again shows as running at once, and reads stay so unti
   const status = () => head.parentElement!.querySelector('.document-status')!.textContent;
   await waitUntil(() => expect(status()).toContain('원문 나누기'));
   expect(screen.getByRole('button', { name: '다시 분석' })).toBeDisabled();
+  // Where its results were, how far it has come; the analysis before put away until asked.
+  const working = screen.getByRole('region', { name: '다시 분석하는 중' });
+  expect(within(working).getByRole('status')).toHaveTextContent('원문 나누기');
+  expect(screen.queryByRole('complementary', { name: '분석 결과' })).toBeNull();
+  await user.click(within(working).getByRole('button', { name: '이전 분석 보기' }));
+  expect(await screen.findByRole('complementary', { name: '분석 결과' })).toBeInTheDocument();
   expect(screen.getAllByRole('button', { name: /memo\.md/ })[0]).toHaveTextContent('원문 나누기');
   // The new analysis comes: it settles, read again without a reload.
   settled = true;

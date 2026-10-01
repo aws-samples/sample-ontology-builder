@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, RefreshCw, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { sinceText, useNow } from '../../components/useNow';
 import { Button } from '../../components/Button';
 import i18n, { locale } from '../../i18n';
 import { refetchWhile } from '../../lib/activity';
@@ -95,23 +95,6 @@ function stageResult(stage: Stage, run?: AnalysisRun, files?: CsvFile[]): string
   return run.knowledge_version
     ? i18n.t('sources:analysis.result.published', { version: run.knowledge_version })
     : '';
-}
-
-/** A clock that moves while `running`. */
-function useNow(running: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!running) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [running]);
-  return now;
-}
-
-function elapsed(from: string, to: number): string {
-  const seconds = Math.max(0, Math.round((to - new Date(from).getTime()) / 1000));
-  const m = Math.floor(seconds / 60);
-  return `${m}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
 function explain(status: TableStatus, error: string): string {
@@ -237,7 +220,7 @@ export function AnalysisProgress({
             {startedAt && (
               <span className="analysis-when">
                 {running
-                  ? t('analysis.elapsed', { time: elapsed(startedAt, now) })
+                  ? t('analysis.elapsed', { time: sinceText(startedAt, now) })
                   : dateTime(new Date(run?.finished_at ?? startedAt))}
               </span>
             )}

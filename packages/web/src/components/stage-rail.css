@@ -1,10 +1,14 @@
-/* A question on its way to an answer (PipelineRail.tsx) */
+/* Something on its way through its stages (StageRail.tsx): a question, a document */
 .rail {
   --rail-left: 96px;
   --rail-right: 30px;
   display: grid;
   gap: 10px;
   padding: 6px 2px 2px;
+}
+
+.rail:not([data-badge]) {
+  --rail-left: 30px;
 }
 
 .rail-track {
@@ -50,7 +54,7 @@
   background: rgb(var(--glass-edge-rgb) / 12%);
 }
 
-/* The light along the rail (PipelineRail's rail-lit): its width is moved by motion. */
+/* The light along the rail (StageRail's rail-lit): its width is moved by motion. */
 .rail-lit {
   position: absolute;
   top: 0;
