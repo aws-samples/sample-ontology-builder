@@ -347,7 +347,7 @@ I1에서 걸리므로, 실수는 조용히 넘어가지 않고 시끄럽게 드�
 | `agg.first_last` | first·last는 그룹마다 `by`가 가장 작은(큰) 행의 `column` 값이다. `by`가 NULL인 행은 고르지 않고, 가장 작은(큰) `by`가 여러 행이면 그 값들 중 어느 것이든 답이다 | 2.3 (정의 추가) | D22 | - |
 | `point.pick` | 행의 날짜 하나(between의 시작·끝, window의 기준): 세는 행에서 N:1로 닿는 컬럼이고 고르기(pick)·조건이 없으면 그 값이다. 아니면 그 테이블에서 같은 대상(`per`, 없으면 두 테이블이 함께 가리키는 대상)의 행 중 그 테이블의 규칙과 조건이 남긴 행의 날짜에서 earliest(가장 이른)·latest(가장 늦은)를 고른다. 고를 행이 없으면 NULL이다 | 2.3 (정의 추가) | D23 | - |
 | `between` | 행마다 시작 날짜에서 끝 날짜까지의 시간(day: 날짜 차, hour·minute: 시각 차, 정수)을 값으로 삼아 aggregation으로 집계한다. 어느 쪽이 NULL이면 그 행의 값은 NULL이다(세지 않는다). 날짜는 `point.pick`이다 | 2.3 (정의 추가) | D24 | - |
-| `window` | 행의 날짜(`column`)가 기준 날짜(`anchor`, `point.pick`, 기본 latest)로부터 `[start_days, end_days)`일 안인 행만: 질문의 windows는 모든 측정값의 행을, 측정값의 window는 그 측정값의 행을 거른다. 기준 날짜가 NULL이면 그 행은 들지 않는다 | 2.3 (정의 추가) | D25 | - |
+| `window` | 행의 날짜(`column`)가 기준 날짜(`anchor`, `point.pick`, 기본 latest)로부터 `[start_days, end_days)`일 안인 행만: 질문의 windows는 모든 측정값의 행을, 측정값의 window는 그 측정값의 행을 거른다. 기준 날짜가 NULL이면 그 행은 들지 않는다. 날이 없는 창(`start_days ≥ end_days`)과, 고르기 없이 기준 날짜가 그 행 자신의 날짜인 창(행마다 늘 들거나 늘 빠진다)은 정의되지 않는다: 거절(`window.empty`, `window.anchor_self`, 5.1.1). 한 날짜 앞뒤의 며칠은 측정값의 조건(`filters`, between)이다 | 2.3 (정의 추가) | D25 | - |
 | `shift.period` | period_shift는 같은 측정값을 옮긴 기간으로 센다: year_ago는 12달 전 같은 날들(달의 말일은 말일), previous는 달의 1일에 시작하면 같은 달 수만큼 앞의 같은 날들, 아니면 바로 앞의 같은 일 수. 질문의 다른 측정값과 차원으로 만나고, 옮긴 기간에 행이 없는 그룹의 더하는 값은 그 기간을 데이터가 덮을 때 0이다. 시간 기준과 함께는 쓰지 않는다 | 2.3 (정의 추가) | D26 | - |
 
 ### 2.4 check: 불변식
