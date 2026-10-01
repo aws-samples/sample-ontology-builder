@@ -163,3 +163,53 @@ def test_through_the_answer_a_family_member_not_picked_is_asked_and_a_default_an
     defaulted = asked(knowing(default("alpha")), "어제 NRU 알려줘")
     assert defaulted.status == "answered" and "alpha_user_mst" in defaulted.sql
     assert "table.default_scope" in {n.code for n in defaulted.notes}
+
+
+def _through_a_later_path(known: KnowledgeSnapshot, question: str, engine: str, sql: str):
+    """The QuerySpec cannot say the question; a later path (Ontop, SQL a model wrote)
+    answers with `sql`, its own reading: the answer as the person gets it."""
+    import sys
+    from datetime import date
+    from pathlib import Path as FilePath
+
+    from knoria_core.analysis.athena import QueryResult
+    from knoria_core.query.answer import answer
+    from knoria_core.query.path import Path, PathAnswer
+
+    sys.path.insert(0, str(FilePath(__file__).parent))
+    from test_query import FakeModel
+
+    cannot = {"answerable": False, "unsupported": "재집계", "reason": "표현 못 함"}
+    later = Path(
+        engine=engine,
+        run=lambda q, s: PathAnswer(status="answered", sql=sql, columns=["n"], rows=[["7"]]),
+    )
+    return answer(
+        question, known, client=FakeModel(cannot), model_id="m",
+        run_sql=lambda *a: QueryResult(["n"], [["7"]], 0), today=date(2026, 7, 30),
+        later=[later],
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("engine", ["ontop", "direct"])
+def test_every_path_s_answer_from_a_member_not_picked_is_asked_back(engine):
+    read_bravo = 'SELECT count(*) AS "n" FROM "dw"."bravo_user_mst"'
+    asked = _through_a_later_path(knowing(), "어제 NRU 알려줘", engine, read_bravo)
+    assert asked.status == "needs_clarification" and asked.rows == [] and asked.sql == ""
+    assert len(asked.clarification.options) == 3
+    [*_, unpicked] = asked.fallthrough
+    assert (unpicked.engine, unpicked.kind) == (engine, "family.unpicked")
+    assert "bravo_user_mst" in unpicked.sql  # what it would have answered, kept
+    # A member the question names is answered; so is the default, said.
+    named = _through_a_later_path(knowing(), "bravo NRU 알려줘", engine, read_bravo)
+    assert named.status == "answered" and named.rows == [["7"]]
+    read_alpha = read_bravo.replace("bravo", "alpha")
+    by_default = _through_a_later_path(knowing(default("alpha")), "어제 NRU", engine, read_alpha)
+    assert by_default.status == "answered"
+    assert "table.default_scope" in {n.code for n in by_default.notes}
+    # A member that is neither named nor the default, with a default set: asked back.
+    off_default = _through_a_later_path(knowing(default("alpha")), "어제 NRU", engine, read_bravo)
+    assert off_default.status == "needs_clarification"
+    # A figure per member, on purpose: answered.
+    both = f"{read_alpha} UNION ALL {read_bravo}"
+    assert _through_a_later_path(knowing(), "게임별 NRU", engine, both).status == "answered"

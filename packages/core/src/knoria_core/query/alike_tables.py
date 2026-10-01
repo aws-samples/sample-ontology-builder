@@ -191,3 +191,65 @@ def family_choice(
         )
         return spec, asked
     return spec, None
+
+
+def family_gate(
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    tables: set[str],
+    used_terms: list[str] | None = None,
+) -> tuple[Clarification | None, Note | None]:
+    """For an answer any path gave (QuerySpec, Ontop, SQL a model wrote), from the tables
+    its SQL read: the question to ask back when it read one member of a family that the
+    question did not pick (its words, a term it used or names) and that is not the
+    family's default; else the default's note when it read the default for a question
+    naming none. The one decision every path's answer passes, after its own."""
+    families = {t.id: f for f in table_families(snapshot.tables) for t in f}
+    words = (question or "").lower()
+    used = set(used_terms or [])
+    termed = {
+        ref.table
+        for term in snapshot.terms
+        if term.term in used
+        or any(w.lower() in words for w in [term.term, *term.synonyms] if w.strip())
+        for ref in term.refers
+        if ref.table
+    }
+    defaults = _defaults(snapshot)
+    shown = table_labels(snapshot)
+    said: Note | None = None
+    for table_id in sorted(tables):
+        family = families.get(table_id)
+        if family is None:
+            continue
+        ids = [t.id for t in family]
+        if sum(i in tables for i in ids) > 1:
+            continue  # several members on purpose
+        others = [i for i in ids if i != table_id]
+        if table_id in termed or _named(table_id, others, snapshot, words):
+            continue
+        picked_other = any(
+            i in termed or _named(i, [o for o in ids if o != i], snapshot, words) for i in others
+        )
+        if not picked_other and defaults.get(table_id, ("", ""))[0] == table_id:
+            said = note(
+                "table.default_scope",
+                table=shown[table_id],
+                others=", ".join(shown[o] for o in others),
+                term=defaults[table_id][1],
+            )
+            continue
+        return Clarification(
+            kind="choice",
+            term=shown[table_id],
+            question=f"어느 범위로 볼까요? {', '.join(shown[i] for i in ids)}",
+            options=[
+                Option(
+                    label=shown[i],
+                    description=f"{shown[i]}의 행으로 셉니다",
+                    refers=[TermRef(table=i)],
+                )
+                for i in ids
+            ],
+        ), None
+    return None, said
