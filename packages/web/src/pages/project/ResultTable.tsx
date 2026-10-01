@@ -1,8 +1,9 @@
 import { ArrowDownUp } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { spring } from '../../components/motion';
+import { useScrollEdges } from '../../components/useScrollEdges';
 import { cellText, figure, type ColumnFormat } from '../../lib/answer-columns';
 import type { Answer } from '../../lib/questions';
 import './result-table.css';
@@ -25,6 +26,7 @@ export type ShownRow = { cells: (string | null)[]; at: number };
  * `onSort`: given, each column can be sorted from its head, and the rows move there.
  */
 export function ResultTable({
+  className,
   answer,
   formats,
   rows,
@@ -34,6 +36,8 @@ export function ResultTable({
   sort,
   onSort,
 }: {
+  /** The host's own frame (how tall it may be). */
+  className: string;
   answer: Answer;
   formats: ColumnFormat[];
   rows?: ShownRow[];
@@ -62,66 +66,84 @@ export function ResultTable({
   );
   const moving = Boolean(onSort) && shown.length <= MOVING;
   const Row = moving ? motion.tr : 'tr';
+  const frame = useRef<HTMLDivElement>(null);
+  // Wider than its frame, the edge with more beyond it fades, so a cut column says so.
+  const more = useScrollEdges(frame);
   return (
-    <table className="result-table" data-grown={grown || undefined}>
-      <thead>
-        <tr>
-          {answer.columns.map((column, i) => (
-            <th
-              key={column}
-              data-numeric={formats[i].numeric || undefined}
-              aria-sort={sort?.at === i ? (sort.up ? 'ascending' : 'descending') : undefined}
-            >
-              {onSort ? (
-                <button
-                  type="button"
-                  aria-label={t('desk.sortBy', { column })}
-                  onClick={() => onSort(i)}
-                >
-                  {column}
-                  <ArrowDownUp size={11} aria-hidden="true" data-on={sort?.at === i || undefined} />
-                </button>
-              ) : (
-                <span>{column}</span>
-              )}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {shown.map(({ cells, at }, r) => (
-          <Row
-            key={at}
-            {...(moving ? { layout: 'position' as const, transition: spring.gentle } : {})}
-            style={{ ['--r' as string]: Math.min(r, 16) }}
-          >
-            {cells.map((value, i) => {
-              const format = formats[i];
-              const top = largest[i];
-              const share = top === null ? null : (figure(value, format) ?? 0) / top;
-              const text = cellText(value, format, full);
-              const every = full ? text : cellText(value, format, true);
-              return (
-                <td
-                  key={i}
-                  data-numeric={format.numeric || undefined}
-                  data-kind={format.kind}
-                  title={every !== text ? every : undefined}
-                >
-                  {text}
-                  {share !== null && (
-                    <span
-                      className="result-bar"
+    // Reachable by Tab and scrolled by the arrow keys, its bar hidden or not.
+    <div
+      ref={frame}
+      className={`result-scroll ${className}`}
+      tabIndex={0}
+      role="region"
+      aria-label={t('answer.table')}
+      data-more-left={more.left || undefined}
+      data-more-right={more.right || undefined}
+    >
+      <table className="result-table" data-grown={grown || undefined}>
+        <thead>
+          <tr>
+            {answer.columns.map((column, i) => (
+              <th
+                key={column}
+                data-numeric={formats[i].numeric || undefined}
+                aria-sort={sort?.at === i ? (sort.up ? 'ascending' : 'descending') : undefined}
+              >
+                {onSort ? (
+                  <button
+                    type="button"
+                    aria-label={t('desk.sortBy', { column })}
+                    onClick={() => onSort(i)}
+                  >
+                    {column}
+                    <ArrowDownUp
+                      size={11}
                       aria-hidden="true"
-                      style={{ ['--share' as string]: share.toFixed(4) }}
+                      data-on={sort?.at === i || undefined}
                     />
-                  )}
-                </td>
-              );
-            })}
-          </Row>
-        ))}
-      </tbody>
-    </table>
+                  </button>
+                ) : (
+                  <span>{column}</span>
+                )}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map(({ cells, at }, r) => (
+            <Row
+              key={at}
+              {...(moving ? { layout: 'position' as const, transition: spring.gentle } : {})}
+              style={{ ['--r' as string]: Math.min(r, 16) }}
+            >
+              {cells.map((value, i) => {
+                const format = formats[i];
+                const top = largest[i];
+                const share = top === null ? null : (figure(value, format) ?? 0) / top;
+                const text = cellText(value, format, full);
+                const every = full ? text : cellText(value, format, true);
+                return (
+                  <td
+                    key={i}
+                    data-numeric={format.numeric || undefined}
+                    data-kind={format.kind}
+                    title={every !== text ? every : undefined}
+                  >
+                    {text}
+                    {share !== null && (
+                      <span
+                        className="result-bar"
+                        aria-hidden="true"
+                        style={{ ['--share' as string]: share.toFixed(4) }}
+                      />
+                    )}
+                  </td>
+                );
+              })}
+            </Row>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }

@@ -184,20 +184,16 @@ function DataTab({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSna
                 : t('desk.rowsAll', { count: answer.rows.length })}
             </small>
           </div>
-          {/* Reachable by Tab and scrolled by the arrow keys, its bar hidden or not. */}
-          <div className="desk-table" tabIndex={0} role="region" aria-label={t('answer.table')}>
-            <ResultTable
-              answer={answer}
-              formats={formats}
-              rows={rows}
-              full
-              grown={grown}
-              sort={sort}
-              onSort={(at) =>
-                setSort((s) => (s?.at === at ? { at, up: !s.up } : { at, up: false }))
-              }
-            />
-          </div>
+          <ResultTable
+            className="desk-table"
+            answer={answer}
+            formats={formats}
+            rows={rows}
+            full
+            grown={grown}
+            sort={sort}
+            onSort={(at) => setSort((s) => (s?.at === at ? { at, up: !s.up } : { at, up: false }))}
+          />
         </>
       )}
       <div className="desk-actions">
