@@ -118,6 +118,25 @@ function CognitoSession({
   );
 }
 
+/**
+ * How the app signs in with Cognito. The sign-in begun (its state, kept while the person is
+ * at the hosted sign-in) lives in this tab's sessionStorage like the sign-in itself: left
+ * to the library it is localStorage, under the `oidc.` prefix clearKeptTokens removes at
+ * every load, so it was gone by the time the hosted sign-in came back and no new sign-in
+ * could finish ("No matching state found in storage").
+ */
+export const oidcSettings = (config: Extract<RuntimeConfig, { auth: 'cognito' }>) => ({
+  authority: `https://cognito-idp.${config.region}.amazonaws.com/${config.userPoolId}`,
+  client_id: config.clientId,
+  redirect_uri: `${window.location.origin}/`,
+  scope: 'openid email profile',
+  userStore: tokenStore(),
+  stateStore: tokenStore(),
+  // Cognito's discovery document does not name its revocation endpoint.
+  metadataSeed: { revocation_endpoint: `${config.cognitoDomain}/oauth2/revoke` },
+  revokeTokenTypes: ['refresh_token' as const],
+});
+
 export function AuthBoundary({ config, children }: { config: RuntimeConfig; children: ReactNode }) {
   if (config.auth === 'dev') {
     return (
@@ -126,14 +145,7 @@ export function AuthBoundary({ config, children }: { config: RuntimeConfig; chil
   }
   return (
     <AuthProvider
-      authority={`https://cognito-idp.${config.region}.amazonaws.com/${config.userPoolId}`}
-      client_id={config.clientId}
-      redirect_uri={`${window.location.origin}/`}
-      scope="openid email profile"
-      userStore={tokenStore()}
-      // Cognito's discovery document does not name its revocation endpoint.
-      metadataSeed={{ revocation_endpoint: `${config.cognitoDomain}/oauth2/revoke` }}
-      revokeTokenTypes={['refresh_token']}
+      {...oidcSettings(config)}
       // Back where the sign-in began; the router, made after this, reads that address.
       onSigninCallback={(user) => window.history.replaceState({}, '', returnTo(user?.state))}
     >
