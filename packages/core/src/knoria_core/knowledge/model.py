@@ -122,6 +122,21 @@ class PartitionLag(Persisted):
     rows: int
 
 
+class ScopeValue(Persisted):
+    """What a table's rows are of, measured: a value of another table's code column whose
+    entities it holds (a game's user master and the game code its users' payments
+    carry), its containment (the share of that value's entities this table holds), the
+    margin over the next table of its family, and the entities it was measured on
+    (knowledge/discriminator.py)."""
+
+    table: str
+    column: str
+    value: str
+    containment: float
+    margin: float
+    entities: int
+
+
 class TableKnowledge(Persisted):
     id: str  # database.table
     source_id: str
@@ -165,6 +180,9 @@ class TableKnowledge(Persisted):
     names: dict[str, str] = {}
     # A date column -> its measured distance from the dated partition (analysis/lag.py).
     partition_lag: dict[str, PartitionLag] = {}
+    # The code values of other tables its rows are of, as measured for its family (tables
+    # alike in structure, one per game): a term or condition naming the value picks it.
+    scope_values: list[ScopeValue] = []
     # What the last analysis could not count because the engine turned its query away
     # (athena QueryFailed.transient), each by why: "key", "unique_sets",
     # "partition_lag", "exclusion:<column>", "join:<join id>" (a join from this table).
