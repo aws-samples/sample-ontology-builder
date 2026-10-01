@@ -34,6 +34,11 @@ export default {
       'ナレッジが v{{base_version}} から v{{active_version}} に変わりました。何が変わるかを確認し直してから適用してください。',
     impactStale:
       '影響を確認した後にナレッジが v{{active_version}} に変わりました。もう一度確認してください。',
+    editInvalid: 'ソースで確認できない指標があるため適用しませんでした。{{problems}}',
+    verifyRetry:
+      'ソースが今は確認に応答できないため適用しませんでした。しばらくしてからもう一度適用してください。',
+    verifyTooMany:
+      '一度に確認できる指標は {{most}} 件までです({{edited}} 件)。分けて適用してください。',
   },
   job: {
     deadlinePassed:
