@@ -159,7 +159,9 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # a count or count_distinct, and a share whose groups add up several of its days, are
 # refused; a period of one day is one day.
 # D17 (O6, compiler/fields.py) A derived figure takes no filters, rows_in or window of its
-# own in phase 1 (they belong on the figure it derives from): refused.
+# own in phase 1 (they belong on the figure it derives from): refused. Its base's own
+# fields written again on it (the base's metric on its running total) are the same words
+# twice, read once (2026-10-02, 2 csv pins phase 1 answered right).
 # D19 (정의 표 rows_in.range) rows_in over a range of days: the other table's rows whose
 # `date` is from start_days (in) to end_days (out) days after the counted row's `of` (its
 # own date or a parent's it reaches N:1), every row of that table read; a row whose `of`
@@ -735,7 +737,13 @@ def resolve_measures(data: Data, spec: QuerySpec) -> list[Figure | DerivedFigure
     out: list[Figure | DerivedFigure] = []
     for i, m in enumerate(spec.measures):
         if m.derive is not None:
-            if m.metric or m.aggregation or m.period_shift or m.gap or m.between:
+            # D17: the base's own fields written again on it are the same words twice.
+            base = spec.measures[m.derive.of] if 0 <= m.derive.of < len(spec.measures) else None
+            fields = ("metric", "aggregation", "period_shift", "gap", "between")
+            if any(
+                getattr(m, f) and (base is None or getattr(base, f) != getattr(m, f))
+                for f in fields
+            ):
                 raise Undefined("derive.fields", "a derived figure with a metric or shift")
             out.append(DerivedFigure(i, m.label, m.derive))
             continue

@@ -162,7 +162,14 @@ def _unplanned(spec: QuerySpec) -> None:
         raise Unsupported("plan.unplanned", field="during")
     for m in spec.measures:
         if m.derive is not None:
-            extra = [name for name in _NOT_DERIVED if getattr(m, name)]
+            # The base's own fields written again on its derivation are the same words
+            # twice (2 pins, phase 1 = gold): read once; any other is a contradiction.
+            base = spec.measures[m.derive.of] if 0 <= m.derive.of < len(spec.measures) else None
+            extra = [
+                name
+                for name in _NOT_DERIVED
+                if getattr(m, name) and (base is None or getattr(base, name) != getattr(m, name))
+            ]
             if extra:
                 raise ResolveError("derive.fields", measure=m.label, fields=", ".join(extra))
             continue
