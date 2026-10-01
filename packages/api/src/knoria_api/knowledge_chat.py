@@ -17,7 +17,7 @@ from knoria_api.auth import CurrentPrincipal
 from knoria_api.change_store import ChangeRepository, ChangeSet, new_change_set
 from knoria_api.chat_store import ChatMessage, ChatProposal, ChatRepository, KnowledgeChat
 from knoria_api.knowledge import Knowledge
-from knoria_api.knowledge_changes import applied_once, decided, pending_set, written
+from knoria_api.knowledge_changes import _verify, applied_once, decided, pending_set, written
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.sources import Artifacts
 
@@ -177,7 +177,14 @@ def apply_proposal(
     # as an apply or a discard holds them (knowledge_changes.decided).
     with decided(changes, [*waiting, *withdrawn]) as claims:
         applied = (
-            applied_once(request.app.state.graph_loader, knowledge, artifacts, sets, principal.sub)
+            applied_once(
+                request.app.state.graph_loader,
+                knowledge,
+                artifacts,
+                sets,
+                principal.sub,
+                _verify(request, projects, project_id, principal.sub),
+            )
             if sets
             else []
         )

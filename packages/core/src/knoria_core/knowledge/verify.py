@@ -17,12 +17,14 @@ previous version's finding for it until the next analysis counts it.
 import re
 import threading
 from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 
+from pydantic import BaseModel, ConfigDict
 from sqlglot import exp
 
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.analysis.link import key_sql
+from knoria_core.analysis.unseen import unseen_values
 from knoria_core.knowledge.concepts import uniqueness_candidates
 from knoria_core.knowledge.edit import EditError, check_denominator, check_metric
 from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
@@ -475,3 +477,74 @@ def unverified_counts(snapshot: KnowledgeSnapshot, table_ids: set[str]) -> dict[
             kind = {"exclusion": "exclusions", "join": "joins"}.get(part.split(":")[0], part)
             counts[kind] = counts.get(kind, 0) + 1
     return {kind: n for kind, n in counts.items() if n}
+
+
+class EditVerdict(BaseModel):
+    """What verifying a person's edit found: the knowledge with each metric it added or
+    redefined verified, and those that are not (verify_edited)."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    snapshot: KnowledgeSnapshot
+    # Metric id -> its problems: what it computes is wrong (no edit applies).
+    invalid: dict[str, list[str]] = {}
+    # Metric id -> why it has no verdict: the engine turned it away for now (try again).
+    unverified: dict[str, str] = {}
+    # Metric ids whose verification did not end within the budget (try again).
+    unfinished: list[str] = []
+
+    @property
+    def verified(self) -> bool:
+        return not (self.invalid or self.unverified or self.unfinished)
+
+
+def edited_metrics(before: KnowledgeSnapshot, after: KnowledgeSnapshot) -> list[MetricKnowledge]:
+    """The metrics `after` holds that `before` does not, or computes otherwise: what a
+    person's edit gave the engine to run that no verification has seen."""
+    from knoria_core.knowledge.edit import computation
+
+    was = {m.id: computation(m) for m in before.metrics}
+    return [m for m in after.metrics if was.get(m.id) != computation(m)]
+
+
+def verify_edited(
+    before: KnowledgeSnapshot,
+    after: KnowledgeSnapshot,
+    query_for: Callable[[MetricKnowledge], Callable[[str], QueryResult]],
+    *,
+    budget_s: float,
+    workers: int = 6,
+) -> EditVerdict:
+    """Each metric a person's edit added or redefined, held to the bar an analysis's are
+    (the same checks: a value its conditions name that the column is not seen to hold,
+    unseen.unseen_values, counted again; its SQL planned, _verify), at most `workers` at
+    once and within `budget_s` for them all; one not done by then is unfinished, not
+    waited for. `query_for(metric)`: where its SQL runs."""
+    ruled = with_row_rules(after)
+    edited = edited_metrics(before, after)
+
+    def one(metric: MetricKnowledge) -> MetricKnowledge:
+        table = ruled.table(metric.table)
+        listed = {c.name: set(c.values) for c in table.columns if c.values}
+        seeded = metric.model_copy(
+            update={"problems": unseen_values(metric.filters, listed.get), "unverified": None}
+        )
+        return _verify(ruled, seeded, query_for(metric))
+
+    pool = ThreadPoolExecutor(max_workers=workers)
+    futures = {pool.submit(one, m): m for m in edited}
+    done, _ = wait(futures, timeout=budget_s)
+    pool.shutdown(wait=False, cancel_futures=True)
+    verified = {futures[f].id: f.result() for f in done}
+    unfinished = sorted(m.id for f, m in futures.items() if f not in done)
+    invalid = {
+        i: m.problems for i, m in verified.items() if m.status == "invalid" and not m.unverified
+    }
+    unverified = {i: m.unverified for i, m in verified.items() if m.unverified}
+    metrics = [verified.get(m.id, m) for m in after.metrics]
+    return EditVerdict(
+        snapshot=after.model_copy(update={"metrics": metrics}),
+        invalid=invalid,
+        unverified=unverified,
+        unfinished=unfinished,
+    )
