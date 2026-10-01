@@ -417,7 +417,11 @@ ROWS_SHOWN = 1000
 class Top(BaseModel):
     """The first n rows by the first measure: the highest, or the lowest."""
 
-    n: int = Field(ge=1, le=ROWS_SHOWN, description="질문이 말한 개수 (상위 5 → 5)")
+    n: int = Field(
+        ge=1,
+        le=ROWS_SHOWN,
+        description="보일 행 수, offset 뒤에서 센다 (상위 5 → 5, 3위~5위 → offset 2, n 3)",
+    )
     lowest: bool = Field(default=False, description="true: 가장 낮은 n개 (하위 n)")
 
 
@@ -510,7 +514,10 @@ class QuerySpec(BaseModel):
         "(순서는 정해져 있다: 시간 기준이면 시간 순, 아니면 첫 측정값이 큰 순)",
     )
     offset: int = Field(
-        default=0, ge=0, le=ROWS_SHOWN, description="앞에서 건너뛸 행 수 (두 번째로 높은 = 1)"
+        default=0,
+        ge=0,
+        le=ROWS_SHOWN,
+        description="앞에서 건너뛸 행 수 (두 번째로 높은 = 1, 3위~5위 → 2). 보일 행 수는 top의 n",
     )
 
     @property
