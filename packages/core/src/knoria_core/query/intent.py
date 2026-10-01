@@ -188,6 +188,11 @@ Rules:
   `parts` as a question that reads alone, carrying the question's period, subjects and
   conditions in the question's own words. Figures of one shape (the same breakdown, the
   same period, a ratio of two) are one spec, never parts.
+- Terse asks joined by "&", " / " or ";" are read the same way, however short: when
+  each side names its own figure with its own period or breakdown ("7월 15일 전후 3일
+  매출 & 채널별 매출": a before-and-after, and a breakdown by channel on the date), they
+  are parts, never merged into one table of both. Two figures of one breakdown and one
+  period joined so ("채널별 매출 & 주문 건수") are one spec.
 - If the question cannot be answered from this catalog for another reason, set
   answerable=false and explain in Korean what is missing. When the data is there but
   these fields cannot say the calculation, name its shape in `unsupported` in a few
