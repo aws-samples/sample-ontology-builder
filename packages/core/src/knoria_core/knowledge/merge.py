@@ -100,13 +100,8 @@ def replace_source(
                 update={
                     "proposed": new if differs else None,
                     "proposed_by": run if differs else None,
-                    # What its number is in time, as this analysis measured it, when it
-                    # measured the published definition itself.
-                    **(
-                        {"time_semantics": new.time_semantics}
-                        if new is not None and not differs and new.time_semantics is not None
-                        else {}
-                    ),
+                    # What this analysis measured of the published definition itself.
+                    **(measured(new) if new is not None and not differs else {}),
                 }
             )
         )
@@ -307,6 +302,15 @@ def _keep_names(published: list[Concept], fresh: list[Concept]) -> list[Concept]
     return kept
 
 
+def measured(newer: MetricKnowledge) -> dict[str, object]:
+    """What an analysis measured of a metric, for the published one of the same definition
+    it is kept as: under its own id or folded into the published one under another name
+    (_fold), the newer measurement wins where it has one. The other fields of a published
+    metric are its words or a person's (its names, its caveats), or checked again after
+    the merge (its status: verify.verify_changed)."""
+    return {"time_semantics": newer.time_semantics} if newer.time_semantics is not None else {}
+
+
 def _definition(metric: MetricKnowledge | MetricComputation) -> tuple:
     filters = sorted((f.column, f.op, str(f.value)) for f in metric.filters)
     return (
@@ -358,7 +362,11 @@ def _fold(
         folded[metric.id] = kept[at].id
         names = [metric.label, *metric.synonyms]
         synonyms = [*kept[at].synonyms, *(n for n in names if n != kept[at].label)]
-        kept[at] = kept[at].model_copy(update={"synonyms": list(dict.fromkeys(synonyms))})
+        # The folded one is the newer analysis's (the published come first): what it
+        # measured of this definition is kept, as under one id.
+        kept[at] = kept[at].model_copy(
+            update={"synonyms": list(dict.fromkeys(synonyms)), **measured(metric)}
+        )
     return kept, folded
 
 
