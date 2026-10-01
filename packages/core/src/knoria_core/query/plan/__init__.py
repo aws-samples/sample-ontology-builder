@@ -15,6 +15,7 @@ from typing import Any
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.code_values import ValueUnchecked, unchecked_values
 from knoria_core.query.notes import Note, note
+from knoria_core.query.over_columns import OverColumnMisnamed, misnamed_over_columns
 from knoria_core.query.plan.bound import BoundSpec
 from knoria_core.query.plan.check import (
     check_i11,
@@ -115,8 +116,9 @@ def compile_plan(
     partition of each table (of the table when it has none), the profiles', which the
     reads are estimated with and refused over `budget_bytes` (I15)."""
     try:
+        misnamed_over_columns(spec)
         unnamed = unchecked_values(snapshot, spec, question)
-    except ValueUnchecked as error:
+    except (ValueUnchecked, OverColumnMisnamed) as error:
         raise ResolveError(error.code, **error.params) from error
     bound = resolve(snapshot, spec, today=today_is or today(), question=question)
     if bound.steps:

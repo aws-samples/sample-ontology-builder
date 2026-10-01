@@ -32,6 +32,7 @@ from knoria_core.query.compiler.over import over_query
 from knoria_core.query.compiler.post import needs_post, post_query
 from knoria_core.query.compiler.result import Compiled, CompileError, refused_value
 from knoria_core.query.compiler.single import OneTable
+from knoria_core.query.over_columns import OverColumnMisnamed, misnamed_over_columns
 from knoria_core.query.spec import QuerySpec
 from knoria_core.sqltree import Names, render
 
@@ -44,6 +45,11 @@ def compile_spec(
     """`question`: the words asked, which check a value a condition compares a named
     code with when they say it (code_values.py); none, only the knowledge does."""
     refuse_left_out(spec)
+    try:
+        misnamed_over_columns(spec)
+    except OverColumnMisnamed as error:
+        # A query over another names the inner rows' columns: the right form, said.
+        raise CompileError(f"[{error.code}] {error}") from error
     refuse_unknown_tables(snapshot, spec)
     try:
         unnamed = unchecked_values(snapshot, spec, question)
