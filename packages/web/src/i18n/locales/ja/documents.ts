@@ -9,6 +9,16 @@ export default {
     publish: 'ナレッジへの反映',
     done: '完了',
   },
+  working: {
+    first: '分析中',
+    again: '再分析中',
+    elapsed: '経過 {{time}}',
+    pieces: '断片 {{done}} / {{count}} 読了',
+    keptNote: '新しい分析が終わるまで、前の分析がそのまま使われます。閉じても分析は続きます。',
+    firstNote: '分析が終わると、原文と分析結果がここに表示されます。閉じても分析は続きます。',
+    showPrevious: '前の分析を見る',
+    hidePrevious: '前の分析をたたむ',
+  },
   progress: {
     working: '分析中',
     failed: '分析失敗',

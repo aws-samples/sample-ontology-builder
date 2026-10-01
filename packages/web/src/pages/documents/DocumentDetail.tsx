@@ -16,7 +16,6 @@ import {
   type DocumentAnalysis,
   type DocumentEntity,
   type DocumentRecord,
-  type DocumentStage,
   type Evidence,
 } from '../../lib/documents';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
@@ -24,6 +23,7 @@ import { DraftProvider, PendingChanges } from '../source/KnowledgeEditor';
 import { useKnowledge } from '../source/KnowledgeView';
 import { useSteward } from '../project/StewardDock';
 import { DocumentViewer, type Mark } from './DocumentViewer';
+import { DocumentWorking } from './DocumentWorking';
 import { jobError } from '../../lib/jobs';
 import { keys } from '../../lib/query-keys';
 import { panelId, TabList, tabId } from '../../components/Tabs';
@@ -31,8 +31,6 @@ import { panelId, TabList, tabId } from '../../components/Tabs';
 type Tab = 'summary' | 'entities' | 'relations' | 'statements' | 'proposals';
 /** What is chosen on the right; its words light up on the left. */
 type Chosen = { kind: 'entity' | 'relation' | 'statement' | 'proposal'; id: string } | null;
-
-const STAGES: DocumentStage[] = ['prepare', 'extract', 'resolve', 'publish'];
 
 const STATEMENT = {
   definition: 'statement.definition',
@@ -140,6 +138,8 @@ export function DocumentDetail({
   const [chosen, setChosen] = useState<Chosen>(null);
   const openSteward = useSteward();
   const [confirming, setConfirming] = useState(false);
+  // While it is analysed, the analysis before is put away, until asked for.
+  const [showPrevious, setShowPrevious] = useState(false);
   const doc = useQuery({
     queryKey: keys.document(projectId, documentId),
     queryFn: async () => asRead(await documentsApi.get(projectId, documentId)),
@@ -286,22 +286,13 @@ export function DocumentDetail({
       </header>
 
       {working && (
-        <ol className="document-stages" aria-label={t('detail.stages')}>
-          {STAGES.map((stage) => {
-            const at = STAGES.indexOf(d.stage ?? 'prepare');
-            const here = STAGES.indexOf(stage);
-            return (
-              <li key={stage} data-state={here < at ? 'done' : here === at ? 'now' : 'next'}>
-                {stageLabel(stage)}
-                {stage === 'extract' && here === at && d.segments > 0 && (
-                  <small>
-                    {d.extracted}/{d.segments}
-                  </small>
-                )}
-              </li>
-            );
-          })}
-        </ol>
+        // Where its results would be, while it is analysed: how far it has come.
+        <DocumentWorking
+          doc={d}
+          previous={analysed}
+          showingPrevious={showPrevious}
+          onShowPrevious={() => setShowPrevious((v) => !v)}
+        />
       )}
       {d.status === 'failed' && (
         <div className="document-failed" role="alert">
@@ -318,7 +309,7 @@ export function DocumentDetail({
           <span>{t('detail.legacyBody')}</span>
         </div>
       )}
-      {analysis.data && outline.data && at !== null && (
+      {(!working || showPrevious) && analysis.data && outline.data && at !== null && (
         <div className="document-body">
           <DocumentViewer
             projectId={projectId}

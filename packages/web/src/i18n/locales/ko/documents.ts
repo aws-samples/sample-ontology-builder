@@ -6,6 +6,17 @@ export default {
     publish: '지식에 적용',
     done: '완료',
   },
+  working: {
+    first: '분석하는 중',
+    again: '다시 분석하는 중',
+    elapsed: '경과 {{time}}',
+    pieces: '조각 {{done}} / {{count}} 읽음',
+    keptNote: '새 분석이 끝날 때까지 이전 분석이 그대로 쓰입니다. 화면을 닫아도 분석은 계속됩니다.',
+    firstNote:
+      '분석이 끝나면 원문과 분석 결과가 여기에 나타납니다. 화면을 닫아도 분석은 계속됩니다.',
+    showPrevious: '이전 분석 보기',
+    hidePrevious: '이전 분석 접기',
+  },
   progress: {
     working: '분석 중',
     failed: '분석 실패',
