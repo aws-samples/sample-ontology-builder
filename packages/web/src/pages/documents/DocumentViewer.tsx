@@ -13,6 +13,7 @@ import {
 } from '../../lib/documents';
 import { marked, SourceText } from './SourceText';
 import { keys } from '../../lib/query-keys';
+import { scrollMotion } from '../../components/motion';
 
 /** A span of a segment's text to mark, and what picking it opens. */
 export type Mark = { evidence: Evidence; id: string; active: boolean };
@@ -197,7 +198,7 @@ export function DocumentViewer({
     const found =
       root.current?.querySelector('.segment-box[data-first="true"]') ??
       root.current?.querySelector('mark[data-first="true"]');
-    found?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    found?.scrollIntoView({ block: 'center', behavior: scrollMotion() });
   }, [target, segment]);
   const litWithoutBox = own.some((m) => m.active && !m.evidence.box);
 

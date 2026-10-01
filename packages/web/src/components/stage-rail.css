@@ -1,0 +1,185 @@
+/* Something on its way through its stages (StageRail.tsx): a question, a document */
+.rail {
+  --rail-left: 96px;
+  --rail-right: 30px;
+  display: grid;
+  gap: 10px;
+  padding: 6px 2px 2px;
+}
+
+.rail:not([data-badge]) {
+  --rail-left: 30px;
+}
+
+.rail-track {
+  position: relative;
+  height: 46px;
+}
+
+/* The path taking the question, riding at the front of the rail. */
+.rail-path {
+  position: absolute;
+  top: 6px;
+  left: 0;
+  padding: 2px 9px;
+  border: 1px solid rgb(87 196 216 / 45%);
+  border-radius: var(--radius-pill);
+  background: rgb(87 196 216 / 12%);
+  color: var(--link);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  box-shadow: 0 0 14px rgb(87 196 216 / 25%);
+}
+
+.rail-path[data-path='ontop'] {
+  border-color: rgb(144 133 233 / 55%);
+  background: rgb(144 133 233 / 14%);
+  box-shadow: 0 0 14px rgb(144 133 233 / 25%);
+}
+
+.rail-path[data-path='direct'] {
+  border-color: var(--warning-border);
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+  box-shadow: none;
+}
+
+.rail-line {
+  position: absolute;
+  top: 16px;
+  right: var(--rail-right);
+  left: var(--rail-left);
+  height: 2px;
+  border-radius: 1px;
+  background: rgb(var(--glass-edge-rgb) / 12%);
+}
+
+/* The light along the rail (StageRail's rail-lit): its width is moved by motion. */
+.rail-lit {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 100%;
+  border-radius: 1px;
+  background: linear-gradient(90deg, rgb(87 196 216 / 70%), rgb(217 243 246 / 95%));
+  box-shadow: 0 0 10px rgb(87 196 216 / 30%);
+}
+
+.rail-lit::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: -5px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgb(217 243 246 / 95%), rgb(87 196 216 / 0%) 70%);
+  transform: translateY(-50%);
+  animation: rail-tip 1.8s ease-in-out infinite;
+}
+
+.rail[data-last] .rail-lit::after {
+  display: none;
+}
+
+@keyframes rail-tip {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.rail-stations {
+  position: absolute;
+  top: 8px;
+  right: var(--rail-right);
+  left: var(--rail-left);
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rail-stations li {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  width: 0;
+}
+
+.rail-stations small {
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  white-space: nowrap;
+}
+
+.rail-node {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  border: 2px solid rgb(var(--glass-edge-rgb) / 22%);
+  border-radius: 50%;
+  background-color: rgb(var(--glass-rgb));
+  /* Lit when the light, reaching it in about half a second, arrives. */
+  transition:
+    border-color var(--dur-base) var(--ease-out) 380ms,
+    background-color var(--dur-base) var(--ease-out) 380ms,
+    box-shadow var(--dur-base) var(--ease-out) 380ms;
+}
+
+.rail-stations [data-state='done'] .rail-node {
+  border-color: rgb(87 196 216);
+  background-color: rgb(170 230 240);
+  box-shadow:
+    inset 0 0 0 2px rgb(87 196 216),
+    0 0 12px rgb(87 196 216 / 60%);
+}
+
+.rail-stations [data-state='now'] .rail-node {
+  border-color: rgb(87 196 216);
+  box-shadow:
+    0 0 0 4px rgb(87 196 216 / 14%),
+    0 0 18px rgb(87 196 216 / 60%);
+}
+
+.rail-stations [data-state='now'] .rail-node::after {
+  content: '';
+  position: absolute;
+  inset: -7px;
+  border: 1px solid rgb(87 196 216 / 60%);
+  border-radius: 50%;
+  animation: rail-ping 1.6s var(--ease-out) 420ms infinite;
+}
+
+.rail-stations [data-state='now'] small {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+@keyframes rail-ping {
+  from {
+    opacity: 1;
+    transform: scale(0.7);
+  }
+
+  to {
+    opacity: 0;
+    transform: scale(1.6);
+  }
+}
+
+.rail-said {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  color: var(--ink);
+  font-size: var(--text-sm);
+}
+
+.rail-seconds {
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+}

@@ -17,6 +17,8 @@ export type DocumentRecord = {
   uploaded_at: string;
   status: DocumentStatus;
   stage: DocumentStage | null;
+  /** When its analysis last started. */
+  started_at?: string | null;
   segments: number;
   extracted: number;
   analysis_version: number | null;

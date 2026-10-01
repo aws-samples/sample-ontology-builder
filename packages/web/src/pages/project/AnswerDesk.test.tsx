@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
@@ -50,6 +50,27 @@ const question = {
     knowledge_version: 4,
     elapsed_ms: {},
     scanned_bytes: 0,
+    // What the engine read, as recorded with the answer.
+    read: {
+      knowledge_version: 4,
+      tables: [{ id: 'dw.purchases', label: '구매' }],
+      joins: [],
+      joins_complete: true,
+      rules: [
+        {
+          how: 'excluded',
+          table: 'dw.purchases',
+          table_label: '구매',
+          column: 'test_yn',
+          column_label: '테스트 여부',
+          value: 'Y',
+        },
+      ],
+      periods: [
+        { table: 'dw.purchases', key: 'day', start: '2026-07-01', end: '2026-07-31', how: '' },
+      ],
+      filters: [],
+    },
   },
 } as unknown as Question;
 
@@ -63,6 +84,8 @@ test('an answer on the desk sorts, suggests what to ask next from the knowledge,
       onPick={() => {}}
       onAsk={asked}
       onOpenKnowledge={() => {}}
+      open
+      onClose={() => {}}
     />,
   );
   const cells = () =>
@@ -81,37 +104,61 @@ test('an answer on the desk sorts, suggests what to ask next from the knowledge,
 
   await userEvent.click(screen.getByRole('tab', { name: '근거' }));
   expect(screen.getByText('구매')).toBeInTheDocument();
-  expect(screen.getByText('테스트 여부 = Y')).toBeInTheDocument();
+  expect(screen.getByText('구매 · 테스트 여부 = Y')).toBeInTheDocument();
 });
 
-test("the desk is not there until an answer's data is on its way, and then says only that", () => {
+test('the desk is there only when opened, takes the focus, and gives it back when put away', async () => {
+  const opener = document.createElement('button');
+  document.body.append(opener);
+  opener.focus();
+  const closed = vi.fn();
   const props = {
-    answered: [],
-    picked: undefined,
+    answered: [question],
+    picked: question,
     snapshot,
     onPick: () => {},
     onAsk: () => {},
     onOpenKnowledge: () => {},
+    onClose: closed,
   };
-  const { rerender } = render(<AnswerDesk {...props} />);
+  const { rerender } = render(<AnswerDesk {...props} open={false} />);
   expect(screen.queryByRole('complementary')).toBeNull();
-  rerender(<AnswerDesk {...props} waiting />);
-  expect(screen.getByRole('status')).toHaveTextContent('답을 가져오는 중');
+  rerender(<AnswerDesk {...props} open />);
+  const desk = screen.getByRole('complementary', { name: '결과' });
+  expect(within(desk).getByRole('heading', { name: '채널별 매출' })).toHaveFocus();
+  await userEvent.keyboard('{Escape}');
+  expect(closed).toHaveBeenCalledTimes(1);
+  rerender(<AnswerDesk {...props} open={false} />);
+  expect(opener).toHaveFocus();
+  opener.remove();
 });
 
-test('the answer just asked for comes onto the desk by its data, marked as just come', async () => {
-  const props = { snapshot, onPick: () => {}, onAsk: () => {}, onOpenKnowledge: () => {} };
-  const next = { ...question, id: 'q2', question: '국가별 매출' } as Question;
-  const { rerender } = render(<AnswerDesk {...props} answered={[question]} picked={question} />);
-  await userEvent.click(screen.getByRole('tab', { name: '이어서' }));
-
-  rerender(<AnswerDesk {...props} answered={[question, next]} picked={next} arrived />);
-  const desk = screen.getByRole('complementary');
-  expect(desk).toHaveAttribute('data-arrived');
-  expect(within(desk).getByRole('tab', { name: '데이터' })).toHaveAttribute(
-    'aria-selected',
-    'true',
+test("the desk's tabs are one Tab stop, the arrows move between them, and each names its panel", async () => {
+  render(
+    <AnswerDesk
+      answered={[question]}
+      picked={question}
+      snapshot={snapshot}
+      onPick={() => {}}
+      onAsk={() => {}}
+      onOpenKnowledge={() => {}}
+      open
+      onClose={() => {}}
+    />,
   );
+  const tabs = screen.getAllByRole('tab');
+  // Its data, then what it was counted from, then what to ask next.
+  expect(tabs.map((t) => t.textContent)).toEqual(['데이터', '근거', '이어서']);
+  expect(tabs.map((t) => t.tabIndex)).toEqual([0, -1, -1]);
+  tabs[0].focus();
+  await userEvent.keyboard('{ArrowRight}');
+  expect(tabs[1]).toHaveFocus();
+  expect(tabs[1]).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', tabs[1].id);
+  await userEvent.keyboard('{End}');
+  expect(tabs[2]).toHaveAttribute('aria-selected', 'true');
+  await userEvent.keyboard('{ArrowRight}');
+  expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
 });
 
 test('the desk writes keys as they came, sorts them as words, and exports what no spreadsheet runs', async () => {
@@ -152,6 +199,8 @@ test('the desk writes keys as they came, sorts them as words, and exports what n
       onPick={() => {}}
       onAsk={() => {}}
       onOpenKnowledge={() => {}}
+      open
+      onClose={() => {}}
     />,
   );
   const table = screen.getByRole('table');
@@ -198,6 +247,8 @@ test('copying the SQL says it was copied only once it was, and says so when it w
       onPick={() => {}}
       onAsk={() => {}}
       onOpenKnowledge={() => {}}
+      open
+      onClose={() => {}}
     />,
   );
   await userEvent.click(screen.getByRole('button', { name: 'SQL 복사' }));
@@ -207,34 +258,113 @@ test('copying the SQL says it was copied only once it was, and says so when it w
   expect(writeText).toHaveBeenCalledTimes(2);
 });
 
-test('the desk is worked by the keys: its answers and its views are tabs, its table a stop', async () => {
-  const picked = vi.fn();
-  const next = { ...question, id: 'q2', question: '국가별 매출' } as Question;
+test('the basis is one strand from what was asked to what came out, only the steps the answer has', async () => {
   render(
     <AnswerDesk
-      answered={[question, next]}
-      picked={next}
+      answered={[question]}
+      picked={question}
       snapshot={snapshot}
-      onPick={picked}
+      onPick={() => {}}
       onAsk={() => {}}
       onOpenKnowledge={() => {}}
+      open
+      onClose={() => {}}
     />,
   );
-  const shelf = screen.getByRole('tablist', { name: '이 대화의 결과' });
-  const views = screen.getByRole('tablist', { name: '국가별 매출' });
-  // The answer shown is the shelf's one stop, and names the panel it shows.
-  const now = within(shelf).getByRole('tab', { name: '국가별 매출' });
-  expect(now).toHaveAttribute('tabindex', '0');
-  expect(screen.getByRole('tabpanel', { name: '국가별 매출' })).toContainElement(views);
-  now.focus();
-  await userEvent.keyboard('{ArrowLeft}');
-  expect(picked).toHaveBeenCalledWith('q1');
-
-  const data = within(views).getByRole('tab', { name: '데이터' });
-  data.focus();
-  await userEvent.keyboard('{End}');
-  expect(within(views).getByRole('tab', { name: '근거' })).toHaveFocus();
-  expect(screen.getByRole('tabpanel', { name: '근거' })).toHaveTextContent('구매');
-  await userEvent.keyboard('{Home}');
+  // Its table scrolls, so it is a stop of its own.
   expect(screen.getByRole('region', { name: '결과 표' })).toHaveAttribute('tabindex', '0');
+  await userEvent.click(screen.getByRole('tab', { name: '근거' }));
+  const strand = screen.getByRole('list', { name: '이 답이 나온 길' });
+  const steps = within(strand)
+    .getAllByRole('listitem')
+    .map((li) => li.querySelector('.desk-strand-title')?.textContent);
+  expect(steps).toEqual(['지표', '테이블', '빼고 센 것', '기간', '기준', '결과']);
+  expect(within(strand).getByText('3행 × 2열')).toBeInTheDocument();
+  expect(screen.getByText('검증된 경로 · QuerySpec')).toBeInTheDocument();
+});
+
+test('an answer with no record of what it read says so, and guesses nothing', async () => {
+  const unrecorded = {
+    ...question,
+    answer: { ...question.answer!, read: null },
+  } as Question;
+  render(
+    <AnswerDesk
+      answered={[unrecorded]}
+      picked={unrecorded}
+      snapshot={snapshot}
+      onPick={() => {}}
+      onAsk={() => {}}
+      onOpenKnowledge={() => {}}
+      open
+      onClose={() => {}}
+    />,
+  );
+  await userEvent.click(screen.getByRole('tab', { name: '근거' }));
+  expect(screen.getByText(/근거 기록 없음/)).toBeInTheDocument();
+  const strand = screen.getByRole('list', { name: '이 답이 나온 길' });
+  const steps = within(strand)
+    .getAllByRole('listitem')
+    .map((li) => li.querySelector('.desk-strand-title')?.textContent);
+  // Only how the question was read: no tables, rules or period worked out again.
+  expect(steps).toEqual(['지표', '기준', '결과']);
+});
+
+const deskWith = (columns: string[], rows: (string | null)[][], measures?: string[]) => {
+  const answer = question.answer!;
+  const spec = measures
+    ? {
+        ...answer.spec!,
+        dimensions: [],
+        measures: measures.map((label) => ({ metric: null, label, divide_by: null })),
+      }
+    : answer.spec;
+  const asked = { ...question, answer: { ...answer, columns, rows, spec } } as Question;
+  render(
+    <AnswerDesk
+      answered={[asked]}
+      picked={asked}
+      snapshot={snapshot}
+      onPick={() => {}}
+      onAsk={() => {}}
+      onOpenKnowledge={() => {}}
+      open
+      onClose={() => {}}
+    />,
+  );
+};
+
+test('one row of figures is said as figures, each with its name, not as a table to sort', () => {
+  deskWith(['매출', '결제 유저 수'], [['93622443', '2343']], ['매출', '결제 유저 수']);
+  expect(screen.queryByRole('table')).toBeNull();
+  expect(screen.queryByRole('searchbox')).toBeNull();
+  expect(screen.queryByLabelText('값으로 찾기')).toBeNull();
+  const terms = screen.getAllByRole('term').map((d) => d.textContent);
+  const values = screen.getAllByRole('definition').map((d) => d.textContent);
+  expect(terms).toEqual(['매출', '결제 유저 수']);
+  expect(values[0]).toContain('93,622,443');
+  expect(values[1]).toContain('2,343');
+});
+
+test('a few rows are not offered a search; many are, and its figures are drawn as shares', async () => {
+  deskWith(
+    ['채널', '매출'],
+    [
+      ['ads', '10'],
+      ['organic', '200'],
+    ],
+  );
+  expect(screen.queryByLabelText('값으로 찾기')).toBeNull();
+  expect(screen.getByText('2행')).toBeInTheDocument();
+  const bars = document.querySelectorAll<HTMLElement>('.desk-bar');
+  expect([...bars].map((b) => b.style.getPropertyValue('--share'))).toEqual(['0.0500', '1.0000']);
+  expect([...bars].every((b) => b.getAttribute('aria-hidden') === 'true')).toBe(true);
+  cleanup();
+
+  deskWith(
+    ['채널', '매출'],
+    Array.from({ length: 12 }, (_, i) => [`c${i}`, String(i)]),
+  );
+  await userEvent.type(screen.getByLabelText('값으로 찾기'), 'c1');
+  expect(screen.getByText('3 / 12행')).toBeInTheDocument();
 });

@@ -91,6 +91,8 @@ export type Answer = {
   knowledge_version: number;
   elapsed_ms: Record<string, number>;
   scanned_bytes: number;
+  /** What the engine read for it, recorded with it; none for an answer from before that. */
+  read?: import('./answer-basis').AnswerRead | null;
 };
 
 export type Engine = 'queryspec' | 'ontop' | 'direct';

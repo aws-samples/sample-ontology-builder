@@ -402,19 +402,68 @@ function changeKey(change: Change): string {
   }
 }
 
-/** Waiting change sets that say something another waiting set also says. */
-export function overlapping(pending: ChangeSet[]): ChangeSet[] {
-  const seen = new Map<string, Set<string>>();
+/** What two or more waiting change sets each say about one thing. */
+export type Overlap = {
+  /** The thing, as `kind:id` (a column, a metric, a term …). */
+  key: string;
+  /** Each set's change about it, in the order the sets wait. */
+  entries: { set: ChangeSet; change: Change }[];
+  /** Whether they all say the same. */
+  same: boolean;
+};
+
+/** The things more than one waiting change set says something about. */
+export function overlapGroups(pending: ChangeSet[]): Overlap[] {
+  const about = new Map<string, { set: ChangeSet; change: Change }[]>();
   for (const set of pending) {
     for (const change of set.changes) {
       const key = changeKey(change);
-      seen.set(key, (seen.get(key) ?? new Set()).add(set.id));
+      about.set(key, [...(about.get(key) ?? []), { set, change }]);
     }
   }
-  const shared = new Set(
-    [...seen.values()].filter((ids) => ids.size > 1).flatMap((ids) => [...ids]),
-  );
+  return [...about]
+    .filter(([, entries]) => new Set(entries.map((e) => e.set.id)).size > 1)
+    .map(([key, entries]) => ({
+      key,
+      entries,
+      same: entries.every((e) => JSON.stringify(e.change) === JSON.stringify(entries[0].change)),
+    }));
+}
+
+/** Waiting change sets that say something another waiting set also says. */
+export function overlapping(pending: ChangeSet[]): ChangeSet[] {
+  const shared = new Set(overlapGroups(pending).flatMap((o) => o.entries.map((e) => e.set.id)));
   return pending.filter((set) => shared.has(set.id));
+}
+
+/** The thing an overlap is about, in words: its kind and its name in the knowledge. */
+export function overlapSubject(key: string, snapshot: KnowledgeSnapshot): string {
+  const at = key.indexOf(':');
+  const kind = key.slice(0, at);
+  const id = key.slice(at + 1);
+  const table = (tableId: string) => {
+    const found = snapshot.tables.find((t) => t.id === tableId);
+    return found ? tableTitle(found) : tableId;
+  };
+  const name = (() => {
+    switch (kind) {
+      case 'column': {
+        const dot = id.lastIndexOf('.');
+        const tableId = id.slice(0, dot);
+        const found = snapshot.tables.find((t) => t.id === tableId);
+        return `${table(tableId)} · ${columnName(found, id.slice(dot + 1))}`;
+      }
+      case 'metric':
+        return snapshot.metrics.find((m) => m.id === id)?.label ?? id;
+      case 'table':
+        return table(id);
+      case 'concept':
+        return snapshot.concepts?.find((c) => c.name === id)?.label ?? id;
+      default:
+        return id;
+    }
+  })();
+  return `${i18n.t(`knowledge:impact.kind.${kind as Reached['kind']}`, { defaultValue: kind })} ${name}`;
 }
 
 export const knowledgeApi = {
@@ -757,6 +806,151 @@ export function proposalsOf(tables: TableKnowledge[], metrics: MetricKnowledge[]
         .map((column) => ({ kind: 'exclusion_scope' as const, table, column })),
     ),
   ];
+}
+
+/** One proposal, the same wherever it is shown or pointed at. */
+export function proposalKey(proposal: Proposal): string {
+  return proposal.kind === 'metric'
+    ? `metric:${proposal.metric.id}`
+    : `${proposal.kind}:${proposal.table.id}.${proposal.column.name}`;
+}
+
+/** The table a proposal is about. */
+export function proposalTable(proposal: Proposal): string {
+  return proposal.kind === 'metric' ? proposal.metric.table : proposal.table.id;
+}
+
+/**
+ * The two answers a person can give a proposal, as the change each queues: taking it, and
+ * keeping what is in force (for whom a rule is about: the other of the two).
+ */
+export function proposalChoices(proposal: Proposal): { accept: Change; reject: Change } {
+  switch (proposal.kind) {
+    case 'metric':
+      return {
+        accept: { kind: 'proposal.accept', metric: proposal.metric.id },
+        reject: { kind: 'proposal.reject', metric: proposal.metric.id },
+      };
+    case 'exclusion': {
+      const { table, column } = proposal;
+      return {
+        accept: {
+          kind: 'exclusion.set',
+          table: table.id,
+          column: column.name,
+          value: column.proposed_exclusion ?? null,
+          ...(column.proposed_exclusion_scope ? { scope: column.proposed_exclusion_scope } : {}),
+        },
+        reject: { kind: 'exclusion.reject', table: table.id, column: column.name },
+      };
+    }
+    case 'no_value': {
+      const { table, column } = proposal;
+      const value = column.proposed_no_value_marker ?? '';
+      return {
+        accept: {
+          kind: 'column.update',
+          table: table.id,
+          column: column.name,
+          no_value_marker: value,
+        },
+        reject: {
+          kind: 'column.update',
+          table: table.id,
+          column: column.name,
+          declined_no_value_marker: value,
+        },
+      };
+    }
+    case 'exclusion_scope': {
+      const { table, column } = proposal;
+      const proposed = column.proposed_exclusion_scope ?? 'row';
+      const decide = (scope: ExclusionScope): Change => ({
+        kind: 'exclusion.set',
+        table: table.id,
+        column: column.name,
+        value: column.excludes_rows_when ?? null,
+        scope,
+      });
+      return { accept: decide(proposed), reject: decide(proposed === 'entity' ? 'row' : 'entity') };
+    }
+  }
+}
+
+const sameChange = (a: Change, b: Change) => JSON.stringify(a) === JSON.stringify(b);
+
+/** How a proposal has been answered in a draft: taken, kept as it is, or not yet. */
+export function proposalAnswer(
+  proposal: Proposal,
+  draft: readonly Change[],
+): 'accept' | 'reject' | null {
+  const { accept, reject } = proposalChoices(proposal);
+  if (draft.some((c) => sameChange(c, accept))) return 'accept';
+  if (draft.some((c) => sameChange(c, reject))) return 'reject';
+  return null;
+}
+
+/** What a change is, in four families a reviewer tells apart at a glance. */
+export type ChangeFamily = 'word' | 'metric' | 'rule' | 'shape';
+
+export function changeFamily(change: Change): ChangeFamily {
+  if (change.kind.startsWith('term.')) return 'word';
+  if (change.kind.startsWith('metric.') || change.kind.startsWith('proposal.')) return 'metric';
+  if (
+    change.kind.startsWith('exclusion.') ||
+    (change.kind === 'column.update' &&
+      (change.no_value_marker !== undefined || change.declined_no_value_marker !== undefined))
+  )
+    return 'rule';
+  return 'shape';
+}
+
+/**
+ * The tables a change reaches in the knowledge in force: the ones it names, the table of a
+ * metric, the tables a term refers to, the ends of a join, a concept's bindings.
+ */
+export function changeTables(change: Change, snapshot: KnowledgeSnapshot): string[] {
+  const ofMetric = (id: string) => snapshot.metrics.filter((m) => m.id === id).map((m) => m.table);
+  const ofConcept = (name: string) =>
+    (snapshot.concepts ?? [])
+      .filter((c) => c.name === name)
+      .flatMap((c) => c.bindings.map((b) => b.table));
+  const ofTerm = (term: TermKnowledge | undefined) =>
+    (term?.refers ?? []).map((r) => r.table).filter((t): t is string => Boolean(t));
+  const found = (() => {
+    switch (change.kind) {
+      case 'table.update':
+      case 'column.update':
+      case 'exclusion.set':
+      case 'exclusion.reject':
+      case 'metric.add':
+      case 'concept.bind':
+      case 'concept.unbind':
+        return [change.table];
+      case 'metric.update':
+      case 'metric.remove':
+      case 'proposal.accept':
+      case 'proposal.reject':
+        return ofMetric(change.metric);
+      case 'term.add':
+        return ofTerm(change.term);
+      case 'term.update':
+      case 'term.remove':
+        return ofTerm(snapshot.terms?.find((t) => t.term === change.term));
+      case 'join.remove':
+        return snapshot.joins
+          .filter((j) => j.id === change.join)
+          .flatMap((j) => [j.child_table, j.parent_table]);
+      case 'concept.update':
+      case 'concept.remove':
+        return ofConcept(change.concept);
+      case 'concept.merge':
+        return [...ofConcept(change.concept), ...ofConcept(change.into)];
+      default:
+        return [];
+    }
+  })();
+  return [...new Set(found)];
 }
 
 /**

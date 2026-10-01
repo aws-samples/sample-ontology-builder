@@ -61,7 +61,8 @@ export default {
     open: 'Open project {{name}}',
     openShort: 'Open',
     noDescription: 'No description yet.',
-    updated: 'Updated',
+    updatedWhen: 'Updated {{when}}',
+    role: { owner: 'Owner', editor: 'Editor', viewer: 'Viewer' },
   },
   edit: {
     title: 'Edit project',
