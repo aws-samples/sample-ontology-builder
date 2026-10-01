@@ -13,6 +13,7 @@ from knoria_api import edit_verification
 from knoria_api.access import Role
 from knoria_api.knowledge_store import load_snapshot, next_version, publish_version
 from knoria_core.analysis.athena import QueryFailed, QueryResult
+from knoria_core.query.firewall import Refused
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_knowledge_chat import chat_with
@@ -219,3 +220,25 @@ def test_the_steward_s_apply_verifies_what_it_adds_and_refuses_what_does_not_com
         f"/projects/{project_id}/knowledge/chats/chat-1", headers=as_user("alice")
     ).json()
     assert chat["messages"][1]["proposal"]["decided"] is None
+
+
+def test_only_a_verification_may_ask_for_a_plan_sql_a_model_writes_may_not(
+    app, project_id, source_queries
+):
+    runner = app.state.question_runner
+    run = runner.sql_runner(project_id, runner.snapshot(project_id))
+    planned = 'EXPLAIN SELECT count(*) FROM "game_dw"."sales_txn"'
+    # The runner every other path writes SQL through (the direct answer's, a steward's).
+    source_queries.sql.clear()
+    with pytest.raises(Refused):
+        run("game_dw.sales_txn", planned)
+    assert source_queries.sql == []
+    run("game_dw.sales_txn", planned, plan=True)
+    assert source_queries.sql == [planned]
+    # And the one caller that asks for one is the verification.
+    asking = [
+        path.name
+        for path in sorted(Path(edit_verification.__file__).parent.rglob("*.py"))
+        if "plan=True" in path.read_text(encoding="utf-8")
+    ]
+    assert asking == ["edit_verification.py"]

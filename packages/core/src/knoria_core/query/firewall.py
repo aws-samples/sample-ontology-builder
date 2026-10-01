@@ -5,16 +5,17 @@ if it is one query reading tables the knowledge holds, all of one source, none t
 person is kept from, and no column the person is kept from. A refusal names why.
 """
 
-import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 
 import sqlglot
 from pydantic import BaseModel
 from sqlglot import exp
+from sqlglot.dialects.dialect import Dialect
 from sqlglot.errors import OptimizeError, SqlglotError
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import Scope, traverse_scope
+from sqlglot.tokens import TokenType
 
 from knoria_core.analysis.athena import QueryFailed
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
@@ -101,25 +102,47 @@ class Reads:
 
 
 # A plan of a query, which runs none of it: what a metric's verification asks of the
-# engine (verify._verify). Only `EXPLAIN <query>`: one that runs the query (ANALYZE) or
-# names its options is not a plan alone.
-_PLAN = re.compile(r"^\s*EXPLAIN\s+(?!ANALYZE\b|\()", re.IGNORECASE)
+# engine (verify._verify), and only it (guard_sql's `plan`).
+_TRINO = Dialect.get_or_raise("trino")
+
+
+def _planned(sql: str) -> str | None:
+    """The query a plain plan (`EXPLAIN <query>`) plans; None for anything else, one
+    that runs the query (ANALYZE) or names options or plans a plan included. Read by
+    the engine's tokens, so a comment before ANALYZE hides nothing: Trino's EXPLAIN is
+    a command whose rest is one string, and that string's first token starts a query."""
+    try:
+        tokens = _TRINO.tokenize(sql)
+        if (
+            len(tokens) != 2
+            or tokens[0].token_type is not TokenType.COMMAND
+            or tokens[0].text.upper() != "EXPLAIN"
+        ):
+            return None
+        query = tokens[1].text
+        first = [t.token_type for t in _TRINO.tokenize(query)[:1]]
+    except SqlglotError:
+        return None
+    return query if first in ([TokenType.SELECT], [TokenType.WITH]) else None
 
 
 def guard_sql(
     sql: str,
     source_tables: Mapping[str, Iterable[str]],
     scope: DataScope = EVERYTHING,
+    *,
+    plan: bool = False,
 ) -> set[str]:
     """The tables `sql` reads (database.table), or Refused.
 
     `source_tables`: the tables of the source it runs on and their columns, as the
     knowledge holds them (`source_columns`). Names are compared the way Athena reads
-    them: without regard to case, quoted or not. A plan (`EXPLAIN <query>`) is held to
-    every check its query is.
+    them: without regard to case, quoted or not. With `plan` (a verification's caller
+    alone), a plain plan of a query (`EXPLAIN <query>`) is let through too, held to
+    every check its query is; SQL anything else wrote is a query or refused.
     """
-    planned = _PLAN.match(sql)
-    return set(reads(sql[planned.end() :] if planned else sql, source_tables, scope).tables)
+    planned = _planned(sql) if plan else None
+    return set(reads(planned or sql, source_tables, scope).tables)
 
 
 def reads(

@@ -1060,7 +1060,9 @@ class QuestionRunner:
     ) -> Callable[..., QueryResult]:
         """`run(table, sql)` runs `sql` where the source of `table` lives, if it only
         reads that source's tables and what `scope` lets the person see; stopped past
-        `max_scanned_bytes` when given, within the question's own limit."""
+        `max_scanned_bytes` when given, within the question's own limit. A plan
+        (`EXPLAIN <query>`) only with `plan`: a verification's, never SQL a model or a
+        steward wrote."""
 
         def run(
             table: str,
@@ -1068,13 +1070,14 @@ class QuestionRunner:
             checked: str | None = None,
             *,
             max_scanned_bytes: int | None = None,
+            plan: bool = False,
         ) -> QueryResult:
             source_id = snapshot.table(table).source_id
             source = self.sources.get(project_id, source_id)
             if source is None:
                 raise LookupError(f"{table}의 소스 {source_id}가 없습니다.")
             columns = source_columns(snapshot, source_id)
-            read = guard_sql(checked or sql, columns, scope)
+            read = guard_sql(checked or sql, columns, scope, plan=plan)
             if checked is None and any(row_rules(snapshot, snapshot.table(t)).hidden for t in read):
                 # SQL written for this person (by a model, a steward) cannot leave out the
                 # rows a rule they may not see excludes: it does not run over that table.
@@ -1085,7 +1088,7 @@ class QuestionRunner:
             if checked is not None:
                 # `checked` is `sql` without the row rules the person may not see: what
                 # they asked is theirs to read; the rules may read those columns too.
-                guard_sql(sql, *_with_rules(snapshot, source_id, columns, scope))
+                guard_sql(sql, *_with_rules(snapshot, source_id, columns, scope), plan=plan)
             if self.scoped_query is not None:
                 try:
                     policy = self._scope_policy(source, snapshot, scope)

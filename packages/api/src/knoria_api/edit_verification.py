@@ -61,7 +61,7 @@ def verifying(
         def query_for(metric: MetricKnowledge) -> Callable[[str], QueryResult]:
             def query(sql: str) -> QueryResult:
                 try:
-                    return run(metric.table, sql)
+                    return run(metric.table, sql, plan=True)
                 except Refused as error:
                     # What the person may not read is not theirs to define a metric over.
                     raise QueryFailed(f"[firewall] {error}", transient=False) from error
