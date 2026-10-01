@@ -3163,4 +3163,7 @@ def test_the_reader_is_told_which_ranked_rows_an_answer_keeps_never_left_to_read
     assert shown(top=Top(n=1, lowest=True)) == "매출 낮은 순 1위"
     assert shown(offset=1) == "매출 높은 순 2위부터"
     assert shown() is None
-    assert "LIMIT counts the rows after OFFSET" in SYSTEM and "shown" in SYSTEM
+    # The ranks kept stand in for n and the offset: nothing left to work them out again.
+    kept = read_of(by_country().model_copy(update={"top": Top(n=3), "offset": 2}), SNAPSHOT)
+    assert "top" not in kept and "offset" not in kept
+    assert "LIMIT counts the rows after OFFSET" in SYSTEM and "do not work the ranks" in SYSTEM
