@@ -8,6 +8,7 @@ node consumes (phase 2), the combinations that were left out are named here.
 
 from knoria_core.query.compiler.result import CompileError
 from knoria_core.query.spec import Period, QuerySpec, Window
+from knoria_core.query.windows import degenerate, said
 
 
 def _period(period: Period | None) -> None:
@@ -18,13 +19,10 @@ def _period(period: Period | None) -> None:
         )
 
 
-def _window(window: Window | None, said: str) -> None:
-    if window is not None and window.start_days >= window.end_days:
-        raise CompileError(
-            f"{said}: 창의 시작(start_days={window.start_days})은 "
-            f"끝(end_days={window.end_days})보다 앞이어야 합니다. 끝은 포함하지 않으니, 기준일 "
-            "전 7일은 -7과 0입니다."
-        )
+def _window(window: Window | None, measure: str) -> None:
+    code = degenerate(window) if window is not None else ""
+    if window is not None and code:
+        raise CompileError(said(code, window, measure))
 
 
 def refuse_contradictions(spec: QuerySpec) -> None:
