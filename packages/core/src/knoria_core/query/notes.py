@@ -248,6 +248,10 @@ _KO = {
     "answer.retried_picked_none": "첫 해석이 고른 기준 시점에 행이 없어 다시 해석했습니다.",
     "answer.retried_empty": "첫 결과의 수치가 모두 비어 다시 해석했습니다.",
     "answer.retried_doubted": "첫 결과가 질문과 다른 계산으로 보여 다시 해석했습니다.",
+    "answer.retried_constant_figure": (
+        "첫 결과의 한 수치가 모든 그룹에서 같아(다른 수치는 그룹마다 달라) 다시 해석했습니다."
+    ),
+    "answer.constant_figure_kept": "{measure}은(는) 모든 그룹에서 {value}(으)로 같습니다.",
     "answer.catalog_linked": "질문과 관련된 테이블만 골라 자세히 보냈습니다(다른 테이블은 이름만).",
     "answer.catalog_trimmed": (
         "지식이 커서 질문에 싣는 카탈로그의 일부(값 표본, 동의어 등)를 줄여 보냈습니다."

@@ -197,6 +197,9 @@ export default {
     retried_empty: "The first result's figures were all empty, so the question was read again.",
     retried_doubted:
       'The first result looked like a different calculation from the question, so the question was read again.',
+    retried_constant_figure:
+      'One figure of the first result was the same in every group (another varied), so it was read again.',
+    constant_figure_kept: '{{measure}} is {{value}} in every group.',
     catalog_linked:
       'Only the tables this question is about were sent in full (the others by name only).',
     catalog_trimmed:

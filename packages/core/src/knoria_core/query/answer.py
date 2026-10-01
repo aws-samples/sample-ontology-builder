@@ -245,7 +245,7 @@ def _by_spec(
     # reason itself is for the model, never shown (it may be the model's raw output).
     why = ""
     # An answer read as computing another thing, kept while the engine reads once more.
-    doubted: tuple[Answer, Fallthrough] | None = None
+    doubted: tuple[Answer, Fallthrough | None] | None = None
     # A spec that does not compile or run, or whose answer is doubted, is sent back once
     # with the reason: the engine names a metric that does not exist more often than it
     # misreads a question.
@@ -384,6 +384,18 @@ def _by_spec(
         )
         if rendered and _all_empty(rendered, len(spec.measures)):
             return found, _fell("empty", "행은 있지만 수치가 모두 비어 있습니다.", sql=result.sql)
+        constant = constant_figure(rows.rows, spec)
+        if constant is not None:
+            label, value = constant
+            kept = note("answer.constant_figure_kept", measure=label, value=value)
+            found = found.model_copy(update={"notes": [*found.notes, kept]})
+            if not attempt:
+                # Read once more (never refused): a condition or window that tells no rows
+                # apart leaves a figure so. The first answer stands if the second fails.
+                doubted = (found, None)
+                retry = _CONSTANT.format(measure=label, groups=len(rows.rows), value=value)
+                failed, why = (spec, retry), "constant_figure"
+                continue
         if not check:
             return found, None
         # Compiled and run is not yet answered: read what the SQL computes against the question.
@@ -502,6 +514,11 @@ def goes_on(fell: Fallthrough) -> bool:
     return fell.kind not in _FINAL
 
 
+_CONSTANT = (
+    "{measure}의 값이 모든 그룹({groups}개)에서 {value}(으)로 같은데, 다른 수치는 그룹마다 "
+    "다릅니다. 이 수치의 조건이나 창이 행을 가르지 못하는지(행의 날짜를 그 자신과 비교하는 등) "
+    "확인하고 질문이 묻는 계산으로 다시 답하세요."
+)
 _EMPTY = (
     "행은 나왔지만 수치가 모두 비었습니다. 조건끼리 어긋나지 않았는지, 카탈로그에서 보지 못한 "
     "id나 값을 추측해 걸지 않았는지 확인하고 다시 답하세요."
@@ -561,6 +578,22 @@ def _zero(value: str | None) -> bool:
         return float(value or "") == 0
     except ValueError:
         return False
+
+
+def constant_figure(rows: list[list[str | None]], spec: QuerySpec) -> tuple[str, str] | None:
+    """(the label, the value) of a figure the same in every one of five or more groups
+    while another figure of the answer varies; None otherwise. A single figure all 0 is
+    left alone: nothing having happened is an answer."""
+    width = len(spec.measures)
+    if width < 2 or len(rows) < 5:
+        return None
+    columns = [{row[-width + i] for row in rows} for i in range(width)]
+    if not any(len(c) > 1 for c in columns):
+        return None
+    for i, values in enumerate(columns):
+        if len(values) == 1:
+            return spec.measures[i].label, str(next(iter(values)))
+    return None
 
 
 def _all_empty(rows: list[list[str | None]], measures: int) -> bool:
