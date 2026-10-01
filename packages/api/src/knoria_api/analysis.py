@@ -500,6 +500,7 @@ class Pipeline:
             fresh,
             lambda cap: every_row(self.query_factory(source, measuring, cap)),
             semantics_budget,
+            profiles,
         )
         fresh = verify_identities(verify_exclusions(fresh, query), query)
         # A table this run failed keeps what the active version knew of it: one timed-out
