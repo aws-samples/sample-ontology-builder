@@ -39,9 +39,15 @@ export function authorization(): Record<string, string> {
 
 // Refusals the API gives a code, said in the reader's language; with any other code, its
 // own message is said.
-const CODED: Record<string, 'baseMoved' | 'impactStale'> = {
+const CODED: Record<
+  string,
+  'baseMoved' | 'impactStale' | 'editInvalid' | 'verifyRetry' | 'verifyTooMany'
+> = {
   'knowledge.base_moved': 'baseMoved',
   'knowledge.impact_stale': 'impactStale',
+  'knowledge.edit_invalid': 'editInvalid',
+  'knowledge.verify_retry': 'verifyRetry',
+  'knowledge.verify_too_many': 'verifyTooMany',
 };
 
 /**
@@ -51,17 +57,28 @@ const CODED: Record<string, 'baseMoved' | 'impactStale'> = {
 export function errorMessage(detail: unknown): string {
   if (typeof detail === 'string') return detail;
   if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
-    const { code, message, base_version, active_version } = detail as {
+    const { code, message, base_version, active_version, metrics, most } = detail as {
       code?: string;
       message?: string;
       base_version?: number;
       active_version?: number;
+      metrics?: number | Record<string, string[]>;
+      most?: number;
     };
     const known = code ? CODED[code] : undefined;
     if (known) {
       return i18n.t(`common:refused.${known}`, {
         base_version: base_version ?? '?',
         active_version: active_version ?? '?',
+        // An edit's metrics that do not compute, each with its problems as the engine said them.
+        problems:
+          metrics && typeof metrics === 'object'
+            ? Object.entries(metrics)
+                .map(([metric, problems]) => `${metric}: ${problems.join(', ')}`)
+                .join('; ')
+            : '',
+        edited: typeof metrics === 'number' ? metrics : '?',
+        most: most ?? '?',
       });
     }
     return typeof message === 'string' ? message : '';

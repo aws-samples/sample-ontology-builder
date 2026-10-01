@@ -955,6 +955,7 @@ def main() -> None:
         # applied through the same code as the API: a new version, loaded into the graph.
         from knoria_api.artifacts import S3ArtifactStore
         from knoria_api.change_store import DynamoChangeRepository, new_change_set
+        from knoria_api.edit_verification import proposals_verified
         from knoria_api.knowledge_changes import apply_sets
         from knoria_api.knowledge_store import DynamoKnowledgeRepository, load_snapshot
         from knoria_api.questions import graph_loader
@@ -985,6 +986,8 @@ def main() -> None:
             artifacts,
             [change],
             args.by,
+            # The analysis verified the proposal as it made it: nothing else is applied.
+            proposals_verified,
         )
         changes.put(applied)
         print(f"{args.metric}: v{snapshot.version} -> v{applied.applied_version} ({applied.id})")

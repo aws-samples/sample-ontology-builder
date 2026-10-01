@@ -60,6 +60,22 @@ test('a coded refusal is said in the reader language, and an unknown code by its
   expect(errorMessage({ code: 'something.else', message: 'as the server put it' })).toBe(
     'as the server put it',
   );
+  // An edit the engine refused: its metrics and their problems, or to be tried again.
+  expect(
+    errorMessage({
+      code: 'knowledge.edit_invalid',
+      message: 'x',
+      metrics: { 'g.pay.paid': ["channel에 없는 값 'shop'"] },
+    }),
+  ).toBe(
+    "원천에서 확인되지 않는 지표가 있어 적용하지 않았습니다. g.pay.paid: channel에 없는 값 'shop'",
+  );
+  expect(errorMessage({ code: 'knowledge.verify_retry', message: 'x', unfinished: ['m'] })).toBe(
+    '원천이 지금 확인에 답하지 못해 적용하지 않았습니다. 잠시 뒤 다시 적용해 주세요.',
+  );
+  expect(
+    errorMessage({ code: 'knowledge.verify_too_many', message: 'x', metrics: 13, most: 12 }),
+  ).toBe('한 번에 확인할 수 있는 지표는 12개입니다(13개). 나눠서 적용해 주세요.');
   vi.stubGlobal(
     'fetch',
     vi.fn(async () =>
