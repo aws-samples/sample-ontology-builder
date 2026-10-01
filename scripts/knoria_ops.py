@@ -408,6 +408,11 @@ def main() -> None:
     evaluate.add_argument("cases")
     evaluate.add_argument("--out")
     evaluate.add_argument("--version", type=int, help="a knowledge version (default: active)")
+    evaluate.add_argument(
+        "--split",
+        choices=["on", "off"],
+        help="split compound questions in parts for this run (default: the deployed setting)",
+    )
     probing = commands.add_parser("probe")
     probing.add_argument("project_id")
     probing.add_argument("--out")
@@ -709,9 +714,12 @@ def main() -> None:
         event = {"action": "evaluate", "project_id": args.project_id, "cases": cases}
         if args.version is not None:
             event["version"] = args.version
+        if args.split is not None:
+            event["split"] = args.split == "on"
         report = invoke(deployed_function("AnalysisWorker"), event)
         if args.out:
             write_report(args.out, report, "evaluate")
+        print(f"split questions: {report.get('split_questions')}")
 
         # Columns: QuerySpec, Ontop, direct SQL, each on its own; then the cascade.
         def mark(found: dict[str, Any] | None) -> str:
