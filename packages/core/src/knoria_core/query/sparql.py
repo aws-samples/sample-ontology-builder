@@ -313,6 +313,8 @@ def to_sparql(
         if not written.answerable:
             return written, tokens
         try:
+            if not written.sparql.strip():
+                raise ValueError("SPARQL이 비어 있습니다")
             parse(written.sparql)
         except Exception as error:  # the parser raises several kinds
             said = f"SPARQL 문법 오류: {error}"
@@ -327,7 +329,8 @@ def to_sparql(
                 return written, tokens
             said = "값의 형식이 컬럼과 맞지 않습니다:\n" + "\n".join(f"- {w}" for w in wrong)
         messages += [
-            {"role": "assistant", "content": [{"text": written.sparql}]},
+            # Its turn as it answered; never an empty block (Bedrock refuses one).
+            {"role": "assistant", "content": [{"text": written.sparql.strip() or "(빈 SPARQL)"}]},
             {"role": "user", "content": [{"text": f"{said}\n고쳐서 다시 답하세요."}]},
         ]
     return SparqlAnswer(
@@ -960,6 +963,11 @@ def asked_periods(snapshot: KnowledgeSnapshot, sparql: str) -> dict[str, TableAs
 
 
 def rule_notes(snapshot: KnowledgeSnapshot, tables: Iterable[TableKnowledge]) -> list[str]:
+    """What an answer reading `tables`' rows views left out, in words, each said once."""
+    return list(dict.fromkeys(texts(rules_said(snapshot, tables))))
+
+
+def rules_said(snapshot: KnowledgeSnapshot, tables: Iterable[TableKnowledge]) -> list[Note]:
     """What an answer reading `tables`' rows views left out, as the compiler says it: each
     rule the person may see, and that one they may not was applied."""
     said: list[Note] = []
@@ -972,7 +980,15 @@ def rule_notes(snapshot: KnowledgeSnapshot, tables: Iterable[TableKnowledge]) ->
         rules = row_rules(snapshot, table)
         for c, hidden in rules.own:
             if not hidden:
-                add(note("rows.excluded", column=c.label or c.name, value=c.excludes_rows_when))
+                add(
+                    note(
+                        "rows.excluded",
+                        column=c.label or c.name,
+                        value=c.excludes_rows_when,
+                        table_id=table.id,
+                        column_id=c.name,
+                    )
+                )
         for inherited in rules.inherited:
             if inherited.hidden:
                 continue
@@ -980,10 +996,17 @@ def rule_notes(snapshot: KnowledgeSnapshot, tables: Iterable[TableKnowledge]) ->
                 rule = ", ".join(
                     f"{c.label or c.name} = {c.excludes_rows_when}" for c in entity_rules(parent)
                 )
-                add(note("rows.inherited", table=parent.label or parent.name, rule=rule))
+                add(
+                    note(
+                        "rows.inherited",
+                        table=parent.label or parent.name,
+                        rule=rule,
+                        table_id=parent.id,
+                    )
+                )
         if rules.hidden:
             add(note("rows.hidden_rule"))
-    return texts(said)
+    return said
 
 
 class TranslationError(ValueError):

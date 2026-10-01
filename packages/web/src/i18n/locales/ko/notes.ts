@@ -112,6 +112,8 @@ export default {
     latest: '기간을 지정하지 않아 최신 데이터({{latest}}) 기준입니다.',
     partition_lag:
       '{{table}}: 날짜가 적재된 파티션과 떨어진 만큼(측정: 기간 앞 {{before}}일, 뒤 {{after}}일) 파티션을 넓혀 읽었습니다. 측정은 최신 파티션들에서 했습니다.',
+    spine_from_rows:
+      '{{tables}}: 데이터가 언제부터 있는지 아직 재지 않아, 기간은 질문 기간(없으면 행이 있는 기간)의 구간마다 셌습니다. 재고 나면 데이터가 덮는 구간만 셉니다.',
     lag_unmeasured:
       '{{table}}: 날짜가 적재된 파티션과 얼마나 떨어지는지 재지 않아 모든 파티션을 읽었습니다. 다시 분석하면 재어 필요한 파티션만 읽습니다.',
     partition_other:
@@ -190,6 +192,12 @@ export default {
   },
   answer: {
     retried: '첫 해석이 실패해 다시 해석했습니다: {{reason}}',
+    retried_unreadable: '첫 해석이 형식에 맞지 않아 다시 해석했습니다.',
+    retried_compile: '첫 해석을 쿼리로 만들 수 없어 다시 해석했습니다.',
+    retried_run: '첫 쿼리가 실행되지 않아 다시 해석했습니다.',
+    retried_picked_none: '첫 해석이 고른 기준 시점에 행이 없어 다시 해석했습니다.',
+    retried_empty: '첫 결과의 수치가 모두 비어 다시 해석했습니다.',
+    retried_doubted: '첫 결과가 질문과 다른 계산으로 보여 다시 해석했습니다.',
     catalog_linked: '질문과 관련된 테이블만 골라 자세히 보냈습니다(다른 테이블은 이름만).',
     catalog_trimmed:
       '지식이 커서 질문에 싣는 카탈로그의 일부(값 표본, 동의어 등)를 줄여 보냈습니다.',

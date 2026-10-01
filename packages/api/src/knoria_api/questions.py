@@ -40,7 +40,7 @@ from knoria_api.change_store import (
     new_change_set,
 )
 from knoria_api.csv_warehouse import project_output
-from knoria_api.deadlines import START_FAILED
+from knoria_api.deadlines import PARTS_AT_ONCE, START_FAILED
 from knoria_api.evidence import Evidence
 from knoria_api.fallthroughs import FallthroughReport, report
 from knoria_api.knowledge import Knowledge
@@ -58,8 +58,10 @@ from knoria_api.question_store import (
     KnowledgeAdded,
     OntopRun,
     Question,
+    QuestionChanged,
     QuestionRepository,
     TermAnswer,
+    update,
 )
 from knoria_api.settings import get_settings
 from knoria_api.source_store import CsvConfig, Source, SourceRepository, load_catalog
@@ -69,7 +71,7 @@ from knoria_api.verified_store import (
     VerifiedRepository,
     similar,
 )
-from knoria_core.analysis.athena import QueryResult, every_row
+from knoria_core.analysis.athena import QueryFailed, QueryResult, every_row
 from knoria_core.analysis.profile import TEMPORAL_PARTITION
 from knoria_core.bedrock import question_client
 from knoria_core.knowledge.edit import TermAdd, apply_changes
@@ -115,6 +117,9 @@ RUNS_AS = {
 
 
 log = logging.getLogger(__name__)
+# An answer's write, read again as often as others write between: the paths it took
+# cost more than waiting (a person's edit reads again the store's three times).
+FINISH_TRIES = 6
 
 # How many answers to one question's clarifications are followed back.
 _MOST_REPLIES = 6
@@ -216,11 +221,25 @@ def pinned(snapshot: KnowledgeSnapshot, pins: Pins) -> KnowledgeSnapshot:
     return snapshot.model_copy(update={"tables": tables})
 
 
+def readable_under(snapshot: KnowledgeSnapshot, scope: DataScope) -> set[str]:
+    """What a scoped person's session policy lets them read: their tables, and what the
+    rules they cannot see read for them; every table for a person with no table scope."""
+    if scope.tables is None:
+        return {t.id for t in snapshot.tables}
+    return set(scope.tables) | set(hidden_rule_reads(snapshot))
+
+
 def later_sql(sql: str) -> str:
     """SQL a path after the QuerySpec wrote, as it runs: it reads what it says, so one row
     beyond those shown, and the answer says it was cut only when there were more."""
     return at_most(sql, ROWS_SHOWN + 1)
 
+
+# A table the engine refused under a scope's session policy, as Athena says it: named as
+# not there (TABLE_NOT_FOUND), and said to the person as outside their scope when it is.
+OUT_OF_SCOPE = "source.out_of_scope"
+# The table Athena says is not there: [catalog.]database.table, quoted or not.
+_NOT_THERE = re.compile(r"Table '?(?:[\w-]+\.)?([\w-]+\.[\w-]+)'? does not exist", re.I)
 
 # A later path starts only this long after the question began to be answered: one more
 # model call's every try (bedrock.QUESTION_CONFIG) still fits in the worker's 900 s.
@@ -259,6 +278,12 @@ class QuestionRunner:
     review: bool = True
     # Who writes the QuerySpec (knoria_core.query.engines).
     spec_engine: str = DEFAULT_ENGINE
+    # Whether a question asking independent computations is answered as its parts
+    # (Settings.split_questions); off: it is not answered, its parts named.
+    split_questions: bool = False
+    # How a part is started as a question of its own (the worker invokes itself); None:
+    # answered here (local development and tests).
+    start_part: Callable[[Question], None] | None = None
     # The plan compiler beside phase 1: compiled and logged, answering the shapes it
     # switches (knoria_core.query.plan.shadow). Off: phase 1 alone.
     plan: PlanUse = OFF
@@ -278,43 +303,169 @@ class QuestionRunner:
         question = self.questions.get(event["project_id"], event["question_id"])
         if question is None:
             raise LookupError(f"question {event['question_id']} not found")
+        try:
+            return self._run(question)
+        finally:
+            # A part, however its run ended, starts the one PARTS_AT_ONCE after it: the
+            # line goes on (not in a deleted project).
+            if question.parent_id and self.project_open(question.project_id):
+                self._next_part(question)
+
+    def _run(self, question: Question) -> dict[str, Any]:
         if question.status != "running":
             # Delivered again (an async invoke is at least once), or read past its deadline
             # after waiting in Lambda's queue: answered once, or not at all.
             return {"status": question.status}
         # Its deadline counts from now (deadlines.py): read within it, it is not past.
-        question = question.model_copy(update={"started_at": datetime.now(UTC)})
-        self.questions.put(question)
+        begun = datetime.now(UTC)
+        started = update(
+            self.questions,
+            question.project_id,
+            question.id,
+            lambda q: q.model_copy(update={"started_at": begun}) if q.status == "running" else None,
+        )
+        if started is None:
+            return {"status": "skipped"}  # no longer running: another write settled it
+        question = started
         try:
             finished = self._answer(question)
         except Exception as error:
             log.exception("run failed")
             # Recorded, not raised: a retried question would run its query twice.
-            finished = question.model_copy(update={"status": "failed", "error": str(error)[:1000]})
-        finished.finished_at = datetime.now(UTC)
-        if finished.answer is not None:
+            finished = {"status": "failed", "error": str(error)[:1000]}
+        # What the answer's step owns, and nothing else: what the person did meanwhile
+        # (remembered, confirmed, compared) is theirs, read again as it is.
+        finished |= {"finished_at": datetime.now(UTC), "stage": "", "step": ""}
+        said = finished.get("answer")
+        if isinstance(said, Answer):
             # Spent whether or not it is kept: said once, by the path that answered.
-            said = finished.answer
             cost_metrics.question(said.tokens, said.engine if said.status == "answered" else "")
         if not self.project_open(question.project_id):
             log.info("question.project_deleted")  # deleted while it was answered
             return {"status": "skipped"}
+        parts = self._parts(question, said) if finished["status"] == "split" and said else []
+        if parts:
+            finished["parts"] = [p.id for p in parts]
         try:
-            self.questions.put(finished)
+            self._finish(question, finished)
+        except QuestionChanged:
+            self._drop_parts(parts, "question.finish_lost")
+            return {"status": "lost"}  # said by _finish: question.finish_lost
         except Exception as error:
             # An answer that cannot be kept leaves the question failed, not running.
             log.exception("answer not stored")
-            finished = question.model_copy(
-                update={
-                    "status": "failed",
-                    "error": f"답을 저장하지 못했습니다: {error}"[:1000],
-                    "finished_at": finished.finished_at,
-                }
-            )
-            self.questions.put(finished)
-        return {"status": finished.status}
+            finished = {
+                "status": "failed",
+                "error": f"답을 저장하지 못했습니다: {error}"[:1000],
+                "finished_at": finished["finished_at"],
+                "stage": "",
+                "step": "",
+            }
+            self._finish(question, finished)
+            self._drop_parts(parts, finished["error"])
+            parts = []
+        # The first parts start now; each part, done, starts the one PARTS_AT_ONCE after it.
+        for part in parts[:PARTS_AT_ONCE]:
+            self._start_part(part)
+        return {"status": finished["status"]}
 
-    def _answer(self, question: Question) -> Question:
+    def _parts(self, question: Question, answer: Answer) -> list[Question]:
+        """The questions a split question asks, written before it (each held by the
+        conversation in the same write): asked at its time, in its conversation, by its
+        person. Each is new: its first write names no rev (none is stored)."""
+        found = []
+        for text in answer.parts:
+            part = Question(
+                id=_new_id("question"),
+                project_id=question.project_id,
+                conversation_id=question.conversation_id,
+                question=text,
+                asked_by=question.asked_by,
+                asked_at=question.asked_at,
+                status="running",
+                parent_id=question.id,
+            )
+            self.questions.put(part)
+            found.append(part)
+        return found
+
+    def _drop_parts(self, parts: list[Question], error: str) -> None:
+        """Parts written for a question whose split could not be kept: failed with why,
+        never left waiting for a start that does not come."""
+        for part in parts:
+            update(
+                self.questions,
+                part.project_id,
+                part.id,
+                lambda q: (
+                    q.model_copy(update={"status": "failed", "error": error[:1000]})
+                    if q.status == "running"
+                    else None
+                ),
+            )
+
+    def _next_part(self, part: Question) -> None:
+        """The part PARTS_AT_ONCE after this one, started: each waiting part has one part
+        before it in the line to start it, and a part started twice is not (_start_part)."""
+        try:
+            parent = self.questions.get(part.project_id, part.parent_id)
+            if parent is None or part.id not in parent.parts:
+                return
+            at = parent.parts.index(part.id) + PARTS_AT_ONCE
+            if at < len(parent.parts):
+                waiting = self.questions.get(part.project_id, parent.parts[at])
+                if waiting is not None:
+                    self._start_part(waiting)
+        except Exception:
+            # Its own answer is kept; the part after it is read failed past its deadline.
+            log.exception("question.next_part_failed question=%s", part.id)
+
+    def _start_part(self, part: Question) -> None:
+        """A part answered as a question of its own: in its own worker run where there is
+        one (start_part), each with a question's time; here, before this returns. Handed
+        on once: the part is claimed with the time it was handed (its deadline counts from
+        it) while it waits, so a second hand (a run delivered again) finds it claimed."""
+        handed = datetime.now(UTC)
+        claimed = update(
+            self.questions,
+            part.project_id,
+            part.id,
+            lambda q: (
+                q.model_copy(update={"started_at": handed})
+                if q.status == "running" and q.started_at is None
+                else None
+            ),
+        )
+        if claimed is None:
+            return
+        try:
+            if self.start_part is not None:
+                self.start_part(claimed)
+            else:
+                self.run({"project_id": part.project_id, "question_id": part.id})
+        except Exception:
+            log.exception("question.part_start_failed question=%s", part.id)
+            self._drop_parts([claimed], START_FAILED)
+            self._next_part(claimed)  # the line goes on past it
+
+    def _finish(self, question: Question, finished: dict[str, Any]) -> None:
+        """The answer's own fields written over the question as it is now: read again as
+        often as others write between (FINISH_TRIES), for an answer costs its paths to
+        compute again. Not written in the end: said, never dropped in silence."""
+        try:
+            update(
+                self.questions,
+                question.project_id,
+                question.id,
+                lambda q: q.model_copy(update=finished),
+                tries=FINISH_TRIES,
+            )
+        except QuestionChanged:
+            log.error("question.finish_lost question=%s", question.id)
+            raise
+
+    def _answer(self, question: Question) -> dict[str, Any]:
+        """The fields the answer sets, computed for `question`."""
         snapshot = self.snapshot(question.project_id, question.asked_by)
         added = applied = None
         answered: list[TermKnowledge] = []
@@ -333,13 +484,26 @@ class QuestionRunner:
         # The path now trying and its step, for the person watching the question run.
         live = {"stage": "", "step": ""}
 
+        def shown() -> None:
+            # The path and step alone, read again once: a step seen late is no loss.
+            try:
+                update(
+                    self.questions,
+                    question.project_id,
+                    question.id,
+                    lambda q: q.model_copy(update=live),
+                    tries=2,
+                )
+            except QuestionChanged:
+                log.info("question.step_unshown")
+
         def on_path(engine: str) -> None:
             live.update(stage=engine, step="")
-            self.questions.put(question.model_copy(update=live))
+            shown()
 
         def on_step(step: str) -> None:
             live["step"] = step
-            self.questions.put(question.model_copy(update=live))
+            shown()
 
         result = self.ask(
             question.project_id,
@@ -351,6 +515,9 @@ class QuestionRunner:
             later=self.later(question.project_id, scope, earlier),
             on_path=on_path,
             on_step=on_step,
+            # A part reads the day its question was asked on, and is not split again.
+            today=question.asked_at.astimezone(LOCAL_ZONE).date() if question.parent_id else None,
+            split=self.split_questions and not question.parent_id,
         )
         # The question as the spec read it (its words, the instances it picked), whichever
         # path wrote the SQL: what the documents say is most wanted where the paths differ.
@@ -358,15 +525,13 @@ class QuestionRunner:
         whole = scope == EVERYTHING
         if self.evidence and whole and result.status == "answered" and result.spec is not None:
             result.evidence = self.evidence(question.project_id, snapshot, result.spec)
-        return question.model_copy(
-            update={
-                "status": result.status,
-                "answer": result,
-                "error": result.message,
-                "knowledge_added": added,
-                "applied_answer": applied,
-            }
-        )
+        return {
+            "status": result.status,
+            "answer": result,
+            "error": result.message,
+            "knowledge_added": added,
+            "applied_answer": applied,
+        }
 
     def _replies(self, question: Question) -> list[tuple[Question, Question]]:
         """The answers given to this question's clarifications, oldest first: each as
@@ -487,8 +652,7 @@ class QuestionRunner:
         snapshot = visible(snapshot, self.scopes(project_id, user))
         taught = [
             change
-            for pending in reversed(self.changes.list(project_id))
-            if pending.status == "pending" and pending.author == user
+            for pending in reversed(self.changes.pending_by(project_id, user))
             for change in pending.changes
             if isinstance(change, TermAdd)
         ]
@@ -514,6 +678,7 @@ class QuestionRunner:
         today: date | None = None,
         engine: SpecEngine | None = None,
         pins: Pins | None = None,
+        split: bool = True,
     ) -> Answer:
         """`today`: the day relative dates count from; None: today where the users are.
         `engine`: who writes the spec; None: the deployment's (a replay gives one).
@@ -545,6 +710,7 @@ class QuestionRunner:
                 check=self.review,
                 plan=self.plan,
                 start_by=start_by,
+                split=split,
             )
 
         if not linking.needed(snapshot):
@@ -662,6 +828,9 @@ class QuestionRunner:
                     entry["partition"] = found
                 if oldest := _kept_earliest(before.get("earliest"), got.get("earliest"), today):
                     entry["earliest"] = oldest
+                # The oldest day: now's, as the oldest partition (it moves either way).
+                if first := got.get("earliest_date") or before.get("earliest_date"):
+                    entry["earliest_date"] = first
                 kept[table] = entry
             with contextlib.suppress(Exception):  # measured again next time
                 self.artifacts.put_json(key, json.dumps({"tables": kept}))
@@ -770,8 +939,10 @@ class QuestionRunner:
                 return {"too_large": size, "profiled_bytes": size}
             day = as_day(table, column, col(None, column))
             latest = exp.cast(exp.Max(this=day), "VARCHAR", dialect="trino")
+            # Its oldest in the same read: where the data's cover begins (§2.3).
+            oldest = exp.cast(exp.Min(this=day.copy()), "VARCHAR", dialect="trino")
             sql = render(
-                exp.select(exp.alias_(latest, "newest"))
+                exp.select(exp.alias_(latest, "newest"), exp.alias_(oldest, "earliest"))
                 .from_(table_ref(table.database, table.name))
                 .where(exp.LTE(this=day.copy(), expression=cast(string(today.isoformat()), "DATE")))
             )
@@ -781,11 +952,14 @@ class QuestionRunner:
                 log.warning("newest day of %s not measured: %s", table.id, error)
                 return {"failed": True}
             log.info("newest day of %s measured: %d bytes scanned", table.id, result.scanned_bytes)
-            found = result.rows[0][0] if result.rows and result.rows[0] else None
+            row = result.rows[0] if result.rows else []
+            found = row[0] if row else None
+            first = row[1] if len(row) > 1 else None
             return {
                 "scanned_bytes": result.scanned_bytes,
                 "profiled_bytes": size,
                 **({"date": found} if found else {}),
+                **({"earliest_date": first} if first else {}),
             }
 
         def newest(table: TableKnowledge) -> tuple[str, dict[str, Any]]:
@@ -919,7 +1093,21 @@ class QuestionRunner:
                     log.warning("%s source=%s", error.code, source.id)
                     raise Refused(str(error)) from error
                 if policy is not None:
-                    return self.scoped_query(source, policy, max_scanned_bytes)(sql)
+                    try:
+                        return self.scoped_query(source, policy, max_scanned_bytes)(sql)
+                    except QueryFailed as error:
+                        # Under the session's policy Athena says a table outside it does
+                        # not exist (scope-probe): it is there, and not the person's. One
+                        # inside what the policy was built from is missing, as it says.
+                        named = _NOT_THERE.search(str(error))
+                        if named and named.group(1).lower() not in {
+                            t.lower() for t in readable_under(snapshot, scope)
+                        }:
+                            log.warning("%s source=%s", OUT_OF_SCOPE, source.id)
+                            raise Refused(
+                                f"[{OUT_OF_SCOPE}] 읽을 수 있는 범위 밖의 테이블입니다."
+                            ) from error
+                        raise
             if max_scanned_bytes is not None:
                 return self.query_factory(source, lambda _: None, max_scanned_bytes)(sql)
             return self.query_factory(source, lambda _: None)(sql)
@@ -935,8 +1123,7 @@ class QuestionRunner:
         PolicyRefused, coded, when the scope cannot be held within what AWS takes."""
         if scope.tables is None:
             return None
-        # What the person reads, and what the rules they cannot see read for them.
-        readable = set(scope.tables) | set(hidden_rule_reads(snapshot))
+        readable = readable_under(snapshot, scope)
         if isinstance(source.config, CsvConfig):
             return self._csv_policy(source, readable)
         if not isinstance(source.config, AthenaGlueConfig):
@@ -1055,6 +1242,9 @@ def _with_newest(
         day = entry.get("date")
         if day and _not_after(day, today):
             update["newest_date"] = day
+            first = entry.get("earliest_date")
+            if first and first <= day:
+                update["earliest_date"] = first
         keys = _dated_keys(table)
         found = _partition(entry.get("partition") or {}, keys, today)
         if found and _order(found) > _order([table.latest_partition[k] for k in keys]):
@@ -1207,6 +1397,11 @@ class LambdaQuestionStarter:
         )
 
 
+def comparing(question: Question) -> bool:
+    """Whether its comparison through Ontop is under way."""
+    return question.ontop is not None and question.ontop.status == "running"
+
+
 class InlineQuestionStarter:
     """Answers before returning. Local development and tests."""
 
@@ -1217,10 +1412,12 @@ class InlineQuestionStarter:
         self._runner.run({"project_id": question.project_id, "question_id": question.id})
 
     def compare(self, question: Question) -> None:
-        self._runner.questions.put(
-            question.model_copy(
-                update={"ontop": OntopRun(status="failed", message="이 환경에는 Ontop이 없습니다.")}
-            )
+        none = OntopRun(status="failed", message="이 환경에는 Ontop이 없습니다.")
+        update(
+            self._runner.questions,
+            question.project_id,
+            question.id,
+            lambda q: q.model_copy(update={"ontop": none}),
         )
 
 
@@ -1278,7 +1475,12 @@ def _start(questions: QuestionRepository, starter: QuestionStarter, question: Qu
         starter.start(question)
     except Exception:
         log.exception("_start failed")
-        questions.put(question.model_copy(update={"status": "failed", "error": START_FAILED}))
+        update(
+            questions,
+            question.project_id,
+            question.id,
+            lambda q: q.model_copy(update={"status": "failed", "error": START_FAILED}),
+        )
         raise
     return questions.get(question.project_id, question.id) or question
 
@@ -1386,7 +1588,18 @@ def reply(
     if body.option is not None and not 0 <= body.option < len(clarification.options):
         raise HTTPException(422, "없는 선택지입니다.")
     now = datetime.now(UTC)
-    questions.put(asked.model_copy(update={"status": "clarified"}))
+    clarified = update(
+        questions,
+        project_id,
+        question_id,
+        lambda q: (
+            q.model_copy(update={"status": "clarified"})
+            if q.status == "needs_clarification"
+            else None
+        ),
+    )
+    if clarified is None:
+        raise HTTPException(409, "되묻는 중인 질문이 아닙니다.")
     conversation = conversations.get(project_id, asked.conversation_id)
     if conversation:
         conversations.put(conversation.model_copy(update={"updated_at": now}))
@@ -1441,14 +1654,23 @@ def remember(
         source=f"conversation:{question.conversation_id}",
         added_by=principal.sub,
     )
-    remembered = question.model_copy(
-        update={
-            "remembered": [*question.remembered, body.assumption],
-            "knowledge_added": runner.learn(snapshot, term),
-        }
+    learned = runner.learn(snapshot, term)  # once: it proposes the term for review
+    remembered = update(
+        questions,
+        project_id,
+        question_id,
+        lambda q: (
+            None
+            if body.assumption in q.remembered
+            else q.model_copy(
+                update={
+                    "remembered": [*q.remembered, body.assumption],
+                    "knowledge_added": learned,
+                }
+            )
+        ),
     )
-    questions.put(remembered)
-    return remembered
+    return remembered or questions.get(project_id, question_id) or question
 
 
 @router.post("/questions/{question_id}/compare", status_code=202)
@@ -1467,18 +1689,23 @@ def compare(
         raise HTTPException(404, "질문을 찾을 수 없습니다.")
     if question.status != "answered":
         raise HTTPException(409, "답이 나온 질문만 비교할 수 있습니다.")
-    if question.ontop and question.ontop.status == "running":
+    if comparing(question):
         return question
-    running = question.model_copy(
-        update={"ontop": OntopRun(status="running", started_at=datetime.now(UTC))}
+    asked = OntopRun(status="running", started_at=datetime.now(UTC))
+    running = update(
+        questions,
+        project_id,
+        question_id,
+        lambda q: None if comparing(q) else q.model_copy(update={"ontop": asked}),
     )
-    questions.put(running)
+    if running is None:
+        return questions.get(project_id, question_id) or question
     try:
         starter.compare(running)
     except Exception:
         log.exception("compare failed to start")
         failed = OntopRun(status="failed", message=START_FAILED)
-        questions.put(question.model_copy(update={"ontop": failed}))
+        update(questions, project_id, question_id, lambda q: q.model_copy(update={"ontop": failed}))
         raise
     return questions.get(project_id, question_id) or running
 
@@ -1520,9 +1747,13 @@ def verify(
         knowledge_version=found.knowledge_version,
     )
     runner.verified.put(kept)
-    confirmed = question.model_copy(update={"verified_id": kept.id})
-    questions.put(confirmed)
-    return confirmed
+    confirmed = update(
+        questions,
+        project_id,
+        question_id,
+        lambda q: None if q.verified_id else q.model_copy(update={"verified_id": kept.id}),
+    )
+    return confirmed or questions.get(project_id, question_id) or question
 
 
 class VerifiedList(BaseModel):

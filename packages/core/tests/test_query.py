@@ -462,7 +462,12 @@ def test_a_trend_without_a_period_reads_every_partition():
         ],
     )
     compiled = compile_spec(SNAPSHOT, spec)
-    assert texts(compiled.notes) == ["기간을 지정하지 않아 전체 기간을 읽었습니다."]
+    # Of no first day measured, the calendar is of the months with rows, and it says so.
+    assert texts(compiled.notes) == [
+        "기간을 지정하지 않아 전체 기간을 읽었습니다.",
+        "sales: 데이터가 언제부터 있는지 아직 재지 않아, 기간은 질문 기간(없으면 행이 있는 "
+        "기간)의 구간마다 셌습니다. 재고 나면 데이터가 덮는 구간만 셉니다.",
+    ]
 
 
 def test_a_ratio_divides_two_metrics_each_with_its_own_filters():
@@ -3074,3 +3079,71 @@ def test_a_later_path_s_sparql_that_relates_no_rows_is_not_taken_for_a_running_t
     refused = [f for f in result.fallthrough if f.engine == "ontop"]
     assert [f.kind for f in refused] == ["sparql.construct_missing"]
     assert "누적 합계" in refused[0].reason
+
+
+def test_a_question_asking_independent_computations_is_split_and_goes_no_further():
+    """Two computations of different shapes are two questions: the answer is their split,
+    not a fall-through (a later path would answer one of them under both labels)."""
+    parts = ["7월 매출 전후 비교", "7월 20일 국가별 매출"]
+    called = []
+    split = {"answerable": False, "reason": "두 계산", "parts": parts}
+    result = ask(
+        FakeModel(split),
+        lambda *_: result_rows(),
+        [Path("direct", lambda *_: called.append(1) or PathAnswer(status="failed"))],
+    )
+    assert (result.status, result.parts, result.fallthrough, called) == ("split", parts, [], [])
+    # More than four are asked back; one being answered as a part does not split again.
+    many = {**split, "parts": [f"질문 {i}" for i in range(5)]}
+    assert ask(FakeModel(many), lambda *_: result_rows()).status == "needs_clarification"
+    again = answer(
+        "질문",
+        SNAPSHOT,
+        client=FakeModel(split),
+        model_id="m",
+        run_sql=lambda *_: result_rows(),
+        today=PATH_DAY,
+        split=False,
+    )
+    assert (again.status, again.parts) == ("not_answerable", [])
+    assert "7월 20일 국가별 매출" in again.message
+
+
+def test_a_retried_reading_says_why_in_words_never_the_model_s_output():
+    """The first answer is no QuerySpec (its raw output: JSON, ids, tool markup); read
+    again, the answer's note says the kind of failure, and nothing of that output."""
+    import json as _json
+
+    from knoria_core.query.notes import plain
+
+    raw = {"measures": "<invoke>dw.sales.revenue</invoke>", "unsupported": 3}
+    good = by_country().model_dump(mode="json")
+    answers = [raw, good]
+
+    class Twice(FakeModel):
+        def converse(self, **request):
+            self.spec = answers.pop(0)
+            return super().converse(**request)
+
+    result = ask(Twice(good), lambda *_: result_rows())
+    assert result.status == "answered"
+    said = [n for n in result.notes if n.code.startswith("answer.retried")]
+    assert [n.code for n in said] == ["answer.retried_unreadable"]
+    shown = _json.dumps([n.text for n in result.notes], ensure_ascii=False)
+    assert "{" not in shown and "invoke" not in shown and "dw.sales.revenue" not in shown
+    # A model's own words shown: markup out, JSON rather than words dropped, capped.
+    assert plain("국가별로 </invoke> 봤습니다") == "국가별로  봤습니다"
+    assert plain('{"answerable": true}') == ""
+    assert len(plain("가" * 900)) == 500
+
+
+def test_an_answer_out_of_shape_is_said_by_its_fields_not_its_values():
+    from knoria_core.query.intent import IntentError, to_spec
+
+    bad = {"answerable": True, "measures": [{"metric": 7, "label": "<invoke>secret</invoke>"}]}
+    try:
+        to_spec("질문", SNAPSHOT, FakeModel(bad), "m", PATH_DAY)
+    except IntentError as error:
+        assert "measures" in str(error) and "secret" not in str(error)
+    else:
+        raise AssertionError("an answer out of shape is an IntentError")

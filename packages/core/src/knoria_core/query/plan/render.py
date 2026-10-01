@@ -49,7 +49,6 @@ from knoria_core.query.plan.nodes import (
     PointAt,
     Project,
     Rank,
-    Rows,
     Scan,
     SemiJoin,
     Sort,
@@ -358,13 +357,25 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                 if n.hidden:
                     said.add(n, note("rows.hidden_rule"))
                 elif isinstance(p, OwnRule):
-                    said.add(n, note("rows.excluded", column=p.column.label, value=p.value))
+                    said.add(
+                        n,
+                        note(
+                            "rows.excluded",
+                            column=p.column.label,
+                            value=p.value,
+                            table_id=p.column.table.id,
+                            column_id=p.column.name,
+                        ),
+                    )
                 elif isinstance(p, ParentRule):
                     parent = p.join.parent
                     said.add(
                         n,
                         note(
-                            "rows.inherited", table=parent.label or parent.name, rule=_rule_text(p)
+                            "rows.inherited",
+                            table=parent.label or parent.name,
+                            rule=_rule_text(p),
+                            table_id=parent.id,
                         ),
                     )
             elif isinstance(p, Pin):
@@ -500,6 +511,8 @@ def _spine_notes(said: Said, spine: TimeSpine, spec: BoundSpec) -> None:
                 end=str(spine.question_start - timedelta(days=1)),
             ),
         )
+    if spine.unmeasured:
+        said.add(spine, note("period.spine_from_rows", tables=", ".join(spine.unmeasured)))
     for f in spine.figures:
         named = f.table.label or f.table.name
         if f.coverage.taken is not None:
@@ -702,7 +715,8 @@ def describe(node: Part) -> dict[str, Any]:
                 f"{k.output} {'desc' if k.desc else 'asc'}"
                 f" nulls {'first' if k.nulls_first else 'last'}"
                 for k in node.keys.keys
-            ]
+            ],
+            **({"first": "the row read beyond those shown"} if node.beyond_first else {}),
         )
     elif isinstance(node, Limit):
         out.update(n=node.n, offset=node.offset)
@@ -743,8 +757,6 @@ def describe(node: Part) -> dict[str, Any]:
                 for c in node.compared
             ]
         )
-    elif isinstance(node, Rows):
-        out.update(kept="the buckets of the question's rows")
     elif isinstance(node, Meet):
         out.update(
             on=list(node.on),

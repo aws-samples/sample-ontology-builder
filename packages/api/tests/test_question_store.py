@@ -215,9 +215,11 @@ def test_a_body_written_again_replaces_its_old_one_and_a_small_one_removes_it(re
     repo.put(first)
     repo.put(first)
     assert len(bodies()) == 1
+    # Each a write over the one read before it.
+    second = second.at_rev(first.rev)
     repo.put(second)
     assert bodies() == [item()["body_key"]]
-    repo.put(answered(wide(5)))
+    repo.put(answered(wide(5)).at_rev(second.rev))
 
     assert bodies() == []
 
@@ -352,3 +354,62 @@ def test_a_question_moved_to_another_conversation_is_held_by_that_one_alone(repo
         .get_item(Key={"PK": "PROJECT#p", "SK": "CONVERSATION#c"})["Item"]
     )
     assert "question-1" not in held.get("question_ids", set())  # taken from the one it left
+
+
+@pytest.mark.parametrize("conversation_id", ["c", ""], ids=["in a conversation", "alone"])
+def test_a_question_written_since_it_was_read_refuses_the_older_read(repo, conversation_id):
+    """Each write names the one it read (rev, the item's own attribute): a read older
+    than the last write is refused, in the conversation's transaction too."""
+    from knoria_api.question_store import QuestionChanged
+
+    repo.put(answered([["1"]], conversation=conversation_id))
+    first = repo.get("p", "question-1")
+    second = repo.get("p", "question-1")
+    assert first.rev == 1
+
+    repo.put(first.model_copy(update={"verified_id": "v-1"}))
+    with pytest.raises(QuestionChanged):
+        repo.put(second.model_copy(update={"ontop": OntopRun(status="failed")}))
+    assert repo.get("p", "question-1").verified_id == "v-1"
+    assert repo.get("p", "question-1").rev == 2
+
+
+def test_rev_is_the_item_s_alone_never_in_the_stored_body(repo):
+    repo.put(answered([["1"]]))
+    stored = item()
+    assert stored["rev"] == 1 and '"rev"' not in stored["question"]
+
+
+def test_an_update_reads_again_and_applies_its_change_to_what_was_written_since(repo):
+    from knoria_api.question_store import update
+
+    repo.put(answered([["1"]]))
+    stale = repo.get("p", "question-1")
+    repo.put(stale.model_copy(update={"verified_id": "v-1"}))  # written in between
+    seen = []
+
+    def remembered(q: Question) -> Question:
+        seen.append(q.verified_id)
+        return q.model_copy(update={"remembered": [*q.remembered, 0]})
+
+    got = update(repo, "p", "question-1", remembered)
+    final = repo.get("p", "question-1")
+    assert (final.verified_id, final.remembered) == ("v-1", [0])
+    assert got is not None and got.rev == final.rev and seen == ["v-1"]
+
+
+def test_an_update_that_keeps_meeting_writes_says_so(repo, monkeypatch):
+    from knoria_api import question_store
+    from knoria_api.question_store import QuestionChanged, update
+
+    repo.put(answered([["1"]]))
+    monkeypatch.setattr(question_store, "_pause", lambda attempt: None)
+
+    def racing(q: Question) -> Question:
+        # Someone else writes before each of this update's writes.
+        repo.put(repo.get("p", "question-1").model_copy(update={"error": "x"}))
+        return q.model_copy(update={"verified_id": "v"})
+
+    with pytest.raises(QuestionChanged):
+        update(repo, "p", "question-1", racing, tries=3)
+    assert repo.get("p", "question-1").verified_id == ""

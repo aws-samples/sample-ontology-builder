@@ -748,7 +748,13 @@ class OneTable:
         checked = not self.gaps
         self.where += exclusions(self.snapshot, base, self.rows.alias) if checked else []
         self.notes += [
-            note("rows.excluded", column=c.label or c.name, value=c.excludes_rows_when)
+            note(
+                "rows.excluded",
+                column=c.label or c.name,
+                value=c.excludes_rows_when,
+                table_id=base.id,
+                column_id=c.name,
+            )
             for c, hidden in rules.own
             if not hidden
         ]
@@ -764,7 +770,12 @@ class OneTable:
                 rule = ", ".join(
                     f"{c.label or c.name} = {c.excludes_rows_when}" for c in entity_rules(parent)
                 )
-                said = note("rows.inherited", table=parent.label or parent.name, rule=rule)
+                said = note(
+                    "rows.inherited",
+                    table=parent.label or parent.name,
+                    rule=rule,
+                    table_id=parent.id,
+                )
                 if said not in self.notes:
                     self.notes.append(said)
         if rules.hidden:

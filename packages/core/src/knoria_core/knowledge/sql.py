@@ -230,6 +230,44 @@ def partition_pin(
     return PartitionRead(days.start, days.end, None if days.measured else "period.partition_other")
 
 
+@dataclass(frozen=True)
+class SpineRange:
+    """The days a calendar of a time-bucketed answer spans (COMPILER-DESIGN §2.3), the
+    compilers taking the bucket each end is in whole: the question's period, a period
+    its data does not cover being a row of no value with its note (compiler/empty.py);
+    without one, what the tables' data covers. None at an end: not known here, the rows'
+    own. `measured` False: a table's first day was never measured, and the answer says
+    so (period.spine_from_rows)."""
+
+    start: date | None
+    end: date | None
+    measured: bool
+
+
+def table_cover(table: TableKnowledge) -> tuple[date | None, date | None]:
+    """The days a table's data covers: its first dated partition to its latest, or its
+    time column's oldest day to its newest (measured with it); None where not known."""
+    firsts = [_day(table.earliest_partition.get(k)) for k in table.temporal_partition_keys]
+    lasts = [_day(table.latest_partition.get(k)) for k in table.temporal_partition_keys]
+    first = next((d for d in firsts if d), None) or _day(table.earliest_date)
+    last = next((d for d in lasts if d), None) or _day(table.newest_date)
+    return first, last
+
+
+def spine_range(tables: list[TableKnowledge], period: tuple[date, date] | None) -> SpineRange:
+    """The one place a time-bucketed answer's calendar is bounded, for both compilers:
+    the period on the date it is bucketed by, as asked; without one, what the tables'
+    data covers together (a figure outside its own table's cover is NULL either way)."""
+    covers = [table_cover(t) for t in tables]
+    firsts, lasts = [c[0] for c in covers], [c[1] for c in covers]
+    first = min(firsts) if firsts and None not in firsts else None  # type: ignore[type-var]
+    last = max(lasts) if lasts and None not in lasts else None  # type: ignore[type-var]
+    measured = first is not None and last is not None
+    if period is None:
+        return SpineRange(first, last, measured)
+    return SpineRange(period[0], period[1], measured)
+
+
 def _shifted(day: date, days: int) -> date:
     """`day` moved by `days`, held at the calendar's ends."""
     try:

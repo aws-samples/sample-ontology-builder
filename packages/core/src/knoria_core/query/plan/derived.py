@@ -14,9 +14,9 @@ M2, M3).
 3. a calendar (TimeSpine) of every bucket for every group of the question's rows, where
    a figure of no rows is 0 when it adds up and the data covers the bucket, else NULL;
 4. the figures read back (Window, I7), then the calendar trimmed to the question's
-   buckets, then the totals so far of those;
-5. without fill, only the buckets of the question's rows: a calendar adds no row;
-6. the figures of each answer row (a difference, a ratio, a sum, a change, a share of
+   buckets, then the totals so far of those; each bucket left is an answer row, filled
+   or not (§2.3);
+5. the figures of each answer row (a difference, a ratio, a sum, a change, a share of
    the rows' total), the first n of each group, the comparisons; then the rank and the
    cut (single.ordered).
 
@@ -28,7 +28,9 @@ across its days.
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
+from knoria_core.knowledge.sql import spine_range
 from knoria_core.query.plan.bound import (
+    BoundColumn,
     BoundDerived,
     BoundDimension,
     BoundMeasure,
@@ -38,14 +40,18 @@ from knoria_core.query.plan.bound import (
 from knoria_core.query.plan.errors import Unsupported
 from knoria_core.query.plan.lower import LOOKBACK_ONLY
 from knoria_core.query.plan.nodes import (
+    AggMeasure,
     Aggregate,
+    AnyInPeriod,
     Combine,
     Compared,
     Coverage,
     Derive,
     DerivedFigure,
     DeriveOp,
+    Filter,
     GrainKey,
+    InPeriod,
     Keep,
     Meet,
     MetFigure,
@@ -55,13 +61,14 @@ from knoria_core.query.plan.nodes import (
     Project,
     Rank,
     Relation,
-    Rows,
     SpineFigure,
+    TimedAgg,
     TimeSpine,
     Trim,
     Window,
     WindowFigure,
     WindowOp,
+    walk_own,
 )
 from knoria_core.query.plan.periods import bucket_start, shifted_bucket
 from knoria_core.query.plan.single import axis_of, ordered, part
@@ -92,7 +99,8 @@ def made_after(spec: BoundSpec) -> bool:
         or spec.derived
         or spec.top_per_group
         or spec.compare
-        or any(d.fill for d in spec.dimensions)
+        # A time-bucketed answer is read over a calendar of its periods (§2.3).
+        or any(d.fill or d.grain for d in spec.dimensions)
     )
 
 
@@ -244,11 +252,22 @@ def _unplanned(spec: BoundSpec, base: _Aggregated, calendar: bool) -> None:
     second = next((k for k in keys if k.grain and k is not axis), None)
     if second is not None:
         raise Unsupported("plan.unplanned", field=f"dimensions[{second.dimension}]")
+    off = _off_own_time(base)
+    if off is not None:
+        raise Unsupported("plan.unplanned", field=f"{off.source}")
+
+
+def _off_own_time(base: _Aggregated) -> BoundMeasure | None:
+    """A figure the time bucket is not the own date of (none: every figure is bucketed
+    by its own date, and the calendar is of their data)."""
+    axis = base.axis
+    assert axis is not None
     for bound, part_keys in base.parts:
         along_on = next(k for k in part_keys if k.name == axis.name).column
         for m in [*bound.measures, *(m.divided_by for m in bound.measures if m.divided_by)]:
             if not isinstance(m, TimedMeasure) or m.time.name != along_on.name or m.time.via:
-                raise Unsupported("plan.unplanned", field=f"{m.source}")
+                return m
+    return None
 
 
 def _one_day_each(spec: BoundSpec, day_keys: list[GrainKey]) -> bool:
@@ -361,9 +380,35 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
     question_start = None
     start = end = None
     days_of: dict[int, tuple[tuple[date, date], ...]] = {n: () for n in range(len(base.parts))}
-    if period is not None:
-        first = bucket_start(period.start, grain)
-        start, end = first, bucket_start(period.end, grain)
+    # The calendar's days: the question's period where the figures' data covers it, or
+    # the whole cover (knowledge.sql.spine_range, phase 1's too); the rows' own where a
+    # first day was never measured, and said.
+    counted = {m.table.id for bound, _ in base.parts for m in bound.measures}
+    # The period bounds the calendar where each part counts it by the date it is
+    # bucketed by; a period on another date leaves the buckets to the data's cover.
+    axes = {
+        (k.column.table.id, k.column.name)
+        for _, keys in base.parts
+        for k in keys
+        if k.name == axis.name
+    }
+    dated = {(c.table.id, c.name) for c in _period_columns(base.rows)}
+    bounded = spine_range(
+        [t.knowledge for t in spec.tables if t.id in counted],
+        (period.start, period.end) if period is not None and dated <= axes else None,
+    )
+    unmeasured = (
+        ()
+        if bounded.measured
+        else tuple(sorted(t.label or t.name for t in spec.tables if t.id in counted))
+    )
+    on_period = period is not None and dated <= axes
+    if not on_period and bounded.start is not None and bounded.end is not None:
+        start, end = bucket_start(bounded.start, grain), bucket_start(bounded.end, grain)
+    if period is not None and on_period:
+        assert bounded.start is not None and bounded.end is not None
+        first = bucket_start(bounded.start, grain)
+        start, end = first, bucket_start(bounded.end, grain)
         for n, (bound, _) in enumerate(base.parts):
             asked = bound.period or period
             days_of[n] = ((asked.start, asked.end),)
@@ -386,6 +431,14 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
             else:
                 rows = _meet(spec, combined, base.keys, axis)
             question_start = first
+    if start is None and len(base.keys) > 1:
+        # A calendar of the rows' own buckets is of the rows a figure counts; a figure's
+        # own conditions keep the groups of the question's rows, whose buckets are more.
+        conditioned = next(
+            (m for m in _aggregated(base.rows) if m.own or m.presence or m.window), None
+        )
+        if conditioned is not None:
+            raise Unsupported("plan.unplanned", field=f"{conditioned.measure.source}.filters")
     groups = tuple(k.name for k in base.keys if k is not axis)
     spine = TimeSpine(
         input=rows,
@@ -396,6 +449,7 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
         groups=groups,
         figures=_spine_figures(base, days_of),
         question_start=question_start,
+        unmeasured=unmeasured,
         source=reading | filled,
     )
     rel: Window | TimeSpine | Trim = spine
@@ -415,7 +469,8 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
             figures=tuple(running),
             source=frozenset(d.source for d in along if d.op == "running_total"),
         )
-    shown: Relation = rel if filled else Rows(input=rel)
+    # Every period of the question's is a row (§2.3), not only when fill asks for it.
+    shown: Relation = rel
     carried = LOOKBACK_ONLY if question_start is not None and groups else ()
     return shown, carried
 
@@ -454,8 +509,14 @@ def _within(spec: BoundSpec, d: BoundDerived) -> tuple[str, ...]:
 def plan_derived(spec: BoundSpec) -> Plan:
     base = _across(spec) if spec.parts else _single(spec)
     keys, axis, types = base.keys, base.axis, base.types
+    # A time bucket of each figure's own date has a row for each period its data covers
+    # within the question's (COMPILER-DESIGN §2.3), as phase 1's; a bucket of another
+    # date, or one of two, is a calendar of no figure's data, walked only when fill or a
+    # figure read along time asks for it.
     calendar = axis is not None and (
-        any(d.along_time for d in spec.derived) or any(d.fill for d in spec.dimensions)
+        any(d.fill for d in spec.dimensions)
+        or any(d.along_time for d in spec.derived)
+        or (not any(k.grain and k is not axis for k in keys) and _off_own_time(base) is None)
     )
     _unplanned(spec, base, calendar)
     _refuse_readding(spec, base)
@@ -524,3 +585,22 @@ def plan_derived(spec: BoundSpec) -> Plan:
         )
     shown = Project(input=rel, outputs=tuple(outputs), carried=carried)
     return ordered(spec, shown, keys)
+
+
+def _aggregated(rows: Relation) -> list[AggMeasure]:
+    """The figures the rows below aggregate."""
+    return [m for n in walk_own(rows) if isinstance(n, Aggregate) for m in n.measures]
+
+
+def _period_columns(rows: Relation) -> list[BoundColumn]:
+    """The dates the counted rows below are kept in the question's period by (not those
+    of another table's rows a rows_in reads: walk_own)."""
+    found: list[BoundColumn] = []
+    for n in walk_own(rows):
+        if isinstance(n, Filter) and isinstance(n.predicate, InPeriod):
+            found.append(n.predicate.column)
+        elif isinstance(n, Filter) and isinstance(n.predicate, AnyInPeriod):
+            found += [p.column for p in n.predicate.parts]
+        elif isinstance(n, TimedAgg) and n.period is not None:
+            found.append(n.period.column)
+    return found

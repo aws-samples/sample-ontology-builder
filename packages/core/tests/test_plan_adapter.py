@@ -12,7 +12,6 @@ same rows: equal, or an expected difference named in DIFFERENT with why.
 import inspect
 import itertools
 import os
-import re
 import sys
 from dataclasses import dataclass, field
 from datetime import date
@@ -55,28 +54,6 @@ TIES = frozenset(
 )
 
 
-# In-scope cases whose answers differ from phase 1's only by a time bucket phase 1 gives
-# as text where figures of two parts meet, the plan as the DATE it declares (§2.4 I14:
-# "drill-across의 시간이 TIMESTAMP 문자열로 나옴"); their hand assertions run on the plan's
-# values in phase 1's form.
-RETYPED = frozenset(
-    {
-        "semantics::test_figures_of_two_tables_are_ranked_and_read_along_time_like_one[0]",
-        "semantics::test_figures_of_two_tables_meet_on_the_same_month_whatever_their_times_are_written_as[0]",
-        "combinations_period::test_a_metric_divided_by_one_of_another_date_divides_each_by_its_own_date[0]",
-        "combinations_period::test_a_ratio_of_two_figures_by_month_divides_the_figures_of_their_own_dates[0]",
-        "combinations_period::test_a_ratio_of_two_tables_by_month_divides_the_figures_of_their_own_dates[0]",
-        "combinations_period::test_two_figures_by_month_over_two_months_count_a_month_without_shipments_as_zero[0]",
-        "combinations_period::test_two_figures_of_one_table_by_month_are_each_bucketed_by_their_own_date[0]",
-        "combinations_period::test_two_figures_of_one_table_by_month_are_each_bucketed_by_their_own_date[1]",
-        "combinations_period::test_two_tables_by_month_read_each_along_the_date_its_period_is_named_on[0]",
-        "combinations_period::test_two_tables_by_month_read_each_along_the_date_its_period_is_named_on[1]",
-        "combinations_time::test_a_month_of_no_rows_the_data_covers_is_0_with_a_lookback_or_without[0]",
-        "combinations_time::test_each_table_s_months_after_its_own_newest_day_are_empty_beside_another_s[0]",
-    }
-)
-
-
 # The cases every spec of which the plan compiler plans (M1: one table and its parents).
 # A case leaving this list, or joining it, is a change of scope to be seen.
 M1_SCOPE = frozenset(
@@ -94,8 +71,9 @@ M1_SCOPE = frozenset(
         "semantics::test_the_top_days_are_the_highest_ones_shown_in_time_order[0]",
         "semantics::test_two_figures_of_one_table_are_each_counted_by_their_own_date[0]",
         "semantics::test_without_top_a_breakdown_reads_by_rank_and_a_series_by_time[0]",
-        "combinations_period::test_a_count_whose_period_is_named_on_one_date_keeps_the_breakdown_s_own_date[0]",
         "combinations_period::test_a_metric_divided_by_one_of_another_date_by_country_divides_each_by_its_own_date[0]",
+        "combinations_period::test_a_count_whose_period_is_named_on_one_date_keeps_the_breakdown_s_own_date[0]",
+        "combinations_period::test_a_figure_by_two_of_its_dates_is_grouped_by_them_without_a_calendar[0]",
         "combinations_period::test_a_period_named_on_a_column_that_is_not_a_date_is_refused[0]",
         "combinations_period::test_a_period_named_on_a_date_a_metric_does_not_count_by_is_refused[0]",
         "combinations_period::test_a_period_named_on_a_date_a_metric_does_not_count_by_is_refused[1]",
@@ -123,6 +101,8 @@ M1_SCOPE = frozenset(
 # figures read along it, the first n of each group, comparisons).
 M2_SCOPE = frozenset(
     {
+        "combinations_period::test_a_figure_of_two_dates_by_a_parent_s_date_is_answered_by_the_parent_s_months[0]",
+        "combinations_time::test_a_change_over_the_data_s_cover_reads_no_month_before_it[0]",
         "semantics::test_a_figure_that_does_not_add_up_is_not_added_up_again[0]",
         "semantics::test_a_figure_that_does_not_add_up_is_not_added_up_again[1]",
         "semantics::test_a_figure_that_does_not_add_up_is_not_added_up_again[2]",
@@ -200,7 +180,7 @@ M2_SCOPE = frozenset(
         "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[7]",
         "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[8]",
         "combinations_time::test_a_figure_read_back_in_time_leaves_every_other_figure_as_it_was[9]",
-        "combinations_time::test_a_lookback_adds_no_row_to_the_months_of_rows_unless_they_are_filled[0]",
+        "combinations_time::test_a_lookback_adds_no_row_to_the_months_of_the_period_filled_or_not[0]",
         "combinations_time::test_a_month_after_the_newest_day_the_data_holds_is_empty_not_0[0]",
         "combinations_time::test_a_moving_average_is_of_as_many_periods_as_it_says_or_none[0]",
         "combinations_time::test_a_share_beside_the_period_before_is_of_the_question_s_total[0]",
@@ -213,6 +193,7 @@ M2_SCOPE = frozenset(
         "combinations_time::test_a_snapshot_s_users_are_not_added_up_across_its_days[4]",
         "combinations_time::test_a_snapshot_s_users_are_not_added_up_across_its_days[5]",
         "combinations_time::test_a_snapshot_s_users_of_one_day_add_up_across_its_groups[0]",
+        "combinations_time::test_a_table_s_measured_days_are_the_months_of_its_calendar_and_its_cover[0]",
         "combinations_time::test_each_group_s_first_beside_the_period_before_is_of_the_question_s_periods[0]",
     }
 )
@@ -312,30 +293,8 @@ class Calls:
     differ: list[str] = field(default_factory=list)
     # Refusals phase 1 gives through compile_spec that the plan compiler gives too.
     refused_alike: int = 0
-    # Answers equal but for a time bucket phase 1 gives as text and the plan as the DATE
-    # its Project declares (§2.4 I14): the test reads the plan's values in phase 1's form.
-    retyped: list[str] = field(default_factory=list)
     # Answers equal but for the order of rows phase 1 leaves tied (TIES).
     reordered: list[str] = field(default_factory=list)
-
-
-def _as_day(value):
-    """A time bucket phase 1 gives as text, as the day it is."""
-    if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}( 00:00:00(\.0+)?)?", value):
-        return date.fromisoformat(value[:10])
-    return value
-
-
-def _retyped(new: list[tuple], old: list[tuple]) -> list[tuple] | None:
-    """`new` in `old`'s form when the two differ only by days written as text."""
-    if len(new) != len(old):
-        return None
-    shaped = []
-    for n, o in zip(new, old, strict=True):
-        if len(n) != len(o) or tuple(map(_as_day, o)) != n:
-            return None
-        shaped.append(o)
-    return shaped
 
 
 def _plan_rows(snapshot, spec, rows):
@@ -375,10 +334,6 @@ def _patched(original, calls: Calls):
             if sorted(map(repr, new)) == sorted(map(repr, old)):
                 calls.reordered.append(f"plan {new!r} / phase 1 {old!r}"[:300])
                 return new
-            shaped = _retyped(new, old)
-            if shaped is not None:
-                calls.retyped.append(f"plan {new!r} / phase 1 {old!r}"[:300])
-                return shaped
             calls.differ.append(f"plan {new!r} / phase 1 {old!r}"[:300])
         return new
 
@@ -491,7 +446,6 @@ def test_a_single_table_case_answers_through_the_plan_as_it_was_computed_by_hand
     assert failure is None, f"the test's own assertion fails through the plan: {failure}"
     assert not calls.refused, calls.refused
     assert not calls.differ, calls.differ
-    assert bool(calls.retyped) == (case in RETYPED), calls.retyped
     assert not calls.reordered or case in TIES, calls.reordered
 
 

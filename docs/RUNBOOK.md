@@ -41,3 +41,70 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 5. 되돌린 뒤 다시 배포할 때도 3을 한 번 돌린다. 옛 릴리스의 대화 put은 `question_ids`를 지운다.
 
 `--apply`는 운영 데이터를 쓴다(대화마다 `question_ids`를 채운다). 배포 요청에는 이것을 데이터 옮겨 담기로 적고, 1의 건수를 함께 적는다.
+
+## 나눠 답하는 질문 (split_questions, 두 단계)
+
+독립된 계산 둘 이상을 묻는 질문은 부분 질문으로 나눠 답한다(상태 `split`, `Question.parts`, 부분의 `parent_id`). 이 기능이 없는 릴리스는 `split` 상태와 새 필드를 읽지 못한다. 그래서 되돌릴 대상이 읽을 수 있을 때만 켠다.
+
+1. 이 기능이 든 릴리스를 `split_questions` 끈 채(기본값) 배포한다. 끈 동안 나눌 질문은 답하지 않고 부분을 말해 준다. 되돌리기는 평소와 같다.
+2. 그 다음 릴리스가 배포되어 1의 릴리스가 되돌릴 대상이 되면, 앱의 환경 변수 `KNORIA_SPLIT_QUESTIONS=1`만 바꿔 켠다(코드 배포 없이). 이제 어느 쪽으로 되돌려도 저장된 `split` 질문을 읽는다.
+3. 켠 뒤 점검: 대화에서 합성 질문(예: "7월 매출 합계와 매장별 주문 건수") 하나를 물어, 부모가 `split`이고 부분 두 개가 각자 답하는지 본다. 부분은 워커가 스스로 불러 따로 돈다(`AnswerQuestionParts` 권한). 한 질문이 동시에 여는 부분은 `PARTS_AT_ONCE`(2)개다. 셋째 부분은 첫째가 끝나면 시작한다. 차례를 기다리는 동안은 `running`이고, `PART_WAITING_DEADLINE`(질문의 실행, 앞 차례, 자기 실행) 안에는 실패로 읽히지 않는다.
+4. 끄기: 환경 변수를 되돌린다. 이미 저장된 `split` 질문은 그대로 읽힌다.
+
+2 전에 1의 릴리스보다 옛 릴리스로 되돌려야 하면, 켜지 않은 상태이므로 `split` 질문이 없다.
+
+## 기다리는 변경 묶음의 색인 (pending-index 배포)
+
+질문과 steward는 그 사람이 가르쳐 검토를 기다리는 용어를, 그 사람의 기다리는 변경 묶음만 GSI1에서 읽어 반영한다(`pending_by`). 프로젝트의 모든 변경 묶음을 읽지 않는다. 이 배포 전에 만든 기다리는 묶음은 색인에 한 번 넣어야 읽힌다.
+
+1. 배포 **직전**에 `uv run python scripts/knoria_ops.py index-pending`(건수만 센다)를 돌리고, 이어서 `--apply`를 돌린다.
+2. `mise run deploy-app`.
+3. 배포가 끝나면 **곧바로** 한 번 더 `--apply`를 돌린다. 1과 2 사이에 옛 릴리스가 만든 묶음은 색인 없이 쓰였다. 다시 돌려도 더해지는 것은 없다.
+4. 배포 뒤 점검: 검토를 기다리는 용어가 있는 사람으로 질문해, 그 용어가 답에 반영되는지 본다.
+5. 되돌린 뒤 다시 배포할 때도 3을 한 번 돌린다. 옛 릴리스의 put은 항목을 통째로 바꾸며 색인 속성을 지운다.
+
+`--apply`는 운영 데이터를 쓴다(기다리는 묶음마다 GSI1PK, GSI1SK). 배포 요청에는 이것을 데이터 옮겨 담기로 적고, 1의 건수를 함께 적는다.
+
+## 빌드 고정값 갱신 (supply-pins)
+
+빌드는 검토된 것만 받는다. 이미지는 digest로, 내려받는 파일은 SHA-256으로, Python 패키지는 해시로 고정한다. `packages/api/tests/test_supply_chain.py`가 이것을 지킨다.
+
+1. **베이스 이미지:**
+   - `docker buildx imagetools inspect <image:tag>`를 실행하고 `Digest:` 값을 각 Dockerfile의 `@sha256:`에 넣는다.
+   - 대상은 `packages/ocr`, `packages/ontop`, `packages/steward`의 Dockerfile이다. steward는 `COPY --from=ghcr.io/astral-sh/uv:<v>@...`도 바꾼다.
+2. **uv:**
+   - `mise.toml`의 `uv = "<v>"`와 steward Dockerfile의 `uv:<v>`를 함께 바꾼다. 테스트가 둘이 같은지 본다.
+   - 그 뒤 `uv lock`을 실행한다.
+3. **Ontop과 Trino 드라이버:**
+   - `ONTOP_VERSION` / `TRINO_JDBC_VERSION`을 올린다.
+   - 파일을 받아 `shasum -a 256`으로 계산한 값을 `*_SHA256`에 넣는다.
+   - Trino는 Maven Central의 `.jar.sha256`과 같은지 확인한다. Ontop은 공개된 체크섬이 없으므로 받은 날짜를 주석에 적는다.
+4. **OCR 이미지:**
+   - `packages/ocr/requirements.in`의 버전을 바꾼다. 오늘 해석되는 버전을 알려면 고정된 베이스 이미지에서 `pip install --dry-run`을 실행한다.
+   - 그 뒤 `uv pip compile requirements.in --override overrides.txt --generate-hashes --python-platform aarch64-manylinux_2_28 --python-version 3.14 -o requirements.txt`를 실행한다.
+   - `docker build --platform linux/arm64 packages/ocr`를 실행한다. 이 빌드가 엔진을 불러오는 것까지가 확인이다.
+5. **Lambda 번들:** `uv.lock`이 곧 고정값이다. `uv lock --upgrade-package <p>`로 올리면 해시도 함께 바뀐다.
+6. **CI:**
+   - 액션은 커밋으로 고정한다. `gh api repos/<owner>/<repo>/git/ref/tags/<tag>`로 태그가 가리키는 커밋을 얻어 `.github/workflows/ci.yml`의 `uses: …@<sha> # <tag>`에 넣는다.
+   - GitLab 이미지는 digest로 고정한다. `docker buildx imagetools inspect jdxcode/mise:<v>`의 `Digest:`를 `.gitlab-ci.yml`에 넣는다.
+   - 워크플로의 mise `version:`도 같은 `<v>`로 바꾼다.
+   - 그 뒤 GitLab 작업의 이미지 안에서 새 clone으로 `mise run ci`를 리허설한다(자격 증명 없이).
+7. **권장(사용자 결정):**
+   - 원격 저장소가 생기면 Renovate나 Dependabot으로 위 1–5를 PR로 받는다.
+   - ECR 레지스트리 스캔(scan-on-push)을 켠다.
+
+## CI: 원격을 만드는 날
+
+- **무엇을 돌리나:** `.github/workflows/ci.yml`과 `.gitlab-ci.yml`은 `mise run ci-setup`, `mise run ci`만 부른다. 정의는 `mise.toml` 한 곳에 있다.
+- **AWS 자격 증명은 두지 않는다.** 테스트는 네트워크 가드(루트 `conftest.py`) 아래에서 돈다.
+  - 배포, model-smoke, 배포된 릴리스를 상대로 한 rollback-check는 AWS가 필요하다. 이 셋은 OIDC(이 저장소를 신뢰하는 역할)를 만든 뒤에 붙인다.
+- **롤백 읽기 ref:** 저장소(GitHub) 또는 프로젝트(GitLab) 변수 `KNORIA_ROLLBACK_REF`에 릴리스 태그를 둔다(예: `release-4`).
+  - 태그는 push해야 CI의 clone에 있다. 두 파이프라인은 전체 이력을 받는다(GitHub `fetch-depth: 0`, GitLab `GIT_DEPTH: 0`).
+  - 변수가 없으면 이 단계는 건너뛰고 그렇다고 말한다.
+  - 릴리스를 배포할 때마다 태그를 새로 달고 변수를 옮긴다.
+- **건너뛴 테스트:** 모든 실행이 건너뛴 수를 이유별로 적는다.
+  - CI(`CI` 변수가 있을 때)에서는 `conftest.py`의 `CI_SKIPS`에 없는 이유로 건너뛴 테스트가 있으면 실패한다. 돌지 않아서 통과한 게이트를 막기 위해서다.
+  - 새 이유를 허락하려면 `CI_SKIPS`에 그 이유를 한 줄로 더한다.
+- **처음 돌린 날:** 두 파일은 원격이 없어 아직 돌지 않았다.
+  - `mise run ci`는 GitLab 작업의 이미지(digest 고정) 안에서 새 clone으로, 자격 증명 없이 리허설해 모두 통과했다(2026-09-30).
+  - 첫 실행이 실패하면 러너와 권한부터 본다.

@@ -184,12 +184,13 @@ def newest_day(table: TableKnowledge) -> date | None:
 
 
 def earliest_day(table: TableKnowledge) -> date | None:
-    """The first day the table holds, when its first dated partition is known."""
+    """The first day the table holds: its first dated partition's, or its time column's
+    oldest (measured with its newest), when known."""
     for key in table.temporal_partition_keys:
         found = _day(table.earliest_partition.get(key, ""))
         if found:
             return found
-    return None
+    return _day(table.earliest_date) if table.earliest_date else None
 
 
 def bound_table(table: TableKnowledge) -> BoundTable:

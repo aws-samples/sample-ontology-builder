@@ -1,5 +1,7 @@
 """Answer a question: spec, SQL, execution, and results with code names."""
 
+import hashlib
+import json
 import logging
 import time
 from collections.abc import Callable, Sequence
@@ -21,9 +23,10 @@ from knoria_core.query.compiler.result import carried as phase1_carried
 from knoria_core.query.context import ContextTooLarge, ModelBusy
 from knoria_core.query.engines import ModelSpecEngine, SpecEngine, SpecRequest
 from knoria_core.query.intent import IntentError
-from knoria_core.query.notes import Note, note, texts
+from knoria_core.query.notes import Note, note, plain, texts
 from knoria_core.query.path import Fallthrough, Path, PathAnswer, parallel_types
 from knoria_core.query.plan.shadow import OFF, PlanUse, Shadow, digest, shapes_of, unplanned_field
+from knoria_core.query.read import Read, answer_read
 from knoria_core.query.review import read_of, review
 from knoria_core.query.settle import SenseReading, by_sense, settle
 from knoria_core.query.sparql import CONSTRUCT_MISSING, construct_refusal
@@ -35,7 +38,7 @@ log = logging.getLogger(__name__)
 
 class Answer(BaseModel):
     question: str
-    status: str  # answered | needs_clarification | not_answerable | failed | chat
+    status: str  # answered | needs_clarification | not_answerable | failed | chat | split
     spec: QuerySpec | None = None
     # The path that wrote the SQL: the QuerySpec, compiled to SQL here; or a later path.
     engine: str = "queryspec"
@@ -57,6 +60,8 @@ class Answer(BaseModel):
     knowledge_version: int
     # Asked back: a word the knowledge does not know, with candidates to choose from.
     clarification: Clarification | None = None
+    # Split (status split): the independent questions it asks, each answered on its own.
+    parts: list[str] = []
     elapsed_ms: dict[str, int] = {}
     tokens: dict[str, int] = {}
     scanned_bytes: int = 0
@@ -66,6 +71,9 @@ class Answer(BaseModel):
     fallthrough: list[Fallthrough] = []
     # What the project's documents say about what the answer is about (from the graph).
     evidence: list[DocumentEvidence] = []
+    # What the answering path read (read.py); None: not recorded (an answer stored before
+    # it was, or one that did not answer).
+    read: Read | None = None
 
     @model_validator(mode="after")
     def _types_parallel(self) -> Self:
@@ -136,7 +144,7 @@ def _compiled(
     line saying both (Shadow). The plan failing in any way never changes the answer."""
     started = time.monotonic()
     try:
-        first: Compiled | None = compile_spec(snapshot, spec)
+        first: Compiled | None = compile_spec(snapshot, spec, question)
         refused = ""
     except CompileError as error:
         first, refused = None, str(error)
@@ -173,6 +181,39 @@ def _name_label(label: str) -> str:
     return f"{label.removesuffix('코드').strip() or label} 이름"
 
 
+# At most this many independent questions are answered from one: more are asked back.
+MOST_PARTS = 4
+
+
+def _split(result: Answer, parts: list[str], split: bool) -> Answer:
+    """A question asking independent computations: split in its parts (status split),
+    each asked on its own by the runner; more than MOST_PARTS asked back to be narrowed;
+    a part that splits again (`split` false) not answered, its parts named. Neither is a
+    fall-through: a later path would answer one of them, or all under one label."""
+    listed = " / ".join(parts)
+    if not split:
+        said = f"이 질문은 다시 여러 계산으로 나뉩니다: {listed}. 하나씩 물어 주세요."
+        return result.model_copy(update={"status": "not_answerable", "message": said})
+    if len(parts) > MOST_PARTS:
+        asked = Clarification(
+            kind="choice",
+            term=result.question,
+            question=(
+                f"한 번에 {MOST_PARTS}가지까지 나눠 답합니다. 먼저 알고 싶은 것을 "
+                f"{MOST_PARTS}가지 이하로 물어 주세요: {listed}"
+            ),
+        )
+        return result.model_copy(
+            update={
+                "status": "needs_clarification",
+                "clarification": asked,
+                "message": asked.question,
+            }
+        )
+    said = f"{len(parts)}개의 질문으로 나눠 답합니다: {listed}"
+    return result.model_copy(update={"status": "split", "parts": parts, "message": said})
+
+
 def _by_spec(
     question: str,
     snapshot: KnowledgeSnapshot,
@@ -187,6 +228,7 @@ def _by_spec(
     check: bool,
     on_step: Callable[[str], None],
     plan: PlanUse = OFF,
+    split: bool = True,
 ) -> tuple[Answer, Fallthrough | None]:
     """The QuerySpec path, and why a later path should try when it did not answer."""
     result = Answer(
@@ -196,6 +238,9 @@ def _by_spec(
         spec_engine=engine.name,
     )
     failed: tuple[QuerySpec | None, str] | None = None
+    # Why the first reading was sent back, as a kind (notes answer.retried_<kind>): the
+    # reason itself is for the model, never shown (it may be the model's raw output).
+    why = ""
     # An answer read as computing another thing, kept while the engine reads once more.
     doubted: tuple[Answer, Fallthrough] | None = None
     # A spec that does not compile or run, or whose answer is doubted, is sent back once
@@ -219,7 +264,7 @@ def _by_spec(
                 message = str(error)
                 return result.model_copy(update={"message": message}), _fell("intent", message)
             # An answer out of shape is sent back once, as a spec that does not compile is.
-            failed = (None, error.raw)
+            failed, why = (None, error.raw), "unreadable"
             continue
         spec = settle(snapshot, authored.spec)
         # Each metric among its namesakes as the question's sense of time says (events,
@@ -239,25 +284,28 @@ def _by_spec(
         )
         if not spec.answerable and spec.chat.strip() and not spec.clarify:
             # Not a question about the data (a greeting): replied to, no path after tries.
-            return result.model_copy(update={"status": "chat", "message": spec.chat.strip()}), None
+            return result.model_copy(update={"status": "chat", "message": plain(spec.chat)}), None
+        if not spec.answerable and len(spec.parts) >= 2:
+            return _split(result, spec.parts, split), None
         if not spec.answerable and spec.clarify:
             asked = result.model_copy(
                 update={
                     "status": "needs_clarification",
                     "clarification": grounded_options(spec.clarify, snapshot),
-                    "message": spec.clarify.question,
+                    "message": plain(spec.clarify.question),
                 }
             )
             return asked, None
         if not spec.answerable:
             kind = "shape" if spec.unsupported else "not_answerable"
-            refused = result.model_copy(update={"status": "not_answerable", "message": spec.reason})
-            return refused, _fell(kind, spec.reason, shape=spec.unsupported)
+            said = plain(spec.reason)
+            refused = result.model_copy(update={"status": "not_answerable", "message": said})
+            return refused, _fell(kind, said, shape=spec.unsupported)
         compiled, refused, shadow = _compiled(snapshot, spec, question, today, plan)
         if compiled is None:
             if shadow:
                 shadow.write()
-            failed = (spec, refused)
+            failed, why = (spec, refused), "compile"
             continue
         # The SQL shown is what the person asked for: a rule they may not see is applied,
         # and neither its column nor its table is shown to them.
@@ -267,7 +315,7 @@ def _by_spec(
             dialect="trino", pretty=True
         )
         result.notes = [
-            *([Note.model_validate(spec.reason)] if spec.reason else []),
+            *([Note.model_validate(plain(spec.reason))] if plain(spec.reason) else []),
             *reading.notes,
             *compiled.notes,
         ]
@@ -281,7 +329,7 @@ def _by_spec(
             if shadow:
                 shadow.run_code = "run.failed"
                 shadow.write()
-            failed = (spec, f"쿼리 실행 실패: {error}")
+            failed, why = (spec, f"쿼리 실행 실패: {error}"), "run"
             continue
         result.elapsed_ms["query"] = int((time.monotonic() - started) * 1000)
         own, said = compiled.rows(rows.rows)
@@ -295,15 +343,16 @@ def _by_spec(
         if none:
             # A date picked among no row leaves every row without one: not an answer of
             # empty values, but a spec to read again with the conditions that chose none.
-            failed = (spec, none)
+            failed, why = (spec, none), "picked_none"
             continue
         if not attempt and rows.rows and _all_empty(rows.rows, len(spec.measures)):
             # Conditions that miss each other (an id guessed beside a name) leave nothing:
             # read once more before another path tries.
-            failed = (spec, _EMPTY)
+            failed, why = (spec, _EMPTY), "empty"
             continue
         if attempt and failed:
-            result.notes.append(note("answer.retried", reason=failed[1]))
+            result.notes.append(note(f"answer.retried_{why}"))
+            _log_retried(question, why, failed[1])
         if authored.linked:
             result.notes.append(note("answer.catalog_linked"))
         if authored.trimmed:
@@ -325,6 +374,7 @@ def _by_spec(
                 "column_types": column_types,
                 "rows": rendered,
                 "scanned_bytes": rows.scanned_bytes,
+                "read": answer_read(snapshot, shown, result.notes),
             }
         )
         if rendered and _all_empty(rendered, len(spec.measures)):
@@ -351,13 +401,13 @@ def _by_spec(
         found = found.model_copy(update={"elapsed_ms": result.elapsed_ms, "tokens": result.tokens})
         if verdict.answers:
             return found, None
-        doubt = _fell("doubted", verdict.problem, sql=result.sql)
+        doubt = _fell("doubted", plain(verdict.problem), sql=result.sql)
         if attempt:
             return found, doubt
         # Doubted once: the engine reads the question again with the doubt before any other
         # path is tried. The compiled answer stays unless another reading holds.
         doubted = (found, doubt)
-        failed = (spec, _DOUBTED.format(problem=verdict.problem))
+        failed, why = (spec, _DOUBTED.format(problem=verdict.problem)), "doubted"
     if doubted:
         return doubted
     message = failed[1] if failed else ""
@@ -416,6 +466,17 @@ def _types_of(layout: list[tuple[str, str | None]], told: tuple[str, ...], width
 
 def _added(tokens: dict[str, int], more: dict[str, int]) -> dict[str, int]:
     return {k: tokens.get(k, 0) + more.get(k, 0) for k in {*tokens, *more}}
+
+
+def _log_retried(question: str, why: str, reason: str) -> None:
+    """The first reading's reason, kept for debugging where the answer never shows it:
+    the question by a hash of its words, the reason capped."""
+    line = {
+        "question_hash": hashlib.sha256(question.encode()).hexdigest()[:12],
+        "why": why,
+        "reason": reason[:500],
+    }
+    log.info("answer.retried %s", json.dumps(line, ensure_ascii=False))
 
 
 _DOUBTED = (
@@ -519,6 +580,7 @@ def answer(
     engine: SpecEngine | None = None,
     plan: PlanUse = OFF,
     start_by: float | None = None,
+    split: bool = True,
 ) -> Answer:
     """`run_sql(base_table, sql)` runs where the base table's source lives. `answered`:
     what the user already said about this question's words when it asked back.
@@ -536,7 +598,9 @@ def answer(
     doubted again. `plan`: the plan compiler beside phase 1 (plan/shadow.py): compiled
     and logged, and answering the shapes it switches. `start_by` (time.monotonic()): a
     later path not started by then is not started (question.out_of_time), so the question
-    ends inside the worker's time with the reasons it has.
+    ends inside the worker's time with the reasons it has. A question asking independent
+    computations is split (status split, `parts`), each asked on its own by the runner;
+    `split` false (a part being answered) does not split it again.
     """
     step = on_step or (lambda _: None)
     if on_path:
@@ -554,6 +618,7 @@ def answer(
         check=check,
         on_step=step,
         plan=plan,
+        split=split,
     )
     if fell is None or not goes_on(fell) or not later:
         return first.model_copy(update={"fallthrough": [fell] if fell else []})
@@ -581,6 +646,7 @@ def answer(
                 "tokens": tokens,
                 "elapsed_ms": elapsed,
                 "scanned_bytes": got.scanned_bytes,
+                "read": got.read,
             }
         )
 
@@ -630,7 +696,10 @@ def answer(
                 tokens = {k: tokens.get(k, 0) + used.get(k, 0) for k in {*tokens, *used}}
                 if not verdict.answers:
                     doubt = Fallthrough(
-                        engine=path.engine, kind="doubted", reason=verdict.problem, sql=got.sql
+                        engine=path.engine,
+                        kind="doubted",
+                        reason=plain(verdict.problem),
+                        sql=got.sql,
                     )
             if doubt is None:
                 return by(path, got, cut)

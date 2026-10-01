@@ -6,6 +6,7 @@ knowledge's artifacts, which are never deleted), so deleting a document deletes 
 
 import builtins
 import threading
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 import boto3
@@ -13,6 +14,7 @@ from boto3.dynamodb.conditions import Key
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
+from knoria_api.analysis_store import as_json
 from knoria_api.artifacts import ArtifactStore
 from knoria_core.documents.model import Document, DocumentAnalysis, Segment
 
@@ -113,6 +115,15 @@ class InMemoryDocumentRepository:
             counted = kept.extracted if kept else document.extracted
             self._items[key] = document.model_copy(update={"extracted": counted})
 
+    def settle_overdue(self, read: Document, settled: Document) -> bool:
+        with self._lock:
+            key = (read.project_id, read.id)
+            now = self._items.get(key)
+            if now is None or (now.status, now.started_at) != (read.status, read.started_at):
+                return False
+            self._items[key] = settled.model_copy(update={"extracted": now.extracted})
+            return True
+
     def start(self, document: Document, seen: str) -> None:
         with self._lock:
             key = (document.project_id, document.id)
@@ -168,6 +179,29 @@ class DynamoDocumentRepository:
                 ":zero": 0,
             },
         )
+
+    def settle_overdue(self, read: Document, settled: Document) -> bool:
+        """`settled` (a document read past its deadline, failed) kept, only while the stored
+        one still is as `read` was: its status, and when its analysis began (a reanalysis
+        since is another). Whether it was kept."""
+        try:
+            self._table.update_item(
+                Key=self._key(read.project_id, read.id),
+                UpdateExpression="SET document = :document, #status = :status",
+                ConditionExpression="#status = :seen AND contains(document, :started)",
+                ExpressionAttributeNames={"#status": "status"},
+                ExpressionAttributeValues={
+                    ":document": settled.model_dump_json(exclude={"extracted"}),
+                    ":status": settled.status,
+                    ":seen": read.status,
+                    **as_json(read, started_at=":started"),
+                },
+            )
+        except ClientError as error:
+            if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                return False
+            raise
+        return True
 
     def start(self, document: Document, seen: str) -> None:
         # Only while its status is as the request read it; a document written before
@@ -238,6 +272,15 @@ class DynamoDocumentRepository:
                 raise
 
 
+@dataclass(frozen=True)
+class Stored:
+    """A file as the bucket holds it now: its size, and its version (None: a bucket that
+    keeps none), what a read or a link names to be of this file and no later one."""
+
+    size: int
+    version: str | None = None
+
+
 class DocumentFiles(Protocol):
     """A document's files: the original, page images, segments and analyses as JSON,
     and links a browser can use."""
@@ -246,37 +289,41 @@ class DocumentFiles(Protocol):
     def get_json(self, key: str) -> str: ...
 
     def upload_url(self, key: str, media_type: str, expires_s: int) -> str: ...
-    def view_url(self, key: str, expires_s: int) -> str: ...
-    def size_of(self, key: str) -> int | None: ...
-    def read(self, key: str) -> bytes: ...
+    def view_url(self, key: str, expires_s: int, version: str | None = None) -> str: ...
+    def stat(self, key: str) -> Stored | None: ...
+    def read(self, key: str, version: str | None = None) -> bytes: ...
     def write(self, key: str, body: bytes, media_type: str) -> None: ...
     def delete_prefix(self, prefix: str) -> None: ...
 
 
 class InMemoryDocumentFiles:
+    """Versioned as the bucket is: each write a version (v1, v2, ...) of its key."""
+
     def __init__(self) -> None:
-        self.items: dict[str, bytes] = {}
+        self.items: dict[str, list[bytes]] = {}
 
     def put_json(self, key: str, body: str) -> None:
-        self.items[key] = body.encode()
+        self.write(key, body.encode(), "application/json")
 
     def get_json(self, key: str) -> str:
-        return self.items[key].decode()
+        return self.read(key).decode()
 
     def upload_url(self, key: str, media_type: str, expires_s: int) -> str:
         return f"memory://upload/{key}"
 
-    def view_url(self, key: str, expires_s: int) -> str:
-        return f"memory://view/{key}"
+    def view_url(self, key: str, expires_s: int, version: str | None = None) -> str:
+        return f"memory://view/{key}" + (f"?version={version}" if version else "")
 
-    def size_of(self, key: str) -> int | None:
-        return len(self.items[key]) if key in self.items else None
+    def stat(self, key: str) -> Stored | None:
+        kept = self.items.get(key)
+        return Stored(len(kept[-1]), f"v{len(kept)}") if kept else None
 
-    def read(self, key: str) -> bytes:
-        return self.items[key]
+    def read(self, key: str, version: str | None = None) -> bytes:
+        kept = self.items[key]
+        return kept[int(version.removeprefix("v")) - 1] if version else kept[-1]
 
     def write(self, key: str, body: bytes, media_type: str) -> None:
-        self.items[key] = body
+        self.items.setdefault(key, []).append(body)
 
     def delete_prefix(self, prefix: str) -> None:
         for key in [k for k in self.items if k.startswith(prefix)]:
@@ -309,21 +356,31 @@ class S3DocumentFiles:
             ExpiresIn=expires_s,
         )
 
-    def view_url(self, key: str, expires_s: int) -> str:
+    def view_url(self, key: str, expires_s: int, version: str | None = None) -> str:
         return self._s3.generate_presigned_url(
-            "get_object", Params={"Bucket": self._bucket, "Key": key}, ExpiresIn=expires_s
+            "get_object",
+            Params={"Bucket": self._bucket, "Key": key, **_version(version)},
+            ExpiresIn=expires_s,
         )
 
-    def size_of(self, key: str) -> int | None:
+    def stat(self, key: str) -> Stored | None:
         try:
-            return self._s3.head_object(Bucket=self._bucket, Key=key)["ContentLength"]
+            head = self._s3.head_object(Bucket=self._bucket, Key=key)
         except ClientError as error:
             if error.response["Error"]["Code"] in {"404", "NoSuchKey", "NotFound"}:
                 return None
             raise
+        # "null": an object put before the bucket kept versions, read as the key alone.
+        version = head.get("VersionId")
+        return Stored(head["ContentLength"], version if version not in {None, "null"} else None)
 
-    def read(self, key: str) -> bytes:
-        return self._s3.get_object(Bucket=self._bucket, Key=key)["Body"].read()
+    def read(self, key: str, version: str | None = None) -> bytes:
+        if version:
+            # A version read is a permission of its own (s3:GetObjectVersion, aws-calls.txt).
+            found = self._s3.get_object(Bucket=self._bucket, Key=key, VersionId=version)
+        else:
+            found = self._s3.get_object(Bucket=self._bucket, Key=key)
+        return found["Body"].read()
 
     def write(self, key: str, body: bytes, media_type: str) -> None:
         self._s3.put_object(Bucket=self._bucket, Key=key, Body=body, ContentType=media_type)
@@ -334,3 +391,7 @@ class S3DocumentFiles:
         from knoria_api.project_deletion import S3Prefixes
 
         S3Prefixes(self._bucket, self._s3).delete_prefix(prefix + "/")
+
+
+def _version(version: str | None) -> dict[str, str]:
+    return {"VersionId": version} if version else {}

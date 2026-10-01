@@ -496,8 +496,10 @@ export const knowledgeApi = {
     request<{ version: KnowledgeVersion; snapshot: KnowledgeSnapshot }>(
       `${project(projectId)}/knowledge/versions/${version}`,
     ),
+  /** The change sets waiting for review, all of them: the history is paged (`next`) and
+   * read by no screen yet. */
   changes: (projectId: string) =>
-    request<{ changes: ChangeSet[] }>(`${project(projectId)}/knowledge/changes`),
+    request<{ changes: ChangeSet[] }>(`${project(projectId)}/knowledge/changes?status=pending`),
   propose: (
     projectId: string,
     body: {

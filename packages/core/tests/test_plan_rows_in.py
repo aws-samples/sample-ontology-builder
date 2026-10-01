@@ -8,7 +8,15 @@ from pathlib import Path
 
 from knoria_core.query.plan import compile_plan
 from knoria_core.query.plan.nodes import Filter, SemiJoin, walk
-from knoria_core.query.spec import ColumnRef, Condition, Dimension, Measure, QuerySpec, RowsIn
+from knoria_core.query.spec import (
+    ColumnRef,
+    Condition,
+    Dimension,
+    Measure,
+    Period,
+    QuerySpec,
+    RowsIn,
+)
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import _plain, _ran, column, join, loaded, snapshot, table
@@ -117,3 +125,21 @@ def test_rows_elsewhere_are_read_by_their_own_rules_and_conditions():
     [semi] = [n for n in walk(c.plan) if isinstance(n, SemiJoin)]
     rules = [n for n in walk(semi.other) if isinstance(n, Filter) and n.scope == "rule"]
     assert rules and "EXISTS" in c.sql and "Filter" in c.explain
+
+
+def test_a_calendar_is_of_the_counted_rows_period_not_of_the_rows_elsewhere():
+    """The other table's period filter (a SemiJoin's `other`) does not decide whose date
+    the question's period is on: the calendar is the period's months (§2.3)."""
+    spec = QuerySpec(
+        answerable=True,
+        measures=[SUBJECTS_COUNTED],
+        dimensions=[
+            Dimension(table="x.subjects", column="joined_on", label="가입월", time_grain="month")
+        ],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 8, 31)),
+        rows_in=[RowsIn(table="x.visits")],
+    )
+    rows, _ = answer(spec)
+    # s1 and s2 visited in the period (s3 joined on no day, s5 is a test subject); no
+    # subject joined in August, a month of 0.
+    assert rows == [(date(2026, 7, 1), 2), (date(2026, 8, 1), 0)]

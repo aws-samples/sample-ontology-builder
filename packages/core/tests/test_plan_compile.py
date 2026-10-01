@@ -181,12 +181,13 @@ def test_the_top_days_are_the_highest_ones_shown_in_time_order():
         top=Top(n=2),
     )
     assert answer(top) == [(date(2026, 7, 1), 15.0), (date(2026, 7, 29), 3.0)]
+    # Without the top, every day of July is a row (§2.3): of no order, 0 up to the data's
+    # newest day (7/29), and NULL after it.
     series = top.model_copy(update={"top": None})
     got = compiled(series)
-    assert got.newest_kept and [r[0] for r in answer(series)] == [
-        date(2026, 7, 1),
-        date(2026, 7, 29),
-    ]
+    days = answer(series)
+    assert got.newest_kept and [r[0].day for r in days] == list(range(1, 32))
+    assert [r[1] for r in days if r[1] != 0.0] == [15.0, 3.0, None, None]
 
 
 def test_the_same_spec_is_the_same_sql_its_aliases_from_one_issuer():

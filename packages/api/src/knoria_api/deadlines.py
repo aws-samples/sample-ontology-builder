@@ -21,6 +21,7 @@ document pipelines read their own record (within its deadline, as they run),
 scripts/knoria_ops.py and rollback_check.py read it as stored.
 """
 
+import logging
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -29,6 +30,7 @@ from knoria_api.analysis_store import AnalysisRun
 from knoria_api.question_store import Question
 from knoria_api.source_store import CsvConfig, Source
 from knoria_core.documents.model import Document
+from knoria_core.query.answer import MOST_PARTS
 
 # The platform's limits, as the infra sets them (infra test: stacks.test.ts).
 WORKER_TIMEOUT_SECONDS = 900  # the AnalysisWorker Lambda: questions and comparisons
@@ -36,6 +38,13 @@ API_TIMEOUT_SECONDS = 29  # the API Lambda: a request, as a knowledge change's d
 PIPELINE_TIMEOUT_SECONDS = 7200  # every state machine: analysis, CSV import, documents
 
 QUESTION_DEADLINE = timedelta(seconds=WORKER_TIMEOUT_SECONDS) + timedelta(minutes=1)
+# A split question's parts answered at once, at most: one question asks the model no more
+# at a time than this many questions would. Each part is its own worker run, and one
+# waiting its turn is started when the part PARTS_AT_ONCE before it ends.
+PARTS_AT_ONCE = 2
+# A part not yet handed to a run waits, from its question's asking, for its question's
+# run and each turn of the parts before it: its deadline is that many runs and its own.
+PART_WAITING_DEADLINE = QUESTION_DEADLINE * (2 + (MOST_PARTS - 1) // PARTS_AT_ONCE)
 PIPELINE_DEADLINE = timedelta(seconds=PIPELINE_TIMEOUT_SECONDS) + timedelta(minutes=10)
 # A document's upload URL lasts an hour (documents.URL_TTL_S).
 UPLOAD_DEADLINE = timedelta(hours=1) + timedelta(minutes=10)
@@ -45,6 +54,8 @@ UPLOAD_DEADLINE = timedelta(hours=1) + timedelta(minutes=10)
 DEADLINE_PASSED = "job.deadline_passed"
 START_FAILED = "job.start_failed"
 
+log = logging.getLogger(__name__)
+
 
 def _past(since: datetime, deadline: timedelta, now: datetime) -> bool:
     return now - since > deadline
@@ -53,7 +64,9 @@ def _past(since: datetime, deadline: timedelta, now: datetime) -> bool:
 def question(found: Question, now: datetime) -> Question:
     """The question, and its comparison through the other engine, failed when past."""
     since = found.started_at or found.asked_at
-    if found.status == "running" and _past(since, QUESTION_DEADLINE, now):
+    waiting = found.parent_id and found.started_at is None  # a part not yet handed on
+    deadline = PART_WAITING_DEADLINE if waiting else QUESTION_DEADLINE
+    if found.status == "running" and _past(since, deadline, now):
         found = found.model_copy(
             update={"status": "failed", "error": DEADLINE_PASSED, "stage": "", "step": ""}
         )
@@ -112,13 +125,11 @@ class Overdue:
     """`repository`, each record it reads (`reads`) as `settle` finds it now: past its
     deadline, failed. Everything else is the repository's own.
 
-    What it settles is not written back, on purpose. The repositories' puts are
-    unconditional, so a write-back would race a result that came late after all
-    (test_what_is_read_through_overdue_is_settled_and_what_is_stored_is_not): written
-    between the read and the put, it would be overwritten as failed, and lost in silence.
-    The readers of stored records read through it instead (scripts/knoria_ops.py,
-    rollback_to.running_candidates). Once puts can be conditional, a guarded write-back
-    is possible: ConditionExpression status = running AND started_at = the one read."""
+    `keep`: what it settles is written back too, guarded (the repository's
+    settle_overdue: a question by the rev read, a run or a document by the status and
+    start read), so a result that came late between the read and the write is not taken
+    back as failed. Only where the role writes those records (the API, the worker); a
+    reader whose role does not (the steward, an operator's script) reads without."""
 
     def __init__(
         self,
@@ -126,11 +137,13 @@ class Overdue:
         settle: Callable[[Any, datetime], Any],
         reads: tuple[str, ...] = ("get", "list", "in_conversation"),
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        keep: bool = False,
     ) -> None:
         self._repository = repository
         self._settle = settle
         self._reads = reads
         self._clock = clock
+        self._keep = keep
 
     def __getattr__(self, name: str) -> Any:
         found = getattr(self._repository, name)
@@ -141,7 +154,20 @@ class Overdue:
             got = found(*args, **kwargs)
             now = self._clock()
             if isinstance(got, list):
-                return [self._settle(item, now) for item in got]
-            return None if got is None else self._settle(got, now)
+                return [self._settled(item, now) for item in got]
+            return None if got is None else self._settled(got, now)
 
         return read
+
+    def _settled(self, item: Any, now: datetime) -> Any:
+        settled = self._settle(item, now)
+        if settled is item or not self._keep:
+            return settled
+        kind = type(item).__name__
+        try:
+            if not self._repository.settle_overdue(item, settled):
+                log.info("overdue.raced kind=%s", kind)  # a result came late: read it next
+        except Exception as error:
+            # Kept or not, the read is what it settled: a write-back never fails a read.
+            log.warning("overdue.keep_failed kind=%s error=%s", kind, type(error).__name__)
+        return settled
