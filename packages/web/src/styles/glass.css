@@ -1,0 +1,119 @@
+/*
+ * Liquid glass. A surface is a tint over what lies behind it, blurred; an edge that
+ * catches light from above; and a highlight where the pointer is. In Chromium the
+ * backdrop is also bent by an SVG lens (components/Glass.tsx, html[data-refract]);
+ * elsewhere the same shape is frosted glass. The tint alone keeps text legible, so a
+ * browser without backdrop-filter shows an opaque panel of the same color.
+ */
+.glass {
+  --glass-a: var(--glass-alpha);
+  position: relative;
+  isolation: isolate;
+  border-radius: var(--radius-lg);
+  background:
+    linear-gradient(180deg, rgb(var(--glass-edge-rgb) / 7%), rgb(var(--glass-edge-rgb) / 1.5%) 42%),
+    rgb(var(--glass-rgb) / var(--glass-a));
+  box-shadow:
+    inset 0 1px 0 rgb(var(--glass-edge-rgb) / 16%),
+    inset 0 -1px 0 rgb(var(--shadow-rgb) / 35%),
+    0 1px 2px rgb(var(--shadow-rgb) / 30%),
+    0 24px 60px -24px rgb(var(--shadow-rgb) / 70%);
+  backdrop-filter: blur(var(--glass-blur)) saturate(150%);
+}
+
+.glass[data-strength='strong'] {
+  --glass-a: var(--glass-alpha-strong);
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  .glass {
+    --glass-a: 0.94;
+  }
+}
+
+/* The edge: a hairline of light, brighter at the top, drawn as a masked ring. */
+.glass::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  padding: 1px;
+  border-radius: inherit;
+  background: linear-gradient(
+    165deg,
+    rgb(var(--glass-edge-rgb) / 38%),
+    rgb(var(--glass-edge-rgb) / 8%) 38%,
+    rgb(var(--glass-edge-rgb) / 4%) 62%,
+    rgb(var(--glass-edge-rgb) / 18%)
+  );
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+/* The highlight: light pooling where the pointer is (--mx, --my from useSpecular). */
+.glass::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(
+    420px circle at var(--mx, 30%) var(--my, -20%),
+    rgb(var(--shine-rgb) / 9%),
+    transparent 60%
+  );
+  opacity: var(--shine, 0.6);
+  transition: opacity var(--dur-base) var(--ease-out);
+  pointer-events: none;
+}
+
+.glass:hover::after {
+  --shine: 1;
+}
+
+/* Chromium: the backdrop is bent by the lens as well as blurred. */
+html[data-refract] .glass[data-refract] {
+  backdrop-filter: url(#knoria-lens) blur(var(--glass-blur)) saturate(160%);
+}
+
+/* An interactive glass card: it lifts toward the pointer, and presses back. */
+.glass-card {
+  display: block;
+  width: 100%;
+  padding: 18px;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform var(--dur-quick) var(--ease-out),
+    box-shadow var(--dur-base) var(--ease-out);
+}
+
+.glass-card:hover {
+  transform: translateY(-2px);
+}
+
+.glass-card:active {
+  transform: translateY(0) scale(0.99);
+}
+
+.glass-card:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+}
+
+@media (forced-colors: active) {
+  .glass {
+    border: 1px solid CanvasText;
+    background: Canvas;
+    backdrop-filter: none;
+  }
+
+  .glass::before,
+  .glass::after {
+    display: none;
+  }
+}

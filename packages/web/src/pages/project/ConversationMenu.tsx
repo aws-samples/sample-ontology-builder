@@ -87,7 +87,7 @@ export function ConversationMenu({
         </button>
         <button type="button" className="header-button header-button-primary" onClick={onNew}>
           <Plus size={15} aria-hidden="true" />
-          {t('conversations.new')}
+          <span className="header-label">{t('conversations.new')}</span>
         </button>
         {open && (
           <div

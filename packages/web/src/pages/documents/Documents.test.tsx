@@ -6,6 +6,7 @@ import type { DocumentAnalysis, DocumentRecord, Segment } from '../../lib/docume
 import { DocumentViewer } from './DocumentViewer';
 import { DocumentsView } from './DocumentsView';
 import { sideKnowledge } from '../../test-knowledge';
+import { waitUntil } from '../../test-wait';
 
 const text = '아스트라리 나이트메어 운영은 라이브운영팀이 맡는다.';
 const record = (id: string, status: DocumentRecord['status'], at: string): DocumentRecord => ({
@@ -103,10 +104,14 @@ const analysis: DocumentAnalysis = {
 
 afterEach(() => vi.unstubAllGlobals());
 
-function renderDocuments() {
+function renderDocuments(
+  served?: (url: string, init?: RequestInit) => Response | null | undefined,
+) {
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (url: string) => {
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const answered = served?.(url, init);
+      if (answered) return answered;
       const side = sideKnowledge(url);
       if (side) return side;
       if (url.endsWith('/documents'))
@@ -343,3 +348,43 @@ test('documents are added from a dialog, and a long list pages and filters by na
   expect(within(dialog).getByText('문서를 끌어 놓거나 골라서 올리세요')).toBeInTheDocument();
   expect(within(dialog).getByLabelText('올릴 문서')).toBeInTheDocument();
 });
+
+test('a document analysed again shows as running at once, and reads stay so until it settles', async () => {
+  const user = userEvent.setup();
+  // The store's reads trail the write that starts it: the answer to the start, and reads
+  // after it, still say "analyzed" as before, until the new analysis is there.
+  let settled = false;
+  const posted: string[] = [];
+  renderDocuments((url, init) => {
+    if (url.endsWith('/documents/d-new/reanalyze') && init?.method === 'POST') {
+      posted.push(url);
+      return Response.json(record('d-new', 'analyzed', ''));
+    }
+    if (url.endsWith('/documents/d-new') && posted.length) {
+      return Response.json(
+        settled
+          ? { ...record('d-new', 'analyzed', ''), analysis_version: 2 }
+          : record('d-new', 'analyzed', ''),
+      );
+    }
+    return null;
+  });
+  await user.click((await screen.findAllByRole('button', { name: /memo\.md/ }))[0]);
+  await user.click(await screen.findByRole('button', { name: '다시 분석' }));
+  expect(posted).toHaveLength(1);
+  // Running from the start, in the document and on its card, whatever the reads say.
+  const head = await screen.findByRole('heading', { name: 'memo.md' });
+  const status = () => head.parentElement!.querySelector('.document-status')!.textContent;
+  await waitUntil(() => expect(status()).toContain('원문 나누기'));
+  expect(screen.getByRole('button', { name: '다시 분석' })).toBeDisabled();
+  // Where its results were, how far it has come; the analysis before put away until asked.
+  const working = screen.getByRole('region', { name: '다시 분석하는 중' });
+  expect(within(working).getByRole('status')).toHaveTextContent('원문 나누기');
+  expect(screen.queryByRole('complementary', { name: '분석 결과' })).toBeNull();
+  await user.click(within(working).getByRole('button', { name: '이전 분석 보기' }));
+  expect(await screen.findByRole('complementary', { name: '분석 결과' })).toBeInTheDocument();
+  expect(screen.getAllByRole('button', { name: /memo\.md/ })[0]).toHaveTextContent('원문 나누기');
+  // The new analysis comes: it settles, read again without a reload.
+  settled = true;
+  await waitUntil(() => expect(status()).toContain('분석 완료'));
+}, 20_000);

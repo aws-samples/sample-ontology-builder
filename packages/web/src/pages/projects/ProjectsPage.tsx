@@ -1,10 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { AlertCircle, ArrowDownUp, FolderOpen, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { useReducedMotion } from 'motion/react';
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSession } from '../../app/auth';
 import { Button } from '../../components/Button';
+import { KnowledgeLoader } from '../../components/KnowledgeLoader';
 import { locale } from '../../i18n';
+import { useGrownOnce } from '../../lib/grown-once';
 import { projectsApi, type Project } from '../../lib/projects';
 import { CreateProjectDialog } from './CreateProjectDialog';
 import { ProjectCard } from './ProjectCard';
@@ -32,6 +35,11 @@ export function ProjectsPage() {
   const [sort, setSort] = useState<Sort>('recent');
   const [creating, setCreating] = useState(false);
   const projects = useQuery({ queryKey: keys.projects, queryFn: projectsApi.list });
+  // The cards rise in the first time the list is shown in this tab, not on every return.
+  // With less motion asked for, they are simply there.
+  const grown = useGrownOnce('projects-list');
+  const still = useReducedMotion() ?? false;
+  const entered = grown || still;
 
   const { name } = useSession();
   const all = projects.data?.projects ?? [];
@@ -42,9 +50,9 @@ export function ProjectsPage() {
   // much that guessing one would flash it before the other replaces it.
   if (projects.isPending) {
     return (
-      <p className="projects-loading" role="status">
-        {t('loading')}
-      </p>
+      <div className="projects-loading">
+        <KnowledgeLoader label={t('loading')} />
+      </div>
     );
   }
   if (projects.isSuccess && all.length === 0) {
@@ -132,8 +140,8 @@ export function ProjectsPage() {
         </div>
       ) : (
         <section className="projects-grid" aria-labelledby={headingId}>
-          {shown.map((project) => (
-            <ProjectCard key={project.id} project={project} />
+          {shown.map((project, index) => (
+            <ProjectCard key={project.id} project={project} index={index} enter={!entered} />
           ))}
         </section>
       )}

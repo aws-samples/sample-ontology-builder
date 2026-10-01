@@ -7,7 +7,10 @@ import { loadConfig } from './lib/config';
 import { setStewardRuntime } from './lib/knowledgeChat';
 import './styles/tokens.css';
 import './styles/base.css';
+import './styles/glass.css';
+import { markRefraction } from './components/Glass';
 
+markRefraction();
 clearKeptTokens();
 const root = createRoot(document.getElementById('root')!);
 
