@@ -75,6 +75,8 @@ _KO = {
     "measure.between": "{measure}: {between}를 행마다 계산했습니다.",
     "rows.excluded": "{column} = {value}인 행은 집계에서 뺐습니다.",
     "rows.inherited": "{table}에서 {rule}인 대상의 행은 집계에서 뺐습니다.",
+    "rows.inherited_day": "{table}은(는) {day} 기준의 상태로 읽었습니다.",
+    "rows.inherited_row_day": "{table}은(는) 각 행의 날짜의 상태로 읽었습니다.",
     "rows.hidden_rule": "볼 권한이 없는 기준으로 정해진 행도 규칙대로 집계에서 뺐습니다.",
     "membership.has": "{other}에{later} 행이 있는 {subject}만 셌습니다.",
     "rows_in.within": "{other}의 행은 질문 기간({start}~{end}) 안의 것만 봤습니다.",
