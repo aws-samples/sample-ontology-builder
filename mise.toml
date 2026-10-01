@@ -82,7 +82,9 @@ run = [
   "pnpm --filter @knoria/web build",
   # The commit is stamped on the functions (KNORIA_COMMIT: scripts/deployed_commit.py), and
   # the deployed-app tag moved to it only once the deploy has succeeded (a step fails the task).
-  "cd packages/infra && KNORIA_COMMIT=\"$(git rev-parse HEAD)\" pnpm exec cdk deploy Knoria-App --exclusively --require-approval broadening --outputs-file cdk-outputs.json < /dev/null",
+  # broadening by default; KNORIA_APPROVAL=never only with a security-diff row in PROGRESS
+  # since the deployed commit (scripts/deploy_approval.py refuses otherwise).
+  "approval=\"$(uv run python scripts/deploy_approval.py)\" && cd packages/infra && KNORIA_COMMIT=\"$(git rev-parse HEAD)\" pnpm exec cdk deploy Knoria-App --exclusively --require-approval \"$approval\" --outputs-file cdk-outputs.json < /dev/null",
   "git tag -f deployed-app HEAD",
 ]
 
