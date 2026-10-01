@@ -190,6 +190,9 @@ export default {
     retried_picked_none: '最初の解釈が選んだ基準時点に行がなかったため、解釈し直しました。',
     retried_empty: '最初の結果の数値がすべて空だったため、解釈し直しました。',
     retried_doubted: '最初の結果が質問と異なる計算に見えたため、解釈し直しました。',
+    retried_constant_figure:
+      '最初の結果のある数値がすべてのグループで同じ（他の数値はグループごとに異なる）だったため、解釈し直しました。',
+    constant_figure_kept: '{{measure}}はすべてのグループで{{value}}です。',
     catalog_linked: '質問に関係するテーブルだけを詳しく送りました（他のテーブルは名前のみ）。',
     catalog_trimmed:
       'ナレッジが大きいため、質問に添えるカタログの一部（値のサンプル、同義語など）を減らして送りました。',
