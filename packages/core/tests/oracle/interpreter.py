@@ -1509,6 +1509,7 @@ def interpret(
     _refuse_unread(spec)
     _refuse_empty_lists(spec)
     _refuse_derived_fields(spec)
+    _refuse_windows_of_no_rows(spec)
     data = Data(snapshot, rows, readings)
     period = None
     if spec.period is not None:
@@ -1758,6 +1759,21 @@ def _refuse_derived_fields(spec: QuerySpec) -> None:
     for m in spec.measures:
         if m.derive is not None and (m.filters or m.rows_in or m.window):
             raise Undefined("derive.fields", f"{m.label}: filters/rows_in on a derived figure")
+
+
+def _refuse_windows_of_no_rows(spec: QuerySpec) -> None:
+    """D25 (5.1.1): a window tells rows apart. One of no days, or one whose anchor is the
+    row's own date with nothing picked (each row against itself: before it none, around
+    it every one), is no question: undefined."""
+    windows = [*spec.windows, *(m.window for m in spec.measures if m.window)]
+    if spec.over is not None:
+        windows += [*spec.over.windows, *(m.window for m in spec.over.measures if m.window)]
+    for w in windows:
+        if w.start_days >= w.end_days:
+            raise Undefined("window.empty", f"{w.start_days}..{w.end_days}")
+        own = (w.column.table, w.column.column)
+        if w.anchor_pick is None and (w.anchor.table, w.anchor.column) == own:
+            raise Undefined("window.anchor_self", f"{own}")
 
 
 def _refuse_unread(spec: QuerySpec) -> None:
