@@ -1443,8 +1443,8 @@ def rows_in(
             later = BoundLater(date_column, of, r.grain, r.after)
     time = None
     if spec.period is not None and r.within == "question" and later is None and span is None:
-        named = _rows_time(other)
-        time = bound_column(other, named) if named else None
+        own_time = _rows_time(other)
+        time = bound_column(other, own_time) if own_time else None
     whole, figure_tables = reading or (spec, frozenset(_counted(snapshot, spec)))
     series = spec.period is None and _read_as_series(other, whole, figure_tables)
     return BoundRowsIn(

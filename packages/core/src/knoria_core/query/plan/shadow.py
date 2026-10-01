@@ -61,6 +61,17 @@ SHAPES = frozenset(
 )
 
 
+def named_shapes(value: str) -> frozenset[str]:
+    """The shapes KNORIA_PLAN_SHAPES switches: names split on commas, each one of SHAPES
+    (ValueError naming the others)."""
+    shapes = frozenset(s.strip() for s in value.split(",") if s.strip())
+    unknown = shapes - SHAPES
+    if unknown:
+        known = ", ".join(sorted(SHAPES))
+        raise ValueError(f"unknown plan shapes {sorted(unknown)}; known: {known}")
+    return shapes
+
+
 @dataclass(frozen=True)
 class PlanUse:
     """How the answer path uses the plan compiler: `shadow` compiles every spec beside
