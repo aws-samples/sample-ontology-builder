@@ -1,0 +1,62 @@
+"""An operator's evaluation fails loudly: a worker error, or a body that is not a report,
+exits non-zero and leaves no --out file that could be read as a run (knoria_ops.py)."""
+
+import io
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parents[3] / "scripts"))
+try:
+    import knoria_ops
+finally:
+    sys.path.pop(0)
+
+
+class FakeLambda:
+    def __init__(self, body, error=False):
+        self.response = {"Payload": io.BytesIO(json.dumps(body).encode())}
+        if error:
+            self.response["FunctionError"] = "Unhandled"
+
+    def invoke(self, **_kwargs):
+        return self.response
+
+
+def evaluate(monkeypatch, tmp_path, worker):
+    cases = tmp_path / "cases.jsonl"
+    cases.write_text(json.dumps({"id": "c1", "question": "q", "gold_sql": "SELECT 1"}) + "\n")
+    out = tmp_path / "report.json"
+    monkeypatch.setattr(knoria_ops, "deployed_function", lambda prefix: prefix)
+    monkeypatch.setattr(knoria_ops.boto3, "client", lambda *_a, **_k: worker)
+    monkeypatch.setattr(
+        sys, "argv", ["knoria_ops.py", "evaluate", "p", str(cases), "--out", str(out)]
+    )
+    return out
+
+
+def test_a_worker_error_exits_non_zero_and_writes_no_report(monkeypatch, tmp_path):
+    out = evaluate(monkeypatch, tmp_path, FakeLambda({"errorMessage": "boom"}, error=True))
+    with pytest.raises(SystemExit) as failed:
+        knoria_ops.main()
+    assert failed.value.code not in (0, None)
+    assert not out.exists()
+    assert list(tmp_path.glob("*.partial")) == []
+
+
+def test_a_body_that_is_not_a_report_exits_non_zero_and_writes_nothing(monkeypatch, tmp_path):
+    out = evaluate(monkeypatch, tmp_path, FakeLambda({"status": "throttled"}))
+    with pytest.raises(SystemExit) as failed:
+        knoria_ops.main()
+    assert "no report" in str(failed.value.code)
+    assert not out.exists()
+    assert list(tmp_path.glob("*.partial")) == []
+
+
+def test_a_report_is_written_whole_with_nothing_left_beside_it(tmp_path):
+    out = tmp_path / "report.json"
+    knoria_ops.write_report(str(out), {"cases": [], "scored": 0}, "evaluate")
+    assert json.loads(out.read_text()) == {"cases": [], "scored": 0}
+    assert list(tmp_path.glob("*.partial")) == []
