@@ -33,7 +33,7 @@ from knoria_core.bedrock import tokens_of
 from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.ontop_rows import TableAsk, mapped_joins, mapped_tables, via_joins
 from knoria_core.knowledge.rdf import column_property, join_property, table_class
-from knoria_core.knowledge.semantics import READING, namesake_counts
+from knoria_core.knowledge.semantics import READING, catalog_counts
 from knoria_core.knowledge.sql import date_form, entity_rules, is_time, row_rules
 from knoria_core.query.context import converse_within
 from knoria_core.query.notes import Note, note, texts
@@ -192,7 +192,7 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             }
         )
     # What a metric counts in time, beside those whose label names several things.
-    counts = namesake_counts(snapshot)
+    counts = catalog_counts(snapshot)
     metrics = [
         {
             "label": m.label,
