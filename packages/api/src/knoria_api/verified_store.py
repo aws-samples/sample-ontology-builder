@@ -80,7 +80,8 @@ class DynamoVerifiedRepository:
 
     def get(self, project_id: str, verified_id: str) -> VerifiedQuery | None:
         item = self._table.get_item(
-            Key={"PK": f"PROJECT#{project_id}", "SK": f"VERIFIED#{verified_id}"}
+            Key={"PK": f"PROJECT#{project_id}", "SK": f"VERIFIED#{verified_id}"},
+            ConsistentRead=True,
         ).get("Item")
         return VerifiedQuery.model_validate_json(item["verified"], context=STORED) if item else None
 
@@ -91,6 +92,7 @@ class DynamoVerifiedRepository:
 
     def list(self, project_id: str) -> builtins.list[VerifiedQuery]:
         query: dict[str, Any] = {
+            "ConsistentRead": True,
             "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
             & Key("SK").begins_with("VERIFIED#"),
         }

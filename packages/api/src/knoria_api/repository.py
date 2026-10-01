@@ -238,7 +238,7 @@ class DynamoProjectRepository:
         )
 
     def get(self, project_id: str) -> Project | None:
-        item = self._table.get_item(Key=_project_key(project_id)).get("Item")
+        item = self._table.get_item(Key=_project_key(project_id), ConsistentRead=True).get("Item")
         # A project its owner deleted is none, whatever membership a stopped close left.
         return _to_project(item) if item and "deleting_at" not in item else None
 
@@ -309,14 +309,17 @@ class DynamoProjectRepository:
         self._table.delete_item(Key=_project_key(project_id))
 
     def role_of(self, project_id: str, sub: str) -> Role | None:
-        item = self._table.get_item(Key=_member_key(project_id, sub)).get("Item")
+        item = self._table.get_item(Key=_member_key(project_id, sub), ConsistentRead=True).get(
+            "Item"
+        )
         return Role(item["role"]) if item else None
 
     def members(self, project_id: str) -> list[Member]:
         members: list[Member] = []
         query: dict[str, Any] = {
+            "ConsistentRead": True,
             "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
-            & Key("SK").begins_with("MEMBER#")
+            & Key("SK").begins_with("MEMBER#"),
         }
         while True:
             page = self._table.query(**query)
@@ -329,7 +332,9 @@ class DynamoProjectRepository:
             query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 
     def scope_of(self, project_id: str, sub: str) -> DataScope:
-        item = self._table.get_item(Key=_member_key(project_id, sub)).get("Item")
+        item = self._table.get_item(Key=_member_key(project_id, sub), ConsistentRead=True).get(
+            "Item"
+        )
         return _to_scope(item) if item else EVERYTHING
 
     def set_scope(self, project_id: str, sub: str, scope: DataScope) -> bool:
@@ -369,7 +374,7 @@ class DynamoProjectRepository:
         projects: list[Project] = []
         for start in range(0, len(project_ids), 100):  # BatchGetItem accepts 100 keys
             keys = [_project_key(p) for p in project_ids[start : start + 100]]
-            pending: dict[str, Any] = {self._table.name: {"Keys": keys}}
+            pending: dict[str, Any] = {self._table.name: {"Keys": keys, "ConsistentRead": True}}
             for attempt in range(8):
                 response = self._resource.batch_get_item(RequestItems=pending)
                 projects += [
