@@ -502,3 +502,40 @@ test('a few measures of one row are figures side by side on one scale, not a tab
   expect(bars.map((b) => b.style.width)).toEqual(['100%', `${(245634 / 306899) * 100}%`]);
   expect(screen.getByText('사업 AU = 표준 AU의 80%')).toBeInTheDocument();
 });
+
+test('a table of two keys and three figures keeps its names whole, each figure with its share under it', () => {
+  render(
+    <AnswerCard
+      question={answered({
+        spec: {
+          measures: ['전', '후', '차이'].map((label) => ({ metric: null, label, divide_by: null })),
+          dimensions: [
+            { table: 'db.items', column: 'code', label: '코드', time_grain: null },
+            { table: 'db.items', column: 'name', label: '이름', time_grain: null },
+          ],
+          period: null,
+          reason: '',
+        },
+        columns: ['코드', '이름', '전', '후', '차이'],
+        rows: [
+          ['AA', '가나다라', '0', '1520000', '1520000'],
+          ['BB', '마바사', '0', '76000', '76000'],
+        ],
+      })}
+    />,
+  );
+  // No column is held to a width: the names are not squeezed to a letter a line.
+  const cells = within(screen.getByRole('table')).getAllByRole('cell');
+  expect(cells.every((c) => !c.getAttribute('style'))).toBe(true);
+  expect(screen.getByText('가나다라')).toBeInTheDocument();
+  // A short figure with every digit on hover; a share under each figure where its column
+  // has any (none in a column of zeros).
+  const [, , zero, after] = cells;
+  expect(after).toHaveTextContent('152만');
+  expect(after).toHaveAttribute('title', '1,520,000');
+  expect(zero).not.toHaveAttribute('title');
+  const shares = [...document.querySelectorAll<HTMLElement>('.result-bar')].map((b) =>
+    b.style.getPropertyValue('--share'),
+  );
+  expect(shares).toEqual(['1.0000', '1.0000', '0.0500', '0.0500']);
+});
