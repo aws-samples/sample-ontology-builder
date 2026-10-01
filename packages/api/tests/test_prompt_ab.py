@@ -261,6 +261,23 @@ def test_the_fixture_s_rank_ranges_are_read_by_the_ranks_they_keep_right_and_wro
     assert all(len(r["rows"]) == r["spec"]["top"]["n"] for r in ranked.values())
 
 
+def test_a_local_run_s_answers_replace_the_fixture_s_for_the_review_path(tmp_path):
+    """--reviews: the workers read the answers given, with the snapshot given; without it,
+    the fixture's; the questions stay the fixture's unless --cases gives others."""
+    import argparse
+
+    snapshot, reviews = tmp_path / "s.json", tmp_path / "r.json"
+    args = argparse.Namespace(
+        snapshot=str(snapshot), reviews=str(reviews), cases=None, limit=None, today=None, model="m"
+    )
+    common = prompt_ab.worker_inputs(args)
+    assert common[common.index("--cases") + 1] == str(reviews.resolve())
+    assert common[common.index("--snapshot") + 1] == str(snapshot.resolve())
+    assert "--questions" not in common
+    plain = prompt_ab.worker_inputs(argparse.Namespace(**{**vars(args), "reviews": None}))
+    assert plain[plain.index("--cases") + 1] == str(prompt_ab.FIXTURE_CASES)
+
+
 def test_role_changes_are_runs_whose_roles_differ_from_the_bases_most_common_ones():
     base = [{"case": "t", "roles": "event|a:time"}] * 2 + [{"case": "t", "roles": "event|a:code"}]
     candidate = [{"case": "t", "roles": "snapshot|a:time"}] * 3

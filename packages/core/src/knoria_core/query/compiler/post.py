@@ -774,12 +774,16 @@ def post_query(
     if top:
         if not 0 <= top.dimension < count or not 0 <= top.measure < len(measures):
             raise CompileError("그룹별 상위 조건이 없는 기준이나 측정값을 가리킵니다.")
+        # Ties within a group by the other columns in order (the plan's TotalOrder): the
+        # same rows are kept every time.
+        ties = [exp.Ordered(this=col(None, f"d{i}")) for i in range(count) if i != top.dimension]
         rank = exp.Window(
             this=exp.RowNumber(),
             partition_by=[col(None, f"d{top.dimension}")],
             order=exp.Order(
                 expressions=[
-                    exp.Ordered(this=col(None, f"m{top.measure}"), desc=True, nulls_first=False)
+                    exp.Ordered(this=col(None, f"m{top.measure}"), desc=True, nulls_first=False),
+                    *ties,
                 ]
             ),
         )

@@ -1169,23 +1169,18 @@ def main() -> int:
     started = time.monotonic()
     head = git("rev-parse", "HEAD")
     base = git("merge-base", args.base, "HEAD")
-    snapshot = Path(args.snapshot).resolve() if args.snapshot else FIXTURE_SNAPSHOT
-    # The answers the review path reads: the fixture's, or a local run's (its shape).
-    reviews = Path(args.reviews).resolve() if args.reviews else FIXTURE_CASES
-    common = ["--snapshot", str(snapshot), "--cases", str(reviews), "--model", args.model]
-    if args.cases:
-        common += ["--questions", str(Path(args.cases).resolve())]
-    if args.limit:
-        common += ["--limit", str(args.limit)]
-    if args.today:
-        common += ["--today", args.today]
+    common = worker_inputs(args)
     report: dict[str, Any] = {
         "head": head,
         "base": base,
         "base_ref": args.base,
         "dirty": bool(git("status", "--porcelain")),
         "model": args.model,
-        "inputs": {"snapshot": str(snapshot), "cases": args.cases or str(FIXTURE_CASES)},
+        "inputs": {
+            "snapshot": common[common.index("--snapshot") + 1],
+            "cases": args.cases or str(FIXTURE_CASES),
+            **({"reviews": args.reviews} if args.reviews else {}),
+        },
         "compared": list(PATHS),
     }
     with tempfile.TemporaryDirectory(prefix="prompt-ab-") as temp:
@@ -1289,6 +1284,21 @@ def write(report: dict[str, Any]) -> Path:
     path = REPORTS / f"{stamp}-{report['head'][:12]}.json"
     path.write_text(json.dumps(report, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     return path
+
+
+def worker_inputs(args: argparse.Namespace) -> list[str]:
+    """What each side's worker reads: the snapshot, the cases (the answers the review path
+    reads: the fixture's, or a local run's in its shape), the questions, the day."""
+    snapshot = Path(args.snapshot).resolve() if args.snapshot else FIXTURE_SNAPSHOT
+    reviews = Path(args.reviews).resolve() if args.reviews else FIXTURE_CASES
+    common = ["--snapshot", str(snapshot), "--cases", str(reviews), "--model", args.model]
+    if args.cases:
+        common += ["--questions", str(Path(args.cases).resolve())]
+    if args.limit:
+        common += ["--limit", str(args.limit)]
+    if args.today:
+        common += ["--today", args.today]
+    return common
 
 
 def _worker_args(argv: list[str]) -> argparse.Namespace:
