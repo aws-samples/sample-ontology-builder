@@ -66,7 +66,9 @@ button:disabled {
 
 .auth-status {
   display: grid;
+  place-content: center;
   place-items: center;
+  gap: 14px;
   min-height: 100dvh;
   color: var(--muted);
   font-size: 13px;
