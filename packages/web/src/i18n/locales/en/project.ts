@@ -289,6 +289,7 @@ export default {
     none: 'No waiting proposals overlap.',
   },
   page: {
+    loadingProject: 'Opening the project',
     conversation: 'Conversation',
     arrived: 'Answered: {{question}}',
     exampleLastMonth: '{{metric}} last month',
