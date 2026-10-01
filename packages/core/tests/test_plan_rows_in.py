@@ -143,3 +143,74 @@ def test_a_calendar_is_of_the_counted_rows_period_not_of_the_rows_elsewhere():
     # s1 and s2 visited in the period (s3 joined on no day, s5 is a test subject); no
     # subject joined in August, a month of 0.
     assert rows == [(date(2026, 7, 1), 2), (date(2026, 8, 1), 0)]
+
+
+def test_the_subject_of_rows_elsewhere_is_the_one_the_counted_columns_name_on_both():
+    """Plays and logins both point at a player and a game. Players with a login, counted
+    by player: the counted column names the subject (query/subjects.py, phase 1's order:
+    the subject stated, the one the counted columns name, the nearest, a tie refused); the
+    plan read only a common parent and refused (10 csv pins, phase 1 = gold)."""
+    import pytest
+    from test_query_semantics import column, join, run, snapshot, table
+
+    from knoria_core.query.compiler import CompileError, compile_spec
+    from knoria_core.query.plan import PlanRefusal
+    from knoria_core.query.spec import Measure, QuerySpec, RowsIn
+
+    players = table(
+        "t.players",
+        [column("player_id", "string", "identifier")],
+        role="dimension",
+        key_columns=["player_id"],
+        key_verified=True,
+    )
+    games = table(
+        "t.games",
+        [column("game_id", "string", "identifier")],
+        role="dimension",
+        key_columns=["game_id"],
+        key_verified=True,
+    )
+    plays = table(
+        "t.plays",
+        [column("player_id", "string", "identifier"), column("game_id", "string", "identifier")],
+    )
+    logins = table(
+        "t.logins",
+        [column("player_id", "string", "identifier"), column("game_id", "string", "identifier")],
+    )
+    known = snapshot(
+        [players, games, plays, logins],
+        [
+            join("t.plays", "t.players", ("player_id", "player_id")),
+            join("t.plays", "t.games", ("game_id", "game_id")),
+            join("t.logins", "t.players", ("player_id", "player_id")),
+            join("t.logins", "t.games", ("game_id", "game_id")),
+        ],
+    )
+    rows = {
+        "t.players": [("p1",), ("p2",), ("p3",)],
+        "t.games": [("g1",), ("g2",)],
+        "t.plays": [("p1", "g1"), ("p2", "g1"), ("p3", "g2")],
+        # p2 logged in to g2 only: a login of the player, not of that play's game.
+        "t.logins": [("p1", "g1"), ("p2", "g2")],
+    }
+    by_player = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(table="t.plays", aggregation="count_distinct", column="player_id", label="n")
+        ],
+        rows_in=[RowsIn(table="t.logins", within="ever")],
+    )
+    compiled = compile_plan(known, by_player, today_is=T)
+    got = [tuple(_plain(v) for v in r) for r in _ran(loaded(known, rows), compiled.sql)]
+    assert got == run(known, by_player, rows) == [(2,)]
+    # Rows counted, no column naming either: two subjects equally near, refused by both.
+    any_row = by_player.model_copy(
+        update={"measures": [Measure(table="t.plays", aggregation="count", label="n")]}
+    )
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(known, any_row, today_is=T)
+    assert refused.value.code == "rows_in.subject"
+    with pytest.raises(CompileError):
+        compile_spec(known, any_row)

@@ -1062,6 +1062,7 @@ class Presence:
     def __init__(self, ctx: Context, counted: str, rows_in: RowsIn):
         data = ctx.data
         self.data, self.counted, self.rows_in = data, counted, rows_in
+        self.spec = ctx.spec
         other = rows_in.table
         data.table(other)
         subject = rows_in.subject or self._subject(counted, other)
@@ -1122,20 +1123,59 @@ class Presence:
             self.keys = {k for k in (theirs(r) for r in kept) if None not in k}
 
     def _subject(self, counted: str, other: str) -> str:
+        """D8: the subject the question states (rows_in.subject), else among the tables the
+        other table's rows point at and the counted rows reach, the ones the counted
+        columns name, then the nearest; two equally near are no subject (undefined)."""
         data = self.data
-        mine = {j.parent_table for j in data.parents(counted)}
-        theirs = {j.parent_table for j in data.parents(other)}
         if counted == other:
-            candidates = mine
-        else:
-            candidates = mine & theirs
-            if any(j.parent_table == counted for j in data.parents(other)):
-                candidates |= {counted}
-            if any(j.parent_table == other for j in data.parents(counted)):
-                candidates |= {other}
-        if len(candidates) != 1:
-            raise uncovered("rows_in.subject", f"{counted} ~ {other}: {sorted(candidates)}")
-        return next(iter(candidates))
+            mine = {j.parent_table for j in data.parents(counted)}
+            if len(mine) != 1:
+                raise uncovered("rows_in.subject", f"{counted}: {sorted(mine)}")
+            return next(iter(mine))
+        far = self._distances(counted)
+        near = [
+            (far[j.parent_table], j.parent_table)
+            for j in data.parents(other)
+            if len(j.pairs) == 1 and not j.parent_conditions and j.parent_table in far
+        ]
+        columns = self._counted_columns(counted)
+        named = {
+            j.parent_table for j in data.parents(counted) if any(c in columns for c, _ in j.pairs)
+        }
+        if set(data.table(counted).key_columns) & columns:
+            named.add(counted)
+        near = [c for c in near if c[1] in named] or near
+        if not near:
+            raise uncovered("rows_in.subject", f"{counted} ~ {other}: none")
+        nearest = min(d for d, _ in near)
+        subjects = sorted({t for d, t in near if d == nearest})
+        if len(subjects) > 1:
+            raise Undefined("rows_in.subject", f"{counted} ~ {other}: {subjects}")
+        return subjects[0]
+
+    def _distances(self, start: str) -> dict[str, int]:
+        """Each table the counted rows reach N:1, by its number of joins (itself 0)."""
+        found, frontier = {start: 0}, [start]
+        while frontier:
+            here = frontier.pop(0)
+            for j in self.data.parents(here):
+                if j.parent_table not in found:
+                    found[j.parent_table] = found[here] + 1
+                    frontier.append(j.parent_table)
+        return found
+
+    def _counted_columns(self, counted: str) -> set[str]:
+        """The counted table's columns the question counts or breaks down by."""
+        spec = self.spec
+        found = {d.column for d in spec.dimensions if d.table == counted and d.column}
+        for m in spec.measures:
+            if m.metric:
+                metric = _metric(self.data.snapshot, m.metric)
+                if metric.table == counted and metric.target_column:
+                    found.add(metric.target_column)
+            elif m.table == counted and m.column:
+                found.add(m.column)
+        return found
 
     def _tie(self, table_id: str, subject: str) -> Callable[[dict], tuple]:
         data = self.data

@@ -90,3 +90,15 @@ def distinct_table_labels(
             continue
         relabelled.update(labels)
     return relabelled, sorted(unresolved)
+
+
+# A label longer than this is a description written as a label: the table's name reads better.
+SHORT_LABEL = 24
+
+
+def table_label(snapshot: KnowledgeSnapshot, table_id: str) -> str:
+    """A table's short label, told apart from another's of the same label by its name
+    (table_labels); a long one is its name."""
+    table = snapshot.table(table_id)
+    label = table_labels(snapshot)[table_id] if table.label else ""
+    return label if label and len(label) <= SHORT_LABEL else table.name
