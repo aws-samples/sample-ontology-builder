@@ -486,7 +486,11 @@ def _over_refusals() -> set[str]:
                 period=JULY.model_copy(update={"end": date(2026, 7, 15)}),
             )
         ),
+        # A column the inner rows lack, refused before planning with the right form.
         _refusal(spec(measures=[outer.model_copy(update={"column": "m7"})])),
+        _refusal(spec(dimensions=[Dimension(table="dw.orders", column="user_id", label="대상")])),
+        # An inner position named on another table: the plan reads "over" alone.
+        _refusal(spec(measures=[outer.model_copy(update={"table": "dw.orders"})])),
     }
 
 

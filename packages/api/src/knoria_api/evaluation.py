@@ -433,7 +433,8 @@ def _compound(
         if answer.status != "split":
             return result.model_copy(update={"status": answer.status, "message": answer.message})
         asked = [
-            runner.ask(project_id, text, snapshot, pins=pins, split=False) for text in answer.parts
+            runner.ask(project_id, text, snapshot, pins=pins, split=False, part=True)
+            for text in answer.parts
         ]
     except Exception as error:  # a throttled model call fails this case, not the run
         return result.model_copy(update={"message": f"{type(error).__name__}: {error}"[:500]})

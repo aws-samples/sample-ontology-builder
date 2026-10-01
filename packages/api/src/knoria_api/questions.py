@@ -518,6 +518,7 @@ class QuestionRunner:
             # A part reads the day its question was asked on, and is not split again.
             today=question.asked_at.astimezone(LOCAL_ZONE).date() if question.parent_id else None,
             split=self.split_questions and not question.parent_id,
+            part=bool(question.parent_id),
         )
         # The question as the spec read it (its words, the instances it picked), whichever
         # path wrote the SQL: what the documents say is most wanted where the paths differ.
@@ -679,6 +680,7 @@ class QuestionRunner:
         engine: SpecEngine | None = None,
         pins: Pins | None = None,
         split: bool = True,
+        part: bool = False,
     ) -> Answer:
         """`today`: the day relative dates count from; None: today where the users are.
         `engine`: who writes the spec; None: the deployment's (a replay gives one).
@@ -711,6 +713,7 @@ class QuestionRunner:
                 plan=self.plan,
                 start_by=start_by,
                 split=split,
+                part=part,
             )
 
         if not linking.needed(snapshot):

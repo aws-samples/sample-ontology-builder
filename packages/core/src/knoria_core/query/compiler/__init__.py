@@ -33,6 +33,7 @@ from knoria_core.query.compiler.over import over_query
 from knoria_core.query.compiler.post import needs_post, post_query
 from knoria_core.query.compiler.result import Compiled, CompileError, refused_value
 from knoria_core.query.compiler.single import OneTable
+from knoria_core.query.over_columns import OverColumnMisnamed, misnamed_over_columns
 from knoria_core.query.spec import QuerySpec
 from knoria_core.sqltree import Names, render
 
@@ -45,6 +46,11 @@ def compile_spec(
     """`question`: the words asked, which check a value a condition compares a named
     code with when they say it (code_values.py); none, only the knowledge does."""
     refuse_left_out(spec)
+    try:
+        ignored = misnamed_over_columns(spec)
+    except OverColumnMisnamed as error:
+        # A query over another names the inner rows' columns: the right form, said.
+        raise CompileError(f"[{error.code}] {error}") from error
     refuse_unknown_tables(snapshot, spec)
     try:
         unnamed = unchecked_values(snapshot, spec, question)
@@ -74,6 +80,7 @@ def compile_spec(
             *compiled.notes,
             *kept_without_value(snapshot, spec),
             *unnamed,
+            *ignored,
             *alike_tables(snapshot, spec, question),
         ]
     )
@@ -86,14 +93,15 @@ def _finished(built: tuple[exp.Select, Compiled]) -> Compiled:
 
 
 def _aggregated(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names, *, inner: bool = False
 ) -> tuple[exp.Select, Compiled]:
     """The measures aggregated by the breakdown, unordered and unlimited: a part of a
-    query around it."""
+    query around it. `inner`: an inner query (over), whose rows are the subjects of a
+    statistic (post.prefilter_keeps_groups)."""
     parts = measure_parts(snapshot, spec)
     if len(parts) > 1 or parts[0][1]:
-        return across_query(snapshot, spec, parts, names, whole=False)
-    table = OneTable(snapshot, spec, parts[0][0], names, part=True)
+        return across_query(snapshot, spec, parts, names, whole=False, inner=inner)
+    table = OneTable(snapshot, spec, parts[0][0], names, part=True, inner=inner)
     query = table.build()
     return query, table.compiled(query)
 
@@ -104,7 +112,11 @@ def _parts(
     """What figures made after aggregating are made from."""
     if spec.over is not None:
         return over_query(
-            snapshot, spec, names, lambda inner: _aggregated(snapshot, inner, names), part=True
+            snapshot,
+            spec,
+            names,
+            lambda inner: _aggregated(snapshot, inner, names, inner=True),
+            part=True,
         )
     return _aggregated(snapshot, spec, names)
 
@@ -135,7 +147,9 @@ def _compile(snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names) -> Comp
     if spec.over is not None:
         # A query over another: the inner one first, its rows aggregated again.
         return _finished(
-            over_query(snapshot, spec, names, lambda inner: _aggregated(snapshot, inner, names))
+            over_query(
+                snapshot, spec, names, lambda inner: _aggregated(snapshot, inner, names, inner=True)
+            )
         )
     parts = measure_parts(snapshot, spec)
     if len(parts) > 1 or parts[0][1]:

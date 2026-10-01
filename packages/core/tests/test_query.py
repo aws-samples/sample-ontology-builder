@@ -2010,7 +2010,7 @@ def test_a_query_over_another_aggregates_the_rows_the_inner_one_made():
     )
     compile_spec(SNAPSHOT, ranges)
 
-    with pytest.raises(CompileError, match="안쪽 결과에 없는 컬럼"):
+    with pytest.raises(CompileError, match=r"^\[spec\.over_dimension\]"):
         compile_spec(
             SNAPSHOT,
             spec.model_copy(
@@ -3117,6 +3117,29 @@ def test_a_question_asking_independent_computations_is_split_and_goes_no_further
     )
     assert (again.status, again.parts) == ("not_answerable", [])
     assert "7월 20일 국가별 매출" in again.message
+
+
+def test_a_question_not_split_says_whether_it_is_one_or_a_part_that_splits_again():
+    """Splitting off, a compound question is told it asks several computations; a part
+    that splits once more is told it does so again: two cases, each said as it is."""
+    parts = ["7월 매출 전후 비교", "7월 20일 국가별 매출"]
+    model = {"answerable": False, "reason": "두 계산", "parts": parts}
+
+    def asked(**fields):
+        return answer(
+            "질문",
+            SNAPSHOT,
+            client=FakeModel(model),
+            model_id="m",
+            run_sql=lambda *_: result_rows(),
+            today=PATH_DAY,
+            **fields,
+        ).message
+
+    off = asked(split=False)
+    assert off.startswith("이 질문은 여러 계산으로 나뉩니다:") and "다시" not in off
+    again = asked(split=False, part=True)
+    assert again.startswith("이 질문은 다시 여러 계산으로 나뉩니다:")
 
 
 def test_a_retried_reading_says_why_in_words_never_the_model_s_output():
