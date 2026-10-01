@@ -76,6 +76,23 @@ def test_the_same_computation_under_a_new_name_becomes_a_synonym():
     assert "총 결제금액" in merged.metrics[0].synonyms
 
 
+def test_what_an_analysis_measured_survives_its_metric_being_renamed_and_folded():
+    """The model names a metric anew in a re-analysis: folded into the published one of
+    the same definition, what the new analysis measured of it is kept, as when it keeps
+    its id; nothing measured is lost to the name."""
+    published = revenue()  # published before its time semantics were measured
+    renamed = revenue(id="dw.sales.total_payment", name="total_payment", label="총 결제금액")
+    for fresh in (renamed, revenue()):  # under another id, and under its own
+        measured = fresh.model_copy(update={"time_semantics": "event"})
+        merged = replace_source(snapshot(1, published), snapshot(2, measured), "s1")
+        [kept] = merged.metrics
+        assert (kept.id, kept.time_semantics) == ("dw.sales.revenue", "event")
+    # A newer analysis that could not measure it (its table not read) keeps what was.
+    known = published.model_copy(update={"time_semantics": "state"})
+    merged = replace_source(snapshot(1, known), snapshot(2, renamed), "s1")
+    assert merged.metrics[0].time_semantics == "state"
+
+
 def test_terms_users_defined_survive_a_reanalysis():
     from knoria_core.knowledge.model import TermKnowledge
 
