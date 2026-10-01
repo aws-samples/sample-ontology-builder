@@ -22,9 +22,9 @@ import pytest
 from hypothesis import HealthCheck, Phase, given, settings
 
 from knoria_core.query.spec import Dimension, Gap, Measure, Period, QuerySpec
-from oracle.causes import READINGS, diagnose
+from oracle.causes import diagnose
 from oracle.engine import differ, execute
-from oracle.generator import Example, RandomChooser, _col, _join, _table, examples, world
+from oracle.generator import RandomChooser, _col, _join, _table, examples, world
 from oracle.interpreter import interpret
 from oracle.show import show, spec_text
 from oracle.survey import FAILURES, survey
@@ -183,11 +183,12 @@ def test_a_series_longer_than_the_rows_shown_keeps_its_newest_buckets(monkeypatc
     assert sorted(r[0] for r in got) == want
 
 
-def test_a_gap_of_a_partition_key_beside_the_period_s_date_differs_by_the_pending_pruning():
+def test_a_gap_of_a_partition_key_beside_the_period_s_date_reads_every_partition():
     """Regression (hypothesis, 1.1 gate): a gap by the partition key paid_on, the period on
-    the one event date shipped_on (C3b). The compiler reads the partitions by the
-    period's range until their lag is measured, so a July shipment paid in June is not
-    reported: the difference is that reading and no other."""
+    the one event date shipped_on (C3b). It differed while the compiler read the
+    partitions by the period's range; a lag never measured reads every partition
+    (knowledge/sql.py partition_pin, since 2026-09-29), so a July shipment paid in June's
+    partition is reported as the interpreter counts it."""
     pay = _table(
         "o.pay",
         [
@@ -214,7 +215,7 @@ def test_a_gap_of_a_partition_key_beside_the_period_s_date_differs_by_the_pendin
         }
     )
     # Paid 8 and then 4 days after the payment before; the first of the two shipped in
-    # July but paid in June's partition, which the period's range does not read.
+    # July but paid in June's partition, outside the period's range.
     rows = {
         "o.players": [("p1",)],
         "o.pay": [
@@ -230,9 +231,6 @@ def test_a_gap_of_a_partition_key_beside_the_period_s_date_differs_by_the_pendin
         period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
     )
     assert [r.values for r in interpret(snap, spec, rows).rows] == [(6.0,)]
-    out = differ(snap, spec, rows)
-    assert (out.kind, out.actual) == ("mismatch", [(4.0,)])
-    ex = Example(
-        world=type(w)(**{**w.__dict__, "snapshot": snap, "rows": rows}), spec=spec, features=set()
-    )
-    assert diagnose(ex, out) == READINGS["prune_by_other_date"]
+    for compiler in ("phase1", "plan"):
+        out = differ(snap, spec, rows, compiler)
+        assert (out.kind, out.actual) == ("match", [(6.0,)]), compiler
