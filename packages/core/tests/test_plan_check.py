@@ -437,11 +437,17 @@ def _shape_refusals() -> set[str]:
                 amount(),
                 windows=[
                     window.model_copy(
-                        update={"column": ColumnRef(table="dw.logs", column="event_dt")}
+                        update={
+                            "column": ColumnRef(table="dw.logs", column="event_dt"),
+                            "anchor_pick": "latest",
+                        }
                     )
                 ],
             )
         ),
+        # A window of no days, and one of each row against itself (windows.py, 5.1.1).
+        _refusal(spec(amount(), windows=[window.model_copy(update={"end_days": 0})])),
+        _refusal(spec(amount(), windows=[window.model_copy(update={"anchor": ORDERED_ON})])),
         _refusal(spec(amount(), amount().model_copy(update={"period_shift": "previous"}))),
         _refusal(
             spec(

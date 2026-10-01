@@ -310,6 +310,16 @@ class InWindow(Part):
     start_days: int
     end_days: int
 
+    def __post_init__(self) -> None:
+        # A window tells rows apart: some days (5.1.1), and an anchor that is a day of the
+        # subject or another date, never the row's own date (each row against itself).
+        if self.start_days >= self.end_days:
+            _refuse(self, "a window holds some days")
+        own = (self.column.table.id, self.column.name, self.column.via)
+        anchor = (self.anchor.column.table.id, self.anchor.column.name, self.anchor.column.via)
+        if self.anchor.picked is None and own == anchor:
+            _refuse(self, "a window's anchor is not the row's own date")
+
 
 @dataclass(frozen=True, kw_only=True)
 class Elapsed(Part):
