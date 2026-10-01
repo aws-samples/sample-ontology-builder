@@ -81,6 +81,8 @@ export default {
   rows: {
     excluded: '{{column}} = {{value}}인 행은 집계에서 뺐습니다.',
     inherited: '{{table}}에서 {{rule}}인 대상의 행은 집계에서 뺐습니다.',
+    inherited_day: '{{table}}은(는) {{day}} 기준의 상태로 읽었습니다.',
+    inherited_row_day: '{{table}}은(는) 각 행의 날짜의 상태로 읽었습니다.',
     hidden_rule: '볼 권한이 없는 기준으로 정해진 행도 규칙대로 집계에서 뺐습니다.',
   },
   rows_in: {

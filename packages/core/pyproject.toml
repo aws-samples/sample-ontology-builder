@@ -49,6 +49,7 @@ pytest_add_cli_args_test_selection = [
     "tests/test_plan_resolve.py",
     "tests/test_plan_rewrite.py",
     "tests/test_plan_rows_in.py",
+    "tests/test_plan_rules.py",
     "tests/test_plan_sense.py",
     "tests/test_plan_shadow.py",
     "tests/test_plan_shapes.py",

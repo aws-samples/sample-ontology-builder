@@ -13,7 +13,7 @@ The shapes the plan does not compute yet are refused here, before anything is bo
 
 import re
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any, Literal
 
@@ -28,10 +28,13 @@ from knoria_core.knowledge.model import (
 )
 from knoria_core.knowledge.sql import (
     NUMBER_AGGREGATIONS,
+    Inherited,
     JoinDayMismatch,
     aligned_days,
     date_form,
+    entity_rules,
     is_number,
+    row_rules,
 )
 from knoria_core.query.plan.bound import (
     Additivity,
@@ -421,59 +424,80 @@ def _condition(snapshot: KnowledgeSnapshot, counted: str, c: Condition) -> Bound
 # ======================================================================================
 
 
-def _rules(
-    snapshot: KnowledgeSnapshot, table: TableKnowledge, seen: frozenset[str] = frozenset()
-) -> tuple[BoundRule, ...]:
-    found: list[BoundRule] = [
-        OwnRule(bound_column(table, c.name), c.excludes_rows_when)
-        for c in table.columns
-        if c.excludes_rows_when is not None
-    ]
-    for join in snapshot.joins:
-        if (
-            join.child_table != table.id
-            or join.parent_table in seen | {table.id}
-            or join.parent_conditions
-            or not _followed(join)
-        ):
-            continue
-        parent = next((t for t in snapshot.tables if t.id == join.parent_table), None)
-        if parent is None:
-            continue
-        inherited = _rules(snapshot, parent, seen | {table.id})
-        if inherited:
-            found.append(ParentRule(_bound_join(snapshot, join), inherited))
-    return tuple(found)
-
-
-def _hidden_rules(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> tuple[BoundRule, ...]:
-    """The rules one person's view keeps without showing (firewall.visible): worked out
-    on the whole knowledge, applied all the same."""
-    kept = snapshot._row_rules
-    if kept is None or table.id not in kept:
-        return ()
-    rules = kept[table.id]
-    found: list[BoundRule] = [
-        OwnRule(bound_column(table, c.name, known=c), c.excludes_rows_when, hidden=True)
-        for c, hidden in rules.own
-        if hidden
-    ]
-    for inherited in rules.inherited:
-        if not inherited.hidden:
-            continue
-        parent = inherited.parent
-        flags = tuple(
-            OwnRule(bound_column(parent, c.name, known=c), c.excludes_rows_when, hidden=True)
-            for c in parent.columns
-            if c.excludes_rows_when is not None
-        )
-        join = _bound_join(snapshot, inherited.join, parent=parent)
-        found.append(ParentRule(join, flags, hidden=True))
-    return tuple(found)
-
-
 def table_rules(snapshot: KnowledgeSnapshot, table: TableKnowledge) -> tuple[BoundRule, ...]:
-    return _rules(snapshot, table) + _hidden_rules(snapshot, table)
+    """The table's rules as knowledge.sql's entity graph reads them for every path (phase
+    1, the Direct catalog, Ontop): its own, and each ancestor entity's it inherits along
+    a reference to that entity's key, the hidden ones (firewall.visible) worked out on the
+    whole knowledge and applied all the same."""
+    rules = row_rules(snapshot, table)
+    own = tuple(
+        OwnRule(bound_column(table, c.name, known=c), c.excludes_rows_when, hidden=hidden)
+        for c, hidden in rules.own
+        if c.excludes_rows_when is not None
+    )
+    return own + _inherited_rules(snapshot, rules.inherited)
+
+
+@dataclass
+class _Reached:
+    """A parent the inherited rules read, and what is checked on its rows."""
+
+    join: JoinKnowledge
+    parent: TableKnowledge
+    hidden: bool
+    rules: list[BoundRule] = field(default_factory=list)
+    further: dict[tuple[str, bool], _Reached] = field(default_factory=dict)
+
+
+def _inherited_rules(
+    snapshot: KnowledgeSnapshot, inherited: tuple[Inherited, ...]
+) -> tuple[ParentRule, ...]:
+    """Each ancestor entity's rule (Inherited), its chain's joins nested, and the rules
+    whose chains begin alike checked under the same parent rows: each parent is read once
+    (a subject's own rule and its owner's, one read of the subject)."""
+    roots: dict[tuple[str, bool], _Reached] = {}
+    for one in inherited:
+        level, reached = roots, None
+        for j in one.joins:
+            reached = level.setdefault(
+                (j.id, one.hidden), _Reached(j, one.table(j.parent_table), one.hidden)
+            )
+            level = reached.further
+        assert reached is not None
+        reached.rules += [r for r in _entity(snapshot, one, one.parent) if r not in reached.rules]
+
+    def rule(reached: _Reached) -> ParentRule:
+        return ParentRule(
+            _bound_join(snapshot, reached.join, parent=reached.parent),
+            (*reached.rules, *(rule(r) for r in reached.further.values())),
+            hidden=reached.hidden,
+        )
+
+    return tuple(rule(r) for r in roots.values())
+
+
+def _entity(
+    snapshot: KnowledgeSnapshot, inherited: Inherited, table: TableKnowledge
+) -> tuple[BoundRule, ...]:
+    """What an ancestor entity checks on `table`'s row: its entity rules where it marks
+    rows, and its partners (joined key to key) beside it."""
+    hidden = inherited.hidden
+    marked = table.id in {t.id for t in inherited.marks}
+    flags = tuple(
+        OwnRule(bound_column(table, c.name, known=c), c.excludes_rows_when, hidden=hidden)
+        for c in (entity_rules(table) if marked else [])
+        if c.excludes_rows_when is not None
+    )
+    partners = tuple(
+        ParentRule(
+            _bound_join(snapshot, j, parent=inherited.table(j.parent_table)),
+            _entity(snapshot, inherited, inherited.table(j.parent_table)),
+            hidden=hidden,
+        )
+        for j in inherited.partners
+        if j.child_table == table.id
+    )
+    return (*flags, *partners)
 
 
 # ======================================================================================
