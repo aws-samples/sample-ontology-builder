@@ -107,3 +107,14 @@ def test_a_measured_cumulative_beside_an_event_is_read_as_the_event_over_a_perio
     assert by_sense(known("state"), asked(JULY, "day_state")).spec.measures[0].metric == (
         "n.daily.per_payer"
     )
+
+
+def test_a_breakdown_the_event_s_rows_do_not_reach_keeps_the_snapshot_s_figure():
+    """A breakdown by the snapshot's own column: no event row reaches it, so the figure
+    stays the snapshot's (3 sample pins compiled no more when it moved)."""
+    from knoria_core.query.spec import Dimension
+
+    spec = asked(JULY).model_copy(
+        update={"dimensions": [Dimension(table="n.daily", column="guid", label="대상")]}
+    )
+    assert by_sense(known(None), spec).spec.measures[0].metric == "n.daily.per_payer"

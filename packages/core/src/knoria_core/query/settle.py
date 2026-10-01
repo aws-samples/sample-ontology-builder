@@ -108,6 +108,9 @@ def _over_a_period(
         return None
     # Of one figure: the same label, or the same name on another table (its label told
     # apart there, "유저 ARPPU" beside "ARPPU").
+    # Read only where the spec's other columns are reached from it too (a breakdown by
+    # the snapshot's own column stays the snapshot's figure: no event row reaches it).
+    asked = {d.table for d in spec.dimensions if d.table} | {c.table for c in spec.filters}
     events = sorted(
         (
             m
@@ -116,7 +119,24 @@ def _over_a_period(
         ),
         key=lambda m: m.id,
     )
+    events = [m for m in events if asked <= _reached(snapshot, m.table)]
     return events[0] if events else None
+
+
+def _reached(snapshot: KnowledgeSnapshot, start: str) -> set[str]:
+    """The tables a table's rows reach N:1, itself among them."""
+    found, frontier = {start}, [start]
+    while frontier:
+        here = frontier.pop()
+        for j in snapshot.joins:
+            if (
+                j.child_table == here
+                and j.cardinality in ("N:1", "1:1")
+                and j.parent_table not in found
+            ):
+                found.add(j.parent_table)
+                frontier.append(j.parent_table)
+    return found
 
 
 def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
