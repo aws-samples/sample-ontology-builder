@@ -257,7 +257,7 @@ function Questions({
   };
   const trace = (question: Question) =>
     question.answer && question.status === 'answered'
-      ? onTrace(new Set(answerTables(question.answer, knowledge.data?.snapshot).map((t) => t.id)))
+      ? onTrace(new Set(answerTables(question.answer)))
       : undefined;
   const openDesk = (id: string) => {
     pick(id);

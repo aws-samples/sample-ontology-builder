@@ -375,6 +375,20 @@ export default {
     },
   },
   basis: {
+    notRecorded: 'No record of what was read',
+    notRecordedWhy: 'This answer came before what an answer read was recorded. Asked again, it is.',
+    joinsIncomplete: 'Only some of the joins were recorded',
+    rulesNotRecorded: 'Rules are not recorded (SQL the model wrote)',
+    noRules: 'No rule applied',
+    hiddenRule: 'A rule you cannot see was applied',
+    periodHow: {
+      'period.whole': 'The whole period',
+      'period.latest': 'The newest partition',
+      'period.lag_unmeasured': 'The newest partition (lag not measured)',
+      'period.partition_lag': 'Partitions allowing for the lag',
+      'period.partition_other': 'Partitions by another key',
+      none: 'No period condition',
+    },
     title: 'How this answer was made',
     showSql: 'See the SQL',
     engine: {

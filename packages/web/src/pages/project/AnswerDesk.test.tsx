@@ -50,6 +50,27 @@ const question = {
     knowledge_version: 4,
     elapsed_ms: {},
     scanned_bytes: 0,
+    // What the engine read, as recorded with the answer.
+    read: {
+      knowledge_version: 4,
+      tables: [{ id: 'dw.purchases', label: '구매' }],
+      joins: [],
+      joins_complete: true,
+      rules: [
+        {
+          how: 'excluded',
+          table: 'dw.purchases',
+          table_label: '구매',
+          column: 'test_yn',
+          column_label: '테스트 여부',
+          value: 'Y',
+        },
+      ],
+      periods: [
+        { table: 'dw.purchases', key: 'day', start: '2026-07-01', end: '2026-07-31', how: '' },
+      ],
+      filters: [],
+    },
   },
 } as unknown as Question;
 
@@ -83,7 +104,7 @@ test('an answer on the desk sorts, suggests what to ask next from the knowledge,
 
   await userEvent.click(screen.getByRole('tab', { name: '근거' }));
   expect(screen.getByText('구매')).toBeInTheDocument();
-  expect(screen.getByText('테스트 여부 = Y')).toBeInTheDocument();
+  expect(screen.getByText('구매 · 테스트 여부 = Y')).toBeInTheDocument();
 });
 
 test('the desk is there only when opened, takes the focus, and gives it back when put away', async () => {
@@ -260,4 +281,31 @@ test('the basis is one strand from what was asked to what came out, only the ste
   expect(steps).toEqual(['지표', '테이블', '빼고 센 것', '기간', '기준', '결과']);
   expect(within(strand).getByText('3행 × 2열')).toBeInTheDocument();
   expect(screen.getByText('검증된 경로 · QuerySpec')).toBeInTheDocument();
+});
+
+test('an answer with no record of what it read says so, and guesses nothing', async () => {
+  const unrecorded = {
+    ...question,
+    answer: { ...question.answer!, read: null },
+  } as Question;
+  render(
+    <AnswerDesk
+      answered={[unrecorded]}
+      picked={unrecorded}
+      snapshot={snapshot}
+      onPick={() => {}}
+      onAsk={() => {}}
+      onOpenKnowledge={() => {}}
+      open
+      onClose={() => {}}
+    />,
+  );
+  await userEvent.click(screen.getByRole('tab', { name: '근거' }));
+  expect(screen.getByText(/근거 기록 없음/)).toBeInTheDocument();
+  const strand = screen.getByRole('list', { name: '이 답이 나온 길' });
+  const steps = within(strand)
+    .getAllByRole('listitem')
+    .map((li) => li.querySelector('.desk-strand-title')?.textContent);
+  // Only how the question was read: no tables, rules or period worked out again.
+  expect(steps).toEqual(['지표', '기준', '결과']);
 });

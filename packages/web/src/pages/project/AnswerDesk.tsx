@@ -16,7 +16,7 @@ import {
   TEXT,
   type ColumnFormat,
 } from '../../lib/answer-columns';
-import { answerTables } from '../../lib/answer-basis';
+import { answerBasis, answerTables } from '../../lib/answer-basis';
 import type { AnswerTrace } from '../source/knowledge-search';
 import { AnswerBasisDialog } from './AnswerBasisDialog';
 import { SqlDialog } from './SqlDialog';
@@ -44,7 +44,11 @@ function download(name: string, text: string) {
 }
 
 /** The table a metric id (`database.table.metric`) is counted on. */
-const tablesOf = answerTables;
+// The tables an answer read, as the knowledge has them now: for what to ask next.
+const tablesOf = (answer: Answer, snapshot: KnowledgeSnapshot) =>
+  answerTables(answer)
+    .map((id) => snapshot.tables.find((t) => t.id === id))
+    .filter((t): t is TableKnowledge => Boolean(t));
 
 /**
  * What to ask next, from the knowledge: the ways its table (and the tables it points at)
@@ -209,12 +213,8 @@ function BasisTab({
   const { t } = useTranslation('project');
   const [flow, setFlow] = useState(false);
   const spec = answer.spec;
-  const tables = tablesOf(answer, snapshot);
-  const rules = tables.flatMap((table) =>
-    table.columns
-      .filter((c) => c.excludes_rows_when)
-      .map((c) => `${c.label || c.name} = ${c.excludes_rows_when}`),
-  );
+  // What was read is only what the engine recorded with the answer.
+  const read = answerBasis(answer, snapshot).read;
   // How the answer came to be, as one strand from what was asked to what came out: only
   // the steps it has, each with what it was.
   const steps: { step: string; values: string[] }[] = [
@@ -226,15 +226,10 @@ function BasisTab({
       ],
     },
     { step: 'measures', values: spec?.measures.map((m) => m.label) ?? [] },
-    { step: 'tables', values: tables.map((table) => table.label || table.name) },
-    {
-      step: 'filters',
-      values: (spec?.filters ?? []).map(
-        (f) => `${f.column} ${f.op} ${Array.isArray(f.value) ? f.value.join(', ') : f.value}`,
-      ),
-    },
-    { step: 'rules', values: rules },
-    { step: 'period', values: spec?.period ? [`${spec.period.start} ~ ${spec.period.end}`] : [] },
+    { step: 'tables', values: read?.tables.map((table) => table.label) ?? [] },
+    { step: 'filters', values: read?.conditions ?? [] },
+    { step: 'rules', values: read?.rules ?? [] },
+    { step: 'period', values: read?.periods ?? [] },
     { step: 'dimensions', values: spec?.dimensions.map((d) => d.label) ?? [] },
   ].filter((s) => s.values.length);
   const single = answer.rows.length === 1 && answer.columns.length === 1;
@@ -251,6 +246,11 @@ function BasisTab({
         </strong>
       </p>
       {!spec && <p className="desk-empty">{t('desk.basis.noSpec')}</p>}
+      {!read && (
+        <p className="desk-empty">
+          {t('basis.notRecorded')} · {t('basis.notRecordedWhy')}
+        </p>
+      )}
       <ol className="desk-strand" aria-label={t('desk.basis.strand')}>
         {steps.map(({ step, values }, i) => (
           <li key={step} style={{ ['--i' as string]: i }}>

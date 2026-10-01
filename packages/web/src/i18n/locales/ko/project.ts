@@ -355,6 +355,20 @@ export default {
     },
   },
   basis: {
+    notRecorded: '근거 기록 없음',
+    notRecordedWhy: '이 답은 읽은 것을 기록하기 전에 만들어졌습니다. 다시 물으면 기록됩니다.',
+    joinsIncomplete: '조인 일부만 기록되었습니다',
+    rulesNotRecorded: '규칙은 기록하지 않음 (모델이 직접 쓴 SQL)',
+    noRules: '적용된 규칙 없음',
+    hiddenRule: '볼 수 없는 규칙이 적용됨',
+    periodHow: {
+      'period.whole': '전체 기간',
+      'period.latest': '최신 파티션',
+      'period.lag_unmeasured': '최신 파티션 (지연 미측정)',
+      'period.partition_lag': '지연을 감안한 파티션',
+      'period.partition_other': '다른 기준의 파티션',
+      none: '기간 조건 없음',
+    },
     title: '이 답은 이렇게 나왔습니다',
     showSql: 'SQL 보기',
     engine: {
