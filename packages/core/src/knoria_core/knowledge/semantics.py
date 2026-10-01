@@ -300,6 +300,8 @@ COUNTS = {
     "state": "a state held as of a day",
     "cumulative": "total to date",
 }
+# A daily snapshot's metric whose semantics was not measured: said as such, never guessed.
+UNMEASURED_SNAPSHOT = "a daily snapshot's figure; how it counts in time is not measured"
 
 
 # How the paths that write their own query read a namesake (the QuerySpec path picks it
@@ -312,10 +314,76 @@ READING = """- Metrics sharing a label may count different things in time; each 
   of each day or month, not a state; `reason` says which one was read."""
 
 
+def _norm(name: str) -> str:
+    return " ".join(name.split()).casefold()
+
+
+def _heads(m: MetricKnowledge) -> set[str]:
+    """What a metric is called: its label, and the alias its label ends with in
+    parentheses ("결제자당 평균 결제 금액(ARPPU)" -> "arppu")."""
+    found = {_norm(m.label)}
+    if m.label.rstrip().endswith(")") and "(" in m.label:
+        alias = m.label.rstrip()[m.label.rstrip().rindex("(") + 1 : -1]
+        if alias.strip() and "(" not in alias:
+            found.add(_norm(alias))
+    return found
+
+
+def namesakes(a: MetricKnowledge, b: MetricKnowledge) -> bool:
+    """Whether two metrics may be read for one word (exact, so a reviewer sees why): a
+    name of one (its label or label's alias) is the other's label, alias or synonym."""
+    names_b = _heads(b) | {_norm(x) for x in b.synonyms}
+    names_a = _heads(a) | {_norm(x) for x in a.synonyms}
+    return bool(_heads(a) & names_b or _heads(b) & names_a)
+
+
+def effective_semantics(snapshot: KnowledgeSnapshot, m: MetricKnowledge) -> str | None:
+    """What a metric counts in time, from measured fields only: its measured semantics,
+    else an event table's events (as semantics_of reads it). A ratio's is its own: its
+    denominator's alone does not say what its numerator counts. None: not measured."""
+    if m.time_semantics in COUNTS:
+        return m.time_semantics
+    tables = {t.id: t for t in snapshot.tables}
+    table = tables.get(m.table)
+    if table is not None and table.role == "event":
+        return "event"
+    return None
+
+
+def catalog_counts(snapshot: KnowledgeSnapshot) -> dict[str, str]:
+    """For each valid metric with a namesake (namesakes) that counts another thing in
+    time, what it counts, said beside it in the catalogs the models read (READING): its
+    effective semantics, or for a daily snapshot's metric not measured, that it is one
+    and was not measured. Namesakes that count alike, or of no table role to tell
+    them by, are said nothing."""
+    valid = [m for m in snapshot.metrics if m.status == "valid"]
+    roles = {t.id: t.role for t in snapshot.tables}
+
+    def said(m: MetricKnowledge) -> str | None:
+        found = effective_semantics(snapshot, m)
+        if found is not None:
+            return COUNTS[found]
+        return UNMEASURED_SNAPSHOT if roles.get(m.table) == "snapshot" else None
+
+    words = {m.id: said(m) for m in valid}
+    return {
+        m.id: words[m.id]  # type: ignore[misc]
+        for m in valid
+        if words[m.id] is not None
+        and any(
+            o.id != m.id
+            and words[o.id] is not None
+            and words[o.id] != words[m.id]
+            and namesakes(m, o)
+            for o in valid
+        )
+    }
+
+
 def namesake_counts(snapshot: KnowledgeSnapshot) -> dict[str, str]:
     """For each valid metric whose label another valid metric of another measured
-    semantics shares, what it counts (COUNTS): said beside it wherever the metrics are
-    listed, until a person gives them distinct labels."""
+    semantics shares, what it counts (COUNTS): the labels a person is asked to tell
+    apart (propose_labels). The catalogs say more (catalog_counts)."""
     valid = [m for m in snapshot.metrics if m.status == "valid"]
     by_label: dict[str, set[str]] = {}
     for m in valid:

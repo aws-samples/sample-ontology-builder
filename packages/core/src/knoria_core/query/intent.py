@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from knoria_core.bedrock import tokens_of
 from knoria_core.knowledge.model import MODEL, KnowledgeSnapshot
-from knoria_core.knowledge.semantics import namesake_counts
+from knoria_core.knowledge.semantics import catalog_counts
 from knoria_core.query.context import converse_within
 from knoria_core.query.spec import QuerySpec
 from knoria_core.query.trim import Fitted, fit
@@ -257,7 +257,7 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
     for m in valid:
         named.setdefault(re.sub(r"[^0-9a-z가-힣]", "", m.name.lower()), []).append(m.id)
     # What a metric counts in time, beside those whose label names several things.
-    counts = namesake_counts(snapshot)
+    counts = catalog_counts(snapshot)
     metrics = [
         {
             "id": m.id,

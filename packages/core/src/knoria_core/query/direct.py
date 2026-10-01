@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, ValidationError
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.bedrock import tokens_of
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
-from knoria_core.knowledge.semantics import READING, namesake_counts
+from knoria_core.knowledge.semantics import READING, catalog_counts
 from knoria_core.knowledge.sql import (
     DenominatorMissing,
     JoinDayMismatch,
@@ -177,7 +177,7 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
     ]
     metrics = []
     # What a metric counts in time, beside those whose label names several things.
-    counts = namesake_counts(snapshot)
+    counts = catalog_counts(snapshot)
     for metric in snapshot.metrics:
         if metric.status != "valid":
             continue
