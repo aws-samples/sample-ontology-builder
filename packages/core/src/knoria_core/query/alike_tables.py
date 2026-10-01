@@ -23,6 +23,7 @@ spec reading several on purpose is answered as it asks.
 """
 
 import json
+import re
 from typing import Any
 
 from knoria_core.knowledge.labels import alike_groups, name_words, table_families, table_labels
@@ -53,6 +54,46 @@ def _named(table_id: str, others: list[str], snapshot: KnowledgeSnapshot, words:
         return True
     theirs = {w for o in others for w in name_words(snapshot.table(o).name)}
     return any(w in words for w in name_words(table.name) if w not in theirs and len(w) > 2)
+
+
+def _marks(table_id: str, others: list[str], snapshot: KnowledgeSnapshot) -> list[str]:
+    """The words of a table's name and label that tell it from `others`: none of theirs,
+    and in none of their labels written without spaces (a label spaced another way)."""
+    table = snapshot.table(table_id)
+    theirs = {w for o in others for w in name_words(snapshot.table(o).name)}
+    written = [re.sub(r"\s+", "", snapshot.table(o).label.lower()) for o in others]
+    own = [w for w in name_words(table.name) if w not in theirs and len(w) > 2]
+    own += [
+        w
+        for w in name_words(table.label)
+        if len(w) > 1 and w not in theirs and not any(w in label for label in written)
+    ]
+    return list(dict.fromkeys(own))
+
+
+def _words_of(snapshot: KnowledgeSnapshot, table_id: str) -> set[str]:
+    table = snapshot.table(table_id)
+    return {w for w in [*name_words(table.name), *name_words(table.label)] if len(w) > 2}
+
+
+def _picked(snapshot: KnowledgeSnapshot, ids: list[str], words: str, termed: set[str]) -> list[str]:
+    """The members of a family the question picks: the one a term it used refers to, or
+    its words name (the table's name, or a word of its name or label the others lack);
+    else the several a word of theirs fewer than all members have (a game two of them
+    belong to); else none. A term picks only through what it refers to, never through
+    the words of its meaning."""
+    one = [
+        i
+        for i in ids
+        if i in termed
+        or snapshot.table(i).name.lower() in words
+        or any(w in words for w in _marks(i, [o for o in ids if o != i], snapshot))
+    ]
+    if len(one) == 1:
+        return one
+    common = set.intersection(*(_words_of(snapshot, i) for i in ids))
+    some = [i for i in ids if any(w in words for w in _words_of(snapshot, i) - common)]
+    return some if 0 < len(some) < len(ids) else []
 
 
 def _termed(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> set[str]:
@@ -102,7 +143,7 @@ def alike_tables(
         if group is None:
             continue
         others = [t.id for t in group if t.id != table_id]
-        if table_id in termed or _named(table_id, others, snapshot, words):
+        if _picked(snapshot, [t.id for t in group], words, termed) == [table_id]:
             continue
         others_said = ", ".join(shown[o] for o in others)
         if defaults.get(table_id, ("", ""))[0] == table_id:
@@ -141,12 +182,28 @@ def _retarget(snapshot: KnowledgeSnapshot, spec: QuerySpec, old: str, new: str) 
         return None
 
 
+def _ask(term: str, ids: list[str], shown: dict[str, str]) -> Clarification:
+    """Which of `ids` the question means, asked back, each an option."""
+    return Clarification(
+        kind="choice",
+        term=term,
+        question=f"어느 범위로 볼까요? {', '.join(shown[i] for i in ids)}",
+        options=[
+            Option(
+                label=shown[i], description=f"{shown[i]}의 행으로 셉니다", refers=[TermRef(table=i)]
+            )
+            for i in ids
+        ],
+    )
+
+
 def family_choice(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None = None
 ) -> tuple[QuerySpec, Clarification | None]:
-    """The spec reading the member of each family its question picked (its words, a term
-    it used) or, picking none, the family's default; with neither, the question to ask
-    back, the members its options. A spec reading several members is left as it asks."""
+    """The spec reading the member of each family its question picked (_picked) or,
+    picking none, the family's default; otherwise the question to ask back, the members
+    it narrowed to (or all) its options. A spec reading several members is left as it
+    asks."""
     families = {t.id: f for f in table_families(snapshot.tables) for t in f}
     if not families:
         return spec, None
@@ -162,14 +219,11 @@ def family_choice(
         read = _read(snapshot, spec)
         if sum(i in read for i in ids) > 1:
             continue  # several members on purpose: a figure per member, as asked
-
-        chosen = [
-            i for i in ids if i in termed or _named(i, [o for o in ids if o != i], snapshot, words)
-        ]
-        if table_id in chosen:
+        picked = _picked(snapshot, ids, words, termed)
+        if picked == [table_id]:
             continue
-        target = chosen[0] if len(chosen) == 1 else None
-        if target is None and not chosen and table_id in defaults:
+        target = picked[0] if len(picked) == 1 else None
+        if target is None and not picked and table_id in defaults:
             target = defaults[table_id][0]
         if target == table_id:
             continue
@@ -177,19 +231,8 @@ def family_choice(
         if moved is not None:
             spec = moved
             continue
-        options = [
-            Option(
-                label=shown[i], description=f"{shown[i]}의 행으로 셉니다", refers=[TermRef(table=i)]
-            )
-            for i in ids
-        ]
-        asked = Clarification(
-            kind="choice",
-            term=next((m.label for m in spec.measures if m.label), shown[table_id]),
-            question=f"어느 범위로 볼까요? {', '.join(shown[i] for i in ids)}",
-            options=options,
-        )
-        return spec, asked
+        term = next((m.label for m in spec.measures if m.label), shown[table_id])
+        return spec, _ask(term, picked if len(picked) > 1 else ids, shown)
     return spec, None
 
 
@@ -201,11 +244,11 @@ def family_gate(
 ) -> tuple[Clarification | None, Note | None]:
     """For an answer any path gave (QuerySpec, Ontop, SQL a model wrote), from the tables
     its SQL read: the question to ask back when it read one member of a family that the
-    question did not pick (its words, a term it used or names), that the tables it read
-    joining it do not decide (each joins it and no other member: one game's own table),
-    and that is not the family's default; else the
-    default's note when it read the default for a question naming none. The one decision
-    every path's answer passes, after its own."""
+    question did not pick (_picked: a term it used or names refers to it, its words name
+    it), that the tables it read joining it do not decide (each joins it and no other
+    member: one game's own table), and that is not the family's default; the members the
+    question narrowed to (or all) its options. Else the default's note when it read the
+    default for a question naming none. The one decision every path's answer passes."""
     families = {t.id: f for f in table_families(snapshot.tables) for t in f}
     words = (question or "").lower()
     used = set(used_terms or [])
@@ -213,7 +256,7 @@ def family_gate(
         ref.table
         for term in snapshot.terms
         if term.term in used
-        or any(w.lower() in words for w in [term.term, *term.synonyms] if w.strip())
+        or any(w.strip() and w.lower() in words for w in [term.term, *term.synonyms])
         for ref in term.refers
         if ref.table
     }
@@ -227,9 +270,10 @@ def family_gate(
         ids = [t.id for t in family]
         if sum(i in tables for i in ids) > 1:
             continue  # several members on purpose
-        others = [i for i in ids if i != table_id]
-        if table_id in termed or _named(table_id, others, snapshot, words):
+        picked = _picked(snapshot, ids, words, termed)
+        if picked == [table_id]:
             continue
+        others = [i for i in ids if i != table_id]
         joining = {
             j.child_table
             for j in snapshot.joins
@@ -243,10 +287,7 @@ def family_gate(
             # character table to that game's user master, for its rules): they decided it.
             # One joining several members (a fact across games) decides nothing.
             continue
-        picked_other = any(
-            i in termed or _named(i, [o for o in ids if o != i], snapshot, words) for i in others
-        )
-        if not picked_other and defaults.get(table_id, ("", ""))[0] == table_id:
+        if not picked and defaults.get(table_id, ("", ""))[0] == table_id:
             said = note(
                 "table.default_scope",
                 table=shown[table_id],
@@ -254,17 +295,5 @@ def family_gate(
                 term=defaults[table_id][1],
             )
             continue
-        return Clarification(
-            kind="choice",
-            term=shown[table_id],
-            question=f"어느 범위로 볼까요? {', '.join(shown[i] for i in ids)}",
-            options=[
-                Option(
-                    label=shown[i],
-                    description=f"{shown[i]}의 행으로 셉니다",
-                    refers=[TermRef(table=i)],
-                )
-                for i in ids
-            ],
-        ), None
+        return _ask(shown[table_id], picked if len(picked) > 1 else ids, shown), None
     return None, said
