@@ -311,7 +311,7 @@ def _agg(
     *,
     shown: bool = True,
 ) -> AggMeasure:
-    source = frozenset({m.source})
+    source = frozenset({m.source, *m.read_with})
     empty = _empty(m, spec.period, keys, axis)
     presence = tuple(semi_join(spec, r, "measure", m.label, keys) for r in m.rows_in)
     own = m.filters if _alone(spec) else (*m.metric_filters, *m.filters)
