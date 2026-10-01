@@ -3829,7 +3829,7 @@ export interface components {
             top?: components["schemas"]["Top"] | null;
             /**
              * Offset
-             * @description 앞에서 건너뛸 행 수 (두 번째로 높은 = 1)
+             * @description 앞에서 건너뛸 행 수 (두 번째로 높은 = 1, 3위~5위 → 2). 보일 행 수는 top의 n
              * @default 0
              */
             offset: number;
@@ -4673,7 +4673,7 @@ export interface components {
         Top: {
             /**
              * N
-             * @description 질문이 말한 개수 (상위 5 → 5)
+             * @description 보일 행 수, offset 뒤에서 센다 (상위 5 → 5, 3위~5위 → offset 2, n 3)
              */
             n: number;
             /**
