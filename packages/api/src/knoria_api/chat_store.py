@@ -118,12 +118,13 @@ class DynamoChatRepository:
 
     def get(self, project_id: str, chat_id: str) -> KnowledgeChat | None:
         item = self._table.get_item(
-            Key={"PK": f"PROJECT#{project_id}", "SK": f"CHAT#{chat_id}"}
+            Key={"PK": f"PROJECT#{project_id}", "SK": f"CHAT#{chat_id}"}, ConsistentRead=True
         ).get("Item")
         return KnowledgeChat.model_validate_json(item["chat"], context=STORED) if item else None
 
     def list(self, project_id: str, user: str) -> builtins.list[KnowledgeChat]:
         query: dict[str, Any] = {
+            "ConsistentRead": True,
             "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
             & Key("SK").begins_with("CHAT#"),
             "FilterExpression": Attr("started_by").eq(user),
