@@ -13,7 +13,7 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Dialog } from '../../components/Dialog';
 import { answerBasis } from '../../lib/answer-basis';
-import { tableTitle, type KnowledgeSnapshot } from '../../lib/knowledge';
+import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import type { Question } from '../../lib/questions';
 import './answer-basis.css';
 import { SqlDialog } from './SqlDialog';
@@ -81,11 +81,9 @@ export function AnswerBasisDialog({
   const basis = answerBasis(answer, snapshot);
   const engine = answer.engine ?? 'queryspec';
   const sql = answer.sql || answer.sql_pretty || '';
-  const tableName = (id: string) => {
-    const table = basis.tables.find((x) => x.id === id);
-    return table ? tableTitle(table) : id;
-  };
-  const kept = [...basis.conditions, ...(basis.period ? [basis.period] : [])];
+  // What the engine read, as it recorded it; an answer from before that has none to show.
+  const read = basis.read;
+  const kept = [...(read?.conditions ?? []), ...(read?.periods ?? [])];
   let step = 0;
   return (
     <Dialog open title={t('basis.title')} onClose={onClose} className="basis-dialog">
@@ -130,28 +128,21 @@ export function AnswerBasisDialog({
             )}
           </Lane>
           <Lane icon={Table2} title={t('basis.tables')} step={step++}>
-            {basis.tables.length ? (
-              basis.tables.map((table) => (
-                <Card
-                  key={table.id}
-                  title={tableTitle(table)}
-                  detail={table.id}
-                  tone={table.role}
-                />
+            {!read ? (
+              <Card title={t('basis.notRecorded')} detail={t('basis.notRecordedWhy')} />
+            ) : read.tables.length ? (
+              read.tables.map((table) => (
+                <Card key={table.id} title={table.label} detail={table.id} tone={table.lane} />
               ))
             ) : (
               <Card title={t('basis.noTables')} />
             )}
-            {basis.joins.map((j) => (
-              <Card
-                key={j.id}
-                title={`${tableName(j.child_table)} → ${tableName(j.parent_table)}`}
-                detail={`${j.pairs.map(([c, p]) => `${c} = ${p}`).join(', ')} · ${j.cardinality}`}
-                tone="join"
-              />
+            {read?.joins.map((j) => (
+              <Card key={j.on} title={`${j.from} → ${j.to}`} detail={j.on} tone="join" />
             ))}
+            {read && !read.joinsComplete && <Card title={t('basis.joinsIncomplete')} />}
           </Lane>
-          {(basis.breakdowns.length > 0 || kept.length > 0 || basis.leftOut.length > 0) && (
+          {(basis.breakdowns.length > 0 || kept.length > 0 || read) && (
             <Lane icon={Filter} title={t('basis.shape')} step={step++}>
               {basis.breakdowns.map((b) => (
                 <Card key={b} title={b} detail={t('basis.breakdown')} />
@@ -159,9 +150,11 @@ export function AnswerBasisDialog({
               {kept.map((c) => (
                 <Card key={c} title={c} detail={t('basis.condition')} />
               ))}
-              {basis.leftOut.map((r) => (
+              {read?.rules?.map((r) => (
                 <Card key={r} title={r} detail={t('basis.leftOut')} tone="rule" />
               ))}
+              {read && read.rules === null && <Card title={t('basis.rulesNotRecorded')} />}
+              {read?.rules?.length === 0 && <Card title={t('basis.noRules')} />}
             </Lane>
           )}
           <Lane icon={Database} title={t('basis.result')} step={step}>
@@ -173,7 +166,7 @@ export function AnswerBasisDialog({
             {answer.scanned_bytes > 0 && (
               <Card
                 title={t('basis.scanned', { size: bytes(answer.scanned_bytes) })}
-                detail={t('basis.version', { version: answer.knowledge_version })}
+                detail={t('basis.version', { version: read?.version ?? answer.knowledge_version })}
               />
             )}
           </Lane>
@@ -189,7 +182,7 @@ export function AnswerBasisDialog({
             type="button"
             onClick={() =>
               onOpenGraph(
-                basis.tables.map((x) => x.id),
+                read?.tables.map((x) => x.id) ?? [],
                 basis.terms.map((w) => w.term),
               )
             }

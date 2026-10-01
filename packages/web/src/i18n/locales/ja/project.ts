@@ -359,6 +359,21 @@ export default {
     },
   },
   basis: {
+    notRecorded: '根拠の記録なし',
+    notRecordedWhy:
+      'この回答は、読んだものを記録する前に作られました。もう一度質問すると記録されます。',
+    joinsIncomplete: '結合の一部だけが記録されています',
+    rulesNotRecorded: 'ルールは記録しない (モデルが書いた SQL)',
+    noRules: '適用されたルールなし',
+    hiddenRule: '見られないルールが適用されました',
+    periodHow: {
+      'period.whole': '全期間',
+      'period.latest': '最新パーティション',
+      'period.lag_unmeasured': '最新パーティション (遅延未測定)',
+      'period.partition_lag': '遅延を考慮したパーティション',
+      'period.partition_other': '別の基準のパーティション',
+      none: '期間の条件なし',
+    },
     title: 'この回答はこうして出ました',
     showSql: 'SQL を見る',
     engine: {

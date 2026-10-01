@@ -241,6 +241,32 @@ const channels: [string, number[]][] = [
   ['store', [96, 92, 88, 91, 85, 83]],
 ];
 
+// What each answer read, as the engine records it: the tables its spec names.
+type SpecLike = {
+  measures: { metric: string | null }[];
+  dimensions: { table: string }[];
+  period: { start: string; end: string } | null;
+} | null;
+const readOf = (spec: SpecLike) => {
+  const ids = [
+    ...new Set([
+      ...(spec?.measures ?? []).flatMap((m) => (m.metric ? [m.metric.split(':')[0]] : [])),
+      ...(spec?.dimensions ?? []).map((d) => d.table),
+    ]),
+  ];
+  return {
+    knowledge_version: 12,
+    tables: ids.map((id) => ({ id, label: tables.find((t) => t.id === id)?.label ?? id })),
+    joins: [],
+    joins_complete: true,
+    rules: [],
+    periods: spec?.period
+      ? [{ table: ids[0], key: 'day', start: spec.period.start, end: spec.period.end, how: '' }]
+      : [],
+    filters: [],
+  };
+};
+
 const asked = (id: string, question: string, answer: Record<string, unknown>, at: string) => ({
   id,
   conversation_id: 'c1',
@@ -261,6 +287,7 @@ const asked = (id: string, question: string, answer: Record<string, unknown>, at
     knowledge_version: 12,
     elapsed_ms: { total: 2310 },
     scanned_bytes: 1_840_000_000,
+    read: readOf((answer.spec as SpecLike) ?? null),
     ...answer,
   },
 });
