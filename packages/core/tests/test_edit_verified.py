@@ -20,7 +20,7 @@ from knoria_core.knowledge.model import (
     TableKnowledge,
 )
 from knoria_core.knowledge.verify import edited_metrics, verify_edited
-from knoria_core.query.firewall import Refused, guard_sql, source_columns
+from knoria_core.query.firewall import Refused, _planned, guard_sql, source_columns
 
 PAY = TableKnowledge(
     id="g.pay", source_id="s", database="g", name="pay", role="event",
@@ -130,17 +130,47 @@ COUNTED = 'SELECT count(*) FROM "g"."pay"'
     [
         (f"EXPLAIN {COUNTED}", True),
         (f"explain {COUNTED}", True),
+        (f"ExPlAiN\t{COUNTED}", True),
+        (f"EXPLAIN\n{COUNTED}", True),
+        (f"EXPLAIN /* plan */ {COUNTED}", True),
+        (f"EXPLAIN WITH n AS ({COUNTED}) SELECT * FROM n", True),
         (f"EXPLAIN ANALYZE {COUNTED}", False),  # runs the query
+        (f"EXPLAIN ANALYZE VERBOSE {COUNTED}", False),
+        (f"EXPLAIN /* x */ ANALYZE {COUNTED}", False),  # a comment hides nothing
+        (f"EXPLAIN -- x\nANALYZE {COUNTED}", False),
         (f"EXPLAIN (TYPE IO) {COUNTED}", False),  # options
+        (f"EXPLAIN (FORMAT JSON) {COUNTED}", False),
         ("EXPLAIN DROP TABLE g.pay", False),
         (f"EXPLAIN EXPLAIN {COUNTED}", False),
         (f"EXPLAIN {COUNTED}; DROP TABLE g.pay", False),
+        ('EXPLAIN SELECT \';\' FROM "g"."pay"; DROP TABLE g.pay', False),
+        ("EXPLAIN", False),
         ('EXPLAIN SELECT * FROM "g"."elsewhere"', False),  # a table the source lacks
     ],
 )
 def test_a_plan_passes_the_firewall_only_as_the_query_it_plans_would(sql, passes):
     if passes:
-        assert guard_sql(sql, COLUMNS) == {"g.pay"}
+        assert guard_sql(sql, COLUMNS, plan=True) == {"g.pay"}
     else:
         with pytest.raises(Refused):
-            guard_sql(sql, COLUMNS)
+            guard_sql(sql, COLUMNS, plan=True)
+    # Only a verification asks for a plan: SQL anything else wrote is a query or refused.
+    with pytest.raises(Refused):
+        guard_sql(sql, COLUMNS)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        f"EXPLAIN ANALYZE {COUNTED}",
+        f"EXPLAIN ANALYZE VERBOSE {COUNTED}",
+        f"EXPLAIN /* x */ ANALYZE {COUNTED}",
+        f"EXPLAIN -- x\nANALYZE {COUNTED}",
+        f"EXPLAIN (FORMAT JSON) {COUNTED}",
+        f"EXPLAIN EXPLAIN {COUNTED}",
+        f"EXPLAIN {COUNTED}; DROP TABLE g.pay",
+    ],
+)
+def test_a_plan_that_runs_its_query_or_is_more_than_a_plan_is_none_by_its_own_reading(sql):
+    # Refused by the plan's reading itself, not left to the query check refusing its rest.
+    assert _planned(sql) is None
