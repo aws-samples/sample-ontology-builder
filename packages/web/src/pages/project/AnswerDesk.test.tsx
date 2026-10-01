@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
@@ -308,4 +308,63 @@ test('an answer with no record of what it read says so, and guesses nothing', as
     .map((li) => li.querySelector('.desk-strand-title')?.textContent);
   // Only how the question was read: no tables, rules or period worked out again.
   expect(steps).toEqual(['지표', '기준', '결과']);
+});
+
+const deskWith = (columns: string[], rows: (string | null)[][], measures?: string[]) => {
+  const answer = question.answer!;
+  const spec = measures
+    ? {
+        ...answer.spec!,
+        dimensions: [],
+        measures: measures.map((label) => ({ metric: null, label, divide_by: null })),
+      }
+    : answer.spec;
+  const asked = { ...question, answer: { ...answer, columns, rows, spec } } as Question;
+  render(
+    <AnswerDesk
+      answered={[asked]}
+      picked={asked}
+      snapshot={snapshot}
+      onPick={() => {}}
+      onAsk={() => {}}
+      onOpenKnowledge={() => {}}
+      open
+      onClose={() => {}}
+    />,
+  );
+};
+
+test('one row of figures is said as figures, each with its name, not as a table to sort', () => {
+  deskWith(['매출', '결제 유저 수'], [['93622443', '2343']], ['매출', '결제 유저 수']);
+  expect(screen.queryByRole('table')).toBeNull();
+  expect(screen.queryByRole('searchbox')).toBeNull();
+  expect(screen.queryByLabelText('값으로 찾기')).toBeNull();
+  const terms = screen.getAllByRole('term').map((d) => d.textContent);
+  const values = screen.getAllByRole('definition').map((d) => d.textContent);
+  expect(terms).toEqual(['매출', '결제 유저 수']);
+  expect(values[0]).toContain('93,622,443');
+  expect(values[1]).toContain('2,343');
+});
+
+test('a few rows are not offered a search; many are, and its figures are drawn as shares', async () => {
+  deskWith(
+    ['채널', '매출'],
+    [
+      ['ads', '10'],
+      ['organic', '200'],
+    ],
+  );
+  expect(screen.queryByLabelText('값으로 찾기')).toBeNull();
+  expect(screen.getByText('2행')).toBeInTheDocument();
+  const bars = document.querySelectorAll<HTMLElement>('.desk-bar');
+  expect([...bars].map((b) => b.style.getPropertyValue('--share'))).toEqual(['0.0500', '1.0000']);
+  expect([...bars].every((b) => b.getAttribute('aria-hidden') === 'true')).toBe(true);
+  cleanup();
+
+  deskWith(
+    ['채널', '매출'],
+    Array.from({ length: 12 }, (_, i) => [`c${i}`, String(i)]),
+  );
+  await userEvent.type(screen.getByLabelText('값으로 찾기'), 'c1');
+  expect(screen.getByText('3 / 12행')).toBeInTheDocument();
 });

@@ -324,6 +324,7 @@ export default {
     tab: { data: '데이터', next: '이어서', basis: '근거' },
     filter: '값으로 찾기',
     rows: '{{shown}} / {{count}}행',
+    rowsAll: '{{count}}행',
     sortBy: '{{column}}로 정렬',
     csv: 'CSV 받기 (Excel)',
     copySql: 'SQL 복사',
