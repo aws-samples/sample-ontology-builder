@@ -6,6 +6,7 @@ import logging
 import os
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from functools import cache
 from typing import Any
@@ -202,11 +203,17 @@ def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
     """Operators only (scripts/knoria_ops.py evaluate); the report is also kept in S3.
 
     `version`: the knowledge to evaluate (default: the active one), a candidate before it
-    is promoted. Ontop serves the mapping of the version asked for, a candidate's too."""
+    is promoted. Ontop serves the mapping of the version asked for, a candidate's too.
+    `split`: whether compound questions are split in parts for this run (default: the
+    deployed setting)."""
     project_id = event["project_id"]
     cases = [EvalCase.model_validate(c) for c in event["cases"]]
     settings = get_settings()
     runner = _runner_at(project_id, event.get("version"))
+    if event.get("split") is not None:
+        # The operator's for this run alone (a flag change measured before it is made): a
+        # copy, the runner the worker keeps for users' questions as it is.
+        runner = replace(runner, split_questions=bool(event["split"]))
     ontop = (
         ontop_engine(runner, project_id, settings.ontop_function_name)
         if runner.translate is not None
