@@ -209,7 +209,7 @@ def test_the_movement_queries_have_a_cap_of_their_own_a_share_of_the_budget(
     profiler.scanned = 100 * 1024**3  # a table's profile: the whole default budget
     caps = []
 
-    def measured(snapshot, query_within, budget):
+    def measured(snapshot, query_within, budget, profiles):
         caps.append(budget)
         source_queries.result = QueryResult([], [], 7)
         query_within(budget)("SELECT 1")

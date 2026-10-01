@@ -8865,6 +8865,17 @@
       ],
       "title": "Bound Bytes"
      },
+     "probe_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Probe Bytes"
+     },
      "scanned_bytes": {
       "anyOf": [
        {
