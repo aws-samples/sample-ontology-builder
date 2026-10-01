@@ -14,11 +14,13 @@ from knoria_core.sqltree import column as col
 _MISSING = string("∅")
 
 
-def merged(column: str, among: list[str], parts: int) -> exp.Expression:
-    """The column as the parts that hold it give it: the first that has a value."""
+def merged(column: str, among: list[str], parts: int, typed: bool = False) -> exp.Expression:
+    """The column as the parts that hold it give it: the first that has a value. `typed`:
+    of the column's own type, every part reading the same column (a breakdown shown);
+    else as text, how the parts are met (a time bucket of several dates)."""
     if parts == 1:
         return col(among[0], column)
-    values = [cast(col(a, column), "VARCHAR") for a in among]
+    values = [col(a, column) if typed else cast(col(a, column), "VARCHAR") for a in among]
     return exp.Coalesce(this=values[0], expressions=values[1:]) if len(values) > 1 else values[0]
 
 
