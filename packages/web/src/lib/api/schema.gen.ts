@@ -3389,6 +3389,8 @@ export interface components {
             columns: number;
             /** Bound Bytes */
             bound_bytes: number | null;
+            /** Probe Bytes */
+            probe_bytes?: number | null;
             /** Scanned Bytes */
             scanned_bytes?: number | null;
             /**
