@@ -118,14 +118,15 @@ class DynamoSourceRepository:
 
     def get(self, project_id: str, source_id: str) -> Source | None:
         item = self._table.get_item(
-            Key={"PK": f"PROJECT#{project_id}", "SK": f"SOURCE#{source_id}"}
+            Key={"PK": f"PROJECT#{project_id}", "SK": f"SOURCE#{source_id}"}, ConsistentRead=True
         ).get("Item")
         return Source.model_validate_json(item["source"]) if item else None
 
     def list(self, project_id: str) -> builtins.list[Source]:
         query: dict[str, Any] = {
+            "ConsistentRead": True,
             "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
-            & Key("SK").begins_with("SOURCE#")
+            & Key("SK").begins_with("SOURCE#"),
         }
         sources: builtins.list[Source] = []
         while True:

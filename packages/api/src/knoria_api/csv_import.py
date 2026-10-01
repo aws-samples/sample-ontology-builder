@@ -94,7 +94,7 @@ class DynamoUploadRepository:
 
     def get(self, project_id: str, upload_id: str) -> Upload | None:
         item = self._table.get_item(
-            Key={"PK": f"PROJECT#{project_id}", "SK": f"UPLOAD#{upload_id}"}
+            Key={"PK": f"PROJECT#{project_id}", "SK": f"UPLOAD#{upload_id}"}, ConsistentRead=True
         ).get("Item")
         return Upload.model_validate_json(item["upload"]) if item else None
 

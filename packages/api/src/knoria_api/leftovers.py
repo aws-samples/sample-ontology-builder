@@ -94,7 +94,7 @@ def discover(
 
     # Records: a project is active while its record has no deletion mark.
     items: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    scan: dict[str, Any] = {"ProjectionExpression": "PK, SK, deleting_at"}
+    scan: dict[str, Any] = {"ProjectionExpression": "PK, SK, deleting_at", "ConsistentRead": True}
     while True:
         page = table.scan(**scan)
         for item in page["Items"]:

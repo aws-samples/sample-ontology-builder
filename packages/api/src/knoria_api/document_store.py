@@ -238,11 +238,14 @@ class DynamoDocumentRepository:
         return document.model_copy(update={"extracted": int(item.get("extracted", 0))})
 
     def get(self, project_id: str, document_id: str) -> Document | None:
-        item = self._table.get_item(Key=self._key(project_id, document_id)).get("Item")
+        item = self._table.get_item(
+            Key=self._key(project_id, document_id), ConsistentRead=True
+        ).get("Item")
         return self._read(item) if item else None
 
     def list(self, project_id: str) -> builtins.list[Document]:
         query: dict[str, Any] = {
+            "ConsistentRead": True,
             "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
             & Key("SK").begins_with("DOCUMENT#"),
         }
