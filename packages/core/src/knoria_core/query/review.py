@@ -13,9 +13,9 @@ from typing import Any
 from pydantic import BaseModel, Field, ValidationError
 
 from knoria_core.bedrock import tokens_of
-from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.compiler.order import ranks_shown
-from knoria_core.query.spec import QuerySpec
+from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
+from knoria_core.query.compiler.order import groups_said, rank_window, ranks_said
+from knoria_core.query.spec import Measure, QuerySpec
 from knoria_core.query.tooluse import decoded
 from knoria_core.untrusted import BLOCK
 
@@ -78,6 +78,29 @@ def _tool() -> dict[str, Any]:
     }
 
 
+def _named(measure: Measure, metrics: dict[str, MetricKnowledge]) -> str:
+    """A measure as the reader is told it: its label, else its metric's, else its name."""
+    metric = metrics.get(measure.metric or "")
+    return (
+        measure.label or (metric.label if metric else "") or measure.metric or measure.column or ""
+    )
+
+
+def _shown(spec: QuerySpec, metrics: dict[str, MetricKnowledge]) -> str:
+    """The ranked rows the answer keeps, in words, from the rules that cut them: the
+    ranks of the whole answer (order.rank_window) and the first n of each group."""
+    said = []
+    window = rank_window(spec)
+    if window and spec.measures:
+        said.append(ranks_said(window, _named(spec.measures[0], metrics)))
+    per = spec.top_per_group
+    if per and per.dimension < len(spec.dimensions) and per.measure < len(spec.measures):
+        dimension = spec.dimensions[per.dimension]
+        label = dimension.label or dimension.column or ""
+        said.append(groups_said(label, _named(spec.measures[per.measure], metrics), per.n))
+    return "; ".join(said)
+
+
 def read_of(spec: QuerySpec, snapshot: KnowledgeSnapshot) -> dict[str, Any]:
     """How a QuerySpec read the question, for the reader, with the definitions of the
     published metrics it names: a metric id is not a column, and what it sums is the
@@ -87,12 +110,12 @@ def read_of(spec: QuerySpec, snapshot: KnowledgeSnapshot) -> dict[str, Any]:
         exclude_defaults=True,
         exclude={"answerable", "used_terms", "assumed_terms", "clarify", "unsupported"},
     )
-    if shown := ranks_shown(spec):
-        # The ranks kept, in their place: the reader judges these, not n and the offset.
-        read.pop("top", None)
-        read.pop("offset", None)
-        read["shown"] = shown
     metrics = {m.id: m for m in snapshot.metrics}
+    if shown := _shown(spec, metrics):
+        # The ranks kept, in their place: the reader judges these, not n and the offset.
+        for cut in ("top", "offset", "top_per_group"):
+            read.pop(cut, None)
+        read["shown"] = shown
     named = [
         metrics[i]
         for i in dict.fromkeys(

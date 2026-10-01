@@ -3167,3 +3167,13 @@ def test_the_reader_is_told_which_ranked_rows_an_answer_keeps_never_left_to_read
     kept = read_of(by_country().model_copy(update={"top": Top(n=3), "offset": 2}), SNAPSHOT)
     assert "top" not in kept and "offset" not in kept
     assert "LIMIT counts the rows after OFFSET" in SYSTEM and "do not work the ranks" in SYSTEM
+    # A measure of no label is said by its metric's, else its column.
+    unlabelled = Measure(metric="dw.sales.revenue", label="")
+    assert shown(measures=[unlabelled], top=Top(n=2)) == "revenue 높은 순 1~2위"
+    ad_hoc = Measure(aggregation="sum", table="dw.sales", column="amt", label="")
+    assert shown(measures=[ad_hoc], top=Top(n=2)) == "amt 높은 순 1~2위"
+    # The first n of each group too, in place of its n.
+    per = read_of(
+        by_country().model_copy(update={"top_per_group": TopPerGroup(dimension=0, n=3)}), SNAPSHOT
+    )
+    assert per["shown"] == "국가마다 매출 높은 순 1~3위" and "top_per_group" not in per
