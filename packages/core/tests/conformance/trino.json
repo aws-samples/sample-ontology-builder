@@ -1,0 +1,448 @@
+{
+ "recorded": "2026-10-01, Athena (engine of workgroup knoria), read-only VALUES",
+ "probes": [
+  {
+   "name": "min_by.null_value",
+   "sql": "SELECT MIN_BY(x, y) FROM (VALUES (CAST(NULL AS VARCHAR), 1), ('a', 2)) AS t (x, y)",
+   "trino": {
+    "rows": [
+     [
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "name": "max_by.null_value",
+   "sql": "SELECT MAX_BY(x, y) FROM (VALUES ('a', 1), (CAST(NULL AS VARCHAR), 2)) AS t (x, y)",
+   "trino": {
+    "rows": [
+     [
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "name": "min_by.array_null",
+   "sql": "SELECT ELEMENT_AT(MIN_BY(ARRAY[x], y), 1) FROM (VALUES (CAST(NULL AS VARCHAR), 1), ('a', 2)) AS t (x, y)",
+   "trino": {
+    "rows": [
+     [
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "name": "cast.text_to_double",
+   "sql": "SELECT CAST('skin' AS DOUBLE)",
+   "trino": {
+    "error": true
+   }
+  },
+  {
+   "name": "cast.text_number_to_double",
+   "sql": "SELECT CAST('12.5' AS DOUBLE)",
+   "trino": {
+    "rows": [
+     [
+      "12.5"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "cast.computed_double_to_bigint",
+   "sql": "SELECT CAST(SUM(x) AS BIGINT), CAST(-SUM(x) AS BIGINT) FROM (VALUES (2.5E0)) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "3",
+      "-3"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "try.date_compact",
+   "sql": "SELECT TRY(DATE('20260701'))",
+   "trino": {
+    "rows": [
+     [
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "name": "try.date_iso_prefix",
+   "sql": "SELECT TRY(DATE(SUBSTR('2026-07-01 10:00:00', 1, 10)))",
+   "trino": {
+    "rows": [
+     [
+      "2026-07-01"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "date_parse.compact",
+   "sql": "SELECT CAST(DATE_PARSE('20260701', '%Y%m%d') AS DATE)",
+   "trino": {
+    "rows": [
+     [
+      "2026-07-01"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "cast.timestamp_to_varchar_prefix",
+   "sql": "SELECT SUBSTR(CAST(TIMESTAMP '2026-07-01 10:00:00' AS VARCHAR), 1, 10)",
+   "trino": {
+    "rows": [
+     [
+      "2026-07-01"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "div.integer",
+   "sql": "SELECT 7 / 2, -7 / 2",
+   "trino": {
+    "rows": [
+     [
+      "3",
+      "-3"
+     ]
+    ]
+   },
+   "not_reached": "every division our compilers write has a DOUBLE operand"
+  },
+  {
+   "name": "div.double_by_zero",
+   "sql": "SELECT 1E0 / 0E0",
+   "trino": {
+    "rows": [
+     [
+      "Infinity"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "date_trunc.week",
+   "sql": "SELECT DATE_TRUNC('week', DATE '2026-07-01')",
+   "trino": {
+    "rows": [
+     [
+      "2026-06-29"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "date_trunc.month_timestamp",
+   "sql": "SELECT DATE_TRUNC('month', TIMESTAMP '2026-07-15 10:00:00')",
+   "trino": {
+    "rows": [
+     [
+      "2026-07-01 00:00:00"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "date_add.month_end",
+   "sql": "SELECT DATE_ADD('month', 1, DATE '2026-01-31')",
+   "trino": {
+    "rows": [
+     [
+      "2026-02-28"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "date_add.day",
+   "sql": "SELECT DATE_ADD('day', -7, DATE '2026-07-01')",
+   "trino": {
+    "rows": [
+     [
+      "2026-06-24"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "date_diff.day",
+   "sql": "SELECT DATE_DIFF('day', DATE '2026-07-01', DATE '2026-07-08')",
+   "trino": {
+    "rows": [
+     [
+      "7"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "date_diff.month_partial",
+   "sql": "SELECT DATE_DIFF('month', DATE '2026-01-31', DATE '2026-02-28')",
+   "trino": {
+    "rows": [
+     [
+      "1"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "date_diff.hour_timestamps",
+   "sql": "SELECT DATE_DIFF('hour', TIMESTAMP '2026-07-01 10:59:00', TIMESTAMP '2026-07-01 11:00:00')",
+   "trino": {
+    "rows": [
+     [
+      "0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "approx_percentile.median_even",
+   "sql": "SELECT APPROX_PERCENTILE(x, 0.5) FROM (VALUES (1E0), (2E0), (3E0), (4E0)) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "3.0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "approx_percentile.weighted",
+   "sql": "SELECT APPROX_PERCENTILE(x, 1, 0.5, 0.0001) FROM (VALUES (1E0), (2E0), (3E0), (4E0)) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "3.0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "greatest.null",
+   "sql": "SELECT GREATEST(1, CAST(NULL AS INTEGER))",
+   "trino": {
+    "rows": [
+     [
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "name": "concat_ws.null",
+   "sql": "SELECT CONCAT_WS(' / ', 'a', CAST(NULL AS VARCHAR), 'b')",
+   "trino": {
+    "rows": [
+     [
+      "a / b"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "truncate.negative",
+   "sql": "SELECT TRUNCATE(-2.7E0), TRUNCATE(2.7E0)",
+   "trino": {
+    "rows": [
+     [
+      "-2.0",
+      "2.0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "like.case",
+   "sql": "SELECT 'abc' LIKE 'A%', 'abc' LIKE 'a%'",
+   "trino": {
+    "rows": [
+     [
+      "false",
+      "true"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "order.default_nulls",
+   "sql": "SELECT ARRAY_AGG(x ORDER BY x) FROM (VALUES (2), (CAST(NULL AS INTEGER)), (1)) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "[1, 2, null]"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "order.default_nulls_desc",
+   "sql": "SELECT ARRAY_AGG(x ORDER BY x DESC) FROM (VALUES (2), (CAST(NULL AS INTEGER)), (1)) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "[2, 1, null]"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "order.text_binary",
+   "sql": "SELECT ARRAY_AGG(x ORDER BY x) FROM (VALUES ('a'), ('B'), ('가'), ('Z')) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "[B, Z, a, 가]"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "count_distinct.null",
+   "sql": "SELECT COUNT(DISTINCT x) FROM (VALUES (CAST(NULL AS INTEGER)), (1), (1)) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "1"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "avg.integer",
+   "sql": "SELECT AVG(x) FROM (VALUES (1), (2)) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "1.5"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "first_value.null_first",
+   "sql": "SELECT DISTINCT FIRST_VALUE(x) OVER (ORDER BY y) FROM (VALUES (CAST(NULL AS VARCHAR), 1), ('a', 2)) AS t (x, y)",
+   "trino": {
+    "rows": [
+     [
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "name": "sequence.dates_month_step",
+   "sql": "SELECT COUNT(*), MAX(d) FROM UNNEST(SEQUENCE(DATE '2026-01-31', DATE '2026-04-30', INTERVAL '1' MONTH)) AS s (d)",
+   "trino": {
+    "rows": [
+     [
+      "4",
+      "2026-04-30 00:00:00"
+     ]
+    ]
+   },
+   "not_reached": "a calendar starts on a bucket's first day, never a month's end"
+  },
+  {
+   "name": "date_diff.minute_timestamps",
+   "sql": "SELECT DATE_DIFF('minute', TIMESTAMP '2026-07-01 10:00:59', TIMESTAMP '2026-07-01 10:01:00')",
+   "trino": {
+    "rows": [
+     [
+      "0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "date_diff.second_then_truncate",
+   "sql": "SELECT CAST(TRUNCATE(CAST(DATE_DIFF('SECOND', TIMESTAMP '2026-07-01 10:59:00', TIMESTAMP '2026-07-01 11:00:00') AS DOUBLE) / 3600) AS BIGINT)",
+   "trino": {
+    "rows": [
+     [
+      "0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "approx_percentile.p90_bigint",
+   "sql": "SELECT APPROX_PERCENTILE(x, 1, 0.9, 0.0001) FROM (VALUES (1), (2), (3), (4), (5), (6), (7), (8), (9), (10)) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "10"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "approx_percentile.median_odd",
+   "sql": "SELECT APPROX_PERCENTILE(x, 0.5) FROM (VALUES (1E0), (2E0), (3E0)) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "2.0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "element_at.out_of_bounds",
+   "sql": "SELECT ELEMENT_AT(ARRAY[1], 2)",
+   "trino": {
+    "rows": [
+     [
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "name": "if.no_else",
+   "sql": "SELECT IF(1 = 2, 'a')",
+   "trino": {
+    "rows": [
+     [
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "name": "date_diff.day_timestamps",
+   "sql": "SELECT DATE_DIFF('day', TIMESTAMP '2026-07-01 23:00:00', TIMESTAMP '2026-07-02 01:00:00')",
+   "trino": {
+    "rows": [
+     [
+      "0"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "sum.empty",
+   "sql": "SELECT SUM(x) FROM (VALUES (CAST(NULL AS DOUBLE))) AS t (x) WHERE x > 0",
+   "trino": {
+    "rows": [
+     [
+      null
+     ]
+    ]
+   }
+  }
+ ]
+}

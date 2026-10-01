@@ -2246,17 +2246,33 @@ def _derived_value(d, values, key, required, t_i, grain, series, covers, ctx, ze
 # ======================================================================================
 
 
+class _Reversed(str):
+    """A text compared the other way round: a text figure ranked from its highest."""
+
+    def __lt__(self, other: object) -> bool:
+        return str.__gt__(self, other)  # type: ignore[operator]
+
+
 def _rank_key(value: Any, descending: bool) -> tuple:
     """D11: a value's place in the ranking, NULL last. A day or an instant (a min or max
-    of a date) ranks by its time, not as a number."""
+    of a date) ranks by its time, not as a number; a text (a first or last value of a
+    text column) as text. A value read several ways ranks by its first (the cut says it
+    is loose)."""
+    if isinstance(value, Loose):
+        value = value.options[0]
     if isinstance(value, datetime):
         value = value.timestamp()
     elif isinstance(value, date):
         value = float(value.toordinal())
+    if isinstance(value, str):
+        try:
+            float(value)
+        except ValueError:
+            return (0, 0.0, _Reversed(value) if descending else value)
     v = number(value)
     if v is None:
-        return (1, 0.0)
-    return (0, -v if descending else v)
+        return (1, 0.0, "")
+    return (0, -v if descending else v, "")
 
 
 def _cut(answer: Answer, spec: QuerySpec, dims: list[DimRead], t_i: int | None) -> Answer:

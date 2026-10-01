@@ -10,7 +10,7 @@ from decimal import Decimal
 
 import duckdb
 import pytest
-import sqlglot
+from trino_duckdb import to_duckdb
 
 from knoria_core.analysis.athena import QueryResult
 from knoria_core.analysis.interpret import Filter
@@ -58,8 +58,8 @@ def on_duck(snapshot: KnowledgeSnapshot, rows: dict[str, list[tuple]]):
 
 
 def _ran(db, sql: str) -> list:
-    [duck] = sqlglot.transpile(sql, read="trino", write="duckdb")
-    return db.sql(duck).fetchall()
+    # As Trino runs it (trino_duckdb.py, held to Athena by test_trino_conformance.py).
+    return db.sql(to_duckdb(sql)).fetchall()
 
 
 def loaded(snapshot: KnowledgeSnapshot, rows: dict[str, list[tuple]]):

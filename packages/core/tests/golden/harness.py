@@ -9,15 +9,20 @@ compiler that changes how it writes SQL must return the same.
 import hashlib
 import json
 import random
+import sys
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import duckdb
-import sqlglot
 
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from knoria_core.query.spec import QuerySpec
+
+# The tests' executor, in the folder above (build.py runs this module as a script too).
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from trino_duckdb import to_duckdb
 
 ROWS = 60
 _TYPES = {
@@ -225,8 +230,7 @@ def run(db: duckdb.DuckDBPyConnection, sql: str) -> dict[str, Any]:
     """What the SQL returns on the rows, order kept (a compiler's ORDER BY is part of
     what it answers), or why DuckDB could not run it."""
     try:
-        [duck] = sqlglot.transpile(sql, read="trino", write="duckdb")
-        rows = db.sql(duck).fetchall()
+        rows = db.sql(to_duckdb(sql)).fetchall()  # as Trino runs it (trino_duckdb.py)
     except Exception as error:  # a function DuckDB lacks: recorded, not raised
         return {"error": f"{type(error).__name__}: {str(error).splitlines()[0][:200]}"}
     return {"rows": [[_plain(v) for v in row] for row in rows]}
