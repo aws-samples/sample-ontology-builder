@@ -20,7 +20,7 @@ from typing import Literal
 from pydantic import BaseModel
 from sqlglot import exp
 
-from knoria_core.analysis.athena import QueryFailed, QueryResult
+from knoria_core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from knoria_core.analysis.profile import TableProfile
 from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
 from knoria_core.knowledge.sql import column_type, date_form, typed
@@ -174,6 +174,26 @@ def movement_query(table: TableKnowledge, columns: list[str]) -> str | None:
     return render(query)
 
 
+def probe_query(table: TableKnowledge, columns: list[str]) -> str | None:
+    """The columns a movement query reads, on its newest day alone: what one partition of
+    them takes, read whole (a checksum of each, which no file's statistics answer)."""
+    days = _days(table)
+    key, entity = _followed(table)
+    if days is None or key is None:
+        return None
+    query = (
+        exp.select(
+            *(
+                exp.alias_(exp.func("checksum", col(None, c)), f"c{i}", quoted=True)
+                for i, c in enumerate(dict.fromkeys([*entity, *columns]))
+            )
+        )
+        .from_(table_ref(table.database, table.name))
+        .where(exp.EQ(this=col(None, key), expression=typed(column_type(table, key), days[0])))
+    )
+    return render(query)
+
+
 def read_movement(rows: list[list[str | None]], width: int) -> list[list[PairCount]]:
     """The query's rows (a day each) as each column's pairs."""
     found: list[list[PairCount]] = [[] for _ in range(width)]
@@ -226,6 +246,9 @@ class MovementRead(BaseModel):
     # What it reads at most (upper_bound): its newest PAIRS + 1 partitions, of the
     # columns it reads. None: not profiled.
     bound_bytes: int | None
+    # A bound past what the budget had left: what one partition of its columns took, read
+    # first (probe_query); the query ran only if PAIRS + 1 times that fitted.
+    probe_bytes: int | None = None
     scanned_bytes: int | None = None
     outcome: Literal["measured", "semantics.over_budget", "semantics.failed"]
     reason: str = ""
@@ -275,6 +298,10 @@ def upper_bound(
     return referenced if whole is None else min(whole, referenced)
 
 
+def failed(read: MovementRead, error: QueryFailed) -> MovementRead:
+    return read.model_copy(update={"outcome": "semantics.failed", "reason": str(error)[:300]})
+
+
 def measure_semantics(
     snapshot: KnowledgeSnapshot,
     query_within: Callable[[int], Callable[[str], QueryResult]],
@@ -284,7 +311,9 @@ def measure_semantics(
     """Each valid metric's time semantics, measured: one movement query per snapshot table
     its metrics read (their columns together), within `budget_bytes` for them all. The
     smallest are read first, each stopped past what the budget has left
-    (`query_within(bytes)`); one whose bound is more than that is not run. A table not
+    (`query_within(bytes)`). One whose bound is more than that has one partition of its
+    columns read first, within an eighth of the bound or of what is left, and is run only
+    if PAIRS + 1 times what that took fits; else not run, its probe's bytes said. A table not
     read, or whose query fails, leaves its metrics not measured (a transient failure is
     no verdict), said so with its code, and the analysis goes on. `profiles`: the run's,
     whose sampled values say how wide a string column is (upper_bound)."""
@@ -312,15 +341,37 @@ def measure_semantics(
         read = MovementRead(
             table=table_id, columns=len(columns), bound_bytes=bound, outcome="measured"
         )
-        if left <= 0 or (bound is not None and bound > left):
-            reads.append(read.model_copy(update={"outcome": "semantics.over_budget"}))
+        over = read.model_copy(update={"outcome": "semantics.over_budget"})
+        if left <= 0:
+            reads.append(over)
             continue
+        if bound is not None and bound > left:
+            # The bound is of widths before compression: what one partition takes, read.
+            probe = probe_query(tables[table_id], columns)
+            cap = min(bound, left) // (PAIRS + 1)
+            if probe is None or cap <= 0:
+                reads.append(over)
+                continue
+            try:
+                probed = query_within(cap)(probe).scanned_bytes
+            except ScanStopped as error:
+                left -= error.scanned_bytes
+                reads.append(over.model_copy(update={"probe_bytes": error.scanned_bytes}))
+                continue
+            except QueryFailed as error:
+                reads.append(failed(read, error))
+                continue
+            left -= probed
+            read = read.model_copy(update={"probe_bytes": probed})
+            if (PAIRS + 1) * probed > left:
+                reads.append(read.model_copy(update={"outcome": "semantics.over_budget"}))
+                continue
         try:
             result = query_within(left)(sql)
         except QueryFailed as error:
-            reads.append(
-                read.model_copy(update={"outcome": "semantics.failed", "reason": str(error)[:300]})
-            )
+            stopped = error.scanned_bytes if isinstance(error, ScanStopped) else None
+            left -= stopped or 0
+            reads.append(failed(read, error).model_copy(update={"scanned_bytes": stopped}))
             continue
         left -= result.scanned_bytes
         reads.append(read.model_copy(update={"scanned_bytes": result.scanned_bytes}))

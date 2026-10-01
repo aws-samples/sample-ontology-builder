@@ -49,6 +49,15 @@ class QueryTruncated(QueryFailed):
     first max_rows: no answer, rather than a quietly partial one."""
 
 
+class ScanStopped(QueryFailed):
+    """A query stopped while it ran for scanning past its cap: no answer, and what it had
+    scanned by then (`scanned_bytes`, as last seen; the bill is at least that)."""
+
+    def __init__(self, message: str, scanned_bytes: int) -> None:
+        super().__init__(message, transient=False)
+        self.scanned_bytes = scanned_bytes
+
+
 @dataclass(frozen=True)
 class QueryResult:
     columns: list[str]
@@ -196,10 +205,10 @@ def run_query(
         so_far = int(execution.get("Statistics", {}).get("DataScannedInBytes", 0))
         if max_scanned_bytes is not None and so_far > max_scanned_bytes:
             athena.stop_query_execution(QueryExecutionId=execution_id)
-            raise QueryFailed(
+            raise ScanStopped(
                 f"쿼리가 스캔 상한({max_scanned_bytes / 1024**3:.0f}GB)을 넘어 멈췄습니다. "
                 "기간이나 조건을 좁혀 주세요.",
-                transient=False,
+                so_far,
             )
         _sleep(wait)
         wait = min(wait * POLL_GROWTH, poll_s)
