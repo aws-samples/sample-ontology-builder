@@ -1117,6 +1117,9 @@ export const STEWARD_CONTEXT = [
   '!packages/api/**',
   '!packages/steward',
   '!packages/steward/**',
+  // Tests and their fixtures are not shipped: a test-only change does not rebuild it.
+  '**/tests',
+  '**/tests/**',
   '**/node_modules',
   '**/.venv',
   '**/__pycache__',

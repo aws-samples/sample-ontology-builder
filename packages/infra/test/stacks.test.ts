@@ -867,6 +867,9 @@ describe('the steward image context', () => {
       'packages/core/src/c.py': 'c',
       'packages/core/__pycache__/c.pyc': 'x',
       'packages/api/src/a.py': 'a',
+      'packages/api/tests/test_a.py': 't',
+      'packages/api/tests/fixtures/f.json': '{}',
+      'packages/core/tests/test_c.py': 't',
       'packages/steward/Dockerfile': 'FROM scratch',
       'packages/steward/src/s.py': 's',
       'packages/web/src/w.ts': 'w',
@@ -906,6 +909,8 @@ describe('the steward image context', () => {
       expect(existsSync(path.join(staged, left))).toBe(false);
     }
     expect(existsSync(path.join(staged, 'packages/core/__pycache__'))).toBe(false);
+    expect(existsSync(path.join(staged, 'packages/api/tests'))).toBe(false);
+    expect(existsSync(path.join(staged, 'packages/core/tests'))).toBe(false);
   });
 
   test('a web, docs, lockfile or cache change does not rebuild it; a copied file does', () => {
@@ -917,6 +922,8 @@ describe('the steward image context', () => {
       'pnpm-lock.yaml',
       '.git/HEAD',
       'packages/core/__pycache__/c.pyc',
+      'packages/api/tests/test_a.py',
+      'packages/api/tests/fixtures/f.json',
     ]) {
       writeFileSync(path.join(root, name), 'changed');
     }
