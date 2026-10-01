@@ -746,9 +746,14 @@ class QuestionRunner:
     def pin(self, project_id: str, snapshot: KnowledgeSnapshot, today: date | None = None) -> Pins:
         """What a question asked now reads besides its spec and the knowledge: the day
         (`today`, or today where the users are) and each table's newest data, measured
-        as a question measures them. Given to `ask`, they are what it reads."""
+        as a question measures them; with `today` given (an evaluation's case asked on
+        that day), none later than it. Given to `ask`, they are what it reads."""
         newest = self._newest(project_id, snapshot)
         seen = _with_newest(snapshot, newest)
+        if today is not None:
+            # Asked on that day: the data as it stood then, so a later load moves no
+            # 어제 (relative dates count from the newest data, not from `today`).
+            seen = _as_of(seen, today)
         return Pins(
             today=today or _now().astimezone(LOCAL_ZONE).date(),
             tables={
@@ -1287,6 +1292,36 @@ def _with_unmeasured(
         elif entry.get("unsized"):
             said.append(note("period.newest_unsized", table=name))
     return found.model_copy(update={"notes": [*found.notes, *said]}) if said else found
+
+
+def _on(value: str, day: date) -> str | None:
+    """`day` written as `value` writes a date (2026-07-29, 20260729, 2026.7.29); None for
+    a form not one of these."""
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", value):
+        return day.isoformat()
+    if re.match(r"^\d{8}$", value):
+        return day.strftime("%Y%m%d")
+    if re.match(r"^\d{4}\.\d{1,2}\.\d{1,2}$", value):
+        return f"{day.year}.{day.month}.{day.day}"
+    return None
+
+
+def _as_of(snapshot: KnowledgeSnapshot, day: date) -> KnowledgeSnapshot:
+    """Each table's newest data as it stood on `day`: a newest partition (of one dated
+    key) or newest date later than it is `day` itself, in the table's own form. A form
+    not read as a date is left as it is."""
+    tables = []
+    for table in snapshot.tables:
+        update: dict[str, Any] = {}
+        keys = _dated_keys(table)
+        value = table.latest_partition[keys[0]] if len(keys) == 1 else None
+        if value and not _not_after(value, day) and (moved := _on(value, day)) is not None:
+            update["latest_partition"] = {**table.latest_partition, keys[0]: moved}
+        newest = table.newest_date
+        if newest and not _not_after(newest, day) and (moved := _on(newest, day)) is not None:
+            update["newest_date"] = moved
+        tables.append(table.model_copy(update=update) if update else table)
+    return snapshot.model_copy(update={"tables": tables})
 
 
 def _dated_keys(table: TableKnowledge) -> list[str]:
