@@ -74,10 +74,18 @@ class SenseReading:
     read: tuple[int, ...] = ()
 
 
-def _dated_snapshot(snapshot: KnowledgeSnapshot, table_id: str | None) -> bool:
-    """A table of each day's state, its day a dated partition (the plan's day_key)."""
+def _own_sense(snapshot: KnowledgeSnapshot, table_id: str | None) -> str | None:
+    """The sense of time a table's own figure has: an event table's is what happened over
+    the period; a snapshot's of each day (its day a dated partition, the plan's day_key)
+    is that day's state; any other table's, none."""
     table = next((t for t in snapshot.tables if t.id == table_id), None)
-    return table is not None and table.role == "snapshot" and bool(table.temporal_partition_keys)
+    if table is None:
+        return None
+    if table.role == "event":
+        return "period"
+    if table.role == "snapshot" and table.temporal_partition_keys:
+        return "day_state"
+    return None
 
 
 def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
@@ -86,24 +94,22 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
     of DEFAULT_ORDER there is; a stated sense no namesake has is refused, never
     substituted. A metric with no namesake of another semantics is as it was.
 
-    A figure of a snapshot's own rows (no metric) is of one day's state, the day its day
-    selection reads: a day's state asked of it is read there; events over a period or a
-    total to date are refused, never read as its last day."""
+    A figure of a table's own rows (no metric) has its table's sense: an event table's is
+    what happened over the period (read by its aggregation), a snapshot's is one day's
+    state (read by its day selection). That sense asked is read for it; another is
+    refused, never read as its own (a snapshot's last day, a period's events)."""
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
     measures, notes, read = [], [], []
     for index, measure in enumerate(spec.measures):
         chosen = valid.get(measure.metric or "")
         if chosen is None:
-            if not measure.metric and _dated_snapshot(snapshot, measure.table):
-                if spec.time_sense == "day_state":
-                    read.append(index)
-                elif spec.time_sense != "unstated":
-                    said = note(
-                        "sense.snapshot_state",
-                        measure=measure.label,
-                        sense=_SAID[_SENSE[spec.time_sense]],
-                    )
-                    return SenseReading(spec, refused=said.text, code=said.code)
+            own = _own_sense(snapshot, measure.table) if not measure.metric else None
+            if own is not None and spec.time_sense == own:
+                read.append(index)
+            elif own is not None and spec.time_sense != "unstated":
+                code = "sense.snapshot_state" if own == "day_state" else "sense.event_period"
+                said = note(code, measure=measure.label, sense=_SAID[_SENSE[spec.time_sense]])
+                return SenseReading(spec, refused=said.text, code=said.code)
             measures.append(measure)
             continue
         read.append(index)

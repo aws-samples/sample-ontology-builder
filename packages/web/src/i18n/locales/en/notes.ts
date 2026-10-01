@@ -51,6 +51,8 @@ export default {
     sense_missing: '{{metric}}: no metric counts it as {{sense}} (only {{have}}).',
   },
   sense: {
+    event_period:
+      '{{measure}}: a value of a table of events is counted as what happened over the period only; no metric counts it as {{sense}}.',
     snapshot_state:
       '{{measure}}: a value of a table that holds each day’s state is counted as a day’s state only; no metric counts it as {{sense}}.',
   },

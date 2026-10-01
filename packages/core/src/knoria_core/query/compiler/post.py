@@ -267,8 +267,9 @@ def needs_post(spec: QuerySpec) -> bool:
         or spec.top_per_group
         or spec.offset
         or any(m.derive or m.period_shift for m in spec.measures)
-        # A time-bucketed answer is read over a calendar of its periods (§2.3).
-        or any(d.fill or d.time_grain for d in spec.dimensions)
+        # A time-bucketed answer is read over a calendar of its periods (§2.3); a bucket of
+        # an inner query's value is a breakdown of its rows, of no calendar (D9's own time).
+        or any(d.fill or (d.time_grain and d.table != "over") for d in spec.dimensions)
     )
 
 

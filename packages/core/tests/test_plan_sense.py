@@ -32,11 +32,39 @@ def test_a_sense_settle_read_is_consumed_by_the_measures_it_was_read_for():
 
 
 def test_a_sense_no_metric_was_read_by_still_trips_i1():
-    ad_hoc = Measure(table="dw.pay", column="amt", aggregation="sum", label="합")
-    reading = by_sense(PAYING, asked(ad_hoc))
+    """A figure of a table of neither events nor days' states (the subjects themselves):
+    no sense of time is its own, settle reads none for it, and the plan's I1 says so."""
+    from test_plan_resolve import SHOP
+
+    users = Measure(table="dw.users", aggregation="count", label="가입자")
+    reading = by_sense(SHOP, QuerySpec(answerable=True, measures=[users], time_sense="period"))
     assert reading.read == ()
     with pytest.raises(PlanBug, match="time_sense"):
-        compile_plan(PAYING, reading.spec, today_is=TODAY, sense_read=reading.read)
+        compile_plan(SHOP, reading.spec, today_is=TODAY, sense_read=reading.read)
+
+
+def test_the_period_asked_of_an_event_table_s_own_figure_is_what_its_aggregation_reads():
+    """(e5's ruling of 2026-10-01, in place of "still trips I1" for this case.) An event
+    table's figure is of what happened over the period: time_sense=period is read for it
+    and consumed by its aggregation; both compilers answer it as the spec of no sense."""
+    from knoria_core.query.compiler import compile_spec
+
+    ad_hoc = Measure(table="dw.pay", column="amt", aggregation="sum", label="합")
+    reading = by_sense(PAYING, asked(ad_hoc))
+    assert not reading.refused
+    assert reading.read == (0,)
+    planned = compile_plan(PAYING, reading.spec, today_is=TODAY, sense_read=reading.read)
+    unstated = asked(ad_hoc).model_copy(update={"time_sense": "unstated"})
+    assert planned.sql == compile_plan(PAYING, unstated, today_is=TODAY).sql
+    assert compile_spec(PAYING, reading.spec).sql == compile_spec(PAYING, unstated).sql
+
+
+@pytest.mark.parametrize("sense", ["day_state", "to_date"])
+def test_a_day_s_state_or_a_total_asked_of_an_event_table_s_own_figure_is_refused(sense):
+    ad_hoc = Measure(table="dw.pay", column="amt", aggregation="sum", label="합")
+    reading = by_sense(PAYING, asked(ad_hoc).model_copy(update={"time_sense": sense}))
+    assert reading.code == "sense.event_period"
+    assert "합" in reading.refused
 
 
 def test_a_snapshot_table_of_no_dated_partition_is_planned_as_phase_1_reads_it():

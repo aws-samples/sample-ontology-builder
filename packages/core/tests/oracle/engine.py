@@ -225,7 +225,16 @@ def _row_same(a: tuple, b: tuple) -> bool:
 
 
 def compare(expected: Answer, actual: list[tuple]) -> str | None:
-    """Order-insensitive unless ordered; optional rows may be present or not."""
+    """Order-insensitive unless ordered; optional rows may be present or not. An answer of
+    several readings (Answer.either) is right when it is any of them."""
+    found = _compare(expected, actual)
+    for reading in expected.either if found else ():
+        if _compare(reading, actual) is None:
+            return None
+    return found
+
+
+def _compare(expected: Answer, actual: list[tuple]) -> str | None:
     width = len(expected.labels)
     for r in actual:
         if len(r) != width:
