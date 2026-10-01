@@ -84,3 +84,19 @@ def test_an_inner_measure_of_no_table_is_told_which_table_holds_its_column():
         CompileError, match=r"결제액: 측정값에 지표.*column amt이\(가\) 있는 테이블: dw\.pay"
     ):
         compile_spec(KNOWING, asked)
+
+
+def test_a_table_written_beside_the_inner_rows_is_said_unread_by_either_compiler():
+    """A count of the inner rows with another table named still counts them: the table is
+    not read, and the answer says so (over.table_ignored), on phase 1 and the plan."""
+    from datetime import date
+
+    from knoria_core.query.plan import compile_plan
+
+    named = spec(measures=[Measure(table="dw.pay", aggregation="count", label="결제자 수")])
+    said = "결제자 수: 적힌 테이블 dw.pay은(는) 읽지 않고 안쪽 질의의 결과로 셉니다."
+    assert said in [n.text for n in compile_spec(KNOWING, named).notes]
+    planned = compile_plan(KNOWING, named, today_is=date(2026, 9, 27))
+    assert said in [n.text for n in planned.notes]
+    # Written as the inner rows: nothing to say.
+    assert not [n for n in compile_spec(KNOWING, spec()).notes if n.code == "over.table_ignored"]

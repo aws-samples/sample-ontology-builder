@@ -139,7 +139,11 @@ export default {
   },
   top: { per_group: 'Kept the top {{n}} by {{measure}} within each {{dimension}}.' },
   compare: { kept: 'Kept only the groups where {{measure}} {{op}} {{other}}.' },
-  over: { twice: 'First {{measures}} for each {{by}}, then those values aggregated again.' },
+  over: {
+    twice: 'First {{measures}} for each {{by}}, then those values aggregated again.',
+    table_ignored:
+      '{{what}}: the table written, {{table}}, is not read; the inner query’s rows are counted.',
+  },
   funnel: {
     steps:
       'In {{tables}}, each subject’s first time at each step was taken; a step counts only when reached after the one before it.',
