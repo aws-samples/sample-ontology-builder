@@ -15,7 +15,13 @@ from knoria_core.knowledge.model import (
     MetricKnowledge,
     TableKnowledge,
 )
-from knoria_core.knowledge.sql import NEGATIVE, DenominatorMissing, condition, denominator_of
+from knoria_core.knowledge.sql import (
+    NEGATIVE,
+    DenominatorMissing,
+    condition,
+    denominator_of,
+    rule_only,
+)
 from knoria_core.query.compiler.result import AmbiguousPath, CompileError
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Condition, Measure, Period, QuerySpec
@@ -70,6 +76,8 @@ def metric_by_id(snapshot: KnowledgeSnapshot, metric_id: str) -> MetricKnowledge
                 raise CompileError(
                     f"지표 {metric.label}은(는) 검증되지 않았습니다: {metric.problems}"
                 )
+            if (only := rule_only(snapshot, metric)) is not None:
+                raise CompileError(f"[{only.code}] {only}")
             return metric
     raise CompileError(f"없는 지표 {metric_id}")
 

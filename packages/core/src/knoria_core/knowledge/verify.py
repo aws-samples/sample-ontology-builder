@@ -30,9 +30,11 @@ from knoria_core.knowledge.sql import (
     DenominatorMissing,
     JoinDayMismatch,
     LiteralError,
+    RuleOnly,
     condition,
     metric_sql,
     newest_partition,
+    rule_only,
     with_row_rules,
 )
 from knoria_core.sqltree import all_of, render
@@ -107,7 +109,7 @@ def _verify(
             problems.append(f"{unseen['column']} = '{unseen['value']}'인 행이 최신 파티션에 없음")
     try:
         query(f"EXPLAIN {metric_sql(snapshot, metric)}")
-    except (JoinDayMismatch, DenominatorMissing) as error:
+    except (JoinDayMismatch, DenominatorMissing, RuleOnly) as error:
         problems.append(f"[{error.code}] {error}")
     except LiteralError as error:
         problems.append(f"필터 값이 컬럼 타입과 맞지 않음: {error}")
@@ -296,6 +298,11 @@ def verify_changed(
             error = DenominatorMissing(metric.id, metric.divide_by)
             return metric.model_copy(
                 update={"status": "invalid", "problems": [f"[{error.code}] {error}"]}
+            )
+        if (only := rule_only(snapshot, metric)) is not None:
+            # Whichever analysis verified it: 0 by construction is no figure.
+            return metric.model_copy(
+                update={"status": "invalid", "problems": [f"[{only.code}] {only}"]}
             )
         if metric.table not in analysed or found.get(metric.id) == metric:
             return metric
