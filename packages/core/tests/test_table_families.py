@@ -237,3 +237,20 @@ def test_a_member_reached_through_a_table_that_joins_it_is_that_table_s_choice()
     # The same member read alone is still not the question's choice.
     asked, _ = family_gate(known, "어제 AU", {"dw.alpha_user_mst"})
     assert asked is not None and sql
+    # A fact across games joins every member: reading one through it decides nothing.
+    sales = characters.model_copy(update={"id": "dw.sales", "name": "sales", "label": "매출"})
+    across = [
+        JoinKnowledge(
+            id=f"s->{g}",
+            child_table="dw.sales",
+            parent_table=f"dw.{g}_user_mst",
+            pairs=[("c00", "c00")],
+            cardinality="N:1",
+            inner_safe=True,
+        )
+        for g in GAMES
+    ]
+    known = knowing(tables=[*(master(g) for g in GAMES), sales])
+    known = known.model_copy(update={"joins": across})
+    asked, _ = family_gate(known, "어제 매출", {"dw.sales", "dw.alpha_user_mst"})
+    assert asked is not None

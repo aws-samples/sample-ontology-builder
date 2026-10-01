@@ -201,8 +201,9 @@ def family_gate(
 ) -> tuple[Clarification | None, Note | None]:
     """For an answer any path gave (QuerySpec, Ontop, SQL a model wrote), from the tables
     its SQL read: the question to ask back when it read one member of a family that the
-    question did not pick (its words, a term it used or names), that no other table it
-    read joins to (which would decide it), and that is not the family's default; else the
+    question did not pick (its words, a term it used or names), that the tables it read
+    joining it do not decide (each joins it and no other member: one game's own table),
+    and that is not the family's default; else the
     default's note when it read the default for a question naming none. The one decision
     every path's answer passes, after its own."""
     families = {t.id: f for f in table_families(snapshot.tables) for t in f}
@@ -229,12 +230,18 @@ def family_gate(
         others = [i for i in ids if i != table_id]
         if table_id in termed or _named(table_id, others, snapshot, words):
             continue
-        if any(
-            join.parent_table == table_id and join.child_table in tables - set(ids)
-            for join in snapshot.joins
+        joining = {
+            j.child_table
+            for j in snapshot.joins
+            if j.parent_table == table_id and j.child_table in tables - set(ids)
+        }
+        if joining and all(
+            not any(j.child_table == child and j.parent_table in others for j in snapshot.joins)
+            for child in joining
         ):
-            # Reached through a table it read that joins it (a game's own character table
-            # to that game's user master, for its rules): that table decided the member.
+            # Reached through tables it read that join it and no other member (a game's own
+            # character table to that game's user master, for its rules): they decided it.
+            # One joining several members (a fact across games) decides nothing.
             continue
         picked_other = any(
             i in termed or _named(i, [o for o in ids if o != i], snapshot, words) for i in others
