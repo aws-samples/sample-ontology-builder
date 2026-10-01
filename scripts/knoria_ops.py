@@ -99,6 +99,18 @@ def invoke(function: str, payload: dict[str, Any]) -> dict[str, Any]:
     return body
 
 
+def write_report(path: str, report: object, command: str) -> None:
+    """A report kept whole or not at all: what the worker returned is a report (its cases),
+    written beside its place and renamed into it. Otherwise the run fails, saying so, and
+    no file is left that could be read as a run (2026-10-01: a run ended without one)."""
+    if not isinstance(report, dict) or not isinstance(report.get("cases"), list):
+        sys.exit(f"{command}: the worker returned no report: {str(report)[:300]}")
+    partial = f"{path}.partial"
+    with open(partial, "w", encoding="utf-8") as out:
+        json.dump(report, out, ensure_ascii=False, indent=1)
+    os.replace(partial, path)
+
+
 def load_deployed_settings() -> None:
     function = deployed_function("ApiFunction")
     env = boto3.client("lambda").get_function_configuration(FunctionName=function)["Environment"][
@@ -493,8 +505,7 @@ def main() -> None:
             },
         )
         if args.out:
-            with open(args.out, "w", encoding="utf-8") as out:
-                json.dump(report, out, ensure_ascii=False, indent=1)
+            write_report(args.out, report, "replay")
         print(replay_lines(report))
         return
 
@@ -700,8 +711,7 @@ def main() -> None:
             event["version"] = args.version
         report = invoke(deployed_function("AnalysisWorker"), event)
         if args.out:
-            with open(args.out, "w", encoding="utf-8") as out:
-                json.dump(report, out, ensure_ascii=False, indent=1)
+            write_report(args.out, report, "evaluate")
 
         # Columns: QuerySpec, Ontop, direct SQL, each on its own; then the cascade.
         def mark(found: dict[str, Any] | None) -> str:
@@ -815,8 +825,7 @@ def main() -> None:
             event["questions"] = {s["shape"]: s["question"] for s in shapes if s["question"]}
         report = invoke(deployed_function("AnalysisWorker"), event)
         if args.out:
-            with open(args.out, "w", encoding="utf-8") as out:
-                json.dump(report, out, ensure_ascii=False, indent=1)
+            write_report(args.out, report, "probe")
         marks = {"held": "O", "passed": "X", "none": "-"}
         for shape in report["shapes"]:
             why = f"{shape['kind']}: {shape['reason']}" if shape["outcome"] == "passed" else ""
