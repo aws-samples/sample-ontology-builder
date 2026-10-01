@@ -93,6 +93,25 @@ def test_what_an_analysis_measured_survives_its_metric_being_renamed_and_folded(
     assert merged.metrics[0].time_semantics == "state"
 
 
+def test_no_edit_a_person_makes_sets_a_metric_s_time_semantics():
+    """Only an analysis measures them (semantics.py), so the newer measurement winning
+    (merge.measured) overwrites no person's decision: no edit carries them, and one that
+    names them is read without them."""
+    from knoria_core.knowledge.edit import MetricAdd, MetricDefinition, MetricUpdate, apply_change
+
+    for change in (MetricDefinition, MetricUpdate, MetricAdd):
+        assert "time_semantics" not in change.model_fields
+    added = MetricAdd.model_validate(
+        {
+            "table": "dw.sales",
+            "name": "paid",
+            "definition": {"label": "결제", "aggregation": "count", "time_semantics": "state"},
+        }
+    )
+    [made] = [m for m in apply_change(snapshot(1), added).metrics if m.name == "paid"]
+    assert made.time_semantics is None
+
+
 def test_terms_users_defined_survive_a_reanalysis():
     from knoria_core.knowledge.model import TermKnowledge
 
