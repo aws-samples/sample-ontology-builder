@@ -12,12 +12,23 @@ The question tells them apart when its words name the table read (its name, or a
 of its name the others' lack) or a term the spec used points at it: then the answer is
 of the table asked for, and nothing is said. A question naming the other is answered
 from this one all the same, and said.
+
+Tables alike in structure (labels.table_families: one per game of a template) are more:
+each holds its own game's rows, so reading one the question did not pick is a figure
+of another scope. Before such a spec is compiled (family_choice): a question naming one
+member is answered from it, whichever the model read; one naming none is answered from
+the family's default (a person's term, default_scope), said; with no default it is
+asked back, the members its options. Never one picked silently, never all summed: a
+spec reading several on purpose is answered as it asks.
 """
 
-from knoria_core.knowledge.labels import label_groups, name_words, table_labels
-from knoria_core.knowledge.model import KnowledgeSnapshot
+import json
+from typing import Any
+
+from knoria_core.knowledge.labels import alike_groups, name_words, table_families, table_labels
+from knoria_core.knowledge.model import KnowledgeSnapshot, TermRef
 from knoria_core.query.notes import Note, note
-from knoria_core.query.spec import QuerySpec
+from knoria_core.query.spec import Clarification, Option, QuerySpec
 
 
 def _read(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[str]:
@@ -44,22 +55,46 @@ def _named(table_id: str, others: list[str], snapshot: KnowledgeSnapshot, words:
     return any(w in words for w in name_words(table.name) if w not in theirs and len(w) > 2)
 
 
-def alike_tables(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None = None
-) -> list[Note]:
-    """For each table the answer reads that shares its label with others the question
-    does not tell it apart from, a note naming them (table.alike)."""
-    groups = {t.id: g for g in label_groups(snapshot.tables) for t in g}
-    if not groups:
-        return []
-    words = (question or "").lower()
-    termed = {
+def _termed(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> set[str]:
+    """The tables a term the spec used points at."""
+    return {
         ref.table
         for term in snapshot.terms
         if term.term in spec.used_terms
         for ref in term.refers
         if ref.table
     }
+
+
+def _defaults(snapshot: KnowledgeSnapshot) -> dict[str, tuple[str, str]]:
+    """Family member -> (the family's default table, the term that makes it one)."""
+    found: dict[str, tuple[str, str]] = {}
+    for family in table_families(snapshot.tables):
+        ids = {t.id for t in family}
+        named = [
+            (ref.table, term.term)
+            for term in snapshot.terms
+            if term.default_scope
+            for ref in term.refers
+            if ref.table in ids
+        ]
+        if len(named) == 1:  # more than one is refused where a person sets it (edit.py)
+            found.update({i: (named[0][0], named[0][1]) for i in ids})
+    return found
+
+
+def alike_tables(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None = None
+) -> list[Note]:
+    """For each table the answer reads that shares its label or its structure with others
+    the question does not tell it apart from, a note naming them (table.alike); the
+    family's default, read for a question naming none, says it is (table.default_scope)."""
+    groups = {t.id: g for g in alike_groups(snapshot.tables) for t in g}
+    if not groups:
+        return []
+    words = (question or "").lower()
+    termed = _termed(snapshot, spec)
+    defaults = _defaults(snapshot)
     shown = table_labels(snapshot)
     said: list[Note] = []
     for table_id in _read(snapshot, spec):
@@ -69,11 +104,90 @@ def alike_tables(
         others = [t.id for t in group if t.id != table_id]
         if table_id in termed or _named(table_id, others, snapshot, words):
             continue
-        said.append(
-            note(
-                "table.alike",
-                table=shown[table_id],
-                others=", ".join(shown[o] for o in others),
+        others_said = ", ".join(shown[o] for o in others)
+        if defaults.get(table_id, ("", ""))[0] == table_id:
+            term = defaults[table_id][1]
+            said.append(
+                note("table.default_scope", table=shown[table_id], others=others_said, term=term)
             )
-        )
+            continue
+        said.append(note("table.alike", table=shown[table_id], others=others_said))
     return said
+
+
+def _retarget(snapshot: KnowledgeSnapshot, spec: QuerySpec, old: str, new: str) -> QuerySpec | None:
+    """`spec` reading table `new` where it read `old`, its twin: each reference to the
+    table, and each of its metrics as the twin's of the same name. None when the twin
+    lacks one of them: then it is not the same question of another scope."""
+    metrics = {m.id for m in snapshot.metrics}
+
+    def moved(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {k: moved(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [moved(v) for v in value]
+        if value == old:
+            return new
+        if isinstance(value, str) and value.startswith(old + ".") and value in metrics:
+            twin = new + value[len(old) :]
+            if twin not in metrics:
+                raise LookupError(value)
+            return twin
+        return value
+
+    try:
+        return QuerySpec.model_validate(moved(json.loads(spec.model_dump_json())))
+    except LookupError:
+        return None
+
+
+def family_choice(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None = None
+) -> tuple[QuerySpec, Clarification | None]:
+    """The spec reading the member of each family its question picked (its words, a term
+    it used) or, picking none, the family's default; with neither, the question to ask
+    back, the members its options. A spec reading several members is left as it asks."""
+    families = {t.id: f for f in table_families(snapshot.tables) for t in f}
+    if not families:
+        return spec, None
+    words = (question or "").lower()
+    termed = _termed(snapshot, spec)
+    defaults = _defaults(snapshot)
+    shown = table_labels(snapshot)
+    for table_id in _read(snapshot, spec):
+        family = families.get(table_id)
+        if family is None:
+            continue
+        ids = [t.id for t in family]
+        read = _read(snapshot, spec)
+        if sum(i in read for i in ids) > 1:
+            continue  # several members on purpose: a figure per member, as asked
+
+        chosen = [
+            i for i in ids if i in termed or _named(i, [o for o in ids if o != i], snapshot, words)
+        ]
+        if table_id in chosen:
+            continue
+        target = chosen[0] if len(chosen) == 1 else None
+        if target is None and not chosen and table_id in defaults:
+            target = defaults[table_id][0]
+        if target == table_id:
+            continue
+        moved = _retarget(snapshot, spec, table_id, target) if target else None
+        if moved is not None:
+            spec = moved
+            continue
+        options = [
+            Option(
+                label=shown[i], description=f"{shown[i]}의 행으로 셉니다", refers=[TermRef(table=i)]
+            )
+            for i in ids
+        ]
+        asked = Clarification(
+            kind="choice",
+            term=next((m.label for m in spec.measures if m.label), shown[table_id]),
+            question=f"어느 범위로 볼까요? {', '.join(shown[i] for i in ids)}",
+            options=options,
+        )
+        return spec, asked
+    return spec, None
