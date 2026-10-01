@@ -76,6 +76,8 @@ description = "Deploy the app stack alone, the commit the model smoke check pass
 depends = ["model-smoke"]
 run = [
   "uv run python scripts/deploy_env_check.py",
+  # The candidate keeps what is running: a hotfix off a tag must be merged first (deploy_lineage).
+  "uv run python scripts/deploy_lineage.py",
   "test \"$(cat .model-smoke-ok)\" = \"$(git rev-parse HEAD)\" || (echo 'deploy-app: HEAD is not the commit model-smoke passed on' && exit 1)",
   # cdk deploys the tree, the stamp names HEAD: a file not committed would make it lie.
   "test -z \"$(git status --porcelain --untracked-files=normal)\" || (echo 'deploy-app: files are uncommitted or untracked, so the stamp would not name what is deployed:' && git status --porcelain --untracked-files=normal && exit 1)",
