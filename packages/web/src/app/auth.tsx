@@ -2,6 +2,7 @@ import { WebStorageStateStore } from 'oidc-client-ts';
 import { createContext, useContext, useEffect, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AuthProvider, useAuth } from 'react-oidc-context';
+import { Button } from '../components/Button';
 import { setAccessTokenSource, setUnauthorizedHandler } from '../lib/api';
 import type { RuntimeConfig } from '../lib/config';
 
@@ -70,6 +71,52 @@ export function returnTo(state: unknown): string {
 const AGAIN_AFTER_MS = 30_000;
 const AGAIN_KEY = 'knoria-signin-again';
 
+// A sign-in that came back stale is begun again once in the tab; the same again is said.
+const RETRIED_KEY = 'knoria-signin-retried';
+// What the hosted sign-in puts on the address it comes back to.
+const CALLBACK = ['code', 'state', 'error', 'error_description', 'session_state', 'iss'];
+
+/**
+ * A sign-in that failed as it came back stale: the address still has the hosted sign-in's
+ * answer, and the sign-in it answers is not this tab's (an address opened again from the
+ * history or pasted, a sign-in begun in another tab) or was already used.
+ */
+export function cameBackStale(error: Error, search: string): boolean {
+  const query = new URLSearchParams(search);
+  if (!query.has('code') && !query.has('state')) return false;
+  const code = (error as { error?: unknown }).error;
+  return code === 'invalid_grant' || /no matching state|invalid_grant/i.test(error.message);
+}
+
+/** The hosted sign-in's answer taken off the address, the rest of it kept. */
+export function leaveCallback() {
+  const url = new URL(window.location.href);
+  for (const key of CALLBACK) url.searchParams.delete(key);
+  window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+}
+
+type SigningIn = {
+  clearStaleState: () => Promise<void>;
+  removeUser: () => Promise<void>;
+  signinRedirect: (args?: { state?: unknown }) => Promise<void>;
+};
+
+/**
+ * Signing in afresh, from a sign-in that failed: what the tab kept of it (a sign-in begun,
+ * a user, the one retry) is forgotten, the answer taken off the address, and the hosted
+ * sign-in begun again, back to here.
+ */
+export async function signInAgain(auth: SigningIn) {
+  sessionStorage.removeItem(RETRIED_KEY);
+  await auth.clearStaleState().catch(() => undefined);
+  await auth.removeUser().catch(() => undefined);
+  for (const key of Object.keys(sessionStorage)) {
+    if (key.startsWith('oidc.')) sessionStorage.removeItem(key);
+  }
+  leaveCallback();
+  await auth.signinRedirect({ state: { returnTo: here() } });
+}
+
 export const SessionContext = createContext<Session>({ name: '' });
 export const useSession = () => useContext(SessionContext);
 
@@ -102,8 +149,31 @@ function CognitoSession({
     return () => setUnauthorizedHandler(() => {});
   }, [auth]);
 
-  if (auth.error) {
-    return <p className="auth-status">{t('auth.failed', { message: auth.error.message })}</p>;
+  // Stale, it is begun again once, quietly; the address's answer taken off first. While
+  // that sign-in is on its way (activeNavigator), it is not said to have failed.
+  const stale =
+    Boolean(auth.error) &&
+    cameBackStale(auth.error!, window.location.search) &&
+    !sessionStorage.getItem(RETRIED_KEY);
+  useEffect(() => {
+    if (!stale) return;
+    sessionStorage.setItem(RETRIED_KEY, String(Date.now()));
+    leaveCallback();
+    void auth.signinRedirect({ state: { returnTo: here() } });
+  }, [stale, auth]);
+  useEffect(() => {
+    if (auth.isAuthenticated) sessionStorage.removeItem(RETRIED_KEY);
+  }, [auth.isAuthenticated]);
+
+  if (auth.error && !stale && !auth.activeNavigator) {
+    return (
+      <div className="auth-status" role="alert">
+        <p>{t('auth.failed', { message: auth.error.message })}</p>
+        <Button variant="secondary" onClick={() => void signInAgain(auth)}>
+          {t('auth.again')}
+        </Button>
+      </div>
+    );
   }
   if (!auth.isAuthenticated) return <p className="auth-status">{t('auth.signingIn')}</p>;
 

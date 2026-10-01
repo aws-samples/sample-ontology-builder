@@ -13,7 +13,11 @@ export default {
     brand: 'Knoria プロジェクト',
   },
   account: { label: 'アカウント: {{name}}', signOut: 'ログアウト' },
-  auth: { failed: 'ログインに失敗しました: {{message}}', signingIn: 'ログイン中' },
+  auth: {
+    failed: 'ログインに失敗しました: {{message}}',
+    signingIn: 'ログイン中',
+    again: 'もう一度ログイン',
+  },
   load: { failed: '読み込めませんでした', retry: '再試行' },
   notFound: {
     title: 'このページはありません',
