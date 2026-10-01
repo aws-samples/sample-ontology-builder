@@ -15,7 +15,9 @@ from knoria_api.document_store import DynamoDocumentRepository
 from knoria_api.source_store import DynamoSourceRepository
 
 SOURCE = Path(__file__).parents[1] / "src" / "knoria_api"
-READS = {"get_item", "query", "batch_get_item"}
+READS = {"get_item", "query", "batch_get_item", "scan", "transact_get_items"}
+# Strongly consistent by DynamoDB's own rule, with no argument to say so.
+CONSISTENT_ALWAYS = {"transact_get_items"}
 # The readers of GSI1, eventually consistent by DynamoDB's own rule: a change set waiting
 # for review and the projects of a member are listed a moment late at worst.
 INDEXED = {("change_store.py", "_pending"), ("repository.py", "list_for")}
@@ -44,12 +46,13 @@ def _keys(d: ast.Dict) -> set[str]:
 
 
 def _reads() -> list[tuple[str, str, int, set[str]]]:
-    """Every read of a DynamoDB table in the API: file, function, line, what it passes."""
+    """Every read of a DynamoDB table in the API (a store's, a sweep's scan): file,
+    function, line, what it passes."""
     reads = []
     for path in sorted(SOURCE.rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for function in ast.walk(tree):
-            if not isinstance(function, ast.FunctionDef):
+            if not isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
                 continue
             named = _dicts(function)
             for call in ast.walk(function):
@@ -63,6 +66,8 @@ def _reads() -> list[tuple[str, str, int, set[str]]]:
                 if not any(t in receiver for t in ("table", "_resource", "_dynamo")):
                     continue  # not DynamoDB (a warehouse's query)
                 passed = {k.arg for k in call.keywords if k.arg}
+                if call.func.attr in CONSISTENT_ALWAYS:
+                    passed.add("ConsistentRead")
                 for k in call.keywords:
                     value = k.value
                     if isinstance(value, ast.Name) and value.id in named:

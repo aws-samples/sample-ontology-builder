@@ -395,6 +395,7 @@ class DynamoRecords:
 
     def tombstones(self) -> list[Tombstone]:
         scan: dict[str, Any] = {
+            "ConsistentRead": True,
             "FilterExpression": Attr("SK").eq(ERASED),
             "ProjectionExpression": "PK, erased_at, late_at, glue_databases",
         }
@@ -430,6 +431,7 @@ class DynamoRecords:
         # The whole table, for now (hundreds of items): a sparse index on deleting_at is
         # the way once it is large.
         scan: dict[str, Any] = {
+            "ConsistentRead": True,
             "FilterExpression": Attr("SK").eq("META") & Attr("deleting_at").exists(),
             "ProjectionExpression": "PK, deleting_at, erase_attempts",
         }
