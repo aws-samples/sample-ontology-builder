@@ -1221,8 +1221,6 @@ class Presence:
             if on is None:
                 raise uncovered("rows_in.time", f"{other}: {times}")
         rows = [r for r in pinned_rows(data, other, on) if ctx.period.holds(day(r.get(on)))]
-        if "prune_by_other_date" in data.readings:
-            rows = _pruned(data, other, rows, on, ctx.period)
         return rows
 
     def of(self, row: dict) -> bool | None:
@@ -1252,13 +1250,6 @@ class Presence:
             wanted = shift(bucket(d, self.rows_in.grain), self.rows_in.grain, self.rows_in.after)
             return (k, wanted) in self.later
         return k in self.keys
-
-
-def _pruned(data: Data, table_id: str, rows: list[dict], on: str | None, period: Range) -> list:
-    """Diagnosis (prune_by_other_date): the compiler's reading until the lag of partitions
-    behind dates is measured, each partition key of another date cut by the period's range."""
-    keys = [k for k in data.table(table_id).temporal_partition_keys if k != on]
-    return [r for r in rows if all(period.holds(day(r.get(k))) for k in keys)]
 
 
 def _bucketed(ctx: Context, table_id: str, time: str | None) -> frozenset:
@@ -1305,9 +1296,6 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
     period_on = f.time if ctx.period is not None else None
     bucketed = _bucketed(ctx, f.table, f.time)
     rows = pinned_rows(data, f.table, period_on, bucketed)
-    if "prune_by_other_date" in data.readings and ctx.period is not None:
-        # The rows reported; a gap's row before is read on every partition (the compiler's).
-        rows = _pruned(data, f.table, rows, f.time, ctx.period)
     if f.gap is not None:
         # §2.3.2: a gap reads the rows before the reporting range; the newest partition
         # is that range here (D4), so every partition is read and the pin applied after.
