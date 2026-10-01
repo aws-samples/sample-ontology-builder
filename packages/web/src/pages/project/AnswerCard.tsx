@@ -30,9 +30,11 @@ import type {
 } from '../../lib/questions';
 import { ClarifyCard } from './ClarifyCard';
 import { PipelineRail } from './PipelineRail';
+import { ResultTable } from './ResultTable';
 import { TrendChart } from './TrendChart';
 import './trend.css';
 import './answer-chat.css';
+import { useGrownOnce } from '../../lib/grown-once';
 import { jobError } from '../../lib/jobs';
 
 /** Rows few enough that the table is the answer even under a chart. */
@@ -98,6 +100,8 @@ function Result({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSnap
       answer.rows.length <= SMALL_TABLE_ROWS ||
       formats.filter((f) => f.kind === 'measure').length > 1,
   );
+  // Drawn grown once in this tab: the thread read again does not grow its bars again.
+  const grown = useGrownOnce(`card-data:${answer.question}:${answer.sql ?? ''}`);
   if (!answer.rows.length) return <p className="answer-empty">{t('answer.empty')}</p>;
 
   // One value: say it plainly, and every digit of a figure beneath it.
@@ -123,9 +127,6 @@ function Result({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSnap
     return <Figures answer={answer} formats={formats} />;
   }
 
-  const maxOf = formats.map((format, index) =>
-    Math.max(0, ...answer.rows.map((row) => figure(row[index], format) ?? 0)),
-  );
   return (
     <>
       {chart && (
@@ -149,56 +150,7 @@ function Result({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSnap
           role="region"
           aria-label={t('answer.table')}
         >
-          <table className="answer-table">
-            <thead>
-              <tr>
-                {answer.columns.map((column, index) => (
-                  <th
-                    key={column}
-                    data-kind={formats[index].kind}
-                    data-numeric={formats[index].numeric || undefined}
-                  >
-                    {column}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {answer.rows.map((row, r) => (
-                <tr key={r}>
-                  {row.map((cell, index) => {
-                    const format = formats[index];
-                    const number = figure(cell, format);
-                    return (
-                      <td
-                        key={index}
-                        data-kind={format.kind}
-                        data-numeric={format.numeric || undefined}
-                      >
-                        {number !== null ? (
-                          <span className="measure-cell" title={cellText(cell, format, true)}>
-                            {!chart && maxOf[index] > 0 && (
-                              <span
-                                className="measure-bar"
-                                style={{
-                                  // At most 72% of the cell: the value is written beside the bar, never over it.
-                                  width: `${Math.max(2, (number / maxOf[index]) * 72)}%`,
-                                  ['--row' as string]: Math.min(r, 12),
-                                }}
-                              />
-                            )}
-                            <span className="measure-value">{cellText(cell, format)}</span>
-                          </span>
-                        ) : (
-                          cellText(cell, format)
-                        )}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <ResultTable answer={answer} formats={formats} full={false} bars={!chart} grown={grown} />
         </div>
       )}
     </>
