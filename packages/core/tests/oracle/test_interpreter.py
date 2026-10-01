@@ -608,6 +608,45 @@ def test_rules_come_before_gaps():
     assert values(S.snapshot([pay]), spec, rows) == [(10.0,)]
 
 
+def test_rows_of_one_subject_at_one_moment_are_in_no_order_for_a_gap():
+    """D13: two rows of one subject at the same moment: either is the one after the row
+    before (its gap from it; the other's is 0). Broken down by a column they differ in,
+    either reading is the answer, never the one the rows happened to be listed in."""
+    from oracle.engine import compare
+
+    pay = S.table(
+        "g.pay",
+        [
+            S.column("paid_on", "date", "time"),
+            S.column("player_id", "string", "identifier"),
+            S.column("platform", "string", "code"),
+        ],
+    )
+    spec = q(
+        measures=[
+            Measure(
+                table="g.pay",
+                aggregation="sum",
+                label="간격",
+                gap=Gap(by="paid_on", per="player_id"),
+            )
+        ],
+        dimensions=[Dimension(table="g.pay", column="platform", label="플랫폼")],
+    )
+    rows = {
+        "g.pay": [
+            (date(2026, 7, 1), "u1", "aos"),
+            (date(2026, 7, 5), "u1", "aos"),
+            (date(2026, 7, 5), "u1", "ios"),
+        ]
+    }
+    answer = interpret(S.snapshot([pay]), spec, rows)
+    # The 4 days fall on aos or on ios; the other is 0 (aos: its first row has no gap).
+    assert compare(answer, [("aos", 4.0), ("ios", 0.0)]) is None
+    assert compare(answer, [("ios", 4.0), ("aos", 0.0)]) is None  # ranked, highest first
+    assert compare(answer, [("aos", 4.0), ("ios", 4.0)]) is not None
+
+
 def test_two_measures_equal_but_for_their_labels_are_refused_as_phase_1_refuses_them():
     spec = _pay(
         Measure(metric="dw.pay.payers", label="AOS"),

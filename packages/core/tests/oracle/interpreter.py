@@ -18,8 +18,9 @@ M0 reads QuerySpec + KnowledgeSnapshot; M1 moves it onto BoundSpec (the rules st
 
 import itertools
 import re
+from collections import Counter
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -240,6 +241,9 @@ class Answer:
     # More rows than shown: the rows kept are the newest buckets (D11), a cut said, never
     # silent.
     truncated: bool = False
+    # The same question read another way the definitions leave open (a gap over rows of
+    # one moment, D13): an answer is right when it is this one or one of these.
+    either: list[Answer] = field(default_factory=list)
 
 
 # ======================================================================================
@@ -1314,8 +1318,13 @@ def _gaps(gap: contract.Gap, counted: list[Counted], readings: frozenset) -> Non
             continue
         per_subject.setdefault(subject, []).append((moment, i))
     unit = _UNIT_SECONDS[gap.unit]
+    # Rows of one subject at one moment are in no order (D13): which one is after the row
+    # before is either; interpret() reads both ways and takes either answer.
+    reversed_ties = "gap_ties_reversed" in readings
     for seq in per_subject.values():
-        seq.sort()
+        seq.sort(key=lambda x: (x[0], -x[1] if reversed_ties else x[1]))
+        if max(Counter(moment for moment, _ in seq).values(), default=0) > 2:
+            raise uncovered("gap.same_moment", "three rows of one subject at one moment")
         for (before, _), (now, i) in itertools.pairwise(seq):
             counted[i].gap = (now - before).total_seconds() / unit
 
@@ -1524,7 +1533,23 @@ def interpret(
     rows: dict[str, list[tuple]],
     readings: frozenset[str] = NO_READINGS,
 ) -> Answer:
-    """The spec's answer by definition, or Undefined. `readings`: diagnosis only (above)."""
+    """The spec's answer by definition, or Undefined. `readings`: diagnosis only (above).
+    A gap over rows of one subject at one moment is read in both orders: either answer."""
+    answer = _interpret(snapshot, spec, rows, readings)
+    gaps = any(m.gap for m in [*spec.measures, *(spec.over.measures if spec.over else [])])
+    if gaps and "gap_ties_reversed" not in readings:
+        other = _interpret(snapshot, spec, rows, readings | {"gap_ties_reversed"})
+        if other.rows != answer.rows:
+            answer = replace(answer, either=[other])
+    return answer
+
+
+def _interpret(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    rows: dict[str, list[tuple]],
+    readings: frozenset[str],
+) -> Answer:
     _refuse_unread(spec)
     _refuse_empty_lists(spec)
     _refuse_derived_fields(spec)

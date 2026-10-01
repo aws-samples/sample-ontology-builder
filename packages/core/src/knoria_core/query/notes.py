@@ -54,6 +54,10 @@ _KO = {
     "metric.sense_missing": (
         "{metric}: {sense} 기준으로 센 지표가 없습니다({have} 기준만 있습니다)."
     ),
+    "sense.event_period": (
+        "{measure}: 일어난 일을 담은 표의 값이라 기간 동안 일어난 것으로만 셉니다. {sense} "
+        "기준으로 센 지표는 없습니다."
+    ),
     "sense.snapshot_state": (
         "{measure}: 날마다의 상태를 담은 표의 값이라 그날 상태로만 셉니다. {sense} 기준으로 "
         "센 지표는 없습니다."
