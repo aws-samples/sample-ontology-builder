@@ -6,13 +6,23 @@ Each path both reports ran for every case is scored on its own: the QuerySpec, O
 it did has none for a candidate) and the SQL the model writes; and the cascade between
 them, worked out again from what each case kept. A path one of them lacks is left out of
 both. Only the cases scored in both count.
+
+Each answer is judged by the comparison by type (match_v2) where its report read it so,
+by the six-digit one (match) where it did not: the condition says which it was.
 """
 
+from collections.abc import Sequence
 from typing import Any
 
 from pydantic import BaseModel
 
-from knoria_api.evaluation import CaseResult, EvaluationReport, cascade
+from knoria_api.evaluation import (
+    CaseResult,
+    EngineResult,
+    EvaluationReport,
+    cascade_by_type,
+    verdict,
+)
 
 # The paths a report scores on its own, in the cascade's order.
 COMPARED = ["queryspec", "ontop", "direct"]
@@ -52,16 +62,23 @@ class Comparison(BaseModel):
 
 
 def _cascade(case: CaseResult, paths: list[str]) -> tuple[bool, bool]:
-    ran = {"ontop": case.ontop, "direct": case.direct}
-    engines = {p: e for p in paths if (e := ran.get(p)) is not None}
-    _, matched, answered = cascade(case.status, case.match, case.fallthrough, engines)
+    _, matched, answered = cascade_by_type(case, paths)
     return answered, matched
 
 
-def _score(results: list[Any]) -> Score:
+def _score(results: Sequence[CaseResult | EngineResult | None]) -> Score:
     return Score(
         answered=sum(bool(r and r.status == "answered") for r in results),
-        matched=sum(bool(r and r.match) for r in results),
+        matched=sum(verdict(r) for r in results),
+    )
+
+
+def _read_by_type(cases: list[CaseResult], paths: list[str]) -> bool:
+    """Whether any of these cases' answers on `paths` was judged by the comparison by type."""
+    return any(
+        r is not None and r.match_v2 is not None
+        for c in cases
+        for r in (c, *(getattr(c, p) for p in paths[1:]))
     )
 
 
@@ -74,9 +91,7 @@ def _side(report: EvaluationReport, key: str, ids: list[str], paths: list[str]) 
         version=report.knowledge_version,
         key=key,
         ran=report.paths,
-        queryspec=Score(
-            answered=sum(c.status == "answered" for c in kept), matched=sum(c.match for c in kept)
-        ),
+        queryspec=_score(kept),
         direct=_score([c.direct for c in kept]) if direct else None,
         ontop=_score([c.ontop for c in kept]) if "ontop" in paths else None,
         cascade=Score(answered=sum(a for a, _ in runs), matched=sum(m for _, m in runs)),
@@ -109,19 +124,23 @@ def compare_reports(
     flipped = []
     for i in ids:
         pairs = {
-            "queryspec": (before[i].match, after[i].match),
+            "queryspec": (verdict(before[i]), verdict(after[i])),
             "cascade": (_cascade(before[i], paths)[1], _cascade(after[i], paths)[1]),
         }
         for p in paths[1:]:
             a, b = getattr(before[i], p), getattr(after[i], p)
-            pairs[p] = (bool(a and a.match), bool(b and b.match))
+            pairs[p] = (verdict(a), verdict(b))
         flipped += [
             Flip(id=i, path=path, active=a, candidate=b) for path, (a, b) in pairs.items() if a != b
         ]
     gold_by: dict[str, int] = {}
     for i in ids:
         gold_by[before[i].gold_by or "unknown"] = gold_by.get(before[i].gold_by or "unknown", 0) + 1
+    by_type = [_read_by_type([c[i] for i in ids], paths) for c in (before, after)]
     condition = {
+        # Whose verdict scored them: by type (v2), six-digit (v1), or each report its own
+        # when only one was read by type (mixed).
+        "verdict": "v2" if all(by_type) else "mixed" if any(by_type) else "v1",
         "paths": paths,
         "ontop": "included" if "ontop" in paths else "excluded",
         "cascade": " then ".join(paths),
@@ -145,8 +164,11 @@ def render(comparison: Comparison) -> list[str]:
     a, b = comparison.active, comparison.candidate
     lines = [
         f"v{a.version} (active) vs v{b.version} (candidate): {total} cases scored in both,"
-        f" paths {' + '.join(condition['paths'])}, Ontop {condition['ontop']}",
+        f" paths {' + '.join(condition['paths'])}, Ontop {condition['ontop']},"
+        f" verdict {condition.get('verdict', 'v1')}",
     ]
+    if condition.get("verdict") == "mixed":
+        lines.append("  (one report was not read by type: its answers are judged by v1)")
 
     def row(name: str, x: Score | None, y: Score | None) -> None:
         if x is None or y is None:

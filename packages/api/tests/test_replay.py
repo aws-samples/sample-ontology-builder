@@ -253,3 +253,20 @@ def test_a_report_keeps_why_a_case_s_first_reading_was_read_again(
     assert case["status"] == "answered"
     # Its kind; the reason (the missing table) is the server log's, never the answer's.
     assert case["retried"] == "compile"
+
+
+def test_a_replay_says_matches_gold_as_an_evaluation_does_by_type(
+    app, project_id, source_queries, monkeypatch
+):
+    """Six significant digits call 36,799,686 the gold's 36,799,692; by type it is not."""
+    import knoria_api.replay as replaying
+
+    source_queries.result = QueryResult(["n"], [["36799686"]], 10, types=("bigint",))
+    report = evaluated(app, project_id)
+    monkeypatch.setattr(
+        replaying,
+        "run_gold",
+        lambda *_: QueryResult(["n"], [["36799692"]], 10, types=("bigint",)),
+    )
+    [case] = replay(app.state.question_runner, project_id, cases_of(report), workers=1).cases
+    assert case.match is False

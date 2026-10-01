@@ -319,6 +319,10 @@ describe('app', () => {
     expect(JSON.stringify(eraseCsv[1].Properties.PolicyDocument)).toContain(
       'athena:BatchGetQueryExecution',
     );
+    // DeleteDatabase is refused without the database's functions, knoria's own alone.
+    expect(JSON.stringify(eraseCsv[1].Properties.PolicyDocument)).toContain(
+      ':userDefinedFunction/knoria_*/*',
+    );
     app.hasResourceProperties('AWS::Lambda::Function', {
       Handler: 'knoria_api.lambda_handler.handler',
       Environment: {

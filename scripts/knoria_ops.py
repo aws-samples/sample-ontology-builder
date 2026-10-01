@@ -47,7 +47,8 @@ and keeps the version it replaced, which promoting again rolls back to; it refus
 version was published since the candidate was made (republish its run first), unless
 --force. discard marks it discarded; its files stay. compare-versions scores the active
 version's evaluation and the candidate's under one condition (the paths both ran for
-every case, Ontop among them: it serves a candidate's mapping too), from report files or
+every case, Ontop among them: it serves a candidate's mapping too), each answer judged by
+the comparison by type (match_v2) where its report read it so, from report files or
 their S3 keys; promote --compare keeps that comparison, its condition included, in the
 promotion record.
 
@@ -98,6 +99,18 @@ def invoke(function: str, payload: dict[str, Any]) -> dict[str, Any]:
     return body
 
 
+def write_report(path: str, report: object, command: str) -> None:
+    """A report kept whole or not at all: what the worker returned is a report (its cases),
+    written beside its place and renamed into it. Otherwise the run fails, saying so, and
+    no file is left that could be read as a run (2026-10-01: a run ended without one)."""
+    if not isinstance(report, dict) or not isinstance(report.get("cases"), list):
+        sys.exit(f"{command}: the worker returned no report: {str(report)[:300]}")
+    partial = f"{path}.partial"
+    with open(partial, "w", encoding="utf-8") as out:
+        json.dump(report, out, ensure_ascii=False, indent=1)
+    os.replace(partial, path)
+
+
 def load_deployed_settings() -> None:
     function = deployed_function("ApiFunction")
     env = boto3.client("lambda").get_function_configuration(FunctionName=function)["Environment"][
@@ -111,8 +124,9 @@ def _mark(value: object) -> str:
 
 
 def independence_lines(report: dict[str, Any]) -> list[str]:
-    """Each path's EX by the comparison by type, with its Wilson interval and, beside it,
-    the same by who wrote each case's gold (an empty gold_by: the builder's)."""
+    """Each path's EX by the comparison by type, and the cascade's, with its Wilson
+    interval and, beside it, the same by who wrote each case's gold (an empty gold_by: the
+    builder's)."""
     from knoria_core.query.evaluate import wilson
 
     scored = [c for c in report["cases"] if c.get("status") not in ("no_gold", "gold_failed")]
@@ -127,11 +141,18 @@ def independence_lines(report: dict[str, Any]) -> list[str]:
 
         return matched
 
+    # The cascade's, as the worker worked it out again from each case (cascade_v2).
+    cascades = report.get("cascade_v2") or {}
+
+    def cascade(c: dict[str, Any]) -> bool | None:
+        return cascades.get(c.get("id", ""))
+
     lines = []
     for name, matched in (
         ("QuerySpec", on("queryspec")),
         ("Ontop", on("ontop")),
         ("Direct", on("direct")),
+        ("Cascade", cascade),
     ):
         if all(matched(c) is None for c in scored):
             continue
@@ -484,8 +505,7 @@ def main() -> None:
             },
         )
         if args.out:
-            with open(args.out, "w", encoding="utf-8") as out:
-                json.dump(report, out, ensure_ascii=False, indent=1)
+            write_report(args.out, report, "replay")
         print(replay_lines(report))
         return
 
@@ -691,8 +711,7 @@ def main() -> None:
             event["version"] = args.version
         report = invoke(deployed_function("AnalysisWorker"), event)
         if args.out:
-            with open(args.out, "w", encoding="utf-8") as out:
-                json.dump(report, out, ensure_ascii=False, indent=1)
+            write_report(args.out, report, "evaluate")
 
         # Columns: QuerySpec, Ontop, direct SQL, each on its own; then the cascade.
         def mark(found: dict[str, Any] | None) -> str:
@@ -806,8 +825,7 @@ def main() -> None:
             event["questions"] = {s["shape"]: s["question"] for s in shapes if s["question"]}
         report = invoke(deployed_function("AnalysisWorker"), event)
         if args.out:
-            with open(args.out, "w", encoding="utf-8") as out:
-                json.dump(report, out, ensure_ascii=False, indent=1)
+            write_report(args.out, report, "probe")
         marks = {"held": "O", "passed": "X", "none": "-"}
         for shape in report["shapes"]:
             why = f"{shape['kind']}: {shape['reason']}" if shape["outcome"] == "passed" else ""
