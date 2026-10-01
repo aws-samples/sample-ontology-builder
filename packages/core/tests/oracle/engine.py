@@ -16,7 +16,7 @@ from decimal import Decimal
 from typing import Any
 
 import duckdb
-import sqlglot
+from trino_duckdb import to_duckdb
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.compiler import CompileError, compile_spec
@@ -103,7 +103,7 @@ class Unplanned(Exception):
 
 
 def _ran(snapshot, rows, sql: str) -> list[list]:
-    [duck] = sqlglot.transpile(sql, read="trino", write="duckdb")
+    duck = to_duckdb(sql)  # as Trino runs it (trino_duckdb.py, held to Athena)
     db = database(snapshot, rows)
     try:
         return [list(r) for r in db.sql(duck).fetchall()]

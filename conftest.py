@@ -59,6 +59,7 @@ _MACHINE_AWS = {
 CI_SKIPS = (
     "the M0 oracle runs with KNORIA_ORACLE=1",
     "the oracle runs with KNORIA_ORACLE=1",
+    "Athena runs with KNORIA_ATHENA=1",
     "not single-table: ",
     "the live corpus is local only",
 )

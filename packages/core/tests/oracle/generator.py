@@ -976,6 +976,32 @@ def over_example(c: Chooser) -> Example:
     return Example(w, QuerySpec(answerable=True, **spec), feats)
 
 
+def first_value_over_example(c: Chooser) -> Example:
+    """Each subject's first (last) value of a text column, then the subjects counted by
+    that value (정의 표 agg.first_last under over.inner): "players by the platform of their
+    first payment". Drawn apart, so the numbered examples stay as they were."""
+    w = world(c)
+    feats = set(w.features) | {"over", "shape.first_last_over"}
+    picked = Measure(
+        table=PAY,
+        aggregation=c.pick(["first", "last"]),
+        column="platform",
+        by="paid_on",
+        label="첫 플랫폼",
+    )
+    inner = InnerQuery(
+        measures=[picked], dimensions=[Dimension(table=PAY, column="player_id", label="대상")]
+    )
+    counted = Measure(table="over", aggregation="count", label="대상 수")
+    spec = QuerySpec(
+        answerable=True,
+        over=inner,
+        measures=[counted],
+        dimensions=[Dimension(table="over", column="m0", label="첫 플랫폼")],
+    )
+    return Example(w, spec, feats)
+
+
 SHAPES = ("bins", "first_last", "between", "window", "shift")
 
 
