@@ -57,7 +57,8 @@ export default {
     open: '{{name}} 프로젝트 열기',
     openShort: '열기',
     noDescription: '아직 설명이 없습니다.',
-    updated: '업데이트',
+    updatedWhen: '{{when}} 업데이트',
+    role: { owner: '소유자', editor: '편집자', viewer: '보기 전용' },
   },
   edit: {
     title: '프로젝트 수정',
