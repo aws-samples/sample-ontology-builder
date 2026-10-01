@@ -146,40 +146,70 @@
   font-size: 12px;
 }
 
+.desk-tools small {
+  margin-left: auto;
+}
+
 .desk-table {
   max-height: 46vh;
   overflow: auto;
-  border: 1px solid rgb(var(--shine-rgb) / 8%);
-  border-radius: 12px;
+  border: 1px solid rgb(var(--shine-rgb) / 10%);
+  border-radius: 14px;
+  background: rgb(var(--surface-rgb) / 38%);
+  box-shadow: inset 0 1px 0 rgb(var(--shine-rgb) / 6%);
 }
 
 .desk-table table {
   width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
 }
 
 .desk-table th {
   position: sticky;
   z-index: 2;
   top: 0;
-  background: rgb(var(--surface-rgb));
-  box-shadow: 0 1px 0 rgb(var(--glass-edge-rgb) / 10%);
+  background:
+    linear-gradient(rgb(var(--shine-rgb) / 5%), rgb(var(--shine-rgb) / 5%)), rgb(var(--surface-rgb));
+  box-shadow: 0 1px 0 rgb(var(--shine-rgb) / 12%);
+  text-align: left;
 }
 
 .desk-table th button {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 7px 10px;
-  color: var(--muted);
-  font-size: 11.5px;
+  gap: 5px;
+  width: 100%;
+  padding: 10px 14px;
+  color: rgb(var(--pearl-rgb) / 88%);
+  font-size: 12px;
   font-weight: 600;
+  letter-spacing: 0.01em;
   white-space: nowrap;
+  transition: color 160ms;
 }
 
+.desk-table th[data-numeric] button {
+  flex-direction: row-reverse;
+  justify-content: flex-start;
+}
+
+.desk-table th button:hover,
+.desk-table th button:focus-visible,
+.desk-table th[aria-sort] button {
+  color: var(--ink);
+}
+
+/* Sorting is offered where it is pointed at, and said where it is in force. */
 .desk-table th button svg {
-  opacity: 0.4;
+  opacity: 0;
+  transition: opacity 160ms;
+}
+
+.desk-table th button:hover svg,
+.desk-table th button:focus-visible svg {
+  opacity: 0.55;
 }
 
 .desk-table th button svg[data-on] {
@@ -188,10 +218,18 @@
 }
 
 .desk-table td {
-  padding: 6px 10px;
+  position: relative;
+  padding: 10px 14px;
   border-top: 1px solid rgb(var(--shine-rgb) / 6%);
-  color: var(--ink);
+  color: rgb(var(--pearl-rgb) / 92%);
   white-space: nowrap;
+  transition: background-color 160ms;
+}
+
+/* What a row is about reads first; its figures are in even columns of digits. */
+.desk-table td:first-child:not([data-numeric]) {
+  color: var(--ink);
+  font-weight: 550;
 }
 
 .desk-table [data-numeric] {
@@ -199,8 +237,130 @@
   font-variant-numeric: tabular-nums;
 }
 
-.desk-table th[data-numeric] button {
-  flex-direction: row-reverse;
+.desk-table td[data-kind='measure'] {
+  color: var(--ink);
+}
+
+.desk-table tbody tr:nth-child(even) td {
+  background: rgb(var(--shine-rgb) / 2.5%);
+}
+
+.desk-table tbody tr:hover td {
+  background: rgb(var(--teal-rgb) / 9%);
+}
+
+/* A figure's share of its column's largest, a thin line under its digits. */
+.desk-bar {
+  position: absolute;
+  right: 14px;
+  bottom: 5px;
+  width: calc((100% - 28px) * var(--share, 0));
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(to left, rgb(var(--teal-rgb) / 85%), rgb(var(--teal-rgb) / 25%));
+  transform-origin: right;
+  pointer-events: none;
+}
+
+.desk-table:not([data-grown]) .desk-bar {
+  animation: desk-bar-grow 640ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(120ms + var(--r, 0) * 28ms);
+}
+
+.desk-table:not([data-grown]) tbody tr {
+  animation: desk-row-in 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--r, 0) * 22ms);
+}
+
+@keyframes desk-bar-grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes desk-row-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* One row of figures: each value large, with its column's name. */
+.desk-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+.desk-figure {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 16px 18px 18px;
+  overflow: hidden;
+  border: 1px solid rgb(var(--shine-rgb) / 11%);
+  border-radius: 16px;
+  background:
+    radial-gradient(120% 120% at 0% 0%, rgb(var(--teal-rgb) / 14%), transparent 60%),
+    rgb(var(--surface-rgb) / 42%);
+  box-shadow: inset 0 1px 0 rgb(var(--shine-rgb) / 10%);
+}
+
+.desk-figure[data-kind='measure']::before {
+  position: absolute;
+  top: 16px;
+  bottom: 18px;
+  left: 0;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: linear-gradient(rgb(var(--teal-rgb)), rgb(var(--teal-rgb) / 30%));
+  content: '';
+}
+
+.desk-figure dt {
+  overflow: hidden;
+  color: rgb(var(--pearl-rgb) / 80%);
+  font-size: 12px;
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.desk-figure dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 0;
+}
+
+.desk-figure strong {
+  color: var(--ink);
+  font-size: clamp(22px, 2vw, 28px);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.desk-figure:not([data-kind='measure']) strong {
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.desk-figure small {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .desk-table:not([data-grown]) .desk-bar,
+  .desk-table:not([data-grown]) tbody tr {
+    animation: none;
+  }
 }
 
 .desk-actions {

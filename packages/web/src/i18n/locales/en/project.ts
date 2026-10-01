@@ -343,6 +343,7 @@ export default {
     tab: { data: 'Data', next: 'Next', basis: 'Basis' },
     filter: 'Find a value',
     rows: '{{shown}} / {{count}} rows',
+    rowsAll: '{{count}} rows',
     sortBy: 'Sort by {{column}}',
     csv: 'Download CSV (Excel)',
     copySql: 'Copy SQL',

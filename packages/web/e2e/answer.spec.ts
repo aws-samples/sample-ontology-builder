@@ -517,3 +517,31 @@ test('how an answer was read opens in its own window from a button, and closing 
   await expect(dialog).toBeHidden();
   await expect(button).toBeFocused();
 });
+
+test('one row of figures opens on the desk as figures, each named, with nothing to search', async ({
+  page,
+}) => {
+  await projectWith(
+    page,
+    answered({
+      spec: {
+        measures: [
+          { metric: null, label: 'revenue', divide_by: null },
+          { metric: null, label: 'buyers', divide_by: null },
+        ],
+        dimensions: [],
+        period: null,
+        reason: '',
+      },
+      columns: ['revenue', 'buyers'],
+      rows: [['93622443', '2343']],
+    }),
+  );
+  await page.getByRole('button', { name: '자세히 보기' }).click();
+  const desk = page.getByRole('complementary', { name: '결과' });
+  await expect(desk.getByRole('table')).toHaveCount(0);
+  await expect(desk.getByRole('definition').first()).toContainText('93,622,443');
+  await expect(desk.getByRole('term')).toHaveText(['revenue', 'buyers']);
+  await expect(desk.getByLabel('값으로 찾기')).toHaveCount(0);
+  await expect(desk.getByRole('button', { name: 'CSV 받기 (Excel)' })).toBeVisible();
+});

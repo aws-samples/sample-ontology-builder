@@ -327,6 +327,7 @@ export default {
     tab: { data: 'データ', next: '続けて', basis: '根拠' },
     filter: '値で探す',
     rows: '{{shown}} / {{count}} 行',
+    rowsAll: '{{count}} 行',
     sortBy: '{{column}} で並べ替え',
     csv: 'CSV をダウンロード (Excel)',
     copySql: 'SQL をコピー',
