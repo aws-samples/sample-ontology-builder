@@ -72,6 +72,8 @@ export default {
   rows: {
     excluded: '{{column}} = {{value}}の行は集計から除きました。',
     inherited: '{{table}}で{{rule}}の対象の行は集計から除きました。',
+    inherited_day: '{{table}}は{{day}}時点の状態で読みました。',
+    inherited_row_day: '{{table}}は各行の日付時点の状態で読みました。',
     hidden_rule: '閲覧権限のない基準で決まる行も、ルールどおり集計から除きました。',
   },
   rows_in: {
