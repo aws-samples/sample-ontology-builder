@@ -16,9 +16,10 @@ test_trino_conformance.py):
   the sorted values (what Athena answers on them); DuckDB's approx_quantile interpolates.
 
 Differences our SQL does not reach (integer division: every division has a DOUBLE
-operand; a month SEQUENCE from a month's end: calendars start on a bucket's first day)
-are recorded in the conformance set too, so that reaching one fails a test, not an
-answer.
+operand; a month SEQUENCE from a month's end: calendars start on a bucket's first day;
+a sum, average or percentile of a date, a boolean or text, which Trino has none of and
+DuckDB answers some of: both compilers refuse it, measure.not_number) are recorded in
+the conformance set too, so that reaching one fails a test, not an answer.
 """
 
 import sqlglot

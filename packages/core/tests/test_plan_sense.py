@@ -132,3 +132,40 @@ def test_a_window_anchored_on_another_table_per_their_shared_subject_reaches_it_
         filters=[Condition(table="g.games", column="game_name", op="=", value="A")],
     )
     compile_plan(knowing, asked, today_is=TODAY, question="A 게임 패치 전후 7일")
+
+
+SNAPSHOT_COUNT = Measure(table="dw.daily", aggregation="count", label="대상 수")
+
+
+def _snapshot_asked(sense: str) -> QuerySpec:
+    return QuerySpec(answerable=True, measures=[SNAPSHOT_COUNT], time_sense=sense)
+
+
+def test_a_day_s_state_asked_of_a_snapshot_count_is_what_its_day_selection_reads():
+    """A snapshot's count is of one day (its newest, or the last of each bucket): that is
+    what time_sense=day_state asks, so the day selection consumes it. Both compilers
+    answer it as they answer the count asked with no sense."""
+    from test_plan_resolve import SHOP
+
+    from knoria_core.query.compiler import compile_spec
+
+    reading = by_sense(SHOP, _snapshot_asked("day_state"))
+    assert not reading.refused
+    assert reading.read == (0,)
+    planned = compile_plan(SHOP, reading.spec, today_is=TODAY, sense_read=reading.read)
+    unstated = compile_plan(SHOP, _snapshot_asked("unstated"), today_is=TODAY)
+    assert planned.sql == unstated.sql
+    assert (
+        compile_spec(SHOP, reading.spec).sql == compile_spec(SHOP, _snapshot_asked("unstated")).sql
+    )
+
+
+@pytest.mark.parametrize("sense", ["period", "to_date"])
+def test_another_sense_of_a_snapshot_count_is_refused_with_a_code(sense):
+    """Events over a period, or a total to date, of a table that holds each day's state:
+    no figure of it is one, so the question is refused (never read as its last day)."""
+    from test_plan_resolve import SHOP
+
+    reading = by_sense(SHOP, _snapshot_asked(sense))
+    assert reading.code == "sense.snapshot_state"
+    assert "대상 수" in reading.refused

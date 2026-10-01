@@ -50,6 +50,10 @@ export default {
     read_as: '{{metric}}: {{sense}}の基準で数えました。{{others}}の基準の指標もあります。',
     sense_missing: '{{metric}}: {{sense}}の基準で数えた指標がありません（{{have}}の基準のみ）。',
   },
+  sense: {
+    snapshot_state:
+      '{{measure}}：日ごとの状態を持つ表の値なので、その日の状態としてのみ数えます。{{sense}}の基準で数えた指標はありません。',
+  },
   presence: {
     has: '{{measure}}: {{other}}に{{later}}行がある対象だけを数えました。',
     lacks: '{{measure}}: {{other}}に{{later}}行がない対象だけを数えました。',

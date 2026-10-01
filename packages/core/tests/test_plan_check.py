@@ -656,6 +656,16 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
         _refusal(spec(measures=[Measure(metric="nope", label="x")])),
         _refusal(spec(measures=[Measure(label="x")])),
         _refusal(spec(measures=[Measure(table=orders, aggregation="sum", label="x")])),
+        _refusal(
+            spec(measures=[Measure(table=orders, aggregation="avg", column="status", label="x")])
+        ),
+        _refusal(
+            spec(
+                measures=[Measure(table=orders, aggregation="max", column="status", label="x")],
+                dimensions=[Dimension(table=orders, column="user_id", label="u")],
+                compare=[MeasureCompare(measure=0, op=">", value=1.0)],
+            )
+        ),
         _refusal(spec(measures=[amount(), amount().model_copy(update={"label": "또"})])),
         _refusal(spec(measures=[amount()], period=JULY)),
         _refusal(

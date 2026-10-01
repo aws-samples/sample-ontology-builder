@@ -18,7 +18,7 @@ from datetime import timedelta
 from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
-from knoria_core.knowledge.sql import SpineRange, spine_range
+from knoria_core.knowledge.sql import SpineRange, column_type, is_number, spine_range
 from knoria_core.query.compiler.across import read_along
 from knoria_core.query.compiler.dates import grain_start, shifted
 from knoria_core.query.compiler.empty import (
@@ -229,6 +229,28 @@ def _one_day_share(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure) -> str
         f"(2) {labelled(snapshot, table.id, day)}을(를) 일 단위 기준으로도 넣어 날마다 그날 "
         "안의 비중(within)을 구하세요."
     )
+
+
+def figure_kind(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measure) -> str:
+    """`number`, or the type of the row's value a first, last, minimum or maximum picks
+    (an inner query's output typed as its column)."""
+    if measure.derive is not None or measure.gap or measure.between or measure.divide_by:
+        return "number"
+    agg, table, column = measure.aggregation, measure.table, measure.column
+    metric = metric_of(snapshot, measure)
+    if metric is not None:
+        agg, table, column = metric.aggregation, metric.table, metric.target_column
+    if agg not in ("min", "max", "first", "last") or not table or not column:
+        return "number"
+    if table == "over":
+        from knoria_core.query.compiler.over import inner_kind
+
+        if spec.over is None:
+            return "number"
+        kind = inner_kind(snapshot, spec.over, column)
+    else:
+        kind = column_type(snapshot.table(table), column)
+    return "number" if is_number(kind) else kind.lower()
 
 
 def _reads_back(derived: Derived) -> bool:
@@ -802,6 +824,16 @@ def post_query(
             raise CompileError("비교 조건이 없는 측정값을 가리킵니다.")
         if (c.other is None) == (c.value is None):
             raise CompileError("비교 조건에는 다른 측정값이나 숫자 하나가 필요합니다.")
+        mine = figure_kind(snapshot, spec, spec.measures[c.measure])
+        theirs = (
+            figure_kind(snapshot, spec, spec.measures[c.other]) if c.other is not None else "number"
+        )
+        if mine != theirs:
+            # Trino compares no date, text or boolean with a number (TYPE_MISMATCH).
+            raise CompileError(
+                f"{spec.measures[c.measure].label}은(는) {mine} 값이라 비교할 수 없습니다: "
+                "숫자는 숫자와, 날짜·글자는 같은 종류의 값과 비교합니다."
+            )
         right = col(None, f"m{c.other}") if c.other is not None else number(c.value)
         conditions.append(_COMPARE[c.op](this=col(None, f"m{c.measure}"), expression=right))
         said = measures[c.other].label if c.other is not None else f"{c.value:g}"

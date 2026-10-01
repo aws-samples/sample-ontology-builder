@@ -65,3 +65,28 @@ def test_the_period_is_the_inner_query_s():
     )
     assert rows == [(100.0,)]
     assert any(n.code == "period.range" for n in c.head)
+
+
+def test_an_inner_time_bucket_is_said_of_the_inner_query_s_breakdown():
+    """The inner query's time bucket is its own breakdown (d1), not the outer one's: the
+    notes read it there (it was read in the outer breakdowns, of none: a crash)."""
+    per_day = PER_PAYER.model_copy(
+        update={
+            "dimensions": [
+                Dimension(table="dw.pay", column="guid", label="결제자"),
+                Dimension(table="dw.pay", column="paid_on", label="일", time_grain="day"),
+            ]
+        }
+    )
+    # Days paid on, per payer: u1 two (7/1, 7/3), u2 one; their sum of amounts is 300.
+    rows, _ = answer(
+        QuerySpec(
+            answerable=True,
+            over=per_day,
+            measures=[
+                Measure(table="over", aggregation="count", label="행"),
+                Measure(table="over", aggregation="sum", column="m0", label="합"),
+            ],
+        )
+    )
+    assert rows == [(3, 300.0)]

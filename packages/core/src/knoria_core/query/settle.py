@@ -68,21 +68,42 @@ class SenseReading:
     spec: QuerySpec
     notes: tuple[Note, ...] = ()
     refused: str = ""
+    code: str = ""  # the refusal's
     # The measures time_sense was read for (each naming a valid metric, among namesakes
     # or not): what a compiler counts it consumed by (the plan's I1).
     read: tuple[int, ...] = ()
+
+
+def _dated_snapshot(snapshot: KnowledgeSnapshot, table_id: str | None) -> bool:
+    """A table of each day's state, its day a dated partition (the plan's day_key)."""
+    table = next((t for t in snapshot.tables if t.id == table_id), None)
+    return table is not None and table.role == "snapshot" and bool(table.temporal_partition_keys)
 
 
 def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
     """Each measure's metric among its namesakes (valid metrics of one label and another
     measured semantics): the one of the question's stated sense; none stated, the first
     of DEFAULT_ORDER there is; a stated sense no namesake has is refused, never
-    substituted. A metric with no namesake of another semantics is as it was."""
+    substituted. A metric with no namesake of another semantics is as it was.
+
+    A figure of a snapshot's own rows (no metric) is of one day's state, the day its day
+    selection reads: a day's state asked of it is read there; events over a period or a
+    total to date are refused, never read as its last day."""
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
     measures, notes, read = [], [], []
     for index, measure in enumerate(spec.measures):
         chosen = valid.get(measure.metric or "")
         if chosen is None:
+            if not measure.metric and _dated_snapshot(snapshot, measure.table):
+                if spec.time_sense == "day_state":
+                    read.append(index)
+                elif spec.time_sense != "unstated":
+                    said = note(
+                        "sense.snapshot_state",
+                        measure=measure.label,
+                        sense=_SAID[_SENSE[spec.time_sense]],
+                    )
+                    return SenseReading(spec, refused=said.text, code=said.code)
             measures.append(measure)
             continue
         read.append(index)
@@ -102,7 +123,7 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
                 said = note(
                     "metric.sense_missing", metric=chosen.label, sense=_SAID[wanted], have=have
                 )
-                return SenseReading(spec, refused=said.text)
+                return SenseReading(spec, refused=said.text, code=said.code)
         else:
             wanted = next(k for k in DEFAULT_ORDER if k in kinds)
         if chosen.time_semantics != wanted:

@@ -20,11 +20,14 @@ from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
 from knoria_core.knowledge.sql import (
+    NUMBER_AGGREGATIONS,
     aggregate,
+    column_type,
     condition,
     entity_rules,
     exclusions,
     inherited_exclusion_conditions,
+    is_number,
     newest_partition,
     partition_pin,
     row_rules,
@@ -82,6 +85,20 @@ from knoria_core.sqltree import (
 )
 from knoria_core.sqltree import column as col
 from knoria_core.sqltree import table as table_ref
+
+
+def numbers_only(measure: Measure, table: TableKnowledge) -> None:
+    """A sum, an average or a percentile of a column that is not a number is refused:
+    Trino has none (FUNCTION_NOT_FOUND)."""
+    if (
+        measure.aggregation in NUMBER_AGGREGATIONS
+        and measure.column
+        and not is_number(column_type(table, measure.column))
+    ):
+        raise CompileError(
+            f"{measure.label}: {measure.aggregation}은(는) 숫자에만 쓸 수 있는데 "
+            f"{measure.column}은(는) 숫자가 아닙니다."
+        )
 
 
 def bins(ref: exp.Expression, edges: list[float]) -> exp.Expression:
@@ -696,6 +713,7 @@ class OneTable:
     def ad_hoc(self, measure: Measure, own: list[exp.Expression]) -> exp.Expression:
         if measure.aggregation is None:
             raise CompileError("임시 집계에는 집계 방법이 필요합니다.")
+        numbers_only(measure, self.base)
         target: exp.Expression | None = (
             self.rows.column(self.base.id, measure.column) if measure.column else None
         )
