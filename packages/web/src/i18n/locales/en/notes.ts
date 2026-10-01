@@ -148,7 +148,7 @@ export default {
   },
   filter: {
     value_unnamed:
-      "{{table}}.{{column}}: the knowledge does not tie the value {{values}} to a name. Filtering by the name could lose the rows its list of names lacks, so the code was counted as given.",
+      '{{table}}.{{column}}: the knowledge does not tie the value {{values}} to a name. Filtering by the name could lose the rows its list of names lacks, so the code was counted as given.',
     null_kept:
       '{{column}} {{op}} {{value}}: rows without a {{column}}, if any, are not that value, so they were kept. To leave them out, ask for rows with a {{column}} only.',
   },
