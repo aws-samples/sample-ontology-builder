@@ -519,7 +519,11 @@ def post_query(
         dims.append(f"d{i}")
         if f"d{i}" in name_columns:
             dims.append(f"d{i}_name")
-    level1: list[exp.Expression] = [aliased(merged(d, aliases, len(parts)), d) for d in dims]
+    # Shown as its column's type, a time bucket of several dates as text (B2).
+    timed = {f"d{i}" for i, d in enumerate(spec.dimensions) if d.time_grain}
+    level1: list[exp.Expression] = [
+        aliased(merged(d, aliases, len(parts), d not in timed), d) for d in dims
+    ]
     # The groups the lookback alone holds, carried after the answer's columns.
     side: list[str] = []
     covered: Covered | None = None
