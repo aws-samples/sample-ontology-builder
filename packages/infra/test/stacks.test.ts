@@ -6,7 +6,7 @@ import { App, FileSystem, Stack } from 'aws-cdk-lib';
 import { Secret } from 'aws-cdk-lib/aws-secretsmanager';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { beforeAll, describe, expect, test } from 'vitest';
-import { AppStack, STEWARD_CONTEXT, ocrReader, originSecret } from '../src/stacks/app-stack.js';
+import { AppStack, ocrReader, originSecret, stewardContext } from '../src/stacks/app-stack.js';
 import { DataStack } from '../src/stacks/data-stack.js';
 import { EdgeStack, REQUESTS_PER_IP_PER_5_MIN } from '../src/stacks/edge-stack.js';
 import { GraphStack } from '../src/stacks/graph-stack.js';
@@ -893,12 +893,12 @@ describe('the steward image context', () => {
     }
     return root;
   }
-  const print = (root: string) => FileSystem.fingerprint(root, { exclude: STEWARD_CONTEXT });
+  const print = (root: string) => FileSystem.fingerprint(root, { exclude: stewardContext(root) });
 
   test('holds exactly what the Dockerfile copies', () => {
     const root = tree();
     const staged = mkdtempSync(path.join(tmpdir(), 'steward-staged-'));
-    FileSystem.copyDirectory(root, staged, { exclude: STEWARD_CONTEXT });
+    FileSystem.copyDirectory(root, staged, { exclude: stewardContext(root) });
     for (const kept of [
       'pyproject.toml',
       'uv.lock',
