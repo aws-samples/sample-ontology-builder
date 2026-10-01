@@ -1103,6 +1103,10 @@ def main() -> int:
     )
     parser.add_argument("--snapshot", help="a local knowledge snapshot (JSON), with --cases")
     parser.add_argument("--cases", help="local eval questions (JSONL with `question`)")
+    parser.add_argument(
+        "--reviews",
+        help="answers for the review path, in the fixture's shape (JSON with `reviews`)",
+    )
     parser.add_argument("--limit", type=int, help="at most this many questions")
     parser.add_argument("--today", help="the date the questions are asked on (YYYY-MM-DD)")
     parser.add_argument(
@@ -1156,8 +1160,8 @@ def main() -> int:
         detected = detect(git("merge-base", args.base, "HEAD"))
         print(f"requests changed: {', '.join(detected) or 'none'}")
         return 0
-    if bool(args.snapshot) != bool(args.cases):
-        parser.error("--snapshot and --cases go together")
+    if bool(args.snapshot) != bool(args.cases or args.reviews):
+        parser.error("--snapshot goes with --cases or --reviews")
     unknown = [p for p in args.paths.split(",") if p and p not in PATHS]
     if unknown:
         parser.error(f"unknown paths {unknown}; the paths are {', '.join(PATHS)}")
@@ -1166,7 +1170,9 @@ def main() -> int:
     head = git("rev-parse", "HEAD")
     base = git("merge-base", args.base, "HEAD")
     snapshot = Path(args.snapshot).resolve() if args.snapshot else FIXTURE_SNAPSHOT
-    common = ["--snapshot", str(snapshot), "--cases", str(FIXTURE_CASES), "--model", args.model]
+    # The answers the review path reads: the fixture's, or a local run's (its shape).
+    reviews = Path(args.reviews).resolve() if args.reviews else FIXTURE_CASES
+    common = ["--snapshot", str(snapshot), "--cases", str(reviews), "--model", args.model]
     if args.cases:
         common += ["--questions", str(Path(args.cases).resolve())]
     if args.limit:

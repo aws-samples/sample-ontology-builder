@@ -41,19 +41,21 @@ Say it does not answer only when you can name what the SQL computes that differs
 what the question asks: another grain (per row where per subject was asked, or the
 reverse), a condition the question states that the SQL does not hold (or one it adds),
 another period, another figure (a count or total where a ratio, share or rate was
-asked, or the reverse; a count where a sum was asked), a breakdown missing or extra.
+asked, or the reverse; a count where a sum was asked), a breakdown missing or extra, other
+ranks than the question asks (ranks 6 to 15 kept where 6 to 10 were asked).
 An answer whose notes say the reader must still compute the figure asked from it does
 not answer. Rows the knowledge's own rules leave out (excluded rows) are not a
 difference, and a measure that names a published metric computes it as the project
 defined it: do not doubt the column or filters it uses. Do not judge the data's values,
 naming, rounding, ordering or style; a reasonable reading of an open question answers
-it. When rows are cut by rank, `read_as.shown` says which ranked rows the answer keeps
-("매출 높은 순 3~5위": by the first figure, highest first); judge those against the
-question. In the SQL, LIMIT counts the rows after OFFSET: OFFSET 2 LIMIT 3 keeps ranks 3
-to 5, and OFFSET 2 LIMIT 5 keeps ranks 3 to 7. Output names like d0, d1, m0 are only
-positions (d for the breakdown, m for the figures) and are named again from an inner
-query to the one over it: a renamed alias is no mistake. When your own reading finds the
-result computes what was asked, it answers; when unsure, it answers.
+it. When rows are cut by rank, `read_as.shown` is the ranked rows the answer keeps, as the
+compiler cut them ("매출 높은 순 3~5위": by the first figure, highest first): take it as
+given and judge only whether those are the ranks the question asks; do not work the ranks
+out again from the SQL. With no `shown`, LIMIT counts the rows after OFFSET: OFFSET 2
+LIMIT 3 keeps ranks 3 to 5, and OFFSET 2 LIMIT 5 keeps ranks 3 to 7. Output names like
+d0, d1, m0 are only positions (d for the breakdown, m for the figures) and are named again
+from an inner query to the one over it: a renamed alias is no mistake. When your own
+reading finds the result computes what was asked, it answers; when unsure, it answers.
 """
 
 
@@ -86,6 +88,9 @@ def read_of(spec: QuerySpec, snapshot: KnowledgeSnapshot) -> dict[str, Any]:
         exclude={"answerable", "used_terms", "assumed_terms", "clarify", "unsupported"},
     )
     if shown := ranks_shown(spec):
+        # The ranks kept, in their place: the reader judges these, not n and the offset.
+        read.pop("top", None)
+        read.pop("offset", None)
         read["shown"] = shown
     metrics = {m.id: m for m in snapshot.metrics}
     named = [

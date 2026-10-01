@@ -247,6 +247,20 @@ def test_a_review_doubting_a_right_answer_or_passing_a_wrong_one_is_counted():
     assert prompt_ab.read_answer("review", wrong, doubt, inputs, "m")["missed"] == 0
 
 
+def test_the_fixture_s_rank_ranges_are_read_by_the_ranks_they_keep_right_and_wrong():
+    """Ranks 2-4, 3-5 and 6-10 asked, each answered right and with the last rank read as
+    the rows shown: the reader is given the ranks kept, never n and the offset."""
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    ranked = {r["id"]: r for r in inputs.reviews if r["id"].startswith("rank_")}
+    assert len(ranked) == 6
+    read = {i: prompt_ab._review_read(r, inputs) for i, r in ranked.items()}
+    assert read["rank_3_5_right"]["shown"] == "매출 높은 순 3~5위"
+    assert read["rank_3_5_wrong"]["shown"] == "매출 높은 순 3~7위"
+    assert read["rank_6_10_wrong"]["shown"] == "매출 높은 순 6~15위"
+    assert not any("top" in r or "offset" in r for r in read.values())
+    assert all(len(r["rows"]) == r["spec"]["top"]["n"] for r in ranked.values())
+
+
 def test_role_changes_are_runs_whose_roles_differ_from_the_bases_most_common_ones():
     base = [{"case": "t", "roles": "event|a:time"}] * 2 + [{"case": "t", "roles": "event|a:code"}]
     candidate = [{"case": "t", "roles": "snapshot|a:time"}] * 3
