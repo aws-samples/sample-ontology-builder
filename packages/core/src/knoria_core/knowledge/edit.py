@@ -424,8 +424,15 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
             defined = ("aggregation", "target_column", "filters", "time_column", "divide_by")
             if any(fields.get(n, getattr(metric, n)) != getattr(metric, n) for n in defined):
                 # What it computes changed, checked below: the analysis's verdict no longer
-                # applies. A new name alone leaves the verdict as it was.
-                fields |= {"status": "valid", "problems": []}
+                # applies, nor what it measured of the old definition (its time semantics,
+                # measured again at the next analysis), nor why that verdict was missing.
+                # A new name alone leaves them as they were.
+                fields |= {
+                    "status": "valid",
+                    "problems": [],
+                    "unverified": None,
+                    "time_semantics": None,
+                }
             edited = metric.model_copy(update=fields)
             check_metric(edited, _table(snapshot, metric.table))
             check_denominator(snapshot, edited)

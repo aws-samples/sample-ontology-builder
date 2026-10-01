@@ -112,6 +112,19 @@ def test_no_edit_a_person_makes_sets_a_metric_s_time_semantics():
     assert made.time_semantics is None
 
 
+def test_a_metric_redefined_by_a_person_keeps_nothing_measured_of_its_old_definition():
+    from knoria_core.knowledge.edit import MetricUpdate, apply_change
+
+    measured = revenue(time_semantics="event", unverified="turned away")
+    known = snapshot(1, measured)
+    # Renamed only: what was measured of the same definition stands.
+    [renamed] = apply_change(known, MetricUpdate(metric=measured.id, label="총매출")).metrics
+    assert (renamed.time_semantics, renamed.unverified) == ("event", "turned away")
+    # Redefined: none of it belongs to the new definition.
+    [redefined] = apply_change(known, MetricUpdate(metric=measured.id, filters=[])).metrics
+    assert (redefined.time_semantics, redefined.unverified) == (None, None)
+
+
 def test_terms_users_defined_survive_a_reanalysis():
     from knoria_core.knowledge.model import TermKnowledge
 
