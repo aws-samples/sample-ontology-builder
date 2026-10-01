@@ -143,15 +143,14 @@ function Result({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSnap
         </button>
       )}
       {(!chart || table) && (
-        // Reachable by Tab and scrolled by the arrow keys, its bar hidden or not.
-        <div
+        <ResultTable
           className="answer-table-wrap"
-          tabIndex={0}
-          role="region"
-          aria-label={t('answer.table')}
-        >
-          <ResultTable answer={answer} formats={formats} full={false} bars={!chart} grown={grown} />
-        </div>
+          answer={answer}
+          formats={formats}
+          full={false}
+          bars={!chart}
+          grown={grown}
+        />
       )}
     </>
   );
