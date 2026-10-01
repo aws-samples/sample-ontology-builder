@@ -356,7 +356,7 @@ test('a few rows are not offered a search; many are, and its figures are drawn a
   );
   expect(screen.queryByLabelText('값으로 찾기')).toBeNull();
   expect(screen.getByText('2행')).toBeInTheDocument();
-  const bars = document.querySelectorAll<HTMLElement>('.desk-bar');
+  const bars = document.querySelectorAll<HTMLElement>('.result-bar');
   expect([...bars].map((b) => b.style.getPropertyValue('--share'))).toEqual(['0.0500', '1.0000']);
   expect([...bars].every((b) => b.getAttribute('aria-hidden') === 'true')).toBe(true);
   cleanup();
