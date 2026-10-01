@@ -235,6 +235,23 @@ def test_an_intent_answer_is_read_for_its_compile_errors_and_its_choice_of_measu
     )
 
 
+def test_an_intent_answer_that_also_asks_back_is_a_compile_error_never_an_answer():
+    # The compiler refuses a spec answerable and asking back at once (a contradiction):
+    # counted there, not also as answered nor as a choice of figures, which read so
+    # inflated the answered and moved the choices of every comparison it was in.
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    case = inputs.questions[0]
+    both = {
+        "answerable": True,
+        "measures": [{"metric": "shop.orders.revenue", "label": "매출"}],
+        "clarify": {"kind": "choice", "term": "매장", "question": "어느 매장인가요?"},
+    }
+    read = prompt_ab.read_answer("intent", case, _tool(both), inputs, "m")
+    assert (read["compile_error"], read["answered"], read["asked"]) == (1, 0, 0)
+    assert read["detail"]["contradictory"] and "choice" not in read["detail"]
+    assert read["metric_measures"] == 0
+
+
 def test_a_review_doubting_a_right_answer_or_passing_a_wrong_one_is_counted():
     inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
     right = next(r for r in inputs.reviews if r["answers"])
@@ -460,11 +477,26 @@ def test_a_run_that_reaches_its_cost_ceiling_stops_saying_so_not_as_bad_answers(
         prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES, None, 2, None
     )
 
-    runs = prompt_ab.measure(inputs, ["intent"], 1, "m", 1, max_usd=0.0001)
+    runs, spent = prompt_ab.measure(inputs, ["intent"], 1, "m", 1, max_usd=0.0001)
 
-    assert Model.calls == 0
+    assert Model.calls == 0 and spent == 0
     assert runs and all(r.get("unasked") for r in runs)
     assert not any(r.get("invalid") for r in runs)
+
+
+def test_what_a_measurement_spent_is_counted_from_each_answer_s_usage(monkeypatch):
+    usage = {"inputTokens": 1000, "cacheWriteInputTokens": 2000, "outputTokens": 100}
+    answer = _tool({"answerable": False, "reason": "모름"}) | {"usage": usage}
+    monkeypatch.setattr(
+        prompt_ab, "_client", lambda workers: type("M", (), {"converse": lambda *_, **__: answer})()
+    )
+    inputs = prompt_ab.load_inputs(
+        prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES, None, 2, None
+    )
+    runs, spent = prompt_ab.measure(inputs, ["intent"], 1, "m", 1, max_usd=5)
+    assert len(runs) == 2
+    # Two answers, each 1000 input, 2000 written to the cache and 100 output tokens.
+    assert spent == pytest.approx(2 * (1000 * 3.0 + 2000 * 3.75 + 100 * 15.0) / 1_000_000)
 
 
 def test_an_intent_answer_split_in_parts_is_counted_as_a_split_not_a_refusal():

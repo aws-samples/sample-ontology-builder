@@ -691,6 +691,14 @@ def _read_intent(
         out["detail"]["error"] = str(error)[:400]
         return
     out["detail"]["spec"] = spec.model_dump(mode="json", exclude_defaults=True)
+    if spec.answerable and spec.clarify is not None:
+        # Answered and asking back at once: the compiler refuses it as a contradiction
+        # (compiler.fields.refuse_contradictions), so it is counted where the compiler
+        # counts it, never also as an answer nor as a choice of figures.
+        out["compile_error"] = 1
+        out["detail"]["compile_error"] = "answerable with a clarify (a contradiction)"
+        out["detail"]["contradictory"] = True
+        return
     if not spec.answerable:
         out["split" if len(spec.parts) >= 2 else "asked" if spec.clarify else "refused"] = 1
         return
@@ -887,13 +895,15 @@ def measure(
     model: str,
     workers: int,
     max_usd: float | None = None,
-) -> list[dict[str, Any]]:
-    """Each case of each path asked `runs` times, its answers read; within `max_usd` (a
-    side's share of the ceiling, model_budget.Budgeted): a call that would pass it is not
-    made, its run marked unasked."""
+) -> tuple[list[dict[str, Any]], float | None]:
+    """Each case of each path asked `runs` times, its answers read, and what they cost
+    (None: not counted); within `max_usd` (a side's share of the ceiling,
+    model_budget.Budgeted): a call that would pass it is not made, its run marked
+    unasked."""
     client = _client(workers)
-    if max_usd is not None:
-        client = Budgeted(client, max_usd)
+    budgeted = Budgeted(client, max_usd) if max_usd is not None else None
+    if budgeted is not None:
+        client = budgeted
     jobs = [
         (path, case, run, request(path, case, inputs))
         for path in paths
@@ -914,7 +924,8 @@ def measure(
         return head | read_answer(path, case, response, inputs, model)
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        return list(pool.map(one, jobs))
+        answers = list(pool.map(one, jobs))
+    return answers, budgeted.spent if budgeted is not None else None
 
 
 def worker(args: argparse.Namespace) -> int:
@@ -939,7 +950,8 @@ def worker(args: argparse.Namespace) -> int:
                 found[path] = [{"error": f"{type(error).__name__}: {error}"}]
         out: dict[str, Any] = {"requests": found}
     else:
-        out = {"runs": measure(inputs, paths, args.runs, args.model, args.workers, args.max_usd)}
+        runs, spent = measure(inputs, paths, args.runs, args.model, args.workers, args.max_usd)
+        out = {"runs": runs, "spent": spent}
     out["core"] = str(Path(knoria_core.__file__).parent)
     Path(args.out).write_text(json.dumps(out, ensure_ascii=False, default=str), encoding="utf-8")
     return 0
@@ -1247,6 +1259,7 @@ def main() -> int:
                 f" {stopped} calls not made, no verdict"
             )
             return 2
+    report["spent"] = {side: measured_runs[side].get("spent") for side in ("base", "candidate")}
     measured = {
         p: totals(
             p,
@@ -1259,7 +1272,14 @@ def main() -> int:
     seconds = round(time.monotonic() - started)
     show(measured, args.share)
     calls = per_run * runs
-    print(f"\n{calls} model calls, {seconds}s")
+    spent = report["spent"]
+    cost = (
+        f", ${sum(v or 0 for v in spent.values()):.2f} at list prices"
+        f" (base ${spent['base'] or 0:.2f}, candidate ${spent['candidate'] or 0:.2f})"
+        if any(v is not None for v in spent.values())
+        else ""
+    )
+    print(f"\n{calls} model calls, {seconds}s{cost}")
     print(f"verdict: {'WORSE' if bad else 'OK'}" + (f" ({'; '.join(reasons)})" if bad else ""))
     written = write(
         report

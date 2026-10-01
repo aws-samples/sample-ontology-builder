@@ -57,6 +57,7 @@ from knoria_core.analysis.profile import ScanMeter, TableProfile, partition_filt
 from knoria_core.bedrock import model_client
 from knoria_core.knowledge.assemble import assemble
 from knoria_core.knowledge.edit import replay
+from knoria_core.knowledge.labels import label_collisions
 from knoria_core.knowledge.merge import replace_source
 from knoria_core.knowledge.semantics import measure_semantics, propose_labels
 from knoria_core.knowledge.verify import (
@@ -572,6 +573,9 @@ class Pipeline:
                     "failed_tables": failed,
                     "semantics": movements,
                     "semantics_budget_bytes": semantics_budget,
+                    # Tables still sharing a label in what was published: shown apart by
+                    # their names, theirs to relabel (labels.py).
+                    "label_collisions": label_collisions(snapshot.tables),
                 }
             )
         )
