@@ -963,20 +963,7 @@ export class AppStack extends Stack {
       agentRuntimeArtifact: AgentRuntimeArtifact.fromAsset(props.repoRoot, {
         file: 'packages/steward/Dockerfile',
         platform: Platform.LINUX_ARM64,
-        exclude: [
-          '**/node_modules',
-          '**/.venv',
-          '**/__pycache__',
-          '**/cdk.out',
-          '**/dist',
-          '.git',
-          'docs',
-          'local.env',
-          'packages/web',
-          'packages/infra',
-          'packages/ocr',
-          'packages/ontop',
-        ],
+        exclude: STEWARD_CONTEXT,
       }),
       networkConfiguration: RuntimeNetworkConfiguration.usingPublicNetwork(),
       authorizerConfiguration: RuntimeAuthorizerConfiguration.usingCognito(userPool, [client]),
@@ -1113,6 +1100,30 @@ function grantObjects(bucket: IBucket, role: IRole) {
 }
 
 /** The OCR image's sources (its Dockerfile, pins and handler) by their digest. */
+// The steward image's build context: exactly what packages/steward/Dockerfile copies, by
+// construction (everything out, then those back in, then the caches out again). A
+// denylist drifted: a web-only change rebuilt the image through pnpm-lock.yaml.
+export const STEWARD_CONTEXT = [
+  '**',
+  // `**` passes over dot entries: .git alone would rebuild the image on every commit.
+  '.*',
+  '**/.*',
+  '!pyproject.toml',
+  '!uv.lock',
+  '!packages',
+  '!packages/core',
+  '!packages/core/**',
+  '!packages/api',
+  '!packages/api/**',
+  '!packages/steward',
+  '!packages/steward/**',
+  '**/node_modules',
+  '**/.venv',
+  '**/__pycache__',
+  '**/.pytest_cache',
+  '**/.mypy_cache',
+];
+
 export function ocrReader(repoRoot: string): string {
   const digest = createHash('sha256');
   for (const name of ['Dockerfile', 'requirements.txt', 'handler.py']) {
