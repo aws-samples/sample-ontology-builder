@@ -785,6 +785,12 @@
   width: 520px;
 }
 
+/* A document open beside the list: its panel's close puts the document away, and the
+   window's own close, which would sit on it, is back once it has. One close at a time. */
+.dialog.sources-modal.sources-modal-stage > .dialog-close {
+  display: none;
+}
+
 .dialog.sources-modal.sources-modal-stage {
   --stage-width: min(1480px, calc(100vw - 40px));
   --list-width: 440px;
