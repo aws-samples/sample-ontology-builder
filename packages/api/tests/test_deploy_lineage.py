@@ -43,3 +43,14 @@ def test_an_unstamped_or_unknown_running_release_needs_its_reason_named():
     allowed, said = ask("d" * 40, MAIN, override="first deploy after the history rewrite")
     assert allowed is True and "history rewrite" in said
     assert ask("d" * 40, MAIN, override="   ")[0] is False
+
+
+def test_a_running_release_from_before_a_history_rewrite_is_said_so():
+    allowed, said = decide(
+        LIVE,
+        MAIN,
+        known=lambda c: True,
+        contains=lambda a, b: False,
+        reachable=lambda c: False,
+    )
+    assert allowed is False and "history rewrite" in said and "KNORIA_LINEAGE_OVERRIDE" in said
