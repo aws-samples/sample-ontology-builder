@@ -60,7 +60,8 @@ export default {
     open: 'プロジェクト {{name}} を開く',
     openShort: '開く',
     noDescription: 'まだ説明がありません。',
-    updated: '更新',
+    updatedWhen: '{{when}}に更新',
+    role: { owner: 'オーナー', editor: '編集者', viewer: '閲覧のみ' },
   },
   edit: {
     title: 'プロジェクトを編集',
