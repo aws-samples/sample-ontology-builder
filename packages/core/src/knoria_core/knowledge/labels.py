@@ -22,7 +22,7 @@ def _key(label: str) -> str:
     return re.sub(r"\s+", "", label.strip().lower())
 
 
-def _shared(tables: Iterable[TableKnowledge]) -> list[list[TableKnowledge]]:
+def label_groups(tables: Iterable[TableKnowledge]) -> list[list[TableKnowledge]]:
     """The groups of two or more tables of one label (by its letters, not its spacing)."""
     groups: dict[str, list[TableKnowledge]] = defaultdict(list)
     for table in tables:
@@ -35,7 +35,7 @@ def table_labels(snapshot: KnowledgeSnapshot) -> dict[str, str]:
     """Table id -> the label to show: its own, else its name; one several tables share,
     with the table's name after it."""
     shown = {t.id: t.label or t.name for t in snapshot.tables}
-    for group in _shared(snapshot.tables):
+    for group in label_groups(snapshot.tables):
         for table in group:
             shown[table.id] = f"{table.label.strip()} ({table.name})"
     return shown
@@ -43,10 +43,11 @@ def table_labels(snapshot: KnowledgeSnapshot) -> dict[str, str]:
 
 def label_collisions(tables: Iterable[TableKnowledge]) -> list[list[str]]:
     """The ids of each group of tables sharing a label, sorted."""
-    return sorted(sorted(t.id for t in group) for group in _shared(tables))
+    return sorted(sorted(t.id for t in group) for group in label_groups(tables))
 
 
-def _tokens(name: str) -> list[str]:
+def name_words(name: str) -> list[str]:
+    """The words of a table's name, lowered: what a question may name it by."""
     return [t for t in re.split(r"[^0-9a-zA-Z가-힣]+", name.lower()) if t]
 
 
@@ -64,8 +65,8 @@ def distinct_table_labels(
     back). Any left alike is named, not guessed."""
     relabelled: dict[str, str] = {}
     unresolved: list[list[str]] = []
-    for group in _shared(tables):
-        words = {t.id: _tokens(t.name) for t in group}
+    for group in label_groups(tables):
+        words = {t.id: name_words(t.name) for t in group}
         common = set.intersection(*(set(w) for w in words.values()))
         marks: dict[str, str] = {}
         for t in group:

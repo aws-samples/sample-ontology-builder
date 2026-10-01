@@ -146,6 +146,9 @@ export default {
     same_day:
       '{{step}}: written as a day only, so a row on the day of the step before counts as after it.',
   },
+  table: {
+    alike: 'Another table has the same name: {{others}}. This answer is from {{table}}.',
+  },
   filter: {
     value_unnamed:
       '{{table}}.{{column}}: the knowledge does not tie the value {{values}} to a name. Filtering by the name could lose the rows its list of names lacks, so the code was counted as given.',
