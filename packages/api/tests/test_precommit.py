@@ -161,6 +161,29 @@ def test_an_integrity_hash_is_no_word_but_a_name_beside_it_still_is(tmp_path):
     assert precommit.identifier_problems(listed, root) == ["pnpm-lock.yaml:2"]
 
 
+def test_a_commit_message_naming_a_listed_identifier_is_refused_by_its_line(tmp_path):
+    """History keeps a message as it keeps a file: the commit-msg hook holds a message to
+    the same list, in any case, by line alone; git's comment lines are not kept."""
+    listed = tmp_path / "identifiers.txt"
+    listed.write_text("acme_dw\n고객사\n", encoding="utf-8")
+    message = tmp_path / "COMMIT_EDITMSG"
+    message.write_text(
+        "fix: the reads\n\nfrom ACME_DW\nas 고객사는 asked\nmy_acme_dw_x stays\n# acme_dw\n",
+        encoding="utf-8",
+    )
+    said = precommit.message_problems(listed, message)
+    assert said == ["line 3", "line 4"]
+    assert precommit.main(["--message", str(message)]) in (0, 1)  # reads the shared list
+    message.write_text("fix: the reads\n", encoding="utf-8")
+    assert precommit.message_problems(listed, message) == []
+    assert precommit.message_problems(tmp_path / "absent.txt", message) == []
+
+
+def test_the_hooks_task_installs_the_message_hook_beside_the_commit_hook():
+    hooks = (ROOT / "mise.toml").read_text(encoding="utf-8")
+    assert "hooks/commit-msg" in hooks and 'precommit.py --message "$1"' in hooks
+
+
 def test_with_no_identifier_list_nothing_is_checked(tmp_path):
     root = _bare(tmp_path)
     (root / "notes.md").write_text("acme_dw\n", encoding="utf-8")
