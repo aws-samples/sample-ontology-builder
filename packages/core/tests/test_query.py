@@ -1295,6 +1295,16 @@ def test_the_first_n_of_each_group_and_rows_after_an_offset():
     compile_spec(SNAPSHOT, spec)
 
 
+def test_the_model_is_told_a_range_of_ranks_is_an_offset_and_the_rows_after_it():
+    """Ranks 3 to 5 are offset 2 and n 3: n counts the rows shown after the offset, not
+    the last rank (read as the last rank, 3위~5위 showed four rows)."""
+    schema = QuerySpec.model_json_schema()
+    n = schema["$defs"]["Top"]["properties"]["n"]["description"]
+    offset = schema["properties"]["offset"]["description"]
+    assert "offset 뒤" in n and "3위~5위 → offset 2, n 3" in n
+    assert "n" in offset and "3위~5위" in offset
+
+
 def test_numbers_fall_in_ranges_and_rows_are_kept_by_whether_another_table_has_theirs():
     compile_spec(
         SNAPSHOT,
