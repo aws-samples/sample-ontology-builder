@@ -9,7 +9,20 @@ export default {
     publish: 'Adding to the knowledge',
     done: 'Done',
   },
+  working: {
+    first: 'Analyzing',
+    again: 'Analyzing again',
+    elapsed: '{{time}} elapsed',
+    pieces: '{{done}} of {{count}} pieces read',
+    keptNote:
+      'The analysis before stays in use until the new one is done. It goes on if you close this.',
+    firstNote:
+      'When it is done, the document and what its analysis found appear here. It goes on if you close this.',
+    showPrevious: 'See the analysis before',
+    hidePrevious: 'Put the analysis before away',
+  },
   progress: {
+    working: 'Analyzing',
     failed: 'Analysis failed',
     analyzed: 'Analyzed',
     uploading: 'Uploading',

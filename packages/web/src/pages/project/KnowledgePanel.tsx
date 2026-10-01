@@ -1,5 +1,15 @@
-import { ArrowRight, ArrowUpRight, Braces, Database, FileText, GitBranch } from 'lucide-react';
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Braces,
+  ChevronDown,
+  ChevronRight,
+  Database,
+  FileText,
+  GitBranch,
+} from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import { useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import i18n, { locale } from '../../i18n';
 import { runProgress, type AnalysisRun } from '../../lib/analyses';
@@ -15,8 +25,10 @@ import {
 } from '../../lib/knowledge';
 import type { View } from '../source/knowledge-focus';
 import { conceptsToReview } from '../source/KnowledgeLists';
-import { MiniGraph } from './MiniGraph';
-import { useSteward } from './StewardDock';
+import { useSpecular } from '../../components/Glass';
+import { GraphGlance } from './GraphGlance';
+import { GrowthStrands } from './GrowthStrands';
+import './deck.css';
 
 /** The kinds of source: where the knowledge comes from. */
 export type SourceKind = 'databases' | 'documents' | 'apis';
@@ -59,56 +71,20 @@ export function summaries(
   ];
 }
 
-export function displayValue(value: SourceSummary['value']) {
-  return value === undefined ? '···' : value === null ? '—' : value.toLocaleString(locale());
+const NO_REACHED: Reached[] = [];
+
+/** A count said large, with what it counts beneath. */
+function Figure({ value, label }: { value: number; label: string }) {
+  return (
+    <span className="deck-figure">
+      <strong>{value.toLocaleString(locale())}</strong>
+      <small>{label}</small>
+    </span>
+  );
 }
 
-/** Checked metrics per version, as a small line. */
-/** Checked metrics per version, as a small line; each version opens what it changed. */
-function Growth({
-  versions,
-  onPick,
-}: {
-  versions: KnowledgeVersion[];
-  onPick: (version: number) => void;
-}) {
-  const { t } = useTranslation('project');
-  const points = [...versions].sort((a, b) => a.version - b.version);
-  if (points.length < 2) return null;
-  const values = points.map((v) => v.valid_metrics);
-  const max = Math.max(...values, 1);
-  const min = Math.min(...values);
-  const width = 200;
-  const height = 34;
-  const x = (i: number) => (i / (points.length - 1)) * width;
-  const y = (v: number) => height - 3 - ((v - min) / Math.max(max - min, 1)) * (height - 6);
-  const line = values.map((v, i) => `${i ? 'L' : 'M'} ${x(i).toFixed(1)} ${y(v).toFixed(1)}`);
-  const last = points[points.length - 1];
-  return (
-    <div className="knowledge-growth">
-      <div className="knowledge-section-title">
-        <span>{t('panel.growth')}</span>
-        <small>{t('panel.growthLast', { version: last.version, count: last.valid_metrics })}</small>
-      </div>
-      <div className="knowledge-growth-chart">
-        <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true">
-          <path d={`${line.join(' ')} L ${width} ${height} L 0 ${height} Z`} className="area" />
-          <path d={line.join(' ')} className="line" />
-        </svg>
-        {points.map((v, i) => (
-          <button
-            key={v.version}
-            type="button"
-            className="knowledge-growth-point"
-            style={{ left: `${(x(i) / width) * 100}%`, top: `${(y(values[i]) / height) * 100}%` }}
-            aria-label={t('panel.growthPoint', { version: v.version, count: v.valid_metrics })}
-            title={t('panel.growthPoint', { version: v.version, count: v.valid_metrics })}
-            onClick={() => onPick(v.version)}
-          />
-        ))}
-      </div>
-    </div>
-  );
+export function displayValue(value: SourceSummary['value']) {
+  return value === undefined ? '···' : value === null ? '—' : value.toLocaleString(locale());
 }
 
 /**
@@ -122,11 +98,15 @@ export function KnowledgePanel({
   versions,
   sources,
   running = [],
-  recent = [],
+  recent = NO_REACHED,
   onOpenKnowledge,
   onOpenSources,
   passedOn = 0,
   onOpenPassedOn,
+  onOpenPending,
+  onOpenProposals,
+  onOpenOverlaps,
+  tracing = null,
 }: {
   snapshot: KnowledgeSnapshot | undefined;
   changes: ChangeSet[];
@@ -143,9 +123,19 @@ export function KnowledgePanel({
   /** Questions the QuerySpec passed on to a later path, for those who improve it. */
   passedOn?: number;
   onOpenPassedOn?: () => void;
+  /** Opens the change sets waiting, to review them. */
+  onOpenPending: () => void;
+  /** Opens what the analysis proposes, to review it. */
+  onOpenProposals: () => void;
+  /** Opens the waiting sets that speak of the same thing, side by side. */
+  onOpenOverlaps: () => void;
+  /** Tables an answer being looked at was counted from: lit in the graph at a glance. */
+  tracing?: Set<string> | null;
 }) {
   const { t } = useTranslation('project');
-  const openSteward = useSteward();
+  const [unfolded, setUnfolded] = useState(false);
+  const bodyId = useId();
+  const specular = useSpecular<HTMLButtonElement>();
   const graph = snapshot ? conceptGraph(snapshot, snapshot.tables) : undefined;
   const pending = changes.filter((c) => c.status === 'pending').length;
   // Counted as the knowledge graph counts them, so the numbers agree where both show.
@@ -163,134 +153,214 @@ export function KnowledgePanel({
         }).length
       : 0;
   const repeated = overlapping(changes.filter((c) => c.status === 'pending')).length;
-  const lit = snapshot ? reachedNodes(recent, snapshot) : undefined;
+  // Kept while what is new is: a new map every render would draw the graph afresh.
+  const lit = useMemo(
+    () => (snapshot ? reachedNodes(recent, snapshot) : undefined),
+    [recent, snapshot],
+  );
   const gained = (['concept', 'relation_type', 'metric', 'term'] as const)
     .map((kind) => ({
       kind,
       count: recent.filter((r) => r.kind === kind && r.how === 'added').length,
     }))
     .filter((g) => g.count > 0);
-  const review = [
-    { label: t('panel.pendingChanges'), count: pending, list: 'proposals' as const },
-    { label: t('panel.changedMetrics'), count: proposals, list: 'proposals' as const },
-    { label: t('panel.doubtedConcepts'), count: doubted, list: 'reviews' as const },
-  ].filter((r) => r.count > 0);
+  const checks = [
+    ...(repeated > 0
+      ? [
+          {
+            label: t('panel.repeated'),
+            count: repeated,
+            open: onOpenOverlaps,
+          },
+        ]
+      : []),
+    ...(passedOn > 0 && onOpenPassedOn
+      ? [{ label: t('panel.passedOn'), count: passedOn, open: onOpenPassedOn }]
+      : []),
+    // Each reviewed where it can be reviewed best: its own window, not a list in the graph.
+    { label: t('panel.pendingChanges'), count: pending, open: onOpenPending },
+    { label: t('panel.changedMetrics'), count: proposals, open: onOpenProposals },
+    {
+      label: t('panel.doubtedConcepts'),
+      count: doubted,
+      open: () => onOpenKnowledge({ focus: { kind: 'list', list: 'reviews' }, drill: null }),
+    },
+  ].filter((c) => c.count > 0);
+  const metrics = snapshot?.metrics.filter((m) => m.status === 'valid') ?? [];
+  const latest = [...versions].sort((x, y) => y.version - x.version);
+  const toCheck = checks.reduce((sum, c) => sum + c.count, 0);
 
   return (
-    <aside className="sources-panel knowledge-panel" aria-label={t('panel.knowledge')}>
-      <button type="button" className="sources-panel-heading" onClick={() => onOpenKnowledge()}>
-        <span className="sources-symbol" aria-hidden="true">
-          <GitBranch size={21} />
-        </span>
-        <span>
-          <strong>{t('panel.knowledge')}</strong>
-          <small>{t('panel.knowledgeCaption')}</small>
-        </span>
-        <ArrowUpRight size={17} aria-hidden="true" />
-      </button>
-
-      {snapshot?.tables.length ? (
-        <button
-          type="button"
-          className="sources-panel-preview"
-          aria-label={t('panel.openGraph')}
-          onClick={() => onOpenKnowledge()}
-        >
-          <MiniGraph snapshot={snapshot} recent={lit} />
-          <span>
-            {t('panel.counts', {
-              concepts: graph?.concepts.length ?? 0,
-              metrics: snapshot.metrics.filter((m) => m.status === 'valid').length,
-              terms: snapshot.terms?.length ?? 0,
-            })}
-          </span>
-        </button>
-      ) : (
-        <div className="sources-panel-preview" aria-hidden="true">
-          <GitBranch size={24} />
-          <span>{t('panel.graphLater')}</span>
-        </div>
-      )}
-
-      {gained.length > 0 && (
-        <button type="button" className="knowledge-recent" onClick={() => onOpenKnowledge()}>
-          <span className="knowledge-recent-dot" aria-hidden="true" />
-          {t('panel.recent')}{' '}
-          {gained.map((g) => t(`panel.recentKind.${g.kind}`, { count: g.count })).join(' · ')}
-        </button>
-      )}
-
-      {running.length > 0 && (
-        <button
-          type="button"
-          className="sources-panel-activity"
-          onClick={(event) =>
-            onOpenSources('databases', event.currentTarget.getBoundingClientRect())
-          }
-        >
-          <span className="activity-dot" aria-hidden="true" />
-          {t('panel.analyzing', { progress: runProgress(running[0]) })}
-          {running.length > 1 && t('panel.andMore', { count: running.length - 1 })}
-        </button>
-      )}
-
+    <aside
+      className="knowledge-deck"
+      aria-label={t('panel.knowledge')}
+      data-folded={!unfolded || undefined}
+    >
+      {/* A phone: the deck is one line, what it holds in brief, opened on asking, so the
+          conversation is on the first screen. Wider, it is always open and this is not shown. */}
       <button
         type="button"
-        className="knowledge-sources"
-        aria-label={t('panel.openSources')}
-        onClick={(event) => onOpenSources(undefined, event.currentTarget.getBoundingClientRect())}
+        className="deck-fold"
+        aria-expanded={unfolded}
+        aria-controls={bodyId}
+        onClick={() => setUnfolded((u) => !u)}
       >
-        <span className="knowledge-sources-title">
-          {t('panel.sources')}
-          <ArrowRight size={15} aria-hidden="true" />
+        <GitBranch size={16} aria-hidden="true" />
+        <strong>{t('panel.knowledge')}</strong>
+        <span>
+          {t('panel.counts', {
+            concepts: graph?.concepts.length ?? 0,
+            metrics: metrics.length,
+            terms: snapshot?.terms?.length ?? 0,
+          })}
         </span>
-        <span className="knowledge-sources-counts">
-          {sources.map((s) => (
-            <span key={s.kind}>
-              <s.icon size={13} aria-hidden="true" />
-              {s.title} <strong>{displayValue(s.value)}</strong>
-            </span>
-          ))}
-        </span>
+        {toCheck > 0 && (
+          <span className="deck-count" data-tone="warning">
+            {t('panel.foldCheck', { count: toCheck })}
+          </span>
+        )}
+        <ChevronDown size={15} aria-hidden="true" />
       </button>
-      {(review.length > 0 || repeated > 0 || passedOn > 0) && (
-        <section className="knowledge-review" aria-label={t('panel.toCheck')}>
-          <div className="knowledge-section-title">
-            <span>{t('panel.toCheck')}</span>
-          </div>
-          {repeated > 0 && (
-            <button
-              type="button"
-              className="knowledge-review-row"
-              onClick={() => openSteward({ seed: t('panel.repeatedSeed') })}
-            >
-              <span>{t('panel.repeated')}</span>
-              <strong>{repeated}</strong>
-            </button>
-          )}
-          {passedOn > 0 && onOpenPassedOn && (
-            <button type="button" className="knowledge-review-row" onClick={onOpenPassedOn}>
-              <span>{t('panel.passedOn')}</span>
-              <strong>{passedOn}</strong>
-            </button>
-          )}
-          {review.map((r) => (
-            <button
-              key={r.label}
-              type="button"
-              className="knowledge-review-row"
-              onClick={() =>
-                onOpenKnowledge({ focus: { kind: 'list', list: r.list }, drill: null })
-              }
-            >
-              <span>{r.label}</span>
-              <strong>{r.count}</strong>
-            </button>
-          ))}
-        </section>
-      )}
+      <div id={bodyId} className="deck-body">
+        {/* The knowledge opens as the graph itself: nothing to choose on the way there. */}
+        <button
+          type="button"
+          className="glass glass-card drill-card"
+          data-refract=""
+          aria-label={t('panel.openGraph')}
+          aria-describedby="deck-knowledge-gist"
+          onPointerMove={specular}
+          onClick={() => onOpenKnowledge()}
+        >
+          <span id="deck-knowledge-gist" className="drill-card-gist">
+            <span className="deck-card-head">
+              <span className="deck-symbol" aria-hidden="true">
+                <GitBranch size={18} />
+              </span>
+              <span>
+                <strong>{t('panel.knowledge')}</strong>
+                <small>{t('panel.knowledgeCaption')}</small>
+              </span>
+              <ArrowUpRight size={16} aria-hidden="true" />
+            </span>
+            {snapshot?.tables.length ? (
+              <>
+                <GraphGlance snapshot={snapshot} recent={lit} tracing={tracing} />
+                <span className="deck-figures">
+                  <Figure value={graph?.concepts.length ?? 0} label={t('panel.deck.concepts')} />
+                  <Figure value={metrics.length} label={t('panel.deck.metrics')} />
+                  <Figure value={snapshot.terms?.length ?? 0} label={t('panel.deck.terms')} />
+                </span>
+              </>
+            ) : (
+              <span className="deck-later">{t('panel.graphLater')}</span>
+            )}
+            {gained.length > 0 && (
+              <span className="deck-recent">
+                <span className="knowledge-recent-dot" aria-hidden="true" />
+                {t('panel.recent')}{' '}
+                {gained.map((g) => t(`panel.recentKind.${g.kind}`, { count: g.count })).join(' · ')}
+              </span>
+            )}
+          </span>
+        </button>
 
-      <Growth versions={versions} onPick={(version) => onOpenKnowledge(undefined, version)} />
+        {running.length > 0 && (
+          <button
+            type="button"
+            className="sources-panel-activity"
+            onClick={(event) =>
+              onOpenSources('databases', event.currentTarget.getBoundingClientRect())
+            }
+          >
+            <span className="activity-dot" aria-hidden="true" />
+            {t('panel.analyzing', { progress: runProgress(running[0]) })}
+            {running.length > 1 && t('panel.andMore', { count: running.length - 1 })}
+          </button>
+        )}
+
+        <button
+          type="button"
+          className="glass glass-card drill-card"
+          data-refract=""
+          aria-label={t('panel.openSources')}
+          aria-describedby="deck-sources-gist"
+          onPointerMove={specular}
+          onClick={(event) => onOpenSources(undefined, event.currentTarget.getBoundingClientRect())}
+        >
+          <span className="deck-card-head">
+            <span>
+              <strong>{t('panel.sources')}</strong>
+            </span>
+            <ArrowRight size={15} aria-hidden="true" />
+          </span>
+          <span id="deck-sources-gist" className="deck-sources">
+            {sources.map((s) => (
+              <span key={s.kind} data-none={s.value === null || s.value === 0 || undefined}>
+                <s.icon size={14} aria-hidden="true" />
+                <span>{s.title}</span>
+                <strong>{displayValue(s.value)}</strong>
+              </span>
+            ))}
+          </span>
+        </button>
+
+        {checks.length > 0 && (
+          // What waits for a person, each thing named in the card and opened from it
+          // directly: there is nothing to choose between them but the thing itself.
+          <section className="glass deck-check" aria-labelledby="deck-check-title">
+            <h2 className="deck-card-head" id="deck-check-title">
+              <span className="deck-pulse" aria-hidden="true" />
+              <span>
+                <strong>{t('panel.toCheck')}</strong>
+              </span>
+              <strong className="deck-count" data-tone="warning">
+                {toCheck.toLocaleString(locale())}
+              </strong>
+            </h2>
+            <ul className="deck-check-list">
+              {checks.map((c) => (
+                <li key={c.label}>
+                  <button type="button" onClick={c.open}>
+                    <span>{c.label}</span>
+                    <strong>{c.count.toLocaleString(locale())}</strong>
+                    <ChevronRight size={14} aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {latest.length > 1 && (
+          // How it grew opens the graph on its newest version, where each version says what
+          // it changed.
+          <button
+            type="button"
+            className="glass glass-card drill-card"
+            data-refract=""
+            aria-label={t('panel.growth')}
+            aria-describedby="deck-growth-gist"
+            onPointerMove={specular}
+            onClick={() => onOpenKnowledge(undefined, latest[0].version)}
+          >
+            <span id="deck-growth-gist" className="drill-card-gist">
+              <span className="deck-card-head">
+                <span>
+                  <strong>{t('panel.growth')}</strong>
+                  <small>
+                    {t('panel.growthLast', {
+                      version: latest[0].version,
+                      count: latest[0].valid_metrics,
+                    })}
+                  </small>
+                </span>
+              </span>
+              <GrowthStrands versions={versions} />
+            </span>
+          </button>
+        )}
+      </div>
     </aside>
   );
 }

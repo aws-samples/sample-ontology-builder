@@ -17,6 +17,8 @@ export type DocumentRecord = {
   uploaded_at: string;
   status: DocumentStatus;
   stage: DocumentStage | null;
+  /** When its analysis last started. */
+  started_at?: string | null;
   segments: number;
   extracted: number;
   analysis_version: number | null;
@@ -196,9 +198,46 @@ export const documentsApi = {
     request<void>(one(projectId, id), { method: 'DELETE' }),
 };
 
-/** A stage of a document's analysis, in words. */
+/** A stage of a document's analysis, in words; one this screen does not know, as working. */
 export function stageLabel(stage: DocumentStage): string {
-  return i18n.t(`documents:stage.${stage}`);
+  return i18n.t(`documents:stage.${stage}` as never, {
+    defaultValue: i18n.t('documents:progress.working'),
+  });
+}
+
+// An analysis just asked for, by document: what its analysis was then, and when. A read
+// can trail the write that started it (it may still say "analyzed" as before), so until a
+// read shows it running, or anything that could only come after the start, such a read is
+// shown as running: the start was answered, so it is. Defence in depth: the API's reads
+// are being made consistent and its start made to answer with what it wrote; after that a
+// trailing read can only come from a list. Bounded, in case nothing ever comes.
+const started = new Map<string, { version: number | null; at: number }>();
+const TRAILS_FOR_MS = 90_000;
+
+/** Records that an analysis of `doc` (as it was before) has just been started. */
+export function analysisStarted(doc: DocumentRecord): void {
+  started.set(doc.id, { version: doc.analysis_version, at: Date.now() });
+}
+
+/** A document as read, with a read from before an analysis just started shown as running. */
+export function asRead(doc: DocumentRecord): DocumentRecord {
+  const start = started.get(doc.id);
+  if (!start) return doc;
+  // Seen running, the start is confirmed: every read after it is taken as it is.
+  // Failed, analysed anew, or analysed with an error (a re-analysis that kept the analysis
+  // before; the start cleared the error, so one is new): it has come. Or it never came.
+  const settled =
+    doc.status === 'processing' ||
+    doc.status === 'uploaded' ||
+    doc.status === 'failed' ||
+    doc.analysis_version !== start.version ||
+    Boolean(doc.error) ||
+    Date.now() - start.at > TRAILS_FOR_MS;
+  if (settled) {
+    started.delete(doc.id);
+    return doc;
+  }
+  return { ...doc, status: 'processing', stage: 'prepare', extracted: 0, error: '' };
 }
 
 /** "Reading 2/4" while analysing; the stage alone otherwise. */

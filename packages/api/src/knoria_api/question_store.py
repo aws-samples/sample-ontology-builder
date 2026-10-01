@@ -387,7 +387,9 @@ class DynamoQuestionRepository:
         if not mine:
             return
         now = self._table.get_item(
-            Key={"PK": item["PK"], "SK": item["SK"]}, ProjectionExpression="body_key"
+            Key={"PK": item["PK"], "SK": item["SK"]},
+            ProjectionExpression="body_key",
+            ConsistentRead=True,
         ).get("Item", {})
         if now.get("body_key") != mine:
             self._bodies.delete(mine)
@@ -413,12 +415,14 @@ class DynamoQuestionRepository:
 
     def get(self, project_id: str, question_id: str) -> Question | None:
         item = self._table.get_item(
-            Key={"PK": f"PROJECT#{project_id}", "SK": f"QUESTION#{question_id}"}
+            Key={"PK": f"PROJECT#{project_id}", "SK": f"QUESTION#{question_id}"},
+            ConsistentRead=True,
         ).get("Item")
         return self._read(item) if item else None
 
     def list(self, project_id: str, limit: int) -> builtins.list[Question]:
         query: dict[str, Any] = {
+            "ConsistentRead": True,
             "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
             & Key("SK").begins_with("QUESTION#"),
             "ScanIndexForward": False,
@@ -541,12 +545,14 @@ class DynamoConversationRepository:
 
     def get(self, project_id: str, conversation_id: str) -> Conversation | None:
         item = self._table.get_item(
-            Key={"PK": f"PROJECT#{project_id}", "SK": f"CONVERSATION#{conversation_id}"}
+            Key={"PK": f"PROJECT#{project_id}", "SK": f"CONVERSATION#{conversation_id}"},
+            ConsistentRead=True,
         ).get("Item")
         return Conversation.model_validate_json(item["conversation"]) if item else None
 
     def of_user(self, project_id: str, user: str) -> list[Conversation]:
         query: dict[str, Any] = {
+            "ConsistentRead": True,
             "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
             & Key("SK").begins_with("CONVERSATION#"),
             "FilterExpression": Attr("created_by").eq(user),
@@ -564,6 +570,7 @@ def hold_in_conversations(table: Any, project_id: str, *, apply: bool) -> dict[s
     """Each conversation of the project given the questions of it written before they
     were held (question_ids): once, and again at no cost. `apply` False only counts."""
     query: dict[str, Any] = {
+        "ConsistentRead": True,
         "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
         & Key("SK").begins_with("QUESTION#"),
         "ProjectionExpression": "SK, conversation_id",

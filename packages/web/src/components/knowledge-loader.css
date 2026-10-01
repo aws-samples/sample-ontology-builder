@@ -1,0 +1,81 @@
+/* Something being read: the mark's mesh drawing itself (KnowledgeLoader.tsx). */
+.knowledge-loader {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.knowledge-loader svg {
+  width: 96px;
+  height: 96px;
+  overflow: visible;
+  filter: drop-shadow(0 0 14px rgb(87 196 216 / 28%));
+}
+
+/* Each line draws in from the middle outward, holds, and fades, to draw again. */
+.knowledge-loader line {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: loader-draw 2.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation-delay: calc(var(--i, 0) * 45ms);
+}
+
+@keyframes loader-draw {
+  0% {
+    stroke-dashoffset: 1;
+    opacity: 0.3;
+  }
+
+  40% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+
+  78% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0.12;
+  }
+}
+
+/* A node lights as the line that reaches it arrives. */
+.knowledge-loader circle {
+  fill: rgb(217 243 246);
+  opacity: 0;
+  animation: loader-node 2.6s ease-out infinite;
+  animation-delay: calc(240ms + var(--i, 0) * 45ms);
+}
+
+@keyframes loader-node {
+  0% {
+    opacity: 0;
+  }
+
+  35% {
+    opacity: 0.95;
+  }
+
+  78% {
+    opacity: 0.6;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Less motion: the mark drawn, still, and the words. */
+@media (prefers-reduced-motion: reduce) {
+  .knowledge-loader line,
+  .knowledge-loader circle {
+    animation: none;
+    stroke-dashoffset: 0;
+    opacity: 0.9;
+  }
+}

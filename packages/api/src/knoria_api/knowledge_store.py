@@ -210,7 +210,9 @@ class DynamoKnowledgeRepository:
         self._table = boto3.resource("dynamodb").Table(table_name)
 
     def _get(self, project_id: str, sk: str) -> dict[str, Any] | None:
-        return self._table.get_item(Key={"PK": f"PROJECT#{project_id}", "SK": sk}).get("Item")
+        return self._table.get_item(
+            Key={"PK": f"PROJECT#{project_id}", "SK": sk}, ConsistentRead=True
+        ).get("Item")
 
     def active(self, project_id: str) -> KnowledgeVersion | None:
         pointer = self._get(project_id, "KNOWLEDGE#active")
@@ -273,14 +275,16 @@ class DynamoKnowledgeRepository:
 
     def get(self, project_id: str, number: int) -> KnowledgeVersion | None:
         item = self._table.get_item(
-            Key={"PK": f"PROJECT#{project_id}", "SK": f"KNOWLEDGE#v{number:06d}"}
+            Key={"PK": f"PROJECT#{project_id}", "SK": f"KNOWLEDGE#v{number:06d}"},
+            ConsistentRead=True,
         ).get("Item")
         return KnowledgeVersion.model_validate_json(item["knowledge"]) if item else None
 
     def list(self, project_id: str) -> builtins.list[KnowledgeVersion]:
         query: dict[str, Any] = {
+            "ConsistentRead": True,
             "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
-            & Key("SK").begins_with("KNOWLEDGE#v")
+            & Key("SK").begins_with("KNOWLEDGE#v"),
         }
         found: builtins.list[KnowledgeVersion] = []
         while True:

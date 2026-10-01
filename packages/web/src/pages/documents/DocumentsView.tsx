@@ -17,6 +17,7 @@ import { Button } from '../../components/Button';
 import { locale } from '../../i18n';
 import { refetchWhile } from '../../lib/activity';
 import {
+  asRead,
   documentKind,
   documentProgress,
   documentsApi,
@@ -44,7 +45,10 @@ export function useDocuments(projectId: string, enabled = true) {
   return useQuery({
     queryKey: keys.documents(projectId),
     enabled,
-    queryFn: () => documentsApi.list(projectId),
+    queryFn: async () => {
+      const { documents } = await documentsApi.list(projectId);
+      return { documents: documents.map(asRead) };
+    },
     select: (data) => data.documents,
     refetchInterval: (query) =>
       refetchWhile(

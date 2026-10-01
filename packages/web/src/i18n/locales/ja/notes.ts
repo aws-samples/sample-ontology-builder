@@ -142,6 +142,7 @@ export default {
   over: {
     twice: 'まず{{by}}ごとに{{measures}}を求め、その値を再び集計しました。',
     population: '対象は{{measures}}がある{{by}}のみです。',
+    table_ignored: '{{what}}：記載のテーブル{{table}}は読まず、内側のクエリの結果で数えます。',
   },
   funnel: {
     steps:
@@ -149,6 +150,8 @@ export default {
     same_day: '{{step}}: 日付だけのため、前の段階と同じ日なら後に行ったものとして数えました。',
   },
   filter: {
+    value_unnamed:
+      '{{table}}.{{column}}: 値 {{values}} は、知識が名前で確かめられなかったコードです。名前で絞ると名前の一覧にない行を失うおそれがあるため、コードのまま数えました。',
     null_kept:
       '{{column}} {{op}} {{value}}: {{column}}の値がない行があれば、その値ではないため残しました。除くには{{column}}の値がある行だけと指定してください。',
   },

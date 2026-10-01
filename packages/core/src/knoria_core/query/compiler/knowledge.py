@@ -97,6 +97,11 @@ def denominator(measure: Measure, metric: MetricKnowledge | None) -> str | None:
     return measure.divide_by or (metric.divide_by if metric else None)
 
 
+def _columns(snapshot: KnowledgeSnapshot, table_id: str) -> list:
+    found = next((t for t in snapshot.tables if t.id == table_id), None)
+    return found.columns if found else []
+
+
 def measure_tables(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[str]:
     """The tables the measures are computed on, a ratio's denominator included, in order."""
     tables: list[str] = []
@@ -106,7 +111,25 @@ def measure_tables(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[str]:
         metric = metric_of(snapshot, measure)
         table = metric.table if metric else measure.table
         if not table:
-            raise CompileError("지표도 테이블도 없는 측정값")
+            # Which table to write, where one is plain: those of the spec's breakdown that
+            # hold the measure's column.
+            found = sorted(
+                {
+                    d.table
+                    for d in spec.dimensions
+                    if d.table
+                    and d.table != "over"
+                    and measure.column
+                    and any(c.name == measure.column for c in _columns(snapshot, d.table))
+                }
+            )
+            hint = (
+                f" column {measure.column}이(가) 있는 테이블: {', '.join(found)}." if found else ""
+            )
+            raise CompileError(
+                f"{measure.label}: 측정값에 지표(metric)도 테이블(table)도 없습니다. 등록된 "
+                f"지표면 metric에, 집계할 컬럼이면 그 테이블을 table에 적으세요.{hint}"
+            )
         tables.append(table)
         below = denominator(measure, metric)
         if below:

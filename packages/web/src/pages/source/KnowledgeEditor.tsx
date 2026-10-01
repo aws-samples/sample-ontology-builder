@@ -1024,7 +1024,7 @@ export function usePendingChanges(projectId: string) {
   });
 }
 
-const waitedSince = () =>
+export const waitedSince = () =>
   new Intl.DateTimeFormat(locale(), {
     month: 'short',
     day: 'numeric',
@@ -1032,13 +1032,58 @@ const waitedSince = () =>
     minute: '2-digit',
   });
 
+const NO_CHANGES: Change[] = [];
+
+/**
+ * Reviewing the change sets waiting for an editor: which are chosen (everything waiting,
+ * new arrivals too, until unticked), whether what they would do allows applying, applying
+ * the chosen ones together as one version, and withdrawing one.
+ */
+export function usePendingReview(projectId: string, origin?: string) {
+  const queryClient = useQueryClient();
+  const all = usePendingChanges(projectId);
+  const pending = origin ? all.data?.filter((c) => c.origin === origin) : all.data;
+  const [left, setLeft] = useState<Set<string>>(new Set());
+  const [allowed, setAllowed] = useState(false);
+  const settle = () => {
+    void queryClient.invalidateQueries({ queryKey: keys.knowledge.all(projectId) });
+  };
+  const apply = useMutation({
+    mutationFn: (ids: string[]) => knowledgeApi.applyTogether(projectId, ids),
+    onSettled: settle,
+  });
+  const discard = useMutation({
+    mutationFn: (id: string) => knowledgeApi.discardChange(projectId, id),
+    onSettled: settle,
+  });
+  const chosen = (pending ?? []).filter((c) => !left.has(c.id)).map((c) => c.id);
+  const toggle = (id: string) =>
+    setLeft((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  return {
+    pending: pending ?? [],
+    loading: all.isPending,
+    chosen,
+    isChosen: (id: string) => !left.has(id),
+    toggle,
+    allowed,
+    setAllowed,
+    apply: () => apply.mutate(chosen),
+    withdraw: (id: string) => discard.mutate(id),
+    busy: apply.isPending || discard.isPending,
+    error: (apply.error ?? discard.error)?.message ?? null,
+  };
+}
+
 /**
  * Change sets waiting for an editor: words taught in conversations and proposals people
  * sent. They are chosen and applied together, so the knowledge moves by one version per
  * review, not one per word.
  */
-const NO_CHANGES: Change[] = [];
-
 export function PendingChanges({
   projectId,
   snapshot,
@@ -1053,51 +1098,25 @@ export function PendingChanges({
 }) {
   const { t } = useTranslation('knowledge');
   const draft = useDraft();
-  const queryClient = useQueryClient();
-  const all = usePendingChanges(projectId);
-  const pending = {
-    data: origin ? all.data?.filter((c) => c.origin === origin) : all.data,
-  };
-  // Everything waiting is chosen until unticked, new arrivals too.
-  const [left, setLeft] = useState<Set<string>>(new Set());
-  const [allowed, setAllowed] = useState(false);
-  const settle = () => {
-    void queryClient.invalidateQueries({ queryKey: keys.knowledge.all(projectId) });
-  };
-  const apply = useMutation({
-    mutationFn: (ids: string[]) => knowledgeApi.applyTogether(projectId, ids),
-    onSettled: settle,
-  });
-  const discard = useMutation({
-    mutationFn: (id: string) => knowledgeApi.discardChange(projectId, id),
-    onSettled: settle,
-  });
-  if (!pending.data?.length) return null;
-  const chosen = pending.data.filter((c) => !left.has(c.id)).map((c) => c.id);
-  const toggle = (id: string) =>
-    setLeft((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  const busy = apply.isPending || discard.isPending;
+  const review = usePendingReview(projectId, origin);
+  const { pending, chosen, busy } = review;
+  if (!pending.length) return null;
   return (
     <section className="pending-changes">
       <h4>
-        {title ?? t('pending.title')} {pending.data.length}
+        {title ?? t('pending.title')} {pending.length}
       </h4>
       <p className="inspector-note">{t('pending.note')}</p>
       <ul className="item-list">
-        {pending.data.map((change) => (
+        {pending.map((change) => (
           <li key={change.id} className="item proposal">
             <div className="item-body pending-change">
               {draft?.canApply && (
                 <input
                   type="checkbox"
                   aria-label={t('pending.include', { title: change.title })}
-                  checked={!left.has(change.id)}
-                  onChange={() => toggle(change.id)}
+                  checked={review.isChosen(change.id)}
+                  onChange={() => review.toggle(change.id)}
                 />
               )}
               <div>
@@ -1120,7 +1139,7 @@ export function PendingChanges({
                 type="button"
                 className="draft-button reject"
                 disabled={busy}
-                onClick={() => discard.mutate(change.id)}
+                onClick={() => review.withdraw(change.id)}
               >
                 {t('pending.withdraw')}
               </button>
@@ -1134,23 +1153,20 @@ export function PendingChanges({
           projectId={projectId}
           changes={NO_CHANGES}
           applies={chosen}
-          onAllowed={setAllowed}
+          onAllowed={review.setAllowed}
         />
       )}
       {draft?.canApply && (
         <div className="pending-apply">
-          <Button
-            disabled={busy || chosen.length === 0 || !allowed}
-            onClick={() => apply.mutate(chosen)}
-          >
+          <Button disabled={busy || chosen.length === 0 || !review.allowed} onClick={review.apply}>
             <Check size={15} aria-hidden="true" />
             {t('pending.applyChosen', { count: chosen.length, version: snapshot.version + 1 })}
           </Button>
         </div>
       )}
-      {(apply.isError || discard.isError) && (
+      {review.error && (
         <p className="form-error" role="alert">
-          {(apply.error ?? discard.error)?.message}
+          {review.error}
         </p>
       )}
     </section>

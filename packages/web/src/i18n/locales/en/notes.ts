@@ -144,6 +144,8 @@ export default {
   over: {
     twice: 'First {{measures}} for each {{by}}, then those values aggregated again.',
     population: 'Subjects: only the {{by}} with {{measures}}.',
+    table_ignored:
+      '{{what}}: the table written, {{table}}, is not read; the inner query’s rows are counted.',
   },
   funnel: {
     steps:
@@ -152,6 +154,8 @@ export default {
       '{{step}}: written as a day only, so a row on the day of the step before counts as after it.',
   },
   filter: {
+    value_unnamed:
+      '{{table}}.{{column}}: the knowledge does not tie the value {{values}} to a name. Filtering by the name could lose the rows its list of names lacks, so the code was counted as given.',
     null_kept:
       '{{column}} {{op}} {{value}}: rows without a {{column}}, if any, are not that value, so they were kept. To leave them out, ask for rows with a {{column}} only.',
   },

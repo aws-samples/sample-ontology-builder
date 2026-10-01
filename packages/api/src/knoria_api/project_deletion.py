@@ -366,6 +366,7 @@ class DynamoRecords:
     def erase(self, project_id: str, databases: Iterable[str] = ()) -> int:
         pk = f"PROJECT#{checked(project_id)}"
         query: dict[str, Any] = {
+            "ConsistentRead": True,
             "KeyConditionExpression": Key("PK").eq(pk),
             "ProjectionExpression": "PK, SK",
         }
@@ -394,6 +395,7 @@ class DynamoRecords:
 
     def tombstones(self) -> list[Tombstone]:
         scan: dict[str, Any] = {
+            "ConsistentRead": True,
             "FilterExpression": Attr("SK").eq(ERASED),
             "ProjectionExpression": "PK, erased_at, late_at, glue_databases",
         }
@@ -418,6 +420,7 @@ class DynamoRecords:
             KeyConditionExpression=Key("PK").eq(f"PROJECT#{checked(project_id)}"),
             ProjectionExpression="SK",
             Limit=3,
+            ConsistentRead=True,
         )
         return min(sum(1 for i in page["Items"] if i["SK"] != ERASED), 2)
 
@@ -428,6 +431,7 @@ class DynamoRecords:
         # The whole table, for now (hundreds of items): a sparse index on deleting_at is
         # the way once it is large.
         scan: dict[str, Any] = {
+            "ConsistentRead": True,
             "FilterExpression": Attr("SK").eq("META") & Attr("deleting_at").exists(),
             "ProjectionExpression": "PK, deleting_at, erase_attempts",
         }

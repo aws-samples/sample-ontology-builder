@@ -13,8 +13,9 @@ from datetime import date
 from typing import Any
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.code_values import ValueUnchecked, refuse_unchecked_values
+from knoria_core.query.code_values import ValueUnchecked, unchecked_values
 from knoria_core.query.notes import Note, note
+from knoria_core.query.over_columns import OverColumnMisnamed, misnamed_over_columns
 from knoria_core.query.plan.bound import BoundSpec
 from knoria_core.query.plan.check import (
     check_i11,
@@ -115,8 +116,9 @@ def compile_plan(
     partition of each table (of the table when it has none), the profiles', which the
     reads are estimated with and refused over `budget_bytes` (I15)."""
     try:
-        refuse_unchecked_values(snapshot, spec, question)
-    except ValueUnchecked as error:
+        ignored = misnamed_over_columns(spec)
+        unnamed = unchecked_values(snapshot, spec, question)
+    except (ValueUnchecked, OverColumnMisnamed) as error:
         raise ResolveError(error.code, **error.params) from error
     bound = resolve(snapshot, spec, today=today_is or today(), question=question)
     if bound.steps:
@@ -138,6 +140,7 @@ def compile_plan(
     check_i14(shown, lowered)
     said = derive_notes(plan, bound)
     check_i12(plan, said.noted)
+    said.notes.extend(n for n in [*unnamed, *ignored] if n not in said.notes)
     if scan_sizes is not None and cost.unsized:
         said.notes.append(note("scan.unsized", tables=", ".join(cost.unsized)))
     tree = describe(plan)

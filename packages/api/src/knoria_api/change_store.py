@@ -239,7 +239,7 @@ class DynamoChangeRepository:
 
     def get(self, project_id: str, change_id: str) -> ChangeSet | None:
         item = self._table.get_item(
-            Key={"PK": f"PROJECT#{project_id}", "SK": f"CHANGE#{change_id}"}
+            Key={"PK": f"PROJECT#{project_id}", "SK": f"CHANGE#{change_id}"}, ConsistentRead=True
         ).get("Item")
         return ChangeSet.model_validate_json(item["change"], context=STORED) if item else None
 
@@ -271,6 +271,7 @@ class DynamoChangeRepository:
     ) -> tuple[builtins.list[ChangeSet], str | None]:
         # A change's id begins with the time it was made: the key's order is its age.
         query: dict[str, Any] = {
+            "ConsistentRead": True,
             "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
             & Key("SK").begins_with("CHANGE#"),
             "ScanIndexForward": False,
@@ -299,6 +300,7 @@ def index_pending(table: Any, project_id: str, *, apply: bool) -> dict[str, int]
     given its entry (pending_key): once, around the deploy that reads them by it, and
     again at no cost. `apply` False only counts."""
     query: dict[str, Any] = {
+        "ConsistentRead": True,
         "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
         & Key("SK").begins_with("CHANGE#"),
         "ProjectionExpression": "SK, #status, #change, GSI1PK",

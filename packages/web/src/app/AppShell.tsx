@@ -3,6 +3,7 @@ import { ArrowLeft } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, Outlet, useMatch } from 'react-router';
+import { AuroraField } from '../components/AuroraField';
 import { projectsApi } from '../lib/projects';
 import { AccountMenu } from './AccountMenu';
 import { LanguageMenu } from './LanguageMenu';
@@ -33,6 +34,7 @@ export function AppShell() {
   return (
     <HeaderSlotContext.Provider value={slot}>
       <div className="app-shell">
+        <AuroraField />
         <header className="global-header">
           <div className="global-header-left">
             <Link className="brand" to="/" aria-label={t('shell.brand')}>

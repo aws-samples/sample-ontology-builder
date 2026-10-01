@@ -15,7 +15,7 @@ from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.knowledge.sql import JoinDayMismatch, LiteralError, row_rules, without_hidden_rules
-from knoria_core.query.code_values import ValueUnchecked, refuse_unchecked_values
+from knoria_core.query.code_values import ValueUnchecked, unchecked_values
 from knoria_core.query.compiler.across import across_query, measure_parts
 from knoria_core.query.compiler.elsewhere import one_partition_note
 from knoria_core.query.compiler.fields import refuse_left_out
@@ -32,6 +32,7 @@ from knoria_core.query.compiler.over import over_query
 from knoria_core.query.compiler.post import needs_post, post_query
 from knoria_core.query.compiler.result import Compiled, CompileError, refused_value
 from knoria_core.query.compiler.single import OneTable
+from knoria_core.query.over_columns import OverColumnMisnamed, misnamed_over_columns
 from knoria_core.query.spec import QuerySpec
 from knoria_core.sqltree import Names, render
 
@@ -44,9 +45,14 @@ def compile_spec(
     """`question`: the words asked, which check a value a condition compares a named
     code with when they say it (code_values.py); none, only the knowledge does."""
     refuse_left_out(spec)
+    try:
+        ignored = misnamed_over_columns(spec)
+    except OverColumnMisnamed as error:
+        # A query over another names the inner rows' columns: the right form, said.
+        raise CompileError(f"[{error.code}] {error}") from error
     refuse_unknown_tables(snapshot, spec)
     try:
-        refuse_unchecked_values(snapshot, spec, question)
+        unnamed = unchecked_values(snapshot, spec, question)
     except ValueUnchecked as error:
         # A code compared with a value guessed for a name: another thing's figures.
         raise CompileError(f"[{error.code}] {error}") from error
@@ -68,7 +74,9 @@ def compile_spec(
     except JoinDayMismatch as error:
         # Two days not written alike meet no row: refused, never joined to nothing.
         raise CompileError(f"[{error.code}] {error}") from error
-    notes = one_partition_note([*compiled.notes, *kept_without_value(snapshot, spec)])
+    notes = one_partition_note(
+        [*compiled.notes, *kept_without_value(snapshot, spec), *unnamed, *ignored]
+    )
     return replace(compiled, notes=notes)
 
 

@@ -66,7 +66,9 @@ button:disabled {
 
 .auth-status {
   display: grid;
+  place-content: center;
   place-items: center;
+  gap: 14px;
   min-height: 100dvh;
   color: var(--muted);
   font-size: 13px;
@@ -97,4 +99,19 @@ code {
 .knowledge-inspector::-webkit-scrollbar,
 .answer-evidence-body pre::-webkit-scrollbar {
   display: none;
+}
+
+/* What moves is only ever a hint, never the message: for readers who ask for less
+   motion, nothing loops, nothing slides, and a transition is a change of state. Canvas
+   visuals draw one still frame (components/useAmbient.ts). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
 }
