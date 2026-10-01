@@ -364,6 +364,10 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
             by: Note | str = ", ".join(d.label for d in inner.dimensions) or note("all")
             measures = ", ".join(m.label for m in inner.measures)
             said.add(n, note("over.twice", by=by, measures=measures))
+            if inner.dimensions:
+                # Whom the statistic over the inner rows counts (prefilter_keeps_groups).
+                subjects = ", ".join(d.label for d in inner.dimensions)
+                said.add(n, note("over.population", by=subjects, measures=measures))
             continue
         if isinstance(n, Filter) and isinstance(n.predicate, SemiJoin):
             _elsewhere_notes(said, n, n.predicate, period)

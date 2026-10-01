@@ -12,6 +12,7 @@ The codes are a closed set: a code not listed here cannot be raised.
 from typing import Any
 
 from knoria_core.query.code_values import SAID as VALUE_UNCHECKED
+from knoria_core.query.over_columns import SAID as OVER_COLUMN
 
 _KO = {
     # resolve
@@ -22,6 +23,11 @@ _KO = {
     "metric.unknown": "없는 지표 {metric}",
     "metric.invalid": "지표 {metric}은(는) 검증되지 않았습니다: {problems}",
     "metric.denominator_missing": "지표 {metric}의 분모 지표 {denominator}가 지식에 없습니다.",
+    "metric.rule_only": (
+        "지표 {metric}은(는) 규칙({column} = '{value}'인 행을 모든 수치에서 뺌)이 빼는 행만 "
+        "세므로 규칙 아래에서는 늘 0입니다. 이 행을 세려면 지식에서 규칙의 적용 범위를 고쳐야 "
+        "합니다."
+    ),
     "measure.incomplete": "{measure}: 지표도, 테이블과 집계 방법도 없습니다.",
     "measure.needs_column": "{measure}: {aggregation}에는 컬럼이 필요합니다.",
     "measure.not_number": (
@@ -73,6 +79,8 @@ _KO = {
     "filter.between": "조건 {column} between에는 [낮은 값, 높은 값] 두 값을 씁니다.",
     "filter.value_type": "조건 값 {value!r}이(가) {column}의 타입({type})에 맞지 않습니다.",
     "filter.value_unchecked": VALUE_UNCHECKED,
+    "spec.over_dimension": OVER_COLUMN,
+    "spec.over_measure": OVER_COLUMN,
     "rows_in.dimension_fields": (
         "{dimension}: 다른 테이블 유무로 나누는 기준에는 시간 단위·구간·fill을 쓰지 않습니다."
     ),

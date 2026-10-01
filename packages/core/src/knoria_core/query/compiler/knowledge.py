@@ -9,13 +9,20 @@ from typing import NamedTuple
 from pydantic import BaseModel
 from sqlglot import exp
 
+from knoria_core.knowledge.labels import table_labels
 from knoria_core.knowledge.model import (
     JoinKnowledge,
     KnowledgeSnapshot,
     MetricKnowledge,
     TableKnowledge,
 )
-from knoria_core.knowledge.sql import NEGATIVE, DenominatorMissing, condition, denominator_of
+from knoria_core.knowledge.sql import (
+    NEGATIVE,
+    DenominatorMissing,
+    condition,
+    denominator_of,
+    rule_only,
+)
 from knoria_core.query.compiler.result import AmbiguousPath, CompileError
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Condition, Measure, Period, QuerySpec
@@ -70,6 +77,8 @@ def metric_by_id(snapshot: KnowledgeSnapshot, metric_id: str) -> MetricKnowledge
                 raise CompileError(
                     f"지표 {metric.label}은(는) 검증되지 않았습니다: {metric.problems}"
                 )
+            if (only := rule_only(snapshot, metric)) is not None:
+                raise CompileError(f"[{only.code}] {only}")
             return metric
     raise CompileError(f"없는 지표 {metric_id}")
 
@@ -97,6 +106,11 @@ def denominator(measure: Measure, metric: MetricKnowledge | None) -> str | None:
     return measure.divide_by or (metric.divide_by if metric else None)
 
 
+def _columns(snapshot: KnowledgeSnapshot, table_id: str) -> list:
+    found = next((t for t in snapshot.tables if t.id == table_id), None)
+    return found.columns if found else []
+
+
 def measure_tables(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[str]:
     """The tables the measures are computed on, a ratio's denominator included, in order."""
     tables: list[str] = []
@@ -106,7 +120,25 @@ def measure_tables(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[str]:
         metric = metric_of(snapshot, measure)
         table = metric.table if metric else measure.table
         if not table:
-            raise CompileError("지표도 테이블도 없는 측정값")
+            # Which table to write, where one is plain: those of the spec's breakdown that
+            # hold the measure's column.
+            found = sorted(
+                {
+                    d.table
+                    for d in spec.dimensions
+                    if d.table
+                    and d.table != "over"
+                    and measure.column
+                    and any(c.name == measure.column for c in _columns(snapshot, d.table))
+                }
+            )
+            hint = (
+                f" column {measure.column}이(가) 있는 테이블: {', '.join(found)}." if found else ""
+            )
+            raise CompileError(
+                f"{measure.label}: 측정값에 지표(metric)도 테이블(table)도 없습니다. 등록된 "
+                f"지표면 metric에, 집계할 컬럼이면 그 테이블을 table에 적으세요.{hint}"
+            )
         tables.append(table)
         below = denominator(measure, metric)
         if below:
@@ -365,8 +397,11 @@ def newest_day(table: TableKnowledge) -> date | None:
 
 
 def table_label(snapshot: KnowledgeSnapshot, table_id: str) -> str:
+    """A table's short label, told apart from another's of the same label by its name
+    (labels.table_labels); a long one is its name."""
     table = snapshot.table(table_id)
-    return table.label if table.label and len(table.label) <= _SHORT_LABEL else table.name
+    label = table_labels(snapshot)[table_id] if table.label else ""
+    return label if label and len(label) <= _SHORT_LABEL else table.name
 
 
 def labelled(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> str:

@@ -3431,6 +3431,17 @@
       ],
       "title": "Semantics Budget Bytes"
      },
+     "label_collisions": {
+      "items": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "type": "array",
+      "title": "Label Collisions",
+      "default": []
+     },
      "candidate": {
       "type": "boolean",
       "title": "Candidate",
@@ -8853,6 +8864,17 @@
        }
       ],
       "title": "Bound Bytes"
+     },
+     "probe_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Probe Bytes"
      },
      "scanned_bytes": {
       "anyOf": [

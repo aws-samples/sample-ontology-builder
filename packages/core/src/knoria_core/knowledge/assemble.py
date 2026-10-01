@@ -14,6 +14,7 @@ from knoria_core.analysis.link import (
     no_value,
 )
 from knoria_core.analysis.profile import ColumnProfile, TableProfile, no_value_marker
+from knoria_core.knowledge.labels import distinct_table_labels
 from knoria_core.knowledge.model import (
     CodeDomain,
     ColumnKnowledge,
@@ -336,6 +337,13 @@ def assemble(
         t.model_copy(update={"unverified": {**t.unverified, **turned_away[t.id]}})
         if t.id in turned_away
         else t
+        for t in tables
+    ]
+    # Tables the model named alike, each labelled by what its structure has that the
+    # others' do not (labels.py); any nothing tells apart are said by the run.
+    relabelled, _ = distinct_table_labels(tables)
+    tables = [
+        t.model_copy(update={"label": relabelled[t.id]}) if t.id in relabelled else t
         for t in tables
     ]
     return KnowledgeSnapshot(

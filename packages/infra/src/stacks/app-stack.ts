@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   CfnOutput,
@@ -966,20 +966,7 @@ export class AppStack extends Stack {
       agentRuntimeArtifact: AgentRuntimeArtifact.fromAsset(props.repoRoot, {
         file: 'packages/steward/Dockerfile',
         platform: Platform.LINUX_ARM64,
-        exclude: [
-          '**/node_modules',
-          '**/.venv',
-          '**/__pycache__',
-          '**/cdk.out',
-          '**/dist',
-          '.git',
-          'docs',
-          'local.env',
-          'packages/web',
-          'packages/infra',
-          'packages/ocr',
-          'packages/ontop',
-        ],
+        exclude: stewardContext(props.repoRoot),
       }),
       networkConfiguration: RuntimeNetworkConfiguration.usingPublicNetwork(),
       authorizerConfiguration: RuntimeAuthorizerConfiguration.usingCognito(userPool, [client]),
@@ -1116,6 +1103,32 @@ function grantObjects(bucket: IBucket, role: IRole) {
 }
 
 /** The OCR image's sources (its Dockerfile, pins and handler) by their digest. */
+// The steward image's build context: exactly what packages/steward/Dockerfile copies, by
+// construction. Every other entry of the repository root and of packages/ is named as an
+// exclusion, read from the tree at synth time, with no negated pattern: an excluded folder
+// is then not walked (a `**` with re-inclusions walked cdk.out and docs/local, minutes). A
+// denylist written by hand drifted: a web-only change rebuilt the image via pnpm-lock.yaml.
+const STEWARD_COPIES = ['pyproject.toml', 'uv.lock', 'packages'];
+const STEWARD_PACKAGES = ['core', 'api', 'steward'];
+const STEWARD_NEVER = [
+  // Tests and their fixtures are not shipped: a test-only change does not rebuild it.
+  '**/tests',
+  '**/node_modules',
+  '**/.venv',
+  '**/__pycache__',
+  '**/.pytest_cache',
+  '**/.mypy_cache',
+  '**/.*',
+];
+
+export function stewardContext(root: string): string[] {
+  const outside = readdirSync(root).filter((name) => !STEWARD_COPIES.includes(name));
+  const others = existsSync(path.join(root, 'packages'))
+    ? readdirSync(path.join(root, 'packages')).filter((name) => !STEWARD_PACKAGES.includes(name))
+    : [];
+  return [...outside, ...others.map((name) => `packages/${name}`), ...STEWARD_NEVER];
+}
+
 export function ocrReader(repoRoot: string): string {
   const digest = createHash('sha256');
   for (const name of ['Dockerfile', 'requirements.txt', 'handler.py']) {

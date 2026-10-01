@@ -46,6 +46,7 @@ from knoria_api.source_store import Source, SourceRepository, load_catalog
 from knoria_core.analysis.athena import (
     QueryFailed,
     QueryResult,
+    ScanStopped,
     every_row,
     retrying,
     run_query,
@@ -57,6 +58,7 @@ from knoria_core.analysis.profile import ScanMeter, TableProfile, partition_filt
 from knoria_core.bedrock import model_client
 from knoria_core.knowledge.assemble import assemble
 from knoria_core.knowledge.edit import replay
+from knoria_core.knowledge.labels import label_collisions
 from knoria_core.knowledge.merge import replace_source
 from knoria_core.knowledge.semantics import measure_semantics, propose_labels
 from knoria_core.knowledge.verify import (
@@ -143,9 +145,13 @@ def source_query(
     target = target_for(source, get_settings())
 
     def query(sql: str) -> QueryResult:
-        result = run_query(
-            session, target, sql, max_rows=50_000, max_scanned_bytes=max_scanned_bytes
-        )
+        try:
+            result = run_query(
+                session, target, sql, max_rows=50_000, max_scanned_bytes=max_scanned_bytes
+            )
+        except ScanStopped as error:
+            consume(error.scanned_bytes)  # billed though it answered nothing
+            raise
         consume(result.scanned_bytes)
         return result
 
@@ -221,6 +227,9 @@ def worker_query(function_name: str, max_scanned_bytes: int | None = None) -> Qu
                 read_timeout=300,
             )
             if "failed" in body:
+                if "stopped_bytes" in body:  # stopped at its cap: billed though it answered nothing
+                    consume(body["stopped_bytes"])
+                    raise ScanStopped(body["failed"], body["stopped_bytes"])
                 # A worker of an earlier release says no kind: read from its words.
                 raise QueryFailed(body["failed"], transient=body.get("transient"))
             result = QueryResult(
@@ -500,6 +509,7 @@ class Pipeline:
             fresh,
             lambda cap: every_row(self.query_factory(source, measuring, cap)),
             semantics_budget,
+            profiles,
         )
         fresh = verify_identities(verify_exclusions(fresh, query), query)
         # A table this run failed keeps what the active version knew of it: one timed-out
@@ -572,6 +582,9 @@ class Pipeline:
                     "failed_tables": failed,
                     "semantics": movements,
                     "semantics_budget_bytes": semantics_budget,
+                    # Tables still sharing a label in what was published: shown apart by
+                    # their names, theirs to relabel (labels.py).
+                    "label_collisions": label_collisions(snapshot.tables),
                 }
             )
         )

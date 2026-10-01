@@ -246,6 +246,103 @@ test("the steward's markdown makes the browser fetch nothing it names", async ({
   expect(outside).toEqual([]);
 });
 
+test("a steward's proposal the engine refuses says why, and stays to be applied", async ({
+  page,
+}) => {
+  const added = {
+    kind: 'metric.add',
+    table: 'db.items',
+    name: 'paid',
+    definition: { label: 'paid', aggregation: 'count' },
+  };
+  const message = (role: string, text: string, proposal: unknown = null) => ({
+    role,
+    text,
+    at: '2026-09-25T00:00:05Z',
+    checks: [],
+    proposal,
+    questions: [],
+  });
+  const chat = {
+    id: 'k1',
+    title: 'paid',
+    status: 'idle',
+    error: '',
+    about: null,
+    messages: [
+      message('user', 'add paid'),
+      message('assistant', 'Here is the metric.', {
+        summary: 'paid',
+        changes: [added],
+        applies: [],
+        replaces: [],
+        decided: null,
+        change_id: null,
+        applied_version: null,
+      }),
+    ],
+    knowledge_version: 3,
+    updated_at: '2026-09-25T00:00:05Z',
+  };
+  await page.route('**/api/projects/*/knowledge/chats', (route) =>
+    route.fulfill({ json: { chats: [chat] } }),
+  );
+  await page.route('**/api/projects/*/knowledge/chats/k1', (route) =>
+    route.fulfill({ json: chat }),
+  );
+  await page.route('**/api/projects/*/knowledge/impact', (route) =>
+    route.fulfill({
+      json: {
+        base_version: 3,
+        reached: [],
+        reached_total: 0,
+        questions_read: 0,
+        counts: {},
+        differing: [],
+        safe: true,
+        impact_token: 't',
+      },
+    }),
+  );
+  await page.route('**/steward/invocations**', (route) =>
+    route.fulfill({
+      headers: { 'content-type': 'text/event-stream' },
+      body: `data: ${JSON.stringify({ type: 'done', chat })}\n\n`,
+    }),
+  );
+  // The apply, refused as the API refuses a metric that does not compute on the source.
+  await page.route('**/api/projects/*/knowledge/chats/k1/messages/1/apply', (route) =>
+    route.fulfill({
+      status: 422,
+      json: {
+        detail: {
+          code: 'knowledge.edit_invalid',
+          message: 'as the server put it',
+          metrics: { 'db.items.paid': ["state에 없는 값 'paid'"] },
+        },
+      },
+    }),
+  );
+  await projectWith(
+    page,
+    answered({ spec: null, engine: 'direct', columns: ['value'], rows: [['1']] }),
+  );
+
+  await page.getByRole('button', { name: 'Knoria AI' }).first().click();
+  const steward = page.getByRole('complementary', { name: 'Knoria AI' });
+  const box = steward.getByLabel('Knoria AI에게');
+  await box.fill('add paid');
+  await box.press('Enter');
+  const apply = steward.getByRole('button', { name: '적용하기 (v4)' });
+  await apply.click();
+  await expect(steward.getByRole('alert')).toHaveText(
+    "원천에서 확인되지 않는 지표가 있어 적용하지 않았습니다. db.items.paid: state에 없는 값 'paid'",
+  );
+  // Not decided: the proposal is still there to apply once its metric computes.
+  await expect(apply).toBeEnabled();
+  await expect(steward.getByText('지식 v4로 적용했습니다')).toHaveCount(0);
+});
+
 test('the desk writes keys as they came, and its CSV is one no spreadsheet runs', async ({
   page,
 }) => {

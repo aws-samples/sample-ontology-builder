@@ -188,14 +188,16 @@ def _name_label(label: str) -> str:
 MOST_PARTS = 4
 
 
-def _split(result: Answer, parts: list[str], split: bool) -> Answer:
+def _split(result: Answer, parts: list[str], split: bool, part: bool = False) -> Answer:
     """A question asking independent computations: split in its parts (status split),
-    each asked on its own by the runner; more than MOST_PARTS asked back to be narrowed;
-    a part that splits again (`split` false) not answered, its parts named. Neither is a
-    fall-through: a later path would answer one of them, or all under one label."""
+    each asked on its own by the runner; more than MOST_PARTS asked back to be narrowed.
+    Not split (`split` false), it is not answered, its parts named: as a part that splits
+    again (`part`), or as a question splitting is off for. Neither is a fall-through: a
+    later path would answer one of them, or all under one label."""
     listed = " / ".join(parts)
     if not split:
-        said = f"이 질문은 다시 여러 계산으로 나뉩니다: {listed}. 하나씩 물어 주세요."
+        again = "다시 " if part else ""
+        said = f"이 질문은 {again}여러 계산으로 나뉩니다: {listed}. 하나씩 물어 주세요."
         return result.model_copy(update={"status": "not_answerable", "message": said})
     if len(parts) > MOST_PARTS:
         asked = Clarification(
@@ -232,6 +234,7 @@ def _by_spec(
     on_step: Callable[[str], None],
     plan: PlanUse = OFF,
     split: bool = True,
+    part: bool = False,
 ) -> tuple[Answer, Fallthrough | None]:
     """The QuerySpec path, and why a later path should try when it did not answer."""
     result = Answer(
@@ -289,7 +292,7 @@ def _by_spec(
             # Not a question about the data (a greeting): replied to, no path after tries.
             return result.model_copy(update={"status": "chat", "message": plain(spec.chat)}), None
         if not spec.answerable and len(spec.parts) >= 2:
-            return _split(result, spec.parts, split), None
+            return _split(result, spec.parts, split, part), None
         if not spec.answerable and spec.clarify:
             asked = result.model_copy(
                 update={
@@ -624,6 +627,7 @@ def answer(
     plan: PlanUse = OFF,
     start_by: float | None = None,
     split: bool = True,
+    part: bool = False,
 ) -> Answer:
     """`run_sql(base_table, sql)` runs where the base table's source lives. `answered`:
     what the user already said about this question's words when it asked back.
@@ -662,6 +666,7 @@ def answer(
         on_step=step,
         plan=plan,
         split=split,
+        part=part,
     )
     if fell is None or not goes_on(fell) or not later:
         return first.model_copy(update={"fallthrough": [fell] if fell else []})

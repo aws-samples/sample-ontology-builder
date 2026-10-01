@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from knoria_core.analysis.link import Relationship
 from knoria_core.analysis.profile import ColumnProfile, TableProfile, no_value_marker
+from knoria_core.analysis.unseen import unseen_values
 from knoria_core.sources.catalog import Table
 from knoria_core.untrusted import BLOCK
 
@@ -299,6 +300,12 @@ _TEMPORAL_TYPE = re.compile(r"^(date|timestamp)")
 _TEMPORAL_VALUE = re.compile(r"^\d{4}-?\d{2}-?\d{2}")
 
 
+def profiled_values(profiles: dict[str, ColumnProfile], column: str) -> set[str] | None:
+    """A column's values as profiled, when every one is listed (unseen.unseen_values)."""
+    seen = profiles.get(column)
+    return {v.value for v in seen.values} if seen is not None and seen.values_complete else None
+
+
 def check(result: TableInterpretation, table: Table, profile: TableProfile) -> list[Issue]:
     columns = {c.name: c for c in [*table.columns, *table.partition_keys]}
     profiles = {c.name: c for c in profile.columns}
@@ -345,22 +352,11 @@ def check(result: TableInterpretation, table: Table, profile: TableProfile) -> l
             )
             if not temporal:
                 issues.append(Issue(where=where, problem=f"시간 컬럼이 아님: {metric.time_column}"))
-        for condition in metric.filters:
-            if not known(where, condition.column):
-                continue
-            seen = profiles.get(condition.column)
-            values = condition.value if isinstance(condition.value, list) else [condition.value]
-            if (
-                seen is not None
-                and seen.values_complete
-                and condition.op in {"=", "in", "!=", "not in"}
-            ):
-                observed_values = {v.value for v in seen.values}
-                for value in values:
-                    if value not in observed_values:
-                        issues.append(
-                            Issue(where=where, problem=f"{condition.column}에 없는 값 {value!r}")
-                        )
+        named = [c for c in metric.filters if known(where, c.column)]
+        issues += [
+            Issue(where=where, problem=problem)
+            for problem in unseen_values(named, lambda column: profiled_values(profiles, column))
+        ]
     return issues
 
 

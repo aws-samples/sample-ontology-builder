@@ -408,6 +408,11 @@ def main() -> None:
     evaluate.add_argument("cases")
     evaluate.add_argument("--out")
     evaluate.add_argument("--version", type=int, help="a knowledge version (default: active)")
+    evaluate.add_argument(
+        "--split",
+        choices=["on", "off"],
+        help="split compound questions in parts for this run (default: the deployed setting)",
+    )
     probing = commands.add_parser("probe")
     probing.add_argument("project_id")
     probing.add_argument("--out")
@@ -709,9 +714,12 @@ def main() -> None:
         event = {"action": "evaluate", "project_id": args.project_id, "cases": cases}
         if args.version is not None:
             event["version"] = args.version
+        if args.split is not None:
+            event["split"] = args.split == "on"
         report = invoke(deployed_function("AnalysisWorker"), event)
         if args.out:
             write_report(args.out, report, "evaluate")
+        print(f"split questions: {report.get('split_questions')}")
 
         # Columns: QuerySpec, Ontop, direct SQL, each on its own; then the cascade.
         def mark(found: dict[str, Any] | None) -> str:
@@ -947,6 +955,7 @@ def main() -> None:
         # applied through the same code as the API: a new version, loaded into the graph.
         from knoria_api.artifacts import S3ArtifactStore
         from knoria_api.change_store import DynamoChangeRepository, new_change_set
+        from knoria_api.edit_verification import proposals_verified
         from knoria_api.knowledge_changes import apply_sets
         from knoria_api.knowledge_store import DynamoKnowledgeRepository, load_snapshot
         from knoria_api.questions import graph_loader
@@ -977,6 +986,8 @@ def main() -> None:
             artifacts,
             [change],
             args.by,
+            # The analysis verified the proposal as it made it: nothing else is applied.
+            proposals_verified,
         )
         changes.put(applied)
         print(f"{args.metric}: v{snapshot.version} -> v{applied.applied_version} ({applied.id})")

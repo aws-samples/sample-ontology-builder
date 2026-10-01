@@ -114,6 +114,10 @@ _KO = {
     "period.the_period": "기간의",
     "period.on": "기간은 {column} 기준으로 셌습니다.",
     "measure.period_on": "{measure}: 기간을 {column} 기준으로 셌습니다.",
+    "measure.partition_range": (
+        "각 측정값의 조건이 읽는 파티션 범위를 정했습니다: "
+        "그 범위 밖에만 있는 그룹은 보이지 않습니다."
+    ),
     "measure.bucket_on": "{measure}: {dimension}은(는) 제 날짜인 {column} 기준으로 나눴습니다.",
     "period.no_data": (
         "요청 기간({start}~{end})에는 데이터가 없습니다. 최신 데이터는 {newest}까지입니다."
@@ -185,10 +189,13 @@ _KO = {
     "top.per_group": "{dimension}마다 {measure} 상위 {n}개만 남겼습니다.",
     "compare.kept": "{measure} {op} {other}인 경우만 남겼습니다.",
     "over.twice": "먼저 {by}마다 {measures}을(를) 구한 뒤, 그 값을 다시 집계했습니다.",
+    "over.population": "대상은 {measures}이(가) 있는 {by}만입니다.",
+    "over.table_ignored": "{what}: 적힌 테이블 {table}은(는) 읽지 않고 안쪽 질의의 결과로 셉니다.",
     "funnel.steps": (
         "{tables}에서 대상마다 단계별로 처음 한 때를 보고, 앞 단계 뒤에 한 단계만 도달로 셌습니다."
     ),
     "funnel.same_day": "{step}: 날짜만 있어, 앞 단계와 같은 날이면 그 뒤에 한 것으로 셌습니다.",
+    "table.alike": "같은 이름의 테이블 {others}도 있습니다. 이 답은 {table} 기준입니다.",
     "filter.value_unnamed": (
         "{table}.{column}: 값 {values}은(는) 지식이 이름으로 확인하지 못한 코드입니다. 이름으로 "
         "거르면 이름 목록에 없는 행을 잃을 수 있어 코드 그대로 셌습니다."

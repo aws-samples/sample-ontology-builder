@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from sqlglot import exp
 
+from knoria_core.knowledge.model import Filter as MetricFilter
 from knoria_core.query.plan import compile_plan
 from knoria_core.query.plan.bound import Additivity
 from knoria_core.query.plan.check import (
@@ -485,7 +486,11 @@ def _over_refusals() -> set[str]:
                 period=JULY.model_copy(update={"end": date(2026, 7, 15)}),
             )
         ),
+        # A column the inner rows lack, refused before planning with the right form.
         _refusal(spec(measures=[outer.model_copy(update={"column": "m7"})])),
+        _refusal(spec(dimensions=[Dimension(table="dw.orders", column="user_id", label="대상")])),
+        # An inner position named on another table: the plan reads "over" alone.
+        _refusal(spec(measures=[outer.model_copy(update={"table": "dw.orders"})])),
     }
 
 
@@ -690,6 +695,21 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
             spec(measures=[Measure(metric="dw.orders.ordered", label="x")]),
             SHOP.model_copy(
                 update={"metrics": [SHOP.metrics[0].model_copy(update={"status": "invalid"})]}
+            ),
+        ),
+        # A metric counting only the rows its table's rule leaves out (test_rule_only).
+        _refusal(
+            spec(measures=[Measure(metric="dw.orders.ordered", label="x")]),
+            SHOP.model_copy(
+                update={
+                    "metrics": [
+                        SHOP.metrics[0].model_copy(
+                            update={
+                                "filters": [MetricFilter(column="status", op="=", value="CANCEL")]
+                            }
+                        )
+                    ]
+                }
             ),
         ),
         # A ratio whose denominator the knowledge does not hold (test_denominator_missing).
