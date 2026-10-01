@@ -581,9 +581,11 @@ def _zero(value: str | None) -> bool:
 
 
 def constant_figure(rows: list[list[str | None]], spec: QuerySpec) -> tuple[str, str] | None:
-    """(the label, the value) of a figure the same in every one of five or more groups
-    while another figure of the answer varies; None otherwise. A single figure all 0 is
-    left alone: nothing having happened is an answer."""
+    """(the label, the value) of a figure of rows of its own (a window, conditions, rows
+    elsewhere) that is 0 or empty in every one of five or more groups while another
+    figure of the answer varies; None otherwise. Its own selection is what can tell no
+    rows apart; a figure 1 in each of fine groups, or a single figure all 0 (nothing
+    happened), is an answer, left alone."""
     width = len(spec.measures)
     if width < 2 or len(rows) < 5:
         return None
@@ -591,8 +593,11 @@ def constant_figure(rows: list[list[str | None]], spec: QuerySpec) -> tuple[str,
     if not any(len(c) > 1 for c in columns):
         return None
     for i, values in enumerate(columns):
-        if len(values) == 1:
-            return spec.measures[i].label, str(next(iter(values)))
+        m = spec.measures[i]
+        own = m.derive is None and bool(m.window or m.filters or m.rows_in)
+        nothing = values <= {None, "0", "0.0"}
+        if own and len(values) == 1 and nothing:
+            return m.label, str(next(iter(values)))
     return None
 
 
