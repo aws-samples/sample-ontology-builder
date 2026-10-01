@@ -350,11 +350,15 @@ def _agg(
     axis: GrainKey | None,
     *,
     shown: bool = True,
+    rows_kept: bool = False,
 ) -> AggMeasure:
     source = frozenset({m.source})
     empty = _empty(m, spec.period, keys, axis)
     presence = tuple(semi_join(spec, r, "measure", m.label, keys) for r in m.rows_in)
-    own = m.filters if _alone(spec) else (*m.metric_filters, *m.filters)
+    if rows_kept:
+        own: tuple[BoundPredicate, ...] = ()  # its conditions keep the rows read (part)
+    else:
+        own = m.filters if _alone(spec) else (*m.metric_filters, *m.filters)
     window = in_window(spec, m.window) if m.window is not None else None
     elapsed = _elapsed(spec, m.between, m.source) if m.between is not None else None
     if m.gap is not None:
@@ -551,7 +555,16 @@ def _inner_part(inner: BoundSpec) -> Project:
         or any(d.fill for d in inner.dimensions)
     ):
         raise Unsupported("plan.unplanned", field="over")
-    shown, _ = part(inner)
+    # Its rows are the subjects of the statistic over them: those its figure counts, its
+    # conditions a row filter (post.prefilter_keeps_groups, inner). Several figures each
+    # of their own rows would need a disjunction: not planned yet.
+    conditioned = [m for m in inner.measures if m.filters or m.metric_filters]
+    if conditioned and (
+        len(inner.measures) > 1
+        or any(m.rows_in or m.window or m.divided_by or m.gap for m in inner.measures)
+    ):
+        raise Unsupported("plan.unplanned", field=f"{conditioned[0].source}.filters")
+    shown, _ = part(inner, inner=True)
     return shown
 
 
@@ -653,9 +666,10 @@ def _elapsed(spec: BoundSpec, b: BoundBetween, source: SpecPath) -> Elapsed:
     )
 
 
-def part(spec: BoundSpec) -> tuple[Project, list[GrainKey]]:
+def part(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list[GrainKey]]:
     """The measures aggregated by the grain over the spec's period, typed: every figure
-    made after aggregating is made from this."""
+    made after aggregating is made from this. `inner`: an inner query's (over), whose
+    one figure's conditions keep the rows read (_inner_part)."""
     if (by_partitions := _ranged_by_partitions(spec)) is not None:
         raise Unsupported("plan.unplanned", field=f"{by_partitions.source}.filters")
     keys = grain_keys(spec)
@@ -682,6 +696,12 @@ def part(spec: BoundSpec) -> tuple[Project, list[GrainKey]]:
                 )
     if gap is not None:
         plan, partition_period = _gaps(spec, plan, keys, gap, times)
+    elif inner and len(spec.measures) == 1:
+        alone = spec.measures[0]
+        for predicate in (*alone.metric_filters, *alone.filters):
+            plan = Filter(
+                input=plan, predicate=predicate, scope="row", source=frozenset({alone.source})
+            )
     elif _alone(spec):
         alone = spec.measures[0]
         for predicate in alone.metric_filters:
@@ -703,7 +723,8 @@ def part(spec: BoundSpec) -> tuple[Project, list[GrainKey]]:
         )
     for m in spec.measures:
         name = spec.output_of(m)
-        measures.append(_agg(name, m, spec, apart, days, keys, axis))
+        kept = inner and len(spec.measures) == 1 and gap is None
+        measures.append(_agg(name, m, spec, apart, days, keys, axis, rows_kept=kept))
         value: str | Ratio = name
         if m.divided_by is not None:
             below = f"{name}_below"

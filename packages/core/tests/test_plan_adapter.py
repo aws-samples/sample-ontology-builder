@@ -62,6 +62,8 @@ M1_SCOPE = frozenset(
         "semantics::test_a_group_a_figure_s_own_condition_counts_none_of_is_a_row_of_0[0]",
         "semantics::test_a_published_metric_s_filters_asked_alone_leave_no_group_out_of_a_breakdown[0]",
         "semantics::test_a_calendar_alone_keeps_its_edge_buckets_at_0_when_the_filter_is_read_as_rows[0]",
+        "semantics::test_a_statistic_over_an_inner_query_counts_the_subjects_its_figure_counts_and_says_so[0]",
+        "semantics::test_figures_across_tables_by_month_keep_a_month_their_rows_bound_when_a_filter_empties_it[0]",
         "semantics::test_a_breakdown_through_a_parent_counts_each_row_once[0]",
         "semantics::test_a_count_on_a_table_of_several_dates_is_asked_which_date_unless_it_is_said[0]",
         "semantics::test_a_name_through_a_composite_key_never_splits_one_code_into_groups[0]",

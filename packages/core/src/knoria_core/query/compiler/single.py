@@ -129,9 +129,12 @@ class OneTable:
         part: bool = False,
         divided: set[int] | None = None,
         question: QuerySpec | None = None,
+        inner: bool = False,
     ) -> None:
         self.snapshot = snapshot
         self.spec = spec
+        # An inner query's rows (over): the subjects its figures count.
+        self.inner = inner
         # The question this part is of, its breakdown as asked (a part reads it along its
         # own columns).
         self.question = question or spec
@@ -712,7 +715,9 @@ class OneTable:
         # Imported here: post.py builds on this module.
         from knoria_core.query.compiler.post import prefilter_keeps_groups
 
-        return prefilter_keeps_groups(self.snapshot, self.spec)
+        # The question's calendar, not this part's: a part of figures across tables reads
+        # the rows the whole question's calendar may be bounded by.
+        return prefilter_keeps_groups(self.snapshot, self.question, inner=self.inner)
 
     def _partition_conditions(
         self, metric: MetricKnowledge | None, measure: Measure

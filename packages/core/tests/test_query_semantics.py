@@ -1633,3 +1633,72 @@ def test_a_calendar_alone_keeps_its_edge_buckets_at_0_when_the_filter_is_read_as
     assert not prefilter_keeps_groups(
         knowing, alone.model_copy(update={"dimensions": [BY_MONTH, PAY_BY_PLATFORM]})
     )
+
+
+def test_a_statistic_over_an_inner_query_counts_the_subjects_its_figure_counts_and_says_so():
+    """An inner query's rows are not shown: they are the subjects of the statistic over
+    them (ruled 2026-10-01). A subject none of whose rows the inner figure's filter keeps
+    is not one (it would silently halve a median), and the answer says whom it counts."""
+    from knoria_core.query.spec import InnerQuery
+
+    large = MetricKnowledge(
+        id="dw.pay.large",
+        name="large",
+        label="큰 결제",
+        table="dw.pay",
+        aggregation="sum",
+        target_column="amt",
+        time_column="paid_on",
+        filters=[Filter(column="amt", op=">=", value="100")],
+    )
+    knowing = snapshot([PAY], metrics=[*PAY_METRICS, large])
+    each = InnerQuery(
+        measures=[Measure(metric="dw.pay.large", label="결제자별 큰 결제")],
+        dimensions=[Dimension(table="dw.pay", column="guid", label="결제자")],
+        period=FEB_TO_APR,
+    )
+    spec = QuerySpec(
+        answerable=True,
+        over=each,
+        measures=[
+            Measure(table="over", aggregation="count", label="결제자 수"),
+            Measure(table="over", column="m0", aggregation="median", label="중앙값"),
+        ],
+    )
+    # u1 paid 100 and 300 (400); u2 paid 30 alone, none of it 100 or more: not a subject.
+    assert run(knowing, spec, MONTHLY) == [(1, 400.0)]
+    said = [n.text for n in compile_spec(knowing, spec).notes]
+    assert "대상은 결제자별 큰 결제이(가) 있는 결제자만입니다." in said
+
+
+def test_figures_across_tables_by_month_keep_a_month_their_rows_bound_when_a_filter_empties_it():
+    """The prefilter is the question's (prefilter_keeps_groups over the whole spec): with
+    one table's cover not measured, the calendar is bounded by both tables' rows, so a
+    part's filter must not take a month out of them (found by the oracle, seed 250)."""
+    dated = PURCHASES.model_copy(
+        update={
+            "temporal_partition_keys": ["paid_on"],
+            "earliest_partition": {"paid_on": "2026-06-01"},
+            "latest_partition": {"paid_on": "2026-08-31"},
+        }
+    )
+    market = MARKET.model_copy(update={"tables": [dated, CAMPAIGNS]})
+    rows = {
+        **MARKET_ROWS,
+        "g.purchases": [*MARKET_ROWS["g.purchases"], ("ads", date(2026, 6, 15), 5.0)],
+    }
+    large = Measure(
+        metric="g.purchases.revenue",
+        label="큰 매출",
+        filters=[Condition(table="g.purchases", column="amount", op=">=", value="20")],
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[large, Measure(metric="g.campaigns.spend", label="광고비")],
+        dimensions=[
+            Dimension(table="g.purchases", column="paid_on", label="월", time_grain="month")
+        ],
+    )
+    got = {m: revenue for m, revenue, _ in run(market, spec, rows)}
+    # June holds only a payment of 5: not 20 or more, and still a month of the calendar.
+    assert got == {date(2026, 6, 1): 0.0, date(2026, 7, 1): 30.0, date(2026, 8, 1): 0.0}

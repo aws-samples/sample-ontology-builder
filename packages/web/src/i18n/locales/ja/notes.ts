@@ -139,7 +139,10 @@ export default {
   },
   top: { per_group: '{{dimension}}ごとに{{measure}}の上位{{n}}件だけを残しました。' },
   compare: { kept: '{{measure}} {{op}} {{other}}の場合だけを残しました。' },
-  over: { twice: 'まず{{by}}ごとに{{measures}}を求め、その値を再び集計しました。' },
+  over: {
+    twice: 'まず{{by}}ごとに{{measures}}を求め、その値を再び集計しました。',
+    population: '対象は{{measures}}がある{{by}}のみです。',
+  },
   funnel: {
     steps:
       '{{tables}}で対象ごとに各ステップを最初に行った時を見て、前のステップの後に行ったものだけを到達として数えました。',
