@@ -69,7 +69,7 @@ from knoria_core.query.plan.bound import (
     TimedMeasure,
     TimelessMeasure,
 )
-from knoria_core.query.plan.errors import ResolveError, Unsupported
+from knoria_core.query.plan.errors import PlanRefusal, ResolveError, Unsupported
 from knoria_core.query.plan.periods import (
     bucket_start,
     check_quote,
@@ -89,6 +89,7 @@ from knoria_core.query.spec import (
     RowsIn,
     Window,
 )
+from knoria_core.query.subjects import Untied, counted_columns, tie
 
 # The fields a QuerySpec carries about its answer, not what it computes: no plan node
 # consumes them (I1 leaves them out).
@@ -665,9 +666,19 @@ def _measure(
             raise ResolveError("between.metric", measure=m.label)
         if column is not None:
             raise ResolveError("between.column", measure=m.label)
-        between = _between(snapshot, table.id, m.between)
+        between = _between(
+            snapshot, table.id, m.between, frozenset(counted_columns(snapshot, spec, table.id))
+        )
     window = (
-        _window(snapshot, table.id, m.window, f"{source}.window") if m.window is not None else None
+        _window(
+            snapshot,
+            table.id,
+            m.window,
+            f"{source}.window",
+            frozenset(counted_columns(snapshot, spec, table.id)),
+        )
+        if m.window is not None
+        else None
     )
     target = bound_column(table, column) if column else None
     if agg in NUMBER_AGGREGATIONS and target is not None and not is_number(target.type):
@@ -1027,7 +1038,10 @@ def _one(
         rows_in(snapshot, spec, base, r, f"rows_in[{i}]", reading)
         for i, r in enumerate(spec.rows_in)
     )
-    windows = tuple(_window(snapshot, base, w, f"windows[{i}]") for i, w in enumerate(spec.windows))
+    named = frozenset(counted_columns(snapshot, spec, base))
+    windows = tuple(
+        _window(snapshot, base, w, f"windows[{i}]", named) for i, w in enumerate(spec.windows)
+    )
     asked = [(p.other.id, p.subject.id, p.filters, p.later, p.span, p.present) for p in presences]
     if any((*a[:5], not a[5]) in asked for a in asked):
         raise ResolveError("rows_in.opposite")
@@ -1309,24 +1323,30 @@ def _joins_n1(snapshot: KnowledgeSnapshot, child: str) -> list[JoinKnowledge]:
     ]
 
 
-def _subject_of(snapshot: KnowledgeSnapshot, counted: str, other: str) -> str:
-    """The subject both tables' rows point at: their one common N:1 parent, or one of the
-    two when the other points at it (the other table's rows of the counted rows' own)."""
-    mine = {j.parent_table for j in _joins_n1(snapshot, counted)}
-    theirs = {j.parent_table for j in _joins_n1(snapshot, other)}
-    if counted == other:
-        candidates = mine
-    else:
-        candidates = mine & theirs
-        if counted in theirs:
-            candidates |= {counted}
-        if other in mine:
-            candidates |= {other}
-    if len(candidates) != 1:
+def _subject_of(
+    snapshot: KnowledgeSnapshot, counted: str, other: str, named: frozenset[str] = frozenset()
+) -> str:
+    """The subject the counted rows and the other table's rows share, as every compiler
+    decides it (query/subjects.py): the one the counted columns `named` name, else the
+    nearest by join path; two equally near, or none, are refused."""
+
+    def distance(start: str, goal: str) -> int | None:
+        if start == goal:
+            return 0
+        try:
+            return len(join_path(snapshot, start, goal))
+        except PlanRefusal:
+            return None
+
+    try:
+        found = tie(snapshot, counted, other, None, set(named), "행이 있는지 볼", distance)
+    except Untied as error:
         raise ResolveError(
-            "rows_in.subject", table=other, candidates=", ".join(sorted(candidates)) or "-"
-        )
-    return next(iter(candidates))
+            "rows_in.subject", table=other, candidates=", ".join(error.entities) or "-"
+        ) from error
+    if found is None:
+        raise ResolveError("rows_in.subject", table=other, candidates="-")
+    return found.entity
 
 
 def _tied(
@@ -1396,7 +1416,8 @@ def rows_in(
         if c.table != other.id:
             raise ResolveError("rows_in.filter_table", table=c.table, other=other.id)
     subject = _table(snapshot, r.subject) if r.subject else None
-    subject_id = subject.id if subject else _subject_of(snapshot, counted, other.id)
+    named = frozenset(counted_columns(snapshot, spec, counted))
+    subject_id = subject.id if subject else _subject_of(snapshot, counted, other.id, named)
     if counted == subject_id and other.id == subject_id:
         raise ResolveError("rows_in.tie", table=other.id, subject=subject_id)
     if counted == subject_id:
@@ -1452,6 +1473,7 @@ def _point(
     default: Literal["earliest", "latest"],
     moment: bool,
     source: SpecPath,
+    named: frozenset[str] = frozenset(),
 ) -> BoundPoint:
     """A date of each counted row (정의 표 point.pick): the column it reaches N:1 when
     nothing is picked or kept, else the earliest (latest) among the other table's rows of
@@ -1465,7 +1487,9 @@ def _point(
         if not _reaches(snapshot, table.id, c.table):
             raise ResolveError("point.filter_table", table=table.id, other=c.table)
     try:
-        subject_id = _table(snapshot, per).id if per else _subject_of(snapshot, counted, table.id)
+        subject_id = (
+            _table(snapshot, per).id if per else _subject_of(snapshot, counted, table.id, named)
+        )
         if counted == subject_id and table.id == subject_id:
             raise ResolveError("rows_in.tie", table=table.id, subject=subject_id)
         if counted == subject_id:
@@ -1494,7 +1518,9 @@ def _point(
     return BoundPoint(bound_column(table, column), moment, pick or default, rows)
 
 
-def _between(snapshot: KnowledgeSnapshot, counted: str, b: Between) -> BoundBetween:
+def _between(
+    snapshot: KnowledgeSnapshot, counted: str, b: Between, named: frozenset[str] = frozenset()
+) -> BoundBetween:
     """정의 표 between: its two dates picked earliest by default."""
     moment = b.unit != "day"
     start, end = (
@@ -1508,13 +1534,20 @@ def _between(snapshot: KnowledgeSnapshot, counted: str, b: Between) -> BoundBetw
             "earliest",
             moment,
             f"between.{side}",
+            named,
         )
         for side, p in (("start", b.start), ("end", b.end))
     )
     return BoundBetween(start, end, b.unit)
 
 
-def _window(snapshot: KnowledgeSnapshot, counted: str, w: Window, source: SpecPath) -> BoundWindow:
+def _window(
+    snapshot: KnowledgeSnapshot,
+    counted: str,
+    w: Window,
+    source: SpecPath,
+    named: frozenset[str] = frozenset(),
+) -> BoundWindow:
     """정의 표 window: the row's own date reached N:1, its anchor picked latest by
     default."""
     if not _reaches(snapshot, counted, w.column.table):
@@ -1530,6 +1563,7 @@ def _window(snapshot: KnowledgeSnapshot, counted: str, w: Window, source: SpecPa
         "latest",
         False,
         f"{source}.anchor",
+        named,
     )
     return BoundWindow(source, own, anchor, w.start_days, w.end_days)
 

@@ -31,6 +31,7 @@ from oracle.generator import (
     ranged_example,
     shaped_example,
     targeted_example,
+    two_subjects_example,
     typed_example,
 )
 
@@ -70,7 +71,12 @@ OWN_FIELDS: dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...]]]] = {
     "gap": {"gap.by": (TIMES, ("order",))},
     "between": {"between.start": (TIMES, ("outer",)), "between.end": (TIMES, ("outer",))},
     "window": {"window.column": (TIMES, ("filter",)), "window.anchor": (TIMES, ("filter",))},
-    "rows_in": {"rows_in.date": (TIMES, ("filter",))},
+    "rows_in": {
+        "rows_in.date": (TIMES, ("filter",)),
+        # Who a row elsewhere belongs to when it points at two: named by the counted
+        # columns, or two equally near (refused).
+        "rows_in.choice": (("named", "tied"), ("filter",)),
+    },
     "funnel": {"funnel.time": (TIMES, ("order",))},
 }
 # Shapes of no measure or breakdown of their own (a funnel counts its steps' subjects).
@@ -229,12 +235,38 @@ def _fields(
         conditions += r.filters
         if r.date:
             yield "rows_in.date", scope.kind(r.table, r.date), "filter"
+        choice = _choice(scope.snapshot, spec, r)
+        if choice:
+            yield "rows_in.choice", choice, "filter"
     period = getattr(spec, "period", None)
     if period is not None and period.column is not None:
         yield "period", scope.kind(period.column.table, period.column.column), "filter"
     for c in conditions:
         name, kind = _condition(scope, c)
         yield name, kind, "filter"
+
+
+def _choice(snapshot: KnowledgeSnapshot, spec, r) -> str:
+    """ "named" or "tied" when the other table's rows point at two or more subjects the
+    counted rows reach and none is stated; "" otherwise."""
+    measures = getattr(spec, "measures", [])
+    counted = next((m.table for m in measures if m.table and m.table != "over"), None)
+    if r.subject or counted is None or counted == r.table:
+        return ""
+    theirs = {j.parent_table for j in snapshot.joins if j.child_table == r.table}
+    mine = {j.parent_table for j in snapshot.joins if j.child_table == counted}
+    if len(theirs & mine) < 2:
+        return ""
+    named = {
+        j.parent_table
+        for j in snapshot.joins
+        if j.child_table == counted
+        and any(
+            c in {m.column for m in measures} | {d.column for d in getattr(spec, "dimensions", [])}
+            for c, _ in j.pairs
+        )
+    }
+    return "named" if len(named & theirs) == 1 else "tied"
 
 
 def _window(scope: _Scope, w) -> Iterator[tuple[str, str | None, str]]:
@@ -369,6 +401,8 @@ DRAWS: list[tuple[str, Callable[[Chooser], Example]]] = [
     ("first_value_over", first_value_over_example),
     *((f"shaped.{k}", lambda c, k=k: shaped_example(c, k)) for k in FIGURE_SHAPES),
     *(("typed", typed_example) for _ in range(20)),
+    ("two_subjects", two_subjects_example),
+    ("two_subjects", two_subjects_example),
 ]
 
 

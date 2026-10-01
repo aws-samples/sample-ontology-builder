@@ -71,6 +71,7 @@ from knoria_core.query.compiler.result import Compiled, CompileError, Point
 from knoria_core.query.compiler.rows import Rows
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Between, Condition, Dimension, Gap, Measure, QuerySpec, Window
+from knoria_core.query.subjects import counted_columns
 from knoria_core.sqltree import (
     Names,
     aliased,
@@ -184,17 +185,7 @@ class OneTable:
         # The dates picked among another table's rows, each with its check (Point).
         self.points: list[Point] = []
         # The columns the figures count: what "players with no purchase" is about.
-        self.counted = {d.column for d in spec.dimensions if d.table == base_id and d.column} | {
-            column
-            for measure in spec.measures
-            if (
-                column := (
-                    measure.column
-                    if measure.metric is None
-                    else (m.target_column if (m := metric_of(snapshot, measure)) else None)
-                )
-            )
-        }
+        self.counted = counted_columns(snapshot, spec, base_id)
 
     # 1. rows beside each counted row -------------------------------------------------
 

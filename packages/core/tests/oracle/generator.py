@@ -1516,7 +1516,9 @@ def targeted_example(c: Chooser, *targets: tuple[str, str, str, str]) -> Example
     """A draw aimed at cells of one shape (oracle/coverage.py): a draw of the shape, in a
     world whose purchases hold the first cell's type, with each cell's field of its type
     added where it is read."""
-    shape, _, kind, _ = targets[0]
+    shape, field, kind, _ = targets[0]
+    if field == "rows_in.choice":
+        return two_subjects_example(c, kind)
     form = {"timestamp": "timestamp", "date": "date"}.get(kind)
     if kind == "text_date":
         form = c.pick(["iso", "compact"])
@@ -1671,3 +1673,59 @@ def _aim(
     elif name == "top" and spec.dimensions and spec.measures:
         spec = _typed_order(c, spec, feats)
     return spec
+
+
+def two_subject_world(c: Chooser) -> World:
+    """`typed_world`, then a game of each purchase and login: their rows point at two
+    subjects, a player and a game (who a row elsewhere belongs to is then a choice)."""
+    w = typed_world(c)
+    games = _table(
+        "o.games",
+        [_col("game_id", "string", "identifier"), _col("genre", "string", "code")],
+        role="dimension",
+        key_columns=["game_id"],
+        key_verified=True,
+    )
+    game = _col("game_id", "string", "identifier")
+    tables = [
+        t.model_copy(update={"columns": [*t.columns, game]}) if t.id in (PAY, LOGINS) else t
+        for t in w.snapshot.tables
+    ]
+    joins = [
+        *w.snapshot.joins,
+        _join(PAY, "o.games", [("game_id", "game_id")], True),
+        _join(LOGINS, "o.games", [("game_id", "game_id")], True),
+    ]
+    for table in (PAY, LOGINS):
+        w.rows[table] = [(*r, c.pick(["g1", "g2"])) for r in w.rows[table]]
+    w.rows["o.games"] = [("g1", "rpg"), ("g2", "fps")]
+    w.snapshot = w.snapshot.model_copy(update={"tables": [*tables, games], "joins": joins})
+    w.features.add("two_subjects")
+    return w
+
+
+def two_subjects_example(c: Chooser, choice: str | None = None) -> Example:
+    """Purchases of players (or games) with logins, or without: a player, a game or the
+    rows counted name the subject, or two are equally near (refused, never chosen)."""
+    w = two_subject_world(c)
+    feats = set(w.features) | {"shape.rows_in", "rows_in.two_subjects"}
+    named = [
+        Measure(table=PAY, aggregation="count_distinct", column="player_id", label="n"),
+        Measure(table=PAY, aggregation="count_distinct", column="game_id", label="n"),
+    ]
+    tied = [
+        Measure(table=PAY, aggregation="count", label="n"),
+        Measure(table=PAY, aggregation="sum", column="amt", label="n"),
+    ]
+    counted = c.pick({"named": named, "tied": tied}.get(choice or "", named + tied))
+    ri = RowsIn(table=LOGINS, present=c.chance(0.6), within=c.pick(["question", "ever"]))
+    spec: dict[str, Any] = {"measures": [counted], "rows_in": [ri]}
+    if c.chance(0.4):
+        # A breakdown by the game names it too: kept out of a tied draw.
+        breakdowns = [Dimension(table=PAY, column="platform", label="플랫폼")]
+        if choice != "tied":
+            breakdowns.append(Dimension(table=PAY, column="game_id", label="게임"))
+        spec["dimensions"] = [c.pick(breakdowns)]
+    if c.chance(0.5):
+        spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    return Example(w, QuerySpec(answerable=True, **spec), feats)
