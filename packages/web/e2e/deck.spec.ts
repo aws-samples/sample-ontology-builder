@@ -283,3 +283,76 @@ test("a source's tables are explored and asked from, the question going to the c
   expect((await sent).postDataJSON().question).toBe('지난달 Channel별 Revenue');
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
+
+test('a document open beside the list has one close, its own, and the window gets its close back after', async ({
+  page,
+}) => {
+  const doc = {
+    id: 'd1',
+    project_id: id,
+    name: 'glossary.md',
+    media_type: 'text/markdown',
+    size: 141,
+    uploaded_by: 'u1',
+    uploaded_at: '2026-10-01T00:12:00Z',
+    status: 'analyzed',
+    stage: 'done',
+    segments: 1,
+    extracted: 1,
+    analysis_version: 1,
+    error: '',
+    summary: 'A glossary',
+    concepts: {},
+  };
+  const section = { index: 0, kind: 'section', page: null, start_s: null, end_s: null };
+  const at = (path: string) => `**/api/projects/${id}/documents${path}`;
+  await page.route(at(''), (r) => r.fulfill({ json: { documents: [doc] } }));
+  await page.route(at('/d1'), (r) => r.fulfill({ json: doc }));
+  await page.route(at('/d1/segments**'), (r) =>
+    r.fulfill({
+      json: {
+        segments: [
+          { ...section, title: 'Glossary', text: 'Order: a row.', blocks: [], image_key: null },
+        ],
+        total: 1,
+      },
+    }),
+  );
+  await page.route(at('/d1/outline'), (r) =>
+    r.fulfill({
+      json: {
+        document_id: 'd1',
+        analysis_version: 1,
+        items: [{ ...section, title: 'Glossary', has_image: false, summary: '', evidence: 0 }],
+      },
+    }),
+  );
+  await page.route(at('/d1/analysis'), (r) =>
+    r.fulfill({
+      json: {
+        document_id: 'd1',
+        version: 1,
+        created_at: '',
+        model: 'claude',
+        prompt_version: 'p',
+        knowledge_version: 12,
+        summary: 'A glossary',
+        entities: [],
+        relations: [],
+        statements: [],
+        class_proposals: [],
+        relation_proposals: [],
+        rejected: [],
+      },
+    }),
+  );
+  await page.goto(`/projects/${id}?open=documents`);
+  const window = page.getByRole('dialog');
+  await window.getByText('glossary.md').first().click();
+  const closes = window.getByRole('button', { name: /닫기/ });
+  await expect(closes).toHaveCount(1);
+  await expect(closes).toHaveAccessibleName('문서 닫기');
+  await closes.click();
+  await expect(window.getByRole('button', { name: /닫기/ })).toHaveCount(1);
+  await expect(window.getByRole('button', { name: /닫기/ })).not.toHaveAccessibleName('문서 닫기');
+});
