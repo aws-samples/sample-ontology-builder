@@ -3147,3 +3147,20 @@ def test_an_answer_out_of_shape_is_said_by_its_fields_not_its_values():
         assert "measures" in str(error) and "secret" not in str(error)
     else:
         raise AssertionError("an answer out of shape is an IntentError")
+
+
+def test_the_reader_is_told_which_ranked_rows_an_answer_keeps_never_left_to_read_limit():
+    """The reader judged "OFFSET 2 LIMIT 5" as ranks 3 to 5 (LIMIT counted before the
+    offset): the read says the ranks the answer keeps, from the rule that cuts them, and
+    the reader is told LIMIT counts the rows after OFFSET."""
+    from knoria_core.query.review import SYSTEM, read_of
+
+    def shown(**update):
+        return read_of(by_country().model_copy(update=update), SNAPSHOT).get("shown")
+
+    assert shown(top=Top(n=3), offset=2) == "매출 높은 순 3~5위"
+    assert shown(top=Top(n=5)) == "매출 높은 순 1~5위"
+    assert shown(top=Top(n=1, lowest=True)) == "매출 낮은 순 1위"
+    assert shown(offset=1) == "매출 높은 순 2위부터"
+    assert shown() is None
+    assert "LIMIT counts the rows after OFFSET" in SYSTEM and "shown" in SYSTEM
