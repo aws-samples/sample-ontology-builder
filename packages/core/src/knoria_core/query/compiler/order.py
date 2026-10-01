@@ -25,6 +25,20 @@ def newest_kept(query: exp.Expression) -> bool:
     return bool(query.meta.get(_NEWEST))
 
 
+def ranks_shown(spec: QuerySpec) -> str | None:
+    """The ranked rows `finished` keeps, in words ("매출 높은 순 3~5위"): what a reader
+    judges against the question, never the LIMIT and OFFSET it is written in. None: no
+    rows are cut by rank."""
+    if not (spec.top or spec.offset) or not spec.measures:
+        return None
+    by = f"{spec.measures[0].label} {'낮은' if spec.order == 'asc' else '높은'} 순"
+    first = spec.offset + 1
+    if spec.top is None:
+        return f"{by} {first}위부터"
+    last = spec.offset + spec.top.n
+    return f"{by} {first}위" if first == last else f"{by} {first}~{last}위"
+
+
 def finished(
     query: exp.Select,
     spec: QuerySpec,

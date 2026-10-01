@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from knoria_core.bedrock import tokens_of
 from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.query.compiler.order import ranks_shown
 from knoria_core.query.spec import QuerySpec
 from knoria_core.query.tooluse import decoded
 from knoria_core.untrusted import BLOCK
@@ -46,10 +47,13 @@ not answer. Rows the knowledge's own rules leave out (excluded rows) are not a
 difference, and a measure that names a published metric computes it as the project
 defined it: do not doubt the column or filters it uses. Do not judge the data's values,
 naming, rounding, ordering or style; a reasonable reading of an open question answers
-it. Output names like d0, d1, m0 are only positions (d for the breakdown, m for the
-figures) and are named again from an inner query to the one over it: a renamed alias is
-no mistake. When your own reading finds the result computes what was asked, it answers;
-when unsure, it answers.
+it. When rows are cut by rank, `read_as.shown` says which ranked rows the answer keeps
+("매출 높은 순 3~5위": by the first figure, highest first); judge those against the
+question. In the SQL, LIMIT counts the rows after OFFSET: OFFSET 2 LIMIT 3 keeps ranks 3
+to 5, and OFFSET 2 LIMIT 5 keeps ranks 3 to 7. Output names like d0, d1, m0 are only
+positions (d for the breakdown, m for the figures) and are named again from an inner
+query to the one over it: a renamed alias is no mistake. When your own reading finds the
+result computes what was asked, it answers; when unsure, it answers.
 """
 
 
@@ -81,6 +85,8 @@ def read_of(spec: QuerySpec, snapshot: KnowledgeSnapshot) -> dict[str, Any]:
         exclude_defaults=True,
         exclude={"answerable", "used_terms", "assumed_terms", "clarify", "unsupported"},
     )
+    if shown := ranks_shown(spec):
+        read["shown"] = shown
     metrics = {m.id: m for m in snapshot.metrics}
     named = [
         metrics[i]
