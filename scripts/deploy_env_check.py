@@ -3,8 +3,10 @@
 The app stack reads local.env at synth time (packages/infra/src/main.ts): the customer
 roles trusted before the External ID check, and whether Ontop is wired in. A deploy from
 a tree without local.env, or with it cut short, would take those away from the running
-app: a customer project loses its access. This compares local.env (as mise loads it) with
-the deployed worker's environment and prints only whether each is there, never a value.
+app: a customer project loses its access. A plan shape this tree does not name would stop
+every question at the worker's settings: refused, whatever is allowed. This compares
+local.env (as mise loads it) with the deployed worker's environment and prints only whether
+each is there, never a value but the plan's shape names.
 With no AWS profile (the machine's ~/.config/knoria/aws.env) it refuses before asking AWS.
 
     uv run python scripts/deploy_env_check.py
@@ -34,6 +36,44 @@ def _pairs(value: str) -> set[str]:
     return {p.strip() for p in value.split(",") if p.strip()}
 
 
+def _plan(deployed: dict[str, str]) -> tuple[str, list[str]]:
+    """The plan compiler beside phase 1 (plan/shadow.py), said: its shadow, and the shapes
+    it answers by name. Why the deploy cannot go (a shape this tree does not know), and
+    what it would drop: the plan turned off altogether stops the shadow lines a shape's
+    switch is decided on. Taking a shape out of local.env is how it is reverted."""
+    from knoria_core.query.plan.shadow import named_shapes
+
+    def plan_of(env: dict[str, str] | os._Environ[str]) -> tuple[bool, frozenset[str]]:
+        return env.get("KNORIA_PLAN_SHADOW", "") not in ("", "0"), named_shapes(
+            env.get("KNORIA_PLAN_SHAPES", "")
+        )
+
+    try:
+        shadow_now, shapes_now = plan_of(os.environ)
+    except ValueError as error:
+        return f"KNORIA_PLAN_SHAPES in local.env: {error}", []
+    try:
+        shadow_was, shapes_was = plan_of(deployed)
+    except ValueError:  # one this tree no longer names: said as it is
+        shadow_was = deployed.get("KNORIA_PLAN_SHADOW", "") not in ("", "0")
+        shapes_was = frozenset(s.strip() for s in deployed["KNORIA_PLAN_SHAPES"].split(","))
+    on = {True: "on", False: "off"}
+    print(f"KNORIA_PLAN_SHADOW: deployed {on[shadow_was]}, local.env {on[shadow_now]}")
+    turned = [
+        f"{how} {', '.join(sorted(these))}"
+        for how, these in (("on", shapes_now - shapes_was), ("off", shapes_was - shapes_now))
+        if these
+    ]
+    print(
+        f"KNORIA_PLAN_SHAPES: deployed {', '.join(sorted(shapes_was)) or '-'},"
+        f" local.env {', '.join(sorted(shapes_now)) or '-'}"
+        + (f" (switches {'; '.join(turned)})" if turned else "")
+    )
+    if (shadow_was or shapes_was) and not (shadow_now or shapes_now):
+        return "", ["the plan compiler is on in the deployed app but local.env turns it off"]
+    return "", []
+
+
 def main() -> int:
     if not os.environ.get("AWS_PROFILE"):
         print("deploy-env: AWS_PROFILE is not set (~/.config/knoria/aws.env, read by mise.toml)")
@@ -51,12 +91,13 @@ def main() -> int:
     print(f"ontop: deployed {on[ontop_deployed]}, local.env {on[ontop_local]}")
     if ontop_deployed and not ontop_local:
         problems.append("Ontop is wired into the deployed app but local.env does not turn it on")
-    # The plan compiler's shadow and switched shapes are said, not guarded: taking a shape
-    # out of local.env is how it is reverted.
-    for name in ("KNORIA_PLAN_SHADOW", "KNORIA_PLAN_SHAPES"):
-        was = deployed.get(name, "") not in ("", "0")
-        now = os.environ.get(name, "") not in ("", "0")
-        print(f"{name}: deployed {on[was]}, local.env {on[now]}")
+    refused, plan_problems = _plan(deployed)
+    if refused:
+        # The worker reads its settings before every question: a shape this tree does not
+        # name would stop them all, so no KNORIA_ALLOW_ENV_CHANGE lets it through.
+        print(f"deploy-env: {refused}")
+        return 1
+    problems += plan_problems
     # The erasure sweep's mode, said: dry_run unless local.env sets it.
     sweep = deployed.get("KNORIA_ERASE_REDRIVE", "dry_run")
     print(

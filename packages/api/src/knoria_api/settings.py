@@ -5,7 +5,7 @@ from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from knoria_core.query.engines import DEFAULT_ENGINE, ENGINES
-from knoria_core.query.plan.shadow import SHAPES, PlanUse
+from knoria_core.query.plan.shadow import PlanUse, named_shapes
 
 # The default share of a run's budget its time-semantics measurement may scan.
 SEMANTICS_BUDGET_SHARE = 0.25
@@ -109,14 +109,7 @@ class Settings(BaseSettings):
     @field_validator("plan_shapes", mode="before")
     @classmethod
     def _known_shapes(cls, value: object) -> object:
-        if not isinstance(value, str):
-            return value
-        shapes = frozenset(s.strip() for s in value.split(",") if s.strip())
-        unknown = shapes - SHAPES
-        if unknown:
-            known = ", ".join(sorted(SHAPES))
-            raise ValueError(f"unknown plan shapes {sorted(unknown)}; known: {known}")
-        return shapes
+        return named_shapes(value) if isinstance(value, str) else value
 
     @property
     def plan(self) -> PlanUse:
