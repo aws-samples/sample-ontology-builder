@@ -390,6 +390,135 @@ def test_a_candidate_is_compared_with_the_active_version_with_ontop_left_out_of_
     assert "Ontop excluded" in text and "cascade    EX   1/2 ->   2/2  (+1)" in text
 
 
+def _typed(id, spec, ontop=None, passed=False):
+    """A case read by type too: `spec` and `ontop` are (match, match_v2)."""
+    from knoria_api.evaluation import CaseResult, EngineResult
+    from knoria_core.query.path import Fallthrough
+
+    return CaseResult(
+        id=id,
+        question=id,
+        tags=[],
+        gold_by="customer",
+        status="not_answerable" if passed else "answered",
+        match=spec[0],
+        match_v2=spec[1],
+        fallthrough=[Fallthrough(engine="queryspec", kind="shape", reason="x")] if passed else [],
+        ontop=None
+        if ontop is None
+        else EngineResult(status="answered", match=ontop[0], match_v2=ontop[1], answer_rows=1),
+    )
+
+
+def _typed_report(version, cases):
+    from datetime import UTC, datetime
+
+    from knoria_api.evaluation import EvaluationReport
+
+    return EvaluationReport(
+        project_id="p",
+        knowledge_version=version,
+        started_at=datetime(2026, 9, 28, tzinfo=UTC),
+        cases=cases,
+        paths=["queryspec", "ontop"],
+    )
+
+
+def test_a_comparison_judges_by_the_comparison_by_type_where_the_reports_were_read_so():
+    from knoria_api.comparison import compare_reports, render
+
+    # "a": v1 matched it in both, v2 only in the candidate. "b": the QuerySpec passed it
+    # on and Ontop answered; v1 matched it, v2 did not, in the active version's report.
+    active = _typed_report(
+        1,
+        [
+            _typed("a", (True, False), (False, False)),
+            _typed("b", (False, False), (True, False), passed=True),
+        ],
+    )
+    candidate = _typed_report(
+        2,
+        [
+            _typed("a", (True, True), (False, False)),
+            _typed("b", (False, False), (True, True), passed=True),
+        ],
+    )
+    compared = compare_reports(active, candidate)
+
+    assert compared.condition["verdict"] == "v2"
+    assert (compared.active.queryspec.matched, compared.candidate.queryspec.matched) == (0, 1)
+    assert (compared.active.ontop.matched, compared.candidate.ontop.matched) == (0, 1)
+    # The cascade judges Ontop's answer by type too: matched by v1, not by v2.
+    assert (compared.active.cascade.matched, compared.candidate.cascade.matched) == (0, 2)
+    assert {(f.id, f.path, f.candidate) for f in compared.flipped} == {
+        ("a", "queryspec", True),
+        ("a", "cascade", True),
+        ("b", "ontop", True),
+        ("b", "cascade", True),
+    }
+    assert "verdict v2" in render(compared)[0]
+
+
+def test_a_comparison_of_reports_kept_before_the_comparison_by_type_is_by_v1_and_says_so():
+    from knoria_api.comparison import compare_reports, render
+
+    paths = ["queryspec", "ontop", "direct"]
+    active = _report("p", 1, [("a", True, True, True), ("b", False, False, True, True)], paths)
+    candidate = _report("p", 2, [("a", False, True, True), ("b", False, False, True, True)], paths)
+    compared = compare_reports(active, candidate)
+
+    assert compared.condition["verdict"] == "v1"
+    assert (compared.active.queryspec.matched, compared.candidate.queryspec.matched) == (1, 0)
+    assert (compared.active.cascade.matched, compared.candidate.cascade.matched) == (2, 1)
+    assert "verdict v1" in render(compared)[0]
+
+
+def test_a_comparison_of_one_report_read_by_type_and_one_not_says_it_is_mixed():
+    from knoria_api.comparison import compare_reports, render
+
+    paths = ["queryspec", "ontop", "direct"]
+    active = _report("p", 1, [("a", True, True, True)], paths)
+    candidate = _typed_report(2, [_typed("a", (True, False), (True, True))])
+    candidate.paths = ["queryspec", "ontop"]
+    compared = compare_reports(active, candidate)
+
+    assert compared.condition["paths"] == ["queryspec", "ontop"]
+    assert compared.condition["verdict"] == "mixed"
+    assert (compared.active.queryspec.matched, compared.candidate.queryspec.matched) == (1, 0)
+    assert "judged by v1" in "\n".join(render(compared))
+
+
+def test_the_cascade_judges_by_v1_unless_asked_to_judge_by_type():
+    from knoria_api.evaluation import cascade, verdict
+
+    passed = _typed("b", (False, False), (True, False), passed=True)
+    engines = {"ontop": passed.ontop}
+    assert cascade(passed.status, passed.match, passed.fallthrough, engines) == (
+        "ontop",
+        True,
+        True,
+    )
+    assert cascade(passed.status, verdict(passed), passed.fallthrough, engines, judged=verdict) == (
+        "ontop",
+        False,
+        True,
+    )
+
+
+def test_an_evaluation_reports_its_cascade_by_type_from_what_its_cases_kept():
+    report = _typed_report(
+        1,
+        [
+            _typed("a", (True, True)),
+            _typed("b", (False, False), (True, False), passed=True),
+            _typed("c", (False, False), (True, True), passed=True),
+            _typed("d", (True, None)),  # not read by type
+        ],
+    )
+    assert report.cascade_v2 == {"a": True, "b": False, "c": True, "d": None}
+    assert report.cascade_matched_v2 == 2
+
+
 def test_a_promotion_keeps_the_comparison_it_was_decided_on_with_its_condition(
     app, client, project_id, as_user, connector, worker
 ):
