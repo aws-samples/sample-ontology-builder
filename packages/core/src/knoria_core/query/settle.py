@@ -68,6 +68,9 @@ class SenseReading:
     spec: QuerySpec
     notes: tuple[Note, ...] = ()
     refused: str = ""
+    # The measures time_sense was read for (each naming a valid metric, among namesakes
+    # or not): what a compiler counts it consumed by (the plan's I1).
+    read: tuple[int, ...] = ()
 
 
 def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
@@ -76,12 +79,13 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
     of DEFAULT_ORDER there is; a stated sense no namesake has is refused, never
     substituted. A metric with no namesake of another semantics is as it was."""
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
-    measures, notes = [], []
-    for measure in spec.measures:
+    measures, notes, read = [], [], []
+    for index, measure in enumerate(spec.measures):
         chosen = valid.get(measure.metric or "")
         if chosen is None:
             measures.append(measure)
             continue
+        read.append(index)
         namesakes = [
             m
             for m in valid.values()
@@ -112,4 +116,6 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
             note("metric.read_as", metric=chosen.label, sense=_SAID[wanted], others=others)
         )
         measures.append(measure)
-    return SenseReading(spec.model_copy(update={"measures": measures}), tuple(notes))
+    return SenseReading(
+        spec.model_copy(update={"measures": measures}), tuple(notes), read=tuple(read)
+    )

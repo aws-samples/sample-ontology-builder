@@ -557,7 +557,10 @@ def additivity(table: TableKnowledge, agg: str, column: str | None, ratio: bool)
     """§3, measured from the aggregation: sum and count add up; count_distinct only over
     a verified one-column key; ratios and the rest never. A snapshot's counts do not add
     up along its day."""
-    day = table.temporal_partition_keys[0] if table.role == "snapshot" else None
+    # A snapshot's day is its dated partition; one of none has no day to count once (as
+    # phase 1 reads it: single.OneTable).
+    keys = table.temporal_partition_keys
+    day = keys[0] if table.role == "snapshot" and keys else None
     if ratio:
         return Additivity("non_additive")
     if agg == "sum":

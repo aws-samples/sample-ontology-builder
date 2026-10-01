@@ -138,6 +138,7 @@ def _compiled(
     question: str,
     today: date,
     use: PlanUse,
+    sense_read: tuple[int, ...] = (),
 ) -> tuple[_Ready | None, str, Shadow | None]:
     """The spec compiled to what runs (None, and why, when it does not compile): phase
     1's, or the plan's for a spec of the shapes `use` switches; with the plan in use, the
@@ -159,7 +160,9 @@ def _compiled(
     started = time.monotonic()
     planned = None
     try:
-        planned = plan_compiler.compile_plan(snapshot, spec, today_is=today, question=question)
+        planned = plan_compiler.compile_plan(
+            snapshot, spec, today_is=today, question=question, sense_read=sense_read
+        )
         shadow.plan_sql = digest(planned.sql)
         shadow.shapes = tuple(sorted(shapes_of(planned)))
     except plan_compiler.PlanRefusal as error:
@@ -301,7 +304,9 @@ def _by_spec(
             said = plain(spec.reason)
             refused = result.model_copy(update={"status": "not_answerable", "message": said})
             return refused, _fell(kind, said, shape=spec.unsupported)
-        compiled, refused, shadow = _compiled(snapshot, spec, question, today, plan)
+        compiled, refused, shadow = _compiled(
+            snapshot, spec, question, today, plan, sense_read=reading.read
+        )
         if compiled is None:
             if shadow:
                 shadow.write()

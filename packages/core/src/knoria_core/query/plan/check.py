@@ -43,6 +43,7 @@ from knoria_core.query.plan.nodes import (
     Funnel,
     Gaps,
     GrainKey,
+    InnerRows,
     InPeriod,
     Keep,
     Meet,
@@ -60,6 +61,7 @@ from knoria_core.query.plan.nodes import (
     TimeSpine,
     Window,
     Within,
+    children,
     consumed,
     covers,
     is_part,
@@ -132,7 +134,7 @@ def _check_i2(plan: Part, grouped: Aggregate | None, spec: BoundSpec) -> None:
 
 
 def _read_columns(plan: Part) -> Iterable[BoundColumn]:
-    for n in walk(plan):
+    for n in walk_own(plan):
         if isinstance(n, Filter) and isinstance(n.predicate, BoundPredicate):
             yield n.predicate.column
         elif isinstance(n, GrainKey):
@@ -144,10 +146,22 @@ def _read_columns(plan: Part) -> Iterable[BoundColumn]:
 
 
 def check_i6(plan: Part) -> None:
-    """Within each aggregation: parts of other tables reach a table their own way."""
+    """Within each aggregation: parts of other tables reach a table their own way. Each
+    reading on its own (the counted rows, and apart from them another table's rows a
+    rows_in reads, an inner query, the rows a point is picked from): two readings may
+    each reach a table by their own table's join (a window's anchor of the same game)."""
     found: list[Part] = [*_aggregates(plan)]
     for grouped in found or [plan]:
-        _check_i6(grouped)
+        for scope in _scopes(grouped):
+            _check_i6(scope)
+
+
+def _scopes(plan: Part) -> Iterable[Part]:
+    """The plan's own reading, then each reading below it apart from it (walk_own)."""
+    yield plan
+    for n in walk(plan):
+        if isinstance(n, SemiJoin | InnerRows | Pick):
+            yield from children(n)
 
 
 def _check_i6(plan: Part) -> None:
