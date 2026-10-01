@@ -13,8 +13,9 @@ from typing import Any
 from pydantic import BaseModel, Field, ValidationError
 
 from knoria_core.bedrock import tokens_of
-from knoria_core.knowledge.model import KnowledgeSnapshot
-from knoria_core.query.spec import QuerySpec
+from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
+from knoria_core.query.compiler.order import groups_said, rank_window, ranks_said
+from knoria_core.query.spec import Measure, QuerySpec
 from knoria_core.query.tooluse import decoded
 from knoria_core.untrusted import BLOCK
 
@@ -40,16 +41,21 @@ Say it does not answer only when you can name what the SQL computes that differs
 what the question asks: another grain (per row where per subject was asked, or the
 reverse), a condition the question states that the SQL does not hold (or one it adds),
 another period, another figure (a count or total where a ratio, share or rate was
-asked, or the reverse; a count where a sum was asked), a breakdown missing or extra.
+asked, or the reverse; a count where a sum was asked), a breakdown missing or extra, other
+ranks than the question asks (ranks 6 to 15 kept where 6 to 10 were asked).
 An answer whose notes say the reader must still compute the figure asked from it does
 not answer. Rows the knowledge's own rules leave out (excluded rows) are not a
 difference, and a measure that names a published metric computes it as the project
 defined it: do not doubt the column or filters it uses. Do not judge the data's values,
 naming, rounding, ordering or style; a reasonable reading of an open question answers
-it. Output names like d0, d1, m0 are only positions (d for the breakdown, m for the
-figures) and are named again from an inner query to the one over it: a renamed alias is
-no mistake. When your own reading finds the result computes what was asked, it answers;
-when unsure, it answers.
+it. When rows are cut by rank, `read_as.shown` is the ranked rows the answer keeps, as the
+compiler cut them ("매출 높은 순 3~5위": by the first figure, highest first): take it as
+given and judge only whether those are the ranks the question asks; do not work the ranks
+out again from the SQL. With no `shown`, LIMIT counts the rows after OFFSET: OFFSET 2
+LIMIT 3 keeps ranks 3 to 5, and OFFSET 2 LIMIT 5 keeps ranks 3 to 7. Output names like
+d0, d1, m0 are only positions (d for the breakdown, m for the figures) and are named again
+from an inner query to the one over it: a renamed alias is no mistake. When your own
+reading finds the result computes what was asked, it answers; when unsure, it answers.
 """
 
 
@@ -72,6 +78,29 @@ def _tool() -> dict[str, Any]:
     }
 
 
+def _named(measure: Measure, metrics: dict[str, MetricKnowledge]) -> str:
+    """A measure as the reader is told it: its label, else its metric's, else its name."""
+    metric = metrics.get(measure.metric or "")
+    return (
+        measure.label or (metric.label if metric else "") or measure.metric or measure.column or ""
+    )
+
+
+def _shown(spec: QuerySpec, metrics: dict[str, MetricKnowledge]) -> str:
+    """The ranked rows the answer keeps, in words, from the rules that cut them: the
+    ranks of the whole answer (order.rank_window) and the first n of each group."""
+    said = []
+    window = rank_window(spec)
+    if window and spec.measures:
+        said.append(ranks_said(window, _named(spec.measures[0], metrics)))
+    per = spec.top_per_group
+    if per and per.dimension < len(spec.dimensions) and per.measure < len(spec.measures):
+        dimension = spec.dimensions[per.dimension]
+        label = dimension.label or dimension.column or ""
+        said.append(groups_said(label, _named(spec.measures[per.measure], metrics), per.n))
+    return "; ".join(said)
+
+
 def read_of(spec: QuerySpec, snapshot: KnowledgeSnapshot) -> dict[str, Any]:
     """How a QuerySpec read the question, for the reader, with the definitions of the
     published metrics it names: a metric id is not a column, and what it sums is the
@@ -82,6 +111,11 @@ def read_of(spec: QuerySpec, snapshot: KnowledgeSnapshot) -> dict[str, Any]:
         exclude={"answerable", "used_terms", "assumed_terms", "clarify", "unsupported"},
     )
     metrics = {m.id: m for m in snapshot.metrics}
+    if shown := _shown(spec, metrics):
+        # The ranks kept, in their place: the reader judges these, not n and the offset.
+        for cut in ("top", "offset", "top_per_group"):
+            read.pop(cut, None)
+        read["shown"] = shown
     named = [
         metrics[i]
         for i in dict.fromkeys(
