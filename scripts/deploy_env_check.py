@@ -63,6 +63,14 @@ def main() -> int:
         f"KNORIA_ERASE_REDRIVE: deployed {sweep},"
         f" local.env {os.environ.get('KNORIA_ERASE_REDRIVE', 'dry_run')}"
     )
+    # Split questions: turned on in local.env (RUNBOOK); a tree without it would turn them off.
+    split_was = deployed.get("KNORIA_SPLIT_QUESTIONS", "0") == "1"
+    split_now = os.environ.get("KNORIA_SPLIT_QUESTIONS", "0") == "1"
+    print(f"KNORIA_SPLIT_QUESTIONS: deployed {on[split_was]}, local.env {on[split_now]}")
+    if split_was and not split_now:
+        problems.append(
+            "split questions are on in the deployed app but local.env does not turn them on"
+        )
     # The API's origin check, said: enforce unless local.env (or the first deploy) says report.
     print(
         f"KNORIA_ORIGIN_CHECK: deployed {deployed.get('KNORIA_ORIGIN_CHECK', 'none')},"

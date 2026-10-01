@@ -105,6 +105,8 @@ export interface AppStackProps extends StackProps {
   planShapes?: string;
   /** What the erasure sweep does: says what it would erase (dry_run, the default), erases (on), or nothing (off). */
   eraseRedrive?: 'off' | 'dry_run' | 'on';
+  /** Whether a question of independent computations is answered in parts (RUNBOOK: two steps); off by default. */
+  splitQuestions?: boolean;
   /** Where alarms are emailed; none: they go to the topic only. */
   alarmEmail?: string;
   /**
@@ -883,6 +885,7 @@ export class AppStack extends Stack {
       KNORIA_PLAN_SHADOW: props.planShadow ? '1' : '0',
       KNORIA_PLAN_SHAPES: props.planShapes ?? '',
       KNORIA_ERASE_REDRIVE: props.eraseRedrive ?? 'dry_run',
+      KNORIA_SPLIT_QUESTIONS: props.splitQuestions ? '1' : '0',
       KNORIA_COMMIT: props.commit ?? '',
     };
     for (const fn of [apiFunction, worker, graphLoader]) {

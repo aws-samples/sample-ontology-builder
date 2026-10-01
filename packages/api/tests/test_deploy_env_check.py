@@ -17,3 +17,15 @@ def test_with_no_profile_the_deploy_is_refused_before_aws_is_asked(monkeypatch, 
 
     assert deploy_env_check.main() == 1
     assert "AWS_PROFILE" in capsys.readouterr().out
+
+
+def test_a_deploy_that_would_turn_split_questions_off_is_refused(monkeypatch, capsys):
+    monkeypatch.setenv("AWS_PROFILE", "operator")
+    for name in ("KNORIA_SPLIT_QUESTIONS", "KNORIA_TRUSTED_ROLES", "KNORIA_ALLOW_ENV_CHANGE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(deploy_env_check, "_worker_env", lambda: {"KNORIA_SPLIT_QUESTIONS": "1"})
+
+    assert deploy_env_check.main() == 1
+    assert "split questions are on" in capsys.readouterr().out
+    monkeypatch.setenv("KNORIA_SPLIT_QUESTIONS", "1")
+    assert deploy_env_check.main() == 0
