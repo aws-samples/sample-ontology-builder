@@ -60,3 +60,51 @@ def test_the_worker_says_the_kind_of_the_failure(monkeypatch, transient):
     )
 
     assert got == {"failed": "query timed out after 240s", "transient": transient}
+
+
+def test_a_query_stopped_at_its_cap_is_counted_for_what_it_scanned_on_each_side(monkeypatch):
+    """Stopped while it ran for scanning past its cap, a query answered nothing and was
+    billed what it had scanned: the worker says how much, and the API and the worker's own
+    runs count it, never as nothing."""
+    from knoria_api.workers import analysis_worker
+    from knoria_core.analysis.athena import ScanStopped
+
+    # The worker: run where it is, and said across the Lambda.
+    monkeypatch.setattr(analysis, "session_for", lambda source, policy: None)
+    monkeypatch.setattr(analysis, "target_for", lambda source, settings: None)
+    monkeypatch.setattr(analysis, "get_settings", lambda: None)
+
+    def stopped(*args, **kwargs):
+        raise ScanStopped("쿼리가 스캔 상한을 넘어 멈췄습니다.", 7)
+
+    monkeypatch.setattr(analysis, "run_query", stopped)
+    counted: list[int] = []
+    with pytest.raises(ScanStopped):
+        analysis.source_query(Source(), counted.append, 5)("SELECT 1")
+    assert counted == [7]
+
+    class Runner:
+        class sources:
+            @staticmethod
+            def get(project_id, source_id):
+                return Source()
+
+        @staticmethod
+        def snapshot(project_id):
+            return None
+
+    monkeypatch.setattr(analysis_worker, "_questions", lambda: Runner())
+    monkeypatch.setattr(analysis_worker, "source_columns", lambda snapshot, source_id: {})
+    monkeypatch.setattr(analysis_worker, "guard_sql", lambda sql, columns: None)
+    monkeypatch.setattr(analysis_worker, "source_query", analysis.source_query)
+    said = analysis_worker._source_query(
+        {"project_id": "project-1", "source_id": "source-1", "sql": "SELECT 1"}
+    )
+    assert said["stopped_bytes"] == 7 and said["transient"] is False
+
+    # The API: what the worker said, counted, and raised as the stop it was.
+    monkeypatch.setattr(analysis.lambdas, "call", lambda *a, **k: said)
+    counted.clear()
+    with pytest.raises(ScanStopped) as raised:
+        analysis.worker_query("worker")(Source(), counted.append)("SELECT 1")
+    assert counted == [7] and raised.value.scanned_bytes == 7

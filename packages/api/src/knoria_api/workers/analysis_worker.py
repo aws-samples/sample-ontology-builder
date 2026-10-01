@@ -72,7 +72,13 @@ from knoria_api.source_access import target_for
 from knoria_api.source_store import DynamoSourceRepository
 from knoria_api.sources import BotoAthenaGlueConnector, connect
 from knoria_api.verified_store import DynamoVerifiedRepository
-from knoria_core.analysis.athena import AthenaTarget, QueryFailed, QueryResult, run_query
+from knoria_core.analysis.athena import (
+    AthenaTarget,
+    QueryFailed,
+    QueryResult,
+    ScanStopped,
+    run_query,
+)
 from knoria_core.knowledge.model import STORED
 from knoria_core.knowledge.steward import MeasureInput
 from knoria_core.query.evaluate import same_result
@@ -552,6 +558,12 @@ def _source_query(event: dict[str, Any]) -> dict[str, Any]:
         result = source_query(
             source, lambda _: None, event.get("max_scanned_bytes"), policy=event.get("policy")
         )(event["sql"])
+    except ScanStopped as error:
+        return {
+            "failed": str(error)[:1000],
+            "transient": False,
+            "stopped_bytes": error.scanned_bytes,
+        }
     except QueryFailed as error:
         return {"failed": str(error)[:1000], "transient": error.transient}
     return {
