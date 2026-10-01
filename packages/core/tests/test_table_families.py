@@ -254,3 +254,32 @@ def test_a_member_reached_through_a_table_that_joins_it_is_that_table_s_choice()
     known = known.model_copy(update={"joins": across})
     asked, _ = family_gate(known, "어제 매출", {"dw.sales", "dw.alpha_user_mst"})
     assert asked is not None
+
+
+def test_a_label_word_names_a_member_and_one_two_share_narrows_the_ask_to_them():
+    """A member's label has words the others' lack (a game's Korean name): the question
+    saying one picks it; two members sharing it (a game and its region's) are the ones
+    asked between. A term picks only through what it refers to, never its meaning."""
+    labelled = {
+        "alpha": "알파 유저 마스터", "bravo": "브라보 유저 마스터", "charlie": "브라보 유저마스터",
+    }  # fmt: skip
+    tables = [master(g).model_copy(update={"label": labelled[g]}) for g in GAMES]
+    known = knowing(tables=tables)
+    spec, asked = family_choice(known, asking("bravo"), "알파 NRU 알려줘")
+    assert asked is None and [m.metric for m in spec.measures] == [nru("alpha").id]
+    _, asked = family_choice(known, asking("alpha"), "브라보 NRU 알려줘")
+    assert [o.refers[0].table for o in asked.options] == [
+        "dw.bravo_user_mst", "dw.charlie_user_mst",
+    ]  # fmt: skip
+    # The gate narrows alike, on any path.
+    asked, _ = family_gate(known, "브라보 NRU", {"dw.alpha_user_mst"})
+    assert [o.refers[0].table for o in asked.options] == [
+        "dw.bravo_user_mst", "dw.charlie_user_mst",
+    ]  # fmt: skip
+    # A term naming a member only in its meaning picks nothing.
+    worded = TermKnowledge(
+        term="별명", meaning="alpha 게임을 가리키는 말", refers=[TermRef(table="dw.sales")],
+        source="t", added_by="a", added_at=datetime.now(UTC),
+    )  # fmt: skip
+    _, asked = family_choice(knowing(worded), asking("bravo"), "별명 NRU 알려줘")
+    assert asked is not None and len(asked.options) == 3
