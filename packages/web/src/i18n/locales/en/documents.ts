@@ -10,6 +10,7 @@ export default {
     done: 'Done',
   },
   progress: {
+    working: 'Analyzing',
     failed: 'Analysis failed',
     analyzed: 'Analyzed',
     uploading: 'Uploading',

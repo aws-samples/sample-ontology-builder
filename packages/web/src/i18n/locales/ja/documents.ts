@@ -10,6 +10,7 @@ export default {
     done: '完了',
   },
   progress: {
+    working: '分析中',
     failed: '分析失敗',
     analyzed: '分析完了',
     uploading: 'アップロード中',
