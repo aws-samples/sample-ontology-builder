@@ -518,3 +518,38 @@ def test_figures_of_two_tables_meet_on_their_own_dates_as_a_date_and_are_derived
     assert "across.met_along" in [n.code for n in c.notes]
     # The month is the DATE its Project declares, not text (I14).
     assert project_of(c.plan).outputs[0].sql_type == "DATE"
+
+
+def test_a_derived_figure_that_repeats_its_base_s_metric_is_read_as_its_derivation_alone():
+    """The model wrote the base's metric again on its running total (2 csv pins, phase 1 =
+    gold): the same words twice, read once. A different metric there is a contradiction,
+    refused."""
+    from test_query_semantics import PAY_BY_DAY, PAY_DAYS, PAYING
+
+    from knoria_core.query.compiler import compile_spec
+    from knoria_core.query.spec import Derived, Measure, QuerySpec
+
+    base = Measure(metric="dw.pay.revenue", label="매출")
+    running = Measure(label="누적", derive=Derived(op="running_total", of=0))
+    plain = QuerySpec(
+        answerable=True, measures=[base, running], dimensions=[PAY_BY_DAY], period=PAY_DAYS
+    )
+    repeated = plain.model_copy(
+        update={"measures": [base, running.model_copy(update={"metric": "dw.pay.revenue"})]}
+    )
+    assert (
+        compile_plan(PAYING, repeated, today_is=T).sql
+        == compile_plan(PAYING, plain, today_is=T).sql
+    )
+    assert compile_spec(PAYING, repeated).sql
+    other = repeated.model_copy(
+        update={
+            "measures": [
+                base,
+                running.model_copy(update={"table": "dw.pay", "aggregation": "count"}),
+            ]
+        }
+    )
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(PAYING, other, today_is=T)
+    assert refused.value.code == "derive.fields"
