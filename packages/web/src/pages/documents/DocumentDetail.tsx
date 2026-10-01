@@ -5,6 +5,8 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { refetchWhile } from '../../lib/activity';
 import {
+  analysisStarted,
+  asRead,
   documentKind,
   documentProgress,
   documentsApi,
@@ -13,6 +15,7 @@ import {
   stageLabel,
   type DocumentAnalysis,
   type DocumentEntity,
+  type DocumentRecord,
   type DocumentStage,
   type Evidence,
 } from '../../lib/documents';
@@ -139,7 +142,7 @@ export function DocumentDetail({
   const [confirming, setConfirming] = useState(false);
   const doc = useQuery({
     queryKey: keys.document(projectId, documentId),
-    queryFn: () => documentsApi.get(projectId, documentId),
+    queryFn: async () => asRead(await documentsApi.get(projectId, documentId)),
     refetchInterval: (query) =>
       refetchWhile(
         query.state.data?.status === 'processing' || query.state.data?.status === 'uploaded',
@@ -168,7 +171,19 @@ export function DocumentDetail({
   };
   const reanalyze = useMutation({
     mutationFn: () => documentsApi.reanalyze(projectId, documentId),
-    onSuccess: refresh,
+    // Started: it is running from now, shown so at once and read until it settles,
+    // whatever a trailing read says.
+    onSuccess: (answered) => {
+      if (doc.data) analysisStarted(doc.data);
+      const running = asRead(answered);
+      queryClient.setQueryData(keys.document(projectId, documentId), running);
+      queryClient.setQueryData<{ documents: DocumentRecord[] }>(
+        keys.documents(projectId),
+        (list) =>
+          list && { documents: list.documents.map((d) => (d.id === running.id ? running : d)) },
+      );
+      refresh();
+    },
   });
   const remove = useMutation({
     mutationFn: () => documentsApi.remove(projectId, documentId),
