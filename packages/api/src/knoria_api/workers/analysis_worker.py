@@ -229,6 +229,8 @@ def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
         "matched_v2": report.matched_v2,
         "ontop_matched_v2": report.ontop_matched_v2 if ontop else None,
         "direct_matched_v2": report.direct_matched_v2,
+        "cascade_matched_v2": report.cascade_matched_v2,
+        "cascade_v2": report.cascade_v2,
         "flipped_v2": report.flipped_v2,
         "by_path": report.by_path,
         "scored": report.scored,

@@ -5,7 +5,7 @@ compiler, Athena); its gold query runs where the gold query's tables live.
 """
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
 
@@ -214,6 +214,22 @@ class EvaluationReport(BaseModel):
         return sum(c.cascade_match for c in self.cases)
 
     @property
+    def cascade_v2(self) -> dict[str, bool | None]:
+        """Each case's cascade verdict by the comparison by type, worked out again from
+        what it kept (cascade_by_type); None for a case none of whose answers was read so."""
+        return {
+            c.id: cascade_by_type(c)[1]
+            if any(r is not None and r.match_v2 is not None for r in (c, c.ontop, c.direct))
+            else None
+            for c in self.cases
+        }
+
+    @property
+    def cascade_matched_v2(self) -> int:
+        """The cascade's EX by the comparison by type: beside `cascade_matched`."""
+        return sum(bool(matched) for matched in self.cascade_v2.values())
+
+    @property
     def scanned_bytes(self) -> dict[str, int]:
         """What the run scanned in all: the answers' queries and the gold queries."""
         return {
@@ -357,16 +373,34 @@ def _case(
     )
 
 
+def verdict(result: CaseResult | EngineResult | None) -> bool:
+    """A case's or an engine's verdict by the comparison by type (match_v2), or the
+    six-digit one when it was not read so: a report kept before v2 stays comparable."""
+    if result is None:
+        return False
+    return result.match if result.match_v2 is None else result.match_v2
+
+
+def _v1(engine: EngineResult) -> bool:
+    return engine.match
+
+
 def cascade(
-    status: str, matched: bool, fallthrough: list[Fallthrough], engines: dict[str, EngineResult]
+    status: str,
+    matched: bool,
+    fallthrough: list[Fallthrough],
+    engines: dict[str, EngineResult],
+    *,
+    judged: Callable[[EngineResult], bool] = _v1,
 ) -> tuple[str, bool, bool]:
     """(the path that answered, whether it matched, whether it answered): the QuerySpec's
     answer, or when it passed the question on, the first of `engines` (in order) that
-    answered with rows."""
+    answered with rows. `matched` is the QuerySpec answer's verdict and `judged` an
+    engine's: the six-digit one (match) by default, `verdict` for the comparison by type."""
     if fallthrough and goes_on(fallthrough[0]):
         answered = [(n, e) for n, e in engines.items() if e.status == "answered" and e.answer_rows]
         if answered:
-            return answered[0][0], answered[0][1].match, True
+            return answered[0][0], judged(answered[0][1]), True
         if status != "answered":
             return "", False, False
         # else: a doubted QuerySpec answer stands when no later path answers.
@@ -424,6 +458,16 @@ def _compound(
             "message": answer.message,
         }
     )
+
+
+def cascade_by_type(
+    case: CaseResult, paths: Sequence[str] = ("ontop", "direct")
+) -> tuple[str, bool, bool]:
+    """The cascade worked out again from what `case` kept, over those of `paths` it ran,
+    each answer judged by `verdict` (by type where it was read so)."""
+    ran = {"ontop": case.ontop, "direct": case.direct}
+    engines = {p: e for p in paths if (e := ran.get(p)) is not None}
+    return cascade(case.status, verdict(case), case.fallthrough, engines, judged=verdict)
 
 
 def _judge(
