@@ -100,6 +100,10 @@ _KO = {
     "period.the_period": "기간의",
     "period.on": "기간은 {column} 기준으로 셌습니다.",
     "measure.period_on": "{measure}: 기간을 {column} 기준으로 셌습니다.",
+    "measure.partition_range": (
+        "각 측정값의 조건이 읽는 파티션 범위를 정했습니다: "
+        "그 범위 밖에만 있는 그룹은 보이지 않습니다."
+    ),
     "measure.bucket_on": "{measure}: {dimension}은(는) 제 날짜인 {column} 기준으로 나눴습니다.",
     "period.no_data": (
         "요청 기간({start}~{end})에는 데이터가 없습니다. 최신 데이터는 {newest}까지입니다."

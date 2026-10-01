@@ -571,14 +571,20 @@ def test_a_question_window_a_figure_s_rows_do_not_reach_is_refused_and_its_own_w
     assert found == [("2026-06-01", 2, 2)]
 
 
-def test_a_group_no_figure_counts_is_no_group_however_many_figures_are_asked():
+def test_a_group_no_figure_counts_is_a_row_of_0_however_many_figures_are_asked():
+    """§2.3 rule 1 (ruled 2026-10-01; release 1.2 left such a group out): the groups are
+    the question's rows', so every channel is a row whichever figures are asked."""
     by_channel = [Dimension(table="s.tickets", column="channel", label="채널")]
     alone = QuerySpec(answerable=True, measures=[_kind("버그", "bug")], dimensions=by_channel)
     both = alone.model_copy(update={"measures": [_kind("버그", "bug"), _kind("문의", "ask")]})
     shop = snapshot([TICKETS])
-    assert sorted(run(shop, alone, TICKET_ROWS)) == [("web", 1)]
-    # The mail ticket is neither figure's: asking a second figure adds its own group, not it.
-    assert sorted(run(shop, both, TICKET_ROWS)) == [("app", 0, 1), ("web", 1, 0)]
+    assert sorted(run(shop, alone, TICKET_ROWS)) == [("app", 0), ("mail", 0), ("web", 1)]
+    # The mail ticket is neither figure's: its channel is a row of 0 for both.
+    assert sorted(run(shop, both, TICKET_ROWS)) == [
+        ("app", 0, 1),
+        ("mail", 0, 0),
+        ("web", 1, 0),
+    ]
 
 
 # Visits in dated partitions, the newest the 31st; orders of members, one of no member.

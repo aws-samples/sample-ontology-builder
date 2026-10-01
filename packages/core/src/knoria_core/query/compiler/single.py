@@ -503,10 +503,11 @@ class OneTable:
         if own:
             # A measure's own conditions stay inside its aggregate, beside the others.
             conditions += own
-        elif alone or not conditions:
+        elif not conditions or (alone and self._prefilter):
+            # One metric reads only its rows where no group can be lost by it (§2.3 rule 1).
             self.where.extend(conditions)
             return aggregate(metric.aggregation, target), []
-        # Beside other metrics, a metric keeps its filters to itself.
+        # Beside other metrics, or broken down, a metric keeps its filters to itself.
         return aggregate(metric.aggregation, kept_by(conditions, target)), conditions
 
     def when_empty(
@@ -612,8 +613,15 @@ class OneTable:
         # The conditions of the rows each figure counts (None: every row the question
         # keeps).
         counted: list[list[exp.Expression] | None] = []
+        # Each figure's conditions on a partition key: its own period, read as such.
+        ranges: list[list[exp.Expression] | None] = []
         for index, measure in enumerate(spec.measures):
             metric = metric_of(self.snapshot, measure)
+            ranges.append(
+                None
+                if metric and self._denominator(index)
+                else self._partition_conditions(metric, measure)
+            )
             own: list[exp.Expression] = [
                 condition(
                     self.snapshot.table(c.table),
@@ -687,11 +695,40 @@ class OneTable:
             chosen = [c for c in kept if c is not last]
             counted.append(None if metric and self._denominator(index) else chosen)
             self.select.append(aliased(self.when_empty(index, value, kept), f"m{index}"))
-        if counted and all(counted):
-            # Every figure keeps to rows of its own: a group none of them counts is no group
-            # of the answer, whether one figure is asked or several (a metric asked alone
-            # keeps its filters' rows the same way).
+        if counted and all(counted) and self._prefilter:
+            # Figures that each keep to rows of their own read only those rows where no
+            # group can be lost by it (no breakdown, or a calendar the knowledge bounds).
+            # Elsewhere the groups are the question's rows' (§2.3 rule 1): a group no
+            # figure counts is a row of 0.
             self.where.append(exp.paren(any_of([all_of(k) for k in counted if k])))
+        elif not self._prefilter and ranges and all(ranges):
+            # Every figure's condition on a partition key is its period: the question reads
+            # their union, and its groups are of the rows within it (§2.3 rule 1, prune.read).
+            self.where.append(exp.paren(any_of([all_of(r) for r in ranges if r])))
+            self.notes.append(note("measure.partition_range"))
+
+    @property
+    def _prefilter(self) -> bool:
+        # Imported here: post.py builds on this module.
+        from knoria_core.query.compiler.post import prefilter_keeps_groups
+
+        return prefilter_keeps_groups(self.snapshot, self.spec)
+
+    def _partition_conditions(
+        self, metric: MetricKnowledge | None, measure: Measure
+    ) -> list[exp.Expression]:
+        """A figure's conditions (its metric's filters and its own) on a partition key."""
+        found = []
+        filters = [(self.base, f.column, f.op, f.value) for f in metric.filters] if metric else []
+        filters += [
+            (self.snapshot.table(c.table), c.column, c.op, c.value) for c in measure.filters
+        ]
+        for table, column, op, value in filters:
+            on = next((c for c in table.columns if c.name == column), None)
+            if column in table.temporal_partition_keys or (on is not None and on.partition_key):
+                ref = self.rows.column(table.id, column)
+                found.append(condition(table, column, op, value, ref=ref))
+        return found
 
     def ad_hoc(self, measure: Measure, own: list[exp.Expression]) -> exp.Expression:
         if measure.aggregation is None:

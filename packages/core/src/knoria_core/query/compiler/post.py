@@ -297,6 +297,64 @@ def _flag(covered: exp.Expression | None) -> exp.Expression:
     return exp.Case(ifs=[exp.If(this=covered, true=number(1))], default=number(0))
 
 
+def on_own_time(snapshot: KnowledgeSnapshot, spec: QuerySpec, time_at: int) -> bool:
+    """Whether the time bucket buckets each figure by its own date (§2.3 rule 1: then
+    the answer is a calendar, every bucket a row)."""
+    return all(
+        _own_date(snapshot, spec, m, t) == _along(snapshot, spec, m, time_at).column
+        for m in spec.measures
+        if (t := _counted_on(snapshot, m)) and t != "over"
+    )
+
+
+def calendar_bounds(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, time_at: int, own_time: bool
+) -> SpineRange:
+    """The calendar's first and last day (knowledge.sql.spine_range, both compilers); no
+    days (None) where the rows' own bound it."""
+    counted = sorted({t for m in spec.measures if (t := _counted_on(snapshot, m)) and t != "over"})
+    if not counted:
+        # Figures of an inner question's rows (over): its rows bound the calendar.
+        return SpineRange(None, None, measured=True)
+    # The period bounds the calendar where each figure counts it by the date it is
+    # bucketed by; a period on another date leaves the buckets to the data's cover.
+    if spec.period and own_time:
+        return spine_range(
+            [snapshot.table(t) for t in counted], (spec.period.start, spec.period.end)
+        )
+    # With no period, a figure's data bounds the calendar where the bucket is its table's
+    # partition key or an event table's own time; another date's range is not measured,
+    # and is the rows' own.
+    dated = all(
+        (bucket := _along(snapshot, spec, m, time_at).column)
+        == (snapshot.table(t).temporal_partition_keys or [None])[0]
+        or (snapshot.table(t).role == "event" and bucket == _own_date(snapshot, spec, m, t))
+        for m in spec.measures
+        if (t := _counted_on(snapshot, m)) and t != "over"
+    )
+    if dated:
+        return spine_range([snapshot.table(t) for t in counted], None)
+    return SpineRange(None, None, measured=True)  # the rows' own, by definition
+
+
+def prefilter_keeps_groups(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> bool:
+    """Whether the figures' own conditions may keep the rows read (WHERE) without losing
+    a group of the question's rows (§2.3 rule 1): with no breakdown, or a time bucket
+    alone whose calendar the knowledge bounds, every bucket a row whatever rows are read.
+    Elsewhere a figure's conditions stay inside its aggregate. One rule for a metric's
+    filters and a measure's own conditions (single.OneTable)."""
+    if not spec.dimensions:
+        return True
+    [dimension, *more] = spec.dimensions
+    if more or not dimension.time_grain or spec.over is not None:
+        return False
+    own = on_own_time(snapshot, spec, 0)
+    if not (own or dimension.fill):
+        return False
+    bounded = calendar_bounds(snapshot, spec, 0, own)
+    return bounded.start is not None and bounded.end is not None
+
+
 def post_query(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names, inner: Inner
 ) -> tuple[exp.Select, Compiled]:
@@ -357,11 +415,7 @@ def post_query(
     # 0 for a count or a sum; a bucket on another date is a calendar of no figure's data
     # (only fill asks for every period of it). A figure reading periods before its own
     # walks a calendar to compute (a period of no rows adds no row then).
-    own_time = time_at is not None and all(
-        _own_date(snapshot, spec, m, t) == _along(snapshot, spec, m, time_at).column
-        for m in measures
-        if (t := _counted_on(snapshot, m)) and t != "over"
-    )
+    own_time = time_at is not None and on_own_time(snapshot, spec, time_at)
     filled = any(d.fill for d in spec.dimensions) or own_time
     reads_back = [m for m in along if _reads_back(m.derive)]
     spine = grain is not None and (bool(reads_back) or filled)
@@ -449,30 +503,8 @@ def post_query(
         # or the whole cover (knowledge.sql.spine_range, both compilers); the rows' own
         # where a first day was never measured, and said.
         counted = sorted({t for m in measures if (t := _counted_on(snapshot, m)) and t != "over"})
-        # The period bounds the calendar where each figure counts it by the date it is
-        # bucketed by; a period on another date leaves the buckets to the data's cover.
         on_axis = spec.period is not None and own_time
-        # With no period, a figure's data bounds the calendar where the bucket is its
-        # table's partition key or an event table's own time; another date's range is
-        # not measured, and is the rows' own.
-        dated = all(
-            (bucket := _along(snapshot, spec, m, time_at).column)
-            == (snapshot.table(t).temporal_partition_keys or [None])[0]
-            or (snapshot.table(t).role == "event" and bucket == _own_date(snapshot, spec, m, t))
-            for m in measures
-            if (t := _counted_on(snapshot, m)) and t != "over"
-        )
-        if not counted:
-            # Figures of an inner question's rows (over): its rows bound the calendar.
-            bounded = SpineRange(None, None, measured=True)
-        elif spec.period and on_axis:
-            bounded = spine_range(
-                [snapshot.table(t) for t in counted], (spec.period.start, spec.period.end)
-            )
-        elif dated:
-            bounded = spine_range([snapshot.table(t) for t in counted], None)
-        else:
-            bounded = SpineRange(None, None, measured=True)  # the rows' own, by definition
+        bounded = calendar_bounds(snapshot, spec, time_at, own_time)
         if not bounded.measured:
             said = note(
                 "period.spine_from_rows",

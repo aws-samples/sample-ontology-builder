@@ -17,7 +17,7 @@ from dataclasses import replace
 from itertools import pairwise
 from typing import Literal
 
-from knoria_core.knowledge.sql import partition_pin
+from knoria_core.knowledge.sql import partition_pin, spine_range
 from knoria_core.query.plan.bound import (
     BoundBetween,
     BoundColumn,
@@ -290,14 +290,54 @@ def _empty(
 
 
 def _alone(spec: BoundSpec) -> bool:
-    """One figure with no conditions of its own in the spec: its metric's filters are
-    the rows it counts, a row filter (a group of none of its rows is no group)."""
+    """One figure with no conditions of its own in the spec, where no group can be lost
+    by reading only its rows: its metric's filters are then a row filter (§2.3 rule 1;
+    elsewhere they stay inside its aggregate, a group of none of its rows 0)."""
     return (
         len(spec.measures) == 1
         and spec.measures[0].divided_by is None
         and not spec.measures[0].filters
         and not spec.measures[0].rows_in
+        and _prefilter_keeps_groups(spec)
     )
+
+
+def _prefilter_keeps_groups(spec: BoundSpec) -> bool:
+    """Phase 1's post.prefilter_keeps_groups over a bound spec: no breakdown, or a time
+    bucket alone on the figures' own date whose calendar the knowledge bounds (the
+    question's period on it, else the data's measured cover), every bucket a row
+    whatever rows are read."""
+    if not spec.dimensions:
+        return True
+    [dimension, *more] = spec.dimensions
+    if more or dimension.grain is None or spec.inner is not None:
+        return False
+    if not (dimension.axis or dimension.fill):
+        return False
+    period = spec.period
+    on_axis = period is not None and dimension.axis
+    bounded = spine_range(
+        [t.knowledge for t in spec.tables],
+        (period.start, period.end) if on_axis and period is not None else None,
+    )
+    return bounded.start is not None and bounded.end is not None
+
+
+def _ranged_by_partitions(spec: BoundSpec) -> BoundMeasure | None:
+    """A figure of a breakdown whose every figure holds a condition on a partition key
+    (§2.3 rule 1's exception: phase 1 reads only their union): not planned yet."""
+    if _prefilter_keeps_groups(spec) or not spec.measures:
+        return None
+    keys = {(t.id, k) for t in spec.tables for k in t.partition_keys}
+
+    def ranged(m: BoundMeasure) -> bool:
+        return any(
+            (p.column.table.id, p.column.name) in keys for p in (*m.metric_filters, *m.filters)
+        )
+
+    if all(m.divided_by is None and ranged(m) for m in spec.measures):
+        return spec.measures[0]
+    return None
 
 
 def _agg(
@@ -616,6 +656,8 @@ def _elapsed(spec: BoundSpec, b: BoundBetween, source: SpecPath) -> Elapsed:
 def part(spec: BoundSpec) -> tuple[Project, list[GrainKey]]:
     """The measures aggregated by the grain over the spec's period, typed: every figure
     made after aggregating is made from this."""
+    if (by_partitions := _ranged_by_partitions(spec)) is not None:
+        raise Unsupported("plan.unplanned", field=f"{by_partitions.source}.filters")
     keys = grain_keys(spec)
     axis = axis_of(spec, keys)
     gap = _gap_of(spec)

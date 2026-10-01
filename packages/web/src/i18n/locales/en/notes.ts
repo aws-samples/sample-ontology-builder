@@ -55,6 +55,8 @@ export default {
     lacks: '{{measure}}: counted only subjects without rows in {{other}}{{later}}.',
   },
   measure: {
+    partition_range:
+      'Each figure’s condition set the partitions read: a group only outside them is not shown.',
     period_on: '{{measure}}: the period is counted by {{column}}.',
     bucket_on: '{{measure}}: {{dimension}} is read by {{column}}, its own date.',
     window: '{{measure}}: counted only rows where {{window}}.',
