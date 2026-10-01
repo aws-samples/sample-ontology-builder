@@ -3431,6 +3431,17 @@
       ],
       "title": "Semantics Budget Bytes"
      },
+     "label_collisions": {
+      "items": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "type": "array",
+      "title": "Label Collisions",
+      "default": []
+     },
      "candidate": {
       "type": "boolean",
       "title": "Candidate",

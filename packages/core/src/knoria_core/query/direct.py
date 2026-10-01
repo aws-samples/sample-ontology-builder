@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.bedrock import tokens_of
+from knoria_core.knowledge.labels import table_labels
 from knoria_core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.semantics import READING, namesake_counts
 from knoria_core.knowledge.sql import (
@@ -114,6 +115,7 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
     # Every metric's SQL below reads its table's rules: worked out once, not per metric.
     snapshot = with_row_rules(snapshot)
     tables = []
+    shown_labels = table_labels(snapshot)  # alike labels told apart (labels.py)
     for table in snapshot.tables:
         if row_rules(snapshot, table).hidden:
             # Its rule reads what this person may not see: SQL written for them could
@@ -136,7 +138,7 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
         tables.append(
             {
                 "table": f"{table.database}.{table.name}",
-                "label": table.label,
+                "label": shown_labels[table.id],
                 "role": table.role,
                 "newest_data": table.latest_partition
                 or ({"date": table.newest_date} if table.newest_date else None),
