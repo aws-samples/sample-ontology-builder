@@ -1,12 +1,12 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { App, Stack } from 'aws-cdk-lib';
+import { App, FileSystem, Stack } from 'aws-cdk-lib';
 import { Secret } from 'aws-cdk-lib/aws-secretsmanager';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { beforeAll, describe, expect, test } from 'vitest';
-import { AppStack, ocrReader, originSecret } from '../src/stacks/app-stack.js';
+import { AppStack, STEWARD_CONTEXT, ocrReader, originSecret } from '../src/stacks/app-stack.js';
 import { DataStack } from '../src/stacks/data-stack.js';
 import { EdgeStack, REQUESTS_PER_IP_PER_5_MIN } from '../src/stacks/edge-stack.js';
 import { GraphStack } from '../src/stacks/graph-stack.js';
@@ -861,4 +861,86 @@ test('the CSV scoped reader reads CSV data alone, and only the worker may assume
   // Reads and query results: nothing that deletes or creates.
   expect(granted.filter((a: string) => /Delete|Create|BatchCreate/.test(a))).toEqual([]);
   expect(granted).toContain('athena:StartQueryExecution');
+});
+
+describe('the steward image context', () => {
+  // A tree shaped like the repository: what the Dockerfile copies, and what it does not.
+  function tree(): string {
+    const root = mkdtempSync(path.join(tmpdir(), 'steward-context-'));
+    const files = {
+      'pyproject.toml': 'p',
+      'uv.lock': 'u',
+      'pnpm-lock.yaml': 'l',
+      'package.json': '{}',
+      '.git/HEAD': 'h',
+      '.github/ci.yml': 'g',
+      'docs/a.md': 'd',
+      'scripts/s.py': 's',
+      'packages/core/src/c.py': 'c',
+      'packages/core/__pycache__/c.pyc': 'x',
+      'packages/api/src/a.py': 'a',
+      'packages/api/tests/test_a.py': 't',
+      'packages/api/tests/fixtures/f.json': '{}',
+      'packages/core/tests/test_c.py': 't',
+      'packages/steward/Dockerfile': 'FROM scratch',
+      'packages/steward/src/s.py': 's',
+      'packages/web/src/w.ts': 'w',
+      'packages/infra/src/i.ts': 'i',
+    };
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+      writeFileSync(path.join(root, name), text);
+    }
+    return root;
+  }
+  const print = (root: string) => FileSystem.fingerprint(root, { exclude: STEWARD_CONTEXT });
+
+  test('holds exactly what the Dockerfile copies', () => {
+    const root = tree();
+    const staged = mkdtempSync(path.join(tmpdir(), 'steward-staged-'));
+    FileSystem.copyDirectory(root, staged, { exclude: STEWARD_CONTEXT });
+    for (const kept of [
+      'pyproject.toml',
+      'uv.lock',
+      'packages/core/src/c.py',
+      'packages/api/src/a.py',
+      'packages/steward/Dockerfile',
+      'packages/steward/src/s.py',
+    ]) {
+      expect(existsSync(path.join(staged, kept))).toBe(true);
+    }
+    for (const left of [
+      'pnpm-lock.yaml',
+      '.git',
+      '.github',
+      'docs',
+      'scripts',
+      'packages/web',
+      'packages/infra',
+    ]) {
+      expect(existsSync(path.join(staged, left))).toBe(false);
+    }
+    expect(existsSync(path.join(staged, 'packages/core/__pycache__'))).toBe(false);
+    expect(existsSync(path.join(staged, 'packages/api/tests'))).toBe(false);
+    expect(existsSync(path.join(staged, 'packages/core/tests'))).toBe(false);
+  });
+
+  test('a web, docs, lockfile or cache change does not rebuild it; a copied file does', () => {
+    const root = tree();
+    const before = print(root);
+    for (const name of [
+      'packages/web/src/w.ts',
+      'docs/a.md',
+      'pnpm-lock.yaml',
+      '.git/HEAD',
+      'packages/core/__pycache__/c.pyc',
+      'packages/api/tests/test_a.py',
+      'packages/api/tests/fixtures/f.json',
+    ]) {
+      writeFileSync(path.join(root, name), 'changed');
+    }
+    expect(print(root)).toBe(before);
+    writeFileSync(path.join(root, 'packages/core/src/c.py'), 'changed');
+    expect(print(root)).not.toBe(before);
+  });
 });
