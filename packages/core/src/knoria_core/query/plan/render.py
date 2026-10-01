@@ -7,6 +7,7 @@ The notes say what each node that changed the count did. Nothing is said beside 
 by hand: a note comes from the node that made it so.
 """
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -105,15 +106,46 @@ def head_of(period: BoundPeriod) -> list[Note]:
     return said
 
 
-def _rule_text(rule: ParentRule) -> str:
+def _marked(rule: ParentRule) -> Iterator[tuple[BoundTable, list[OwnRule]]]:
+    """(each table of an inherited rule that marks rows, its rules), as phase 1 names them."""
     own = [r for r in rule.rules if isinstance(r, OwnRule)]
-    said = [f"{r.column.label} = {r.value}" for r in own]
-    said += [
-        f"{r.join.parent.label or r.join.parent.name}에서 {_rule_text(r)}"
-        for r in rule.rules
-        if isinstance(r, ParentRule)
+    if own:
+        yield rule.join.parent, own
+    for r in rule.rules:
+        if isinstance(r, ParentRule):
+            yield from _marked(r)
+
+
+def _daily(rule: ParentRule) -> Iterator[tuple[BoundTable, bool]]:
+    """(each daily table an inherited rule reads, whether on the row's own day)."""
+    parent = rule.join.parent
+    if parent.role == "snapshot" and parent.partition_keys:
+        yield parent, rule.join.aligned_on is not None
+    for r in rule.rules:
+        if isinstance(r, ParentRule):
+            yield from _daily(r)
+
+
+def inherited_notes(rule: ParentRule) -> list[Note]:
+    """What an inherited rule is said by (phase 1's words): each marking table's rule, and
+    the day each daily table was read on (the row's own, or its newest)."""
+    said = [
+        note(
+            "rows.inherited",
+            table=parent.label or parent.name,
+            rule=", ".join(f"{r.column.label} = {r.value}" for r in own),
+            table_id=parent.id,
+        )
+        for parent, own in _marked(rule)
     ]
-    return ", ".join(said)
+    for parent, own_day in _daily(rule):
+        named = parent.label or parent.name
+        said.append(
+            note("rows.inherited_row_day", table=named)
+            if own_day
+            else note("rows.inherited_day", table=named, day=str(parent.newest))
+        )
+    return said
 
 
 @dataclass
@@ -371,16 +403,8 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                         ),
                     )
                 elif isinstance(p, ParentRule):
-                    parent = p.join.parent
-                    said.add(
-                        n,
-                        note(
-                            "rows.inherited",
-                            table=parent.label or parent.name,
-                            rule=_rule_text(p),
-                            table_id=parent.id,
-                        ),
-                    )
+                    for told in inherited_notes(p):
+                        said.add(n, told)
             elif isinstance(p, Pin):
                 latest = ", ".join(f"{c.name}={v}" for c, v in p.values)
                 said.add(n, note("period.latest", latest=latest))

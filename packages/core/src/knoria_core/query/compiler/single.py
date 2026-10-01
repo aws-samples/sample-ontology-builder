@@ -796,6 +796,20 @@ class OneTable:
                 )
                 if said not in self.notes:
                     self.notes.append(said)
+            # The day each daily table was read on: the row's own, or its newest.
+            for join in (*inherited.joins, *inherited.partners):
+                parent = inherited.table(join.parent_table)
+                if parent.role != "snapshot" or not parent.temporal_partition_keys:
+                    continue
+                named = parent.label or parent.name
+                day = parent.latest_partition.get(parent.temporal_partition_keys[0], "")
+                said = (
+                    note("rows.inherited_row_day", table=named)
+                    if join.aligned_on
+                    else note("rows.inherited_day", table=named, day=str(day))
+                )
+                if said not in self.notes:
+                    self.notes.append(said)
         if rules.hidden:
             # Applied all the same: what the person may not see is not named.
             self.notes.append(note("rows.hidden_rule"))

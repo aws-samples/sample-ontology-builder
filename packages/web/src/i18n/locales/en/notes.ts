@@ -72,6 +72,8 @@ export default {
   rows: {
     excluded: 'Rows where {{column}} = {{value}} are left out of every figure.',
     inherited: 'Rows of subjects {{table}} marks {{rule}} are left out of every figure.',
+    inherited_day: '{{table}} was read as it stood on {{day}}.',
+    inherited_row_day: '{{table}} was read as it stood on each row’s own day.',
     hidden_rule: 'Rows a rule excludes by data you may not see are left out as well.',
   },
   rows_in: {
