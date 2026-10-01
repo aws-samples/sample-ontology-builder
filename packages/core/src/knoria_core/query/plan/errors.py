@@ -12,6 +12,7 @@ The codes are a closed set: a code not listed here cannot be raised.
 from typing import Any
 
 from knoria_core.query.code_values import SAID as VALUE_UNCHECKED
+from knoria_core.query.over_columns import SAID as OVER_COLUMN
 
 _KO = {
     # resolve
@@ -75,6 +76,8 @@ _KO = {
     "filter.between": "조건 {column} between에는 [낮은 값, 높은 값] 두 값을 씁니다.",
     "filter.value_type": "조건 값 {value!r}이(가) {column}의 타입({type})에 맞지 않습니다.",
     "filter.value_unchecked": VALUE_UNCHECKED,
+    "spec.over_dimension": OVER_COLUMN,
+    "spec.over_measure": OVER_COLUMN,
     "rows_in.dimension_fields": (
         "{dimension}: 다른 테이블 유무로 나누는 기준에는 시간 단위·구간·fill을 쓰지 않습니다."
     ),

@@ -64,6 +64,8 @@ export default {
     lacks: '{{measure}}: {{other}}에{{later}} 행이 없는 대상만 셌습니다.',
   },
   measure: {
+    partition_range:
+      '각 측정값의 조건이 읽는 파티션 범위를 정했습니다: 그 범위 밖에만 있는 그룹은 보이지 않습니다.',
     period_on: '{{measure}}: 기간을 {{column}} 기준으로 셌습니다.',
     bucket_on: '{{measure}}: {{dimension}}은(는) 제 날짜인 {{column}} 기준으로 나눴습니다.',
     window: '{{measure}}: {{window}}인 행만 셌습니다.',
@@ -152,6 +154,8 @@ export default {
     kept: '{{measure}} {{op}} {{other}}인 경우만 남겼습니다.',
   },
   over: {
+    population: '대상은 {{measures}}이(가) 있는 {{by}}만입니다.',
+    table_ignored: '{{what}}: 적힌 테이블 {{table}}은(는) 읽지 않고 안쪽 질의의 결과로 셉니다.',
     twice: '먼저 {{by}}마다 {{measures}}을(를) 구한 뒤, 그 값을 다시 집계했습니다.',
   },
   funnel: {

@@ -329,3 +329,28 @@ def test_an_operator_s_evaluation_splits_compound_questions_for_its_run_alone(
     # Without it, the deployment's setting: not split.
     kept = analysis_worker.handler(event, None)
     assert kept["split_questions"] is False and kept["cases"][0]["status"] != "split"
+
+
+def test_a_part_that_splits_again_is_said_so_and_a_question_splitting_is_off_for_is_not(
+    app, client, as_user
+):
+    class Splits(Routed):
+        def converse(self, **request):
+            spec = {"answerable": False, "reason": "두 계산", "parts": ["가 계산", "나 계산"]}
+            return {
+                "output": {"message": {"content": [{"toolUse": {"input": spec}}]}},
+                "usage": {"inputTokens": 1, "outputTokens": 1},
+            }
+
+    runner = app.state.question_runner
+    runner.model_client = Splits
+    project_id = project(client, as_user)
+    runner.split_questions = False
+    off = ask(client, project_id, COMPOUND, as_user("alice"))
+    assert off["answer"]["message"].startswith("이 질문은 여러 계산으로 나뉩니다:")
+    runner.split_questions = True
+    parent = ask(client, project_id, COMPOUND, as_user("alice"))
+    part = client.get(
+        f"/projects/{project_id}/questions/{parent['parts'][0]}", headers=as_user("alice")
+    ).json()
+    assert part["answer"]["message"].startswith("이 질문은 다시 여러 계산으로 나뉩니다:")

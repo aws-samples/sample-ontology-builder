@@ -55,6 +55,8 @@ export default {
     lacks: '{{measure}}: counted only subjects without rows in {{other}}{{later}}.',
   },
   measure: {
+    partition_range:
+      'Each figure’s condition set the partitions read: a group only outside them is not shown.',
     period_on: '{{measure}}: the period is counted by {{column}}.',
     bucket_on: '{{measure}}: {{dimension}} is read by {{column}}, its own date.',
     window: '{{measure}}: counted only rows where {{window}}.',
@@ -139,7 +141,12 @@ export default {
   },
   top: { per_group: 'Kept the top {{n}} by {{measure}} within each {{dimension}}.' },
   compare: { kept: 'Kept only the groups where {{measure}} {{op}} {{other}}.' },
-  over: { twice: 'First {{measures}} for each {{by}}, then those values aggregated again.' },
+  over: {
+    twice: 'First {{measures}} for each {{by}}, then those values aggregated again.',
+    population: 'Subjects: only the {{by}} with {{measures}}.',
+    table_ignored:
+      '{{what}}: the table written, {{table}}, is not read; the inner query’s rows are counted.',
+  },
   funnel: {
     steps:
       'In {{tables}}, each subject’s first time at each step was taken; a step counts only when reached after the one before it.',
