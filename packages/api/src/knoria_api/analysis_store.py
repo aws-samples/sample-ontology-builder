@@ -335,11 +335,14 @@ class DynamoAnalysisRepository:
         )
 
     def get(self, project_id: str, run_id: str) -> AnalysisRun | None:
-        item = self._table.get_item(Key=self._key(project_id, run_id)).get("Item")
+        item = self._table.get_item(Key=self._key(project_id, run_id), ConsistentRead=True).get(
+            "Item"
+        )
         return self._load(item) if item else None
 
     def list(self, project_id: str, source_id: str) -> builtins.list[AnalysisRun]:
         query: dict[str, Any] = {
+            "ConsistentRead": True,
             "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
             & Key("SK").begins_with("ANALYSIS#"),
             "FilterExpression": Attr("source_id").eq(source_id),

@@ -366,6 +366,7 @@ class DynamoRecords:
     def erase(self, project_id: str, databases: Iterable[str] = ()) -> int:
         pk = f"PROJECT#{checked(project_id)}"
         query: dict[str, Any] = {
+            "ConsistentRead": True,
             "KeyConditionExpression": Key("PK").eq(pk),
             "ProjectionExpression": "PK, SK",
         }
@@ -418,6 +419,7 @@ class DynamoRecords:
             KeyConditionExpression=Key("PK").eq(f"PROJECT#{checked(project_id)}"),
             ProjectionExpression="SK",
             Limit=3,
+            ConsistentRead=True,
         )
         return min(sum(1 for i in page["Items"] if i["SK"] != ERASED), 2)
 
