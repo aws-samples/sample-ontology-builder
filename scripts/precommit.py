@@ -8,9 +8,11 @@ binary file (compressed, archived, or holding a NUL byte) is refused: no scanner
 one, ours or Code Defender, so a fixture is kept as text.
 A staged line naming an identifier of the local list (a customer's names: identifier_list,
 kept in git's own folder, so no commit holds it and every worktree shares it) fails it,
-said by where alone; with no list, nothing is checked.
+said by where alone; with no list, nothing is checked. So does a commit message naming
+one (the commit-msg hook, `--message`): history keeps a message as it keeps a file.
 
-    uv run python scripts/precommit.py      (the git hook: mise run hooks)
+    uv run python scripts/precommit.py                 (the pre-commit hook: mise run hooks)
+    uv run python scripts/precommit.py --message FILE  (the commit-msg hook)
 """
 
 import json
@@ -57,20 +59,42 @@ def identifier_list(root: Path = ROOT) -> Path:
 _INTEGRITY = re.compile(r"\bsha(?:1|256|384|512)-[A-Za-z0-9+/]+=*")
 
 
-def identifier_problems(listed: Path, root: Path = ROOT) -> list[str]:
-    """The staged lines (path:line) that name an identifier of the list, as a word."""
+def _named(listed: Path) -> re.Pattern[str] | None:
+    """An identifier of the list as a word, in any case; None with no list or no name."""
     if not listed.is_file():
-        return []
+        return None
     names = [
         n.strip()
         for n in listed.read_text(encoding="utf-8").splitlines()
         if n.strip() and not n.lstrip().startswith("#")
     ]
     if not names:
-        return []
-    named = re.compile(
-        r"(?<![A-Za-z0-9_])(" + "|".join(map(re.escape, names)) + r")(?![A-Za-z0-9_])"
+        return None
+    return re.compile(
+        r"(?<![A-Za-z0-9_])(" + "|".join(map(re.escape, names)) + r")(?![A-Za-z0-9_])",
+        re.IGNORECASE,
     )
+
+
+def message_problems(listed: Path, message: Path) -> list[str]:
+    """The lines of a commit message (line numbers) that name an identifier of the list:
+    a message is kept in the history as a file is. Git's comment lines are not kept."""
+    named = _named(listed)
+    if named is None:
+        return []
+    lines = message.read_text(encoding="utf-8", errors="replace").splitlines()
+    return [
+        f"line {i}"
+        for i, text in enumerate(lines, 1)
+        if not text.startswith("#") and named.search(_INTEGRITY.sub("", text))
+    ]
+
+
+def identifier_problems(listed: Path, root: Path = ROOT) -> list[str]:
+    """The staged lines (path:line) that name an identifier of the list, as a word."""
+    named = _named(listed)
+    if named is None:
+        return []
     diff = subprocess.run(
         ["git", "diff", "--cached", "-U0", "--no-color", "--no-ext-diff", "--diff-filter=ACMR"],
         cwd=root,
@@ -197,6 +221,16 @@ def prompt_warning(paths: list[str], reports: Path, commits: set[str], root: Pat
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) == 2 and argv[0] == "--message":
+        # The commit-msg hook: the message names no identifier of the list either.
+        listed = identifier_list()
+        if named := message_problems(listed, Path(argv[1])):
+            print(
+                f"precommit: the commit message names an identifier of {listed}: {', '.join(named)}"
+            )
+            print("precommit: put a neutral name in its place (the list itself is never committed)")
+            return 1
+        return 0
     if argv == ["--tree"]:
         # CI: the checks a commit makes of what it stages, over every tracked file.
         problems = tree_problems()

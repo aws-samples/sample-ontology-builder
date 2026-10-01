@@ -163,7 +163,7 @@ run = [
 ]
 
 [tasks.hooks]
-description = "Install the git pre-commit hook that runs `mise run precommit` (every worktree shares it)"
+description = "Install the git pre-commit and commit-msg hooks of scripts/precommit.py (every worktree shares them)"
 run = """
 hook="$(git rev-parse --git-common-dir)/hooks/pre-commit"
 cat > "$hook" <<'HOOK'
@@ -175,6 +175,17 @@ cd "$top" && MISE_TRUSTED_CONFIG_PATHS="$top/mise.toml" mise exec -- uv run pyth
 HOOK
 chmod +x "$hook"
 echo "installed $hook"
+message="$(git rev-parse --git-common-dir)/hooks/commit-msg"
+cat > "$message" <<'HOOK'
+#!/bin/sh
+# Installed by `mise run hooks`: the message names no listed identifier (scripts/precommit.py).
+top="$(git rev-parse --show-toplevel)"
+# A branch whose precommit.py reads no message (from before this hook) is not checked.
+grep -q -- '--message' "$top/scripts/precommit.py" 2>/dev/null || exit 0
+cd "$top" && MISE_TRUSTED_CONFIG_PATHS="$top/mise.toml" mise exec -- uv run python scripts/precommit.py --message "$1"
+HOOK
+chmod +x "$message"
+echo "installed $message"
 """
 
 [tasks.typecheck]
