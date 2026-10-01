@@ -17,7 +17,7 @@ from knoria_core.knowledge.model import (
     TermKnowledge,
     TermRef,
 )
-from knoria_core.query.alike_tables import alike_tables, family_choice
+from knoria_core.query.alike_tables import alike_tables, family_choice, family_gate
 from knoria_core.query.spec import Measure, QuerySpec
 
 GAMES = ("alpha", "bravo", "charlie")
@@ -213,3 +213,27 @@ def test_every_path_s_answer_from_a_member_not_picked_is_asked_back(engine):
     # A figure per member, on purpose: answered.
     both = f"{read_alpha} UNION ALL {read_bravo}"
     assert _through_a_later_path(knowing(), "게임별 NRU", engine, both).status == "answered"
+
+
+def test_a_member_reached_through_a_table_that_joins_it_is_that_table_s_choice():
+    """A game's own table (its characters) joins that game's user master for its rules:
+    an answer from it reads the member without the question naming it, decided by the
+    table it reads, and is answered."""
+    from knoria_core.knowledge.model import JoinKnowledge
+
+    characters = TableKnowledge(
+        id="dw.alpha_character_mst", source_id="s", database="dw", name="alpha_character_mst",
+        role="snapshot", label="캐릭터 마스터", columns=columns(6),
+    )  # fmt: skip
+    joined = JoinKnowledge(
+        id="c->u", child_table=characters.id, parent_table="dw.alpha_user_mst",
+        pairs=[("c00", "c00")], cardinality="N:1", inner_safe=True,
+    )  # fmt: skip
+    known = knowing(tables=[*(master(g) for g in GAMES), characters])
+    known = known.model_copy(update={"joins": [joined]})
+    sql = 'SELECT count(*) FROM "dw"."alpha_character_mst" c JOIN "dw"."alpha_user_mst" u ON 1=1'
+    asked, _ = family_gate(known, "어제 캐릭터 AU", {characters.id, "dw.alpha_user_mst"})
+    assert asked is None
+    # The same member read alone is still not the question's choice.
+    asked, _ = family_gate(known, "어제 AU", {"dw.alpha_user_mst"})
+    assert asked is not None and sql
