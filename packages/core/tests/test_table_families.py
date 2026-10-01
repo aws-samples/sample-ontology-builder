@@ -283,3 +283,23 @@ def test_a_label_word_names_a_member_and_one_two_share_narrows_the_ask_to_them()
     )  # fmt: skip
     _, asked = family_choice(knowing(worded), asking("bravo"), "별명 NRU 알려줘")
     assert asked is not None and len(asked.options) == 3
+
+
+def test_a_member_whose_label_is_a_sentence_is_named_by_its_table_name():
+    """An analysis that wrote a table's description as its label: a note listing the
+    family, and an option asking between them, name it by its table name, never splice
+    the sentence in among the others' names."""
+    described = (
+        "BRAVO 게임의 공통 유저 마스터 테이블로, 유저 단위 가입/접속/결제 기준 정보를 "
+        "날마다 적재한다."
+    )
+    tables = [
+        master(g).model_copy(update={"label": described}) if g == "bravo" else master(g)
+        for g in GAMES
+    ]
+    known = knowing(tables=tables)
+    [said] = alike_tables(known, asking("alpha"), "어제 NRU")
+    assert "bravo_user_mst" in said.params["others"] and "적재한다" not in said.params["others"]
+    _, asked = family_choice(known, asking("alpha"), "어제 NRU")
+    assert "bravo_user_mst" in [o.label for o in asked.options]
+    assert all("적재한다" not in o.label for o in asked.options)
