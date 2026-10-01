@@ -15,6 +15,7 @@ from sqlglot import exp
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.knowledge.sql import JoinDayMismatch, LiteralError, row_rules, without_hidden_rules
+from knoria_core.query.alike_tables import alike_tables
 from knoria_core.query.code_values import ValueUnchecked, unchecked_values
 from knoria_core.query.compiler.across import across_query, measure_parts
 from knoria_core.query.compiler.elsewhere import one_partition_note
@@ -68,7 +69,14 @@ def compile_spec(
     except JoinDayMismatch as error:
         # Two days not written alike meet no row: refused, never joined to nothing.
         raise CompileError(f"[{error.code}] {error}") from error
-    notes = one_partition_note([*compiled.notes, *kept_without_value(snapshot, spec), *unnamed])
+    notes = one_partition_note(
+        [
+            *compiled.notes,
+            *kept_without_value(snapshot, spec),
+            *unnamed,
+            *alike_tables(snapshot, spec, question),
+        ]
+    )
     return replace(compiled, notes=notes)
 
 

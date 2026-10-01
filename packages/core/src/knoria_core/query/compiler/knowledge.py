@@ -9,6 +9,7 @@ from typing import NamedTuple
 from pydantic import BaseModel
 from sqlglot import exp
 
+from knoria_core.knowledge.labels import table_labels
 from knoria_core.knowledge.model import (
     JoinKnowledge,
     KnowledgeSnapshot,
@@ -373,8 +374,11 @@ def newest_day(table: TableKnowledge) -> date | None:
 
 
 def table_label(snapshot: KnowledgeSnapshot, table_id: str) -> str:
+    """A table's short label, told apart from another's of the same label by its name
+    (labels.table_labels); a long one is its name."""
     table = snapshot.table(table_id)
-    return table.label if table.label and len(table.label) <= _SHORT_LABEL else table.name
+    label = table_labels(snapshot)[table_id] if table.label else ""
+    return label if label and len(label) <= _SHORT_LABEL else table.name
 
 
 def labelled(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> str:
