@@ -119,6 +119,9 @@ _KO = {
     "point.tie": "{table}의 행을 대상 {subject}에 이을 조인이 하나로 정해지지 않습니다.",
     "point.filter_table": "{table}에서 고를 행의 조건은 {table}에서 닿는 컬럼에 겁니다: {other}.",
     "window.unreachable": "{table}의 행에서 기간 창의 날짜({column})에 닿지 않습니다.",
+    # A window that tells no rows apart (query/windows.py: the words phase 1 says too).
+    "window.empty": "{text}",
+    "window.anchor_self": "{text}",
     "shift.period": (
         "옮길 기간이 없습니다: 직전·1년 전 기간(period_shift)은 기간(period)과 함께 씁니다."
     ),

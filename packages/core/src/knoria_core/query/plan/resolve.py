@@ -90,6 +90,7 @@ from knoria_core.query.spec import (
     Window,
 )
 from knoria_core.query.subjects import Untied, counted_columns, tie
+from knoria_core.query.windows import degenerate, said
 
 # The fields a QuerySpec carries about its answer, not what it computes: no plan node
 # consumes them (I1 leaves them out).
@@ -1550,6 +1551,10 @@ def _window(
 ) -> BoundWindow:
     """정의 표 window: the row's own date reached N:1, its anchor picked latest by
     default."""
+    code = degenerate(w)
+    if code:
+        # Rows it cannot tell apart (windows.py): refused in phase 1's words.
+        raise ResolveError(code, text=said(code, w, source))
     if not _reaches(snapshot, counted, w.column.table):
         raise ResolveError("window.unreachable", table=counted, column=w.column.column)
     own = _reached(snapshot, counted, w.column.table, w.column.column)

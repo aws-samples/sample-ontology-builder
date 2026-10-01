@@ -197,7 +197,11 @@ def discard_waiting(table_name: str, ref: str, *, dry_run: bool = False) -> list
 
 def deploy_app(tree: Path) -> int:
     """<ref>'s own deploy-app, in its tree, through its own gates."""
-    env = os.environ | {"MISE_TRUSTED_CONFIG_PATHS": str(tree / "mise.toml")}
+    # Going back on purpose: deploy_lineage lets a rollback past the running release.
+    env = os.environ | {
+        "MISE_TRUSTED_CONFIG_PATHS": str(tree / "mise.toml"),
+        "KNORIA_ROLLBACK": "1",
+    }
     return subprocess.run(["mise", "run", "deploy-app"], cwd=tree, env=env).returncode
 
 

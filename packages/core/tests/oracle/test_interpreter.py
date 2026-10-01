@@ -990,3 +990,19 @@ def test_a_snapshot_s_bucket_with_no_day_taken_is_null_with_no_period():
         (date(2026, 7, 13), None),
         (date(2026, 7, 20), 1),
     ]
+
+
+def test_a_window_of_each_row_against_itself_is_undefined():
+    """D25 (5.1.1): the live answer's shape; the oracle had agreed with its tautology."""
+    from knoria_core.query.spec import ColumnRef, Window
+
+    day = ColumnRef(table="dw.pay", column="paid_on")
+    for window in (
+        Window(column=day, anchor=day, start_days=-3, end_days=0),
+        Window(column=day, anchor=day, anchor_pick="latest", start_days=1, end_days=1),
+    ):
+        spec = _pay(
+            Measure(table="dw.pay", aggregation="count", label="n", window=window), dimensions=()
+        )
+        with pytest.raises(Undefined, match="window"):
+            interpret(S.PAYING, spec, S.PAY_ROWS)
