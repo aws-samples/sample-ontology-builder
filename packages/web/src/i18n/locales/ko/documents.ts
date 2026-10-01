@@ -7,6 +7,7 @@ export default {
     done: '완료',
   },
   progress: {
+    working: '분석 중',
     failed: '분석 실패',
     analyzed: '분석 완료',
     uploading: '올리는 중',
