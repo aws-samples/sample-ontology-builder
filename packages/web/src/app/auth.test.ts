@@ -1,5 +1,6 @@
-import { expect, test } from 'vitest';
-import { clearKeptTokens, returnTo, signOutOf, tokenStore } from './auth';
+import { OidcClient } from 'oidc-client-ts';
+import { afterEach, expect, test } from 'vitest';
+import { clearKeptTokens, oidcSettings, returnTo, signOutOf, tokenStore } from './auth';
 
 test('the sign-in comes back to the address it began at, query and hash included', () => {
   for (const to of ['/', '/projects/p1', '/projects/p1?open=knowledge&version=3#q2']) {
@@ -81,4 +82,41 @@ test('the sign-in is kept for the tab only, and one an earlier release kept is r
   clearKeptTokens();
   expect(localStorage.getItem('oidc.user:https://idp:client-1')).toBeNull();
   expect(localStorage.getItem('knoria-steward-browser')).toBe('b1');
+});
+
+afterEach(() => {
+  sessionStorage.clear();
+  localStorage.clear();
+});
+
+test('a sign-in begun is still there when the hosted sign-in comes back, though the page loads again', async () => {
+  // As the app signs in: what it is given, with the endpoints discovery would read.
+  const settings = oidcSettings(cognito);
+  const client = new OidcClient({
+    ...settings,
+    metadata: {
+      issuer: settings.authority,
+      authorization_endpoint: 'https://sign-in.example/oauth2/authorize',
+      token_endpoint: 'https://sign-in.example/oauth2/token',
+    },
+  });
+  // Off to the hosted sign-in: the request's state is kept.
+  const request = await client.createSigninRequest({ state: { returnTo: '/projects/p1' } });
+  const state = new URL(request.url).searchParams.get('state')!;
+  // Back from it, the page loads again, and what it does first at every load runs.
+  clearKeptTokens();
+  const back = `${settings.redirect_uri}?code=c1&state=${state}`;
+  const { state: found } = await client.readSigninResponseState(back);
+  expect(found.data).toEqual({ returnTo: '/projects/p1' });
+});
+
+test('clearing what an earlier release kept touches nothing of this tab', async () => {
+  localStorage.setItem('oidc.user:https://idp:client-1', '{"refresh_token":"old"}');
+  localStorage.setItem('oidc.7f1c', '{"id":"7f1c"}');
+  await tokenStore().set('user:https://idp:client-1', '{"access_token":"now"}');
+  await tokenStore().set('9a2b', '{"id":"9a2b"}');
+  clearKeptTokens();
+  expect(Object.keys(localStorage).filter((k) => k.startsWith('oidc.'))).toEqual([]);
+  expect(sessionStorage.getItem('oidc.user:https://idp:client-1')).toBe('{"access_token":"now"}');
+  expect(sessionStorage.getItem('oidc.9a2b')).toBe('{"id":"9a2b"}');
 });
