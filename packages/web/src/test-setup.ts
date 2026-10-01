@@ -24,3 +24,20 @@ afterEach(() => localStorage.clear());
 // the other packages' suites on a busy machine can take longer than a second to render,
 // and a test that is ready still passes at once.
 configure({ asyncUtilTimeout: 5000 });
+// jsdom does not lay out or paint: observers that never report, and a canvas with no
+// context (components/useAmbient then draws nothing). Tests that need them stub their own.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+globalThis.IntersectionObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+  takeRecords() {
+    return [];
+  }
+} as unknown as typeof IntersectionObserver;
+HTMLCanvasElement.prototype.getContext = (() =>
+  null) as typeof HTMLCanvasElement.prototype.getContext;

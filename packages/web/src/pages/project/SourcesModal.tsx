@@ -112,6 +112,7 @@ export function SourcesModal({
   onOpenSource,
   onClose,
   onConnect,
+  onAsk,
 }: {
   projectId: string;
   open: boolean;
@@ -132,6 +133,8 @@ export function SourcesModal({
   onOpenSource: (sourceId: string | undefined) => void;
   onClose: () => void;
   onConnect: () => void;
+  /** Asks a question in the conversation, from what is explored in the window. */
+  onAsk?: (question: string) => void;
 }) {
   const { t } = useTranslation('sources');
   const chosen = items.find((item) => item.kind === selected);
@@ -166,7 +169,7 @@ export function SourcesModal({
             <ArrowLeft size={15} aria-hidden="true" />
             {t('modal.backToDatabases')}
           </button>
-          <SourceDetail projectId={projectId} sourceId={sourceId} canEdit={canEdit} />
+          <SourceDetail projectId={projectId} sourceId={sourceId} canEdit={canEdit} onAsk={onAsk} />
         </div>
       ) : knowledge ? (
         <div className="sources-modal-view" key="knowledge">

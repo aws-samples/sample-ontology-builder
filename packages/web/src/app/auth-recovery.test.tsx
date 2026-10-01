@@ -1,0 +1,104 @@
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { ReactNode } from 'react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { AuthBoundary } from './auth';
+import { waitUntil } from '../test-wait';
+
+// The sign-in library, as this tab sees it: what useAuth says, and what AuthProvider is given.
+const auth = {
+  isLoading: false,
+  isAuthenticated: false,
+  activeNavigator: undefined as string | undefined,
+  error: undefined as Error | undefined,
+  user: undefined as unknown,
+  signinRedirect: vi.fn(async () => {}),
+  clearStaleState: vi.fn(async () => {}),
+  removeUser: vi.fn(async () => {}),
+  revokeTokens: vi.fn(async () => {}),
+};
+let given: { onSigninCallback?: (user: unknown) => void } = {};
+vi.mock('react-oidc-context', () => ({
+  useAuth: () => auth,
+  AuthProvider: (props: { children: ReactNode; onSigninCallback?: (user: unknown) => void }) => {
+    given = props;
+    return props.children;
+  },
+}));
+
+const cognito = {
+  auth: 'cognito' as const,
+  region: 'ap-northeast-2',
+  userPoolId: 'pool',
+  clientId: 'client-1',
+  cognitoDomain: 'https://sign-in.example',
+};
+
+const page = () =>
+  render(
+    <AuthBoundary config={cognito}>
+      <p>the app</p>
+    </AuthBoundary>,
+  );
+
+beforeEach(() => {
+  Object.assign(auth, { isAuthenticated: false, error: undefined, user: undefined });
+  for (const f of [auth.signinRedirect, auth.clearStaleState, auth.removeUser]) f.mockClear();
+});
+afterEach(() => {
+  sessionStorage.clear();
+  window.history.replaceState({}, '', '/');
+});
+
+test('a sign-in answer opened again is begun afresh once, quietly, its answer taken off the address', async () => {
+  window.history.replaceState({}, '', '/?code=old&state=gone');
+  auth.error = new Error('No matching state found in storage');
+  page();
+  await waitUntil(() => expect(auth.signinRedirect).toHaveBeenCalledTimes(1));
+  expect(window.location.search).toBe('');
+  expect(screen.getByText('로그인 중')).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('stale again after its one retry, it is said, with a way to sign in again, and no loop', async () => {
+  window.history.replaceState({}, '', '/?code=old&state=gone');
+  auth.error = new Error('No matching state found in storage');
+  const first = page();
+  await waitUntil(() => expect(auth.signinRedirect).toHaveBeenCalledTimes(1));
+  first.unmount();
+  // Back from the hosted sign-in, and stale again.
+  window.history.replaceState({}, '', '/?code=again&state=gone');
+  page();
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    '로그인에 실패했습니다: No matching state found in storage',
+  );
+  expect(auth.signinRedirect).toHaveBeenCalledTimes(1);
+
+  sessionStorage.setItem('oidc.user:x', '{}');
+  await userEvent.click(screen.getByRole('button', { name: '다시 로그인' }));
+  expect(auth.clearStaleState).toHaveBeenCalled();
+  expect(auth.removeUser).toHaveBeenCalled();
+  expect(sessionStorage.getItem('oidc.user:x')).toBeNull();
+  expect(sessionStorage.getItem('knoria-signin-retried')).toBeNull();
+  expect(window.location.search).toBe('');
+  expect(auth.signinRedirect).toHaveBeenCalledTimes(2);
+});
+
+test('any other sign-in failure is said with the way to sign in again, not retried', async () => {
+  auth.error = new Error('Network down');
+  page();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Network down');
+  expect(screen.getByRole('button', { name: '다시 로그인' })).toBeInTheDocument();
+  expect(auth.signinRedirect).not.toHaveBeenCalled();
+});
+
+test('a sign-in that comes back right lands where it began', () => {
+  window.history.replaceState({}, '', '/?code=fresh&state=s1');
+  auth.isAuthenticated = true;
+  auth.user = { profile: { email: 'a@example.com' } };
+  page();
+  given.onSigninCallback?.({ state: { returnTo: '/projects/p1?open=knowledge' } });
+  expect(window.location.pathname + window.location.search).toBe('/projects/p1?open=knowledge');
+  expect(screen.getByText('the app')).toBeInTheDocument();
+  expect(auth.signinRedirect).not.toHaveBeenCalled();
+});

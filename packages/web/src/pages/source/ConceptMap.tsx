@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   type ConceptGraph,
@@ -8,6 +9,8 @@ import {
 import { tableTitle, type TableKnowledge } from '../../lib/knowledge';
 import { laneOf } from '../../lib/knowledge-map';
 import { useGraphLayout } from '../../lib/use-graph-layout';
+import { growthOrder } from '../../lib/growth-order';
+import { grownKey, useGrownOnce } from '../../lib/grown-once';
 import { fit, press } from './FocusMap';
 import type { Drill, Focus } from './knowledge-focus';
 import { ArrowMarker, MapCanvas } from './MapCanvas';
@@ -18,6 +21,40 @@ function toward(a: GraphNode, b: GraphNode, by: number) {
   const dy = b.y - a.y;
   const length = Math.hypot(dx, dy) || 1;
   return { x: a.x + (dx / length) * by, y: a.y + (dy / length) * by };
+}
+
+/** An arc of a circle of radius r, from angle a to b (radians, clockwise from the top). */
+function arc(r: number, a: number, b: number): string {
+  const at = (t: number) => `${(r * Math.sin(t)).toFixed(2)} ${(-r * Math.cos(t)).toFixed(2)}`;
+  return `M ${at(a)} A ${r} ${r} 0 ${b - a > Math.PI ? 1 : 0} 1 ${at(b)}`;
+}
+
+/**
+ * What a concept is made of, around it: one arc for each table that records it, in that
+ * table's kind (event, reference, snapshot), with a gap between. Drawn in, one after
+ * another, as the concept arrives.
+ */
+function TableRing({ r, lanes }: { r: number; lanes: string[] }) {
+  if (!lanes.length) return null;
+  const gap = lanes.length > 1 ? Math.min(0.18, (Math.PI * 2) / lanes.length / 4) : 0;
+  const share = (Math.PI * 2) / lanes.length;
+  return (
+    <g className="graph-ring" aria-hidden="true">
+      {lanes.map((lane, i) =>
+        lanes.length === 1 ? (
+          <circle key={i} r={r} data-lane={lane} style={{ ['--i' as string]: i }} />
+        ) : (
+          <path
+            key={i}
+            d={arc(r, i * share + gap / 2, (i + 1) * share - gap / 2)}
+            data-lane={lane}
+            pathLength={1}
+            style={{ ['--i' as string]: i }}
+          />
+        ),
+      )}
+    </g>
+  );
 }
 
 /** A relation that also runs the other way bends aside, so both stay visible. */
@@ -68,7 +105,21 @@ export function ConceptMap({
   onBackground: () => void;
 }) {
   const { t } = useTranslation('concepts');
+  // Laid out in a worker (lib/use-graph-layout): until it has come, the map says so.
   const layout = useGraphLayout(graph, tables, documents);
+  // The graph grows into view as knowledge spreads: from its most connected concept out
+  // along what joins it, what is new lately arriving last (lib/growth-order).
+  const grown = useMemo(
+    () =>
+      growthOrder(
+        layout?.nodes.map((n) => n.id) ?? [],
+        layout?.edges.map((e) => [e.source.id, e.target.id]) ?? [],
+        new Set(recent?.keys() ?? []),
+      ),
+    [layout, recent],
+  );
+  // Grown once already in this tab: every arrival is already over, nothing replays.
+  const grownBefore = useGrownOnce(grownKey(layout?.nodes.map((n) => n.id) ?? []));
   if (!layout) {
     return (
       <p className="page-status" role="status">
@@ -76,6 +127,9 @@ export function ConceptMap({
       </p>
     );
   }
+  const bornAt = (id: string) => ({
+    ['--born' as string]: grownBefore ? '-60s' : `${grown.born.get(id) ?? 0}s`,
+  });
   const byDocument = new Map(documents.map((d) => [d.id, d]));
   const byTable = new Map(tables.map((t) => [t.id, t]));
   const info = new Map(graph.concepts.map((c) => [c.concept.name, c]));
@@ -125,9 +179,11 @@ export function ConceptMap({
       hint={selected ? t('conceptMap.hintSelected') : t('conceptMap.hint')}
       onBackground={onBackground}
     >
-      {layout.edges.map((edge) => (
+      {layout.edges.map((edge, index) => (
         <g
           key={edge.id}
+          style={bornAt(grown.from[index] === 'a' ? edge.target.id : edge.source.id)}
+          data-from={grown.from[index]}
           className={`graph-edge ${edge.kind}${edgeLit(edge) ? ' lit' : ''}${
             edge.link && !edge.link.measured ? ' stated' : ''
           }`}
@@ -144,6 +200,8 @@ export function ConceptMap({
               edge.kind === 'relation' && reverse.has(`${edge.target.id}>${edge.source.id}`),
             )}
             markerEnd={edge.kind === 'relation' ? 'url(#concept-arrow)' : undefined}
+            // Drawn in along its length: only a solid relation (a dashed line keeps its dashes).
+            pathLength={edge.kind === 'relation' && edge.link?.measured !== false ? 1 : undefined}
             style={
               edge.kind === 'relation'
                 ? { strokeWidth: Math.min(4, 1.2 + (edge.link?.relations.length ?? 1) * 0.5) }
@@ -164,11 +222,25 @@ export function ConceptMap({
               </title>
             )}
           </path>
+          {selected && edgeLit(edge) && (
+            // What the selected node knows travelling along what joins it.
+            <path
+              className="graph-edge-flow"
+              d={edgePath(
+                edge,
+                edge.kind === 'relation' && reverse.has(`${edge.target.id}>${edge.source.id}`),
+              )}
+              pathLength={1}
+              data-toward={edge.source.id === selected ? 'out' : 'in'}
+              aria-hidden="true"
+            />
+          )}
         </g>
       ))}
       {layout.nodes.map((node) => {
         const on = lit(node.id);
         const common = {
+          style: bornAt(node.id),
           'data-selectable': true,
           role: 'button',
           tabIndex: 0,
@@ -190,6 +262,13 @@ export function ConceptMap({
               transform={`translate(${node.x} ${node.y})`}
             >
               <circle r={node.r} className="graph-concept-body" />
+              <TableRing
+                r={node.r + 5}
+                lanes={c.tables.map((id) => {
+                  const table = byTable.get(id);
+                  return table ? laneOf(table) : 'snapshot';
+                })}
+              />
               <text y={5} textAnchor="middle" className="graph-concept-count">
                 {c.tables.length}
               </text>

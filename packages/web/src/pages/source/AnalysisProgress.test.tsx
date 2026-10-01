@@ -98,7 +98,7 @@ test("a CSV source's import is the first step, its files the tiles", async () =>
   show(run({ status: 'succeeded' }), csv('importing', ['ready', 'importing', 'failed']));
   expect(await screen.findByText('가져오기 중 · 1/5단계')).toBeInTheDocument();
   expect(screen.getByText('1/3개 파일 · 실패 1개')).toBeInTheDocument();
-  const tiles = within(screen.getByRole('region', { name: '테이블' })).getAllByRole('listitem');
+  const tiles = within(screen.getByRole('region', { name: '파일' })).getAllByRole('listitem');
   expect(tiles.map((li) => li.dataset.state)).toEqual(['done', 'active', 'failed']);
 });
 
@@ -120,4 +120,23 @@ test('a run with every check counted shows no unverified fact', async () => {
   show(run({ status: 'succeeded', stage: 'done', finished_at: new Date().toISOString() }));
   expect(await screen.findByText('지표')).toBeInTheDocument();
   expect(screen.queryByText('확인 못 함')).not.toBeInTheDocument();
+});
+
+test('a table the analysis could not read says so in words and a mark, not by its color alone', async () => {
+  const { AnalysisFlow } = await import('./AnalysisFlow');
+  const run = {
+    status: 'running',
+    stage: 'interpret',
+    interpreted_done: 1,
+    knowledge_version: null,
+    tables: [
+      { database: 'db', table: 'orders', status: 'profiled', scanned_bytes: 0, error: '' },
+      { database: 'db', table: 'stores', status: 'failed', scanned_bytes: 0, error: 'x' },
+    ],
+  } as never;
+  render(<AnalysisFlow tables={['db.orders', 'db.stores']} run={run} />);
+  const failed = screen.getByRole('listitem', { name: 'stores · 실패' });
+  expect(failed).toHaveTextContent('실패');
+  expect(failed.querySelector('svg')).not.toBeNull();
+  expect(failed.tabIndex).toBe(0);
 });

@@ -10,7 +10,11 @@ export default {
     brand: 'Knoria 프로젝트',
   },
   account: { label: '계정: {{name}}', signOut: '로그아웃' },
-  auth: { failed: '로그인에 실패했습니다: {{message}}', signingIn: '로그인 중' },
+  auth: {
+    failed: '로그인에 실패했습니다: {{message}}',
+    signingIn: '로그인 중',
+    again: '다시 로그인',
+  },
   load: { failed: '불러오지 못했습니다', retry: '다시 시도' },
   notFound: {
     title: '찾는 화면이 없습니다',

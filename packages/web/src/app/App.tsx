@@ -1,6 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MotionConfig } from 'motion/react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { GlassDefs } from '../components/Glass';
 import { ApiError } from '../lib/api';
 import { createBrowserRouter, RouterProvider, type RouteObject } from 'react-router';
 import { AppShell } from './AppShell';
@@ -58,7 +60,11 @@ export function App() {
   );
   return (
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      {/* Every motion is instant for a reader who asks for less of it. */}
+      <MotionConfig reducedMotion="user">
+        <GlassDefs />
+        <RouterProvider router={router} />
+      </MotionConfig>
     </QueryClientProvider>
   );
 }

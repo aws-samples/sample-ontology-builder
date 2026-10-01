@@ -77,7 +77,13 @@ function renderPage(
     vi.fn(async (url: string, init?: RequestInit) => {
       const side = sideKnowledge(url);
       if (side) return side;
-      if (url.endsWith('/sources')) return Response.json({ sources });
+      if (failing && url.includes('/fallthroughs'))
+        return Response.json({ detail: 'down' }, { status: 500 });
+      if (failing && url.endsWith('/knowledge/versions')) return new Promise<Response>(() => {});
+      if (url.endsWith('/sources')) {
+        if (holdSources) await holdSources;
+        return Response.json({ sources });
+      }
       if (url.endsWith('/documents')) return Response.json({ documents: [] });
       if (url.endsWith('/sources/source-1'))
         return Response.json({ ...source, kind: 'athena_glue' });
@@ -142,11 +148,59 @@ function renderPage(
 const replies: unknown[] = [];
 // A question sent waits here before the API takes it, when set.
 let holdAsk: Promise<void> | null = null;
+// The sources' read waits here, when set.
+let holdSources: Promise<void> | null = null;
+// When set, what the page reads on the side fails or never answers.
+let failing = false;
 
 afterEach(() => {
   vi.unstubAllGlobals();
   replies.length = 0;
   holdAsk = null;
+  holdSources = null;
+  failing = false;
+  vi.useRealTimers();
+});
+
+test('a read that fails or never answers does not hold the page: it comes in after a few seconds', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  failing = true;
+  renderPage([source]);
+  const said = () =>
+    screen.queryAllByRole('status').filter((s) => s.textContent === '프로젝트를 불러오는 중');
+  // The project read, its other reads in: only the failing and the hanging hold it.
+  await waitUntil(() =>
+    expect(screen.getByRole('button', { name: '소스 보기' })).toBeInTheDocument(),
+  );
+  expect(said()).toHaveLength(1);
+  await act(async () => {
+    vi.advanceTimersByTime(4_100);
+  });
+  await waitUntil(() => expect(said()).toHaveLength(0));
+  expect(screen.getByRole('button', { name: '소스 보기' }).closest('[inert]')).toBeNull();
+});
+
+test('the project waits in one place until what shapes it is read, never showing the way to begin first', async () => {
+  let release = () => {};
+  holdSources = new Promise((done) => (release = done));
+  renderPage([source]);
+  const said = () =>
+    screen.queryAllByRole('status').filter((s) => s.textContent === '프로젝트를 불러오는 중');
+  await waitUntil(() => expect(said()).toHaveLength(1));
+  // The project itself is read, but not yet its sources: still the one wait, the page laid
+  // out but out of reach.
+  await act(() => new Promise((done) => setTimeout(done, 30)));
+  expect(said()).toHaveLength(1);
+  expect(screen.queryByRole('heading', { name: '먼저 데이터를 이어 주세요' })).toBeNull();
+  expect(screen.getByLabelText('질문', { exact: true }).closest('form')).toHaveAttribute('inert');
+  expect(screen.getByRole('button', { name: '소스 보기' }).closest('[inert]')).not.toBeNull();
+  release();
+  await waitUntil(() => expect(said()).toHaveLength(0));
+  expect(screen.getByLabelText('질문', { exact: true }).closest('form')).not.toHaveAttribute(
+    'inert',
+  );
+  expect(screen.getByRole('button', { name: '소스 보기' }).closest('[inert]')).toBeNull();
+  expect(screen.queryByRole('heading', { name: '먼저 데이터를 이어 주세요' })).toBeNull();
 });
 
 test('the sources open from the knowledge panel, and a source on what its analysis learned', async () => {
@@ -228,7 +282,7 @@ test('a question shows the moment it is sent, and the desk waits until data is o
   expect(box).toHaveValue('');
   expect(screen.getByText(/질문을 해석하는 중/)).toBeInTheDocument();
   // Only the question is being read: nothing is coming to the desk yet.
-  expect(screen.queryByRole('complementary', { name: '답 작업대' })).toBeNull();
+  expect(screen.queryByRole('complementary', { name: '결과' })).toBeNull();
 
   release();
   // Read back from the conversation, it is the same card: its seconds go on counting.

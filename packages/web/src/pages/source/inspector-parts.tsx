@@ -11,12 +11,13 @@ import {
   type MetricKnowledge,
   type TableKnowledge,
 } from '../../lib/knowledge';
+import { scrollMotion } from '../../components/motion';
 
 /** Scrolls the opened item into view when something else (the map, a list) opened it. */
 export function useRevealed<T extends HTMLElement>(open: boolean) {
   const ref = useRef<T>(null);
   useEffect(() => {
-    if (open) ref.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    if (open) ref.current?.scrollIntoView({ block: 'nearest', behavior: scrollMotion() });
   }, [open]);
   return ref;
 }
@@ -124,6 +125,7 @@ export function ProposalDiff({
   table,
   metrics,
   projectId,
+  compact = false,
 }: {
   metric: MetricKnowledge;
   table: TableKnowledge | undefined;
@@ -131,10 +133,43 @@ export function ProposalDiff({
   metrics?: MetricKnowledge[];
   /** Given, the proposal says which analysis it came from. */
   projectId?: string;
+  /** A line for each part that changes, "now → proposed", instead of a table. */
+  compact?: boolean;
 }) {
   const { t } = useTranslation('concepts');
   const proposed = metric.proposed!;
   const differences = metricDifferences(metric, proposed, table, metrics);
+  const described = proposed.description && proposed.description !== metric.description;
+  if (compact) {
+    const now = describeMetric(metric, table, metrics);
+    return (
+      <div className="proposal-diff" data-compact="">
+        <p className="proposal-now" title={now}>
+          <span>{t('parts.now')}</span>
+          {now}
+        </p>
+        <dl className="proposal-diff-lines">
+          {differences.map((d) => (
+            <div key={d.what}>
+              <dt>{d.what}</dt>
+              <dd>
+                <span className="visually-hidden">{t('parts.current')}: </span>
+                <span className="proposal-was">{d.now}</span>
+                <span aria-hidden="true"> → </span>
+                <span className="visually-hidden">, {t('parts.proposed')}: </span>
+                <strong>{d.proposed}</strong>
+              </dd>
+            </div>
+          ))}
+        </dl>
+        {described && (
+          <p className="inspector-note proposal-said" title={proposed.description}>
+            {t('parts.description', { description: proposed.description })}
+          </p>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="proposal-diff">
       {projectId && table && (
@@ -166,7 +201,7 @@ export function ProposalDiff({
           ))}
         </tbody>
       </table>
-      {proposed.description && proposed.description !== metric.description && (
+      {described && (
         <p className="inspector-note">
           {t('parts.description', { description: proposed.description })}
         </p>
