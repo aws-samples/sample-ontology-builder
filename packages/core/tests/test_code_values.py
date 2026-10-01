@@ -7,6 +7,7 @@ from datetime import date
 
 import pytest
 from test_query import SNAPSHOT, FakeModel, by_country
+from test_query_semantics import column, join, run, snapshot, table
 
 from knoria_core.analysis.athena import QueryResult
 from knoria_core.knowledge.assemble import MAX_DOMAIN_VALUES
@@ -14,9 +15,10 @@ from knoria_core.knowledge.model import CodeDomain, KnowledgeSnapshot, TermKnowl
 from knoria_core.query import compiler
 from knoria_core.query import plan as plan_compiler
 from knoria_core.query.answer import answer
+from knoria_core.query.code_values import keeps_every_row
 from knoria_core.query.compiler import CompileError, compile_spec
 from knoria_core.query.notes import texts
-from knoria_core.query.spec import Condition, Funnel, QuerySpec, Step
+from knoria_core.query.spec import Condition, Funnel, Measure, Period, QuerySpec, Step
 
 TODAY = date(2026, 9, 24)
 
@@ -90,7 +92,7 @@ def test_a_value_the_sample_holds_checks_nothing_of_what_it_names():
 def before(snapshot: KnowledgeSnapshot, spec: QuerySpec, monkeypatch) -> str:
     """The SQL the spec compiled to with no value checked."""
     with monkeypatch.context() as patched:
-        patched.setattr(compiler, "refuse_unchecked_values", lambda *_: None)
+        patched.setattr(compiler, "unchecked_values", lambda *_: [])
         return compile_spec(snapshot, spec).sql
 
 
@@ -194,3 +196,125 @@ def test_a_guessed_code_is_sent_back_and_the_answer_filters_by_the_name_the_ques
     assert len(ran) == 1 and "'미국'" in ran[0] and "'US'" not in ran[0]
     assert result.spec is not None and result.spec.filters == [BY_NAME]
     assert any("다시 해석" in n for n in texts(result.notes))
+
+
+# The name is the better filter only where it keeps every row (code_values.keeps_every_row).
+# Synthetic: a payment's market code, named by a code list kept per game, of one group.
+PAID = table(
+    "s.pay",
+    [
+        column("paid_on", "date", "time"),
+        column("market_cd", "string", "code", code_domain="M"),
+        column("game_id", "string", "code"),
+        column("amt", "double", "measure"),
+    ],
+)
+CODES = table(
+    "s.codes",
+    [
+        column("code", "string", "code"),
+        column("label", "string", "attribute"),
+        column("grp", "string", "code"),
+        column("svc", "string", "code"),
+    ],
+    role="dimension",
+)
+MARKETS = CodeDomain(
+    id="M", table="s.codes", code_column="code", label_column="label", conditions=[("grp", "MKT")]
+)
+PER_GAME = join("s.pay", "s.codes", ("market_cd", "code"), ("game_id", "svc")).model_copy(
+    update={"parent_conditions": [("grp", "MKT")]}
+)
+PAYING = snapshot([PAID, CODES], [PER_GAME]).model_copy(update={"code_domains": [MARKETS]})
+# Game g2's code list lacks the market: a name filter through the list meets none of its rows.
+PAY_ROWS = {
+    "s.pay": [
+        (date(2026, 7, 1), "GP", "g1", 100.0),
+        (date(2026, 7, 2), "GP", "g2", 60.0),
+        (date(2026, 7, 3), "AP", "g1", 10.0),
+    ],
+    "s.codes": [("GP", "구글", "MKT", "g1"), ("AP", "애플", "MKT", "g1")],
+}
+JULY = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+
+
+def _revenue(condition: Condition) -> QuerySpec:
+    return QuerySpec(
+        answerable=True,
+        measures=[Measure(table="s.pay", aggregation="sum", column="amt", label="매출")],
+        filters=[condition],
+        period=JULY,
+    )
+
+
+GUESSED = _revenue(Condition(table="s.pay", column="market_cd", op="=", value="GP"))
+
+
+def test_a_guessed_code_whose_name_would_lose_rows_is_kept_and_said_not_refused():
+    # The code list is joined per game and of one group: filtering by its name would meet
+    # only the rows it lists. The code is kept, and the answer says it is unchecked.
+    compiled = compile_spec(PAYING, GUESSED, "7월 구글 매출")
+    assert "'GP'" in compiled.sql
+    [said] = [n for n in compiled.notes if n.code == "filter.value_unnamed"]
+    assert said.params == {"table": "s.pay", "column": "market_cd", "values": "'GP'"}
+    planned = plan_compiler.compile_plan(PAYING, GUESSED, today_is=TODAY, question="7월 구글 매출")
+    assert "filter.value_unnamed" in [n.code for n in planned.notes]
+
+
+def test_the_kept_code_counts_every_row_the_name_through_its_code_list_loses_some():
+    # The oracle of why: the code sums both games' rows, the name only those its list has.
+    assert run(PAYING, GUESSED, PAY_ROWS) == [(160.0,)]
+    by_name = _revenue(Condition(table="s.codes", column="label", op="=", value="구글"))
+    assert run(PAYING, by_name, PAY_ROWS) == [(100.0,)]
+
+
+GAMES = table(
+    "s.games",
+    [column("game_id", "string", "identifier"), column("game_name", "string", "attribute")],
+    role="dimension",
+    names={"game_id": "game_name"},
+    key_columns=["game_id"],
+    key_verified=True,
+)
+SESSIONS = table(
+    "s.sessions",
+    [
+        column("started_on", "date", "time"),
+        column("game_id", "string", "identifier"),
+        column("minutes", "double", "measure"),
+    ],
+)
+PLAIN = join("s.sessions", "s.games", ("game_id", "game_id")).model_copy(update={"coverage": 1.0})
+PLAYING = snapshot([SESSIONS, GAMES], [PLAIN])
+
+
+def test_a_guessed_id_named_through_a_plain_join_is_still_refused():
+    # A game asked by its name and filtered by a guessed id (the shape checked-literal was
+    # for): its name is a parent's reached by the id alone, of every row, so it is refused.
+    guessed = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="s.sessions", aggregation="avg", column="minutes", label="시간")],
+        filters=[Condition(table="s.sessions", column="game_id", op="=", value="G3")],
+        period=JULY,
+    )
+    with pytest.raises(CompileError, match=r"filter\.value_unchecked.*s\.games.*game_name"):
+        compile_spec(PLAYING, guessed, "Blue Harbor 패치 전후 평균 세션 시간")
+
+
+@pytest.mark.parametrize(
+    "change, keeps",
+    [
+        ({}, True),
+        ({"pairs": [("game_id", "game_id"), ("started_on", "game_id")]}, False),
+        ({"parent_conditions": [("game_name", "x")]}, False),
+        ({"aligned_on": ("started_on", "game_id")}, False),
+        ({"coverage": 0.97}, False),
+        ({"coverage": None}, True),
+    ],
+)
+def test_a_name_keeps_every_row_only_through_the_code_alone_of_every_row(change, keeps):
+    joined = PLAYING.model_copy(update={"joins": [PLAIN.model_copy(update=change)]})
+    assert keeps_every_row(joined, "s.sessions", "game_id", "s.games") is keeps
+    # Its own table's name always does; a code list of one group never does.
+    assert keeps_every_row(joined, "s.games", "game_id", "s.games")
+    assert not keeps_every_row(PAYING, "s.pay", "market_cd", "s.codes", MARKETS)
