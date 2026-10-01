@@ -9,6 +9,9 @@ after it, whatever wrote the labels. Where an analysis writes them
 (distinct_table_labels), each gets what its name, its database or its role has that the
 others' do not; tables nothing structural tells apart are left as they are and named,
 for the analysis to say. Never decided by the words of a label.
+
+Tables alike in structure (table_families: one per game of a template, each its own
+game's) are told apart the same way where the knowledge is read, whatever their labels.
 """
 
 import re
@@ -29,6 +32,59 @@ def label_groups(tables: Iterable[TableKnowledge]) -> list[list[TableKnowledge]]
         if table.label:
             groups[_key(table.label)].append(table)
     return [g for g in groups.values() if len(g) > 1]
+
+
+# Tables of one family: the same role and at least this share of their (column, type)
+# pairs in common. Measured on both live projects, 0.95 groups what 1.0 does (identical
+# tables only), and 0.9 already joins two distinct facts of near structure (0.935): it is
+# a tolerance for a column a template adds, not a tuned threshold.
+FAMILY_SHARE = 0.95
+# And of at least this many columns: a template is a whole table's shape, while two small
+# dictionaries of a code and its name are alike in structure and nothing else.
+FAMILY_COLUMNS = 5
+
+
+def _shared(a: TableKnowledge, b: TableKnowledge) -> float:
+    left = {(c.name.lower(), c.type.lower()) for c in a.columns}
+    right = {(c.name.lower(), c.type.lower()) for c in b.columns}
+    return len(left & right) / len(left | right) if left | right else 0.0
+
+
+def table_families(tables: Iterable[TableKnowledge]) -> list[list[TableKnowledge]]:
+    """The groups of two or more tables alike in structure (FAMILY_SHARE of FAMILY_COLUMNS
+    or more, the same role), each with the tables it reaches through another: read from
+    their columns alone, no name and no label."""
+    listed = sorted(tables, key=lambda t: t.id)
+    parent = {t.id: t.id for t in listed}
+
+    def root(table_id: str) -> str:
+        while parent[table_id] != table_id:
+            table_id = parent[table_id]
+        return table_id
+
+    for i, a in enumerate(listed):
+        for b in listed[i + 1 :]:
+            wide = min(len(a.columns), len(b.columns)) >= FAMILY_COLUMNS
+            if wide and a.role == b.role and _shared(a, b) >= FAMILY_SHARE:
+                parent[root(a.id)] = root(b.id)
+    groups: dict[str, list[TableKnowledge]] = defaultdict(list)
+    for table in listed:
+        groups[root(table.id)].append(table)
+    return [g for g in groups.values() if len(g) > 1]
+
+
+def alike_groups(tables: Iterable[TableKnowledge]) -> list[list[TableKnowledge]]:
+    """Tables a reader may take for one another: those of one label and those of one
+    family, a group reaching another merged with it."""
+    listed = list(tables)
+    merged: list[dict[str, TableKnowledge]] = []
+    for group in [*label_groups(listed), *table_families(listed)]:
+        members = {t.id: t for t in group}
+        for other in [m for m in merged if members.keys() & m.keys()]:
+            members.update(other)
+            merged.remove(other)
+        merged.append(members)
+    return [sorted(m.values(), key=lambda t: t.id) for m in merged]
 
 
 def table_labels(snapshot: KnowledgeSnapshot) -> dict[str, str]:

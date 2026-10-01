@@ -16,6 +16,7 @@ from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.documents.evidence import DocumentEvidence
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query import plan as plan_compiler
+from knoria_core.query.alike_tables import family_choice
 from knoria_core.query.compiler import Compiled, CompileError, compile_spec
 from knoria_core.query.compiler.result import Point
 from knoria_core.query.compiler.result import answer_rows as phase1_rows
@@ -304,6 +305,19 @@ def _by_spec(
             said = plain(spec.reason)
             refused = result.model_copy(update={"status": "not_answerable", "message": said})
             return refused, _fell(kind, said, shape=spec.unsupported)
+        # A table one of a family (one per game) the question did not pick: the member it
+        # names, else the family's default, else asked back; never one picked silently.
+        spec, chosen = family_choice(snapshot, spec, question)
+        result.spec = spec
+        if chosen is not None:
+            asked = grounded_options(chosen, snapshot)
+            return result.model_copy(
+                update={
+                    "status": "needs_clarification",
+                    "clarification": asked,
+                    "message": asked.question,
+                }
+            ), None
         compiled, refused, shadow = _compiled(snapshot, spec, question, today, plan)
         if compiled is None:
             if shadow:
