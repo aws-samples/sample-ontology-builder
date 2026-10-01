@@ -30,10 +30,11 @@ from rdflib.plugins.sparql import prepareQuery
 from rdflib.plugins.sparql.parserutils import CompValue
 
 from knoria_core.bedrock import tokens_of
+from knoria_core.knowledge.labels import table_labels
 from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.ontop_rows import TableAsk, mapped_joins, mapped_tables, via_joins
 from knoria_core.knowledge.rdf import column_property, join_property, table_class
-from knoria_core.knowledge.semantics import READING, namesake_counts
+from knoria_core.knowledge.semantics import READING, catalog_counts
 from knoria_core.knowledge.sql import date_form, entity_rules, is_time, row_rules
 from knoria_core.query.context import converse_within
 from knoria_core.query.notes import Note, note, texts
@@ -136,6 +137,7 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
     offered = {t.id for t in mapped_tables(snapshot)}
     named = _named(snapshot)
     tables = []
+    shown_labels = table_labels(snapshot)  # alike labels told apart (labels.py)
     for table in snapshot.tables:
         if table.id not in offered:
             continue
@@ -152,7 +154,7 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
         joins += [
             {
                 "property": str(join_property(snapshot, j.id)),
-                "to_unmapped": snapshot.table(j.parent_table).label or j.parent_table,
+                "to_unmapped": shown_labels.get(j.parent_table, j.parent_table),
                 "reads": [
                     {
                         "property": str(column_property(snapshot, j.parent_table, c.name)),
@@ -170,7 +172,7 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             {
                 "table": table.id,
                 "class": str(table_class(snapshot, table.id)),
-                "label": table.label,
+                "label": shown_labels[table.id],
                 "role": table.role,
                 **(
                     {"partition": table.temporal_partition_keys[0], "newest": latest}
@@ -192,7 +194,7 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             }
         )
     # What a metric counts in time, beside those whose label names several things.
-    counts = namesake_counts(snapshot)
+    counts = catalog_counts(snapshot)
     metrics = [
         {
             "label": m.label,

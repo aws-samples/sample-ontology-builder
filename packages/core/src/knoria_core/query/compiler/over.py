@@ -229,10 +229,22 @@ def over_query(
         by=", ".join(d.label for d in over.dimensions) or note("all"),
         measures=", ".join(m.label for m in over.measures),
     )
+    # Whom the statistic over the inner rows counts: the subjects its figures count.
+    population = (
+        [
+            note(
+                "over.population",
+                by=", ".join(d.label for d in over.dimensions),
+                measures=", ".join(m.label for m in over.measures),
+            )
+        ]
+        if over.dimensions
+        else []
+    )
     return query, Compiled(
         sql="",
         base_table=said.base_table,
-        notes=[twice, *said.notes],
+        notes=[twice, *population, *said.notes],
         code_columns=code_columns,
         name_columns=name_columns,
         points=said.points,

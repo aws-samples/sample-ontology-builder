@@ -938,10 +938,10 @@ def test_a_breakdown_beside_the_time_bucket_with_no_group_in_the_period_has_no_r
     assert interpret(_dated("2026-07-31"), spec, S.MONTHLY).rows == []
 
 
-def test_the_buckets_of_a_group_no_figure_has_rows_of_are_as_optional_as_the_group():
-    """A group only the question's rows make (its figure's own condition keeps none) may
-    be shown or not: the buckets the calendar gives it are too. A group a figure has rows
-    of has every bucket, one only the question's rows fall in as well."""
+def test_a_group_no_figure_counts_is_a_row_in_every_bucket_as_the_figures_groups_are():
+    """§2.3 rule 1 (ruled 2026-10-01): the groups are the question's rows'. A group only
+    the question's rows make (its figure's own condition keeps none) is a row in every
+    bucket, its sum 0, as a group a figure has rows of is."""
     rows = {"dw.pay": [*S.MONTHLY["dw.pay"], (date(2026, 3, 5), "u1", "aos", 20.0)]}
     large = Measure(
         metric="dw.pay.revenue",
@@ -950,10 +950,16 @@ def test_the_buckets_of_a_group_no_figure_has_rows_of_are_as_optional_as_the_gro
     )
     spec = q(measures=[large], dimensions=[S.BY_MONTH, S.PAY_BY_PLATFORM], period=S.FEB_TO_APR)
     got = interpret(_dated("2026-04-30"), spec, rows).rows
-    required = {(r.values[0].month, r.values[1]) for r in got if r.required}
-    optional = {(r.values[0].month, r.values[1]) for r in got if not r.required}
-    assert required == {(2, "aos"), (3, "aos"), (4, "aos")}
-    assert optional == {(2, "ios"), (3, "ios"), (4, "ios")}
+    assert all(r.required for r in got)
+    values = {(r.values[0].month, r.values[1]): r.values[2] for r in got}
+    assert values == {
+        (2, "aos"): 100.0,
+        (3, "aos"): 0,
+        (4, "aos"): 300.0,
+        (2, "ios"): 0,
+        (3, "ios"): 0,
+        (4, "ios"): 0,
+    }
 
 
 def test_a_snapshot_s_bucket_with_no_day_taken_is_null_with_no_period():

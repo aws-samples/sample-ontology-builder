@@ -35,6 +35,7 @@ from knoria_core.knowledge.sql import (
     entity_rules,
     is_number,
     row_rules,
+    rule_only,
 )
 from knoria_core.query.plan.bound import (
     Additivity,
@@ -534,6 +535,10 @@ def _metric(snapshot: KnowledgeSnapshot, metric_id: str) -> MetricKnowledge:
             if metric.status != "valid":
                 raise ResolveError(
                     "metric.invalid", metric=metric.label, problems="; ".join(metric.problems)
+                )
+            if (only := rule_only(snapshot, metric)) is not None:
+                raise ResolveError(
+                    only.code, metric=metric.label, column=only.column, value=only.value
                 )
             return metric
     raise ResolveError("metric.unknown", metric=metric_id)

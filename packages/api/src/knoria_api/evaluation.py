@@ -148,6 +148,9 @@ class EvaluationReport(BaseModel):
     # The paths it ran ("queryspec", then "ontop", "direct" as given): what its cascade is
     # the cascade of. Empty: kept before this was.
     paths: list[str] = []
+    # Whether its compound questions were split in parts: the deployed setting, or the
+    # operator's for this run (knoria_ops evaluate --split). None: kept before this was.
+    split_questions: bool | None = None
 
     @property
     def scored(self) -> int:
@@ -273,6 +276,7 @@ def evaluate(
         started_at=started,
         cases=results,
         paths=["queryspec", *(name for name, _ in later)],
+        split_questions=runner.split_questions,
     )
 
 
@@ -429,7 +433,8 @@ def _compound(
         if answer.status != "split":
             return result.model_copy(update={"status": answer.status, "message": answer.message})
         asked = [
-            runner.ask(project_id, text, snapshot, pins=pins, split=False) for text in answer.parts
+            runner.ask(project_id, text, snapshot, pins=pins, split=False, part=True)
+            for text in answer.parts
         ]
     except Exception as error:  # a throttled model call fails this case, not the run
         return result.model_copy(update={"message": f"{type(error).__name__}: {error}"[:500]})

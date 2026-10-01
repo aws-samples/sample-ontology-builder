@@ -30,6 +30,11 @@ export default {
       'The knowledge moved from v{{base_version}} to v{{active_version}}. Check again what this changes, then apply it.',
     impactStale:
       'The knowledge became v{{active_version}} after the impact was checked. Check it again.',
+    editInvalid: 'Not applied: some metrics do not compute on the source. {{problems}}',
+    verifyRetry:
+      'Not applied: the source could not answer the check just now. Apply it again in a moment.',
+    verifyTooMany:
+      'One apply checks at most {{most}} metrics ({{edited}} here). Apply them in parts.',
   },
   job: {
     deadlinePassed:

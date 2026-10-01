@@ -8,8 +8,9 @@ from typing import Any
 from pydantic import ValidationError
 
 from knoria_core.bedrock import tokens_of
+from knoria_core.knowledge.labels import table_labels
 from knoria_core.knowledge.model import MODEL, KnowledgeSnapshot
-from knoria_core.knowledge.semantics import namesake_counts
+from knoria_core.knowledge.semantics import catalog_counts
 from knoria_core.query.context import converse_within
 from knoria_core.query.spec import QuerySpec
 from knoria_core.query.trim import Fitted, fit
@@ -226,6 +227,7 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
     as before (prompt A/B's base). A column's sample values are shown where they name a
     category or a key: a time or an amount is rarely what a question filters by."""
     tables = []
+    shown_labels = table_labels(snapshot)  # alike labels told apart (labels.py)
     for table in snapshot.tables:
         columns = [
             {
@@ -246,7 +248,7 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
         tables.append(
             {
                 "id": table.id,
-                "label": table.label,
+                "label": shown_labels[table.id],
                 "role": table.role,
                 "grain": table.grain,
                 "newest_data": table.latest_partition
@@ -262,7 +264,7 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
     for m in valid:
         named.setdefault(re.sub(r"[^0-9a-z가-힣]", "", m.name.lower()), []).append(m.id)
     # What a metric counts in time, beside those whose label names several things.
-    counts = namesake_counts(snapshot)
+    counts = catalog_counts(snapshot)
     metrics = [
         {
             "id": m.id,

@@ -358,6 +358,38 @@ class DenominatorMissing(ValueError):
         super().__init__(f"지표 {metric}의 분모 지표 {denominator}가 지식에 없습니다.")
 
 
+class RuleOnly(ValueError):
+    """A metric whose own filter keeps only the rows a rule of its table leaves out of
+    every figure (the value its column `excludes_rows_when`): 0 by construction, whatever
+    the data. Said by its code wherever the metric's SQL is written, never a figure."""
+
+    code = "metric.rule_only"
+
+    def __init__(self, metric: MetricKnowledge, column: str, value: str) -> None:
+        self.metric, self.column, self.value = metric, column, value
+        super().__init__(
+            f"지표 {metric.label}은(는) 규칙({column} = '{value}'인 행을 모든 수치에서 뺌)이 "
+            "빼는 행만 세므로 규칙 아래에서는 늘 0입니다. 이 행을 세려면 지식에서 규칙의 적용 "
+            "범위를 고쳐야 합니다."
+        )
+
+
+def rule_only(snapshot: KnowledgeSnapshot, metric: MetricKnowledge) -> RuleOnly | None:
+    """Whether a filter of the metric keeps only the value its column's row rule leaves
+    out: `=` that value, or `in` a list of it alone. Decided on the filter and the column
+    alone (a NULL row the rule keeps is not one `=` keeps either)."""
+    columns = {c.name: c for c in snapshot.table(metric.table).columns}
+    for f in metric.filters:
+        found = columns.get(f.column)
+        ruled = found.excludes_rows_when if found else None
+        if ruled is None:
+            continue
+        values = f.value if isinstance(f.value, list) else [f.value]
+        if f.op in ("=", "in") and values and {str(v) for v in values} == {ruled}:
+            return RuleOnly(metric, f.column, ruled)
+    return None
+
+
 def denominator_of(snapshot: KnowledgeSnapshot, metric: MetricKnowledge) -> MetricKnowledge | None:
     """The metric `metric` is divided by, as the knowledge holds it (DenominatorMissing
     when it does not)."""
@@ -803,6 +835,8 @@ def metric_query(
 ) -> exp.Query:
     names = names or Names()
     table = snapshot.table(metric.table)
+    if (only := rule_only(snapshot, metric)) is not None:
+        raise only
     denominator = denominator_of(snapshot, metric)
     if denominator and denominator.table != metric.table:
         # A ratio of two tables' figures (revenue over ad spend): each read on its own.

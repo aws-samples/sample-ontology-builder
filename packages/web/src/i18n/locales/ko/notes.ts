@@ -72,6 +72,8 @@ export default {
   measure: {
     namesake_period:
       '{{metric}}: 기간을 묻는 질문이라 기간에 걸쳐 센 지표로 읽었습니다(날마다의 상태로 센 같은 이름의 지표도 있습니다).',
+    partition_range:
+      '각 측정값의 조건이 읽는 파티션 범위를 정했습니다: 그 범위 밖에만 있는 그룹은 보이지 않습니다.',
     period_on: '{{measure}}: 기간을 {{column}} 기준으로 셌습니다.',
     bucket_on: '{{measure}}: {{dimension}}은(는) 제 날짜인 {{column}} 기준으로 나눴습니다.',
     window: '{{measure}}: {{window}}인 행만 셌습니다.',
@@ -162,12 +164,17 @@ export default {
     kept: '{{measure}} {{op}} {{other}}인 경우만 남겼습니다.',
   },
   over: {
+    population: '대상은 {{measures}}이(가) 있는 {{by}}만입니다.',
+    table_ignored: '{{what}}: 적힌 테이블 {{table}}은(는) 읽지 않고 안쪽 질의의 결과로 셉니다.',
     twice: '먼저 {{by}}마다 {{measures}}을(를) 구한 뒤, 그 값을 다시 집계했습니다.',
   },
   funnel: {
     steps:
       '{{tables}}에서 대상마다 단계별로 처음 한 때를 보고, 앞 단계 뒤에 한 단계만 도달로 셌습니다.',
     same_day: '{{step}}: 날짜만 있어, 앞 단계와 같은 날이면 그 뒤에 한 것으로 셌습니다.',
+  },
+  table: {
+    alike: '같은 이름의 테이블 {{others}}도 있습니다. 이 답은 {{table}} 기준입니다.',
   },
   filter: {
     value_unnamed:

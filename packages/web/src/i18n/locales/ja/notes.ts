@@ -63,6 +63,8 @@ export default {
   measure: {
     namesake_period:
       '{{metric}}：期間を問う質問のため、期間にわたって数えた指標で読みました（日ごとの状態で数えた同名の指標もあります）。',
+    partition_range:
+      '各指標の条件が読むパーティションの範囲を決めました。その範囲の外にしかないグループは表示されません。',
     period_on: '{{measure}}：期間は{{column}}基準で数えました。',
     bucket_on: '{{measure}}：{{dimension}}は自身の日付である{{column}}基準で分けました。',
     window: '{{measure}}: {{window}}の行だけを数えました。',
@@ -147,11 +149,18 @@ export default {
   },
   top: { per_group: '{{dimension}}ごとに{{measure}}の上位{{n}}件だけを残しました。' },
   compare: { kept: '{{measure}} {{op}} {{other}}の場合だけを残しました。' },
-  over: { twice: 'まず{{by}}ごとに{{measures}}を求め、その値を再び集計しました。' },
+  over: {
+    twice: 'まず{{by}}ごとに{{measures}}を求め、その値を再び集計しました。',
+    population: '対象は{{measures}}がある{{by}}のみです。',
+    table_ignored: '{{what}}：記載のテーブル{{table}}は読まず、内側のクエリの結果で数えます。',
+  },
   funnel: {
     steps:
       '{{tables}}で対象ごとに各ステップを最初に行った時を見て、前のステップの後に行ったものだけを到達として数えました。',
     same_day: '{{step}}: 日付だけのため、前の段階と同じ日なら後に行ったものとして数えました。',
+  },
+  table: {
+    alike: '同じ名前のテーブル {{others}} もあります。この答えは {{table}} によるものです。',
   },
   filter: {
     value_unnamed:

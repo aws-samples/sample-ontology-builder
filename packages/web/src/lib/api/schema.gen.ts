@@ -1144,6 +1144,11 @@ export interface components {
             /** Semantics Budget Bytes */
             semantics_budget_bytes?: number | null;
             /**
+             * Label Collisions
+             * @default []
+             */
+            label_collisions: string[][];
+            /**
              * Candidate
              * @default false
              */
@@ -3384,6 +3389,8 @@ export interface components {
             columns: number;
             /** Bound Bytes */
             bound_bytes: number | null;
+            /** Probe Bytes */
+            probe_bytes?: number | null;
             /** Scanned Bytes */
             scanned_bytes?: number | null;
             /**

@@ -236,6 +236,23 @@ def test_an_intent_answer_is_read_for_its_compile_errors_and_its_choice_of_measu
     )
 
 
+def test_an_intent_answer_that_also_asks_back_is_a_compile_error_never_an_answer():
+    # The compiler refuses a spec answerable and asking back at once (a contradiction):
+    # counted there, not also as answered nor as a choice of figures, which read so
+    # inflated the answered and moved the choices of every comparison it was in.
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    case = inputs.questions[0]
+    both = {
+        "answerable": True,
+        "measures": [{"metric": "shop.orders.revenue", "label": "매출"}],
+        "clarify": {"kind": "choice", "term": "매장", "question": "어느 매장인가요?"},
+    }
+    read = prompt_ab.read_answer("intent", case, _tool(both), inputs, "m")
+    assert (read["compile_error"], read["answered"], read["asked"]) == (1, 0, 0)
+    assert read["detail"]["contradictory"] and "choice" not in read["detail"]
+    assert read["metric_measures"] == 0
+
+
 def test_a_review_doubting_a_right_answer_or_passing_a_wrong_one_is_counted():
     inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
     right = next(r for r in inputs.reviews if r["answers"])
@@ -246,6 +263,37 @@ def test_a_review_doubting_a_right_answer_or_passing_a_wrong_one_is_counted():
     assert prompt_ab.read_answer("review", right, passes, inputs, "m")["doubted"] == 0
     assert prompt_ab.read_answer("review", wrong, passes, inputs, "m")["missed"] == 1
     assert prompt_ab.read_answer("review", wrong, doubt, inputs, "m")["missed"] == 0
+
+
+def test_the_fixture_s_rank_ranges_are_read_by_the_ranks_they_keep_right_and_wrong():
+    """Ranks 2-4, 3-5 and 6-10 asked, each answered right and with the last rank read as
+    the rows shown: the reader is given the ranks kept, never n and the offset."""
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    ranked = {r["id"]: r for r in inputs.reviews if r["id"].startswith("rank_")}
+    assert len(ranked) == 6
+    read = {i: prompt_ab._review_read(r, inputs) for i, r in ranked.items()}
+    assert read["rank_3_5_right"]["shown"] == "매출 높은 순 3~5위"
+    assert read["rank_3_5_wrong"]["shown"] == "매출 높은 순 3~7위"
+    assert read["rank_6_10_wrong"]["shown"] == "매출 높은 순 6~15위"
+    assert not any("top" in r or "offset" in r for r in read.values())
+    assert all(len(r["rows"]) == r["spec"]["top"]["n"] for r in ranked.values())
+
+
+def test_a_local_run_s_answers_replace_the_fixture_s_for_the_review_path(tmp_path):
+    """--reviews: the workers read the answers given, with the snapshot given; without it,
+    the fixture's; the questions stay the fixture's unless --cases gives others."""
+    import argparse
+
+    snapshot, reviews = tmp_path / "s.json", tmp_path / "r.json"
+    args = argparse.Namespace(
+        snapshot=str(snapshot), reviews=str(reviews), cases=None, limit=None, today=None, model="m"
+    )
+    common = prompt_ab.worker_inputs(args)
+    assert common[common.index("--cases") + 1] == str(reviews.resolve())
+    assert common[common.index("--snapshot") + 1] == str(snapshot.resolve())
+    assert "--questions" not in common
+    plain = prompt_ab.worker_inputs(argparse.Namespace(**{**vars(args), "reviews": None}))
+    assert plain[plain.index("--cases") + 1] == str(prompt_ab.FIXTURE_CASES)
 
 
 def test_role_changes_are_runs_whose_roles_differ_from_the_bases_most_common_ones():
@@ -430,11 +478,26 @@ def test_a_run_that_reaches_its_cost_ceiling_stops_saying_so_not_as_bad_answers(
         prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES, None, 2, None
     )
 
-    runs = prompt_ab.measure(inputs, ["intent"], 1, "m", 1, max_usd=0.0001)
+    runs, spent = prompt_ab.measure(inputs, ["intent"], 1, "m", 1, max_usd=0.0001)
 
-    assert Model.calls == 0
+    assert Model.calls == 0 and spent == 0
     assert runs and all(r.get("unasked") for r in runs)
     assert not any(r.get("invalid") for r in runs)
+
+
+def test_what_a_measurement_spent_is_counted_from_each_answer_s_usage(monkeypatch):
+    usage = {"inputTokens": 1000, "cacheWriteInputTokens": 2000, "outputTokens": 100}
+    answer = _tool({"answerable": False, "reason": "모름"}) | {"usage": usage}
+    monkeypatch.setattr(
+        prompt_ab, "_client", lambda workers: type("M", (), {"converse": lambda *_, **__: answer})()
+    )
+    inputs = prompt_ab.load_inputs(
+        prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES, None, 2, None
+    )
+    runs, spent = prompt_ab.measure(inputs, ["intent"], 1, "m", 1, max_usd=5)
+    assert len(runs) == 2
+    # Two answers, each 1000 input, 2000 written to the cache and 100 output tokens.
+    assert spent == pytest.approx(2 * (1000 * 3.0 + 2000 * 3.75 + 100 * 15.0) / 1_000_000)
 
 
 def test_an_intent_answer_split_in_parts_is_counted_as_a_split_not_a_refusal():

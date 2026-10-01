@@ -202,6 +202,342 @@
     ]
    ],
    "answers": false
+  },
+  {
+   "id": "rank_2_4_right",
+   "question": "7월 매출 기준 매장 순위 2위부터 4위까지",
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "metric": "shop.orders.revenue",
+      "label": "매출"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "shop.orders",
+      "column": "store_cd",
+      "label": "매장"
+     }
+    ],
+    "period": {
+     "start": "2026-07-01",
+     "end": "2026-07-31"
+    },
+    "top": {
+     "n": 3
+    },
+    "offset": 1
+   },
+   "sql": "SELECT \"d0\", \"m0\" FROM (SELECT \"d0\", \"m0\" FROM (SELECT \"d0\", \"b0\" AS \"m0\" FROM (SELECT \"d0\", \"b0\" FROM (SELECT s0.\"d0\" AS \"d0\", s0.\"m0\" AS \"b0\" FROM (SELECT t0.\"store_cd\" AS \"d0\", CASE WHEN COUNT(*) = 0 THEN 0 ELSE SUM(t0.\"amount\") END AS \"m0\" FROM \"shop\".\"orders\" AS t0 WHERE (t0.\"test_yn\" IS NULL OR t0.\"test_yn\" <> 'Y') AND NOT EXISTS(SELECT 1 FROM \"shop\".\"customers\" AS x0 WHERE x0.\"customer_id\" = t0.\"customer_id\" AND (x0.\"internal_yn\" = 'Y')) AND COALESCE(TRY(DATE(SUBSTR(CAST(t0.\"order_dtm\" AS VARCHAR), 1, 10))), TRY(CAST(DATE_PARSE(SUBSTR(CAST(t0.\"order_dtm\" AS VARCHAR), 1, 8), '%Y%m%d') AS DATE))) BETWEEN CAST('2026-07-01' AS DATE) AND CAST('2026-07-31' AS DATE) AND t0.\"load_dt\" BETWEEN '2026-07-01' AND '2026-07-31' GROUP BY 1) AS s0) AS b0) AS v0) AS a0) AS w0 ORDER BY 2 DESC, 1 OFFSET 1 LIMIT 3",
+   "columns": [
+    "매장",
+    "매출"
+   ],
+   "rows": [
+    [
+     "S02",
+     "9200000"
+    ],
+    [
+     "S03",
+     "8800000"
+    ],
+    [
+     "S04",
+     "8400000"
+    ]
+   ],
+   "answers": true
+  },
+  {
+   "id": "rank_2_4_wrong",
+   "question": "7월 매출 기준 매장 순위 2위부터 4위까지",
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "metric": "shop.orders.revenue",
+      "label": "매출"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "shop.orders",
+      "column": "store_cd",
+      "label": "매장"
+     }
+    ],
+    "period": {
+     "start": "2026-07-01",
+     "end": "2026-07-31"
+    },
+    "top": {
+     "n": 4
+    },
+    "offset": 1
+   },
+   "sql": "SELECT \"d0\", \"m0\" FROM (SELECT \"d0\", \"m0\" FROM (SELECT \"d0\", \"b0\" AS \"m0\" FROM (SELECT \"d0\", \"b0\" FROM (SELECT s0.\"d0\" AS \"d0\", s0.\"m0\" AS \"b0\" FROM (SELECT t0.\"store_cd\" AS \"d0\", CASE WHEN COUNT(*) = 0 THEN 0 ELSE SUM(t0.\"amount\") END AS \"m0\" FROM \"shop\".\"orders\" AS t0 WHERE (t0.\"test_yn\" IS NULL OR t0.\"test_yn\" <> 'Y') AND NOT EXISTS(SELECT 1 FROM \"shop\".\"customers\" AS x0 WHERE x0.\"customer_id\" = t0.\"customer_id\" AND (x0.\"internal_yn\" = 'Y')) AND COALESCE(TRY(DATE(SUBSTR(CAST(t0.\"order_dtm\" AS VARCHAR), 1, 10))), TRY(CAST(DATE_PARSE(SUBSTR(CAST(t0.\"order_dtm\" AS VARCHAR), 1, 8), '%Y%m%d') AS DATE))) BETWEEN CAST('2026-07-01' AS DATE) AND CAST('2026-07-31' AS DATE) AND t0.\"load_dt\" BETWEEN '2026-07-01' AND '2026-07-31' GROUP BY 1) AS s0) AS b0) AS v0) AS a0) AS w0 ORDER BY 2 DESC, 1 OFFSET 1 LIMIT 4",
+   "columns": [
+    "매장",
+    "매출"
+   ],
+   "rows": [
+    [
+     "S02",
+     "9200000"
+    ],
+    [
+     "S03",
+     "8800000"
+    ],
+    [
+     "S04",
+     "8400000"
+    ],
+    [
+     "S05",
+     "8000000"
+    ]
+   ],
+   "answers": false
+  },
+  {
+   "id": "rank_3_5_right",
+   "question": "7월 매출 기준 매장 순위 3위부터 5위까지",
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "metric": "shop.orders.revenue",
+      "label": "매출"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "shop.orders",
+      "column": "store_cd",
+      "label": "매장"
+     }
+    ],
+    "period": {
+     "start": "2026-07-01",
+     "end": "2026-07-31"
+    },
+    "top": {
+     "n": 3
+    },
+    "offset": 2
+   },
+   "sql": "SELECT \"d0\", \"m0\" FROM (SELECT \"d0\", \"m0\" FROM (SELECT \"d0\", \"b0\" AS \"m0\" FROM (SELECT \"d0\", \"b0\" FROM (SELECT s0.\"d0\" AS \"d0\", s0.\"m0\" AS \"b0\" FROM (SELECT t0.\"store_cd\" AS \"d0\", CASE WHEN COUNT(*) = 0 THEN 0 ELSE SUM(t0.\"amount\") END AS \"m0\" FROM \"shop\".\"orders\" AS t0 WHERE (t0.\"test_yn\" IS NULL OR t0.\"test_yn\" <> 'Y') AND NOT EXISTS(SELECT 1 FROM \"shop\".\"customers\" AS x0 WHERE x0.\"customer_id\" = t0.\"customer_id\" AND (x0.\"internal_yn\" = 'Y')) AND COALESCE(TRY(DATE(SUBSTR(CAST(t0.\"order_dtm\" AS VARCHAR), 1, 10))), TRY(CAST(DATE_PARSE(SUBSTR(CAST(t0.\"order_dtm\" AS VARCHAR), 1, 8), '%Y%m%d') AS DATE))) BETWEEN CAST('2026-07-01' AS DATE) AND CAST('2026-07-31' AS DATE) AND t0.\"load_dt\" BETWEEN '2026-07-01' AND '2026-07-31' GROUP BY 1) AS s0) AS b0) AS v0) AS a0) AS w0 ORDER BY 2 DESC, 1 OFFSET 2 LIMIT 3",
+   "columns": [
+    "매장",
+    "매출"
+   ],
+   "rows": [
+    [
+     "S03",
+     "8800000"
+    ],
+    [
+     "S04",
+     "8400000"
+    ],
+    [
+     "S05",
+     "8000000"
+    ]
+   ],
+   "answers": true
+  },
+  {
+   "id": "rank_3_5_wrong",
+   "question": "7월 매출 기준 매장 순위 3위부터 5위까지",
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "metric": "shop.orders.revenue",
+      "label": "매출"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "shop.orders",
+      "column": "store_cd",
+      "label": "매장"
+     }
+    ],
+    "period": {
+     "start": "2026-07-01",
+     "end": "2026-07-31"
+    },
+    "top": {
+     "n": 5
+    },
+    "offset": 2
+   },
+   "sql": "SELECT \"d0\", \"m0\" FROM (SELECT \"d0\", \"m0\" FROM (SELECT \"d0\", \"b0\" AS \"m0\" FROM (SELECT \"d0\", \"b0\" FROM (SELECT s0.\"d0\" AS \"d0\", s0.\"m0\" AS \"b0\" FROM (SELECT t0.\"store_cd\" AS \"d0\", CASE WHEN COUNT(*) = 0 THEN 0 ELSE SUM(t0.\"amount\") END AS \"m0\" FROM \"shop\".\"orders\" AS t0 WHERE (t0.\"test_yn\" IS NULL OR t0.\"test_yn\" <> 'Y') AND NOT EXISTS(SELECT 1 FROM \"shop\".\"customers\" AS x0 WHERE x0.\"customer_id\" = t0.\"customer_id\" AND (x0.\"internal_yn\" = 'Y')) AND COALESCE(TRY(DATE(SUBSTR(CAST(t0.\"order_dtm\" AS VARCHAR), 1, 10))), TRY(CAST(DATE_PARSE(SUBSTR(CAST(t0.\"order_dtm\" AS VARCHAR), 1, 8), '%Y%m%d') AS DATE))) BETWEEN CAST('2026-07-01' AS DATE) AND CAST('2026-07-31' AS DATE) AND t0.\"load_dt\" BETWEEN '2026-07-01' AND '2026-07-31' GROUP BY 1) AS s0) AS b0) AS v0) AS a0) AS w0 ORDER BY 2 DESC, 1 OFFSET 2 LIMIT 5",
+   "columns": [
+    "매장",
+    "매출"
+   ],
+   "rows": [
+    [
+     "S03",
+     "8800000"
+    ],
+    [
+     "S04",
+     "8400000"
+    ],
+    [
+     "S05",
+     "8000000"
+    ],
+    [
+     "S06",
+     "7600000"
+    ],
+    [
+     "S07",
+     "7200000"
+    ]
+   ],
+   "answers": false
+  },
+  {
+   "id": "rank_6_10_right",
+   "question": "7월 매출 기준 매장 순위 6위부터 10위까지",
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "metric": "shop.orders.revenue",
+      "label": "매출"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "shop.orders",
+      "column": "store_cd",
+      "label": "매장"
+     }
+    ],
+    "period": {
+     "start": "2026-07-01",
+     "end": "2026-07-31"
+    },
+    "top": {
+     "n": 5
+    },
+    "offset": 5
+   },
+   "sql": "SELECT \"d0\", \"m0\" FROM (SELECT \"d0\", \"m0\" FROM (SELECT \"d0\", \"b0\" AS \"m0\" FROM (SELECT \"d0\", \"b0\" FROM (SELECT s0.\"d0\" AS \"d0\", s0.\"m0\" AS \"b0\" FROM (SELECT t0.\"store_cd\" AS \"d0\", CASE WHEN COUNT(*) = 0 THEN 0 ELSE SUM(t0.\"amount\") END AS \"m0\" FROM \"shop\".\"orders\" AS t0 WHERE (t0.\"test_yn\" IS NULL OR t0.\"test_yn\" <> 'Y') AND NOT EXISTS(SELECT 1 FROM \"shop\".\"customers\" AS x0 WHERE x0.\"customer_id\" = t0.\"customer_id\" AND (x0.\"internal_yn\" = 'Y')) AND COALESCE(TRY(DATE(SUBSTR(CAST(t0.\"order_dtm\" AS VARCHAR), 1, 10))), TRY(CAST(DATE_PARSE(SUBSTR(CAST(t0.\"order_dtm\" AS VARCHAR), 1, 8), '%Y%m%d') AS DATE))) BETWEEN CAST('2026-07-01' AS DATE) AND CAST('2026-07-31' AS DATE) AND t0.\"load_dt\" BETWEEN '2026-07-01' AND '2026-07-31' GROUP BY 1) AS s0) AS b0) AS v0) AS a0) AS w0 ORDER BY 2 DESC, 1 OFFSET 5 LIMIT 5",
+   "columns": [
+    "매장",
+    "매출"
+   ],
+   "rows": [
+    [
+     "S06",
+     "7600000"
+    ],
+    [
+     "S07",
+     "7200000"
+    ],
+    [
+     "S08",
+     "6800000"
+    ],
+    [
+     "S09",
+     "6400000"
+    ],
+    [
+     "S10",
+     "6000000"
+    ]
+   ],
+   "answers": true
+  },
+  {
+   "id": "rank_6_10_wrong",
+   "question": "7월 매출 기준 매장 순위 6위부터 10위까지",
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "metric": "shop.orders.revenue",
+      "label": "매출"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "shop.orders",
+      "column": "store_cd",
+      "label": "매장"
+     }
+    ],
+    "period": {
+     "start": "2026-07-01",
+     "end": "2026-07-31"
+    },
+    "top": {
+     "n": 10
+    },
+    "offset": 5
+   },
+   "sql": "SELECT \"d0\", \"m0\" FROM (SELECT \"d0\", \"m0\" FROM (SELECT \"d0\", \"b0\" AS \"m0\" FROM (SELECT \"d0\", \"b0\" FROM (SELECT s0.\"d0\" AS \"d0\", s0.\"m0\" AS \"b0\" FROM (SELECT t0.\"store_cd\" AS \"d0\", CASE WHEN COUNT(*) = 0 THEN 0 ELSE SUM(t0.\"amount\") END AS \"m0\" FROM \"shop\".\"orders\" AS t0 WHERE (t0.\"test_yn\" IS NULL OR t0.\"test_yn\" <> 'Y') AND NOT EXISTS(SELECT 1 FROM \"shop\".\"customers\" AS x0 WHERE x0.\"customer_id\" = t0.\"customer_id\" AND (x0.\"internal_yn\" = 'Y')) AND COALESCE(TRY(DATE(SUBSTR(CAST(t0.\"order_dtm\" AS VARCHAR), 1, 10))), TRY(CAST(DATE_PARSE(SUBSTR(CAST(t0.\"order_dtm\" AS VARCHAR), 1, 8), '%Y%m%d') AS DATE))) BETWEEN CAST('2026-07-01' AS DATE) AND CAST('2026-07-31' AS DATE) AND t0.\"load_dt\" BETWEEN '2026-07-01' AND '2026-07-31' GROUP BY 1) AS s0) AS b0) AS v0) AS a0) AS w0 ORDER BY 2 DESC, 1 OFFSET 5 LIMIT 10",
+   "columns": [
+    "매장",
+    "매출"
+   ],
+   "rows": [
+    [
+     "S06",
+     "7600000"
+    ],
+    [
+     "S07",
+     "7200000"
+    ],
+    [
+     "S08",
+     "6800000"
+    ],
+    [
+     "S09",
+     "6400000"
+    ],
+    [
+     "S10",
+     "6000000"
+    ],
+    [
+     "S11",
+     "5600000"
+    ],
+    [
+     "S12",
+     "5200000"
+    ],
+    [
+     "S13",
+     "4800000"
+    ],
+    [
+     "S14",
+     "4400000"
+    ],
+    [
+     "S15",
+     "4000000"
+    ]
+   ],
+   "answers": false
   }
  ],
  "interpret": [

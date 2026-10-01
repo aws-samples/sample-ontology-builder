@@ -691,6 +691,14 @@ def _read_intent(
         out["detail"]["error"] = str(error)[:400]
         return
     out["detail"]["spec"] = spec.model_dump(mode="json", exclude_defaults=True)
+    if spec.answerable and spec.clarify is not None:
+        # Answered and asking back at once: the compiler refuses it as a contradiction
+        # (compiler.fields.refuse_contradictions), so it is counted where the compiler
+        # counts it, never also as an answer nor as a choice of figures.
+        out["compile_error"] = 1
+        out["detail"]["compile_error"] = "answerable with a clarify (a contradiction)"
+        out["detail"]["contradictory"] = True
+        return
     if not spec.answerable:
         out["split" if len(spec.parts) >= 2 else "asked" if spec.clarify else "refused"] = 1
         return
@@ -887,13 +895,15 @@ def measure(
     model: str,
     workers: int,
     max_usd: float | None = None,
-) -> list[dict[str, Any]]:
-    """Each case of each path asked `runs` times, its answers read; within `max_usd` (a
-    side's share of the ceiling, model_budget.Budgeted): a call that would pass it is not
-    made, its run marked unasked."""
+) -> tuple[list[dict[str, Any]], float | None]:
+    """Each case of each path asked `runs` times, its answers read, and what they cost
+    (None: not counted); within `max_usd` (a side's share of the ceiling,
+    model_budget.Budgeted): a call that would pass it is not made, its run marked
+    unasked."""
     client = _client(workers)
-    if max_usd is not None:
-        client = Budgeted(client, max_usd)
+    budgeted = Budgeted(client, max_usd) if max_usd is not None else None
+    if budgeted is not None:
+        client = budgeted
     jobs = [
         (path, case, run, request(path, case, inputs))
         for path in paths
@@ -914,7 +924,8 @@ def measure(
         return head | read_answer(path, case, response, inputs, model)
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        return list(pool.map(one, jobs))
+        answers = list(pool.map(one, jobs))
+    return answers, budgeted.spent if budgeted is not None else None
 
 
 def worker(args: argparse.Namespace) -> int:
@@ -939,7 +950,8 @@ def worker(args: argparse.Namespace) -> int:
                 found[path] = [{"error": f"{type(error).__name__}: {error}"}]
         out: dict[str, Any] = {"requests": found}
     else:
-        out = {"runs": measure(inputs, paths, args.runs, args.model, args.workers, args.max_usd)}
+        runs, spent = measure(inputs, paths, args.runs, args.model, args.workers, args.max_usd)
+        out = {"runs": runs, "spent": spent}
     out["core"] = str(Path(knoria_core.__file__).parent)
     Path(args.out).write_text(json.dumps(out, ensure_ascii=False, default=str), encoding="utf-8")
     return 0
@@ -1103,6 +1115,10 @@ def main() -> int:
     )
     parser.add_argument("--snapshot", help="a local knowledge snapshot (JSON), with --cases")
     parser.add_argument("--cases", help="local eval questions (JSONL with `question`)")
+    parser.add_argument(
+        "--reviews",
+        help="answers for the review path, in the fixture's shape (JSON with `reviews`)",
+    )
     parser.add_argument("--limit", type=int, help="at most this many questions")
     parser.add_argument("--today", help="the date the questions are asked on (YYYY-MM-DD)")
     parser.add_argument(
@@ -1156,8 +1172,8 @@ def main() -> int:
         detected = detect(git("merge-base", args.base, "HEAD"))
         print(f"requests changed: {', '.join(detected) or 'none'}")
         return 0
-    if bool(args.snapshot) != bool(args.cases):
-        parser.error("--snapshot and --cases go together")
+    if bool(args.snapshot) != bool(args.cases or args.reviews):
+        parser.error("--snapshot goes with --cases or --reviews")
     unknown = [p for p in args.paths.split(",") if p and p not in PATHS]
     if unknown:
         parser.error(f"unknown paths {unknown}; the paths are {', '.join(PATHS)}")
@@ -1165,21 +1181,18 @@ def main() -> int:
     started = time.monotonic()
     head = git("rev-parse", "HEAD")
     base = git("merge-base", args.base, "HEAD")
-    snapshot = Path(args.snapshot).resolve() if args.snapshot else FIXTURE_SNAPSHOT
-    common = ["--snapshot", str(snapshot), "--cases", str(FIXTURE_CASES), "--model", args.model]
-    if args.cases:
-        common += ["--questions", str(Path(args.cases).resolve())]
-    if args.limit:
-        common += ["--limit", str(args.limit)]
-    if args.today:
-        common += ["--today", args.today]
+    common = worker_inputs(args)
     report: dict[str, Any] = {
         "head": head,
         "base": base,
         "base_ref": args.base,
         "dirty": bool(git("status", "--porcelain")),
         "model": args.model,
-        "inputs": {"snapshot": str(snapshot), "cases": args.cases or str(FIXTURE_CASES)},
+        "inputs": {
+            "snapshot": common[common.index("--snapshot") + 1],
+            "cases": args.cases or str(FIXTURE_CASES),
+            **({"reviews": args.reviews} if args.reviews else {}),
+        },
         "compared": list(PATHS),
     }
     with tempfile.TemporaryDirectory(prefix="prompt-ab-") as temp:
@@ -1246,6 +1259,7 @@ def main() -> int:
                 f" {stopped} calls not made, no verdict"
             )
             return 2
+    report["spent"] = {side: measured_runs[side].get("spent") for side in ("base", "candidate")}
     measured = {
         p: totals(
             p,
@@ -1258,7 +1272,14 @@ def main() -> int:
     seconds = round(time.monotonic() - started)
     show(measured, args.share)
     calls = per_run * runs
-    print(f"\n{calls} model calls, {seconds}s")
+    spent = report["spent"]
+    cost = (
+        f", ${sum(v or 0 for v in spent.values()):.2f} at list prices"
+        f" (base ${spent['base'] or 0:.2f}, candidate ${spent['candidate'] or 0:.2f})"
+        if any(v is not None for v in spent.values())
+        else ""
+    )
+    print(f"\n{calls} model calls, {seconds}s{cost}")
     print(f"verdict: {'WORSE' if bad else 'OK'}" + (f" ({'; '.join(reasons)})" if bad else ""))
     written = write(
         report
@@ -1283,6 +1304,21 @@ def write(report: dict[str, Any]) -> Path:
     path = REPORTS / f"{stamp}-{report['head'][:12]}.json"
     path.write_text(json.dumps(report, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     return path
+
+
+def worker_inputs(args: argparse.Namespace) -> list[str]:
+    """What each side's worker reads: the snapshot, the cases (the answers the review path
+    reads: the fixture's, or a local run's in its shape), the questions, the day."""
+    snapshot = Path(args.snapshot).resolve() if args.snapshot else FIXTURE_SNAPSHOT
+    reviews = Path(args.reviews).resolve() if args.reviews else FIXTURE_CASES
+    common = ["--snapshot", str(snapshot), "--cases", str(reviews), "--model", args.model]
+    if args.cases:
+        common += ["--questions", str(Path(args.cases).resolve())]
+    if args.limit:
+        common += ["--limit", str(args.limit)]
+    if args.today:
+        common += ["--today", args.today]
+    return common
 
 
 def _worker_args(argv: list[str]) -> argparse.Namespace:

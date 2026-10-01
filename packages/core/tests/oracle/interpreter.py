@@ -654,6 +654,17 @@ def time_columns(t: TableKnowledge) -> list[str]:
     return [c.name for c in t.columns if c.role == "time"]
 
 
+def _partition_range(data: Data, f: Figure) -> list[Condition]:
+    """A figure's own conditions on a partition key: its period (§2.3 rule 1's exception)."""
+    found = []
+    for c in f.conditions:
+        t = data.table(c.table)
+        keys = {*t.temporal_partition_keys, *(x.name for x in t.columns if x.partition_key)}
+        if c.column in keys:
+            found.append(c)
+    return found
+
+
 def snapshot_day(t: TableKnowledge) -> str | None:
     if t.role == "snapshot" and t.temporal_partition_keys:
         return t.temporal_partition_keys[0]
@@ -2045,14 +2056,29 @@ def aggregated_answer(ctx: Context) -> Answer:
             for key in grouped(f, ctx.period):
                 if not lookback(key, f) and chosen(f, key, pick=False):
                     keys[key] = True
+        # §2.3 rule 1 (ruled 2026-10-01): a group of the question's rows that no figure
+        # counts is a row too ("question_groups_optional": the reading before, either way).
+        # The one exception: when every figure's own conditions hold one on a partition key,
+        # that is its period, and the groups are those of the rows within their union.
+        ranges = [_partition_range(data, f) for f in base] if dims else []
+        ranged = bool(ranges) and all(ranges) and all(f.divide_by is None for f in base)
+
+        def within_ranges(f: Figure, rows: list[Counted]) -> bool:
+            if not ranged:
+                return bool(rows)
+            return any(
+                all(condition_holds(data, f.table, c.row, pc) for pc in r if pc.table == f.table)
+                for c in rows
+                for r in ranges
+            )
+
+        optional = "question_groups_optional" in data.readings
         for f in everything:
             for key in grouped(f, ctx.period):
-                if (
-                    key not in keys
-                    and not lookback(key, f)
-                    and chosen(f, key, own=False, pick=False)
-                ):
-                    keys[key] = False  # a group of the question, no figure's rows
+                if key in keys or lookback(key, f):
+                    continue
+                if within_ranges(f, chosen(f, key, own=False, pick=False)):
+                    keys[key] = not optional
         if "groups_outside_period" in data.readings:
             for f in everything:
                 for key, members in grouped(f, ctx.period).items():

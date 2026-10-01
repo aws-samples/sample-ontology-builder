@@ -186,6 +186,7 @@ def across_query(
     names: Names,
     *,
     whole: bool = True,
+    inner: bool = False,
 ) -> tuple[exp.Select, Compiled]:
     """The query over the parts, and what it says (its sql left empty). `whole`: ranked
     and limited; otherwise left for a comparison around it to do."""
@@ -274,7 +275,14 @@ def across_query(
             }
         )
         table = OneTable(
-            snapshot, side, part, names, part=True, divided=divided[(part, date)], question=spec
+            snapshot,
+            side,
+            part,
+            names,
+            part=True,
+            divided=divided[(part, date)],
+            question=spec,
+            inner=inner,
         )
         built[(part, date)] = (table.build(), table)
         notes.extend(n for n in table.notes if n not in notes)

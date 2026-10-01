@@ -76,6 +76,55 @@ def test_the_same_computation_under_a_new_name_becomes_a_synonym():
     assert "총 결제금액" in merged.metrics[0].synonyms
 
 
+def test_what_an_analysis_measured_survives_its_metric_being_renamed_and_folded():
+    """The model names a metric anew in a re-analysis: folded into the published one of
+    the same definition, what the new analysis measured of it is kept, as when it keeps
+    its id; nothing measured is lost to the name."""
+    published = revenue()  # published before its time semantics were measured
+    renamed = revenue(id="dw.sales.total_payment", name="total_payment", label="총 결제금액")
+    for fresh in (renamed, revenue()):  # under another id, and under its own
+        measured = fresh.model_copy(update={"time_semantics": "event"})
+        merged = replace_source(snapshot(1, published), snapshot(2, measured), "s1")
+        [kept] = merged.metrics
+        assert (kept.id, kept.time_semantics) == ("dw.sales.revenue", "event")
+    # A newer analysis that could not measure it (its table not read) keeps what was.
+    known = published.model_copy(update={"time_semantics": "state"})
+    merged = replace_source(snapshot(1, known), snapshot(2, renamed), "s1")
+    assert merged.metrics[0].time_semantics == "state"
+
+
+def test_no_edit_a_person_makes_sets_a_metric_s_time_semantics():
+    """Only an analysis measures them (semantics.py), so the newer measurement winning
+    (merge.measured) overwrites no person's decision: no edit carries them, and one that
+    names them is read without them."""
+    from knoria_core.knowledge.edit import MetricAdd, MetricDefinition, MetricUpdate, apply_change
+
+    for change in (MetricDefinition, MetricUpdate, MetricAdd):
+        assert "time_semantics" not in change.model_fields
+    added = MetricAdd.model_validate(
+        {
+            "table": "dw.sales",
+            "name": "paid",
+            "definition": {"label": "결제", "aggregation": "count", "time_semantics": "state"},
+        }
+    )
+    [made] = [m for m in apply_change(snapshot(1), added).metrics if m.name == "paid"]
+    assert made.time_semantics is None
+
+
+def test_a_metric_redefined_by_a_person_keeps_nothing_measured_of_its_old_definition():
+    from knoria_core.knowledge.edit import MetricUpdate, apply_change
+
+    measured = revenue(time_semantics="event", unverified="turned away")
+    known = snapshot(1, measured)
+    # Renamed only: what was measured of the same definition stands.
+    [renamed] = apply_change(known, MetricUpdate(metric=measured.id, label="총매출")).metrics
+    assert (renamed.time_semantics, renamed.unverified) == ("event", "turned away")
+    # Redefined: none of it belongs to the new definition.
+    [redefined] = apply_change(known, MetricUpdate(metric=measured.id, filters=[])).metrics
+    assert (redefined.time_semantics, redefined.unverified) == (None, None)
+
+
 def test_terms_users_defined_survive_a_reanalysis():
     from knoria_core.knowledge.model import TermKnowledge
 
