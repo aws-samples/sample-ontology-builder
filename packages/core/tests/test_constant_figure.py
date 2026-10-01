@@ -11,16 +11,18 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query import FakeModel, QueryResult, ask, by_country
 
-from knoria_core.query.spec import Measure
+from knoria_core.query.spec import Condition, Measure
 
 SPEC = by_country()
+# A figure of rows of its own (its conditions) beside a plain count.
+OWN = Measure(
+    table="dw.sales",
+    aggregation="count",
+    label="환불 건수",
+    filters=[Condition(table="dw.sales", column="expt_yn", op="=", value="Y")],
+)
 TWO = SPEC.model_copy(
-    update={
-        "measures": [
-            *SPEC.measures,
-            Measure(table="dw.sales", aggregation="count", label="건수"),
-        ]
-    }
+    update={"measures": [OWN, Measure(table="dw.sales", aggregation="count", label="건수")]}
 )
 
 
@@ -58,7 +60,7 @@ def test_a_figure_the_same_in_every_group_beside_one_that_varies_is_read_again()
     assert "answer.retried_constant_figure" in codes(result)
     assert len(model.calls) >= 2
     told = str(model.calls[1]["messages"])
-    assert "모든 그룹" in told and "매출" in told
+    assert "모든 그룹" in told and "환불 건수" in told
 
 
 def test_the_first_reading_stands_with_a_note_when_the_second_is_the_same():
@@ -68,13 +70,25 @@ def test_the_first_reading_stands_with_a_note_when_the_second_is_the_same():
     assert "answer.constant_figure_kept" in codes(result)
 
 
-def test_one_figure_all_zero_or_few_groups_is_left_as_it_is():
+def test_one_figure_all_zero_or_few_groups_or_a_figure_of_no_rows_of_its_own_is_left_alone():
     alone = rows_of([0] * 6)
     result = ask(Readings(SPEC.model_dump(mode="json")), lambda *_: alone)
     assert result.status == "answered"
     assert not [c for c in codes(result) if "constant_figure" in c]
     few = rows_of([0] * 4, [3, 1, 4, 1])
     result = ask(Readings(TWO.model_dump(mode="json")), lambda *_: few)
+    assert not [c for c in codes(result) if "constant_figure" in c]
+    # A figure of all the rows, 1 in each of fine groups beside one that varies.
+    plain = SPEC.model_copy(
+        update={
+            "measures": [
+                Measure(table="dw.sales", aggregation="count", label="건수"),
+                Measure(table="dw.sales", aggregation="sum", column="amt", label="합"),
+            ]
+        }
+    )
+    ones = rows_of([1] * 6, [3, 1, 4, 1, 5, 9])
+    result = ask(Readings(plain.model_dump(mode="json")), lambda *_: ones)
     assert not [c for c in codes(result) if "constant_figure" in c]
 
 
