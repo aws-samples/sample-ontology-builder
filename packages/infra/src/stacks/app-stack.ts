@@ -550,6 +550,8 @@ export class AppStack extends Stack {
     );
 
     // A deleted project's CSV databases go with it; projects are erased in the worker.
+    // DeleteDatabase is also authorized on the database's functions (none are made): without
+    // them it is refused, and the project stays deleting (release 4's scratch run).
     new Policy(this, 'EraseCsvDatabases', {
       roles: [workerRole],
       statements: [
@@ -559,6 +561,7 @@ export class AppStack extends Stack {
             `arn:aws:glue:${this.region}:${this.account}:catalog`,
             `arn:aws:glue:${this.region}:${this.account}:database/knoria_*`,
             `arn:aws:glue:${this.region}:${this.account}:table/knoria_*/*`,
+            `arn:aws:glue:${this.region}:${this.account}:userDefinedFunction/knoria_*/*`,
           ],
         }),
         // Results written before each project had a folder of its own are found by the
