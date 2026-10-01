@@ -25,6 +25,7 @@ from knoria_core.knowledge.semantics import READING, catalog_counts
 from knoria_core.knowledge.sql import (
     DenominatorMissing,
     JoinDayMismatch,
+    RuleOnly,
     exclusions,
     inherited_exclusion_conditions,
     metric_sql,
@@ -183,9 +184,10 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             continue
         try:
             sql = metric_sql(snapshot, metric)
-        except DenominatorMissing as error:
-            # Its SQL would be its numerator alone: not offered, said with its code so that
-            # a metric missing from the catalog is explained and counted.
+        except (DenominatorMissing, RuleOnly) as error:
+            # Its SQL would be its numerator alone, or 0 by construction: not offered, said
+            # with its code so that a metric missing from the catalog is explained and
+            # counted.
             log.warning("%s metric=%s", error.code, metric.id)
             continue
         except (KeyError, ValueError) as error:

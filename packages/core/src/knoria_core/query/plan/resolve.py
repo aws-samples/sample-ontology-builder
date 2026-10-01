@@ -26,7 +26,7 @@ from knoria_core.knowledge.model import (
     MetricKnowledge,
     TableKnowledge,
 )
-from knoria_core.knowledge.sql import JoinDayMismatch, aligned_days, date_form
+from knoria_core.knowledge.sql import JoinDayMismatch, aligned_days, date_form, rule_only
 from knoria_core.query.plan.bound import (
     Additivity,
     Aggregation,
@@ -497,6 +497,10 @@ def _metric(snapshot: KnowledgeSnapshot, metric_id: str) -> MetricKnowledge:
             if metric.status != "valid":
                 raise ResolveError(
                     "metric.invalid", metric=metric.label, problems="; ".join(metric.problems)
+                )
+            if (only := rule_only(snapshot, metric)) is not None:
+                raise ResolveError(
+                    only.code, metric=metric.label, column=only.column, value=only.value
                 )
             return metric
     raise ResolveError("metric.unknown", metric=metric_id)
