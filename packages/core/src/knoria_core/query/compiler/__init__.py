@@ -78,14 +78,15 @@ def _finished(built: tuple[exp.Select, Compiled]) -> Compiled:
 
 
 def _aggregated(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names, *, inner: bool = False
 ) -> tuple[exp.Select, Compiled]:
     """The measures aggregated by the breakdown, unordered and unlimited: a part of a
-    query around it."""
+    query around it. `inner`: an inner query (over), whose rows are the subjects of a
+    statistic (post.prefilter_keeps_groups)."""
     parts = measure_parts(snapshot, spec)
     if len(parts) > 1 or parts[0][1]:
-        return across_query(snapshot, spec, parts, names, whole=False)
-    table = OneTable(snapshot, spec, parts[0][0], names, part=True)
+        return across_query(snapshot, spec, parts, names, whole=False, inner=inner)
+    table = OneTable(snapshot, spec, parts[0][0], names, part=True, inner=inner)
     query = table.build()
     return query, table.compiled(query)
 
@@ -96,7 +97,11 @@ def _parts(
     """What figures made after aggregating are made from."""
     if spec.over is not None:
         return over_query(
-            snapshot, spec, names, lambda inner: _aggregated(snapshot, inner, names), part=True
+            snapshot,
+            spec,
+            names,
+            lambda inner: _aggregated(snapshot, inner, names, inner=True),
+            part=True,
         )
     return _aggregated(snapshot, spec, names)
 
@@ -127,7 +132,9 @@ def _compile(snapshot: KnowledgeSnapshot, spec: QuerySpec, names: Names) -> Comp
     if spec.over is not None:
         # A query over another: the inner one first, its rows aggregated again.
         return _finished(
-            over_query(snapshot, spec, names, lambda inner: _aggregated(snapshot, inner, names))
+            over_query(
+                snapshot, spec, names, lambda inner: _aggregated(snapshot, inner, names, inner=True)
+            )
         )
     parts = measure_parts(snapshot, spec)
     if len(parts) > 1 or parts[0][1]:

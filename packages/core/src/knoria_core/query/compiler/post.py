@@ -337,13 +337,20 @@ def calendar_bounds(
     return SpineRange(None, None, measured=True)  # the rows' own, by definition
 
 
-def prefilter_keeps_groups(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> bool:
+def prefilter_keeps_groups(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, *, inner: bool = False
+) -> bool:
     """Whether the figures' own conditions may keep the rows read (WHERE) without losing
     a group of the question's rows (§2.3 rule 1): with no breakdown, or a time bucket
     alone whose calendar the knowledge bounds, every bucket a row whatever rows are read.
     Elsewhere a figure's conditions stay inside its aggregate. One rule for a metric's
-    filters and a measure's own conditions (single.OneTable)."""
-    if not spec.dimensions:
+    filters and a measure's own conditions (single.OneTable).
+
+    `inner`: an inner query (over). Its rows are not shown: they are the subjects of the
+    statistic over them, those its figures count (review session ruling 2026-10-01); a
+    subject of no counted row would silently change the statistic, so its figures'
+    conditions keep the rows read, and the answer says whom it counts (over.population)."""
+    if inner or not spec.dimensions:
         return True
     [dimension, *more] = spec.dimensions
     if more or not dimension.time_grain or spec.over is not None:

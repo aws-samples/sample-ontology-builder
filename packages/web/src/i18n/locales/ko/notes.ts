@@ -154,6 +154,7 @@ export default {
     kept: '{{measure}} {{op}} {{other}}인 경우만 남겼습니다.',
   },
   over: {
+    population: '대상은 {{measures}}이(가) 있는 {{by}}만입니다.',
     twice: '먼저 {{by}}마다 {{measures}}을(를) 구한 뒤, 그 값을 다시 집계했습니다.',
   },
   funnel: {
