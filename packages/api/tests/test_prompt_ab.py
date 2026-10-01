@@ -235,6 +235,23 @@ def test_an_intent_answer_is_read_for_its_compile_errors_and_its_choice_of_measu
     )
 
 
+def test_an_intent_answer_that_also_asks_back_is_a_compile_error_never_an_answer():
+    # The compiler refuses a spec answerable and asking back at once (a contradiction):
+    # counted there, not also as answered nor as a choice of figures, which read so
+    # inflated the answered and moved the choices of every comparison it was in.
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    case = inputs.questions[0]
+    both = {
+        "answerable": True,
+        "measures": [{"metric": "shop.orders.revenue", "label": "매출"}],
+        "clarify": {"kind": "choice", "term": "매장", "question": "어느 매장인가요?"},
+    }
+    read = prompt_ab.read_answer("intent", case, _tool(both), inputs, "m")
+    assert (read["compile_error"], read["answered"], read["asked"]) == (1, 0, 0)
+    assert read["detail"]["contradictory"] and "choice" not in read["detail"]
+    assert read["metric_measures"] == 0
+
+
 def test_a_review_doubting_a_right_answer_or_passing_a_wrong_one_is_counted():
     inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
     right = next(r for r in inputs.reviews if r["answers"])
