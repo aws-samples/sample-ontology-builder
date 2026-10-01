@@ -121,6 +121,15 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
    - 삭제가 끝난 뒤 `knoria_ops.py leftovers`가 그 프로젝트를 나열하지 않는다.
 4. AccessDenied가 있으면 그 메시지가 빠진 동작과 리소스를 말한다. CDK에 더하고, PROGRESS에 보안 diff를 쓰고, 배포한다.
 
+인프라·합성·에셋 컨텍스트를 바꾸면 main 트리(packages/infra/cdk.out 수 GB, docs/local이 있는 곳)에서 `stacks.test` 시간을 잰다. 새 작업 트리는 그 폴더가 없어 파일 시스템을 훑는 회귀가 보이지 않는다(2026-10-01: `**`와 `!` 재포함 패턴이 cdk.out을 훑어 합성이 300 s). CDK `exclude`에 부정 패턴을 쓰지 않는다.
+
 ## 평가 실행
 
 `knoria_ops.py evaluate`·`replay`·`probe`는 크게 실패한다. worker가 오류를 내거나 보고서가 아닌 것을 돌려주면 0이 아닌 코드로 끝나고, `--out` 파일을 남기지 않는다. 보고서는 옆 파일에 쓴 뒤 이름을 바꿔 넣으므로, 반쯤 쓴 파일이 실행 하나로 읽히지 않는다(`write_report`). 2026-10-01 CSV 1회차가 보고서 없이 끝났는데, 감싸는 스크립트가 출력을 grep으로 거르면서 그 오류도 함께 걸렀다. 그래도 감싸는 스크립트는 종료 코드를 확인한다. grep은 오류를 거른다.
+
+## 핫픽스와 배포의 계보
+
+릴리스 태그에서 바로 배포한 핫픽스는 그 배포와 같은 단계에서 main에 병합한다. 2026-10-01에 이를 빠뜨려, release 6(03e60acc)이 5.1.1(fa66d6dd)의 창 거절을 운영에서 다시 뺐다. 이제 `deploy-app`은 cdk 전에 `scripts/deploy_lineage.py`를 돌린다. 운영 앱에 찍힌 커밋(KNORIA_COMMIT)이 HEAD의 조상이 아니면 `[deploy.lineage]`로 거절한다.
+
+- `rollback-to`는 일부러 되돌아가는 배포라 `KNORIA_ROLLBACK=1`로 통과한다.
+- 찍힌 커밋이 없거나 저장소에 없으면(이력을 다시 쓴 뒤 첫 배포) `KNORIA_LINEAGE_OVERRIDE="<이유>"`로 이유를 적어야 배포된다. 빈 이유는 받지 않는다.

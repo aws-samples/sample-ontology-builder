@@ -1,4 +1,4 @@
-import { ArrowDownUp, Code2, Download, GitBranch, Search, Sparkles, X } from 'lucide-react';
+import { Code2, Download, GitBranch, Search, Sparkles, X } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -13,7 +13,6 @@ import {
   cellText,
   compareCells,
   csvCell,
-  figure,
   TEXT,
   type ColumnFormat,
 } from '../../lib/answer-columns';
@@ -21,6 +20,7 @@ import { answerBasis, answerTables } from '../../lib/answer-basis';
 import { useGrownOnce } from '../../lib/grown-once';
 import type { AnswerTrace } from '../source/knowledge-search';
 import { AnswerBasisDialog } from './AnswerBasisDialog';
+import { ResultTable } from './ResultTable';
 import { SqlDialog } from './SqlDialog';
 import './answer-desk.css';
 
@@ -92,8 +92,6 @@ function nextQuestions(
 
 // More rows than this and the desk offers to find among them.
 const SEARCHABLE = 8;
-// Up to this many rows move to their places when sorted; more are simply laid again.
-const MOVING = 60;
 
 /**
  * One row of figures, said as figures: each value large, with its column's name, and the
@@ -159,24 +157,9 @@ function DataTab({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSna
       return sort.up ? order : -order;
     });
   }, [answer.rows, filter, sort, formats]);
-  // A column of figures none below zero is drawn under its numbers as a share of its
-  // largest, so the eye finds the large and the small without reading every digit.
-  const largest = useMemo(
-    () =>
-      formats.map((format, i) => {
-        if (answer.rows.length < 2) return null;
-        const values = answer.rows.map((r) => figure(r[i], format));
-        if (values.every((v) => v === null) || values.some((v) => v !== null && v < 0)) return null;
-        const top = Math.max(...values.map((v) => v ?? 0));
-        return top > 0 ? top : null;
-      }),
-    [answer.rows, formats],
-  );
   const sql = answer.sql_pretty || answer.sql;
   const laidSql = useFormattedSql(sql ?? '');
   const [showSql, setShowSql] = useState(false);
-  const moving = rows.length <= MOVING;
-  const Row = moving ? motion.tr : 'tr';
   return (
     <div className="desk-data">
       {answer.rows.length === 1 ? (
@@ -201,77 +184,16 @@ function DataTab({ answer, snapshot }: { answer: Answer; snapshot?: KnowledgeSna
                 : t('desk.rowsAll', { count: answer.rows.length })}
             </small>
           </div>
-          {/* Reachable by Tab and scrolled by the arrow keys, its bar hidden or not. */}
-          <div
+          <ResultTable
             className="desk-table"
-            tabIndex={0}
-            role="region"
-            aria-label={t('answer.table')}
-            data-grown={grown || undefined}
-          >
-            <table>
-              <thead>
-                <tr>
-                  {answer.columns.map((column, i) => (
-                    <th
-                      key={column}
-                      data-numeric={formats[i].numeric || undefined}
-                      aria-sort={
-                        sort?.at === i ? (sort.up ? 'ascending' : 'descending') : undefined
-                      }
-                    >
-                      <button
-                        type="button"
-                        aria-label={t('desk.sortBy', { column })}
-                        onClick={() =>
-                          setSort((s) =>
-                            s?.at === i ? { at: i, up: !s.up } : { at: i, up: false },
-                          )
-                        }
-                      >
-                        {column}
-                        <ArrowDownUp
-                          size={11}
-                          aria-hidden="true"
-                          data-on={sort?.at === i || undefined}
-                        />
-                      </button>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map(({ cells, at }, r) => (
-                  <Row
-                    key={at}
-                    {...(moving ? { layout: 'position' as const, transition: spring } : {})}
-                    style={{ ['--r' as string]: Math.min(r, 16) }}
-                  >
-                    {cells.map((value, i) => {
-                      const top = largest[i];
-                      const share = top === null ? null : (figure(value, formats[i]) ?? 0) / top;
-                      return (
-                        <td
-                          key={i}
-                          data-numeric={formats[i].numeric || undefined}
-                          data-kind={formats[i].kind}
-                        >
-                          {cellText(value, formats[i], true)}
-                          {share !== null && (
-                            <span
-                              className="desk-bar"
-                              aria-hidden="true"
-                              style={{ ['--share' as string]: share.toFixed(4) }}
-                            />
-                          )}
-                        </td>
-                      );
-                    })}
-                  </Row>
-                ))}
-              </tbody>
-            </table>
-          </div>
+            answer={answer}
+            formats={formats}
+            rows={rows}
+            full
+            grown={grown}
+            sort={sort}
+            onSort={(at) => setSort((s) => (s?.at === at ? { at, up: !s.up } : { at, up: false }))}
+          />
         </>
       )}
       <div className="desk-actions">
