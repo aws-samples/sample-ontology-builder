@@ -13,6 +13,7 @@ from datetime import date
 from typing import Any
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.query.alike_tables import alike_tables
 from knoria_core.query.code_values import ValueUnchecked, unchecked_values
 from knoria_core.query.notes import Note, note
 from knoria_core.query.plan.bound import BoundSpec
@@ -139,6 +140,7 @@ def compile_plan(
     said = derive_notes(plan, bound)
     check_i12(plan, said.noted)
     said.notes.extend(n for n in unnamed if n not in said.notes)
+    said.notes.extend(n for n in alike_tables(snapshot, spec, question) if n not in said.notes)
     if scan_sizes is not None and cost.unsized:
         said.notes.append(note("scan.unsized", tables=", ".join(cost.unsized)))
     tree = describe(plan)
