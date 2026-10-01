@@ -3157,3 +3157,33 @@ def test_an_answer_out_of_shape_is_said_by_its_fields_not_its_values():
         assert "measures" in str(error) and "secret" not in str(error)
     else:
         raise AssertionError("an answer out of shape is an IntentError")
+
+
+def test_the_reader_is_told_which_ranked_rows_an_answer_keeps_never_left_to_read_limit():
+    """The reader judged "OFFSET 2 LIMIT 5" as ranks 3 to 5 (LIMIT counted before the
+    offset): the read says the ranks the answer keeps, from the rule that cuts them, and
+    the reader is told LIMIT counts the rows after OFFSET."""
+    from knoria_core.query.review import SYSTEM, read_of
+
+    def shown(**update):
+        return read_of(by_country().model_copy(update=update), SNAPSHOT).get("shown")
+
+    assert shown(top=Top(n=3), offset=2) == "매출 높은 순 3~5위"
+    assert shown(top=Top(n=5)) == "매출 높은 순 1~5위"
+    assert shown(top=Top(n=1, lowest=True)) == "매출 낮은 순 1위"
+    assert shown(offset=1) == "매출 높은 순 2위부터"
+    assert shown() is None
+    # The ranks kept stand in for n and the offset: nothing left to work them out again.
+    kept = read_of(by_country().model_copy(update={"top": Top(n=3), "offset": 2}), SNAPSHOT)
+    assert "top" not in kept and "offset" not in kept
+    assert "LIMIT counts the rows after OFFSET" in SYSTEM and "do not work the ranks" in SYSTEM
+    # A measure of no label is said by its metric's, else its column.
+    unlabelled = Measure(metric="dw.sales.revenue", label="")
+    assert shown(measures=[unlabelled], top=Top(n=2)) == "revenue 높은 순 1~2위"
+    ad_hoc = Measure(aggregation="sum", table="dw.sales", column="amt", label="")
+    assert shown(measures=[ad_hoc], top=Top(n=2)) == "amt 높은 순 1~2위"
+    # The first n of each group too, in place of its n.
+    per = read_of(
+        by_country().model_copy(update={"top_per_group": TopPerGroup(dimension=0, n=3)}), SNAPSHOT
+    )
+    assert per["shown"] == "국가마다 매출 높은 순 1~3위" and "top_per_group" not in per
