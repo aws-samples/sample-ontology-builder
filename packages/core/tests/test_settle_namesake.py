@@ -93,3 +93,17 @@ def test_a_figure_of_the_same_name_labelled_apart_on_the_snapshot_is_read_the_sa
     knowledge = snapshot([PAID, DAILY], metrics=[figure("n.paid", "event"), daily])
     reading = by_sense(knowledge, asked(JULY))
     assert reading.spec.measures[0].metric == "n.paid.per_payer"
+
+
+def test_a_measured_cumulative_beside_an_event_is_read_as_the_event_over_a_period():
+    """Measured state and cumulative go the same way: with no sense stated, the event
+    metric comes first (DEFAULT_ORDER), so a period question reads the flow."""
+    reading = by_sense(known("cumulative"), asked(JULY))
+    assert reading.spec.measures[0].metric == "n.paid.per_payer"
+    assert by_sense(known("state"), asked(JULY, "period")).spec.measures[0].metric == (
+        "n.paid.per_payer"
+    )
+    # Asked for the day's state, the measured state is read.
+    assert by_sense(known("state"), asked(JULY, "day_state")).spec.measures[0].metric == (
+        "n.daily.per_payer"
+    )
