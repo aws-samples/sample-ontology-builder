@@ -5,6 +5,7 @@ if it is one query reading tables the knowledge holds, all of one source, none t
 person is kept from, and no column the person is kept from. A refusal names why.
 """
 
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 
@@ -99,6 +100,12 @@ class Reads:
     conditions: tuple[Condition, ...] = ()
 
 
+# A plan of a query, which runs none of it: what a metric's verification asks of the
+# engine (verify._verify). Only `EXPLAIN <query>`: one that runs the query (ANALYZE) or
+# names its options is not a plan alone.
+_PLAN = re.compile(r"^\s*EXPLAIN\s+(?!ANALYZE\b|\()", re.IGNORECASE)
+
+
 def guard_sql(
     sql: str,
     source_tables: Mapping[str, Iterable[str]],
@@ -108,9 +115,11 @@ def guard_sql(
 
     `source_tables`: the tables of the source it runs on and their columns, as the
     knowledge holds them (`source_columns`). Names are compared the way Athena reads
-    them: without regard to case, quoted or not.
+    them: without regard to case, quoted or not. A plan (`EXPLAIN <query>`) is held to
+    every check its query is.
     """
-    return set(reads(sql, source_tables, scope).tables)
+    planned = _PLAN.match(sql)
+    return set(reads(sql[planned.end() :] if planned else sql, source_tables, scope).tables)
 
 
 def reads(

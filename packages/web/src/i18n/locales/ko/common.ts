@@ -30,6 +30,10 @@ export default {
     baseMoved:
       '지식이 v{{base_version}}에서 v{{active_version}}로 바뀌었습니다. 무엇이 바뀌는지 다시 확인한 뒤 적용해 주세요.',
     impactStale: '영향을 확인한 뒤 지식이 v{{active_version}}로 바뀌었습니다. 다시 확인해 주세요.',
+    editInvalid: '원천에서 확인되지 않는 지표가 있어 적용하지 않았습니다. {{problems}}',
+    verifyRetry: '원천이 지금 확인에 답하지 못해 적용하지 않았습니다. 잠시 뒤 다시 적용해 주세요.',
+    verifyTooMany:
+      '한 번에 확인할 수 있는 지표는 {{most}}개입니다({{edited}}개). 나눠서 적용해 주세요.',
   },
   job: {
     deadlinePassed: '제한 시간 안에 끝나지 않아 중단된 것으로 봅니다. 다시 시도해 주세요.',

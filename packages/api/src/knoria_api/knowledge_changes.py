@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from knoria_api.access import Role, require, require_whole_data
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.change_store import ChangeBusy, ChangeRepository, ChangeSet, new_change_set
+from knoria_api.edit_verification import Verify, verifying
 from knoria_api.errors import coded
 from knoria_api.knowledge import Knowledge
 from knoria_api.knowledge_store import load_snapshot, next_version, publish_version
@@ -117,15 +118,24 @@ def _refuse_moved(project_id: str, body: ChangeInput, active_version: int) -> No
         )
 
 
+def _verify(request: Request, projects: ProjectRepo, project_id: str, user: str) -> Verify:
+    """How an apply of this request verifies what it adds or redefines: on the question
+    runner's sources, in the person's scope."""
+    runner = request.app.state.question_runner
+    return verifying(runner, project_id, projects.scope_of(project_id, user))
+
+
 def apply_sets(
     load_graph: Callable[[str, int], None],
     knowledge,
     artifacts,
     sets: list[ChangeSet],
     user: str,
+    verify: Verify,
 ) -> list[ChangeSet]:
     """Apply `sets` in order as one new version, loaded into the graph by `load_graph`;
-    each is marked applied in it."""
+    each is marked applied in it. What they add or redefine is verified first
+    (edit_verification): refused, nothing is applied."""
     snapshot = _active(knowledge, artifacts, sets[0].project_id)
     edited = snapshot
     for change in sets:
@@ -133,6 +143,7 @@ def apply_sets(
             edited = recorded(edited, change.changes)
         except EditError as error:
             raise HTTPException(422, f"{change.title}: {error}") from error
+    edited = verify(snapshot, edited)
     now = datetime.now(UTC)
     edited = edited.model_copy(
         update={"version": next_version(knowledge, snapshot.project_id), "created_at": now}
@@ -210,7 +221,14 @@ def propose(
         base_version=snapshot.version,
     )
     if body.apply:
-        [change] = apply_sets(_graph(request), knowledge, artifacts, [change], principal.sub)
+        [change] = apply_sets(
+            _graph(request),
+            knowledge,
+            artifacts,
+            [change],
+            principal.sub,
+            _verify(request, projects, project_id, principal.sub),
+        )
     changes.put(change)
     return change
 
@@ -225,7 +243,9 @@ def applied_in(knowledge, project_id: str) -> dict[str, int]:
     return found
 
 
-def applied_once(load_graph, knowledge, artifacts, sets: list[ChangeSet], user: str):
+def applied_once(
+    load_graph, knowledge, artifacts, sets: list[ChangeSet], user: str, verify: Verify
+):
     """apply_sets, but a change a version already applied (a decision whose claim ran out
     while it published, then decided again) is not applied twice: it is written applied
     with the version that applied it."""
@@ -244,7 +264,8 @@ def applied_once(load_graph, knowledge, artifacts, sets: list[ChangeSet], user: 
         if c.id in before
     ]
     rest = [c for c in sets if c.id not in before]
-    return [*done, *(apply_sets(load_graph, knowledge, artifacts, rest, user) if rest else [])]
+    applied = apply_sets(load_graph, knowledge, artifacts, rest, user, verify) if rest else []
+    return [*done, *applied]
 
 
 def written(changes: ChangeRepository, change: ChangeSet, claimed: str) -> None:
@@ -306,7 +327,14 @@ def apply(
     require(projects, project_id, principal.sub, Role.EDITOR)
     pending = pending_set(changes, project_id, change_id)
     with decided(changes, [pending]) as claims:
-        [change] = applied_once(_graph(request), knowledge, artifacts, [pending], principal.sub)
+        [change] = applied_once(
+            _graph(request),
+            knowledge,
+            artifacts,
+            [pending],
+            principal.sub,
+            _verify(request, projects, project_id, principal.sub),
+        )
         written(changes, change, claims.pop(change.id))
     return change
 
@@ -333,7 +361,14 @@ def apply_together(
         key=lambda c: c.created_at,
     )
     with decided(changes, pending) as claims:
-        applied = applied_once(_graph(request), knowledge, artifacts, pending, principal.sub)
+        applied = applied_once(
+            _graph(request),
+            knowledge,
+            artifacts,
+            pending,
+            principal.sub,
+            _verify(request, projects, project_id, principal.sub),
+        )
         for change in applied:
             written(changes, change, claims.pop(change.id))
     return ChangeList(changes=applied)
