@@ -443,6 +443,153 @@
      ]
     ]
    }
+  },
+  {
+   "name": "sum.text",
+   "sql": "SELECT SUM(x) FROM (VALUES ('1'), ('2')) AS t (x)",
+   "trino": {
+    "error": true
+   }
+  },
+  {
+   "name": "avg.text",
+   "sql": "SELECT AVG(x) FROM (VALUES ('1'), ('2')) AS t (x)",
+   "trino": {
+    "error": true
+   }
+  },
+  {
+   "name": "avg.date",
+   "sql": "SELECT AVG(x) FROM (VALUES (DATE '2026-07-01'), (DATE '2026-07-03')) AS t (x)",
+   "trino": {
+    "error": true
+   },
+   "not_reached": "the compilers refuse a sum, average or percentile of a non-number (measure.not_number)"
+  },
+  {
+   "name": "sum.boolean",
+   "sql": "SELECT SUM(x) FROM (VALUES (TRUE), (FALSE), (TRUE)) AS t (x)",
+   "trino": {
+    "error": true
+   },
+   "not_reached": "the compilers refuse a sum, average or percentile of a non-number (measure.not_number)"
+  },
+  {
+   "name": "avg.boolean",
+   "sql": "SELECT AVG(x) FROM (VALUES (TRUE), (FALSE)) AS t (x)",
+   "trino": {
+    "error": true
+   }
+  },
+  {
+   "name": "percentile.text",
+   "sql": "SELECT APPROX_PERCENTILE(x, 0.5) FROM (VALUES ('a'), ('b')) AS t (x)",
+   "trino": {
+    "error": true
+   },
+   "not_reached": "the compilers refuse a sum, average or percentile of a non-number (measure.not_number)"
+  },
+  {
+   "name": "percentile.boolean",
+   "sql": "SELECT APPROX_PERCENTILE(x, 0.5) FROM (VALUES (TRUE), (FALSE)) AS t (x)",
+   "trino": {
+    "error": true
+   },
+   "not_reached": "the compilers refuse a sum, average or percentile of a non-number (measure.not_number)"
+  },
+  {
+   "name": "min.boolean",
+   "sql": "SELECT MIN(x), MAX(x) FROM (VALUES (TRUE), (FALSE), (CAST(NULL AS BOOLEAN))) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "false",
+      "true"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "min.text",
+   "sql": "SELECT MIN(x), MAX(x) FROM (VALUES ('ios'), ('aos'), ('Zed')) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "Zed",
+      "ios"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "count_distinct.boolean",
+   "sql": "SELECT COUNT(DISTINCT x) FROM (VALUES (TRUE), (FALSE), (CAST(NULL AS BOOLEAN)), (TRUE)) AS t (x)",
+   "trino": {
+    "rows": [
+     [
+      "2"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "eq.boolean_literal",
+   "sql": "SELECT COUNT(*) FROM (VALUES (TRUE), (FALSE), (CAST(NULL AS BOOLEAN))) AS t (x) WHERE x = true",
+   "trino": {
+    "rows": [
+     [
+      "1"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "group.boolean_order",
+   "sql": "SELECT x, COUNT(*) FROM (VALUES (TRUE), (FALSE), (CAST(NULL AS BOOLEAN))) AS t (x) GROUP BY 1 ORDER BY 1",
+   "trino": {
+    "rows": [
+     [
+      "false",
+      "1"
+     ],
+     [
+      "true",
+      "1"
+     ],
+     [
+      null,
+      "1"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "compare.date_number",
+   "sql": "SELECT MAX(x) > 2.0 FROM (VALUES (DATE '2026-07-01')) AS t (x)",
+   "trino": {
+    "error": true
+   }
+  },
+  {
+   "name": "compare.text_number",
+   "sql": "SELECT MAX(x) > 2.0 FROM (VALUES ('ios')) AS t (x)",
+   "trino": {
+    "error": true
+   }
+  },
+  {
+   "name": "compare.boolean_number",
+   "sql": "SELECT MAX(x) > 2.0 FROM (VALUES (TRUE)) AS t (x)",
+   "trino": {
+    "error": true
+   }
+  },
+  {
+   "name": "compare.timestamp_number",
+   "sql": "SELECT MAX(x) > 2.0 FROM (VALUES (TIMESTAMP '2026-07-01 09:00:00')) AS t (x)",
+   "trino": {
+    "error": true
+   }
   }
  ]
 }

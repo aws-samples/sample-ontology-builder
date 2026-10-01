@@ -650,8 +650,8 @@ def _derived(c: Chooser, n_base: int, n_dims: int, feats: set[str]) -> Measure:
     return Measure(label=f"d_{d.op}", derive=d)
 
 
-def example(c: Chooser) -> Example:
-    w = world(c)
+def example(c: Chooser, w: World | None = None) -> Example:
+    w = w or world(c)
     feats = set(w.features)
     shape = c.pick(
         ["single", "single", "single", "snapshot", "across", "gap", "funnel", "lookback"]
@@ -823,8 +823,9 @@ def _across_dates(c: Chooser, w: World, feats: set[str]) -> QuerySpec:
     )
 
 
-def _gap(c: Chooser, w: World, feats: set[str]) -> QuerySpec:
-    table = PAY if w.pay_time != "timestamp" and c.chance(0.7) else LOGINS
+def _gap(c: Chooser, w: World, feats: set[str], *, any_time: bool = False) -> QuerySpec:
+    """`any_time`: a purchase's timestamp too (the typed draws)."""
+    table = PAY if (any_time or w.pay_time != "timestamp") and c.chance(0.7) else LOGINS
     by = _time_column(w, table)
     m = Measure(
         table=table,
@@ -850,8 +851,9 @@ def _gap(c: Chooser, w: World, feats: set[str]) -> QuerySpec:
     return QuerySpec(answerable=True, measures=[m], dimensions=dims, period=period, **spec)
 
 
-def _funnel(c: Chooser, w: World, feats: set[str]) -> QuerySpec:
-    table = c.pick([PAY, LOGINS]) if w.pay_time != "partition" else LOGINS
+def _funnel(c: Chooser, w: World, feats: set[str], table: str | None = None) -> QuerySpec:
+    """`table`: the steps' table, drawn when not given."""
+    table = table or (c.pick([PAY, LOGINS]) if w.pay_time != "partition" else LOGINS)
     feats.add("funnel")
     steps = []
     options: list[list[Condition]] = [[]]
@@ -889,11 +891,11 @@ def examples():
     return draw_example()
 
 
-def ranged_example(c: Chooser) -> Example:
+def ranged_example(c: Chooser, w: World | None = None) -> Example:
     """A question over rows elsewhere within a range of days after the subject's date
     (정의 표 rows_in.range): on the question, a measure or a breakdown. Drawn apart from
     `example` so that the examples it numbers stay as they were."""
-    w = world(c)
+    w = w or world(c)
     feats = set(w.features) | {"rows_in.range"}
     counted = c.pick([PAY, LOGINS, PLAYERS])
     other = c.pick(
@@ -936,10 +938,10 @@ def ranged_example(c: Chooser) -> Example:
     return Example(w, QuerySpec(answerable=True, **spec), feats)
 
 
-def over_example(c: Chooser) -> Example:
+def over_example(c: Chooser, w: World | None = None) -> Example:
     """A question over an inner one (정의 표 over.inner): each subject's figure first, then
     counted again, by another of its breakdowns or not, over a line or not."""
-    w = world(c)
+    w = w or world(c)
     feats = set(w.features) | {"over"}
     table = c.pick([PAY, LOGINS])
     if table == PAY:
@@ -976,11 +978,11 @@ def over_example(c: Chooser) -> Example:
     return Example(w, QuerySpec(answerable=True, **spec), feats)
 
 
-def first_value_over_example(c: Chooser) -> Example:
+def first_value_over_example(c: Chooser, w: World | None = None) -> Example:
     """Each subject's first (last) value of a text column, then the subjects counted by
     that value (정의 표 agg.first_last under over.inner): "players by the platform of their
     first payment". Drawn apart, so the numbered examples stay as they were."""
-    w = world(c)
+    w = w or world(c)
     feats = set(w.features) | {"over", "shape.first_last_over"}
     picked = Measure(
         table=PAY,
@@ -1005,11 +1007,11 @@ def first_value_over_example(c: Chooser) -> Example:
 SHAPES = ("bins", "first_last", "between", "window", "shift")
 
 
-def shaped_example(c: Chooser, kind: str) -> Example:
+def shaped_example(c: Chooser, kind: str, w: World | None = None) -> Example:
     """A question of one of the other figure shapes (정의 표 dim.bins, agg.first_last,
     between, window, shift.period), drawn apart from `example` so that the examples it
     numbers stay as they were."""
-    w = world(c)
+    w = w or world(c)
     feats = set(w.features) | {f"shape.{kind}"}
     spec: dict[str, Any] = {}
     counted = c.pick([PAY, LOGINS]) if kind in ("window", "between", "shift") else PAY
@@ -1102,3 +1104,570 @@ def shaped_example(c: Chooser, kind: str) -> Example:
     if kind in ("window", "between", "shift") and c.chance(0.4):
         spec["dimensions"] = [Dimension(table=PLAYERS, column="country", label="국가")]
     return Example(w, QuerySpec(answerable=True, **spec), feats)
+
+
+# ======================================================================================
+# Typed draws: each field read as each type it can take (oracle/coverage.py)
+# ======================================================================================
+
+TYPED_AGGS = ("min", "max", "count", "count_distinct", "first", "last", "median", "sum", "avg")
+_AGG_TYPES = {
+    "sum": ("number",),
+    "avg": ("number",),
+    "median": ("number",),
+    "min": ("number", "text", "date", "timestamp", "text_date"),
+    "max": ("number", "text", "date", "timestamp", "text_date"),
+}
+_ORDERED = ("number", "text", "date", "timestamp", "text_date")
+_OPS = {
+    "eq": ["=", "!=", "in", "not in"],
+    "cmp": [">", ">=", "<", "<=", "between"],
+    "like": ["like", "not like"],
+    "null": ["is null", "is not null"],
+}
+_FAMILY_TYPES = {
+    "eq": ("number", "text", "date", "timestamp", "text_date", "boolean"),
+    "cmp": ("number", "date", "timestamp", "text_date"),
+    "like": ("text",),
+    "null": ("number", "text", "date", "timestamp", "text_date", "boolean"),
+}
+
+
+def typed_world(c: Chooser, form: str | None = None) -> World:
+    """`world`, then a boolean of each purchase (drawn after it, so that the world of a
+    seed is the same up to there); the purchases' day written as `form` when given."""
+    w = world(c)
+    form = form or c.pick(["date", "timestamp", "timestamp", "iso", "compact"])
+    if w.pay_time != "partition" and form != w.pay_time:
+        # The purchases' day written another way (a timestamp of the same day's hours).
+        rows = []
+        for r in w.rows[PAY]:
+            d = day_of(r[0])
+            if form == "date":
+                when: Any = d
+            elif form == "timestamp":
+                when = datetime(d.year, d.month, d.day, c.pick([0, 9, 23]), c.pick([0, 30]))
+            else:
+                when = _text_day(d, form)
+            rows.append((when, *r[1:]))
+        w.rows[PAY] = rows
+        w.features.discard(f"pay_time.{w.pay_time}")
+        w.features.add(f"pay_time.{form}")
+        w.pay_time = form
+        kind = {"date": "date", "timestamp": "timestamp"}.get(form, "string")
+        paid = _col("paid_on", kind, "time")
+    else:
+        paid = None
+    gift = _col("gift", "boolean", "attribute")
+    # The subject's columns of each type too: what a breakdown across tables reaches.
+    held = [
+        _col("vip", "boolean", "attribute"),
+        _col("age", "bigint", "attribute"),
+        _col("seen_at", "timestamp", "attribute"),
+        _col("joined_txt", "string", "time"),
+    ]
+
+    def retyped(t: TableKnowledge) -> TableKnowledge:
+        if t.id == PLAYERS:
+            return t.model_copy(update={"columns": [*t.columns, *held]})
+        if t.id != PAY:
+            return t
+        columns = [paid if paid is not None and x.name == "paid_on" else x for x in t.columns]
+        return t.model_copy(update={"columns": [*columns, gift]})
+
+    w.rows[PAY] = [(*r, c.pick([True, False, None])) for r in w.rows[PAY]]
+    w.rows[PLAYERS] = [
+        (
+            *r,
+            c.pick([True, False, None]),
+            c.pick([20, 35, None]),
+            c.pick([datetime(2026, 7, 5, 9, 0), datetime(2026, 7, 31, 23, 30), None]),
+            c.pick(["2026-07-01", "2026-07-05", None]),
+        )
+        for r in w.rows[PLAYERS]
+    ]
+    tables = [retyped(t) for t in w.snapshot.tables]
+    w.snapshot = w.snapshot.model_copy(update={"tables": tables})
+    w.features.add("boolean")
+    return w
+
+
+def _kind(w: World, table: str, column: str) -> str:
+    from oracle.coverage import kind_of
+
+    return kind_of(w.snapshot, table, column) or "text"
+
+
+def _columns(w: World, table: str, *, parents: bool) -> list[tuple[str, str, str]]:
+    """(table, column, type) of `table`'s own columns, and its parents' when asked."""
+    tables = [table] + ([PLAYERS] if parents and table != PLAYERS else [])
+    if parents and table == PAY and w.composite:
+        tables.append(SERVERS)
+    return [
+        (t, col.name, _kind(w, t, col.name)) for t in tables for col in w.snapshot.table(t).columns
+    ]
+
+
+def _by_type(c: Chooser, cols: list[tuple[str, str, str]]) -> tuple[str, str, str]:
+    """A type first, then a column of it: each type as often as the others, however many
+    columns of it a table has."""
+    kind = c.pick(sorted({x[2] for x in cols}))
+    return c.pick([x for x in cols if x[2] == kind])
+
+
+def _typed_value(c: Chooser, w: World, table: str, column: str, kind: str) -> str:
+    if kind == "number":
+        return c.pick(["1", "2", "5"])
+    if kind == "boolean":
+        return c.pick(["true", "false"])
+    if kind in ("date", "text_date"):
+        return c.pick(["2026-07-01", "2026-07-05", "2026-07-31"])
+    if kind == "timestamp":
+        return c.pick(["2026-07-05 09:00:00", "2026-07-01 00:00:00"])
+    values = {
+        "platform": ["aos", "ios"],
+        "status": ["PAID", "REFUND"],
+        "country": ["KR", "JP"],
+        "grade": ["VIP", "STD"],
+        "test_yn": ["N", "Y"],
+        "player_id": ["p1", "p2"],
+        "server_nm": ["alpha", "beta"],
+    }.get(column, ["a", "b"])
+    return c.pick(values)
+
+
+def _typed_condition(
+    c: Chooser,
+    w: World,
+    table: str,
+    feats: set[str],
+    family: str | None = None,
+    kind: str | None = None,
+) -> Condition | None:
+    family = family or c.pick(list(_OPS))
+    cols = [x for x in _columns(w, table, parents=True) if x[2] in _FAMILY_TYPES[family]]
+    cols = [x for x in cols if kind is None or x[2] == kind]
+    if not cols:
+        return None
+    t, column, kind = _by_type(c, cols)
+    op = c.pick(_OPS[family])
+    feats.add(f"typed.condition.{family}.{kind}")
+    if family == "null":
+        return Condition(table=t, column=column, op=op, value="")
+    if op in ("in", "not in"):
+        return Condition(table=t, column=column, op=op, value=[_typed_value(c, w, t, column, kind)])
+    if op == "between":
+        low, high = sorted([_typed_value(c, w, t, column, kind) for _ in range(2)])
+        return Condition(table=t, column=column, op=op, value=[low, high])
+    if family == "like":
+        return Condition(
+            table=t, column=column, op=op, value=_typed_value(c, w, t, column, kind)[0] + "%"
+        )
+    return Condition(table=t, column=column, op=op, value=_typed_value(c, w, t, column, kind))
+
+
+def _typed_measure(
+    c: Chooser,
+    w: World,
+    table: str,
+    feats: set[str],
+    agg: str | None = None,
+    kind: str | None = None,
+    by_kind: str | None = None,
+) -> Measure:
+    agg = agg or c.pick(TYPED_AGGS)
+    if kind == "rows":
+        return Measure(table=table, aggregation="count", label=f"t{c.int(0, 999)}")
+    allowed = _AGG_TYPES.get(agg)
+    cols = [x for x in _columns(w, table, parents=False) if allowed is None or x[2] in allowed]
+    cols = [x for x in cols if kind is None or x[2] == kind]
+    if not cols:
+        return Measure(table=table, aggregation="count", label=f"t{c.int(0, 999)}")
+    _, column, kind = _by_type(c, cols)
+    feats.add(f"typed.measure.{agg}.{kind}")
+    by = None
+    if agg in ("first", "last"):
+        ordered = [x for x in _columns(w, table, parents=False) if x[2] in _ORDERED]
+        ordered = [x for x in ordered if by_kind is None or x[2] == by_kind] or ordered
+        by = _by_type(c, ordered)[1]
+    return Measure(table=table, aggregation=agg, column=column, by=by, label=f"t{c.int(0, 999)}")
+
+
+def _typed_dimension(
+    c: Chooser,
+    w: World,
+    table: str,
+    feats: set[str],
+    kind: str | None = None,
+    grain: bool | None = None,
+    parents: bool = True,
+) -> Dimension:
+    cols = _columns(w, table, parents=parents)
+    cols = [x for x in cols if kind is None or x[2] == kind] or cols
+    t, column, kind = _by_type(c, cols)
+    timed = kind in ("date", "timestamp", "text_date")
+    if timed and (grain if grain is not None else c.chance(0.4)):
+        grain = c.pick(["day", "week", "month", "year"])
+        feats.add(f"typed.grain.{kind}")
+        return Dimension(table=t, column=column, label=f"g_{column}", time_grain=grain)
+    feats.add(f"typed.dimension.{kind}")
+    return Dimension(table=t, column=column, label=f"by_{column}")
+
+
+def _counted(spec: QuerySpec, w: World) -> str | None:
+    """The table the spec's first measure counts."""
+    for m in spec.measures:
+        if m.metric:
+            metric = next((x for x in w.snapshot.metrics if x.id == m.metric), None)
+            if metric is not None:
+                return metric.table
+        if m.table and m.table != "over":
+            return m.table
+    return None
+
+
+def _typed_over(c: Chooser, w: World, spec: QuerySpec, feats: set[str]) -> QuerySpec:
+    """Typed fields under the inner query, and the outer one read over them."""
+    inner = spec.over
+    assert inner is not None
+    table = next((m.table for m in inner.measures if m.table), PAY)
+    what = c.pick(["measure", "measure", "dimension", "condition"])
+    outer: dict[str, Any] = {}
+    if what == "measure":
+        m = _typed_measure(c, w, table, feats)
+        index = len(inner.measures)
+        inner = inner.model_copy(update={"measures": [*inner.measures, m]})
+        if c.chance(0.6):
+            outer["dimensions"] = [
+                *spec.dimensions,
+                Dimension(table="over", column=f"m{index}", label=f"by_m{index}"),
+            ]
+    elif what == "dimension":
+        d = _typed_dimension(c, w, table, feats)
+        if d.table != table:
+            d = d.model_copy(update={"table": table, "column": "player_id"})
+        index = len(inner.dimensions)
+        inner = inner.model_copy(update={"dimensions": [*inner.dimensions, d]})
+        if c.chance(0.6):
+            outer["dimensions"] = [
+                *spec.dimensions,
+                Dimension(table="over", column=f"d{index}", label=f"by_d{index}"),
+            ]
+    else:
+        cond = _typed_condition(c, w, table, feats)
+        if cond is not None:
+            inner = inner.model_copy(update={"filters": [*inner.filters, cond]})
+    if c.chance(0.5):
+        # A figure of the outer query over one of the inner outputs, of whatever type.
+        names = [f"d{i}" for i in range(len(inner.dimensions))]
+        names += [f"m{i}" for i in range(len(inner.measures))]
+        column = c.pick(names)
+        agg = c.pick(["min", "max", "count", "count_distinct", "median", "sum", "avg"])
+        m = Measure(table="over", aggregation=agg, column=column, label=f"o_{agg}")
+        feats.add(f"typed.over.{agg}")
+        outer["measures"] = [*spec.measures, m]
+    if c.chance(0.2):
+        names = [f"d{i}" for i in range(len(inner.dimensions))]
+        grain = c.pick(["day", "week", "month", "year"])
+        d = Dimension(table="over", column=c.pick(names), label="o_t", time_grain=grain)
+        outer["dimensions"] = [*outer.get("dimensions", spec.dimensions), d]
+    return spec.model_copy(update={"over": inner, **outer})
+
+
+def _typed_order(c: Chooser, spec: QuerySpec, feats: set[str]) -> QuerySpec:
+    """A rank within groups, or groups kept by comparing a figure, on what is drawn."""
+    base = [i for i, m in enumerate(spec.measures) if m.derive is None]
+    if not base or not spec.dimensions:
+        return spec
+    if len(spec.dimensions) >= 2 and c.chance(0.5):
+        feats.add("typed.top_per_group")
+        per = TopPerGroup(
+            dimension=c.int(0, len(spec.dimensions) - 1), n=c.int(1, 2), measure=c.pick(base)
+        )
+        return spec.model_copy(update={"top_per_group": per})
+    if c.chance(0.5):
+        feats.add("typed.compare")
+        compare = MeasureCompare(measure=c.pick(base), op=c.pick([">", "<=", "!="]), value=2.0)
+        return spec.model_copy(update={"compare": [compare]})
+    feats.add("typed.top")
+    return spec.model_copy(update={"top": Top(n=c.int(1, 3), lowest=c.chance(0.3))})
+
+
+def typed_example(c: Chooser) -> Example:
+    """A draw of one of the other strategies, then fields read as types drawn on purpose
+    (a minimum of a date, a breakdown by a boolean, a range on a text date, a first value
+    by a number, under an inner query or not)."""
+    bases = ["example", "example", "example", "over", "over", "first_value_over", "ranged", "gap"]
+    base = c.pick([*bases, *SHAPES])
+    w = typed_world(c)
+    if base == "example":
+        drawn = example(c, w=w)
+    elif base == "gap":
+        feats0 = set(w.features) | {"shape.gap"}
+        drawn = Example(w, _gap(c, w, feats0, any_time=True), feats0)
+    elif base == "over":
+        drawn = over_example(c, w=w)
+    elif base == "first_value_over":
+        drawn = first_value_over_example(c, w=w)
+    elif base == "ranged":
+        drawn = ranged_example(c, w=w)
+    else:
+        drawn = shaped_example(c, base, w=w)
+    feats = drawn.features | w.features | {f"typed.{base}"}
+    spec = drawn.spec
+    for _ in range(c.int(2, 5)):
+        if spec.over is not None:
+            spec = _typed_over(c, w, spec, feats)
+            continue
+        if spec.funnel is not None:
+            cond = _typed_condition(c, w, spec.funnel.table, feats)
+            if cond is not None and cond.table == spec.funnel.table:
+                steps = list(spec.funnel.steps)
+                at = c.int(0, len(steps) - 1)
+                steps[at] = steps[at].model_copy(update={"filters": [*steps[at].filters, cond]})
+                spec = spec.model_copy(
+                    update={"funnel": spec.funnel.model_copy(update={"steps": steps})}
+                )
+            continue
+        table = _counted(spec, w)
+        if table is None:
+            break
+        what = c.pick(["measure", "dimension", "condition", "condition", "order"])
+        if what == "order":
+            spec = _typed_order(c, spec, feats)
+        elif what == "measure":
+            m = _typed_measure(c, w, table, feats)
+            same = (m.table, m.aggregation, m.column, m.by)
+            if all(same != (x.table, x.aggregation, x.column, x.by) for x in spec.measures):
+                spec = spec.model_copy(update={"measures": [*spec.measures, m]})
+        elif what == "dimension":
+            d = _typed_dimension(c, w, table, feats)
+            if all(
+                (d.table, d.column, d.time_grain) != (x.table, x.column, x.time_grain)
+                for x in spec.dimensions
+            ):
+                spec = spec.model_copy(update={"dimensions": [*spec.dimensions, d]})
+        else:
+            cond = _typed_condition(c, w, table, feats)
+            if cond is not None:
+                spec = spec.model_copy(update={"filters": [*spec.filters, cond]})
+    return Example(w, spec, feats)
+
+
+def _single(c: Chooser, w: World, feats: set[str]) -> QuerySpec:
+    """One table's figure, broken down or not, over a period or not: nothing else."""
+    table = c.pick([PAY, PAY, PAY, LOGINS, DAILY])
+    spec: dict[str, Any] = {"measures": [_measure(c, w, table, feats, allow_rows_in=False)]}
+    if c.chance(0.6):
+        spec["dimensions"] = [_dimension(c, w, table, feats, across=False)]
+    if c.chance(0.5):
+        start, end = c.pick(PERIODS)
+        spec["period"] = Period(start=start, end=end)
+    return QuerySpec(answerable=True, **spec)
+
+
+# The strategies a shape's draw starts from.
+def _shape_base(c: Chooser, w: World, shape: str) -> Example:
+    feats = set(w.features) | {f"targeted.{shape}"}
+    if shape in ("single", "rank", "compare", "derived", "across"):
+        return Example(w, _single(c, w, feats), feats)
+    if shape == "over":
+        return c.pick([over_example, first_value_over_example])(c, w=w)
+    if shape == "funnel":
+        on = PAY if w.pay_time != "partition" and c.chance(0.7) else LOGINS
+        return Example(w, _funnel(c, w, feats, table=on), feats)
+    if shape == "gap":
+        return Example(w, _gap(c, w, feats, any_time=True), feats)
+    if shape in SHAPES:
+        return shaped_example(c, shape, w=w)
+    if shape == "rows_in" and c.chance(0.5):
+        return ranged_example(c, w=w)
+    return example(c, w=w)
+
+
+def _inner_output(c: Chooser, w: World, spec: QuerySpec, kind: str, feats: set[str]):
+    """An inner output (d…, m…) of `kind`, added to the inner query when there is none."""
+    inner = spec.over
+    assert inner is not None
+    table = next((m.table for m in inner.measures if m.table), PAY)
+    if kind == "number":
+        m = Measure(table=table, aggregation=c.pick(["sum", "count", "max"]), label="n")
+        if m.aggregation != "count":
+            m = m.model_copy(update={"column": "amt" if table == PAY else None})
+            if table != PAY:
+                m = m.model_copy(update={"aggregation": "count"})
+        name = f"m{len(inner.measures)}"
+        return spec.model_copy(
+            update={"over": inner.model_copy(update={"measures": [*inner.measures, m]})}
+        ), name
+    agg = (
+        c.pick(["min", "max", "first", "last"]) if kind != "boolean" else c.pick(["first", "last"])
+    )
+    m = _typed_measure(c, w, table, feats, agg=agg, kind=kind)
+    if m.aggregation == "count":
+        return spec, None
+    name = f"m{len(inner.measures)}"
+    return spec.model_copy(
+        update={"over": inner.model_copy(update={"measures": [*inner.measures, m]})}
+    ), name
+
+
+def targeted_example(c: Chooser, *targets: tuple[str, str, str, str]) -> Example:
+    """A draw aimed at cells of one shape (oracle/coverage.py): a draw of the shape, in a
+    world whose purchases hold the first cell's type, with each cell's field of its type
+    added where it is read."""
+    shape, _, kind, _ = targets[0]
+    form = {"timestamp": "timestamp", "date": "date"}.get(kind)
+    if kind == "text_date":
+        form = c.pick(["iso", "compact"])
+    w = typed_world(c, form=form)
+    drawn = _shape_base(c, w, shape)
+    feats = drawn.features | {f"target.{t[1]}.{t[2]}" for t in targets}
+    spec = drawn.spec
+    table = _counted(spec, w) or (spec.funnel.table if spec.funnel else PAY)
+    if shape == "rank" and spec.top_per_group is None and not spec.over:
+        while len(spec.dimensions) < 2:
+            spec = spec.model_copy(
+                update={"dimensions": [*spec.dimensions, _typed_dimension(c, w, table, feats)]}
+            )
+        base = [i for i, m in enumerate(spec.measures) if m.derive is None] or [0]
+        spec = spec.model_copy(
+            update={"top_per_group": TopPerGroup(dimension=1, n=1, measure=c.pick(base))}
+        )
+    elif shape == "compare" and not spec.compare and spec.measures and not spec.over:
+        if not spec.dimensions:
+            spec = spec.model_copy(update={"dimensions": [_typed_dimension(c, w, table, feats)]})
+        spec = spec.model_copy(update={"compare": [MeasureCompare(measure=0, op=">", value=1.0)]})
+    elif shape == "derived" and spec.measures and not spec.over and not spec.funnel:
+        spec = spec.model_copy(
+            update={
+                "measures": [*spec.measures, Measure(label="d", derive=Derived(op="share", of=0))]
+            }
+        )
+    elif shape == "across" and spec.measures and not spec.over and not spec.funnel:
+        # Two tables' figures meet on what both reach: the subject's columns, a time bucket.
+        other = LOGINS if table != LOGINS else PAY
+        shared = [d for d in spec.dimensions if d.table == PLAYERS or d.time_grain]
+        spec = spec.model_copy(
+            update={
+                "measures": [*spec.measures, Measure(table=other, aggregation="count", label="x")],
+                "dimensions": shared,
+            }
+        )
+    for target in targets:
+        spec = _aim(c, w, spec, target, table, feats)
+    return Example(w, spec, feats)
+
+
+def _aim(
+    c: Chooser,
+    w: World,
+    spec: QuerySpec,
+    target: tuple[str, str, str, str],
+    table: str,
+    feats: set[str],
+) -> QuerySpec:
+    """`spec` with the cell's field of its type added where it is read."""
+    _, name, kind, where = target
+    inner = where == "inner"
+    if name.startswith("measure.") and name != "measure.by":
+        agg = name.split(".", 1)[1]
+        if inner and spec.over is not None:
+            t = next((m.table for m in spec.over.measures if m.table), PAY)
+            m = _typed_measure(c, w, t, feats, agg=agg, kind=kind)
+            spec = spec.model_copy(
+                update={"over": spec.over.model_copy(update={"measures": [*spec.over.measures, m]})}
+            )
+        elif spec.over is not None:
+            if kind == "rows":
+                column = None
+            else:
+                spec, column = _inner_output(c, w, spec, kind, feats)
+            if kind == "rows" or column:
+                m = Measure(table="over", aggregation=agg, column=column, label=f"o_{agg}")
+                spec = spec.model_copy(update={"measures": [*spec.measures, m]})
+        elif spec.funnel is None:
+            m = _typed_measure(c, w, table, feats, agg=agg, kind=kind)
+            same = (m.table, m.aggregation, m.column, m.by)
+            if all(same != (x.table, x.aggregation, x.column, x.by) for x in spec.measures):
+                spec = spec.model_copy(update={"measures": [*spec.measures, m]})
+    elif name == "measure.by":
+        agg = c.pick(["first", "last"])
+        if spec.over is not None:
+            t = next((m.table for m in spec.over.measures if m.table), PAY)
+            m = _typed_measure(c, w, t, feats, agg=agg, by_kind=kind)
+            spec = spec.model_copy(
+                update={"over": spec.over.model_copy(update={"measures": [*spec.over.measures, m]})}
+            )
+        elif spec.funnel is None:
+            m = _typed_measure(c, w, table, feats, agg=agg, by_kind=kind)
+            spec = spec.model_copy(update={"measures": [*spec.measures, m]})
+    elif name.startswith("dimension"):
+        grain = name == "dimension.grain"
+        if inner and spec.over is not None:
+            t = next((m.table for m in spec.over.measures if m.table), PAY)
+            d = _typed_dimension(c, w, t, feats, kind=kind, grain=grain, parents=False)
+            spec = spec.model_copy(
+                update={
+                    "over": spec.over.model_copy(update={"dimensions": [*spec.over.dimensions, d]})
+                }
+            )
+        elif spec.over is not None:
+            spec, column = _inner_output(c, w, spec, kind, feats)
+            if column:
+                d = Dimension(
+                    table="over",
+                    column=column,
+                    label="o_d",
+                    time_grain=c.pick(["day", "month"]) if grain else None,
+                )
+                spec = spec.model_copy(update={"dimensions": [*spec.dimensions, d]})
+        elif spec.funnel is None:
+            # Across tables, a breakdown both reach: the subject's (or a time bucket).
+            on = PLAYERS if target[0] == "across" and not grain else table
+            d = _typed_dimension(c, w, on, feats, kind=kind, grain=grain)
+            if all(
+                (d.table, d.column, d.time_grain) != (x.table, x.column, x.time_grain)
+                for x in spec.dimensions
+            ):
+                spec = spec.model_copy(update={"dimensions": [*spec.dimensions, d]})
+    elif name.startswith("condition."):
+        family = name.split(".", 1)[1]
+        if spec.funnel is not None:
+            cond = _typed_condition(c, w, spec.funnel.table, feats, family=family, kind=kind)
+            if cond is not None and cond.table == spec.funnel.table:
+                steps = list(spec.funnel.steps)
+                at = c.int(0, len(steps) - 1)
+                steps[at] = steps[at].model_copy(update={"filters": [*steps[at].filters, cond]})
+                spec = spec.model_copy(
+                    update={"funnel": spec.funnel.model_copy(update={"steps": steps})}
+                )
+        elif spec.over is not None and c.chance(0.7):
+            t = next((m.table for m in spec.over.measures if m.table), PAY)
+            cond = _typed_condition(c, w, t, feats, family=family, kind=kind)
+            if cond is not None:
+                spec = spec.model_copy(
+                    update={
+                        "over": spec.over.model_copy(update={"filters": [*spec.over.filters, cond]})
+                    }
+                )
+        elif spec.over is None:
+            cond = _typed_condition(c, w, table, feats, family=family, kind=kind)
+            if cond is not None:
+                spec = spec.model_copy(update={"filters": [*spec.filters, cond]})
+    elif name == "period":
+        start, end = c.pick(PERIODS[:5])
+        if spec.over is not None:
+            if spec.over.period is None:
+                spec = spec.model_copy(
+                    update={
+                        "over": spec.over.model_copy(
+                            update={"period": Period(start=start, end=end)}
+                        )
+                    }
+                )
+        elif spec.period is None:
+            spec = spec.model_copy(update={"period": Period(start=start, end=end)})
+    elif name == "top" and spec.dimensions and spec.measures:
+        spec = _typed_order(c, spec, feats)
+    return spec

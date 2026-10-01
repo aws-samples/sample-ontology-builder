@@ -59,6 +59,10 @@ export default {
     read_as: '{{metric}}: {{sense}} 기준으로 셌습니다. {{others}} 기준 지표도 있습니다.',
     sense_missing: '{{metric}}: {{sense}} 기준으로 센 지표가 없습니다({{have}} 기준만 있습니다).',
   },
+  sense: {
+    snapshot_state:
+      '{{measure}}: 날마다의 상태를 담은 표의 값이라 그날 상태로만 셉니다. {{sense}} 기준으로 센 지표는 없습니다.',
+  },
   presence: {
     has: '{{measure}}: {{other}}에{{later}} 행이 있는 대상만 셌습니다.',
     lacks: '{{measure}}: {{other}}에{{later}} 행이 없는 대상만 셌습니다.',

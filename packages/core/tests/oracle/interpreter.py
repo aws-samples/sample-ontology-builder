@@ -509,6 +509,11 @@ def _literal(col: ColumnKnowledge, text: Any) -> Any:
     try:
         if _numeric(col.type):
             return float(text)
+        if col.type.lower().startswith("boolean"):
+            # §2.3: a boolean's literal is true or false, in any case.
+            if str(text).lower() not in ("true", "false"):
+                raise ValueError(text)
+            return str(text).lower() == "true"
         if col.type == "date":
             return date.fromisoformat(str(text))
         if col.type.startswith("timestamp"):
@@ -523,6 +528,8 @@ def _comparable(col: ColumnKnowledge, value: Any) -> Any:
         return None
     if _numeric(col.type):
         return float(value)
+    if col.type.lower().startswith("boolean"):
+        return bool(value)
     if col.type == "date":
         return day(value)
     if col.type.startswith("timestamp"):
@@ -733,7 +740,25 @@ def resolve_measures(data: Data, spec: QuerySpec) -> list[Figure | DerivedFigure
         if isinstance(d, DerivedFigure) and 0 <= d.derive.of < len(out):
             target = out[d.derive.of]
             d.figure_of = target if isinstance(target, Figure) else None
+    for mc in spec.compare:
+        # A number with a number, a date or text with its own kind (Trino: TYPE_MISMATCH).
+        kinds = [
+            _figure_kind(data, out[i]) if i is not None and 0 <= i < len(out) else "number"
+            for i in (mc.measure, mc.other)
+        ]
+        if kinds[0] != kinds[1]:
+            raise Undefined("compare.unlike", f"{kinds[0]} against {kinds[1]}")
     return out
+
+
+def _figure_kind(data: Data, f: Figure | DerivedFigure) -> str:
+    """`number`, or the type of the row's value a first, last, minimum or maximum picks."""
+    if not isinstance(f, Figure) or f.divide_by or f.gap or f.between or not f.column:
+        return "number"
+    if f.agg not in ("min", "max", "first", "last"):
+        return "number"
+    kind = data.column(f.table, f.column).type
+    return "number" if _numeric(kind) else kind.lower()
 
 
 def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
@@ -760,6 +785,11 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
             data.column(table, column)
         elif agg not in ("count",) and m.gap is None and m.between is None:
             raise Undefined("measure.column", f"{agg} needs a column")
+    numbers = ("sum", "avg", "median", "p90", "p95", "p99")
+    if agg in numbers and column and not _numeric(data.column(table, column).type):
+        # Of numbers only: Trino has no sum, average or percentile of text, a date or a
+        # boolean (conformance/trino.json: FUNCTION_NOT_FOUND).
+        raise Undefined("measure.not_number", f"{agg} of {table}.{column}")
     if agg in ("median", "p90", "p95", "p99"):
         raise uncovered("measure.aggregation", agg)
     if agg in ("first", "last"):
@@ -1531,7 +1561,8 @@ def _inner_type(data: Data, over: contract.InnerQuery, column: str) -> str:
         agg, table, target = m.aggregation, m.table, m.column
     if agg in ("count", "count_distinct"):
         return "bigint"
-    if agg in ("min", "max") and table and target:
+    if agg in ("min", "max", "first", "last") and table and target:
+        # A row's own value (a first purchase's platform), typed as its column.
         return data.column(table, target).type
     return "double"
 

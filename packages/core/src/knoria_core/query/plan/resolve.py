@@ -26,7 +26,13 @@ from knoria_core.knowledge.model import (
     MetricKnowledge,
     TableKnowledge,
 )
-from knoria_core.knowledge.sql import JoinDayMismatch, aligned_days, date_form
+from knoria_core.knowledge.sql import (
+    NUMBER_AGGREGATIONS,
+    JoinDayMismatch,
+    aligned_days,
+    date_form,
+    is_number,
+)
 from knoria_core.query.plan.bound import (
     Additivity,
     Aggregation,
@@ -628,6 +634,10 @@ def _measure(
         _window(snapshot, table.id, m.window, f"{source}.window") if m.window is not None else None
     )
     target = bound_column(table, column) if column else None
+    if agg in NUMBER_AGGREGATIONS and target is not None and not is_number(target.type):
+        raise ResolveError(
+            "measure.not_number", measure=m.label, aggregation=agg, column=target.label
+        )
     by = None
     if agg in ("first", "last"):
         # The value on the row of the smallest (largest) `by` (정의 표 agg.first_last).
@@ -1012,7 +1022,7 @@ def _one(
         set_fields=set_fields(spec),
         derived=derived,
         top_per_group=_top_per_group(spec),
-        compare=_compare(spec),
+        compare=_compare(spec, measures),
         rows_in=presences,
         windows=windows,
     )
@@ -1742,7 +1752,7 @@ def _met(
         set_fields=set_fields(spec),
         derived=_derived(spec),
         top_per_group=_top_per_group(spec),
-        compare=_compare(spec),
+        compare=_compare(spec, measures.values()),
         parts=tuple(parts),
         axes=tuple(dict.fromkeys(axes)),
     )
@@ -1800,7 +1810,18 @@ def _top_per_group(spec: QuerySpec) -> BoundTopPerGroup | None:
     return BoundTopPerGroup(dimension=top.dimension, n=top.n, measure=top.measure)
 
 
-def _compare(spec: QuerySpec) -> tuple[BoundCompare, ...]:
+def figure_kind(m: BoundMeasure) -> str:
+    """`number`, or the type of the row's value a first, last, minimum or maximum picks."""
+    plain = m.divided_by is None and m.gap is None and m.between is None
+    if plain and m.agg in ("min", "max", "first", "last") and m.target is not None:
+        return "number" if is_number(m.target.type) else m.target.type.lower()
+    return "number"
+
+
+def _compare(spec: QuerySpec, measures: Iterable[BoundMeasure]) -> tuple[BoundCompare, ...]:
+    """Each comparison of a figure with a number or another figure of its kind (Trino
+    compares no date, text or boolean with a number: TYPE_MISMATCH)."""
+    kinds = {m.index: figure_kind(m) for m in measures}
     found = []
     for i, c in enumerate(spec.compare):
         for ref in (c.measure, c.other):
@@ -1808,6 +1829,13 @@ def _compare(spec: QuerySpec) -> tuple[BoundCompare, ...]:
                 raise ResolveError("compare.index", measure=ref)
         if (c.other is None) == (c.value is None):
             raise ResolveError("compare.value")
+        mine = kinds.get(c.measure, "number")
+        theirs = kinds.get(c.other, "number") if c.other is not None else "number"
+        if mine != theirs:
+            other = spec.measures[c.other].label if c.other is not None else f"{c.value:g}"
+            raise ResolveError(
+                "compare.unlike", measure=spec.measures[c.measure].label, kind=mine, other=other
+            )
         found.append(
             BoundCompare(
                 measure=c.measure, op=c.op, other=c.other, value=c.value, source=f"compare[{i}]"

@@ -50,6 +50,10 @@ export default {
     read_as: '{{metric}}: counted as {{sense}}. There are metrics counting {{others}} too.',
     sense_missing: '{{metric}}: no metric counts it as {{sense}} (only {{have}}).',
   },
+  sense: {
+    snapshot_state:
+      '{{measure}}: a value of a table that holds each day’s state is counted as a day’s state only; no metric counts it as {{sense}}.',
+  },
   presence: {
     has: '{{measure}}: counted only subjects with rows in {{other}}{{later}}.',
     lacks: '{{measure}}: counted only subjects without rows in {{other}}{{later}}.',

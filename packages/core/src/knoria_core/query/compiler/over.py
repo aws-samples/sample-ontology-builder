@@ -19,9 +19,9 @@ from knoria_core.query.compiler.empty import ADDING, had_none, period_covered, w
 from knoria_core.query.compiler.knowledge import metric_of
 from knoria_core.query.compiler.order import finished
 from knoria_core.query.compiler.result import Compiled, CompileError, refused_value
-from knoria_core.query.compiler.single import bins, kept_by
+from knoria_core.query.compiler.single import bins, kept_by, numbers_only
 from knoria_core.query.notes import note
-from knoria_core.query.spec import QuerySpec
+from knoria_core.query.spec import InnerQuery, QuerySpec
 from knoria_core.sqltree import Names, aliased, all_of, fragment, number, subquery
 from knoria_core.sqltree import column as col
 
@@ -29,6 +29,27 @@ _OUTPUT = re.compile(r"^(d|m)(\d+)$")
 
 # The inner spec -> its query and what it says.
 Inner = Callable[[QuerySpec], tuple[exp.Select, Compiled]]
+
+
+def inner_kind(snapshot: KnowledgeSnapshot, over: InnerQuery, column: str) -> str:
+    """The type of an inner output (d…, m…) as the outer question reads it."""
+    prefix, index = column[0], int(column[1:])
+    if prefix == "m":
+        measure = over.measures[index]
+        if (
+            measure.aggregation in {"first", "last", "min", "max"}
+            and measure.table
+            and measure.column
+        ):
+            # A row's own value (a first purchase's kind, a first day), typed as its column.
+            table = snapshot.table(measure.table)
+            return next((c.type for c in table.columns if c.name == measure.column), "string")
+        return "double"
+    inner_dimension = over.dimensions[index]
+    if inner_dimension.time_grain:
+        return "date"
+    table = snapshot.table(inner_dimension.table)
+    return next((c.type for c in table.columns if c.name == inner_dimension.column), "string")
 
 
 def over_query(
@@ -87,23 +108,8 @@ def over_query(
 
     # The inner rows as a table, for typed conditions on them.
     def kind(column: str) -> str:
-        prefix, index = output(column, column)
-        if prefix == "m":
-            measure = over.measures[index]
-            if (
-                measure.aggregation in {"first", "last", "min", "max"}
-                and measure.table
-                and measure.column
-            ):
-                # A row's own value (a first purchase's kind, a first day), typed as its column.
-                table = snapshot.table(measure.table)
-                return next((c.type for c in table.columns if c.name == measure.column), "string")
-            return "double"
-        inner_dimension = over.dimensions[index]
-        if inner_dimension.time_grain:
-            return "date"
-        table = snapshot.table(inner_dimension.table)
-        return next((c.type for c in table.columns if c.name == inner_dimension.column), "string")
+        output(column, column)
+        return inner_kind(snapshot, over, column)
 
     # The inner rows cover the inner period where every table they are counted from does.
     covered = all(
@@ -178,6 +184,7 @@ def over_query(
         target: exp.Expression | None = None
         if measure.column:
             output(measure.column, measure.label)
+            numbers_only(measure, rows)
             target = col(alias, measure.column)
         kept: list[exp.Expression] = []
         if measure.filters:

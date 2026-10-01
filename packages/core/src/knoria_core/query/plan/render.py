@@ -284,6 +284,9 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
     table = (spec.inner or spec).tables[0]
     period = spec.period or (spec.inner.period if spec.inner else None)
     dimensions = {d.index: d for d in spec.dimensions}
+    # A node of the inner query's (over) reads its breakdowns and figures, not the outer's.
+    under = {id(x) for s in walk(plan) if isinstance(s, InnerRows) for x in walk(s.query)}
+    inner_dimensions = {d.index: d for d in spec.inner.dimensions} if spec.inner else {}
     # The partitions and period of rows read elsewhere are said by their SemiJoin.
     elsewhere = {
         id(n)
@@ -435,15 +438,18 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                 )
         elif isinstance(n, GrainKey) and n.grain:
             _unmeasured(said, n, n.column)
-            asked = dimensions[n.dimension].column
+            inside = id(n) in under and spec.inner is not None
+            breakdowns = inner_dimensions if inside else dimensions
+            asked = breakdowns[n.dimension].column
             if n.column.name != asked.name:
-                figures = [m.label for m in spec.measures]
+                counted = spec.inner if inside and spec.inner is not None else spec
+                figures = [m.label for m in counted.measures]
                 said.add(
                     n,
                     note(
                         "measure.bucket_on",
                         measure=", ".join(figures),
-                        dimension=dimensions[n.dimension].label,
+                        dimension=breakdowns[n.dimension].label,
                         column=n.column.label,
                     ),
                 )

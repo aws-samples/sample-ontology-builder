@@ -65,6 +65,13 @@ def column_type(table: TableKnowledge, column: str) -> str:
 # off on skewed values; at 0.0001 (weight 1 each) it gives the rank's own value.
 _PERCENTILES = {"median": 0.5, "p90": 0.9, "p95": 0.95, "p99": 0.99}
 AGGREGATIONS = ("sum", "avg", "min", "max", "count", "count_distinct", *_PERCENTILES)
+# The aggregations of numbers only: Trino has no sum, average or percentile of text, a
+# date or a boolean (FUNCTION_NOT_FOUND; tests/conformance/trino.json).
+NUMBER_AGGREGATIONS = frozenset({"sum", "avg", *_PERCENTILES})
+
+
+def is_number(column_type: str) -> bool:
+    return bool(_NUMERIC.match(column_type.lower()))
 
 
 def aggregate(kind: str, target: exp.Expression | None) -> exp.Expression:
