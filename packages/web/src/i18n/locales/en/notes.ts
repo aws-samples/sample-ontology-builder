@@ -61,6 +61,8 @@ export default {
     lacks: '{{measure}}: counted only subjects without rows in {{other}}{{later}}.',
   },
   measure: {
+    namesake_period:
+      '{{metric}}: the question asks over a period, so the figure counted over a period was read (one of the same name counts each day’s state).',
     period_on: '{{measure}}: the period is counted by {{column}}.',
     bucket_on: '{{measure}}: {{dimension}} is read by {{column}}, its own date.',
     window: '{{measure}}: counted only rows where {{window}}.',

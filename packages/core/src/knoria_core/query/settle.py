@@ -10,7 +10,7 @@ computes it the same way.
 
 from dataclasses import dataclass
 
-from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Measure, QuerySpec
 
@@ -88,6 +88,37 @@ def _own_sense(snapshot: KnowledgeSnapshot, table_id: str | None) -> str | None:
     return None
 
 
+def _over_a_period(
+    snapshot: KnowledgeSnapshot,
+    valid: dict[str, MetricKnowledge],
+    chosen: MetricKnowledge,
+    spec: QuerySpec,
+) -> MetricKnowledge | None:
+    """The namesake defined over a period for a figure of a daily snapshot whose time
+    semantics was never measured, when the question asks over more than a day and not
+    for the day's state (e5's ruling of 2026-10-01): an event metric of the same label.
+    Unmeasured never qualifies as a period's figure; None keeps the figure as it is."""
+    period = spec.period
+    if period is None or period.end <= period.start or spec.time_sense == "day_state":
+        return None
+    if (
+        chosen.time_semantics not in (None, "unknown")
+        or _own_sense(snapshot, chosen.table) != "day_state"
+    ):
+        return None
+    # Of one figure: the same label, or the same name on another table (its label told
+    # apart there, "유저 ARPPU" beside "ARPPU").
+    events = sorted(
+        (
+            m
+            for m in valid.values()
+            if (m.label == chosen.label or m.name == chosen.name) and m.time_semantics == "event"
+        ),
+        key=lambda m: m.id,
+    )
+    return events[0] if events else None
+
+
 def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
     """Each measure's metric among its namesakes (valid metrics of one label and another
     measured semantics): the one of the question's stated sense; none stated, the first
@@ -120,6 +151,10 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
         ]
         kinds = {m.time_semantics for m in namesakes}
         if len(kinds) < 2:
+            over = _over_a_period(snapshot, valid, chosen, spec)
+            if over is not None:
+                measure = measure.model_copy(update={"metric": over.id})
+                notes.append(note("measure.namesake_period", metric=chosen.label))
             measures.append(measure)
             continue
         if spec.time_sense != "unstated":

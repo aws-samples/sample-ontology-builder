@@ -70,6 +70,8 @@ export default {
     lacks: '{{measure}}: {{other}}에{{later}} 행이 없는 대상만 셌습니다.',
   },
   measure: {
+    namesake_period:
+      '{{metric}}: 기간을 묻는 질문이라 기간에 걸쳐 센 지표로 읽었습니다(날마다의 상태로 센 같은 이름의 지표도 있습니다).',
     period_on: '{{measure}}: 기간을 {{column}} 기준으로 셌습니다.',
     bucket_on: '{{measure}}: {{dimension}}은(는) 제 날짜인 {{column}} 기준으로 나눴습니다.',
     window: '{{measure}}: {{window}}인 행만 셌습니다.',
