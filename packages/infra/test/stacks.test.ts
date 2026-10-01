@@ -235,6 +235,15 @@ describe('app', () => {
     });
   });
 
+  test('questions are not split unless local.env turns it on', () => {
+    for (const handler of ['knoria_api.lambda_handler.handler', 'knoria_api.workers.analysis_worker.handler']) {
+      app.hasResourceProperties('AWS::Lambda::Function', {
+        Handler: handler,
+        Environment: { Variables: Match.objectLike({ KNORIA_SPLIT_QUESTIONS: '0' }) },
+      });
+    }
+  });
+
   test('CloudFront sends /api/* to the API uncached and never rewrites API errors', () => {
     const [distribution] = Object.values(app.findResources('AWS::CloudFront::Distribution'));
     const config = distribution.Properties.DistributionConfig;
