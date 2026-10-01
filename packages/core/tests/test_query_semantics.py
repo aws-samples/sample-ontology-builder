@@ -1479,3 +1479,157 @@ def test_a_breakdown_by_rows_elsewhere_does_not_hang_on_the_master_row_either():
         period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
     )
     assert run(PLAYED, spec, PLAYED_ROWS) == [("있음", 2)]
+
+
+# A breakdown's groups are the question's rows' (COMPILER-DESIGN §2.3 rule 1, ruled
+# 2026-10-01): a figure's own condition is part of the figure, so a group it counts no
+# row of is a row of 0 (it adds up) and no group is left out for it.
+LARGE = Measure(
+    metric="dw.pay.revenue",
+    label="큰 결제",
+    filters=[Condition(table="dw.pay", column="amt", op=">=", value="100")],
+)
+
+
+def test_a_group_a_figure_s_own_condition_counts_none_of_is_a_row_of_0():
+    by_platform = QuerySpec(
+        answerable=True, measures=[LARGE], dimensions=[PAY_BY_PLATFORM], period=FEB_TO_APR
+    )
+    # ios paid 30 in April: none of it 100 or more.
+    assert sorted(run(PAYING, by_platform, MONTHLY)) == [("aos", 400.0), ("ios", 0.0)]
+    by_month = by_platform.model_copy(update={"dimensions": [BY_MONTH, PAY_BY_PLATFORM]})
+    partitioned = PAY.model_copy(
+        update={
+            "temporal_partition_keys": ["paid_on"],
+            "latest_partition": {"paid_on": "2026-04-30"},
+        }
+    )
+    got = sorted(run(snapshot([partitioned], metrics=PAY_METRICS), by_month, MONTHLY))
+    assert got == [
+        (date(2026, 2, 1), "aos", 100.0),
+        (date(2026, 2, 1), "ios", 0.0),
+        (date(2026, 3, 1), "aos", 0.0),
+        (date(2026, 3, 1), "ios", 0.0),
+        (date(2026, 4, 1), "aos", 300.0),
+        (date(2026, 4, 1), "ios", 0.0),
+    ]
+
+
+def test_a_published_metric_s_filters_asked_alone_leave_no_group_out_of_a_breakdown():
+    """A metric's filters are the figure's (§2.3 rule 1): asked alone by platform, a
+    platform of no row they keep is 0, as it is beside another figure."""
+    large = MetricKnowledge(
+        id="dw.pay.large",
+        name="large",
+        label="큰 결제",
+        table="dw.pay",
+        aggregation="sum",
+        target_column="amt",
+        time_column="paid_on",
+        filters=[Filter(column="amt", op=">=", value="100")],
+    )
+    knowing = snapshot([PAY], metrics=[*PAY_METRICS, large])
+    alone = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.pay.large", label="큰 결제")],
+        dimensions=[PAY_BY_PLATFORM],
+        period=FEB_TO_APR,
+    )
+    assert sorted(run(knowing, alone, MONTHLY)) == [("aos", 400.0), ("ios", 0.0)]
+    # A total reads the rows it keeps alone: the same 400.
+    total = alone.model_copy(update={"dimensions": []})
+    assert run(knowing, total, MONTHLY) == [(400.0,)]
+
+
+def test_figures_each_on_a_partition_key_read_only_their_partitions_and_say_so():
+    """The defined exception (§2.3 rule 1): a figure's condition on a partition key is its
+    period. When every figure has one, the groups are those of the rows in their union,
+    said in a note; a figure without one reads the whole period again."""
+    partitioned = PAY.model_copy(
+        update={
+            "temporal_partition_keys": ["paid_on"],
+            "latest_partition": {"paid_on": "2026-04-30"},
+        }
+    )
+    knowing = snapshot([partitioned], metrics=PAY_METRICS)
+    on_day = Measure(
+        metric="dw.pay.revenue",
+        label="4월 10일",
+        filters=[Condition(table="dw.pay", column="paid_on", op="=", value="2026-04-10")],
+    )
+    spec = QuerySpec(
+        answerable=True, measures=[on_day], dimensions=[PAY_BY_PLATFORM], period=FEB_TO_APR
+    )
+    # Only aos paid on April 10th: ios (April 11th) is outside what is read.
+    assert run(knowing, spec, MONTHLY) == [("aos", 300.0)]
+    assert "measure.partition_range" in [n.code for n in compile_spec(knowing, spec).notes]
+    every = spec.model_copy(
+        update={"measures": [on_day, Measure(table="dw.pay", aggregation="count", label="건")]}
+    )
+    assert sorted(run(knowing, every, MONTHLY)) == [("aos", 300.0, 2), ("ios", 0.0, 1)]
+    assert "measure.partition_range" not in [n.code for n in compile_spec(knowing, every).notes]
+
+
+def test_a_calendar_alone_keeps_its_edge_buckets_at_0_when_the_filter_is_read_as_rows():
+    """A time bucket alone over a calendar the knowledge bounds reads only the rows the
+    metric's filter keeps (prefilter_keeps_groups): its first, a middle and its last
+    month, none of whose rows the filter keeps, are each 0, as with the filter inside the
+    aggregate beside another figure; on phase 1 and the plan alike."""
+    from knoria_core.query.compiler.post import prefilter_keeps_groups
+    from knoria_core.query.plan import answer_rows, compile_plan
+
+    large = MetricKnowledge(
+        id="dw.pay.large",
+        name="large",
+        label="큰 결제",
+        table="dw.pay",
+        aggregation="sum",
+        target_column="amt",
+        time_column="paid_on",
+        filters=[Filter(column="amt", op=">=", value="100")],
+    )
+    partitioned = PAY.model_copy(
+        update={
+            "temporal_partition_keys": ["paid_on"],
+            "latest_partition": {"paid_on": "2026-06-30"},
+            "earliest_partition": {"paid_on": "2026-02-01"},
+        }
+    )
+    knowing = snapshot([partitioned], metrics=[*PAY_METRICS, large])
+    rows = {
+        "dw.pay": [
+            (date(2026, m, 10), "u1", "aos", amount)
+            for m, amount in [(2, 30.0), (3, 150.0), (4, 20.0), (5, 200.0), (6, 10.0)]
+        ]
+    }
+    feb_to_jun = Period(start=date(2026, 2, 1), end=date(2026, 6, 30))
+    alone = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.pay.large", label="큰 결제")],
+        dimensions=[BY_MONTH],
+        period=feb_to_jun,
+    )
+    assert prefilter_keeps_groups(knowing, alone)
+    assert '"amt" >= 100' in compile_spec(knowing, alone).sql.split("GROUP BY")[0].split("WHERE")[1]
+    expected = [
+        (date(2026, m, 1), v) for m, v in [(2, 0.0), (3, 150.0), (4, 0.0), (5, 200.0), (6, 0.0)]
+    ]
+    assert sorted(run(knowing, alone, rows)) == expected
+    beside = alone.model_copy(
+        update={
+            "measures": [*alone.measures, Measure(table="dw.pay", aggregation="count", label="건")]
+        }
+    )
+    assert sorted((r[0], r[1]) for r in run(knowing, beside, rows)) == expected
+    compiled = compile_plan(knowing, alone, today_is=date(2026, 9, 27))
+    ran = [list(r) for r in _ran(loaded(knowing, rows), compiled.sql)]
+    planned, _ = answer_rows(compiled, ran)
+    assert sorted(tuple(_plain(v) for v in r) for r in planned) == expected
+    # No period and no measured cover: the rows bound the calendar, so the filter stays
+    # inside the aggregate (a filtered-out edge month would leave the calendar).
+    unmeasured = snapshot([PAY], metrics=[*PAY_METRICS, large])
+    assert not prefilter_keeps_groups(unmeasured, alone.model_copy(update={"period": None}))
+    # Nor beside another breakdown.
+    assert not prefilter_keeps_groups(
+        knowing, alone.model_copy(update={"dimensions": [BY_MONTH, PAY_BY_PLATFORM]})
+    )
