@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from sqlglot import exp
 
+from knoria_core.knowledge.model import Filter as MetricFilter
 from knoria_core.query.plan import compile_plan
 from knoria_core.query.plan.bound import Additivity
 from knoria_core.query.plan.check import (
@@ -680,6 +681,21 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
             spec(measures=[Measure(metric="dw.orders.ordered", label="x")]),
             SHOP.model_copy(
                 update={"metrics": [SHOP.metrics[0].model_copy(update={"status": "invalid"})]}
+            ),
+        ),
+        # A metric counting only the rows its table's rule leaves out (test_rule_only).
+        _refusal(
+            spec(measures=[Measure(metric="dw.orders.ordered", label="x")]),
+            SHOP.model_copy(
+                update={
+                    "metrics": [
+                        SHOP.metrics[0].model_copy(
+                            update={
+                                "filters": [MetricFilter(column="status", op="=", value="CANCEL")]
+                            }
+                        )
+                    ]
+                }
             ),
         ),
         # A ratio whose denominator the knowledge does not hold (test_denominator_missing).
