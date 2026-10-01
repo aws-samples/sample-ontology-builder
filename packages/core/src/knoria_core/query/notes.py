@@ -171,6 +171,7 @@ _KO = {
     "top.per_group": "{dimension}마다 {measure} 상위 {n}개만 남겼습니다.",
     "compare.kept": "{measure} {op} {other}인 경우만 남겼습니다.",
     "over.twice": "먼저 {by}마다 {measures}을(를) 구한 뒤, 그 값을 다시 집계했습니다.",
+    "over.table_ignored": "{what}: 적힌 테이블 {table}은(는) 읽지 않고 안쪽 질의의 결과로 셉니다.",
     "funnel.steps": (
         "{tables}에서 대상마다 단계별로 처음 한 때를 보고, 앞 단계 뒤에 한 단계만 도달로 셌습니다."
     ),

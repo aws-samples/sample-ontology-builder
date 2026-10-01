@@ -152,6 +152,7 @@ export default {
     kept: '{{measure}} {{op}} {{other}}인 경우만 남겼습니다.',
   },
   over: {
+    table_ignored: '{{what}}: 적힌 테이블 {{table}}은(는) 읽지 않고 안쪽 질의의 결과로 셉니다.',
     twice: '먼저 {{by}}마다 {{measures}}을(를) 구한 뒤, 그 값을 다시 집계했습니다.',
   },
   funnel: {

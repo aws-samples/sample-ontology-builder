@@ -7,6 +7,7 @@ than guessing again."""
 
 import re
 
+from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import InnerQuery, QuerySpec
 
 _OUTPUT = re.compile(r"^([dm])(\d+)$")
@@ -55,14 +56,15 @@ def _meant(over: InnerQuery, table: str | None, column: str | None, label: str) 
     return ""
 
 
-def misnamed_over_columns(spec: QuerySpec) -> None:
+def misnamed_over_columns(spec: QuerySpec) -> list[Note]:
     """OverColumnMisnamed for the first outer column of an over query (a dimension's, a
     measure's value, order or condition, a condition's) that is not one of the inner
-    rows': the columns the over query reads, and only those (its stated table is not
-    read, so a count with another table named still counts the inner rows)."""
+    rows': the columns the over query reads, and only those. A table stated beside one it
+    reads is not read (a count with another table named counts the inner rows): said,
+    each such field a note (over.table_ignored), never ignored in silence."""
     over = spec.over
     if over is None or not over.measures:
-        return  # an inner query of no measures is refused as such (over.measures)
+        return []  # an inner query of no measures is refused as such (over.measures)
     for d in spec.dimensions:
         if not _named(over, d.column):
             hint = _meant(over, d.table, d.column, d.label)
@@ -86,3 +88,13 @@ def misnamed_over_columns(spec: QuerySpec) -> None:
             raise OverColumnMisnamed(
                 "spec.over_measure", what, "조건", c.table or "", c.column or "", hint
             )
+    stated = [
+        *((d.label, d.table) for d in spec.dimensions),
+        *((m.label, m.table) for m in spec.measures if m.derive is None and m.metric is None),
+        *((f"조건 {c.column} {c.op}", c.table) for c in spec.filters),
+    ]
+    return [
+        note("over.table_ignored", what=what, table=table)
+        for what, table in stated
+        if table and table != "over"
+    ]
