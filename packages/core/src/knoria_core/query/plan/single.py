@@ -716,12 +716,18 @@ def ordered(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Plan:
         return Sort(input=cut, keys=TotalOrder(in_time, grain))
     if ordered_by is not None:
         names = [ordered_by.name, *rest]
+        # The newest buckets, in the oldest kept the groups in their order, the rows of no
+        # date only after every bucket's (§2.3 rule 1); shown in time order.
         newest = Sort(
             input=shown,
-            keys=TotalOrder(tuple(SortKey(n, desc=True, nulls_first=True) for n in names), grain),
+            keys=TotalOrder(
+                (SortKey(ordered_by.name, desc=True), *(SortKey(n) for n in rest)), grain
+            ),
         )
         cut = Limit(input=newest, n=read)
-        return Sort(input=cut, keys=TotalOrder(tuple(SortKey(n) for n in names), grain))
+        return Sort(
+            input=cut, keys=TotalOrder(tuple(SortKey(n) for n in names), grain), beyond_first=True
+        )
     top = spec.top_per_group
     if top is not None:
         # Each group's first n together, best first (§D11: the order within is not fixed).

@@ -47,6 +47,10 @@ class Settings(BaseSettings):
     llm_model_id: str = "global.anthropic.claude-sonnet-5"
     # Who writes the QuerySpec from a question (knoria_core.query.engines).
     spec_engine: str = DEFAULT_ENGINE
+    # Whether a question asking independent computations is answered as its parts
+    # (status split). Off until the release before it reads a split question: a
+    # rollback to one that cannot would find questions it cannot read.
+    split_questions: bool = False
     # The plan compiler beside phase 1 (knoria_core.query.plan.shadow): every spec compiled
     # by it too and the comparison logged (plan_shadow), and the specs of the listed
     # shapes answered by it (plan_shapes, comma-separated). Off: phase 1 alone.

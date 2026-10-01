@@ -279,7 +279,8 @@ def test_shares_running_totals_and_filled_days():
         Measure(metric="dw.pay.revenue", label="매출"),
         Measure(label="누적", derive=Derived(op="running_total", of=0)),
     )
-    assert [r[-1] for r in sorted(values(S.PAYING, running, S.PAY_ROWS))] == [200.0, 300.0]
+    # §2.3 (09-30): the empty day between is a row, its running total unchanged.
+    assert [r[-1] for r in sorted(values(S.PAYING, running, S.PAY_ROWS))] == [200.0, 200.0, 300.0]
     filled = Dimension(table="dw.pay", column="paid_on", label="일", time_grain="day", fill=True)
     payers = _pay(Measure(metric="dw.pay.payers", label="결제자"), dimensions=(filled,))
     assert [r[1] for r in sorted(values(S.PAYING, payers, S.PAY_ROWS))] == [2, 0, 1]
@@ -298,21 +299,22 @@ def _monthly(derived, dimensions=(S.BY_MONTH,)):
     )
 
 
-# F3 (decided) supersedes the 1단계 rows of an empty March: a calendar built for a figure
-# read back computes it and adds no row; April's previous is the empty March's 0.
+# §2.3 (decided 2026-09-30) supersedes F3: the empty March the data covers is a row (0),
+# whether or not a figure reads back; April's previous is its 0.
 
 
 def test_the_month_before_is_the_calendar_month_before():
     spec = _monthly(Measure(label="전월", derive=Derived(op="previous", of=0)))
     assert sorted(values(S.PAYING, spec, S.MONTHLY)) == [
         (date(2026, 2, 1), 100.0, 50.0),
+        (date(2026, 3, 1), 0, 100.0),
         (date(2026, 4, 1), 330.0, 0.0),
     ]
 
 
 def test_a_moving_average_reads_before_the_period_and_the_empty_months():
     spec = _monthly(Measure(label="2", derive=Derived(op="moving_average", of=0, periods=2)))
-    assert [r[-1] for r in sorted(values(S.PAYING, spec, S.MONTHLY))] == [75.0, 165.0]
+    assert [r[-1] for r in sorted(values(S.PAYING, spec, S.MONTHLY))] == [75.0, 50.0, 165.0]
 
 
 def test_the_month_before_within_each_group():
@@ -324,6 +326,7 @@ def test_the_month_before_within_each_group():
     aos = sorted((r.values[0], r.values[2], r.values[3]) for r in got if r.values[1] == "aos")
     assert [(m, 0.0 if a is EMPTY else a, 0.0 if b is EMPTY else b) for m, a, b in aos] == [
         (date(2026, 2, 1), 100.0, 50.0),
+        (date(2026, 3, 1), 0, 100.0),
         (date(2026, 4, 1), 300.0, 0.0),
     ]
 
@@ -339,8 +342,8 @@ def test_running_totals_start_with_the_period():
         period=S.FEB_TO_APR,
     )
     got = sorted(values(S.PAYING, spec, S.MONTHLY))
-    assert [r[2] for r in got] == [100.0, 430.0]  # F3: no row of the empty March
-    assert [r[3] for r in got] == [75.0, 165.0]
+    assert [r[2] for r in got] == [100.0, 100.0, 430.0]  # the empty March a row (0)
+    assert [r[3] for r in got] == [75.0, 50.0, 165.0]
 
 
 def test_days_written_without_dashes():
@@ -357,9 +360,11 @@ def test_days_written_without_dashes():
         dimensions=[Dimension(table="dw.csales", column="paymt_dt", label="일", time_grain="day")],
         period=Period(start=date(2026, 7, 2), end=date(2026, 7, 3)),
     )
-    # F3: July 3rd has no rows and is no row; July 1st, read back, is.
+    # July 3rd has no rows and is a row of 0 (the data covers it); July 1st, read back
+    # before the period, is no row.
     assert sorted(values(S.COMPACT_SHOP, daily, S.COMPACT_ROWS)) == [
         (date(2026, 7, 2), 20.0, 15.0),
+        (date(2026, 7, 3), 0, 10.0),
     ]
 
 
@@ -446,7 +451,7 @@ def test_a_drill_across_moving_average_reads_the_month_before():
         }
     )
     got = sorted(values(S.BOTH, spec, S.BOTH_ROWS))
-    assert [r[-1] for r in got] == [2.5, 3.5]  # F3: the empty month is read, not shown
+    assert [r[-1] for r in got] == [2.5, 0.0, 3.5]  # the empty month is a row too
     top = S.TWO_FIGURES.model_copy(update={"top": Top(n=1)})
     assert [(r[1], r[2]) for r in values(S.BOTH, top, S.BOTH_ROWS)] == [(330.0, 7.0)]
 
@@ -704,3 +709,239 @@ def test_a_question_over_an_inner_one_counts_the_inner_rows_again():
             ),
             S.PAY_ROWS,
         )
+
+
+# §2.3 덮는 범위와 버킷 (decided 2026-09-30, e5 rulings): a time bucket's rows are every
+# bucket of the period (no period: of the range the data covers); a covered bucket with
+# no rows is 0 for sum/count/count_distinct and NULL otherwise; a bucket of the period
+# the data does not cover is a NULL row; an average's NULL bucket makes a window over it
+# NULL. Synthetic: the payments of test_query_semantics.
+
+
+def _dated(newest, earliest=None):
+    """The payments table read as partitioned by its day, known from `earliest` to
+    `newest`."""
+    pay = S.PAY.model_copy(
+        update={
+            "temporal_partition_keys": ["paid_on"],
+            "latest_partition": {"paid_on": newest},
+            "earliest_partition": {"paid_on": earliest} if earliest else {},
+        }
+    )
+    return S.PAYING.model_copy(update={"tables": [pay]})
+
+
+def _by_month(*measures, period=S.FEB_TO_APR):
+    return q(measures=list(measures), dimensions=[S.BY_MONTH], period=period)
+
+
+REVENUE = Measure(metric="dw.pay.revenue", label="매출")
+AVERAGE = Measure(table="dw.pay", column="amt", aggregation="avg", label="평균")
+
+
+def test_every_covered_month_is_a_row_without_fill_0_for_a_sum_and_null_for_an_average():
+    got = sorted(values(_dated("2026-04-30"), _by_month(REVENUE, AVERAGE), S.MONTHLY))
+    assert got == [
+        (date(2026, 2, 1), 100.0, 100.0),
+        (date(2026, 3, 1), 0, None),  # covered, no rows
+        (date(2026, 4, 1), 330.0, 165.0),
+    ]
+
+
+def test_a_month_of_the_period_the_data_does_not_cover_is_a_null_row():
+    """The data ends mid-April: May is in the period but not covered, a NULL row (not 0)."""
+    to_may = Period(start=date(2026, 2, 1), end=date(2026, 5, 31))
+    got = sorted(values(_dated("2026-04-15"), _by_month(REVENUE, period=to_may), S.MONTHLY))
+    assert got == [
+        (date(2026, 2, 1), 100.0),
+        (date(2026, 3, 1), 0),
+        (date(2026, 4, 1), 330.0),
+        (date(2026, 5, 1), None),
+    ]
+
+
+def test_with_no_period_the_months_are_those_the_data_covers():
+    """No period: from the first partition's month to the newest's, rows or not."""
+    whole = q(measures=[REVENUE], dimensions=[S.BY_MONTH])
+    got = sorted(values(_dated("2026-05-31", "2026-01-01"), whole, S.MONTHLY))
+    assert [m for m, _ in got] == [date(2026, m, 1) for m in (1, 2, 3, 4, 5)]
+    assert [v for _, v in got] == [50.0, 100.0, 0, 330.0, 0]
+
+
+def test_a_window_or_a_previous_over_an_average_s_empty_month_is_null():
+    """Strict: the average's covered empty March is NULL, so every figure reading it is."""
+    spec = _by_month(
+        AVERAGE,
+        Measure(label="2개월", derive=Derived(op="moving_average", of=0, periods=2)),
+        Measure(label="전월", derive=Derived(op="previous", of=0)),
+        Measure(label="증감", derive=Derived(op="change_rate", of=0)),
+    )
+    got = {r[0]: r[1:] for r in values(_dated("2026-04-30"), spec, S.MONTHLY)}
+    assert got[date(2026, 3, 1)] == (None, None, 100.0, None)
+    assert got[date(2026, 4, 1)] == (165.0, None, None, None)
+
+
+def test_each_group_of_another_dimension_has_every_covered_month():
+    spec = q(
+        measures=[REVENUE],
+        dimensions=[S.BY_MONTH, S.PAY_BY_PLATFORM],
+        period=S.FEB_TO_APR,
+    )
+    got = sorted(values(_dated("2026-04-30"), spec, S.MONTHLY), key=repr)
+    months = {(m, p) for m, p, _ in got}
+    assert months == {(date(2026, m, 1), p) for m in (2, 3, 4) for p in ("aos", "ios")}
+
+
+def test_an_empty_covered_month_ranks_as_its_0_and_an_uncovered_one_last():
+    to_may = Period(start=date(2026, 2, 1), end=date(2026, 5, 31))
+    lowest = _by_month(REVENUE, period=to_may).model_copy(update={"top": Top(n=1, lowest=True)})
+    assert values(_dated("2026-04-15"), lowest, S.MONTHLY) == [(date(2026, 3, 1), 0)]
+    highest = lowest.model_copy(update={"top": Top(n=4)})
+    ranked = [m.month for m, _ in values(_dated("2026-04-15"), highest, S.MONTHLY)]
+    assert sorted(ranked) == [2, 3, 4, 5]
+
+
+def test_an_unpartitioned_table_is_covered_from_its_measured_first_day():
+    """No partitions: the time column's first day (earliest_date, measured with the
+    newest) starts the cover; a month of the period before it is a NULL row, and with no
+    period the calendar is from that month to the newest's."""
+    pay = S.PAY.model_copy(update={"newest_date": "2026-04-30", "earliest_date": "2026-01-10"})
+    measured = S.PAYING.model_copy(update={"tables": [pay]})
+    from_dec = Period(start=date(2025, 12, 1), end=date(2026, 4, 30))
+    got = sorted(values(measured, _by_month(REVENUE, period=from_dec), S.MONTHLY))
+    assert got[:2] == [(date(2025, 12, 1), None), (date(2026, 1, 1), 50.0)]  # before: NULL
+    whole = interpret(measured, q(measures=[REVENUE], dimensions=[S.BY_MONTH]), S.MONTHLY)
+    assert whole.cover == "earliest_date"
+    assert sorted(r.values[0].month for r in whole.rows) == [1, 2, 3, 4]  # January has rows
+    # Not measured: the calendar is the rows' first to last bucket, said so.
+    rows_only = interpret(S.PAYING, q(measures=[REVENUE], dimensions=[S.BY_MONTH]), S.MONTHLY)
+    assert rows_only.cover == "rows"
+
+
+def test_every_group_every_bucket_is_cut_at_the_rows_shown_the_same_way_and_said(monkeypatch):
+    """Groups x buckets may pass the rows an answer shows: the newest buckets are kept,
+    within the oldest one kept the groups in their order, and the cut is said."""
+    from oracle import interpreter
+
+    monkeypatch.setattr(interpreter.contract, "ROWS_SHOWN", 5)
+    spec = q(measures=[REVENUE], dimensions=[S.BY_MONTH, S.PAY_BY_PLATFORM], period=S.FEB_TO_APR)
+    first = interpret(_dated("2026-04-30"), spec, S.MONTHLY)
+    kept = sorted((r.values[0].month, r.values[1]) for r in first.rows)
+    assert first.truncated and len(first.rows) == 5
+    assert {(m, p) for m, p in kept} == {(4, "aos"), (4, "ios"), (3, "aos"), (3, "ios"), (2, "aos")}
+    again = interpret(_dated("2026-04-30"), spec, S.MONTHLY)
+    assert [r.values for r in again.rows] == [r.values for r in first.rows]
+
+
+def test_new_subjects_by_their_first_day_count_each_by_the_min_of_a_date():
+    """An inner min of a date column read as the day it is (not a number): the payers of
+    each first day (u1 and u2 both first paid July 1st)."""
+    from knoria_core.query.spec import InnerQuery
+
+    first_day = InnerQuery(
+        measures=[Measure(table="dw.pay", column="paid_on", aggregation="min", label="첫날")],
+        dimensions=[Dimension(table="dw.pay", column="guid", label="결제자")],
+    )
+    spec = q(
+        over=first_day,
+        measures=[Measure(table="over", aggregation="count", label="신규")],
+        dimensions=[Dimension(table="over", column="m0", label="첫날", time_grain="day")],
+    )
+    assert values(S.PAYING, spec, S.PAY_ROWS) == [(date(2026, 7, 1), 2)]
+
+
+def test_a_cut_takes_the_groups_by_their_values_not_as_text(monkeypatch):
+    """Within the oldest bucket kept, groups go by value, NULL last: 30 before 100 (as text
+    "100" would come first)."""
+    from oracle import interpreter
+
+    monkeypatch.setattr(interpreter.contract, "ROWS_SHOWN", 4)
+    by_amount = Dimension(table="dw.pay", column="amt", label="금액")
+    spec = q(measures=[REVENUE], dimensions=[S.BY_MONTH, by_amount], period=S.FEB_TO_APR)
+    got = interpret(_dated("2026-04-30"), spec, S.MONTHLY)
+    kept = {(r.values[0].month, r.values[1]) for r in got.rows}
+    # The period's amounts are 30, 100 and 300: April's three, then March's first by value.
+    april = {(4, a) for a in (30.0, 100.0, 300.0)}
+    assert got.truncated and kept == april | {(3, 30.0)}
+
+
+def test_a_cut_orders_an_empty_text_group_as_text_beside_another(monkeypatch):
+    """An empty string is a value, not NULL: it sorts as text before "abc", and the cut
+    compares it with "abc" as text (not as a stand-in 0)."""
+    from oracle import interpreter
+
+    monkeypatch.setattr(interpreter.contract, "ROWS_SHOWN", 4)
+    rows = {
+        "dw.pay": [
+            (date(2026, 2, 10), "u1", "", 100.0),
+            (date(2026, 3, 10), "u1", "abc", 50.0),
+            (date(2026, 4, 10), "u2", "", 30.0),
+        ]
+    }
+    spec = q(measures=[REVENUE], dimensions=[S.BY_MONTH, S.PAY_BY_PLATFORM], period=S.FEB_TO_APR)
+    got = interpret(_dated("2026-04-30"), spec, rows)
+    kept = {(r.values[0].month, r.values[1]) for r in got.rows}
+    assert got.truncated and kept == {(4, ""), (4, "abc"), (3, ""), (3, "abc")}
+
+
+def test_a_breakdown_beside_the_time_bucket_with_no_group_in_the_period_has_no_row():
+    """§2.3 rule 1: each group of the other dimension has every bucket; no group (no rows
+    in the period) is no row, not a bucket row without its group."""
+    july = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    spec = q(
+        measures=[
+            REVENUE,
+            Measure(label="2개월", derive=Derived(op="moving_average", of=0, periods=2)),
+        ],
+        dimensions=[S.BY_MONTH, S.PAY_BY_PLATFORM],
+        period=july,
+    )
+    assert interpret(_dated("2026-07-31"), spec, S.MONTHLY).rows == []
+
+
+def test_the_buckets_of_a_group_no_figure_has_rows_of_are_as_optional_as_the_group():
+    """A group only the question's rows make (its figure's own condition keeps none) may
+    be shown or not: the buckets the calendar gives it are too. A group a figure has rows
+    of has every bucket, one only the question's rows fall in as well."""
+    rows = {"dw.pay": [*S.MONTHLY["dw.pay"], (date(2026, 3, 5), "u1", "aos", 20.0)]}
+    large = Measure(
+        metric="dw.pay.revenue",
+        label="큰 결제",
+        filters=[Condition(table="dw.pay", column="amt", op=">=", value="100")],
+    )
+    spec = q(measures=[large], dimensions=[S.BY_MONTH, S.PAY_BY_PLATFORM], period=S.FEB_TO_APR)
+    got = interpret(_dated("2026-04-30"), spec, rows).rows
+    required = {(r.values[0].month, r.values[1]) for r in got if r.required}
+    optional = {(r.values[0].month, r.values[1]) for r in got if not r.required}
+    assert required == {(2, "aos"), (3, "aos"), (4, "aos")}
+    assert optional == {(2, "ios"), (3, "ios"), (4, "ios")}
+
+
+def test_a_snapshot_s_bucket_with_no_day_taken_is_null_with_no_period():
+    """§2.3 rule 2 (snap.day): a day the snapshot was not taken is NULL, not 0 users; a
+    week none of whose days was taken is NULL with no period as with one."""
+    users = S.DAILY_USERS.model_copy(
+        update={
+            "latest_partition": {"base_dt": "2026-07-20"},
+            "earliest_partition": {"base_dt": "2026-07-01"},
+        }
+    )
+    rows = {
+        "dw.daily_users": [
+            (d, g, date(2026, 6, 20), "VIP") for d in ("2026-07-01", "2026-07-20") for g in ("u1",)
+        ]
+    }
+    weekly = Dimension(table="dw.daily_users", column="base_dt", label="주", time_grain="week")
+    spec = q(
+        measures=[
+            Measure(table="dw.daily_users", column="guid", aggregation="count_distinct", label="u")
+        ],
+        dimensions=[weekly],
+    )
+    got = sorted(values(S.snapshot([users]), spec, rows))
+    assert got == [
+        (date(2026, 6, 29), 1),
+        (date(2026, 7, 6), None),
+        (date(2026, 7, 13), None),
+        (date(2026, 7, 20), 1),
+    ]

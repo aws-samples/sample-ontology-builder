@@ -55,6 +55,7 @@
         "dynamodb DeleteItem"
       ],
       "knoria_api.document_store:S3DocumentFiles": [
+        "s3 GetObjectVersion",
         "s3 PutObject"
       ],
       "knoria_api.repository:DynamoProjectRepository": [

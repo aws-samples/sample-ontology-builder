@@ -108,18 +108,23 @@ ADDING = frozenset({"sum", "count", "count_distinct"})
 # group (decided, §2.3, C8: no NULL group; the compiler says so). A rows_in with no
 # period reads the other table's newest partition, the question's own scope (C4).
 # within="ever" reads every row of every day, a snapshot's too (decided).
-# D9 = F3 (decided) Answer rows of a time bucket dimension. With fill: every calendar
-# bucket of the period (no period: from the first to the last bucket with rows). Without
-# fill: exactly the buckets that have rows in the question's period, the same set with
-# or without a figure read back; a calendar built because a derived figure reads back
-# (previous, moving_average, change_rate with no other) is for computing it only. A group
-# only the lookback holds is no answer row (the compiler names it in a note).
+# D9 (decided 2026-09-30, §2.3 덮는 범위와 버킷) Answer rows of a time bucket dimension:
+# every calendar bucket of the question's period, with fill or not; with no period,
+# every bucket of the range the figures' tables cover (earliest_partition to the newest
+# day; not known: from the first to the last bucket with rows). A bucket the data covers
+# holds 0 for sum, count and count_distinct and NULL otherwise (D6); a bucket of the
+# period the data does not cover is a NULL row (and a note). With other dimensions,
+# each of their groups (those with rows in the period) has every bucket. A calendar
+# walked because a derived figure reads back (previous, moving_average, change_rate
+# with no other) adds no row before the period. A group only the lookback holds is no
+# answer row (the compiler names it in a note).
 READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # D10 Lookback (§2.3.2): previous, moving_average and change_rate (no other) read calendar
 # buckets before the period in full; a bucket inside the period reads bucket ∩ period.
 # A moving average (decided) has a value only when all its n buckets are covered (D6),
-# else NULL; over a count or sum the n covered buckets are counted (an empty one is 0),
-# over an average its non-NULL buckets. running_total adds up the answer's rows up to
+# else NULL; over a count or sum an empty covered bucket is 0 and counted. Strict
+# (decided 2026-09-30): a window holding a NULL bucket (an average's empty one) is NULL,
+# and previous or a change against a NULL is NULL. running_total adds up the answer's rows up to
 # each, in time order: it starts at the first answer row, never at a bucket read back
 # (1단계 test: "starts with February"), and a row bucketed before the period's start on
 # another date than the period's is an answer row like any.
@@ -228,6 +233,13 @@ class Answer:
     candidates: list[Row] = field(default_factory=list)
     count_bounds: tuple[int, int] | None = None
     shape: str = ""
+    # With no period, what a time bucket's calendar covers (D9): the partitions'
+    # ("partitions"), the time column's measured first day to newest ("earliest_date"), or
+    # the first to the last bucket with rows ("rows"); "" when there is no calendar.
+    cover: str = ""
+    # More rows than shown: the rows kept are the newest buckets (D11), a cut said, never
+    # silent.
+    truncated: bool = False
 
 
 # ======================================================================================
@@ -812,10 +824,13 @@ def coverage_end(t: TableKnowledge) -> date | None:
 
 
 def coverage_start(t: TableKnowledge) -> date | None:
-    """D6: the first day the knowledge says the table holds (its first partition)."""
+    """D6: the first day the knowledge says the table holds: its first partition; with no
+    partition, its time column's measured first day (`earliest_date`, measured with its
+    newest; a knowledge before it has none)."""
     if t.temporal_partition_keys and t.earliest_partition.get(t.temporal_partition_keys[0]):
         return day(t.earliest_partition[t.temporal_partition_keys[0]])
-    return None
+    first = getattr(t, "earliest_date", None)
+    return day(first) if first else None
 
 
 def pinned_rows(
@@ -1780,15 +1795,20 @@ def aggregated_answer(ctx: Context) -> Answer:
         _check_derived(data, spec, resolved, dims, t_i, d)
     shape = "across" if len({f.table for f in base}) > 1 else "single"
     fill = any(d.dim.fill for d in dims)
-    # D9 (F3): the calendar shows its buckets only with fill; a figure read back walks it
-    # to compute, and adds no row.
-    spine = t_i is not None and fill
+    # D9: a time bucket dimension shows every bucket, with fill or not ("spine_fill_only":
+    # the reading before 2026-09-30, only with fill), where it buckets each figure by its
+    # own time (a bucket on another date than a figure's is not a calendar of its data);
+    # a figure read back walks it to compute, and adds no row before the period.
+    own_times = t_i is not None and all(
+        _bucket_column(dims[t_i], f, data.readings) == f.time for f in everything
+    )
+    spine = t_i is not None and (fill or (own_times and "spine_fill_only" not in data.readings))
     reads_back = t_i is not None and any(
         x.derive.op in READ_BACK_OPS or (x.derive.op == "change_rate" and x.derive.other is None)
         for x in derived
     )
     calendar_walked = spine or reads_back
-    if fill and len(dims) != 1:
+    if fill and len(dims) != 1 and "spine_fill_only" in data.readings:
         raise uncovered("dimension.fill_many")
     if calendar_walked and sum(d.kind in ("own_time", "bucket") for d in dims) > 1:
         raise uncovered("spine.two_time_buckets")
@@ -1854,19 +1874,41 @@ def aggregated_answer(ctx: Context) -> Answer:
         b = key[t_i]
         if "missing_as_zero" in data.readings:
             return True
-        if ctx.period is None and first is not None and b < first:
-            return None
+        known = coverage_start(data.table(f.table)) if dated(f) else None
         within = Range(b, bucket_end(b, grain))
         if ctx.period is not None and not lookback(key, f):
             within = within.meet(ctx.period)
         t = data.table(f.table)
         day_col = snapshot_day(t)
-        if day_col is not None and _bucket_column(dims[t_i], f, data.readings) == day_col:
+        modern = "spine_fill_only" not in data.readings
+        on_day = day_col is not None and _bucket_column(dims[t_i], f, data.readings) == day_col
+        if on_day and modern:
+            # §2.3 rule 2 (snap.day): a bucket none of whose days the snapshot was taken is
+            # NULL, with a period or without.
+            return any(within.holds(day(r.get(day_col))) for r in data.rows[f.table])
+        if ctx.period is None and known is not None and modern:
+            # D9: with no period the calendar is the covered range; a bucket before it is
+            # not covered.
+            return bucket_end(b, grain) >= known
+        if ctx.period is None and first is not None and b < first:
+            return None
+        if on_day:
             return any(within.holds(day(r.get(day_col))) for r in data.rows[f.table])
         if ctx.period is None:
             return True
         end, start = coverage_end(t), coverage_start(t)
         return (end is None or b <= end) and (start is None or bucket_end(b, grain) >= start)
+
+    def dated(f: Figure) -> bool:
+        """D9: the table's partitions bound the bucket's date: it buckets by the partition
+        key, or an event table's figure by its own time. Another date (a snapshot's signup
+        day) has a range of its own, not measured."""
+        if t_i is None:
+            return False
+        t = data.table(f.table)
+        column = _bucket_column(dims[t_i], f, data.readings)
+        key = t.temporal_partition_keys[0] if t.temporal_partition_keys else None
+        return column is not None and (column == key or (t.role == "event" and column == f.time))
 
     def timed(f: Figure, key: tuple) -> bool:
         """The key's time bucket buckets the figure (on its period's date or another)."""
@@ -1965,22 +2007,46 @@ def aggregated_answer(ctx: Context) -> Answer:
         if t_i is not None
         else None
     )
+    calendar_cover = ""
     if spine:
         if ctx.period is not None:
             calendar = buckets(ctx.period.start, ctx.period.end, grain)
         else:
-            # D9: from the first to the last bucket with a figure's rows; the buckets out
-            # to the question's rows beside them are optional.
+            # D9: the range the figures' tables cover; not known, from the first to the
+            # last bucket with a figure's rows (the buckets out to the question's rows
+            # beside them are optional).
             seen = sorted(k[t_i] for k, req in keys.items() if req and k[t_i] is not None)
             every = sorted(k[t_i] for k in keys if k[t_i] is not None)
-            calendar = buckets(seen[0], seen[-1], grain) if seen else []
+            starts = [coverage_start(data.table(f.table)) if dated(f) else None for f in everything]
+            ends = [coverage_end(data.table(f.table)) if dated(f) else None for f in everything]
+            modern = "spine_fill_only" not in data.readings
+            bounded = modern and all(starts) and all(ends)
+            lo = min(starts) if bounded else (seen[0] if seen else None)
+            hi = max(ends) if bounded else (seen[-1] if seen else None)
+            partitioned = all(data.table(f.table).temporal_partition_keys for f in everything)
+            calendar_cover = (
+                ("partitions" if partitioned else "earliest_date") if bounded else "rows"
+            )
+            calendar = buckets(lo, hi, grain) if lo and hi else []
             wider = buckets(every[0], every[-1], grain) if every else []
-            for b in wider:
-                if b not in calendar and (b,) not in keys:
-                    keys[(b,)] = False
-        for b in calendar:
-            if (b,) not in keys:
-                keys[(b,)] = True
+            for w in wider:
+                if w not in calendar and len(dims) == 1 and (w,) not in keys:
+                    keys[(w,)] = False
+        # Every group of the other dimensions has every bucket (one dimension: none). With
+        # other dimensions and no group in the period there is no row (§2.3 rule 1). A
+        # bucket is as required as its group: one a figure has rows of in any bucket, or
+        # one only the question's rows make, which may be shown or not.
+        others: dict[tuple, bool] = {}
+        for k, req in keys.items():
+            if k[t_i] is not None:
+                rest = k[:t_i] + k[t_i + 1 :]
+                others[rest] = others.get(rest, False) or req
+        if len(dims) == 1:
+            others = {(): True}
+        for rest, req in sorted(others.items(), key=repr):
+            for w in calendar:
+                full = (*rest[:t_i], w, *rest[t_i:])
+                keys[full] = keys.get(full, False) or req
     values: dict[tuple, list[Any]] = {}
     for key in keys:
         values[key] = [None] * len(resolved)
@@ -2006,7 +2072,8 @@ def aggregated_answer(ctx: Context) -> Answer:
 
     rows = [Row(tuple(key) + tuple(values[key]), req) for key, req in keys.items()]
     labels = [d.label for d in spec.dimensions] + [m.label for m in spec.measures]
-    return _cut(Answer(labels, len(dims), rows, shape=shape), spec, dims, order_dim(dims))
+    answer = Answer(labels, len(dims), rows, shape=shape, cover=calendar_cover)
+    return _cut(answer, spec, dims, order_dim(dims))
 
 
 def _loosened(value: Any, raw: list) -> Any:
@@ -2166,8 +2233,11 @@ def _derived_value(d, values, key, required, t_i, grain, series, covers, ctx, ze
         elif not all(c is True or (c is None and zero) for c in cover):
             return None
         raw = [v if n == 0 else series(figure, key, x) for n, x in enumerate(window_buckets)]
-        window = [x for x in (num(r) for r in raw) if x is not None]
-        return _loosened(sum(window) / len(window) if window else None, raw)
+        window = [num(r) for r in raw]
+        if any(x is None for x in window):
+            # Strict: a window holding a NULL bucket (an average's empty one) is NULL.
+            return _loosened(None, raw)
+        return _loosened(sum(window) / len(window), raw)
     raise uncovered("derive.op", op)
 
 
@@ -2177,6 +2247,12 @@ def _derived_value(d, values, key, required, t_i, grain, series, covers, ctx, ze
 
 
 def _rank_key(value: Any, descending: bool) -> tuple:
+    """D11: a value's place in the ranking, NULL last. A day or an instant (a min or max
+    of a date) ranks by its time, not as a number."""
+    if isinstance(value, datetime):
+        value = value.timestamp()
+    elif isinstance(value, date):
+        value = float(value.toordinal())
     v = number(value)
     if v is None:
         return (1, 0.0)
@@ -2256,9 +2332,24 @@ def _cut(answer: Answer, spec: QuerySpec, dims: list[DimRead], t_i: int | None) 
         hi = len((ranked + optional)[start:stop])
         rows = chosen
     elif len(ranked) > limit:
+        answer.truncated = True
         if t_i is not None:
-            by_time = sorted(ranked, key=lambda r: (r.values[t_i] is None, r.values[t_i]))
-            rows = by_time[-limit:]
+            # The newest buckets; within the oldest bucket kept, the groups in their order
+            # (the other keys ascending): a cut that is the same every time.
+            others = [i for i in range(k) if i != t_i]
+            # By each key's value, NULL last (not as text: 9 before 10, a day before NULL).
+            by_group = sorted(
+                ranked,
+                # The 0 stands in for NULL only, beside another NULL (never a real value).
+                key=lambda r: [
+                    (r.values[i] is None, r.values[i] if r.values[i] is not None else 0)
+                    for i in others
+                ],
+            )
+            by_time = sorted(
+                by_group, key=lambda r: (r.values[t_i] is not None, r.values[t_i]), reverse=True
+            )
+            rows = by_time[:limit]
         else:
             rows = ranked[:limit]
             if _rank_key(ranked[limit - 1].values[k], descending) == _rank_key(

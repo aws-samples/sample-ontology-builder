@@ -1,0 +1,32 @@
+# The merge gate, as `mise run ci` defines it (mise.toml): this file only runs it.
+# No AWS credentials here: the tests' network guard (conftest.py) keeps them off AWS.
+# Deploys, model-smoke and the rollback read against the deployed release need AWS; they
+# come with OIDC (a role that trusts this repository) once the remote exists.
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      # A release ref to read this tree's stored objects with (offline); unset: skipped.
+      KNORIA_ROLLBACK_REF: ${{ vars.KNORIA_ROLLBACK_REF }}
+    steps:
+      # Pinned by commit, as supply-pins pins images by digest.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the rollback read archives a ref of this history
+          persist-credentials: false
+      - uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+        with:
+          version: 2026.1.7
+          install: true
+          cache: true
+      - run: mise run ci-setup
+      - run: mise run ci

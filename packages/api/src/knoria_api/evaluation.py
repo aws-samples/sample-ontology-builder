@@ -31,6 +31,13 @@ from knoria_core.query.spec import QuerySpec, spec_hash
 SAMPLE_ROWS = 5
 
 
+class EvalPart(BaseModel):
+    """One computation of a compound question: its gold, and the gold's keys."""
+
+    gold_sql: str
+    key_alternatives: list[list[str]] = []
+
+
 class EvalCase(BaseModel):
     id: str
     question: str
@@ -46,6 +53,10 @@ class EvalCase(BaseModel):
     # Gold columns that key one entity, by name: its code first, then its names. An
     # answer holds one of each (a name only where it is one to one with the code).
     key_alternatives: list[list[str]] = []
+    # A compound question (independent computations): a gold for each. Its answer is
+    # its split, each part answered as the question it is; it matches when it is split
+    # in as many parts as there are golds and each gold is one part's answer.
+    parts: list[EvalPart] = []
 
 
 log = logging.getLogger(__name__)
@@ -100,10 +111,15 @@ class CaseResult(BaseModel):
     # a replay compiles the spec with exactly these. None: kept before they were.
     pins: Pins | None = None
     message: str = ""
-    # Why the first reading was sent back, when the answer is a second one (the
-    # compiler's refusal, a date picked among no row): what each refusal costs a release.
+    # Why the first reading was sent back, when the answer is a second one, as its kind
+    # (unreadable, compile, run, picked_none, empty, doubted): what each costs a release.
+    # Its words are in the server log (answer.retried), never in an answer.
     retried: str = ""
     gold_rows: int = 0
+    # A compound case: the parts its question was split in, and how many golds were one
+    # part's answer (each part once).
+    parts_asked: list[str] = []
+    parts_matched: int | None = None
     answer_rows: int = 0
     gold_sample: list[list[str | None]] = []
     answer_sample: list[list[str | None]] = []
@@ -145,6 +161,11 @@ class EvaluationReport(BaseModel):
             if case.status != "no_gold":
                 found[case.gold_by or "unknown"] = found.get(case.gold_by or "unknown", 0) + 1
         return found
+
+    @property
+    def split(self) -> int:
+        """The cases whose question was split in parts: no fall-through, no refusal."""
+        return sum(c.status == "split" for c in self.cases)
 
     @property
     def matched(self) -> int:
@@ -269,6 +290,8 @@ def _case(
         status="failed",
         match=False,
     )
+    if case.parts:
+        return _compound(runner, project_id, snapshot, case, result)
     if not case.gold_sql.strip():
         return result.model_copy(update={"status": "no_gold"})
     result.gold_sql = case.gold_sql
@@ -314,8 +337,14 @@ def _case(
             "answer_digest": result_digest(rows) if answer.status == "answered" else "",
             "gold_digest": result_digest(gold.rows),
             "message": answer.message,
+            # Why the first reading was sent back: its kind (answer.retried_<kind>).
             "retried": next(
-                (str(n.params["reason"]) for n in answer.notes if n.code == "answer.retried"), ""
+                (
+                    n.code.removeprefix("answer.retried_")
+                    for n in answer.notes
+                    if n.code.startswith("answer.retried_")
+                ),
+                "",
             ),
             "gold_rows": len(gold.rows),
             "answer_rows": len(rows),
@@ -342,6 +371,59 @@ def cascade(
             return "", False, False
         # else: a doubted QuerySpec answer stands when no later path answers.
     return "queryspec", matched, status == "answered"
+
+
+def _compound(
+    runner: QuestionRunner,
+    project_id: str,
+    snapshot: KnowledgeSnapshot,
+    case: EvalCase,
+    result: CaseResult,
+) -> CaseResult:
+    """A compound case: its question asked; split, each part asked as the question it is
+    (the same pins, not split again) and each gold read against the parts' answers, each
+    part used once. Not split: not matched, as whatever it was answered as."""
+    try:
+        golds = [run_gold(runner, project_id, snapshot, p.gold_sql) for p in case.parts]
+    except GoldFailed as error:
+        return result.model_copy(update={"status": "gold_failed", "message": str(error)[:500]})
+    try:
+        pins = runner.pin(project_id, snapshot, case.as_of)
+        answer = runner.ask(
+            project_id, case.question, snapshot, pins=pins, split=runner.split_questions
+        )
+        if answer.status != "split":
+            return result.model_copy(update={"status": answer.status, "message": answer.message})
+        asked = [
+            runner.ask(project_id, text, snapshot, pins=pins, split=False) for text in answer.parts
+        ]
+    except Exception as error:  # a throttled model call fails this case, not the run
+        return result.model_copy(update={"message": f"{type(error).__name__}: {error}"[:500]})
+    got = [
+        QueryResult(a.columns, a.rows, 0, types=tuple(a.column_types))
+        for a in asked
+        if a.status == "answered"
+    ]
+    left, matched_v1, matched_v2 = list(range(len(got))), 0, 0
+    for part, gold in zip(case.parts, golds, strict=True):
+        judge = _judge(runner, project_id, snapshot, part.gold_sql, gold, part.key_alternatives)
+        at = next((i for i in left if judge(got[i]).match), None)
+        if at is not None:
+            left.remove(at)
+            matched_v2 += 1
+        matched_v1 += any(same_result(gold, g) for g in got)
+    whole = len(answer.parts) == len(case.parts)
+    return result.model_copy(
+        update={
+            "status": "split",
+            "gold_sql": " ;\n".join(p.gold_sql for p in case.parts),
+            "match": whole and matched_v1 == len(case.parts),
+            "match_v2": whole and matched_v2 == len(case.parts),
+            "parts_asked": answer.parts,
+            "parts_matched": matched_v2,
+            "message": answer.message,
+        }
+    )
 
 
 def _judge(

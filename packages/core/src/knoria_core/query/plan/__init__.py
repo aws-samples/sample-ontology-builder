@@ -13,6 +13,7 @@ from datetime import date
 from typing import Any
 
 from knoria_core.knowledge.model import KnowledgeSnapshot
+from knoria_core.query.code_values import ValueUnchecked, refuse_unchecked_values
 from knoria_core.query.notes import Note, note
 from knoria_core.query.plan.bound import BoundSpec
 from knoria_core.query.plan.check import (
@@ -27,7 +28,7 @@ from knoria_core.query.plan.derived import made_after, plan_derived
 from knoria_core.query.plan.errors import PlanBug, PlanRefusal, ResolveError, Unsupported
 from knoria_core.query.plan.funnel import plan_funnel
 from knoria_core.query.plan.lower import LOOKBACK_ONLY, lower
-from knoria_core.query.plan.nodes import Filter, Limit, Part, Plan, Sort, TimeSpine, walk
+from knoria_core.query.plan.nodes import Filter, Part, Plan, Sort, TimeSpine, walk
 from knoria_core.query.plan.periods import LOCAL_ZONE, today
 from knoria_core.query.plan.render import derive_notes, describe, explain_text
 from knoria_core.query.plan.resolve import resolve
@@ -94,11 +95,8 @@ def _without_hidden(plan: Any) -> Any:
 
 
 def _newest_kept(plan: Plan) -> bool:
-    """A series cut to its newest rows: read newest first, cut, then shown in time order."""
-    if not (isinstance(plan, Sort) and isinstance(plan.input, Limit)):
-        return False
-    inner = plan.input.input.keys.keys
-    return bool(inner) and inner[0].desc and inner[0].output == plan.keys.keys[0].output
+    """A series cut to its newest rows: the row read beyond them is first."""
+    return isinstance(plan, Sort) and plan.beyond_first
 
 
 def compile_plan(
@@ -116,6 +114,10 @@ def compile_plan(
     (every rewrite is checked with it on and off); `scan_sizes`: the bytes of one
     partition of each table (of the table when it has none), the profiles', which the
     reads are estimated with and refused over `budget_bytes` (I15)."""
+    try:
+        refuse_unchecked_values(snapshot, spec, question)
+    except ValueUnchecked as error:
+        raise ResolveError(error.code, **error.params) from error
     bound = resolve(snapshot, spec, today=today_is or today(), question=question)
     if bound.steps:
         plan: Plan = plan_funnel(bound)

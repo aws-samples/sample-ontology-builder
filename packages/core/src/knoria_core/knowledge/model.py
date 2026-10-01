@@ -148,6 +148,10 @@ class TableKnowledge(Persisted):
     # A table with no dated partition: its time column's newest day, measured when its
     # questions are read (not kept in the knowledge), for "last month" to mean its own.
     newest_date: str | None = None
+    # The oldest day its time column holds, read with its newest (a table with no dated
+    # partition): where the data's cover begins, for a calendar of its periods (§2.3).
+    # None: not measured (knowledge from before this was, or a table too large to read).
+    earliest_date: str | None = None
     columns: list[ColumnKnowledge]
     # What identifies one row: the grain plus the temporal partition keys. It names the
     # row in RDF, so it must be unique; `key_verified` says it was counted to be.

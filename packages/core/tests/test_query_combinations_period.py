@@ -332,3 +332,56 @@ def test_a_period_named_on_a_date_a_metric_does_not_count_by_is_refused(knowledg
 def test_a_period_named_on_the_date_a_metric_counts_by_is_its_own():
     shipments = QuerySpec(answerable=True, measures=[BOTH[1]], period=ON_SHIPPED)
     assert run(TRADE, shipments, TRADE_ROWS) == [(3,)]
+
+
+def test_a_figure_by_two_of_its_dates_is_grouped_by_them_without_a_calendar():
+    # Which of two dates the count is on is not the breakdown's order (§2.1): neither
+    # bucket is the figure's own, and the rows are the groups they hold.
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.orders", aggregation="count", label="건수")],
+        dimensions=[by_month("ordered_on"), by_month("shipped_on")],
+    )
+    assert sorted(run(TRADE, spec, TRADE_ROWS)) == [
+        (date(2026, 6, 1), date(2026, 7, 1), 2),
+        (date(2026, 7, 1), date(2026, 7, 1), 1),
+        (date(2026, 7, 1), date(2026, 8, 1), 1),
+    ]
+
+
+BUYERS = table(
+    "dw.buyers",
+    [column("buyer", "string", "identifier"), column("joined_on", "date", "time")],
+    role="dimension",
+    key_columns=["buyer"],
+    key_verified=True,
+)
+BOUGHT = table(
+    "dw.bought",
+    [
+        column("buyer", "string", "identifier"),
+        column("paid_on", "date", "time"),
+        column("sent_on", "date", "time"),
+    ],
+)
+BUYING = snapshot([BUYERS, BOUGHT], [join("dw.bought", "dw.buyers", ("buyer", "buyer"))])
+
+
+def test_a_figure_of_two_dates_by_a_parent_s_date_is_answered_by_the_parent_s_months():
+    # The count's own date is not decided (two, none named), and no period asks it: the
+    # parent's month groups the rows, a calendar of no figure's date.
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.bought", aggregation="count", label="건수")],
+        dimensions=[
+            Dimension(table="dw.buyers", column="joined_on", label="가입월", time_grain="month")
+        ],
+    )
+    rows = {
+        "dw.buyers": [("b1", date(2026, 5, 3)), ("b2", date(2026, 7, 9))],
+        "dw.bought": [
+            ("b1", date(2026, 7, 1), date(2026, 7, 2)),
+            ("b2", date(2026, 7, 10), None),
+        ],
+    }
+    assert run(BUYING, spec, rows) == [(date(2026, 5, 1), 1), (date(2026, 7, 1), 1)]

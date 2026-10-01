@@ -392,3 +392,27 @@ def test_a_decision_whose_claim_ran_out_while_it_published_is_applied_once(
     stored = app.state.knowledge_changes.get(project_id, proposal["id"])
     assert (stored.status, stored.applied_version) == ("applied", 2)
     assert app.state.knowledge.active(project_id).version == 2
+
+
+def test_the_sets_waiting_for_review_are_read_alone_and_the_history_by_pages(
+    client, project_id, as_user
+):
+    base = f"/projects/{project_id}/knowledge/changes"
+    proposed = [
+        post_change(client, project_id, as_user, user="vera", title=f"t{i}").json()["id"]
+        for i in range(3)
+    ]
+    client.post(f"{base}/{proposed[0]}/apply", headers=as_user("alice"))
+
+    pending = client.get(f"{base}?status=pending", headers=as_user("alice")).json()
+    assert [c["id"] for c in pending["changes"]] == proposed[:0:-1]  # newest first
+    assert pending["next"] is None
+
+    first = client.get(f"{base}?limit=2", headers=as_user("alice")).json()
+    assert [c["id"] for c in first["changes"]] == proposed[:0:-1]
+    rest = client.get(f"{base}?limit=2&before={first['next']}", headers=as_user("alice")).json()
+    assert [c["id"] for c in rest["changes"]] == [proposed[0]] and rest["next"] is None
+
+    assert client.get(f"{base}?limit=0", headers=as_user("alice")).status_code == 422
+    assert client.get(f"{base}?limit=201", headers=as_user("alice")).status_code == 422
+    assert client.get(f"{base}?status=applied", headers=as_user("alice")).status_code == 422

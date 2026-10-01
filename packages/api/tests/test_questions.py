@@ -308,6 +308,31 @@ def test_a_follow_up_is_read_with_the_conversation_so_far(client, project_id, as
     assert "결제 건수" in last[1]["content"][0]["text"]  # the earlier answer, summarized
 
 
+def test_a_question_reads_its_asker_s_waiting_words_alone_not_every_change_set(
+    client, project_id, as_user, model, monkeypatch
+):
+    """rel#8: a person's pending change sets are read by their own entry (pending_by),
+    not found among every change the project ever had."""
+    connected(client, project_id, as_user)
+    model.spec = CLARIFY
+    asked = ask(client, project_id, as_user("alice"), "하늘별 결제 건수").json()
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
+    client.post(
+        f"/projects/{project_id}/questions/{asked['id']}/reply",
+        json={"option": 0, "remember": True},
+        headers=as_user("alice"),
+    )
+    changes = client.app.state.question_runner.changes
+
+    def every(*_args, **_kwargs):
+        raise AssertionError("a question read more change sets than its asker's")
+
+    monkeypatch.setattr(changes, "history", every)
+    monkeypatch.setattr(changes, "pending", every)
+    ask(client, project_id, as_user("alice"), "하늘별 결제 건수")
+    assert "하늘별는 sales_txn" in str(model.calls[-1])
+
+
 def test_only_members_teach_words(client, project_id, as_user, model):
     connected(client, project_id, as_user)
     model.spec = CLARIFY
@@ -903,11 +928,14 @@ def test_a_table_with_no_dated_partition_is_read_with_its_newest_day_measured_on
     )
     # The measured days are kept beside the version: asked once.
     runner.snapshot = lambda *_a, **_k: snapshot.model_copy(update={"tables": [undated]})
-    source_queries.result = QueryResult(["newest"], [["2024-11-26"]], 0)
+    source_queries.result = QueryResult(["newest", "earliest"], [["2024-11-26", "2024-01-03"]], 0)
     source_queries.sql.clear()
     read = runner.with_newest(project_id, runner.snapshot(project_id))
     assert read.tables[0].newest_date == "2024-11-26"
-    assert any("max(" in sql.lower() for sql in source_queries.sql)
+    # Its oldest day in the same read: what a calendar of its periods begins at (§2.3).
+    assert read.tables[0].earliest_date == "2024-01-03"
+    [measured] = [sql.lower() for sql in source_queries.sql if "max(" in sql.lower()]
+    assert "min(" in measured
     source_queries.sql.clear()
     assert runner.with_newest(project_id, runner.snapshot(project_id)).tables[0].newest_date
     assert source_queries.sql == []

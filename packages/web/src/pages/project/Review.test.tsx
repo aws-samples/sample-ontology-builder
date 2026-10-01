@@ -74,7 +74,7 @@ function serve(sent: { url: string; body: unknown }[]) {
         sent.push({ url, body: init.body && JSON.parse(String(init.body)) });
       const side = sideKnowledge(url);
       if (side) return side;
-      if (url.endsWith('/knowledge/changes')) {
+      if (url.includes('/knowledge/changes?status=pending')) {
         return Response.json({
           changes: [
             set('cs1', 'Leave test orders out', '', [

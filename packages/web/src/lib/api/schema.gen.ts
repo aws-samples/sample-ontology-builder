@@ -706,7 +706,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Changes */
+        /**
+         * List Changes
+         * @description The sets waiting for review (`status=pending`), all of them, read by their own
+         *     entry; or the history, newest first, a page of `limit` at a time (`before`: the
+         *     `next` of the page before).
+         */
         get: operations["list_changes_projects__project_id__knowledge_changes_get"];
         put?: never;
         /** Propose */
@@ -1125,6 +1130,13 @@ export interface components {
                 [key: string]: number;
             };
             /**
+             * Failed Tables
+             * @default {}
+             */
+            failed_tables: {
+                [key: string]: string;
+            };
+            /**
              * Semantics
              * @default []
              */
@@ -1205,6 +1217,11 @@ export interface components {
             knowledge_version: number;
             clarification?: components["schemas"]["Clarification"] | null;
             /**
+             * Parts
+             * @default []
+             */
+            parts: string[];
+            /**
              * Elapsed Ms
              * @default {}
              */
@@ -1238,6 +1255,7 @@ export interface components {
              * @default []
              */
             evidence: components["schemas"]["DocumentEvidence"][];
+            read?: components["schemas"]["Read"] | null;
         };
         /** ApplyInput */
         ApplyInput: {
@@ -1400,6 +1418,8 @@ export interface components {
         ChangeList: {
             /** Changes */
             changes: components["schemas"]["ChangeSet"][];
+            /** Next */
+            next?: string | null;
         };
         /** ChangeSet */
         ChangeSet: {
@@ -2256,6 +2276,8 @@ export interface components {
              * @default 0
              */
             size: number;
+            /** File Version */
+            file_version?: string | null;
             /**
              * Sha256
              * @default
@@ -3773,6 +3795,12 @@ export interface components {
             assumed_terms: components["schemas"]["AssumedTerm"][];
             /** @description 모르는 말이 있어 되물어야 할 때. 이때 answerable=false */
             clarify?: components["schemas"]["Clarification"] | null;
+            /**
+             * Parts
+             * @description 서로 독립된 계산 둘 이상을 묻는 질문일 때만: 각각을 혼자 읽히는 질문으로 (원래 질문의 기간·대상·조건을 각 질문에 그대로). 이때 answerable=false, 다른 필드는 비운다
+             * @default []
+             */
+            parts: string[];
             /** @description 순서 있는 단계마다 도달한 대상 수 (앞 단계 뒤에 도달한 대상만). 있으면 measures·dimensions는 비운다 */
             funnel?: components["schemas"]["Funnel"] | null;
             /** @description 다른 테이블 행의 기간(시작~끝) 안에 든 행만, 그 행의 컬럼과 함께 (예: 이벤트 기간 중 매출을 이벤트 종류별로). dimensions·filters는 그 테이블 컬럼을 쓸 수 있다 */
@@ -3839,6 +3867,138 @@ export interface components {
              * @default
              */
             through: string;
+        };
+        /** Read */
+        Read: {
+            /** Knowledge Version */
+            knowledge_version: number;
+            /** Tables */
+            tables: components["schemas"]["ReadTable"][];
+            /**
+             * Joins
+             * @default []
+             */
+            joins: components["schemas"]["ReadJoin"][];
+            /**
+             * Joins Complete
+             * @default true
+             */
+            joins_complete: boolean;
+            /** Rules */
+            rules?: components["schemas"]["ReadRule"][] | null;
+            /**
+             * Periods
+             * @default []
+             */
+            periods: components["schemas"]["ReadPeriod"][];
+            /**
+             * Filters
+             * @default []
+             */
+            filters: components["schemas"]["ReadFilter"][];
+        };
+        /**
+         * ReadFilter
+         * @description A condition the rows read were kept by (the question's: `country_cd in (KR, JP)`),
+         *     of a column the person may see, with the literals the SQL shown to them compares it
+         *     with. The partitions (periods), the rules (rules), a join's own conditions and a
+         *     metric's own (its definition) are said where they belong, not here.
+         */
+        ReadFilter: {
+            /** Table */
+            table: string;
+            /** Column */
+            column: string;
+            /** Column Label */
+            column_label: string;
+            /** Op */
+            op: string;
+            /**
+             * Values
+             * @default []
+             */
+            values: string[];
+        };
+        /**
+         * ReadJoin
+         * @description Two columns (database.table.column) rows were matched on: child and parent as the
+         *     knowledge's join (`join`) has them, else as the SQL wrote them (`join` "").
+         */
+        ReadJoin: {
+            /** Child */
+            child: string;
+            /** Parent */
+            parent: string;
+            /**
+             * Join
+             * @default
+             */
+            join: string;
+        };
+        /**
+         * ReadPeriod
+         * @description The partitions of a table read, from `start` to `end` as the SQL keeps them (None:
+         *     not kept on that side, every partition when both are); `how`, the note code they
+         *     were chosen with ("" the question's period).
+         */
+        ReadPeriod: {
+            /** Table */
+            table: string;
+            /** Key */
+            key: string;
+            /** Start */
+            start?: string | null;
+            /** End */
+            end?: string | null;
+            /**
+             * How
+             * @default
+             */
+            how: string;
+        };
+        /**
+         * ReadRule
+         * @description A rule that left rows out. `hidden`: one the person may not see, applied and not
+         *     named (no table, column or value).
+         */
+        ReadRule: {
+            /**
+             * How
+             * @enum {string}
+             */
+            how: "excluded" | "inherited" | "hidden";
+            /**
+             * Table
+             * @default
+             */
+            table: string;
+            /**
+             * Table Label
+             * @default
+             */
+            table_label: string;
+            /**
+             * Column
+             * @default
+             */
+            column: string;
+            /**
+             * Column Label
+             * @default
+             */
+            column_label: string;
+            /**
+             * Value
+             * @default
+             */
+            value: string;
+        };
+        /** ReadTable */
+        ReadTable: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
         };
         /**
          * Recent
@@ -4269,6 +4429,8 @@ export interface components {
             partition_bytes?: number | null;
             /** Newest Date */
             newest_date?: string | null;
+            /** Earliest Date */
+            earliest_date?: string | null;
             /** Columns */
             columns: components["schemas"]["ColumnKnowledge"][];
             /**
@@ -4756,7 +4918,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "running" | "answered" | "needs_clarification" | "clarified" | "not_answerable" | "failed" | "chat";
+            status: "running" | "answered" | "needs_clarification" | "clarified" | "not_answerable" | "failed" | "chat" | "split";
             /**
              * Stage
              * @default
@@ -4791,6 +4953,16 @@ export interface components {
              * @default
              */
             verified_id: string;
+            /**
+             * Parts
+             * @default []
+             */
+            parts: string[];
+            /**
+             * Parent Id
+             * @default
+             */
+            parent_id: string;
         };
         /**
          * Question
@@ -6185,7 +6357,11 @@ export interface operations {
     };
     list_changes_projects__project_id__knowledge_changes_get: {
         parameters: {
-            query?: never;
+            query?: {
+                status?: "pending" | null;
+                limit?: number;
+                before?: string | null;
+            };
             header?: never;
             path: {
                 project_id: string;

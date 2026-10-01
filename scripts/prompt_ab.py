@@ -15,8 +15,9 @@ counted per answer:
 - direct: invalid (no answer in shape), refused, SQL that does not parse, SQL naming a
   table or column not in the catalog, SQL reading a dated-partition table on one
   partition equality and no range (its newest partition alone);
-- intent: invalid, refused, asked back, specs compile_spec refuses; which measures it
-  chose (a published metric, a raw aggregate, a derived figure);
+- intent: invalid, refused, asked back, split in parts (on single questions a false
+  split), specs compile_spec refuses; which measures it chose (a published metric, a
+  raw aggregate, a derived figure);
 - sparql: invalid, refused, SPARQL that does not parse;
 - review: a right answer doubted, a wrong one passed;
 - interpret: invalid, a name left empty or its description again; role changes.
@@ -72,7 +73,9 @@ MODEL = "global.anthropic.claude-sonnet-5"
 PATHS = ("intent", "direct", "sparql", "review", "interpret")
 # Per path: the counts a rise in is worse, then the ones only shown.
 BAD = {
-    "intent": ("invalid", "refused", "asked", "compile_error"),
+    # split: a question read as independent computations; on a set of single questions
+    # a rise is a false split.
+    "intent": ("invalid", "refused", "asked", "compile_error", "split"),
     "direct": ("invalid", "refused", "unparsed", "unknown_names", "newest_only"),
     "sparql": ("invalid", "refused", "unparsed"),
     "review": ("invalid", "doubted", "missed"),
@@ -689,7 +692,7 @@ def _read_intent(
         return
     out["detail"]["spec"] = spec.model_dump(mode="json", exclude_defaults=True)
     if not spec.answerable:
-        out["asked" if spec.clarify else "refused"] = 1
+        out["split" if len(spec.parts) >= 2 else "asked" if spec.clarify else "refused"] = 1
         return
     out["answered"] = 1
     chosen = []

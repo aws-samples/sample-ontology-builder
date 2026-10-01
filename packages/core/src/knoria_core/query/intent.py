@@ -182,6 +182,12 @@ Rules:
 - When you tie a word to the catalog by your own reading, not through `terms` or an
   exact label or synonym, answer and list it in `assumed_terms`: the user confirms it
   once, and it becomes a term.
+- A question asking two or more independent computations (a before-and-after
+  comparison and a breakdown by something else; figures over different periods or
+  different groupings) is not one spec: set answerable=false and write each one in
+  `parts` as a question that reads alone, carrying the question's period, subjects and
+  conditions in the question's own words. Figures of one shape (the same breakdown, the
+  same period, a ratio of two) are one spec, never parts.
 - If the question cannot be answered from this catalog for another reason, set
   answerable=false and explain in Korean what is missing. When the data is there but
   these fields cannot say the calculation, name its shape in `unsupported` in a few
@@ -392,7 +398,10 @@ def to_spec(
         spec, error = failed
         if spec is None:
             # The answer did not hold a QuerySpec at all.
-            messages.append({"role": "assistant", "content": [{"text": error}]})
+            # Its turn as it answered; never an empty block (Bedrock refuses one).
+            messages.append(
+                {"role": "assistant", "content": [{"text": error.strip() or "(빈 답)"}]}
+            )
             retry = (
                 "이 답은 QuerySpec 형식이 아니었습니다. record_query 도구의 입력으로 "
                 "QuerySpec의 필드(answerable부터)를 그대로 채워 다시 답하세요."
@@ -425,4 +434,7 @@ def to_spec(
         return QuerySpec.model_validate(answer, context=MODEL), tokens
     except ValidationError as error:
         raw = json.dumps(tool["input"], ensure_ascii=False, default=str)[:4000]
-        raise IntentError(f"해석 결과가 형식에 맞지 않습니다: {error}", raw=raw) from error
+        # Which fields, never the values the model wrote in them (its raw output).
+        fields = sorted({".".join(str(p) for p in e["loc"]) or "(전체)" for e in error.errors()})
+        said = f"해석 결과가 형식에 맞지 않습니다(필드: {', '.join(fields[:5])})."
+        raise IntentError(said, raw=raw) from error

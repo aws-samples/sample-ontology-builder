@@ -179,6 +179,7 @@ READINGS = {
     "rows_in_self_dropped": "rows_in on the counted table itself is dropped (NULL keys kept)",
     "period_on_every_date": "H2 two dates: the period is put on both date columns",
     "ma_counts_calendar": "a moving average of n calendar buckets, covered or not (F2)",
+    "spine_fill_only": "(before 2026-09-30) a time bucket's empty buckets only with fill",
     "missing_as_zero": "missing data shown as 0 (a snapshot bucket with no day, past the newest)",
     "sql_empty_timed": "F2 off the calendar: a time bucket of no rows of a figure is SQL's NULL",
     "sql_empty_untimed": "(definition) a group of no time / a total of no rows: SQL's NULL, not F2",
