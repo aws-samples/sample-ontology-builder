@@ -26,7 +26,7 @@ import json
 import re
 from typing import Any
 
-from knoria_core.knowledge.labels import alike_groups, name_words, table_families, table_labels
+from knoria_core.knowledge.labels import alike_groups, name_words, note_names, table_families
 from knoria_core.knowledge.model import KnowledgeSnapshot, TermRef
 from knoria_core.query.notes import Note, note
 from knoria_core.query.spec import Clarification, Option, QuerySpec
@@ -136,7 +136,7 @@ def alike_tables(
     words = (question or "").lower()
     termed = _termed(snapshot, spec)
     defaults = _defaults(snapshot)
-    shown = table_labels(snapshot)
+    shown = note_names(snapshot)
     said: list[Note] = []
     for table_id in _read(snapshot, spec):
         group = groups.get(table_id)
@@ -210,7 +210,7 @@ def family_choice(
     words = (question or "").lower()
     termed = _termed(snapshot, spec)
     defaults = _defaults(snapshot)
-    shown = table_labels(snapshot)
+    shown = note_names(snapshot)
     for table_id in _read(snapshot, spec):
         family = families.get(table_id)
         if family is None:
@@ -261,7 +261,7 @@ def family_gate(
         if ref.table
     }
     defaults = _defaults(snapshot)
-    shown = table_labels(snapshot)
+    shown = note_names(snapshot)
     said: Note | None = None
     for table_id in sorted(tables):
         family = families.get(table_id)

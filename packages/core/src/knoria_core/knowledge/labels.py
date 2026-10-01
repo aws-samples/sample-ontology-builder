@@ -97,6 +97,26 @@ def table_labels(snapshot: KnowledgeSnapshot) -> dict[str, str]:
     return shown
 
 
+# A label that reads as a sentence (an analysis that wrote a table's description as its
+# label) names nothing: where a note or an option names a table, its name stands in.
+NAME_LENGTH = 40
+
+
+def _a_name(label: str) -> bool:
+    return (
+        bool(label.strip())
+        and len(label.strip()) <= NAME_LENGTH
+        and not re.search(r"[.。]|다\s*$", label.strip())
+    )
+
+
+def note_names(snapshot: KnowledgeSnapshot) -> dict[str, str]:
+    """Table id -> how a note or an asked-back option names it: table_labels' form, with
+    a label that is no name (a sentence, over NAME_LENGTH) replaced by the table's name."""
+    shown = table_labels(snapshot)
+    return {t.id: shown[t.id] if _a_name(t.label or t.name) else t.name for t in snapshot.tables}
+
+
 def label_collisions(tables: Iterable[TableKnowledge]) -> list[list[str]]:
     """The ids of each group of tables sharing a label, sorted."""
     return sorted(sorted(t.id for t in group) for group in label_groups(tables))
