@@ -343,7 +343,8 @@ test('an answer come in is said once to a screen reader, in a page with one main
 }) => {
   await projectWith(
     page,
-    answered({ spec: null, engine: 'direct', columns: ['value'], rows: [['1']] }),
+    // Two rows: one would be said as its figure, with no table to scroll.
+    answered({ spec: null, engine: 'direct', columns: ['value'], rows: [['1'], ['2']] }),
   );
   await expect(page.getByRole('main')).toHaveCount(1);
   await expect(page.locator('.question-thread')).not.toHaveAttribute('aria-live');
