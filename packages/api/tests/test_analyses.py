@@ -228,3 +228,25 @@ def test_the_movement_queries_have_a_cap_of_their_own_a_share_of_the_budget(
     assert stages["profile"] >= latest["budget_bytes"] and stages["semantics"] == 7
     assert latest["scanned_bytes"] == sum(stages.values())
     assert [r["outcome"] for r in latest["semantics"]] == ["measured"]
+
+
+def test_tables_still_sharing_a_label_in_the_version_published_are_named_on_the_run(
+    client, source, as_user, monkeypatch
+):
+    from knoria_api import analysis
+
+    # The two tables the fake interprets are labelled apart: none named.
+    assert analyses(client, source, as_user).json()["analyses"][0]["label_collisions"] == []
+    seen = []
+
+    def collisions(tables):
+        seen.append(sorted(t.id for t in tables))
+        return [["game_dw.sales_txn", "game_dw.user_mst"]]
+
+    monkeypatch.setattr(analysis, "label_collisions", collisions)
+    base = f"/projects/{source['project_id']}/sources/{source['id']}/analyses"
+    client.post(base, headers=as_user("alice"))
+    latest = analyses(client, source, as_user).json()["analyses"][0]
+    # Read from what was published (every table of the knowledge), named as the run's.
+    assert seen == [["game_dw.sales_txn", "game_dw.user_mst"]]
+    assert latest["label_collisions"] == [["game_dw.sales_txn", "game_dw.user_mst"]]

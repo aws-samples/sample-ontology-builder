@@ -76,6 +76,9 @@ class AnalysisRun(BaseModel):
     # What that measurement may scan (semantics_budget_share of budget_bytes); what it
     # scanned is scanned_by_stage["semantics"].
     semantics_budget_bytes: int | None = None
+    # Groups of table ids sharing one label in the version published (knowledge.labels):
+    # nothing structural told them apart, or another source's table has it.
+    label_collisions: list[list[str]] = []
     # Its knowledge is published as a candidate, not made active (knowledge_store).
     candidate: bool = False
     started_at: datetime

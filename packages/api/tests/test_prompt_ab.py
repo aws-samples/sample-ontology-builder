@@ -429,11 +429,26 @@ def test_a_run_that_reaches_its_cost_ceiling_stops_saying_so_not_as_bad_answers(
         prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES, None, 2, None
     )
 
-    runs = prompt_ab.measure(inputs, ["intent"], 1, "m", 1, max_usd=0.0001)
+    runs, spent = prompt_ab.measure(inputs, ["intent"], 1, "m", 1, max_usd=0.0001)
 
-    assert Model.calls == 0
+    assert Model.calls == 0 and spent == 0
     assert runs and all(r.get("unasked") for r in runs)
     assert not any(r.get("invalid") for r in runs)
+
+
+def test_what_a_measurement_spent_is_counted_from_each_answer_s_usage(monkeypatch):
+    usage = {"inputTokens": 1000, "cacheWriteInputTokens": 2000, "outputTokens": 100}
+    answer = _tool({"answerable": False, "reason": "모름"}) | {"usage": usage}
+    monkeypatch.setattr(
+        prompt_ab, "_client", lambda workers: type("M", (), {"converse": lambda *_, **__: answer})()
+    )
+    inputs = prompt_ab.load_inputs(
+        prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES, None, 2, None
+    )
+    runs, spent = prompt_ab.measure(inputs, ["intent"], 1, "m", 1, max_usd=5)
+    assert len(runs) == 2
+    # Two answers, each 1000 input, 2000 written to the cache and 100 output tokens.
+    assert spent == pytest.approx(2 * (1000 * 3.0 + 2000 * 3.75 + 100 * 15.0) / 1_000_000)
 
 
 def test_an_intent_answer_split_in_parts_is_counted_as_a_split_not_a_refusal():
