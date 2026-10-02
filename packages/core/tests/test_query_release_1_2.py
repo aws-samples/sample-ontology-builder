@@ -736,9 +736,11 @@ def test_the_direct_path_is_told_which_partitions_a_period_of_an_event_table_rea
     )
     [entry] = catalog(snapshot([keyed]))["tables"]
     assert "values" not in next(c for c in entry["columns"] if c["name"] == "load_day")
-    # A snapshot keeps its rule (the newest partition) and says no partition range.
-    assert "partition" not in entries["s.users"]
-    assert "`partition`" in SYSTEM
+    # A snapshot says its partition range too, and its rules pin no day: an earlier day
+    # of it is the question's to read (its newest is the default the prompt states).
+    assert entries["s.users"]["partition"] == {"key": "day", "newest": "2026-07-29"}
+    assert not any("2026-07-29" in r for r in entries["s.users"].get("rules", []))
+    assert "`partition`" in SYSTEM and "never added up across partitions" in SYSTEM
 
 
 def _lagged(min_days: int, max_days: int):
