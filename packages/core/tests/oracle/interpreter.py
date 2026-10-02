@@ -33,7 +33,15 @@ from knoria_core.knowledge.model import (
     MetricKnowledge,
     TableKnowledge,
 )
-from knoria_core.query.spec import Condition, Dimension, Measure, QuerySpec, RowsIn
+from knoria_core.query.spec import (
+    ColumnRef,
+    Condition,
+    Dimension,
+    Measure,
+    Period,
+    QuerySpec,
+    RowsIn,
+)
 
 # ======================================================================================
 # DEFINITIONS: what the doc and spec.py leave open, chosen once and only here.
@@ -1595,6 +1603,56 @@ def interpret(
     return answer
 
 
+def _snapshot_day(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
+    """D4a (decided 2026-10-02): a dated snapshot's day written as a condition on its
+    partition key (= one day, between two) in a question of no period is the figures' day:
+    those partitions are read, never ANDed with the newest one D4 reads otherwise. A
+    figure's own such condition is the day only when every figure has it; a list of days,
+    one alongside a period, or one for some figures: no day the definitions can read."""
+
+    def keyed(c) -> bool:
+        t = next((x for x in snapshot.tables if x.id == c.table), None)
+        return (
+            t is not None
+            and t.role == "snapshot"
+            and bool(t.temporal_partition_keys)
+            and c.column == t.temporal_partition_keys[0]
+        )
+
+    asked = [c for c in spec.filters if keyed(c)]
+    own = [[c for c in m.filters if keyed(c)] for m in spec.measures]
+    if not asked and not any(own):
+        return spec
+    if spec.period is not None:
+        raise Undefined("snapshot.day_condition", "a snapshot's day beside a period")
+    if any(own):
+        if not all(own) or len({repr(sorted(c.model_dump_json() for c in o)) for o in own}) > 1:
+            raise Undefined("snapshot.day_condition", "a snapshot's day for some figures")
+        asked = asked + own[0]
+    if len(asked) != 1:
+        raise Undefined("snapshot.day_condition", "several snapshot days")
+    c = asked[0]
+    values = c.value if isinstance(c.value, list) else [c.value]
+    days = [day(v) for v in values]
+    one = c.op in ("=", "in") and len(days) == 1
+    span = c.op == "between" and len(days) == 2 and None not in days and days[0] <= days[1]
+    if None in days or not (one or span):
+        raise Undefined("snapshot.day_condition", f"{c.op} of {len(days)} values")
+    start, end = days[0], days[-1]
+    return spec.model_copy(
+        update={
+            "filters": [f for f in spec.filters if f != c],
+            "measures": [
+                m.model_copy(update={"filters": [f for f in m.filters if f != c]})
+                for m in spec.measures
+            ],
+            "period": Period(
+                start=start, end=end, column=ColumnRef(table=c.table, column=c.column)
+            ),
+        }
+    )
+
+
 def _interpret(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
@@ -1605,6 +1663,8 @@ def _interpret(
     _refuse_empty_lists(spec)
     _refuse_derived_fields(spec)
     _refuse_windows_of_no_rows(spec)
+    spec = _snapshot_day(snapshot, spec)
+    _refuse_contradictions(spec)
     data = Data(snapshot, rows, readings)
     period = None
     if spec.period is not None:
@@ -1840,6 +1900,31 @@ def spec_conditions(spec: QuerySpec) -> Iterable[Condition]:
     if spec.funnel:
         for st in spec.funnel.steps:
             yield from st.filters
+
+
+def _refuse_contradictions(spec: QuerySpec) -> None:
+    """(decided 2026-10-02) A question that requires one column to equal two values, by
+    two of its conditions or by one of its conditions and a figure's own: no row meets it,
+    and its figures would be 0 for no reason the question gave. Refused."""
+
+    def equals(conditions: list[Condition]) -> dict[tuple[str, str], set[str]]:
+        found: dict[tuple[str, str], set[str]] = {}
+        for c in conditions:
+            if c.op == "=" or (c.op == "in" and isinstance(c.value, list) and len(c.value) == 1):
+                value = c.value[0] if isinstance(c.value, list) else c.value
+                said = day(value)
+                found.setdefault((c.table, c.column), set()).add(
+                    said.isoformat() if said else str(value)
+                )
+        return found
+
+    asked = equals(spec.filters)
+    if any(len(v) > 1 for v in asked.values()):
+        raise Undefined("sql.contradiction", "two values of one column asked")
+    for m in spec.measures:
+        for column, values in equals(m.filters).items():
+            if column in asked and not values <= asked[column]:
+                raise Undefined("sql.contradiction", f"{m.label}: another value of {column}")
 
 
 def _refuse_empty_lists(spec: QuerySpec) -> None:

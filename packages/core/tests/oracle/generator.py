@@ -1729,3 +1729,35 @@ def two_subjects_example(c: Chooser, choice: str | None = None) -> Example:
     if c.chance(0.5):
         spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
     return Example(w, QuerySpec(answerable=True, **spec), feats)
+
+
+def snapshot_day_example(c: Chooser) -> Example:
+    """A daily snapshot's day written as a condition on its key (D4a, customer adv-008):
+    one day or a range, on the question or on its figure, beside a breakdown or none; or
+    a list of days, a day beside a period, a day for one figure of two (refused)."""
+    w = world(c)
+    days = sorted({r[0] for r in w.rows[DAILY]}) or ["2026-07-01"]
+    on = c.pick(["one", "range", "list", "beside_period", "one_figure"])
+    if on == "range":
+        cond = Condition(table=DAILY, column="base_dt", op="between", value=[days[0], days[-1]])
+    elif on == "list":
+        cond = Condition(table=DAILY, column="base_dt", op="in", value=[*days[:2], "2026-06-30"])
+    else:
+        cond = Condition(table=DAILY, column="base_dt", op="=", value=c.pick(days))
+    aggregation, column = c.pick(
+        [("count", None), ("count_distinct", "player_id"), ("sum", "level")]
+    )
+    counted = Measure(table=DAILY, aggregation=aggregation, column=column, label="n")
+    spec: dict[str, Any] = {"measures": [counted]}
+    if c.chance(0.5) or on == "one_figure":
+        spec["measures"] = [counted.model_copy(update={"filters": [cond]})]
+    else:
+        spec["filters"] = [cond]
+    if on == "one_figure":
+        spec["measures"].append(Measure(table=DAILY, aggregation="count", label="m"))
+    if on == "beside_period":
+        spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    if c.chance(0.4):
+        spec["dimensions"] = [Dimension(table=DAILY, column="grade", label="등급")]
+    feats = set(w.features) | {"shape.snapshot", f"snapshot_day.{on}"}
+    return Example(w, QuerySpec(answerable=True, **spec), feats)
