@@ -200,6 +200,11 @@ export default {
     form_unmeasured:
       '{{column}}の日付形式を測っていないため、YYYY-MM-DDとYYYYMMDDの両方で読みました。',
   },
+  cost: {
+    cap: '{{start}}~{{end}}を読む途中でスキャン上限に達して止まりました（{{spent}} 読込）。期間を狭めるか条件を加えて聞き直してください。',
+    cap_whole:
+      '期間なしで読む途中でスキャン上限に達して止まりました（{{spent}} 読込）。期間を決めるか条件を加えて聞き直してください。',
+  },
   answer: {
     retried: '最初の解釈が失敗したため、解釈し直しました: {{reason}}',
     retried_unreadable: '最初の解釈が形式に合わなかったため、解釈し直しました。',

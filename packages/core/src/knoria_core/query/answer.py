@@ -12,7 +12,7 @@ from typing import Any, Self
 import sqlglot
 from pydantic import BaseModel, model_validator
 
-from knoria_core.analysis.athena import QueryFailed, QueryResult
+from knoria_core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from knoria_core.documents.evidence import DocumentEvidence
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query import plan as plan_compiler
@@ -430,6 +430,13 @@ def _by_spec(
             # A query applying rules the person may not see comes with the one they may.
             checked = [compiled.checked_sql] if compiled.checked_sql else []
             rows = run_sql(compiled.base_table, compiled.sql, *checked)
+        except ScanStopped as error:
+            # Stopped by the scan cap: not a failure to read again or pass on (a later
+            # path scans as much), but the answer, said with what it read and spent.
+            if shadow:
+                shadow.run_code = "cost.cap"
+                shadow.write()
+            return _capped(result, spec, error)
         except QueryFailed as error:
             if shadow:
                 shadow.run_code = "run.failed"
@@ -606,9 +613,26 @@ _DOUBTED = (
 # would write SQL for what the knowledge does not hold.
 # A spec routed to the plan that the plan refuses (shadow.routed): a later path would
 # answer it by the reading ruled wrong, so the plan's refusal is the answer.
-_FINAL = {"not_answerable", "plan_refused"}
+_FINAL = {"not_answerable", "plan_refused", "cost.cap"}
 # A later path not started because the question's time was spent (answer's start_by).
 OUT_OF_TIME = "question.out_of_time"
+
+
+def _capped(result: Answer, spec: QuerySpec, error: ScanStopped) -> tuple[Answer, Fallthrough]:
+    """A question the workgroup's scan cap stopped: the period it read, the bytes spent,
+    and that a narrower period is the way (cost.cap; final, no later path)."""
+    spent = f"{error.scanned_bytes / 1024**3:.1f}GB"
+    period = spec.period
+    said = (
+        note("cost.cap", spent=spent, start=str(period.start), end=str(period.end))
+        if period is not None
+        else note("cost.cap_whole", spent=spent)
+    )
+    message = said.text
+    stopped = result.model_copy(
+        update={"status": "not_answerable", "message": message, "notes": [*result.notes, said]}
+    )
+    return stopped, _fell("cost.cap", message, sql=result.sql)
 
 
 def _held(first: Answer, fell: Fallthrough | None) -> tuple[Answer, Fallthrough | None]:
