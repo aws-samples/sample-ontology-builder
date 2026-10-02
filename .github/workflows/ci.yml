@@ -43,4 +43,16 @@ jobs:
           python -c "import bz2, lzma, sqlite3, ssl, ctypes, zlib; import sys; print('python', sys.version)" \
             || { echo "::error::the CI Python lacks a standard module (bz2/lzma/sqlite3/ssl/ctypes): an environment gap, not the code"; exit 1; }
       - run: mise run ci-setup
+      # Every commit of the pushed range, as the hooks read it: a commit made past them
+      # (--no-verify) turns main red here, which stops merges and deploys.
+      - name: commits pass the hooks
+        run: |
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            range="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+          elif git cat-file -e "${{ github.event.before }}^{commit}" 2>/dev/null; then
+            range="${{ github.event.before }}..${{ github.sha }}"
+          else
+            range="${{ github.sha }}~1..${{ github.sha }}"
+          fi
+          mise exec -- uv run python scripts/precommit.py --range "$range"
       - run: mise run ci
