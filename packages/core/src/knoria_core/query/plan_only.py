@@ -67,3 +67,18 @@ def _anchor_joined(spec: QuerySpec) -> bool:
 # own table only (customer eval patch_before_after, 6.1: refused 3 of 3, then answered
 # wrong by Direct); the plan reads it through the join.
 register(PlanOnly("window.anchor_joined", (), _anchor_joined))
+
+
+def _entered(spec: QuerySpec) -> bool:
+    from knoria_core.query.sticky import conditions
+
+    measures = [*spec.measures, *(spec.over.measures if spec.over else [])]
+    return any(c.reading == "entries" for c in conditions(spec)) or any(
+        m.reading == "entries" for m in measures
+    )
+
+
+# C1 (customer-012, ruled 2026-10-02): those who entered a value held on day after day
+# that day, its holders on the day before left out (query/sticky.py); phase 1 has no
+# reading of the day before.
+register(PlanOnly("entered", ("Condition.reading", "Measure.reading"), _entered))

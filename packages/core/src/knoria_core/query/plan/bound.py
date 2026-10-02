@@ -249,9 +249,14 @@ class BoundRowsIn:
     # With no period, the other table read as the question reads it: every partition when
     # the question reads it as a series (D4), else its newest.
     series: bool = False
+    # The counted table's own rows of the day before (a condition's entries,
+    # query/sticky.py): read on the question's days moved one day back, never every one.
+    day_before: bool = False
 
     @property
     def every_row(self) -> bool:
+        if self.day_before:
+            return False
         return self.within == "ever" or self.later is not None or self.span is not None
 
 

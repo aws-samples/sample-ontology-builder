@@ -233,7 +233,19 @@ def _carried(column: ColumnKnowledge, old: ColumnKnowledge | None) -> ColumnKnow
         update["proposed_exclusion"] = old.excludes_rows_when
     if update.get("proposed_exclusion", proposed) is None and applied is None:
         update |= NO_SCOPE_PROPOSAL  # no rule left to be about anyone
-    return column.model_copy(update=update | _carried_no_value(column, old))
+    return column.model_copy(
+        update=update | _carried_no_value(column, old) | _carried_dynamics(column, old)
+    )
+
+
+def _carried_dynamics(column: ColumnKnowledge, old: ColumnKnowledge) -> dict:
+    """What the version before measured of its values' dynamics, for a column this analysis
+    did not measure (semantics.measure_semantics, before the merge, reads within a budget):
+    the values it still holds."""
+    if column.value_dynamics or not old.value_dynamics:
+        return {}
+    held = set(column.values)
+    return {"value_dynamics": {v: d for v, d in old.value_dynamics.items() if v in held}}
 
 
 def _carried_no_value(column: ColumnKnowledge, old: ColumnKnowledge) -> dict:

@@ -90,6 +90,9 @@ from knoria_core.query.spec import (
     RowsIn,
     Window,
 )
+from knoria_core.query.sticky import conditions as sticky_conditions
+from knoria_core.query.sticky import problems as reading_problems
+from knoria_core.query.sticky import sticky_values
 from knoria_core.query.subjects import Untied, counted_columns, tie
 from knoria_core.query.windows import degenerate, said
 
@@ -608,7 +611,14 @@ def _measure(
         table = _table(snapshot, metric.table)
         agg, column, metric_time = metric.aggregation, metric.target_column, metric.time_column
         metric_conditions = [
-            Condition(table=table.id, column=f.column, op=f.op, value=f.value)
+            # Read by the measure's reading (query/sticky.py): its entries or its holders.
+            Condition(
+                table=table.id,
+                column=f.column,
+                op=f.op,
+                value=f.value,
+                reading=m.reading if sticky_values(snapshot, _bare(table.id, f)) else None,
+            )
             for f in metric.filters
         ]
         conditions = list(m.filters)
@@ -665,9 +675,21 @@ def _measure(
             raise ResolveError("measure.by", measure=m.label, aggregation=agg)
         by = bound_column(table, m.by)
     filters = tuple(_condition(snapshot, table.id, c) for c in conditions)
-    presences = tuple(
-        rows_in(snapshot, spec, table.id, r, f"{source}.rows_in[{j}]", reading)
-        for j, r in enumerate(m.rows_in)
+    presences = (
+        tuple(
+            rows_in(snapshot, spec, table.id, r, f"{source}.rows_in[{j}]", reading)
+            for j, r in enumerate(m.rows_in)
+        )
+        + tuple(
+            _entered(snapshot, table.id, c, f"{source}.filters[{j}]")
+            for j, c in enumerate(conditions)
+            if c.reading == "entries"
+        )
+        + tuple(
+            _entered(snapshot, table.id, c, f"{source}.metric")
+            for c in metric_conditions
+            if c.reading == "entries"
+        )
     )
     metric_filters = tuple(_condition(snapshot, table.id, c) for c in metric_conditions)
     divided = None
@@ -916,6 +938,9 @@ def resolve(
     if not spec.answerable:
         raise ResolveError("answer.unanswerable", reason=spec.reason or "답할 수 없는 질문입니다.")
     _unplanned(spec)
+    for code, values in reading_problems(snapshot, spec):
+        raise ResolveError(code, **values)
+    _entries_placed(spec)
     if spec.funnel is not None:
         return _funnel(snapshot, spec, today, question)
     if not (spec.measures or spec.dimensions):
@@ -1010,6 +1035,10 @@ def _one(
     presences = tuple(
         rows_in(snapshot, spec, base, r, f"rows_in[{i}]", reading)
         for i, r in enumerate(spec.rows_in)
+    ) + tuple(
+        _entered(snapshot, base, c, f"filters[{i}]")
+        for i, c in zip(paths, spec.filters, strict=True)
+        if c.reading == "entries"
     )
     named = frozenset(counted_columns(snapshot, spec, base))
     windows = tuple(
@@ -1076,6 +1105,49 @@ def _rules_read(
     for r in elsewhere:
         found.setdefault(r.other.id, r.rules)
     return tuple(found.items())
+
+
+def _bare(table: str, f: Any) -> Condition:
+    return Condition(table=table, column=f.column, op=f.op, value=f.value)
+
+
+def _entries_placed(spec: QuerySpec) -> None:
+    """Entries are read of the question's or a measure's own conditions (where a row is
+    counted); anywhere else (another table's rows, a window's anchor) they would be the
+    entries of rows the question does not count."""
+    placed = {id(c) for c in spec.filters} | {id(c) for m in spec.measures for c in m.filters}
+    for c in sticky_conditions(spec):
+        if c.reading == "entries" and id(c) not in placed:
+            raise ResolveError("condition.entries_where", column=c.column)
+
+
+def _entered(
+    snapshot: KnowledgeSnapshot, counted: str, c: Condition, source: SpecPath
+) -> BoundRowsIn:
+    """A condition's entries (query/sticky.py): the counted row holds the value (the
+    condition itself, kept as a filter), and the same entity's row of the day before does
+    not; the counted table's own column, followed per entity along its dated partition."""
+    table = _table(snapshot, counted)
+    key = table.temporal_partition_keys[0] if table.temporal_partition_keys else None
+    entity = [k for k in table.key_columns if k != key]
+    if c.table != counted or key is None or not entity or not table.key_verified:
+        raise ResolveError("condition.entries_where", column=c.column)
+    day = bound_column(table, key)
+    ties = tuple(bound_column(table, k) for k in entity)
+    return BoundRowsIn(
+        source=source,
+        other=bound_table(table),
+        subject=bound_table(table),
+        mine=ties,
+        theirs=ties,
+        filters=(_condition(snapshot, counted, c),),
+        rules=table_rules(snapshot, table),
+        present=False,
+        within="question",
+        time=day,
+        span=BoundSpan(day, day, -1, 0),
+        day_before=True,
+    )
 
 
 def _next_period_held(p: BoundRowsIn, period: BoundPeriod | None) -> None:

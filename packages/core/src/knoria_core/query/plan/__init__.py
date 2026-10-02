@@ -41,6 +41,7 @@ from knoria_core.query.plan.resolve import resolve
 from knoria_core.query.plan.rewrite import share_scans
 from knoria_core.query.plan.single import plan_single
 from knoria_core.query.spec import QuerySpec
+from knoria_core.query.sticky import readings_said
 from knoria_core.sqltree import render
 
 __all__ = [
@@ -178,6 +179,8 @@ def compile_plan(
     check_i12(plan, said.noted)
     said.notes.extend(n for n in [*unnamed, *ignored] if n not in said.notes)
     said.notes.extend(n for n in alike_tables(snapshot, spec, question) if n not in said.notes)
+    # Which reading of each value held on day after day was counted (query/sticky.py).
+    said.notes.extend(n for n in readings_said(snapshot, spec) if n not in said.notes)
     if scan_sizes is not None and cost.unsized:
         said.notes.append(note("scan.unsized", tables=", ".join(cost.unsized)))
     tree = describe(plan)

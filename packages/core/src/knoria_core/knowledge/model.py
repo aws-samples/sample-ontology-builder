@@ -51,6 +51,20 @@ class Persisted(BaseModel):
         return self
 
 
+class ValueDynamics(Persisted):
+    """What holding one value of a code column of a daily snapshot is, measured over its
+    newest consecutive days (knowledge/dynamics.py): of the entities holding it on a day,
+    the share that held it the day before. `sticky`: a state held on (a churned user stays
+    churned; Wilson's lower bound at least STICKY); `transition`: a day's change (a return,
+    held the one day; the upper bound at most TRANSITION); `mixed` between; `unknown`:
+    too few days, or none holding it."""
+
+    kind: Literal["sticky", "transition", "mixed", "unknown"]
+    held_share: float | None = None
+    # Consecutive day pairs with someone holding it.
+    pairs: int = 0
+
+
 class ColumnKnowledge(Persisted):
     name: str
     type: str
@@ -98,6 +112,12 @@ class ColumnKnowledge(Persisted):
     # Values seen in the profile sample, most frequent first, for a column with few of
     # them. Lets a question's words ("모바일") meet the stored values ("MOBILE").
     values: list[str] = []
+    # Each value's dynamics, measured on a daily snapshot's code column: whether holding
+    # it is a state held on or a day's change (ValueDynamics). Empty: not measured.
+    value_dynamics: dict[str, ValueDynamics] = {}
+    # Whether the column is a lifecycle (its states entered by events), as a person said
+    # it (edit.ColumnUpdate.lifecycle); None: as measured (dynamics.lifecycle).
+    lifecycle: bool | None = None
 
 
 # A column's scope proposal, settled: what a decision on its exclusion clears.

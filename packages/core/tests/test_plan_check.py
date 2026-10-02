@@ -72,10 +72,18 @@ from knoria_core.query.spec import (
 sys.path.insert(0, str(Path(__file__).parent))
 from test_join_days import BY_COUNTRY as DAYS_ASKED
 from test_join_days import MISMATCHED as DAYS_NOT_ALIKE
+from test_plan_entered import KNOWN as STICKY
+from test_plan_entered import USERS, _with_metrics, churned, metric_spec
+from test_plan_entered import spec as sticky_spec
 from test_plan_resolve import SHOP, T, _two_ways
 from test_query_semantics import column, snapshot, table
 
 JULY = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+STICKY_METRICS = _with_metrics()
+# The sticky value's table followed by no verified key (test_plan_entered.py).
+UNFOLLOWED = STICKY.model_copy(
+    update={"tables": [USERS.model_copy(update={"key_verified": False})]}
+)
 ORDERED_ON = ColumnRef(table="dw.orders", column="ordered_on")
 
 
@@ -932,6 +940,15 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
         ),
         # A join aligned by date whose days are not written alike (test_join_days.py).
         _refusal(DAYS_ASKED, DAYS_NOT_ALIKE),
+        # A value held on day after day, its reading unsaid, said of another value, or of
+        # values some of which are not sticky; entries where no entity is followed
+        # (test_plan_entered.py).
+        _refusal(sticky_spec(churned()), STICKY),
+        _refusal(sticky_spec(churned("entries", value="RETURN")), STICKY),
+        _refusal(sticky_spec(churned("entries", value=["CHURN", "ACTIVE"], op="in")), STICKY),
+        _refusal(sticky_spec(churned("entries")), UNFOLLOWED),
+        _refusal(metric_spec("dw.users.churned"), STICKY_METRICS),
+        _refusal(metric_spec("dw.users.users", "holders"), STICKY_METRICS),
     }
     refusals = {c for c in CODES if not c.startswith("bug.")}
     assert made == refusals, (refusals - made, made - refusals)
