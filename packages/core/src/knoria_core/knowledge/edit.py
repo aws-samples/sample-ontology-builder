@@ -7,11 +7,13 @@ could not run is refused before it becomes a version.
 """
 
 import re
+from collections import defaultdict
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
 from knoria_core.analysis.interpret import Aggregation, Filter
+from knoria_core.knowledge.labels import table_families
 from knoria_core.knowledge.model import (
     NO_SCOPE_PROPOSAL,
     STORED,
@@ -139,6 +141,7 @@ class TermUpdate(BaseModel):
     meaning: str | None = None
     refers: list[TermRef] | None = None
     synonyms: list[str] | None = None
+    default_scope: bool | None = None
 
 
 class TermRemove(BaseModel):
@@ -350,6 +353,40 @@ def _no_value_decision(column: ColumnKnowledge, change: ColumnUpdate) -> dict:
     return update
 
 
+def default_scope_problems(snapshot: KnowledgeSnapshot) -> list[str]:
+    """What is wrong with the knowledge's default scopes (TermKnowledge.default_scope):
+    one naming no table of a family, a family with more than one. Read from the tables'
+    structure (labels.table_families), as the answer reads them."""
+    families = {
+        t.id: tuple(sorted(m.id for m in f)) for f in table_families(snapshot.tables) for t in f
+    }
+    problems, claimed = [], defaultdict(list)
+    for term in snapshot.terms:
+        if not term.default_scope:
+            continue
+        reached = {families[r.table] for r in term.refers if r.table in families}
+        if len(reached) != 1 or len([r for r in term.refers if r.table]) != 1:
+            problems.append(
+                f"[term.default_scope_no_family] {term.term}: 기본 범위는 같은 구조의 "
+                "테이블 묶음 중 테이블 하나를 가리켜야 합니다."
+            )
+            continue
+        claimed[reached.pop()].append(term.term)
+    for family, terms in sorted(claimed.items()):
+        if len(terms) > 1:
+            problems.append(
+                f"[term.default_scope_taken] {', '.join(sorted(terms))}: "
+                f"같은 묶음({', '.join(family)})의 기본 범위는 하나만 둘 수 있습니다."
+            )
+    return problems
+
+
+def _one_default(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
+    if problems := default_scope_problems(snapshot):
+        raise EditError(" ".join(problems))
+    return snapshot
+
+
 def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
     match change:
         case TableUpdate():
@@ -486,15 +523,19 @@ def apply_change(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapsh
             )
         case TermAdd():
             others = [t for t in snapshot.terms if t.term.casefold() != change.term.term.casefold()]
-            return snapshot.model_copy(update={"terms": [*others, change.term]})
+            return _one_default(snapshot.model_copy(update={"terms": [*others, change.term]}))
         case TermUpdate():
             terms = [t for t in snapshot.terms if t.term == change.term]
             if not terms:
                 raise EditError(f"없는 용어 {change.term}")
             fields = change.model_dump(exclude={"kind", "term"}, exclude_none=True)
             edited = terms[0].model_validate(terms[0].model_dump() | fields, context=STORED)
-            return snapshot.model_copy(
-                update={"terms": [edited if t.term == change.term else t for t in snapshot.terms]}
+            return _one_default(
+                snapshot.model_copy(
+                    update={
+                        "terms": [edited if t.term == change.term else t for t in snapshot.terms]
+                    }
+                )
             )
         case TermRemove():
             if not any(t.term == change.term for t in snapshot.terms):
