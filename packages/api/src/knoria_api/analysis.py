@@ -62,6 +62,7 @@ from knoria_core.knowledge.discriminator import measure_scope_values
 from knoria_core.knowledge.edit import replay
 from knoria_core.knowledge.labels import label_collisions
 from knoria_core.knowledge.merge import replace_source
+from knoria_core.knowledge.row_identity import measure_row_identities
 from knoria_core.knowledge.semantics import measure_semantics, propose_labels
 from knoria_core.knowledge.verify import (
     carry_unverified,
@@ -526,6 +527,15 @@ class Pipeline:
         )
         # A family member reads the code sets keyed by its own scope value (code_sets.py).
         fresh = by_scope(fresh)
+        # Who a row is where its identifier holds its no-value marker by group (a game keyed
+        # by another identifier), from what the scope values left (row_identity.py).
+        left -= sum(s.scanned_bytes or 0 for s in scopes)
+        fresh, identities = measure_row_identities(
+            fresh,
+            profiles,
+            lambda cap: every_row(self.query_factory(source, measuring, cap)),
+            left,
+        )
         fresh = verify_identities(verify_exclusions(fresh, query), query)
         # A table this run failed keeps what the active version knew of it: one timed-out
         # profile must not take a table's labels, keys and joins out of the knowledge.
@@ -597,6 +607,7 @@ class Pipeline:
                     "failed_tables": failed,
                     "semantics": movements,
                     "scopes": scopes,
+                    "row_identities": identities,
                     "semantics_budget_bytes": semantics_budget,
                     # Tables still sharing a label in what was published: shown apart by
                     # their names, theirs to relabel (labels.py).

@@ -1,0 +1,144 @@
+"""Who a row is where its identifier holds its no-value marker by group (knowledge/
+row_identity.py), measured from the marker's share of each group's rows and the other
+identifier of the same thing being filled there; a person's word outlives a re-analysis."""
+
+import sys
+from pathlib import Path
+
+import pytest
+
+from knoria_core.analysis.athena import QueryResult, ScanStopped
+from knoria_core.analysis.profile import ColumnProfile, TableProfile, ValueCount
+from knoria_core.knowledge.edit import (
+    EditError,
+    RowIdentityAdd,
+    RowIdentityRemove,
+    recorded,
+    replay,
+)
+from knoria_core.knowledge.model import ColumnKnowledge, Concept, RowIdentity, TableKnowledge
+from knoria_core.knowledge.row_identity import (
+    measure_row_identities,
+    read_row_identities,
+    row_identity_of,
+    row_identity_query,
+)
+
+GAMES = ["A", "B", "C"]
+
+
+def column(name, marker=None, partition=False):
+    return ColumnKnowledge(
+        name=name, type="string", role="identifier", proposed_no_value_marker=marker,
+        partition_key=partition,
+    )  # fmt: skip
+
+
+SALES = TableKnowledge(
+    id="dw.sales", source_id="s", database="dw", name="sales", role="event",
+    columns=[
+        column("base_dt", partition=True), column("game"), column("user_id", marker="_"),
+        column("member_no"), column("amount"),
+    ],
+    temporal_partition_keys=["base_dt"], latest_partition={"base_dt": "2026-07-29"},
+)  # fmt: skip
+
+
+def profile(games=GAMES):
+    def of(name, values):
+        return ColumnProfile(
+            name=name, type="string", non_null=100, distinct=len(values), values_complete=True,
+            values=[ValueCount(value=v, count=1) for v in values],
+        )  # fmt: skip
+
+    many = [f"m{i}" for i in range(40)]
+    return TableProfile(
+        database="dw", table="sales", status="profiled",
+        columns=[of("game", games), of("user_id", ["_", *many]), of("member_no", many)],
+    )  # fmt: skip
+
+
+def knowing(*tables):
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_query_semantics import snapshot
+
+    person = Concept(
+        name="user", label="유저", identifiers=["dw.sales.user_id", "dw.sales.member_no"]
+    )
+    return snapshot(list(tables or [SALES])).model_copy(update={"concepts": [person]})
+
+
+def answer(rows):
+    """The query's answer: grouping, group, rows, marker rows, those with member_no."""
+    columns = ["grouping", "grp", "rows", "m:user_id", "f:user_id:member_no"]
+    return QueryResult(columns, [[g, v, *map(str, n)] for g, v, *n in rows], 0)
+
+
+def test_one_query_counts_the_marker_by_every_few_valued_column_and_the_other_id_with_it():
+    sql = row_identity_query(knowing(), SALES, profile())
+    assert sql is not None and sql.count("UNION ALL") == 0  # one grouping column: game
+    assert 'count_if("user_id" = \'_\' AND "member_no" IS NOT NULL)' in sql
+    assert "\"base_dt\" = '2026-07-29'" in sql
+    # A column of few values is a group, never who a row is.
+    assert row_identity_query(knowing(), SALES, profile(games=[])) is None
+
+
+def test_the_marker_holding_a_group_with_the_other_id_filled_is_who_its_rows_are():
+    groups, found = read_row_identities(
+        answer([("game", "A", 500, 0, 0), ("game", "B", 400, 400, 400), ("game", "C", 300, 1, 1)])
+    )
+    assert groups == {"user_id": {"game": ["B"]}}
+    assert found == [
+        RowIdentity(column="user_id", marker="", instead="member_no", groups={"game": ["B"]})
+    ]
+    # The other id empty there too: the rows say no one, nothing is read instead.
+    _, none = read_row_identities(answer([("game", "B", 400, 400, 10)]))
+    assert none == []
+    # A marker on a few rows of a group holds none.
+    held, _ = read_row_identities(answer([("game", "B", 400, 300, 300)]))
+    assert held == {}
+
+
+def test_measured_within_the_budget_and_kept_on_the_table_its_marker_said():
+    known = knowing()
+
+    def within(cap):
+        def query(sql):
+            return answer([("game", "A", 500, 0, 0), ("game", "B", 400, 400, 400)])
+
+        return query
+
+    measured, reads = measure_row_identities(known, {SALES.id: profile()}, within, 10**9)
+    [table] = measured.tables
+    assert row_identity_of(table, "user_id") == RowIdentity(
+        column="user_id", marker="_", instead="member_no", groups={"game": ["B"]}
+    )
+    assert next(c for c in table.columns if c.name == "user_id").no_value_groups == {"game": ["B"]}
+    assert [r.outcome for r in reads] == ["measured"]
+
+    def stopped(cap):
+        def query(sql):
+            raise ScanStopped("past its cap", 70)
+
+        return query
+
+    measured, reads = measure_row_identities(known, {SALES.id: profile()}, stopped, 10**9)
+    assert measured.tables[0].row_identities == []
+    assert [(r.outcome, r.scanned_bytes) for r in reads] == [("row_identity.failed", 70)]
+    _, reads = measure_row_identities(known, {SALES.id: profile()}, within, 0)
+    assert [r.outcome for r in reads] == ["row_identity.over_budget"]
+
+
+def test_a_person_adds_or_removes_who_a_row_is_and_a_reanalysis_keeps_it():
+    said = RowIdentityAdd(table="dw.sales", column="user_id", marker="0", instead="member_no")
+    edited = recorded(knowing(), [said])
+    fresh = knowing()  # measured nothing (a digit marker is not found)
+    merged, skipped = replay(fresh.model_copy(update={"edits": edited.edits}))
+    assert skipped == []
+    assert row_identity_of(merged.table("dw.sales"), "user_id") == RowIdentity(
+        column="user_id", marker="0", instead="member_no"
+    )
+    removed = recorded(merged, [RowIdentityRemove(table="dw.sales", column="user_id")])
+    assert row_identity_of(removed.table("dw.sales"), "user_id") is None
+    with pytest.raises(EditError):
+        recorded(knowing(), [said.model_copy(update={"instead": "user_id"})])

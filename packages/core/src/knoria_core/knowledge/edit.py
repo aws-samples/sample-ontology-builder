@@ -23,6 +23,7 @@ from knoria_core.knowledge.model import (
     MetricComputation,
     MetricKnowledge,
     RelationType,
+    RowIdentity,
     TableKnowledge,
     TermKnowledge,
     TermRef,
@@ -218,6 +219,24 @@ class CodeSetAttach(BaseModel):
     column: str = Field(description="database.table.column")
 
 
+class RowIdentityAdd(BaseModel):
+    """Who a row of the table is where `column` holds `marker`: `instead` (another
+    identifier of the same thing), a person's word over what an analysis measured
+    (knowledge/row_identity.py): a marker made of digits is found by no analysis."""
+
+    kind: Literal["row_identity.add"] = "row_identity.add"
+    table: str
+    column: str
+    marker: str
+    instead: str
+
+
+class RowIdentityRemove(BaseModel):
+    kind: Literal["row_identity.remove"] = "row_identity.remove"
+    table: str
+    column: str
+
+
 class CodeSetDetach(BaseModel):
     kind: Literal["code_set.detach"] = "code_set.detach"
     code_set: str
@@ -247,7 +266,9 @@ Change = Annotated[
     | RelationTypeAdd
     | RelationTypeRemove
     | CodeSetAttach
-    | CodeSetDetach,
+    | CodeSetDetach
+    | RowIdentityAdd
+    | RowIdentityRemove,
     Field(discriminator="kind"),
 ]
 
@@ -583,6 +604,19 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
                     }
                 )
             )
+        case RowIdentityAdd() | RowIdentityRemove():
+            table = _table(snapshot, change.table)
+            _column(snapshot, table.id, change.column)
+            kept = [r for r in table.row_identities if r.column != change.column]
+            if isinstance(change, RowIdentityAdd):
+                _column(snapshot, table.id, change.instead)
+                if change.instead == change.column:
+                    raise EditError(f"{change.column}: 대신할 컬럼은 다른 컬럼이어야 합니다")
+                said = RowIdentity(
+                    column=change.column, marker=change.marker, instead=change.instead
+                )
+                kept.append(said)
+            return _with_table(snapshot, table.model_copy(update={"row_identities": kept}))
         case CodeSetAttach() | CodeSetDetach():
             code_set = next((c for c in snapshot.code_sets if c.id == change.code_set), None)
             if code_set is None:
@@ -716,6 +750,8 @@ _REPLAYED = {
     "concept.unbind",
     "code_set.attach",
     "code_set.detach",
+    "row_identity.add",
+    "row_identity.remove",
 }
 
 
