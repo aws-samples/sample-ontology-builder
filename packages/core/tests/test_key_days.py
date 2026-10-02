@@ -1,8 +1,10 @@
-"""A daily snapshot's day written as a condition on its key is the figures' day (D4a, e5
+"""A dated partition key's day written as a condition is the figures' day (D4a, e5
 2026-10-02; customer adv-008): read as the period on the key, never ANDed with the newest
-partition. ANDed, a day before the newest returned 0 with no word. Both compilers read it
-through query/snapshot_days.py; a key condition no period can say is refused, coded. And
-no query whose select requires one column to equal two values is run (contradiction.py)."""
+partition. ANDed, a day before the newest returned 0 with no word, of a daily snapshot or
+of an event table alike. Both compilers read it through query/key_days.py; a key condition
+no period can say is refused, coded. A question requiring one column to equal two values
+is refused before any SQL (contradiction.in_spec), and no SQL a compiler writes requires
+it (I17, contradiction.contradiction)."""
 
 import sys
 from datetime import date
@@ -69,12 +71,6 @@ def test_a_question_s_day_or_range_on_the_key_is_its_period():
     [
         # A list of days: no period says it.
         QuerySpec(answerable=True, measures=[counted(on_key("in", [DAYS[0], "2026-06-30"]))]),
-        # A day beside the question's period.
-        QuerySpec(
-            answerable=True,
-            measures=[counted(on_key("=", BEFORE_NEWEST))],
-            period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
-        ),
         # A day for one figure of two: it would be the other's too.
         QuerySpec(
             answerable=True,
@@ -83,11 +79,54 @@ def test_a_question_s_day_or_range_on_the_key_is_its_period():
     ],
 )
 def test_a_key_condition_no_period_can_say_is_refused_by_both_coded(spec):
-    with pytest.raises(CompileError, match=r"^\[snapshot\.day_condition\]"):
+    with pytest.raises(CompileError, match=r"^\[period\.key_condition\]"):
         compile_spec(SNAPSHOT, spec)
     with pytest.raises(Unsupported) as refused:
         compile_plan(SNAPSHOT, spec, today_is=TODAY)
-    assert refused.value.code == "snapshot.day_condition"
+    assert refused.value.code == "period.key_condition"
+
+
+def test_a_snapshot_s_day_beside_a_period_is_refused_by_both():
+    # D5 reads one day of the period; a day condition beside it would meet that day.
+    spec = QuerySpec(
+        answerable=True,
+        measures=[counted(on_key("=", BEFORE_NEWEST))],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+    )
+    for compiler in ("phase1", "plan"):
+        assert differ(SNAPSHOT, spec, ROWS, compiler).kind == "refused_both"
+
+
+def test_an_event_table_s_partition_key_day_is_its_period_too():
+    # The oracle's draw 7183: payments of a day not the newest, the key partitioning them.
+    w = world(RandomChooser(0))
+    pay = next(t for t in w.snapshot.tables if t.id == "o.pay")
+    keyed = pay.model_copy(
+        update={
+            "temporal_partition_keys": ["paid_on"],
+            "latest_partition": {"paid_on": "2026-08-03"},
+            "columns": [
+                c.model_copy(update={"partition_key": True}) if c.name == "paid_on" else c
+                for c in pay.columns
+            ],
+        }
+    )
+    snapshot = w.snapshot.model_copy(
+        update={"tables": [keyed if t.id == "o.pay" else t for t in w.snapshot.tables]}
+    )
+    days = sorted({r[0] for r in w.rows["o.pay"]})
+    day = next(d for d in days if str(d) != "2026-08-03")
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="o.pay", aggregation="count", label="n")],
+        filters=[Condition(table="o.pay", column="paid_on", op="=", value=str(day))],
+    )
+    want = sum(1 for r in w.rows["o.pay"] if str(r[0]) == str(day))
+    assert want > 0
+    assert [r.values for r in interpret(snapshot, spec, w.rows).rows] == [(want,)]
+    for compiler in ("phase1", "plan"):
+        out = differ(snapshot, spec, w.rows, compiler)
+        assert out.kind == "match", (compiler, out.kind, out.detail)
 
 
 def test_a_select_requiring_one_column_to_be_two_values_is_never_run():
@@ -104,8 +143,8 @@ def test_a_select_requiring_one_column_to_be_two_values_is_never_run():
     with pytest.raises(PlanBug) as bug:
         check_i17(pinned)
     assert bug.value.code == "bug.contradiction"
-    # The question's condition and a figure's own on one column, two values: refused by
-    # phase 1 and the interpreter alike, never answered 0.
+    # The question's condition and a figure's own on one column, two values; or `in` one
+    # value beside `=` another: refused by both compilers and the interpreter alike.
     both = QuerySpec(
         answerable=True,
         measures=[
@@ -118,4 +157,16 @@ def test_a_select_requiring_one_column_to_be_two_values_is_never_run():
         ],
         filters=[Condition(table="o.pay", column="platform", op="=", value="ios")],
     )
-    assert differ(SNAPSHOT, both, ROWS, "phase1").kind == "refused_both"
+    for compiler in ("phase1", "plan"):
+        assert differ(SNAPSHOT, both, ROWS, compiler).kind == "refused_both"
+    listed = both.model_copy(
+        update={
+            "measures": [Measure(table="o.pay", aggregation="count", label="n")],
+            "filters": [
+                Condition(table="o.pay", column="platform", op="in", value=["ios"]),
+                Condition(table="o.pay", column="platform", op="=", value="aos"),
+            ],
+        }
+    )
+    for compiler in ("phase1", "plan"):
+        assert differ(SNAPSHOT, listed, ROWS, compiler).kind == "refused_both"

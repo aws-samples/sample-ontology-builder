@@ -662,7 +662,17 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
     condition = lambda op, value, col="amt": Condition(table=orders, column=col, op=op, value=value)  # noqa: E731
     made = {
         _refusal(QuerySpec(answerable=False, reason="모름")),
-        # A snapshot's day as a list of days: no period says it (snapshot_days).
+        # One column asked to be two values (contradiction.in_spec).
+        _refusal(
+            spec(
+                measures=[amount()],
+                filters=[
+                    Condition(table="dw.orders", column="status", op="=", value="OK"),
+                    Condition(table="dw.orders", column="status", op="=", value="CANCEL"),
+                ],
+            )
+        ),
+        # A partition key's days as a list: no period says it (key_days).
         _refusal(
             spec(
                 measures=[Measure(table="dw.daily", aggregation="count", label="x")],

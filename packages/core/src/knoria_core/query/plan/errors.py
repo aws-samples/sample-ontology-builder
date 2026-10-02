@@ -173,8 +173,10 @@ _KO = {
     "fill.no_time": "{dimension}: 빈 기간 채우기(fill)는 시간 단위로 나눈 기준에만 씁니다.",
     # unsupported
     "plan.unplanned": "{field}: 이 모양은 새 컴파일러가 아직 계산하지 않습니다.",
-    # A dated snapshot's key fixed by a condition no period can say (query/snapshot_days).
-    "snapshot.day_condition": "{said}",
+    # A dated partition key fixed by a condition no period can say (query/key_days).
+    "period.key_condition": "{said}",
+    # A question requiring one column to equal two values (query/contradiction.in_spec).
+    "spec.contradiction": "{column}이(가) 서로 다른 두 값이기를 질문이 동시에 요구합니다.",
     "across.unreachable": (
         "{table}의 수치를 {what}(으)로 나누거나 거를 방법이 없습니다: 이어지는 조인도, 같은 값을 "
         "가진 컬럼도 없습니다."
