@@ -251,6 +251,8 @@ def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
         # in a report kept before the options were stored (likely right, not checked).
         "clarify_matched": report.clarify_matched,
         "clarify_unverified": report.clarify_unverified,
+        # Split where the gold is one question: wrong, counted apart.
+        "false_splits": report.false_splits,
         "gold_reruns": report.gold_reruns,
         "gold_by": report.gold_by,
         "scanned_bytes": report.scanned_bytes,
