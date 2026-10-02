@@ -30,11 +30,12 @@ from rdflib.plugins.sparql import prepareQuery
 from rdflib.plugins.sparql.parserutils import CompValue
 
 from knoria_core.bedrock import tokens_of
+from knoria_core.knowledge.counted import counted_entity
 from knoria_core.knowledge.labels import table_labels
 from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.ontop_rows import TableAsk, mapped_joins, mapped_tables, via_joins
 from knoria_core.knowledge.rdf import column_property, join_property, table_class
-from knoria_core.knowledge.semantics import COVERED, PER_BUCKET, READING, catalog_counts
+from knoria_core.knowledge.semantics import COUNTED, COVERED, PER_BUCKET, READING, catalog_counts
 from knoria_core.knowledge.sql import date_form, entity_rules, is_time, row_rules
 from knoria_core.query.context import converse_within
 from knoria_core.query.notes import Note, note, texts
@@ -63,7 +64,8 @@ Rules:
   example writes days ("2026-07-01", never typed with ^^xsd:date). A day alone bounds a
   time only with >= and <.
 - A metric named in the question is computed as its definition says: same aggregation,
-  column and filters. A count of rows is COUNT(?row).
+  column and filters.
+{COUNTED}
 {READING}
 {PER_BUCKET}
 - Tables with a `partition` column hold every day up to `newest`, the latest one.
@@ -305,6 +307,9 @@ CONTRADICTORY = "sparql.contradictory"
 CUT_OFF = "sparql.cut_off"
 REPAIR_FAILED = "sparql.repair_failed"
 
+# What a count of rows the rows do not count one by one is sent back with.
+_ROWS = "행 수를 셉니다. 질문이 세는 것이 행이 아니라면 그 id로 세세요:\n"
+
 # What the model is told of an answerable answer with no SPARQL: what is missing, and the
 # two ways out of it.
 _EMPTY = (
@@ -385,9 +390,17 @@ def to_sparql(
                     *classes_as_properties(snapshot, written.sparql),
                     *literal_mismatches(snapshot, written.sparql),
                 ]
-                if not wrong:
+                if wrong:
+                    said = "값의 형식이 컬럼과 맞지 않습니다:\n" + "\n".join(
+                        f"- {w}" for w in wrong
+                    )
+                elif counts := rows_counted(snapshot, written.sparql):
+                    # Rows counted where a row is not one of what its metric counts: once.
+                    if said.startswith(_ROWS):
+                        return written, tokens
+                    said = _ROWS + "\n".join(f"- {c}" for c in counts)
+                else:
                     return written, tokens
-                said = "값의 형식이 컬럼과 맞지 않습니다:\n" + "\n".join(f"- {w}" for w in wrong)
         messages += [
             # Its turn as it answered; never an empty block (Bedrock refuses one).
             {"role": "assistant", "content": [{"text": written.sparql.strip() or "(빈 SPARQL)"}]},
@@ -430,6 +443,44 @@ def _write(
             False,
         )
     return SparqlAnswer.model_validate(tool["input"]), tokens, False
+
+
+_COUNTED_ROW = re.compile(r"\bCOUNT\s*\(\s*(?:DISTINCT\s+)?(\?\w+|\*)\s*\)", re.IGNORECASE)
+_SUBJECT = re.compile(r"(\?\w+)\s+(?:a\s+)?<([^>]+)>")
+
+
+def rows_counted(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:
+    """A count of rows (COUNT of a row's variable, or *) of a table whose rows repeat what
+    one of its metrics counts (knowledge/counted.py): said so the writer counts that
+    thing by its id, as the metric does, if that is what the question counts."""
+    counted = {m.group(1) for m in _COUNTED_ROW.finditer(sparql)}
+    if not counted:
+        return []
+    owner = {
+        str(column_property(snapshot, t.id, c.name)): t for t in snapshot.tables for c in t.columns
+    } | {str(table_class(snapshot, t.id)): t for t in snapshot.tables}
+    rows: dict[str, TableKnowledge] = {}
+    for var, iri in _SUBJECT.findall(sparql):
+        if iri in owner:
+            rows.setdefault(var, owner[iri])
+    tables = [rows[v] for v in counted if v in rows] or (
+        list({t.id: t for t in rows.values()}.values()) if "*" in counted else []
+    )
+    said = []
+    for table in tables:
+        for metric in snapshot.metrics:
+            if metric.table != table.id or metric.status != "valid":
+                continue
+            found = counted_entity(table, metric)
+            if metric.aggregation == "count_distinct" and found.standing in ("key_part", "not_key"):
+                said.append(
+                    f"{table.label or table.name}의 행 수를 셉니다. 이 테이블의 행은 "
+                    f"{found.column}마다 하나가 아닙니다(키 {', '.join(found.key)}). 질문이 "
+                    f"{found.column}의 것을 센다면 지표 '{metric.label}'처럼 "
+                    f"COUNT(DISTINCT ?{found.column})로 세세요."
+                )
+                break
+    return said
 
 
 class Unreadable(ValueError):

@@ -141,3 +141,78 @@ def test_the_reason_is_asked_before_the_verdict():
         "answerable",
         "sparql",
     ]
+
+
+LINES = table(
+    "dw.lines",
+    [
+        column("base_dt", "string", "time", partition_key=True),
+        column("order_id", "string", "identifier"),
+        column("line_no", "bigint", "identifier"),
+    ],
+    temporal_partition_keys=["base_dt"],
+    latest_partition={"base_dt": "2026-07-29"},
+    key_columns=["base_dt", "order_id", "line_no"],
+    key_verified=True,
+)
+
+
+def _orders(*metrics):
+    from knoria_core.knowledge.model import MetricKnowledge
+
+    return snapshot(
+        [LINES],
+        [],
+        [
+            MetricKnowledge(
+                id=f"dw.lines.{name}",
+                name=name,
+                label=name,
+                table="dw.lines",
+                aggregation="count_distinct",
+                target_column=target,
+                time_column="base_dt",
+            )
+            for name, target in metrics
+        ],
+    )
+
+
+def _count(snap, counted: str) -> str:
+    order = f"<{column_property(snap, 'dw.lines', 'order_id')}>"
+    return f"SELECT (COUNT({counted}) AS ?n) WHERE {{ ?r {order} ?o }}"
+
+
+def test_rows_counted_where_a_row_is_not_one_of_what_a_metric_counts_go_back_once():
+    """An order of several lines counted by its rows (15 wrong Ontop answers counting a
+    payment's lines): sent back naming the metric that counts orders, then taken."""
+    known = _orders(("orders", "order_id"))
+    rows, ids = _count(known, "DISTINCT ?r"), _count(known, "DISTINCT ?o")
+    model = Model({"answerable": True, "sparql": rows}, {"answerable": True, "sparql": ids})
+    written, _ = to_sparql("주문 수", known, model, "m", date(2026, 7, 30))
+    assert written.sparql == ids
+    said = model.sent[1][-1]["content"][0]["text"]
+    assert "order_id" in said and "orders" in said
+
+
+def test_rows_counted_again_after_it_is_said_are_taken_the_question_may_count_rows():
+    known = _orders(("orders", "order_id"))
+    rows = _count(known, "?r")
+    model = Model({"answerable": True, "sparql": rows}, {"answerable": True, "sparql": rows})
+    written, _ = to_sparql("행 수", known, model, "m", date(2026, 7, 30))
+    assert written.answerable and written.sparql == rows and len(model.sent) == 2
+
+
+def test_rows_of_a_table_whose_metrics_count_its_whole_key_are_not_sent_back():
+    one = LINES.model_copy(update={"key_columns": ["base_dt", "order_id"]})
+    known = _orders(("orders", "order_id")).model_copy(update={"tables": [one]})
+    model = Model({"answerable": True, "sparql": _count(known, "DISTINCT ?r")})
+    written, _ = to_sparql("주문 수", known, model, "m", date(2026, 7, 30))
+    assert written.answerable and len(model.sent) == 1
+
+
+def test_both_writers_are_told_a_repeated_thing_is_counted_by_its_id():
+    from knoria_core.knowledge.semantics import COUNTED
+    from knoria_core.query import direct
+
+    assert COUNTED in sparql.SYSTEM and COUNTED in direct.SYSTEM
