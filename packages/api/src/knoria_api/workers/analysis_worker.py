@@ -7,7 +7,7 @@ import os
 import time
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from functools import cache
 from typing import Any
 
@@ -65,6 +65,7 @@ from knoria_api.questions import (
     comparing,
     graph_loader,
     later_sql,
+    today_here,
 )
 from knoria_api.replay import ReplayCase, replay
 from knoria_api.repository import DynamoProjectRepository
@@ -220,13 +221,18 @@ def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
         # The operator's for this run alone (a flag change measured before it is made): a
         # copy, the runner the worker keeps for users' questions as it is.
         runner = replace(runner, split_questions=bool(event["split"]))
+    # One day for the run, every path's (the operator's `today`, else the run's first day
+    # where the users are): two runs asked on different days are not compared as alike.
+    day = date.fromisoformat(event["today"]) if event.get("today") else today_here()
     ontop = (
-        ontop_engine(runner, project_id, settings.ontop_function_name)
+        ontop_engine(runner, project_id, settings.ontop_function_name, today=day)
         if runner.translate is not None
         else None
     )
-    [direct] = [p.run for p in runner.later(project_id, EVERYTHING) if p.engine == "direct"]
-    report = evaluate(runner, project_id, cases, ontop=ontop, direct=direct)
+    [direct] = [
+        p.run for p in runner.later(project_id, EVERYTHING, today=day) if p.engine == "direct"
+    ]
+    report = evaluate(runner, project_id, cases, ontop=ontop, direct=direct, today=day)
     # Named by the version too: an operator evaluates the active one and a candidate.
     key = (
         f"projects/{project_id}/evaluations/"
@@ -249,6 +255,7 @@ def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
         "scored": report.scored,
         # Asked back where the case allows it (right, apart from answers), and asked back
         # in a report kept before the options were stored (likely right, not checked).
+        "today": report.today.isoformat() if report.today else None,
         "clarify_matched": report.clarify_matched,
         "clarify_unverified": report.clarify_unverified,
         # Split where the gold is one question: wrong, counted apart.

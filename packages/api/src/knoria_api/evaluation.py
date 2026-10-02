@@ -12,7 +12,7 @@ from datetime import UTC, date, datetime
 
 from pydantic import BaseModel
 
-from knoria_api.questions import Pins, QuestionRunner, tables_read
+from knoria_api.questions import Pins, QuestionRunner, tables_read, today_here
 from knoria_core.analysis.athena import QueryFailed, QueryResult
 from knoria_core.knowledge.model import KnowledgeSnapshot
 from knoria_core.query.answer import goes_on
@@ -214,6 +214,9 @@ class EvaluationReport(BaseModel):
     project_id: str
     knowledge_version: int
     started_at: datetime
+    # The day the run's cases were asked on (each case's own as_of before it); None: a
+    # report kept before the day was said.
+    today: date | None = None
     cases: list[CaseResult]
     # The paths it ran ("queryspec", then "ontop", "direct" as given): what its cascade is
     # the cascade of. Empty: kept before this was.
@@ -356,14 +359,22 @@ def evaluate(
     workers: int = 4,
     ontop: Engine | None = None,
     direct: Engine | None = None,
+    today: date | None = None,
 ) -> EvaluationReport:
     """Each path scored on its own, and the cascade from them: the QuerySpec's answer,
-    or when it passed the question on, the first later path that answered."""
+    or when it passed the question on, the first later path that answered.
+
+    `today`: the day every case is asked on unless it names its own (as_of); None: the
+    run's first day, where the users are. One day for the whole run, and said in the
+    report, so two runs compare only when they were asked on the same day."""
     snapshot = runner.snapshot(project_id)
     started = datetime.now(UTC)
+    day = today or today_here()
     later = [p for p in (("ontop", ontop), ("direct", direct)) if p[1] is not None]
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        results = list(pool.map(lambda c: _case(runner, project_id, snapshot, c, later), cases))
+        results = list(
+            pool.map(lambda c: _case(runner, project_id, snapshot, c, later, day), cases)
+        )
     return EvaluationReport(
         project_id=project_id,
         knowledge_version=snapshot.version,
@@ -371,6 +382,7 @@ def evaluate(
         cases=results,
         paths=["queryspec", *(name for name, _ in later)],
         split_questions=runner.split_questions,
+        today=day,
     )
 
 
@@ -442,6 +454,7 @@ def _case(
     snapshot: KnowledgeSnapshot,
     case: EvalCase,
     later: list[tuple[str, Engine]],
+    today: date | None = None,
 ) -> CaseResult:
     result = CaseResult(
         id=case.id,
@@ -452,7 +465,7 @@ def _case(
         match=False,
     )
     if case.parts:
-        return _compound(runner, project_id, snapshot, case, result)
+        return _compound(runner, project_id, snapshot, case, result, today)
     if not case.gold_sql.strip():
         return result.model_copy(update={"status": "no_gold"})
     result.gold_sql = case.gold_sql
@@ -487,7 +500,7 @@ def _case(
     rerun = rerun or any(r for *_, r in others)
     try:
         # Measured once, then read: what the report keeps is what the answer read.
-        pins = runner.pin(project_id, snapshot, case.as_of)
+        pins = runner.pin(project_id, snapshot, case.as_of or today)
         answer = runner.ask(project_id, case.question, snapshot, pins=pins)
     except Exception as error:  # a throttled model call fails this case, not the run
         return result.model_copy(update={"message": f"{type(error).__name__}: {error}"[:500]})
@@ -604,6 +617,7 @@ def _compound(
     snapshot: KnowledgeSnapshot,
     case: EvalCase,
     result: CaseResult,
+    today: date | None = None,
 ) -> CaseResult:
     """A compound case: its question asked; split, each part asked as the question it is
     (the same pins, not split again) and each gold read against the parts' answers, each
@@ -626,7 +640,7 @@ def _compound(
     except GoldFailed as error:
         return result.model_copy(update={"status": "gold_failed", "message": str(error)[:500]})
     try:
-        pins = runner.pin(project_id, snapshot, case.as_of)
+        pins = runner.pin(project_id, snapshot, case.as_of or today)
         answer = runner.ask(
             project_id, case.question, snapshot, pins=pins, split=runner.split_questions
         )

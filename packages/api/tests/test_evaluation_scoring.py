@@ -139,3 +139,30 @@ def test_a_stored_report_s_ask_backs_are_scored_again_and_nothing_else_moves():
     assert again.clarify_unverified == 2 and again.clarify_matched == 2
     assert [c.clarify_correct for c in again.cases if c.id != "lord"] == [False, False]
     assert [c.match_v2 for c in again.cases] == [c.match_v2 for c in report.cases]
+
+
+def test_a_run_asks_every_case_on_one_day_and_says_which(
+    app, project_id, source_queries, monkeypatch
+):
+    """A case naming no day is asked on the run's day (one for the whole run, every path),
+    and the report says it: two runs asked on different days are not alike."""
+    from datetime import date
+
+    asked = []
+    pin = app.state.question_runner.pin
+
+    def recorded(project, snapshot, today=None):
+        asked.append(today)
+        return pin(project, snapshot, today)
+
+    monkeypatch.setattr(app.state.question_runner, "pin", recorded)
+    source_queries.result = QueryResult(["n"], [["3"]], 10, types=("bigint",))
+    plain = EvalCase(id="plain", question="건수", gold_sql="SELECT count(*) FROM game_dw.sales_txn")
+    dated = plain.model_copy(update={"id": "dated", "as_of": date(2026, 7, 29)})
+    report = evaluate(
+        app.state.question_runner, project_id, [plain, dated], workers=1, today=date(2026, 10, 2)
+    )
+    assert report.today == date(2026, 10, 2)
+    assert sorted(asked) == [date(2026, 7, 29), date(2026, 10, 2)]
+    # With no day given, the run's own first day: still one day, and said.
+    assert scored(app, project_id, plain).today is not None
