@@ -23,7 +23,7 @@ import boto3
 from pydantic import BaseModel
 
 from knoria_core.analysis.athena import AthenaTarget, QueryFailed, run_query
-from knoria_core.analysis.size import partition_bytes
+from knoria_core.analysis.size import column_bytes, partition_bytes
 from knoria_core.sources.catalog import Column, Table
 
 # Who runs each AWS call made here (packages/api/tests/test_aws_calls.py): worker, api,
@@ -89,6 +89,10 @@ class TableProfile(BaseModel):
     partition_rows: int | None = None
     # The bytes of one partition, from metadata (analysis/size.py); None: not measured.
     partition_bytes: int | None = None
+    # How its files are written, and each column's compressed bytes in one partition of a
+    # columnar one, read from sampled footers (analysis/size.column_bytes).
+    storage_format: str | None = None
+    column_bytes: dict[str, int] = {}
     sample_percent: float = 100.0
     sample_rows: int = 0
     partition: PartitionPin | None = None
@@ -392,6 +396,8 @@ def profile_table(
         log.exception("profile_table failed")
         return result.model_copy(update={"status": "failed", "error": f"partitions: {error}"})
     result.partition_bytes = partition_bytes(session, table, partitions, result.partition)
+    result.storage_format = table.storage_format or None
+    result.column_bytes = column_bytes(session, table, partitions, result.partition)
     where = partition_filter(table, result.partition)
     try:
         counted = query(session, target, count_sql(table, where))

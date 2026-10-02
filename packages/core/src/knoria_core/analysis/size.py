@@ -26,6 +26,8 @@ from knoria_core.sources.catalog import Table
 RUNS_AS = {
     "_whole": ("api", "customer", "worker"),
     "listed": ("api", "customer", "worker"),
+    "_files": ("api", "customer", "worker"),
+    "_footer": ("api", "customer", "worker"),
 }
 
 
@@ -124,3 +126,94 @@ def _kind(error: Exception) -> str:
     response = getattr(error, "response", None)
     code = response.get("Error", {}).get("Code") if isinstance(response, dict) else None
     return str(code or type(error).__name__)
+
+
+# A columnar table's columns are measured on its newest SAMPLED partitions, each from the
+# footers of at most FILES of its files (the largest): the share of each column in those
+# files' bytes, times the partition's bytes (all its files', as `listed` counts them).
+SAMPLED = 3
+FILES = 4
+
+
+def _files(s3: Any, location: str) -> list[tuple[str, str, int]]:
+    """(bucket, key, size) of each object under a location the engine reads."""
+    url = urlparse(location)
+    if url.scheme not in _SCHEMES or not url.netloc:
+        raise Unsized("no location")
+    prefix = url.path.lstrip("/")
+    prefix = prefix if not prefix or prefix.endswith("/") else prefix + "/"
+    pages = s3.get_paginator("list_objects_v2").paginate(Bucket=url.netloc, Prefix=prefix)
+    return [
+        (url.netloc, o["Key"], o["Size"])
+        for page in pages
+        for o in page.get("Contents", [])
+        if _read(o["Key"].removeprefix(prefix)) and o["Size"] > 0
+    ]
+
+
+def _footer(s3: Any, bucket: str, key: str, size: int) -> dict[str, int]:
+    """A Parquet file's columns' compressed bytes, from two ranged reads of its tail."""
+    from knoria_core.analysis.footer import TAIL, column_bytes, footer_length
+
+    def tail(n: int) -> bytes:
+        got = s3.get_object(Bucket=bucket, Key=key, Range=f"bytes={max(size - n, 0)}-{size - 1}")
+        return got["Body"].read()
+
+    length = footer_length(tail(TAIL))
+    if length + TAIL > size:
+        raise Unsized("footer past the file")
+    return column_bytes(tail(length + TAIL)[:length])
+
+
+def _partition_columns(s3: Any, locations: list[str]) -> dict[str, int] | None:
+    """One partition's columns' compressed bytes, from the footers of its largest files
+    scaled to all of its files' bytes; None when it has no file."""
+    files = [f for location in locations for f in _files(s3, location)]
+    if not files:
+        return None
+    whole = sum(size for *_, size in files)
+    read = sorted(files, key=lambda f: -f[2])[:FILES]
+    found: dict[str, int] = {}
+    for bucket, key, size in read:
+        for column, n in _footer(s3, bucket, key, size).items():
+            found[column.lower()] = found.get(column.lower(), 0) + n
+    seen = sum(size for *_, size in read)
+    return {c: round(n * whole / seen) for c, n in found.items()}
+
+
+def column_bytes(
+    session: boto3.Session,
+    table: Table,
+    partitions: list[dict[str, Any]],
+    pin: PartitionPin | None,
+) -> dict[str, int]:
+    """Each column's compressed bytes in one partition of a Parquet table (as partition_bytes
+    counts one), the average over its newest SAMPLED partitions; {} for another format or
+    when they cannot be read (the bytes of the whole partition are then an upper bound)."""
+    if table.storage_format != "parquet":
+        return {}
+    try:
+        s3 = session.client("s3")
+        if pin is None or not pin.recent:
+            locations = [[p.get("StorageDescriptor", {}).get("Location", "") for p in partitions]]
+            if not partitions:
+                locations = [[table.location]]
+        else:
+            at = [k.name for k in table.partition_keys].index(pin.temporal_keys[0])
+            days = pin.recent[-SAMPLED:]
+            locations = [
+                [
+                    p.get("StorageDescriptor", {}).get("Location", "")
+                    for p in partitions
+                    if p["Values"][at] == day
+                ]
+                for day in days
+            ]
+        measured = [m for m in (_partition_columns(s3, ls) for ls in locations) if m is not None]
+        if not measured:
+            return {}
+        names = {c for m in measured for c in m}
+        return {c: round(sum(m.get(c, 0) for m in measured) / len(measured)) for c in sorted(names)}
+    except Exception as error:
+        log.warning("column bytes of %s not measured (%s)", table.qualified_name, _kind(error))
+        return {}
