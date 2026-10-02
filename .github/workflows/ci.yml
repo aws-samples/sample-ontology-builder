@@ -18,6 +18,9 @@ jobs:
       # A precompiled CPython (python-build-standalone), never one built on the runner: a
       # build without libbz2 was cached once and every run then failed on import _bz2.
       MISE_PYTHON_COMPILE: "false"
+      # The standard (GIL) build: mise's default pick was the freethreaded one, whose
+      # lib/python3.14t layout it then refused ("missing a `lib` directory").
+      MISE_PYTHON_PRECOMPILED_FLAVOR: install_only_stripped
       # A release ref to read this tree's stored objects with (offline); unset: skipped.
       KNORIA_ROLLBACK_REF: ${{ vars.KNORIA_ROLLBACK_REF }}
     steps:
