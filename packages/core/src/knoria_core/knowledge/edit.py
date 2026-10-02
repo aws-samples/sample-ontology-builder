@@ -209,6 +209,21 @@ class ConceptUnbind(BaseModel):
     columns: list[str] = Field(min_length=1)
 
 
+class CodeSetAttach(BaseModel):
+    """The column's values are codes of the set (or, detached, are not): a person's
+    decision over what an analysis measured (code_sets.py), kept by every re-analysis."""
+
+    kind: Literal["code_set.attach"] = "code_set.attach"
+    code_set: str
+    column: str = Field(description="database.table.column")
+
+
+class CodeSetDetach(BaseModel):
+    kind: Literal["code_set.detach"] = "code_set.detach"
+    code_set: str
+    column: str = Field(description="database.table.column")
+
+
 Change = Annotated[
     TableUpdate
     | ColumnUpdate
@@ -230,7 +245,9 @@ Change = Annotated[
     | ConceptBind
     | ConceptUnbind
     | RelationTypeAdd
-    | RelationTypeRemove,
+    | RelationTypeRemove
+    | CodeSetAttach
+    | CodeSetDetach,
     Field(discriminator="kind"),
 ]
 
@@ -566,6 +583,20 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
                     }
                 )
             )
+        case CodeSetAttach() | CodeSetDetach():
+            code_set = next((c for c in snapshot.code_sets if c.id == change.code_set), None)
+            if code_set is None:
+                raise EditError(f"없는 코드 묶음 {change.code_set}")
+            table_id, _, name = change.column.rpartition(".")
+            _column(snapshot, table_id, name)
+            others = [c for c in code_set.columns if c != change.column]
+            columns = [*others, change.column] if isinstance(change, CodeSetAttach) else others
+            updated = code_set.model_copy(update={"columns": columns})
+            return snapshot.model_copy(
+                update={
+                    "code_sets": [updated if c.id == code_set.id else c for c in snapshot.code_sets]
+                }
+            )
         case TermRemove():
             if not any(t.term == change.term for t in snapshot.terms):
                 raise EditError(f"없는 용어 {change.term}")
@@ -683,6 +714,8 @@ _REPLAYED = {
     "concept.merge",
     "concept.bind",
     "concept.unbind",
+    "code_set.attach",
+    "code_set.detach",
 }
 
 

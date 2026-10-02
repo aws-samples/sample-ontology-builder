@@ -14,6 +14,7 @@ from knoria_core.analysis.link import (
     no_value,
 )
 from knoria_core.analysis.profile import ColumnProfile, TableProfile, no_value_marker
+from knoria_core.knowledge.code_sets import code_sets
 from knoria_core.knowledge.labels import a_name, distinct_table_labels
 from knoria_core.knowledge.model import (
     CodeDomain,
@@ -393,6 +394,10 @@ def assemble(
             for a in shared_axes or []
         ],
         code_domains=list(code_domains.values()),
+        # The sets of codes the dictionaries list, on the columns holding their codes.
+        code_sets=code_sets(
+            list(code_domains.values()), profiles, dictionary_rows, catalog.captured_at.date()
+        ),
         concepts=sorted(concepts.values(), key=lambda c: c.name),
         metrics=metrics,
     )

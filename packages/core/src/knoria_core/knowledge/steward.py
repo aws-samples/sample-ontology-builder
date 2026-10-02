@@ -82,10 +82,12 @@ How you work:
 
 
 class LookUp(BaseModel):
-    kind: str = Field(description="table | metric | term | concept | code_list | document | change")
+    kind: str = Field(
+        description="table | metric | term | concept | code_list | code_set | document | change"
+    )
     id: str = Field(
         description="database.table, a metric id, a term, a concept name, a code list id, "
-        "a document id or a change set id"
+        "a code set id, a document id or a change set id"
     )
 
 
@@ -169,6 +171,11 @@ def look_up(snapshot: KnowledgeSnapshot, request: LookUp) -> dict[str, Any]:
             if domain.id == key:
                 return domain.model_dump(mode="json")
         return {"error": f"없는 코드 목록 {key}"}
+    if kind == "code_set":
+        for code_set in snapshot.code_sets:
+            if code_set.id == key:
+                return code_set.model_dump(mode="json")
+        return {"error": f"없는 코드 묶음 {key}", "code_sets": [s.id for s in snapshot.code_sets]}
     return {"error": f"알 수 없는 종류 {kind}"}
 
 
