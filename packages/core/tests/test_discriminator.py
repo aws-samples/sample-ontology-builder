@@ -150,7 +150,7 @@ def test_measured_values_are_kept_on_the_members_and_a_failed_read_keeps_none():
         rows = [["game", v, "400", "400" if v == own[0].upper() else "0"] for v in "ABC"]
         return QueryResult(["code_column", "code", "entities", "found"], rows, 10)
 
-    measured, reads = measure_scope_values(knowing(), query)
+    measured, reads = measure_scope_values(knowing(), lambda cap: query, 10**12)
     held = {t.id: [(v.column, v.value) for v in t.scope_values] for t in measured.tables}
     assert held["dw.alpha_user_mst"] == [("game", "A")] and held["dw.charlie_user_mst"] == [
         ("game", "C")
@@ -162,9 +162,38 @@ def test_measured_values_are_kept_on_the_members_and_a_failed_read_keeps_none():
             raise QueryFailed("stopped")
         return query(sql)
 
-    measured, reads = measure_scope_values(knowing(), failing)
+    measured, reads = measure_scope_values(knowing(), lambda cap: failing, 10**12)
     assert all(not t.scope_values for t in measured.tables)  # a margin needs every member
     assert [r.outcome for r in reads].count("scope.failed") == 1
+
+
+def test_the_reads_stay_within_the_budget_left_and_a_stopped_read_is_charged():
+    from knoria_core.analysis.athena import ScanStopped
+
+    caps: list[int] = []
+
+    def within(cap: int):
+        caps.append(cap)
+
+        def query(sql: str) -> QueryResult:
+            if "bravo" in sql:
+                raise ScanStopped("past its cap", 70)
+            rows = [["game", v, "400", "400"] for v in "ABC"]
+            return QueryResult(["code_column", "code", "entities", "found"], rows, 25)
+
+        return query
+
+    measured, reads = measure_scope_values(knowing(), within, 100)
+    # alpha scans 25, bravo is stopped at 70, charlie gets the 5 left.
+    assert caps == [100, 75, 5]
+    assert [(r.outcome, r.scanned_bytes) for r in reads] == [
+        ("measured", 25), ("scope.failed", 70), ("measured", 25),
+    ]  # fmt: skip
+    assert all(not t.scope_values for t in measured.tables)
+
+    measured, reads = measure_scope_values(knowing(), within, 0)
+    assert {r.outcome for r in reads} == {"scope.over_budget"}
+    assert all(not t.scope_values for t in measured.tables)
 
 
 def _au(game: str, *conditions: Condition) -> QuerySpec:

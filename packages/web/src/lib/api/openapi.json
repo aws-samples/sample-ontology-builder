@@ -3420,6 +3420,14 @@
       "title": "Semantics",
       "default": []
      },
+     "scopes": {
+      "items": {
+       "$ref": "#/components/schemas/ScopeRead"
+      },
+      "type": "array",
+      "title": "Scopes",
+      "default": []
+     },
      "semantics_budget_bytes": {
       "anyOf": [
        {
@@ -10522,6 +10530,51 @@
     "type": "object",
     "title": "ScopeInput",
     "description": "What of the data a member may read. `tables` None: every table; else only these."
+   },
+   "ScopeRead": {
+    "properties": {
+     "member": {
+      "type": "string",
+      "title": "Member"
+     },
+     "coded": {
+      "type": "string",
+      "title": "Coded"
+     },
+     "scanned_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Scanned Bytes"
+     },
+     "outcome": {
+      "type": "string",
+      "enum": [
+       "measured",
+       "scope.over_budget",
+       "scope.failed"
+      ],
+      "title": "Outcome"
+     },
+     "reason": {
+      "type": "string",
+      "title": "Reason",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "member",
+     "coded",
+     "outcome"
+    ],
+    "title": "ScopeRead",
+    "description": "One containment query of an analysis: the member, the table across its family, what\nit scanned, and how it ended (`measured`, or why the family stays unmeasured)."
    },
    "ScopeValue": {
     "properties": {
