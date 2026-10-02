@@ -252,3 +252,70 @@ def test_a_commit_message_with_no_credit_line_passes_the_credit_check(tmp_path):
         encoding="utf-8",
     )
     assert precommit.attribution_problems(message) == []
+
+
+def _scratch_repo(tmp_path):
+    """A throwaway repository (never the shared one): two commits, the second made past
+    the hooks with a credit trailer and a listed name in a file."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+
+    git("init", "-q")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    git("config", "core.hooksPath", "/dev/null")
+    (repo / "a.txt").write_text("one\n")
+    git("add", "a.txt")
+    git("commit", "-q", "-m", "first")
+    (repo / "a.txt").write_text("one\nacmeco here\n")
+    git("add", "a.txt")
+    git(
+        "commit",
+        "-q",
+        "--no-verify",
+        "-m",
+        "second\n\nCo-Authored-By: Claude <noreply@anthropic.com>",
+    )
+    listed = tmp_path / "identifiers.txt"
+    listed.write_text("acmeco\n")
+    return repo, listed
+
+
+def test_a_range_finds_a_commit_made_past_the_hooks(tmp_path):
+    repo, listed = _scratch_repo(tmp_path)
+    found, read = precommit.range_problems("HEAD~1..HEAD", listed, root=repo)
+    assert read == 1
+    assert any("credits an authoring tool" in f for f in found)
+    assert any("a.txt:2: names a listed identifier" in f for f in found)
+    # The first commit alone is clean; with no list, only the credit is checked.
+    assert precommit.range_problems("HEAD~1", listed, root=repo) == ([], 1)
+    found, _ = precommit.range_problems("HEAD~1..HEAD", tmp_path / "none.txt", root=repo)
+    assert len(found) == 1 and "credits" in found[0]
+
+
+def test_a_merge_s_message_is_read_and_a_range_not_in_the_clone_is_an_error(tmp_path):
+    repo, listed = _scratch_repo(tmp_path)
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+
+    git("checkout", "-q", "-b", "side", "HEAD~1")
+    (repo / "b.txt").write_text("b\n")
+    git("add", "b.txt")
+    git("commit", "-q", "-m", "side")
+    git("checkout", "-q", "-")
+    git(
+        "merge",
+        "-q",
+        "--no-ff",
+        "side",
+        "-m",
+        "Merge side\n\nCo-Authored-By: Claude <x@anthropic.com>",
+    )
+    found, read = precommit.range_problems("HEAD~1..HEAD", listed, root=repo)
+    assert read == 2 and any("credits an authoring tool" in f for f in found)
+    with pytest.raises(precommit.RangeUnresolved):
+        precommit.range_problems("0" * 40 + "..HEAD", listed, root=repo)

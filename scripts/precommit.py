@@ -13,6 +13,7 @@ one (the commit-msg hook, `--message`): history keeps a message as it keeps a fi
 
     uv run python scripts/precommit.py                 (the pre-commit hook: mise run hooks)
     uv run python scripts/precommit.py --message FILE  (the commit-msg hook)
+    uv run python scripts/precommit.py --range A..B    (each commit of a range: CI, merge-one)
 """
 
 import json
@@ -130,6 +131,61 @@ def identifier_problems(listed: Path, root: Path = ROOT) -> list[str]:
                 found.append(f"{path}:{line}")
             line += 1
     return found
+
+
+class RangeUnresolved(ValueError):
+    """A range whose ends are not in this clone: checked partly, it would read as passed."""
+
+
+def range_problems(revisions: str, listed: Path, root: Path = ROOT) -> tuple[list[str], int]:
+    """What the commit hooks refuse, in every commit of `revisions` (`before..after`), and
+    how many commits were read: a message that credits an authoring tool or names a listed
+    identifier (a merge's message too: merge-one writes them, a hand merge can carry one),
+    and a line a non-merge commit adds that names one. A commit made past the hooks
+    (--no-verify) is found here, by CI on the pushed range and by merge-one before it merges.
+    Both ends must be in the clone (RangeUnresolved): a shallow one would check fewer."""
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", *args], cwd=root, capture_output=True, text=True, check=True
+        ).stdout
+
+    for end in [e for e in revisions.split("..") if e]:
+        known = subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", f"{end}^{{commit}}"],
+            cwd=root,
+            capture_output=True,
+        )
+        if known.returncode != 0:
+            raise RangeUnresolved(f"{end} is not a commit of this clone")
+    named = _named(listed)
+    found = []
+    commits = git("rev-list", "--parents", revisions).splitlines()
+    for row in commits:
+        commit, *parents = row.split()
+        short = commit[:12]
+        message = git("log", "-1", "--format=%B", commit).splitlines()
+        for i, text in enumerate(message, 1):
+            if text.startswith("#"):
+                continue
+            if _ATTRIBUTION.search(text):
+                found.append(f"{short} message line {i}: credits an authoring tool")
+            elif named and named.search(_INTEGRITY.sub("", text)):
+                found.append(f"{short} message line {i}: names a listed identifier")
+        if named is None or len(parents) > 1:
+            continue  # a merge's lines are its parents' commits', read on their own
+        diff = git("show", "--format=", "-U0", "--no-color", "--no-ext-diff", commit)
+        path, line = "", 0
+        for text in diff.splitlines():
+            if text.startswith("+++ "):
+                path = text.removeprefix("+++ b/")
+            elif hunk := re.match(r"@@ -\S+ \+(\d+)", text):
+                line = int(hunk.group(1))
+            elif text.startswith("+"):
+                if named.search(_INTEGRITY.sub("", text)):
+                    found.append(f"{short} {path}:{line}: names a listed identifier")
+                line += 1
+    return found, len(commits)
 
 
 def staged_files(root: Path = ROOT) -> list[str]:
@@ -253,6 +309,24 @@ def main(argv: list[str]) -> int:
             print("precommit: put a neutral name in its place (the list itself is never committed)")
             return 1
         return 0
+    if len(argv) == 2 and argv[0] == "--range":
+        # CI on a push, and merge-one before a merge: every commit of the range, as the
+        # hooks would have read it (a commit made with --no-verify is refused here).
+        listed = identifier_list()
+        checks = (
+            "credits and identifiers" if listed.is_file() else "credit only: no identifier list"
+        )
+        try:
+            problems, read = range_problems(argv[1], listed)
+        except RangeUnresolved as error:
+            print(f"precommit --range {argv[1]}: cannot be checked whole: {error}")
+            return 1
+        print(
+            "\n".join(problems) or f"precommit --range {argv[1]}: {read} commit(s) pass ({checks})"
+        )
+        if problems:
+            print(f"precommit --range: {len(problems)} problem(s) in {read} commit(s) ({checks})")
+        return 1 if problems else 0
     if argv == ["--tree"]:
         # CI: the checks a commit makes of what it stages, over every tracked file.
         problems = tree_problems()
