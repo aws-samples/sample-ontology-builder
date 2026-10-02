@@ -189,6 +189,35 @@ def test_a_day_as_a_date_is_that_day_at_midnight_as_a_timestamp():
     assert not compare_results(later, by_date).match
 
 
+@pytest.mark.parametrize(
+    "gold_form, answer_form",
+    [
+        (g, a)
+        for g in ("timestamp(3)", "date", "varchar")
+        for a in ("timestamp(3)", "date", "varchar")
+    ],
+)
+def test_a_day_keys_alike_as_a_midnight_timestamp_a_date_or_its_text(gold_form, answer_form):
+    """A gold's day in any of its forms ('2026-06-01 00:00:00.000', DATE '2026-06-01',
+    '2026-06-01') is one key with a right answer's in any other (gold r2, e5 2026-10-02):
+    a day spine shown with its midnight never fails an answer by its calendar day."""
+    written = {"timestamp(3)": "{} 00:00:00.000", "date": "{}", "varchar": "{}"}
+
+    def by(form):
+        rows = [[written[form].format(d), n] for d, n in (("2026-06-01", "5"), ("2026-06-02", "7"))]
+        return result(rows, [form, "bigint"])
+
+    assert compare_results(by(gold_form), by(answer_form)).match
+
+
+def test_a_time_after_midnight_is_not_its_calendar_day_in_any_form():
+    noon = result([["2026-06-01 12:00:00.000", "5"]], ["timestamp(3)", "bigint"])
+    for form in ("date", "varchar"):
+        day = result([["2026-06-01", "5"]], [form, "bigint"])
+        assert not compare_results(noon, day).match
+        assert not compare_results(day, noon).match
+
+
 GAME_KEY = [[0, 1]]  # game_id, and its name as an alternative key
 
 
