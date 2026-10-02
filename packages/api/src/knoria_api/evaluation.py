@@ -4,6 +4,7 @@ Each question goes through the same path as a user's (active knowledge, model,
 compiler, Athena); its gold query runs where the gold query's tables live.
 """
 
+import hashlib
 import logging
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -31,11 +32,38 @@ from knoria_core.query.spec import QuerySpec, spec_hash
 SAMPLE_ROWS = 5
 
 
+class StoredResult(BaseModel):
+    """A gold's result as it was run once: compared with in place of running the gold
+    again, while the gold's SQL and day are the ones it was run for (gold_key)."""
+
+    columns: list[str]
+    types: list[str] = []
+    rows: list[list[str | None]]
+
+
+def gold_key(sql: str, as_of: date | None) -> str:
+    """What a stored gold result was run for: its SQL and the day it was asked on."""
+    day = as_of.isoformat() if as_of else ""
+    return hashlib.sha256(f"{sql.strip()}\n{day}".encode()).hexdigest()
+
+
 class EvalPart(BaseModel):
     """One computation of a compound question: its gold, and the gold's keys."""
 
     gold_sql: str
     key_alternatives: list[list[str]] = []
+    gold_result: StoredResult | None = None
+    gold_result_for: str = ""
+
+
+class EvalAlternative(BaseModel):
+    """Another answer the gold's reviewer allows (another window, another reading of a
+    word): matching it is a match, and the report says which one."""
+
+    gold_sql: str
+    gold_result: StoredResult | None = None
+    gold_result_for: str = ""
+    note: str = ""
 
 
 class EvalCase(BaseModel):
@@ -57,6 +85,15 @@ class EvalCase(BaseModel):
     # its split, each part answered as the question it is; it matches when it is split
     # in as many parts as there are golds and each gold is one part's answer.
     parts: list[EvalPart] = []
+    # The gold's result as run once, and what it was run for (gold_key of the gold's SQL
+    # and as_of): read in place of running the gold while they are the same.
+    gold_result: StoredResult | None = None
+    gold_result_for: str = ""
+    # Tables the question may rightly be asked back between (one per game, the question
+    # naming none): an answer asking between these, or those of them its words narrow
+    # to, is right, counted apart from the answers that are.
+    clarify_acceptable: list[str] = []
+    alternatives: list[EvalAlternative] = []
 
 
 log = logging.getLogger(__name__)
@@ -138,6 +175,16 @@ class CaseResult(BaseModel):
     cascade_match: bool = False
     # Whether that path answered (a refusal is the QuerySpec's last word, not an answer).
     cascade_answered: bool = False
+    # Whether the gold was run (no stored result for its SQL and day), not read.
+    gold_rerun: bool = False
+    # An answer asking back: the tables its options name. None: not asked back, or kept
+    # before options were.
+    clarify_tables: list[str] | None = None
+    # Asked back between tables the case allows (clarify_acceptable): right, never an
+    # answer; counted apart.
+    clarify_correct: bool = False
+    # The reviewer's other answer the answer matched, by its note ("" the gold itself).
+    matched_alternative: str = ""
 
 
 class EvaluationReport(BaseModel):
@@ -215,6 +262,25 @@ class EvaluationReport(BaseModel):
     @property
     def cascade_matched(self) -> int:
         return sum(c.cascade_match for c in self.cases)
+
+    @property
+    def clarify_matched(self) -> int:
+        """Cases asked back between tables the case allows: right, and not answers."""
+        return sum(c.clarify_correct for c in self.cases)
+
+    @property
+    def clarify_unverified(self) -> int:
+        """Cases asked back where they may be, in a report kept before the options were:
+        likely right, its options not there to check."""
+        return sum(
+            c.status == "needs_clarification" and c.clarify_tables is None and c.clarify_correct
+            for c in self.cases
+        )
+
+    @property
+    def gold_reruns(self) -> int:
+        """Golds run rather than read from their stored result: each one said."""
+        return sum(c.gold_rerun for c in self.cases)
 
     @property
     def cascade_v2(self) -> dict[str, bool | None]:
@@ -295,6 +361,53 @@ def run_gold(
         raise GoldFailed(str(error)) from error
 
 
+def gold_of(
+    runner: QuestionRunner,
+    project_id: str,
+    snapshot: KnowledgeSnapshot,
+    sql: str,
+    stored: StoredResult | None,
+    stored_for: str,
+    as_of: date | None,
+) -> tuple[QueryResult, bool]:
+    """A gold's result: its stored one while it was run for this SQL and day, else the
+    gold run again (and whether it was)."""
+    if stored is not None and stored_for and stored_for == gold_key(sql, as_of):
+        return QueryResult(stored.columns, stored.rows, 0, types=tuple(stored.types)), False
+    return run_gold(runner, project_id, snapshot, sql), True
+
+
+def clarified(case: EvalCase, tables: list[str] | None) -> bool:
+    """Asked back between tables the case allows: all of them, or those its words
+    narrowed to, and none other."""
+    return (
+        bool(case.clarify_acceptable)
+        and bool(tables)
+        and set(tables or []) <= set(case.clarify_acceptable)
+    )
+
+
+def clarify_rescored(report: EvaluationReport, cases: Sequence[EvalCase]) -> EvaluationReport:
+    """A stored report with its asked-back cases scored by `cases` (their
+    clarify_acceptable), nothing else touched: an ask-back whose options it kept is
+    right as `clarified` says; one from a report kept before options were is taken as
+    right where the case allows asking back, and counted apart (clarify_unverified)."""
+    allowed = {c.id: c for c in cases}
+    scored = []
+    for result in report.cases:
+        case = allowed.get(result.id)
+        if case is None or result.status != "needs_clarification":
+            scored.append(result)
+            continue
+        right = (
+            clarified(case, result.clarify_tables)
+            if result.clarify_tables is not None
+            else bool(case.clarify_acceptable)
+        )
+        scored.append(result.model_copy(update={"clarify_correct": right}))
+    return report.model_copy(update={"cases": scored})
+
+
 def _case(
     runner: QuestionRunner,
     project_id: str,
@@ -316,9 +429,34 @@ def _case(
         return result.model_copy(update={"status": "no_gold"})
     result.gold_sql = case.gold_sql
     try:
-        gold = run_gold(runner, project_id, snapshot, case.gold_sql)
+        gold, rerun = gold_of(
+            runner,
+            project_id,
+            snapshot,
+            case.gold_sql,
+            case.gold_result,
+            case.gold_result_for,
+            case.as_of,
+        )
+        others = [
+            (
+                alt.note or f"alternative {i + 1}",
+                alt.gold_sql,
+                *gold_of(
+                    runner,
+                    project_id,
+                    snapshot,
+                    alt.gold_sql,
+                    alt.gold_result,
+                    alt.gold_result_for,
+                    case.as_of,
+                ),
+            )
+            for i, alt in enumerate(case.alternatives)
+        ]
     except GoldFailed as error:
         return result.model_copy(update={"status": "gold_failed", "message": str(error)[:500]})
+    rerun = rerun or any(r for *_, r in others)
     try:
         # Measured once, then read: what the report keeps is what the answer read.
         pins = runner.pin(project_id, snapshot, case.as_of)
@@ -332,8 +470,23 @@ def _case(
     matched = answer.status == "answered" and same_result(gold, got)
     judge = _judge(runner, project_id, snapshot, case.gold_sql, gold, case.key_alternatives)
     verdict = judge(got) if answer.status == "answered" else None
+    allowed = [
+        (note, alt, _judge(runner, project_id, snapshot, sql, alt, case.key_alternatives))
+        for note, sql, alt, _ in others
+    ]
+    which = ""
+    if answer.status == "answered" and not (matched or (verdict and verdict.match)):
+        for note, alt, alt_judge in allowed:
+            if same_result(alt, got) or alt_judge(got).match:
+                which, matched, verdict = note, same_result(alt, got), alt_judge(got)
+                break
+    asked = (
+        sorted({r.table for o in answer.clarification.options for r in o.refers if r.table})
+        if answer.status == "needs_clarification" and answer.clarification
+        else None
+    )
     engines = {
-        name: _engine_case(engine, case, snapshot, gold, judge, answer.spec)
+        name: _engine_case(engine, case, snapshot, gold, judge, answer.spec, allowed)
         for name, engine in later
     }
     cascade_engine, cascade_match, cascade_answered = cascade(
@@ -373,6 +526,10 @@ def _case(
             "answer_scanned_bytes": answer.scanned_bytes,
             "gold_scanned_bytes": gold.scanned_bytes,
             "elapsed_ms": answer.elapsed_ms,
+            "gold_rerun": rerun,
+            "clarify_tables": asked,
+            "clarify_correct": clarified(case, asked),
+            "matched_alternative": which,
         }
     )
 
@@ -422,7 +579,20 @@ def _compound(
     (the same pins, not split again) and each gold read against the parts' answers, each
     part used once. Not split: not matched, as whatever it was answered as."""
     try:
-        golds = [run_gold(runner, project_id, snapshot, p.gold_sql) for p in case.parts]
+        read = [
+            gold_of(
+                runner,
+                project_id,
+                snapshot,
+                p.gold_sql,
+                p.gold_result,
+                p.gold_result_for,
+                case.as_of,
+            )
+            for p in case.parts
+        ]
+        golds = [g for g, _ in read]
+        result.gold_rerun = any(rerun for _, rerun in read)
     except GoldFailed as error:
         return result.model_copy(update={"status": "gold_failed", "message": str(error)[:500]})
     try:
@@ -518,6 +688,7 @@ def _engine_case(
     gold: QueryResult,
     judge: Callable[[QueryResult], Verdict] | None = None,
     asked: QuerySpec | None = None,
+    allowed: Sequence[tuple[str, QueryResult, Callable[[QueryResult], Verdict]]] = (),
 ) -> EngineResult:
     """`asked`: the question as the QuerySpec read it. A later path's SPARQL that cannot
     compute a figure it asks is passed on, as in the cascade (construct_refusal)."""
@@ -533,9 +704,15 @@ def _engine_case(
     answered = got.status == "answered"
     typed = QueryResult(got.columns, got.rows, 0, types=tuple(got.column_types))
     verdict = judge(typed) if judge and answered else None
+    same = answered and same_result(gold, typed)
+    if answered and not (same or (verdict and verdict.match)):
+        for _, alt, alt_judge in allowed:  # the reviewer's other answers, as for the QuerySpec
+            if same_result(alt, typed) or alt_judge(typed).match:
+                same, verdict = same_result(alt, typed), alt_judge(typed)
+                break
     return EngineResult(
         status=got.status,
-        match=answered and same_result(gold, typed),
+        match=same,
         match_v2=(verdict.match if verdict else False) if judge else None,
         verdict_v2=_said(verdict) if verdict else "",
         sparql=got.source,

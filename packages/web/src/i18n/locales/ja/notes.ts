@@ -160,7 +160,10 @@ export default {
     same_day: '{{step}}: 日付だけのため、前の段階と同じ日なら後に行ったものとして数えました。',
   },
   table: {
-    alike: '同じ名前のテーブル {{others}} もあります。この答えは {{table}} によるものです。',
+    alike:
+      '名前または構造が同じテーブル {{others}} もあります。この答えは {{table}} によるものです。',
+    default_scope:
+      '質問が {{others}} のどれかを言っていないため、既定に定めた {{table}} で答えました(用語「{{term}}」)。',
   },
   filter: {
     value_unnamed:

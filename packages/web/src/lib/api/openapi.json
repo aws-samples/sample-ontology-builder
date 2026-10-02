@@ -11322,6 +11322,11 @@
       "title": "Synonyms",
       "default": []
      },
+     "default_scope": {
+      "type": "boolean",
+      "title": "Default Scope",
+      "default": false
+     },
      "source": {
       "type": "string",
       "title": "Source"
@@ -11457,6 +11462,17 @@
        }
       ],
       "title": "Synonyms"
+     },
+     "default_scope": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Default Scope"
      }
     },
     "type": "object",
