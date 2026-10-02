@@ -247,6 +247,11 @@ def _evaluate(event: dict[str, Any]) -> dict[str, Any]:
         "flipped_v2": report.flipped_v2,
         "by_path": report.by_path,
         "scored": report.scored,
+        # Asked back where the case allows it (right, apart from answers), and asked back
+        # in a report kept before the options were stored (likely right, not checked).
+        "clarify_matched": report.clarify_matched,
+        "clarify_unverified": report.clarify_unverified,
+        "gold_reruns": report.gold_reruns,
         "gold_by": report.gold_by,
         "scanned_bytes": report.scanned_bytes,
         **report.model_dump(mode="json"),

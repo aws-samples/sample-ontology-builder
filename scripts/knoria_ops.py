@@ -802,8 +802,16 @@ def main() -> None:
                 f"Scanned: answers {scanned['answer'] / 1e9:.3f} GB, "
                 f"gold {scanned['gold'] / 1e9:.3f} GB"
             )
-        print(f"EX {report['matched']}/{total} = {report['matched'] / total:.1%}", end=" ")
+        # A run with no case scored (no gold) says so instead of dividing by nothing.
+        share = f"{report['matched'] / total:.1%}" if total else "no case scored"
+        print(f"EX {report['matched']}/{total} = {share}", end=" ")
         print(f"(knowledge v{report['knowledge_version']}, {report['key']})")
+        if report.get("clarify_matched") is not None:
+            # Asked back where the case allows it: right, and not an answer.
+            print(
+                f"clarify: {report['clarify_matched']} allowed ask-backs"
+                f" ({report.get('clarify_unverified', 0)} with no stored options to check)"
+            )
         if report.get("matched_v2") is not None and total:
             # The comparison by type (finding 5), beside the six-digit one for a release.
             # Each path's, and the same by who wrote each gold: its independence.
