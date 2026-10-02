@@ -151,6 +151,12 @@ class TableKnowledge(Persisted):
     # columns scans. Empty: not measured; partition_bytes is then an upper bound.
     storage_format: str | None = None
     column_bytes: dict[str, int] = {}
+    # The least ratio of what Athena scanned (DataScannedInBytes) to the column_bytes
+    # estimate, over this table's logged answers (the analysis's validation, e5's ruling
+    # 2026-10-03): a columnar format's row-group statistics let a pushed-down condition
+    # skip what the estimate counts, so only the estimate times this floor is a bound a
+    # question may be refused by. None: not validated; the estimate refuses nothing.
+    scan_floor: float | None = None
     # A table with no dated partition: its time column's newest day, measured when its
     # questions are read (not kept in the knowledge), for "last month" to mean its own.
     newest_date: str | None = None

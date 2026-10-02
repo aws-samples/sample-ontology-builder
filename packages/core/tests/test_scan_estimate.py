@@ -35,7 +35,9 @@ def table(name: str, role: str = "event", **more) -> TableKnowledge:
     )
 
 
-SALES = table("sales", column_bytes={"dt": 0, "uid": GB, "amt": 2 * GB, "memo": 50 * GB})
+SALES = table(
+    "sales", column_bytes={"dt": 0, "uid": GB, "amt": 2 * GB, "memo": 50 * GB}, scan_floor=0.5
+)
 FLAGS = table("flags", role="snapshot", partition_bytes=10 * GB)
 SNAPSHOT = world(RandomChooser(0)).snapshot.model_copy(
     update={"tables": [SALES, FLAGS], "joins": [], "metrics": []}
@@ -53,9 +55,34 @@ def test_a_read_keeps_its_key_s_days_and_counts_the_columns_it_reads():
     assert sales.bytes == 12 * (GB + 2 * GB)  # uid and amt read; memo not
     # The rule's parent, read on each counted row's day: the same 12 days, upper bound.
     assert (flags.partitions, flags.measured, flags.bytes) == (12, False, 120 * GB)
-    assert found.measured_bytes == 36 * GB
+    assert found.refusing_bytes == 18 * GB  # 36 GB times its validated floor, 0.5
 
 
-def test_what_fits_is_said_from_the_measured_reads():
-    assert fits(estimate(SNAPSHOT, SQL), 20 * GB) == 6
-    assert fits(estimate(SNAPSHOT, SQL), 2 * GB) is None  # not one day
+def test_what_fits_is_said_from_the_validated_reads():
+    assert fits(estimate(SNAPSHOT, SQL), 9 * GB) == 6  # 1.5 GB a day, sure
+    assert fits(estimate(SNAPSHOT, SQL), GB) is None  # not one day
+
+
+def test_a_key_bound_not_read_counts_every_partition_and_refuses_nothing():
+    on = "SELECT SUM(t0.amt) FROM dw.sales AS t0 WHERE "
+    for where in (
+        "(t0.dt BETWEEN '2026-07-01' AND '2026-07-03' OR t0.dt = '2026-07-20')",  # OR
+        "date(substr(t0.dt, 1, 10)) = DATE '2026-07-01'",  # a function on the key
+        "t0.dt IN ('2026-07-01', upper('x'))",  # a list not all days
+    ):
+        [read] = estimate(SNAPSHOT, on + where).reads
+        assert read.partitions == 212 and not read.measured, where  # 01-01..07-31
+        assert estimate(SNAPSHOT, on + where).refusing_bytes == 0
+
+
+def test_sql_that_does_not_parse_refuses_nothing():
+    found = estimate(SNAPSHOT, "SELECT FROM WHERE (((")
+    assert found.unparsed and found.refusing_bytes == 0
+
+
+def test_a_read_of_every_partition_is_not_said_to_fit_a_narrower_period():
+    every = "SELECT SUM(t0.amt) FROM dw.sales AS t0"
+    found = estimate(SNAPSHOT, every)
+    [read] = found.reads
+    assert read.partitions == 212 and not read.by_days
+    assert fits(found, 9 * GB) is None  # a narrower period reads as much

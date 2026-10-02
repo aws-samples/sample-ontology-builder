@@ -428,7 +428,7 @@ def _by_spec(
         ]
         on_step("query")
         sized = estimate(snapshot, compiled.sql)
-        if sized.measured_bytes > QUESTION_SCAN_BUDGET_BYTES:
+        if sized.refusing_bytes > QUESTION_SCAN_BUDGET_BYTES:
             # Measured by the columns it reads (scan_estimate): over the question's budget
             # before it runs; the answer, said with what fits, not a scan to stop.
             if shadow:
@@ -630,7 +630,7 @@ OUT_OF_TIME = "question.out_of_time"
 
 def _over_budget(result: Answer, spec: QuerySpec, sized: Estimate) -> tuple[Answer, Fallthrough]:
     """A question measured to scan past its budget before it runs (cost.estimate)."""
-    size = f"{sized.measured_bytes / 1024**3:.1f}GB"
+    size = f"{sized.refusing_bytes / 1024**3:.1f}GB"
     limit = f"{QUESTION_SCAN_BUDGET_BYTES / 1024**3:.0f}GB"
     days = fits(sized, QUESTION_SCAN_BUDGET_BYTES)
     said = (
