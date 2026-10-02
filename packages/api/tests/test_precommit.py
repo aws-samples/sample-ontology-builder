@@ -319,3 +319,13 @@ def test_a_merge_s_message_is_read_and_a_range_not_in_the_clone_is_an_error(tmp_
     assert read == 2 and any("credits an authoring tool" in f for f in found)
     with pytest.raises(precommit.RangeUnresolved):
         precommit.range_problems("0" * 40 + "..HEAD", listed, root=repo)
+
+
+def test_a_change_to_what_the_api_types_are_made_from_has_them_checked():
+    """No test module imports the models the schema reads: a QuerySpec field reached main
+    with stale web types (2026-10-03)."""
+    assert precommit.api_types_due(["packages/core/src/knoria_core/query/spec.py"])
+    assert precommit.api_types_due(["packages/api/src/knoria_api/app.py"])
+    assert precommit.api_types_due(["packages/web/src/lib/api/schema.gen.ts"])
+    assert precommit.api_types_due(["scripts/api_types.py"])
+    assert not precommit.api_types_due(["packages/web/src/pages/Home.tsx", "docs/BRIEF.md"])
