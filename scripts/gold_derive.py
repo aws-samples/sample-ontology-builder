@@ -30,6 +30,7 @@ and results stay in DIR (docs/local or /tmp): they name the customer's tables.
 import argparse
 import hashlib
 import json
+import re
 import sys
 from collections import Counter
 from dataclasses import dataclass, field
@@ -262,7 +263,9 @@ def _client() -> Any:
 def derive(args: argparse.Namespace) -> int:
     """Each question's two golds, serially (the first call of each writer warms its
     cache), within `--max-usd`: exit 2 when it stopped before the ceiling, the golds
-    written so far kept."""
+    written so far kept. `--only-writer A` (or B) asks that writer alone and takes the
+    other's gold from `--keep` (an earlier derived.jsonl), where it was written from the
+    same prompt: a fix to one writer's prompt is not paid for twice."""
     from knoria_core.knowledge.model import KnowledgeSnapshot
 
     snapshot = KnowledgeSnapshot.model_validate_json(Path(args.snapshot).read_text())
@@ -280,13 +283,33 @@ def derive(args: argparse.Namespace) -> int:
     seen_a, seen_b = published(snapshot), raw(snapshot, samples=not args.no_samples)
     prompt_a, prompt_b = A + json.dumps(seen_a), B + json.dumps(seen_b)
     meter.estimate(args.model_a, prompt_a), meter.estimate(args.model_b, prompt_b)  # priced
+    kept: dict[str, dict[str, Any]] = {}
+    if args.only_writer:
+        if not args.keep:
+            raise SystemExit("--only-writer needs --keep, the derived.jsonl the other gold is in")
+        other = "b" if args.only_writer == "A" else "a"
+        prompt = digest(prompt_b if other == "b" else prompt_a)
+        for written in Path(args.keep).read_text().splitlines():
+            if written.strip():
+                earlier = json.loads(written)
+                if earlier[other].get("prompt") == prompt:
+                    kept[earlier["id"]] = earlier[other]
+        missing = [c["id"] for c in cases if c["id"] not in kept]
+        if missing:
+            # Asked again with another prompt it would not be the same writer's gold.
+            raise SystemExit(
+                f"--keep holds no {other.upper()} gold of this prompt for {', '.join(missing)}"
+            )
+    asks_a, asks_b = args.only_writer != "B", args.only_writer != "A"
     client = _client()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     stopped = False
     with (out / "derived.jsonl").open("w", encoding="utf-8") as found:
         for case in cases:
-            ahead = meter.estimate(args.model_a, prompt_a) + meter.estimate(args.model_b, prompt_b)
+            ahead = (meter.estimate(args.model_a, prompt_a) if asks_a else 0.0) + (
+                meter.estimate(args.model_b, prompt_b) if asks_b else 0.0
+            )
             if meter.spent + ahead > args.max_usd:
                 print(
                     f"stopped before {case['id']}: ${meter.spent:.2f} spent, the next question"
@@ -296,17 +319,19 @@ def derive(args: argparse.Namespace) -> int:
                 stopped = True
                 break
             today = case.get("as_of") or args.today
-            a = write(client, args.model_a, A, seen_a, case["question"], today)
-            a["usd"] = round(meter.charge(args.model_a, a["usage"]), 6)
-            b = write(client, args.model_b, B, seen_b, case["question"], today)
-            b["usd"] = round(meter.charge(args.model_b, b["usage"]), 6)
-            line = {
-                "id": case["id"],
-                "question": case["question"],
-                "today": today,
-                "a": {**a, "model": args.model_a, "prompt": digest(prompt_a)},
-                "b": {**b, "model": args.model_b, "prompt": digest(prompt_b)},
-            }
+            if asks_a:
+                a = write(client, args.model_a, A, seen_a, case["question"], today)
+                a["usd"] = round(meter.charge(args.model_a, a["usage"]), 6)
+                a |= {"model": args.model_a, "prompt": digest(prompt_a)}
+            else:
+                a = kept[case["id"]]
+            if asks_b:
+                b = write(client, args.model_b, B, seen_b, case["question"], today)
+                b["usd"] = round(meter.charge(args.model_b, b["usage"]), 6)
+                b |= {"model": args.model_b, "prompt": digest(prompt_b)}
+            else:
+                b = kept[case["id"]]
+            line = {"id": case["id"], "question": case["question"], "today": today, "a": a, "b": b}
             found.write(json.dumps(line, ensure_ascii=False) + "\n")
             print(
                 case["id"],
@@ -343,6 +368,43 @@ def unruled(sql: str, columns: set[str]) -> str | None:
         else:
             where.pop()
     return tree.sql(dialect="trino") if dropped else None
+
+
+# A gold's figure is suspect on this many rows or more holding one value (FIGURE_ROWS).
+FIGURE_ROWS = 5
+
+
+def constant_figures(result: Any) -> list[str]:
+    """What says a gold's figures were not computed: no rows, or a column of numbers (by
+    its type, else by its values) or of no values holding one value on FIGURE_ROWS rows
+    or more: 0, NULL or another (a day spine joined as text never matched, and every
+    cell was 0). Checked before a gold is written; a reviewer may rule one stands."""
+    rows = result.rows
+    if not rows:
+        return ["no rows"]
+    if len(rows) < FIGURE_ROWS:
+        return []
+    found = []
+    types = list(result.types) or [""] * len(result.columns)
+    for i, (name, kind) in enumerate(zip(result.columns, types, strict=True)):
+        held = {row[i] for row in rows}
+        numbers = bool(
+            re.match(r"(?i)(tiny|small|big)?int|integer|double|real|decimal|float", kind)
+        )
+        if not kind:
+            numbers = all(_number(v) for v in held if v is not None)
+        if len(held) == 1 and (numbers or held == {None}):
+            [value] = held
+            found.append(f"{name}: {'NULL' if value is None else value} on all {len(rows)} rows")
+    return found
+
+
+def _number(value: str) -> bool:
+    try:
+        float(value)
+    except ValueError:
+        return False
+    return True
 
 
 class Warehouse:
@@ -415,7 +477,8 @@ class Warehouse:
 
 
 def agree(args: argparse.Namespace) -> int:
-    compared = Warehouse(args.project, args.source, args.max_scanned_gib).compared
+    warehouse = Warehouse(args.project, args.source, args.max_scanned_gib)
+    compared, run = warehouse.compared, warehouse.run
 
     # The rules the analysis applied and no person confirmed: writer B was not told them.
     unconfirmed: set[str] = set()
@@ -445,7 +508,12 @@ def agree(args: argparse.Namespace) -> int:
             review.append({**case, "why": "a writer found it not answerable"})
             continue
         same, why = compared(a["sql"], b["sql"])
-        if same:
+        # Both ran when they agree: the result read again from the run's own record.
+        figures = constant_figures(run(a["sql"])) if same else []
+        if same and figures:
+            # Two writers agreeing on figures never computed: a reviewer rules on it.
+            review.append({**case, "why": "constant figure: " + "; ".join(figures)})
+        elif same:
             gold.append(
                 {
                     "id": case["id"],
@@ -533,7 +601,16 @@ def resolve(args: argparse.Namespace) -> int:
         if isinstance(found, str):
             problems.append(f"{case_id}: the ruled gold did not run: {found[:200]}")
             continue
+        figures = constant_figures(found)
+        if figures and not ruling.get("constant"):
+            problems.append(
+                f"{case_id}: constant figure ({'; '.join(figures)}): rule `constant` with why "
+                "it stands, or fix the gold"
+            )
+            continue
         said = ruling["reason"]
+        if figures:
+            said += f" (its figure is constant, ruled to stand: {ruling['constant']})"
         if ruling["take"] == "sql":
             equals = [w for w, sql in (("A", both["a"]["sql"]), ("B", both["b"]["sql"])) if sql]
             same = [w for w in equals if warehouse.compared(chosen, chosen_of(both, w))[0]]
@@ -641,6 +718,10 @@ def main() -> int:
     )
     deriving.add_argument("--no-samples", action="store_true", help="B reads no sampled values")
     deriving.add_argument("--today", default="2026-09-28")
+    deriving.add_argument("--only-writer", choices=["A", "B"], help="ask this writer alone")
+    deriving.add_argument(
+        "--keep", help="the derived.jsonl the other writer's golds are taken from"
+    )
     agreeing = commands.add_parser("agree")
     agreeing.add_argument("--derived", required=True)
     agreeing.add_argument("--project", required=True)
@@ -654,7 +735,10 @@ def main() -> int:
     resolving.add_argument("--agreed", required=True, help="agree's output directory")
     resolving.add_argument("--cases", required=True, help="the eval's cases (JSONL)")
     resolving.add_argument(
-        "--rulings", required=True, help="JSONL: id, take, sql, reason, rule_only, keys"
+        "--rulings",
+        required=True,
+        help="JSONL: id, take, sql, reason, rule_only, keys, constant (why a constant "
+        "figure stands)",
     )
     resolving.add_argument("--reviewer", required=True)
     resolving.add_argument("--project", required=True)
