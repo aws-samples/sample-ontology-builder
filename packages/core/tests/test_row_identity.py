@@ -142,3 +142,59 @@ def test_a_person_adds_or_removes_who_a_row_is_and_a_reanalysis_keeps_it():
     assert row_identity_of(removed.table("dw.sales"), "user_id") is None
     with pytest.raises(EditError):
         recorded(knowing(), [said.model_copy(update={"instead": "user_id"})])
+
+
+def _sales_rows():
+    """Games A and B know a payer by user id; game C leaves it '_' and says the member."""
+    return {
+        "dw.sales": [
+            ("2026-07-29", "A", "u1", "m9", "10"), ("2026-07-29", "A", "u2", "m8", "10"),
+            ("2026-07-29", "B", "u1", "m7", "10"),
+            ("2026-07-29", "C", "_", "m1", "10"), ("2026-07-29", "C", "_", "m2", "10"),
+            ("2026-07-29", "C", "_", "m2", "10"), ("2026-07-29", "C", "_", "u1", "10"),
+        ]
+    }  # fmt: skip
+
+
+def _known_with_identity():
+    measured = RowIdentity(
+        column="user_id", marker="_", instead="member_no", groups={"game": ["C"]}
+    )
+    return knowing(SALES.model_copy(update={"row_identities": [measured]}))
+
+
+@pytest.mark.parametrize("by_game", [False, True])
+def test_phase_one_counts_who_each_row_is_never_the_placeholder_as_one(by_game):
+    from test_query_semantics import _ran, loaded
+
+    from knoria_core.query.compiler import compile_spec
+    from knoria_core.query.spec import Dimension, Measure, QuerySpec
+
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                table="dw.sales", column="user_id", aggregation="count_distinct", label="payers"
+            )
+        ],
+        dimensions=[Dimension(table="dw.sales", column="game", label="game")] if by_game else [],
+    )  # fmt: skip
+    known = _known_with_identity()
+    rows = {tuple(r) for r in _ran(loaded(known, _sales_rows()), compile_spec(known, spec).sql)}
+    # A: u1, u2; B: u1; C: m1, m2, and member u1 (another key space than user u1).
+    assert rows == ({("A", 2), ("B", 1), ("C", 3)} if by_game else {(5,)})
+    plain = knowing()
+    rows = {tuple(r) for r in _ran(loaded(plain, _sales_rows()), compile_spec(plain, spec).sql)}
+    assert rows == ({("A", 2), ("B", 1), ("C", 1)} if by_game else {(3,)})  # '_' as one
+
+
+def test_a_published_metric_s_sql_counts_who_each_row_is():
+    from knoria_core.knowledge.model import MetricKnowledge
+    from knoria_core.knowledge.sql import metric_sql
+
+    payers = MetricKnowledge(
+        id="dw.sales.payers", name="payers", label="결제 유저 수", table="dw.sales",
+        aggregation="count_distinct", target_column="user_id", time_column=None,
+    )  # fmt: skip
+    sql = metric_sql(_known_with_identity(), payers)
+    assert "CASE WHEN user_id = '_' THEN 'member_no|'" in sql.replace('"', "")

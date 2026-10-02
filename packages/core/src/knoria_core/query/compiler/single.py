@@ -20,6 +20,7 @@ from sqlglot import exp
 
 from knoria_core.knowledge.days import earliest_day, newest_day
 from knoria_core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
+from knoria_core.knowledge.row_identity import person_key, row_identity_of
 from knoria_core.knowledge.sql import (
     NUMBER_AGGREGATIONS,
     aggregate,
@@ -499,7 +500,9 @@ class OneTable:
     ) -> tuple[exp.Expression, list[exp.Expression]]:
         """The metric's aggregate, and the conditions inside it: which rows it counts."""
         target = (
-            self.rows.column(self.base.id, metric.target_column) if metric.target_column else None
+            self.who(self.base.id, metric.target_column, metric.aggregation)
+            if metric.target_column
+            else None
         )
         conditions = [
             condition(
@@ -742,12 +745,21 @@ class OneTable:
                 found.append(condition(table, column, op, value, ref=ref))
         return found
 
+    def who(self, table_id: str, column: str, aggregation: str) -> exp.Expression:
+        """`column` as a count of distinct values reads it: who each row is where the table
+        knows another identifier says so (row_identity.person_key), else the column."""
+        ref = self.rows.column(table_id, column)
+        found = row_identity_of(self.snapshot.table(table_id), column)
+        if aggregation != "count_distinct" or found is None:
+            return ref
+        return person_key(found, ref, self.rows.column(table_id, found.instead))
+
     def ad_hoc(self, measure: Measure, own: list[exp.Expression]) -> exp.Expression:
         if measure.aggregation is None:
             raise CompileError("임시 집계에는 집계 방법이 필요합니다.")
         numbers_only(measure, self.base)
         target: exp.Expression | None = (
-            self.rows.column(self.base.id, measure.column) if measure.column else None
+            self.who(self.base.id, measure.column, measure.aggregation) if measure.column else None
         )
         if measure.gap:
             # Read from the rows below, each carrying its time since the one before.
