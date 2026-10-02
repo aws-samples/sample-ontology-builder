@@ -73,8 +73,8 @@ Rules:
   column and filters. A count of rows is COUNT(?row).
 {READING}
 {STICKY}
-  Here entries are the rows holding it whose entity has no row of the day before
-  holding it: FILTER NOT EXISTS on that row, its day written as the partition writes days.
+  On such a column, entries are the rows holding it whose entity has no row of the day
+  before holding it: FILTER NOT EXISTS on that row, its day written as the partition writes days.
 {PER_BUCKET}
 - Tables with a `partition` column hold every day up to `newest`, the latest one.
   Event tables: a period filters the event's time column and the partition. Snapshot
