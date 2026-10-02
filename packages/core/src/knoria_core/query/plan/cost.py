@@ -115,21 +115,10 @@ def _partitions(table: BoundTable, plan: Part) -> tuple[int | None, bool]:
             return partitions_in(_grain(table), p.start, p.end), True
         if isinstance(p, EveryPartition):
             # Every partition the table holds, when its first and newest are known.
-            newest = _newest_day(table)
-            if table.earliest is not None and newest is not None:
-                return partitions_in(_grain(table), table.earliest, newest), False
+            if table.earliest is not None and table.newest is not None:
+                return partitions_in(_grain(table), table.earliest, table.newest), False
             return None, False
     return None, False
-
-
-def _newest_day(table: BoundTable) -> date | None:
-    key = table.partition_keys[0] if table.partition_keys else None
-    value = dict(table.latest).get(key, "") if key else ""
-    digits = value.replace("-", "")[:8]
-    try:
-        return date(int(digits[:4]), int(digits[4:6]), int(digits[6:8]))
-    except ValueError:
-        return None
 
 
 def _rule_parents(rule: OwnRule | ParentRule) -> Iterator[BoundJoin]:

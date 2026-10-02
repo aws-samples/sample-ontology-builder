@@ -25,9 +25,12 @@ figure that is no sum or count of rows is refused, and a snapshot's counts are n
 across its days.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
+from knoria_core.knowledge.days import covered_from
+from knoria_core.knowledge.model import TableKnowledge
 from knoria_core.knowledge.sql import spine_range
 from knoria_core.query.plan.bound import (
     BoundColumn,
@@ -35,6 +38,7 @@ from knoria_core.query.plan.bound import (
     BoundDimension,
     BoundMeasure,
     BoundSpec,
+    BoundTable,
     TimedMeasure,
 )
 from knoria_core.query.plan.errors import Unsupported
@@ -143,7 +147,19 @@ def _single(spec: BoundSpec) -> _Aggregated:
     )
 
 
-def _met_figures(bound: BoundSpec, shown: Project, axis: GrainKey | None) -> list[MetFigure]:
+def _first_beside(table: BoundTable, met: dict[str, TableKnowledge]) -> date | None:
+    """With no period, the table's first day where the calendar it shares with the other
+    figures' tables `met` may start before it (D6, knowledge/days.covered_from)."""
+    return covered_from(table.knowledge, [t for i, t in met.items() if i != table.id])
+
+
+def _tables_of(parts: Iterable[BoundSpec]) -> dict[str, TableKnowledge]:
+    return {m.table.id: m.table.knowledge for bound in parts for m in bound.measures}
+
+
+def _met_figures(
+    bound: BoundSpec, shown: Project, axis: GrainKey | None, met: dict[str, TableKnowledge]
+) -> list[MetFigure]:
     """Each figure of a part as §2.3 reads it in a group the part holds no row of: the
     part's own coverage (its table's newest day and first partition, its period)."""
     grouped = shown.input
@@ -164,7 +180,10 @@ def _met_figures(bound: BoundSpec, shown: Project, axis: GrainKey | None) -> lis
             coverage = (
                 Coverage(taken=axis.column, days=days)
                 if day is not None and axis.column.name == day and not axis.column.via
-                else Coverage(until=empty.covered_until, since=empty.covered_from)
+                else Coverage(
+                    until=empty.covered_until,
+                    since=empty.covered_from if period is not None else _first_beside(m.table, met),
+                )
             )
             found.append(MetFigure(name=name, adds=adds, coverage=coverage, dated=(axis.name,)))
         else:
@@ -179,9 +198,10 @@ def _meet(
     axis: GrainKey | None,
 ) -> Meet:
     figures: list[MetFigure] = []
+    met = _tables_of(b for b, _ in parts)
     for bound, rows in parts:
         question = rows.question if isinstance(rows, Combine) else rows
-        figures += _met_figures(bound, question, axis)
+        figures += _met_figures(bound, question, axis, met)
     ratios = tuple(
         MetRatio(name=f"m{m.index}", above=f"m{m.index}_above", below=f"m{m.index}_below")
         for m in spec.measures
@@ -331,6 +351,7 @@ def _spine_figures(
     partition to its newest day in its part's period, or a snapshot's days taken."""
     assert base.axis is not None
     figures = []
+    figure_tables = _tables_of(b for b, _ in base.parts)
     for n, (bound, keys) in enumerate(base.parts):
         axis = next(k for k in keys if k.name == base.axis.name)
         period = bound.period
@@ -344,10 +365,11 @@ def _spine_figures(
             since = None  # the data covers every bucket from the first read
         for m in bound.measures:
             snapshot_day = m.table.day_key is not None and axis.column.name == m.table.day_key
+            first = since if period is not None else _first_beside(m.table, figure_tables)
             coverage = (
                 Coverage(taken=axis.column, days=days)
                 if snapshot_day and not axis.column.via
-                else Coverage(until=until, since=since)
+                else Coverage(until=until, since=first)
             )
             figures.append(
                 SpineFigure(
