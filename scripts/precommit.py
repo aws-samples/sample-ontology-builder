@@ -76,6 +76,23 @@ def _named(listed: Path) -> re.Pattern[str] | None:
     )
 
 
+# An authoring tool's attribution: the user keeps none in the history (2026-10-02), so a
+# session's default trailer or footer is refused, not written.
+_ATTRIBUTION = re.compile(
+    r"^\s*(co-authored-by:.*(claude|anthropic)|.*generated with \[?claude code)", re.IGNORECASE
+)
+
+
+def attribution_problems(message: Path) -> list[str]:
+    """The lines of a commit message (line numbers) that credit an authoring tool."""
+    lines = message.read_text(encoding="utf-8", errors="replace").splitlines()
+    return [
+        f"line {i}"
+        for i, text in enumerate(lines, 1)
+        if not text.startswith("#") and _ATTRIBUTION.search(text)
+    ]
+
+
 def message_problems(listed: Path, message: Path) -> list[str]:
     """The lines of a commit message (line numbers) that name an identifier of the list:
     a message is kept in the history as a file is. Git's comment lines are not kept."""
@@ -222,7 +239,12 @@ def prompt_warning(paths: list[str], reports: Path, commits: set[str], root: Pat
 
 def main(argv: list[str]) -> int:
     if len(argv) == 2 and argv[0] == "--message":
-        # The commit-msg hook: the message names no identifier of the list either.
+        # The commit-msg hook: the message credits no authoring tool,
+        if credited := attribution_problems(Path(argv[1])):
+            print(f"precommit: the commit message credits an authoring tool: {', '.join(credited)}")
+            print("precommit: leave out the Co-Authored-By trailer and the generated-with line")
+            return 1
+        # and names no identifier of the list either.
         listed = identifier_list()
         if named := message_problems(listed, Path(argv[1])):
             print(
