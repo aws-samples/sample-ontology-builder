@@ -1272,11 +1272,9 @@ def _funnel_rows(ctx: _Lowering, rows: FunnelRows) -> exp.Select:
     number_of = exp.Window(
         this=exp.RowNumber(),
         partition_by=[q.ref(rows.apart)] if rows.apart is not None else [],
+        # Each value as its type orders it (D7): an amount as a number, never as text.
         order=exp.Order(
-            expressions=[
-                exp.Ordered(this=cast(q.ref(c), "VARCHAR"), nulls_first=False)
-                for c in rows.identity
-            ]
+            expressions=[exp.Ordered(this=q.ref(c), nulls_first=False) for c in rows.identity]
         ),
     )
     query = exp.Select(
