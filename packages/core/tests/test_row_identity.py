@@ -264,3 +264,44 @@ def test_phase_one_ties_a_subject_s_rows_elsewhere_by_who_it_is():
     assert asked(with_identity, refunds) == {(2,)}  # member m2's two payments
     plain = refunds.model_copy(update={"row_identities": []})
     assert asked(SALES, plain) == {(4,)}  # every placeholder row, one "subject"
+
+
+def _planned(spec, known, rows=None):
+    from datetime import date
+
+    from test_query_semantics import _ran, loaded
+
+    from knoria_core.query.plan import answer_rows, compile_plan
+
+    compiled = compile_plan(known, spec, today_is=date(2026, 7, 30))
+    own, _ = answer_rows(compiled, _ran(loaded(known, rows or _sales_rows()), compiled.sql))
+    return {tuple(r) for r in own}
+
+
+def test_the_plan_counts_breaks_down_and_counts_over_who_each_row_is():
+    from knoria_core.query.spec import Dimension, InnerQuery, Measure, QuerySpec
+
+    known = _known_with_identity()
+    count = Measure(table="dw.sales", column="user_id", aggregation="count_distinct", label="p")
+    by_game = QuerySpec(
+        answerable=True, measures=[count],
+        dimensions=[Dimension(table="dw.sales", column="game", label="game")],
+    )  # fmt: skip
+    assert _planned(by_game, known) == {("A", 2), ("B", 1), ("C", 3)}
+    assert _planned(by_game, knowing()) == {("A", 2), ("B", 1), ("C", 1)}
+    rows = Measure(table="dw.sales", column="amount", aggregation="count", label="rows")
+    by_user = QuerySpec(
+        answerable=True, measures=[rows],
+        dimensions=[Dimension(table="dw.sales", column="user_id", label="who")],
+    )  # fmt: skip
+    assert _planned(by_user, known) == {
+        ("u1", 2), ("u2", 1), ("member_no|m1", 1), ("member_no|m2", 2), ("member_no|u1", 1),
+    }  # fmt: skip
+    payers = QuerySpec(
+        answerable=True,
+        over=InnerQuery(
+            measures=[rows], dimensions=[Dimension(table="dw.sales", column="user_id", label="w")]
+        ),
+        measures=[Measure(table="over", aggregation="count", label="payers")],
+    )  # fmt: skip
+    assert _planned(payers, known) == {(5,)}

@@ -6,11 +6,12 @@ every output CAST to the type the Project declares (I14). Predicates follow §2.
 spec interpreter does: the complements (`!=`, `not in`, `not like`) keep NULL rows.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 
 from sqlglot import exp
 
+from knoria_core.knowledge.row_identity import who as row_who
 from knoria_core.query.plan.bound import BoundColumn, BoundJoin, BoundPredicate, OwnRule, ParentRule
 from knoria_core.query.plan.errors import PlanBug, Unsupported
 from knoria_core.query.plan.nodes import (
@@ -317,6 +318,14 @@ def _predicate(q: _Query, f: Filter) -> exp.Expr | None:
     raise PlanBug("bug.node", node="Filter", detail=f"no lowering for {type(p).__name__}")
 
 
+def who(q: _Query, column: BoundColumn) -> exp.Expr:
+    """A column a count, a breakdown or a tie of subjects reads, as who each row is
+    (row_identity.who: another identifier where this one holds its placeholder)."""
+    return row_who(
+        column.table.knowledge, column.name, lambda name: q.ref(replace(column, name=name))
+    )
+
+
 def _picked(q: _Query, p: Pick) -> exp.Expr:
     """The earliest (latest) date among the other rows of the counted row's subject: a
     scalar subquery, correlated on the tie (NULL when there is none)."""
@@ -333,7 +342,7 @@ def _picked(q: _Query, p: Pick) -> exp.Expr:
     for join in inner.joins:
         rows = rows.join(join)
     on = [
-        exp.EQ(this=inner.ref(theirs), expression=q.ref(mine))
+        exp.EQ(this=who(inner, theirs), expression=who(q, mine))
         for mine, theirs in zip(p.mine, p.theirs, strict=True)
     ]
     kept = all_of([*inner.where, *on])
@@ -385,7 +394,7 @@ def _found(q: _Query, s: SemiJoin) -> exp.Expr:
     source = _rows(inner, s.other)
     q.reads |= inner.reads
     on: list[exp.Expr] = [
-        exp.EQ(this=inner.ref(theirs), expression=q.ref(mine))
+        exp.EQ(this=who(inner, theirs), expression=who(q, mine))
         for mine, theirs in zip(s.mine, s.theirs, strict=True)
     ]
     if s.later is not None:
@@ -447,7 +456,7 @@ def _key(q: _Query, k: GrainKey, output_type: str) -> exp.Expr:
             ifs=[exp.If(this=_found(q, k.presence), true=string("있음"))], default=string("없음")
         )
         return cast(split, output_type)
-    ref = q.ref(k.column)
+    ref = q.ref(k.column) if k.bins or k.grain else who(q, k.column)
     if k.bins:
         return cast(_bins(ref, k.bins), output_type)
     value = bucket(k.grain, as_day(k.column, ref)) if k.grain else ref
@@ -538,7 +547,11 @@ def _measure(q: _Query, m: AggMeasure) -> exp.Expr:
             own.append(in_period(m.time_dim, q.ref(m.time_dim), m.period.start, m.period.end))
         if m.pick is not None:
             own.append(_last_day(q, m.pick))
-    target: exp.Expr | None = q.ref(measure.target) if measure.target else None
+    target: exp.Expr | None = (
+        (who(q, measure.target) if measure.agg == "count_distinct" else q.ref(measure.target))
+        if measure.target
+        else None
+    )
     if measure.gap is not None:
         target = col(q.base, GAP)
     if m.elapsed is not None:
