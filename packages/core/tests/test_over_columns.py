@@ -81,7 +81,7 @@ def test_an_inner_measure_of_no_table_is_told_which_table_holds_its_column():
         measures=[Measure(table="over", column="m0", aggregation="median", label="중앙값")],
     )
     with pytest.raises(
-        CompileError, match=r"결제액: 측정값에 지표.*column amt이\(가\) 있는 테이블: dw\.pay"
+        CompileError, match=r"결제액: 지표도.*column amt이\(가\) 있는 테이블: dw\.pay"
     ):
         compile_spec(KNOWING, asked)
 

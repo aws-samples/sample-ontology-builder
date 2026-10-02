@@ -219,7 +219,7 @@ def test_beside_other_measures_a_metric_keeps_its_filters_to_itself():
                 # Users reach no country: their count cannot be broken down by it.
                 dimensions=[Dimension(table="meta.country", column="country_ko_nm", label="국가")],
             ),
-            "나눌 방법이 없습니다",
+            "나누거나 거를 방법이 없습니다",
         ),
         (
             # users has no join to sales: a dimension there cannot be reached.
@@ -1020,7 +1020,7 @@ def test_figures_of_two_tables_meet_on_their_breakdown():
 
     # Without the shared axis, a campaign's channel is nowhere in purchases: said, not guessed.
     alone = snapshot.model_copy(update={"shared_axes": []})
-    with pytest.raises(CompileError, match="나눌 방법이 없습니다"):
+    with pytest.raises(CompileError, match=r"^\[across\.unreachable\]"):
         compile_spec(alone, spec)
 
 
@@ -1256,7 +1256,7 @@ def test_a_measure_moved_in_time_is_read_over_the_period_before_and_met_on_the_b
             period=JULY,
         ),
     )
-    with pytest.raises(CompileError, match="기간이 필요"):
+    with pytest.raises(CompileError, match=r"^\[shift\.period\]"):
         compile_spec(
             SNAPSHOT,
             by_country(
@@ -1277,7 +1277,7 @@ def test_a_trend_moved_in_time_is_told_to_compare_with_the_value_before_first():
         ],
         dimensions=[monthly],
     )
-    with pytest.raises(CompileError, match=r"직전 값\(previous\)"):
+    with pytest.raises(CompileError, match=r"^\[shift\.time_dimension\]"):
         compile_spec(SNAPSHOT, moved)
 
 
@@ -1452,7 +1452,7 @@ def test_a_cohorts_size_stays_whole_while_its_figures_keep_to_their_window():
             "windows": [window],
         }
     )
-    with pytest.raises(CompileError, match="모든 수치에 걸리는데"):
+    with pytest.raises(CompileError, match=r"^\[window\.unreachable\]"):
         compile_spec(snapshot, whole)
 
 
@@ -2363,7 +2363,7 @@ def test_the_first_row_of_each_subject_is_read_for_its_value_and_grouped_on():
     compile_spec(SNAPSHOT, spec)
     # A string, not a number: a condition on it is written as text.
     spec.model_copy(update={"filters": [Condition(table="over", column="m0", op="=", value="KR")]})
-    with pytest.raises(CompileError, match="column과 by"):
+    with pytest.raises(CompileError, match=r"컬럼\(column\)과 순서의 컬럼\(by\)"):
         compile_spec(
             SNAPSHOT,
             spec.model_copy(

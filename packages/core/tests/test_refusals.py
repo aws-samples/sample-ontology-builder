@@ -4,6 +4,7 @@ Each of phase 1's own codes is made by a spec through compile_spec, and each sha
 by a spec both compilers refuse with it (the plan's block: test_plan_check)."""
 
 import ast
+import sys
 from datetime import date
 from pathlib import Path
 
@@ -15,17 +16,243 @@ from knoria_core.query.compiler import compile_spec
 from knoria_core.query.compiler.result import CompileError
 from knoria_core.query.plan import compile_plan
 from knoria_core.query.plan.errors import CODES, PlanRefusal
-from knoria_core.query.spec import QuerySpec
+from knoria_core.query.spec import (
+    Clarification,
+    ColumnRef,
+    Condition,
+    Derived,
+    Dimension,
+    Gap,
+    InnerQuery,
+    Measure,
+    Period,
+    QuerySpec,
+    RowsIn,
+    Window,
+)
 
-TODAY = date(2026, 7, 30)
-
-# Each of phase 1's own codes: the knowledge and the spec that make it, by name.
-PHASE1_MADE: dict[str, tuple[KnowledgeSnapshot, QuerySpec]] = {}
-
-# Each shared code: one spec both compilers refuse with it, by name.
-SHARED_MADE: dict[str, tuple[KnowledgeSnapshot, QuerySpec]] = {}
+sys.path.insert(0, str(Path(__file__).parent))
+from test_plan_check import MADE_BY, plan_refusals
+from test_plan_resolve import SHOP
+from test_plan_routed import PER_DAY
+from test_query_semantics import column, join, snapshot, table
 
 BLOCKS = ("PLAN", "SNAPSHOT", "PHASE1")
+TODAY = date(2026, 7, 30)
+JULY = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+ORDERS = "dw.orders"
+
+
+def _amount(**fields) -> Measure:
+    return Measure(table=ORDERS, aggregation="sum", column="amt", label="매출", **fields)
+
+
+def _count(table: str = ORDERS, **fields) -> Measure:
+    return Measure(table=table, aggregation="count", label="수", **fields)
+
+
+def _asked(**fields) -> QuerySpec:
+    return QuerySpec(answerable=True, **fields)
+
+
+def _status(op: str, value) -> Condition:
+    return Condition(table=ORDERS, column="status", op=op, value=value)
+
+
+_ON_DAY = Dimension(table=ORDERS, column="ordered_on", label="일", time_grain="day")
+_INNER = InnerQuery(
+    measures=[_amount()], dimensions=[Dimension(table=ORDERS, column="user_id", label="u")]
+)
+_WINDOW = Window(
+    column=ColumnRef(table=ORDERS, column="ordered_on"),
+    anchor=ColumnRef(table="dw.users", column="signup_on"),
+    start_days=0,
+    end_days=30,
+)
+# A table tied to nothing, beside the shop.
+_ALONE = SHOP.model_copy(
+    update={
+        "tables": [*SHOP.tables, table("dw.notes", [column("note_id", "string", "identifier")])]
+    }
+)
+
+
+def _two_ways() -> KnowledgeSnapshot:
+    """Plays and logins, each of a player and a game: a login's rows reach the plays by
+    either, equally near."""
+    tables = [
+        table(
+            "t.players",
+            [column("player_id", "string", "identifier")],
+            role="dimension",
+            key_columns=["player_id"],
+            key_verified=True,
+        ),
+        table(
+            "t.games",
+            [column("game_id", "string", "identifier")],
+            role="dimension",
+            key_columns=["game_id"],
+            key_verified=True,
+        ),
+        *(
+            table(
+                t,
+                [
+                    column("player_id", "string", "identifier"),
+                    column("game_id", "string", "identifier"),
+                ],
+            )
+            for t in ("t.plays", "t.logins")
+        ),
+    ]
+    joins = [
+        join(t, parent, (key, key))
+        for t in ("t.plays", "t.logins")
+        for parent, key in (("t.players", "player_id"), ("t.games", "game_id"))
+    ]
+    return snapshot(tables, joins)
+
+
+# Each of phase 1's own codes: the knowledge and the spec that make it, by name.
+PHASE1_MADE: dict[str, tuple[KnowledgeSnapshot, QuerySpec]] = {
+    "derive.no_base": (
+        SHOP,
+        _asked(
+            measures=[Measure(label="직전", derive=Derived(op="previous", of=0))],
+            dimensions=[_ON_DAY],
+        ),
+    ),
+    "dimension.no_column": (
+        SHOP,
+        _asked(measures=[_amount()], dimensions=[Dimension(table=ORDERS, label="x")]),
+    ),
+    "filter.literal_empty": (SHOP, _asked(measures=[_amount()], filters=[_status("in", [])])),
+    "filter.literal_many": (
+        SHOP,
+        _asked(
+            measures=[_amount()],
+            filters=[Condition(table=ORDERS, column="amt", op=">", value=["1", "2"])],
+        ),
+    ),
+    "filter.literal_type": (
+        SHOP,
+        _asked(
+            measures=[_amount()],
+            filters=[Condition(table=ORDERS, column="amt", op="=", value="많이")],
+        ),
+    ),
+    "filter.other_table": (
+        SHOP,
+        _asked(
+            measures=[_count()],
+            rows_in=[RowsIn(table="dw.logs", filters=[_status("=", "OK")])],
+        ),
+    ),
+    "gap.with_during_window": (
+        SHOP,
+        _asked(
+            measures=[
+                Measure(
+                    table=ORDERS,
+                    aggregation="avg",
+                    label="간격",
+                    gap=Gap(by="ordered_on", per="user_id"),
+                )
+            ],
+            windows=[_WINDOW],
+        ),
+    ),
+    "measure.ratio_metrics": (SHOP, _asked(measures=[_amount(divide_by="dw.orders.ordered")])),
+    "over.fields_unsupported": (
+        SHOP,
+        _asked(
+            over=_INNER,
+            measures=[Measure(table="over", column="m0", aggregation="avg", label="평균")],
+            windows=[_WINDOW],
+        ),
+    ),
+    "over.rows_unsupported": (
+        SHOP,
+        _asked(over=_INNER, dimensions=[Dimension(table="over", column="d0", label="u")]),
+    ),
+    "rows_in.no_key": (_ALONE, _asked(measures=[_count()], rows_in=[RowsIn(table="dw.notes")])),
+    "shift.over_unsupported": (
+        SHOP,
+        _asked(
+            over=_INNER,
+            period=JULY,
+            measures=[
+                Measure(
+                    table="over",
+                    column="m0",
+                    aggregation="avg",
+                    label="평균",
+                    period_shift="previous",
+                )
+            ],
+        ),
+    ),
+    "spec.clarify_answerable": (
+        SHOP,
+        _asked(
+            measures=[_amount()],
+            clarify=Clarification(term="매출", question="어느 매출인가요?"),
+        ),
+    ),
+    "spec.plan_only": (SHOP, PER_DAY),
+    "sql.contradiction": (
+        SHOP,
+        _asked(measures=[_count(filters=[_status("=", "OK"), _status("=", "NO")])]),
+    ),
+    "subject.untied": (
+        _two_ways(),
+        _asked(
+            measures=[Measure(table="t.plays", aggregation="count", label="n")],
+            rows_in=[RowsIn(table="t.logins", within="ever")],
+        ),
+    ),
+    "time.ambiguous_grain": (
+        SHOP,
+        _asked(
+            measures=[_count()],
+            period=JULY,
+            dimensions=[
+                _ON_DAY,
+                Dimension(table=ORDERS, column="shipped_on", label="발송일", time_grain="day"),
+            ],
+        ),
+    ),
+}
+
+# The shared codes whose plan spec (test_plan_check) phase 1 does not refuse alike: its
+# own spec of the code, by name. Every other shared code: the one plan spec, both held to.
+PHASE1_OF_SHARED: dict[str, tuple[KnowledgeSnapshot, QuerySpec]] = {
+    "column.unknown": (
+        SHOP,
+        _asked(
+            measures=[_amount()], dimensions=[Dimension(table=ORDERS, column="nope", label="x")]
+        ),
+    ),
+    "dimension.bins": (
+        SHOP,
+        _asked(
+            measures=[_count()],
+            dimensions=[
+                Dimension(
+                    table=ORDERS,
+                    column="ordered_on",
+                    label="일",
+                    time_grain="day",
+                    bins=[10.0, 20.0],
+                )
+            ],
+        ),
+    ),
+    # The question's window on the orders' day, a figure of the logs beside: its rows
+    # reach no order.
+    "window.unreachable": (SHOP, _asked(measures=[_count(), _count("dw.logs")], windows=[_WINDOW])),
+}
 
 
 def _written_order() -> dict[str, list[str]]:
@@ -62,21 +289,27 @@ def test_the_codes_both_compilers_raise_are_listed_by_name_and_held_by_a_block()
     assert not refusals.SHARED & set(refusals.PHASE1)  # phase 1's own are its alone
 
 
-def _phase1_code(knowledge: KnowledgeSnapshot, spec: QuerySpec) -> str | None:
+def _phase1_code(knowledge: KnowledgeSnapshot, spec: QuerySpec) -> str:
     with pytest.raises(CompileError) as refused:
         compile_spec(knowledge, spec)
-    return getattr(refused.value, "code", None)
-
-
-def _plan_code(knowledge: KnowledgeSnapshot, spec: QuerySpec) -> str:
-    with pytest.raises(PlanRefusal) as refused:
-        compile_plan(knowledge, spec, today_is=TODAY)
     return refused.value.code
 
 
-def test_the_specs_name_every_phase1_and_shared_code():
+def _plan_code(knowledge: KnowledgeSnapshot, spec: QuerySpec, **options) -> str:
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(knowledge, spec, today_is=TODAY, **options)
+    return refused.value.code
+
+
+def _plan_made() -> dict[str, tuple]:
+    plan_refusals()
+    return MADE_BY
+
+
+def test_the_specs_name_every_phase1_code_and_the_shared_ones_have_a_plan_spec():
     assert set(PHASE1_MADE) == set(refusals.PHASE1)
-    assert set(SHARED_MADE) == refusals.SHARED
+    assert set(PHASE1_OF_SHARED) <= refusals.SHARED
+    assert set(_plan_made()) >= refusals.SHARED
 
 
 @pytest.mark.parametrize("code", sorted(PHASE1_MADE))
@@ -84,7 +317,10 @@ def test_each_phase1_code_is_made_through_compile_spec(code):
     assert _phase1_code(*PHASE1_MADE[code]) == code
 
 
-@pytest.mark.parametrize("code", sorted(SHARED_MADE))
+@pytest.mark.parametrize("code", sorted(refusals.SHARED))
 def test_each_shared_code_is_made_by_both(code):
-    knowledge, spec = SHARED_MADE[code]
-    assert (_phase1_code(knowledge, spec), _plan_code(knowledge, spec)) == (code, code)
+    knowledge, spec, options = _plan_made()[code]
+    assert _plan_code(knowledge, spec, **options) == code
+    if code in PHASE1_OF_SHARED:
+        knowledge, spec = PHASE1_OF_SHARED[code]
+    assert _phase1_code(knowledge, spec) == code
