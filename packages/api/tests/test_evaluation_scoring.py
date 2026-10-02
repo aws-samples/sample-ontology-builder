@@ -1,0 +1,141 @@
+"""How an evaluation scores a case beyond its gold's own result: a gold result stored for
+its SQL and day is read instead of run again (a run that had to run it says so); an
+answer asking back between tables the case allows is right, counted apart from the
+answers; and an answer matching one of the reviewer's other answers is a match, the
+report naming which."""
+
+import pytest
+
+from knoria_api.evaluation import EvalAlternative, EvalCase, StoredResult, evaluate, gold_key
+from knoria_core.analysis.athena import QueryResult
+
+CONFIG = {
+    "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
+    "region": "ap-northeast-2",
+    "databases": ["game_dw"],
+    "output_location": "s3://results/athena/",
+}
+ROWS = "game_dw.sales_txn.sales_txn_rows"
+GOLD = "SELECT count(*) AS n FROM game_dw.sales_txn WHERE 1 = 1"
+
+
+@pytest.fixture
+def project_id(client, as_user, model):
+    project = client.post("/projects", json={"name": "p"}, headers=as_user("alice")).json()["id"]
+    client.post(
+        f"/projects/{project}/sources", json={"name": "DW", "config": CONFIG},
+        headers=as_user("alice"),
+    )  # fmt: skip
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS, "label": "건수"}]}
+    return project
+
+
+def stored(n: str) -> StoredResult:
+    return StoredResult(columns=["n"], types=["bigint"], rows=[[n]])
+
+
+def scored(app, project_id, *cases):
+    return evaluate(app.state.question_runner, project_id, list(cases), workers=1)
+
+
+def test_a_stored_gold_is_read_while_it_was_run_for_this_sql_and_day(
+    app, project_id, source_queries
+):
+    source_queries.result = QueryResult(["n"], [["3"]], 10, types=("bigint",))
+    case = EvalCase(
+        id="rows", question="결제 건수", gold_sql=GOLD,
+        gold_result=stored("3"), gold_result_for=gold_key(GOLD, None),
+    )  # fmt: skip
+    report = scored(app, project_id, case)
+    [result] = report.cases
+    assert result.match_v2 and not result.gold_rerun and report.gold_reruns == 0
+    assert GOLD not in source_queries.sql
+    # Stored for another SQL (the gold changed): run again, and said.
+    source_queries.sql.clear()
+    moved = case.model_copy(update={"gold_result_for": gold_key(GOLD + " ", None) + "x"})
+    report = scored(app, project_id, moved)
+    assert report.cases[0].gold_rerun and report.gold_reruns == 1
+    assert GOLD in source_queries.sql
+
+
+def test_asking_back_between_allowed_tables_is_right_and_counted_apart(
+    app, project_id, model, source_queries
+):
+    model.spec = {
+        "answerable": False,
+        "clarify": {
+            "kind": "choice", "term": "건수", "question": "어느 쪽인가요?",
+            "options": [{"label": "결제", "refers": [{"table": "game_dw.sales_txn"}]}],
+        },
+    }  # fmt: skip
+    source_queries.result = QueryResult(["n"], [["3"]], 10, types=("bigint",))
+    allowed = EvalCase(
+        id="asked", question="건수", gold_sql=GOLD, gold_result=stored("3"),
+        gold_result_for=gold_key(GOLD, None),
+        clarify_acceptable=["game_dw.sales_txn", "game_dw.user_mst"],
+    )  # fmt: skip
+    not_allowed = allowed.model_copy(update={"id": "not", "clarify_acceptable": []})
+    elsewhere = allowed.model_copy(
+        update={"id": "else", "clarify_acceptable": ["game_dw.user_mst"]}
+    )
+    report = scored(app, project_id, allowed, not_allowed, elsewhere)
+    by = {c.id: c for c in report.cases}
+    assert by["asked"].status == "needs_clarification"
+    assert by["asked"].clarify_tables == ["game_dw.sales_txn"] and by["asked"].clarify_correct
+    assert not by["not"].clarify_correct and not by["else"].clarify_correct
+    # Never read as an answer: the answers' count is untouched.
+    assert report.clarify_matched == 1 and report.matched_v2 == 0 and report.cascade_matched == 0
+
+
+def test_an_answer_matching_the_reviewer_s_other_answer_is_a_match_that_says_which(
+    app, project_id, source_queries
+):
+    source_queries.result = QueryResult(["n"], [["3"]], 10, types=("bigint",))
+    other = "SELECT count(*) AS n FROM game_dw.sales_txn WHERE 2 = 2"
+    case = EvalCase(
+        id="alt", question="결제 건수", gold_sql=GOLD,
+        gold_result=stored("4"), gold_result_for=gold_key(GOLD, None),
+        alternatives=[EvalAlternative(
+            gold_sql=other, gold_result=stored("3"), gold_result_for=gold_key(other, None),
+            note="another window",
+        )],
+    )  # fmt: skip
+    [result] = scored(app, project_id, case).cases
+    assert result.match_v2 and result.matched_alternative == "another window"
+    alone = case.model_copy(update={"alternatives": []})
+    [result] = scored(app, project_id, alone).cases
+    assert not result.match_v2 and result.matched_alternative == ""
+
+
+def test_a_stored_report_s_ask_backs_are_scored_again_and_nothing_else_moves():
+    """A report kept before options were (a release's N=3): its asks back on a case that
+    allows them are taken as right, counted apart as unverified; every other case reads
+    as it did."""
+    from datetime import UTC, datetime
+
+    from knoria_api.evaluation import CaseResult, EvaluationReport, clarify_rescored
+
+    def kept(case_id: str, status: str, match: bool) -> CaseResult:
+        return CaseResult(
+            id=case_id, question="q", tags=[], status=status, match=match, match_v2=match
+        )
+
+    report = EvaluationReport(
+        project_id="p", knowledge_version=1, started_at=datetime.now(UTC),
+        cases=[
+            kept("lord", "needs_clarification", False), kept("lord", "needs_clarification", False),
+            kept("lord", "answered", True), kept("other", "needs_clarification", False),
+            kept("sales", "answered", True),
+        ],
+    )  # fmt: skip
+    gold = [
+        EvalCase(id="lord", question="q", gold_sql=GOLD, clarify_acceptable=["a.t1", "a.t2"]),
+        EvalCase(id="other", question="q", gold_sql=GOLD),
+        EvalCase(id="sales", question="q", gold_sql=GOLD),
+    ]
+    again = clarify_rescored(report, gold)
+    lord = [c for c in again.cases if c.id == "lord"]
+    assert sum(c.clarify_correct or bool(c.match_v2) for c in lord) == 3
+    assert again.clarify_unverified == 2 and again.clarify_matched == 2
+    assert [c.clarify_correct for c in again.cases if c.id != "lord"] == [False, False]
+    assert [c.match_v2 for c in again.cases] == [c.match_v2 for c in report.cases]

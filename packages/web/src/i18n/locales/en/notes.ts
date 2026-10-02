@@ -164,7 +164,10 @@ export default {
       '{{step}}: written as a day only, so a row on the day of the step before counts as after it.',
   },
   table: {
-    alike: 'Another table has the same name: {{others}}. This answer is from {{table}}.',
+    alike:
+      'Other tables share its name or its structure: {{others}}. This answer is from {{table}}.',
+    default_scope:
+      "The question did not say which of {{others}} it meant, so this answer is from {{table}}, set as the default (term '{{term}}').",
   },
   filter: {
     value_unnamed:

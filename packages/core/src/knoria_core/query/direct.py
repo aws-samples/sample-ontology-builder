@@ -2,11 +2,11 @@
 
 Taken only when the QuerySpec cannot say the question and Ontop could not answer it.
 The model sees the same knowledge (and only what its person may see): the tables and
-their columns, the joins with their keys, each metric as the SQL that computes it, and
-each table's rules no figure breaks (rows left out, the newest partition of a daily
-snapshot). What it writes runs through the same firewall as every other path; it is
-marked as written by the model, not compiled from a spec, and a table's rule the SQL
-seems to leave out is said.
+their columns, the joins with their keys, each metric as the SQL that computes it,
+each table's rules no figure breaks (the rows left out), and each dated table's days, a
+snapshot's included (its newest day is the default its prompt states). What it writes
+runs through the same firewall as every other path; it is marked as written by the
+model, not compiled from a spec, and a table's rule the SQL seems to leave out is said.
 """
 
 import json
@@ -30,7 +30,6 @@ from knoria_core.knowledge.sql import (
     exclusions,
     inherited_exclusion_conditions,
     metric_sql,
-    newest_partition,
     row_rules,
     with_row_rules,
 )
@@ -67,7 +66,11 @@ Rules:
   a date of its rows filters that date, and reads the same days on `key`: never its
   newest partition alone. With no period, a trend (by day, week, month) reads every
   partition, and any other figure the newest partition of the table it counts: say so
-  in `reason`. A snapshot's own `rules` pick its newest partition.
+  in `reason`.
+- A snapshot (role snapshot) holds each entity's state once in every partition. With no
+  period its figure reads its newest partition alone, said in `reason`; a stated day
+  or a period reads those partitions. Its states are never added up across partitions:
+  across days it is read per day, or on the one day asked.
 - A median or percentile is approx_percentile(x, 1, p, 0.0001): Athena's default
   accuracy drifts between runs.
 - Name every output column in Korean for a reader (AS "국가", AS "매출").
@@ -89,13 +92,15 @@ class DirectError(ValueError):
 
 
 def _partition(table: TableKnowledge) -> dict[str, Any] | None:
-    """The key a table is split into dated partitions on, for a period to read the same
-    days on. None for a snapshot (its rules read its newest day) or a table not so split.
+    """The key a table is split into dated partitions on, for a period (or a stated day)
+    to read the same days on; a snapshot's too, its days each a state. None for a table
+    not so split. A snapshot's newest day is the default the prompt states, never a rule:
+    as a rule it kept every question of an earlier day from being answered.
 
     The measured distance of each date from it (partition_lag) is not given: told a
     distance of [0, 0], the model read it as the newest partition in 8 of 12 answers (0
     of 12 with the key alone), so the compiler alone widens by it."""
-    if table.role == "snapshot" or not table.temporal_partition_keys:
+    if not table.temporal_partition_keys:
         return None
     key = table.temporal_partition_keys[0]
     # The partitions it holds, first to newest, as measured: without them the model read a
@@ -133,8 +138,6 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             # with its code, so a table missing from the catalog is explained and counted.
             log.warning("%s table=%s join=%s", error.code, table.id, error.join.id)
             continue
-        if table.role == "snapshot":
-            kept += newest_partition(table, "t")
         rules = [render(r) for r in kept]
         tables.append(
             {
