@@ -1141,6 +1141,11 @@ export interface components {
              * @default []
              */
             semantics: components["schemas"]["MovementRead"][];
+            /**
+             * Scopes
+             * @default []
+             */
+            scopes: components["schemas"]["ScopeRead"][];
             /** Semantics Budget Bytes */
             semantics_budget_bytes?: number | null;
             /**
@@ -4222,6 +4227,29 @@ export interface components {
              * @default []
              */
             denied_columns: string[];
+        };
+        /**
+         * ScopeRead
+         * @description One containment query of an analysis: the member, the table across its family, what
+         *     it scanned, and how it ended (`measured`, or why the family stays unmeasured).
+         */
+        ScopeRead: {
+            /** Member */
+            member: string;
+            /** Coded */
+            coded: string;
+            /** Scanned Bytes */
+            scanned_bytes?: number | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "measured" | "scope.over_budget" | "scope.failed";
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
         };
         /**
          * ScopeValue

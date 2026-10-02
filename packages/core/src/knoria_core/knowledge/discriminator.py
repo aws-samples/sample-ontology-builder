@@ -20,10 +20,12 @@ value every member holds (a platform's code) has no margin and is no one's.
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
+from typing import Literal
 
+from pydantic import BaseModel
 from sqlglot import exp
 
-from knoria_core.analysis.athena import QueryFailed, QueryResult
+from knoria_core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from knoria_core.knowledge.labels import table_families
 from knoria_core.knowledge.model import KnowledgeSnapshot, ScopeValue, TableKnowledge
 from knoria_core.query.evaluate import wilson
@@ -164,22 +166,28 @@ def scope_values(matrix: Matrix, coded: Coded) -> dict[str, ScopeValue]:
     return {m: values[0] for m, values in picked.items() if len(values) == 1}
 
 
-@dataclass(frozen=True)
-class ScopeRead:
+class ScopeRead(BaseModel):
+    """One containment query of an analysis: the member, the table across its family, what
+    it scanned, and how it ended (`measured`, or why the family stays unmeasured)."""
+
     member: str
     coded: str
-    scanned_bytes: int | None
-    outcome: str  # measured | scope.failed
+    scanned_bytes: int | None = None
+    outcome: Literal["measured", "scope.over_budget", "scope.failed"]
     reason: str = ""
 
 
 def measure_scope_values(
-    snapshot: KnowledgeSnapshot, query: Callable[[str], QueryResult]
+    snapshot: KnowledgeSnapshot,
+    query_within: Callable[[int], Callable[[str], QueryResult]],
+    budget_bytes: int,
 ) -> tuple[KnowledgeSnapshot, list[ScopeRead]]:
-    """Each family member's scope values, measured (one query per member and table across
-    its family); a member a query failed for keeps none from that table, said."""
+    """Each family member's scope values, measured: one query per member and table across
+    its family, each stopped past what `budget_bytes` has left (`query_within(left)`); a
+    family any of whose queries was not run or failed keeps none from that table, said."""
     reads: list[ScopeRead] = []
     measured: dict[str, list[ScopeValue]] = {}
+    left = budget_bytes
     for family in table_families(snapshot.tables):
         for coded in coded_tables(snapshot, family):
             matrix: Matrix = {}
@@ -187,15 +195,38 @@ def measure_scope_values(
                 sql = containment_query(member, coded)
                 if sql is None:
                     continue
-                try:
-                    result = query(sql)
-                except QueryFailed as error:
+                if left <= 0:
                     reads.append(
-                        ScopeRead(member.id, coded.table.id, None, "scope.failed", str(error)[:300])
+                        ScopeRead(
+                            member=member.id, coded=coded.table.id, outcome="scope.over_budget"
+                        )
                     )
                     continue
+                try:
+                    result = query_within(left)(sql)
+                except QueryFailed as error:
+                    spent = error.scanned_bytes if isinstance(error, ScanStopped) else None
+                    left -= spent or 0
+                    reads.append(
+                        ScopeRead(
+                            member=member.id,
+                            coded=coded.table.id,
+                            scanned_bytes=spent,
+                            outcome="scope.failed",
+                            reason=str(error)[:300],
+                        )
+                    )
+                    continue
+                left -= result.scanned_bytes
                 matrix[member.id] = read_containment(result)
-                reads.append(ScopeRead(member.id, coded.table.id, result.scanned_bytes, "measured"))
+                reads.append(
+                    ScopeRead(
+                        member=member.id,
+                        coded=coded.table.id,
+                        scanned_bytes=result.scanned_bytes,
+                        outcome="measured",
+                    )
+                )
             if len(matrix) == len(family):  # a margin needs every member measured
                 for member_id, value in scope_values(matrix, coded).items():
                     measured.setdefault(member_id, []).append(value)
