@@ -3,9 +3,16 @@ before it runs (e5, 2026-10-03; customer-017). One function for both compilers: 
 the SQL reads, the partitions its own select keeps of it (the key bounded by `=`, `in`,
 `between`, or `>=`/`<=`; else every partition the knowledge holds), times its bytes per
 partition: the columns the query reads of it where the analysis measured them
-(column_bytes, a columnar table), else the whole partition (partition_bytes), an upper
-bound. Only a measured estimate refuses a question (BRIEF §3.5: a number nobody measured
-decides nothing); an upper bound is said, and the workgroup's cap stops what it must.
+(column_bytes, a columnar table), else the whole partition (partition_bytes).
+
+Neither is a lower bound: a columnar format's row-group statistics let Athena skip what a
+pushed-down condition rules out, so even the columns' bytes may be more than it scans. A
+question is refused before it runs only by a measured read times its table's validated
+floor (TableKnowledge.scan_floor: the least ratio of Athena's DataScannedInBytes to this
+estimate over the table's logged answers, the analysis's validation; e5's ruling of
+2026-10-03, BRIEF §3.5). An unvalidated or unmeasured read refuses nothing, and a read
+whose key bounds cannot be read (a function on the key, an OR of ranges, SQL that does not
+parse) counts every partition and refuses nothing, never dropped from the sum.
 """
 
 from collections.abc import Iterator
@@ -25,24 +32,37 @@ class TableRead:
     table: str
     partitions: int | None  # None: not known how many
     bytes: int | None  # None: no size known
-    measured: bool  # by the columns read (column_bytes), not the whole partition
+    measured: bool  # by the columns read (column_bytes), its key's bounds read
     start: date | None = None
     end: date | None = None
+    floor: float | None = None  # the table's validated scan_floor, when measured
+    # Its partitions kept by the query's days (its key's bounds, or a counted row's day):
+    # a narrower period reads fewer. False: every partition, whatever the period.
+    by_days: bool = False
+
+    @property
+    def refusing(self) -> float:
+        """The bytes this read is sure to scan: measured, times its validated floor."""
+        if not self.measured or self.floor is None or self.bytes is None:
+            return 0.0
+        return self.bytes * self.floor
 
 
 @dataclass(frozen=True)
 class Estimate:
     reads: tuple[TableRead, ...]
+    # The SQL did not parse: nothing is known of it, and nothing refuses.
+    unparsed: bool = False
 
     @property
     def bytes(self) -> int:
         return sum(r.bytes or 0 for r in self.reads)
 
     @property
-    def measured_bytes(self) -> int:
-        """The reads sized by the columns they read: at least what the query scans, and
-        the only bytes that may refuse it (an unmeasured read only adds)."""
-        return sum(r.bytes or 0 for r in self.reads if r.measured)
+    def refusing_bytes(self) -> float:
+        """What the query is sure to scan: its measured, validated reads (the others only
+        add). The only bytes a question is refused by."""
+        return 0.0 if self.unparsed else sum(r.refusing for r in self.reads)
 
 
 def _conjuncts(e: exp.Expression | None) -> Iterator[exp.Expression]:
@@ -64,31 +84,52 @@ def _day(e: exp.Expression) -> date | None:
 
 
 def _key_days(select: exp.Select, alias: str, key: str) -> tuple[date | None, date | None]:
-    """The first and last day the select's WHERE keeps of `alias`.`key` (None: open)."""
+    low, high, _ = _key_bounds(select, alias, key)
+    return low, high
+
+
+def _key_bounds(select: exp.Select, alias: str, key: str) -> tuple[date | None, date | None, bool]:
+    """The first and last day the select's WHERE keeps of `alias`.`key` (None: open), and
+    whether every condition naming the key was read (False: a form not read, as a function
+    on the key or an OR of ranges; the read then counts every partition)."""
     where = select.args.get("where")
     low: date | None = None
     high: date | None = None
+    readable = True
 
     def on_key(c: exp.Expression) -> bool:
         while isinstance(c, exp.Cast | exp.Paren):
             c = c.this
         return isinstance(c, exp.Column) and c.name == key and c.table in ("", alias)
 
+    def names_key(c: exp.Expression) -> bool:
+        return any(x.name == key and x.table in ("", alias) for x in c.find_all(exp.Column))
+
     for c in _conjuncts(where.this if where else None):
         if isinstance(c, exp.Between) and on_key(c.this):
             a, b = _day(c.args["low"]), _day(c.args["high"])
             low, high = a or low, b or high
+            readable = readable and a is not None and b is not None
         elif isinstance(c, exp.EQ) and on_key(c.this) and (d := _day(c.expression)):
             low = high = d
         elif isinstance(c, exp.In) and on_key(c.this):
             days = [d for d in (_day(v) for v in c.expressions) if d]
-            if days:
+            if days and len(days) == len(c.expressions):
                 low, high = min(days), max(days)
+            else:
+                readable = False
         elif isinstance(c, exp.GTE) and on_key(c.this) and (d := _day(c.expression)):
             low = d
         elif isinstance(c, exp.LTE) and on_key(c.this) and (d := _day(c.expression)):
             high = d
-    return low, high
+        elif (
+            names_key(c)
+            and not _correlation(c, alias, key)
+            and not c.find(exp.Subquery, exp.Exists)
+        ):
+            # A form of the key not read here (a subquery's own conditions are its own).
+            readable = False
+    return low, high, readable
 
 
 def _columns_read(select: exp.Select, alias: str, table: TableKnowledge) -> set[str]:
@@ -106,6 +147,18 @@ def _bare(e: exp.Expression) -> exp.Expression:
     return e
 
 
+def _correlation(c: exp.Expression, alias: str, key: str) -> bool:
+    """`c` sets the key equal to a value of another row."""
+    if not isinstance(c, exp.EQ):
+        return False
+    for mine, theirs in ((c.this, c.expression), (c.expression, c.this)):
+        m = _bare(mine)
+        on_key = isinstance(m, exp.Column) and m.name == key and m.table in ("", alias)
+        if on_key and any(x.table not in ("", alias) for x in theirs.find_all(exp.Column)):
+            return True
+    return False
+
+
 def _correlated(select: exp.Select, alias: str, key: str) -> bool:
     """The key equal to a value of another row (a rule read on the counted row's own day),
     in the select's WHERE or one of its joins' ON."""
@@ -113,16 +166,7 @@ def _correlated(select: exp.Select, alias: str, key: str) -> bool:
     conditions = list(_conjuncts(where.this if where else None))
     for j in select.args.get("joins") or []:
         conditions += list(_conjuncts(j.args.get("on")))
-    for c in conditions:
-        if not isinstance(c, exp.EQ):
-            continue
-        for mine, theirs in ((c.this, c.expression), (c.expression, c.this)):
-            m = _bare(mine)
-            if not (isinstance(m, exp.Column) and m.name == key and m.table in ("", alias)):
-                continue
-            if any(x.table not in ("", alias) for x in theirs.find_all(exp.Column)):
-                return True
-    return False
+    return any(_correlation(c, alias, key) for c in conditions)
 
 
 def _read(
@@ -132,18 +176,23 @@ def _read(
     key = table.temporal_partition_keys[0] if table.temporal_partition_keys else None
     partitions: int | None = 1
     start = end = None
+    readable = True
+    by_days = False
     if key is not None:
-        start, end = _key_days(select, alias, key)
-        if start is None and end is None and asked is not None and _correlated(select, alias, key):
+        start, end, readable = _key_bounds(select, alias, key)
+        if not readable:
+            start = end = None  # every partition: a bound not read keeps none
+        elif start is None and end is None and asked and _correlated(select, alias, key):
             # Read on each counted row's day: the days the question's own reads keep.
             start, end = asked
+        by_days = start is not None and end is not None
         start, end = start or earliest_day(table), end or newest_day(table)
         partitions = (end - start).days + 1 if start and end and end >= start else None
-    if table.column_bytes:
+    if table.column_bytes and readable:
         read = _columns_read(select, alias, table)
         per = sum(table.column_bytes.get(c, 0) for c in read)
         size = per * partitions if partitions is not None else None
-        return TableRead(table.id, partitions, size, True, start, end)
+        return TableRead(table.id, partitions, size, True, start, end, table.scan_floor, by_days)
     if table.partition_bytes is None or partitions is None:
         return TableRead(table.id, partitions, None, False, start, end)
     return TableRead(table.id, partitions, table.partition_bytes * partitions, False, start, end)
@@ -152,7 +201,10 @@ def _read(
 def estimate(snapshot: KnowledgeSnapshot, sql: str) -> Estimate:
     """Every table the SQL reads, each as the select it is read in keeps it."""
     by_name = {(t.database.lower(), t.name.lower()): t for t in snapshot.tables}
-    tree = sqlglot.parse_one(sql, dialect=DIALECT)
+    try:
+        tree = sqlglot.parse_one(sql, dialect=DIALECT)
+    except sqlglot.errors.ParseError:
+        return Estimate((), unparsed=True)
     found = []
     for t in tree.find_all(exp.Table):
         table = by_name.get((t.db.lower(), t.name.lower()))
@@ -171,15 +223,15 @@ def estimate(snapshot: KnowledgeSnapshot, sql: str) -> Estimate:
 
 
 def fits(found: Estimate, budget: int) -> int | None:
-    """How many days of the question's period its measured reads fit in `budget`, scaled
+    """How many days of the question's period its validated reads fit in `budget`, scaled
     by days (the reads of no dated partition fixed); None: not one, or none by days."""
-    measured = [r for r in found.reads if r.measured]
-    by_days = [r for r in measured if r.start and r.end and r.partitions]
+    sure = [r for r in found.reads if r.refusing]
+    by_days = [r for r in sure if r.by_days and r.partitions]
     if not by_days:
         return None
     days = max(r.partitions or 0 for r in by_days)
-    fixed = sum(r.bytes or 0 for r in measured if r not in by_days)
-    per_day = sum((r.bytes or 0) / (r.partitions or 1) for r in by_days)
+    fixed = sum(r.refusing for r in sure if r not in by_days)
+    per_day = sum(r.refusing / (r.partitions or 1) for r in by_days)
     if per_day <= 0 or budget <= fixed:
         return None
     n = int((budget - fixed) // per_day)

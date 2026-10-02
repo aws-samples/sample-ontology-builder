@@ -8,6 +8,7 @@ from datetime import date
 from pathlib import Path
 
 from knoria_core.analysis.athena import ScanStopped
+from knoria_core.knowledge.model import PartitionLag
 from knoria_core.query.path import Path as LaterPath
 from knoria_core.query.spec import Period
 
@@ -47,13 +48,19 @@ def test_a_query_the_scan_cap_stops_ends_coded_with_the_period_and_bytes_spent()
     assert "실행 실패" not in found.message
 
 
-def _sized(column_bytes: dict[str, int] | None, partition_bytes: int):
-    """SNAPSHOT with dw.sales sized: by its columns (measured) or as a whole partition."""
+def _sized(column_bytes: dict[str, int] | None, partition_bytes: int, floor: float | None = None):
+    """SNAPSHOT with dw.sales sized: by its columns (measured, `floor` its validated
+    least ratio of scanned to estimated) or as a whole partition."""
     sales = SNAPSHOT.table("dw.sales").model_copy(
         update={
             "partition_bytes": partition_bytes,
             "column_bytes": column_bytes or {},
+            "scan_floor": floor,
             "earliest_partition": {"base_dt": "2026-01-01"},
+            # Its payment time measured on its partition: a period reads its own days.
+            "partition_lag": {
+                "payment_time": PartitionLag(min_days=0, max_days=0, first="a", last="b", rows=1)
+            },
         }
     )
     return SNAPSHOT.model_copy(
@@ -86,14 +93,26 @@ def _asked(snapshot, plan=None):
 
 
 def test_a_question_measured_past_its_budget_is_refused_before_it_runs_by_both():
-    # 3 GB a day in the columns read, 12 days: 36 GB, over 20 GB; 6 days fit.
-    measured = _sized({c.name: 1024**3 for c in SNAPSHOT.table("dw.sales").columns}, 1)
+    # 1 GB a day in each column read (five), 12 days: 60 GB; validated to scan at least
+    # 0.9 of that, 54 GB, over 20 GB; fewer days fit.
+    columns = {c.name: 1024**3 for c in SNAPSHOT.table("dw.sales").columns}
+    measured = _sized(columns, 1, floor=0.9)
     for plan in (False, True):
         found, ran = _asked(measured, plan)
         assert ran == [] and found.status == "not_answerable", plan
         [said] = [n for n in found.notes if n.code.startswith("cost.estimate")]
         assert said.code == "cost.estimate_fits" and said.params["n"] < 12
         assert [f.kind for f in found.fallthrough] == ["cost.estimate"]
+
+
+def test_a_measured_estimate_refuses_nothing_unvalidated_or_under_its_floor():
+    columns = {c.name: 1024**3 for c in SNAPSHOT.table("dw.sales").columns}
+    # Unvalidated: pushed-down conditions may skip what it counts.
+    found, ran = _asked(_sized(columns, 1, floor=None))
+    assert found.status == "answered" and len(ran) == 1
+    # Validated, but its floor puts it under the budget (60 GB x 0.2 = 12 GB).
+    found, ran = _asked(_sized(columns, 1, floor=0.2))
+    assert found.status == "answered" and len(ran) == 1
 
 
 def test_an_upper_bound_alone_never_refuses_the_question_runs():
