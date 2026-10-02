@@ -449,3 +449,83 @@ def test_figures_of_two_tables_are_never_met_on_an_identifier_one_knows_another_
         return
     with pytest.raises(PlanRefusal):
         _planned(spec, known)
+
+
+def _named_people():
+    """A user master keyed by the user id with its name, which says the member number on
+    the rows of the games keyed so (its user id their placeholder)."""
+    from test_query_semantics import table
+
+    from knoria_core.knowledge.model import ColumnKnowledge as Col
+
+    people = table(
+        "dw.people",
+        [Col(name=c, type="string", role="identifier") for c in ("user_id", "member_no", "nick")],
+        role="dimension", key_columns=["user_id", "member_no"], key_verified=True,
+        names={"user_id": "nick"},
+        row_identities=[RowIdentity(column="user_id", marker="_", instead="member_no")],
+    )  # fmt: skip
+    rows = {
+        "dw.people": [("u1", "x", "one"), ("u2", "y", "two"), ("_", "m1", "?"), ("_", "m2", "?")]
+    }
+    return knowing(people), rows
+
+
+@pytest.mark.parametrize("compiler", ["phase1", "plan"])
+def test_a_name_of_one_identifier_is_empty_on_the_others_rows_and_said(compiler):
+    from test_query_semantics import _ran, loaded
+
+    from knoria_core.query.answer import _name_label
+    from knoria_core.query.compiler import compile_spec
+    from knoria_core.query.compiler.result import answer_rows
+    from knoria_core.query.plan import answer_rows as plan_rows
+    from knoria_core.query.plan import compile_plan
+    from knoria_core.query.spec import Dimension, Measure, QuerySpec
+
+    known, rows = _named_people()
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.people", aggregation="count", label="n")],
+        dimensions=[Dimension(table="dw.people", column="user_id", label="who")],
+    )
+    if compiler == "plan":
+        from datetime import date
+
+        compiled = compile_plan(known, spec, today_is=date(2026, 7, 30))
+        own, _ = plan_rows(compiled, _ran(loaded(known, rows), compiled.sql))
+        notes = [n.code for n in compiled.notes]
+    else:
+        compiled = compile_spec(known, spec)
+        own, _ = answer_rows(compiled, _ran(loaded(known, rows), compiled.sql))
+        notes = [n.code for n in compiled.notes]
+    assert compiled.kind_columns == {"d0": "member_no"}
+    assert {tuple(r) for r in own} == {
+        ("u1", "user_id", "one", 1), ("u2", "user_id", "two", 1),
+        ("m1", "member_no", None, 1), ("m2", "member_no", None, 1),
+    }  # fmt: skip
+    assert "groups.other_identifier" in notes
+    assert _name_label("who") == "who 이름"
+
+
+@pytest.mark.parametrize("compiler", ["phase1", "plan"])
+def test_the_first_of_each_group_is_ranked_within_who_the_group_is(compiler):
+    """A member number equal to a user id is another group: ranked apart (79's review)."""
+    from knoria_core.query.spec import Dimension, Measure, QuerySpec, TopPerGroup
+
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.sales", aggregation="count", label="rows")],
+        dimensions=[
+            Dimension(table="dw.sales", column="user_id", label="who"),
+            Dimension(table="dw.sales", column="game", label="game"),
+        ],
+        top_per_group=TopPerGroup(dimension=0, measure=0, n=1),
+    )
+    known = _known_with_identity()
+    expected = {
+        ("u1", "user_id", "A", 1), ("u2", "user_id", "A", 1), ("m1", "member_no", "C", 1),
+        ("m2", "member_no", "C", 2), ("u1", "member_no", "C", 1),
+    }  # fmt: skip
+    got = _planned(spec, known) if compiler == "plan" else _phase_one(spec, known)
+    # u1 as a user id is one group (A or B, one kept), u1 as a member number another.
+    assert len(got) == 5 and {r[:2] for r in got} == {r[:2] for r in expected}

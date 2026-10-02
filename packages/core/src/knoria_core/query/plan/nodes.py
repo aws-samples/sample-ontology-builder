@@ -814,6 +814,8 @@ class Rank(Part):
     per: str
     n: int
     grain: tuple[str, ...]
+    # 정의 표 id.per_group: which identifier `per` is, a group of its own with it.
+    per_kind: str | None = None
 
     def __post_init__(self) -> None:
         _answers_only(self.input, self)
