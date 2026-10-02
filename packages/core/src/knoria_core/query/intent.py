@@ -149,10 +149,11 @@ Rules:
   question's words to them: a name to the value written for it.
 - A ratio of two metrics is one measure with `metric` as the numerator and `divide_by`
   as the denominator metric.
-- Periods: resolve relative dates (yesterday, this year, last month, the last N days)
-  against the newest data date of the measure's table (`data_until` in the request is
-  the latest any table holds), never against today, and say so in `reason`. No
-  period in the question means period = null.
+- Periods: a period said relative to now (어제, 이번 주, 지난주, 지난달, 최근 N일, 최근 N주,
+  최근 N개월, 올해, a month or a day without its year) is `period_relative` with its kind
+  (최근 N주 is last_n_days with n = 7N) and `period` null: never write its days, the code
+  finds them from the data's newest date. `period` is for days the question states
+  (7월 1일~15일, 2026-07-03). No period in the question means both are null.
 """
     + COVERED
     + """
@@ -196,6 +197,9 @@ Rules:
   매출 & 채널별 매출": a before-and-after, and a breakdown by channel on the date), they
   are parts, never merged into one table of both. Two figures of one breakdown and one
   period joined so ("채널별 매출 & 주문 건수") are one spec.
+- Two named figures joined by "/" ("어제 신규 가입 / 결제 유저") are two measures side by
+  side, never one divided by the other, unless the question says a ratio (대비, 비율, 당,
+  나누기, 비중, per, ratio).
 - If the question cannot be answered from this catalog for another reason, set
   answerable=false and explain in Korean what is missing. When the data is there but
   these fields cannot say the calculation, name its shape in `unsupported` in a few

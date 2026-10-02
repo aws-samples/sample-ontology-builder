@@ -105,7 +105,7 @@ BAD = {
     "interpret": ("invalid", "unnamed"),
 }
 INFO = {
-    "intent": ("answered", "metric_measures", "raw_measures", "derived_measures"),
+    "intent": ("answered", "metric_measures", "raw_measures", "derived_measures", "days_written"),
     "direct": ("answered", "firewall_refused"),
     "sparql": ("answered",),
     "review": ("doubts",),
@@ -843,6 +843,17 @@ def _read_intent(
             return spec
 
     try:
+        from knoria_core.query.relative_days import resolved, stated_for_relative
+    except ImportError:  # a base from before relative periods were found by code
+        resolved = stated_for_relative = None  # type: ignore[assignment]
+
+    if stated_for_relative is not None and stated_for_relative(case["question"], spec):
+        # Days the model wrote for a period the question says relative to now: the answer
+        # path reads it once more (relative_days).
+        out["days_written"] = 1
+    try:
+        if resolved is not None:
+            spec, _ = resolved(inputs.snapshot, spec, inputs.today)
         compile_spec(inputs.snapshot, settle(inputs.snapshot, spec))
     except Exception as error:
         out["compile_error"] = 1

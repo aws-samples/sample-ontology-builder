@@ -662,6 +662,13 @@ def test_every_refusal_code_is_made_by_a_spec_and_every_plan_bug_by_a_test():
     condition = lambda op, value, col="amt": Condition(table=orders, column=col, op=op, value=value)  # noqa: E731
     made = {
         _refusal(QuerySpec(answerable=False, reason="모름")),
+        # A relative period whose days were not found yet (relative_days.resolved).
+        _refusal(
+            spec(
+                measures=[amount()],
+                period_relative=RelativePeriod(relative="last_week"),
+            )
+        ),
         # One column asked to be two values (contradiction.in_spec).
         _refusal(
             spec(

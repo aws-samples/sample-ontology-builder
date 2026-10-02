@@ -182,6 +182,7 @@ export default {
     this_year: '今年',
     last_year: '昨年',
     last_n_days: '直近{{n}}日',
+    last_n_months: '直近 {{n}} か月',
     named_month: '{{month}}月',
     named_day: '{{month}}月{{day}}日',
   },
@@ -202,6 +203,8 @@ export default {
   answer: {
     retried: '最初の解釈が失敗したため、解釈し直しました: {{reason}}',
     retried_unreadable: '最初の解釈が形式に合わなかったため、解釈し直しました。',
+    retried_relative_days:
+      '最初の解釈が相対的な期間の日付を直接書いたため、その種類で解釈し直しました。',
     retried_compile: '最初の解釈をクエリにできなかったため、解釈し直しました。',
     retried_run: '最初のクエリが実行できなかったため、解釈し直しました。',
     retried_picked_none: '最初の解釈が選んだ基準時点に行がなかったため、解釈し直しました。',
