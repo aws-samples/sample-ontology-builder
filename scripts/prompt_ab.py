@@ -77,7 +77,10 @@ BAD = {
     # a rise is a false split.
     "intent": ("invalid", "refused", "asked", "compile_error", "split"),
     "direct": ("invalid", "refused", "unparsed", "unknown_names", "newest_only"),
-    "sparql": ("invalid", "refused", "unparsed"),
+    # empty: said answerable with no SPARQL; mismatched: values not written as their
+    # columns hold them (or a class written as a property), each sent back for repair.
+    # contradictory: SPARQL written under answerable=false.
+    "sparql": ("invalid", "refused", "unparsed", "empty", "mismatched", "contradictory"),
     "review": ("invalid", "doubted", "missed"),
     "interpret": ("invalid", "unnamed"),
 }
@@ -786,9 +789,12 @@ def _read_sparql(
         return
     out["detail"] |= {"reason": answer.reason, "sparql": answer.sparql}
     if not answer.answerable:
-        out["refused"] = 1
+        out["contradictory" if answer.sparql.strip() else "refused"] = 1
         return
     out["answered"] = 1
+    if not answer.sparql.strip():
+        out["empty"] = 1
+        return
     out["detail"]["choice"] = out["detail"]["choice_tables"] = sparql_tables(answer.sparql)
     try:
         # rdflib's SPARQL parser is not thread-safe: parsed from several workers at once,
@@ -798,6 +804,16 @@ def _read_sparql(
     except Exception as error:  # the parser raises several kinds
         out["unparsed"] = 1
         out["detail"]["error"] = str(error)[:400]
+        return
+    # What the path would send back for repair, as it checks it (to_sparql); each check
+    # parses under the path's own lock.
+    wrong = [
+        *sparql.classes_as_properties(inputs.snapshot, answer.sparql),
+        *sparql.literal_mismatches(inputs.snapshot, answer.sparql),
+    ]
+    if wrong:
+        out["mismatched"] = 1
+        out["detail"]["mismatched"] = wrong[:3]
 
 
 def _read_review(

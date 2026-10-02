@@ -409,6 +409,13 @@ READING = """- Metrics sharing a label may count different things in time; each 
   question split by day or month (일별, 월별; daily, monthly; 日別, 月別) asks the events
   of each day or month, not a state; `reason` says which one was read."""
 
+# How every path that reads a question's period answers one the data does not wholly
+# hold yet: over what it holds, said; the answer then says how far (coverage).
+COVERED = (
+    "- A period the data does not wholly cover yet (a month still under way) is answered over\n"
+    "  the part it covers, said in `reason`; it is never a reason not to answer."
+)
+
 
 def _norm(name: str) -> str:
     return " ".join(name.split()).casefold()
