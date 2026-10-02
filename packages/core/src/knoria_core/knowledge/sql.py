@@ -849,10 +849,24 @@ def _excluded_by(
     return exp.Exists(this=rows.where(all_of([*where, exp.paren(any_of(flags))])))
 
 
+def counted(table: TableKnowledge, metric: MetricKnowledge) -> exp.Expression | None:
+    """What a metric aggregates: its column, or for a count of distinct values, who each
+    row is where the table knows another identifier says so (row_identity.person_key)."""
+    from knoria_core.knowledge.row_identity import person_key, row_identity_of
+
+    if metric.target_column is None:
+        return None
+    ref = col(None, metric.target_column)
+    found = row_identity_of(table, metric.target_column)
+    if metric.aggregation != "count_distinct" or found is None:
+        return ref
+    return person_key(found, ref, col(None, found.instead))
+
+
 def _aggregate(table: TableKnowledge, metric: MetricKnowledge) -> exp.Expression:
     """The metric's value with its filters inside the aggregate, so each side of a ratio
     keeps its own."""
-    target = col(None, metric.target_column) if metric.target_column else None
+    target = counted(table, metric)
     if not metric.filters:
         return aggregate(metric.aggregation, target)
     kept = all_of([condition(table, f.column, f.op, f.value) for f in metric.filters])
@@ -883,8 +897,7 @@ def metric_query(
         value = _ratio(_aggregate(table, metric), _aggregate(table, denominator))
         where: list[exp.Expression] = []
     else:
-        target = col(None, metric.target_column) if metric.target_column else None
-        value = aggregate(metric.aggregation, target)
+        value = aggregate(metric.aggregation, counted(table, metric))
         where = [condition(table, f.column, f.op, f.value) for f in metric.filters]
     where += [*exclusions(snapshot, table), *newest_partition(table)]
     # Named only when a subquery must tell the table's columns from its parent's.
