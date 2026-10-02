@@ -106,12 +106,12 @@ def test_an_answer_cut_off_at_the_output_limit_is_never_asked_again():
 
 def test_both_writers_read_a_period_the_data_does_not_wholly_hold_by_one_rule():
     # One text, in both prompts; the QuerySpec writer's prompt is byte for byte as it was
-    # (with 6.1's terse-join contract and 6.2c's relative periods and "A / B", each measured
-    # by prompt-ab).
+    # (with 6.1's terse-join contract, 6.2c's relative periods and "A / B", and the
+    # lifecycle rule (STICKY), each measured by prompt-ab).
     assert COVERED in intent.SYSTEM and COVERED in sparql.SYSTEM
     assert (
         hashlib.sha256(intent.SYSTEM.encode()).hexdigest()
-        == "958ae887f9e7f42a48ba655d20ff347d311d761b2b422d018dbe7f9de8fa9674"
+        == "86f3a83eef83a01c9cc9d5f6cf2e8d6b6719c9f0511c417679b30f0c58a77d95"
     )
 
 
