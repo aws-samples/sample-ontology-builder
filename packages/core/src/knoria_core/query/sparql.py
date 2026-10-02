@@ -35,7 +35,7 @@ from knoria_core.knowledge.labels import table_labels
 from knoria_core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from knoria_core.knowledge.ontop_rows import TableAsk, mapped_joins, mapped_tables, via_joins
 from knoria_core.knowledge.rdf import column_property, join_property, table_class
-from knoria_core.knowledge.semantics import COUNTED, COVERED, PER_BUCKET, READING, catalog_counts
+from knoria_core.knowledge.semantics import COVERED, PER_BUCKET, READING, catalog_counts
 from knoria_core.knowledge.sql import date_form, entity_rules, is_time, row_rules
 from knoria_core.query.context import converse_within
 from knoria_core.query.notes import Note, note, texts
@@ -44,6 +44,14 @@ from knoria_core.untrusted import BLOCK
 
 if TYPE_CHECKING:
     from knoria_core.query.spec import QuerySpec
+
+# How a thing a table's rows repeat is counted: the SPARQL path's alone. Direct was told
+# it too and measured worse for it (2026-10-02, gold-r7 N=2: it joined the code dictionary
+# and grouped by the code's name on 3 of 4 runs of two by-type questions, base 0 of 4),
+# and no row miscount of Direct's was ever measured.
+COUNTED = """- A count of rows counts the table's rows. A count of something its rows repeat (an
+  order written as several lines counts orders by its order id) is COUNT(DISTINCT that
+  id), as the metric counting it does: never the rows."""
 
 SYSTEM = f"""You translate a business question into one SPARQL 1.1 SELECT query over a
 virtual knowledge graph of a data warehouse. Answer only through the `record_sparql` tool.

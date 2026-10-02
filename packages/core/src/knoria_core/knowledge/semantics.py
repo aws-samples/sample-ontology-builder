@@ -416,11 +416,6 @@ PER_BUCKET = """- A mean per day, week or month (일평균, 월평균; daily, mo
 
 # How every path that reads a question's period answers one the data does not wholly
 # hold yet: over what it holds, said; the answer then says how far (coverage).
-# How the paths that write their own query count a thing a table's rows repeat.
-COUNTED = """- A count of rows counts the table's rows. A count of something its rows repeat (an
-  order written as several lines counts orders by its order id) is COUNT(DISTINCT that
-  id), as the metric counting it does: never the rows."""
-
 COVERED = (
     "- A period the data does not wholly cover yet (a month still under way) is answered over\n"
     "  the part it covers, said in `reason`; it is never a reason not to answer."
