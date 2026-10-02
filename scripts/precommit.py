@@ -13,6 +13,7 @@ one (the commit-msg hook, `--message`): history keeps a message as it keeps a fi
 
     uv run python scripts/precommit.py                 (the pre-commit hook: mise run hooks)
     uv run python scripts/precommit.py --message FILE  (the commit-msg hook)
+    uv run python scripts/precommit.py --range A..B    (each commit of a range: CI, merge-one)
 """
 
 import json
@@ -129,6 +130,45 @@ def identifier_problems(listed: Path, root: Path = ROOT) -> list[str]:
             if named.search(_INTEGRITY.sub("", text)):
                 found.append(f"{path}:{line}")
             line += 1
+    return found
+
+
+def range_problems(revisions: str, listed: Path, root: Path = ROOT) -> list[str]:
+    """What the commit hooks refuse, in every non-merge commit of `revisions` (a git range,
+    `before..after`): a message that credits an authoring tool or names a listed identifier,
+    and an added line that names one. A commit made past the hooks (--no-verify) is found
+    here, by CI on the pushed range and by merge-one before it merges."""
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", *args], cwd=root, capture_output=True, text=True, check=True
+        ).stdout
+
+    named = _named(listed)
+    found = []
+    for commit in git("rev-list", "--no-merges", revisions).split():
+        short = commit[:12]
+        message = git("log", "-1", "--format=%B", commit).splitlines()
+        for i, text in enumerate(message, 1):
+            if text.startswith("#"):
+                continue
+            if _ATTRIBUTION.search(text):
+                found.append(f"{short} message line {i}: credits an authoring tool")
+            elif named and named.search(_INTEGRITY.sub("", text)):
+                found.append(f"{short} message line {i}: names a listed identifier")
+        if named is None:
+            continue
+        diff = git("show", "--format=", "-U0", "--no-color", "--no-ext-diff", commit)
+        path, line = "", 0
+        for text in diff.splitlines():
+            if text.startswith("+++ "):
+                path = text.removeprefix("+++ b/")
+            elif hunk := re.match(r"@@ -\S+ \+(\d+)", text):
+                line = int(hunk.group(1))
+            elif text.startswith("+"):
+                if named.search(_INTEGRITY.sub("", text)):
+                    found.append(f"{short} {path}:{line}: names a listed identifier")
+                line += 1
     return found
 
 
@@ -253,6 +293,15 @@ def main(argv: list[str]) -> int:
             print("precommit: put a neutral name in its place (the list itself is never committed)")
             return 1
         return 0
+    if len(argv) == 2 and argv[0] == "--range":
+        # CI on a push, and merge-one before a merge: every commit of the range, as the
+        # hooks would have read it (a commit made with --no-verify is refused here).
+        listed = identifier_list()
+        problems = range_problems(argv[1], listed)
+        print("\n".join(problems) or f"precommit --range {argv[1]}: every commit passes")
+        if not listed.is_file():
+            print("precommit --range: no identifier list here; messages checked for credits only")
+        return 1 if problems else 0
     if argv == ["--tree"]:
         # CI: the checks a commit makes of what it stages, over every tracked file.
         problems = tree_problems()
