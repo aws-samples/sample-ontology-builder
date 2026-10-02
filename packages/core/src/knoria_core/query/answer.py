@@ -314,8 +314,6 @@ def _by_spec(
     # Why the first reading was sent back, as a kind (notes answer.retried_<kind>): the
     # reason itself is for the model, never shown (it may be the model's raw output).
     why = ""
-    # The last reading was routed to the plan and refused by it (shadow.routed).
-    refused_routed = False
     # An answer read as computing another thing, kept while the engine reads once more.
     doubted: tuple[Answer, Fallthrough | None] | None = None
     # A spec that does not compile or run, or whose answer is doubted, is sent back once
@@ -396,9 +394,7 @@ def _by_spec(
             if shadow:
                 shadow.write()
             failed, why = (spec, refused), "compile"
-            refused_routed = bool(plan_only(spec))
             continue
-        refused_routed = False
         # The SQL shown is what the person asked for: a rule they may not see is applied,
         # and neither its column nor its table is shown to them.
         shown = compiled.checked_sql or compiled.sql
@@ -516,10 +512,6 @@ def _by_spec(
         return doubted
     message = failed[1] if failed else ""
     kind = "run" if message.startswith("쿼리 실행 실패") else "compile"
-    if refused_routed:
-        # Coded and final: no later path answers a plan-only construct.
-        said = result.model_copy(update={"status": "not_answerable", "message": message})
-        return said, _fell("plan_refused", message, sql=result.sql)
     return result.model_copy(update={"message": message}), _fell(kind, message, sql=result.sql)
 
 
@@ -600,6 +592,18 @@ _DOUBTED = (
 _FINAL = {"not_answerable", "plan_refused"}
 # A later path not started because the question's time was spent (answer's start_by).
 OUT_OF_TIME = "question.out_of_time"
+
+
+def _held(first: Answer, fell: Fallthrough | None) -> tuple[Answer, Fallthrough | None]:
+    """A plan-only construct (plan_only.py) goes to no later path, whatever stopped the
+    plan's answer: refused, failed to run, empty, or doubted. A later path would read it
+    the way ruled wrong. An answer it gave stands, said why; none is not answerable."""
+    if fell is None or not goes_on(fell) or first.spec is None or not plan_only(first.spec):
+        return first, fell
+    held = fell.model_copy(update={"kind": "plan_refused"})
+    if first.status == "answered":
+        return first, held
+    return first.model_copy(update={"status": "not_answerable"}), held
 
 
 def goes_on(fell: Fallthrough) -> bool:
@@ -806,6 +810,7 @@ def _cascade(
         split=split,
         part=part,
     )
+    first, fell = _held(first, fell)
     if fell is None or not goes_on(fell) or not later:
         return first.model_copy(update={"fallthrough": [fell] if fell else []})
     passed = [fell]

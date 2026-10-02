@@ -106,3 +106,46 @@ def test_the_inner_calendar_counts_its_empty_buckets_as_the_interpreter_does():
     assert [r.values for r in interpret(snapshot, spec, rows).rows] == [(2.0,)]
     out = differ(snapshot, spec, rows, "plan")
     assert out.kind == "match", (out.kind, out.detail)
+
+
+def _never_later(asked: list[str]):
+    def later(question, snapshot):
+        asked.append(question)
+        raise AssertionError("a later path read a plan-only spec")
+
+    return [LaterPath("direct", later)]
+
+
+def test_a_plan_only_answer_that_fails_to_run_or_comes_back_empty_reaches_no_later_path():
+    from knoria_core.analysis.athena import QueryFailed, QueryResult
+
+    def failing(*_):
+        raise QueryFailed("boom")
+
+    asked: list[str] = []
+    found = answer(
+        "질문",
+        SHOP,
+        client=None,
+        model_id="m",
+        run_sql=failing,
+        today=T,
+        engine=ReplayEngine(PER_DAY),
+        later=_never_later(asked),
+    )
+    assert (found.status, asked) == ("not_answerable", [])
+    assert [f.kind for f in found.fallthrough] == ["plan_refused"]
+    # Figures all empty: the plan's answer stands, said, and no later path is asked.
+    empty = QueryResult(columns=["m0"], rows=[[None]], scanned_bytes=0)
+    found = answer(
+        "질문",
+        SHOP,
+        client=None,
+        model_id="m",
+        run_sql=lambda *_: empty,
+        today=T,
+        engine=ReplayEngine(PER_DAY),
+        later=_never_later(asked),
+    )
+    assert (found.status, asked) == ("answered", [])
+    assert [f.kind for f in found.fallthrough] == ["plan_refused"]
