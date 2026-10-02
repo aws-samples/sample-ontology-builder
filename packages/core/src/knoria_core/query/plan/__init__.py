@@ -145,7 +145,7 @@ def compile_plan(
         spec = as_period(snapshot, spec)
     except KeyConditionRefused as error:
         raise Unsupported(KEY_CONDITION, said=str(error)) from error
-    asked = in_spec(spec)
+    asked = in_spec(snapshot, spec)
     if asked is not None:
         raise Unsupported(SPEC_CODE, column=asked)
     bound = resolve(snapshot, spec, today=today_is or today(), question=question)

@@ -1667,8 +1667,10 @@ def _interpret(
     _refuse_empty_lists(spec)
     _refuse_derived_fields(spec)
     _refuse_windows_of_no_rows(spec)
+    if spec.over is not None:
+        spec = spec.model_copy(update={"over": _key_day(snapshot, spec.over)})
     spec = _key_day(snapshot, spec)
-    _refuse_contradictions(spec)
+    _refuse_contradictions(snapshot, spec)
     data = Data(snapshot, rows, readings)
     period = None
     if spec.period is not None:
@@ -1825,6 +1827,11 @@ def over_answer(ctx: Context) -> Answer:
         rows_in=over.rows_in,
     )
     inner = interpret(data.snapshot, inner_spec, _tuples(data), data.readings)
+    if inner.truncated:
+        # D20 counts every inner row; an answer here keeps ROWS_SHOWN of them (D11's rows
+        # shown, which an inner query has none of). Not covered beyond (draw 4207: an
+        # inner day calendar of 1840 rows).
+        raise uncovered("over.inner_rows_shown")
     if any(not r.required or any(isinstance(v, Loose) for v in r.values) for r in inner.rows):
         raise uncovered("over.loose")
     if inner_spec.period is not None:
@@ -1906,7 +1913,7 @@ def spec_conditions(spec: QuerySpec) -> Iterable[Condition]:
             yield from st.filters
 
 
-def _refuse_contradictions(spec: QuerySpec) -> None:
+def _refuse_contradictions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
     """(decided 2026-10-02) A question that requires one column to equal two values, by
     two of its conditions or by one of its conditions and a figure's own: no row meets it,
     and its figures would be 0 for no reason the question gave. Refused."""
@@ -1925,8 +1932,15 @@ def _refuse_contradictions(spec: QuerySpec) -> None:
     asked = equals(spec.filters)
     if any(len(v) > 1 for v in asked.values()):
         raise Undefined("spec.contradiction", "two values of one column asked")
+    metrics = {x.id: x for x in snapshot.metrics}
     for m in spec.measures:
-        for column, values in equals(m.filters).items():
+        own = list(m.filters)
+        if m.metric in metrics:
+            x = metrics[m.metric]
+            own += [
+                Condition(table=x.table, column=f.column, op=f.op, value=f.value) for f in x.filters
+            ]
+        for column, values in equals(own).items():
             if column in asked and not values <= asked[column]:
                 raise Undefined("spec.contradiction", f"{m.label}: another value of {column}")
 

@@ -54,7 +54,7 @@ def compile_spec(
         spec = as_period(snapshot, spec)
     except KeyConditionRefused as error:
         raise CompileError(str(error)) from error
-    asked = in_spec(spec)
+    asked = in_spec(snapshot, spec)
     if asked is not None:
         raise CompileError(
             f"[spec.contradiction] {asked}이(가) 서로 다른 두 값이기를 질문이 동시에 요구합니다."
