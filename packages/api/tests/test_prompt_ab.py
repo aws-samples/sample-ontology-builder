@@ -236,6 +236,35 @@ def test_an_intent_answer_is_read_for_its_compile_errors_and_its_choice_of_measu
     )
 
 
+def test_an_intent_answer_only_the_plan_answers_is_compiled_by_the_plan_never_refused():
+    """A spec carrying a plan-only construct (query/plan_only.py) is refused by phase 1 by
+    design: read as compiling where the answer path compiles it, the plan."""
+    from knoria_core.knowledge.model import CodeSet
+
+    inputs = prompt_ab.load_inputs(prompt_ab.FIXTURE_SNAPSHOT, prompt_ab.FIXTURE_CASES)
+    stores = CodeSet(
+        id="shop.store_codes#store_cd=*",
+        name="직영점",
+        table="shop.store_codes",
+        code_column="store_cd",
+        key=[],
+        codes=["S1", "S2"],
+        columns=["shop.orders.store_cd"],
+    )
+    inputs.snapshot = inputs.snapshot.model_copy(update={"code_sets": [stores]})
+    kept = {
+        "answerable": True,
+        "measures": [{"metric": "shop.orders.revenue", "label": "매출"}],
+        "filters": [
+            {"table": "shop.orders", "column": "store_cd", "op": "in", "code_set": stores.id}
+        ],
+        "period": {"start": "2026-07-01", "end": "2026-07-31"},
+    }
+    read = prompt_ab.read_answer("intent", inputs.questions[0], _tool(kept), inputs, "m")
+    assert read["compile_error"] == 0, read["detail"].get("compile_error")
+    assert read["detail"]["plan_only"] == "code_set"
+
+
 def test_an_intent_answer_that_also_asks_back_is_a_compile_error_never_an_answer():
     # The compiler refuses a spec answerable and asking back at once (a contradiction):
     # counted there, not also as answered nor as a choice of figures, which read so
