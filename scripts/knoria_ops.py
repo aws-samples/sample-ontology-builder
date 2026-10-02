@@ -440,6 +440,9 @@ def main() -> None:
     evaluate.add_argument("--out")
     evaluate.add_argument("--version", type=int, help="a knowledge version (default: active)")
     evaluate.add_argument(
+        "--today", help="the day every case is asked on (YYYY-MM-DD), unless it names its own as_of"
+    )
+    evaluate.add_argument(
         "--split",
         choices=["on", "off"],
         help="split compound questions in parts for this run (default: the deployed setting)",
@@ -489,6 +492,9 @@ def main() -> None:
                 help="the two evaluations' S3 keys, compared and kept with the promotion",
             )
     comparing = commands.add_parser("compare-versions")
+    comparing.add_argument(
+        "--other-days", action="store_true", help="compare runs asked on different days"
+    )
     comparing.add_argument("project_id")
     comparing.add_argument("active_report", help="a report file, or its S3 key")
     comparing.add_argument("candidate_report", help="a report file, or its S3 key")
@@ -754,6 +760,8 @@ def main() -> None:
         with open(args.cases, encoding="utf-8") as lines:
             cases = [json.loads(line) for line in lines if line.strip()]
         event = {"action": "evaluate", "project_id": args.project_id, "cases": cases}
+        if args.today:
+            event["today"] = args.today
         if args.version is not None:
             event["version"] = args.version
         if args.split is not None:
@@ -806,6 +814,8 @@ def main() -> None:
         share = f"{report['matched'] / total:.1%}" if total else "no case scored"
         print(f"EX {report['matched']}/{total} = {share}", end=" ")
         print(f"(knowledge v{report['knowledge_version']}, {report['key']})")
+        if report.get("today"):
+            print(f"asked on {report['today']} (each case's own as_of before it)")
         if report.get("clarify_matched") is not None:
             # Asked back where the case allows it: right, and not an answer.
             print(
@@ -916,6 +926,7 @@ def main() -> None:
             read_report(args.candidate_report),
             active_key=args.active_report,
             candidate_key=args.candidate_report,
+            other_days=args.other_days,
         )
         if compared.active.version == compared.candidate.version:
             print("warning: both reports are of one version")
