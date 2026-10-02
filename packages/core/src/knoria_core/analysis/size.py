@@ -121,8 +121,12 @@ def partition_bytes(
 
 def _kind(error: Exception) -> str:
     """What failed, without where: an AWS error's code, or what was missing."""
+    from knoria_core.analysis.footer import NotParquet
+
     if isinstance(error, Unsized):
         return str(error)
+    if isinstance(error, NotParquet):
+        return "not_parquet"
     response = getattr(error, "response", None)
     code = response.get("Error", {}).get("Code") if isinstance(response, dict) else None
     return str(code or type(error).__name__)
@@ -133,6 +137,9 @@ def _kind(error: Exception) -> str:
 # files' bytes, times the partition's bytes (all its files', as `listed` counts them).
 SAMPLED = 3
 FILES = 4
+# A footer past this is not read (a file of very many row groups or columns): the table is
+# left unmeasured, said, rather than its footer held whole.
+FOOTER_MAX = 16 * 1024 * 1024
 
 
 def _files(s3: Any, location: str) -> list[tuple[str, str, int]]:
@@ -162,6 +169,8 @@ def _footer(s3: Any, bucket: str, key: str, size: int) -> dict[str, int]:
     length = footer_length(tail(TAIL))
     if length + TAIL > size:
         raise Unsized("footer past the file")
+    if length > FOOTER_MAX:
+        raise Unsized("footer over the cap")
     return column_bytes(tail(length + TAIL)[:length])
 
 
@@ -186,12 +195,15 @@ def column_bytes(
     table: Table,
     partitions: list[dict[str, Any]],
     pin: PartitionPin | None,
-) -> dict[str, int]:
+) -> tuple[dict[str, int], str]:
     """Each column's compressed bytes in one partition of a Parquet table (as partition_bytes
-    counts one), the average over its newest SAMPLED partitions; {} for another format or
-    when they cannot be read (the bytes of the whole partition are then an upper bound)."""
+    counts one), the average over SAMPLED of its newest partitions, the newest itself left
+    out (it may be loading still); and when they are not measured, why, coded (another
+    format, a footer over the cap, the customer's role refusing the read: AccessDenied).
+    Unmeasured, the bytes of the whole partition are an upper bound. A footer's bytes are
+    neither kept, logged nor said: its statistics hold the data's values."""
     if table.storage_format != "parquet":
-        return {}
+        return {}, "column_bytes.not_columnar"
     try:
         s3 = session.client("s3")
         if pin is None or not pin.recent:
@@ -200,7 +212,7 @@ def column_bytes(
                 locations = [[table.location]]
         else:
             at = [k.name for k in table.partition_keys].index(pin.temporal_keys[0])
-            days = pin.recent[-SAMPLED:]
+            days = (pin.recent[:-1] if len(pin.recent) > 1 else pin.recent)[-SAMPLED:]
             locations = [
                 [
                     p.get("StorageDescriptor", {}).get("Location", "")
@@ -211,9 +223,14 @@ def column_bytes(
             ]
         measured = [m for m in (_partition_columns(s3, ls) for ls in locations) if m is not None]
         if not measured:
-            return {}
+            return {}, "column_bytes.no_files"
         names = {c for m in measured for c in m}
-        return {c: round(sum(m.get(c, 0) for m in measured) / len(measured)) for c in sorted(names)}
+        found = {
+            c: round(sum(m.get(c, 0) for m in measured) / len(measured)) for c in sorted(names)
+        }
+        return found, ""
     except Exception as error:
-        log.warning("column bytes of %s not measured (%s)", table.qualified_name, _kind(error))
-        return {}
+        # Coded, never the error's text: a footer's bytes may be in it.
+        code = f"column_bytes.{_kind(error)}".replace(" ", "_")
+        log.warning("column bytes of %s not measured (%s)", table.qualified_name, code)
+        return {}, code
